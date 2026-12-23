@@ -494,27 +494,97 @@
         ((minusp (%float-sign x)) (if (minusp (%float-sign y)) (- (%pi-double)) (%pi-double)))
         (t y)))
 
-(defun %atan (y &optional (x nil x-p))
-  (if x-p
-      (%in-format (if (or (typep y 'double-float) (typep x 'double-float)) 1d0 1.0)
-                  (%atan2-double (%real-double y) (%real-double x)))
-      (%in-format (if (floatp y) y 1.0) (%atan-double (%real-double y)))))
+(defun %complex-atanh (z operation)
+  ;; For ATAN, interchange the components before and after ATANH.
+  (let* ((proto (realpart z)) (x (%real-double proto))
+         (y (if (complexp z) (%real-double (imagpart z)) (%float-sign x 0d0))))
+    (when (eq operation 'atan) (rotatef x y))
+    (let* ((a (abs x)) (b (abs y)) (scale (max a b))
+           (u (- 1d0 a)) (v (+ 1d0 a)))
+      (when (and (zerop u) (zerop y))
+        (error 'division-by-zero :operation operation :operands (list z)))
+      (multiple-value-bind (re im)
+          (if (> scale 1d150)
+              ;; The leading correction to +/- i*pi/2 is 1/z.
+              (let ((p (/ a scale)) (q (/ b scale)))
+                (values (/ (/ p (+ (* p p) (* q q))) scale) (%float-sign y (%half-pi))))
+              ;; log1p preserves the real part near the imaginary axis.
+              ;; Close to a pole, avoid squaring a tiny denominator.
+              (values (if (and (< (abs u) 1d-150) (< b 1d-150))
+                          (* 0.5d0 (- (%log-magnitude v b) (%log-magnitude u b)))
+                          (* 0.25d0 (%log1p-double (/ (* 4d0 a) (+ (* u u) (* b b))))))
+                      (* 0.5d0 (%atan2-double (* 2d0 y) (- (* u v) (* b b))))))
+        (setf re (%float-sign x re))
+        (if (eq operation 'atan)
+            (%complex-in-format proto im re)
+            (%complex-in-format proto re im))))))
 
-(defun %check-unit (x name)
-  (when (> (abs x) 1)
-    (error "~A of ~S needs a complex result, which is not supported yet" name x)))
+(defun %atan (y &optional (x nil x-p))
+  (cond (x-p
+         (%in-format (if (or (%double-p y) (%double-p x)) 1d0 1.0)
+                     (%atan2-double (%real-double y) (%real-double x))))
+        ((complexp y) (%complex-atanh y 'atan))
+        (t (%in-format y (%atan-double (%real-double y))))))
+
+(defun %asinh-double (x)
+  (let ((a (abs x)))
+    (cond ((< a 1d-16) x)
+          ((> a 1d150) (%float-sign x (+ (%log-double a) (%ln2-hi) (%ln2-lo))))
+          (t (%float-sign x (%log1p-double
+                             (+ a (/ (* a a) (+ 1d0 (%sqrt-double (+ 1d0 (* a a))))))))))))
+
+(defun %inverse-parts (x y)
+  ;; For z = |x| + i|y|, let acosh(z) = h + i*t. Return h and
+  ;; cosh(h)*sin(t). This gives both inverse angles via ATAN2 without
+  ;; subtracting nearly equal numbers on either side of the cut.
+  (let ((a (abs x)) (b (abs y)))
+    (when (> (max a b) 1d150)
+      (return-from %inverse-parts
+        (values (+ (%log-magnitude a b) (%ln2-hi) (%ln2-lo)) b)))
+    ;; For tiny b, use the leading terms before halving b can round
+    ;; to zero. At the branch point both terms grow as sqrt(b).
+    (when (< b 1d-150)
+      (let ((side (%sqrt-double (* (abs (- a 1d0)) (+ a 1d0)))))
+        (return-from %inverse-parts
+          (cond ((< a 1d0) (values (/ b side) side))
+                ((> a 1d0) (values (%asinh-double side) (* b (/ a side))))
+                (t (let ((root (%sqrt-double b))) (values root root)))))))
+    ;; u+iv = sqrt(z+1), p+iq = sqrt(z-1). Compute the larger
+    ;; component of each root first so the smaller retains precision.
+    (let* ((plus (+ a 1d0)) (minus (- a 1d0))
+           (u (%sqrt-double (* 0.5d0 (+ (%hypot-double plus b) plus))))
+           (v (/ b (* 2d0 u)))
+           (p (%sqrt-double (* 0.5d0 (+ (%hypot-double minus b) (abs minus)))))
+           (q (if (zerop p) 0d0 (/ b (* 2d0 p)))))
+      (when (minusp minus) (rotatef p q))
+      (values (%asinh-double (+ (* u p) (* v q))) (+ (* u q) (* v p))))))
+
+(defun %complex-inverse (z operation)
+  (let* ((proto (realpart z)) (x (%real-double proto))
+         ;; Real ASIN and ACOS approach the negative cut from above
+         ;; and the positive cut from below. Complex zeros carry a side.
+         (y (cond ((complexp z) (%real-double (imagpart z)))
+                  ((eq operation 'acosh) 0d0)
+                  (t (%float-sign (- x) 0d0)))))
+    (when (eq operation 'asinh) (rotatef x y))
+    (multiple-value-bind (h side) (%inverse-parts x y)
+      (case operation
+        (asin (%complex-in-format proto (%atan2-double x side) (%float-sign y h)))
+        (acos (%complex-in-format proto (%atan2-double side x) (- (%float-sign y h))))
+        (asinh (%complex-in-format proto (%float-sign y h) (%atan2-double x side)))
+        (acosh (%complex-in-format proto h (%float-sign y (%atan2-double side x))))))))
 
 (defun %asin (x)
-  (%check-unit x 'asin)
-  (let ((d (%real-double x)))
-    (%in-format (if (floatp x) x 1.0)
-                (%atan2-double d (%sqrt-double (* (- 1d0 d) (+ 1d0 d)))))))
+  (if (or (complexp x) (> (abs x) 1))
+      (%complex-inverse x 'asin)
+      (let ((d (%real-double x)))
+        (%in-format x (%atan2-double d (%sqrt-double (* (- 1d0 d) (+ 1d0 d))))))))
 
 (defun %acos (x)
-  (%check-unit x 'acos)
-  (let ((d (%real-double x)))
-    (%in-format (if (floatp x) x 1.0)
-                (%atan2-double (%sqrt-double (* (- 1d0 d) (+ 1d0 d))) d))))
+  (if (or (complexp x) (> (abs x) 1))
+      (%complex-inverse x 'acos)
+      (let ((d (%real-double x)))
+        (%in-format x (%atan2-double (%sqrt-double (* (- 1d0 d) (+ 1d0 d))) d)))))
 
 (defun %half-exp (a)
   ;; Above 700 the reciprocal term in sinh and cosh is negligible.
@@ -551,21 +621,23 @@
 
 
 (defun %asinh (x)
-  (let* ((d (%real-double x)) (a (abs d))
-         (r (%log1p-double (+ a (/ (* a a) (+ 1d0 (%sqrt-double (+ 1d0 (* a a)))))))))
-    (%in-format (if (floatp x) x 1.0) (if (minusp d) (- r) r))))
+  (if (complexp x) (%complex-inverse x 'asinh)
+      (%in-format x (%asinh-double (%real-double x)))))
 
 (defun %acosh (x)
-  (when (< x 1) (error "ACOSH of ~S needs a complex result, which is not supported yet" x))
-  (let* ((d (%real-double x)) (u (- d 1d0)))
-    (%in-format (if (floatp x) x 1.0)
-                (%log1p-double (+ u (%sqrt-double (* u (+ d 1d0))))))))
+  (if (or (complexp x) (< x 1))
+      (%complex-inverse x 'acosh)
+      (let* ((d (%real-double x)) (u (- d 1d0)))
+        (%in-format x (if (> d 1d150)
+                          (+ (%log-double d) (%ln2-hi) (%ln2-lo))
+                          (%log1p-double (+ u (%sqrt-double (* u (+ d 1d0))))))))))
 
 (defun %atanh (x)
-  (%check-unit x 'atanh)
+  (when (or (complexp x) (> (abs x) 1))
+    (return-from %atanh (%complex-atanh x 'atanh)))
   (when (= (abs x) 1) (error 'division-by-zero :operation 'atanh :operands (list x)))
-  (let ((d (%real-double x)))
-    (%in-format (if (floatp x) x 1.0) (* 0.5d0 (%log1p-double (/ (* 2d0 d) (- 1d0 d)))))))
+  (let* ((d (%real-double x)) (a (abs d)))
+    (%in-format x (%float-sign d (* 0.5d0 (%log1p-double (/ (* 2d0 a) (- 1d0 a))))))))
 
 (defun %cis (x)
   (let ((d (%real-double x)) (proto (if (floatp x) x 1.0)))
