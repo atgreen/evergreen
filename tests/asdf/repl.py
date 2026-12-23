@@ -1072,6 +1072,12 @@ egcl-ext:*loop-final-index*
         "FB-M", "(T NIL)", "FB-M", "NIL", "NIL", ":MALFORMED",
     ]
 
+    # Evergreen leaves extrema NIL until the first value arrives.
+    assert run("""
+(loop for i in '(3 1 5) collect (list lo hi) into rows
+      minimize i into lo maximize i into hi finally (return rows))
+""") == ["((NIL NIL) (3 3) (1 3))"]
+
     # Each auxiliary initializer sees the previous binding of its name.
     assert run("""
 ((lambda (x &aux x) x) 42)

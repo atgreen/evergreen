@@ -23,6 +23,12 @@
        (loop for x across "abc" count x)
        (loop repeat 3 collect :item)
        (loop for x in '(1 2 3) collect (if (eq x 3) (loop-finish) x))
+       (loop for x in '(3 1 5) minimize x into lo maximize x into hi
+             finally (return (list lo hi)))
+       (loop for i from 1 to 2 append (list i) nconc (list (+ i 10)))
+       (loop with n of-type fixnum for i below 6
+             do (if (= i 3) (loop-finish) (incf n i))
+             finally (return n))
        (loop for k being the hash-keys of table using (hash-value v) sum (+ k v))
        (loop for s being the external-symbols of :loop-source count s)
        (loop for s being the present-symbols of :loop-source count s)
