@@ -383,7 +383,7 @@
                 (unless value (return-from %some-one nil))
                 (when value (return-from %some-one value))))
           (setf tail (cdr tail)))
-        (when tail (error 'type-error :datum seq :expected-type 'list)))
+        (when tail (error 'type-error :datum tail :expected-type 'list)))
       (dotimes (i (length seq))
         (let ((value (funcall fn (aref seq i))))
           (if every
@@ -392,11 +392,15 @@
   every)
 
 (defun %every (fn first &rest more)
+  (unless (or (functionp fn) (symbolp fn))
+    (error 'type-error :datum fn :expected-type '(or function symbol)))
   (if more
       (%map-sequences nil fn (cons first more) :every)
       (%some-one fn first t)))
 
 (defun %some (fn first &rest more)
+  (unless (or (functionp fn) (symbolp fn))
+    (error 'type-error :datum fn :expected-type '(or function symbol)))
   (if more
       (%map-sequences nil fn (cons first more) :some)
       (%some-one fn first nil)))
