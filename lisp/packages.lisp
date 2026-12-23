@@ -894,8 +894,18 @@
     nil))
 
 (defun %copy-symbol (symbol &optional copy-properties)
-  (%require (not copy-properties))
-  (make-symbol (symbol-name symbol)))
+  (unless (symbolp symbol)
+    (error 'type-error :datum symbol :expected-type 'symbol))
+  (let ((copy (make-symbol (symbol-name symbol))))
+    (when copy-properties
+      (when (boundp symbol) (set copy (symbol-value symbol)))
+      (setf (symbol-plist copy) (copy-list (symbol-plist symbol)))
+      (let ((fn (%read-function symbol nil))
+            (query (%registry-macro-query *registry*)))
+        (cond (fn (%publish-function copy fn))
+              (query (let ((macro (funcall query symbol)))
+                       (when (functionp macro) (%publish-macro copy macro)))))))
+    copy))
 
 (defun %package-shadowing-symbols (designator)
   (%package-shadows (%resolve designator)))
@@ -1322,8 +1332,12 @@
 (defun %gensym (&optional (prefix "G"))
   (let* ((explicit (typep prefix '(integer 0 *)))
          (number (if explicit prefix *gensym-counter*)))
-    (%require (or explicit (stringp prefix)))
-    (unless explicit (incf *gensym-counter*))
+    (unless (or explicit (stringp prefix))
+      (error 'type-error :datum prefix :expected-type '(or string unsigned-byte)))
+    (unless explicit
+      (unless (typep number '(integer 0 *))
+        (error 'type-error :datum number :expected-type 'unsigned-byte))
+      (incf *gensym-counter*))
     (%new-symbol (%gensym-name (if explicit "G" prefix) number) nil)))
 
 ;;; Classify the representations available to the cold literal reader.

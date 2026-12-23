@@ -24,6 +24,8 @@
 
 (declaim (special *gentemp-counter*))
 (defun %gentemp (&optional (prefix "T") (package *package*))
+  (unless (stringp prefix)
+    (error 'type-error :datum prefix :expected-type 'string))
   (unless (and (boundp '*gentemp-counter*) *gentemp-counter*)
     (setf *gentemp-counter* 0))
   (loop while t do

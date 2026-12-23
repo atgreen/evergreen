@@ -183,8 +183,9 @@ slots. Assign each ID before following any edge, including backedges."
   (let* ((base (if (consp name) (second name) name))
          (pkg (and (symbolp base) (symbol-package base)))
          (home (and pkg (public-package-name (session-world s) pkg))))
-    (and home (not (member home '("COMMON-LISP" "KEYWORD" "EGCL-PRIM" "EGCL" "EGCL-EXT" "EGCL-THREAD" "EGCL-FIBER" "EGCL-CLTL2" "EGCL-MOP")
-                           :test #'equal)))))
+    (or (and (symbolp base) (null pkg) (world-resident (session-world s)))
+        (and home (not (member home '("COMMON-LISP" "KEYWORD" "EGCL-PRIM" "EGCL" "EGCL-EXT" "EGCL-THREAD" "EGCL-FIBER" "EGCL-CLTL2" "EGCL-MOP")
+                               :test #'equal))))))
 
 (defun library-binding (s name)
   ;; Static calls and first-class symbol designators must share a slot.
@@ -2122,7 +2123,7 @@ slots. Assign each ID before following any edge, including backedges."
                      (or (eq (car x) (standard-name s "DEFCONSTANT"))
                          (eq (car x) (standard-name s "DEFPARAMETER"))))
                 (destructuring-bind (op name init &optional doc) x
-                  (unless (and name (symbolp name) (symbol-package name)
+                  (unless (and name (symbolp name)
                                (not (member (symbol-home (session-world s) name)
                                             '("COMMON-LISP" "KEYWORD") :test #'equal))
                                (or (null doc) (stringp doc)))
@@ -2140,7 +2141,7 @@ slots. Assign each ID before following any edge, including backedges."
                      (eq (car x) (standard-name s "DEFVAR")))
                 (destructuring-bind (op name &optional (init nil initp) doc) x
                   (declare (ignore op))
-                  (unless (and name (symbolp name) (symbol-package name) (or (null doc) (stringp doc)))
+                  (unless (and name (symbolp name) (or (null doc) (stringp doc)))
                     (error 'program-error))
                   (let ((xc (lookup-package (session-world s) "EGCL.XC")))
                     (expr (if initp

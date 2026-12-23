@@ -380,7 +380,7 @@
 
 (defun install-place-definition (s form loadp)
   (destructuring-bind (op name &rest args) form
-    (unless (and (symbolp name) (symbol-package name)
+    (unless (and (symbolp name) (or (symbol-package name) (world-resident (session-world s)))
                  (not (equal (symbol-home (session-world s) name) "COMMON-LISP")) (not (keywordp name)))
       (error "Invalid target SETF expander name ~S" name))
     (setf (gethash name (session-place-expanders s))
