@@ -168,6 +168,21 @@ with tempfile.TemporaryDirectory() as directory:
   (list (pathnamep file) w e))
 """) == [expected], diagnostic
 
+    # A malformed defining macro must not evaluate its operands as a
+    # function call. Ordinary calls still signal wrong arity at run time.
+    assert run("""
+(defun malformed-class (form)
+  (handler-case (progn (funcall (compile nil form)) :unexpected)
+    (program-error () :bad-definition)))
+(malformed-class '(lambda () (defclass %invalid-a () (x x))))
+(malformed-class '(lambda () (defclass %invalid-b () ((x :initform 0 :initform 1)))))
+(malformed-class '(lambda () (defclass %invalid-c () () (:default-initargs :x 1 :x 2))))
+(let ((f (compile nil '(lambda () (car nil nil)))))
+  (handler-case (funcall f) (program-error () :bad-arity)))
+(list (find-class '%invalid-a nil) (find-class '%invalid-b nil) (find-class '%invalid-c nil))
+""") == ["MALFORMED-CLASS", ":BAD-DEFINITION", ":BAD-DEFINITION", ":BAD-DEFINITION",
+         ":BAD-ARITY", "(NIL NIL NIL)"]
+
     # LOOP chooses the bound check at macroexpansion, including the
     # counted-loop fast path. A FASL retains the compiling policy.
     (work / "indices.lisp").write_text("""

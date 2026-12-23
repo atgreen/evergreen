@@ -2068,6 +2068,9 @@ slots. Assign each ID before following any edge, including backedges."
              (and (consp source) (symbolp (car source))
                   (eq (symbol-package (car source)) (world-cl-package (session-world s)))
                   (not (gethash (car source) (session-macros s)))
+                  ;; Intrinsic macros also take unevaluated syntax. Retrying
+                  ;; e.g. a malformed DEFCLASS as FUNCALL evaluates its name.
+                  (not (intrinsic-macro-p (car source) (world-cl-package (session-world s))))
                   (not (member (symbol-name (car source))
                                '("BLOCK" "CATCH" "EVAL-WHEN" "FLET" "FUNCTION" "GO" "IF" "LABELS"
                                  "LET" "LET*" "LOAD-TIME-VALUE" "LOCALLY" "MACROLET"
