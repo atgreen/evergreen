@@ -275,8 +275,27 @@
                         (+ root (/ (+ (- (- high pr) er) low) (* 2d0 root)))
                         k)))))))))))
 
+(defun %complex-in-format (proto re im)
+  (complex (%in-format proto re) (%in-format proto im)))
+
+(defun %complex-sqrt (z)
+  ;; Compute the larger component first, then use 2uv = Im(z).
+  ;; Scale before forming the norm so even the largest finite inputs
+  ;; have finite roots. Preserve the side of the cut at signed zero.
+  (let* ((proto (realpart z))
+         (x (%real-double proto)) (y (%real-double (imagpart z)))
+         (a (abs x)) (b (abs y)) (scale (max a b)))
+    (if (zerop scale)
+        (%complex-in-format proto 0d0 y)
+        (let* ((u (/ a scale)) (v (/ b scale))
+               (large (* (%sqrt-double scale)
+                         (%sqrt-double (* 0.5d0 (+ u (%hypot-double u v)))))))
+          (if (minusp x)
+              (%complex-in-format proto (/ b (* 2d0 large)) (%float-sign y large))
+              (%complex-in-format proto large (/ y (* 2d0 large))))))))
+
 (defun %sqrt (x)
-  (cond ((complexp x) (error "SQRT of a complex number is not supported yet"))
+  (cond ((complexp x) (%complex-sqrt x))
         ((minusp x)
          (let ((root (%in-format (if (floatp x) x 1.0) (%sqrt-double (- (%real-double x))))))
            (complex (* root 0) root)))
@@ -314,6 +333,13 @@
       (%atanh-series (/ u (+ 2d0 u)))
       (%log-double (+ 1d0 u))))
 
+(defun %log-magnitude (x y)
+  ;; Compute log(hypot(x,y)) without squaring large or tiny components.
+  (let ((a (abs x)) (b (abs y)))
+    (when (< a b) (rotatef a b))
+    (let ((ratio (/ b a)))
+      (+ (%log-double a) (* 0.5d0 (%log1p-double (* ratio ratio)))))))
+
 (defun %log (x &optional (base nil base-p))
   ;; With a base, a double in either argument makes both logs double.
   (when base-p
@@ -322,8 +348,10 @@
           (%in-format (if (or (typep x 'double-float) (typep base 'double-float)) 1d0 1.0)
                       (/ (%log-double (%real-double x)) (%log-double (%real-double base)))))
         (return-from %log (/ (%log x) (%log base)))))
-  (cond ((complexp x) (error "LOG of a complex number is not supported yet"))
-        ((zerop x) (error 'division-by-zero :operation 'log :operands (list x)))
+  (cond ((zerop x) (error 'division-by-zero :operation 'log :operands (list x)))
+        ((complexp x)
+         (let ((a (%real-double (realpart x))) (b (%real-double (imagpart x))))
+           (%complex-in-format (realpart x) (%log-magnitude a b) (%atan2-double b a))))
         ((minusp x)
          (let ((proto (if (floatp x) x 1.0)))
            (complex (%in-format proto (%log-double (- (%real-double x))))
@@ -374,16 +402,17 @@
     (%series (term v) (progn (setf power (* (- power) v2)) (/ power (+ (* 2 k) 1))))))
 
 (defun %atan-double (x)
+  (when (zerop x) (return-from %atan-double x))
   (let* ((a (abs x))
          (r (if (> a 1d0) (- (%half-pi) (%atan-unit (/ 1d0 a))) (%atan-unit a))))
     (if (minusp x) (- r) r)))
 
 (defun %atan2-double (y x)
-  (cond ((> x 0d0) (%atan-double (/ y x)))
+  (cond ((> (abs y) (abs x))
+         (- (%float-sign y (%half-pi)) (%atan-double (/ x y))))
+        ((> x 0d0) (%atan-double (/ y x)))
         ((< x 0d0) (if (minusp (%float-sign y)) (- (%atan-double (/ y x)) (%pi-double))
                        (+ (%atan-double (/ y x)) (%pi-double))))
-        ((> y 0d0) (%half-pi))
-        ((< y 0d0) (- (%half-pi)))
         ;; Both zero: the signs choose among 0, -0, pi and -pi.
         ((minusp (%float-sign x)) (if (minusp (%float-sign y)) (- (%pi-double)) (%pi-double)))
         (t y)))
