@@ -11,7 +11,7 @@ SOURCES := $(shell find abi compiler lisp runtime/src -type f \( -name "*.lisp" 
            abi/schema.sexp compiler/bootstrap/build-cold.sh Cargo.toml Cargo.lock runtime/Cargo.toml runtime/build.rs
 
 .DEFAULT_GOAL := build
-.PHONY: build release profile repl test test-library test-ansi test-bootstrap test-cold test-selfhost \
+.PHONY: build release profile repl test test-library test-ansi test-ansi-combined test-bootstrap test-cold test-selfhost \
         test-preview test-asdf test-ffi test-sockets test-threads test-ports test-all lint packages s390x packages-s390x aarch64 packages-aarch64 ppc64le packages-ppc64le android packages-android clean help
 
 $(EGCL): $(SOURCES)
@@ -35,6 +35,9 @@ test-library: $(EGCL) ## Compare the Lisp library with SBCL
 
 test-ansi: $(EGCL) ## Run ANSI chapters from a local ansi-test checkout (see docs/ansi.md)
 	python3 tests/ansi.py --egcl "$(EGCL)" $(ANSI_CHAPTERS)
+
+test-ansi-combined: $(EGCL) ## Run the full ANSI suite in one Lisp image
+	python3 tests/ansi.py --egcl "$(EGCL)" --combined
 
 test-bootstrap: ## Check the SBCL-hosted bootstrap compiler
 	tests/bootstrap/run.sh

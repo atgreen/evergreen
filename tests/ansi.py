@@ -17,10 +17,12 @@ REVISION = "ca06bd919661af162c67407c9d994e881870bdb3"
 
 
 def run(egcl, source, logs, chapter):
+    combined = chapter == "combined"
+    loader = "gclload2.lsp" if combined else f"{chapter}/load.lsp"
     forms = [
         '(load "gclload1.lsp")',
         '(in-package :cl-test)',
-        f'(load "{chapter}/load.lsp")',
+        f'(load "{loader}")',
         '(format t "~&ANSI-COUNT ~D~%" (length (rt:pending-tests)))',
         '(rt:do-tests)',
         '(format t "~&ANSI-RESULT ~D ~D~%" (length rt:*passed-tests*) '
@@ -36,7 +38,7 @@ def run(egcl, source, logs, chapter):
             archive.extractall(work, filter="data")
         try:
             result = subprocess.run(command, cwd=work, stdout=log,
-                                    stderr=subprocess.STDOUT, timeout=240)
+                                    stderr=subprocess.STDOUT, timeout=900 if combined else 240)
         except subprocess.TimeoutExpired:
             print(f"{chapter:24} INCOMPLETE (timeout)", flush=True)
             return None
@@ -60,6 +62,8 @@ def main():
     parser.add_argument("--suite", type=Path, default=os.environ.get("ANSI_TEST", "~/git/ansi-test"))
     parser.add_argument("--egcl", type=Path, default="target/release/egcl")
     parser.add_argument("-j", type=int, default=4)
+    parser.add_argument("--combined", action="store_true",
+                        help="load all chapters in order and run them in one process")
     parser.add_argument("chapters", nargs="*")
     args = parser.parse_args()
     suite = args.suite.expanduser()
@@ -72,6 +76,8 @@ def main():
     chapters = re.findall(r'^\(load "([a-z-]+)/load.lsp"\)', loader, re.M)
     if len(set(chapters)) != 24:
         parser.error("expected 24 chapters in gclload2.lsp")
+    if args.combined and args.chapters:
+        parser.error("--combined runs all chapters")
     if args.chapters:
         unknown = set(args.chapters) - set(chapters)
         if unknown:
@@ -80,6 +86,9 @@ def main():
     Path("build").mkdir(exist_ok=True)
     logs = Path(tempfile.mkdtemp(prefix="ansi-", dir="build"))
     print(f"ansi-test {REVISION}   logs in {logs}", flush=True)
+    if args.combined:
+        result = run(egcl, source, logs, "combined")
+        return int(result is None or result[1] != 0)
     with ThreadPoolExecutor(max_workers=args.j) as pool:
         results = list(pool.map(lambda c: run(egcl, source, logs, c), chapters))
     complete = [r for r in results if r is not None]
