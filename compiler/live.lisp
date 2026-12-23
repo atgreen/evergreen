@@ -705,6 +705,9 @@
                      (= 2 (length (machine-op-inputs op)))
                      (instruction-before (machine-op-source op))
                      (fourth (instruction-args (machine-op-source op)))
+                     ;; The stack-only SSA preview has no assigned emitter
+                     ;; or cold stub. Keep the template's full clobber set.
+                     (fboundp 'x64-entry-test-id)
                      (not (eql (instruction-id (machine-op-source op))
                                (x64-entry-test-id (cfg-core (machine-function-cfg machine))))))
             (setf (machine-op-clobbers op) '(:slow-arithmetic :flags)

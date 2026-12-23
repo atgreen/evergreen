@@ -491,6 +491,21 @@
                changed)))
     (loop while (some #'simplify cores))))
 
+(defun reachable-preview-core (core)
+  ;; The legacy T2 builder needs an incoming packet depth at every
+  ;; label. A nonlocal exit in an expanded sequence loop can leave
+  ;; unreachable labels. Keep the original order and T1 recovery IDs.
+  (let ((live (make-hash-table)) (ops (core-function-operations core)))
+    (dolist (block (cfg-blocks (build-cfg core)))
+      (dolist (inst (bb-instructions block))
+        (setf (gethash (instruction-id inst) live) t)))
+    (if (= (hash-table-count live) (length ops))
+        core
+        (let ((copy (copy-core-function core)))
+          (setf (core-function-operations copy)
+                (remove-if-not (lambda (op) (gethash (first op) live)) ops))
+          copy))))
+
 (defun preview-output (session entry cores observations edges user-cores tier out)
   (let* ((world (session-world session))
          (osr (equal tier "T2-osr"))
@@ -587,7 +602,7 @@
                                             (aref cores (1- def)))))
                                    (funcall *graph-emitter* (aref machines (1- id))))
                                (funcall (or egcl.abi::*specializer* #'specialize)
-                                        core id 1 (gethash core observations))))
+                                        (reachable-preview-core core) id 1 (gethash core observations))))
                    (error (e)
                      (error "Cannot compile ~A with ~A: ~A"
                             (core-function-name core) tier e))))))))
