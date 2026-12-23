@@ -367,11 +367,20 @@
         (setf all (append (remove name all) (list name)))))
     all))
 
+(defun %environment-class (name environment)
+  (funcall (find-symbol "ENVIRONMENT-CLASS" "EGCL.XC") environment name
+           (lambda (name bases metaclass)
+             (let ((class (%new-meta name)))
+               (setf (%meta-metaclass class) (find-class (or metaclass 'standard-class))
+                     (%meta-parents class)
+                     (loop for base in bases for parent = (find-class base nil environment)
+                           when parent collect parent))
+               class))))
+
 (defun %find-class (name &optional (errorp t) environment)
-  ;; A macro's &ENVIRONMENT adds no classes to this global lookup.
-  (declare (ignore environment))
   (%require (symbolp name))
-  (or (%lookup-class (%classes-table) name nil)
+  (or (and environment (%environment-class name environment))
+      (%lookup-class (%classes-table) name nil)
       ;; A DEFSTRUCT names a class as soon as it is defined (eg2-1odt);
       ;; its STRUCTURE-CLASS is otherwise made when first needed.
       (let ((row (assoc name (%read-cell '*structure-classes* nil))))
@@ -771,6 +780,9 @@
   (%change-instance-class object class args))
 
 (defun %typep (object type &optional environment)
+  (when (and environment (symbolp type))
+    (let ((class (%environment-class type environment)))
+      (when class (setf type class))))
   ;; A class object and a standard instance: test the instance's class.
   (when (and (%meta-p type) (%instance-p object))
     (return-from %typep (%subclass-p (%instance-class object) type)))
@@ -2070,7 +2082,27 @@
 
 ;;; The variable that holds the generic function's arguments in an
 ;;; effective method. :ARGUMENTS forms name it through this function.
-(defun %effective-arguments () '%em-args)
+(defun %effective-arguments (&optional gf section index key init supplied)
+  (unless gf (return-from %effective-arguments '%em-args))
+  (let* ((state (%generic-state gf))
+         (required (length (cddr state)))
+         (optional (first (second state)))
+         (rest (list 'nthcdr (+ required optional) '%em-args)))
+    (case section
+      (&whole '%em-args)
+      (:required (when (< index required) (list 'nth index '%em-args)))
+      (&optional
+       (if (< index optional)
+           (let ((tail (list 'nthcdr (+ required index) '%em-args)))
+             (if supplied (list 'not (list 'null tail))
+                 (list 'if tail (list 'car tail) init)))
+           (unless supplied init)))
+      (&rest rest)
+      (&key
+       (let ((missing (gensym)) (value (gensym)))
+         `(let ((,value (getf ,rest ',key ',missing)))
+            (if (eq ,value ',missing) ,(unless supplied init) ,(if supplied t value)))))
+      (&aux init))))
 
 (defun %row-method (row)
   (or (fifth row) (%method-object (first row) (second row) (third row) (fourth row))))

@@ -263,6 +263,20 @@ with tempfile.TemporaryDirectory() as tmp:
 (reverse *events*)
 """, work) == ["T", "T", "(:A :B :C (:C) (:B) (:A))"]
 
+    # The macro sees the file's class identity before LOAD. Compiling
+    # alone must leave the live class registry untouched.
+    (work / "class-env.lisp").write_text("""(defclass file-local () ())
+(defmacro class-env (&environment env)
+  (let ((c (find-class 'file-local nil env)))
+    `(list ,(eq c (find-class 'file-local t env)) ',(class-name c)
+           ,(typep nil 'file-local env))))
+(defparameter *class-env* (class-env))
+""")
+    assert run("""(progn (compile-file "class-env.lisp") (find-class 'file-local nil))
+(load "class-env.fasl")
+*class-env*
+""", work) == ["NIL", "T", "(T FILE-LOCAL NIL)"]
+
     (work / "slotbase.lisp").write_text("""(defstruct (save-item (:constructor build-item (id &aux (value (1+ id)))))
   (id 0 :read-only t) (value 0))
 (defmethod make-load-form ((x save-item) &optional environment)
