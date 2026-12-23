@@ -1777,7 +1777,8 @@
   ;; Only the unary entry calls this helper. Check the live signature
   ;; before skipping argument validation. A miss profiles in %DISPATCH.
   (let ((methods (car state)) (signature (cadr state)))
-    (when (and (plusp (first signature)) (null (fourth signature)))
+    (when (and (plusp (first signature)) (null (fourth signature))
+               (cddr state) (null (cdddr state)))
       (let ((fn (%primitive-primary profile methods a)))
         (when fn
           (return-from %dispatch-optional (funcall fn nil a b))))))
@@ -2100,10 +2101,11 @@
               ((or (null a) (null b) (not (eq (car a) (car b)))) (return nil)))
         (setf a (cdr a) b (cdr b))))
 
-(defun %cached-effective-method (entries sorted)
-  (loop while entries do
-    (when (%same-rows-p (car (car entries)) sorted) (return (cdr (car entries))))
-    (setf entries (cdr entries))))
+(defun %cached-effective-method (entries sorted combination)
+  ;; DEFGENERIC may change the combination without replacing any rows.
+  (dolist (entry entries)
+    (when (and (eq (first entry) combination) (%same-rows-p (second entry) sorted))
+      (return (cddr entry)))))
 
 (defun %combined-dispatch (name state args)
   (let ((sorted (%applicable-methods (car state) args (cdr state))))
@@ -2112,10 +2114,11 @@
       (setf *effective-methods* (make-hash-table :test 'equal)))
     (let* ((table *effective-methods*)
            (entries (gethash name table))
-           (hit (%cached-effective-method entries sorted)))
+           (combination (fourth (second state)))
+           (hit (%cached-effective-method entries sorted combination)))
       (unless hit
         (setf hit (%effective-method name state sorted))
         ;; Keep a bounded number of method sets per generic function.
         (setf (gethash name table)
-              (cons (cons sorted hit) (if (< (length entries) 32) entries nil))))
+              (cons (list* combination sorted hit) (if (< (length entries) 32) entries nil))))
       (funcall hit args))))
