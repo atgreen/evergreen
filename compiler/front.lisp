@@ -2762,7 +2762,11 @@ slots. Assign each ID before following any edge, including backedges."
                   (cond ((null args)
                          (unless (eq op :add) (error "Missing operand to -"))
                          (constant 0))
-                        ((null (cdr args)) (checked-access op (constant 0) (first args)))
+                        ;; Adding to or subtracting from integer zero loses
+                        ;; the sign of floating zero. Keep the numeric check.
+                        ((null (cdr args))
+                         (checked-access :rational-product
+                                         (constant (if (eq op :add) 1 -1)) (first args)))
                         (t (reduce (lambda (a b) (checked-access op a b)) args)))))
                ((member (car x) (list '+ '- (standard-name s "AREF")
                                       (standard-name s "CHAR") (standard-name s "SCHAR")
@@ -3573,8 +3577,13 @@ slots. Assign each ID before following any edge, including backedges."
                ;; The fold only walks the list, so the escape analysis can
                ;; keep a short one in the frame where the tier allows it.
                (if (eq name '+)
-                   (body (list '&rest y) `(let ((,x 0)) ,fold) `(declare (dynamic-extent ,y)))
-                   (body (list x '&rest y) `(if ,y ,fold (- 0 ,x)) `(declare (dynamic-extent ,y))))))
+                   (body (list '&rest y)
+                         `(if ,y
+                              (let ((,x (car ,y)) (,y (cdr ,y)))
+                                (if ,y ,fold (+ ,x)))
+                              0)
+                         `(declare (dynamic-extent ,y)))
+                   (body (list x '&rest y) `(if ,y ,fold (- ,x)) `(declare (dynamic-extent ,y))))))
             ((or (member name '(car cdr not))
                  (tag-kind s name #'second)
                  (member (symbol-name name) '("ODDP" "EVENP" "CHAR-CODE" "CODE-CHAR"

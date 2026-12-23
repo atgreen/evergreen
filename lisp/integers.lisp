@@ -67,7 +67,7 @@
         (t 1)))
 
 (defun %conjugate (x)
-  (if (%complexp x) (%complex (%realpart x) (- 0 (%imagpart x))) x))
+  (if (%complexp x) (%complex (%realpart x) (- (%imagpart x))) x))
 
 
 (defun %isqrt (n)

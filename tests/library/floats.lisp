@@ -78,3 +78,6 @@
 ;; Exact ordering must distinguish fractions from the floats they round to.
 (loop for f in '(1.0 1d0) collect (list (< 1/10 (float 1/10 f)) (> (float 1/10 f) 1/10) (= 1/10 (float 1/10 f))))
 (handler-case (/ 1/3 0.0) (division-by-zero () :zero))
+(mapcar (lambda (x) (list (float-sign (- x)) (float-sign (+ x)) (float-sign (apply #'- (list x))) (float-sign (apply #'+ (list x))))) '(0.0 -0.0 0d0 -0d0))
+(list (float-sign (- 0 0.0)) (float-sign (+ 0 -0.0)) (float-sign (apply #'+ (list -0.0 -0.0))))
+(mapcar (lambda (z) (float-sign (imagpart (conjugate z)))) '(#c(1.0 0.0) #c(1.0 -0.0) #c(1d0 0d0) #c(1d0 -0d0)))
