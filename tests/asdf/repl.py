@@ -168,6 +168,39 @@ with tempfile.TemporaryDirectory() as directory:
   (list (pathnamep file) w e))
 """) == [expected], diagnostic
 
+    # LOOP chooses the bound check at macroexpansion, including the
+    # counted-loop fast path. A FASL retains the compiling policy.
+    (work / "indices.lisp").write_text("""
+(defun range-end (n)
+  (loop for i below n do (progn) finally (return i)))
+""")
+    assert run("""
+egcl-ext:*loop-final-index*
+(let ((egcl-ext:*loop-final-index* :last))
+  (compile-file "indices.lisp" :verbose nil :print nil) :done)
+(load "indices.fasl")
+(list (range-end 5) (range-end 0)
+      (loop for i below 5 do (progn) finally (return i)))
+(let ((egcl-ext:*loop-final-index* :last))
+  (funcall (compile nil '(lambda () (loop for i from 10 downto 0 by 3 finally (return i))))))
+(let ((egcl-ext:*loop-final-index* :last))
+  (eval '(let ((calls 0) last)
+           (list (loop for i from (incf calls) to (progn (incf calls) 9)
+                       by (progn (incf calls) 3) do (setq last (lambda () i))
+                       finally (return i))
+                 (funcall last) calls))))
+(defun last-index (form) (let ((egcl-ext:*loop-final-index* :last)) (eval form)))
+(last-index '(loop for i from 10 above 0 finally (return i)))
+(last-index '(loop for i from 1/2 below 2 by 1/2 finally (return i)))
+(last-index '(loop for i from 8 below 5 finally (return i)))
+(last-index '(loop for i below 4 and j from 3 downto 2 finally (return (list i j))))
+(last-index '(loop for i below 9 when (= i 4) do (loop-finish) finally (return i)))
+(handler-case (let ((egcl-ext:*loop-final-index* :other))
+                (macroexpand '(loop for i below 2 finally (return i))))
+  (type-error () :bad))
+""") == [":EXHAUSTED", ":DONE", "T", "(4 0 5)", "1", "(7 7 3)", "LAST-INDEX",
+         "1", "3/2", "8", "(1 2)", "4", ":BAD"]
+
     # Check the interactive and FASL paths, including zero values,
     # a dynamically redirected report, and an allocation across a GC.
     report = r"(\d+) us elapsed, (\d+) us CPU, (\d+) us GC, (\d+) bytes allocated"
