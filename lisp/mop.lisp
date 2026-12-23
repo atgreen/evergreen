@@ -796,6 +796,9 @@
       (when known (return-from %typep hit))))
   (cond ((eq type t) t)
         ((%meta-p type) (%subclass-p (class-of object) type))
+        ;; EGCL-THREAD's built-in classes have no instances of their own.
+        ((member type '(egcl-thread:mutex egcl-thread:condition-variable egcl-thread:thread))
+         (eq (type-of object) type))
         ((and (symbolp type) (find-class type nil)
               (or (%instance-p object) (%meta-p object)
                   (member type '(class standard-class built-in-class structure-class

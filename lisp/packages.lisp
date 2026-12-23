@@ -42,7 +42,11 @@
 
 (defun %current-thread () (%thread-handle (%thread-op 0)))
 (defun %live-team-p () (%thread-op 24))
-(defun %thread-name (thread) (%thread-op 3 (%registered-key thread)))
+;;; The initial thread is named as on SBCL. Other threads keep the name
+;;; they were made with, which may be NIL.
+(defun %thread-name (thread)
+  (let ((key (%registered-key thread)))
+    (if (eql key 0) "main thread" (%thread-op 3 key))))
 (defun %thread-alive-p (thread) (eq (%thread-op 2 (%registered-key thread)) 0))
 (defun %thread-yield () (%thread-op 6))
 
@@ -111,11 +115,13 @@
 (defun %expired (start timeout)
   (and timeout (>= (/ (- (%thread-op 7) start) 1000000) timeout)))
 
-(defun %join-thread (thread &key timeout)
+(defun %join-thread (thread &key (default nil defaultp) timeout)
+  ;; As on SBCL, DEFAULT is returned instead of signalling when THREAD
+  ;; did not return normally.
   (when (eq thread (%current-thread)) (error "Cannot join the current thread"))
-  (%join-execution (%registered-key thread) timeout))
+  (%join-execution (%registered-key thread) timeout default defaultp))
 
-(defun %join-execution (thread timeout)
+(defun %join-execution (thread timeout &optional default defaultp)
   (let ((start (%timeout-start timeout)))
     (loop
       (let* ((seen (%thread-events))
@@ -123,9 +129,12 @@
         (cond ((null status) (error "Unknown or already joined thread"))
               ((eq status 1)
                (let ((value (%thread-op 5 thread)))
-                 (when (eq value :egcl-thread-unhandled) (error "Native thread failed"))
+                 (when (eq value :egcl-thread-unhandled)
+                   (if defaultp (return (values default nil)) (error "Native thread failed")))
                  (return (values value t))))
-              ((eq status 2) (%thread-op 5 thread) (error "Native thread failed"))
+              ((eq status 2)
+               (%thread-op 5 thread)
+               (if defaultp (return (values default nil)) (error "Native thread failed")))
               ((%expired start timeout)
                (return (values nil nil)))
               (t (%thread-wait seen)))))))
