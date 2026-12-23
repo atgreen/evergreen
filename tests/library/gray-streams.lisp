@@ -23,3 +23,21 @@
 ;; A built-in stream must bypass the user-installed Gray dispatcher.
 (let* ((s (make-string-input-stream "xy")) (calls 0) #+egcl (egcl-ext:*gray-stream-dispatch* (lambda (op stream) (declare (ignore op)) (when (eq stream s) (incf calls)) nil))) #+egcl (declare (special egcl-ext:*gray-stream-dispatch*)) (let ((*standard-input* s)) (list (peek-char nil s) (read-char s) (read-line) calls)))
 (let* ((s (make-string-output-stream)) (calls 0) #+egcl (egcl-ext:*gray-stream-dispatch* (lambda (op stream) (declare (ignore op)) (when (eq stream s) (incf calls)) nil))) #+egcl (declare (special egcl-ext:*gray-stream-dispatch*)) (write-string "hello" s) (write-sequence " world" s) (fresh-line s) (list (get-output-stream-string s) calls))
+;; The same text can result from different Gray calls. Observe the protocol.
+(progn (defclass trace-out (fundamental-character-output-stream) ((events :initform nil :accessor events) (column :initform 0 :accessor column))) t)
+(progn (defmethod stream-write-char ((s trace-out) ch) (push ch (events s)) (incf (column s)) ch) t)
+(progn (defmethod stream-write-string ((s trace-out) text &optional start end) (push (list text start end) (events s)) (incf (column s) (- (or end (length text)) (or start 0))) text) t)
+(progn (defmethod stream-line-column ((s trace-out)) (column s)) t)
+(progn (defmethod stream-advance-to-column ((s trace-out) col) (push col (events s)) (setf (column s) col) t) t)
+(let* ((s (make-instance 'trace-out)) (text (copy-seq "hello"))) (list (write-char #\b s) (eq text (write-string text s :start 1 :end 4)) (eq text (caar (events s))) (reverse (events s))))
+;; SBCL expands tabs to spaces, so check the Gray hook specifically on EGCL.
+(let ((s (make-instance 'trace-out))) (format s "~10,t") #+egcl (assert (equal (events s) '(10))) (column s))
+(let ((s (make-instance 'trace-out))) (format s (copy-seq "ab~5Tcd~5,4T!")) #+egcl (assert (equal (remove-if-not #'integerp (reverse (events s))) '(5 9))) (column s))
+(let* ((s (make-instance 'trace-out)) (out (make-string-output-stream)) (*standard-output* (make-broadcast-stream s out))) (write-char #\b) (write-string "hello" nil :start 1 :end 4) (list (reverse (events s)) (get-output-stream-string out)))
+(let ((s (make-instance 'trace-out))) (format (make-two-way-stream (make-string-input-stream "") s) "ab~3,4@T") #+egcl (assert (eql (car (events s)) 8)) (column s))
+;; When the stream declines a tab, FORMAT must still write the padding.
+(progn (defclass decline-tab (trace-out) ()) t)
+(progn (defmethod stream-advance-to-column ((s decline-tab) col) (declare (ignore col)) nil) t)
+(let ((s (make-instance 'decline-tab))) (format s "ab~5Tcd~5,4T!") (column s))
+(progn (defmethod stream-line-column ((s decline-tab)) nil) t)
+(let ((s (make-instance 'decline-tab))) (format s "ab~5Tcd~3,4@T!") (column s))
