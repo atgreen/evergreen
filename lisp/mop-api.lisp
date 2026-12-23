@@ -9,6 +9,7 @@
 
 (defvar *%slot-definitions* nil)
 (defvar *%eql-specializers* nil)
+(defvar *%combination-objects* nil)
 
 (defun %mop-class (class)
   (unless (%meta-p class) (error 'type-error :datum class :expected-type 'class))
@@ -287,6 +288,28 @@
                          until (member p lambda-list-keywords) collect p)))
     (mapcar (lambda (i) (nth i required)) (cddr state))))
 
+(defun %generic-function-declarations (gf)
+  (copy-list (fifth (second (%mop-generic gf)))))
+
+;;; Keep the metaobject distinct from the expander used by dispatch.
+;;; Repeated lookups with the same options must agree by identity.
+(defun %find-method-combination (gf name options)
+  (%mop-generic gf)
+  (unless (eq name 'standard) (%method-combination-expander name))
+  (let* ((table (%mop-table '*%combination-objects*))
+         (entries (gethash name table)))
+    (or (cdr (assoc options entries :test #'equal))
+        (let* ((key (copy-list options))
+               (object (%mop-instance 'method-combination (vector name key))))
+          (setf (gethash name table) (acons key object entries))
+          object))))
+
+(defun %generic-function-method-combination (gf)
+  (let ((spec (fourth (second (%mop-generic gf)))))
+    (cond ((consp spec) (%find-method-combination gf (second spec) (cddr spec)))
+          (spec (%find-method-combination gf 'append (unless (eq spec :append) (list spec))))
+          (t (%find-method-combination gf 'standard nil)))))
+
 (defun %generic-function-method-class (gf)
   (%mop-generic gf)
   (find-class 'standard-method))
@@ -297,6 +320,27 @@
 
 (defun %method-specializers (method)
   (mapcar #'%mop-specializer (svref (%instance-fields (%mop-method method)) 2)))
+
+(defun %method-lambda-list (method)
+  (let* ((fields (%instance-fields (%mop-method method)))
+         (signature (svref fields 3)))
+    ;; Bootstrap methods without a DEFMETHOD have only the generic's list.
+    (or (copy-list (fifth signature))
+        (let ((gf (%method-generic-function method)))
+          (when gf (%generic-function-lambda-list gf))))))
+
+(defun %method-callable (method)
+  (cons :method (svref (%instance-fields (%mop-method method)) 1)))
+
+(defun %method-function (method)
+  ;; Adapt the spread arguments once per method. The same CALL-METHOD
+  ;; chain handles replacement arguments and NEXT-METHOD-P.
+  (let ((fields (%instance-fields (%mop-method method))))
+    (or (svref fields 4)
+        (let ((callable (%method-callable method)))
+          (setf (svref fields 4)
+                (lambda (arguments next-methods)
+                  (%effective-call callable (mapcar #'%method-callable next-methods) arguments)))))))
 
 (defun %method-generic-function (method)
   (%mop-method method)

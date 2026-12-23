@@ -306,7 +306,7 @@
 
 (defun condition-accessor (s class field name writer now loadp)
   ;; Readers and writers can share a generic with ordinary classes.
-  (let* ((object (gensym)) (value (gensym))
+  (let* ((object (make-symbol "OBJECT")) (value (make-symbol "VALUE"))
          (specialized (list object class))
          (method (list (if writer (list value specialized) (list specialized))
                        (if writer

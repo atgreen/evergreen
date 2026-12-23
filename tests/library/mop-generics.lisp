@@ -3,7 +3,18 @@
 ;;; EGCL-MOP generic function and method introspection (GitHub #508),
 ;;; compared with SB-MOP, for definitions made at the REPL and loaded
 ;;; from a compiled file.
-#+sbcl (progn (defpackage :egcl-mop (:use) (:import-from :sb-mop #:generic-function-methods #:generic-function-name #:generic-function-lambda-list #:generic-function-argument-precedence-order #:method-specializers #:method-generic-function #:specializer-direct-methods #:specializer-direct-generic-functions #:compute-applicable-methods-using-classes #:intern-eql-specializer #:eql-specializer-object) (:export #:generic-function-methods #:generic-function-name #:generic-function-lambda-list #:generic-function-argument-precedence-order #:method-specializers #:method-generic-function #:specializer-direct-methods #:specializer-direct-generic-functions #:compute-applicable-methods-using-classes #:intern-eql-specializer #:eql-specializer-object)) t)
+#+sbcl
+(progn
+  (defpackage :egcl-mop
+    (:use :sb-mop)
+    (:export #:generic-function-methods #:generic-function-name #:generic-function-lambda-list
+             #:generic-function-argument-precedence-order #:method-specializers #:method-generic-function
+             #:specializer-direct-methods #:specializer-direct-generic-functions
+             #:compute-applicable-methods-using-classes #:intern-eql-specializer #:eql-specializer-object
+             #:generic-function-declarations #:generic-function-method-combination
+             #:find-method-combination #:method-lambda-list #:method-function
+             #:forward-referenced-class #:class-direct-superclasses))
+  t)
 #-sbcl t
 (defun cn (x) (if (typep x 'class) (class-name x) (list :eql (egcl-mop:eql-specializer-object x))))
 (defun gf-names (l) (sort (mapcar (lambda (f) (princ-to-string (egcl-mop:generic-function-name f))) l) #'string<))
@@ -36,7 +47,7 @@
 (let ((path #p"/tmp/egcl-mop-generics-test.lisp"))
   (with-open-file (out path :direction :output :if-exists :supersede)
     (write-string "(defclass mf-k () ())
-(defgeneric mf-g (x &key tol))
+(defgeneric mf-g (x &key tol) (declare (optimize speed)))
 (defmethod mf-g ((x mf-k) &key tol) tol)
 (defmethod mf-h ((a mf-k) &optional c &key d) (list a c d))
 " out))
@@ -44,6 +55,11 @@
   (prog1 (list (egcl-mop:generic-function-lambda-list #'mf-g)
                (egcl-mop:generic-function-lambda-list #'mf-h)
                (egcl-mop:generic-function-name #'mf-h)
+               (egcl-mop:generic-function-declarations #'mf-g)
+               (let ((method (first (egcl-mop:generic-function-methods #'mf-h))))
+                 (list (egcl-mop:method-lambda-list method)
+                       (cdr (funcall (egcl-mop:method-function method)
+                                     (list (make-instance 'mf-k) 2 :d 3) nil))))
                (gf-names (egcl-mop:specializer-direct-generic-functions (find-class 'mf-k))))
     (delete-file path)
     (delete-file (compile-file-pathname path))))
@@ -53,3 +69,28 @@
        (defmethod mg-callable ((fn generic-function) arg &key flag) (cons :generic (call-next-method)))
        t)
 (let ((fn (lambda (x) x))) (loop for f in (list fn #'mg-g fn #'mg-g) collect (mg-callable f 42 :flag t)))
+
+;;; The unresolved parent changes metaclass when its definition arrives.
+(progn (defclass mg-child (mg-parent) ()) t)
+(typep (first (egcl-mop:class-direct-superclasses (find-class 'mg-child))) 'egcl-mop:forward-referenced-class)
+(progn (defclass mg-parent () ()) t)
+(typep (first (egcl-mop:class-direct-superclasses (find-class 'mg-child))) 'egcl-mop:forward-referenced-class)
+(progn (defgeneric mg-chain (x) (declare (optimize (safety 3))))
+       (defmethod mg-chain ((n integer)) (call-next-method (1+ n)))
+       (defmethod mg-chain ((n number)) (cons n (call-next-method)))
+       (defmethod mg-chain (n) (list n (next-method-p))) t)
+(let ((methods (compute-applicable-methods #'mg-chain '(4))))
+  (list (egcl-mop:generic-function-declarations #'mg-chain)
+        (egcl-mop:method-lambda-list (first methods))
+        (eq (egcl-mop:method-function (first methods)) (egcl-mop:method-function (first methods)))
+        (funcall (egcl-mop:method-function (first methods)) '(4) (rest methods))))
+(progn (defgeneric mg-append (x) (:method-combination append))
+       (defgeneric mg-explicit (x) (:method-combination append :most-specific-first))
+       (defgeneric mg-reverse (x) (:method-combination append :most-specific-last)) t)
+(flet ((check (gf name options)
+         (let ((combination (egcl-mop:generic-function-method-combination gf)))
+           (and (typep combination 'method-combination)
+                (eq combination (egcl-mop:find-method-combination gf name options))))))
+  (list (check #'mg-chain 'standard nil) (check #'mg-append 'append nil)
+        (check #'mg-explicit 'append '(:most-specific-first))
+        (check #'mg-reverse 'append '(:most-specific-last))))
