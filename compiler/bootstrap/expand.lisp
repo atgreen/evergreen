@@ -1195,6 +1195,7 @@
          (setf (gethash name (session-declarations s)) (compile-helper s args body))
          (when loadp (record-action s form))))
       ((and (world-mop-package w) (eq op (standard-name s "DEFCLASS")))
+       (check-new-type-name s (second form))
        (register-class s form mode loadp env)
        ;; DEFCLASS returns the class (CLHS).
        (when (and mode (session-function-publisher s))
@@ -1215,6 +1216,7 @@
                 (register-method s (second form) (cddr form) t))
          (when loadp (register-method s (second form) (cddr form) nil))))
       ((and (world-condition-package w) (eq op (standard-name s "DEFINE-CONDITION")))
+       (check-new-type-name s (second form))
        (register-condition s form loadp (and mode (session-helper-installer s))))
       ((and (eq op (standard-name s "DEFSTRUCT")) (structure-printer-option (second form)))
        ;; :PRINT-FUNCTION and :PRINT-OBJECT become a PRINT-OBJECT method
@@ -1244,6 +1246,7 @@
            (dolist (definition (vector-structure-definitions w plan))
              (install-definition s definition mode loadp))
            (return-from process-top-level-form name))
+         (check-new-type-name s name)
          (register-structure-plan s plan (session-helper-installer s))
          (when (and loadp (session-native-file-p s))
            (record-action s (list :layout plan)))
@@ -1337,6 +1340,7 @@
        (when (world-resident w) (setf *package* (world-current w)))
        (when loadp (record-action s form)))
       ((eq op (standard-name s "DEFTYPE"))
+       (check-new-type-name s (second form))
        (install-definition s form mode loadp)
        (register-runtime-type s form mode loadp))
       ((member op (mapcar (lambda (name) (standard-name s name))

@@ -82,6 +82,26 @@
     "SYNONYM-STREAM" "T" "TWO-WAY-STREAM" "TYPE-ERROR" "UNBOUND-SLOT"
     "UNBOUND-VARIABLE" "UNDEFINED-FUNCTION" "UNSIGNED-BYTE" "VECTOR" "WARNING"))
 
+(defun declaration-type-name-p (s name &optional compound)
+  (or (tag-kind s name #'first)
+      (and (symbolp name)
+           (member (symbol-name name)
+                   (if compound
+                       (append '("AND" "OR" "NOT" "MEMBER" "EQL" "SATISFIES" "MOD")
+                               +standard-type-names+)
+                       +standard-type-names+)
+                   :test #'equal)
+           (eq name (standard-name s (symbol-name name))))
+      (gethash name (session-types s))
+      (gethash name (session-layouts s))
+      (assoc name (world-class-plans (session-world s)))
+      (assoc name (world-condition-plans (session-world s)))
+      (assoc name (session-compile-conditions s))))
+
+(defun check-new-type-name (s name)
+  (when (member name (environment-declaration-names (session-root s)))
+    (error "~S already names a declaration" name)))
+
 (defun record-declaration (env spec)
   ;; ENV is a fresh overlay. No shared list cells are mutated.
   (let* ((s (environment-session env)) (key (car spec))
@@ -95,7 +115,11 @@
            (setf (environment-policy env)
                  (substitute (list name level) name (environment-policy env) :key #'car)))))
       (declaration
-       (dolist (name (cdr spec)) (pushnew name (environment-declaration-names env))))
+       (dolist (name (cdr spec))
+         (check-type name symbol)
+         (when (declaration-type-name-p s name)
+           (error "~S already names a type" name))
+         (pushnew name (environment-declaration-names env))))
       (ftype
        (dolist (name (cddr spec)) (add-binding-fact env :function name key (second spec))))
       ((ignore ignorable dynamic-extent)
@@ -114,23 +138,12 @@
              ;; A type specifier abbreviates (TYPE specifier . names): a
              ;; type name, or a compound specifier such as (INTEGER 0 25)
              ;; or (OR NULL FIXNUM), CLHS 3.3.3.
-             ((flet ((type-name-p (name &optional compound)
-                       (or (tag-kind s name #'first)
-                           (and (symbolp name)
-                                (member (symbol-name name)
-                                        (if compound
-                                            (append '("AND" "OR" "NOT" "MEMBER" "EQL" "SATISFIES" "MOD")
-                                                    +standard-type-names+)
-                                            +standard-type-names+)
-                                        :test #'equal)
-                                (eq name (standard-name s (symbol-name name))))
-                           (gethash name (session-types s))
-                           (gethash name (session-layouts s))
-                           (assoc name (world-class-plans (session-world s))))))
-                (if (consp key) (type-name-p (car key) t) (type-name-p key)))
+             ((if (consp key)
+                  (declaration-type-name-p s (car key) t)
+                  (declaration-type-name-p s key))
               (dolist (name (cdr spec))
                 (add-binding-fact env :variable name 'type key)))
-             (t (error "Unsupported declaration ~S" spec)))))))
+             (t (warn "Unrecognized declaration ~S" spec)))))))
 
 (defun augment-environment (env &key variable symbol-macro function macro declare)
   (let ((next (copy-environment env)))
