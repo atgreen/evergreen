@@ -85,13 +85,31 @@
     (check-function-lock s name "Setting the macro function of")
     (setf (gethash name (session-macros s)) fn)))
 
-(defun save-structure-slots (object &key (slot-names nil supplied) environment)
+(defun save-instance-slots (object names supplied)
+  ;; Allocate without running initforms. Put the values in the second
+  ;; form so that references to this object, including cycles, can be
+  ;; resolved once the instance exists.
+  (let* ((class (class-of object)) (name (class-name class))
+         (slots (funcall (find-symbol "CLASS-SLOTS" "EGCL-MOP") class))
+         (keys (if supplied names
+                   (loop for slot in slots
+                         when (eq :instance (funcall (find-symbol "SLOT-DEFINITION-ALLOCATION" "EGCL-MOP") slot))
+                           collect (funcall (find-symbol "SLOT-DEFINITION-NAME" "EGCL-MOP") slot)))))
+    (unless (and name (eq (find-class name nil) class))
+      (error "Cannot save an instance of an unnamed class"))
+    (values `(allocate-instance (find-class ',name))
+            `(progn ,@(loop for key in keys
+                           when (slot-boundp object key)
+                             collect `(setf (slot-value ',object ',key) ',(slot-value object key)))))))
+
+(defun save-object-slots (object &key (slot-names nil supplied) environment)
   (declare (ignore environment))
   (let* ((s (or *active-compile-session* (resident-session)))
          (name (type-of object))
          (layout (gethash name (session-layouts s)))
          (slots (getf layout :slots)))
-    (unless layout (error "No structure layout for ~S" name))
+    (unless layout
+      (return-from save-object-slots (save-instance-slots object slot-names supplied)))
     ;; A BOA constructor can run arbitrary code. Restore the stored
     ;; values directly, including read-only and inherited slots.
     (when supplied
@@ -134,7 +152,7 @@
               (world-feature-reader w) (lambda () *features*)
               *resident-session* s)
         (setf (gethash (standard-name s "MAKE-LOAD-FORM-SAVING-SLOTS") (session-helpers s))
-              #'save-structure-slots)
+              #'save-object-slots)
         (let ((macro (standard-name s "MACRO-FUNCTION")))
           (setf (gethash macro (session-helpers s)) #'read-macro-function
                 (gethash (list 'setf macro) (session-helpers s)) #'write-macro-function))

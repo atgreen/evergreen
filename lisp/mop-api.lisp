@@ -595,18 +595,45 @@
   (or (%read-cell '*%load-form-objects* nil)
       (setf *%load-form-objects* (make-hash-table :test 'equal))))
 
-(defun %define-load-form-object (id create initialize &optional needs)
+(defun %define-load-form-object (id create initialize &optional needs before)
   (unless (gethash id (%load-form-table))
-    (setf (gethash id (%load-form-table)) (vector create initialize nil nil needs)))
+    (setf (gethash id (%load-form-table)) (vector create initialize nil nil needs before)))
   id)
 
 (defun %load-form-object (id)
-  (let ((entry (or (gethash id (%load-form-table))
-                   (error "No load form for object ~S" id))))
-    (unless (svref entry 2)
-      (setf (svref entry 3) (funcall (svref entry 0))
-            (svref entry 2) t)
-      ;; The objects the initialization form refers to come first.
-      (dolist (need (svref entry 4)) (%load-form-object need))
-      (when (svref entry 1) (funcall (svref entry 1))))
-    (svref entry 3)))
+  ;; A creation form cannot run until its inputs exist. An initializer
+  ;; that depends on a creation in progress can wait until it completes.
+  (let ((pending nil) (table (%load-form-table)))
+    (labels ((initialize (entry)
+               (dolist (need (svref entry 4))
+                 (unless (create need) (return-from initialize nil)))
+               (when (svref entry 1) (funcall (svref entry 1)))
+               t)
+             (create (key)
+               (let ((entry (or (gethash key table) (error "No load form for object ~S" key))))
+                 (case (svref entry 2)
+                   (:creating nil)
+                   ((t) entry)
+                   (otherwise
+                    (setf (svref entry 2) :creating)
+                    (unwind-protect
+                         (progn
+                           (dolist (need (svref entry 5))
+                             (unless (create need) (return-from create nil)))
+                           (setf (svref entry 3) (funcall (svref entry 0))
+                                 (svref entry 2) t))
+                      (when (eq (svref entry 2) :creating) (setf (svref entry 2) nil)))
+                    (if (initialize entry)
+                        ;; Complete newly unblocked initializers before
+                        ;; returning to the form that depends on them.
+                        (let ((waiting pending))
+                          (setf pending nil)
+                          (dolist (other waiting)
+                            (unless (initialize other) (push other pending))))
+                        (push entry pending))
+                    entry)))))
+      (let ((entry (create id)))
+        (unless entry (error "Circular MAKE-LOAD-FORM creation dependency"))
+        (loop while pending do
+          (unless (initialize (pop pending)) (error "Circular MAKE-LOAD-FORM creation dependency")))
+        (svref entry 3)))))
