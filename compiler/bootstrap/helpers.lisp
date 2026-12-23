@@ -1150,7 +1150,7 @@
                 (checked-environment s env)
                 (if (gethash type (session-condition-constructors s))
                     (funcall (gethash (condition-symbol s "%MATCH") (session-helpers s)) object type)
-                    (typep object type))))
+                    (typep object type env))))
       (helper "PRINT-NOT-READABLE-OBJECT" #'print-not-readable-object)
       (helper "WRITE-SEQUENCE" #'write-sequence)
       (helper "TERPRI" #'terpri)

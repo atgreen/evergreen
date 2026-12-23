@@ -378,7 +378,9 @@ environment to lose. NIL for any other method."
                (and (consp x)
                     (or (and (symbolp (car x))
                              (member (symbol-name (car x))
-                                     '("SETQ" "SETF" "PSETQ" "PSETF" "INCF" "DECF" "PUSH" "POP"
+                                     '("LET" "LET*" "LAMBDA" "FLET" "LABELS" "MULTIPLE-VALUE-BIND"
+                                       "DESTRUCTURING-BIND" "DOLIST" "DOTIMES" "LOOP"
+                                       "SETQ" "SETF" "PSETQ" "PSETF" "INCF" "DECF" "PUSH" "POP"
                                        "PUSHNEW" "ROTATEF" "SHIFTF" "MULTIPLE-VALUE-SETQ" "REMF")
                                      :test #'string=)
                              (mentions (cdr x)))
@@ -447,7 +449,7 @@ environment to lose. NIL for any other method."
     (push (cons (standard-name s "NEXT-METHOD-P")
                 (lambda (form environment)
                   (declare (ignore environment))
-                  (when (cdr form) (error "NEXT-METHOD-P expects no arguments"))
+                  (when (cdr form) (definition-error s "NEXT-METHOD-P expects no arguments"))
                   `(not (not ,next))))
           (environment-macros env))
     env))
@@ -628,7 +630,9 @@ environment to lose. NIL for any other method."
            (args (loop for p in parameters collect (if (consp p) (first p) p)))
            (specs (loop for p in parameters
                         for spec = (if (consp p) (second p) t)
-                        collect (if (symbolp spec) spec (method-specializer s spec))))
+                        collect (if (and (consp spec) (eq (car spec) 'eql) (= (length spec) 2))
+                                    spec
+                                    (if (symbolp spec) spec (method-specializer s spec)))))
            (next (gensym "NEXT"))
            (originals (method-originals args extra tail)))
       ;; Adding the method checks QUALIFIER against the combination.
@@ -636,7 +640,12 @@ environment to lose. NIL for any other method."
       (let ((decls (loop while (and (consp (car tail)) (eq (caar tail) 'declare))
                          collect (pop tail))))
         `(,(intern "ADD-NESTED-METHOD" (lookup-package (session-world s) "EGCL.XC"))
-          ',name ',qualifier ',specs ',(signature-with-metadata signature (append args extra))
+          ',name ',qualifier
+          ;; Evaluate EQL forms once in the enclosing lexical environment,
+          ;; before introducing the identically named method parameters.
+          (list ,@(loop for spec in specs
+                        collect (if (consp spec) `(list 'eql ,(second spec)) `',spec)))
+          ',(signature-with-metadata signature (append args extra))
           (lambda (,next ,@args ,@bindings)
             (declare (ignorable ,next))
             ,@decls
@@ -1063,10 +1072,22 @@ environment to lose. NIL for any other method."
                                            append (list key values)))))))
         (values install (nreverse methods) bases)))))
 
+(defun environment-class (env name make)
+  ;; A compile-only DEFCLASS is visible to later expanders. Materialize
+  ;; its identity on demand, without evaluating slot initializers.
+  (let* ((s (environment-session env))
+         (entry (assoc name (session-compile-classes s))))
+    (when entry
+      (or (fourth entry)
+          (setf (fourth entry) (funcall make name (second entry) (third entry)))))))
+
 (defun register-class (s form now loadp env)
   (multiple-value-bind (install methods bases) (class-definition-forms s form nil)
     (let* ((w (session-world s)) (name (second form))
            (prior (assoc name (world-class-plans w))))
+      (when (and (session-native-file-p s) loadp (not now))
+        (push (list name bases (second (assoc :metaclass (cddddr form))) nil)
+              (session-compile-classes s)))
       (if prior
           (setf (cdr prior) bases)
           (push (cons name bases) (world-class-plans w))))
@@ -1109,7 +1130,7 @@ environment to lose. NIL for any other method."
   (destructuring-bind (lambda-list groups &rest body) tail
     (let ((gf (gensym "GENERIC")) (methods (gensym "METHODS")) (options (gensym "OPTIONS"))
           (lists (gensym "GROUPS")) (arguments nil) (gf-var nil)
-          (args (gensym "ARGS")))
+          (argument (mop-symbol s "%EFFECTIVE-ARGUMENTS")))
       (loop while (and (consp (car body)) (member (caar body) '(:arguments :generic-function)))
             do (let ((option (pop body)))
                  (if (eq (car option) :arguments)
@@ -1117,16 +1138,23 @@ environment to lose. NIL for any other method."
                      (setf gf-var (second option)))))
       (when (and (stringp (car body)) (cdr body)) (pop body))
       (let ((argument-bindings
-              ;; Each variable stands for a form that reads the argument.
+              ;; Required, optional and keyword arguments line up by
+              ;; section with the generic function's own lambda list.
               (let ((i 0) (mode :required) (out nil))
                 (dolist (item arguments (nreverse out))
-                  (cond ((member item '(&optional &rest &key &aux &allow-other-keys)) (setf mode item))
-                        ((eq item '&whole) (setf mode '&whole))
-                        (t (let ((var (if (consp item) (car item) item)))
-                             (case mode
-                               (&whole (push `(,var ,args) out) (setf mode :required))
-                               ((:required &optional) (push `(,var (list 'nth ,i ,args)) out) (incf i))
-                               (&rest (push `(,var (list 'nthcdr ,i ,args)) out)))))))))
+                  (cond ((member item '(&whole &optional &rest &key &aux &allow-other-keys))
+                         (setf mode item i 0))
+                        (t (let* ((head (if (consp item) (car item) item))
+                                  (var (if (consp head) (second head) head))
+                                  (key (when (eq mode '&key)
+                                         (if (consp head) (first head) (intern (symbol-name var) :keyword))))
+                                  (init (and (consp item) (second item)))
+                                  (supplied (and (consp item) (third item))))
+                             (push `(,var (,argument ,gf ',mode ,i ',key ',init)) out)
+                             (when supplied
+                               (push `(,supplied (,argument ,gf ',mode ,i ',key nil t)) out))
+                             (incf i)
+                             (when (eq mode '&whole) (setf mode :required i 0))))))))
             (group-forms
               (loop for spec in groups
                     collect (destructuring-bind (group-name &rest items) spec
@@ -1147,9 +1175,7 @@ environment to lose. NIL for any other method."
             (lambda (,gf ,methods ,options)
               (declare (ignorable ,gf))
               (destructuring-bind ,lambda-list ,options
-                (let* (,@(when argument-bindings
-                           `((,args (,(mop-symbol s "%EFFECTIVE-ARGUMENTS")))))
-                       ,@argument-bindings
+                (let* (,@argument-bindings
                        ,@(when gf-var `((,gf-var ,gf)))
                        (,lists (,(mop-symbol s "%GROUP-METHODS") ,methods (list ,@group-forms)))
                        ,@(loop for spec in groups for i from 0

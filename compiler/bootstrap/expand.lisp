@@ -30,7 +30,8 @@
   (macros (make-hash-table))
   (compiler-macros (make-hash-table :test #'equal))
   (types (make-hash-table))
-  (actions (make-array 16 :adjustable t :fill-pointer 0)))
+  (actions (make-array 16 :adjustable t :fill-pointer 0))
+  compile-classes)
 
 (defstruct (environment (:constructor environment (session &key shadowed notinline)))
   session shadowed notinline inlining macros variables extent local-functions
