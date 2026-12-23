@@ -223,9 +223,11 @@
   (let ((*active-compile-session* s)
         (*source-reader* (vector (session-world s) *package*
                                  (lambda (form) (funcall (compile-helper s nil (list form))))
-                                 ;; MAKE-LOAD-FORM rebuilds such objects at load time.
+                                 ;; Live LOAD can retain the object returned by #.
+                                 ;; Only file output needs a serializable literal.
                                  (lambda (world value)
-                                   (unless (load-form-tree-p value) (literal-graph world value))))))
+                                   (unless (or (live-literal-session-p s) (load-form-tree-p value))
+                                     (literal-graph world value))))))
     (funcall fn)))
 
 ;;; CL:COMPILE. Every function is already native code, so compiling an
