@@ -219,7 +219,8 @@
 (defun %method-object (qualifier body specs signature)
   (%new-instance (find-class 'standard-method) (vector qualifier body specs signature nil)))
 
-(defun %method-qualifiers (method)
+(defun %standard-method-qualifiers (next method)
+  (declare (ignore next))
   (unless (%class-instance-p method 'standard-method)
     (error 'type-error :datum method :expected-type 'standard-method))
   ;; Several qualifiers are stored as a list, a single one as itself.
@@ -242,7 +243,8 @@
         ((and (consp spec) (eq (first spec) 'eql) (= (length spec) 2)) spec)
         (t (list 'eql (%eql-specializer-object spec)))))
 
-(defun %find-method (generic qualifiers specializers &optional (errorp t))
+(defun %standard-find-method (next generic qualifiers specializers &optional (errorp t))
+  (declare (ignore next))
   (let ((state (%generic-state generic)))
     (unless state (error 'type-error :datum generic :expected-type 'generic-function))
     (unless (= (length specializers) (length (cddr state)))
@@ -251,7 +253,7 @@
       (dolist (row (car state))
         (when (and (%same-specializers-p specs (third row))
                    (equal qualifiers (method-qualifiers (fifth row))))
-          (return-from %find-method (fifth row)))))
+          (return-from %standard-find-method (fifth row)))))
     (when errorp (error "No matching method"))))
 
 ;;; REMOVE-METHOD and ADD-METHOD replace the method list rather than
@@ -260,13 +262,15 @@
   (or (%generic-state generic)
       (error 'type-error :datum generic :expected-type 'generic-function)))
 
-(defun %remove-method (generic method)
+(defun %standard-remove-method (next generic method)
+  (declare (ignore next))
   (let ((state (%checked-generic-state generic)))
     (setf (car state) (remove-if (lambda (row) (eq (fifth row) method)) (car state)))
     (%note-update-methods state)
     generic))
 
-(defun %add-method (generic method)
+(defun %standard-add-method (next generic method)
+  (declare (ignore next))
   (unless (%class-instance-p method 'standard-method)
     (error 'type-error :datum method :expected-type 'standard-method))
   (let* ((state (%checked-generic-state generic))
@@ -330,8 +334,8 @@
             (%install-class table 'standard-class (car row) (cdr row) (cons (car row) order)
                             (%mop-bootstrap-slots (car row)))))
         (dolist (row (%condition-hierarchy))
-          (%install-class table 'standard-class (first row) (or (second row) '(t))
-                          (third row) nil))
+          (%install-class table 'standard-class (first row) (or (second row) '(standard-object))
+                          (append (third row) '(standard-object t)) nil))
         ;; Publish the name table and its primitive identities together.
         (let* ((names (%primitive-precedences))
                (classes (make-array (length names) :initial-element nil)))
@@ -659,8 +663,8 @@
            (sorted (%applicable-methods (car state) (list probe) (cdr state)))
            (shared (%shared-initialize-methods probe))
            (defaults nil) (keys nil))
-      (dolist (name (%meta-precedence meta))
-        (dolist (row (%meta-defaults (%lookup-class (%classes-table) name t)))
+      (dolist (base (%precedence-classes (%classes-table) meta))
+        (dolist (row (%meta-defaults base))
           (unless (assoc (car row) defaults) (push row defaults))))
       (dolist (slot (%meta-slots meta))
         (dolist (key (second slot)) (push key keys)))
@@ -760,12 +764,12 @@
 
 ;;; ALLOCATE-INSTANCE: a new instance whose slots are all unbound, with
 ;;; no initialization. Initargs are accepted and ignored (CLHS 7.1.3).
-(defun %allocate-instance (class &rest initargs)
-  (declare (ignore initargs))
+(defun %standard-allocate-instance (next class &rest initargs)
+  (declare (ignore next initargs))
   (let* ((meta (if (%meta-p class) class (find-class class)))
          (allocator (and (eq (%meta-name (%meta-metaclass meta)) 'structure-class)
                          (seventh (assoc (%meta-name meta) (%read-cell '*structure-classes* nil)))))
-         (storage (if allocator (return-from %allocate-instance (funcall allocator))
+         (storage (if allocator (return-from %standard-allocate-instance (funcall allocator))
                       (%new-instance meta (%initialize-fields meta nil nil t)))))
     (if (%funcallable-metaclass-p (%meta-metaclass meta))
         (%callable-wrapper (cons storage nil))
@@ -819,6 +823,7 @@
   (values
    (case type
      (null (null x)) (atom (atom x)) (cons (consp x)) (list (listp x)) (symbol (symbolp x))
+     (restart (%restart-p x))
      (keyword (keywordp x)) (boolean (or (eq x t) (eq x nil)))
      (integer (typep x 'integer)) (fixnum (typep x 'fixnum)) (bignum (typep x 'bignum)) (bit (typep x '(integer 0 1)))
      (ratio (typep x 'ratio)) (rational (%rational-p x)) (real (%real-p x))
@@ -901,7 +906,8 @@
      (complex (and (complexp x)
                    (or (null args) (eq (car args) '*)
                        (%typep (realpart x) (upgraded-complex-part-type (car args))))))
-     (function (functionp x))
+     (function (when args (error "TYPEP cannot test a function signature"))
+               (functionp x))
      (vector (and (vectorp x) (%element-type-p x (if args (car args) '*))
                   (%size-p x (cadr args))))
      ((array simple-array)
@@ -1032,7 +1038,7 @@
   (when (readtablep object) (return-from %classes '(readtable)))
   (when (pathnamep object)
     (return-from %classes (if (stringp (pathname-host object)) '(logical-pathname pathname) '(pathname))))
-  (cond ((%condition-p object) (%condition-classes object))
+  (cond ((%condition-p object) (append (%condition-classes object) '(standard-object)))
         (t (or (%structure-lineage object) (%thread-classes object)))))
 
 (defun %class-member-p (spec classes)

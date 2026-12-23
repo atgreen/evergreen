@@ -121,7 +121,8 @@
     (setq object (%instance-storage object)))
   (cond ((%instance-p object) (%inherits-name (%instance-class object) name))
         #+egcl
-        ((%condition-p object) (not (null (member name (%condition-classes object)))))
+        ((%condition-p object)
+         (or (eq name 'standard-object) (not (null (member name (%condition-classes object))))))
         ((%meta-p object) (%inherits-name (%meta-metaclass object) name))
         #+egcl
         ;; Its class may be a subclass, from :GENERIC-FUNCTION-CLASS.
@@ -614,6 +615,13 @@
               (incf i 2)))))
     fields))
 
+(defun %precedence-classes (table class)
+  ;; The first entry always denotes CLASS, even after its name is
+  ;; removed from the table or assigned to a different class.
+  (let ((names (%meta-precedence class)))
+    (when names
+      (cons class (mapcar (lambda (name) (%lookup-class table name t)) (cdr names))))))
+
 (defun %defaulted-initargs (table class args)
   ;; A user metaclass computes its classes' defaults (AMOP).
   #+egcl
@@ -623,8 +631,8 @@
   ;; Walk the current definitions in precedence order, so redefining
   ;; a superclass also updates defaults for existing subclasses.
   (let ((missing nil))
-    (dolist (name (%meta-precedence class))
-      (dolist (row (%meta-defaults (%lookup-class table name t)))
+    (dolist (base (%precedence-classes table class))
+      (dolist (row (%meta-defaults base))
         (unless (or (assoc (car row) missing)
                     (loop for tail on args by #'cddr thereis (eq (car tail) (car row))))
           (push row missing))))

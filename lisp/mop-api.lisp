@@ -33,10 +33,8 @@
 ;;; the bootstrap classes are ordered from their direct superclasses.
 (defun %class-precedence-list (class)
   (%mop-class class)
-  (let ((names (%meta-precedence class)))
-    (if names
-        (mapcar (lambda (name) (find-class name)) names)
-        (%compute-precedence class))))
+  (or (%precedence-classes (%classes-table) class)
+      (%compute-precedence class)))
 
 (defun %compute-precedence (class)
   ;; Collect every superclass with the local precedence pairs, then

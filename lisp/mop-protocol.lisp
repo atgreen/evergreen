@@ -8,6 +8,10 @@
 (defpackage :egcl-mop-protocol (:use :common-lisp))
 (in-package :egcl-mop-protocol)
 
+(defgeneric (setf documentation) (value object doc-type))
+(defmethod (setf documentation) (value object doc-type)
+  (egcl::%store-documentation object doc-type value))
+
 (defgeneric (setf class-name) (name class))
 (defmethod (setf class-name) (name (class class))
   (egcl-mop::set-class-name class name))

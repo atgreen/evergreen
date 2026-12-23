@@ -836,6 +836,12 @@ environment to lose. NIL for any other method."
      "%STANDARD-UPDATE-FOR-DIFFERENT-CLASS" (t t))
     ("SLOT-MISSING" (class object slot-name operation) (1 nil nil) "%STANDARD-SLOT-MISSING" (t t t t))
     ("NO-NEXT-METHOD" (generic-function method) (0 :rest nil) "%STANDARD-NO-NEXT-METHOD" (t t))
+    ("ADD-METHOD" (generic-function method) (0 nil nil) "%STANDARD-ADD-METHOD" (t t))
+    ("REMOVE-METHOD" (generic-function method) (0 nil nil) "%STANDARD-REMOVE-METHOD" (t t))
+    ("FIND-METHOD" (generic-function qualifiers specializers) (1 nil nil) "%STANDARD-FIND-METHOD" (t t t))
+    ("METHOD-QUALIFIERS" (method) (0 nil nil) "%STANDARD-METHOD-QUALIFIERS" (t))
+    ("ALLOCATE-INSTANCE" (class) (0 :allow nil) "%STANDARD-ALLOCATE-INSTANCE" (t))
+    ("DOCUMENTATION" (object doc-type) (0 nil nil) "%STANDARD-DOCUMENTATION" (t t))
     ("FUNCTION-KEYWORDS" (method) (0 nil nil) "%STANDARD-FUNCTION-KEYWORDS" (t))
     ("MAKE-LOAD-FORM" (object) (1 nil nil) "%STANDARD-MAKE-LOAD-FORM" (t))
     ("MAKE-INSTANCES-OBSOLETE" (class) (0 nil nil) "%STANDARD-MAKE-INSTANCES-OBSOLETE" (t))
@@ -849,9 +855,13 @@ environment to lose. NIL for any other method."
     (loop for (name required signature method types) in *standard-generic-rows*
           for plan = (ensure-generic-plan s (standard-name s name) required signature t nil)
           for specs = (mapcar (lambda (type) (standard-name s (symbol-name type))) types)
+          ;; Documentation lives with the package registry.
+          for body = (if (equal name "DOCUMENTATION")
+                         (intern method (world-package-library (session-world s)))
+                         (mop-symbol s method))
           do (unless (some (lambda (row) (and (eq (first row) :primary) (equal (third row) specs)))
                            (generic-plan-methods plan))
-               (install-method-row s plan :primary (mop-symbol s method) specs
+               (install-method-row s plan :primary body specs
                                    (if (eq (second signature) :allow)
                                        (list (first signature) :rest nil)
                                        signature)
@@ -873,7 +883,8 @@ environment to lose. NIL for any other method."
            ,(cond ((null args) rest)
                   (rest `(list* ,@args ,rest))
                   (t `(list ,@args))) nil)) nil t
-      (and (consp name) (eq (second name) (standard-name s "CLASS-NAME"))))))
+      (and (consp name) (member (second name) (list (standard-name s "CLASS-NAME")
+                                                     (standard-name s "DOCUMENTATION")))))))
 
 (defun emit-initialization-state (s)
   ;; Layouts are numbered in declaration order, including source structures

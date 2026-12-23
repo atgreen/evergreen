@@ -481,7 +481,7 @@
       (export (intern name cl) cl))
     (define-package w "EGCL-PRIM"
                     :exports '("SINGLE-BITS" "BITS-SINGLE" "WORDS-DOUBLE" "DOUBLE-LOW" "DOUBLE-HIGH" "INSTALL-CODE" "ADLER32-BLOCK" "COPY-OCTETS" "TRY-STREAM-CHAR" "TRY-STRING-SLICE" "MAKE-BASE-STRING" "BASE-STRING-STORAGE-P" "COPY-CHARACTERS" "EQUAL-CHARACTERS" "EQUAL-OCTETS" "HASH-CHARACTERS" "FLOAT-CONTROL" "FOREIGN-OPERATION" "ATOMIC-OPERATION" "SOCKET-OPERATION" "INFLATE" "CRYPTO-BLOCK" "CLOSURE-CAPTURE" "COPY-INSTANCE" "REQUEST-GC" "WEAK-REFERENCE" "CLOCK" "U16LE" "PINNED-SYMBOL-INDEX"))
-    (define-package w "EGCL" :interns '("%EXIT" "%SAVE-IMAGE" "*COMPILATION-UNIT*"
+    (define-package w "EGCL" :interns '("%EXIT" "%SAVE-IMAGE" "%STORE-DOCUMENTATION" "*COMPILATION-UNIT*"
                                          ;; Notified of each unmuffled WARN (lisp/conditions.lisp).
                                          "*WARNING-OBSERVER*"
                                          ;; PATHNAME of a file stream (lisp/input.lisp).
