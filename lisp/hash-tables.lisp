@@ -11,7 +11,10 @@
   ;; retry when it is odd or has changed across their probe.
   (version 0)
   ;; Test, weakness and synchronization are fixed at creation.
-  lookup)
+  lookup
+  ;; Keep caller hints for the accessors. The directory doubles at full
+  ;; capacity, independently of these hints (CLHS MAKE-HASH-TABLE).
+  (rehash-size 1.5) (rehash-threshold 1.0))
 
 ;;; A :SYNCHRONIZED table serializes every operation while other threads
 ;;; run, as in SBCL. The runtime keys the recursive lock by the table's
@@ -125,7 +128,9 @@
   (let ((copy (%new-table (%table-test table) (%table-capacity table)
                           (%table-buckets table) (%table-entries table)
                           (%table-lookup table))))
-    (setf (%table-count copy) (%table-count table)
+    (setf (%table-rehash-size copy) (%table-rehash-size table)
+          (%table-rehash-threshold copy) (%table-rehash-threshold table)
+          (%table-count copy) (%table-count table)
           (%table-free copy) (%table-free table)
           (%table-shared table) t (%table-shared copy) t)
     copy))
@@ -155,7 +160,20 @@
   (unless (%table-p table) (error 'type-error :datum table :expected-type 'hash-table))
   (%table-weakness table))
 
-(defun %make-hash-table (&key (test 'eql) (size 8) weakness synchronized)
+(defun %make-hash-table (&key (test 'eql) (size 8) weakness synchronized
+                              (rehash-size 1.5 size-p) (rehash-threshold 1.0 threshold-p))
+  (when (functionp test)
+    (dolist (name '(eq eql equal equalp))
+      (when (eq test (symbol-function name))
+        (setf test name)
+        (return))))
+  (when size-p
+    (unless (or (and (integerp rehash-size) (plusp rehash-size))
+                (and (floatp rehash-size) (> rehash-size 1)))
+      (error 'type-error :datum rehash-size :expected-type '(or (integer 1 *) (float (1.0) *)))))
+  (when threshold-p
+    (unless (and (realp rehash-threshold) (<= 0 rehash-threshold 1))
+      (error 'type-error :datum rehash-threshold :expected-type '(real 0 1))))
   (unless (member weakness '(nil :key :value :key-and-value))
     (error 'type-error :datum weakness :expected-type '(member nil :key :value :key-and-value)))
   (%require (member test '(eq eql equal equalp)))
@@ -170,6 +188,8 @@
                          (t #'%gethash-simple)))
            (table (%new-table test capacity (%directory capacity) (%entry-directory capacity)
                               lookup)))
+      (when size-p (setf (%table-rehash-size table) rehash-size))
+      (when threshold-p (setf (%table-rehash-threshold table) rehash-threshold))
       (when weakness (setf (%table-weakness table) weakness))
       (when synchronized (setf (%table-synchronized table) t))
       table)))
@@ -210,6 +230,9 @@
             ((or (symbolp a) (packagep a)) nil)
             ;; Only structured objects can be pathnames.
             ((%atomic-key-p a) (%eql a b))
+            ((bit-vector-p a)
+             (and (bit-vector-p b) (= (length a) (length b))
+                  (loop for i below (length a) always (eq (aref a i) (aref b i)))))
             (t (or (%eql a b) (%equal-pathnames a b)))))))
 
 ;;; Keys that EQUAL compares as EQL and that are never pathnames.
@@ -249,13 +272,16 @@
               (setf hash (logand (+ (* hash 137) (char-code (char key i))) 4294967295))))
           ;; Package documentation keys contain both a package and a symbol.
           ;; Hash them without consulting the registry that owns the table.
-          (if (or (symbolp key) (packagep key) (%atomic-key-p key))
-              (%key-hash key)
-              ;; EQUAL pathnames hash alike, by their namestrings.
-              (let ((pathnamep (find-symbol "PATHNAMEP" "COMMON-LISP")))
-                (if (and pathnamep (fboundp pathnamep) (funcall pathnamep key))
-                    (%equal-hash (funcall (find-symbol "NAMESTRING" "COMMON-LISP") key) depth)
-                    (%key-hash key)))))))
+          (cond ((or (%atomic-key-p key) (packagep key)) (%key-hash key))
+                ((bit-vector-p key)
+                 (let ((hash (length key)))
+                   (dotimes (i (length key) hash)
+                     (setf hash (%mix hash (aref key i))))))
+                ;; EQUAL pathnames hash alike, by their namestrings.
+                (t (let ((pathnamep (find-symbol "PATHNAMEP" "COMMON-LISP")))
+                     (if (and pathnamep (fboundp pathnamep) (funcall pathnamep key))
+                         (%equal-hash (funcall (find-symbol "NAMESTRING" "COMMON-LISP") key) depth)
+                         (%key-hash key))))))))
 
 ;; Strings and vectors of characters can be EQUALP. Sample both the
 ;; same way, bounding traversal even for nested or circular vectors.
@@ -683,8 +709,15 @@
 (defun %hash-table-count-unlocked (table)
   (when (%table-weakness table) (%weak-scan table nil nil))
   (%table-count table))
-(defun %hash-table-size (table) (%table-capacity table))
-(defun %hash-table-test (table) (%table-test table))
+(defun %checked-table (table)
+  (unless (%table-p table)
+    (error 'type-error :datum table :expected-type 'hash-table))
+  table)
+
+(defun %hash-table-size (table) (%table-capacity (%checked-table table)))
+(defun %hash-table-test (table) (%table-test (%checked-table table)))
+(defun %hash-table-rehash-size (table) (%table-rehash-size (%checked-table table)))
+(defun %hash-table-rehash-threshold (table) (%table-rehash-threshold (%checked-table table)))
 (defun %hash-table-p (obj) (%table-p obj))
 (defun %clrhash (table)
   (if (%table-locked-p table)
@@ -708,8 +741,25 @@
     (setf (%table-free table) nil (%table-count table) 0)
     table))
 
-;;; EQUAL objects share the EQUAL table hash. Tables never rehash by
-;;; ratio, so report SBCL's defaults.
-(defun %sxhash (object) (logand (%equal-hash object 4) 4611686018427387903))
-(defun %hash-table-rehash-size (table) (%require (%table-p table)) 1.5)
-(defun %hash-table-rehash-threshold (table) (%require (%table-p table)) 1.0)
+;;; SXHASH also covers similar objects in different images. Keep symbol
+;;; identity hashes in EQUAL tables, and use the stable name here.
+(defun %similar-hash (object depth)
+  (cond ((consp object)
+         (if (zerop depth) 17
+             (%mix (%similar-hash (car object) (1- depth))
+                   (%similar-hash (cdr object) (1- depth)))))
+        ((symbolp object) (%equal-hash (symbol-name object) depth))
+        ((complexp object)
+         (%mix (%similar-hash (realpart object) depth)
+               (%similar-hash (imagpart object) depth)))
+        ;; Ignore the sign of zero without comparing a NaN numerically.
+        ((and (typep object 'single-float)
+              (zerop (logand (egcl-prim:single-bits object) #x7fffffff)))
+         (%key-hash 0))
+        ((and (typep object 'double-float)
+              (zerop (logand (egcl-prim:double-high object) #x7fffffff))
+              (zerop (egcl-prim:double-low object)))
+         (%key-hash 0))
+        (t (%equal-hash object depth))))
+
+(defun %sxhash (object) (logand (%similar-hash object 4) 4611686018427387903))
