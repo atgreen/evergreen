@@ -1522,7 +1522,8 @@
 
 (defun %make-broadcast-stream (&rest streams)
   (dolist (output streams)
-    (unless (output-stream-p output) (error 'stream-error :stream output)))
+    (unless (output-stream-p output)
+      (error 'type-error :datum output :expected-type '(and stream (satisfies output-stream-p)))))
   (%join-outputs (copy-list streams)))
 
 (defun %advance-input (stream)
@@ -1534,7 +1535,11 @@
 
 ;;; Input operations on an echo stream copy what they read to its output.
 (defstruct (%echo-stream (:constructor %pair-echo (input-stream output-stream)) (:copier nil))
-  input-stream output-stream closed)
+  input-stream output-stream closed unread)
+
+(defun %echo-replay (stream unread)
+  (prog1 (%echo-stream-unread stream)
+    (setf (%echo-stream-unread stream) unread)))
 
 (defstruct (%synonym-stream (:constructor %alias-stream (symbol)) (:copier nil))
   symbol closed)
@@ -1596,8 +1601,10 @@
 (defun %output-stream-p (stream) (not (null (%stream-endpoint stream nil t))))
 
 (defun %make-two-way-stream (input output)
-  (unless (%input-stream-p input) (error 'stream-error :stream input))
-  (unless (%output-stream-p output) (error 'stream-error :stream output))
+  (unless (%input-stream-p input)
+    (error 'type-error :datum input :expected-type '(and stream (satisfies input-stream-p))))
+  (unless (%output-stream-p output)
+    (error 'type-error :datum output :expected-type '(and stream (satisfies output-stream-p))))
   (%pair-streams input output))
 
 (defun %make-echo-stream (input output)

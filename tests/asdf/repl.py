@@ -223,6 +223,13 @@ with tempfile.TemporaryDirectory() as directory:
     assert run('(load "situations.fasl")\n(legacy-result)\n') == ["T", "(42 NIL T)"]
     assert run('(eval-when (eval) 17)\n') == ["17"]
 
+    # EGCL specializes NIL vectors, including empty string stream results.
+    assert run("""(let ((s (make-string-output-stream :element-type nil)))
+  (list (stream-element-type s) (array-element-type (get-output-stream-string s))
+        (handler-case (write-char #\\a s) (type-error () :rejected))
+        (handler-case (write-string "abc" s) (type-error () :rejected))))
+""") == ["(NIL NIL :REJECTED :REJECTED)"]
+
     (work / "docs.lisp").write_text("""
 (defvar *doc-var* 1 "var")
 (defparameter *doc-param* 2 "param")

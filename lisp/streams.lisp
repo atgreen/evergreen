@@ -25,7 +25,13 @@
   (case element-type
     ((character extended-char) (%open-buffered))
     ((base-char standard-char) (%open-base-buffered))
-    (otherwise (error 'type-error :datum element-type :expected-type '(member character base-char standard-char extended-char)))))
+    ((nil) (%open nil :empty))
+    (otherwise (error 'type-error :datum element-type :expected-type '(member character base-char standard-char extended-char nil)))))
+
+(defun %string-output-position (stream)
+  (when (%output-closed stream) (error 'stream-error :stream stream))
+  (let ((target (%output-target stream)))
+    (if target (length target) (+ (%output-size stream) (%output-cursor stream)))))
 
 (defun %base-output-p (stream)
   (and (%output-p stream) (%output-base stream)))
@@ -37,7 +43,7 @@
 
 (defun %open-on-string (target &key (element-type 'character))
   (%require (and (stringp target) (array-has-fill-pointer-p target)
-                 (member element-type '(character base-char standard-char extended-char))))
+                 (member element-type '(character base-char standard-char extended-char nil))))
   (%open target (eq (array-element-type target) 'base-char)))
 
 (defun %close-output (stream)
@@ -141,6 +147,8 @@
             (t (dolist (stream (broadcast-stream-streams destination)) (%send stream text))))
       (return-from %send nil)))
   (when (%output-closed destination) (error 'stream-error :stream destination))
+  (when (and (eq (%output-base destination) :empty) (plusp (length text)))
+    (error 'type-error :datum (char text 0) :expected-type nil))
   ;; A long chunk can be retained until GET-OUTPUT-STREAM-STRING.
   ;; Check its width at the write, before publishing any chunk.
   (when (and (%output-base destination) (not (typep text 'base-string)))
@@ -215,6 +223,8 @@
 
 (defun %get-output-stream-string (stream)
   (%require (null (%output-target stream)))
+  (when (eq (%output-base stream) :empty)
+    (return-from %get-output-stream-string (make-string 0 :element-type nil)))
   (let* ((used (%output-cursor stream)) (buffer (%output-buffer stream))
          (chunks (%output-chunks stream)))
     ;; A single buffer belongs exclusively to the stream until detached.
@@ -245,6 +255,8 @@
     ;; A separately copied string would also end the current character run.
     (when (and (%output-p stream) (null (%output-target stream))
                (plusp n) (<= n 1024))
+      (when (eq (%output-base stream) :empty)
+        (error 'type-error :datum (char string start) :expected-type nil))
       (let ((pos (%output-cursor stream)))
         (when (> (+ pos n) (%output-capacity stream))
           (%grow-buffer stream n)
@@ -286,6 +298,8 @@
   (if (and (%output-p stream) (null (%output-target stream))
            (characterp ch))
       (let ((pos (%output-cursor stream)))
+        (when (eq (%output-base stream) :empty)
+          (error 'type-error :datum ch :expected-type nil))
         (when (eq pos (%output-capacity stream))
           (%grow-buffer stream 1)
           (setf pos 0))
@@ -302,7 +316,8 @@
   (let ((target (if (%output-p stream) stream (%stream-endpoint stream nil))))
     (when (and (not (%output-p target)) (%gray-stream-p target))
       (%gray :write-sequence target seq start (or end (length seq)))
-      (return-from %write-sequence seq)))
+      (return-from %write-sequence seq))
+    (setf stream target))
   (let ((limit (or end (length seq))))
     (%require (and (integerp start) (integerp limit) (<= 0 start)
                    (<= start limit) (<= limit (length seq))))

@@ -227,10 +227,11 @@
                   (intern "%SIGNAL-RUNTIME-ERROR" conditions)
                   (intern "%INSTANCE-P" mop) (intern "%STRUCTURE-LINEAGE" mop)) packages)
     (import (list (intern "%STREAM-ENDPOINT" packages) (intern "%CLOSE-WRAPPER" packages)
+                  (intern "%USER-TERMINATOR-P" packages) (intern "%ECHO-REPLAY" packages)
                   (intern "%ADVANCE-INPUT" packages) (intern "%PHYSICAL-FILENAME" packages) (intern "%EMBEDDED-ENTRY" packages)) inputs)
     (import (list (intern "%INPUT-P" inputs) (intern "%SEND-FILE" inputs) (intern "%INPUT-BINARY" inputs) (intern "%INPUT-MID-LINE" inputs)) streams)
     (import (intern "%STREAM-ENDPOINT" packages) streams)
-    (import (intern "%BASE-OUTPUT-P" streams) inputs)
+    (import (list (intern "%BASE-OUTPUT-P" streams) (intern "%STRING-OUTPUT-POSITION" streams)) inputs)
     ;; Arrays of rank other than one belong to the vector library.
     (import (list (intern "%ARRAY-P" library) (intern "%MD-TYPEP" library)) mop)
     (import (intern "%ARRAY-P" library) packages)
