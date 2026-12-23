@@ -4,328 +4,208 @@
 
 # Evergreen Common Lisp (EGCL)
 
-**Evergreen Common Lisp** is an experimental native Common Lisp implementation
-with a compiler written in Lisp and a runtime written in Rust. On x86-64 Linux,
-EGCL can rebuild its own T1 compiler. One executable includes the compiler,
-REPL, ASDF and UIOP.
+Evergreen Common Lisp is an experimental native implementation of ANSI
+Common Lisp. Its compiler is written in Lisp and its runtime in Rust. One
+executable holds the compiler, the REPL, ASDF and UIOP, and needs no
+separate core file.
 
-The `main` branch now develops EGCL 0.1.0. The previous implementation
-is preserved on [`legacy`](https://github.com/atgreen/evergreen/tree/legacy).
-For the last published release of that implementation, see
-[Evergreen 0.0.11](https://github.com/atgreen/evergreen/releases/tag/v0.0.11).
-The [`egcl` branch](https://github.com/atgreen/evergreen/tree/egcl)
-contains the development history leading up to the transition.
+EGCL compiles every function to machine code. New code starts in T1, a
+fast template compiler. Hot functions move to T2, an optimizing SSA
+compiler that specializes on the types and calls it sees at run time. A
+failed guard drops back to T1 with the same Lisp values. Both tiers use
+one calling convention, so there is no bytecode interpreter between
+them. Lisp threads run in parallel on one heap, and the default
+collector is generational and moving. On x86-64 Linux, EGCL rebuilds its
+own T1 compiler without SBCL.
 
-Both compiler tiers generate native code and use the same calling convention.
-A call between tiers needs no bytecode interpreter.
+EGCL is distributed under the GPL, version 3 or later, with the Classpath
+Exception. It is built with AI assistance, and comes with no warranty.
 
 > [!WARNING]
-> EGCL is under development. ANSI Common Lisp coverage is incomplete, existing
-> libraries may need changes, and performance varies by workload. Use trusted
-> source, images and FASLs. See [Authorship & governance](#authorship--governance)
-> for how the project uses AI.
+> EGCL is under development. ANSI Common Lisp coverage is incomplete,
+> existing libraries may need changes, and performance varies by
+> workload. Use trusted source, images and FASLs. See
+> [Authorship & governance](#authorship--governance).
 
-[Try it](#try-it) · [Documentation](#documentation) ·
-[Report a bug](https://github.com/atgreen/evergreen/issues)
+[Getting EGCL](#getting-egcl) · [Using EGCL](#using-egcl) ·
+[Manual](docs/manual.md) · [Report a bug](https://github.com/atgreen/evergreen/issues)
 
-## Try it
+The `main` branch develops EGCL 0.1.0. The previous implementation is on
+[`legacy`](https://github.com/atgreen/evergreen/tree/legacy), and its last
+release is [Evergreen 0.0.11](https://github.com/atgreen/evergreen/releases/tag/v0.0.11).
+The [`egcl` branch](https://github.com/atgreen/evergreen/tree/egcl) holds
+the history that led to the change.
 
-### Build from source on x86-64 Linux
+## Getting EGCL
 
-Install Git, GNU Make, Bash, a C compiler and linker, a Rust toolchain with
-Cargo and Rust 2024 support, and SBCL for the initial bootstrap.
-
-Run `make` to build EGCL with ASDF and UIOP. The build runs Cargo offline,
-so fetch the locked dependencies before the first build.
+There is no 0.1.0 release yet. Build it from source on x86-64 Linux.
+Install Git, GNU Make, Bash, a C compiler and linker, Rust 2024 with
+Cargo, and SBCL for the first bootstrap. The build runs Cargo offline,
+so fetch the locked dependencies first:
 
 ```sh
 git clone https://github.com/atgreen/evergreen.git
 cd evergreen
 cargo fetch --locked
 make
-target/release/egcl --version
 echo '(+ 40 2)' | target/release/egcl
 ```
 
-The last command prints `42`. Copy `target/release/egcl` anywhere on a
-compatible system. The bundled session needs no source tree, separate core
-file or SBCL. After editing the source, run `make` again to rebuild.
+The last command prints `42`. `target/release/egcl` is the only file
+you need. Copy it anywhere on a compatible system. See
+[Building](#building) for the other builds.
 
-### Choose a build on x86-64 Linux
+## Using EGCL
 
-| Command | Code bundled in `target/release/egcl` |
+```
+egcl [--noinform] [--no-init] [--no-sysinit] [--no-userinit] [--sysinit FILE] [--userinit FILE]
+egcl [--no-init] {--load FILE | --eval FORM | -e FORM} ...
+egcl --image APPLICATION [-- ARGUMENT ...]
+egcl --version
+```
+
+With no arguments, `egcl` runs the REPL. It loads `/etc/egclrc` and then
+`~/.egclrc` first. Exit with `(exit)`, `:quit` or Ctrl-D.
+
+| Option | Meaning |
 |---|---|
-| `make` | T1 with automatic T2 promotion of hot REPL and FASL functions |
-| `make profile` | Instrument the saved image for explicit promotion and profiling experiments |
-| `make release` | All linked Lisp definitions compiled ahead of time with T2 |
-| `make packages` | Release build for the DEB, plus the source RPM |
+| `--load FILE` | Load Lisp source or a FASL. |
+| `--eval FORM`, `-e FORM` | Evaluate `FORM` and print its values. |
+| `--image FILE` | Run a saved image. |
+| `--noinform` | Do not print the banner. |
+| `--no-init`, `--no-sysinit`, `--no-userinit` | Do not load the init files. |
+| `--sysinit FILE`, `--userinit FILE` | Load `FILE` in place of an init file. |
+| `--help`, `--version` | Print usage or the version and exit. |
 
-The release builder optimizes the resident compiler, libraries, ASDF,
-UIOP and REPL before saving the image. It uses no speculative type
-assumptions. A failed T2 compilation stops the build. New REPL
-definitions and later COMPILE-FILE calls still start with T1.
-
-Each build replaces the same executable. Plain `make` keeps an up-to-date
-binary. Use `make -B build` to force a return to the development build.
-To check a release build, evaluate
-`(egcl-ext:function-tier 'asdf:asdf-version)`. It returns `2`.
-
-### Run your first Lisp function
-
-Run `make repl` from the checkout to build if needed and start the REPL.
-You can also run `target/release/egcl` directly.
+`--load` and `--eval` run in order in one session, skip the init files
+and then exit. An unhandled error prints its message and exits with
+status `1`. See [Running EGCL](docs/manual.md#running-egcl) for details.
+The other options in `egcl --help` are for compiler development. The
+[compiler preview](docs/preview.md) describes them.
 
 ```lisp
 CL-USER> (defun bump (x) (+ x 1))
 BUMP
-CL-USER> (bump 41)
-42
-CL-USER> (asdf:asdf-version)
-"3.3.7"
+CL-USER> (dotimes (i 20000) (bump i))
+NIL
+CL-USER> (egcl-ext:function-tier 'bump)
+2
+CL-USER> (egcl-ext:explain-optimization 'bump)
+(:TIER 2 :INVOCATIONS 20000 :CODE-BYTES 253 :REASON :OPTIMIZED :ARITY (1 . 1))
 ```
 
-Exit with `(exit)`, `:quit` or Ctrl-D. To run a file, use
-`target/release/egcl --load hello.lisp`.
+Promotion happens in a background compiler thread between inputs. If
+the tier is still 1, ask again. `EGCL_AUTO_T2=0` turns promotion off.
+`(disassemble 'bump)` shows the code that calls run now.
 
-The [EGCL manual](docs/manual.md) explains the rest: scripts and init
-files, libraries with ASDF and ocicl, the debugger, profiling, threads,
-sockets, processes, the FFI and saving executables.
-
-## What you can explore
-
-- **Native compilation.** T1 translates Lisp to machine code using templates.
-  The default Linux x86-64 REPL starts named functions in T1 and
-  promotes hot functions to T2 in the background. T2 uses SSA and
-  runtime observations to specialize supported functions. A guard checks an
-  assumption such as “both arguments are small integers.” If it fails,
-  deoptimization lets T1 resume with the original Lisp values.
-- **Profiling.** Ask `(egcl-ext:explain-optimization 'bump)` why a definition
-  stayed in T1. Inspect which classes reach generic functions, record events,
-  [sample Lisp call stacks](docs/runtime-tools.md#sample-lisp-call-stacks)
-  with EGCL-PROFILE or [profile native Lisp code with Linux perf](docs/runtime-tools.md#linux-perf).
-- **Application delivery.** [Carry files and shared libraries](docs/runtime-tools.md)
-  inside an executable. On Linux the loader can open embedded ELF libraries
-  from memory.
-- **Interoperability.** Use the optional [Java and Python bridges](docs/runtime-tools.md#optional-in-process-bridges).
-
-### Inspect optimized code
-
-The explicit compiler modes `--script` and `--tier T1 --eval` use SBCL at run time. On Linux x86-64,
-compare T1 with the general T2 compiler by selecting `--tier allocated`.
-This forces T2 to assign registers and emit native code without waiting
-for the loop to get hot.
-
-```sh
-target/release/egcl --tier T1 --disassemble --script tests/preview/sum.lisp
-target/release/egcl --tier allocated --disassemble --script tests/preview/sum.lisp
-```
-
-Disassembly prints the entry without running it. To sum the integers from
-0 through 99, run the program with an argument. Both tiers return `4950`.
-
-```sh
-target/release/egcl --tier T1 --script tests/preview/sum.lisp 100
-target/release/egcl --tier allocated --script tests/preview/sum.lisp 100
-```
-
-For comparison, `--tier T2` still selects the older optimizer for user
-functions. Both forced modes fail if they encounter unsupported code.
-See the [compiler guide](docs/preview.md) for the differences.
-
-### Automatic promotion
-
-On x86-64 Linux the normal REPL starts named functions in T1. At input
-boundaries it checks recent calls and loop activity, starts a compiler
-thread on demand and installs completed T2 code for subsequent calls.
-The first long-running input can finish entirely in T1. For example,
-enter each form separately and repeat the last query if the worker
-is still compiling.
+`egcl-ext:save-lisp-and-die` makes a standalone program that needs no
+source, SBCL or EGCL installation:
 
 ```lisp
-(defun bump (x) (+ x 1))
-(dotimes (i 20000) (bump i))
-(egcl-ext:explain-optimization 'bump)
+(defun main () (write-line "Hello, world!"))
+(egcl-ext:save-lisp-and-die "hello" :executable t :application t :toplevel #'main)
 ```
 
-Use `EGCL_AUTO_T2=0` to disable promotion. The default worker keeps a
-second compiler image in memory after the first job. See the
-[selection rules](docs/tiering.md#default-repl-promotion) for details.
+`egcl-ext:embed-file` and `egcl-ffi:embed-foreign-library` carry files
+and shared libraries inside the executable. See
+[Delivering programs](docs/manual.md#delivering-programs).
 
-### Profiling the saved image
+## Beyond ANSI
 
-The [instrumented REPL](docs/tiering.md#automatic-promotion-in-the-saved-repl)
-counts calls and loop iterations. A background thread waits until work
-arrives before loading its own compiler image. The REPL installs optimized
-code between inputs in background mode. To prewarm the worker, set
-`EGCL_WORKER_START=eager`. See [worker startup](docs/tiering.md#worker-startup-on-linux-x86-64-eg2-xa8m)
-for the tradeoffs.
+The [manual](docs/manual.md) shows how to use the extensions, and
+[ANSI conformance](docs/ansi.md) lists the known gaps. These packages are
+built in:
 
-```sh
-make profile
-EGCL_AUTO_T2=background target/release/egcl
-```
+- `EGCL-EXT`: saving images and executables, embedded files; the
+  environment, the current directory and running programs; GC control,
+  finalizers and weak hash tables; `CAS` and atomic counters; tiering,
+  profiling and event diagnostics; backtraces and debugger hooks; OS
+  random bytes.
+- `EGCL-THREAD`: native threads, mutexes, condition variables,
+  semaphores and interrupts, with the names of SBCL's `SB-THREAD`.
+- `EGCL-CONCURRENCY`: mailboxes, queues, gates and semaphores, like
+  `SB-CONCURRENCY`.
+- `EGCL-FIBER`: fibers and scheduler groups.
+- `EGCL-PROFILE`: a [statistical profiler](docs/runtime-tools.md#sample-lisp-call-stacks)
+  with flat and graph reports and Speedscope output. Lisp functions
+  also show up in [Linux perf](docs/runtime-tools.md#linux-perf).
+- `EGCL-MOP`: the metaobject protocol, as closer-mop expects it.
+- `EGCL-GRAY-STREAMS`: Gray streams.
+- `EGCL-FFI`: [calls into C](docs/ffi.md), foreign memory and shared
+  libraries. A pinned CFFI fork loads on it. Callbacks are not
+  supported yet.
+- `EGCL-SOCKETS`: [TCP, UDP and name lookup](docs/sockets.md).
+- `EGCL-TERMINAL`: [raw mode, keys and window size](docs/terminal.md).
+- `EGCL-POSIX`, `EGCL-CLTL2`, `EGCL-MACROEXPAND-ALL`: system calls,
+  CLtL2 environments and code walking for library ports.
+- ASDF 3.3.7 and UIOP. Many libraries install with
+  [ocicl](https://github.com/ocicl/ocicl). Some need small ports, which
+  [ASDF compatibility](tests/asdf/README.md) lists.
 
-You can also run the [automatic promotion experiment](bench/arithmetic/README.md#automatic-entry-pilot)
-outside the REPL.
-The [early SBCL comparison](bench/early.md)
-covers selected kernels on one machine. See the [validation plan](docs/validation.md)
-for broader performance and FASL loading goals.
+**Timber** is the default collector. It is generational and pauses Lisp
+while it works. **Grove** (`EGCL_GC=grove`) is an experimental collector
+that marks older objects on a background thread. Both move objects and
+read the same images and FASLs. See [Timber and Grove](docs/concurrent-gc.md).
 
-The Ironclad port can use EGCL-EXT block operations for AES, GHASH, SHA-2
-and Keccak. The AES implementation uses secret-dependent table lookups.
-Avoid these primitives where timing or cache side channels are a concern.
+The Ironclad port uses EGCL-EXT block operations for AES, GHASH, SHA-2
+and Keccak. Its AES uses secret-dependent table lookups. Do not use it
+where timing or cache side channels matter.
 
-`(egcl-ext:os-random-bytes n)` returns a fresh `(unsigned-byte 8)` vector of
-`n` bytes from the operating system's cryptographic generator.
-`(egcl-ext:fill-random-bytes vector :start s :end e)` fills part of an
-existing one. `(make-random-state t)` seeds from the same source. The
-`*random-state*` a process starts with is the same in every run.
-
-## Garbage collection
-
-**Timber** is the default generational collector. It pauses Lisp during
-collection. **Grove** is an experimental Linux x86-64 collector that marks
-older objects on a background thread. Both move live objects during pauses.
-
-Run `EGCL_GC=grove target/release/egcl` to try Grove. Leave `EGCL_GC`
-unset or set it to `timber` for Timber. The choice applies at startup.
-Both collectors use the same saved images and FASLs.
-
-Use `(egcl-ext:gc :full t)` to request a full collection. Explicit
-`egcl-ext:gc` calls also run pending zero-argument callbacks registered
-with `egcl-ext:finalize`. Keep the watched object out of its callback's
-closure. Use `egcl-ext:cancel-finalization` to cancel registrations.
-
-`make-hash-table` accepts `:weakness` of `:key`, `:value` or
-`:key-and-value`. Inspect it with `egcl-ext:hash-table-weakness`.
-An entry disappears from lookup when a weak slot dies. Counting,
-enumeration and growth reclaim its storage. A strong partner that points
-back to the weak object can keep it alive. Weak associations and finalizer
-registrations are local to the running heap, including when `:dont-save`
-is omitted.
-
-## Platform support
+## Platforms
 
 Linux x86-64 is the development and self-hosting target. AArch64, s390x
-and ppc64le have separate backends and tests. AArch64 and ppc64le have
-the baseline tier only. Cross-build and emulation results do not
-establish hardware performance or feature parity. See the
-[target guide](docs/targets.md) and [release milestones](docs/compiler.md#milestones-and-exit-criteria).
+and ppc64le have their own backends and are cross-built and tested under
+QEMU. AArch64 and ppc64le have T1 only. Emulation results say nothing
+about hardware performance or feature parity. See the
+[target guide](docs/targets.md).
+
+## Building
+
+| Command | Result in `target/release/egcl` |
+|---|---|
+| `make` | T1, with automatic T2 promotion of hot REPL and FASL code (the default) |
+| `make release` | The compiler, libraries, ASDF, UIOP and REPL compiled ahead of time with T2 |
+| `make profile` | An instrumented image for promotion and profiling experiments |
+| `make packages` | A release build packaged as a `.deb`, and a source RPM ([packaging](packaging/linux/README.md)) |
+| `make aarch64`, `make s390x`, `make ppc64le` | Cross-builds under `target/<triple>/release/egcl` (needs QEMU) |
+
+Each build replaces the same executable. `make -B build` returns to the
+default build. In a release build,
+`(egcl-ext:function-tier 'asdf:asdf-version)` returns `2`. Your own code
+still starts in T1. `make help` lists every target. The workspace
+version in [Cargo.toml](Cargo.toml) gives both `egcl --version` and
+`(lisp-implementation-version)`.
+
+The compiler is in `compiler/`, the Lisp library in `lisp/` and the
+runtime in `runtime/`. [Bootstrap](docs/bootstrap.md) explains how EGCL
+compiles and rebuilds itself without SBCL.
+
+## Testing
+
+`make test` runs the quick checks to run before a pull request, and
+`make lint` runs Clippy. `make test-all` runs every suite, including
+`test-threads`, `test-ffi`, `test-sockets`, `test-asdf` and
+`test-selfhost`. `tests/selfhost/rebuild.sh` checks that EGCL rebuilds
+its T1 compiler byte for byte.
+
+Run the [ANSI test suite](docs/ansi.md#how-conformance-is-checked) from
+a local checkout with `make test-ansi`.
+
+When you report a bug, include the version, OS, architecture, build
+command and a small Lisp program with the expected and actual results.
 
 ## Documentation
 
 | Start here | What it covers |
 | --- | --- |
 | [EGCL manual](docs/manual.md) | Running, developing, tuning and delivering programs |
-| [Compiler preview](docs/preview.md) | Commands, examples and current limits |
-| [ASDF compatibility](tests/asdf/README.md) | Source discovery, pinned ports and FASL tests |
+| [ANSI conformance](docs/ansi.md) | Implementation choices, known gaps and extensions |
+| [Compiler preview](docs/preview.md) | Compiler modes, examples and current limits |
 | [Runtime tools](docs/runtime-tools.md) | Diagnostics, profiling, embedded files and bridges |
-| [Bootstrap](docs/bootstrap.md) | Target symbols, macros and self-hosting |
-| [Compiler tiers](docs/tiering.md) and [register allocation](docs/register-allocation.md) | Inlining, deoptimization and on-stack replacement |
+| [Compiler tiers](docs/tiering.md) and [register allocation](docs/register-allocation.md) | Promotion, inlining, deoptimization and on-stack replacement |
 | [Object representation](docs/representation.md) and [Lisp ABI](docs/abi.md) | Tags, native calls and multiple values |
-| [Runtime design](docs/concurrency.md) and [FASLs](docs/fasl.md) | Moving GC, stacks, fibers and native files |
-| [Timber and Grove](docs/concurrent-gc.md) | Concurrent marking and selective evacuation on Linux x86-64 |
+| [Runtime design](docs/concurrency.md) and [FASLs](docs/fasl.md) | Moving GC, threads, fibers and native files |
 | [Conditions](docs/conditions.md) and [tooling](docs/tooling.md) | Error handling, debugging and native listings |
-| [Extensions](docs/extensions.md), [FFI](docs/ffi.md), [sockets](docs/sockets.md) and [terminal control](docs/terminal.md) | Compatibility plans and implementation boundaries |
-
-## Development
-
-The compiler lives in `compiler/`, the Lisp library in `lisp/`, and the Rust
-runtime in `runtime/`. `make` builds `target/release/egcl`, `make test` runs
-the quick checks before a pull request, and `make help` lists every target.
-The workspace version in [Cargo.toml](Cargo.toml) supplies both
-`egcl --version` and `(lisp-implementation-version)`.
-
-```sh
-cargo test --release --lib
-make test-asdf
-python3 tests/asdf/diagnostics.py
-tests/selfhost/rebuild.sh
-```
-
-When reporting a bug, include the version, OS, architecture, build command
-and a small Lisp program with expected and actual results.
-
-<details>
-<summary>Bootstrap walkthrough and additional validation commands</summary>
-
-### Compile a lambda without SBCL
-
-The `make` build above also creates `build/compiler.cold`. Give EGCL a new
-lambda using that image.
-
-```sh
-PATH=/nonexistent target/release/egcl --cold build/compiler.cold '(lambda (x) (+ x 1))' 41
-# 42
-target/release/egcl --cold build/compiler.cold '(lambda (x) (loop repeat 3 do (incf x) finally (return x)))' 3
-# 6
-target/release/egcl --cold-file build/compiler.cold tests/selfhost/cold-unit.lisp 39
-# 42
-# 40
-```
-
-Only load trusted images and source. Both execute native code.
-This first [cold compiler](docs/bootstrap.md#cold-lambda-compiler)
-accepts a standalone lambda or a file defining MAIN, with numeric
-command-line arguments. File mode supports direct calls within the
-unit, compile-time helpers, macros, structures, closures and load actions.
-It can rebuild the x86-64 T1 emitter from the generated ABI constants,
-`compiler/core.lisp` and `compiler/template.lisp`. The cold test compares
-the resulting increment object byte for byte with SBCL's reference.
-The compiler can rebuild itself from the combined Lisp source. Use
-fresh output paths. Only the first command below requires SBCL.
-
-```sh
-compiler/bootstrap/build-cold.sh build/cross.cold build/compiler.lisp
-PATH=/nonexistent target/release/egcl --rebuild-cold build/cross.cold build/compiler.lisp build/self.cold
-PATH=/nonexistent target/release/egcl --cold build/self.cold '(lambda (x) (+ x 1))' 41
-# 42
-```
-
-`tests/selfhost/rebuild.sh` compares the SBCL-built image with two
-successive EGCL builds byte for byte and boots each to compile fresh
-source. This checkpoint covers x86-64 Linux and the T1 compiler.
-T2 and arbitrary Lisp libraries remain outside it.
-
-### Check the native baseline
-
-Run `tests/baseline.sh` on Linux x86-64 with Rust and Cargo, SBCL,
-Python 3, Clang, GCC, GNU binutils, GDB and llvm-dwarfdump. It builds
-and exercises native calls, moving collection, special bindings,
-non-local exits and a fixed-frame recovery probe. The probe switches
-between independently emitted loops while preserving pending operands
-and multiple values. Automatic promotion is still under development.
-
-The script also runs each synthetic call path, verifies 10,000 freshly
-emitted functions and summarizes the recorded measurements. For new
-timing evidence follow the [native call](bench/calls/README.md) and
-[template emission](bench/templates/README.md) protocols separately.
-
-### Run the controls
-
-```sh
-# Rust, SBCL and Clang on Linux x86-64
-cargo test --offline
-tests/bootstrap/run.sh
-tests/selfhost/run.sh
-tests/selfhost/cold.sh
-# Optional second host, requires ../miser
-tests/bootstrap/miser.sh
-python3 bench/layout/check.py
-sbcl --noinform --script tests/float.lisp
-sbcl --noinform --script tests/abi.lisp
-sbcl --noinform --script tests/tiering.lisp
-tests/targets/run.sh
-tests/platform/run.sh
-python3 tests/ffi/check.py
-sbcl --noinform --script bench/named.lisp
-sbcl --noinform --script bench/thesis.lisp
-bd ready
-```
-
-The Lisp programs test reference behavior under SBCL. The assembly probes test candidate conventions on static binaries. Neither demonstrates EGCL throughput or tier transitions.
-
-</details>
 
 ## Authorship & governance
 
