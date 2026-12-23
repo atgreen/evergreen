@@ -97,6 +97,7 @@
     (unless entry
       (setf entry (%assoc-scan (lambda (s) (%string-equal s text)) (%char-aliases) nil t nil)))
     (cond (entry (code-char (car entry)))
+          ((zerop (length text)) nil)
           ;; U+XXXX and UXXXX spell a code point in hexadecimal.
           ((and (> (length text) 1) (%char-equal (char text 0) #\U))
            (let* ((start (if (eq (char text 1) #\+) 2 1))
@@ -109,7 +110,8 @@
   (let ((c1 (position text *c1-names* :test (lambda (a b) (and b (%string-equal a b))))))
     (if c1
         (code-char (+ 128 c1))
-        (let ((code (egcl-prim:foreign-operation 21 1 text)))
+        ;; The Unicode helper reads a contiguous payload.
+        (let ((code (egcl-prim:foreign-operation 21 1 (coerce text 'simple-string))))
           (if code (code-char code) nil)))))
 
 (defun %parse-hex (text start)

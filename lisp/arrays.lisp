@@ -350,8 +350,9 @@
           (old (if (%array-has-fill-pointer-p array) (array-total-size array) (length array))))
       (if contents-p
           (%initialize storage initial-contents)
-          (dotimes (i (if (%below old size) old size))
-            (setf (aref storage i) (aref array i))))
+          (when type
+            (dotimes (i (if (%below old size) old size))
+              (setf (aref storage i) (aref array i)))))
       (if adjustable
           (progn
             (setf (%vector-storage array) storage (%vector-capacity array) size

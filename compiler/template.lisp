@@ -446,7 +446,17 @@
                        (reference c 0 miss))
         (:character (check-rax-tag c +character-tag+ miss))
         (:string (unwrap-vector c) (check-simple-string c miss))
-        (:simple-string (check-simple-string c miss))
+        (:simple-string
+         ;; Only a simple NIL vector has a zero adjustable flag.
+         (let ((descriptor (fresh-label)))
+           (check-simple-string c descriptor)
+           (octets c #xe9) (reference c 0 hit)
+           (mark-label c descriptor)
+           (check-rax-tag c +instance-tag+ miss)
+           (octets c #x83 #x78 (- 256 +instance-tag+) +adjustable-vector-layout+ #x0f #x85)
+           (reference c 0 miss)
+           (octets c #x48 #x83 #x78 (- 24 +instance-tag+) 0 #x0f #x85)
+           (reference c 0 miss)))
         ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector :u16-vector :double-vector)
          (when (member kind '(:bit-vector :u16-vector :double-vector)) (unwrap-vector c))
          (when (eq kind :symbol) (if-nil hit))

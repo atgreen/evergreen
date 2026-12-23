@@ -819,7 +819,18 @@
                        (s390-branch c 7 miss))
         (:octet-vector (s390-check-octet-vector c miss))
         (:string (s390-unwrap-vector c) (s390-check-simple-string c miss))
-        (:simple-string (s390-check-simple-string c miss))
+        (:simple-string
+         ;; Only a simple NIL vector has a zero adjustable flag.
+         (let ((descriptor (gensym)))
+           (s390-check-simple-string c descriptor)
+           (s390-branch c 15 hit)
+           (mark-label c descriptor)
+           (s390-check-tag c +instance-tag+ miss)
+           (s390-layout c 2 +instance-tag+)
+           (s390-ril c #xc2f 8 +adjustable-vector-layout+)
+           (s390-branch c 7 miss)
+           (s390-sil c #xe558 (- 24 +instance-tag+) 2 0)
+           (s390-branch c 7 miss)))
         ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector
           :u16-vector :double-vector)
          (when (member kind '(:bit-vector :u16-vector :double-vector)) (s390-unwrap-vector c))

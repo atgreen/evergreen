@@ -954,7 +954,19 @@
                        (a64-branch c :ne miss))
         (:octet-vector (a64-check-octet-vector c miss))
         (:string (a64-unwrap-vector c) (a64-check-simple-string c miss))
-        (:simple-string (a64-check-simple-string c miss))
+        (:simple-string
+         ;; Only a simple NIL vector has a zero adjustable flag.
+         (let ((descriptor (gensym)))
+           (a64-check-simple-string c descriptor)
+           (a64-branch c :al hit)
+           (mark-label c descriptor)
+           (a64-check-tag c +instance-tag+ miss)
+           (a64-layout c 0 +instance-tag+)
+           (a64-cmp-w-imm c 9 +adjustable-vector-layout+)
+           (a64-branch c :ne miss)
+           (a64-ldr c 9 0 (- 24 +instance-tag+))
+           (a64-cmp-imm c 9 0)
+           (a64-branch c :ne miss)))
         ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector
           :u16-vector :double-vector)
          (when (member kind '(:bit-vector :u16-vector :double-vector)) (a64-unwrap-vector c))

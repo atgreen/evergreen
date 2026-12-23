@@ -18,3 +18,11 @@
   (mapcar (lambda (spec) (matches-array-type m spec))
           '((array (unsigned-byte 8) 2) (array (unsigned-byte 16) 2)
             (array * (* 3)) (array * (2 *)) (array * 1) (array * nil))))
+
+(let ((v (make-array 17 :element-type nil)))
+  (list (length v) (array-element-type v) (simple-vector-p v)
+        (typep v '(simple-array nil (17))) (typep v '(vector character))
+        (adjustable-array-p v) (array-has-fill-pointer-p v) (array-displacement v)))
+(let ((v (concatenate '(array nil (*)))))
+  (list (length v) (array-element-type v) (typep v '(vector nil))))
+(list (subtypep '(array nil) '(array t)) (subtypep '(array t) '(array nil)))

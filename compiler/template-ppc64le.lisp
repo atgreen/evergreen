@@ -853,7 +853,19 @@
                        (ppc-branch c :ne miss))
         (:octet-vector (ppc-check-octet-vector c miss))
         (:string (ppc-unwrap-vector c) (ppc-check-simple-string c miss))
-        (:simple-string (ppc-check-simple-string c miss))
+        (:simple-string
+         ;; Only a simple NIL vector has a zero adjustable flag.
+         (let ((descriptor (gensym)))
+           (ppc-check-simple-string c descriptor)
+           (ppc-branch c :al hit)
+           (mark-label c descriptor)
+           (ppc-check-tag c +instance-tag+ miss)
+           (ppc-layout c 3 +instance-tag+)
+           (ppc-cmpl-w-imm c 12 +adjustable-vector-layout+)
+           (ppc-branch c :ne miss)
+           (ppc-ld c 12 3 (- 24 +instance-tag+))
+           (ppc-cmp-imm c 12 0)
+           (ppc-branch c :ne miss)))
         ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector
           :u16-vector :double-vector)
          (when (member kind '(:bit-vector :u16-vector :double-vector)) (ppc-unwrap-vector c))
