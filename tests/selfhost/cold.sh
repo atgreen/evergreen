@@ -52,7 +52,14 @@ for probe in early-generic shared-reader modules package-order; do
     env -i PATH=/nonexistent "$bin" --cold-file "$out/image" "tests/selfhost/$probe.lisp" |
         diff -u "$out/$probe.expected" -
 done
-for probe in initialize generic-keys format-case fresh-line substitute-if trim clear-cache unbind-helper unbind-runtime redefine putf instance-bindings shared-slots change-class class-types compile-path stable-sort wild-paths funcall-entry expt-radix bit-flags numeric-helpers list-helpers predicate-functions format-lists; do
+# CLHS 7.1.4 applies initforms to unbound shared slots too. After
+# SLOT-MAKUNBOUND, MAKE-INSTANCE must run STATE's initform a second
+# time. SBCL's optimized constructor leaves that slot unbound.
+printf '%s\n' 1 1 4 10 20 5 NIL 7 NIL T 2 10 >"$out/shared-slots.expected"
+"$bin" --script tests/selfhost/shared-slots.lisp | diff -u "$out/shared-slots.expected" -
+env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/shared-slots.lisp |
+    diff -u "$out/shared-slots.expected" -
+for probe in initialize generic-keys format-case fresh-line substitute-if trim clear-cache unbind-helper unbind-runtime redefine putf instance-bindings change-class class-types compile-path stable-sort wild-paths funcall-entry expt-radix bit-flags numeric-helpers list-helpers predicate-functions format-lists; do
     source="tests/selfhost/$probe.lisp"
     sbcl --noinform --no-sysinit --no-userinit --non-interactive --load "$source" \
         --eval '(dolist (x (multiple-value-list (main))) (write x :pretty nil) (terpri))' >"$out/$probe.expected"
