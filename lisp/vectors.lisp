@@ -333,6 +333,11 @@
     (%require (or (eq wanted actual)
                   (and (consp actual) (consp wanted)
                        (eql (second wanted) (second actual)))))
+    ;; Native indexing follows vector headers, never the multidimensional
+    ;; parent. Give its first view a stable header that ADJUST-ARRAY can
+    ;; update. Parents without views keep their direct storage.
+    (when (and md (%md-adjustable base) (not (%vector-p storage)))
+      (setf storage (%wrap storage nil t) (%md-storage base) storage))
     (%make storage (when fill (if (eq fill t) size (%checked-fill size fill)))
            (if md (cons flag base) flag) size offset)))
 
