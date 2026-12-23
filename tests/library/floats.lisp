@@ -81,3 +81,10 @@
 (mapcar (lambda (x) (list (float-sign (- x)) (float-sign (+ x)) (float-sign (apply #'- (list x))) (float-sign (apply #'+ (list x))))) '(0.0 -0.0 0d0 -0d0))
 (list (float-sign (- 0 0.0)) (float-sign (+ 0 -0.0)) (float-sign (apply #'+ (list -0.0 -0.0))))
 (mapcar (lambda (z) (float-sign (imagpart (conjugate z)))) '(#c(1.0 0.0) #c(1.0 -0.0) #c(1d0 0d0) #c(1d0 -0d0)))
+;;; RATIONALIZE must not take a floating reciprocal of a subnormal.
+(mapcar (lambda (x) (= (float (rationalize x) x) x))
+        (list least-positive-single-float least-negative-single-float
+              least-positive-double-float least-negative-double-float
+              least-positive-normalized-single-float least-positive-normalized-double-float
+              1.0d-300 -3.0e-35 1.0d100))
+(mapcar #'rationalize '(0.1 -0.1d0 0.33333334 0.6666666666666666d0 2.5 -3.25d0 0.125d0))

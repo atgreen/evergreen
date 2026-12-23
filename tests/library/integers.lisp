@@ -145,3 +145,20 @@
                        :displaced-to "x +710y" :displaced-index-offset 1)))
   (multiple-value-list (parse-integer s)))
 (loop for x in '(-4611686018427387904/3 -3/5 0 1/2 4611686018427387903/4611686018427387901) collect (list (numerator x) (denominator x) (* x 2) (/ x -3) (+ x 2/3) (< x 1/2)))
+
+;;; Even the constant BOOLE operations require both integer operands.
+(defun integer-datum-error-p (fn)
+  (handler-case (progn (funcall fn :bad) nil)
+    (type-error (c) (and (eq :bad (type-error-datum c))
+                         (not (typep :bad (type-error-expected-type c)))))))
+(mapcar #'integer-datum-error-p
+        (list #'oddp #'evenp (lambda (x) (lognand x -1)) (lambda (x) (logandc1 0 x))
+              (lambda (x) (logtest x -1)) (lambda (x) (logtest -1 x))
+              (lambda (x) (boole boole-set x 0)) (lambda (x) (boole boole-1 1 x))
+              #'make-random-state))
+(let ((index (1+ most-positive-fixnum)))
+  (mapcar (lambda (n) (logbitp index n)) (list 0 -1 (ash 1 90) (- (ash 1 90)))))
+(handler-case (eval '(-)) (program-error () :program-error))
+(every (lambda (s) (and (boundp s) (constantp s) (eql (symbol-value s) (eval s))))
+       '(boole-1 boole-clr boole-set boole-xor pi most-positive-fixnum short-float-epsilon
+         double-float-negative-epsilon least-positive-single-float char-code-limit))

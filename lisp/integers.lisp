@@ -133,6 +133,9 @@
 
 ;;; BOOLE operation codes match SBCL's BOOLE-CLR .. BOOLE-XOR values.
 (defun %boole (op a b)
+  ;; The constant and projection functions also require two integers.
+  (%bit-operand a)
+  (%bit-operand b)
   (cond ((eq op 0) 0)
         ((eq op 1) -1)
         ((eq op 2) a)
@@ -281,7 +284,8 @@
                        (if (and (boundp '*random-state*) (%random-state-p *random-state*))
                            (%entropy-state)
                            (%initial-state)))
-                      (t (%require (%random-state-p state)) (%random-state-words state))))
+                      ((%random-state-p state) (%random-state-words state))
+                      (t (error 'type-error :datum state :expected-type '(or (member nil t) random-state)))))
         (words (make-array 56)))
     (dotimes (i 56) (setf (aref words i) (aref source i)))
     (%wrap-random-state words)))

@@ -28,3 +28,4 @@
 (let ((a (make-hash-table)) (b (make-hash-table)) (outer (make-hash-table :test 'equalp))) (setf (gethash 1 a) "EGCL" (gethash 2 a) nil (gethash 2 b) nil (gethash 1 b) "egcl" (gethash a outer) 42) (list (equalp a b) (gethash b outer)))
 (let ((a (make-hash-table)) (b (make-hash-table))) (setf (gethash 1 a) nil (gethash 2 b) nil) (equalp a b))
 (equalp (make-hash-table :test 'eq) (make-hash-table :test 'eql))
+(mapcar #'upgraded-complex-part-type (list nil 'bignum 'float '(eql 4) '(eql 1d0) (class-of 1d0) (class-of 1)))

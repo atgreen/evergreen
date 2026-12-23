@@ -2991,7 +2991,10 @@ before that constant, which then reloads the literal itself.")
       ;; The packed path checks layout, range and accumulator on every chunk.
       (check suffix)
       (let* ((n (- (length ops) (length suffix)))
-             (read (take :aref)) (flag (third read)) (add (take :add)) (copy (take :copy))
+             (read (take :aref)) (flag (third read))
+             ;; A modifying place can save the delta before reading SUM.
+             (delta (and (eq (second (car tail)) :copy) (take :copy)))
+             (add (take :add)) (copy (take :copy))
              ;; The packed guard proves that every partial sum fits a
              ;; fixnum. Keep narrower assertions on the scalar path.
              (assertion (and (eq (second (car tail)) :symbol) tail))
@@ -3014,7 +3017,9 @@ before that constant, which then reloads the literal itself.")
           (check (and (eq (second head) :label) (eq (second (second loop-tail)) :poll)
                       (eq (second test) :exit-ge) (eql (third test) i)
                       (eq (fifth test) (third end)) (eq (third jump) (third head))
-                      (eql (fourth add) sum) (eql (fifth add) (third read))
+                      (eql (fourth add) sum) (eql (fifth add) (third (or delta read)))
+                      (or (not delta) (and (eql (fourth delta) flag)
+                                           (not (member (third delta) live))))
                       (eql (fourth copy) (third add))
                       (or (eq copy write) (eql (fourth write) (third copy)))
                       (eql (fourth one) 1) (eql (third advance) i)

@@ -48,7 +48,8 @@
          (,(intern "%INSTALL-ARITY-SIGNALLER" pkg))
          (if (,(intern "%READ-CELL" pkg) ',registry nil) nil
              (progn
-               (,store ,registry (,(intern "%LOAD" pkg) ',descriptors ',startup))
+               (,store ,registry (,(intern "%LOAD" pkg) ',descriptors ',startup
+                                  ',(standard-constant-bindings s)))
                (,store ,(standard-name s "*PACKAGE*")
                        (,(standard-name s "FIND-PACKAGE") ,current))
                (,store ,(standard-name s "*DEFAULT-PATHNAME-DEFAULTS*")

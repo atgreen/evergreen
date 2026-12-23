@@ -403,7 +403,8 @@
             (%install-homes (cdr row) (car row) homes))
           (setf (%registry-home-index registry) homes)))))
 
-(defun %load (descriptors &optional startup)
+(defun %load (descriptors &optional startup constants)
+  (dolist (binding constants) (%write-cell (car binding) (cdr binding)))
   (let ((table (make-hash-table :test 'equal :synchronized t)) (homes nil)
         (pending (make-hash-table :test 'equal :synchronized t)))
     (let ((packages nil) (docs (make-hash-table :test 'equal :synchronized t)))

@@ -743,12 +743,24 @@
                 (list (intern "%MAKE-SYNONYM-STREAM" (world-package-library w))
                       (list 'quote (standard-name s "*TERMINAL-IO*")))))))
 
+;;; Keep the target symbol values in sync with the compiler's constants.
+;;; Sort by name so the image does not depend on hash table traversal.
+(defun standard-constant-bindings (s)
+  (let ((names nil) (constants (session-constants s)))
+    (maphash (lambda (name value)
+               (declare (ignore value))
+               (when (equal (symbol-home (session-world s) name) "COMMON-LISP")
+                 (push name names)))
+             constants)
+    (loop for name in (sort names #'string< :key #'symbol-name)
+          collect (cons name (gethash name constants)))))
+
 (defun package-entry (s entry descriptors current initializers)
   (let* ((pkg (world-package-library (session-world s)))
          (run (intern "%RUN" pkg)) (registry (intern "*REGISTRY*" pkg)) (args (gensym)))
     (install-definition s
       `(,(standard-name s "DEFUN") ,run (&rest ,args)
-         (let ((,registry (,(intern "%LOAD" pkg) ',descriptors)))
+         (let ((,registry (,(intern "%LOAD" pkg) ',descriptors nil ',(standard-constant-bindings s))))
            (declare (special ,registry))
            (let* (,@(standard-stream-bindings s)
                  (,(standard-name s "*PACKAGE*") (,(standard-name s "FIND-PACKAGE") ,current))
