@@ -71,7 +71,8 @@
   ;; type definitions this global lookup does not already see.
   (declare (ignore environment))
   #+egcl (setf left (%expand-type left) right (%expand-type right))
-  (when (equal left right) (return-from %subtypep (values t t)))
+  ;; Compound types may contain EQL objects that are EQUAL but distinct.
+  (when (eq left right) (return-from %subtypep (values t t)))
   ;; The type algebra in types.lisp, when this image has it.
   (when (fboundp '%ctype-subtypep)
     (multiple-value-bind (hit known) (funcall '%ctype-subtypep left right)

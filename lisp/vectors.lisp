@@ -149,7 +149,7 @@
   (declare (ignore environment))
   ;; NIL is its own upgraded type: no object is of type NIL.
   (cond ((null type) nil)
-        ((eq type 'double-float) 'double-float)
+        ((or (eq type 'double-float) (eq type 'long-float)) 'double-float)
         ((%character-type-p type) 'character)
         ((eql (%storage-width type) 1) 'bit)
         ((eql (%storage-width type) 8) '(unsigned-byte 8))
@@ -201,7 +201,7 @@
            (when (and supplied (not (zerop size)))
              (error 'type-error :datum initial :expected-type nil))
            (%make "" nil 0 size nil))
-          ((eq type 'double-float)
+          ((or (eq type 'double-float) (eq type 'long-float))
            (make-array size :element-type 'double-float :initial-element (if supplied initial 0d0)))
           ((eql width 1)
            (make-array size :element-type 'bit :initial-element (if supplied initial 0)))
