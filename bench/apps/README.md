@@ -1,5 +1,53 @@
 # Application comparison with SBCL
 
+## Babel UTF-8 and UTF-16LE · 22 December 2026
+
+![Elapsed times for all 19 applications with updated Babel measurements](scoreboard-babel.svg)
+
+EGCL won all seven warmed Babel pairs. The median was **31.90 ms for
+EGCL and 63.45 ms for SBCL** (1.99×). Only Babel was remeasured for
+this chart. The other 18 rows come from the [SORT update](scoreboard-fixnum-sort.tsv).
+The combined chart puts EGCL ahead on 11 of 15 warm applications and
+2 of 3 cold builds. SBCL started faster.
+
+| Babel median | EGCL before | EGCL after | SBCL paired with after |
+|---|---:|---:|---:|
+| Elapsed | 113.42 ms | 31.90 ms | 63.45 ms |
+| Instructions | 1,765 M | 407 M | 712 M |
+| Branches | 522 M | 141 M | 147 M |
+| Allocated | 37.25 MB | 37.25 MB | 37.87 MB |
+
+T2 now checks flat vector layouts and cursor bounds before running the
+interior of a scan. It keeps both cursors unboxed, combines adjacent
+little-endian byte loads and checks for GC requests each iteration.
+Short tails and unsupported paths return to ordinary T2 code before any
+store from that iteration. All eight converters used the new loop.
+The [workload](workloads/babel/run.lisp) and Babel `75fc291` were unchanged.
+Each run checked both round trips and the 10,800,000-byte total.
+
+Both local bundles used base `aed811c2` with the SORT changes above
+the base. The updated bundle also included the scan optimization.
+The Linux x86-64 scoreboard ran on CPU 3 of an Intel Core Ultra 7 255H
+with SBCL 2.6.11, 64 warmups per process, alternating execution order
+and separate timing and counter passes. The harness discarded two
+unstable passes in each comparison when the T2 set changed. SBCL's
+earlier median was 55.37 ms. The final timing ranges were 28.39–35.35 ms
+for EGCL and 60.68–71.69 ms for SBCL.
+
+[Chart data](scoreboard-babel.tsv) · [Before and after trials](babel-scan-trials.csv)
+
+## Fixnum SORT update · 22 December 2026
+
+![Elapsed times for all 19 applications with updated SORT measurements](scoreboard-fixnum-sort.svg)
+
+EGCL led on **10 of 15 warm applications** and **2 of 3 cold builds**.
+SBCL started faster. The unchanged million-fixnum SORT workload took
+75.14 ms on EGCL and 356.62 ms on SBCL. Only SORT was remeasured,
+using ten fresh process pairs with 12 warmups per process. The other
+18 rows retain the three-trial medians from `e6641f56`.
+
+[Chart data](scoreboard-fixnum-sort.tsv) · [SORT measurements and method](../sort/README.md#million-fixnum-sort-22-december-2026)
+
 ## All 19 programs after the T2 allocator changes · 22 December 2026 · e6639c0f
 
 ![Warmed application speed, cold startup and compilation](scoreboard-e6639c0f.svg)

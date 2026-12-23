@@ -3,7 +3,7 @@
 
 ;; All offsets in bytes. Register numbers use instruction encoding order.
 ((object-magic #x31434745) (abi-version 1) (tag-version 7) (call-version 5) (map-version 1)
- (primitive-version 84) (primitive-invalid 0) (install-helper-miss 3)
+ (primitive-version 86) (primitive-invalid 0) (install-helper-miss 3)
  (linux-x64 1) (linux-arm64 2) (windows-x64 3) (linux-s390x 4) (linux-ppc64le 5)
  (word 8) (alignment 16) (tag-mask 15) (fixnum-mask 1)
  (list-tag 1) (callable-tag 3) (instance-tag 5) (heap-tag 7)
@@ -34,9 +34,9 @@
  ;; Chain starts with direct-mapped pairs of symbol index + 1 and global address.
  (global-read-slots 8) (global-read-stride 16) (global-read-address 8)
  ;; Each movable read entry holds a symbol and a local value or RESERVED-TAG.
- (chain-movable-reads 128) (movable-read-slots 32) (symbol-value-offset 32)
+ (chain-movable-reads 128) (movable-read-slots 256) (symbol-value-offset 32)
  ;; Shared atomic flag set before a bound symbol can become a keyword.
- (chain-keyword-adoption 640)
+ (chain-keyword-adoption 4224)
  (exec-control 160) (exec-chain 168) (exec-checkpoint 176)
  (exec-format 184) (exec-combine 216) (exec-pop-value 224) (exec-extend-values 232) (exec-pack 240) (exec-save-rest 248)
  (exec-instance 256) (exec-store-slot 264) (exec-vector 272)
@@ -48,7 +48,7 @@
  (ctrl-progv 15) (ctrl-end-progv 16) (ctrl-bind-symbol 17) (ctrl-progv-lists 18) (ctrl-try-rebind 19) (ctrl-bind-current 20)
  (ctrl-bind-symbols 21) (ctrl-unbind-specials 22) (progv-list-limit 32)
  (exec-slot-cards 416) (slot-card-shift 10) (slot-card-mask #xfffff)
- (exec-runtime-error 432) (exec-satb 424) (satb-limit 65536) (exec-peek-primary 440) (exec-fp-region 448) (exec-undefined-function 304) (exec-symbol-cell 312) (exec-install-code 320) (exec-process-env 328) (symbol-link-offset 8)
+ (exec-runtime-error 432) (exec-satb 424) (satb-limit 65536) (exec-peek-primary 440) (exec-controls 448) (exec-cons-start 632) (exec-exclude-char 640) (exec-string-copy 648) (exec-fp-region 656) (exec-undefined-function 304) (exec-symbol-cell 312) (exec-install-code 320) (exec-process-env 328) (symbol-link-offset 8)
  (callable-layout 1) (symbol-layout 2)
  (simple-vector-layout 3) (ratio-layout 4) (string-layout 5)
  (latin1-string-layout 6) (bmp-string-layout 7) (octet-vector-layout 8)

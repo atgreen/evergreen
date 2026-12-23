@@ -134,6 +134,8 @@ impl Identity {
 }
 
 pub struct ConsSpace {
+    rassoc_key: std::sync::atomic::AtomicUsize,
+    rassoc_ascii: u128,
     pub(crate) objects: objects::Objects,
     grove: Option<grove::Collector>,
     nil: Box<Pair>,
@@ -188,6 +190,8 @@ impl ConsSpace {
         let address = word(&nil);
         *nil = Pair(address, address);
         Self {
+            rassoc_key: Default::default(),
+            rassoc_ascii: 0,
             objects: objects::Objects::default(),
             grove: None,
             nil,
@@ -502,11 +506,47 @@ impl ConsSpace {
         self.store_old(v, cdr, new)
     }
 
+    // A negative test only. No pointers are followed on a hit.
+    // Admit only old conses so nursery writes need no extra barrier.
+    // All old stores, CAS and reclamation invalidate the unrooted key.
+    pub(crate) fn excludes_char(&mut self, list: usize, code: usize) -> bool {
+        if code >= 128 || list == 0 || list == self.nil() {
+            return false;
+        }
+        if self.rassoc_key.load(Ordering::Acquire) != list {
+            return self.fill_rassoc(list, code);
+        }
+        self.rassoc_ascii & (1 << code) == 0
+    }
+
+    #[inline(never)]
+    fn fill_rassoc(&mut self, list: usize, code: usize) -> bool {
+        let mut rest = list;
+        let mut chars = 0u128;
+        for _ in 0..32 {
+            let Some(i) = self.tenured(rest) else { return false };
+            let Pair(entry, next) = *self.old_pair(i);
+            let Some(j) = self.tenured(entry) else { return false };
+            let c = self.old_pair(j).1;
+            if c & TAG_MASK as usize == CHARACTER_TAG as usize && c >> 4 < 128 {
+                chars |= 1 << (c >> 4);
+            }
+            if next == self.nil() {
+                self.rassoc_ascii = chars;
+                self.rassoc_key.store(list, Ordering::Release);
+                return chars & (1 << code) == 0;
+            }
+            rest = next;
+        }
+        false
+    }
+
     #[inline(never)]
     fn store_old(&mut self, v: usize, cdr: bool, new: usize) -> bool {
         let Some(i) = self.tenured(v) else {
             return false;
         };
+        self.rassoc_key.store(0, Ordering::Release);
         let dirty = self.objects.marking || self.young_reference(new);
         let Pair(a, d) = *self.old_pair(i);
         self.objects.satb.record(if cdr { d } else { a });
@@ -546,6 +586,7 @@ impl ConsSpace {
         match atomic.compare_exchange(expected, new, Ordering::SeqCst, Ordering::SeqCst) {
             Ok(previous) => {
                 if let Some(i) = old {
+                    self.rassoc_key.store(0, Ordering::Release);
                     self.objects.satb.record(previous);
                     if young {
                         self.cards[i / PER_CARD].store(1, Ordering::Relaxed);
@@ -619,6 +660,7 @@ impl ConsSpace {
     }
 
     fn reclaim(&mut self, marks: grove::Marks, trace: bool) -> u128 {
+        self.rassoc_key.store(0, Ordering::Release);
         let grove::Marks { objects, marked } = marks;
         for card in &self.cards {
             card.store(0, Ordering::Relaxed);
@@ -952,6 +994,44 @@ impl Evacuation {
 #[cfg(test)]
 mod reservation_tests {
     use super::*;
+
+    #[test]
+    fn alist_rejection_tracks_mutation_and_reclamation() {
+        let mut heap = ConsSpace::program(128);
+        let ch = |c: u8| ((c as usize) << 4) | CHARACTER_TAG as usize;
+        let pair = heap.cons(2, ch(b'a')).unwrap();
+        let list = heap.cons(pair, heap.nil()).unwrap();
+        let mut roots = [list, pair];
+        assert!(!heap.excludes_char(list, 98));
+        // The first minor collection copies to survivor space.
+        heap.collect(&mut roots, false).unwrap();
+        heap.collect(&mut roots, false).unwrap();
+        let [list, pair] = roots;
+        assert!(heap.excludes_char(list, 98));
+        assert!(!heap.excludes_char(list, 97));
+        assert!(!heap.excludes_char(list, 128));
+        assert!(heap.store(pair, true, ch(b'b')));
+        assert!(!heap.excludes_char(list, 98));
+        assert!(heap.excludes_char(list, 97));
+        assert_eq!(heap.compare_exchange_cons(pair, true, ch(b'b'), ch(b'a')), Some(ch(b'b')));
+        assert!(!heap.excludes_char(list, 97));
+        assert!(heap.excludes_char(list, 98));
+        assert!(heap.store(list, true, list));
+        assert!(!heap.excludes_char(list, 98));
+        assert!(heap.store(list, true, 12));
+        assert!(!heap.excludes_char(list, 98));
+        assert!(heap.store(list, true, heap.nil()));
+        assert!(heap.excludes_char(list, 98));
+        let young = heap.cons(2, ch(b'b')).unwrap();
+        assert!(heap.store(list, false, young));
+        assert!(!heap.excludes_char(list, 97));
+        // The first minor collection copies to survivor space.
+        heap.collect(&mut roots, false).unwrap();
+        heap.collect(&mut roots, false).unwrap();
+        assert!(heap.excludes_char(roots[0], 97));
+        heap.collect(&mut [], true).unwrap();
+        assert_eq!(heap.rassoc_key.load(Ordering::Relaxed), 0);
+    }
 
     #[test]
     fn tracing_shared_cycles_marks_only_owned_objects() {

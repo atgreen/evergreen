@@ -8,8 +8,8 @@ out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 compiler/bootstrap/build-cold.sh --bundle "$out/image"
 bin=$PWD/target/release/egcl
-# Allocate more than 4,194,304 conses in relocation probes to exhaust
-# even the larger compiler nursery.
+# Bound the heap in relocation probes. At 4 GiB, 4,300,000 conses
+# exhaust the 64 MiB semispace even on large hosts.
 # A newly allocated literal must be rewritten in the installed body.
 sbcl --noinform --no-sysinit --no-userinit --script abi/generate.lisp "$out"
 cat "$out/abi.lisp" compiler/{core,template}.lisp tests/selfhost/helper-roots.lisp >"$out/roots.lisp"
@@ -114,7 +114,7 @@ LISP
 cp -f tests/selfhost/cold-links.lisp "$out/links.lisp"
 cd "$out"
 file() {
-    env -i PATH=/nonexistent "$bin" --cold-file image "$@"
+    env -i PATH=/nonexistent EGCL_HEAP_MAX=4G "$bin" --cold-file image "$@"
 }
 cat >dynamic.lisp <<'LISP'
 (eval-when (:compile-toplevel)
@@ -152,7 +152,7 @@ cat >nested.lisp <<'LISP'
       (funcall (lambda () (again))))))
 (defun main () (make-answer))
 LISP
-env -i PATH=/nonexistent "$bin" --trace --cold-file image nested.lisp >actual 2>nested.trace
+env -i PATH=/nonexistent EGCL_HEAP_MAX=4G "$bin" --trace --cold-file image nested.lisp >actual 2>nested.trace
 diff -u <(echo 42) actual
 grep -Eq 'helper-collections=[1-9]' nested.trace || { cat nested.trace >&2; exit 1; }
 cat >conditions.lisp <<'LISP'
@@ -346,7 +346,7 @@ bad_file '(defun main () (missing))' 'Undefined function MISSING'
 bad_file "(defun main () (symbol-value 'missing-binding))" "Unbound variable MISSING-BINDING"
 echo '(defun main () 1) (defun main () 2)' >redefined-entry.lisp
 file redefined-entry.lisp | diff -u <(echo 2) -
-env -i PATH=/nonexistent "$bin" --trace --cold roots fixture >actual 2>trace
+env -i PATH=/nonexistent EGCL_HEAP_MAX=4G "$bin" --trace --cold roots fixture >actual 2>trace
 diff -u <(echo 42) actual
 grep -Eq 'helpers=1 .*helper-root-moves=[1-9]' trace || { cat trace >&2; exit 1; }
 cold() {
@@ -355,7 +355,7 @@ cold() {
 check() {
     local expected=$1
     shift
-    env -i PATH=/nonexistent "$bin" --trace --cold image "$@" >actual 2>trace ||
+    env -i PATH=/nonexistent EGCL_HEAP_MAX=4G "$bin" --trace --cold image "$@" >actual 2>trace ||
         { cat trace >&2; exit 1; }
     diff -u <(printf '%s\n' "$expected") actual
 }

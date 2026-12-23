@@ -392,12 +392,8 @@ impl Window {
             .conses
             .element(self.conses.element(pools, 0)?, index as usize)?;
         if import & TAG_MASK as usize == CALLABLE_TAG as usize {
-            let originals = self.helpers.as_ref()?.originals.get_or_init(|| {
-                (0..self.bodies.len())
-                    .filter_map(|id| Some((self.callable(id).ok()?, u32::try_from(id).ok()?)))
-                    .collect()
-            });
-            return self.original_slot(*originals.get(&import)?);
+            let id = self.helpers.as_ref()?.original_id(&self.bodies, import)?;
+            return self.original_slot(id);
         }
         let cell = self.primary_import(pools, index)?;
         let id = (cell - self.base.as_ptr().addr()) / size_of::<AtomicUsize>();
@@ -643,6 +639,7 @@ pub(super) enum Assumption {
     SimpleVector,
     Structure,
     U16Vector,
+    String,
 }
 
 #[derive(Clone, Default)]
@@ -695,6 +692,61 @@ impl Arena {
         let key = self.code.bodies.get(id)?.counter?.as_ptr().addr();
         let (child, source) = self.live_inputs.get(&key)?;
         (*child == id && source.bytes.len() <= MAX_LIVE_CALLEE_BYTES).then_some(source)
+    }
+
+    fn original_id(&self, primary: &[Body], callable: usize) -> Option<u32> {
+        let originals = self.originals.get_or_init(|| {
+            primary.iter().enumerate().filter_map(|(i, body)| {
+                let address = std::ptr::from_ref(&*body.callable).addr() | CALLABLE_TAG as usize;
+                Some((address, u32::try_from(i).ok()?))
+            }).collect()
+        });
+        originals.get(&callable).copied()
+    }
+
+    // Mirror helper_imports at an entry checkpoint. The owner retains
+    // every address. The worker sees only original definition numbers.
+    fn live_definitions(&self, input: &LiveInput, primary: &[Body]) -> Vec<usize> {
+        // Bound the dense worker message even for sparse local slot numbers.
+        const MAX_IMPORTS: u32 = 1 << 16;
+        let mut defs = Vec::new();
+        for (&(_, index), &slot) in input.slots.range((0, 0)..(0, MAX_IMPORTS)) {
+            let Ok(cell) = self.code.slot(slot) else { continue };
+            let Some(id) = self.original_id(primary, cell.load(Ordering::Acquire)) else { continue };
+            let Some(body) = primary.get(id as usize) else { continue };
+            if !body.specialized && body.metadata.definition == id + 1 && body.metadata.revision == 1 {
+                defs.resize(index as usize + 1, 0);
+                defs[index as usize] = id as usize + 1;
+            }
+        }
+        defs
+    }
+
+    // A worker response can arrive after redefinition. Resolve the exact
+    // slot used by the fallback and compare it with the pinned image body.
+    fn live_primary_import(
+        &self,
+        input: &LiveInput,
+        primary: &[Body],
+        bindings: &[AtomicUsize],
+        def: u32,
+        index: u32,
+    ) -> Option<(usize, usize)> {
+        let id = def.checked_sub(1)? as usize;
+        let body = primary.get(id)?;
+        if body.specialized || body.metadata.definition != def || body.metadata.revision != 1 {
+            return None;
+        }
+        let callable = std::ptr::from_ref(&*body.callable).addr() | CALLABLE_TAG as usize;
+        let cell = if index & NESTED_HELPER_IMPORT != 0 {
+            if index != (NESTED_HELPER_IMPORT | id as u32) {
+                return None;
+            }
+            bindings.get(id)?
+        } else {
+            self.code.slot(*input.slots.get(&(0, index))?).ok()?
+        };
+        (cell.load(Ordering::Acquire) == callable).then_some((cell.as_ptr().addr(), callable))
     }
 
     fn live_path(&self, owner: usize, input: &LiveInput) -> Vec<LiveCallee> {
@@ -767,6 +819,8 @@ impl Arena {
         heap: &ConsSpace,
         counter: usize,
         definition: usize,
+        primary: &[Body],
+        bindings: &[AtomicUsize],
     ) -> Option<()> {
         let (id, input) = self.live_inputs.get(&counter)?;
         let id = *id;
@@ -808,6 +862,7 @@ impl Arena {
             (
                 self.code
                     .operand_rows(local, meta.revision, Some(&body.version)),
+                self.live_definitions(input, primary),
                 path,
             )
         })?;
@@ -842,7 +897,7 @@ impl Arena {
             for pair in obj.patches.windows(2) {
                 let [
                     (load, Destination::Slot(index)),
-                    (cmp, Destination::Expected(0, slot)),
+                    (cmp, Destination::Expected(def, slot)),
                 ] = pair
                 else {
                     continue;
@@ -850,7 +905,15 @@ impl Arena {
                 if index != slot || load.checked_add(7)? != *cmp {
                     return None;
                 }
-                let (child, cell, callable) = self.live_import(input, *index)?;
+                let (cell, callable) = if *def == 0 {
+                    let (child, cell, callable) = self.live_import(input, *index)?;
+                    if !children.contains(&child) {
+                        children.push(child);
+                    }
+                    (cell, callable)
+                } else {
+                    self.live_primary_import(input, primary, bindings, *def, *index)?
+                };
                 patch_guard(
                     text.get_or_insert_with(|| obj.text.to_vec()),
                     *cmp,
@@ -858,14 +921,11 @@ impl Arena {
                     callable,
                 )
                 .ok()?;
-                if !children.contains(&child) {
-                    children.push(child);
-                }
                 guards.extend([*load, *cmp]);
             }
             // Never admit a guard on a private import without also
             // checking the outer binding that owns that import.
-            if !children.contains(&input.path.get()[0]?.0) {
+            if !children.is_empty() && !children.contains(&input.path.get()[0]?.0) {
                 return None;
             }
             obj.patches.retain(|(pos, _)| !guards.contains(pos));
@@ -1428,6 +1488,62 @@ unsafe fn equal_characters(args: &[usize]) -> Option<usize> {
     }
 }
 
+/// Try a bounded copy into a fresh flat string. Check the entire range
+/// before allocating. No call can move the input until the next poll.
+pub(super) unsafe fn short_string_copy(
+    exec: &mut Execution,
+    mode: u32,
+    source: usize,
+    start: usize,
+    end: usize,
+) -> Option<usize> {
+    use crate::abi::{BMP_STRING_LAYOUT, LATIN1_STRING_LAYOUT, STRING_LAYOUT};
+    if exec.parallel || start & 1 != 0 {
+        return None;
+    }
+    let (data, layout) = unsafe { character_span(source, 0, 0, false)? };
+    let size = unsafe { data.sub(1).read() };
+    let end = if end == exec.nil { size } else { end };
+    if end & 1 != 0 || end > size {
+        return None;
+    }
+    let n = end.checked_sub(start)? >> 1;
+    if n > 64 {
+        return None;
+    }
+    let start = start >> 1;
+    // Snapshot the source before borrowing its arena for allocation.
+    // Only the prefix we fill is ever passed to the allocator.
+    let mut temp = [std::mem::MaybeUninit::<u32>::uninit(); 64];
+    let dst = temp.as_mut_ptr().cast::<u32>();
+    if mode == 7 && layout == STRING_LAYOUT {
+        unsafe { std::ptr::copy_nonoverlapping(data.cast::<u32>().add(start), dst, n) };
+    } else {
+        for (i, slot) in temp[..n].iter_mut().enumerate() {
+            let ch = unsafe {
+                match layout {
+                    STRING_LAYOUT => data.cast::<u32>().add(start + i).read(),
+                    LATIN1_STRING_LAYOUT => data.cast::<u8>().add(start + i).read() as u32,
+                    BMP_STRING_LAYOUT => data.cast::<u16>().add(start + i).read() as u32,
+                    _ => unreachable!(),
+                }
+            };
+            slot.write(match mode {
+                7 => ch,
+                _ if ch > 127 => return None,
+                8 => (ch as u8).to_ascii_uppercase() as u32,
+                9 => (ch as u8).to_ascii_lowercase() as u32,
+                _ => return None,
+            });
+        }
+    }
+    // Both paths initialized exactly n lanes, including for the empty span.
+    let chars = unsafe { std::slice::from_raw_parts(temp.as_ptr().cast::<u32>(), n) };
+    let objects = unsafe { &mut (*exec.heap.cast::<ConsSpace>()).objects };
+    let (value, due) = objects.ready_string_copy(chars)?;
+    Some(allocation_result(exec, Some(value), due))
+}
+
 /// Copy at most 16 KiB without polling. The caller supplies live tagged
 /// arguments. No pointer into either object escapes this noncollecting call.
 unsafe fn copy_characters(args: &[usize]) -> Option<usize> {
@@ -1652,6 +1768,7 @@ pub(super) unsafe extern "C" fn install(
                 2 => (len as u32, Assumption::SimpleVector),
                 3 => (len as u32, Assumption::Structure),
                 4 => (len as u32, Assumption::U16Vector),
+                5 => (len as u32, Assumption::String),
                 _ => (0, Assumption::FixnumOrOctets),
             };
             arena.record_miss(ptr.addr(), site, assumption);
@@ -1938,6 +2055,23 @@ mod tests {
 
     #[cfg(target_arch = "x86_64")]
     #[test]
+    fn boundary_compilation_preserves_explicit_placement() {
+        let mut w = Window::reserve(2).unwrap();
+        w.install(crate::object::verify(&object(1, 0)).unwrap()).unwrap();
+        let bytes = object(2, 0);
+        let baseline = w.install(crate::object::verify(&bytes).unwrap()).unwrap();
+        w.bind(1, baseline).unwrap();
+        let job = w.begin_compilation(1, baseline, &[]).unwrap();
+        let hot = w.install_compilation(&job, crate::object::verify(&bytes).unwrap()).unwrap();
+        let offset = w.text(hot).unwrap().as_ptr().addr() % PAGE;
+        assert_ne!(offset, 0);
+        assert!(offset.is_multiple_of(64));
+        let exact = w.install_compilation_at_offset(&job, crate::object::verify(&bytes).unwrap(), 0).unwrap();
+        assert_eq!(w.text(exact).unwrap().as_ptr().addr() % PAGE, 0);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
     fn helper_imports_use_primary_definitions_and_original_identities() {
         let mut w = Window::with_symbols(2, 2).unwrap();
         let first = w
@@ -2056,6 +2190,31 @@ mod tests {
         assert_eq!(primary(&w), Some((1, 2)));
         assert!(w.conses.store_element(line, 3, 0));
         assert_eq!(primary(&w), None);
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn live_primary_guards_recheck_the_local_slot_after_compilation() {
+        let mut w = Window::reserve(2).unwrap();
+        let id = w.install(crate::object::verify(&object(1, 0)).unwrap()).unwrap();
+        let original = w.callable(id).unwrap();
+        w.enable_compiler().unwrap();
+        let arena = w.helpers.as_mut().unwrap();
+        let input = LiveInput {
+            dispatch: None,
+            bytes: Vec::new(),
+            slots: [((0, 2), 0), ((1, 3), 0), ((0, u32::MAX), 0)].into(),
+            path: std::cell::Cell::new([None, None]),
+        };
+        let cell = arena.code.slot(0).unwrap();
+        cell.store(original, Ordering::Release);
+        assert_eq!(arena.live_definitions(&input, &w.bodies), [0, 0, 1]);
+        let resolve = |idx| arena.live_primary_import(&input, &w.bodies, &[], 1, idx);
+        assert_eq!(resolve(2), Some((cell.as_ptr().addr(), original)));
+        assert_eq!(resolve(3), None);
+        cell.store(0, Ordering::Release);
+        assert_eq!(resolve(2), None);
+        assert!(arena.live_definitions(&input, &w.bodies).is_empty());
     }
 
     #[cfg(target_arch = "x86_64")]

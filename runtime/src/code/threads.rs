@@ -300,6 +300,7 @@ pub(super) unsafe fn dispatch(
             .map(|handle| handle.join().expect("native Lisp worker panicked"))
     });
     // A failed transfer can still have moved every single root.
+    exec.cons_start = child.cons_start;
     exec.cons_next = child.cons_next;
     exec.cons_end = child.cons_end;
     exec.poll_requested = child.poll_requested;

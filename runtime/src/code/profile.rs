@@ -321,16 +321,19 @@ impl Window {
             };
             let suppress_double = suppress(Assumption::Double);
             let suppress_words = suppress(Assumption::U16Vector);
+            let suppress_string = suppress(Assumption::String);
             let suppress_vector = suppress(Assumption::SimpleVector);
             let suppress = suppress(Assumption::FixnumOrOctets);
             let mut total = counts.other as usize;
             let mut eligible = 0;
             let mut secondary = 0;
             let mut tertiary = 0;
+            let mut strings = 0;
             for (&key, hits) in counts.keys.iter().zip(counts.hits) {
                 let hits = hits as usize;
                 // Each operation has one opcode. The same row carries
-                // octet/simple-vector/u16 hits for AREF and fixnum/mixed pairs for +/-.
+                // octet, simple-vector, u16 and string hits for arrays or
+                // fixnum, mixed and heap pairs for arithmetic.
                 if site.kind == PROFILE_LAYOUT {
                     if key == 1 + u64::from(OCTET_VECTOR_LAYOUT) && !suppress {
                         eligible += hits;
@@ -338,6 +341,8 @@ impl Window {
                         secondary += hits;
                     } else if key == 1 + u64::from(U16_VECTOR_LAYOUT) && !suppress_words {
                         tertiary += hits;
+                    } else if key == 1 + u64::from(STRING_LAYOUT) && !suppress_string {
+                        strings += hits;
                     }
                 } else if key == 1 && !suppress {
                     eligible += hits;
@@ -354,7 +359,7 @@ impl Window {
             }
             rows.extend([site.operation as usize, eligible, total]);
             if helper.is_some() {
-                rows.extend([secondary, tertiary]);
+                rows.extend([secondary, tertiary, strings]);
             }
         }
         // Only a first attempt guesses fixnum at unsampled operations. A
@@ -362,7 +367,7 @@ impl Window {
         // whose non-fixnum result feeds an unsampled one. Operation 0
         // tells the compiler to use only sampled evidence.
         if helper.is_some_and(|v| v.retry != super::HelperRetry::Initial) {
-            rows.extend([0, 0, 0, 0, 0]);
+            rows.extend([0, 0, 0, 0, 0, 0]);
         }
         rows
     }

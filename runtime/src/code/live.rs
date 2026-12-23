@@ -29,7 +29,7 @@ pub trait LiveWorker {
         &mut self,
         _request: LiveRequest,
         _core: &[u8],
-        _samples: &dyn Fn() -> (Vec<usize>, Vec<LiveCallee>),
+        _samples: &dyn Fn() -> (Vec<usize>, Vec<usize>, Vec<LiveCallee>),
     ) -> Option<Vec<u8>> {
         None
     }
@@ -107,10 +107,14 @@ impl Live<'_> {
         epochs: &[std::cell::Cell<u64>],
         name: &str,
         epoch: u64,
-    ) -> Result<(), LoadError> {
+    ) -> Result<usize, LoadError> {
         let id = obj.metadata.definition as usize - 1;
         let baseline = bodies.get(id).ok_or(LoadError::Stale)?;
-        let start = self.start;
+        let guards_len = obj.patches.iter()
+            .filter(|(_, d)| matches!(d, Destination::Expected(..)))
+            .count() * 8;
+        let bytes = obj.text.len().next_multiple_of(8) + guards_len;
+        let start = self.start + super::entry_padding(bytes, id);
         let mut guards = Vec::new();
         let mut text = obj.text.to_vec();
         let code_len = text.len();
@@ -176,14 +180,15 @@ impl Live<'_> {
             relative_field(start + p, target, &mut text[p..end])?;
         }
         let size = text.len().next_multiple_of(PAGE);
-        if size > WINDOW - start {
+        if start - self.start + text.len() > size || size > WINDOW - self.start {
             return Err(LoadError::Memory);
         }
         // SAFETY: this is the page-aligned unused suffix of the pinned
         // window. No other primary-window installation can run in enter.
+        let page = unsafe { self.base.as_ptr().add(self.start) };
         let dest = unsafe { self.base.as_ptr().add(start) };
         unsafe {
-            if mprotect(dest.cast(), size, RW) != 0 {
+            if mprotect(page.cast(), size, RW) != 0 {
                 return Err(LoadError::Memory);
             }
             dest.copy_from_nonoverlapping(text.as_ptr(), text.len());
@@ -191,8 +196,8 @@ impl Live<'_> {
             super::arm64::sync_text(dest, dest.add(text.len()));
             #[cfg(target_arch = "powerpc64")]
             super::egcl_sync_text(dest, dest.add(text.len()));
-            if mprotect(dest.cast(), size, RX) != 0 {
-                mprotect(dest.cast(), size, NONE);
+            if mprotect(page.cast(), size, RX) != 0 {
+                mprotect(page.cast(), size, NONE);
                 return Err(LoadError::Memory);
             }
         }
@@ -239,7 +244,7 @@ impl Live<'_> {
         perf::publish(tier, name, unsafe {
             std::slice::from_raw_parts(dest, code_len)
         });
-        Ok(())
+        Ok(dest.addr())
     }
 }
 
@@ -272,7 +277,7 @@ pub(super) fn entry(ctx: &mut PollContext<'_>, heap: &ConsSpace, counter: usize,
         return ctx
             .helpers
             .as_deref_mut()?
-            .live_entry(live.worker, heap, counter, definition);
+            .live_entry(live.worker, heap, counter, definition, ctx.bodies, ctx.bindings);
     }
     let candidate = entry_candidate(ctx, counter, definition)?;
     install_entry(ctx, candidate)
@@ -362,7 +367,6 @@ pub(super) fn install_entry(ctx: &mut PollContext<'_>, candidate: EntryCandidate
     let meta = &body.metadata;
     let name = body.name.as_deref()?;
     let live = ctx.live.as_mut()?;
-    let entry = live.base.as_ptr().addr() + live.start;
     let result = crate::object::verify(&bytes).and_then(|obj| {
         let m = &obj.metadata;
         if obj.target != Target::LinuxX64
@@ -376,10 +380,13 @@ pub(super) fn install_entry(ctx: &mut PollContext<'_>, candidate: EntryCandidate
         }
         live.link(obj, ctx.bindings, ctx.bodies, ctx.epochs, name, request.epoch)
     });
-    if let Err(error) = result {
-        live.worker.declined_entry(name, error);
-        return None;
-    }
+    let entry = match result {
+        Ok(entry) => entry,
+        Err(error) => {
+            live.worker.declined_entry(name, error);
+            return None;
+        }
+    };
     // The owner has validated every dependency and registered the range.
     // Each speculative use still checks the binding in generated code.
     body.version.advance();
@@ -442,8 +449,8 @@ pub(super) fn admit(ctx: &mut PollContext<'_>, fp: usize, pc: usize) -> Option<u
     let entry = m.osr_entries.iter().find(|e| {
         e.operation == source.operation && e.depth == source.depth && e.homes == source.homes
     })?;
-    let landing = base + live.start + entry.pc as usize;
-    if let Err(error) = live.link(
+    let pc = entry.pc as usize;
+    let start = match live.link(
         obj,
         ctx.bindings,
         ctx.bodies,
@@ -451,10 +458,13 @@ pub(super) fn admit(ctx: &mut PollContext<'_>, fp: usize, pc: usize) -> Option<u
         name,
         request.epoch,
     ) {
-        eprintln!("OSR-declined\t{name:?}\t{error:?}");
-        return None;
-    }
+        Ok(start) => start,
+        Err(error) => {
+            eprintln!("OSR-declined\t{name:?}\t{error:?}");
+            return None;
+        }
+    };
     live.worker.admitted(request, name);
     events::record("osr", id);
-    Some(landing)
+    Some(start + pc)
 }

@@ -1287,9 +1287,9 @@
 (defvar *ash-count* (make-symbol "ASH-COUNT"))
 (defvar *powers-of-two* (coerce (loop for i from 0 to 61 collect (ash 1 i)) 'simple-vector))
 
-(defun x64-ash-p ()
+(defun x64-target-p ()
   ;; Standalone host expanders can run before the ABI package exists.
-  ;; Only a configured x64 backend supplies the checked shift operations.
+  ;; Only select x64-specific expansions with a configured backend.
   #+egcl (eq egcl.abi::*machine-target* :x64)
   #-egcl (let* ((abi (find-package "EGCL.ABI"))
                 (target (and abi (find-symbol "*MACHINE-TARGET*" abi))))
@@ -1307,7 +1307,7 @@
              (list *ash-right* (first args) (- count)))
             ;; Keep the integer contract and the exact overflow path in
             ;; one operation so a successful T2 guard proves the result.
-            ((and numbers (typep count '(integer 1 61)) (x64-ash-p))
+            ((and numbers (typep count '(integer 1 61)) (x64-target-p))
              (list *integer-product* (first args) (ash 1 count)))
             ;; The checked product promotes overflow. Keep ASH's integer
             ;; contract for other operands and quote the count on fallback
@@ -1326,7 +1326,7 @@
              (let* ((value (gensym "VALUE"))
                     (fallback `(,(standard-name s "ASH") ,value ,*ash-count*)))
                `(let ((,value ,(first args)) (,*ash-count* ,count))
-                  ,(if (x64-ash-p)
+                  ,(if (x64-target-p)
                        (let ((result (gensym "SHIFT")))
                          `(let ((,result (,*try-ash* ,value ,*ash-count*)))
                             (if ,result ,result ,fallback)))
@@ -1593,8 +1593,10 @@
            (list (intern "%READ-CHAR-FROM" in) (first args)
                  (if (= n 1) t (second args)) (third args)))
           ((and in (<= 2 n 4) (eq fn (standard-name s "PEEK-CHAR")))
-           (list (intern "%PEEK-CHAR-FROM" in) (first args) (second args)
-                 (if (= n 2) t (third args)) (fourth args)))
+           (let ((errorp (if (= n 2) t (third args))))
+             (if (and (eq (first args) t) (x64-target-p))
+                 (list (intern "%PEEK-NONSPACE-FROM" in) (second args) errorp (fourth args))
+                 (list (intern "%PEEK-CHAR-FROM" in) (first args) (second args) errorp (fourth args)))))
           (t form))))
 
 (defun transform-default-search (form env)
@@ -1887,6 +1889,14 @@
   (setf (gethash (standard-name s "LDB") (session-compiler-macros s)) #'transform-ldb)
   (dolist (name '("*" "MIN" "MAX"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-fixed-arithmetic))
+  (setf (gethash (standard-name s "PARSE-INTEGER") (session-compiler-macros s))
+        (lambda (form env)
+          (let* ((s (environment-session env))
+                 (numbers (world-number-package (session-world s)))
+                 (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
+            (if (and numbers (= (length args) 1))
+                (cons (intern "%PARSE-DECIMAL" numbers) args)
+                form))))
   (dolist (rule *character-orders*)
     (setf (gethash (standard-name s (first rule)) (session-compiler-macros s))
           #'transform-character-order))

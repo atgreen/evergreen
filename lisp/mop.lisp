@@ -1111,7 +1111,12 @@
                      (class (svref classes index))
                      (key (loop for i from 3 to 6
                                 when (eq class (svref profile i)) return i)))
-                (setf (svref new index) (vector (second (car sorted)) classes key)
+                ;; The optional dispatch stub must still see the same
+                ;; signature after a generic has been redefined.
+                (setf (svref new index) (vector (second (car sorted)) classes key
+                                             (when (plusp (first (car descriptor)))
+                                               (car descriptor))
+                                             (ninth (car sorted)))
                       table new))))
           (setf (svref profile 14)
                 (list* owner excluded table (cons classes sorted) entries)))))

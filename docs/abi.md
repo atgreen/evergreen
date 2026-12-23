@@ -256,16 +256,20 @@ dynamic binding invalidates that slot. Only a successful global
 lookup can repopulate it. A zero key, a mismatch or an unbound value
 takes the ordinary control path.
 
-Version 69 adds 32 pairs at offset 128. A movable symbol S selects
-slot (S >> 4) modulo 32. The first word must equal S and be nonzero.
+Version 69 added 32 pairs at offset 128. Primitive version 85 expands
+the table to 256 pairs and moves the keyword adoption pointer to offset
+4224. A movable symbol S selects slot (S >> 4) modulo 256.
+The first word must equal S and be nonzero.
 The second word holds the current local value or RESERVED-TAG (15)
 for a global. Global reads reload the aligned word 32 bytes from the
 untagged symbol base. Only a checked heap symbol can populate this
 table, so the x86 conditional move can always read its source. An
 unbound marker selects the default supplied to this particular read.
 
-Binding or writing a local updates its slot. Popping the binding
-clears it, including during non-local exit. The authoritative bindings
+Binding or writing a local updates its slot. Popping a binding, including
+during non-local exit, restores a known enclosing binding or global
+lookup. If neither can be proved, it invalidates the entry for that
+symbol. The authoritative bindings
 remain in traced records. Every root walk and stack switch discards
 both tables. No poll or allocation can occur between validation and
 use. Rebuild saved code when changing these layout versions.
@@ -274,6 +278,7 @@ use. Rebuild saved code when changing these layout versions.
 
 Primitive version 67 adds PEEK-PRIMARY at execution offset 440 and
 moves the Linux x86-64 floating-point region helper to offset 448.
+Version 86 moves that helper again to offset 656.
 Rebuild older objects and FASLs. The new noncollecting helper takes
 the execution pointer and returns one tagged value. It requires a
 saved packet and returns NIL for an empty packet. It leaves the count,
@@ -414,6 +419,34 @@ are a tagged octet count and a tagged fill value. Both tiers check the
 layout, index and value before a byte store. Raw bytes create no heap
 edges, so the store needs no card mark. Layout IDs 8 and 9 are reserved
 for packed bytes and adjustable vector descriptors respectively.
+
+Primitive version 85 adds x86-64 vector allocation modes 7 through 9
+for copying, ASCII uppercasing and ASCII lowercasing. The three operands
+are a flat string, an inclusive start and an exclusive end. NIL as the
+end denotes the string length. A hit returns a fresh mutable string of
+at most 64 characters. NIL requests the ordinary Lisp path, including
+for non-ASCII case conversion, invalid spans and parallel execution.
+An allocation can arm the next poll. Rebuild saved images and FASLs.
+
+Primitive version 86 changes the x86-64 noncollecting helper calls.
+RDI still holds the execution pointer. Rebuild saved images and FASLs.
+
+* Offset 448 starts a table of 23 control entries indexed by action.
+  The specialized entries ignore EDX. RSI, RCX and R8 still supply
+  the owner, landing or index, and key. Actions 15 and 18 continue to
+  use the control helper at offset 160 with the action in EDX so a
+  thread team can lock the heap for vector arguments.
+* Offset 632 holds the first address of the current cons allocation
+  grant. A list-tagged pointer in the half-open interval from this
+  address to CONS-NEXT belongs to the nursery. CAR and CDR stores
+  outside this interval still use the runtime write barrier.
+* Offset 640 tests whether an ASCII character in RSI is absent from
+  the CDRs of a short tenured alist in RDX. It returns the character
+  on proven absence and NIL for an ordinary RASSOC scan. Old cons
+  writes, successful CAS and reclamation invalidate the cached result.
+* Offset 648 replaces vector modes 7 through 9. RSI, RDX, RCX and
+  R8D carry the source, start, end and mode. Both this helper and
+  the alist test return NIL during parallel execution.
 
 Primitive version 11 adds a noncollecting key helper at execution offset
 296. It receives the same mapped buffer of tagged inputs as allocation.

@@ -108,23 +108,34 @@
                   (loop for op in ops
                         thereis (and (eq (second op) :symbol-cell) (eql (fourth op) 0)))))
             ((eq package (world-number-package world))
-             ;; Retain bounded bit operations with no rest list.
+             ;; Retain bounded bit operations and decimal character loops.
              (and (not (core-function-rest-p core))
                   (<= (length ops) 128)
                   (loop for op in ops
                         thereis (member (second op)
-                                        '(:ash-right :logand)))))
+                                        '(:ash-right :logand :char-code)))))
             ((eq package (world-sequence-package world))
-             ;; Small fixed-arity list scans with an identity test.
+             ;; Retain bounded character and slice operations alongside
+             ;; fixed-arity list scans and masked simple-vector loops.
              (and (not (core-function-rest-p core))
-                  (null (core-function-minimum core))
-                  (<= (length ops) 64)
-                  (find :cdr ops :key #'second)
-                  (find :branch-eq ops :key #'second)
-                  (find :jump ops :key #'second)))
+                  (<= (length ops) 192)
+                  (or (find :char ops :key #'second)
+                      (find :char-code ops :key #'second)
+                      (loop for op in ops
+                            thereis (and (eq (second op) :vector-call)
+                                         (member (fourth op) '(:slice :uppercase :lowercase :try-assoc :try-rassoc))))
+                      (and (null (core-function-minimum core))
+                           (find :jump ops :key #'second)
+                           (or (and (<= (length ops) 64)
+                                    (find :cdr ops :key #'second)
+                                    (find :branch-eq ops :key #'second))
+                               (and (find :svref ops :key #'second)
+                                    (find :logand ops :key #'second)))))))
             ((eq package (world-input-package world))
              (and (<= (length ops) 256)
-                  (find :char ops :key #'second)))
+                  (or (find :char ops :key #'second)
+                      (and (eq (second (first ops)) :structure)
+                           (eq (car (fourth (first ops))) :buffer-nonspace)))))
             ((eq package (world-stream-package world))
              (and (<= (length ops) 192)
                   ;; String builders also fill fresh buffers by block copy.

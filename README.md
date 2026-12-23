@@ -84,7 +84,7 @@ CL-USER> (asdf:asdf-version)
 "3.3.7"
 ```
 
-Exit with `:quit` or Ctrl-D. To run a file, use
+Exit with `(exit)`, `:quit` or Ctrl-D. To run a file, use
 `target/release/egcl --load hello.lisp`.
 
 The [EGCL manual](docs/manual.md) explains the rest: scripts and init

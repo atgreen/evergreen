@@ -128,6 +128,14 @@
       collect (multiple-value-list (parse-integer " -101?" :radix base :junk-allowed t)))
 (multiple-value-list (parse-integer "X -fF Y" :start 1 :end 6 :radix 16))
 (handler-case (parse-integer "1a") (parse-error () :invalid))
+(loop for s in '("0" "000123" "999999999999999999" "1000000000000000000"
+                   "4611686018427387904" " -35  " "+7" "1x" "")
+      collect (handler-case
+                  (list (multiple-value-list (parse-integer s))
+                        (multiple-value-list (funcall #'parse-integer s)))
+                (parse-error () :invalid)))
+(let ((s (make-array 5 :element-type 'character :initial-contents "012xy" :fill-pointer 3)))
+  (multiple-value-list (parse-integer s)))
 
 (loop for text in '("x-19/7" "x+12:0" "x/24" "x:9" "x0000Z")
       collect (multiple-value-list (parse-integer text :start 1 :junk-allowed t)))
@@ -136,3 +144,4 @@
 (let ((s (make-array 5 :element-type 'character
                        :displaced-to "x +710y" :displaced-index-offset 1)))
   (multiple-value-list (parse-integer s)))
+(loop for x in '(-4611686018427387904/3 -3/5 0 1/2 4611686018427387903/4611686018427387901) collect (list (numerator x) (denominator x) (* x 2) (/ x -3) (+ x 2/3) (< x 1/2)))

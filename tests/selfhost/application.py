@@ -130,7 +130,7 @@ for executable in (False, True):
                       (assert (= 19 (gethash (copy-seq "key-19") *saved-keys*)))
                       (assert (= 20 (gethash (copy-seq "key-20") *saved-keys*)))
                       (write-string (car (last (egcl-ext:raw-command-line-arguments))))
-                      (egcl::%exit (+ (funcall delta) (car *state*)))))
+                      (egcl-ext:exit :code (+ (funcall delta) (car *state*)))))
       (write-string "cleanup"))))
 """.replace("EXEC-P", "t" if executable else "nil"))
         run([binary, "--cold-file", image, source], 0, "savingcleanup")

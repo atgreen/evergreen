@@ -303,9 +303,9 @@
               (cons "%NOTE-GENERIC-LAMBDA-LIST"
                     (mapcar (lambda (name) (concatenate 'string "%" name)) *mop-library-functions*)))
         (cons (world-mop-package w) '("%FUNCALLABLE-INSTANCE-FUNCTION" "%SET-FUNCALLABLE-INSTANCE-FUNCTION" "%SET-CLASS-NAME" "%CLASS-INSTANCE-P" "%DEFINE-CLASS" "%REGISTER-STRUCTURE" "%CLASS-DIRECT-NAMES" "%REGISTER-TYPE" "%REGISTER-GENERIC" "%GENERIC-STATE" "%METHOD-OBJECT" "%WRITE-SLOT" "%WRITE-SLOT-AT" "%SLOT-VALUE-AT" "%SET-FIND-CLASS" "%ENSURE-RECEIVER-PROFILE" "%DISPATCH-ONE" "%DISPATCH-OPTIONAL" "%DISPATCH-TWO" "%DISPATCH" "%CALL-NEXT" "%CALL-NEXT-1" "%CALL-NEXT-2" "%CALL-NEXT-3" "%CALL-NEXT-ARGS" "%MISSING-NEXT-METHOD" "%NOTE-UPDATE-METHODS" "%DEFINE-METHOD-COMBINATION" "%SHORT-COMBINATION" "%GROUP-METHODS" "%EFFECTIVE-ARGUMENTS"))
-        (cons (world-input-package w) '("%CLOSE-INPUT" "%READ-CHAR-FROM" "%PEEK-CHAR-FROM" "%FILE-STREAM-PATHNAME"))
+        (cons (world-input-package w) '("%CLOSE-INPUT" "%READ-CHAR-FROM" "%PEEK-CHAR-FROM" "%PEEK-NONSPACE-FROM" "%FILE-STREAM-PATHNAME"))
         (cons (world-stream-package w) '("%RUN-PLAN" "%OPEN-BUFFERED" "%WRITE-STRING-TO" "%WRITE-CHAR-TO" "%FORMAT-ONE" "%MID-LINE" "%SEND" "%CLOSE-OUTPUT" "%OPEN-ON-STRING" "%PP-LOGICAL-BLOCK" "%PP-POP" "%PP-EXHAUSTED-P" "%FORMATTER-RUN"))
-        (cons (world-number-package w) '("%INTEGER-RANGE" "%BYTE-WIDTH-P" "%NUMBER-EQUAL" "%BINARY-LOGIOR" "%BINARY-LOGXOR" "%BIT-OPERAND"))
+        (cons (world-number-package w) '("%PARSE-DECIMAL" "%INTEGER-RANGE" "%BYTE-WIDTH-P" "%NUMBER-EQUAL" "%BINARY-LOGIOR" "%BINARY-LOGXOR" "%BIT-OPERAND"))
         (cons (world-sequence-package w) '("%SET-ELT" "%APPLY-JOIN" "%JOIN-STRING-SLICE" "%SPAN" "%MEMBER-DEFAULT" "%ASSOC-DEFAULT" "%RASSOC-EQ"))
         (cons (world-hash-package w) '("%HASH-TABLE-WEAKNESS" "%PUT" "%TABLE-VALUES" "%TABLE-PAIRS"))
         (cons (world-vector-package w) '("%VECTORP" "%ARRAY-ELEMENT-TYPE" "%UPGRADED-ARRAY-ELEMENT-TYPE" "%TYPED-STORAGE" "%INITIALIZE" "%TYPED-INITIALIZE" "%CHECK-STRING-TYPE"
@@ -348,7 +348,7 @@
                 ((member arg '("%ARRAY-ELEMENT-TYPE" "%MD-TOTAL-SIZE" "%MD-ROW-MAJOR-AREF"
                                "%MD-SET-ROW-MAJOR-AREF") :test #'equal)
                  (list (standard-name s "FUNCTION") (intern arg (world-vector-package w))))
-                ((member arg '("%FILL-LITERAL-TABLE" "%COPY-COMPILER-TABLE" "%DESIGNATOR-RESOLVER" "%FORWARD-DESIGNATORS") :test #'equal)
+                ((member arg '("%FILL-LITERAL-TABLE" "%COPY-COMPILER-TABLE" "%NAMED-HELPER" "%DESIGNATOR-RESOLVER" "%FORWARD-DESIGNATORS") :test #'equal)
                  (list (standard-name s "FUNCTION") (intern arg (world-hash-package w))))
                 ((member arg '("%REPORT" "%READER-PACKAGE-ERROR") :test #'equal)
                  (list (standard-name s "FUNCTION") (condition-symbol s arg)))

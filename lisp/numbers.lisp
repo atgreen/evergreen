@@ -345,6 +345,18 @@
       (unless (and any (eq i limit)) (error 'parse-error)))
     (values (and any value) i)))
 
+;; Every unsigned decimal with at most 18 digits fits in a fixnum.
+;; Leave signs, whitespace, and the error protocol to the general parser.
+(defun %parse-decimal (string)
+  (when (stringp string)
+    (let ((n (length string)) (value 0))
+      (when (typep n '(integer 1 18))
+        (dotimes (i n (return-from %parse-decimal (values value n)))
+          (let ((digit (- (char-code (char string i)) 48)))
+            (unless (typep digit '(integer 0 9)) (return))
+            (setf value (+ (%product value 10) digit)))))))
+  (%parse-integer string))
+
 #+egcl
 (progn
   (defun %integerp (x) (or (typep x 'fixnum) (typep x 'bignum)))

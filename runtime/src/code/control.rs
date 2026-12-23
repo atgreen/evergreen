@@ -114,7 +114,7 @@ const _: () = {
     assert!(offset_of!(Chain<'static>, global_reads) == 0);
     assert!(offset_of!(Chain<'static>, movable_reads) == CHAIN_MOVABLE_READS as usize);
     assert!(size_of::<[usize; 2]>() == ALIGNMENT as usize);
-    assert!(MOVABLE_READ_SLOTS.is_power_of_two());
+    assert!(MOVABLE_READ_SLOTS.is_power_of_two() && MOVABLE_READ_SLOTS >= 32);
     assert!(SYMBOL_VALUE_OFFSET as usize == 4 * size_of::<usize>());
     assert!(offset_of!(GlobalRead, key) == 0);
     assert!(offset_of!(GlobalRead, address) == GLOBAL_READ_ADDRESS as usize);
@@ -127,7 +127,8 @@ pub(super) struct Chain<'a> {
     global_reads: [GlobalRead; GLOBAL_READ_SLOTS as usize],
     // Derived only from live bindings or validated heap symbols. The
     // record remains the root. Discard all copies before roots can move.
-    movable_reads: [[usize; 2]; MOVABLE_READ_SLOTS as usize],
+    // Group by 32 for array Default. The machine code sees contiguous pairs.
+    movable_reads: [[[usize; 2]; 32]; MOVABLE_READ_SLOTS as usize / 32],
     // All native entries for one image share this monotonic guard. Only
     // standalone test chains created with Default can lack the pointer.
     keyword_adoption: Option<&'a AtomicUsize>,
@@ -223,13 +224,18 @@ impl<'a> Chain<'a> {
 
     fn invalidate_reads(&mut self) {
         self.global_reads.fill(GlobalRead::default());
-        self.movable_reads.fill([0; 2]);
+        self.movable_reads.as_flattened_mut().fill([0; 2]);
         self.fresh_heads = None;
     }
 
-    fn remember_read(&mut self, symbol: usize, local: Option<usize>) {
+    #[inline]
+    fn read_slot(&mut self, symbol: usize) -> &mut [usize; 2] {
         let slot = (symbol / ALIGNMENT as usize) % MOVABLE_READ_SLOTS as usize;
-        self.movable_reads[slot] = match local {
+        &mut self.movable_reads.as_flattened_mut()[slot]
+    }
+
+    fn remember_read(&mut self, symbol: usize, local: Option<usize>) {
+        *self.read_slot(symbol) = match local {
             Some(v) if v == RESERVED_TAG as usize => [0; 2],
             Some(v) => [symbol, v],
             None => [symbol, RESERVED_TAG as usize],
@@ -254,6 +260,7 @@ impl<'a> Chain<'a> {
         self.fresh_heads = Some(heads);
     }
 
+    #[inline(always)]
     fn fresh_cell(&mut self, symbol: usize) -> Option<&mut usize> {
         if self.fresh_heads.is_none() {
             self.index_fresh();
@@ -289,15 +296,20 @@ impl<'a> Chain<'a> {
     }
 
     fn forget_fresh(&mut self, symbol: usize, previous: usize) {
-        let slot = (symbol / ALIGNMENT as usize) % MOVABLE_READ_SLOTS as usize;
-        // An empty, valid bucket proves the next read can go directly
-        // to the atomic global cell. Never cache the global value itself.
-        if self.movable_reads[slot][0] == symbol {
-            self.movable_reads[slot] = if previous == 0 && self.fresh_heads.is_some() {
-                [symbol, RESERVED_TAG as usize]
+        // Restore only the immediately enclosing binding of this exact
+        // symbol. An empty, valid bucket proves there is no local binding.
+        // An invalid index or a collision must fall back to a full lookup.
+        if self.fresh_heads.is_some() && previous != 0
+            && let Kind::Fresh { pair, .. } = &self.records[previous - 1].kind
+            && pair[0] == symbol
+        {
+            self.remember_read(symbol, Some(pair[1]));
+        } else if self.read_slot(symbol)[0] == symbol {
+            if previous == 0 && self.fresh_heads.is_some() {
+                self.remember_read(symbol, None);
             } else {
-                [0; 2]
-            };
+                *self.read_slot(symbol) = [0; 2];
+            }
         }
         if let Some(heads) = &mut self.fresh_heads {
             let head = &mut heads[Self::fresh_bucket(symbol)];
@@ -313,9 +325,18 @@ impl<'a> Chain<'a> {
         crate::verify::header(SYMBOL_LAYOUT, 6).ok() == Some(header as u64)
     }
 
+    /// SYMBOL is a live, validated non-image symbol. Its global cell
+    /// must be loaded afresh, since another thread can write it.
+    unsafe fn global_value(symbol: usize) -> usize {
+        let address = symbol - HEAP_TAG as usize + SYMBOL_VALUE_OFFSET as usize;
+        let cell = std::ptr::with_exposed_provenance::<AtomicUsize>(address);
+        unsafe { &*cell }.load(Ordering::Acquire)
+    }
+
     /// SYMBOL must be a valid tagged value in this execution. No poll or
     /// collection can move it during this read. Pinned symbols have a
     /// separate globals array and must never use the heap slot offset.
+    #[inline(always)]
     unsafe fn read_value(&mut self, symbol: usize) -> Option<usize> {
         if let Some(index) = self.index(symbol) {
             return self.special(index, None);
@@ -333,8 +354,7 @@ impl<'a> Chain<'a> {
         }
         // Block 2, word 0. Use the same acquire load in team and solo mode.
         self.remember_read(symbol, None);
-        let cell = std::ptr::with_exposed_provenance::<AtomicUsize>(base + SYMBOL_VALUE_OFFSET as usize);
-        Some(unsafe { &*cell }.load(Ordering::Acquire))
+        Some(unsafe { Self::global_value(symbol) })
     }
 
     /// READ-FUNCTION of an image symbol's ordinary function, without the
@@ -604,27 +624,34 @@ fn movable_bindings_skip_control_frames_and_restore_shadowed_values() {
 }
 
 #[test]
-fn fresh_pop_only_caches_a_proven_global() {
+fn fresh_pop_restores_only_proven_values() {
     let mut chain = Chain::default();
     let name = HEAP_TAG as usize + ALIGNMENT as usize;
     chain.index_fresh();
-    for depth in [0, 1, 1] {
-        let kind = chain.bind_fresh(name, 42);
+    for (depth, value) in [(0, 40), (1, 42), (1, 44)] {
+        let kind = chain.bind_fresh(name, value);
         chain.records.push(Record { owner: 1, depth, landing: 0, kind });
     }
     assert!(!chain.pop_fresh(2, None));
     assert!(chain.pop_fresh(1, Some(1)));
-    assert_eq!(chain.movable_reads[1], [0; 2]);
+    assert_eq!(chain.movable_reads.as_flattened()[1], [name, 42]);
     assert!(chain.pop_fresh(1, Some(1)));
     assert!(!chain.pop_fresh(1, Some(1)));
-    chain.remember_read(name, Some(42));
+    assert_eq!(*chain.read_slot(name), [name, 40]);
+    let other = name + MOVABLE_READ_SLOTS as usize * ALIGNMENT as usize;
+    let kind = chain.bind_fresh(other, 46);
+    chain.records.push(Record { owner: 1, depth: 1, landing: 0, kind });
     assert!(chain.pop_fresh(1, None));
-    assert_eq!(chain.movable_reads[1], [name, RESERVED_TAG as usize]);
+    assert_eq!(*chain.read_slot(name), [0; 2]);
+    assert_eq!(chain.fresh_cell(name).copied(), Some(40));
+    chain.remember_read(name, Some(40));
+    assert!(chain.pop_fresh(1, None));
+    assert_eq!(chain.movable_reads.as_flattened()[1], [name, RESERVED_TAG as usize]);
     chain.invalidate_reads();
     let kind = chain.bind_fresh(name, 42);
     chain.records.push(Record { owner: 1, depth: 0, landing: 0, kind });
     assert!(chain.pop_fresh(1, None));
-    assert_eq!(chain.movable_reads[1], [0; 2]);
+    assert_eq!(chain.movable_reads.as_flattened()[1], [0; 2]);
 }
 
 #[test]
@@ -635,7 +662,7 @@ fn movable_binding_index_tracks_roots_and_execution() {
     let collision = name + FRESH_BUCKETS * ALIGNMENT as usize;
     let moved = name + ALIGNMENT as usize;
     let kind = chain.bind_fresh(name, 42);
-    assert_eq!(chain.movable_reads[1], [name, 42]);
+    assert_eq!(chain.movable_reads.as_flattened()[1], [name, 42]);
     chain.records.push(Record {
         owner: 1,
         depth: 0,
@@ -648,19 +675,19 @@ fn movable_binding_index_tracks_roots_and_execution() {
     assert_eq!(chain.fresh_cell(moved), None);
     // Simulate relocation into a previously empty bucket.
     *chain.roots().next().unwrap() = moved;
-    assert_eq!(chain.movable_reads[1], [0; 2]);
+    assert_eq!(chain.movable_reads.as_flattened()[1], [0; 2]);
     assert_eq!(chain.fresh_cell(name), None);
     assert_eq!(chain.fresh_cell(moved).copied(), Some(42));
     chain.remember_read(moved, Some(42));
     let mut parked = Local::default();
     chain.swap_local(&mut parked);
-    assert_eq!(chain.movable_reads[2], [0; 2]);
+    assert_eq!(chain.movable_reads.as_flattened()[2], [0; 2]);
     assert_eq!(chain.fresh_cell(moved), None);
     chain.swap_local(&mut parked);
     assert_eq!(chain.fresh_cell(moved).copied(), Some(42));
     chain.remember_read(moved, Some(42));
     *chain.local_roots().next().unwrap() = name;
-    assert_eq!(chain.movable_reads[2], [0; 2]);
+    assert_eq!(chain.movable_reads.as_flattened()[2], [0; 2]);
     assert_eq!(chain.fresh_cell(moved), None);
     assert_eq!(chain.fresh_cell(name).copied(), Some(42));
     let mut pending = CONTROL_ERROR;
@@ -701,6 +728,12 @@ pub(super) unsafe extern "C" fn symbol_cell(
     let exec = unsafe { &mut *exec };
     let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
+    if let (6 | 7, &[pair, value]) = (mode, args) {
+        let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
+        if heap.store_in_nursery(pair, mode == 7, value) {
+            return value;
+        }
+    }
     if let (0, &[symbol, default]) = (mode, args) {
         return match unsafe { chain.read_value(symbol) } {
             Some(value) if value == MARKER_TAG as usize => default,
@@ -711,6 +744,24 @@ pub(super) unsafe extern "C" fn symbol_cell(
             }
         };
     }
+    if let (1, &[symbol, value]) = (mode, args)
+        && let Some(cell) = chain.fresh_cell(symbol)
+    {
+        *cell = value;
+        chain.remember_read(symbol, Some(value));
+        return value;
+    }
+    unsafe { symbol_cell_slow(exec, chain, mode, args) }
+}
+
+#[inline(never)]
+unsafe fn symbol_cell_slow(
+    exec: &mut Execution,
+    chain: &mut Chain<'_>,
+    mode: u32,
+    args: &[usize],
+) -> usize {
+    let len = args.len();
     if let (8, &[symbol]) = (mode, args) {
         return chain.index(symbol).map_or(exec.nil, |i| i << 1);
     }
@@ -995,7 +1046,52 @@ pub(super) unsafe extern "C" fn symbol_cell(
     }
 }
 
+// Only Fresh records use this marker. They have no transfer PC.
+const PROGV_BOTTOM: usize = 1;
+
+#[inline(always)]
+fn cached_bound(chain: &mut Chain<'_>, symbol: usize) -> Option<usize> {
+    let [cached, value] = *chain.read_slot(symbol);
+    (symbol != 0 && cached == symbol && value != RESERVED_TAG as usize && value != MARKER_TAG as usize)
+        .then_some(value)
+}
+
+pub(super) type Action = unsafe extern "C" fn(*mut Execution, usize, u32, usize, usize) -> usize;
+pub(super) const NUM_ACTIONS: usize = CTRL_UNBIND_SPECIALS as usize + 1;
+
+// Specialize the single dispatch definition at the operation known by
+// the code generator. The vector PROGV cases still use exec.control,
+// which the team replaces with its locking entry during parallel work.
+pub(super) const ACTIONS: [Action; NUM_ACTIONS] = {
+    let mut entries = [control as Action; NUM_ACTIONS];
+    macro_rules! install {
+        ($($op:ident),*) => { $(entries[$op as usize] = action::<$op>;)* };
+    }
+    install!(CTRL_CATCH, CTRL_PROTECT, CTRL_THROW, CTRL_POP, CTRL_BEGIN, CTRL_END,
+             CTRL_UNWIND, CTRL_TARGET, CTRL_RETURN, CTRL_GO, CTRL_BIND, CTRL_UNBIND,
+             CTRL_READ, CTRL_WRITE, CTRL_END_PROGV, CTRL_BIND_SYMBOL, CTRL_TRY_REBIND,
+             CTRL_BIND_CURRENT, CTRL_BIND_SYMBOLS, CTRL_UNBIND_SPECIALS);
+    entries
+};
+
+unsafe extern "C" fn action<const OP: u32>(
+    exec: *mut Execution, owner: usize, _: u32, landing: usize, key: usize,
+) -> usize {
+    unsafe { dispatch(exec, owner, OP, landing, key) }
+}
+
 pub(super) unsafe extern "C" fn control(
+    exec: *mut Execution,
+    owner: usize,
+    op: u32,
+    landing: usize,
+    key: usize,
+) -> usize {
+    unsafe { dispatch(exec, owner, op, landing, key) }
+}
+
+#[inline(always)]
+unsafe fn dispatch(
     exec: *mut Execution,
     owner: usize,
     op: u32,
@@ -1040,8 +1136,87 @@ pub(super) unsafe extern "C" fn control(
             let kind = chain.bind_fresh(landing, key);
             chain.records.push(Record { owner, depth: packets.depth(), landing: 0, kind });
         }
-        CTRL_CATCH if chain.records.len() < chain.records.capacity() => {
-            chain.records.push(Record { owner, depth: packets.depth(), landing, kind: Kind::Catch(key) });
+        CTRL_TRY_REBIND if key == landing && key != exec.nil
+            && key & TAG_MASK as usize == LIST_TAG as usize
+            && chain.records.capacity() - chain.records.len() >= 2
+            && chain.keyword_adoption.is_some_and(|a| a.load(Ordering::Acquire) == 0) =>
+        {
+            // Read both names and their cached values before publishing either.
+            // On a miss no record or cache entry has changed.
+            let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
+            if let Some((first, rest)) = heap.fields_unlocked(key)
+                && rest != exec.nil
+                && let Some((second, end)) = heap.fields_unlocked(rest)
+                && end == exec.nil
+                && let Some(a) = cached_bound(chain, first)
+                && let Some(b) = cached_bound(chain, second)
+            {
+                let depth = packets.depth();
+                // Fresh records have no transfer PC. Mark the bottom
+                // binding instead of pushing a separate PROGV record.
+                let kind = chain.bind_fresh(first, a);
+                chain.records.push(Record { owner, depth, landing: PROGV_BOTTOM, kind });
+                let kind = chain.bind_fresh(second, b);
+                chain.records.push(Record { owner, depth, landing: 0, kind });
+                return key;
+            }
+            return unsafe { control_slow(exec, owner, op, landing, key) };
+        }
+        CTRL_BEGIN => {
+            let r = chain.records.last_mut().unwrap();
+            assert!(r.owner == owner && matches!(r.kind, Kind::Protect));
+            r.kind = Kind::Running {
+                token: 0,
+                target: 0,
+            };
+        }
+        CTRL_END => {
+            let r = chain.records.pop().unwrap();
+            assert_eq!(r.owner, owner);
+            let Kind::Running { token, target } = r.kind else {
+                unreachable!()
+            };
+            if token != 0 && token != DELIVER {
+                packets.unwind_to(r.depth, false);
+            }
+            chain.target = target;
+            exec.pending = token;
+            return token;
+        }
+        CTRL_CATCH | CTRL_PROTECT => {
+            if chain.records.try_reserve(1).is_err()
+                || (op == CTRL_PROTECT && packets.reserve_packet().is_err())
+            {
+                exec.pending = exec.storage_error;
+                return 1;
+            }
+            let kind = if op == CTRL_CATCH {
+                Kind::Catch(key)
+            } else {
+                Kind::Protect
+            };
+            chain.records.push(Record {
+                owner,
+                depth: packets.depth(),
+                landing,
+                kind,
+            });
+        }
+        CTRL_TARGET => {
+            if let Some(token) = chain
+                .tokens
+                .issue(&NEXT_TOKEN)
+                .filter(|_| chain.records.try_reserve(1).is_ok())
+            {
+                chain.records.push(Record {
+                    owner,
+                    depth: packets.depth(),
+                    landing,
+                    kind: Kind::Lexical { token, tags: key },
+                });
+                return token;
+            }
+            exec.pending = exec.storage_error;
         }
         CTRL_POP => {
             let r = chain.records.pop().unwrap();
@@ -1055,6 +1230,21 @@ pub(super) unsafe extern "C" fn control(
                 }
             }
         }
+        CTRL_END_PROGV => loop {
+            let record = chain.records.pop().unwrap();
+            assert_eq!(record.owner, owner);
+            match record.kind {
+                Kind::Progv => break,
+                Kind::Fresh { pair, previous } => {
+                    chain.forget_fresh(pair[0], previous);
+                    if record.landing == PROGV_BOTTOM {
+                        break;
+                    }
+                }
+                Kind::Binding(undo) => chain.bindings.restore(undo),
+                _ => unreachable!(),
+            }
+        },
         CTRL_BIND_SYMBOLS => return unsafe { bind_symbols(exec, owner, landing, key) },
         CTRL_BIND_CURRENT => return unsafe { bind_current(exec, owner, landing, key) },
         CTRL_UNWIND => return chain.unwind(owner, &mut exec.pending, packets),
@@ -1152,7 +1342,7 @@ unsafe fn control_slow(exec: &mut Execution, owner: usize, op: u32, landing: usi
             // Snapshot short lists before changing any binding. As for
             // APPLY, fixed nursery bounds cover every thread-local grant.
             let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
-            let mut pairs = [(0, 0); PROGV_LIST_LIMIT as usize];
+            let mut pairs = [std::mem::MaybeUninit::uninit(); PROGV_LIST_LIMIT as usize];
             let (mut names, mut values) = (key, landing);
             let mut count = 0;
             while names != exec.nil {
@@ -1169,13 +1359,23 @@ unsafe fn control_slow(exec: &mut Execution, owner: usize, op: u32, landing: usi
                     // A bound, non-image symbol cannot be NIL, T, or a
                     // keyword before keyword adoption. Snapshot every
                     // value before binding even the first name.
-                    if chain.index(symbol).is_some() {
-                        return exec.nil;
-                    }
-                    // SAFETY: FIELDS_UNLOCKED returned a live Lisp word.
-                    // No safepoint occurs before the records own these values.
-                    let Some(value) = (unsafe { chain.read_value(symbol) }) else {
-                        return exec.nil;
+                    let [cached, local] = *chain.read_slot(symbol);
+                    let value = if cached == symbol && symbol != 0 {
+                        // A nonempty matching cache key certifies a live
+                        // movable symbol, even if the binding is global.
+                        if local == RESERVED_TAG as usize {
+                            unsafe { Chain::global_value(symbol) }
+                        } else {
+                            local
+                        }
+                    } else {
+                        if chain.index(symbol).is_some() {
+                            return exec.nil;
+                        }
+                        let Some(value) = (unsafe { chain.read_value(symbol) }) else {
+                            return exec.nil;
+                        };
+                        value
                     };
                     if value == MARKER_TAG as usize {
                         return exec.nil;
@@ -1190,7 +1390,7 @@ unsafe fn control_slow(exec: &mut Execution, owner: usize, op: u32, landing: usi
                     exec.pending = exec.type_error;
                     return 0;
                 };
-                pairs[count] = (symbol, value);
+                pairs[count].write((symbol, value));
                 count += 1;
             }
             if chain.records.try_reserve(1 + count).is_err() {
@@ -1199,8 +1399,14 @@ unsafe fn control_slow(exec: &mut Execution, owner: usize, op: u32, landing: usi
             }
             let depth = packets.depth();
             chain.records.push(Record { owner, depth, landing: 0, kind: Kind::Progv });
-            for &(symbol, value) in &pairs[..count] {
-                let Some(kind) = (unsafe { chain.bind_symbol(exec, symbol, value) }) else {
+            for pair in &pairs[..count] {
+                // The snapshot advances count only after writing this pair.
+                let (symbol, value) = unsafe { pair.assume_init() };
+                let kind = if current {
+                    chain.bind_fresh(symbol, value)
+                } else if let Some(kind) = unsafe { chain.bind_symbol(exec, symbol, value) } {
+                    kind
+                } else {
                     return 0;
                 };
                 chain.records.push(Record { owner, depth, landing: 0, kind });
@@ -1265,16 +1471,6 @@ unsafe fn control_slow(exec: &mut Execution, owner: usize, op: u32, landing: usi
                 i = if i == 0 { 1 } else { i + 2 };
             }
         }
-        CTRL_END_PROGV => loop {
-            let record = chain.records.pop().unwrap();
-            assert_eq!(record.owner, owner);
-            match record.kind {
-                Kind::Progv => break,
-                Kind::Fresh { pair, previous } => chain.forget_fresh(pair[0], previous),
-                Kind::Binding(undo) => chain.bindings.restore(undo),
-                _ => unreachable!(),
-            }
-        },
         CTRL_BIND | CTRL_BIND_SYMBOL => {
             // Reserve before publishing either kind of binding.
             if chain.records.try_reserve(1).is_err() {
@@ -1302,41 +1498,6 @@ unsafe fn control_slow(exec: &mut Execution, owner: usize, op: u32, landing: usi
                 landing: 0,
                 kind,
             });
-        }
-        CTRL_CATCH | CTRL_PROTECT => {
-            if chain.records.try_reserve(1).is_err()
-                || (op == CTRL_PROTECT && packets.reserve_packet().is_err())
-            {
-                exec.pending = exec.storage_error;
-                return 1;
-            }
-            let kind = if op == CTRL_CATCH {
-                Kind::Catch(key)
-            } else {
-                Kind::Protect
-            };
-            chain.records.push(Record {
-                owner,
-                depth: packets.depth(),
-                landing,
-                kind,
-            });
-        }
-        CTRL_TARGET => {
-            if let Some(token) = chain
-                .tokens
-                .issue(&NEXT_TOKEN)
-                .filter(|_| chain.records.try_reserve(1).is_ok())
-            {
-                chain.records.push(Record {
-                    owner,
-                    depth: packets.depth(),
-                    landing,
-                    kind: Kind::Lexical { token, tags: key },
-                });
-                return token;
-            }
-            exec.pending = exec.storage_error;
         }
         CTRL_RETURN | CTRL_GO => {
             let low = chain.selectable();
@@ -1368,27 +1529,6 @@ unsafe fn control_slow(exec: &mut Execution, owner: usize, op: u32, landing: usi
             } else {
                 exec.pending = CONTROL_ERROR;
             }
-        }
-        CTRL_BEGIN => {
-            let r = chain.records.last_mut().unwrap();
-            assert!(r.owner == owner && matches!(r.kind, Kind::Protect));
-            r.kind = Kind::Running {
-                token: 0,
-                target: 0,
-            };
-        }
-        CTRL_END => {
-            let r = chain.records.pop().unwrap();
-            assert_eq!(r.owner, owner);
-            let Kind::Running { token, target } = r.kind else {
-                unreachable!()
-            };
-            if token != 0 && token != DELIVER {
-                packets.unwind_to(r.depth, false);
-            }
-            chain.target = target;
-            exec.pending = token;
-            return token;
         }
         _ => unreachable!(),
     }

@@ -223,6 +223,8 @@
   (%read-char-from stream errorp value))
 
 (defun %read-char-from (stream errorp value)
+  (let ((ch (egcl-prim:try-stream-char :buffer-read stream)))
+    (when ch (return-from %read-char-from ch)))
   (unless (%input-p stream)
     (setf stream (%stream-endpoint (if (eq stream t) *terminal-io* (or stream *standard-input*)) t))
     (unless (%input-p stream)
@@ -263,7 +265,16 @@
   (declare (ignore recursive))
   (%peek-char-from kind stream errorp value))
 
+(defun %peek-nonspace-from (stream errorp value)
+  (let ((ch (egcl-prim:try-stream-char :buffer-nonspace stream)))
+    (when ch (return-from %peek-nonspace-from ch)))
+  (%peek-char-from t stream errorp value))
+
 (defun %peek-char-from (kind stream errorp value)
+  (let ((ch (egcl-prim:try-stream-char :buffer-peek stream)))
+    (when (and ch (or (null kind) (eq kind ch)
+                      (and (eq kind t) (> (char-code ch) 32))))
+      (return-from %peek-char-from ch)))
   (unless (%input-p stream)
     (setf stream (%stream-endpoint (if (eq stream t) *terminal-io* (or stream *standard-input*)) t))
     (unless (%input-p stream)

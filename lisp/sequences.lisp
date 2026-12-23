@@ -180,6 +180,12 @@
     (loop while rest do
       (progn (setf n (+ n (length (car rest)))) (setf rest (cdr rest))))
     (let ((out (%allocate kind dimension n)))
+      (when (eq kind :string)
+        (loop while sources do
+          (let ((seq (car sources)))
+            (setf pos (%join-string-slice out pos seq 0 (length seq)))
+            (setf sources (cdr sources))))
+        (return-from %join out))
       (loop while sources do
         (let* ((seq (car sources)) (cells (listp seq)))
           (dotimes (i (length seq))
@@ -193,10 +199,20 @@
 ;;; without spreading it into a packet and rebuilding it as &REST.
 ;;; Defer long, dotted and circular lists to the usual APPLY checks.
 (defun %apply-join (spec kind sources)
-  (let ((tail sources))
+  (let ((tail sources) (one nil) (strings (eq kind :string)))
     (dotimes (i 32)
-      (when (null tail) (return-from %apply-join (%join kind nil sources)))
+      (when (null tail)
+        (when (and strings one)
+          (let ((copy (egcl-prim:try-string-slice :slice one 0 nil)))
+            (when copy (return-from %apply-join copy))))
+        (return-from %apply-join (%join kind nil sources)))
       (unless (consp tail) (return))
+      (when strings
+        (let ((piece (car tail)))
+          (cond ((not (simple-string-p piece)) (setf strings nil))
+                ((zerop (length piece)))
+                (one (setf strings nil))
+                (t (setf one piece)))))
       (setf tail (cdr tail))))
   (apply #'concatenate spec sources))
 
@@ -572,17 +588,66 @@
   (if (typep (- i n) '(integer 1 4294967293)) n i))
 
 (defun %stable-sort (seq predicate &key key)
-  ;; The merge below takes the left element unless the right one
-  ;; strictly precedes it. Equal keys retain their input order.
+  ;; Both the left-biased merge and the forward radix scatter are stable.
   (%sort seq predicate :key key))
+
+(defun %radix-pass (src dst n counts shift mask)
+  (dotimes (i 256) (setf (svref counts i) 0))
+  (dotimes (i n)
+    (let ((digit (logand (ash (svref src i) shift) 255)))
+      (setf (svref counts digit) (+ (svref counts digit) 1))))
+  ;; Order the buckets once per pass. Flipping the high bit of the
+  ;; sign-extended last byte puts negatives first. Complementing the
+  ;; order of every byte gives descending order without reversing ties.
+  (let ((start 0))
+    (dotimes (i 256)
+      (let* ((digit (logxor i mask)) (size (svref counts digit)))
+        (setf (svref counts digit) start)
+        (setf start (+ start size)))))
+  (dotimes (i n)
+    (let* ((x (svref src i)) (digit (logand (ash x shift) 255))
+           (at (svref counts digit)))
+      (setf (svref dst at) x)
+      (setf (svref counts digit) (+ at 1)))))
+
+(defun %radix-sort (seq n descending)
+  ;; Validate the entire input before writing to SEQ. A non-fixnum
+  ;; leaves the original sequence intact for the comparison sort.
+  (let ((first (svref seq 0)) (varying 0))
+    (dotimes (i n)
+      (let ((x (svref seq i)))
+        (unless (typep x 'fixnum) (return-from %radix-sort nil))
+        (setf varying (logior varying (logxor first x)))))
+    ;; Only bytes that vary can affect the ordering. Scatter from
+    ;; least to most significant, alternating SEQ with one work vector.
+    (unless (eq varying 0)
+      (let ((src seq) (dst (make-array n)) (counts (make-array 256))
+            (order (if descending 255 0)) (shift 0))
+        (dotimes (pass 8)
+          (unless (eq (logand (ash varying shift) 255) 0)
+            (%radix-pass src dst n counts shift
+                         (if (eq pass 7) (logxor order 128) order))
+            (let ((tmp src)) (setf src dst) (setf dst tmp)))
+          (setf shift (- shift 8)))
+        (unless (eq src seq)
+          (dotimes (i n) (setf (svref seq i) (svref src i))))))
+    seq))
+
+(defun %sort (seq predicate &key key)
+  (let ((n (length seq)))
+    ;; Amortize the 256 bucket starts over a sufficiently long vector.
+    (when (and (null key) (simple-vector-p seq) (>= n 1024)
+               (or (eq predicate #'<) (eq predicate #'>))
+               (%radix-sort seq n (eq predicate #'>)))
+      (return-from %sort seq))
+    (%merge-sort seq n predicate key)))
 
 ;;; Merge adjacent runs into alternating scratch vectors. Read active
 ;;; elements once and leave any slots beyond the fill pointer untouched.
 ;;; SRC and DST are always fresh simple vectors, so SVREF needs no
 ;;; generic array dispatch.
-(defun %sort (seq predicate &key key)
-  (let* ((n (length seq)) (width 1) (src (%join :general nil (list seq)))
-         (dst (make-array n)))
+(defun %merge-sort (seq n predicate key)
+  (let ((width 1) (src (%join :general nil (list seq))) (dst (make-array n)))
     (loop while (not (eq (%limit width n) n)) do
       (let ((i 0))
         (loop while (not (eq i n)) do
@@ -806,6 +871,8 @@
       dest)))
 
 (defun %subseq (seq start &optional end)
+  (let ((copy (egcl-prim:try-string-slice :slice seq start end)))
+    (when copy (return-from %subseq copy)))
   ;; The destination is fresh and the source range is already checked.
   ;; No overlap snapshot, keyword parsing or second length scan is needed.
   (let ((n (%span seq start end)))
