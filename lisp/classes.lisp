@@ -108,12 +108,10 @@
           (t (%some-superclass meta name t)))))
 
 (defun %subclass-p (child parent)
+  ;; A name may have been reassigned since CHILD was defined. Test
+  ;; class objects by identity, including ancestors of detached classes.
   (or (eq child parent)
-      ;; The usual hit: PARENT is the class its name finds.
-      #+egcl
-      (let ((name (%meta-name parent)))
-        (and (%meta-precedence child) (%inherits-name child name)
-             (eq parent (gethash name (%classes-table)))))
+      (and (member parent (%meta-parents child)) t)
       (%some-superclass child parent nil)))
 
 (defun %class-instance-p (object name)
@@ -149,7 +147,9 @@
 ;;; direct slot selects storage. Only its defining class owns the cell.
 (defun %install-class (table metaclass name bases order slots &optional defaults)
   #+egcl (%note-class-change)
-  (let* ((existing (gethash name table))
+  (let* ((binding (gethash name table))
+         ;; SETF CLASS-NAME leaves the old FIND-CLASS binding intact.
+         (existing (and binding (eq (%meta-name binding) name) binding))
          (pending (and existing (%meta-pending existing)))
          (old (unless pending existing))
          (class (if pending existing (%new-meta name)))
@@ -386,7 +386,10 @@
 
 (defun %slot-exists-p (object name)
   #+egcl
-  (unless (or (%instance-p object) (%condition-p object) (functionp object))
+  (when (functionp object) (setq object (%instance-storage object)))
+  #+egcl
+  (unless (or (%instance-p object) (%condition-p object)
+              (and (%meta-p object) (%meta-fields object)))
     (return-from %slot-exists-p (not (null (%structure-slot object name nil)))))
   (not (null (%slot-offset (%slot-fields object name) name))))
 

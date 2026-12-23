@@ -863,7 +863,8 @@ environment to lose. NIL for any other method."
          (,(mop-symbol s "%DISPATCH") ',name ',(generic-plan-state plan)
            ,(cond ((null args) rest)
                   (rest `(list* ,@args ,rest))
-                  (t `(list ,@args))) nil)) nil t)))
+                  (t `(list ,@args))) nil)) nil t
+      (and (consp name) (eq (second name) (standard-name s "CLASS-NAME"))))))
 
 (defun emit-initialization-state (s)
   ;; Layouts are numbered in declaration order, including source structures

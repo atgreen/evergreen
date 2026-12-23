@@ -673,7 +673,7 @@
   (install-target-constant (resident-session) name value)
   name)
 
-(defun install-definition (s form now loadp)
+(defun install-definition (s form now loadp &optional standard-writer)
   (setf form (self-tail-definition s form))
   (destructuring-bind (op name &rest tail) form
     (let ((base (if (and (consp name) (eq (car name) (standard-name s "SETF"))
@@ -683,6 +683,7 @@
                    ;; symbol, as zip's DEFINE-RECORD does a constant.
                    (or (symbol-package base) (world-resident (session-world s)))
                    (or (null (symbol-package base))
+                       standard-writer
                        (and (eq op (standard-name s "DEFMACRO"))
                             (member name (session-seed-definitions s)))
                        (not (member (symbol-home (session-world s) base)
@@ -1304,7 +1305,11 @@
                                           (list 'quote
                                                 (let ((ctor (find '&key (getf plan :constructors)
                                                                   :key (lambda (c) (first (getf c :lambda-list))))))
-                                                  (and ctor (getf ctor :name)))))
+                                                  (and ctor (getf ctor :name))))
+                                          ;; ALLOCATE-INSTANCE bypasses user constructors and initforms.
+                                          (list 'lambda nil
+                                                (list* '%allocate-structure name
+                                                       (make-list (length (getf plan :slots))))))
                                   now later))))
          name))
       ((or (eq op (standard-name s "DEFSETF"))

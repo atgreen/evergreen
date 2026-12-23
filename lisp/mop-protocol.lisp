@@ -8,6 +8,10 @@
 (defpackage :egcl-mop-protocol (:use :common-lisp))
 (in-package :egcl-mop-protocol)
 
+(defgeneric (setf class-name) (name class))
+(defmethod (setf class-name) (name (class class))
+  (egcl-mop::set-class-name class name))
+
 ;;; The class of the slot definitions DEFCLASS makes for CLASS.
 (defgeneric egcl-mop:direct-slot-definition-class (class &rest initargs))
 (defmethod egcl-mop:direct-slot-definition-class ((class class) &rest initargs)
