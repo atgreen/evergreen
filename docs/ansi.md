@@ -58,10 +58,10 @@ check another target.
 | Item | EGCL value |
 |---|---|
 | `lisp-implementation-type`, `-version` | `"Evergreen Common Lisp"`, `"0.1.0"` |
-| Distinctive `*features*` | `:EGCL :64-BIT :X86-64 :LINUX :UNIX :LITTLE-ENDIAN :NON-BASE-CHARS-EXIST-P`, plus ASDF's |
+| Distinctive `*features*` | `:EGCL :64-BIT :X86-64 :LINUX :UNIX :LITTLE-ENDIAN`, plus ASDF's |
 | Fixnums | 62 bits plus sign: `most-positive-fixnum` is 2^62−1 |
 | Floats | `short-float` = `single-float` (IEEE binary32); `long-float` = `double-float` (binary64). `*read-default-float-format*` is `single-float` |
-| Characters | `char-code-limit` is 1114112 (Unicode code points). `base-char` is a proper subtype of `character` |
+| Characters | `char-code-limit` is 1114112 (Unicode code points). `base-char` and `character` are equivalent. `extended-char` is empty |
 | `array-rank-limit` | 4096 |
 | `array-dimension-limit`, `array-total-size-limit` | 4294967294 |
 | `call-arguments-limit`, `lambda-parameters-limit`, `multiple-values-limit` | 1073741824 |

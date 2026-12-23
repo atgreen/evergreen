@@ -599,9 +599,9 @@ plus Space, Newline, Linefeed, Tab, Return, Page, Backspace and Rubout after
 `#\`. Character names are case insensitive. A single character preserves
 its case. Linefeed and Newline both have code 10.
 
-BASE-CHAR covers codes 0 through 255. STANDARD-CHAR covers newline
-and printable ASCII. EXTENDED-CHAR covers the remaining characters
-outside Latin-1. The preview answers SUBTYPEP for these names,
+BASE-CHAR and CHARACTER both cover the full Unicode repertoire.
+STANDARD-CHAR covers newline and printable ASCII. EXTENDED-CHAR is
+empty, so UIOP leaves :NON-BASE-CHARS-EXIST-P off *FEATURES*. The preview answers SUBTYPEP for these names,
 CHARACTER, T and NIL in both phases. Other pairs currently return
 NIL and NIL. Compile-time updates to *FEATURES* affect subsequent
 target reads. Native startup begins with the original feature list

@@ -17,6 +17,6 @@
 (list (st '(cons integer integer) '(cons number number)) (st '(cons number) '(cons integer)) (st 'cons 'list)
       (st '(and integer (not fixnum)) 'integer) (st '(or integer single-float) 'real)
       (st '(not integer) '(not (integer 0 5))) (st 'complex 'number) (st 'character 'atom) (st 'cons 'atom))
-(list (st 'standard-char 'character) (st 'character 'base-char) (st 'symbol 'atom) (st 'hash-table 'atom)
+(list (st 'standard-char 'character) (st 'character '(or base-char extended-char)) (st 'symbol 'atom) (st 'hash-table 'atom)
       (st 'integer 'character) (st 'nil 'integer) (st 'integer t))
 (list (st 'signed-byte 'integer) (st 'integer 'signed-byte) (st 'signed-byte '(signed-byte *)))

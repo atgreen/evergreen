@@ -515,8 +515,8 @@ LISP
             sed '/^;;; Strings/,$d' "$root/lisp/asdf.lisp" >"$work/characters.lisp"
             cat "$root/tests/asdf/characters.lisp" >>"$work/characters.lisp"
             env -i PATH=/nonexistent "$bin" --cold-file "$image" "$work/characters.lisp" >"$work/result"
-            prefix='(0 0 1 0 1 1 T T NIL T NIL (T T) (NIL T) 2 BASE-CHAR 1 T :READ-FEATURE :READER'
-            printf '%s :COMPILE :PRESENT)\n%s :LOAD :PRESENT)\n((:KEY :PLACE :ITEM) T T)\n(1 3)\n' \
+            prefix='(0 0 0 0 0 0 T T NIL NIL NIL (T T) (T T) 1 CHARACTER 0 NIL :READER'
+            printf '%s :COMPILE NIL)\n%s :LOAD NIL)\n((:KEY :PLACE :ITEM) T T)\n(1 3)\n' \
                 "$prefix" "$prefix" | diff -u - "$work/result"
             exit 0
         fi

@@ -86,7 +86,9 @@ read-only pool literal. The low 31 bits count logical words, including
 the header and length. The loader rebuilds this flag when it packs the
 pool. Generated strings retain layout 5 with the flag clear in the moving
 heap. ARRAY-ELEMENT-TYPE reports CHARACTER regardless of physical
-width. MAKE-STRING accepts computed CHARACTER, BASE-CHAR, STANDARD-CHAR
+width. BASE-CHAR is equivalent to CHARACTER, so every writable base
+string can hold any EGCL character. MAKE-STRING accepts computed
+CHARACTER, BASE-CHAR, STANDARD-CHAR
 and EXTENDED-CHAR designators and upgrades them to CHARACTER.
 See [measured sizes](../bench/layout/strings/README.md) for SBCL
 and HotSpot comparisons.
