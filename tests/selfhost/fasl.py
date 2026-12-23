@@ -34,7 +34,11 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     # relocation, without the original source or compilation session.
     source = producer / "consumer.lisp"
     source.write_text(source.read_text().replace(
-        "(add-offset 41)", '(values (parse-integer (format nil "~D" (add-offset #.(+ 40 1)))))'))
+        "(add-offset 41)", """(let ((words #.(make-array 3 :element-type '(unsigned-byte 16)
+                                                        :initial-contents '(256 65535 41))))
+          (when (and (typep words '(simple-array (unsigned-byte 16) (*)))
+                     (= (aref words 1) 65535))
+            (values (parse-integer (format nil "~D" (add-offset (aref words 2)))))))"""))
     run(producer, """
 (defun main ()
   (multiple-value-bind (output warnings failure) (apply 'compile-file "package.lisp" '(:verbose nil))

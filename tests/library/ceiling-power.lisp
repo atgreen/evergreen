@@ -1,0 +1,12 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+(defun quotient-8 (x) (values (ceiling x 8)))
+(defun quotient-wide (x) (values (ceiling x 2305843009213693952)))
+(defun quotient-pair (x) (ceiling x 8))
+(defun generic-quotient (x divisor) (declare (notinline ceiling)) (ceiling x divisor))
+(defparameter *dividends* (list -17 -16 -15 -9 -8 -7 -1 0 1 7 8 9 15 16 17 -7/3 1/2 2.5d0 most-negative-fixnum most-positive-fixnum (- most-positive-fixnum 7) (- most-positive-fixnum 6) (1+ most-positive-fixnum) (1- most-negative-fixnum) (ash 1 80)))
+(loop for x in *dividends* always (equal (multiple-value-list (quotient-8 x)) (list (generic-quotient x 8))))
+(loop for x in *dividends* always (equal (multiple-value-list (quotient-pair x)) (multiple-value-list (generic-quotient x 8))))
+(loop for x in *dividends* always (= (quotient-wide x) (generic-quotient x 2305843009213693952)))
+(loop for x in *dividends* collect (let ((n 0)) (list (ceiling (progn (incf n) x) 8) n)))
+(handler-case (quotient-8 'bad) (type-error () :type))
+(loop for i from -100000 to 100000 sum (quotient-8 i))

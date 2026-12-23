@@ -52,6 +52,7 @@
         ((member type '(character base-char standard-char extended-char)) 'character)
         ((%ctype-int-subtypep type 'bit) 'bit)
         ((%ctype-int-subtypep type '(unsigned-byte 8)) '(unsigned-byte 8))
+        ((%ctype-int-subtypep type '(unsigned-byte 16)) '(unsigned-byte 16))
         (t t)))
 
 (defun %ctype-int-subtypep (left right)

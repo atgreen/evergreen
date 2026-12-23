@@ -229,7 +229,7 @@
     (and (member (machine-op-opcode op) '(:leaf :template))
          (case (instruction-op inst)
            (:array-size t)
-           (:rational-product (eq (machine-op-opcode op) :leaf))
+           ((:rational-product :integer-product :ash-right) (eq (machine-op-opcode op) :leaf))
            (:key-call (key-hash-instruction-p inst))
            (:vector-call (eq (instruction-immediate inst) :length))))))
 
@@ -246,7 +246,8 @@
            (eq (instruction-immediate (machine-op-source op)) :try-octet))))
 
 (defun checked-index-p (op)
-  (or (indexed-leaf-p op) (eq (machine-op-opcode op) :guard-aref)))
+  (or (indexed-leaf-p op)
+      (member (machine-op-opcode op) '(:guard-aref :guard-octet-store :guard-u16-store :guard-vector-store))))
 
 (defun signed-loop-comparison-p (op)
   (and (eq (machine-op-opcode op) :template)
@@ -265,8 +266,8 @@
              (and (typep imm '(signed-byte 31))
                   (or (not (minusp imm)) (member (first args) facts)))
              (and (member (first args) facts) (member (second args) facts))))
-        (:logior
-         ;; A bignum can contribute arbitrary high bits to the union.
+        ((:logior :logxor)
+         ;; Both operations preserve arbitrary high bits from a bignum.
          (every (lambda (arg) (member arg facts)) args))
         (:ash-right
          (and (typep imm '(integer 0 62)) (member (first args) facts)))))))
@@ -276,18 +277,32 @@
        (member (instruction-op (machine-op-source op)) '(:add :sub))
        (every (lambda (arg) (member arg facts)) (machine-op-inputs op))))
 
-(defun fixnum-success (op facts &optional guard-steps)
+(defun fixnum-success (op facts block &optional guard-steps)
   ;; Facts are about SSA definitions, never reusable frame slot numbers.
   ;; Only the normal edge sees the result and the checked operands.
   (let ((code (machine-op-opcode op)) (args (machine-op-inputs op))
         (dst (first (machine-op-outputs op))))
-    (when (member code '(:guard-add :guard-sub))
-      (dolist (arg args) (pushnew arg facts)))
+    ;; A normal continuation witnesses the checked input as well as
+    ;; its exact source. Stop at the block boundary because an OSR
+    ;; entry may supply the two homes independently.
+    (flet ((checked (arg)
+             (pushnew arg facts)
+             (pushnew (copy-source arg block) facts)))
+      (case code
+        ((:guard-add :guard-sub :guard-product)
+         (dolist (arg args) (checked arg)))
+        ((:guard-aref :guard-vector-store :guard-octet-store :guard-u16-store)
+         (checked (second args))
+         (when (member code '(:guard-octet-store :guard-u16-store))
+           (checked (third args))
+           (when dst (pushnew dst facts))))))
     ;; A masked return or checked product proves only the result.
     ;; An unused argument, for example, can still be an arbitrary object.
-    (when (and dst (or (member code '(:literal :guard-add :guard-sub :guard-word :add :sub :logand))
-                       (and (member code '(:guard-aref :octet-read))
-                            (eql (machine-op-immediate op) egcl.abi::+octet-vector-layout+))
+    (when (and dst (or (member code '(:literal :guard-add :guard-sub :guard-word :guard-product :add :sub :logand :logior :logxor))
+                       (and (eq code :guard-field) (checked-field-bounds (machine-op-immediate op)))
+                       (and (member code '(:guard-aref :octet-read :u16-read))
+                            (member (machine-op-immediate op)
+                                    (list egcl.abi::+octet-vector-layout+ egcl.abi::+u16-vector-layout+ egcl.abi::+bit-vector-layout+)))
                        (fixnum-primitive-p op)
                        (and guard-steps (guardable-step-p op facts))
                        (bounded-integer-result-p op facts)
@@ -295,7 +310,7 @@
       (pushnew dst facts)))
   facts)
 
-(defun edge-tested-fixnum (edge)
+(defun edge-tested-fixnums (edge)
   ;; FIXNUM-TEST returns NIL on failure. Its truth operand may itself
   ;; be NIL, so only the non-NIL successor provides a witness. Keep
   ;; the exact SSA input, even if a later write reused its frame slot.
@@ -303,11 +318,17 @@
     (let* ((from (arc-from edge))
            (branch (car (last (bb-instructions from)))))
       (when (and branch (eq (instruction-op branch) :branch-nil))
-        (let* ((flag (first (instruction-inputs branch)))
+        (let* ((flag (copy-source (first (instruction-inputs branch)) from))
                (test (ssa-name-origin flag)))
           (when (and (eq (ssa-name-block flag) from) (instruction-p test)
-                     (eq (instruction-op test) :fixnum-test))
-            (first (instruction-inputs test))))))))
+                     (eq flag (first (instruction-results test))))
+            (case (instruction-op test)
+              (:fixnum-test (list (copy-source (first (instruction-inputs test)) from)))
+              ;; Only a successful shift proves both operands and the
+              ;; result. Zero is a valid, non-NIL result.
+              (:try-ash
+               (list flag (copy-source (first (instruction-inputs test)) from)
+                     (copy-source (second (instruction-inputs test)) from))))))))))
 
 (defun incoming-fixnums (machine block exits)
   ;; Start with the first reachable predecessor. A newly reached
@@ -323,14 +344,18 @@
                (return-from incoming-fixnums nil))
              (let ((out (aref exits (bb-index (arc-from edge)))))
                (unless (eq out :unseen)
-                 (let ((tested (edge-tested-fixnum edge)))
-                   (when tested (pushnew tested out)))
-                 (setf result
-                       (loop for param in (bb-parameters block)
-                             for arg in (arc-arguments edge)
-                             when (and (member arg out)
-                                       (or (eq result :unseen) (member param result)))
-                               collect param))
+                 (let ((tested (edge-tested-fixnums edge))
+                       (from (arc-from edge)))
+                   (setf result
+                         (loop for param in (bb-parameters block)
+                               for arg in (arc-arguments edge)
+                               ;; An earlier copy can outlive the original
+                               ;; and the sibling checked by a later guard.
+                               when (and (or (member arg out)
+                                             (let ((source (copy-source arg from)))
+                                               (or (member source out) (member source tested))))
+                                         (or (eq result :unseen) (member param result)))
+                                 collect param)))
                  (unless result (return-from incoming-fixnums nil)))))
            result))))
 
@@ -478,10 +503,10 @@
               (cons (if (eq index (copy-source (first args))) (first args) (second args))
                     (ash step 1)))))))
 
-(defun vector-index-minimum (regions block args &optional proofs)
+(defun vector-index-minimum (regions block args &optional proofs invariant)
   (let ((owner (copy-source (first args)))
         (index (copy-source (second args))))
-    (and (eq (ssa-name-origin owner) :entry)
+    (and (or (eq (ssa-name-origin owner) :entry) (eq owner invariant))
          (eq (ssa-name-origin index) :phi)
          (let* ((head (ssa-name-block index))
                 (region (find head regions :key #'natural-loop-header))
@@ -521,7 +546,7 @@
     (when (and checks (eq :x64 (machine-function-target machine)))
       (dolist (block (cfg-blocks (machine-function-cfg machine)))
         (dolist (op (aref (machine-function-blocks machine) (bb-index block)))
-          (when (or (eq :octet-read (machine-op-opcode op))
+          (when (or (member (machine-op-opcode op) '(:octet-read :u16-read))
                     (and (eq :vector-read (machine-op-opcode op))
                          (or (eq :svref (instruction-op (machine-op-source op)))
                              (and (consp (cdar checks)) (eq :vector (second (first checks)))))))
@@ -614,6 +639,7 @@
 
 (defun discharge-fixnum-guards (machine &optional helper)
   (let* ((guard-steps (and helper (guard-loop-arguments machine t)))
+         (forwarded nil)
          (blocks (machine-function-blocks machine))
          (order (cfg-blocks (machine-function-cfg machine)))
          (entries (make-array (length blocks) :initial-element :unseen))
@@ -625,7 +651,7 @@
         (let* ((i (bb-index block)) (facts (incoming-fixnums machine block exits)))
           (unless (equal facts (aref entries i))
             (setf (aref entries i) facts changed t)
-            (dolist (op (aref blocks i)) (setf facts (fixnum-success op facts guard-steps)))
+            (dolist (op (aref blocks i)) (setf facts (fixnum-success op facts block guard-steps)))
             (setf (aref exits i) facts)))))
     (setf (machine-function-fixnum-entries machine) entries)
     (loop for block in order for ops = (aref blocks (bb-index block))
@@ -644,8 +670,10 @@
           ;; normal continuation. Use the converged facts so a join
           ;; or an OSR entry cannot inherit a bypassed guard.
           (when (and (eq (machine-function-target machine) :x64)
-                     (eq (machine-op-opcode op) :leaf)
-                     (eq (instruction-op (machine-op-source op)) :fixnum-test)
+                     (or (and (eq (machine-op-opcode op) :leaf)
+                              (eq (instruction-op (machine-op-source op)) :fixnum-test))
+                         (and (eq (machine-op-opcode op) :guard-field)
+                              (field-write-bounds (machine-op-immediate op))))
                      (null (machine-op-interval-proof op))
                      (member (first (machine-op-inputs op)) facts))
             (setf (machine-op-fixnum-mask op) 1))
@@ -658,7 +686,15 @@
                      (= 2 (length (machine-op-inputs op)))
                      (every (lambda (arg) (member arg facts)) (machine-op-inputs op)))
             (setf (machine-op-clobbers op) '(:flags)
-                  (machine-op-fixnum-mask op) 3))
+                  (machine-op-fixnum-mask op) 3)
+            ;; A proven comparison needs no returning helper. Keep the
+            ;; source live for both the comparison and the T1 copy home.
+            (let* ((args (machine-op-inputs op)) (source (copy-source (first args) block)))
+              (when (and (not (eq source (first args))) (member source facts)
+                         (not (machine-function-osr-headers machine))
+                         (not (cfg-origins (machine-function-cfg machine))))
+                (setf (machine-op-inputs op) (list source (second args))
+                      forwarded t))))
           ;; Otherwise compare fixnums inline and reach the noncollecting
           ;; numeric helper from a cold stub that saves live registers,
           ;; as GENERIC-ARITHMETIC does, instead of clobbering everything.
@@ -682,7 +718,9 @@
                 (setf (machine-op-fixnum-mask op) 2
                       (machine-op-in-bounds op) bounded))))
           (when (or (signed-loop-comparison-p op)
-                    (member (machine-op-opcode op) '(:guard-add :guard-sub :generic-arithmetic)))
+                    (and (eq (machine-op-opcode op) :leaf)
+                         (eq (instruction-op (machine-op-source op)) :try-ash))
+                    (member (machine-op-opcode op) '(:guard-add :guard-sub :guard-product :generic-arithmetic)))
             (loop for arg in (machine-op-inputs op) for bit from 0
                   when (member arg facts) do
                     (setf (machine-op-fixnum-mask op)
@@ -694,37 +732,76 @@
                        (not (cfg-origins (machine-function-cfg machine)))
                        (guarded-range-safe-p machine op block))
               (setf (machine-op-no-overflow op) t)))
-          (setf facts (fixnum-success op facts)))))))
+          (setf facts (fixnum-success op facts block)))))
+    forwarded))
 
-(defun sampled-read-minimum (machine block op)
+(defun bounded-index-minimum (machine op)
+  ;; Use the joined interval at this access. A masked backedge alone
+  ;; says nothing about the initial value. Leave strided loops to the
+  ;; induction proof, which also reasons about the update.
+  (let* ((ranges (machine-function-index-ranges machine))
+         (index (copy-source (second (machine-op-inputs op))))
+         (source (ssa-name-origin index))
+         (bounds (and ranges (not (cfg-origins (machine-function-cfg machine)))
+                      (second (gethash (machine-op-source op) ranges)))))
+    (when (and (integer-fact-p bounds) (<= 0 (car bounds) (cdr bounds) #x3ffffffe)
+               (or (and (instruction-p source) (eq :word-inline (instruction-op source)))
+                   (and (eq :phi source)
+                        (let* ((head (ssa-name-block index))
+                               (slot (position index (bb-parameters head))))
+                          (and slot (some (lambda (edge)
+                                            (masked-index-minimum (nth slot (arc-arguments edge))))
+                                          (bb-incoming head)))))))
+      (1+ (cdr bounds)))))
+
+(defun sampled-index-minimum (machine block op)
   (let ((args (machine-op-inputs op)))
     (when (and (not (machine-function-osr-headers machine))
                (eq (ssa-name-origin (copy-source (first args))) :entry))
-      (or (masked-index-minimum (second args))
-          (vector-loop-minimum machine block op)))))
+      (or (and (or (eq (instruction-op (machine-op-source op)) :aref)
+                   (member (machine-op-opcode op) '(:guard-u16-store :u16-write)))
+               (masked-index-minimum (second args)))
+          (and (eq (instruction-op (machine-op-source op)) :aref)
+               (vector-loop-minimum machine block op))
+          (bounded-index-minimum machine op)))))
 
 (defun guard-helper-arrays (machine)
-  ;; Use one sampled entry guard so the miss can identify its T1
-  ;; counter. Other owners keep their own local exiting guards.
+  ;; Each owner gets its own failure site. The most demanding
+  ;; access supplies the length check. An unbounded store only
+  ;; contributes layout evidence and retains its local index check.
   (let* ((cfg (machine-function-cfg machine))
          (arity (core-function-arity (cfg-core cfg)))
          (blocks (machine-function-blocks machine))
-         (check nil))
+         (checks nil))
     (dolist (block (cfg-blocks cfg))
       (dolist (op (aref blocks (bb-index block)))
-        (when (eq (machine-op-opcode op) :guard-aref)
+        (when (or (member (machine-op-opcode op) '(:guard-aref :guard-vector-store))
+                  (and (eq (machine-op-opcode op) :guard-u16-store)
+                       (eq (machine-op-interval-proof op) :range)
+                       (machine-function-index-ranges machine)))
           (let* ((layout (machine-op-immediate op))
                  (kind (cond ((eql layout egcl.abi::+octet-vector-layout+) :octets)
+                             ((eql layout egcl.abi::+u16-vector-layout+) :u16s)
                              ((eql layout egcl.abi::+simple-vector-layout+) :vector)))
-                 (size (and kind (sampled-read-minimum machine block op)))
                  (owner (copy-source (first (machine-op-inputs op))))
-                 (home (ssa-name-variable owner)))
-            (when (and size (< home arity)
-                       (or (not check) (and (= home (first check)) (eq kind (second check)))))
-              (when (or (not check) (> size (third check)))
-                (setf check (list home kind size (instruction-id (machine-op-source op)))))
-              (setf (machine-op-opcode op) (if (eq kind :octets) :octet-read :vector-read)))))))
-    (when check (setf (machine-function-entry-checks machine) (list check)))))
+                 (home (ssa-name-variable owner))
+                 (check (assoc home checks))
+                 (size (and kind (sampled-index-minimum machine block op))))
+            (when (and kind (eq (ssa-name-origin owner) :entry) (< home arity)
+                       (or size (eq (machine-op-opcode op) :guard-vector-store))
+                       (or (not check) (eq kind (second check))))
+              (cond ((not check)
+                     (push (list home kind (or size 0) (instruction-id (machine-op-source op))) checks))
+                    ((and size (or (> size (third check)) (zerop (third check))))
+                     (setf (third check) size (fourth check) (instruction-id (machine-op-source op)))))
+              (when size
+                (setf (machine-op-opcode op)
+                      (cond ((eq kind :octets) :octet-read)
+                            ((eq kind :u16s)
+                             (if (eq (machine-op-opcode op) :guard-u16-store) :u16-write :u16-read))
+                            ((eq (machine-op-opcode op) :guard-vector-store) :vector-write)
+                            (t :vector-read)))))))))
+    (when checks (setf (machine-function-entry-checks machine) checks))))
 
 (defun guard-helper-vectors (machine)
   ;; Only a promoted helper has the matching baseline for an entry
@@ -785,7 +862,7 @@
                       (a (value-id (first args))) (b (value-id (second args))))
                  (assert (= 2 (length args)))
                  (cond ((eq op :svref) (list op a b epoch))
-                       ((and (member op '(:add :logand)) (> a b)) (list op b a))
+                       ((and (member op '(:add :logand :logior :logxor)) (> a b)) (list op b a))
                        (t (list op a b))))))
       (dolist (block (cfg-blocks (machine-function-cfg machine)))
         (when epochs (setf epoch (or (incoming-read-epoch block epochs) (incf next))))
@@ -797,7 +874,7 @@
                 ((eq (machine-op-opcode op) :copy)
                  (setf (gethash dst numbers) (value-id (first (machine-op-inputs op))))
                  (push dst available))
-                ((or (member (machine-op-opcode op) '(:guard-add :guard-sub :add :sub :logand))
+                ((or (member (machine-op-opcode op) '(:guard-add :guard-sub :add :sub :logand :logior :logxor))
                      (and epochs (svref-leaf-p op)))
                  (let* ((key (key inst)) (old (gethash key expressions))
                         (source (and old (find old available :key (lambda (n) (gethash n numbers))))))
@@ -837,13 +914,17 @@
             (keep (recovery-names (instruction-after inst)))
             (when (and results (null (rest results)) (not (gethash (first results) needed)))
               (case (machine-op-opcode op)
-                ((:copy :literal :add :sub :logand)
+                ((:copy :literal :add :sub :logand :logior :logxor)
                  ;; Only proven arithmetic is pure. A guard or generic
                  ;; helper can still signal a condition.
                  (setf (machine-op-opcode op) :dead
                        (machine-op-inputs op) nil (machine-op-outputs op) nil
                        (machine-op-immediate op) nil (machine-op-tie op) nil
                        (machine-op-clobbers op) nil))
+                ((:guard-octet-store :guard-u16-store :guard-vector-store :vector-write :u16-write :guard-field)
+                 ;; The miss resumes before the mutation. Neither exit
+                 ;; needs a destination for the unused assignment value.
+                 (setf (machine-op-outputs op) nil))
                 (:template
                  ;; SETF still performs the checked mutation and barrier.
                  ;; Only its redundant return to a frame home disappears.
@@ -879,8 +960,9 @@
                                         (signed-loop-comparison-p op)
                                         (and (eq (machine-function-target machine) :x64)
                                              (eq (instruction-op (machine-op-source op)) :branch-real-ge))
-                                        (member (machine-op-opcode op) '(:guard-add :guard-sub :generic-arithmetic)))))
-    (discharge-fixnum-guards machine helper))
+                                        (member (machine-op-opcode op) '(:guard-add :guard-sub :guard-product :generic-arithmetic)))))
+    (when (discharge-fixnum-guards machine helper)
+      (prune-unused-results machine)))
   (setf (machine-function-liveness machine)
         (mark-loop-homes machine (verify-live-plan machine (compute-live-plan machine))))
   machine)

@@ -323,7 +323,7 @@ slots. Assign each ID before following any edge, including backedges."
                         (:rational-divide "%DIVIDE-ERROR")
                         (:rational-numerator "%NUMERATOR-ERROR")
                         (:rational-denominator "%DENOMINATOR-ERROR")
-                        ((:logand :logior) "%LOGAND-ERROR")
+                        ((:logand :logior :logxor :integer-product) "%LOGAND-ERROR")
                         (:add "%ADD-ERROR") (:sub "%SUB-ERROR") (:rational-product "%PRODUCT-ERROR")
                         ((:car :cdr) "%LIST-TYPE-ERROR")
                         (:char-code "%CHARACTER-TYPE-ERROR")
@@ -511,7 +511,9 @@ slots. Assign each ID before following any edge, including backedges."
          (numeric-primitives
            (let ((pkg (lookup-package world "EGCL-PRIM"))
                  (numbers (world-number-package world)))
-             (append (list (cons *ash-right* :ash-right) (cons *binary-logior* :logior))
+             (append (list (cons *ash-right* :ash-right) (cons *binary-logior* :logior)
+                           (cons *binary-logxor* :logxor) (cons *try-ash* :try-ash)
+                           (cons *integer-product* :integer-product))
                      (when numbers
                        (list (cons (intern "%ASH-RIGHT" numbers) :ash-right)
                              (cons (intern "%PRODUCT" numbers) :rational-product)
@@ -758,7 +760,7 @@ slots. Assign each ID before following any edge, including backedges."
   (let ((mode (fourth origin)))
     (if (eq mode :elements)
         (length (cddddr origin))
-        (when (member mode '(:fill :string :bits :octets))
+        (when (member mode '(:fill :string :bits :octets :u16s))
           (let ((width (constant-index (fifth origin) writes))
                 (initial (sixth origin)))
             (and width (<= 0 width 1024)
@@ -767,7 +769,7 @@ slots. Assign each ID before following any edge, including backedges."
                    (:string (eq :character (second (immutable-definition initial writes))))
                    (otherwise
                     (let ((n (constant-index initial writes)))
-                      (and n (<= 0 n (if (eq mode :bits) 1 255))))))
+                      (and n (<= 0 n (ecase mode (:bits 1) (:octets 255) (:u16s 65535)))))))
                  width))))))
 
 (defun project-immutable-fields (origin reads writes edits)
@@ -1007,7 +1009,68 @@ slots. Assign each ID before following any edge, including backedges."
         do (push name seen)
         finally (return (nreverse seen))))
 
-(defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot
+(defun lift-flet-captures (core count)
+  ;; Before home packing, each imported cell has a private home. Only
+  ;; its CAR can be replaced by an argument. Reject writes, nested
+  ;; captures, and nonlocal control tokens.
+  (let* ((arity (core-function-arity core))
+         (ops (core-function-operations core))
+         (homes (core-function-homes core))
+         (slots nil) (reads nil))
+    (unless (and (not (core-function-minimum core)) (not (core-function-rest-p core))
+                 (<= (+ arity count) 6) (eq :environment (second (first ops))))
+      (return-from lift-flet-captures nil))
+    (pop ops)
+    (dotimes (i count)
+      (let ((load (pop ops)))
+        (unless (and (eq :car (second load)) (eql arity (fourth load)))
+          (return-from lift-flet-captures nil))
+        (push (cons (third load) (+ arity i)) slots))
+      (when (< (1+ i) count)
+        (unless (equal (cdr (pop ops)) (list :cdr arity arity))
+          (return-from lift-flet-captures nil))))
+    (dolist (op ops)
+      (let ((inputs (egcl.abi::decode-operands (egcl.abi::core-contract (second op))
+                                                (cddr op) homes)))
+        (dolist (input inputs)
+          (let ((slot (assoc input slots)))
+            (when slot
+              (unless (eq :car (second op)) (return-from lift-flet-captures nil))
+              (push (cons op (cdr slot)) reads))))))
+    ;; Reuse the environment home for the first hidden argument.
+    (flet ((shift (h) (if (< h arity) h (+ h (1- count)))))
+      (dolist (op ops) (map-core-homes op #'shift))
+      (dolist (type (core-function-types core)) (setf (car type) (shift (car type))))
+      (setf (core-function-homes core) (shift homes)))
+    (loop for (op . arg) in reads do (setf (cdr op) (list :copy (third op) arg)))
+    (setf (core-function-arity core) (+ arity count)
+          (core-function-operations core) ops)
+    t))
+
+(defun direct-flet-calls (body home sources cells arity)
+  ;; Each lexical read is a distinct reference until FINISH-LEXICALS.
+  ;; An escaped designator, a shared capture or any assignment retains
+  ;; the original closure, including its aliasing and identity.
+  (let ((args (loop for source in sources collect (car (rassoc source cells))))
+        (calls nil) (refs nil))
+    (when (or (assoc home cells) (member nil args)) (return-from direct-flet-calls nil))
+    (dolist (op body)
+      (case (second op)
+        (:fetch (when (eql home (cdr (third op))) (push (third op) refs)))
+        (:update-cell (when (member (third op) args) (return-from direct-flet-calls nil)))
+        ((:invoke :save-invoke)
+         (let ((fn (fourth op)))
+           (when (and (consp fn) (eql (cdr fn) home))
+             (unless (= arity (length (cddddr op))) (return-from direct-flet-calls nil))
+             (push op calls))))))
+    (when (and calls (= (length refs) (length calls))
+               (every (lambda (ref) (find ref calls :key #'fourth :test #'eq)) refs)
+               (loop for source in sources always
+                 (= 1 (count-if (lambda (op) (and (eq (second op) :cons)
+                                                  (eql (fourth op) source))) body))))
+      (values calls args))))
+
+(defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot defer-pack local-links
                                       outer-vars outer-blocks outer-tags local-name file-body generic-entry)
   "SLOTS is an alist or an interning function returning a (name . index) pair."
   (destructuring-bind (kind name args &rest body) definition
@@ -1026,7 +1089,8 @@ slots. Assign each ID before following any edge, including backedges."
            (arity (cond (macro-p 2) (minimum (+ 1 minimum (length (cdr marker)))) (t (length required))))
            (next arity) (id 0) (ops nil) (types nil) (blocks nil) (tags nil) (targets nil)
            (environment-home (when nested (prog1 next (incf next))))
-           (captures nil) (cells nil) (pairs nil) (vectors nil) (rest-home nil) (rest-ops nil) (rest-site nil) (forwards nil)
+           (captures nil) (cells nil) (local-bodies nil)
+           (pairs nil) (vectors nil) (rest-home nil) (rest-ops nil) (rest-site nil) (forwards nil)
            (trip-tests nil) (active-counters nil) (check-labels nil)
            (library (world-vector-package (session-world s)))
            (hashes (world-hash-package (session-world s)))
@@ -1051,6 +1115,7 @@ slots. Assign each ID before following any edge, including backedges."
            (copy-octets (find-symbol "COPY-OCTETS" primitives))
            (copy-characters (find-symbol "COPY-CHARACTERS" primitives))
            (hash-characters (find-symbol "HASH-CHARACTERS" primitives))
+           (equal-octets (find-symbol "EQUAL-OCTETS" primitives))
            (equal-characters (find-symbol "EQUAL-CHARACTERS" primitives))
            (text-ops (remove nil (list (when streams (intern "%TEXT-OP" streams))
                                        (when packages (intern "%TEXT-OP" packages)))))
@@ -1121,29 +1186,40 @@ slots. Assign each ID before following any edge, including backedges."
                    dst)))
            (inherit (place)
              (if (integerp place) (lambda () (cell place)) place))
-           (lift-lambda (form vars &optional block-name)
+           (lift-lambda (form vars &optional block-name flet-p binding)
              (unless lift (error "This compilation unit cannot register nested functions"))
              (let* ((*source-environment* env)
                     (bindings (loop for (var . place) in vars collect (cons var (inherit place))))
-                    (slot nil) (sources nil))
-               (setf slot
+                    (defer (and flet-p helper-slot (eq egcl.abi::*machine-target* :x64)))
+                    (slot nil) (sources nil) (child nil) (internal nil) (install nil) (link nil))
+               (multiple-value-setq (slot install link)
                      (funcall lift
                               (lambda (private-name)
-                                (multiple-value-bind (core free)
+                                (multiple-value-bind (core free labels)
                                     (let ((*core-source-conses* source-conses))
                                      (lower-seed s (list* (standard-name s "DEFUN") private-name (cdr form))
                                                 slots :primitive-slot primitive-slot :lift lift :nested t :local-name block-name
+                                                :defer-pack defer :local-links local-links
                                                 :helper-slot helper-slot :file-body file-body
                                                 :outer-vars bindings :outer-blocks blocks :outer-tags tags))
-                                  (setf sources free)
-                                  core))))
-               (let ((fn (new :function slot)))
+                                  (setf sources free child core internal labels)
+                                  (values core (and defer free))))))
+               ;; Only the compiler initializes these private function homes.
+               ;; Publish after lowering, so forward and recursive references
+               ;; still use cells. A closure must keep its own environment.
+               (when (and binding link (null sources) helper-slot (eq egcl.abi::*machine-target* :x64))
+                 (push (cons binding link) local-links))
+               (let ((prior ops) (fn (new :function slot)))
                  (if sources
                      (let ((data (constant nil)))
                        (dolist (home (reverse sources))
                          (setf data (new :cons home data)))
                        (emit :poll)
-                       (new :closure fn data))
+                       (let ((home (new :closure fn data)))
+                         (when install
+                           (push (list home slot sources child internal install (ldiff ops prior))
+                                 local-bodies))
+                         home))
                      fn))))
            ;; Delay the choice between home and cell until all uses have
            ;; been expanded. A read stays at its original evaluation point,
@@ -1156,6 +1232,18 @@ slots. Assign each ID before following any edge, including backedges."
            (operand (x) (if (and (consp x) (eq (car x) :lexical)) (cdr x) x))
            (finish-lexicals ()
              (let ((body (nreverse ops)))
+               (loop for (home slot sources child internal install creation) in local-bodies do
+                 (multiple-value-bind (calls args)
+                     (direct-flet-calls body home sources cells (core-function-arity child))
+                   (when (and calls (lift-flet-captures child (length sources)))
+                     (setf body (remove-if (lambda (op) (member op creation)) body)
+                           cells (remove-if (lambda (pair) (member (cdr pair) sources)) cells))
+                     (dolist (call calls)
+                       (setf (second call) (if (eq :invoke (second call)) :call :save-call)
+                             (fourth call) slot
+                             (cddddr call) (append (cddddr call) args)))))
+                 (when internal (pack-local-homes child internal))
+                 (funcall install))
                (setf ops nil captures (nreverse captures))
                (when captures
                  (emit :environment environment-home)
@@ -1249,6 +1337,8 @@ slots. Assign each ID before following any edge, including backedges."
                              (setf mode :bits))
                             ((and (not stringp) (equal value '(quote (unsigned-byte 8))))
                              (setf mode :octets))
+                            ((and (not stringp) (equal value '(quote (unsigned-byte 16))))
+                             (setf mode :u16s))
                             ((and (not stringp) (equal value (list 'quote (standard-name s "DOUBLE-FLOAT"))))
                              (setf mode :doubles))
                             ((and (not stringp) (or (eq value t) (equal value '(quote t)))))
@@ -1263,7 +1353,7 @@ slots. Assign each ID before following any edge, including backedges."
                         (args (inputs (cons size (mapcar #'cdr ordered)) vars))
                         (homes (pairlis (mapcar #'car ordered) (cdr args)))
                         (initial (or (cdr (assoc :initial-element homes))
-                                     (constant (case mode ((:bits :octets) 0) (:doubles 0d0) (:string (code-char 0))))))
+                                     (constant (case mode ((:bits :octets :u16s) 0) (:doubles 0d0) (:string (code-char 0))))))
                         (contents (cdr (assoc :initial-contents homes)))
                         (fill (cdr (assoc :fill-pointer homes)))
                         (adjustable (cdr (assoc :adjustable homes))))
@@ -1279,7 +1369,7 @@ slots. Assign each ID before following any edge, including backedges."
                                    (list length
                                          (or (cdr (assoc :element-type homes))
                                              (constant (ecase mode
-                                                         (:fill t) (:octets '(unsigned-byte 8))
+                                                         (:fill t) (:octets '(unsigned-byte 8)) (:u16s '(unsigned-byte 16))
                                                          (:doubles (standard-name s "DOUBLE-FLOAT"))
                                                          (:bits (standard-name s "BIT"))
                                                          (:string (standard-name s "CHARACTER")))))
@@ -1328,6 +1418,7 @@ slots. Assign each ID before following any edge, including backedges."
                    ((or (consp value) (simple-vector-p value) (simple-bit-vector-p value)
                         (and helper-slot (or (hash-table-p value) (packagep value)
                                              (typep value '(vector (unsigned-byte 8)))
+                                             (typep value '(vector (unsigned-byte 16)))
                                              ;; The FASL graph rebuilds these.
                                              (md-array-literal-p value)))
                         (pathname-literal (session-world s) value))
@@ -1590,7 +1681,7 @@ slots. Assign each ID before following any edge, including backedges."
              (if helper-slot
                  (new :call (funcall helper-slot :read) (new :symbol index))
                  (new :read-special index)))
-           (binding-body (form vars save &optional homes named)
+           (binding-body (form vars save &optional homes named false-target)
              (destructuring-bind (op bindings &rest body) form
                (let* ((extended vars) (raw nil) (bound 0) (specials (binding-specials body bindings))
                       (packet (and helper-slot (not (eq egcl.abi::*machine-target* :x64))))
@@ -1644,11 +1735,16 @@ slots. Assign each ID before following any edge, including backedges."
                                (emit :label slow)))))
                        (destructuring-bind (name &optional init)
                            (if (symbolp binding) (list binding) binding)
-                         (let ((pair (cons (check-var name)
-                                           (if homes
-                                               (let ((source (pop homes)))
-                                                 (if (functionp source) (funcall source extended) source))
-                                               (new :copy (expr init extended))))))
+                         ;; FLET binds a fresh function home. LABELS instead
+                         ;; initializes its recursive cells with SETQ.
+                         (let* ((var (check-var name))
+                                (home (cond (homes
+                                             (let ((source (pop homes)))
+                                               (if (functionp source) (funcall source extended) source)))
+                                            ((and helper-slot (consp init) (eq (car init) *local-lambda*))
+                                             (lift-lambda (cddr init) extended (third init) t (second init)))
+                                            (t (new :copy (expr init extended)))))
+                                (pair (cons var home)))
                            (push pair raw)
                            (when (eq op 'let*) (install pair))))
                        (when remaining
@@ -1659,8 +1755,15 @@ slots. Assign each ID before following any edge, including backedges."
                  (setf env (apply-declarations env (declaration-specs body)))
                  (let ((xs (declarations body extended raw))
                        (scope (dynamic-vars specials extended)))
-                   (prog1 (if named (named-body xs scope save) (in-context xs scope save))
-                     (loop repeat bound do (emit (if packet :end-progv :unbind-special))))))))
+                   (if (and false-target (zerop bound) xs)
+                       ;; A lexical body in test position can branch out
+                       ;; directly, including through numeric predicates.
+                       (progn
+                         (loop while (cdr xs) do (for-effect (pop xs) scope))
+                         (branch-if-false (car xs) scope false-target))
+                       (let ((value (if named (named-body xs scope save) (in-context xs scope save))))
+                         (loop repeat bound do (emit (if packet :end-progv :unbind-special)))
+                         (if false-target (emit :branch-nil value false-target) value)))))))
            (simple-fixnum-p (x vars)
              (or (typep x '(signed-byte 63))
                  (let ((home (and (symbolp x) (cdr (assoc x vars)))))
@@ -1723,6 +1826,8 @@ slots. Assign each ID before following any edge, including backedges."
                      (t (branch-expanded x vars else)))))
            (branch-expanded (x vars else)
                (with-source x (lambda () (cond
+                 ((and (consp x) (member (car x) '(let let*)))
+                  (in-scope env (lambda () (binding-body x vars nil nil nil else))))
                  ;; Negating a condition swaps the two edges. Preserve
                  ;; primary-value evaluation and expand the operand once.
                  ((and (consp x) (consp (cdr x)) (null (cddr x))
@@ -1739,7 +1844,9 @@ slots. Assign each ID before following any edge, including backedges."
                  ((and (consp x) (eq (car x) 'if))
                   (destructuring-bind (op predicate yes &optional no) x
                     (declare (ignore op))
-                    (cond ((null no)
+                    (cond ((and (null yes) (eq no t))
+                           (branch-if-false predicate vars nil else))
+                          ((null no)
                            (branch-if-false predicate vars else)
                            (branch-if-false yes vars else))
                           ((eq yes t)
@@ -2021,6 +2128,8 @@ slots. Assign each ID before following any edge, including backedges."
                                                                   s (second value) env))
                                                     value))))
                       vars))
+               ((and local-links (assoc x local-links))
+                (new :function (funcall (cdr (assoc x local-links)))))
                ((assoc x vars)
                 (let ((place (cdr (assoc x vars))))
                   (cond ((consp place) (special-read (second place)))
@@ -2028,7 +2137,7 @@ slots. Assign each ID before following any edge, including backedges."
                         (t (lexical-value place)))))
                ((and (symbolp x) (globally-special-p s x)) (special-read (symbol-index s x)))
                ((or (eq x t) (keywordp x) (stringp x) (simple-vector-p x)
-                    (and helper-slot (or (typep x '(vector (unsigned-byte 8))) (packagep x)))
+                    (and helper-slot (or (typep x '(vector (unsigned-byte 8))) (typep x '(vector (unsigned-byte 16))) (packagep x)))
                     (simple-bit-vector-p x) (characterp x)) (constant x))
                ((and (symbolp x) (nth-value 1 (gethash x (session-constants s))))
                 (let ((value (gethash x (session-constants s))))
@@ -2048,7 +2157,7 @@ slots. Assign each ID before following any edge, including backedges."
                ((and (atom x) (not (symbolp x)) helper-slot (live-literal-session-p s))
                 (constant x))
                ((atom x) (error "Unknown seed expression ~S" x))
-               ((eq (car x) *local-lambda*) (lift-lambda (cdr x) vars (second x)))
+               ((eq (car x) *local-lambda*) (lift-lambda (cddr x) vars (third x) nil (second x)))
                ((eq (car x) 'lambda) (lift-lambda x vars))
                ((and (eq (car x) 'function) (consp (second x)) (eq (car (second x)) 'lambda))
                 (unless (= 2 (length x)) (error "Invalid FUNCTION form"))
@@ -2249,6 +2358,10 @@ slots. Assign each ID before following any edge, including backedges."
                 (apply #'new :process-env 38 (inputs (cdr x) vars)))
                ((and clock (eq (car x) clock))
                 (apply #'new :process-env 37 (inputs (cdr x) vars)))
+               ((and equal-octets (eq (car x) equal-octets))
+                (unless (= (length x) 5)
+                  (error "EQUAL-OCTETS needs two vectors, a start and a count"))
+                (apply #'new :install-code 7 (inputs (cdr x) vars)))
                ((and hash-characters (eq (car x) hash-characters))
                 (unless (= (length x) 3)
                   (error "HASH-CHARACTERS needs a string and a count"))
@@ -2526,11 +2639,11 @@ slots. Assign each ID before following any edge, including backedges."
                 (apply #'checked-access :rational-product (inputs (cdr x) vars)))
                ((assoc (car x) numeric-primitives)
                 (let ((op (cdr (assoc (car x) numeric-primitives))))
-                  (if (member op '(:words-double :make-complex :rational-divide :rational-product :real-compare :ash-right :logior :u16le))
+                  (if (member op '(:words-double :make-complex :rational-divide :rational-product :integer-product :real-compare :ash-right :try-ash :logior :logxor :u16le))
                       (destructuring-bind (low high) (cdr x)
                         (let ((words (inputs (list low high) vars)))
                           (when (member op '(:words-double :make-complex)) (emit :poll))
-                          (if (member op '(:rational-product :rational-divide :real-compare :logior)) (apply #'checked-access op words)
+                          (if (member op '(:rational-product :integer-product :rational-divide :real-compare :logior :logxor)) (apply #'checked-access op words)
                               (apply #'new op words))))
                       (destructuring-bind (arg) (cdr x)
                         (if (member op '(:rational-numerator :rational-denominator))
@@ -2625,7 +2738,7 @@ slots. Assign each ID before following any edge, including backedges."
                  (setf (session-function-removal-p s) t))
                (setf name (or (library-binding s name) name))
                (when (and name (not (member name thread-ops)) (not (eq name run-worker)) (not (eq name pinned-index)) (not (eq name installer))
-                          (not (member name (list float-control foreign-operation atomic-operation socket-operation request-gc weak-reference closure-capture copy-instance crypto-block inflate clock copy-octets copy-characters equal-characters hash-characters adler))) (not (eq name new-symbol)) (not (member name cell-ops)) (not (member name env-ops))
+                          (not (member name (list float-control foreign-operation atomic-operation socket-operation request-gc weak-reference closure-capture copy-instance crypto-block inflate clock copy-octets copy-characters equal-characters equal-octets hash-characters adler))) (not (eq name new-symbol)) (not (member name cell-ops)) (not (member name env-ops))
                           (not (assoc name numeric-primitives))
                           (not (member name require-ops)) (not (member name key-ops))
                           (not (member name '(%allocate-structure %structure-p %copy-structure
@@ -2669,6 +2782,17 @@ slots. Assign each ID before following any edge, including backedges."
                  (emit :label done)))
              target)
            (computed-call (x vars save)
+             (let ((link (and local-links (symbolp (car x)) (assoc (second x) local-links))))
+               (when (and link (<= (length (cddr x)) egcl.abi::+stack-argument-limit+))
+                 ;; SAVE-INVOKE retains the poll and tail jump when
+                 ;; all values are forwarded. SAVE-CALL would rebuild
+                 ;; a named inline continuation and keep a return PC.
+                 (let* ((slot (funcall (cdr link)))
+                        (fn (when save (new :function slot)))
+                        (args (inputs (cddr x) vars)))
+                   (return-from computed-call
+                     (if save (apply #'emit :save-invoke nil fn args)
+                         (apply #'new :call slot args))))))
              ;; Snapshot the designator before any argument can rebind it.
              (let* ((call (if (consp (car x)) x (cdr x)))
                     ;; LIVE-GENERIC-ENTRY calls a cached function with
@@ -2677,11 +2801,13 @@ slots. Assign each ID before following any edge, including backedges."
                     ;; checks the callable tag on the indirect path.
                     (direct (and generic-entry (every #'symbolp call)))
                     (fn (expr (first call) vars))
-                    (designator (if direct fn (new :copy fn)))
+                    (local (and local-bodies (consp fn) (eq (car fn) :lexical)
+                                (assoc (cdr fn) local-bodies)))
+                    (designator (if (or direct local) fn (new :copy fn)))
                     (args (if direct
                               (loop for arg in (rest call) collect (expr arg vars))
                               (inputs (rest call) vars)))
-                    (target (if direct designator (resolve-designator designator))))
+                    (target (if (or direct local) designator (resolve-designator designator))))
                (cond ((> (length args) egcl.abi::+stack-argument-limit+)
                       (apply #'emit :save-values args)
                       (dispatch-packets 1 nil target)
@@ -2736,6 +2862,28 @@ slots. Assign each ID before following any edge, including backedges."
                    (apply #'emit :call result (cdr slot) args)
                    (emit :label done)
                    (return-from named-call (if save (emit :save-values result) result))))
+               ;; For a primary quotient only, round up by adding the
+               ;; low-bit mask before a signed shift. The checked range
+               ;; keeps that sum a fixnum, even for negative dividends.
+               (when (and (not save) (eq (car x) (standard-name s "CEILING"))
+                          (not (member (car x) (environment-notinline env)))
+                          (not (member (car x) (environment-shadowed env)))
+                          (= (length actuals) 2)
+                          (typep (second actuals) '(integer 2 4611686018427387903))
+                          (zerop (logand (second actuals) (1- (second actuals)))))
+                 (let* ((divisor (second actuals)) (mask (1- divisor))
+                        (value (expr (first actuals) vars))
+                        (slow (gensym)) (done (gensym))
+                        (test (new :fixnum-test value (constant t) -4611686018427387904
+                                   (- 4611686018427387903 mask))))
+                   (emit :branch-nil test slow)
+                   (let* ((sum (new :add value (constant mask)))
+                          (result (new :ash-right sum (constant (integer-length mask)))))
+                     (emit :jump done)
+                     (emit :label slow)
+                     (emit :call result (cdr slot) value (constant divisor))
+                     (emit :label done)
+                     (return-from named-call result))))
                (prog1 (cond ((> (length actuals) egcl.abi::+stack-argument-limit+)
                              (apply #'emit :save-values (inputs actuals vars))
                              (dispatch-packets 1 (cdr slot))
@@ -3231,7 +3379,9 @@ slots. Assign each ID before following any edge, including backedges."
           (when check-labels
             (let ((internal (make-hash-table)))
               (dolist (label check-labels) (setf (gethash label internal) t))
-              (pack-local-homes core internal)))
+              (if (and defer-pack captures)
+                  (return-from lower-seed (values core (mapcar #'car captures) internal))
+                  (pack-local-homes core internal))))
           (values core (mapcar #'car captures)))))))
 
 (defun require-type-check (s form)
@@ -3357,7 +3507,7 @@ slots. Assign each ID before following any edge, including backedges."
                         (first-id egcl.abi::+first-instance-layout+) instance-id)
   ;; Only link the executable copy. Retained IR keeps symbolic names.
   (let* ((failures (when lookup
-                     (loop for op in '(:car :cdr :char-code :code-char :add :sub :rational-product :rational-divide :rational-numerator :rational-denominator :real-compare :branch-real-ge :svref :aref :char :schar :store :svstore :char-store :schar-store)
+                     (loop for op in '(:car :cdr :char-code :code-char :add :sub :rational-product :integer-product :rational-divide :rational-numerator :rational-denominator :real-compare :branch-real-ge :svref :aref :char :schar :store :svstore :char-store :schar-store)
                            for slot = (funcall lookup (guard-error-name session op))
                            when slot collect (cons op slot))))
          (reader-error (and lookup (eq egcl.abi::*machine-target* :x64)
@@ -3448,7 +3598,7 @@ slots. Assign each ID before following any edge, including backedges."
             (:structure (setf (fourth op) (apply #'resolve (fourth op))))
             ;; Attach only after library discovery, including lifted bodies
             ;; and address-taken primitive adapters. Small units can omit it.
-            ((:car :cdr :char-code :code-char :add :sub :rational-product :rational-divide :rational-numerator :rational-denominator :real-compare :branch-real-ge :svref :aref :char :schar :store :svstore :char-store :schar-store)
+            ((:car :cdr :char-code :code-char :add :sub :rational-product :integer-product :rational-divide :rational-numerator :rational-denominator :real-compare :branch-real-ge :svref :aref :char :schar :store :svstore :char-store :schar-store)
              (let ((slot (cdr (assoc (second op) failures))))
                (when slot
                  (let ((roles (egcl.abi::core-contract-roles (egcl.abi::core-contract (second op)))))
@@ -3539,16 +3689,20 @@ slots. Assign each ID before following any edge, including backedges."
                  (equal (cdadr ops) (list :return (third op))))
         desc))))
 
-(defun x64-linked-writer (c slot desc checked-layout)
+(defun x64-linked-writer (c slot desc checked-layout &optional imported)
   ;; All failure edges precede the store and preserve RDI (new value)
   ;; and RSI (receiver) for the original mapped call.
-  (let ((miss (gensym)) (hit (gensym)) (index (second desc)))
-    (x64-guard-binding c slot miss)
+  (let ((miss (gensym)) (hit (gensym)) (index (second desc))
+        (layout (caar (third desc))) (bounds (second (first (third desc)))))
+    (x64-guard-binding c slot miss imported)
+    (when bounds
+      (egcl.abi::octets c #x48 #x89 #xf8)
+      (egcl.abi::emit-fixnum-guard c (first bounds) (second bounds) miss))
     (egcl.abi::octets c #x48 #x89 #xf0)
-    (unless (eql checked-layout (x64-reader-layout desc))
+    (unless (eql checked-layout layout)
       (egcl.abi::check-rax-tag c egcl.abi::+instance-tag+ miss)
       (egcl.abi::octets c #x81 #x78 (- 256 egcl.abi::+instance-tag+))
-      (egcl.abi::little c (x64-reader-layout desc) 4)
+      (egcl.abi::little c layout 4)
       (egcl.abi::octets c #x0f #x85)
       (egcl.abi::reference c 0 miss))
     ;; As in STORE-FIELD, a negative header size denotes a raw suffix.
@@ -3556,8 +3710,23 @@ slots. Assign each ID before following any edge, including backedges."
     (egcl.abi::little c (+ 2 index) 4)
     (egcl.abi::octets c #x0f #x8c)
     (egcl.abi::reference c 0 miss)
+    ;; For a linked numeric update both old and new immediates have
+    ;; no GC edges. All other writes need the usual deletion and card
+    ;; barriers, including the first assignment to a typed slot.
+    (let ((offset (- (* 8 (1+ index)) egcl.abi::+instance-tag+)))
+      (when (and imported (< offset 128))
+        (let ((barrier (gensym)))
+          (if bounds
+              (egcl.abi::octets c #xf6 #x40 offset egcl.abi::+fixnum-mask+)
+              (egcl.abi::octets c #x4c #x8b #x58 offset #x49 #x09 #xfb
+                                #x41 #xf6 #xc3 egcl.abi::+fixnum-mask+))
+          (egcl.abi::octets c #x75)
+          (egcl.abi::reference-short c barrier)
+          (egcl.abi::octets c #x48 #x89 #x78 offset #x48 #x89 #xf8 #xe9)
+          (egcl.abi::reference c 0 hit)
+          (egcl.abi::mark-label c barrier))))
     (egcl.abi::octets c #x48 #x89 #xfa)
-    (egcl.abi::emit-tagged-store c (- (* 8 (1+ index)) egcl.abi::+instance-tag+) nil)
+    (egcl.abi::emit-checked-field-store c (- (* 8 (1+ index)) egcl.abi::+instance-tag+) bounds)
     (egcl.abi::octets c #x48 #x89 #xd0 #xe9)
     (egcl.abi::reference c 0 hit)
     (egcl.abi::mark-label c miss)

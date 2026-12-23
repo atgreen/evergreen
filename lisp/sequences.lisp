@@ -110,6 +110,11 @@
       (setf element (upgraded-array-element-type element)))
     (let ((kind (cond ((eq spec 'list) :list)
                       ((eq name 'simple-vector) :simple)
+                      ((and (eq name 'simple-array) (consp options) (consp (cdr options))
+                            (null (cddr options)) (consp (second options)) (null (cdr (second options)))
+                            (equal (upgraded-array-element-type (first options)) '(unsigned-byte 16)))
+                       (setf options (second options))
+                       :simple-u16s)
                       ((eq name 'simple-bit-vector) :simple-bits)
                       ((eq name 'bit-vector) :bits)
                       ((member name '(string simple-string base-string simple-base-string)) :string)
@@ -119,6 +124,7 @@
                              ((eq element 'character) :string)
                              ((or (eq element 'bit) (equal element '(unsigned-byte 1))) :bits)
                              ((equal element '(unsigned-byte 8)) :octets)
+                             ((equal element '(unsigned-byte 16)) :u16s)
                              ((eq (upgraded-array-element-type element) t) :general)))))
           (dimension (if options (car options) '*)))
       (%require kind)
@@ -129,12 +135,14 @@
   (cond ((stringp seq) :string)
         ((bit-vector-p seq) :bits)
         ((typep seq '(vector (unsigned-byte 8))) :octets)
+        ((typep seq '(vector (unsigned-byte 16))) :u16s)
         (t :general)))
 
 (defun %matches (seq kind)
   (cond ((listp seq) (eq kind :list))
         ((eq kind :simple) (simple-vector-p seq))
         ((eq kind :simple-bits) (simple-bit-vector-p seq))
+        ((eq kind :simple-u16s) (typep seq '(simple-array (unsigned-byte 16) (*))))
         ((eq kind :vector) t)
         (t (eq kind (%vector-kind seq)))))
 
@@ -142,6 +150,7 @@
   (if dimension (%require (eq n dimension)))
   (cond ((eq kind :string) (make-string n))
         ((eq kind :octets) (make-array n :element-type '(unsigned-byte 8)))
+        ((member kind '(:u16s :simple-u16s)) (make-array n :element-type '(unsigned-byte 16)))
         ((or (eq kind :bits) (eq kind :simple-bits)) (make-array n :element-type 'bit))
         (t (make-array n))))
 
@@ -977,6 +986,16 @@
          (and (%array-p b) (%md-same-shape a b) (%equalp (%md-storage a) (%md-storage b))))
         ((and (vectorp a) (vectorp b) (eq (length a) (length b)))
          (let ((i (length a)))
+           ;; Compare flat octets in bounded blocks. On a representation
+           ;; miss resume the recursive walk at the first unchecked element.
+           (when (>= i 32)
+             (loop
+               (let* ((n (min i 4096))
+                      (result (egcl-prim:equal-octets a b (- i n) n)))
+                 (unless result (return))
+                 (unless (eq result 1) (return-from %equalp nil))
+                 (decf i n)
+                 (when (eq i 0) (return-from %equalp t)))))
            (loop while (not (eq i 0)) do
              (setf i (- i 1))
              (unless (%equalp (aref a i) (aref b i)) (return-from %equalp nil)))

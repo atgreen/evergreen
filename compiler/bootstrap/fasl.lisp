@@ -105,29 +105,70 @@
           desc)))))
 
 #+egcl
+(defun resident-writer-descriptor (core symbols)
+  ;; Only bypass the generated writer's successful arm. Match the saved
+  ;; receiver, layout test, store of argument zero and returned value.
+  (let* ((body (core-function-operations core)) (ops (cdr body)))
+    (when (and (fixed-core-p core 2) (null (core-function-types core))
+               (= (length body) 14) (eq (second (first body)) :copy)
+               (eq (second (first ops)) :symbol) (eq (second (fourth ops)) :structure)
+               (eq t (aref symbols (fourth (first ops)))))
+      (let* ((desc (fourth (fourth ops))) (variants (third desc))
+             (layout (caar variants)) (bounds (second (first variants)))
+             (receiver (third (first body))) (truth (third (first ops)))
+             (hit (third (second ops))) (miss (fourth (third ops)))
+             (field (third (fourth ops))) (dst (third (fifth ops)))
+             (done (third (sixth ops))) (fallback (third (eighth ops))))
+        (when (and (eq (first desc) :write) (typep (second desc) '(unsigned-byte 27))
+                   (= 1 (length variants))
+                   (or (null bounds)
+                       (and (consp bounds) (= (length bounds) 2)
+                            (every (lambda (v) (typep v '(signed-byte 63))) bounds)
+                            (<= (first bounds) (second bounds))))
+                   (>= receiver 2) (>= truth 2) (>= hit 2)
+                   (/= receiver truth) (/= receiver hit)
+                   (equal (mapcar #'cdr body)
+                          `((:copy ,receiver 1)
+                            (:symbol ,truth ,(fourth (first ops)))
+                            (:structure ,hit (:test nil ((,layout nil))) ,receiver ,truth)
+                            (:branch-nil ,hit ,miss)
+                            (:structure ,field ,desc ,receiver 0)
+                            (:copy ,dst ,field)
+                            (:jump ,done)
+                            (:label ,miss)
+                            (:call ,fallback ,(fourth (eighth ops)) ,receiver 0)
+                            (:copy ,dst ,fallback)
+                            (:label ,done)
+                            (:return ,dst)
+                            (:label ,(third (nth 11 ops)))
+                            (:return-saved))))
+          desc)))))
+
+#+egcl
 (defun helper-reader-imports (core pools)
-  ;; Probe only unary named calls. The owner keeps the pinned functions.
+  ;; Probe unary readers and binary SETF writers. The owner keeps the pinned functions.
   ;; Only local import numbers and relocated numeric descriptors travel.
   (let* ((links (aref pools 0)) (seen nil) (readers (resident-read-imports links)) (pins nil))
     (dolist (op (core-function-operations core))
-      (when (and (eq :call (second op)) (= 5 (length op))
+      (when (and (eq :call (second op)) (member (length op) '(5 6))
                  (not (member (first op) (core-function-notinline core)))
                  (not (member (fourth op) seen)))
-        (let* ((slot (fourth op)) (link (aref links slot)))
-          (push slot seen)
-          (when (and (vectorp link) (null (aref link 1)))
-            (let* ((fn (egcl-prim::library-helper "%READ-FUNCTION" (aref link 0) nil))
+        (let* ((slot (fourth op)) (link (aref links slot)) (writer (= 6 (length op))))
+          (when (and (vectorp link) (eq writer (aref link 1)))
+            (push slot seen)
+            (let* ((fn (egcl-prim::library-helper "%READ-FUNCTION" (aref link 0) writer))
                    (record (and fn (gethash fn *loaded-core*)))
                    (fields (and record (aref (cdr record) 1)))
                    (words (and fields (aref fields 4))))
               ;; Reject large unrelated callees without unpacking them.
-              ;; The 13 operations above occupy 62 length-prefixed words,
-              ;; stored as two bytes each in compact FASL bodies.
-              (when (and fields (= 1 (aref fields 0))
-                         (if (consp words) (= 124 (length (car words))) (= 62 (length words))))
+              ;; A writer adds one COPY and two extra operands.
+              (when (and fields (= (if writer 2 1) (aref fields 0))
+                         (= (if writer 69 62)
+                            (if (consp words) (ash (length (car words)) -1) (length words))))
                 (let* ((callee (unpack-fasl-body (car record) (cdr record)))
                        (roots (aref (cdr record) 0))
-                       (desc (resident-reader-descriptor callee (aref roots 1))))
+                       (desc (if writer (resident-writer-descriptor callee (aref roots 1))
+                                 (resident-reader-descriptor callee (aref roots 1)))))
                   (when desc
                     (push (cons slot desc) readers)
                     (push (cons slot fn) pins)))))))))
@@ -471,18 +512,25 @@
           (values (list (first call) slot results :pair) (cons slot fn)))))))
 
 #+egcl
-(defun mark-reader-entry (core record)
-  ;; A direct instance reader in either cache line justifies an early
-  ;; probe. Only literal indices cross to the worker. Replace the private
-  ;; descriptor rather than modifying the shared packed Core.
+(defun mark-accessor-entry (core record)
+  ;; Only literal indices and a profiled counter index cross to the
+  ;; worker. Replace the private descriptor, preserving shared Core.
   (let ((slots (and (= (length record) 4) (aref record 3))))
     (when slots
-      (let ((profile (aref (aref (aref record 0) 3) (first slots))))
-        (when (loop for bin from 11 to 12 for line = (svref profile bin)
-                    thereis (and line (svref line 2)))
+      (let* ((profile (aref (aref (aref record 0) 3) (first slots)))
+             (probe
+               (if (third slots)
+                   (when (loop for bin from 11 to 12 for line = (svref profile bin)
+                               thereis (and line (svref line 2)))
+                     slots)
+                   (let ((line (svref profile 15)))
+                     (when (and line (= (length line) 6) (eq (svref line 1) :writer)
+                                (svref line 4))
+                       (append slots (list nil (svref line 4))))))))
+        (when probe
           (dolist (op (core-function-operations core))
             (when (and (eq (second op) :structure) (eq (car (fourth op)) :primary-line))
-              (setf (fourth op) (list :primary-line slots (third (fourth op)))))))))))
+              (setf (fourth op) (list :primary-line probe (third (fourth op)))))))))))
 
 #+egcl
 (defun helper-t2-input (fn samples hits site definition callee)
@@ -502,7 +550,7 @@
       (if samples
           (handler-case
               (let ((core (unpack-fasl-body name (cdr record))))
-                (mark-reader-entry core (cdr record))
+                (mark-accessor-entry core (cdr record))
                 (multiple-value-bind (readers pins)
                     (when (eq egcl.abi::*machine-target* :x64)
                       (helper-reader-imports core (aref (cdr record) 0)))
@@ -567,6 +615,52 @@
          (eql (fourth op) 0) (eql (fifth op) 1)
          (equal (cdr (second steps)) (list :return (third op)))
          (second op))))
+
+#+egcl
+(defun specialize-field-calls (core readers observations)
+  ;; The owner pinned the exact generated accessors. Keep the CALL's
+  ;; original site, argument homes and effect order for a Before exit.
+  ;; Only specialize repeated accesses to one layout. A pointer writer
+  ;; still needs the general barrier and its mapped call.
+  (let ((ops (core-function-operations core)) candidates seen shared sums)
+    (dolist (op ops)
+      (when (and (eq (second op) :call) (not (member (first op) (core-function-notinline core))))
+        (let* ((desc (cdr (assoc (fourth op) readers)))
+               (variant (first (third desc))) (layout (first variant)))
+          ;; A profiled integer update can use the guarded writer even
+          ;; for a general slot. The profile only selects a speculation.
+          ;; Check both old and new tags before omitting the GC barrier.
+          (when (and (eq (first desc) :write) (null (second variant))
+                     (member (fifth op) sums))
+            (setf desc (list :write (second desc)
+                             (list (list layout '(-4611686018427387904 4611686018427387903))))
+                  variant (first (third desc))))
+          (when (and layout (typep (second desc) '(unsigned-byte 27))
+                     (case (first desc)
+                       (:read (= (length op) 5))
+                       (:write (and (= (length op) 6) (second variant)))))
+            (when (member layout seen) (pushnew layout shared))
+            (push layout seen)
+            (push (cons op desc) candidates))))
+      ;; Only copies can separate the sampled arithmetic from the
+      ;; store. A branch, label or any other operation ends the chain.
+      (case (second op)
+        ((:add :sub)
+         (setf sums (when (profiled-fixnum-pair-p (first op) observations) (list (third op)))))
+        (:copy
+         (when sums
+           (if (member (fourth op) sums) (pushnew (third op) sums)
+               (setf sums (remove (third op) sums)))))
+        (otherwise (setf sums nil))))
+    (if (null shared) core
+        (let ((copy (copy-core-function core)))
+          (setf (core-function-operations copy)
+                (loop for op in ops for desc = (cdr (assoc op candidates))
+                      collect (if (member (caar (third desc)) shared)
+                                  (list* (first op) :field-inline (third op)
+                                         (list (fourth op) desc) (cddddr op))
+                                  op)))
+          copy))))
 
 #+egcl
 (defun compile-helper-t2 (bytes observations imports)
@@ -677,14 +771,19 @@
               (setf indirect nil)))
           ;; The substituted CALL has no operand sample. Other sites
           ;; still identify their original arithmetic and array reads.
-          (let ((machine (let ((*speculate-unsampled* (and guess (eq core original))))
+          (let* ((retry (and readers (helper-retry-p observations)))
+                 (machine (let ((*speculate-unsampled* (and guess (eq core original))))
                            (declare (special *speculate-unsampled*))
-                           (build-helper-machine core (and (or word-site (eq core original)) observations)))))
+                           (build-helper-machine
+                            (if (and readers (not retry) (eq core original) (eq egcl.abi::*machine-target* :x64))
+                                (specialize-field-calls core readers observations)
+                                core)
+                            (and (or word-site (eq core original)) observations)))))
             (coerce (cond ((eq egcl.abi::*target-architecture* :s390x)
                            (funcall 'emit-assigned-s390x machine))
                           ((or imports readers indirect)
                            (funcall 'emit-reader-t2 machine (or imports #()) readers
-                                    (and (eq core original) indirect)))
+                                    (and (eq core original) indirect) nil retry))
                           (t (funcall 'emit-assigned-x64 machine :helper-backoff t)))
                     'simple-vector))))
     (error () nil)))

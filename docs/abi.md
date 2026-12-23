@@ -1055,6 +1055,35 @@ use the same records. No Lisp vector or PROGV group marker is needed.
 Explicit PROGV still accepts a packet with a supplied-value count.
 Rebuild images and FASLs.
 
+Primitive version 84 adds INSTALL-CODE mode 8 for bounded table updates.
+Its seven tagged arguments are the high and low 16-bit halves of the
+state, the input index, the iteration counter, the exclusive counter
+limit, a simple octet vector and a simple unsigned 16-bit vector.
+The first 512 words are 256 high/low pairs. The helper checks the
+table's linearity over XOR on each call and processes up to 32,768
+bytes. It returns a fixnum with the updated state in bits 0–31 and
+the number of bytes consumed in bits 32–47. NIL means no progress,
+including when fewer than 1,024 bytes remain or parallel execution
+is active. The helper cannot collect and retains no heap pointers.
+Rebuild images and FASLs.
+
+Tag version 7 reserves layout 15 for simple unsigned 16-bit vectors.
+Instance layouts start at 16. The tagged length is followed by untraced
+native-endian 16-bit elements. Primitive version 83 adds allocation mode
+6 for these vectors, with a tagged count and a tagged initial value in
+[0, 65535]. The literal graph stores each element little-endian.
+Rebuild images and FASLs.
+
+Primitive version 82 adds LOGXOR (10) and integer multiplication (11)
+to ARITHMETIC and EQUAL-OCTETS (7) to INSTALL-CODE. Mode 11 implements
+constant left shifts by multiplying by a power of two. It requires
+integer operands and promotes overflow to a bignum.
+EQUAL-OCTETS compares up to 4096 bytes of two
+flat octet vectors at the same offset. The four tagged arguments are
+the two vectors, start and count. It returns fixnum 1 for equal, 2
+for different, or NIL to request ordinary element comparison.
+Rebuild images and FASLs.
+
 Primitive version 81 adds CTRL_BIND_SYMBOLS (21) and CTRL_UNBIND_SPECIALS
 (22) on x86-64. For a bind, RCX counts words in the R8 stack array of
 alternating tagged names and values (up to 16 pairs). The helper installs
@@ -1140,9 +1169,10 @@ FASLs. The execution descriptor and offset 320 stay unchanged.
 
 The cold path passes the execution in RDI, mode in ESI, an instruction
 address inside the running helper in RDX and the Core operation ID in
-ECX (zero for an entry miss or an unspecified site). A double arithmetic
-exit sets bit 32 of RCX to distinguish a failed double assumption from
-a failed fixnum or array guard. All other upper bits are zero. An older
+ECX (zero for an entry miss or an unspecified site). The upper 32 bits
+of RCX are zero for fixnum and octet guards, one for double arithmetic,
+two for a simple-vector guard, three for a structure guard and four
+for an unsigned 16-bit vector guard. An older
 runtime treats the wider value as an unspecified site and disables
 retry. The operation and the T1 resume point can differ when a pure
 arithmetic sequence takes one sample for the whole sequence.

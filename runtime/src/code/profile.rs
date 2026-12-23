@@ -320,20 +320,24 @@ impl Window {
                 })
             };
             let suppress_double = suppress(Assumption::Double);
-            let suppress = suppress(Assumption::FixnumOrLayout);
+            let suppress_words = suppress(Assumption::U16Vector);
+            let suppress_vector = suppress(Assumption::SimpleVector);
+            let suppress = suppress(Assumption::FixnumOrOctets);
             let mut total = counts.other as usize;
             let mut eligible = 0;
             let mut secondary = 0;
-            let mut heap_pairs = 0;
+            let mut tertiary = 0;
             for (&key, hits) in counts.keys.iter().zip(counts.hits) {
                 let hits = hits as usize;
                 // Each operation has one opcode. The same row carries
-                // octet/simple-vector hits for AREF and fixnum/mixed pairs for +/-.
+                // octet/simple-vector/u16 hits for AREF and fixnum/mixed pairs for +/-.
                 if site.kind == PROFILE_LAYOUT {
                     if key == 1 + u64::from(OCTET_VECTOR_LAYOUT) && !suppress {
                         eligible += hits;
-                    } else if key == 1 + u64::from(SIMPLE_VECTOR_LAYOUT) && !suppress {
+                    } else if key == 1 + u64::from(SIMPLE_VECTOR_LAYOUT) && !suppress_vector {
                         secondary += hits;
+                    } else if key == 1 + u64::from(U16_VECTOR_LAYOUT) && !suppress_words {
+                        tertiary += hits;
                     }
                 } else if key == 1 && !suppress {
                     eligible += hits;
@@ -344,13 +348,13 @@ impl Window {
                 } else if !suppress_double && key == 1 + 17 * u64::from(HEAP_TAG) {
                     // Both nibbles name heap objects. Only the emitted
                     // layout checks can prove these are doubles.
-                    heap_pairs += hits;
+                    tertiary += hits;
                 }
                 total += hits;
             }
             rows.extend([site.operation as usize, eligible, total]);
             if helper.is_some() {
-                rows.extend([secondary, heap_pairs]);
+                rows.extend([secondary, tertiary]);
             }
         }
         // Only a first attempt guesses fixnum at unsampled operations. A

@@ -770,7 +770,8 @@ unsafe fn local_integer(
 
 /// ARITHMETIC on two integers, fixnums or bignums, into this thread's
 /// buffer: + (0), - (1), an exact quotient (2), * (5), comparison (6),
-/// LOGAND (7), a right shift (8) and LOGIOR (9). None for other operands or
+/// LOGAND (7), a right shift (8), LOGIOR (9), LOGXOR (10) and
+/// integer-only multiplication (11). None for other operands or
 /// operations, a ratio or a zero divisor, or a full buffer: the caller
 /// then takes the locked path.
 ///
@@ -783,7 +784,7 @@ unsafe fn local_exact(
     r: usize,
     operation: usize,
 ) -> Option<usize> {
-    if !matches!(operation, 0..=2 | 5..=9) {
+    if !matches!(operation, 0..=2 | 5..=11) {
         return None;
     }
     let a = unsafe { crate::data::integer(l) }?;
@@ -801,9 +802,10 @@ unsafe fn local_exact(
                     let (q, r) = a.divrem(&b)?;
                     r.is_zero().then_some(q)?
                 }
-                5 => a.mul(&b),
+                5 | 11 => a.mul(&b),
                 6 => return Some((a.cmp_value(&b) as isize * 2) as usize),
                 9 => a.bitop(&b, |p, q| p | q),
+                10 => a.bitop(&b, |p, q| p ^ q),
                 _ => a.bitop(&b, |p, q| p & q),
             }
         }
@@ -947,6 +949,9 @@ unsafe extern "C" fn allocate_vector_slow(
         (2, &[size, initial]) if size & 1 == 0 && initial & 1 == 0 && initial <= 510 => {
             objects.octets(size >> 1, (initial >> 1) as u8)
         }
+        (6, &[size, initial]) if size & 1 == 0 && initial & 1 == 0 && initial <= 131070 => {
+            objects.u16s(size >> 1, (initial >> 1) as u16)
+        }
         (5, &[size, initial]) if size & 1 == 0 => {
             // The caller passed a rooted Lisp word. Capture its payload before allocation.
             unsafe { crate::data::double_bits(initial) }
@@ -1033,7 +1038,7 @@ unsafe extern "C" fn arithmetic(
     ctx.fp_fault = 0;
     // Fixnum overflow re-enters here. A 63-bit sum or product fits i128,
     // so only a result outside the fixnum range allocates limbs.
-    if l & 1 == 0 && r & 1 == 0 && matches!(operation, 0 | 1 | 5) {
+    if l & 1 == 0 && r & 1 == 0 && matches!(operation, 0 | 1 | 5 | 11) {
         let (a, b) = ((l as i64 >> 1) as i128, (r as i64 >> 1) as i128);
         let n = match operation {
             0 => a + b,
@@ -1043,17 +1048,18 @@ unsafe extern "C" fn arithmetic(
         let result = integer_value(objects, &Int::from_i128(n));
         return allocation_result(ctx, result, objects.due());
     }
-    // LOGAND, LOGIOR and a right shift by a nonnegative fixnum count. Either
+    // Integer products, bitwise operations and arithmetic right shifts. Either
     // operand may be a bignum. Anything else is a type error.
-    if matches!(operation, 7..=9) {
+    if matches!(operation, 7..=11) {
         let value = (|| {
             let a = unsafe { crate::data::integer(l) }?;
             if operation != 8 {
                 let b = unsafe { crate::data::integer(r) }?;
-                return Some(if operation == 9 {
-                    a.bitop(&b, |p, q| p | q)
-                } else {
-                    a.bitop(&b, |p, q| p & q)
+                return Some(match operation {
+                    9 => a.bitop(&b, |p, q| p | q),
+                    10 => a.bitop(&b, |p, q| p ^ q),
+                    11 => a.mul(&b),
+                    _ => a.bitop(&b, |p, q| p & q),
                 });
             }
             let count = (r & 1 == 0).then_some(r as i64 >> 1).filter(|&c| c >= 0)?;

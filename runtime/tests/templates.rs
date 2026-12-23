@@ -393,12 +393,68 @@ fn native_pipeline() {
         assert!(unsafe { floats.invoke(id, &[nil, 82]) }.is_err());
     }
     let id = floats
+        .install(verify(&files["WIDE-UNSIGNED"]).unwrap())
+        .unwrap();
+    for (x, expected) in [
+        (0, 1),
+        (65535, 1),
+        (65536, 2),
+        (4294967293, 2),
+        (4294967294, 3),
+        (4294967295, 4),
+        (usize::MAX, 4),
+    ] {
+        assert_eq!(
+            unsafe { floats.invoke(id, &[x << 1]) }.unwrap()[1],
+            expected << 1
+        );
+    }
+    let nil = floats.conses.nil();
+    assert_eq!(unsafe { floats.invoke(id, &[nil]) }.unwrap()[1], 8);
+    let id = floats
         .install(verify(&files["SHIFT-BOUNDED"]).unwrap())
         .unwrap();
     for x in [0i64, 1, 2, -1, -(1 << 62), (1 << 62) - 1] {
         let result = unsafe { floats.invoke(id, &[(x as usize) << 1]) }.unwrap();
         let expected = ((x & ((1 << 62) - 1)) >> 1) + 1;
         assert_eq!(result[1], (expected as usize) << 1);
+    }
+    let id = floats
+        .install(verify(&files["SHIFT-LIVE"]).unwrap())
+        .unwrap();
+    let text = floats.text(id).unwrap();
+    assert!(
+        text.windows(5).any(|w| w == [0x4f, 0x8d, 0x64, 0x2d, 0])
+            || text.windows(4).any(|w| w == [0x4f, 0x8d, 0x2c, 0x24]),
+        "{text:02x?}"
+    );
+    for x in [0, 1, 255, 256, 511, usize::MAX] {
+        let value = unsafe { floats.invoke(id, &[x << 1]) }.unwrap();
+        assert_eq!((value[1], value[2]), ((x & 255) << 2, (x & 255) << 1));
+    }
+    let id = floats
+        .install(verify(&files["SHIFT-BYTE"]).unwrap())
+        .unwrap();
+    for (byte, n, expected) in [
+        (255, 54, 510usize << 54),
+        (255, 55, nil),
+        (1, 55, 2usize << 55),
+        (1, 62, nil),
+        (0, 62, 0),
+        (0, 63, nil),
+        (255, -1, 254),
+        (255, -63, nil),
+    ] {
+        let args = [byte << 1, (n as usize) << 1];
+        assert_eq!(unsafe { floats.invoke(id, &args) }.unwrap()[1], expected);
+    }
+    assert_eq!(unsafe { floats.invoke(id, &[510, nil]) }.unwrap()[1], nil);
+    let id = floats
+        .install(verify(&files["SHIFT-LOOP"]).unwrap())
+        .unwrap();
+    for x in [0, 1, 2, 3, usize::MAX] {
+        let value = unsafe { floats.invoke(id, &[x << 1]) }.unwrap()[1];
+        assert_eq!(value, if x & 1 == 0 { 0 } else { 65534 << 1 });
     }
     let id = floats
         .install(verify(&files["SHIFT-LEFT-BOUNDED"]).unwrap())
@@ -3169,6 +3225,40 @@ fn check_reader_exit(files: &HashMap<String, Vec<u8>>) {
     for prefix in ["READER-EXIT", "READER-RANGE"] {
         check_reader_recovery(files, prefix);
     }
+    let mut w = Window::reserve(1).unwrap();
+    let base = w.install(verify(&files["CLOSURE-541"]).unwrap()).unwrap();
+    w.bind(0, base).unwrap();
+    let make = w.install(verify(&files["CLOSURE-540"]).unwrap()).unwrap();
+    let apply = w.install(verify(&files["CLOSURE-542"]).unwrap()).unwrap();
+    let pair = w.conses.cons(42, 24).unwrap();
+    let closure = unsafe { w.invoke(make, &[pair]) }.unwrap()[1];
+    let job = w.begin_compilation(0, base, &[]).unwrap();
+    let bytes = &files["CLOSURE-READER"];
+    // The compact adjustment starts two bytes after the miss label.
+    // Both checks must reject a target inside the LEA instruction.
+    let word = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+    let records = (60..60 + 12 * word(48) as usize).step_by(12);
+    let exit = records
+        .clone()
+        .find(|i| word(i + 4) == egcl_runtime::abi::EXIT_BEFORE)
+        .unwrap();
+    let start = word(exit) - 18;
+    let mut bad = bytes.clone();
+    let mut changed = 0;
+    for i in records {
+        if word(i + 4) == 0 && word(i + 8) == start - 2 {
+            bad[i + 8..i + 12].copy_from_slice(&(start + 1).to_le_bytes());
+            changed += 1;
+        }
+    }
+    assert_eq!(changed, 2);
+    assert!(matches!(verify(&bad), Err(LoadError::Resume)));
+    let hot = w.install_compilation(&job, verify(bytes).unwrap()).unwrap();
+    w.promote(job, hot).unwrap();
+    let got = unsafe { w.invoke_values(apply, &[closure, 12], Some(&mut [])) }.unwrap();
+    assert_eq!(w.last_deopts, 1);
+    assert_eq!(w.conses.fields(got[0]), Some((42, 24)));
+    assert_eq!(got[1], 12);
 }
 
 fn check_reader_recovery(files: &HashMap<String, Vec<u8>>, prefix: &str) {
@@ -4861,7 +4951,14 @@ fn native_satb() {
         return;
     }
     let files = fixtures();
-    for name in ["OCTET-STORE", "STORE-REF", "STORE-SLOT"] {
+    for name in [
+        "OCTET-STORE",
+        "VECTOR-WRITE",
+        "VECTOR-FIXNUM",
+        "STORE-REF",
+        "STORE-SLOT",
+    ] {
+        let vector = matches!(name, "OCTET-STORE" | "VECTOR-WRITE" | "VECTOR-FIXNUM");
         let mut w = Window::reserve(1).unwrap();
         let base = w.install(verify(&files[name]).unwrap()).unwrap();
         let hot = w
@@ -4872,7 +4969,7 @@ fn native_satb() {
             // structure lies beyond the first snapshot slice.
             let last = 600_000;
             let child = w.conses.vector(1, 84).unwrap();
-            let field = if name == "OCTET-STORE" {
+            let field = if vector {
                 child
             } else {
                 w.conses.instance(FIRST_INSTANCE_LAYOUT, &[child]).unwrap()
@@ -4883,13 +4980,14 @@ fn native_satb() {
                 w.conses.collect(&mut roots, false).unwrap();
             }
             let target = w.conses.element(roots[0], last).unwrap();
-            let (old, args) = if name == "OCTET-STORE" {
+            let (old, args) = if vector {
                 (target, vec![roots[0], last * 2, 0])
             } else {
                 (w.conses.slot(target, 0).unwrap(), vec![target, 0])
             };
             assert_eq!(unsafe { w.invoke(id, &args) }.unwrap()[1], 0);
-            if name == "OCTET-STORE" {
+            assert_eq!(w.last_deopts, 0, "{name}");
+            if vector {
                 assert_eq!(w.conses.element(roots[0], last), Some(0));
             } else {
                 assert_eq!(w.conses.slot(target, 0), Some(0));
@@ -4908,15 +5006,15 @@ fn native_satb() {
     }
 }
 
-fn check_native_cards(files: &HashMap<String, Vec<u8>>) {
+fn check_vector_cards(files: &HashMap<String, Vec<u8>>, name: &str) {
     use egcl_runtime::abi::{EXEC_SLOT_CARDS, EXEC_STORE_SLOT};
     use iced_x86::{Decoder, DecoderOptions, Register};
 
     let mut w = Window::reserve(1).unwrap();
     // The general AREF writer also handles simple vectors.
-    let base = w.install(verify(&files["OCTET-STORE"]).unwrap()).unwrap();
+    let base = w.install(verify(&files[name]).unwrap()).unwrap();
     let hot = w
-        .install_specialized(verify(&files["OCTET-STORE-T2"]).unwrap(), base, &[])
+        .install_specialized(verify(&files[&format!("{name}-T2")]).unwrap(), base, &[])
         .unwrap();
     for target in [base, hot] {
         let offsets = Decoder::new(64, w.text(target).unwrap(), DecoderOptions::NONE)
@@ -4926,7 +5024,7 @@ fn check_native_cards(files: &HashMap<String, Vec<u8>>) {
             .collect::<Vec<_>>();
         assert!(offsets.contains(&u64::from(EXEC_SLOT_CARDS)));
         assert!(!offsets.contains(&u64::from(EXEC_STORE_SLOT)));
-        let mut roots = [w.conses.vector(400, 0).unwrap()];
+        let mut roots = [w.conses.vector(512, 0).unwrap()];
         for _ in 0..2 {
             w.conses.collect(&mut roots, false).unwrap();
         }
@@ -4947,7 +5045,21 @@ fn check_native_cards(files: &HashMap<String, Vec<u8>>) {
             }
         }
     }
+    if name == "VECTOR-WRAPPED" {
+        // The actual index is valid but the entry guard cannot cover
+        // every masked index. Resume before the first mutation.
+        let short = w.conses.vector(511, 0).unwrap();
+        let result = unsafe { w.invoke(hot, &[short, 1020, 42]) }.unwrap();
+        assert_eq!(result[1], 42);
+        assert_eq!(w.last_deopts, 1);
+        assert_eq!(w.conses.element(short, 510), Some(42));
+    }
+}
 
+fn check_native_cards(files: &HashMap<String, Vec<u8>>) {
+    check_vector_cards(files, "OCTET-STORE");
+    check_vector_cards(files, "VECTOR-WRITE");
+    check_vector_cards(files, "VECTOR-WRAPPED");
     let mut w = Window::reserve(1).unwrap();
     let base = w.install(verify(&files["STORE-REF"]).unwrap()).unwrap();
     let hot = w
@@ -5095,6 +5207,56 @@ fn check_octet_guard(files: &HashMap<String, Vec<u8>>) {
     let make = w.install(verify(&files["OCTET-BUFFER"]).unwrap()).unwrap();
     let read = w.install(verify(&files["OCTET-READ"]).unwrap()).unwrap();
     let words = w.install(verify(&files["ARRAY-WORDS"]).unwrap()).unwrap();
+    let vector_base = w.install(verify(&files["LOCAL-VECTOR"]).unwrap()).unwrap();
+    let vector_loop = w
+        .install_specialized(verify(&files["LOCAL-VECTOR-T2"]).unwrap(), vector_base, &[])
+        .unwrap();
+    // The loop must reload its relocated vector after every poll.
+    // An octet array takes T1 before the first addition.
+    for (constructor, exits) in [(words, 0), (make, 1)] {
+        let vector = unsafe { w.invoke(constructor, &[8, 14]) }.unwrap()[1];
+        let pair = w.conses.cons(vector, 0).unwrap();
+        let result = unsafe { w.invoke_values(vector_loop, &[pair], Some(&mut [])) }.unwrap();
+        assert_eq!(result, [56]);
+        assert_eq!(w.last_deopts, exits);
+    }
+    let short = unsafe { w.invoke(words, &[6, 14]) }.unwrap()[1];
+    let pair = w.conses.cons(short, 0).unwrap();
+    assert_eq!(unsafe { w.invoke(vector_loop, &[pair]) }, Err(2));
+    assert_eq!(w.last_deopts, 1);
+    let table_base = w.install(verify(&files["TABLE-READS"]).unwrap()).unwrap();
+    let table_loop = w
+        .install_specialized(verify(&files["TABLE-READS-T2"]).unwrap(), table_base, &[])
+        .unwrap();
+    for (constructor, exits) in [(words, 0), (make, 1)] {
+        let table = unsafe { w.invoke(constructor, &[8, 14]) }.unwrap()[1];
+        let pair = w.conses.cons(table, 0).unwrap();
+        let result = unsafe { w.invoke_values(table_loop, &[pair], Some(&mut [])) }.unwrap();
+        assert_eq!(result, [112]);
+        assert_eq!(w.last_deopts, exits);
+    }
+    let short = unsafe { w.invoke(words, &[6, 14]) }.unwrap()[1];
+    let pair = w.conses.cons(short, 0).unwrap();
+    assert_eq!(unsafe { w.invoke(table_loop, &[pair]) }, Err(2));
+    assert_eq!(w.last_deopts, 1);
+    let slice_base = w.install(verify(&files["BYTE-SLICE"]).unwrap()).unwrap();
+    let slice = w
+        .install_specialized(verify(&files["BYTE-SLICE-T2"]).unwrap(), slice_base, &[])
+        .unwrap();
+    for (constructor, exits) in [(make, 0), (words, 1)] {
+        let array = unsafe { w.invoke(constructor, &[8, 14]) }.unwrap()[1];
+        let result = unsafe { w.invoke_values(slice, &[array, 2, 6], Some(&mut [])) }.unwrap();
+        assert_eq!(result, [42]);
+        assert_eq!(w.last_deopts, exits);
+    }
+    for (start, count) in [(2, 8), (usize::MAX - 1, 2), (isize::MAX as usize - 1, 4)] {
+        let array = unsafe { w.invoke(make, &[8, 14]) }.unwrap()[1];
+        assert_eq!(unsafe { w.invoke(slice, &[array, start, count]) }, Err(2));
+        assert_eq!(w.last_deopts, 1);
+    }
+    // A failed speculative check must still respect a zero-trip loop.
+    assert_eq!(unsafe { w.invoke(slice, &[0, 10, 0]) }.unwrap()[1], 0);
+    assert_eq!(w.last_deopts, 1);
     w.bind(0, read).unwrap();
     let caller = w.install(verify(&files["ARRAY-CALLER"]).unwrap()).unwrap();
     let selected = w
@@ -5151,10 +5313,96 @@ fn check_octet_guard(files: &HashMap<String, Vec<u8>>) {
             assert_eq!(unsafe { w.invoke(read, &[data, i]) }.unwrap()[1], 14);
         }
     }
+    let known_base = w.install(verify(&files["BYTE-KNOWN"]).unwrap()).unwrap();
+    // An unrelated comparison must not identify an outlined index exit.
+    let mut damaged = files["BYTE-KNOWN-T2"].clone();
+    let bounds = damaged
+        .windows(6)
+        .rposition(|bytes| bytes == [0x4c, 0x3b, 0x58, 1, 0x0f, 0x83])
+        .unwrap();
+    damaged[bounds + 3] = 9;
+    assert!(matches!(verify(&damaged), Err(LoadError::Resume)));
+    let known = w
+        .install_specialized(verify(&files["BYTE-KNOWN-T2"]).unwrap(), known_base, &[])
+        .unwrap();
+    // Both index and value are proven fixnums. A short vector must
+    // still resume before the write and report the T1 bounds error.
+    let data = unsafe { w.invoke(make, &[4, 14]) }.unwrap()[1];
+    assert_eq!(unsafe { w.invoke(known, &[data, 554]) }.unwrap()[1], 44);
+    assert_eq!(w.last_deopts, 0);
+    assert_eq!(unsafe { w.invoke(read, &[data, 2]) }.unwrap()[1], 42);
+    let short = unsafe { w.invoke(make, &[2, 14]) }.unwrap()[1];
+    assert_eq!(unsafe { w.invoke(known, &[short, 554]) }, Err(2));
+    assert_eq!(w.last_deopts, 1);
+    assert_eq!(unsafe { w.invoke(read, &[short, 0]) }.unwrap()[1], 14);
     let byte_base = w.install(verify(&files["BYTE-WRITE"]).unwrap()).unwrap();
     let guarded = w
         .install_specialized(verify(&files["BYTE-WRITE-T2"]).unwrap(), byte_base, &[])
         .unwrap();
+    let copy_base = w.install(verify(&files["BYTE-COPY"]).unwrap()).unwrap();
+    let copy = w
+        .install_specialized(verify(&files["BYTE-COPY-T2"]).unwrap(), copy_base, &[])
+        .unwrap();
+    let nil = w.conses.nil();
+    // A forward copy can read a byte just written in the same loop.
+    // Forced polls must also see the previous J and the advanced I.
+    for collect in [false, true] {
+        let data = unsafe { w.invoke(make, &[20, 0]) }.unwrap()[1];
+        unsafe { w.invoke(guarded, &[data, 0, 510]) }.unwrap();
+        unsafe { w.invoke(guarded, &[data, 2, 42]) }.unwrap();
+        let mut roots = [data];
+        let result = unsafe {
+            w.invoke_with_gc(
+                copy,
+                &[data, data, 0, 4, 16, 0],
+                collect.then_some(&mut roots[..]),
+            )
+        };
+        assert_eq!(result, Ok([3, 20, 14, nil]));
+        assert_eq!(w.last_deopts, 0);
+        for i in 0..10 {
+            let byte = unsafe { w.invoke(read, &[roots[0], 2 * i]) }.unwrap()[1];
+            assert_eq!(byte, if i % 2 == 0 { 510 } else { 42 });
+        }
+    }
+    let data = unsafe { w.invoke(make, &[8, 44]) }.unwrap()[1];
+    let target = unsafe { w.invoke(make, &[8, 0]) }.unwrap()[1];
+    assert_eq!(
+        unsafe { w.invoke(copy, &[data, target, 2, 4, 0, 0]) },
+        Ok([3, 4, 2, 0])
+    );
+    assert_eq!(
+        unsafe { w.invoke(copy, &[data, target, usize::MAX - 1, 0, 2, 0]) },
+        Err(2)
+    );
+    assert_eq!(unsafe { w.invoke(read, &[target, 0]) }.unwrap()[1], 0);
+    // A short source fails after copying the valid prefix. A different
+    // source layout resumes at the original read and continues in T1.
+    let short = unsafe { w.invoke(make, &[4, 14]) }.unwrap()[1];
+    assert_eq!(
+        unsafe { w.invoke(copy, &[short, target, 0, 0, 6, 0]) },
+        Err(2)
+    );
+    assert_eq!(w.last_deopts, 1);
+    for (index, expected) in [(0, 14), (2, 14), (4, 0)] {
+        assert_eq!(
+            unsafe { w.invoke(read, &[target, index]) }.unwrap()[1],
+            expected
+        );
+    }
+    assert_eq!(
+        unsafe { w.invoke(copy, &[data, short, 0, 2, 4, 0]) },
+        Err(2)
+    );
+    assert_eq!(w.last_deopts, 1);
+    assert_eq!(unsafe { w.invoke(read, &[short, 2]) }.unwrap()[1], 44);
+    let other = unsafe { w.invoke(words, &[6, 50]) }.unwrap()[1];
+    assert_eq!(
+        unsafe { w.invoke(copy, &[other, target, 2, 4, 4, 0]) },
+        Ok([3, 8, 4, nil])
+    );
+    assert_eq!(w.last_deopts, 1);
+    assert_eq!(unsafe { w.invoke(read, &[target, 6]) }.unwrap()[1], 50);
     // A layout miss must retry the original write in T1. Check the
     // assignment result and read the array back independently.
     for (constructor, value, exits) in [(make, 0, 0), (make, 510, 0), (words, 512, 1)] {

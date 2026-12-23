@@ -1,0 +1,26 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+;;; Direct calls use their definition's lexical bindings even under shadowing.
+(defun local-branches (x y flag) (flet ((pick (z) (values (+ x z) y))) (if flag (let ((x 10)) (pick x)) (pick (- y)))))
+(multiple-value-list (local-branches 3 4 t))
+(multiple-value-list (local-branches 3 4 nil))
+(let ((x 5)) (flet ((take (v) (+ v x))) (list (take (incf x)) (take (incf x)) x)))
+(let ((x 1)) (flet ((bump (v) (incf x v))) (list (bump 2) (bump 3) x)))
+(let ((x 1)) (flet ((bump () (incf x)) (peek () x)) (list (peek) (bump) (peek))))
+(let ((x 1)) (flet ((peek () x)) (let ((fn #'peek)) (setq x 4) (list (eq fn #'peek) (funcall fn) (peek)))))
+(let ((x 7)) (flet ((peek () x)) (list (peek) (funcall (lambda () (peek))))))
+(let ((x 8)) (flet ((maker () (lambda () (incf x)))) (list (funcall (maker)) (funcall (maker)) x)))
+(let ((x 3)) (flet ((many (a b c d e f) (+ a b c d e f x))) (many 1 2 3 4 5 6)))
+(let ((x 9)) (flet ((take (&optional (n x)) (+ n x))) (list (take) (take 1))))
+(let ((x 9)) (flet ((take (&rest ns) (cons x ns))) (list (take) (take 1 2))))
+(block outer (let ((x 7)) (flet ((leave () (return-from outer x))) (leave) :bad)))
+(let ((x 7)) (flet ((pick (n) (if n (return-from pick x) :ok))) (list (pick t) (pick nil))))
+(let ((x 7)) (flet ((take (a) (list a x))) (list (take 5) (handler-case (take) (program-error () :arity)))))
+(let ((x 4)) (labels ((sum (n) (if (zerop n) x (+ n (sum (1- n)))))) (sum 5)))
+;;; A forward reference needs a cell. Later siblings can link the same
+;;; function directly, including when it escapes as a function object.
+(labels ((early () #'later) (later (x) (1+ x)) (again () #'later))
+  (list (eq (early) (again)) (eq #'later (again)) (funcall (early) 4)))
+(labels ((leaf (x) (values x (- x))) (nested (x) (lambda () (leaf x))))
+  (let ((f (nested 7))) (flet ((leaf (x) (1+ x))) (list (leaf 3) (multiple-value-list (funcall f))))))
+(let ((n 0)) (labels ((bump () (incf n)) (next () (bump))) (list (next) (next) n)))
+(labels ((one (x) x) (wrong () (one))) (handler-case (wrong) (program-error () :arity)))

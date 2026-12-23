@@ -840,7 +840,8 @@
   (cond ((%instance-p object) (%instance-class object))
         ((%meta-p object) (%meta-metaclass object))
         ((bit-vector-p object) (find-class 'bit-vector))
-        ((or (simple-vector-p object) (typep object '(vector (unsigned-byte 8))))
+        ((or (simple-vector-p object) (typep object '(vector (unsigned-byte 8)))
+             (typep object '(vector (unsigned-byte 16))))
          (find-class 'vector))
         ((hash-table-p object) (find-class 'hash-table))
         ((typep object 'ratio) (find-class 'ratio))
@@ -1362,7 +1363,8 @@
 ;; 3..6 class keys, 7..10 hit counts, 11..12 validated cache lines and
 ;; 13 the method-list generation, 14 the unary method history and its
 ;; EQL exclusions, 15 additional reader offsets for unary dispatch
-;; or a guarded primitive pair or weak function key for binary dispatch. Native reader lines require exactly these
+;; or a guarded primitive pair, generated writer or weak function key
+;; for binary dispatch. Native reader lines require exactly these
 ;; 16 slots, so %PROFILE-EXTRA keeps standard combination plans by row
 ;; list and applicable methods by argument classes beside it. A line is an immutable #(class function offset
 ;; methods) published with one store, so a caller running in parallel
@@ -1736,9 +1738,9 @@
   (let ((specs (third (car methods))) (class (%receiver-class receiver)))
     (when (and class (< index 2) (symbolp (car specs))
                (or (null (cdr specs)) (eq t (second specs))))
-      ;; Only generated readers carry a slot name. Shared slots live
+      ;; Only generated accessors carry a slot name. Shared slots live
       ;; outside the instance vector and keep their ordinary method.
-      (let ((reader (sixth (car methods))))
+      (let ((reader (and (null (cdr specs)) (sixth (car methods)))))
         (setf (aref profile (+ 11 index))
               (vector class (second (car methods))
                       (and reader (%reader-offset class receiver reader))
@@ -1828,10 +1830,37 @@
           (if (eq value '%unbound) (funcall (second (car methods)) nil a) value))))
     (%select-unary name state a profile methods)))
 
+(defun %cache-writer (profile methods signature index value object)
+  ;; Only a single generated primary with an unspecialized new value
+  ;; qualifies. Obsolete instances and shared slots need the method.
+  (let ((class (%receiver-class object)) (slot (sixth (car methods))))
+    (when (and class slot (null (fourth signature)) (eq (first (third (car methods))) t)
+               (null (%meta-layout class)) (null (%meta-shared class)))
+      (let ((offset (%slot-offset (%instance-fields object) slot)))
+        (when offset
+          (setf (svref profile 15)
+                ;; Only writer lines have six fields. The native probe
+                ;; checks both the method list and the generic signature.
+                (vector methods :writer class offset (when (typep value 'fixnum) index)
+                        signature)))))))
+
 (defun %dispatch-two (name state a b profile)
   (when (consp (fourth (car (cdr state))))
     (return-from %dispatch-two (%combined-dispatch name state (list a b))))
   (let ((methods (car state)) (pair (svref profile 15)))
+    (when (and pair (eq (svref pair 1) :writer))
+      (when (and (eq methods (svref pair 0)) (eq methods (svref profile 0))
+                 (eq (cadr state) (svref pair 5)) (%instance-p b)
+                 (eq (%instance-class b) (svref pair 2))
+                 (null (%meta-layout (svref pair 2))))
+        ;; The value remains the profiled argument even though dispatch
+        ;; depends only on the object. Keep other classes observable.
+        (if (and (svref pair 4) (typep a 'fixnum))
+            (progn (incf (svref profile 1)) (incf (svref profile (+ 7 (svref pair 4)))))
+            (%observe-receiver profile methods a))
+        (return-from %dispatch-two
+          (setf (svref (%instance-fields b) (svref pair 3)) a)))
+      (setf pair nil))
     (when (and pair (eq (svref pair 1) :function))
       (when (and (eq methods (svref pair 0)) (eq methods (svref profile 0))
                  (null (fourth (cadr state))) (functionp a)
@@ -1857,7 +1886,9 @@
                (%matches (second (third (car methods))) b))
       (let ((index (%observe-receiver profile methods a)))
         (when (and index (< index 2))
-          (%cache-selected-primary name methods (cdr state) profile index methods a b)))
+          (if (sixth (car methods))
+              (%cache-writer profile methods (cadr state) index a b)
+              (%cache-selected-primary name methods (cdr state) profile index methods a b))))
       (return-from %dispatch-two (funcall (second (car methods)) nil a b)))
     (%dispatch name state (list a b) profile)))
 ;;; Method combinations other than STANDARD (CLHS 7.6.6). A generic

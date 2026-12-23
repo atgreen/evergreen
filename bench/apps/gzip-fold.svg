@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="280" viewBox="0 0 880 280" role="img" aria-labelledby="title desc">
+<title id="title">Gzip round trips on Linux x86-64</title>
+<desc id="desc">Elapsed time in milliseconds. Each bar starts at zero. Lower is better.</desc>
+<rect width="880" height="280" fill="white"/>
+<g font-family="system-ui, sans-serif" fill="#192a38">
+<text x="24" y="35" font-size="23" font-weight="700">Gzip round trip</text>
+<text x="24" y="61" font-size="15" fill="#4f6170">Eight files · 2,104,611 input bytes · median time in milliseconds · lower is better</text>
+<text x="24" y="109" font-size="17" font-weight="600">EGCL sliced</text>
+<rect x="168" y="85" rx="3" width="465.52" height="36" fill="#65758a"/>
+<text x="643.52" y="109" font-size="17">39.79 ms</text>
+<text x="24" y="163" font-size="17" font-weight="600">EGCL folded</text>
+<rect x="168" y="139" rx="3" width="445.33" height="36" fill="#188247"/>
+<text x="623.33" y="163" font-size="17">38.06 ms</text>
+<text x="24" y="217" font-size="17" font-weight="600">SBCL</text>
+<rect x="168" y="193" rx="3" width="499.18" height="36" fill="#2869ad"/>
+<text x="677.18" y="217" font-size="17">42.66 ms</text>
+<text x="24" y="263" font-size="14" fill="#4f6170">Four fresh process groups · 31 shuffled rounds each · Intel Core Ultra 7 255H · SBCL 2.6.11</text>
+</g>
+</svg>

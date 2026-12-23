@@ -278,7 +278,8 @@ impl ConsSpace {
                     STRING_LAYOUT | BMP_STRING_LAYOUT | LATIN1_STRING_LAYOUT => {
                         Object::String(PackedString(mapping.range(offset, n)?))
                     }
-                    OCTET_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT | DOUBLE_VECTOR_LAYOUT | BIGNUM_LAYOUT => {
+                    OCTET_VECTOR_LAYOUT | U16_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT
+                    | DOUBLE_VECTOR_LAYOUT | BIGNUM_LAYOUT => {
                         Object::PackedVector(mapping.range(offset, n)?)
                     }
                     DOUBLE_LAYOUT if count == 2 => {
@@ -414,7 +415,19 @@ mod tests {
         let octets = h.objects.octets(16, 0x17).unwrap();
         let doubles = h.objects.doubles(3, cell as u64).unwrap();
         let mixed = h.objects.instance_with_raw(FIRST_INSTANCE_LAYOUT + 1, &[cell, cell], 1).unwrap();
-        let roots = [cell, vector, object, closure, octets, pinned, h.nil(), doubles, mixed];
+        let words = h.objects.u16s(5, 0xabcd).unwrap();
+        let roots = [
+            cell,
+            vector,
+            object,
+            closure,
+            octets,
+            pinned,
+            h.nil(),
+            doubles,
+            mixed,
+            words,
+        ];
         h.dump(
             &mut file,
             "same",
@@ -495,6 +508,12 @@ mod tests {
         // Raw payloads that look exactly like old cons pointers must not relocate.
         assert_eq!(d[1].0, [cell; 2]);
         assert_eq!(d[2].0, [cell, 0]);
+        let Object::PackedVector(words) = first.objects.get(a[9]).unwrap() else {
+            panic!()
+        };
+        assert_eq!(words[0].0[1], 5 << 1);
+        assert_eq!(words[1].0[0], 0xabcd_abcd_abcd_abcd);
+        assert_eq!(words[1].0[1].to_ne_bytes()[..2], 0xabcdu16.to_ne_bytes());
         let Object::Slots(s) = first.objects.get(a[8]).unwrap() else {
             panic!()
         };

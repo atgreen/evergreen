@@ -1,2 +1,5 @@
 (list (logxor 5 3) (logxor -1 5) (logxor most-positive-fixnum most-negative-fixnum) (logxor -6 -3) (logxor (expt 2 70) 1) (logxor) (logxor 1 2 4))
 (loop for x in (list 0 1 -1 7 -8 12345 -98765 most-positive-fixnum most-negative-fixnum) always (loop for y in (list 0 1 -1 7 -8 12345 -98765 most-positive-fixnum most-negative-fixnum) always (= (logxor x y) (logior (logand x (lognot y)) (logand (lognot x) y)))))
+(defun combine-xor (a b) (logxor a b))
+(let ((edges (list 0 -1 most-positive-fixnum most-negative-fixnum (ash 1 96) (- (ash 1 120))))) (loop for a in edges collect (loop for b in edges collect (combine-xor a b))))
+(let ((order nil)) (list (handler-case (logxor (progn (push 1 order) 2) (progn (push 2 order) 5) (progn (push 3 order) :bad)) (type-error (c) (list (type-error-datum c) (type-error-expected-type c)))) order))

@@ -14,6 +14,11 @@
 
 (defconstant +helper-sample-width+ 5)
 
+(defun helper-retry-p (observations)
+  ;; Operation zero requests a compilation without unsampled guesses.
+  (loop for i from 0 below (length observations) by +helper-sample-width+
+        thereis (eql 0 (aref observations i))))
+
 #+egcl
 (defun word-inline-operands-p (site observations)
   ;; A target profile alone suffices for calls without a tag sampler.
@@ -24,6 +29,12 @@
           return (dominant-profile-p (aref observations (1+ i))
                                      (aref observations (+ i 2)) 32)
         finally (return t)))
+
+#+egcl
+(defun profiled-fixnum-pair-p (site observations)
+  (loop for i from 0 below (length observations) by +helper-sample-width+
+        when (eql (aref observations i) site)
+          return (dominant-profile-p (aref observations (1+ i)) (aref observations (+ i 2)))))
 
 #+egcl
 (defun profiled-heap-pair-p (site observations)
@@ -59,14 +70,14 @@ a first attempt. A failed guess is logged, and the retry guesses nowhere.")
                          ((:literal :symbol :string :character :words-double :make-complex) t))))))
          (tagged-operands (instruction-inputs inst))))
 
-(defun apply-operand-observations (cfg observations &optional helper-read-p)
+(defun apply-operand-observations (cfg observations &optional helper-array-p)
   ;; IDs refer to one unchanged Core body. The opcode determines
   ;; whether the first two hit counts represent octet and simple-vector
   ;; layouts (AREF) or fixnum and mixed single-float pairs (arithmetic).
   ;; A helper request with no row for an operation has never sampled it.
   ;; Assume fixnum there unless the request marks a retry (operation 0).
   ;; A retry follows a logged miss and uses only sampled evidence.
-  (when (and helper-read-p *speculate-unsampled*)
+  (when (and helper-array-p *speculate-unsampled*)
     (let ((rows (make-hash-table)) (generic nil) (arithmetic (make-hash-table)))
       (dolist (block (cfg-blocks cfg))
         (dolist (inst (bb-instructions block))
@@ -91,27 +102,29 @@ a first attempt. A failed guess is logged, and the retry guesses nowhere.")
               (setf (instruction-tag-hint inst) '((0 0)))))))))
   (when observations
     (let ((sites (make-hash-table)))
-      (loop for i from 0 below (length observations) by (if helper-read-p +helper-sample-width+ 3)
+      (loop for i from 0 below (length observations) by (if helper-array-p +helper-sample-width+ 3)
             for samples = (aref observations (+ i 2))
             for site = (aref observations i)
             do (cond ((dominant-profile-p (aref observations (1+ i)) samples)
                       (setf (gethash site sites) t))
-                     ((and helper-read-p (dominant-profile-p (aref observations (+ i 3)) samples))
+                     ((and helper-array-p (dominant-profile-p (aref observations (+ i 3)) samples))
                       (setf (gethash site sites) :secondary))
-                     ((and helper-read-p (>= samples 32)
+                     ((and helper-array-p (dominant-profile-p (aref observations (+ i 4)) samples))
+                      (setf (gethash site sites) :tertiary))
+                     ((and helper-array-p (>= samples 32)
                            (>= (* 4 (aref observations (+ i 3))) samples))
                       (setf (gethash site sites) :mixed-add))))
       (dolist (block (cfg-blocks cfg))
         (dolist (inst (bb-instructions block))
-          (when (and helper-read-p (member (instruction-op inst) '(:aref :store)))
+          (when (and helper-array-p (member (instruction-op inst) '(:aref :store)))
             ;; Observations select a guard. A miss resumes before the access.
             (case (gethash (instruction-id inst) sites)
               ((t) (setf (instruction-layout-hint inst) egcl.abi::+octet-vector-layout+))
+              (:tertiary (setf (instruction-layout-hint inst) egcl.abi::+u16-vector-layout+))
               (:secondary
-               (when (and (eq (instruction-op inst) :aref)
-                          (funcall helper-read-p block (instruction-inputs inst)))
+               (when (funcall helper-array-p block (instruction-inputs inst))
                  (setf (instruction-layout-hint inst) egcl.abi::+simple-vector-layout+)))))
-          (when (member (instruction-op inst) '(:add :sub))
+          (when (member (instruction-op inst) '(:add :sub :rational-product :integer-product))
             (case (gethash (instruction-id inst) sites)
               ((t) (setf (instruction-tag-hint inst) '((0 0))))
               ((:mixed-add :secondary)
@@ -123,7 +136,7 @@ a first attempt. A failed guess is logged, and the retry guesses nowhere.")
 (defstruct machine-op source opcode inputs outputs immediate tie clobbers (fixnum-mask 0)
   no-overflow interval-proof in-bounds)
 (defstruct machine-function cfg target regions blocks sites single-runs liveness assignment entry-checks
-  osr-headers fixnum-entries reused-blocks unused-store-results scalar-edges
+  osr-headers fixnum-entries reused-blocks unused-store-results scalar-edges index-ranges
   ;; :YES or :NO once allocation decides whether call results are free.
   free-call-results)
 
@@ -143,10 +156,11 @@ a first attempt. A failed guess is logged, and the retry guesses nowhere.")
         (ash value 1)))))
 
 (defun guarded-operation-p (op)
-  (member (machine-op-opcode op) '(:guard-add :guard-sub :guard-aref :guard-octet-store :guard-word)))
+  (member (machine-op-opcode op) '(:guard-add :guard-sub :guard-aref :guard-octet-store :guard-u16-store
+                                  :guard-vector-store :guard-word :guard-product :guard-field)))
 
 (defun array-layouts ()
-  (list egcl.abi::+simple-vector-layout+ egcl.abi::+octet-vector-layout+ egcl.abi::+bit-vector-layout+
+  (list egcl.abi::+simple-vector-layout+ egcl.abi::+octet-vector-layout+ egcl.abi::+u16-vector-layout+ egcl.abi::+bit-vector-layout+
         egcl.abi::+latin1-string-layout+ egcl.abi::+bmp-string-layout+ egcl.abi::+string-layout+))
 
 (defvar *allocated-tests* t "Consume allocated operands in loop tests.")
@@ -169,7 +183,7 @@ instead of a second input. Bound for helper compilations.")
            (member op '(:require-cons :character :string :literal :fixnum-test)))
       (and (eq target :x64)
            (member op '(:require-cons :character :string :literal :fixnum-test
-                        :array-size :svref :char :schar)))))
+                        :array-size :svref :char :schar :try-ash)))))
 
 (defun singleton-integer (fact)
   (and (integer-fact-p fact) (= (car fact) (cdr fact)) (car fact)))
@@ -188,14 +202,24 @@ instead of a second input. Bound for helper compilations.")
          (inputs (tagged-operands (instruction-inputs inst)))
          (outputs (tagged-operands (instruction-results inst)))
          (fold (and analysis (gethash inst (range-analysis-constants analysis))))
-         (left-shift (and (eq op :rational-product) (eq target :x64) analysis *select-leaves*
-                          (let ((ranges (gethash inst (range-analysis-inputs analysis))))
-                            (product-left-shift (first ranges) (second ranges)))))
+         (product (and (member op '(:rational-product :integer-product)) (eq target :x64)
+                       analysis *select-leaves* (gethash inst (range-analysis-inputs analysis))))
+         (left-shift (and product (product-left-shift (first product) (second product))))
+         (factor (and product (not left-shift) (bounded-product-factor (first product) (second product))))
          (shift (and (eq op :ash-right) (eq target :x64) analysis *select-leaves*
                      (let ((rhs (second (gethash inst (range-analysis-inputs analysis)))))
                        (and (integer-fact-p rhs) (= (car rhs) (cdr rhs))
                             (<= 0 (car rhs) 62) (car rhs))))))
     (cond
+      ((and (eq target :x64) (eq op :field-inline))
+       (assert (instruction-before inst))
+       (let* ((imm (instruction-immediate inst)) (bounds (field-write-bounds imm))
+              (value (and bounds analysis (first (gethash inst (range-analysis-inputs analysis))))))
+         (make-machine-op :source inst :opcode :guard-field :inputs inputs :outputs outputs
+                          :interval-proof (when (integer-fact-p value)
+                                            (if (<= (first bounds) (car value) (cdr value) (second bounds))
+                                                :range :tag))
+                          :immediate imm :clobbers '(:flags))))
       ((and (eq target :x64) (eq op :word-inline))
        (assert (instruction-before inst))
        (destructuring-bind (slot expr bounds) (instruction-immediate inst)
@@ -275,12 +299,18 @@ instead of a second input. Bound for helper compilations.")
       (fold
        (make-machine-op :source inst :opcode :literal :outputs outputs
                         :immediate fold))
-      ((and analysis (gethash inst (range-analysis-safe analysis)))
-       (assert (and (member op '(:add :sub :logand))
+      ;; A signed fixnum OR or XOR stays in range. Only bypass the
+      ;; exact integer helper when *both* tags are proved on this path.
+      ((and analysis
+            (or (gethash inst (range-analysis-safe analysis))
+                (and (eq target :x64) (member op '(:logior :logxor))
+                     (let ((ranges (gethash inst (range-analysis-inputs analysis))))
+                       (and (integer-fact-p (first ranges)) (integer-fact-p (second ranges)))))))
+       (assert (and (member op '(:add :sub :logand :logior :logxor))
                     (= 2 (length inputs)) (= 1 (length outputs))))
        (let* ((ranges (gethash inst (range-analysis-inputs analysis)))
               (imm (target-immediate target op (second ranges))))
-         (when (and (null imm) (member op '(:add :logand)))
+         (when (and (null imm) (member op '(:add :logand :logior :logxor)))
            (setf imm (target-immediate target op (first ranges)))
            (when imm (setf inputs (reverse inputs))))
          (make-machine-op :source inst :opcode op
@@ -290,20 +320,32 @@ instead of a second input. Bound for helper compilations.")
                           :tie (when (member target '(:x64 :s390x :aarch64)) 0)
                           :clobbers (when (member target '(:x64 :s390x :aarch64)) '(:flags)))))
       ((and (eq op :store) (eq target :x64) (instruction-before inst)
-            (eql (instruction-layout-hint inst) egcl.abi::+octet-vector-layout+))
+            (eql (instruction-layout-hint inst) egcl.abi::+simple-vector-layout+))
+       (make-machine-op :source inst :opcode :guard-vector-store :inputs inputs :outputs outputs
+                        :immediate egcl.abi::+simple-vector-layout+
+                        :interval-proof (and analysis
+                                             (integer-fact-p (third (gethash inst (range-analysis-inputs analysis))))
+                                             :tag)
+                        :clobbers '(:rax :rcx :r11 :flags)))
+      ((and (eq op :store) (eq target :x64) (instruction-before inst)
+            (member (instruction-layout-hint inst)
+                    (list egcl.abi::+octet-vector-layout+ egcl.abi::+u16-vector-layout+)))
        ;; The profile suggests the layout, never the range of the value.
-       (let ((value (and analysis (third (gethash inst (range-analysis-inputs analysis))))))
-         (make-machine-op :source inst :opcode :guard-octet-store :inputs inputs
+       (let ((value (and analysis (third (gethash inst (range-analysis-inputs analysis)))))
+             (wide (eql (instruction-layout-hint inst) egcl.abi::+u16-vector-layout+)))
+         (make-machine-op :source inst :opcode (if wide :guard-u16-store :guard-octet-store)
+                          :inputs inputs :immediate (instruction-layout-hint inst)
+                          :clobbers (if wide '(:rax :rcx :r11 :flags) '(:flags))
                           :interval-proof (and (integer-fact-p value)
-                                               (<= 0 (car value) (cdr value) 255) :range)
-                          :outputs outputs :clobbers '(:flags))))
+                                               (<= 0 (car value) (cdr value) (if wide 65535 255)) :range)
+                          :outputs outputs)))
       ((and (eq op :aref) (member (instruction-layout-hint inst) (array-layouts)))
        (assert (instruction-before inst))
        (make-machine-op :source inst :opcode :guard-aref :inputs inputs :outputs outputs
                         :immediate (instruction-layout-hint inst) :clobbers '(:flags)))
       ((and (member op '(:add :sub))
-            (or (and analysis (range-analysis-checked-counters analysis)
-                     (gethash inst (range-analysis-checked-counters analysis)))
+            (or (and analysis (range-analysis-checked-arithmetic analysis)
+                     (gethash inst (range-analysis-checked-arithmetic analysis)))
                 (ecase guard-fixnums
                   ((nil) nil)
                   ((t) t)
@@ -331,8 +373,22 @@ instead of a second input. Bound for helper compilations.")
       (left-shift
        (make-machine-op :source inst :opcode :leaf :inputs (list (first inputs))
                         :outputs outputs :immediate left-shift :clobbers '(:rax :flags)))
+      (factor
+       (make-machine-op :source inst :opcode :leaf :inputs (list (first inputs))
+                        :outputs outputs :immediate factor :interval-proof :multiply
+                        :clobbers '(:rax :flags)))
+      ;; The tagged product fits exactly when signed IMUL does not
+      ;; overflow. Keep the constant available in the T1 frame recipe.
+      ((and (member op '(:rational-product :integer-product)) analysis
+            (or (and (range-analysis-checked-arithmetic analysis)
+                     (gethash inst (range-analysis-checked-arithmetic analysis)))
+                (and (eq target :x64) *split-arithmetic* (eq guard-fixnums :profile)
+                     (profiled-product-factor inst))))
+       (assert (eq target :x64))
+       (make-machine-op :source inst :opcode :guard-product :inputs (list (first inputs))
+                        :outputs outputs :immediate (literal-step (second inputs)) :clobbers '(:flags)))
       ((and *split-arithmetic* analysis (instruction-before inst)
-            (or (member op '(:add :sub)) (and (eq op :rational-product) (eq target :x64))))
+            (or (member op '(:add :sub)) (and (member op '(:rational-product :integer-product)) (eq target :x64))))
        ;; The noncollecting numeric helper is only reachable on a tag miss.
        (make-machine-op :source inst :opcode :generic-arithmetic :inputs inputs :outputs outputs
                         :clobbers '(:slow-arithmetic :flags)))
@@ -390,19 +446,30 @@ instead of a second input. Bound for helper compilations.")
                          (car rhs))))
          (make-machine-op :source inst :opcode :leaf :outputs outputs
                           :interval-proof
-                          (when (and analysis (eq op :fixnum-test))
+                          (when (and analysis (member op '(:fixnum-test :try-ash :branch-nil)))
                             (let ((known (first (gethash inst (range-analysis-inputs analysis))))
                                   (args (instruction-args inst)))
-                              (when known
-                                (if (<= (fourth args) (car known) (cdr known) (fifth args))
-                                    :range :tag))))
+                              (when (integer-fact-p known)
+                                (case op
+                                  (:branch-nil :non-nil)
+                                  (:fixnum-test
+                                   (if (<= (fourth args) (car known) (cdr known) (fifth args))
+                                       :range :tag))
+                                  (:try-ash
+                                   ;; The largest safe count for every value in
+                                   ;; this interval. Wider shifts still probe.
+                                   (when (eq target :x64)
+                                     (let ((limit (- 62 (integer-length (cdr known))))
+                                           (count (second (gethash inst (range-analysis-inputs analysis)))))
+                                       (or (bounded-shift-proof known count)
+                                           (and (<= 0 (car known)) (plusp limit) limit)))))))))
                           :inputs (if mask (list (first inputs)) inputs) :immediate mask
                           :clobbers (ecase target
                                       (:s390x '(:r2 :r8 :flags))
-                                      (:x64 (if (eq op :ash-right) '(:rax :rcx :r11 :flags)
+                                      (:x64 (if (member op '(:ash-right :try-ash)) '(:rax :rcx :r11 :flags)
                                               '(:rax :r11 :flags)))
                                       ((:arm64 :aarch64) '(:x0 :x9 :flags))))))
-      ((and (member op '(:logand :logior)) (eq target :x64) *select-leaves* *split-arithmetic* analysis
+      ((and (member op '(:logand :logior :logxor)) (eq target :x64) *select-leaves* *split-arithmetic* analysis
             (instruction-before inst))
        ;; Preserve a returning slow path unless both input tags are known.
        (let* ((ranges (gethash inst (range-analysis-inputs analysis)))
@@ -756,11 +823,11 @@ All incoming values of a phi must qualify, including every backedge."
           (if imm
               (let ((short (typep imm '(signed-byte 8))))
                 (egcl.abi::octets c #x48 (if short #x83 #x81)
-                                  (ecase op (:add #xc0) (:sub #xe8) (:logand #xe0)))
+                                  (ecase op (:add #xc0) (:sub #xe8) (:logand #xe0) (:logior #xc8) (:logxor #xf0)))
                 (egcl.abi::little c imm (if short 1 4)))
               (progn
                 (funcall load-home 2 (ssa-name-variable (second inputs)))
-                (egcl.abi::octets c #x48 (ecase op (:add #x01) (:sub #x29) (:logand #x21))
+                (egcl.abi::octets c #x48 (ecase op (:add #x01) (:sub #x29) (:logand #x21) (:logior #x09) (:logxor #x31))
                                   #xd0)))))
     (funcall store-home (ssa-name-variable (first (machine-op-outputs selected))) 0)))
 

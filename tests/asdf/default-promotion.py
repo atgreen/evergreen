@@ -757,6 +757,30 @@ def check_application_frames(work, call, dump, disabled, promoted):
             f"({2**62 + 38} 2)")
         assert call(f"(multiple-value-list ({name} 1 0.5))") == "(13.0 0.5)"
 
+    # Anonymous helpers retain the closure environment in addition to
+    # their arguments. Pack the same temporary chain before either tier.
+    for name in ("live-adder", "file-adder"):
+        body = f"(defun {name} (y) (lambda (x) {updates} {updates} (values x y)))"
+        if name.startswith("file"):
+            (work / "adder.lisp").write_text(body)
+            assert call('(load (compile-file "adder.lisp" :verbose nil))') == "T"
+        else:
+            call(body)
+        marker = f"COMMON-LISP-USER::{name.upper()}/LOCAL-0\0".encode()
+        check_frame(dump, b"T1:" + marker)
+        call(f"(defparameter *adder* ({name} 2))")
+        assert call("(loop repeat 5000 sum (funcall *adder* 1))") == "485000"
+        if not disabled:
+            deadline = time.monotonic() + 15
+            while not installed(dump, b"T2:" + marker):
+                assert time.monotonic() < deadline, marker
+                call("(dotimes (i 500) (funcall *adder* i))")
+                time.sleep(.02)
+            check_frame(dump, b"T2:" + marker)
+        call("(egcl-ext:gc :full t)")
+        assert call("(multiple-value-list (funcall *adder* (- most-positive-fixnum 9)))") == (
+            f"({2**62 + 86} 2)")
+
     # Recovery must resume at the guarded addition without repeating
     # earlier updates. Eight misses retire the specialized body.
     call(f"""(defun update-sum (v x y)
@@ -836,6 +860,587 @@ def check_literal_callers(call, dump):
     call("(defun pick-leaf (x tag) (list tag x))")
     call("(egcl-ext:gc :full t)")
     assert call(r"(list (tag-check #\x) (tag-check 41) (send-tag 41))") == "(0 40 (:ITEM 41))"
+
+
+def check_variable_shift(call, dump, promoted):
+    call("""(defun reverse-bits (bits)
+               (do ((i 0 (1+ i)) (code 0))
+                   ((>= i 16) code)
+                 (setf code (logior (ash code 1) (logand bits 1))
+                       bits (ash bits -1))))""")
+    call("(dotimes (i 10000) (reverse-bits i))")
+    promoted("reverse-bits")
+    for x in (0, -1, 0x1234, -0x4321, 2**62 - 1, 2**90 + 7, -(2**85) - 13):
+        expected = int(f"{x & 0xffff:016b}"[::-1], 2)
+        assert call(f"(reverse-bits {x})") == str(expected), x
+    assert call("(handler-case (reverse-bits 1/2) (type-error () :invalid))") == ":INVALID"
+
+    # A checked table load bounds each update, even without a
+    # declaration on the accumulator. A boxed table can exceed it.
+    call("""(defun shifted-sum (v)
+              (let ((s 0))
+                (dotimes (i 15 s)
+                  (setf s (ash (+ s (aref v i)) 1)))))""")
+    call("""(defparameter *counts* (make-array 15 :element-type '(unsigned-byte 16)
+                                                  :initial-element 65535))""")
+    assert call("(dotimes (i 12000) (shifted-sum *counts*))") == "NIL"
+    promoted("shifted-sum")
+    largest = 65535 * (2**16 - 2)
+    assert call("(shifted-sum *counts*)") == str(largest)
+    call("(setf (aref *counts* 14) 0)")
+    assert call("(shifted-sum *counts*)") == str(largest - 2 * 65535)
+    assert call("(shifted-sum (make-array 15 :initial-element (ash 1 80)))") == str((2**16 - 2) << 80)
+    assert call("(handler-case (shifted-sum #(1 2)) (type-error () :short))") == ":SHORT"
+
+    # Every shifted value fits. The count crosses zero, so the compiler
+    # can bias it to a right shift only after proving both endpoints.
+    call("""(defun bit-window (word offset index)
+             (declare (type (signed-byte 33) word)
+                      (type (integer 0 7) offset) (type (integer 0 4) index))
+             (ash word (+ offset (* index -8))))""")
+    call("(dotimes (i 12000) (bit-window -12345 3 2))")
+    promoted("bit-window")
+    code = installed_body(dump, "BIT-WINDOW")
+    assert bytes.fromhex("48 c1 e0 07") in code and bytes.fromhex("48 d3 f8") in code
+    assert bytes.fromhex("49 d3 e3 49 d3 fb") not in code
+    for word in (-2**32, -55, -1, 0, 123, 2**32 - 1):
+        for offset, index in ((0, 4), (7, 4), (7, 1), (0, 0), (7, 0)):
+            n = offset - 8 * index
+            expected = word << n if n >= 0 else word >> -n
+            assert call(f"(bit-window {word} {offset} {index})") == str(expected)
+    for args in ("1 -1 0", "1 8 0", "1 1 5", "4294967296 7 0"):
+        assert call(f"(handler-case (bit-window {args}) (type-error () :invalid))") == ":INVALID"
+
+    call("(defun shift-by (x n) (ash x n))")
+    for tier in ("T1", "T2"):
+        if tier == "T2":
+            call("(dotimes (i 10000) (shift-by i 3))")
+            promoted("shift-by")
+        code = installed_body(dump, "SHIFT-BY", tier=tier)
+        assert b"\x48\xd3\xe0" in code and b"\x48\xd3\xf8" in code
+        for x in (-2**62, -9, -1, 0, 1, 7, 2**62 - 1, 2**75):
+            for n in (-2**62, -64, -62, -3, 0, 1, 60, 61, 62, 63, 64):
+                expected = x << n if n >= 0 else x >> -n
+                assert call(f"(shift-by {x} {n})") == str(expected), (tier, x, n)
+        for args in ("nil 1", "1 nil", "1/2 2", "1 1/2"):
+            assert call(f"(handler-case (shift-by {args}) (error () :invalid))") == ":INVALID"
+
+
+def check_product_retry(call):
+    # The first overflow must resume at the product, after the side effect.
+    body = """(x counts)
+               (dotimes (i 4 x)
+                 (incf (svref counts 0))
+                 (setf x (* x 3)))"""
+    call(f"(defun make-scaler () (flet ((scale {body})) #'scale))")
+    call(f"(defun named-scale {body})")
+    call(f"(defun shift-scale {body.replace('(* x 3)', '(ash x 1)')})")
+    call("(defparameter *scaler* nil)")
+    call("(defparameter *steps* (vector 0))")
+    tier = "(egcl-ext:function-tier *scaler*)"
+
+    def heat():
+        deadline = time.monotonic() + 20
+        while call(tier) != "2":
+            assert time.monotonic() < deadline
+            assert call("(loop repeat 10000 sum (funcall *scaler* 1 *steps*))") == str(10000 * scale)
+            time.sleep(.03)
+
+    def overflow(n, value="most-positive-fixnum"):
+        assert call("(setf (svref *steps* 0) 0)") == "0"
+        assert call(f"""(loop repeat {n} always
+                         (= (funcall *scaler* {value} *steps*)
+                            (* {value} {scale})))""") == "T"
+        assert call("(svref *steps* 0)") == str(4 * n)
+
+    # Named and lifted loops use different T1 sampling policies.
+    for source, scale in (("(make-scaler)", 81), ("#'named-scale", 81), ("#'shift-scale", 16)):
+        call(f"(progn (setf *scaler* {source}) nil)")
+        heat()
+        overflow(6)
+        overflow(1, "most-negative-fixnum")
+        assert call(tier) == "2"
+        overflow(1)
+        assert call(tier) == "1"
+        heat()
+        overflow(9)
+        assert call(tier) == "2"
+        if source == "#'shift-scale":
+            # The widened version must still reject a non-integer.
+            assert call("""(handler-case (funcall *scaler* 1/3 *steps*)
+                             (type-error (c) (list (type-error-datum c)
+                                                  (type-error-expected-type c))))""") == "(1/3 INTEGER)"
+        else:
+            assert call("(funcall *scaler* 1/3 *steps*)") == "27"
+
+    # Only the successful guarded product is known to fit. Overflow
+    # must still execute TYPEP on the actual bignum in T1.
+    call("(defun doubled-fixnum-p (x) (typep (* x -2) 'fixnum))")
+    deadline = time.monotonic() + 20
+    while call("(egcl-ext:function-tier 'doubled-fixnum-p)") != "2":
+        assert time.monotonic() < deadline
+        call("(dotimes (i 12000) (doubled-fixnum-p i))")
+        time.sleep(.03)
+    assert call("(doubled-fixnum-p (ash 1 61))") == "T"
+    assert call("(doubled-fixnum-p (- (ash 1 61)))") == "NIL"
+    assert call("(doubled-fixnum-p most-negative-fixnum)") == "NIL"
+    assert call("(doubled-fixnum-p 1/3)") == "NIL"
+
+
+def check_scaled_words(call, dump, promoted):
+    call("""(defun table-sum (box n)
+              (let ((v (car box)) (s 0))
+                (dotimes (i n s)
+                  (let* ((j (logand i 3))
+                         (a (ash j 1))
+                         (b (1+ (ash j 1))))
+                    (declare (type (integer 0 7) a b))
+                    (incf s (+ (aref v a) (aref v b)))))))""")
+    call("""(defparameter *pairs*
+              (list (make-array 8 :element-type '(unsigned-byte 16)
+                                  :initial-contents '(0 1 10 100 255 256 32768 65535))))""")
+    assert call("(dotimes (i 12000) (table-sum *pairs* 8))") == "NIL"
+    promoted("table-sum")
+    code = installed_body(dump, "TABLE-SUM")
+    # MOVZX r32,word [base + index*2 + disp8] for both lanes.
+    offsets = {code[i+4] for i in range(len(code)-4)
+               if code[i:i+2] == b"\x0f\xb7" and code[i+2] & 0xc7 == 0x44
+               and code[i+3] >> 6 == 1}
+    assert {9, 11} <= offsets, offsets
+    call("(egcl-ext:gc :full t)")
+    assert call("(table-sum *pairs* 8)") == str(2 * sum([0, 1, 10, 100, 255, 256, 32768, 65535]))
+    # Guard misses must run the original loop, even for a short table
+    # where only the first pair is actually used.
+    call("""(defparameter *short-pair* (list (make-array 2 :element-type '(unsigned-byte 16)
+                                                          :initial-contents '(17 25))))""")
+    assert call("(table-sum *short-pair* 1)") == "42"
+    assert call("(handler-case (table-sum *short-pair* 2) (type-error () :range))") == ":RANGE"
+    assert call("(table-sum (list #(1 2 3 4 5 6 7 8)) 4)") == "36"
+
+
+def check_xor_loop(call, dump, promoted):
+    # An arbitrary linear map from bytes to pairs of words. Its eight
+    # basis vectors define every entry, independently of any polynomial.
+    basis = [0x27431989, 0x70008621, 0x9876abc0, 5, 0x2bc4,
+             0xf94be72a, 0x80808080, 0x80008001]
+    table = []
+    for i in range(256):
+        word = 0
+        for k, mask in enumerate(basis):
+            if i & (1 << k):
+                word ^= mask
+        table.append(word)
+    pairs = " ".join(f"{x >> 16} {x & 65535}" for x in table)
+    call(f"""(defparameter *pairs* (make-array 512 :element-type '(unsigned-byte 16)
+                                      :initial-contents '({pairs})))""")
+    call("""(defparameter *input-bytes*
+              (let ((v (make-array 71000 :element-type '(unsigned-byte 8))))
+                (dotimes (i (length v) v) (setf (aref v i) (mod (* 17 i) 251)))))""")
+    for name, shift in [("fold-bytes", 8), ("other-fold", 9)]:
+        call(f"""(defun {name} (h l v start count)
+           (declare (type (unsigned-byte 16) h l)
+                    (type (integer 0 100000) start count))
+           (let ((i start) (a *pairs*))
+             (declare (type (integer 0 100000) i))
+             (dotimes (j count (values h l))
+               (let* ((b (logxor (logand l 255) (aref v i)))
+                      (u (aref a (* b 2))) (w (aref a (1+ (* b 2)))))
+                 (incf i)
+                 (setq l (logxor (ash (logand h 255) 8) (ash l -8) w)
+                       h (logxor (ash h -{shift}) u))))))""")
+        call(f"(dotimes (k 3000) ({name} 13 29 *input-bytes* 3 9))")
+        promoted(name)
+        code = installed_body(dump, name.upper())
+        assert (bytes.fromhex("be 08 00 00 00 48 89 e2 b9 07 00 00 00 41 ff 97") in code) == (shift == 8), name
+
+    def verify(n):
+        value = (13 << 16) | 29
+        for i in range(3, n + 3):
+            value = (value >> 8) ^ table[(value & 255) ^ (17 * i % 251)]
+        got = call(f"(multiple-value-list (fold-bytes 13 29 *input-bytes* 3 {n}))")
+        assert got == f"({value >> 16} {value & 65535})", (n, got, value)
+
+    call("(egcl-ext:gc :full t)")
+    for n in (0, 1, 1023, 1024, 1027, 32768, 32769, 70003):
+        verify(n)
+    # Mutate the first selected pair in place. The scalar loop must see it.
+    index = 29 ^ 51
+    table[index] ^= 1
+    call(f"(setf (aref *pairs* {2 * index + 1}) {table[index] & 65535})")
+    verify(6501)
+    assert call("""(handler-case (fold-bytes 13 29 *input-bytes* 70000 1001)
+                    (type-error () :range))""") == ":RANGE"
+
+
+def check_word_loop(call, dump, promoted):
+    call("""(defun bump-words (a n)
+              (dotimes (i n a)
+                (let ((j (logand 7 i)))
+                  (setf (aref a j) (logand 65535 (1+ (aref a j)))))))""")
+    call("""(defparameter *words* (make-array 8 :element-type '(unsigned-byte 16)
+                                                :initial-element 65535))""")
+    assert call("(dotimes (i 12000) (bump-words *words* 8))") == "NIL"
+    promoted("bump-words")
+    code = installed_body(dump, "BUMP-WORDS")
+    assert b"\x0f\xb7" in code
+    call("(egcl-ext:gc :full t)")
+    assert call("(coerce (bump-words *words* 8) 'list)") == "(" + " ".join(["12000"] * 8) + ")"
+    # Entry length and layout misses resume in T1. Each successful
+    # store before a bounds error must take effect exactly once.
+    assert call("""(let ((a (make-array 2 :element-type '(unsigned-byte 16)
+                                         :initial-element 65535)))
+                    (list (handler-case (bump-words a 3) (type-error () :range))
+                          (coerce a 'list)))""") == "(:RANGE (0 0))"
+    assert call("(bump-words (vector 0 1 2 3 4 5 6 7) 8)") == "#(1 2 3 4 5 6 7 8)"
+
+    # Successful stores do not prove that an arbitrary future value fits.
+    call("""(defun set-words (a x)
+              (dotimes (i 8 x) (setf (aref a i) x)))""")
+    call("(dotimes (i 12000) (set-words *words* 65535))")
+    promoted("set-words")
+    for bad in ("65536", "-1", ":bad"):
+        assert call(f"""(handler-case (set-words *words* {bad})
+                         (type-error () :range))""") == ":RANGE"
+        assert call("(aref *words* 0)") == "65535"
+
+
+def check_index_loop(call, dump, promoted):
+    call("""(defun slot-index (z)
+             (declare (type (integer 0 63) z))
+             (let ((i (+ (ash z -3) (logand 7 z))))
+               (if (< i 7) i (- i 7))))""")
+    call("(defparameter *tokens* (vector 0 1 2 3 4 5 6 7))")
+    call("(defparameter *target* (make-array 64))")
+    call("""(defun fill-indices (src dst n)
+             (dotimes (i n dst)
+               (let ((j (slot-index i)))
+                 (setf (aref dst i) (aref src j)))))""")
+    assert call("(dotimes (i 6000) (fill-indices *tokens* *target* 64))") == "NIL"
+    promoted("fill-indices")
+    code = installed_body(dump, "FILL-INDICES")
+    assert bytes.fromhex("49 0f 42 c3") in code
+    assert call("""(loop for x across (fill-indices *tokens* *target* 64)
+                    for i from 0 for y = (+ (ash i -3) (logand i 7))
+                    always (= x (if (< y 7) y (- y 7))))""") == "T"
+    call("(egcl-ext:gc :full t)")
+    call("(setf (aref *tokens* 0) (list :heap))")
+    call("(fill-indices *tokens* *target* 1)")
+    call("(setf (aref *tokens* 0) 0)")
+    call("(egcl-ext:gc)")
+    assert call("(aref *target* 0)") == "(:HEAP)"
+    assert call("""(list (handler-case (fill-indices *tokens* *target* 65)
+                           (type-error () :range) (error () :other))
+                          (fill-indices *tokens* (make-array 3 :element-type '(unsigned-byte 8)) 3))""") == "(:RANGE #(0 1 2))"
+    call("(defun slot-index (i) (declare (ignore i)) 5)")
+    assert call("(aref (fill-indices *tokens* *target* 64) 1)") == "5"
+
+
+def check_bounded_slice(call, dump, promoted):
+    call("""(defun bounded-slice (v start n)
+              (declare (type (integer 0 63) start n))
+              (let ((j start) (s 0))
+                (declare (type (integer 0 63) j))
+                (dotimes (i n s)
+                  (incf s (aref v j))
+                  (incf j))))""")
+    call("""(defparameter *slice* (make-array 80 :element-type '(unsigned-byte 8)
+                                                :initial-element 3))""")
+    assert call("(dotimes (i 12000) (bounded-slice *slice* 1 8))") == "NIL"
+    promoted("bounded-slice")
+    code = installed_body(dump, "BOUNDED-SLICE")
+    # The tagged endpoint in R11 must satisfy J's declared range
+    # as well as the physical length of the array.
+    assert bytes.fromhex("b8 7e 00 00 00 49 39 c3 0f 87") in code
+    assert call("(bounded-slice *slice* 55 8)") == "24"
+    assert call("(bounded-slice *slice* 63 0)") == "0"
+    # Every byte is in bounds. Only the last index update fails.
+    assert call("""(handler-case (bounded-slice *slice* 56 8)
+                       (type-error () :range))""") == ":RANGE"
+    assert call("(bounded-slice #(1 2 3) 1 2)") == "5"
+    assert call("(bounded-slice #() 62 0)") == "0"
+
+
+def check_byte_scan(call, dump, promoted):
+    call("""(defparameter *scan* (make-array 1024 :element-type '(unsigned-byte 8)
+                                             :initial-element 0))""")
+    body = """(v y stop x)
+      (declare (type (integer 0 1023) x y stop))
+      (let ((n 0))
+        (loop (when (or (/= (aref v x) (aref v y)) (= n 53) (= x stop)) (return n))
+              (setf x (logand (1+ x) 1023) y (logand (1+ y) 1023)
+                    n (logand 63 (1+ n)))))"""
+    for name, loop in (("scan-bytes", body), ("scan-stride", body.replace("(1+ y)", "(+ y 2)"))):
+        call(f"(defun {name} {loop})")
+        assert call(f"(loop repeat 12000 sum ({name} *scan* 3 100 2))") == "636000"
+        promoted(name)
+        code = installed_body(dump, name.upper())
+        # PCMPEQB and PMOVMSKB are valid only for adjacent octets.
+        assert (bytes.fromhex("66 0f 74 c1 66 0f d7 d0") in code) == (name == "scan-bytes")
+    # Check every position in the packed chunks and the partial tail.
+    assert call("""(loop for i from 0 to 55 always
+                    (progn (setf (aref *scan* (+ 200 i)) 1)
+                           (prog1 (and (= (min i 53) (scan-bytes *scan* 200 6 7))
+                                       (= (min i 53) (scan-bytes *scan* 200 (+ 8 i) 8)))
+                             (setf (aref *scan* (+ 200 i)) 0))))""") == "T"
+    # Wrap, short arrays and non-octets must use the original loop.
+    assert call("""(list (scan-bytes *scan* 1023 10 1022)
+                        (scan-bytes #(0 0 1) 1 2 0)
+                        (handler-case (scan-bytes #(0 0) 1 5 0) (error () :short))
+                        (handler-case (scan-bytes *scan* -1 5 0) (type-error () :range)))""") == (
+        "(12 1 :SHORT :RANGE)")
+
+
+def check_slot_writer(call, dump):
+    call("(defclass ink () ((x :accessor pigment)))")
+    call("(defparameter *ink* (make-instance 'ink))")
+    deadline = time.monotonic() + 20
+    while not installed(dump, b"T2:SETF-COMMON-LISP-USER::PIGMENT\0"):
+        assert time.monotonic() < deadline
+        call("(dotimes (i 12000) (setf (pigment *ink*) i))")
+        time.sleep(.03)
+    code = installed_body(dump, "PIGMENT", "SETF-COMMON-LISP-USER")
+    assert bytes.fromhex("4a 89 7c 98 09 48 89 f8") in code  # slot store and return value
+    call("(egcl-ext:gc :full t)")
+    # Both the heap value fallback and the direct fixnum store count once.
+    count = "(egcl-ext:generic-receiver-profile-count '(setf pigment))"
+    before = int(call(count))
+    assert call("(setf (pigment *ink*) (list :old))") == "(:OLD)"
+    call("(egcl-ext:gc)")
+    assert call("(list (pigment *ink*) (setf (pigment *ink*) -99) (pigment *ink*))") == (
+        "((:OLD) -99 -99)")
+    assert int(call(count)) == before + 2
+    assert call("(egcl-ext:generic-receiver-profile '(setf pigment))") == (
+        f"((INTEGER {before + 1}) (CONS 1))")
+    call("(defmethod (setf pigment) (v (obj ink)) (setf (slot-value obj 'x) (1+ v)))")
+    assert call("(list (setf (pigment *ink*) 41) (pigment *ink*))") == "(42 42)"
+
+
+def check_structure_writers(call, dump):
+    call("(defstruct byte-cursor (index 0 :type (and fixnum (integer 0 *))))")
+    call("(defparameter *cursor-data* (make-array 8 :element-type '(unsigned-byte 8) :initial-element 3))")
+    call("(defparameter *byte-cursor* (make-byte-cursor))")
+    call("""(defun sum-from-cursor (c v n)
+             (let ((i (byte-cursor-index c)) (sum 0))
+               (loop while (< i n) do (incf sum (aref v i)) (incf i))
+               (setf (byte-cursor-index c) i)
+               sum))""")
+    deadline = time.monotonic() + 20
+    while call("(egcl-ext:function-tier 'sum-from-cursor)") != "2":
+        assert time.monotonic() < deadline
+        call("""(dotimes (i 12000)
+                 (setf (byte-cursor-index *byte-cursor*) 0)
+                 (sum-from-cursor *byte-cursor* *cursor-data* 6))""")
+        time.sleep(.03)
+    assert binding_guard_count(dump, "SUM-FROM-CURSOR", arithmetic=False) == 2
+    assert call("(sum-from-cursor *byte-cursor* *cursor-data* 8)") == "6"
+    assert call("(sum-from-cursor *byte-cursor* *cursor-data* 5)") == "0"
+    assert call("(byte-cursor-index *byte-cursor*)") == "8"
+    assert call("(handler-case (sum-from-cursor *byte-cursor* *cursor-data* 9) (error () :short))") == ":SHORT"
+    assert call("(byte-cursor-index *byte-cursor*)") == "8"
+    for invalid in ("-1", "(1+ most-positive-fixnum)"):
+        assert call(f"""(handler-case (setf (byte-cursor-index *byte-cursor*) {invalid})
+                          (type-error () :range))""") == ":RANGE"
+    assert call("(byte-cursor-index *byte-cursor*)") == "8"
+
+    # Field 16 is just past the last signed-byte displacement. Reads,
+    # the old-value tag guard and the store must address the same slot.
+    padding = " ".join(f"pad{i}" for i in range(16))
+    call(f"(defstruct wide-cursor {padding} (pos 0 :type (unsigned-byte 16)))")
+    call("(defparameter *wide* (make-wide-cursor :pad0 :first :pad15 :last))")
+    call("(defun advance-wide (c x) (setf (wide-cursor-pos c) (+ (wide-cursor-pos c) x)))")
+    deadline = time.monotonic() + 20
+    while call("(egcl-ext:function-tier 'advance-wide)") != "2":
+        assert time.monotonic() < deadline
+        call("(dotimes (i 12000) (advance-wide *wide* 0))")
+        time.sleep(.03)
+    code = installed_body(dump, "ADVANCE-WIDE")
+    assert bytes.fromhex("41 f6 83 83 00 00 00 01") in code
+    assert call("(advance-wide *wide* 65535)") == "65535"
+    assert call("(handler-case (advance-wide *wide* 1) (type-error () :range))") == ":RANGE"
+    assert call("(list (wide-cursor-pad0 *wide*) (wide-cursor-pad15 *wide*) "
+                "(wide-cursor-pos *wide*))") == "(:FIRST :LAST 65535)"
+
+    # Copies of the same argument share its signed minimum word count.
+    # Each field still has a separate writer binding and value check.
+    call("""(defstruct refill (bits 0 :type (unsigned-byte 32))
+                             (n 0 :type (integer 0 32)) (pos 0 :type (unsigned-byte 16)))""")
+    call("(defparameter *refill* (make-refill))")
+    call("""(defun save-refill (c b n p)
+              (setf (refill-bits c) b (refill-n c) n (refill-pos c) p))""")
+    deadline = time.monotonic() + 20
+    while call("(egcl-ext:function-tier 'save-refill)") != "2":
+        assert time.monotonic() < deadline
+        call("(dotimes (i 12000) (save-refill *refill* i 16 3))")
+        time.sleep(.03)
+    code = installed_body(dump, "SAVE-REFILL")
+    assert bytes.fromhex("83 7f ff 04 0f 8c") in code
+    assert bytes.fromhex("41 81 7b ff") not in code
+    assert binding_guard_count(dump, "SAVE-REFILL", arithmetic=False) == 3
+    call("(egcl-ext:gc :full t)")
+    assert call("(save-refill *refill* 100 31 44)") == "44"
+    assert call("""(handler-case (save-refill *refill* 200 33 55)
+                     (type-error () :range))""") == ":RANGE"
+    assert call("(list (refill-bits *refill*) (refill-n *refill*) (refill-pos *refill*))") == "(200 31 44)"
+    call("(defun (setf refill-pos) (p c) (declare (ignore c)) (+ p 7))")
+    assert call("(save-refill *refill* 1 2 10)") == "17"
+    assert call("(refill-pos *refill*)") == "44"
+
+    call("(defstruct shift-state (bits 0 :type (unsigned-byte 32)))")
+    call("(defparameter *shift-state* (make-shift-state))")
+    call("""(defun consume-state (s n)
+              (declare (type (integer 0 32) n))
+              (setf (shift-state-bits s) (ash (shift-state-bits s) (- n))))""")
+    deadline = time.monotonic() + 20
+    while call("(egcl-ext:function-tier 'consume-state)") != "2":
+        assert time.monotonic() < deadline
+        call("(dotimes (i 12000) (consume-state *shift-state* 3))")
+        time.sleep(.03)
+    code = installed_body(dump, "CONSUME-STATE")
+    assert bytes.fromhex("48 f7 d9 48 d1 f9 48 d3 f8") in code
+    assert bytes.fromhex("49 d3 e3 49 d3 fb") not in code
+    call("(setf (shift-state-bits *shift-state*) #xffffffff)")
+    assert call("(consume-state *shift-state* 0)") == "4294967295"
+    assert call("(consume-state *shift-state* 8)") == "16777215"
+    assert call("(consume-state *shift-state* 32)") == "0"
+    call("(defun shift-state-bits (s) (declare (ignore s)) (ash 1 62))")
+    assert call("(consume-state *shift-state* 32)") == str(1 << 30)
+    call("(defun shift-state-bits (s) (declare (ignore s)) -1)")
+    assert call("(handler-case (consume-state *shift-state* 1) (type-error () :range))") == ":RANGE"
+
+    call("(defstruct bit-cursor (offset 0 :type (integer 0 32)))")
+    call("(defparameter *bits* (make-bit-cursor))")
+    call("""(defun pack-octets (c n v)
+             (declare (type (integer 0 32) n))
+             (let ((i (bit-cursor-offset c)) (bits 0))
+               (loop while (< i n) do
+                 (setq bits (logior bits (ash (logand v 255) i)))
+                 (incf i 8))
+               (setf (bit-cursor-offset c) i)
+               bits))""")
+    deadline = time.monotonic() + 20
+    while call("(egcl-ext:function-tier 'pack-octets)") != "2":
+        assert time.monotonic() < deadline
+        call("""(dotimes (i 12000)
+                 (setf (bit-cursor-offset *bits*) 0)
+                 (pack-octets *bits* 16 i))""")
+        time.sleep(.03)
+    assert binding_guard_count(dump, "PACK-OCTETS", arithmetic=False) == 2
+    code = installed_body(dump, "PACK-OCTETS")
+    assert bytes.fromhex("48 d1 f9 48 d3 e0") in code  # untag count, shift left
+    call("(egcl-ext:gc :full t)")
+    assert call("(pack-octets *bits* 32 -1)") == str(0xffff0000)
+    assert call("(pack-octets *bits* 32 1)") == "0"
+    # The test bounds the current shift but the final increment may
+    # exceed the setter's range. Preserve its error and the old field.
+    call("(setf (bit-cursor-offset *bits*) 25)")
+    assert call("(handler-case (pack-octets *bits* 32 1) (type-error () :range))") == ":RANGE"
+    assert call("(bit-cursor-offset *bits*)") == "25"
+    # A replacement reader can return a negative count. The binding
+    # guard must resume before the call and permit a right shift.
+    call("(defun bit-cursor-offset (c) (declare (ignore c)) -1)")
+    assert call("(pack-octets *bits* 1 10)") == "5"
+
+    call("(defstruct cursor (pos 0 :type (unsigned-byte 16)) (step 1 :type (integer 1 16)))")
+    call("(defparameter *cursor* (make-cursor))")
+    call("(defstruct (extended-cursor (:include cursor)) extra)")
+    call("(defparameter *extended* (make-extended-cursor :pos 11 :step 2))")
+    call("(defun next-pos (c) (+ (cursor-pos c) (cursor-step c)))")
+    deadline = time.monotonic() + 20
+    while call("(egcl-ext:function-tier 'next-pos)") != "2":
+        assert time.monotonic() < deadline
+        call("(dotimes (i 12000) (next-pos *cursor*))")
+        time.sleep(.03)
+    assert binding_guard_count(dump, "NEXT-POS", arithmetic=False) == 2
+    # A descendant uses the fallback accessor. Recompilation must
+    # abandon the shared exact-layout check and stay in T2.
+    assert call("(loop repeat 8 sum (next-pos *extended*))") == "104"
+    assert call("(egcl-ext:function-tier 'next-pos)") == "1"
+    deadline = time.monotonic() + 20
+    while call("(egcl-ext:function-tier 'next-pos)") != "2":
+        assert time.monotonic() < deadline
+        call("(dotimes (i 12000) (next-pos *extended*))")
+        time.sleep(.03)
+    assert call("(loop repeat 64 sum (next-pos *extended*))") == "832"
+    assert call("(egcl-ext:function-tier 'next-pos)") == "2"
+    call("""(defun move-cursor (c n)
+             (let ((old (cursor-pos c)))
+               (setf (cursor-pos c) (+ old (cursor-step c)))
+               (list old (setf (cursor-step c) n))))""")
+    deadline = time.monotonic() + 20
+    while call("(egcl-ext:function-tier 'move-cursor)") != "2":
+        assert time.monotonic() < deadline
+        call("(setf (cursor-pos *cursor*) 0)")
+        call("(dotimes (i 12000) (move-cursor *cursor* 1))")
+        time.sleep(.03)
+    assert binding_guard_count(dump, "MOVE-CURSOR", arithmetic=False) == 4
+    # No fall-through call dispatch on a field hit. The final writer's
+    # range check uses a nonzero lower bound and must return the input.
+    code = installed_body(dump, "MOVE-CURSOR")
+    # TEST byte [receiver+disp8],1 followed by JNE. The receiver
+    # can stay in its assigned register, including R12 with a SIB.
+    guards = re.findall(rb"[\x40\x41]\xf6(?:[\x40-\x43\x45-\x47]|\x44\x24)(.)\x01\x0f\x85", code, re.S)
+    assert {b"\x03", b"\x0b"} <= set(guards), guards
+    call("(egcl-ext:gc :full t)")
+    call("(setf (cursor-pos *cursor*) 5)")
+    assert call("(move-cursor *cursor* 3)") == "(5 3)"
+    assert call("(list (cursor-pos *cursor*) (cursor-step *cursor*))") == "(6 3)"
+    # Resume before the second write. The increment must happen once.
+    assert call("(handler-case (move-cursor *cursor* 17) (type-error () :range))") == ":RANGE"
+    assert call("(list (cursor-pos *cursor*) (cursor-step *cursor*))") == "(9 3)"
+    call("(defun (setf cursor-step) (n c) (egcl-ext:gc :full t) (list n (eq c *cursor*)))")
+    assert call("(move-cursor *cursor* 4)") == "(9 (4 T))"
+    assert call("(cursor-pos *cursor*)") == "12"
+
+    call("(defstruct write-box (n 0 :type (unsigned-byte 8)) item)")
+    call("(defparameter *box* (make-write-box))")
+    # The array loop samples the operands of the addition.
+    call("""(defun store-sum (box xs)
+             (let ((n (write-box-n box)))
+               (dotimes (i (length xs) box)
+                 (setf (write-box-item box) (+ n (svref xs i))))))""")
+    call("(setf (write-box-item *box*) 0)")
+    deadline = time.monotonic() + 20
+    while call("(egcl-ext:function-tier 'store-sum)") != "2":
+        assert time.monotonic() < deadline
+        call("(dotimes (i 12000) (store-sum *box* #(1 2 3)))")
+        time.sleep(.03)
+    assert binding_guard_count(dump, "STORE-SUM", arithmetic=False) == 2
+    assert bytes.fromhex("41 f6 43") in installed_body(dump, "STORE-SUM")
+    call("(setf (write-box-n *box*) 1)")
+    call("(setf (write-box-item *box*) (list :old))")
+    call("(egcl-ext:gc :full t)")
+    # Both directions across the immediate/pointer boundary need T1.
+    assert call("(write-box-item (store-sum *box* #(9)))") == "10"
+    call("(store-sum *box* (vector most-positive-fixnum))")
+    call("(egcl-ext:gc :full t)")
+    assert call("(write-box-item *box*)") == str(2**62)
+    assert call("(write-box-item (store-sum *box* #(1/2)))") == "3/2"
+    call("""(defun update-box (x n v)
+             (setf (write-box-n x) n) (setf (write-box-item x) v) n)""")
+    # Give the owner a REPL boundary to resolve and pin each writer.
+    # An uninterrupted live promotion only sees the serialized Core.
+    deadline = time.monotonic() + 20
+    while call("(egcl-ext:function-tier 'update-box)") != "2":
+        assert time.monotonic() < deadline
+        assert call("(loop repeat 12000 sum (update-box *box* 42 nil))") == "504000"
+        time.sleep(.03)
+    assert binding_guard_count(dump, "UPDATE-BOX", arithmetic=False) == 2
+    call("(egcl-ext:gc :full t)")
+    # An untyped field can change between pointers and immediates.
+    for value, expected in [("42", "42"), ("-1", "-1"), ("(list 7)", "(7)"), ("0", "0")]:
+        assert call(f"(update-box *box* 128 {value})") == "128"
+        call("(egcl-ext:gc)")
+        assert call("(write-box-item *box*)") == expected
+    call("(update-box *box* 255 (list 1 2))")
+    call("(egcl-ext:gc)")
+    assert call("""(list (handler-case (update-box *box* 256 nil) (type-error () :range))
+                        (handler-case (update-box nil 1 nil) (type-error () :layout))
+                        (write-box-n *box*) (write-box-item *box*))""") == "(:RANGE :LAYOUT 255 (1 2))"
+    call("(defparameter *replacement-args* nil)")
+    call("(defun (setf write-box-n) (n obj) (setf *replacement-args* (list n (eq obj *box*))))")
+    call("(egcl-ext:gc :full t)")
+    assert call("""(list (update-box *box* 9 :new)
+                        (write-box-n *box*) (write-box-item *box*) *replacement-args*)""") == "(9 255 :NEW (9 T))"
 
 
 def check_live_chain(work, call, dump, promoted):
@@ -962,9 +1567,18 @@ def check_live_closures(work, call, dump):
     for source in ("repl", "file"):
         factory = source + "-offset"
         walk = source + "-walk"
+        choose = source + "-choose"
+        siblings = source + "-siblings"
         forms = [
             f"(defun {factory} (x) (values (lambda (i) (+ i x)) (lambda (y) (setq x y))))",
             f"(defun {walk} (fn n) (let ((s 0)) (dotimes (i n s) (incf s (funcall fn i)))))",
+            f"""(defun {choose} (x y flag)
+              (flet ((pick (i) (values (+ x i) y)))
+                (if flag (let ((x 10)) (pick x)) (pick -1))))""",
+            f"""(defun {siblings} (n)
+              (labels ((advance (x) (values (1+ x) x))
+                       (twice (x) (advance (advance x))))
+                (twice n)))""",
         ]
         if source == "file":
             (work / "offset.lisp").write_text("\n".join(forms))
@@ -972,6 +1586,43 @@ def check_live_closures(work, call, dump):
         else:
             for form in forms:
                 call(form)
+        call("(egcl-ext:gc :full t)")
+        # A closed sibling links to the same callable from a different
+        # import table. Neither a function cell nor a closure is needed.
+        assert call(f"(multiple-value-list ({siblings} 5))") == "(7 6)"
+        assert int(call(f"""(let ((start (egcl-prim:clock 5)))
+          (dotimes (i 10000) ({siblings} i)) (- (egcl-prim:clock 5) start))""")) < 10000
+        marker = f"T2:COMMON-LISP-USER::{siblings.upper()}/LOCAL-1\0".encode()
+        deadline = time.monotonic() + 15
+        while not installed(dump, marker):
+            assert time.monotonic() < deadline, marker
+            call(f"(dotimes (i 1000) ({siblings} i))")
+            time.sleep(.02)
+        call("(egcl-ext:gc :full t)")
+        assert call(f"(multiple-value-list ({siblings} 1/2))") == "(5/2 3/2)"
+        # Reuse both local names and import numbers in a new definition.
+        # The previous function object must retain its original links.
+        call(f"(defparameter *old-siblings* #'{siblings})")
+        call(forms[-1].replace("(1+ x)", "(1- x)"))
+        call("(egcl-ext:gc :full t)")
+        assert call(f"""(list (multiple-value-list ({siblings} 5))
+                            (multiple-value-list (funcall *old-siblings* 5)))""") == "((3 4) (7 6))"
+        # The direct calls share two read-only captures. No cell,
+        # environment list or closure should be allocated per call.
+        assert call(f"(multiple-value-list ({choose} 3 '(4) t))") == "(13 (4))"
+        assert call(f"(multiple-value-list ({choose} 3 '(4) nil))") == "(2 (4))"
+        assert int(call(f"""(let ((start (egcl-prim:clock 5)))
+          (dotimes (i 10000) ({choose} i 4 t)) (- (egcl-prim:clock 5) start))""")) < 10000
+        # Overflow in the promoted callee must recover both hidden
+        # arguments, including a live pointer returned as a second value.
+        marker = f"T2:COMMON-LISP-USER::{choose.upper()}/LOCAL-0\0".encode()
+        deadline = time.monotonic() + 15
+        while not installed(dump, marker):
+            assert time.monotonic() < deadline, marker
+            call(f"(dotimes (i 1000) ({choose} i 4 t))")
+            time.sleep(.02)
+        assert call(f"(multiple-value-list ({choose} most-positive-fixnum (list 5) t))") == (
+            f"({2**62 + 9} (5))")
         call(f"(defparameter *pair* (multiple-value-list ({factory} 7)))")
         call("(defparameter *offset* (first *pair*))")
         assert call(f"""(let ((before (egcl-ext:function-tier '{walk})))
@@ -1157,6 +1808,16 @@ def check(work, disabled, dump=None):
                     check_declared_sum(call, dump, promoted)
                     check_large_application(call)
                     check_literal_callers(call, dump)
+                    check_structure_writers(call, dump)
+                    check_slot_writer(call, dump)
+                    check_byte_scan(call, dump, promoted)
+                    check_bounded_slice(call, dump, promoted)
+                    check_scaled_words(call, dump, promoted)
+                    check_word_loop(call, dump, promoted)
+                    check_xor_loop(call, dump, promoted)
+                    check_index_loop(call, dump, promoted)
+                    check_variable_shift(call, dump, promoted)
+                    check_product_retry(call)
                     check_live_chain(work, call, dump, promoted)
                     check_live_arithmetic(call, dump)
                     check_live_pairs(work, call, dump)
@@ -1314,10 +1975,11 @@ def check(work, disabled, dump=None):
                 assert call("(file-sum *bytes* 4 *visits*)") == "422"
                 # A constant trip count admits an entry length check.
                 # Mutation after a moving collection must be visible.
-                assert call("(defun fixed-sum (v collect) (let ((s 0)) "
-                            "(dotimes (i 4 s) (when (and collect (= i 2)) "
-                            "(egcl-ext:gc :full t) (setf (aref v 3) 12)) "
-                            "(incf s (aref v i)))))") == "FIXED-SUM"
+                fixed_body = ("(v collect) (let ((s 0)) "
+                              "(dotimes (i 4 s) (when (and collect (= i 2)) "
+                              "(egcl-ext:gc :full t) (setf (aref v 3) 12)) "
+                              "(incf s (aref v i))))")
+                assert call(f"(defun fixed-sum {fixed_body})") == "FIXED-SUM"
                 assert call("(dotimes (i 12000) (fixed-sum *bytes* nil))") == "NIL"
                 promoted("fixed-sum")
                 assert call("(fixed-sum *bytes* t)") == "367"
@@ -1344,7 +2006,38 @@ def check(work, disabled, dump=None):
                 assert call("(egcl-ext:function-tier 'fixed-sum)") == "1"
                 assert call("(dotimes (i 12000) (fixed-sum #(1 2 3 4) nil))") == "NIL"
                 promoted("fixed-sum")
+                # A selective retry learned the new layout. Switching back
+                # must miss again. A generic AREF would stay in T2 here.
+                for _ in range(7):
+                    assert call("(fixed-sum *bytes* nil)") == "422"
+                assert call("(egcl-ext:function-tier 'fixed-sum)") == "2"
                 assert call("(fixed-sum *bytes* nil)") == "422"
+                assert call("(egcl-ext:function-tier 'fixed-sum)") == "1"
+                assert call("(dotimes (i 12000) (fixed-sum *bytes* nil))") == "NIL"
+                promoted("fixed-sum")
+                for _ in range(10):
+                    assert call("(fixed-sum #(1 2 3 4) nil)") == "10"
+                assert call("(egcl-ext:function-tier 'fixed-sum)") == "2"
+                # Start with simple vectors this time. A simple-vector
+                # miss must leave a fresh octet profile eligible.
+                assert call(f"(defun layout-sum {fixed_body})") == "LAYOUT-SUM"
+                for hot, other, expected in (("#(1 2 3 4)", "*bytes*", "422"),
+                                             ("*bytes*", "#(1 2 3 4)", "10")):
+                    assert call(f"(dotimes (i 12000) (layout-sum {hot} nil))") == "NIL"
+                    promoted("layout-sum")
+                    for _ in range(8):
+                        assert call(f"(layout-sum {other} nil)") == expected
+                    assert call("(egcl-ext:function-tier 'layout-sum)") == "1"
+                # A packed-word miss must leave a fresh octet profile eligible too.
+                call("""(defparameter *words* (make-array 4 :element-type '(unsigned-byte 16)
+                                                            :initial-element 65535))""")
+                assert call(f"(defun word-sum {fixed_body})") == "WORD-SUM"
+                for hot, other, expected in (("*words*", "*bytes*", "422"),
+                                             ("*bytes*", "*words*", "262140")):
+                    assert call(f"(dotimes (i 12000) (word-sum {hot} nil))") == "NIL"
+                    promoted("word-sum")
+                    assert call(f"(loop repeat 8 always (= {expected} (word-sum {other} nil)))") == "T"
+                    assert call("(egcl-ext:function-tier 'word-sum)") == "1"
                 assert call("(defun sized-sum (v) (let ((s 0)) "
                             "(dotimes (i (length v) s) (incf s (aref v i)))))") == "SIZED-SUM"
                 assert call("(dotimes (i 12000) (sized-sum *bytes*))") == "NIL"

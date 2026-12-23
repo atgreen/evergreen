@@ -3,6 +3,16 @@
 
 (in-package #:egcl.xc)
 
+(let* ((s (new-session))
+       (low (gethash (standard-name s "MOST-NEGATIVE-FIXNUM") (session-constants s)))
+       (high (gethash (standard-name s "MOST-POSITIVE-FIXNUM") (session-constants s))))
+  (assert (equal (list 0 high) (target-fixnum-interval s '(and fixnum (integer 0 *)))))
+  (assert (equal (list low 7) (target-fixnum-interval s '(and (integer * (8)) fixnum))))
+  (assert (equal '(2 9) (target-fixnum-interval s '(and fixnum (integer (1) *) (integer * 9)))))
+  (dolist (spec '((integer 0 *) (and integer (integer 0 *)) (and fixnum (satisfies oddp))
+                  (and fixnum (integer 4 3)) (and fixnum (integer bogus 3))))
+    (assert (null (target-fixnum-interval s spec)))))
+
 ;; LET* may hoist the next private copy and symbol, but a special read
 ;; must observe the preceding group. Restores cannot cross a label.
 (assert
@@ -351,7 +361,13 @@
                            (environment s :notinline (list mask))))
         (assert (equal (expand-for-core form other)
                        (list (standard-name s "LDB") ''(8 . 0) (parse "x"))))))
-    (dolist (text '("(ldb (byte x 0) y)" "(ldb (byte -1 0) y)" "(ldb (byte 8 -1) y)"))
+    (let ((form (parse "(ldb (byte x 0) y)")))
+      (assert (eq 'let* (car (expand-for-core form env))))
+      (dolist (op '("BYTE" "LDB" "LOGAND" "SVREF"))
+        (let ((names (list (standard-name s op))))
+          (assert (eq form (expand-for-core form (environment s :shadowed names))))
+          (assert (eq form (expand-for-core form (environment s :notinline names)))))))
+    (dolist (text '("(ldb (byte x 1) y)" "(ldb (byte -1 0) y)" "(ldb (byte 8 -1) y)"))
       (let ((form (parse text))) (assert (eq form (expansion-step form env t)))))
     (dolist (op '("<" ">" "<=" ">="))
       (let ((names (list (standard-name s op))))
@@ -370,7 +386,17 @@
             (assert (eq form (expand-for-core form (environment s :notinline names))))))
         (let ((form (parse (format nil "(~A x y z)" op))))
           (assert (eq form (expansion-step form env t))))))
-    (dolist (pattern '("(ash x 0)" "(funcall #'ash x 0)"))
+    ;; x64 checks the integer contract at the product. Other targets
+    ;; still call ASH on a miss without recursively expanding it.
+    (dolist (egcl.abi::*machine-target* '(:x64 :aarch64))
+      (let* ((form (parse "(ash x 8)"))
+             (expanded (expand-for-core form env)))
+        (if (eq egcl.abi::*machine-target* :x64)
+            (assert (equal expanded (list *integer-product* (second form) 256)))
+            (let ((fallback (fourth (third expanded))))
+              (assert (eq (car fallback) (standard-name s "ASH")))
+              (assert (eq fallback (expand-for-core fallback env)))))))
+    (dolist (pattern '("(ash x 0)" "(funcall #'ash x 0)" "(ash x y)" "(funcall #'ash x y)"))
       (let* ((form (parse pattern))
              (names (list (standard-name s "ASH"))))
         (assert (eq 'let (car (expand-for-core form env))))
@@ -379,7 +405,7 @@
     (dolist (op '("=" "LOGIOR" "LOGXOR"))
       (let ((names (list (standard-name s op)))
             (helper (cond ((equal op "LOGIOR") *binary-logior*)
-                          ((equal op "LOGXOR") (intern "%BINARY-LOGXOR" (world-number-package w))))))
+                          ((equal op "LOGXOR") *binary-logxor*))))
         (dolist (pattern '("(~A x y)" "(funcall #'~A x y)"))
           (let ((form (parse (format nil pattern op))))
             (if (equal op "=")
@@ -395,11 +421,7 @@
           (dolist (pattern '("(~A x 3)" "(funcall #'~A 3 x)"))
             (let* ((form (parse (format nil pattern op)))
                    (expanded (expand-for-core form env)))
-              (if (equal op "LOGIOR")
-                  (assert (eq helper (car expanded)))
-                  (progn
-                    (assert (eq 'let (car expanded)))
-                    (assert (eq helper (car (fourth (third expanded)))))))
+              (assert (eq helper (car expanded)))
               (dolist (name (list '+ (standard-name s "LOGAND")))
                 (assert (eq helper (car (expand-for-core form (environment s :shadowed (list name))))))
                 (assert (eq helper (car (expand-for-core form (environment s :notinline (list name)))))))

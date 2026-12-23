@@ -425,7 +425,7 @@
           ((= layout +string-layout+)
            (octets c #xeb #x88 0 1 0 #x0d)                ; SLLG R8,R8,1
            (s390-rxy c #xe316 2 disp 2 8))                ; LLGF
-          ((= layout +bmp-string-layout+)
+          ((or (= layout +bmp-string-layout+) (= layout +u16-vector-layout+))
            (s390-rxy c #xe391 2 disp 2 8))                ; LLGH
           ((= layout +bit-vector-layout+)
            (s390-bit-address c)
@@ -438,7 +438,7 @@
              (s390-rxy c #xe390 2 disp 2 8)))))           ; LLGC
 
 (defun s390-array-tag (c layout)
-  (cond ((or (= layout +octet-vector-layout+) (= layout +bit-vector-layout+))
+  (cond ((or (= layout +octet-vector-layout+) (= layout +u16-vector-layout+) (= layout +bit-vector-layout+))
          (octets c #xeb #x22 0 1 0 #x0d))                 ; SLLG R2,R2,1
         ((/= layout +simple-vector-layout+)
          (octets c #xeb #x22 0 4 0 #x0d)                  ; SLLG R2,R2,4
@@ -550,14 +550,16 @@
         (:array-size
          (if-layout +bit-vector-layout+ words)
          (if-layout +octet-vector-layout+ words)
+         (if-layout +u16-vector-layout+ words)
          (if-layout +double-vector-layout+ words)
          (s390-check-simple-string c failure))
         ((:svref :svstore) (s390-branch c 15 failure))
         (otherwise
-         (let ((octets (gensym)) (bits (gensym)) (doubles (gensym)))
+         (let ((octets (gensym)) (u16s (gensym)) (bits (gensym)) (doubles (gensym)))
            (if-layout +double-vector-layout+ doubles)
            (if-layout +bit-vector-layout+ bits)
            (if-layout +octet-vector-layout+ octets)
+           (if-layout +u16-vector-layout+ u16s)
            (cond (strings (s390-string-ref c load-index failure t) (s390-branch c 15 done))
                  (store-character
                   (s390-check-string-layout c failure)
@@ -594,6 +596,21 @@
                (progn
                  (s390-array-payload c +bit-vector-layout+)
                  (s390-array-tag c +bit-vector-layout+)))
+           (s390-branch c 15 done)
+           (mark-label c u16s)
+           (index)
+           (if load-byte
+               (progn
+                 (funcall load-byte)                      ; R3 = tagged value
+                 (s390-ri c #xa71 3 +fixnum-mask+)
+                 (s390-branch c 7 failure)
+                 (s390-ril c #xc2e 3 131070)                 ; CLGFI
+                 (s390-branch c 2 failure)
+                 (octets c #xeb #x33 0 1 0 #x0c)          ; SRLG R3,R3,1
+                 (s390-rxy c #xe370 3 (- 16 +heap-tag+) 2 8)) ; STHY
+               (progn
+                 (s390-array-payload c +u16-vector-layout+)
+                 (s390-array-tag c +u16-vector-layout+)))
            (s390-branch c 15 done)
            (mark-label c octets)
            (index)
@@ -649,20 +666,20 @@
        (s390-compare-nil c 2)
        (s390-branch c 8 failure))
       (:elements (s390-buffer-call c +exec-vector+ 0 inputs homes transfer))
-      ((:fill :octets :bits :string :doubles)
+      ((:fill :octets :u16s :bits :string :doubles)
        (assert (= 2 (length inputs)))
        (load-input 2 (first inputs))
        (s390-fixnum-guard c 0 (- #xffffffff 2) failure)
        (when (eq mode :doubles)
          (load-input 3 (second inputs))
          (s390-check-double c 3 failure))
-       (when (member mode '(:octets :bits))
+       (when (member mode '(:octets :u16s :bits))
          (load-input 2 (second inputs))
-         (s390-fixnum-guard c 0 (if (eq mode :bits) 1 255) failure))
+         (s390-fixnum-guard c 0 (ecase mode (:bits 1) (:octets 255) (:u16s 65535)) failure))
        (when (eq mode :string)
          (load-input 2 (second inputs))
          (s390-check-tag c +character-tag+ failure))
-       (s390-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4) (:doubles 5))
+       (s390-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4) (:doubles 5) (:u16s 6))
                          inputs homes transfer))
       ((:store :svstore :char-store :schar-store)
        (destructuring-bind (owner index value) inputs
@@ -804,8 +821,8 @@
         (:string (s390-unwrap-vector c) (s390-check-simple-string c miss))
         (:simple-string (s390-check-simple-string c miss))
         ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector
-          :double-vector)
-         (when (member kind '(:bit-vector :double-vector)) (s390-unwrap-vector c))
+          :u16-vector :double-vector)
+         (when (member kind '(:bit-vector :u16-vector :double-vector)) (s390-unwrap-vector c))
          (when (eq kind :symbol) (if-nil hit))
          (s390-check-tag c +heap-tag+ miss)
          (s390-layout c 2 +heap-tag+)
@@ -814,6 +831,7 @@
                                ((:bit-vector :simple-bit-vector) +bit-vector-layout+)
                                (:complex +complex-layout+)
                                (:double-float +double-layout+)
+                               (:u16-vector +u16-vector-layout+)
                                (:double-vector +double-vector-layout+)
                                (:ratio +ratio-layout+)
                                (:bignum +bignum-layout+)
@@ -1393,17 +1411,17 @@
                (s390-fixnum-pair c bad-number)
                (s390-rre c #xb920 2 3))                   ; CGR
              (decision (if (eq op :exit-ge) 10 4) done id)))
-          ((:logand :logior)
+          ((:logand :logior :logxor)
            (destructuring-bind (dst a b &optional slot) operands
              (declare (ignore slot))
              (let ((slow (gensym)) (done (gensym)))
                (load-home 2 a)
                (load-home 3 b)
                (s390-fixnum-pair c slow)
-               (s390-rre c (if (eq op :logior) #xb981 #xb980) 2 3) ; OGR / NGR
+               (s390-rre c (ecase op (:logand #xb980) (:logior #xb981) (:logxor #xb982)) 2 3) ; NGR / OGR / XGR
                (s390-branch c 15 done)
                (mark-label c slow)
-               (s390-integer-helper c (if (eq op :logior) 9 7) transfer)
+               (s390-integer-helper c (bit-operation-code op) transfer)
                (mark-label c done)
                (store-home dst 2))))
           (:character

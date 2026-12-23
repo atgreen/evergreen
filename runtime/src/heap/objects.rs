@@ -6,11 +6,11 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::{
     abi::{
-        ADJUSTABLE_VECTOR_LAYOUT, CALLABLE_LAYOUT, CALLABLE_TAG, COMPLEX_LAYOUT,
-        FIRST_INSTANCE_LAYOUT, HEAP_TAG, INSTANCE_TAG, RATIO_LAYOUT, SIMPLE_VECTOR_LAYOUT, SIZE_SHIFT,
-        SYMBOL_LAYOUT, TAG_MASK, STRING_LAYOUT, BMP_STRING_LAYOUT, LATIN1_STRING_LAYOUT,
-        LITERAL_STRING_SIZE, OCTET_VECTOR_LAYOUT, BIT_VECTOR_LAYOUT, DOUBLE_VECTOR_LAYOUT,
-        BIGNUM_LAYOUT, DOUBLE_LAYOUT,
+        ADJUSTABLE_VECTOR_LAYOUT, BIGNUM_LAYOUT, BIT_VECTOR_LAYOUT, BMP_STRING_LAYOUT,
+        CALLABLE_LAYOUT, CALLABLE_TAG, COMPLEX_LAYOUT, DOUBLE_LAYOUT, DOUBLE_VECTOR_LAYOUT,
+        FIRST_INSTANCE_LAYOUT, HEAP_TAG, INSTANCE_TAG, LATIN1_STRING_LAYOUT, LITERAL_STRING_SIZE,
+        OCTET_VECTOR_LAYOUT, RATIO_LAYOUT, SIMPLE_VECTOR_LAYOUT, SIZE_SHIFT, STRING_LAYOUT,
+        SYMBOL_LAYOUT, TAG_MASK, U16_VECTOR_LAYOUT,
     },
     data::{PackedString, Words},
     verify::header,
@@ -262,9 +262,8 @@ impl<'a> View<'a> {
             STRING_LAYOUT | BMP_STRING_LAYOUT | LATIN1_STRING_LAYOUT => View::String(unsafe {
                 std::slice::from_raw_parts(std::ptr::with_exposed_provenance::<Words>(base), blocks)
             }),
-            OCTET_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT | DOUBLE_VECTOR_LAYOUT | BIGNUM_LAYOUT => {
-                View::PackedVector(blocks_at())
-            }
+            OCTET_VECTOR_LAYOUT | U16_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT | DOUBLE_VECTOR_LAYOUT
+            | BIGNUM_LAYOUT => View::PackedVector(blocks_at()),
             DOUBLE_LAYOUT => View::Double(blocks_at()),
             _ => View::Slots(blocks_at()),
         })
@@ -974,9 +973,8 @@ fn eden_object(base: usize) -> Option<Object> {
             STRING_LAYOUT | BMP_STRING_LAYOUT | LATIN1_STRING_LAYOUT => {
                 Object::String(PackedString(Storage::borrowed(base, blocks)))
             }
-            OCTET_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT | DOUBLE_VECTOR_LAYOUT | BIGNUM_LAYOUT => {
-                Object::PackedVector(Storage::borrowed(base, blocks))
-            }
+            OCTET_VECTOR_LAYOUT | U16_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT | DOUBLE_VECTOR_LAYOUT
+            | BIGNUM_LAYOUT => Object::PackedVector(Storage::borrowed(base, blocks)),
             DOUBLE_LAYOUT => Object::Double(Storage::borrowed(base, blocks)),
             _ => Object::Slots(Storage::borrowed(base, blocks)),
         }
@@ -1448,7 +1446,16 @@ impl Objects {
             crate::abi::OCTET_VECTOR_LAYOUT,
             len,
             len.checked_mul(8)?,
-            initial,
+            usize::from_ne_bytes([initial; 8]),
+        )
+    }
+
+    pub(crate) fn u16s(&mut self, len: usize, initial: u16) -> Option<usize> {
+        self.packed_vector(
+            U16_VECTOR_LAYOUT,
+            len,
+            len.checked_mul(16)?,
+            usize::from(initial) * 0x0001_0001_0001_0001,
         )
     }
 
@@ -1476,6 +1483,20 @@ impl Objects {
             && length & 1 == 0
             && len <= size_of_val(payload))
         .then_some(len)
+    }
+
+    pub(crate) fn u16_slice(&self, value: usize) -> Option<&[u16]> {
+        let View::PackedVector(words) = self.view(value)? else {
+            return None;
+        };
+        let (header, payload) = words.split_first()?;
+        let [layout, length] = header.0;
+        if layout as u32 != U16_VECTOR_LAYOUT || length & 1 != 0 || length > size_of_val(payload) {
+            return None;
+        }
+        // Packed blocks are aligned and initialized. The tagged element
+        // count is exactly the number of payload bytes for 16-bit elements.
+        Some(unsafe { std::slice::from_raw_parts(payload.as_ptr().cast(), length >> 1) })
     }
 
     pub(crate) fn octet_slice(&self, value: usize) -> Option<&[u8]> {
@@ -1517,7 +1538,7 @@ impl Objects {
             crate::abi::BIT_VECTOR_LAYOUT,
             len,
             len,
-            if initial { 255 } else { 0 },
+            if initial { usize::MAX } else { 0 },
         )
     }
 
@@ -1542,14 +1563,39 @@ impl Objects {
         layout: u32,
         len: usize,
         bits: usize,
-        initial: u8,
+        initial: usize,
     ) -> Option<usize> {
         let count = u32::try_from(bits.div_ceil(64)).ok()?.checked_add(2)?;
-        let mut blocks = Vec::new();
         let size = (count as usize).div_ceil(2);
+        let head = Block([header(layout, count).ok()? as usize, len << 1]);
+        if initial == 0 {
+            // Eden can contain old data. Zero the entire payload, including
+            // padding, without allocating an intermediate boxed vector.
+            if let Some(value) = self.place(size, HEAP_TAG, |blocks| {
+                blocks[0] = head;
+                blocks[1..].fill(Block::default());
+            }) {
+                return Some(value);
+            }
+            // A large output buffer can bypass eden. Keep allocation fallible
+            // and let the allocator supply zeroed pages directly.
+            let layout = std::alloc::Layout::array::<Block>(size).ok()?;
+            // SAFETY: size includes the header and is nonzero. Zero is valid
+            // for both words of Block. The Box owns the exact allocated layout.
+            let mut blocks = unsafe {
+                let ptr = std::alloc::alloc_zeroed(layout).cast::<Block>();
+                if ptr.is_null() {
+                    return None;
+                }
+                Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, size))
+            };
+            blocks[0] = head;
+            return self.insert(Object::PackedVector(blocks.into()));
+        }
+        let mut blocks = Vec::new();
         blocks.try_reserve_exact(size).ok()?;
-        blocks.push(Block([header(layout, count).ok()? as usize, len << 1]));
-        blocks.resize(size, Block([usize::from_ne_bytes([initial; 8]); 2]));
+        blocks.push(head);
+        blocks.resize(size, Block([initial; 2]));
         if !count.is_multiple_of(2) {
             blocks[size - 1].0[1] = 0;
         }
@@ -3293,13 +3339,43 @@ mod tests {
     }
 
     #[test]
+    fn zero_packed_vectors_clear_reused_storage_and_large_buffers() {
+        use super::{Block, EDEN_OBJECT_BLOCKS, Objects, View};
+        let mut objects = Objects::default();
+        objects.octets(1, 42).unwrap();
+        for width in [1usize, 8, 16] {
+            let limit = (EDEN_OBJECT_BLOCKS - 1) * 128 / width;
+            for len in [0, 1, 7, 8, 9, 63, 64, 65, limit, limit + 1] {
+                let blocks = 1 + (len * width).div_ceil(128);
+                let start = objects.eden.next;
+                objects.eden.space[start..start + blocks].fill(Block([usize::MAX; 2]));
+                let before = objects.allocated;
+                let value = match width {
+                    1 => objects.bits(len, false),
+                    8 => objects.octets(len, 0),
+                    _ => objects.u16s(len, 0),
+                }
+                .unwrap();
+                assert_eq!(objects.eden.contains(value), len <= limit);
+                assert_eq!(objects.allocated - before, blocks * size_of::<Block>());
+                let View::PackedVector(words) = objects.view(value).unwrap() else {
+                    panic!()
+                };
+                assert_eq!(words.len(), blocks);
+                assert_eq!(words[0].0[1], len << 1);
+                assert!(words[1..].iter().all(|block| block.0 == [0, 0]));
+            }
+        }
+    }
+
+    #[test]
     fn packed_payloads_are_never_traced_or_rewritten() {
-        for bits in [false, true] {
+        for width in [1, 8, 16] {
             let mut heap = ConsSpace::new(4);
-            let mut roots = [if bits {
-                heap.objects.bits(129, true)
-            } else {
-                heap.objects.octets(17, 0xff)
+            let mut roots = [match width {
+                1 => heap.objects.bits(129, true),
+                8 => heap.objects.octets(17, 0xff),
+                _ => heap.objects.u16s(9, 0xffff),
             }
             .unwrap()];
             let hash = heap.identity_hash(roots[0]).unwrap();
@@ -3320,8 +3396,13 @@ mod tests {
                     panic!()
                 };
                 assert_eq!(data[1].0, [dead, usize::MAX]);
-                // Only the first payload byte of the final word survives.
-                let first = usize::from_ne_bytes([if bits { 1 } else { 255 }, 0, 0, 0, 0, 0, 0, 0]);
+                // Only the first lane of the final word survives.
+                let mut bytes = [0; 8];
+                bytes[0] = if width == 1 { 1 } else { 255 };
+                if width == 16 {
+                    bytes[1] = 255;
+                }
+                let first = usize::from_ne_bytes(bytes);
                 assert_eq!(data[2].0, [first, 0]);
                 assert!(!heap.store_element(roots[0], 0, 2));
             }

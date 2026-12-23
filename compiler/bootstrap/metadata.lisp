@@ -92,6 +92,7 @@
                      (:binary64 (octet 9) (uint a) (uint b))
                      (:complex (octet 10) (uint a) (uint b))
                      (:bits (octet 11) (uint (length a)) (map nil #'octet a))
+                     (:u16s (octet 24) (uint (length a)) (map nil #'short-word a))
                      (:octets
                       (octet 12) (uint (length a))
                       ;; Small load programs cost less to push directly.
@@ -311,6 +312,10 @@
                              (incf i size))))
                        (incf at n)
                        (list :octets v)))
+                 (24 (let* ((n (bound (uint) 2))
+                            (v (make-array n :element-type '(unsigned-byte 16))))
+                       (dotimes (i n) (setf (aref v i) (magnitude 2)))
+                       (list :u16s v)))
                  (13 (table-node nil)))))
       (unless (= (uint) #x31474d45) (error "Unknown metadata version"))
       (setf count (uint))
