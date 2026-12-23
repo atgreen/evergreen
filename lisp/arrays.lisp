@@ -188,7 +188,10 @@
 (defun %md-element-matches (array element)
   (or (eq element '*)
       (let ((want (%upgraded-array-element-type element)) (have (array-element-type array)))
-        (if (consp want) (consp have) (eq want have)))))
+        ;; The two compound storage types differ in octet width.
+        (if (consp want)
+            (and (consp have) (eql (second want) (second have)))
+            (eq want have)))))
 
 (defun %md-dimensions-match (array dims)
   (let ((have (%md-dimensions array)))
