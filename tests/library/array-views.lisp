@@ -1,0 +1,22 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(defun check-displacement (view parent)
+  (multiple-value-bind (base start) (array-displacement view)
+    (list (eq base parent) start)))
+(let* ((base (make-array '(2 3) :initial-contents '((a b c) (d e f))))
+       (row (make-array 3 :displaced-to base :displaced-index-offset 2))
+       (part (make-array '(1 2) :displaced-to row :displaced-index-offset 1))
+       (cell (make-array nil :displaced-to part :displaced-index-offset 1)))
+  (setf (aref cell) :changed)
+  (list (check-displacement row base) (check-displacement part row)
+        (check-displacement cell part) (aref base 1 1) (aref row 2)))
+(let* ((a (apply #'make-array '(2 2) (list :adjustable t :initial-element 3)))
+       (b (adjust-array a '(2 3) :initial-element 4)))
+  (list (eq a b) b))
+(let* ((base (make-array '(2 3) :initial-element 1))
+       (vec (make-array 3 :adjustable t :initial-element 0)))
+  (adjust-array vec 2 :displaced-to base :displaced-index-offset 2)
+  (let ((info (check-displacement vec base)))
+    (adjust-array vec 4 :initial-element 2)
+    (list info (check-displacement vec nil) vec)))

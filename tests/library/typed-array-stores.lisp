@@ -3,7 +3,22 @@
 (list (try 'double-float '(2 3) "x") (try 'double-float 3 1) (try 'single-float '(2 3) 1) (try 'character '(2 3) 1) (try 'base-char '(2 2) 3))
 (list (try '(unsigned-byte 8) '(2 3) 256) (try '(unsigned-byte 8) 3 -1) (try '(signed-byte 32) '(2 3) "x") (try 'bit '(2 3) 2) (try 'bit 3 2) (try '(unsigned-byte 32) '(2 2) -1))
 (list (try 't '(2 3) "x") (try '(signed-byte 64) '(2 2) 1.0) (try '(unsigned-byte 64) '(2 2) -1))
-(let ((a (make-array '(2 3) :element-type 'fixnum))) (list (handler-case (setf (row-major-aref a 1) "x") (type-error () :type-error)) (handler-case (setf (aref (make-array 6 :element-type 'fixnum :displaced-to (make-array 6 :element-type 'fixnum)) 1) 'y) (type-error () :type-error))))
+(let ((a (make-array '(2 3) :element-type 'fixnum)))
+  (handler-case (setf (row-major-aref a 1) "x") (type-error () :type-error)))
+;; Build the view outside the handler. A constructor error must fail the
+;; test. EGCL upgrades FIXNUM to T, while SBCL specializes its storage.
+(let* ((base (make-array 6 :element-type 'fixnum :initial-element 0))
+       (view (make-array 6 :element-type 'fixnum :displaced-to base)))
+  (setf (aref view 2) 13)
+  (list (aref base 2)
+        (handler-case (progn (setf (aref view 1) 'y)
+                             (and (typep 'y (array-element-type view)) (eq (aref base 1) 'y)))
+          (type-error () (not (typep 'y (array-element-type view)))))))
+;; Both implementations specialize octets and must reject this store.
+(let* ((base (make-array 6 :element-type '(unsigned-byte 8) :initial-element 0))
+       (view (make-array 3 :element-type '(unsigned-byte 8) :displaced-to base)))
+  (list (handler-case (setf (aref view 1) 'y) (type-error () :type-error))
+        (aref base 1)))
 (let ((a (make-array '(2 3) :element-type 'fixnum :adjustable t))) (handler-case (setf (aref a 1 1) "x") (type-error () :type-error)))
 (let ((a (make-array '(2 2) :element-type 'fixnum :initial-element 7))) (list (handler-case (adjust-array a '(3 3) :initial-element "x") (type-error () :type-error)) (let ((b (adjust-array a '(3 3) :initial-element 0))) (handler-case (setf (aref b 2 2) 1.5) (type-error () :type-error)))))
 (let ((a (make-array '(2 2) :element-type '(signed-byte 32) :adjustable t :initial-element 1))) (adjust-array a '(3 3) :initial-element 2) (list (handler-case (setf (aref a 2 2) (expt 2 40)) (type-error () :type-error)) (setf (aref a 2 2) -5) (aref a 0 0) (aref a 2 2)))

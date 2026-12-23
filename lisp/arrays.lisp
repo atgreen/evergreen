@@ -66,9 +66,7 @@
     ;; That vector checks the bounds and element type and shares cells.
     (let ((storage (if displaced-to
                        (make-array total :element-type element-type
-                                         :displaced-to (if (%array-p displaced-to)
-                                                           (%md-storage displaced-to)
-                                                           displaced-to)
+                                         :displaced-to displaced-to
                                          :displaced-index-offset (or displaced-index-offset 0))
                        (%typed-storage total element-type initial-element initial-p)))
           (i 0))
@@ -318,6 +316,7 @@
                 (setf (%vector-storage array) (%vector-storage new)
                       (%vector-capacity array) size
                       (%vector-offset array) (%vector-offset new)
+                      (%vector-adjustable array) (%vector-adjustable new)
                       (%vector-fill array) (%vector-fill new))
                 array)
               new))))
@@ -330,7 +329,7 @@
       (if adjustable
           (progn
             (setf (%vector-storage array) storage (%vector-capacity array) size
-                  (%vector-offset array) nil)
+                  (%vector-offset array) nil (%vector-adjustable array) t)
             (when fill (setf (%vector-fill array) (%checked-fill size fill)))
             array)
           (%wrap storage fill nil)))))
