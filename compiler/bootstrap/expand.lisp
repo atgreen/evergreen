@@ -940,17 +940,21 @@
                          (if (named-class-p x)
                              (list (standard-name s "FIND-CLASS") (list 'quote (class-name x)))
                              (funcall maker x))
-                       ;; Registered before the form that refers to it. The
-                       ;; objects the initialization form refers to are made
-                       ;; before it runs (CLHS 3.2.4.4).
+                       ;; Both forms need their own dependencies in encounter
+                       ;; order. A cycle through an initializer is legal,
+                       ;; while a cycle of creation forms alone is not.
                        (let* ((*load-form-refs* nil)
+                              (make (walk create nil))
+                              (before (remove-duplicates (reverse *load-form-refs*) :test #'equal :from-end t))
+                              (*load-form-refs* nil)
                               (init (when initialize (walk initialize nil)))
-                              (needs (remove id (remove-duplicates *load-form-refs* :test #'equal)
+                              (needs (remove id (remove-duplicates (reverse *load-form-refs*)
+                                                                  :test #'equal :from-end t)
                                              :test #'equal)))
                          (process-top-level
-                          s `(,define-symbol ,id (lambda () ,(let ((*load-form-refs* nil)) (walk create nil)))
+                          s `(,define-symbol ,id (lambda () ,make)
                                              ,(when init `(lambda () ,init))
-                                             ',needs)
+                                             ',needs ',before)
                           mode loadp env)))
                      id)))
              (ref (x top)

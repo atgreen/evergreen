@@ -238,6 +238,31 @@ with tempfile.TemporaryDirectory() as tmp:
 (advance "a" :b)
 """, work) == ["T", "(T (2 (:X)) (1 (:X)))", '(5 T ("a" (:B)))']
 
+    # A creation dependency must precede every effect of the creation
+    # form. A back-reference in the initializer waits for the dependent.
+    (work / "dependencies.lisp").write_text("""(defvar *events* nil)
+(defclass link () ((id :initarg :id) (left :initarg :left) (right)))
+(defmethod make-load-form ((x link) &optional env)
+  (declare (ignore env))
+  (with-slots (id left right) x
+    (values `(progn (push ',id *events*)
+                    (make-instance 'link :id ',id :left ',left))
+            `(progn (push (list ',id) *events*)
+                    (setf (slot-value ',x 'right) ',right)))))
+(defparameter *a* (make-instance 'link :id :a :left nil))
+(defparameter *b* (make-instance 'link :id :b :left *a*))
+(defparameter *c* (make-instance 'link :id :c :left *b*))
+(setf (slot-value *a* 'right) *c* (slot-value *b* 'right) *c*
+      (slot-value *c* 'right) nil)
+""")
+    for first in ("a", "c"):
+        (work / "links.lisp").write_text(f"(defparameter *root* #.*{first}*)")
+        run('(load "dependencies.lisp")\n(compile-file "links.lisp")\n', work)
+        assert run("""(load "dependencies.lisp")
+(load "links.fasl")
+(reverse *events*)
+""", work) == ["T", "T", "(:A :B :C (:C) (:B) (:A))"]
+
     (work / "slotbase.lisp").write_text("""(defstruct (save-item (:constructor build-item (id &aux (value (1+ id)))))
   (id 0 :read-only t) (value 0))
 (defmethod make-load-form ((x save-item) &optional environment)
