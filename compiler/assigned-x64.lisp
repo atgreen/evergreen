@@ -2118,7 +2118,7 @@ before that constant, which then reloads the literal itself.")
 
 (defvar *argument-offsets* t)
 
-(defun x64-argument-offsets (machine schedule ops forwards)
+(defun x64-argument-offsets (machine schedule ops candidates)
   ;; Forwarding already excludes intervening register writes. Form RDI
   ;; at the fixed prefix, after the producer's register-to-home stores.
   (let ((offsets (make-hash-table))
@@ -2129,7 +2129,7 @@ before that constant, which then reloads the literal itself.")
           for id = (first producer)
           when (and (eq (second literal) :constant) (typep (fourth literal) '(signed-byte 32))
                     (member (second producer) '(:add :sub)) (eq (second call) :call)
-                    (gethash id forwards) (gethash id sites)) do
+                    (gethash id candidates) (gethash id sites)) do
       (let* ((op (gethash id sites)) (lit (gethash (first literal) sites))
              ;; The guard may take the literal as an immediate instead.
              (immediate (and (null (rest (machine-op-inputs op)))
@@ -2176,10 +2176,9 @@ before that constant, which then reloads the literal itself.")
   (destructuring-bind (base delta) offset
     (x64-biased-address c 7 base delta)))
 
-(defun x64-call-forwards (machine schedule ops self-sites)
-  ;; Bypass a dead argument home when the preceding checked operation
-  ;; leaves the exact SSA argument in RAX. Only register-to-stack stores
-  ;; may intervene before the fixed argument shuffle.
+(defun x64-call-forwards (machine schedule ops self-sites candidates)
+  ;; Record arithmetic producers that can be folded into argument setup.
+  ;; Only the slot case also needs forwarding from RAX and a new recipe.
   (let* ((plan (machine-function-assignment machine))
          (sites (machine-function-sites machine))
          (live (machine-function-liveness machine))
@@ -2198,19 +2197,28 @@ before that constant, which then reloads the literal itself.")
                    (home (fifth call)) (slot (list :slot home))
                    (value (first (machine-op-outputs op)))
                    (point (gethash op (live-plan-positions live)))
+                   (result (and (member (machine-op-opcode op) '(:guard-add :guard-sub))
+                                (assigned-location plan value (+ point 2))))
                    (fixed (gethash next (assignment-fixed plan))))
-              (when (and (member (machine-op-opcode op) '(:guard-add :guard-sub))
+              (when (and result
                          (eq value (first (machine-op-inputs consumer)))
-                         (equal slot (assigned-location plan value (+ point 2)))
                          (not (mask-member-p home (instruction-live-after (machine-op-source consumer))))
                          (null (gethash next (move-schedule-before schedule)))
-                         (every (lambda (move)
-                                  (and (member (caar move) '(:slot :spill))
-                                       (not (equal slot (first move)))
-                                       (eq (caadr move) :reg)))
-                                (gethash id (move-schedule-after schedule)))
-                         fixed (equal (fixed-transfer-prefix fixed) (list (list '(:reg 7) slot))))
-                (setf (gethash id forwards) home (gethash next forwards) home))))
+                         fixed (equal (fixed-transfer-prefix fixed)
+                                      (unless (equal result '(:reg 7)) (list (list '(:reg 7) result)))))
+                (let ((after (gethash id (move-schedule-after schedule))))
+                  (cond ((and (equal result slot)
+                              (every (lambda (move)
+                                       (and (member (caar move) '(:slot :spill))
+                                            (not (equal slot (first move)))
+                                            (eq (caadr move) :reg)))
+                                     after))
+                         (setf (gethash id forwards) home (gethash next forwards) home
+                               (gethash id candidates) t))
+                        ;; A register argument needs no skipped home store.
+                        ;; Its call recovery already reads the staged RDI.
+                        ((and (eq (first result) :reg) (null after))
+                         (setf (gethash id candidates) t)))))))
     forwards))
 
 ;;; A register argument that dies at its call is recorded in the register
@@ -4489,9 +4497,10 @@ before that constant, which then reloads the literal itself.")
          (direct (and self-sites (not (or force-exit return-barriers inline-encoder osr-entries
                                           (cfg-origins cfg) (core-function-minimum core)
                                           egcl.abi::*profile-t1*))))
-         (forwards (and direct (x64-call-forwards machine schedule ops self-sites)))
+         (candidates (and direct (make-hash-table)))
+         (forwards (and direct (x64-call-forwards machine schedule ops self-sites candidates)))
          (offsets (when (and forwards *argument-offsets*)
-                    (x64-argument-offsets machine schedule ops forwards)))
+                    (x64-argument-offsets machine schedule ops candidates)))
          ;; The result arrives after the call's GC point. Its destination
          ;; depends on the verified edge moves, not the width of the root map.
          (normal-calls (not (or (and checks (not fixnum-entry)) force-exit return-barriers inline-encoder osr-entries
@@ -4793,11 +4802,17 @@ before that constant, which then reloads the literal itself.")
                                            (= (assigned-leaf-fixnum-mask leaf) (if immediate 1 3))))
                                (dst (assigned-leaf-output leaf))
                                (b (if immediate rhs (or (x64-assigned-register rhs) 11)))
-                               ;; Reuse a dying LHS only when its register is the
-                               ;; assigned result. Undo needs an untouched RHS.
-                               ;; A product keeps LHS in RAX for the helper.
+                               ;; Undo needs an untouched RHS. A fresh output
+                               ;; register can hold the result directly when
+                               ;; the slow path needs no old value from it.
                                (a (or (and exact (not (eql (x64-assigned-register dst) b))
                                            (x64-assigned-register dst))
+                                      (and (member kind '(:add :sub))
+                                           (x64-assigned-register dst)
+                                           (not (eql (second dst) b))
+                                           (not (find dst (gethash id (move-schedule-numeric-saves schedule))
+                                                      :key #'second :test #'equal))
+                                           (second dst))
                                       (and (not (member kind '(:rational-product :integer-product)))
                                            (equal lhs dst)
                                            (not (eql (x64-assigned-register lhs) b))
