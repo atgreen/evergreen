@@ -2135,6 +2135,9 @@ slots. Assign each ID before following any edge, including backedges."
                                    (,(intern "ADD-NESTED-PARAMETER" xc) ',name ,init))
                               `(,(intern "ADD-NESTED-VARIABLE" xc) ',name))
                           vars))))
+               ((and (consp x) (world-resident (session-world s))
+                     (eq (car x) (standard-name s "DEFSTRUCT")))
+                (expr (nested-structure-form s x) vars))
                ;; Other defining forms below top level run through EVAL,
                ;; which processes them as top-level forms. Their bodies
                ;; see the global environment, not enclosing lexicals.
