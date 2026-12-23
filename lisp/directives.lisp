@@ -25,7 +25,9 @@
   ;; PPRINT-POP cannot be undone by moving POS.
   back)
 
-(defun %fargs-of (list) (%make-fargs (coerce list 'simple-vector)))
+(defun %fargs-of (list)
+  (unless (listp list) (error 'type-error :datum list :expected-type 'list))
+  (%make-fargs (coerce list 'simple-vector)))
 
 ;;; Parse CONTROL into a list of strings and %FD directives.
 ;;; Justification ~<...~> cannot share a control string with the pretty
@@ -110,7 +112,8 @@
                    (let* ((fd (directive)) (c (%fd-char fd)))
                      (cond ((member c closers) (return (values (nreverse items) fd)))
                            ((eql c #\Newline)
-                            (when (%fd-at fd) (push (string #\Newline) items))
+                            ;; Even an ignored newline makes ~{...~} nonempty.
+                            (push (if (%fd-at fd) (string #\Newline) "") items)
                             (unless (%fd-colon fd)
                               (loop while (and (< i n) (member (char control i) '(#\Space #\Tab)))
                                     do (setf i (+ i 1)))))
@@ -476,7 +479,7 @@
 (defun %fmt-char-text (c colon at)
   (cond ((and colon (or (not (graphic-char-p c)) (eql c #\Space)))
          (let ((name (char-name c))) (if name (string-capitalize name) (string c))))
-        (at (%object-text c t 10 nil))
+        ((and at (not colon)) (%object-text c t 10 nil))
         (t (string c))))
 
 (defun %fmt-case (text fd)
@@ -532,10 +535,40 @@
       (unless (and gray (or col (not relative)) (%gray :advance-to-column out target))
         (%fmt-repeat out #\Space (cond (col (- target col)) (relative colnum) (t 2)))))))
 
+(defun %fmt-indirect (args control)
+  (let ((inner (%fmt-next args control)))
+    (cond ((functionp inner) inner)
+          ((stringp inner) (%fmt-parse inner))
+          (t (%invalid-format control)))))
+
+;;; A formatter returns its unused arguments. Advance the caller's cursor
+;;; only by the number consumed, including inside ~@{ and ~@?.
+(defun %fmt-run-function (fn args out control)
+  (let* ((state (%fargs-state args))
+         (values (if state
+                     (append (%fargs-back args) (%pp-state-rest state))
+                     (loop for i from (%fargs-pos args) below (length (%fargs-items args))
+                           collect (svref (%fargs-items args) i))))
+         (count (length values))
+         (rest (if (stringp out)
+                   (let* ((stream (make-string-output-stream))
+                          (*%pp-start-column* (%fmt-column out))
+                          (unused (apply fn stream values)))
+                     (%fmt-write out (get-output-stream-string stream))
+                     unused)
+                   (apply fn out values)))
+         (used (- count (length rest))))
+    (when (minusp used) (%invalid-format control))
+    (if state
+        (dotimes (i used) (%fmt-next args control))
+        (incf (%fargs-pos args) used))))
+
 ;;; Run ITEMS. ~^ throws %FORMAT-UP to the innermost iteration or the
 ;;; whole control. FRESH is the destination's line state for ~& before
 ;;; anything is written.
 (defun %fmt-run (items args out control fresh)
+  (when (functionp items)
+    (return-from %fmt-run (%fmt-run-function items args out control)))
   (dolist (item items)
     (cond ((stringp item) (%fmt-write out item))
           ((eq item :%fill) (when (%fmt-pretty-p out) (%pprint-newline :fill out)))
@@ -552,7 +585,7 @@
               (arg (%fmt-next args control))
               (escape (if (eql c #\W) *print-escape* (not (eql c #\A))))
               (plain (and (eql c #\W) (not (%fd-colon fd)) (not (%fd-at fd))))
-              (text (cond ((and (null arg) (%fd-colon fd) (eql c #\A)) "()")
+              (text (cond ((and (null arg) (%fd-colon fd) (not (eql c #\W))) "()")
                           ;; Pretty printing: straight into OUT when nothing pads it.
                           ((and (or plain (null (%fd-params fd)))
                                 (%pp-dispatch-into out arg escape (%fmt-column out)))
@@ -619,14 +652,9 @@
          (unless (<= 0 target (length items)) (%invalid-format control))
          (setf (%fargs-pos args) target)))
       (#\?
-       (let ((inner (%fmt-next args control)))
-         (unless (stringp inner) (%invalid-format control))
-         (let ((items (%fmt-parse inner)))
-           (if (%fd-at fd)
-               (catch '%format-up (%fmt-run items args out inner fresh))
-               (let ((list (%fmt-next args control)))
-                 (unless (listp list) (%invalid-format control))
-                 (catch '%format-up (%fmt-run items (%fargs-of list) out inner fresh)))))))
+       (let* ((items (%fmt-indirect args control))
+              (source (if (%fd-at fd) args (%fargs-of (%fmt-next args control)))))
+         (catch '%format-up (%fmt-run items source out control fresh))))
       (#\[
        (let ((clauses (%fd-clauses fd)))
          (cond ((%fd-at fd)
@@ -743,16 +771,10 @@
 
 (defun %fmt-iterate (fd args out control fresh)
   (let* ((limit (%fmt-param fd 0 nil args control))
-         (body (or (%fd-body fd)
-                   (let ((inner (%fmt-next args control)))
-                     (unless (stringp inner) (%invalid-format control))
-                     (%fmt-parse inner))))
+         (body (or (%fd-body fd) (%fmt-indirect args control)))
          (once (%fd-end-colon fd))
          (count 0)
-         (source (if (%fd-at fd) args
-                     (let ((list (%fmt-next args control)))
-                       (unless (listp list) (%invalid-format control))
-                       (%fargs-of list)))))
+         (source (if (%fd-at fd) args (%fargs-of (%fmt-next args control)))))
     (loop
       (when (and limit (>= count limit)) (return))
       (when (and (zerop (%fmt-remaining source)) (not (and once (eql count 0)))) (return))
@@ -762,7 +784,6 @@
                 (if (%fd-colon fd)
                     (let ((sub (if (zerop (%fmt-remaining source)) nil (%fmt-next source control)))
                           (*fmt-sublists* source))
-                      (unless (listp sub) (%invalid-format control))
                       (%fmt-run body (%fargs-of sub) out control fresh))
                     (%fmt-run body source out control fresh))
                 nil)))
