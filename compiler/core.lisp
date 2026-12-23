@@ -67,7 +67,7 @@
       (define '(:environment) '(:dst) :dynamic :one :support :general)
       (define '(:cell-store) '(:src :src) :runtime :none :support :general)
       (define '(:closure) '(:dst :src :src) :runtime :one :support :general)
-      (define '(:function) '(:dst :u32) :dynamic :one :support :general)
+      (define '(:function) '(:dst :u32) :dynamic :one)
       (define '(:invoke) '(:dst :src :inputs) :call :primary :safepoint :call :support :general)
       (define '(:save-invoke) '(:empty :src :inputs) :call :packet
               :safepoint :call :packet :push :support :general)

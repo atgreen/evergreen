@@ -287,6 +287,13 @@ at the bottom. The existing backedge and exit shuffles still apply."
                 (resume id 0)))
           (ecase op
             ((:label :constant))
+            (:function
+             ;; The loader validates a slot load and its immediate wide
+             ;; home store as a pair. Then publish the allocated register.
+             (emit #x48 #x8b #x05)
+             (fixup egcl.abi::+function-slot+ imm)
+             (memory #x89 0 (ssa-value-home (ssa-node-output n)))
+             (move-one dst '(:reg 0)))
             ((:symbol :string :literal)
              ;; Literal roots live in the RW table beside linkage slots.
              (rex (register dst) 5) (emit #x8b) (modrm 0 (register dst) 5)

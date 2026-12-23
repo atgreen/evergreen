@@ -230,6 +230,11 @@
                 (resume id 0)))
           (ecase op
             ((:label :constant))
+            (:function
+             (egcl.abi::octets c #xc4 #x28)
+             (fixup egcl.abi::+function-slot+ imm)
+             (store-home (ssa-value-home (ssa-node-output n)) 2)
+             (move-one dst '(:reg 2)))
             ((:symbol :string :literal)
              ;; Literal roots live in the RW table beside linkage slots.
              (egcl.abi::octets c #xc4 (logior (ash (register dst) 4) 8)) ; LGRL

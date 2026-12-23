@@ -216,6 +216,10 @@
                 (resume id 0)))
           (ecase op
             ((:label :constant))
+            (:function
+             (egcl.abi::a64-root-load c 0 egcl.abi::+function-slot+ imm)
+             (store-home (ssa-value-home (ssa-node-output n)) 0)
+             (move-one dst '(:reg 0)))
             ((:symbol :string :literal)
              ;; Literal roots live in the RW table beside linkage slots.
              (egcl.abi::a64-root-load c (register dst) (ecase op (:symbol 2) (:string 9) (:literal 10))
