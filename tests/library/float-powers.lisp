@@ -15,8 +15,20 @@
 (expt 2d0 1023)
 (expt 0d0 3)
 (expt -0d0 3)
-(expt 0.5d0 2000)
-(expt -0.5d0 2001)
+;;; The CONTINUE restart recovers the rounded result including its sign.
+(handler-bind ((floating-point-underflow #'continue)) (expt 0.5d0 2000))
+(handler-bind ((floating-point-underflow #'continue)) (expt -0.5d0 2001))
+;;; SBCL masks underflow by default. Enable it to compare the conditions.
+(defun underflow-probe (fn &rest args)
+  (handler-case
+      #+sbcl (let ((saved (sb-int:get-floating-point-modes)))
+               (unwind-protect (progn (sb-int:set-floating-point-modes :traps '(:underflow)) (apply fn args))
+                 (apply #'sb-int:set-floating-point-modes saved)))
+      #-sbcl (apply fn args)
+    (floating-point-underflow () :underflow)))
+(list (underflow-probe 'exp -1000d0) (underflow-probe 'expt least-positive-single-float 2))
+(mapcar (lambda (x) (handler-case (exp x) (floating-point-overflow () :overflow))) '(100.0 800d0))
+(list (plusp (exp -744d0)) (plusp (exp -103.0)) (expt 2d0 -1074))
 (abs #c(1d300 1d300))
 (abs #c(1d-300 1d-300))
 (abs #c(3d0 4d0))

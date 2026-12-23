@@ -450,14 +450,16 @@
         (let ((part (realpart base)))
           (return-from %expt
             (if (floatp part) (complex (float 1 part) (float 0 part)) 1))))
-      (return-from %expt
-        (if (minusp power)
-            (%integer-power (%rational-divide 1 base) power)
-            (%integer-power base (- power)))))
+      (let ((result (if (minusp power)
+                        (%integer-power (%rational-divide 1 base) power)
+                        (%integer-power base (- power)))))
+        (return-from %expt
+          (if (zerop base) result (%check-power-underflow result base power)))))
     ;; A finite float base rounds its exact power once. Zeros,
     ;; infinities and NaNs multiply in their format.
     (when (and (floatp base) (not (eq power 0)) (%finite-nonzero-float-p base))
-      (return-from %expt (%float-integer-power base power)))
+      (return-from %expt
+        (%check-power-underflow (%float-integer-power base power) base power)))
     (when (floatp base)
       (let ((result (if (typep base 'double-float) 1d0 1.0))
             (n (if (< power 0) (- 0 power) power)) (square base))

@@ -311,14 +311,47 @@
                 (sum (%series (term 1d0) (/ (* term r) k))))
            (%scale-float sum k)))))
 
-(defun %complex-exp (proto x y)
-  (let ((magnitude (%exp-double x)))
-    (%complex-in-format proto (* magnitude (%cos-double y)) (* magnitude (%sin-double y)))))
+(defun %check-power-underflow (value base power)
+  ;; Callers have excluded an exact zero. Preserve subnormals, and make
+  ;; the correctly signed rounded result available through CONTINUE.
+  (when (zerop value)
+    (cerror "Use the rounded zero." 'floating-point-underflow
+            :operation (if power 'expt 'exp)
+            :operands (if power (list base power) (list base))))
+  value)
+
+(defun %exp-overflow (proto factor base power)
+  (unless (zerop (logand (egcl-prim:float-control) 8))
+    (error 'floating-point-overflow :operation (if power 'expt 'exp)
+           :operands (if power (list base power) (list base))))
+  (%float-sign factor (if (%double-p proto) (%bits-double #x7ff00000 0)
+                          (egcl-prim:bits-single #x7f800000))))
+
+(defun %exponential (proto x angle base power)
+  ;; Share exp(x) between the components. If the magnitude itself
+  ;; overflows, include the component's factor in the exponent instead.
+  (let ((magnitude (and (<= x 709.782712893384d0) (%exp-double x))))
+    (flet ((component (factor)
+             (let ((value
+                     (cond (magnitude (* factor magnitude))
+                           ((zerop factor) factor)
+                           (t (let ((reduced (+ x (%log-double (abs factor)))))
+                                (when (> reduced 709.782712893384d0)
+                                  (return-from component (%exp-overflow proto factor base power)))
+                                (%float-sign factor (%exp-double reduced)))))))
+               ;; The midpoint between the largest finite single and 2^128.
+               (if (and (not (%double-p proto)) (>= (abs value) 3.4028235677973366d38))
+                   (%exp-overflow proto factor base power)
+                   (%in-format proto value)))))
+      (%check-power-underflow
+       (if angle
+           (complex (component (%cos-double angle)) (component (%sin-double angle)))
+           (component 1d0))
+       base power))))
 
 (defun %exp (x)
-  (if (complexp x)
-      (%complex-exp (realpart x) (%real-double (realpart x)) (%real-double (imagpart x)))
-      (%in-format x (%exp-double (%real-double x)))))
+  (%exponential (realpart x) (%real-double (realpart x))
+                (and (complexp x) (%real-double (imagpart x))) x nil))
 
 ;;; 2 atanh S = log ((1 + S) / (1 - S)) for small S.
 (defun %atanh-series (s)
@@ -555,11 +588,12 @@
              (error 'division-by-zero :operation 'expt :operands (list base power)))
            (if complex-result (* base power) (float 0 proto)))
           ((and (not complex-result) (plusp a))
-           (%in-format proto (%exp-double (* (%real-double power) (%log-double (%real-double a))))))
+           (%exponential proto (* (%real-double power) (%log-double (%real-double a)))
+                         nil base power))
           (t
            (let* ((x (%real-double a))
                   ;; A negative real is on the upper lip of the cut.
                   (y (if (complexp base) (%real-double (imagpart base)) 0d0))
                   (u (%real-double c)) (v (%real-double (imagpart power)))
                   (m (%log-magnitude x y)) (theta (%atan2-double y x)))
-             (%complex-exp proto (- (* u m) (* v theta)) (+ (* u theta) (* v m))))))))
+             (%exponential proto (- (* u m) (* v theta)) (+ (* u theta) (* v m)) base power))))))
