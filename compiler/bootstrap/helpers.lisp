@@ -611,6 +611,37 @@
       (return (intern name (car group))))))
 
 #+egcl
+(defun condition-designator-name (s type intersections)
+  (cond ((symbolp type) type)
+        ((typep type 'class) (class-name type))
+        ((and (consp type) (member (car type) '(or and)) (cdr type))
+         (let* ((plans (append (session-compile-conditions s)
+                               (world-condition-plans (session-world s))))
+                (names (mapcar (lambda (part) (if (typep part 'class) (class-name part) part))
+                               (cdr type))))
+           (unless (every (lambda (name) (assoc name plans)) names)
+             (return-from condition-designator-name type))
+           ;; For a union, construct the first alternative. For an
+           ;; intersection, only the most specific parents are needed.
+           (when (eq (car type) 'or) (return-from condition-designator-name (car names)))
+           (let ((parents
+                   (remove-if (lambda (name)
+                                (some (lambda (other)
+                                        (and (not (eq name other))
+                                             (member name (condition-plan-precedence
+                                                           (cdr (assoc other plans))))))
+                                      names))
+                              (remove-duplicates names))))
+             (if (null (cdr parents)) (car parents)
+                 ;; Reuse the ordinary condition class and constructor
+                 ;; machinery, including inherited slots and reports.
+                 (or (gethash parents intersections)
+                     (let ((name (gensym "INTERSECTION-")))
+                       (register-condition s (list nil name parents nil) nil t)
+                       (setf (gethash parents intersections) name)))))))
+        (t type)))
+
+#+egcl
 (defun install-native-helpers (s)
   (let ((w (session-world s)))
     (flet ((helper (name fn)
@@ -1134,6 +1165,7 @@
         (helper "SIGNAL" (signaler #'signal)))
       (helper "MUFFLE-WARNING" #'muffle-warning)
       (helper "CONTINUE" #'continue)
+      (helper "ABORT" #'abort)
       (helper "REMHASH" #'remhash)
       (helper "CLRHASH" #'clrhash)
       (helper "HASH-TABLE-COUNT" #'hash-table-count)
@@ -1141,10 +1173,12 @@
       (helper "HASH-TABLE-TEST" #'hash-table-test)
       (helper "MAPHASH" #'maphash)
       (helper "HASH-TABLE-P" #'hash-table-p)
-      (helper "MAKE-CONDITION"
-              (lambda (type &rest args)
-                (let ((ctor (gethash type (session-condition-constructors s))))
-                  (if ctor (apply ctor args) (apply #'make-condition type args)))))
+      (let ((intersections (make-hash-table :test 'equal)))
+        (helper "MAKE-CONDITION"
+                (lambda (type &rest args)
+                  (let* ((name (condition-designator-name s type intersections))
+                         (ctor (gethash name (session-condition-constructors s))))
+                    (if ctor (apply ctor args) (apply #'make-condition name args))))))
       (helper "TYPEP"
               (lambda (object type &optional env)
                 (checked-environment s env)
@@ -1260,6 +1294,7 @@
       (helper "SIMPLE-CONDITION-FORMAT-ARGUMENTS" #'simple-condition-format-arguments)
       (helper "UNBOUND-SLOT-INSTANCE" #'unbound-slot-instance)
       (helper "SLOT-UNBOUND" #'slot-unbound)
+      (helper "PRINT-OBJECT" #'print-object)
       (helper "EQ" #'eq)
       (helper "EQL" #'eql)
       (helper "EQUAL" #'equal)
@@ -1337,7 +1372,8 @@
         (import (intern "%IDENTITY-HASH" (world-hash-package w)) (world-stream-package w))
         ;; The printer reports conditions for ~A and names them for ~S.
         (import (list (condition-symbol s "%CONDITION-P") (condition-symbol s "%CONDITION-CLASSES")
-                      (condition-symbol s "%REPORT"))
+                      (condition-symbol s "%REPORT") (condition-symbol s "%RESTART-P")
+                      (condition-symbol s "%RESTART-TEXT"))
                 (world-stream-package w))
         (import (intern "%CLOSE-OUTPUT" (world-stream-package w)) pkg))
       (import (intern "%WRITE-CDR" (world-package-library w)) (world-sequence-package w))

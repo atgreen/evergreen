@@ -246,7 +246,8 @@
     (import (intern "%CLOSE-OUTPUT" streams) packages)
     ;; The printer reports conditions for ~A and names them for ~S.
     (import (list (intern "%CONDITION-P" conditions) (intern "%CONDITION-CLASSES" conditions)
-                  (intern "%REPORT" conditions))
+                  (intern "%REPORT" conditions) (intern "%RESTART-P" conditions)
+                  (intern "%RESTART-TEXT" conditions))
             streams)
     (import (intern "%WRITE-CDR" packages) sequences)
     ;; The shared reader asks the current readtable for user macros.
