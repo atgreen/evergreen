@@ -159,6 +159,37 @@
               (assoc name (environment-macros env)))
     (gethash name (session-compiler-macros (environment-session env)))))
 
+(defun intrinsic-expander (s name)
+  ;; Operators lowered directly by the front end still have two-argument
+  ;; macro functions. Use a private operator for forms that require that
+  ;; lowering, so MACROEXPAND terminates and the result remains executable.
+  (when (and (intrinsic-macro-p name (world-cl-package (session-world s)))
+             (not (member (symbol-name name)
+                          '("CALL-METHOD" "PPRINT-POP" "PPRINT-EXIT-IF-LIST-EXHAUSTED"
+                            "LOOP-FINISH") :test #'equal)))
+    (lambda (form environment)
+      (let ((env (checked-environment s environment))
+            (source (cons name (cdr form))))
+        (cond ((eq name (standard-name s "LAMBDA")) (list 'function source))
+              ((eq name (standard-name s "MULTIPLE-VALUE-LIST"))
+               (list (standard-name s "MULTIPLE-VALUE-CALL")
+                     (list 'function (standard-name s "LIST")) (second source)))
+              ((eq name (standard-name s "SETF"))
+               (let ((next (expand-assignment s source env)))
+                 (if (eq next source) (cons '%intrinsic source) next)))
+              (t (cons '%intrinsic source)))))))
+
+(defun public-expansion-step (form env)
+  (let* ((s (environment-session env))
+         (name (and (consp form) (car form)))
+         (fn (and (symbolp name) name
+                  (not (assoc name (environment-macros env)))
+                  (not (member name (environment-shadowed env)))
+                  (not (gethash name (session-macros s)))
+                  (intrinsic-expander s name))))
+    (if fn (values (invoke-expander fn form env) t name)
+        (expansion-step form env nil))))
+
 (defun expansion-step (form env compiler-macros)
   (let* ((s (environment-session env))
          (name (call-name s form))
@@ -665,11 +696,14 @@
 (defun live-literal-session-p (s)
   (and (world-resident (session-world s)) (session-function-publisher s)))
 
-(defun expand-for-core (form env &key (compiler-macros t))
+(defun expand-for-core (form env &key (compiler-macros t) public)
   (let ((s (environment-session env)) (origins nil))
     (checked-environment s env)
     (loop repeat 128 do
-      (multiple-value-bind (next changed name) (expansion-step form env compiler-macros)
+      (when (and (not public) (consp form) (eq (car form) '%intrinsic))
+        (return (values (cdr form) (nreverse origins))))
+      (multiple-value-bind (next changed name)
+          (if public (public-expansion-step form env) (expansion-step form env compiler-macros))
         (unless changed
           (when (and compiler-macros (consp form))
             (setf form (lower-local-call s form env)))
@@ -1920,12 +1954,12 @@
     (helper "MACROEXPAND-1"
             (lambda (form &optional env)
               (multiple-value-bind (next changed)
-                  (expansion-step form (checked-environment s env) nil)
+                  (public-expansion-step form (checked-environment s env))
                 (values next changed))))
     (helper "MACROEXPAND"
             (lambda (form &optional env)
               (multiple-value-bind (next origins)
-                  (expand-for-core form (checked-environment s env) :compiler-macros nil)
+                  (expand-for-core form (checked-environment s env) :compiler-macros nil :public t)
                 (values next (not (null origins))))))
     (install-constant-query s)
     ;; Callers may pass NIL for the null lexical environment (CLHS 3.1.1.3.1),

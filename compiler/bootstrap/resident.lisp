@@ -74,7 +74,8 @@
          (env (and environment (checked-environment s environment))))
     (or (and env (cdr (assoc name (environment-macros env))))
         (unless (and env (member name (environment-shadowed env)))
-          (values (gethash name (session-macros s)))))))
+          (or (gethash name (session-macros s))
+              (intrinsic-expander s name))))))
 
 (defun write-macro-function (fn name &optional environment)
   (when environment (error 'program-error))
