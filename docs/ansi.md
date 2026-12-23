@@ -6,19 +6,22 @@ specific cases. Passing a chapter does not establish complete conformance.
 
 ## Results on Linux x86-64
 
-On 2026-12-23, EGCL passed **21,945 of 21,945 tests** with
+On 2026-12-23, EGCL passed **21,954 of 21,954 tests** with
 `egcl-ext:*loop-final-index*` set to `:last`. The default setting passed
-**21,941 of 21,945 tests**. Both settings used the same EGCL build
-([a65e9449](https://github.com/atgreen/evergreen/commit/a65e94492b59dfdb53f149620d26203cc76e45a8))
-and the same 21,945 distinct tests from the unmodified suite.
+**21,950 of 21,954 tests**. Both settings used the same EGCL build
+([55b24ccf](https://github.com/atgreen/evergreen/commit/55b24ccffcc3cff9363164274dfbb26cdff686bb))
+and the same 21,954 distinct tests from the unmodified suite.
 
 | Arithmetic `LOOP` setting | Isolated chapters | Combined run | Pass rate |
 |---|---:|---:|---:|
-| `:exhausted` (default) | 21,941 / 21,945 | 21,941 / 21,945 | 99.982% |
-| `:last` | 21,945 / 21,945 | 21,945 / 21,945 | 100% |
+| `:exhausted` (default) | 21,950 / 21,954 | 21,950 / 21,954 | 99.982% |
+| `:last` | 21,954 / 21,954 | 21,954 / 21,954 | 100% |
 
-The results were identical with ordinary evaluation and with RT's
-batch compilation enabled. All 24 chapters completed in each run.
+The results were identical with ordinary evaluation, expanded evaluation
+and batch compilation. All 24 chapters completed in each of the 12 runs.
+The updated suite adds nine numeric `EQUALP` hash-table tests and corrects
+a date guard. All nine new tests pass with both settings.
+
 The table below shows the default results.
 With `:last`, `iteration` passes 843 of 843 and every other chapter
 has the same results. All default runs exited nonzero and all
@@ -34,7 +37,7 @@ has the same results. All default runs exited nonzero and all
 | `environment` | 210 | 0 |
 | `eval-and-compile` | 326 | 0 |
 | `files` | 87 | 0 |
-| `hash-tables` | 158 | 0 |
+| `hash-tables` | 167 | 0 |
 | `iteration` | 839 | 4 |
 | `misc` | 740 | 0 |
 | `numbers` | 1,444 | 0 |
@@ -50,7 +53,7 @@ has the same results. All default runs exited nonzero and all
 | `symbols` | 1,145 | 0 |
 | `system-construction` | 77 | 0 |
 | `types-and-classes` | 627 | 0 |
-| **Total** | **21,941** | **4** |
+| **Total** | **21,950** | **4** |
 
 See [the four default failures](#interpreting-the-raw-failures) for the specific
 differences from the expected results.
@@ -67,8 +70,10 @@ make test-ansi ANSI_CHAPTERS="arrays sequences"
 make test-ansi-combined
 ```
 
-Set `ANSI_TEST` to use a different checkout. The runner uses `git archive`
-at revision `ca06bd919661af162c67407c9d994e881870bdb3`. With `make test-ansi`,
+If the checkout predates the pinned revision, run
+`git -C ~/git/ansi-test fetch origin master`. Set `ANSI_TEST` to use a
+different checkout. The runner uses `git archive`
+at revision `941290a6151b1c0e5ede819739fe5f46d4b3d6b6`. With `make test-ansi`,
 each of the 24 chapters runs in a fresh EGCL process with a private copy of the suite.
 The runner leaves the checkout untouched and prints the location of the
 chapter logs under `build/`. Run `python3 tests/ansi.py -j 1 arrays` to
@@ -89,24 +94,26 @@ python3 tests/ansi.py --compile
 python3 tests/ansi.py --compile --combined
 ```
 
-To reproduce the `:last` runs, use a launcher that selects the policy
-before loading any suite files. Run these commands from the repository
-root after building EGCL. The launcher uses the same executable for
-every chapter.
+Pass `--expanded` to run RT's expanded evaluation mode. It evaluates
+arguments separately for many calls and rewrites some bindings into
+lambda applications. This exercises runtime paths such as calling
+`ARRAY-TOTAL-SIZE` through `SYMBOL-FUNCTION`. Use either `--expanded`
+or `--compile` in a single run.
+
+To reproduce the `:last` runs, select the policy before the suite loads.
 
 ```sh
-cat > build/egcl-last <<'EOF'
-#!/bin/sh
-if [ "$1" = --no-init ]; then shift; fi
-exec "$(dirname "$0")/../target/release/egcl" --no-init \
-  --eval '(setf egcl-ext:*loop-final-index* :last)' "$@"
-EOF
-chmod +x build/egcl-last
-python3 tests/ansi.py --egcl build/egcl-last
-python3 tests/ansi.py --combined --egcl build/egcl-last
-python3 tests/ansi.py --compile --egcl build/egcl-last
-python3 tests/ansi.py --compile --combined --egcl build/egcl-last
+for mode in '' --expanded --compile; do
+  python3 tests/ansi.py $mode --loop-final-index last
+  python3 tests/ansi.py $mode --combined --loop-final-index last
+done
 ```
+
+Omit `--loop-final-index last` to test the default. The ANSI job in
+[CI](../.github/workflows/ci.yml) uses `:last` on pushes to main and
+manual runs, with expanded evaluation in isolated chapters and batch
+compilation in one image. The REPL tests check the default and the
+effect of selecting `:last` when compiling a file.
 
 A failed test, failed load, timeout (240 seconds per chapter or 900 seconds
 for the combined run), empty run or mismatch between registered and completed
