@@ -6,6 +6,9 @@
 ;;; Native indexing follows STORAGE through vector descriptors. For a
 ;;; non-vector parent keep (adjustable . parent) in the Lisp-only flag
 ;;; slot so ARRAY-DISPLACEMENT can return the original array as well.
+;;; A simple (VECTOR NIL) uses a zero flag, reserved for this descriptor
+;;; by the native SIMPLE-STRING-P tests. Its capacity is the dimension,
+;;; but its backing string is empty. No index can ever access an element.
 (defstruct (%vector (:constructor %make (storage fill adjustable capacity offset))
                     (:copier nil))
   storage fill adjustable capacity offset)
@@ -107,7 +110,9 @@
   ;; Literal packing does not change the Lisp element type.
   (%check-array array)
   (let ((v (if (%array-p array) (%md-storage array) array)))
-    (loop while (%vector-p v) do (setf v (%vector-storage v)))
+    (loop while (%vector-p v) do
+      (when (eq (%vector-adjustable v) 0) (return-from %array-element-type nil))
+      (setf v (%vector-storage v)))
     (cond ((simple-string-p v) 'character)
           ((simple-bit-vector-p v) 'bit)
           ((typep v '(vector double-float)) 'double-float)
@@ -191,7 +196,12 @@
   ;; constant-type lowering. Every other element type upgrades to T, as
   ;; MAKE-ARRAY allows. Leave wrapping and contents to the caller.
   (let ((width (%storage-width type)))
-    (cond ((eq type 'double-float)
+    (cond ((null type)
+           (%require (typep size '(integer 0 4294967293)))
+           (when (and supplied (not (zerop size)))
+             (error 'type-error :datum initial :expected-type nil))
+           (%make "" nil 0 size nil))
+          ((eq type 'double-float)
            (make-array size :element-type 'double-float :initial-element (if supplied initial 0d0)))
           ((eql width 1)
            (make-array size :element-type 'bit :initial-element (if supplied initial 0)))
@@ -227,7 +237,7 @@
   (cond ((%array-p v) (%md-adjustable v))
         ((%vector-p v)
          (let ((flag (%vector-adjustable v)))
-           (if (consp flag) (car flag) flag)))
+           (if (consp flag) (car flag) (eq flag t))))
         (t (array-total-size v) nil)))
 
 (defun %array-has-fill-pointer-p (v)
@@ -262,6 +272,8 @@
     (if (eq index (array-total-size v))
         (progn
           (%require (%adjustable-array-p v))
+          (when (null (%array-element-type v))
+            (error 'type-error :datum value :expected-type nil))
           (let* ((delta (if supplied extension (if (eq index 0) 1 index)))
                  (size (+ index delta))
                  (next (cond ((stringp storage) (make-string size))

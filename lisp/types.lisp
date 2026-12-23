@@ -48,6 +48,7 @@
 ;;; The element type an array of TYPE stores, as UPGRADED-ARRAY-ELEMENT-TYPE.
 (defun %ctype-upgrade (type)
   (cond ((eq type '*) '*)
+        ((null type) nil)
         ((member type '(double-float long-float)) 'double-float)
         ((member type '(character base-char standard-char extended-char)) 'character)
         ((%ctype-int-subtypep type 'bit) 'bit)
@@ -126,9 +127,13 @@
       (simple-vector (%ctype-array t (list (if args (car args) '*)) t))
       ;; Every EGCL function is compiled (#801).
       (compiled-function (%ctype 'function))
-      ((string base-string) (%ctype-array 'character (list (if args (car args) '*)) nil))
-      ((simple-string simple-base-string)
-       (%ctype-array 'character (list (if args (car args) '*)) t))
+      ((base-string simple-base-string)
+       (%ctype-array 'base-char (list (if args (car args) '*)) (eq head 'simple-base-string)))
+      ((string simple-string)
+       (let ((shape (list (if args (car args) '*)))
+             (simple (eq head 'simple-string)))
+         (%ctype-union (%ctype-array 'character shape simple)
+                       (%ctype-array nil shape simple))))
       (bit-vector (%ctype-array 'bit (list (if args (car args) '*)) nil))
       (simple-bit-vector (%ctype-array 'bit (list (if args (car args) '*)) t))
       (otherwise
