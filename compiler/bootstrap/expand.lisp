@@ -778,30 +778,45 @@
     (and (world-mop-package w) home (eq pkg (gethash home (world-packages w)))
          (not (equal home "EGCL.XC")))))
 
-(defun register-runtime-type (s form mode loadp)
-  ;; Run-time TYPEP and SUBTYPEP see a DEFTYPE from the REPL or a
-  ;; resident LOAD or COMPILE-FILE through a compiled expander, as with
-  ;; structures. Unsupplied optional and key parameters default to *.
+#+egcl
+(defun add-nested-type (name expander)
+  ;; A nested definition takes effect when its closure is created. Use
+  ;; that same closure when compiling subsequent forms in this image.
+  (let ((s (resident-session)))
+    (check-new-type-name s name)
+    (setf (gethash name (session-types s))
+          (lambda (whole env) (declare (ignore env)) (funcall expander whole)))
+    expander))
+
+(defun runtime-type-form (s form nested)
   (destructuring-bind (op name lambda-list &rest body) form
     (declare (ignore op))
-    (let* ((w (session-world s))
-           (later (and loadp (world-resident w) (session-load-initializer s) t))
-           ;; A top-level DEFTYPE in COMPILE-FILE also takes effect at
-           ;; once, as in SBCL: a later macro in the same file may ask
-           ;; SUBTYPEP about it (serapeum's DISPATCH-CASE checks).
-           (now (and (or mode (and loadp (session-native-file-p s)))
-                     (runtime-registration-p s "%REGISTER-TYPE"))))
-      (when (and (or now later) (symbolp name) (user-home-p w name))
-        (let ((spec (gensym "SPEC")))
-          (process-top-level
-           s `(,(intern "%REGISTER-TYPE" (world-mop-package w)) ',name
-               (,(standard-name s "FUNCTION")
-                (lambda (,spec)
-                  (,(standard-name s "DESTRUCTURING-BIND")
-                   ,(deftype-lambda-list lambda-list)
-                   (if (consp ,spec) (cdr ,spec) nil)
-                   ,@(named-function-body name body (standard-name s "BLOCK"))))))
-           now later))))))
+    (let* ((w (session-world s)) (spec (gensym "SPEC"))
+           (expander
+             `(,(standard-name s "FUNCTION")
+               (lambda (,spec)
+                 (,(standard-name s "DESTRUCTURING-BIND")
+                  ,(deftype-lambda-list lambda-list)
+                  (if (consp ,spec) (cdr ,spec) nil)
+                  ,@(named-function-body name body (standard-name s "BLOCK")))))))
+      (when nested
+        (unless (and (symbolp name) (not (keywordp name))) (error 'program-error))
+        (check-function-lock s name "Defining")
+        (setf expander
+              `(,(intern "ADD-NESTED-TYPE" (lookup-package w "EGCL.XC")) ',name ,expander)))
+      `(,(intern "%REGISTER-TYPE" (world-mop-package w)) ',name ,expander))))
+
+(defun register-runtime-type (s form mode loadp)
+  ;; COMPILE-FILE also needs an immediate expander so that a later macro
+  ;; in this file can ask SUBTYPEP about the new type.
+  (let* ((w (session-world s)) (name (second form))
+         (later (and loadp (world-resident w) (session-load-initializer s) t))
+         (now (and (or mode (and loadp (session-native-file-p s)))
+                   (runtime-registration-p s "%REGISTER-TYPE"))))
+    (when (and (or now later) (symbolp name)
+               (or (user-home-p w name)
+                   (and (world-resident w) (null (symbol-package name)))))
+      (process-top-level s (runtime-type-form s form nil) now later))))
 
 (defun process-top-forms (s forms mode loadp env &optional parent)
   ;; A DECLAIM in a top-level PROGN or EVAL-WHEN is visible to its
