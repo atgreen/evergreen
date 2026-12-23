@@ -72,6 +72,11 @@
 ;;; #S(NAME slot value ...): call NAME's keyword constructor with each
 ;;; slot name as a keyword (CLHS 2.4.8.13).
 (defun %read-structure (name plist)
+  (when (eq name 'random-state)
+    (unless (and (consp plist) (eq (car plist) :words)
+                 (consp (cdr plist)) (null (cddr plist)))
+      (error "Expected #S(RANDOM-STATE :WORDS vector)"))
+    (return-from %read-structure (%restore-random-state (second plist))))
   (let ((row (assoc name (%read-cell '*structure-classes* nil))))
     (unless (and row (sixth row))
       (error "#S: ~S is not a structure with a keyword constructor" name))
@@ -138,6 +143,7 @@
 ;;; an instance or random state, or (NIL NIL NIL ID). ID is the identity
 ;;; hash, stable when a young object moves.
 (defun %object-print-parts (object)
+  (declare (special *print-readably*))
   (let ((row (and (not (%instance-p object)) (not (%meta-p object)) (%structure-row object))))
     (cond (row
            (let ((out nil) (slots (car (cdr (cdr (cdr (cdr row)))))))
@@ -152,7 +158,10 @@
                  (%meta-name object) (%print-identity object)))
           ((%instance-p object)
            (list :unreadable (%meta-name (%instance-class object)) nil (%print-identity object)))
-          ((random-state-p object) (list :unreadable 'random-state nil (%print-identity object)))
+          ((random-state-p object)
+           (if *print-readably*
+               (list :structure 'random-state (list (cons :words (%random-state-words object))))
+               (list :unreadable 'random-state nil (%print-identity object))))
           (t (list nil nil nil (%print-identity object))))))
 
 (defun %structure-lineage (object)
