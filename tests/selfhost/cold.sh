@@ -18,6 +18,7 @@ cat "$out/abi.lisp" compiler/{core,template}.lisp tests/selfhost/helper-roots.li
 # executable on PATH. The expression is supplied after the build.
 tests/selfhost/readtable.sh "$out/image"
 "$bin" --no-init --load tests/selfhost/base-strings.lisp </dev/null | grep -Fx BASE-STRINGS-OK
+"$bin" --no-init --load tests/selfhost/base-literals.lisp </dev/null | grep -Fx BASE-LITERALS-OK
 printf '%s\n' 42 T >"$out/condition-helpers.expected"
 env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/condition-helpers.lisp |
     diff -u "$out/condition-helpers.expected" -

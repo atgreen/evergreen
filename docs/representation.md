@@ -92,6 +92,15 @@ EXTENDED-CHAR requests use layout 5. BASE-CHAR and STANDARD-CHAR
 requests use layout 6 with one byte per character. The latter report
 BASE-CHAR as their element type and reject character codes above 255.
 Copying, growing or displacing a string preserves its element type.
+
+The standard readtable defaults to `:symbols`. With this setting or
+`nil`, string literals have element type CHARACTER. Set
+`(egcl-ext:readtable-base-char-preference *readtable*)` to `:strings`
+or `:both` to read Latin-1 literals as SIMPLE-BASE-STRING. A wider
+character keeps the whole string Unicode. COPY-READTABLE preserves
+this preference. COMPILE-FILE preserves the literal's element type
+even when LOAD runs under a different readtable.
+
 See [measured sizes](../bench/layout/strings/README.md) for SBCL
 and HotSpot comparisons.
 

@@ -78,7 +78,11 @@
                               (if a (text a small) (uint #xffffffff))
                               (text b small)))))
                      (:character (octet 4) (scalar a))
-                     (:text (octet 5) (text a nil))
+                     (:text
+                      ;; SBCL's host string specialization is not target data.
+                      (let ((base #+egcl (and symbols (typep a 'base-string)) #-egcl nil))
+                        (octet (if base 25 5))
+                        (text a base)))
                      (:package (octet 23) (text a nil))
                      (:pathname (octet 21) (uint (length a)) (map nil #'scalar a))
                      (:md-array (octet 22) (uint (car a)) (uint (length (cdr a)))
@@ -158,7 +162,7 @@
                  v))
              (text (n small)
                (if small
-                   (let ((s (make-sequence 'string (bound n 1))))
+                   (let ((s (make-sequence (if (eq small :base) 'base-string 'string) (bound n 1))))
                      (dotimes (i n) (setf (char s i) (code-char (aref bytes (+ at i)))))
                      (incf at n)
                      s)
@@ -284,6 +288,7 @@
                  (3 (number-field))
                  (4 (list :character (scalar)))
                  (5 (text (uint) nil))
+                 (25 (text (uint) :base))
                  (23 (list :package (text (uint) nil)))
                  (6 (edges (uint)))
                  (7 (let ((n (number-field)) (d (number-field)))

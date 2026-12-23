@@ -295,7 +295,8 @@
     (funcall register "POSITION-IF" (predicate-scan #'position-if))))
 
 (defun private-helper-groups (w)
-  (list (cons (world-package-library w) '("%MAP-READTABLE-MACRO-CHARACTERS" "%PUBLISH-FUNCTION" "%PUBLISH-MACRO" "%PUBLISH-SYMBOL-MACRO" "%PROGV-BINDINGS" "%PROGV-NAMES" "%BROADCAST-STREAM-P" "%CONCATENATED-STREAM-P"
+  (list (cons (world-package-library w) '("%READTABLE-BASE-CHAR-PREFERENCE"
+                                        "%MAP-READTABLE-MACRO-CHARACTERS" "%PUBLISH-FUNCTION" "%PUBLISH-MACRO" "%PUBLISH-SYMBOL-MACRO" "%PROGV-BINDINGS" "%PROGV-NAMES" "%BROADCAST-STREAM-P" "%CONCATENATED-STREAM-P"
                                         "%TWO-WAY-STREAM-P" "%SYNONYM-STREAM-P" "%PUTPROP" "%PUTF" "%SET-PLIST" "%SET-READTABLE-CASE"
                                         "%SET-LOGICAL-PATHNAME-TRANSLATIONS" "%FINISH-COMPILATION-UNIT"))
         ;; EGCL-MOP's library functions (FRONT's LIBRARY-BINDING names them %NAME).

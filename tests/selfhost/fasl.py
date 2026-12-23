@@ -172,6 +172,7 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
         return bytes([3, sign]) + word(width) + magnitude.to_bytes(width, "little")
 
     invalid = [bytes([4]) + word(code) for code in (0xd800, 0xdfff, 0x110000)]
+    invalid += [bytes([25]) + word(2) + b"A", bytes([25]) + word(0xffffffff)]
     invalid += [bytes([18]) + word(0xffffffff), bytes([18]) + bytes(3)]
     invalid += [bytes([19]) + edges for edges in
                 (bytes(3), bytes.fromhex("ffff0000"), bytes.fromhex("0000ffff"))]
@@ -221,3 +222,30 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     # three wide integers and other.fasl.
     assert "helpers=5 " in trace.split("tier=T1")[-1], trace
 print("Native FASL macro, consumer, source-free load and corruption checks passed.")
+
+# Identical text may have different element types, even within one body.
+with tempfile.TemporaryDirectory() as build:
+    directory = Path(build)
+    source = directory / "strings.lisp"
+    source.write_text("""
+(defun strings () (list "ÿ" #.(make-string 1 :initial-element #\\ÿ) '("x" "λ")))
+""")
+    run(directory, """
+(defun main ()
+  (let ((*readtable* (copy-readtable nil)))
+    (setf (egcl-ext:readtable-base-char-preference *readtable*) :strings)
+    (apply 'compile-file "strings.lisp" '(:output-file "strings.fasl" :verbose nil)))
+  42)
+""")
+    source.unlink()
+    run(directory, """
+(defun main ()
+  (load "strings.fasl")
+  (destructuring-bind (base wide nested) (funcall 'strings)
+    (assert (equal base wide))
+    (assert (typep base 'simple-base-string))
+    (assert (eq (array-element-type wide) 'character))
+    (assert (equal nested '("x" "λ")))
+    (assert (equal (mapcar #'array-element-type nested) '(base-char character))))
+  42)
+""")

@@ -267,6 +267,11 @@ symbols and unbound marker. LOAD resolves these four names against the
 executing image. An ordinary uninterned symbol keeps its own identity,
 even if its printed name matches a stack variable.
 
+EMG1 node 25 carries a 32-bit length and one byte per Latin-1
+character. It loads as a SIMPLE-BASE-STRING. An ordinary CHARACTER
+string with the same text uses node 5 or the string pool, so the
+loader preserves each literal's array element type.
+
 EMG1 node 12 carries a 32-bit length and that many raw octets.
 References share one specialized vector. The resident writer rejects
 adjustable, displaced and fill-pointer octet vectors. The host reader

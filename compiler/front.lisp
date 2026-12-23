@@ -223,8 +223,10 @@ slots. Assign each ID before following any edge, including backedges."
         (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w))))
     (when (and (symbolp name) (world-package-library w)
                (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
-               (equal (symbol-name name) "MAP-READTABLE-MACRO-CHARACTERS"))
-      (return-from library-binding (intern "%MAP-READTABLE-MACRO-CHARACTERS" (world-package-library w))))
+               (member (symbol-name name) '("MAP-READTABLE-MACRO-CHARACTERS" "READTABLE-BASE-CHAR-PREFERENCE")
+                       :test #'equal))
+      (return-from library-binding
+        (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w))))
     (when (and (symbolp name) (world-hash-package w)
                (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
                (equal (symbol-name name) "HASH-TABLE-WEAKNESS"))
@@ -1462,6 +1464,11 @@ slots. Assign each ID before following any edge, including backedges."
            (constant (value)
              (cond ((null value) (new :nil))
                    ((characterp value) (new :character (char-code value)))
+                   ;; Equal file strings can share a pool entry only if their
+                   ;; array element types agree. Keep byte strings in the graph.
+                   #+egcl
+                   ((and helper-slot (world-resident (session-world s)) (typep value 'base-string))
+                    (new :literal (literal-root s value)))
                    ((stringp value) (new :string (string-index s value)))
                    ((or (consp value) (simple-vector-p value) (simple-bit-vector-p value)
                         (and helper-slot (or (hash-table-p value) (packagep value)
