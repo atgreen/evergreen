@@ -2,12 +2,13 @@
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 ;;; Shared by the cross-compiler and the native image. Each bit denotes
-;;; one disjoint region: standard, remaining Latin-1, wider Unicode, other.
+;;; one disjoint region: standard, remaining Latin-1, extended, other.
 (defun %character-type-mask (name)
   (cond ((null name) 0)
         ((eq name 'standard-char) 1)
-        ((eq name 'extended-char) 0)
-        ((or (eq name 'character) (eq name 'base-char)) 7)
+        ((eq name 'base-char) 3)
+        ((eq name 'extended-char) 4)
+        ((eq name 'character) 7)
         ((eq name t) 15)))
 
 (defun %type-class (type)

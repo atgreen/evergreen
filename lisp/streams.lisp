@@ -4,10 +4,12 @@
 ;;; Store completed strings and partial (string . count) chunks in
 ;;; reverse order. SIZE excludes the current buffer. Terminal streams
 ;;; and printers that only send whole strings need no initial buffer.
-(defstruct (%output (:constructor %open (&optional target))
+(defstruct (%output (:constructor %open (&optional target base))
+                    (:constructor %open-base-buffered
+                        (&aux (buffer (make-string 16 :element-type 'base-char)) (capacity 16) (base t)))
                     (:constructor %open-buffered (&aux (buffer (make-string 16)) (capacity 16)))
                     (:copier nil))
-  chunks (size 0) target mid-line buffer (cursor 0) (capacity 0))
+  chunks (size 0) target mid-line buffer (cursor 0) (capacity 0) base)
 
 ;;; NIL denotes a live private buffer. Closed streams retain their
 ;;; type without retaining the destination or needing a separate flag.
@@ -20,13 +22,23 @@
     (if (or (null target) (eq target :closed-string) (stringp target)) 'string-stream 'stream)))
 
 (defun %make-string-output-stream (&key (element-type 'character))
-  (%require (eq element-type 'character))
-  (%open-buffered))
+  (case element-type
+    ((character extended-char) (%open-buffered))
+    ((base-char standard-char) (%open-base-buffered))
+    (otherwise (error 'type-error :datum element-type :expected-type '(member character base-char standard-char extended-char)))))
+
+(defun %base-output-p (stream)
+  (and (%output-p stream) (%output-base stream)))
+
+(defun %output-string (stream length)
+  (if (%output-base stream)
+      (make-string length :element-type 'base-char)
+      (make-string length)))
 
 (defun %open-on-string (target &key (element-type 'character))
   (%require (and (stringp target) (array-has-fill-pointer-p target)
-                 (eq element-type 'character)))
-  (%open target))
+                 (member element-type '(character base-char standard-char extended-char))))
+  (%open target (eq (array-element-type target) 'base-char)))
 
 (defun %close-output (stream)
   (setf (%output-target stream)
@@ -113,7 +125,7 @@
          (twice (* 2 (%output-capacity stream)))
          (next (cond ((< twice 16) 16) ((> twice 1024) 1024) (t twice)))
          (capacity (if (< next needed) needed next))
-         (buffer (make-string capacity)))
+         (buffer (%output-string stream capacity)))
     (unless (zerop used) (%save-chunk stream (%output-buffer stream) used))
     (setf (%output-buffer stream) buffer (%output-cursor stream) 0
           (%output-capacity stream) capacity)))
@@ -129,6 +141,13 @@
             (t (dolist (stream (broadcast-stream-streams destination)) (%send stream text))))
       (return-from %send nil)))
   (when (%output-closed destination) (error 'stream-error :stream destination))
+  ;; A long chunk can be retained until GET-OUTPUT-STREAM-STRING.
+  ;; Check its width at the write, before publishing any chunk.
+  (when (and (%output-base destination) (not (typep text 'base-string)))
+    (dotimes (i (length text))
+      (let ((ch (char text i)))
+        (unless (typep ch 'base-char)
+          (error 'type-error :datum ch :expected-type 'base-char)))))
   ;; A short completed string need not end the current buffer.
   (let ((buffer (%output-buffer destination)))
     (when buffer
@@ -180,7 +199,7 @@
         (incf i n)))))
 
 (defun %drain-output-chunks (stream chunks buffer used)
-  (let* ((pos (%output-size stream)) (result (make-string (+ pos used))))
+  (let* ((pos (%output-size stream)) (result (%output-string stream (+ pos used))))
     (unless (zerop used) (%copy-into-buffer result pos buffer 0 used))
     (loop while chunks do
       (let* ((chunk (car chunks))
@@ -205,7 +224,7 @@
               (%output-cursor stream) 0)
         (return-from %get-output-stream-string buffer))
       (let ((result (or (egcl-prim:try-string-slice :slice buffer 0 used)
-                        (let ((out (make-string used)))
+                        (let ((out (%output-string stream used)))
                           (%copy-into-buffer out 0 buffer 0 used)
                           out))))
         (setf (%output-cursor stream) 0)

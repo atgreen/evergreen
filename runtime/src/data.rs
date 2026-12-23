@@ -407,17 +407,24 @@ impl PackedString {
     }
 
     pub fn filled(len: usize, ch: char) -> Option<Self> {
-        let logical = u32::try_from(2 + len.div_ceil(2)).ok()?;
+        let lane = ch as usize;
+        Self::filled_words(len, STRING_LAYOUT, 2, lane | (lane << 32))
+    }
+
+    pub(crate) fn base(len: usize, byte: u8) -> Option<Self> {
+        Self::filled_words(len, LATIN1_STRING_LAYOUT, 8, usize::from_ne_bytes([byte; 8]))
+    }
+
+    fn filled_words(len: usize, layout: u32, lanes: usize, pair: usize) -> Option<Self> {
+        let logical = u32::try_from(2 + len.div_ceil(lanes)).ok()?;
         if logical & LITERAL_STRING_SIZE != 0 {
             return None;
         }
-        let lane = ch as usize;
-        let pair = lane | (lane << 32);
         let blocks = (logical as usize).div_ceil(2);
         let mut storage = Vec::new();
         storage.try_reserve_exact(blocks).ok()?;
         storage.push(Words([
-            header(STRING_LAYOUT, logical).ok()? as usize,
+            header(layout, logical).ok()? as usize,
             len << 1,
         ]));
         storage.resize(blocks, Words([pair; 2]));
@@ -426,10 +433,19 @@ impl PackedString {
 
     pub fn set(&mut self, index: usize, ch: char) -> Option<()> {
         let h = self.0[0].0[0];
-        if h as u32 != STRING_LAYOUT
-            || (h >> SIZE_SHIFT) as u32 & LITERAL_STRING_SIZE != 0
+        if (h >> SIZE_SHIFT) as u32 & LITERAL_STRING_SIZE != 0
             || index >= self.0[0].0[1] >> 1
         {
+            return None;
+        }
+        if h as u32 == LATIN1_STRING_LAYOUT {
+            let byte = u8::try_from(ch as u32).ok()?;
+            let shift = lane_shift::<8>(index);
+            let word = &mut self.0[1 + index / 16].0[index / 8 % 2];
+            *word = (*word & !(0xffusize << shift)) | (usize::from(byte) << shift);
+            return Some(());
+        }
+        if h as u32 != STRING_LAYOUT {
             return None;
         }
         let shift = lane_shift::<32>(index);
@@ -687,6 +703,22 @@ mod tests {
         }
         for text in ["", "abcdefg\0ÿ", "ÿĀ\u{ffff}", "aλ\u{10000}😀\u{10ffff}"] {
             assert_eq!(PackedString::literal(text).unwrap().text(), text);
+        }
+    }
+
+    #[test]
+    fn mutable_latin1_layout_and_checked_stores() {
+        for n in 0usize..=65 {
+            let mut s = PackedString::base(n, 255).unwrap();
+            assert_eq!(s.bytes(), 16 + n.next_multiple_of(16));
+            assert_eq!(s.0[0].0[0] as u32, LATIN1_STRING_LAYOUT);
+            assert_eq!(s.text(), "ÿ".repeat(n));
+            for i in 0..n {
+                assert_eq!(s.set(i, 'Ā'), None);
+                s.set(i, (i as u8) as char).unwrap();
+            }
+            assert_eq!(s.set(n, 'a'), None);
+            assert_eq!(s.text().into_bytes(), (0..n as u8).collect::<Vec<_>>());
         }
     }
 

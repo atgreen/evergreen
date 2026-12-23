@@ -1419,7 +1419,7 @@ unsafe fn character_span(
         layout,
         STRING_LAYOUT | LATIN1_STRING_LAYOUT | BMP_STRING_LAYOUT
     ) || (write
-        && (layout != STRING_LAYOUT || (header >> SIZE_SHIFT) as u32 & LITERAL_STRING_SIZE != 0))
+        && (layout == BMP_STRING_LAYOUT || (header >> SIZE_SHIFT) as u32 & LITERAL_STRING_SIZE != 0))
     {
         return None;
     }
@@ -1512,6 +1512,11 @@ pub(super) unsafe fn short_string_copy(
         return None;
     }
     let start = start >> 1;
+    // This shortcut only produces CHARACTER strings. SUBSEQ must keep
+    // the element type of a writable BASE-STRING, including empty slices.
+    if layout == LATIN1_STRING_LAYOUT && unsafe { character_span(source, 0, 0, true) }.is_some() {
+        return None;
+    }
     // Snapshot the source before borrowing its arena for allocation.
     // Only the prefix we fill is ever passed to the allocator.
     let mut temp = [std::mem::MaybeUninit::<u32>::uninit(); 64];
@@ -1555,9 +1560,17 @@ unsafe fn copy_characters(args: &[usize]) -> Option<usize> {
         return None;
     }
     let (to, from, n) = (to >> 1, from >> 1, count >> 1);
-    let (out, _) = unsafe { character_span(dst, to, n, true)? };
+    let (out, target) = unsafe { character_span(dst, to, n, true)? };
     let (input, layout) = unsafe { character_span(src, from, n, false)? };
-    // Lanes are in memory order on both endian targets. Only full-width
+    if target == LATIN1_STRING_LAYOUT {
+        // Narrowing must use checked character stores in Lisp.
+        if layout != LATIN1_STRING_LAYOUT {
+            return None;
+        }
+        unsafe { std::ptr::copy(input.cast::<u8>().add(from), out.cast::<u8>().add(to), n) };
+        return Some(dst);
+    }
+    // Lanes are in memory order on both endian targets. Equal-width
     // strings can overlap, and ptr::copy has memmove semantics.
     unsafe {
         let out = out.cast::<u32>().add(to);
@@ -1778,6 +1791,16 @@ pub(super) unsafe extern "C" fn install(
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
     // Bounded leaf operations also serve standalone compiled Lisp. They
     // neither allocate conses nor require permission to install code.
+    if mode == 9 {
+        // Packed pool literals still have Lisp element type CHARACTER.
+        if let &[value] = args
+            && let Some((_, crate::abi::LATIN1_STRING_LAYOUT)) =
+                unsafe { character_span(value, 0, 0, true) }
+        {
+            return value;
+        }
+        return exec.nil;
+    }
     if mode == 8 {
         // A concurrent writer could invalidate the table between reads.
         if exec.parallel {
@@ -1967,6 +1990,14 @@ mod tests {
         let mut dest = PackedString::filled(4097, '!').unwrap();
         let d = dest.tagged();
         let copy = |args: [usize; 5]| unsafe { copy_characters(&args) };
+        let base = PackedString::base(9, b'.').unwrap();
+        let b = base.tagged();
+        let literal = PackedString::literal("abé").unwrap();
+        assert_eq!(copy([b, 0, literal.tagged(), 0, 6]), Some(b));
+        assert_eq!(copy([b, 2, b, 0, 6]), Some(b));
+        assert_eq!(copy([b, 0, d, 0, 6]), None);
+        assert_eq!(copy([literal.tagged(), 0, b, 0, 6]), None);
+        assert_eq!(base.text(), "aabé.....");
         for sample in ["abé", "a水λ", "a😀π"] {
             let literal = PackedString::literal(sample).unwrap();
             let s = literal.tagged();

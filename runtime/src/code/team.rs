@@ -1462,7 +1462,7 @@ locked! {
 /// allocation, no object index, no barrier (characters are immediates).
 /// Installing code and the octet copy, which reads the index, stay locked.
 unsafe extern "C" fn locked_install(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
-    if matches!(mode, 4..=6) {
+    if matches!(mode, 4..=6 | 9) {
         return unsafe { super::helpers::install(exec, mode, args, len) };
     }
     let team = unsafe { &*(*exec).team.cast::<Team>() };

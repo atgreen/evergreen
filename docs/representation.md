@@ -84,12 +84,14 @@ from the RW table after the symbol roots. The literal pool lives as long
 as the code window. For strings, bit 31 of the size field marks a
 read-only pool literal. The low 31 bits count logical words, including
 the header and length. The loader rebuilds this flag when it packs the
-pool. Generated strings retain layout 5 with the flag clear in the moving
-heap. ARRAY-ELEMENT-TYPE reports CHARACTER regardless of physical
-width. BASE-CHAR is equivalent to CHARACTER, so every writable base
-string can hold any EGCL character. MAKE-STRING accepts computed
-CHARACTER, BASE-CHAR, STANDARD-CHAR
-and EXTENDED-CHAR designators and upgrades them to CHARACTER.
+pool. Ordinary packed literals have element type CHARACTER at every
+physical width. Their copies can hold any Unicode character.
+
+Writable strings in the moving heap have the flag clear. CHARACTER and
+EXTENDED-CHAR requests use layout 5. BASE-CHAR and STANDARD-CHAR
+requests use layout 6 with one byte per character. The latter report
+BASE-CHAR as their element type and reject character codes above 255.
+Copying, growing or displacing a string preserves its element type.
 See [measured sizes](../bench/layout/strings/README.md) for SBCL
 and HotSpot comparisons.
 
