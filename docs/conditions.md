@@ -96,7 +96,13 @@ and division by zero signal FLOATING-POINT-OVERFLOW,
 FLOATING-POINT-INVALID-OPERATION and DIVISION-BY-ZERO by default.
 For example, 0d0 / 0d0 is invalid, while 1d0 / -0d0 divides by zero.
 Infinity plus a finite value and quiet NaN propagation need no exception.
-Underflow and inexact remain masked. Exact division by zero always signals.
+Underflow and inexact remain masked for ordinary arithmetic. Exact division
+by zero always signals.
+
+For finite arguments, `EXP` and `EXPT` preserve representable subnormal
+results. When a nonzero result rounds to zero they signal
+`FLOATING-POINT-UNDERFLOW`. Invoke `CONTINUE` to use the rounded zero,
+including its sign.
 
 ```lisp
 (let ((saved (egcl-ext:float-traps)))
