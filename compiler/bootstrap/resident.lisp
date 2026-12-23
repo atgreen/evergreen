@@ -130,6 +130,12 @@
         ;; Expose the generic itself, including to callers of FUNCTION.
         (funcall (gethash (mop-symbol s "%INSTALL-CONDITION-CONSTRUCTORS") (session-helpers s))
                  (session-condition-constructors s))
+        ;; The compiler's docstring writer and the runtime generic must
+        ;; see the same registry. Cold cross-compilation keeps its own.
+        (let ((name (standard-name s "DOCUMENTATION")))
+          (setf (world-documentation w) (egcl-prim::library-helper "%DOCUMENTATION-TABLE")
+                (gethash name (session-helpers s)) #'documentation
+                (gethash (library-binding s name) (session-helpers s)) #'documentation))
         (let ((name (standard-name s "COMPILE-FILE")))
           (setf (gethash name (session-helpers s)) #'compile-source
                 (gethash (library-binding s name) (session-helpers s)) #'compile-source))

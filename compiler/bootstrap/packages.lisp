@@ -340,7 +340,7 @@
               (cond
                 ((equal arg "%INSTANCE-LAYOUT")
                  (list (intern arg (world-mop-package w))))
-                ((member arg '("%READ-FUNCTION" "%RESERVE-FUNCTION" "%NATIVE-BODY" "%INSTALL-MACRO-QUERY" "%LIVE-TEAM-P" "%INSTALL-ARITY-SIGNALLER"
+                ((member arg '("%DOCUMENTATION-TABLE" "%READ-FUNCTION" "%RESERVE-FUNCTION" "%NATIVE-BODY" "%INSTALL-MACRO-QUERY" "%LIVE-TEAM-P" "%INSTALL-ARITY-SIGNALLER"
                                "%FINISH-COMPILATION-UNIT" "%ORIGINAL-KEYWORDS-P"
                                "%PACKAGE-SYMBOLS" "%ITERATOR-ENTRIES" "%RECORD-FUNCTION-SOURCES") :test #'equal)
                  (cons (intern arg (world-package-library w)) (cddr form)))

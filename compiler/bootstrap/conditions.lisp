@@ -371,7 +371,7 @@
     (let ((helpers (session-helpers s)))
       (unless (funcall (gethash (standard-name s "FIND-CLASS") helpers) name nil)
         (funcall (gethash (mop-symbol s "%DEFINE-CLASS") helpers)
-                 name parents order nil)))))
+                 name parents (append order (list (standard-name s "STANDARD-OBJECT") t)) nil)))))
 
 (defun register-condition (s form loadp &optional now)
   (destructuring-bind (op name parents slots &rest options) form

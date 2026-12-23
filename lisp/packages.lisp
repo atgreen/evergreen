@@ -438,7 +438,10 @@
 (defun %documentation-key (object kind)
   (cons object (if (and (eq kind t) (functionp object)) 'function kind)))
 
-(defun %documentation (object kind)
+(defun %documentation-table () (%registry-docs *registry*))
+
+(defun %standard-documentation (next object kind)
+  (declare (ignore next))
   (values (gethash (%documentation-key object kind) (%registry-docs *registry*))))
 
 (defun %store-documentation (object kind value)
@@ -1325,25 +1328,42 @@
 
 ;;; Classify the representations available to the cold literal reader.
 #+egcl
+(defun %instance-type (x)
+  ;; A name denotes this class only while FIND-CLASS still maps it
+  ;; to this exact object. Anonymous and detached classes name themselves.
+  (let* ((class (class-of x)) (name (class-name class)))
+    (if (and name (eq class (find-class name nil))) name class)))
+
+#+egcl
 (defun %type-of (x)
   (cond ((null x) 'null)
         ((%path-p x) (if (%path-host x) 'logical-pathname 'pathname))
         ((%stream-type x))
         ((%readtable-p x) 'readtable)
+        ((eq x t) 'boolean)
         ((symbolp x) (if (keywordp x) 'keyword 'symbol))
         ((consp x) 'cons)
-        ((typep x 'fixnum) 'fixnum)
-        ((typep x 'bignum) 'bignum)
+        ;; Preserve membership in both the representation type and
+        ;; the standard numeric types BIT and UNSIGNED-BYTE.
+        ((typep x 'fixnum)
+         (cond ((or (eq x 0) (eq x 1)) 'bit)
+               ((minusp x) 'fixnum)
+               (t (list 'integer 0 most-positive-fixnum))))
+        ((typep x 'bignum)
+         (if (minusp x) 'bignum (list 'integer (list most-positive-fixnum) '*)))
         ((typep x 'ratio) 'ratio)
         ((typep x 'single-float) 'single-float)
         ((typep x 'double-float) 'double-float)
         ((complexp x) 'complex)
-        ((characterp x) 'character)
-        ((functionp x) (class-name (class-of x)))
-        ((typep x 'method) (class-name (class-of x)))
+        ((characterp x)
+         (cond ((standard-char-p x) 'standard-char)
+               ((typep x 'base-char) 'base-char)
+               (t 'extended-char)))
+        ((functionp x) (%instance-type x))
+        ((typep x 'method) (%instance-type x))
         ((stringp x)
          (let ((element (array-element-type x)))
-           (if (and element (eq element 'base-char))
+           (if (eq element 'base-char)
                (list (if (simple-string-p x) 'simple-base-string 'base-string) (array-total-size x))
                (list (if (simple-string-p x) 'simple-array 'array)
                      element (list (array-total-size x))))))
@@ -1357,15 +1377,16 @@
         ((hash-table-p x) 'hash-table)
         ((packagep x) 'package)
         ((random-state-p x) 'random-state)
+        ((typep x 'restart) 'restart)
         ((%thread-type x))
         ;; Standard instances name their class, registered structures
         ;; their most specific type.
         ((%array-p x)
          (list (if (or (adjustable-array-p x) (array-displacement x)) 'array 'simple-array)
                (array-element-type x) (array-dimensions x)))
-        ((%instance-p x) (class-name (class-of x)))
+        ((%instance-p x) (%instance-type x))
         ((%structure-lineage x) (car (%structure-lineage x)))
-        ((typep x 'condition) (class-name (class-of x)))
+        ((typep x 'condition) (%instance-type x))
         (t t)))
 
 ;;; The most specific standard stream class of X, or NIL when X is not
