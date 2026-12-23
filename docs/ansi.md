@@ -8,9 +8,11 @@ specific cases. Passing a chapter does not establish complete conformance.
 
 On 2026-12-23, EGCL passed **21,954 of 21,954 tests** with
 `egcl-ext:*loop-final-index*` set to `:last`. The default setting passed
-**21,950 of 21,954 tests**. Both settings used the same EGCL build
+**21,950 of 21,954 tests**. The regular build
 ([55b24ccf](https://github.com/atgreen/evergreen/commit/55b24ccffcc3cff9363164274dfbb26cdff686bb))
-and the same 21,954 distinct tests from the unmodified suite.
+and the T2 release build
+([083c9ba3](https://github.com/atgreen/evergreen/commit/083c9ba32f5ae005d4010eb22e828ca1071bd8da))
+gave the same results on the unmodified suite.
 
 | Arithmetic `LOOP` setting | Isolated chapters | Combined run | Pass rate |
 |---|---:|---:|---:|
@@ -18,7 +20,11 @@ and the same 21,954 distinct tests from the unmodified suite.
 | `:last` | 21,954 / 21,954 | 21,954 / 21,954 | 100% |
 
 The results were identical with ordinary evaluation, expanded evaluation
-and batch compilation. All 24 chapters completed in each of the 12 runs.
+and batch compilation. All 24 chapters completed in each of the 12 runs
+per build. The release image starts with precompiled T2 definitions.
+Code entered at the REPL starts in T1. The release check calls the
+precompiled `LENGTH` and verifies both slots of the resulting `TYPE-ERROR`
+for an invalid argument.
 The updated suite adds nine numeric `EQUALP` hash-table tests and corrects
 a date guard. All nine new tests pass with both settings.
 
@@ -83,6 +89,10 @@ Use `make test-ansi-combined` to check interactions between chapters.
 It loads `gclload2.lsp` in one process using a single private copy of the
 suite and writes `combined.log`. Definitions and files created by earlier
 chapters can affect later tests, so the two modes can give different results.
+
+To test the T2 release image on Linux x86-64, run `make release` and
+then invoke `python3 tests/ansi.py` directly. This uses the just-built
+`target/release/egcl`. Add `--combined` for a single process.
 
 Pass `--compile` to have the suite compile test functions in batches
 before running them. RT retries individual tests when it cannot compile
