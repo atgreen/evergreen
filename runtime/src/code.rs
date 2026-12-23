@@ -4,6 +4,7 @@
 //! Single-mutator Linux bootstrap code window.
 mod bridge;
 mod clock;
+mod complex;
 mod control;
 mod embedded;
 mod ffi;
@@ -1133,6 +1134,10 @@ unsafe extern "C" fn arithmetic(
         let pair = None;
         let pair = pair.or_else(|| unsafe { Real::decode_pair(l, r) });
         let Some((x, y)) = pair else {
+            if matches!(operation, 0 | 1 | 5) {
+                // SAFETY: as above, both words are live managed values.
+                return unsafe { complex::arithmetic(ctx, objects, l, r, operation) };
+            }
             ctx.pending = if operation == 6 {
                 ctx.type_error
             } else {
@@ -1149,93 +1154,21 @@ unsafe extern "C" fn arithmetic(
                 }
             };
         }
-        // Round once at the wider operand's precision. The boxed double
-        // uses the same noncollecting allocation path as WORDS-DOUBLE.
-        macro_rules! calculate {
-            ($a:expr, $b:expr) => {{
-                let (a, b) = ($a, $b);
-                #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-                {
-                    // EGCL_ENTER already installed masked nearest-even arithmetic.
-                    // Invalid, overflow and division by zero all give nonfinite
-                    // results in this mode. Only those need the checked service
-                    // to reproduce the configured condition or exact NaN bits.
-                    let result = match operation {
-                        0 => a + b,
-                        1 => a - b,
-                        2 => a / b,
-                        _ => a * b,
-                    };
-                    if result.is_finite() {
-                        u64::from(result.to_bits())
-                    } else {
-                        let double = size_of_val(&a) == 8;
-                        match float::calculate(
-                            ctx.fp_traps,
-                            operation,
-                            u64::from(a.to_bits()),
-                            u64::from(b.to_bits()),
-                            double,
-                        ) {
-                            Ok(bits) => bits,
-                            Err(fault) => {
-                                ctx.fp_fault = fault;
-                                ctx.pending = ctx.number_error;
-                                return 0;
-                            }
-                        }
-                    }
+        match real_arithmetic(&x, &y, operation, ctx.fp_traps) {
+            Ok(Real::Double(bits)) => {
+                // While threads run, box privately without the heap lock.
+                if let Some(local) = unsafe { ctx.local_objects.cast::<crate::heap::objects::LocalObjects>().as_mut() } {
+                    let due = local.due();
+                    return allocation_result(ctx, local.double(bits), due);
                 }
-                #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-                {
-                    if operation == 2 && b == 0.0 {
-                        ctx.fp_fault = 4;
-                        ctx.pending = ctx.number_error;
-                        return 0;
-                    }
-                    let result = match operation {
-                        0 => a + b,
-                        1 => a - b,
-                        2 => a / b,
-                        _ => a * b,
-                    };
-                    if !result.is_finite() {
-                        ctx.pending = ctx.number_error;
-                        return 0;
-                    }
-                    result.to_bits()
-                }
-            }};
-        }
-        if matches!(x, Real::Double(_)) || matches!(y, Real::Double(_)) {
-            let bits = calculate!(
-                f64::from_bits(x.widened(true)),
-                f64::from_bits(y.widened(true))
-            );
-            // While threads run, box privately without the heap lock.
-            if let Some(local) = unsafe { ctx.local_objects.cast::<crate::heap::objects::LocalObjects>().as_mut() } {
-                let due = local.due();
-                return allocation_result(ctx, local.double(bits), due);
+                return allocation_result(ctx, objects.double(bits), objects.due());
             }
-            return allocation_result(ctx, objects.double(bits), objects.due());
-        }
-        if matches!(x, Real::Single(_)) || matches!(y, Real::Single(_)) {
-            let bits = calculate!(
-                f32::from_bits(x.widened(false) as u32),
-                f32::from_bits(y.widened(false) as u32)
-            );
-            return ((bits as usize) << 32) | SINGLE_TAG as usize;
-        }
-        // Both operands are already decoded. Reuse their limbs.
-        let (Real::Rational(x), Real::Rational(y)) = (x, y) else {
-            unreachable!()
-        };
-        match operation {
-            0 => Some(x.add(&y)),
-            1 => Some(x.sub(&y)),
-            2 => x.div(&y),
-            5 => Some(x.mul(&y)),
-            _ => unreachable!(),
+            Ok(Real::Single(bits)) => return ((bits as usize) << 32) | SINGLE_TAG as usize,
+            Ok(Real::Rational(value)) => Some(value),
+            Err(fault) => {
+                ctx.fp_fault = fault;
+                None
+            }
         }
     } else {
         unsafe { exact(l) }.and_then(|x| match operation {
@@ -1254,6 +1187,81 @@ unsafe extern "C" fn arithmetic(
             0
         }
     }
+}
+
+// Keep intermediate components unboxed when composing complex results.
+#[inline]
+fn real_arithmetic(x: &Real, y: &Real, operation: usize, traps: u32) -> Result<Real, u32> {
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    let _ = traps;
+    macro_rules! calculate {
+        ($a:expr, $b:expr) => {{
+            let (a, b) = ($a, $b);
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            {
+                // EGCL_ENTER already installed masked nearest-even arithmetic.
+                // Invalid, overflow and division by zero all give nonfinite
+                // results in this mode. Only those need the checked service
+                // to reproduce the configured condition or exact NaN bits.
+                let result = match operation {
+                    0 => a + b,
+                    1 => a - b,
+                    2 => a / b,
+                    _ => a * b,
+                };
+                if result.is_finite() {
+                    u64::from(result.to_bits())
+                } else {
+                    let double = size_of_val(&a) == 8;
+                    float::calculate(
+                        traps,
+                        operation,
+                        u64::from(a.to_bits()),
+                        u64::from(b.to_bits()),
+                        double,
+                    )?
+                }
+            }
+            #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+            {
+                if operation == 2 && b == 0.0 {
+                    return Err(4);
+                }
+                let result = match operation {
+                    0 => a + b,
+                    1 => a - b,
+                    2 => a / b,
+                    _ => a * b,
+                };
+                if !result.is_finite() {
+                    return Err(0);
+                }
+                result.to_bits()
+            }
+        }};
+    }
+    if matches!(x, Real::Double(_)) || matches!(y, Real::Double(_)) {
+        return Ok(Real::Double(calculate!(
+            f64::from_bits(x.widened(true)),
+            f64::from_bits(y.widened(true))
+        )));
+    }
+    if matches!(x, Real::Single(_)) || matches!(y, Real::Single(_)) {
+        return Ok(Real::Single(calculate!(
+            f32::from_bits(x.widened(false) as u32),
+            f32::from_bits(y.widened(false) as u32)
+        ) as u32));
+    }
+    let (Real::Rational(a), Real::Rational(b)) = (x, y) else {
+        unreachable!()
+    };
+    Ok(Real::Rational(match operation {
+        0 => a.add(b),
+        1 => a.sub(b),
+        2 => a.div(b).ok_or(0u32)?,
+        5 => a.mul(b),
+        _ => unreachable!(),
+    }))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
