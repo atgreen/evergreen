@@ -223,7 +223,8 @@
     text))
 
 (defun %string-capitalize (designator &key (start 0) end)
-  (%recase (copy-seq (string designator)) start end :capitalize))
+  (let ((text (string designator)))
+    (%recase (replace (make-string (length text)) text) start end :capitalize)))
 (defun %nstring-upcase (text &key (start 0) end) (%recase text start end :upcase))
 (defun %nstring-downcase (text &key (start 0) end) (%recase text start end :downcase))
 (defun %nstring-capitalize (text &key (start 0) end) (%recase text start end :capitalize))

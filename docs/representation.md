@@ -99,7 +99,8 @@ The standard readtable defaults to `:symbols`. With this setting or
 or `:both` to read Latin-1 literals as SIMPLE-BASE-STRING. A wider
 character keeps the whole string Unicode. COPY-READTABLE preserves
 this preference. COMPILE-FILE preserves the literal's element type
-even when LOAD runs under a different readtable.
+even when LOAD runs under a different readtable. Symbol names use
+BASE-CHAR when they fit in Latin-1, regardless of this preference.
 
 See [measured sizes](../bench/layout/strings/README.md) for SBCL
 and HotSpot comparisons.

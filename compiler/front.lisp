@@ -2942,6 +2942,11 @@ slots. Assign each ID before following any edge, including backedges."
              (let* ((slot (slot-for x))
                     (actuals (if (eq (car x) (standard-name s "FUNCALL"))
                                  (cddr x) (cdr x))))
+               ;; A writer can have a live FDEFINITION without a direct
+               ;; linkage slot. Evaluate #'(SETF name) before the arguments.
+               (when (and (not slot) helper-slot (world-resident (session-world s))
+                          (consp (call-name s x)) (eq (car (call-name s x)) (standard-name s "SETF")))
+                 (return-from named-call (computed-call x vars save)))
                ;; In user code a standard function EGCL does not define yet is
                ;; called through its symbol, so the call signals
                ;; UNDEFINED-FUNCTION when it runs, not when it compiles.

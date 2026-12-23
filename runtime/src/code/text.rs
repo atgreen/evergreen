@@ -124,9 +124,13 @@ pub(super) unsafe extern "C" fn text_op(
         (1, [value, escape]) => {
             let escape = *escape != exec.nil;
             if *value == exec.nil {
-                return super::allocation_result(exec, heap.objects.string("NIL"), heap.objects.due());
+                return super::allocation_result(exec, heap.objects.symbol_name("NIL"), heap.objects.due());
             } else if let Some((name, start)) = state.symbols.get(value) {
-                let word = heap.objects.string(if escape { name } else { &name[*start..] });
+                let word = if escape {
+                    heap.objects.string(name)
+                } else {
+                    heap.objects.symbol_name(&name[*start..])
+                };
                 return super::allocation_result(exec, word, heap.objects.due());
             } else if !escape {
                 // MAKE-SYMBOL and INTERN already own a private name.

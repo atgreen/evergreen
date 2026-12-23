@@ -510,9 +510,16 @@
        (eq (symbol-package object)
            (or (%registry-keyword-package *registry*) (find-package "KEYWORD")))))
 
+;;; The decimal suffix of a gensym never widens its prefix.
+(defun %name-buffer (prefix size)
+  (dotimes (i (length prefix))
+    (unless (typep (char prefix i) 'base-char)
+      (return-from %name-buffer (make-string size))))
+  (egcl-prim:make-base-string size 0))
+
 (defun %copy-name (name)
   (%require (stringp name))
-  (let* ((n (length name)) (result (make-string n)))
+  (let* ((n (length name)) (result (%name-buffer name n)))
     (dotimes (i n) (setf (char result i) (char name i)))
     result))
 
@@ -1287,7 +1294,7 @@
 (defun %gensym-name (prefix number)
   ;; The general decimal printer handles suffixes wider than a fixnum.
   (when (typep number 'bignum)
-    (return-from %gensym-name (format nil "~A~D" prefix number)))
+    (return-from %gensym-name (%copy-name (format nil "~A~D" prefix number))))
   ;; Every nonnegative target fixnum has at most 19 decimal digits.
   ;; Walk from the highest required place to the units, including zeros.
   (let* ((powers #(1 10 100 1000 10000 100000 1000000 10000000 100000000
@@ -1298,7 +1305,7 @@
     (loop while (and (not (eq place 18))
                      (typep (- number (svref powers (1+ place))) '(integer 0 4611686018427387903)))
           do (incf place))
-    (let ((name (make-string (+ at (1+ place)))))
+    (let ((name (%name-buffer prefix (+ at (1+ place)))))
       (dotimes (i at) (setf (char name i) (char prefix i)))
       (loop
         (let ((step (svref powers place)) (digit 0))
