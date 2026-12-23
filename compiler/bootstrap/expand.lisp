@@ -10,6 +10,7 @@
   operator-groups
   world helper-installer function-publisher native-file-p on-action load-initializer function-removal-p seed-definitions source-macros root compile-conditions
   (layouts (make-hash-table))
+  (typed-structures (make-hash-table))
   (layout-order (make-array 8 :adjustable t :fill-pointer 0))
   (place-expanders (make-hash-table))
   (functions (make-hash-table :test #'equal))
@@ -1240,9 +1241,12 @@
        (when (and (or mode (not loadp)) (not (session-helper-installer s)))
          (error "Compile-time DEFSTRUCT execution is not available"))
        (let* ((layouts (session-layouts s))
-              (plan (structure-plan w form layouts))
+              (plan (structure-plan w form layouts (session-typed-structures s)))
               (name (getf plan :name)))
          (when (getf plan :storage)
+           (register-structure-plan s plan t)
+           (when (and loadp (session-native-file-p s))
+             (record-action s (list :layout plan)))
            (dolist (definition (vector-structure-definitions w plan))
              (install-definition s definition mode loadp))
            (return-from process-top-level-form name))
