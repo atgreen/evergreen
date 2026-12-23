@@ -2085,29 +2085,32 @@
 
 ;; The fallthrough proves N < 0, so N + 100 fits. Exercise disp32 and
 ;; reject the same shortcut if the constant is live or overflow possible.
-;; These shortcuts start from an argument home, so keep arguments there.
-(flet ((offset-machine (amount live)
-         (let* ((*register-call-arguments* nil)
+;; Test both the skipped home store and a register argument.
+(flet ((offset-machine (amount live registers)
+         (let* ((*register-call-arguments* registers)
                 (ops `((1 :constant 1 0) (2 :branch-real-ge 0 1 done)
                        (3 :constant 1 ,amount) (4 :add 2 0 1) (5 :call 3 0 2)
                        (6 :return 3 ,@(when live '(1))) (7 :label done) (8 :return 0)))
                 (m (build-assigned-machine (test-core 1 4 ops) 1 1 :guard-fixnums t))
                 (schedule (schedule-assignment m))
-                (forwards (x64-call-forwards m schedule ops '(5)))
-                (offsets (x64-argument-offsets m schedule ops forwards)))
-           (assert (gethash 5 forwards))
+                (candidates (make-hash-table))
+                (forwards (x64-call-forwards m schedule ops '(5) candidates))
+                (offsets (x64-argument-offsets m schedule ops candidates)))
+           (assert (eq registers (null (gethash 5 forwards))))
            (if (and (= amount 100) (not live))
                (progn
                  (assert (= 200 (second (gethash 5 offsets))))
-                 (egcl.abi::save-test "OFFSET-T1" 1 1 1 4 ops)
-                 (with-open-file (out (merge-pathnames "OFFSET-T2" (pathname (second sb-ext:*posix-argv*)))
+                 (unless registers (egcl.abi::save-test "OFFSET-T1" 1 1 1 4 ops))
+                 (with-open-file (out (merge-pathnames (if registers "OFFSET-REG-T2" "OFFSET-T2")
+                                                       (pathname (second sb-ext:*posix-argv*)))
                                       :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
                    (write-sequence (emit-assigned-x64 m :self-sites '(5)) out)))
                (assert (zerop (hash-table-count offsets)))))))
-  (offset-machine 100 nil)
-  (offset-machine 100 t)
-  (offset-machine -1 nil)
-  (offset-machine (ash 1 30) nil))
+  (dolist (registers '(nil t))
+    (offset-machine 100 nil registers)
+    (offset-machine 100 t registers)
+    (offset-machine -1 nil registers)
+    (offset-machine (ash 1 30) nil registers)))
 
 ;; Use two additions so only the second operation can overflow for
 ;; MAX-1 and 1. Both operands still have to be recoverable at that PC.

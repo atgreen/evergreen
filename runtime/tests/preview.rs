@@ -269,7 +269,16 @@ fn automatic_arithmetic_promotion() {
             0
         };
         assert_eq!(log.matches("  lea rdi,[").count(), calls, "{log}");
-        assert!(!log.contains("  mov rdi,rax"), "{log}");
+        // A generic arithmetic helper returns in RAX on a cold miss.
+        // Successful recursive calls must stage their argument directly.
+        let body = if tier == "auto-generic" {
+            let (body, _) = log.split_once("  stc").expect("transfer epilogue");
+            assert!(body.contains("  sub rdi,rdx"), "{log}");
+            body
+        } else {
+            &log
+        };
+        assert!(!body.contains("  mov rdi,rax"), "{log}");
         assert_eq!(log.matches("-> +0006").count(), calls, "{log}");
         // Only the frameless entry proves the fixnum outcome here.
         assert_eq!(log.contains("  cmp rsi,rdx"), framed, "{log}");
