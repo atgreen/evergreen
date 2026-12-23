@@ -164,6 +164,7 @@
         (%md-set-aref array value i j))))
 
 (defun %md-total-size (array)
+  (%check-array array)
   (if (%array-p array) (length (%md-storage array)) (array-total-size array)))
 
 (defun %md-row-major-aref (array index)
@@ -237,6 +238,31 @@
       (error 'type-error :datum array :expected-type '(array bit)))
     storage))
 
+(defun %simple-bit-storage (array)
+  (let ((storage (%bit-storage array)))
+    (unless (and (simple-bit-vector-p storage)
+                 (or (not (%array-p array)) (not (%md-adjustable array))))
+      (error 'type-error :datum array :expected-type '(simple-array bit)))
+    storage))
+
+(defun %bit-index (array i supplied more)
+  ;; Keep the usual vector access free of subscript list allocation.
+  (if (%array-p array)
+      (%md-index array (if supplied (cons i more) nil))
+      (progn (%require (and supplied (null more))) i)))
+
+(defun %bit (array &optional (i nil supplied) &rest more)
+  (aref (%bit-storage array) (%bit-index array i supplied more)))
+
+(defun %sbit (array &optional (i nil supplied) &rest more)
+  (aref (%simple-bit-storage array) (%bit-index array i supplied more)))
+
+(defun %set-bit (value array &optional (i nil supplied) &rest more)
+  (setf (aref (%bit-storage array) (%bit-index array i supplied more)) value))
+
+(defun %set-sbit (value array &optional (i nil supplied) &rest more)
+  (setf (aref (%simple-bit-storage array) (%bit-index array i supplied more)) value))
+
 (defun %matching-bit-storage (array model)
   (let ((storage (%bit-storage array)))
     (%require (if (%array-p model)
@@ -299,9 +325,9 @@
                    dimensions))
          (type (if type-p element-type (%array-element-type array)))
          (adjustable (%adjustable-array-p array))
-         (fill (cond ((not fill-p) (if (%array-has-fill-pointer-p array)
-                                       (let ((f (fill-pointer array))) (if (%below size f) size f))
-                                       nil))
+         (fill (cond ((null fill-pointer)
+                      (when (%array-has-fill-pointer-p array)
+                        (let ((f (fill-pointer array))) (if (%below size f) size f))))
                      ((eq fill-pointer t) size)
                      (t fill-pointer))))
     (%require (typep size '(integer 0 4294967293)))

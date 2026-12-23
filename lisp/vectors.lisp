@@ -51,22 +51,6 @@
           (setf (cdr last) cell last cell list (cdr list)))))
     (cdr head)))
 
-(defun %bit (v i)
-  (%require (bit-vector-p v))
-  (aref v i))
-
-(defun %sbit (v i)
-  (%require (simple-bit-vector-p v))
-  (aref v i))
-
-(defun %set-bit (v i value)
-  (%require (bit-vector-p v))
-  (setf (aref v i) value))
-
-(defun %set-sbit (v i value)
-  (%require (simple-bit-vector-p v))
-  (setf (aref v i) value))
-
 (defun %checked-fill (capacity fill)
   (%require (typep fill '(integer 0 4294967293)))
   (%require (typep (- capacity fill) '(integer 0 4294967293)))
@@ -253,7 +237,9 @@
         (t (array-total-size v) nil)))
 
 (defun %fill-pointer (v)
-  (%require (%vector-fill v)))
+  (unless (%array-has-fill-pointer-p v)
+    (error 'type-error :datum v :expected-type '(and vector (satisfies array-has-fill-pointer-p))))
+  (%vector-fill v))
 
 (defun %set-fill (v fill)
   (%fill-pointer v)
