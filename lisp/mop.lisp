@@ -195,13 +195,12 @@
     (when lambda-list (%note-generic-lambda-list name lambda-list)))
   ;; Linked rows have function names and no host method objects.
   ;; Materialize each target method once so FIND-METHOD has stable identity.
-  (when (car state)
-    (setf (car state)
-          (mapcar (lambda (row)
-                    (if (fifth row) row
-                        (append row (list (%method-object (first row) (second row)
-                                                         (third row) (fourth row))))))
-                  (car state))))
+  ;; Keep the list identity used by the standard dispatch guards.
+  (loop for cell on (car state) for row = (car cell)
+        unless (fifth row) do
+          (setf (car cell)
+                (append row (list (%method-object (first row) (second row)
+                                                  (third row) (fourth row))))))
   (setf (gethash fn *generic-states*) state)
   fn)
 
@@ -560,14 +559,37 @@
     (%invoke-chain 'reinitialize-instance (car state) (cdr state) sorted
                    (%select sorted :around) t actual)))
 
+(defun %standard-class-name (next class)
+  (declare (ignore next))
+  (%meta-name class))
+
+(declaim (special *condition-constructors*))
+
+(defun %install-condition-constructors (table)
+  (setf *condition-constructors* table))
+
+(defun %create-instance (meta args)
+  (if (%class-member-p 'condition (%meta-precedence meta))
+      (let* ((name (%meta-name meta))
+             (table (%read-cell '*condition-constructors* nil))
+             (ctor (and table (gethash name table))))
+        (if ctor (apply ctor args) (apply #'make-condition name args)))
+      (%make-standard-instance meta args)))
+
+(defun %make-instance-by-name (next name &rest args)
+  (declare (ignore next))
+  ;; Redispatch on the class so methods on its metaclass can participate.
+  (apply #'make-instance (find-class name) args))
+
+(defun %make-instance-by-class (next class &rest args)
+  (declare (ignore next))
+  (%create-instance class args))
+
 (defun %make-instance (class &rest args)
-  ;; Validate before any user methods or instance initforms run. Use the
-  ;; same applicable methods for validation and standard combination.
-  (let ((meta (if (%meta-p class) class (find-class class))))
-    ;; A condition class makes a condition (MAKE-CONDITION's initargs).
-    (when (%class-member-p 'condition (%meta-precedence meta))
-      (return-from %make-instance (apply #'make-condition (%meta-name meta) args)))
-    (%make-standard-instance meta args)))
+  (multiple-value-bind (state standard) (%creation-state)
+    (if (and standard (eq (car state) standard) (or (symbolp class) (%meta-p class)))
+        (%create-instance (if (%meta-p class) class (find-class class)) args)
+        (%dispatch 'make-instance state (cons class args) nil))))
 
 ;;; Advanced by every class definition or redefinition, which can change
 ;;; any class's slots, defaults or precedence.

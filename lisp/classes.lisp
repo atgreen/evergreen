@@ -133,7 +133,13 @@
         #+egcl
         ((%structure-lineage object) (not (null (member name (%structure-lineage object)))))))
 
-(defun %class-name (class) (%meta-name class))
+(defun %class-name (class)
+  #-egcl (%meta-name class)
+  #+egcl
+  (multiple-value-bind (state standard) (%class-name-state)
+    (if (and standard (eq (car state) standard) (%meta-p class))
+        (%meta-name class)
+        (%dispatch 'class-name state (list class) nil))))
 
 (defun %lookup-class (table name errorp)
   (or (gethash name table) (when errorp (error "No class named ~S" name))))
