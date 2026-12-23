@@ -36,6 +36,10 @@ def run(egcl, source, logs, chapter):
         # The suite writes compiled files and test data under its own tree.
         with tarfile.open(fileobj=io.BytesIO(source)) as archive:
             archive.extractall(work, filter="data")
+        if chapter == "streams":
+            # The combined run gets this directory from the preceding
+            # ENSURE-DIRECTORIES-EXIST.8 test in the files chapter.
+            Path(work, "sandbox", "scratch").mkdir(parents=True, exist_ok=True)
         try:
             result = subprocess.run(command, cwd=work, stdout=log,
                                     stderr=subprocess.STDOUT, timeout=900 if combined else 240)

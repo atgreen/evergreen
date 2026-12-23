@@ -1619,14 +1619,15 @@
 
 ;; Native output transfers are synchronous and flush before returning.
 ;; Resolve each destination so closed and rebound streams still signal.
-(defun %finish-output (&optional stream (operation :finish-output))
+(defun %flush-output (stream operation)
   (let ((out (%stream-endpoint (if (eq stream t) *terminal-io* (or stream *standard-output*)) nil)))
     (cond ((%broadcast-stream-p out)
-           (dolist (child (%broadcast-stream-streams out)) (%finish-output child operation)))
+           (dolist (child (%broadcast-stream-streams out)) (%flush-output child operation)))
           ((%gray-stream-p out) (%gray operation out))))
   nil)
 
-(defun %force-output (&optional stream) (%finish-output stream :force-output))
+(defun %finish-output (&optional stream) (%flush-output stream :finish-output))
+(defun %force-output (&optional stream) (%flush-output stream :force-output))
 
 (defstruct (%readtable (:constructor %new-readtable ()) (:copier nil))
   (mode :upcase)

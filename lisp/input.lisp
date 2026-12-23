@@ -67,11 +67,15 @@
   (when (%gray-stream-p stream)
     (return-from %file-position
       (if position (%gray :file-position stream position) (%gray :file-position stream))))
-  ;; Composite streams have no position of their own.
-  (when (and (not (%input-p stream))
-             (let ((type (type-of stream)))
-               (or (eq type 'echo-stream) (eq type 'concatenated-stream) (eq type 'two-way-stream))))
-    (return-from %file-position nil))
+  (unless (%input-p stream)
+    (case (type-of stream)
+      (broadcast-stream
+       (let ((last (car (last (broadcast-stream-streams stream)))))
+         (return-from %file-position (if last (%file-position last position) (if position t 0)))))
+      (synonym-stream
+       (return-from %file-position (%file-position (symbol-value (synonym-stream-symbol stream)) position)))
+      ((string-stream echo-stream concatenated-stream two-way-stream)
+       (return-from %file-position nil))))
   (%check-open stream)
   (when (%input-standard stream) (return-from %file-position nil))
   (let ((source (%input-source stream)) (width (abs (or (%input-binary stream) 1))))
@@ -352,7 +356,10 @@
                when (subtypep type (list 'signed-byte (* width 8))) return (- width)))))
 
 (defun %open (file &key (direction :input) (element-type :default)
-                   (external-format :default) (if-exists :error)
+                   (external-format :default)
+                   (if-exists (if (and (member direction '(:output :io))
+                                       (eq (pathname-version file) :newest))
+                                  :new-version :error))
                    (if-does-not-exist
                      (cond ((eq direction :probe) nil)
                            ((or (eq direction :input) (member if-exists '(:append :overwrite))) :error)
@@ -516,7 +523,10 @@
   (let* ((n (length seq)) (limit (or end n)) (i start)
          (octets (and (%input-p stream) (%input-binary stream)))
          (tail nil))
-    (%require (and (integerp start) (integerp limit) (<= 0 start) (<= start limit) (<= limit n)))
+    (unless (and (integerp start) (<= 0 start) (<= start n))
+      (error 'type-error :datum start :expected-type (list 'integer 0 n)))
+    (unless (and (integerp limit) (<= start limit) (<= limit n))
+      (error 'type-error :datum limit :expected-type (list 'integer start n)))
     (when (and (not (%input-p stream)) (%echo-p stream))
       (loop while (< i limit) do
         (let ((x (%read-char stream nil)))
@@ -621,14 +631,23 @@
     nil))
 
 (defun %file-length (stream)
-  (let ((in (%input-endpoint stream)))
-    (%require (and (%input-p in) (integerp (%input-source in))))
-    (let* ((source (%input-source in)) (here (%seek-input source))
-           (end (%seek-input source -1)))
-      (%seek-input source here)
-      (and end (values (floor end (abs (or (%input-binary in) 1))))))))
+  (unless (%input-p stream)
+    (case (type-of stream)
+      (broadcast-stream
+       (let ((last (car (last (broadcast-stream-streams stream)))))
+         (return-from %file-length (if last (%file-length last) 0))))
+      (synonym-stream
+       (return-from %file-length (%file-length (symbol-value (synonym-stream-symbol stream)))))))
+  (unless (and (%input-p stream) (integerp (%input-source stream)))
+    (error 'type-error :datum stream :expected-type 'file-stream))
+  (%check-open stream)
+  (let* ((source (%input-source stream)) (here (%seek-input source))
+         (end (%seek-input source -1)))
+    (%seek-input source here)
+    (and end (values (floor end (abs (or (%input-binary stream) 1)))))))
 
 (defun %stream-element-type (stream)
+  (unless (streamp stream) (error 'type-error :datum stream :expected-type 'stream))
   (when (%gray-stream-p stream)
     (return-from %stream-element-type (%gray :element-type stream)))
   (let ((width (and (%input-p stream) (%input-binary stream))))
@@ -638,6 +657,7 @@
           (t (list (if (minusp width) 'signed-byte 'unsigned-byte) (* 8 (abs width)))))))
 
 (defun %interactive-stream-p (stream)
+  (unless (streamp stream) (error 'type-error :datum stream :expected-type 'stream))
   (let ((in (if (%input-p stream) stream nil)))
     ;; Standard input is interactive only when it is a terminal.
     (and (%input-p in) (%input-standard in) (%tty-input) t)))
@@ -662,7 +682,9 @@
 
 ;;; Files are UTF-8 without a byte order mark.
 (defun %file-string-length (stream object)
-  (declare (ignore stream))
+  (when (eq (type-of stream) 'broadcast-stream)
+    (let ((last (car (last (broadcast-stream-streams stream)))))
+      (return-from %file-string-length (if last (%file-string-length last object) 1))))
   (if (characterp object)
       (%utf-8-length object)
       (let ((n 0))
@@ -670,5 +692,7 @@
           (setf n (+ n (%utf-8-length (char object i))))))))
 
 (defun %stream-external-format (stream)
-  (declare (ignore stream))
+  (when (eq (type-of stream) 'broadcast-stream)
+    (let ((last (car (last (broadcast-stream-streams stream)))))
+      (return-from %stream-external-format (if last (%stream-external-format last) :default))))
   :utf-8)
