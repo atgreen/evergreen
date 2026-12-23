@@ -217,7 +217,7 @@
     (when table (gethash fn table))))
 
 (defun %method-object (qualifier body specs signature)
-  (%new-instance (find-class 'standard-method) (vector qualifier body specs signature)))
+  (%new-instance (find-class 'standard-method) (vector qualifier body specs signature nil)))
 
 (defun %method-qualifiers (method)
   (unless (%class-instance-p method 'standard-method)
@@ -289,7 +289,8 @@
                         '(standard-class)
                         '(egcl-ext:funcallable-standard-class standard-class class standard-object t) nil)
         ;; The AMOP metaobject classes the MOP readers return instances of.
-        (dolist (row '((egcl-mop:metaobject standard-object)
+        (dolist (row '((egcl-mop:forward-referenced-class class)
+                       (egcl-mop:metaobject standard-object)
                        (egcl-mop:specializer egcl-mop:metaobject)
                        (egcl-mop:eql-specializer egcl-mop:specializer)
                        (egcl-mop:slot-definition egcl-mop:metaobject)
@@ -375,7 +376,7 @@
 (defun %forward-class (table name)
   (or (gethash name table)
       (let ((class (%new-meta name)))
-        (setf (%meta-metaclass class) (%lookup-class table 'standard-class t)
+        (setf (%meta-metaclass class) (%lookup-class table 'egcl-mop:forward-referenced-class t)
               (%meta-pending class) t
               (gethash name table) class))))
 
@@ -1943,7 +1944,7 @@
   (setf *effective-methods* nil)
   name)
 
-(defun %find-method-combination (name)
+(defun %method-combination-expander (name)
   (let ((table (%read-cell '*method-combinations* nil)))
     (or (and table (gethash name table))
         (when (member name '(+ and append list max min nconc or progn))
@@ -2064,7 +2065,7 @@
 
 (defun %effective-method (name state sorted)
   (let* ((combination (fourth (car (cdr state))))
-         (function (%find-method-combination (second combination)))
+         (function (%method-combination-expander (second combination)))
          (generic (and (fboundp name) (fdefinition name)))
          (form (funcall function generic (mapcar #'%row-method sorted) (cddr combination)))
          (fns-cell (list nil))

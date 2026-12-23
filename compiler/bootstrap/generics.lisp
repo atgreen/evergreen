@@ -55,8 +55,10 @@
 
 ;; A generic using APPEND has a fourth signature field, its method order.
 ;; It travels with the signature through cold images and native FASLs.
-;; Signature = (optional-count tail-kind keyword-names [order]). Default forms,
-;; supplied-p variables and auxiliary bindings belong to individual methods.
+;; Signature = (optional-count tail-kind keyword-names [order [metadata]]).
+;; A fifth field carries MOP metadata through the same paths: declarations
+;; on a generic, or the unspecialized lambda list on a method. Dispatch
+;; and congruence checks do not inspect this field.
 (defun generic-signature (tail)
   (let ((optional 0) (kind nil) (keys nil))
     (when (eq (car tail) '&optional)
@@ -80,6 +82,11 @@
         (setf kind :allow)))
     (when (and tail (not (eq (car tail) '&aux))) (error "Invalid method parameters"))
     (list optional kind (nreverse keys))))
+
+(defun signature-with-metadata (signature data)
+  (if data
+      (list (first signature) (second signature) (third signature) (fourth signature) data)
+      signature))
 
 (defun check-method-signature (name generic method)
   (unless (and (= (first generic) (first method))
@@ -505,6 +512,7 @@ environment to lose. NIL for any other method."
                          (append (ldiff extra aux) '(&allow-other-keys) aux))
                        extra))
          (args (loop for p in parameters collect (if (consp p) (first p) p)))
+         (signature (signature-with-metadata signature (append args extra)))
          (plan (ensure-generic-plan s name args signature nil early))
          (specs (progn
                   (unless (or (generic-plan-lambda-list plan) (standard-generic-name-p s name))
@@ -597,7 +605,7 @@ environment to lose. NIL for any other method."
       (let ((decls (loop while (and (consp (car tail)) (eq (caar tail) 'declare))
                          collect (pop tail))))
         `(,(intern "ADD-NESTED-METHOD" (lookup-package (session-world s) "EGCL.XC"))
-          ',name ',qualifier ',specs ',signature
+          ',name ',qualifier ',specs ',(signature-with-metadata signature (append args extra))
           (lambda (,next ,@args ,@bindings)
             (declare (ignorable ,next))
             ,@decls
@@ -632,7 +640,9 @@ environment to lose. NIL for any other method."
                 (or (= (length option) 2)
                     (and (= (length option) 3)
                          (member (third option) '(:most-specific-first :most-specific-last)))))
-           (append signature (list (or (third option) :most-specific-first))))
+           ;; APPEND defaults to most-specific-first, but the MOP distinguishes
+           ;; no options from an explicit :MOST-SPECIFIC-FIRST.
+           (append signature (list (or (third option) :append))))
           ((and (second option) (symbolp (second option)))
            (append signature (list (list* :combination (second option) (cddr option)))))
           (t (error "Unsupported generic option ~S" option)))))
@@ -643,6 +653,9 @@ environment to lose. NIL for any other method."
     (let* ((args (required-parameters parameters))
            (signature (combination-signature (generic-signature (nthcdr (length args) parameters))
                                              options))
+           (signature (signature-with-metadata
+                       signature (loop for option in options when (eq (car option) 'declare)
+                                         append (cdr option))))
            (plan (ensure-generic-plan s name args signature t early))
            (order (or (cdr (assoc :argument-precedence-order options)) args)))
       (unless (and (every #'symbolp args) (= (length args) (length (remove-duplicates args)))
@@ -900,7 +913,7 @@ environment to lose. NIL for any other method."
                (unless (eq key :writer) (push value readers))
                (unless (eq key :reader)
                  (push (if (eq key :writer) value (list (standard-name s "SETF") value)) writers))
-               (let ((object (gensym)) (arg (gensym))
+               (let ((object (make-symbol "OBJECT")) (arg (make-symbol "VALUE"))
                      (read (standard-name s "SLOT-VALUE")) (store (standard-name s "SETF")))
                  (unless (eq key :writer)
                    (push (list value `(((,object ,name)) (,read ,object ',field)) field) methods))
