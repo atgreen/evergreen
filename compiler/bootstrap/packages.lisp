@@ -169,6 +169,10 @@
   (cons object (if (and (eq kind t) (functionp object)) 'function kind)))
 
 (defun store-target-documentation (w object kind value)
+  #+egcl
+  (when (and (world-resident w) (eq kind 'function))
+    (return-from store-target-documentation
+      (egcl-prim::library-helper "%STORE-DOCUMENTATION" object kind value)))
   (check-type value (or string null))
   (let ((key (target-documentation-key object kind)))
     (if value (setf (gethash key (world-documentation w)) value)
@@ -351,7 +355,7 @@
                 ((equal arg "%INSTANCE-LAYOUT")
                  (list (intern arg (world-mop-package w))))
                 ((member arg '("%DOCUMENTATION-TABLE" "%READ-FUNCTION" "%RESERVE-FUNCTION" "%NATIVE-BODY" "%INSTALL-MACRO-QUERY" "%LIVE-TEAM-P" "%INSTALL-ARITY-SIGNALLER"
-                               "%FINISH-COMPILATION-UNIT" "%ORIGINAL-KEYWORDS-P"
+                               "%FINISH-COMPILATION-UNIT" "%ORIGINAL-KEYWORDS-P" "%STORE-DOCUMENTATION"
                                "%PACKAGE-SYMBOLS" "%ITERATOR-ENTRIES" "%RECORD-FUNCTION-SOURCES") :test #'equal)
                  (cons (intern arg (world-package-library w)) (cddr form)))
                 ((member arg '("%OWNED-STORAGE" "%APPEND-OCTETS") :test #'equal)

@@ -564,7 +564,7 @@
   (let ((rest body))
     (loop while (and (consp (car rest)) (eq (caar rest) 'declare)) do (pop rest))
     (if (and (stringp (car rest)) (cdr rest))
-        (append (ldiff body rest) (cdr rest))
+        (values (append (ldiff body rest) (cdr rest)) (car rest))
         body)))
 
 ;; DEFTYPE defaults an unsupplied &OPTIONAL or &KEY parameter to * rather
@@ -674,16 +674,19 @@
   (when (session-function-publisher s) (set name value))
   (setf (gethash name (session-constants s)) value))
 
-(defun document-variable (s name doc now loadp)
+(defun document-definition (s name kind doc now loadp)
   ;; Publish with the binding. A COMPILE-FILE action must wait for LOAD.
   (when doc
-    (let* ((w (session-world s)) (kind (standard-name s "VARIABLE")))
+    (let ((w (session-world s)))
       (when now (store-target-documentation w name kind doc))
       (when (and loadp (world-resident w))
         (record-action s
           (list :initialize
                 `(,(intern "%STORE-DOCUMENTATION" (world-package-library w)) ',name ',kind ,doc))))))
   name)
+
+(defun document-variable (s name doc now loadp)
+  (document-definition s name (standard-name s "VARIABLE") doc now loadp))
 
 ;; A guarded definition publishes only when its enclosing branch runs.
 #+egcl
@@ -777,6 +780,8 @@
                                         (consp name))
                                   (1+ (length (session-actions s)))))))
     (when loadp (record-action s form))
+    (when (and (eq op (standard-name s "DEFUN")) (world-resident (session-world s)))
+      (document-definition s name 'function (nth-value 1 (definition-body (rest tail))) now loadp))
     (when (eq op (standard-name s "DEFCONSTANT"))
       (document-variable s name (second tail) now loadp))))
 

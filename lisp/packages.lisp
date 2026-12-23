@@ -389,7 +389,9 @@
 
 (defstruct (%registry (:constructor %new-registry (names home-index packages docs pending)) (:copier nil))
   names home-index packages docs pending macro-query standard-macros adopted-keyword-p
-  keyword-package keyword-edited-p)
+  keyword-package keyword-edited-p
+  ;; Replacing a definition must not pin the old closure.
+  (function-docs (make-hash-table :test 'eq :weakness :key :synchronized t)))
 
 ;; A fresh script needs package identities immediately. Retain the immutable
 ;; descriptor lists until a lookup or mutation needs the corresponding index.
@@ -481,25 +483,32 @@
         (setf (%registry-keyword-package registry) (gethash "KEYWORD" table))
         registry))))
 
-;;; Evergreen lib/boot.lisp uses one EQUAL table for all documentation
-;;; kinds. Scope it to this registry and release keys on removal.
+;;; A function and its current name share documentation. Retaining an
+;;; old function across redefinition preserves its own documentation.
 (defun %documentation-key (object kind)
-  (cons object (if (and (eq kind t) (functionp object)) 'function kind)))
+  (let ((fn (cond ((and (functionp object) (or (eq kind t) (eq kind 'function))) object)
+                  ((and (eq kind 'function) (symbolp object)) (%read-function object nil))
+                  ((and (eq kind 'function) (consp object) (eq (car object) 'setf)
+                        (consp (cdr object)) (symbolp (second object)) (null (cddr object)))
+                   (%read-function (second object) t)))))
+    (if fn (values fn (%registry-function-docs *registry*))
+        (values (cons object kind) (%registry-docs *registry*)))))
 
 (defun %documentation-table () (%registry-docs *registry*))
 
 (defun %standard-documentation (next object kind)
   (declare (ignore next))
-  (values (gethash (%documentation-key object kind) (%registry-docs *registry*))))
+  (multiple-value-bind (key docs) (%documentation-key object kind)
+    (values (gethash key docs))))
 
 (defun %store-documentation (object kind value)
   (unless (or (null value) (stringp value))
     (error 'type-error :datum value :expected-type '(or string null)))
-  (let ((key (%documentation-key object kind)) (docs (%registry-docs *registry*)))
+  (multiple-value-bind (key docs) (%documentation-key object kind)
     (if value (setf (gethash key docs) value) (remhash key docs)))
   value)
 
-;;; Every docstring lives in the registry's table, or in the sixth field
+;;; Every docstring lives in the registry's tables, or in the sixth field
 ;;; of a package descriptor that no lookup has materialized yet. Saving
 ;;; discards this process, so clearing them in place is safe.
 (defun %strip-docstrings ()
@@ -507,6 +516,7 @@
     (%call-with-registry-lock
      (lambda ()
        (clrhash (%registry-docs registry))
+       (clrhash (%registry-function-docs registry))
        (let ((pending (%registry-pending registry)))
          (maphash (lambda (name row)
                     (when (sixth row)

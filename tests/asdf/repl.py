@@ -250,12 +250,15 @@ with tempfile.TemporaryDirectory() as directory:
 (defvar *doc-var* 1 "var")
 (defparameter *doc-param* 2 "param")
 (defconstant +doc-constant+ 3 "constant")
+(defun doc-file-function () "file" 42)
 """)
     assert run("""(progn (compile-file "docs.lisp" :verbose nil)
                           (documentation '*doc-var* 'variable))
+(documentation 'doc-file-function 'function)
 (load "docs.fasl")
 (mapcar (lambda (s) (documentation s 'variable)) '(*doc-var* *doc-param* +doc-constant+))
-""") == ["NIL", "T", '("var" "param" "constant")']
+(list (documentation 'doc-file-function 'function) (documentation #'doc-file-function t))
+""") == ["NIL", "NIL", "T", '("var" "param" "constant")', '("file" "file")']
 
     # ASDF embeds live class objects in generated DEFSYSTEM forms.
     assert run("""(let* ((class (find-class 'standard-object))

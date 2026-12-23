@@ -593,10 +593,14 @@
              ;; missing, so the violation is an error only when reached.
              (when (locked-name-p s name)
                (return-from lower-local-call (package-lock-violation-form s name "Defining")))
-             `(,(intern "%PUBLISH-FUNCTION" (world-package-library (session-world s)))
-               ',name
-               (function (lambda ,parameters
-                           ,@(named-function-body name body (standard-name s "BLOCK")))))))
+             (let* ((pkg (world-package-library (session-world s)))
+                    (doc (nth-value 1 (definition-body body)))
+                    (publish `(,(intern "%PUBLISH-FUNCTION" pkg) ',name
+                                (function (lambda ,parameters
+                                            ,@(named-function-body name body (standard-name s "BLOCK")))))))
+               (if doc
+                   `(progn ,publish (,(intern "%STORE-DOCUMENTATION" pkg) ',name 'function ,doc) ',name)
+                   publish))))
           ((or (eq op (standard-name s "LABELS")) (eq op (standard-name s "FLET")))
            ;; As in SBCL, the form compiles to an error when it binds a
            ;; COMMON-LISP function name (CLHS 11.1.2.1.2 item 2). Also as
