@@ -1,5 +1,47 @@
 # SORT and T2 spill traffic (OPTGOAL.md)
 
+## Million-fixnum SORT, 22 December 2026
+
+EGCL won all [ten fresh-process pairs](fixnum-sort.tsv) on a shared
+Intel Core Ultra 7 255H running Linux x86-64. Median times were
+**75.14 ms for EGCL and 356.62 ms for SBCL 2.6.11**. The median of
+the paired speedups was 4.74× (95% percentile bootstrap interval
+4.57–4.80×, 20,000 resamples of whole pairs).
+
+Each pair used the default EGCL bundle with automatic T2 and the
+standard SBCL settings from [run.py](../apps/run.py), pinned to CPU 3.
+Alternate which implementation runs first. Warm each fresh process
+with 12 requests, then time one complete [request](../apps/workloads/sort/run.lisp).
+It generates a million fixnums, sorts the simple vector with `#'<`,
+checks every adjacent pair and verifies the two endpoints.
+
+The original merge and numeric predicate both ran in T1. The new
+library path validates the vector before writing, then scatters four
+varying bytes in four stable passes on this input. It reuses the input
+as one buffer. The compiler retains bounded bitwise vector loops for
+automatic promotion. Both radix helpers reached T2, with no measured
+deoptimizations. In 56 alternating pairs across four process groups,
+promotion saved a further 7% over the radix change alone.
+
+Separate [scoreboard](../apps/scoreboard.py) runs on CPU 3 used seven
+timing trials and seven main-thread counter trials per implementation.
+Times vary with load. One out-of-order perf event occurred in the
+separate EGCL instruction profile.
+
+| Build | Median ms | Instructions | Branch misses | Allocated bytes |
+|---|---:|---:|---:|---:|
+| EGCL `aed811c2` | 341.85 | 4,321,920,440 | 9,493,266 | 24,000,064 |
+| EGCL with radix and automatic T2 | 59.91 | 972,416,447 | 18,915 | 16,002,096 |
+| SBCL paired with the new build | 337.59 | 2,584,504,187 | 10,623,368 | 8,000,016 |
+
+At 100,000 elements, the mixed microbenchmark initially showed slower
+list and keyed cases. Isolating each operation on CPU 4 for 26 alternating
+pairs gave new/old median time ratios of 0.99 for random lists, 0.98 for
+sorted lists and 0.99 for keyed vectors. Those paths still use the merge.
+The random fixnum vector ratio was 0.15.
+
+## Earlier results
+
 Results for the OPTGOAL.md series: #1591, #1595, #1601, #1602, #1603.
 All runs were on one shared Linux x86-64 host. Micro benchmarks were
 pinned to CPU 3. Other platforms were not measured.
