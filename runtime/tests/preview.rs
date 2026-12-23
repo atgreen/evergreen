@@ -2641,9 +2641,9 @@ fn symbol_designators() {
             ),
             ("arithmetic", Ok("0\n-7\n36\n35\n(42)\n7\n")),
             ("non-function", Err("type error")),
-            ("unknown", Err("undefined function")),
-            ("nil-target", Err("undefined function")),
-            ("wrong-count", Err("wrong argument count")),
+            ("unknown", Err("UNDEFINED-FUNCTION: Undefined function MISSING")),
+            ("nil-target", Err("UNDEFINED-FUNCTION: Undefined function NIL")),
+            ("wrong-count", Err("PROGRAM-ERROR: Invalid number of arguments")),
         ] {
             run(
                 &["--tier", tier, "--entry", entry, "--script", FILE],
@@ -3729,7 +3729,7 @@ fn target_packages_and_conditionals() {
     for tier in ["T1", "allocated"] {
         run(
             &["--tier", tier, "--eval", "(funcall (make-symbol \"FOO\"))"],
-            Err("undefined function"),
+            Err("UNDEFINED-FUNCTION: Undefined function #:FOO"),
         );
         for (entry, output) in [
             (
@@ -3745,6 +3745,7 @@ fn target_packages_and_conditionals() {
                 "T\nNIL\nNIL\n1\n1\nNIL\n(4 5)\n(6 7)\n(8 9)\n(1 10)\n",
             ),
             ("absent", ":ABSENT\n"),
+            ("missing-designator", "T\nT\nT\nT\n4\n"),
             (
                 "use-conflicts",
                 "\"COMMON-LISP\"\n\"COMMON-LISP\"\nT\nNIL\nNIL\nNIL\nT\nT\nT\nT\nT\n:INTERNAL\nT\nT\nT\nNIL\nNIL\n",

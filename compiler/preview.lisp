@@ -344,7 +344,8 @@
                                   (index (cdr (slot name))))
                              (when (gethash name definitions) (error "Duplicate DEFUN ~S" name))
                              ;; Later macros must not change this expansion.
-                             (let* ((core (lower-seed s form #'slot :primitive-slot #'primitive-slot :lift #'lift))
+                             (let* ((core (lower-seed s form #'slot :primitive-slot #'primitive-slot
+                                                     :lift #'lift :resolve-symbols (unless package definitions)))
                                     (export (retain-inline s core index (list ordinal id) 1)))
                                (setf (gethash name definitions) core)
                                (push (list index (1+ index) core) local)
