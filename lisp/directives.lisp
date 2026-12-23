@@ -4,8 +4,8 @@
 ;;; FORMAT control strings. The front end still compiles its literal
 ;;; subset to operation lists for %RUN-PLAN. Every control string that
 ;;; reaches FORMAT at run time is parsed into directives here and
-;;; interpreted against an argument cursor. Output collects in a string
-;;; and reaches the destination only after the whole control succeeds.
+;;; interpreted against an argument cursor. Output normally collects in
+;;; a string. Pretty and Gray streams handle layout as we go.
 ;;; Malformed controls go through %INVALID-FORMAT, like the bootstrap
 ;;; parser did.
 
@@ -129,7 +129,7 @@
 (defun %fmt-buffer () (make-array 64 :element-type 'character :adjustable t :fill-pointer 0))
 
 (defun %fmt-write (out text)
-  ;; OUT is FORMAT's string buffer, or a pretty stream it writes into.
+  ;; OUT is FORMAT's string buffer or a stream it writes into directly.
   (if (stringp out)
       (dotimes (i (length text)) (vector-push-extend (char text i) out))
       (%send out text)))
@@ -151,7 +151,7 @@
                          (cdr *%fmt-origin*) origin))
                  (+ origin (length out))))
               (t (length out))))
-      0))
+      (or (%stream-output-column out) 0)))
 
 (defun %fmt-repeat (out c count)
   (if (stringp out)
@@ -510,6 +510,28 @@
         ;; Into a pretty stream directly, so its blocks nest in ours.
         (apply symbol out arg (%fd-colon fd) (%fd-at fd) params))))
 
+(defun %fmt-tab (out section relative colnum colinc)
+  (when (%fmt-pretty-p out)
+    (return-from %fmt-tab
+      (%pprint-tab (if section
+                       (if relative :section-relative :section)
+                       (if relative :line-relative :line))
+                   colnum colinc out)))
+  ;; The other direct destination is a Gray stream. Let it implement
+  ;; absolute tabs even when it cannot report its current column.
+  (let* ((gray (not (stringp out)))
+         (col (if gray (%gray :line-column out) (%fmt-column out)))
+         (target (cond (relative
+                        (let ((now (+ (or col 0) colnum)))
+                          (if (and col (plusp colinc))
+                              (+ now (mod (- now) colinc))
+                              now)))
+                       ((or (null col) (< col colnum)) colnum)
+                       ((plusp colinc) (+ col (- colinc (mod (- col colnum) colinc)))))))
+    (when (and target (or (null col) (> target col)))
+      (unless (and gray (or col (not relative)) (%gray :advance-to-column out target))
+        (%fmt-repeat out #\Space (cond (col (- target col)) (relative colnum) (t 2)))))))
+
 ;;; Run ITEMS. ~^ throws %FORMAT-UP to the innermost iteration or the
 ;;; whole control. FRESH is the destination's line state for ~& before
 ;;; anything is written.
@@ -583,26 +605,9 @@
       (#\| (%fmt-repeat out #\Page (%fmt-param fd 0 1 args control)))
       (#\~ (%fmt-repeat out #\~ (%fmt-param fd 0 1 args control)))
       (#\T
-       (if (%fmt-pretty-p out)
-           ;; In a logical block ~T is PPRINT-TAB; ~:T tabs within the section.
-           (%pprint-tab (if (%fd-colon fd)
-                            (if (%fd-at fd) :section-relative :section)
-                            (if (%fd-at fd) :line-relative :line))
-                        (%fmt-param fd 0 (if (%fd-at fd) 1 1) args control)
-                        (%fmt-param fd 1 1 args control) out)
-       ;; ~:T is PPRINT-TAB, which does nothing outside a pretty stream (#787).
-       (unless (%fd-colon fd)
-       (let ((col (%fmt-column out)))
-         (if (%fd-at fd)
-             (let ((colrel (%fmt-param fd 0 1 args control)) (colinc (%fmt-param fd 1 1 args control)))
-               (%fmt-repeat out #\Space colrel)
-               (let ((now (+ col colrel)))
-                 (when (plusp colinc)
-                   (%fmt-repeat out #\Space (mod (- colinc (mod now colinc)) colinc)))))
-             (let ((colnum (%fmt-param fd 0 1 args control)) (colinc (%fmt-param fd 1 1 args control)))
-               (cond ((< col colnum) (%fmt-repeat out #\Space (- colnum col)))
-                     ((plusp colinc)
-                      (%fmt-repeat out #\Space (- colinc (mod (- col colnum) colinc)))))))))))
+       (when (or (%fmt-pretty-p out) (not (%fd-colon fd)))
+         (%fmt-tab out (%fd-colon fd) (%fd-at fd)
+                   (%fmt-param fd 0 1 args control) (%fmt-param fd 1 1 args control))))
       (#\*
        (let* ((items (%fargs-items args)) (pos (%fargs-pos args))
               (target (cond ((%fd-at fd) (%fmt-param fd 0 0 args control))
@@ -807,20 +812,25 @@
 
 ;;; FORMAT with a control string.
 (defun %format-control (destination control args &optional remaining)
-  ;; Into a pretty stream FORMAT writes directly, so ~_ and ~< nest in its
-  ;; logical block. REMAINING: return the arguments left over (FORMATTER).
+  ;; Write directly for pretty blocks and Gray tabs so the stream sees
+  ;; the preceding text. REMAINING returns the unused arguments (FORMATTER).
   (let* ((items (%fmt-parse control))
          (stream (if (eq destination t) *standard-output* destination))
-         (pretty (and stream (%pretty-stream-p stream)))
-         (out (if pretty stream (%fmt-buffer)))
+         (direct (cond ((%pretty-stream-p stream) stream)
+                       ((and stream (not (%output-p stream)) (not (stringp stream)))
+                        (let ((target (%stream-endpoint stream nil)))
+                          (when (and (not (%output-p target)) (not (%input-p target))
+                                     (%gray-stream-p target))
+                            target)))))
+         (out (or direct (%fmt-buffer)))
          (fargs (%fargs-of args)))
-    (let ((*%fmt-origin* (cons out (if pretty nil destination))))
+    (let ((*%fmt-origin* (cons out (unless direct destination))))
       (catch '%format-up
         (%fmt-run items fargs out control (%mid-line destination))))
     (cond (remaining
-           (unless pretty (%send destination (coerce out 'simple-string)))
+           (unless direct (%send destination (coerce out 'simple-string)))
            (nthcdr (%fargs-pos fargs) args))
-          (pretty nil)
+          (direct nil)
           (destination (%send destination (coerce out 'simple-string)) nil)
           (t (coerce out 'simple-string)))))
 

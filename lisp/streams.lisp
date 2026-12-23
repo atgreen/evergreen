@@ -234,9 +234,7 @@
           (%copy-into-buffer buffer pos string start n))
         (setf (%output-cursor stream) (+ pos n))
         (return-from %write-string-to string)))
-    (let ((copy (make-string n)))
-      (%copy-into-buffer copy 0 string start n)
-      (%send (if (eq stream t) *terminal-io* (or stream t)) copy)))
+    (%send-output stream string start end))
   string)
 
 (defun %write-line (string &optional stream &key (start 0) end)
@@ -244,11 +242,22 @@
   (%terpri stream)
   string)
 
-;; Terminal, redirected and user streams need a one-character string.
-;; Keep its allocation and dynamic stream lookup off the buffer path.
-(defun %send-character (stream ch)
-  (%send (if (eq stream t) *terminal-io* (or stream t))
-         (make-string 1 :initial-element ch)))
+;; Preserve the operation and its arguments through stream wrappers. Only
+;; native sinks need an owned string. START is NIL for a single character.
+(defun %send-output (stream value start end)
+  (let ((target (%stream-endpoint (if (eq stream t) *terminal-io* (or stream *standard-output*)) nil)))
+    (cond ((or (%output-p target) (%input-p target))
+           (%send target
+                  (if start
+                      (let* ((n (- (or end (length value)) start)) (copy (make-string n)))
+                        (%copy-into-buffer copy 0 value start n)
+                        copy)
+                      (make-string 1 :initial-element value))))
+          ((not (%gray-stream-p target))
+           (dolist (sink (broadcast-stream-streams target))
+             (%send-output sink value start end)))
+          (start (%gray :write-string target value start end))
+          (t (%gray :write-char target value)))))
 
 (defun %write-char (ch &optional stream)
   (%write-char-to ch stream))
@@ -263,7 +272,7 @@
           (setf pos 0))
         (setf (schar (%output-buffer stream) pos) ch)
         (setf (%output-cursor stream) (1+ pos)))
-      (%send-character stream ch))
+      (progn (%require (characterp ch)) (%send-output stream ch nil nil)))
   ch)
 
 (defun %terpri (&optional stream)
