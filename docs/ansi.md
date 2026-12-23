@@ -9,7 +9,30 @@ entry.
 
 ## How conformance is checked
 
-No independent conformance suite runs yet (eg2-dmj). The evidence is:
+Run Paul Dietz's [ANSI test suite](https://gitlab.common-lisp.net/ansi-test/ansi-test)
+with a local checkout and Python 3.12 or later.
+
+```sh
+git clone https://gitlab.common-lisp.net/ansi-test/ansi-test.git ~/git/ansi-test
+make test-ansi
+make test-ansi ANSI_CHAPTERS="arrays sequences"
+```
+
+Set `ANSI_TEST` to use a different checkout. The runner uses `git archive`
+at revision `ca06bd919661af162c67407c9d994e881870bdb3`. Each of the 24
+chapters runs in a fresh EGCL process with a private copy of the suite.
+The runner leaves the checkout untouched and prints the location of the
+chapter logs under `build/`. Run `python3 tests/ansi.py -j 1 arrays` to
+use an existing bundle and one worker.
+
+A failed test, failed load, timeout (240 seconds per chapter), empty
+chapter or mismatch between registered and completed test counts makes
+the command exit nonzero. Totals cover only completed chapters. The
+suite registers some tests conditionally, so counts can change between
+implementations and as EGCL gains features. Chapter runs do not check
+for interactions between chapters in a single Lisp image.
+
+Other checks include the following.
 
 - `make test-library` (tests/library/run.sh) evaluates each case file
   form by form in EGCL and in SBCL and compares the printed values. A
