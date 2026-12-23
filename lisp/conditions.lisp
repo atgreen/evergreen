@@ -204,6 +204,9 @@
 (defun %list-type-error (datum)
   (error 'type-error :datum datum :expected-type 'list))
 
+(defun %sequence-type-error (datum)
+  (error 'type-error :datum datum :expected-type 'sequence))
+
 ;;; Check the exponent bits without repeating the failing operation.
 ;;; An infinity or NaN supplied by the caller is not evidence of overflow.
 (defun %finite-real-p (x)

@@ -184,7 +184,7 @@
       ;; Both the inline fixnum path and KEY_OPERATION return the
       ;; unsigned 32-bit hash plus one, including the upper endpoint.
       (:key-call (when (key-hash-instruction-p inst) (cons 1 #x100000000)))
-      (:vector-call (when (eq imm :length) (cons 0 +fix-high+)))
+      (:vector-call (when (egcl.abi::vector-length-mode-p imm) (cons 0 +fix-high+)))
       ((:rational-product :integer-product)
        (let* ((value (first inputs)) (factor (second inputs))
               (bits (product-left-shift value factor)))

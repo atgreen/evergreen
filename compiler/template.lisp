@@ -3895,7 +3895,14 @@ false.")
                                    (and unused-store-results (gethash id unused-store-results)))))
             (:vector-call
              (destructuring-bind (dst mode &rest inputs) operands
-               (emit-vector-call c mode inputs homes bad-list transfer nil (body-code-runtime-ok c))
+               ;; T1 can report the offending RAX through its dense runtime
+               ;; stub. Assigned frames use the linked unary error call.
+               (let* ((runtime (body-code-runtime-ok c))
+                      (failure (if (and (consp mode) (not runtime))
+                                   (unary-failure-label c 0 (cdr mode) bad-list)
+                                   bad-list)))
+                 (emit-vector-call c (if (consp mode) (car mode) mode)
+                                   inputs homes failure transfer nil runtime))
                (store-home dst 0)))
             (:structure
              (destructuring-bind (dst descriptor &rest inputs) operands

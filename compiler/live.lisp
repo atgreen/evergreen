@@ -231,7 +231,7 @@
            (:array-size t)
            ((:rational-product :integer-product :ash-right) (eq (machine-op-opcode op) :leaf))
            (:key-call (key-hash-instruction-p inst))
-           (:vector-call (eq (instruction-immediate inst) :length))))))
+           (:vector-call (egcl.abi::vector-length-mode-p (instruction-immediate inst)))))))
 
 (defun svref-leaf-p (op)
   (and (eq (machine-op-opcode op) :leaf)
@@ -450,7 +450,7 @@
              (and (instruction-p inst)
                   (or (eq (instruction-op inst) :array-size)
                       (and (eq (instruction-op inst) :vector-call)
-                           (eq (instruction-immediate inst) :length)))
+                           (egcl.abi::vector-length-mode-p (instruction-immediate inst))))
                   (eq (copy-source (first (instruction-inputs inst))) owner)))))
     (let* ((source (copy-source bound)) (block (ssa-name-block source))
            (i (position source (bb-parameters block))))

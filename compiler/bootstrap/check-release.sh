@@ -14,9 +14,13 @@ output=$(env -i PATH=/nonexistent HOME="$home" "$1" <<'LISP'
       (egcl-ext:function-tier 'car)
       (egcl-ext:function-tier 'fresh-release-probe)
       (fresh-release-probe 41))
+(let ((bad (make-symbol "BAD")))
+  (handler-case (funcall (symbol-function 'length) bad)
+    (type-error (c)
+      (list (eq bad (type-error-datum c)) (type-error-expected-type c)))))
 LISP
 )
-if [[ $output != $'FRESH-RELEASE-PROBE\n(2 2 2 1 42)' ]]; then
+if [[ $output != $'FRESH-RELEASE-PROBE\n(2 2 2 1 42)\n(T SEQUENCE)' ]]; then
     printf 'Unexpected release image result: %s\n' "$output" >&2
     exit 1
 fi

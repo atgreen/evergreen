@@ -116,6 +116,11 @@
     table))
 
 (declaim (inline core-contract core-safepoint after-call-p))
+;; A linked LENGTH carries its condition handler alongside the mode.
+;; Its variable input list still contains only homes.
+(defun vector-length-mode-p (mode)
+  (eq (if (consp mode) (car mode) mode) :length))
+
 (defun core-contract (name)
   (or (gethash name *core-contracts*) (error "Unknown Core operation ~S" name)))
 
