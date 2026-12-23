@@ -1,0 +1,23 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(list (make-sequence 'cons 2 :initial-element :x) (make-sequence 'null 0))
+(list (make-sequence (find-class 'cons) 2 :initial-element 3)
+      (make-sequence (class-of "abcd") 4 :initial-element #\x))
+(list (map 'cons #'1+ '(2 3)) (map 'null #'identity nil)
+      (concatenate 'null nil "") (concatenate 'cons '(1) #(2 3)))
+(let ((v (make-sequence '(vector (integer 0 255) 3) 3 :initial-element 17)))
+  (list (array-element-type v) v))
+(let ((v (map '(vector double-float) #'identity '(1d0 2d0 3d0))))
+  (list (array-element-type v) (array-element-type (subseq v 1)) (array-element-type (copy-seq v))))
+(let ((v (coerce '(1 2 3) '(vector (integer 0 15)))))
+  (list (typep v '(vector (integer 0 15))) (coerce v 'list)))
+(handler-case (map-into 'bad (constantly nil)) (type-error () :bad))
+(handler-case (map '(or (vector bit) (vector t)) #'identity '(1 0 1)) (error () :ambiguous))
+(handler-case (map '(or (vector t 2) (vector t 4)) #'identity '(1 2 3)) (error () :wrong-length))
+(let ((seen nil) (v (vector 1 2 3 4)))
+  (nsubstitute-if 0 (lambda (x) (push x seen) (oddp x)) v :from-end t :start 1)
+  (list seen v))
+(let ((seen nil) (l (list 1 2 3 4)))
+  (nsubstitute 0 1 l :from-end t :end 3 :test (lambda (x y) (push y seen) (= x y)))
+  (list seen l))

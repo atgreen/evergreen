@@ -11,3 +11,6 @@
 (let ((n 3)) (declare ((integer 0 10) n) ((not null) n)) (+ n 1))
 (funcall (lambda (s) (declare ((vector character) s) (string s)) (length s)) "abc")
 (let ((three 3)) (declare ((eql 3) three)) (list three))
+;;; A free type declaration need not name a local binding.
+(funcall (compile nil '(lambda (x) (declare (type (simple-array t nil) r)) x)) 42)
+(locally (declare (type integer unused)) :ok)

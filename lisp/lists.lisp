@@ -290,26 +290,28 @@
 ;;; Store NEW at each selected position of SEQ in place.
 (defun %replace-matching (new seq pred start end count from-end)
   (let* ((n (length seq)) (stop (or end n))
-         (indices nil))
-    (%size (- n (%size stop)))
-    (%size (- stop (%size start)))
+         (width (%size (- (%size stop) (%size start)))))
+    (%size (- n stop))
+    (when (and count (<= count 0)) (return-from %replace-matching seq))
+    ;; Visit the predicate in the requested order. Only a backwards
+    ;; list traversal needs a snapshot of the cells in the selected span.
     (if (listp seq)
-        (let ((cell (%nthcdr start seq)) (i start))
-          (loop while (< i stop) do
-            (when (funcall pred (car cell)) (setf indices (cons cell indices)))
-            (setf cell (cdr cell) i (+ i 1))))
-        (let ((i start))
-          (loop while (< i stop) do
-            (when (funcall pred (aref seq i)) (setf indices (cons i indices)))
-            (setf i (+ i 1)))))
-    ;; INDICES is in descending order.
-    (unless from-end (setf indices (nreverse indices)))
-    (loop while (and indices (or (null count) (> count 0))) do
-      (if (listp seq)
-          (setf (car (car indices)) new)
-          (setf (aref seq (car indices)) new))
-      (when count (setf count (- count 1)))
-      (setf indices (cdr indices)))
+        (let ((cell (%nthcdr start seq)) (reverse-cells nil))
+          (when from-end
+            (dotimes (i width)
+              (push cell reverse-cells)
+              (setf cell (cdr cell))))
+          (dotimes (i width)
+            (when from-end (setf cell (pop reverse-cells)))
+            (when (funcall pred (car cell))
+              (setf (car cell) new)
+              (when (and count (zerop (decf count))) (return)))
+            (unless from-end (setf cell (cdr cell)))))
+        (dotimes (i width)
+          (let ((index (if from-end (- (1- stop) i) (+ start i))))
+            (when (funcall pred (aref seq index))
+              (setf (aref seq index) new)
+              (when (and count (zerop (decf count))) (return))))))
     seq))
 
 (defun %nsubstitute (new old seq &key key (test #'eql supplied) (test-not nil negate)
