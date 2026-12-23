@@ -560,7 +560,7 @@
         (class (if (%meta-p class) class (find-class class))))
     (unless (%generic-state fn)
       (error "~S does not name a generic function" name))
-    (unless (member 'generic-function (%meta-precedence class))
+    (unless (%inherits-name class 'generic-function)
       (error "~S is not a subclass of GENERIC-FUNCTION" (%meta-name class)))
     (let ((table (or (%read-cell '*generic-classes* nil)
                      (setf *generic-classes* (make-hash-table :test 'eq)))))
@@ -569,20 +569,16 @@
           (setf (gethash fn table) class)))
     fn))
 
-;;; ENSURE-GENERIC-FUNCTION (CLHS 7.7, AMOP): define the generic function
-;;; NAME if it is not one, from LAMBDA-LIST, and give it
-;;; GENERIC-FUNCTION-CLASS.
-(defun %ensure-generic-function (name &rest options &key (lambda-list nil lambda-list-p)
-                                        generic-function-class &allow-other-keys)
-  (declare (ignore options))
-  (let ((existing (and (fboundp name) (fdefinition name))))
-    (cond ((and existing (functionp existing) (%generic-state existing)))
-          (existing (error 'program-error))
-          (t (unless lambda-list-p
-               (error "ENSURE-GENERIC-FUNCTION needs a :LAMBDA-LIST to define ~S" name))
-             ;; The resident compiler's EVAL, found at run time.
-             (funcall (find-symbol "EVAL" "COMMON-LISP")
-                      (list (find-symbol "DEFGENERIC" "COMMON-LISP") name lambda-list)))))
+(defun %ensure-generic-function (name &key (lambda-list nil supplied)
+                                   (argument-precedence-order nil order-p)
+                                   generic-function-class &allow-other-keys)
+  (let* ((existing (and (fboundp name) (fdefinition name)))
+         (state (and existing (%generic-state existing))))
+    (when (and existing (not state)) (error 'program-error))
+    (when (or (not existing) supplied order-p)
+      (funcall (find-symbol "ENSURE-LIVE-GENERIC" "EGCL.XC") name
+               (if (or supplied (not existing)) lambda-list (%generic-function-lambda-list existing))
+               supplied argument-precedence-order order-p state)))
   (when generic-function-class
     (%set-generic-function-class name generic-function-class))
   (fdefinition name))
