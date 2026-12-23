@@ -16,7 +16,7 @@ import tempfile
 REVISION = "ca06bd919661af162c67407c9d994e881870bdb3"
 
 
-def run(egcl, source, logs, chapter):
+def run(egcl, source, logs, chapter, compile_tests=False):
     combined = chapter == "combined"
     loader = "gclload2.lsp" if combined else f"{chapter}/load.lsp"
     forms = [
@@ -24,7 +24,7 @@ def run(egcl, source, logs, chapter):
         '(in-package :cl-test)',
         f'(load "{loader}")',
         '(format t "~&ANSI-COUNT ~D~%" (length (rt:pending-tests)))',
-        '(rt:do-tests)',
+        '(rt:do-tests :compile t)' if compile_tests else '(rt:do-tests)',
         '(format t "~&ANSI-RESULT ~D ~D~%" (length rt:*passed-tests*) '
         '(length rt:*failed-tests*))',
     ]
@@ -68,6 +68,8 @@ def main():
     parser.add_argument("-j", type=int, default=4)
     parser.add_argument("--combined", action="store_true",
                         help="load all chapters in order and run them in one process")
+    parser.add_argument("--compile", action="store_true",
+                        help="ask RT to compile the test bodies before running them")
     parser.add_argument("chapters", nargs="*")
     args = parser.parse_args()
     suite = args.suite.expanduser()
@@ -90,11 +92,13 @@ def main():
     Path("build").mkdir(exist_ok=True)
     logs = Path(tempfile.mkdtemp(prefix="ansi-", dir="build"))
     print(f"ansi-test {REVISION}   logs in {logs}", flush=True)
+    if args.compile:
+        print("Running RT:DO-TESTS with :COMPILE T", flush=True)
     if args.combined:
-        result = run(egcl, source, logs, "combined")
+        result = run(egcl, source, logs, "combined", args.compile)
         return int(result is None or result[1] != 0)
     with ThreadPoolExecutor(max_workers=args.j) as pool:
-        results = list(pool.map(lambda c: run(egcl, source, logs, c), chapters))
+        results = list(pool.map(lambda c: run(egcl, source, logs, c, args.compile), chapters))
     complete = [r for r in results if r is not None]
     passed = sum(p for p, _ in complete)
     failed = sum(f for _, f in complete)

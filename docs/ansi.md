@@ -6,10 +6,23 @@ specific cases. Passing a chapter does not establish complete conformance.
 
 ## Results on Linux x86-64
 
-On 2026-12-23, both the isolated and combined runs passed **21,941 of
-21,945 tests (99.982%)** at [32b9fdda](https://github.com/atgreen/evergreen/commit/32b9fddad23afc099153cd5f7a2adf448ba70567).
-All 24 chapters completed and 23 passed every test.
-The same four tests failed in each mode. Both commands exited nonzero.
+On 2026-12-23, EGCL passed **21,945 of 21,945 tests** with
+`egcl-ext:*loop-final-index*` set to `:last`. The default setting passed
+**21,941 of 21,945 tests**. Both settings used the same EGCL build
+([a65e9449](https://github.com/atgreen/evergreen/commit/a65e94492b59dfdb53f149620d26203cc76e45a8))
+and the same 21,945 distinct tests from the unmodified suite.
+
+| Arithmetic `LOOP` setting | Isolated chapters | Combined run | Pass rate |
+|---|---:|---:|---:|
+| `:exhausted` (default) | 21,941 / 21,945 | 21,941 / 21,945 | 99.982% |
+| `:last` | 21,945 / 21,945 | 21,945 / 21,945 | 100% |
+
+The results were identical with ordinary evaluation and with RT's
+batch compilation enabled. All 24 chapters completed in each run.
+The table below shows the default results.
+With `:last`, `iteration` passes 843 of 843 and every other chapter
+has the same results. All default runs exited nonzero and all
+`:last` runs exited successfully.
 
 | Chapter | Passed | Failed |
 |---|---:|---:|
@@ -39,7 +52,7 @@ The same four tests failed in each mode. Both commands exited nonzero.
 | `types-and-classes` | 627 | 0 |
 | **Total** | **21,941** | **4** |
 
-See [the four failures](#interpreting-the-raw-failures) for the specific
+See [the four default failures](#interpreting-the-raw-failures) for the specific
 differences from the expected results.
 
 ## How conformance is checked
@@ -66,6 +79,35 @@ It loads `gclload2.lsp` in one process using a single private copy of the
 suite and writes `combined.log`. Definitions and files created by earlier
 chapters can affect later tests, so the two modes can give different results.
 
+Pass `--compile` to have the suite compile test functions in batches
+before running them. RT retries individual tests when it cannot compile
+a batch. This also exercises errors raised while compiling forms such
+as invalid nested class definitions.
+
+```sh
+python3 tests/ansi.py --compile
+python3 tests/ansi.py --compile --combined
+```
+
+To reproduce the `:last` runs, use a launcher that selects the policy
+before loading any suite files. Run these commands from the repository
+root after building EGCL. The launcher uses the same executable for
+every chapter.
+
+```sh
+cat > build/egcl-last <<'EOF'
+#!/bin/sh
+if [ "$1" = --no-init ]; then shift; fi
+exec "$(dirname "$0")/../target/release/egcl" --no-init \
+  --eval '(setf egcl-ext:*loop-final-index* :last)' "$@"
+EOF
+chmod +x build/egcl-last
+python3 tests/ansi.py --egcl build/egcl-last
+python3 tests/ansi.py --combined --egcl build/egcl-last
+python3 tests/ansi.py --compile --egcl build/egcl-last
+python3 tests/ansi.py --compile --combined --egcl build/egcl-last
+```
+
 A failed test, failed load, timeout (240 seconds per chapter or 900 seconds
 for the combined run), empty run or mismatch between registered and completed
 test counts makes the command exit nonzero. Totals cover only completed runs. The
@@ -90,18 +132,35 @@ All four cases assume that `FINALLY` sees the last in-range value of an
 The suite marks them with `:loop-iteration-values-in-finally` and
 `:ansi-spec-problem`. The runner keeps all four enabled.
 
-| Test | Iteration clause | Suite expects | EGCL and SBCL |
+| Test | Iteration clause | Suite and EGCL `:last` | EGCL default and SBCL |
 |---|---|---:|---:|
 | `LOOP.1.40` | `from 1 to 5` | 5 | 6 |
 | `LOOP.1.41` | `from 1 below 5` | 4 | 5 |
 | `LOOP.1.42` | `from 10 downto 0` | 0 | −1 |
 | `LOOP.1.43` | `from 10 above 0` | 1 | 0 |
 
-EGCL follows the original Evergreen and SBCL. The variable retains the
+By default EGCL follows the original Evergreen and SBCL. The variable retains the
 value that failed the bound test. Babel uses this index as the exclusive
 end of a substring. For example, sizing `"Aλ🙂"` for a seven-byte UTF-8
 buffer returns seven bytes and index three. Index two would drop the
 last character when encoding the substring.
+
+### Choosing the final index
+
+EGCL reads `egcl-ext:*loop-final-index*` when expanding `LOOP`. Bind it
+around `COMPILE`, `COMPILE-FILE`, `EVAL` or a source `LOAD`. A compiled
+function keeps its choice when called later or loaded from a FASL.
+
+```lisp
+(let ((egcl-ext:*loop-final-index* :last))
+  (eval '(loop for i from 1 to 9 by 3 finally (return i))))  ; => 7
+```
+
+With `:last`, each bounded arithmetic driver checks the candidate before
+assigning it. An empty range retains its starting value. In an `AND`
+group, a failed arithmetic bound prevents the group's pending assignments.
+`LOOP-FINISH` still uses the current value. Keep the default when compiling
+libraries that rely on the exhausted index.
 
 ### Compiler diagnostics
 
