@@ -7,3 +7,7 @@
 (list (+ 1d0 #c(2 3)) (- #c(1.0 2.0) #c(1d0 3d0)) (* #c(1 2) #c(1.0 -2.0)))
 (let ((z #c(-0d0 0d0))) (list (eql (- (- z)) z) (eql (+ z) z) (eql (* z 1) z)))
 (mapcar (lambda (f) (handler-case (funcall f #c(1 2) 'x) (type-error () :bad))) (list #'+ #'- #'*))
+(list (/ #c(1 2)) (/ #c(1 2) #c(1 -2)) (/ #c(1 2) 2) (/ 1/4 #c(1/2 1/2)))
+(let ((z (complex (ash 1 80) (ash 1 75)))) (list (/ z z) (* z (/ z))))
+(list (/ #c(2.0 3.0) 2d0) (/ #c(1d300 1d300) #c(1d300 1d300)) (/ #c(1d-300 1d-300) #c(1d-300 1d-300)))
+(handler-case (/ #c(1 2) 0) (division-by-zero () :zero))

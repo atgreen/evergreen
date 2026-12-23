@@ -1134,15 +1134,11 @@ unsafe extern "C" fn arithmetic(
         let pair = None;
         let pair = pair.or_else(|| unsafe { Real::decode_pair(l, r) });
         let Some((x, y)) = pair else {
-            if matches!(operation, 0 | 1 | 5) {
+            if operation != 6 {
                 // SAFETY: as above, both words are live managed values.
                 return unsafe { complex::arithmetic(ctx, objects, l, r, operation) };
             }
-            ctx.pending = if operation == 6 {
-                ctx.type_error
-            } else {
-                ctx.number_error
-            };
+            ctx.pending = ctx.type_error;
             return 0;
         };
         if operation == 6 {

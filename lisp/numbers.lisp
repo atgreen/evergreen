@@ -482,7 +482,7 @@
 
   (defun %imagpart (x)
     (cond ((typep x '(or fixnum bignum ratio)) 0)
-          ((typep x 'single-float) (egcl-prim:bits-single 0))
-          ((typep x 'double-float) (egcl-prim:words-double 0 0))
+          ;; CLHS IMAGPART: (* 0 x) preserves the sign of a finite float.
+          ((floatp x) (%product 0 x))
           ((complexp x) (%complex-imag x))
           (t (error 'type-error :datum x :expected-type 'number)))))

@@ -5,6 +5,7 @@
 use super::{
     Execution, Real, SINGLE_TAG, allocation_result, complex_key, rational_value, real_arithmetic,
 };
+use crate::bignum::{Int, Rat};
 use crate::heap::objects::Objects;
 
 // Keep a real operand distinct from a complex with imaginary zero. For
@@ -36,6 +37,14 @@ fn calculate(
             };
             Ok([re, im])
         }
+        (2, Some(b), None) => {
+            if matches!(&c, Real::Rational(r) if r.num.is_zero()) && matches!(a, Real::Rational(_))
+            {
+                return Err(4);
+            }
+            Ok([op(&a, &c, 2)?, op(&b, &c, 2)?])
+        }
+        (2, b, Some(d)) => divide(a, b, c, d, traps),
         (5, Some(b), Some(d)) => Ok([
             op(&mul(&a, &c)?, &mul(&b, &d)?, 1)?,
             op(&mul(&a, &d)?, &mul(&b, &c)?, 0)?,
@@ -44,6 +53,43 @@ fn calculate(
         (5, None, Some(d)) => Ok([mul(&a, &c)?, mul(&a, &d)?]),
         _ => unreachable!(),
     }
+}
+
+// For finite floats, compute the products and sums as exact dyadics.
+// Squaring a large or tiny denominator in its input format can overflow
+// or underflow even when the result is 1. Round only the final components.
+fn divide(a: Real, b: Option<Real>, c: Real, d: Real, traps: u32) -> Result<[Real; 2], u32> {
+    let b = b.unwrap_or_else(|| Real::Rational(Rat::integer(Int::zero())));
+    let parts = [&a, &b, &c, &d];
+    let double = parts.iter().any(|v| matches!(v, Real::Double(_)));
+    let floating = double || parts.iter().any(|v| matches!(v, Real::Single(_)));
+    let exact = |v: Real| match v {
+        Real::Rational(r) => Ok(r),
+        Real::Single(bits) => Rat::from_float_bits(bits.into(), false).ok_or(1u32),
+        Real::Double(bits) => Rat::from_float_bits(bits, true).ok_or(1u32),
+    };
+    let (a, b, c, d) = (exact(a)?, exact(b)?, exact(c)?, exact(d)?);
+    let norm = c.mul(&c).add(&d.mul(&d));
+    let component = |numerator: Rat| {
+        let q = numerator.div(&norm).ok_or(4u32)?;
+        if !floating {
+            return Ok(Real::Rational(q));
+        }
+        let bits = q.to_float_bits(double);
+        let value = if double {
+            Real::Double(bits)
+        } else {
+            Real::Single(bits as u32)
+        };
+        if traps & 8 != 0 && f64::from_bits(value.widened(true)).is_infinite() {
+            return Err(8u32);
+        }
+        Ok(value)
+    };
+    Ok([
+        component(a.mul(&c).add(&b.mul(&d)))?,
+        component(b.mul(&c).sub(&a.mul(&d)))?,
+    ])
 }
 
 fn store(objects: &mut Objects, [re, im]: [Real; 2]) -> Option<usize> {
