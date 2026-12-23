@@ -1346,10 +1346,16 @@ slots. Assign each ID before following any edge, including backedges."
            (make-array-call (args vars stringp)
              (destructuring-bind (size &rest options) args
                (let ((keys nil) (forms nil) (mode (if stringp :string :fill)))
+                 ;; For dynamic, duplicate or unknown keys, let the ordinary
+                 ;; &KEY binder handle evaluation order, :ALLOW-OTHER-KEYS
+                 ;; and errors at call time. No arguments have been emitted.
                  (loop for remaining on options by #'cddr
                        for key = (first remaining) for value = (second remaining) do
                    (unless (and (cdr remaining) (not (member key keys)))
-                     (error "Missing value or repeated MAKE-ARRAY option ~S" key))
+                     (if stringp
+                         (error "Missing value or repeated MAKE-STRING option ~S" key)
+                         (return-from make-array-call
+                           (library-call "%MAKE-ARRAY" (inputs args vars)))))
                    (push key keys)
                    (case key
                      ((:initial-element :initial-contents)
@@ -1383,7 +1389,11 @@ slots. Assign each ID before following any edge, including backedges."
                      ((:displaced-to :displaced-index-offset)
                       (when stringp (error "Invalid MAKE-STRING option ~S" key))
                       (push (cons key value) forms))
-                     (otherwise (error "Unsupported MAKE-ARRAY option ~S" key))))
+                     (otherwise
+                      (if stringp
+                          (error "Unsupported MAKE-STRING option ~S" key)
+                          (return-from make-array-call
+                            (library-call "%MAKE-ARRAY" (inputs args vars)))))))
                  ;; Snapshot every dynamic argument in source order before allocating.
                  (let* ((ordered (reverse forms))
                         (args (inputs (cons size (mapcar #'cdr ordered)) vars))
