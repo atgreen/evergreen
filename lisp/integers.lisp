@@ -157,8 +157,8 @@
 (defun %float-radix (x) (%require (%floatp x)) 2)
 
 ;;; Universal time counts seconds from 1900-01-01T00:00:00Z. TIME-ZONE
-;;; is hours west of Greenwich. Without one, UTC is used because the
-;;; runtime has no local time zone source yet.
+;;; is hours west of Greenwich. Without one, use the local offset
+;;; and daylight-saving adjustment for the requested instant.
 (defun %days-from-civil (year month day)
   ;; Howard Hinnant's proleptic Gregorian day count from 1970-01-01.
   (let* ((y (if (<= month 2) (- year 1) year))
@@ -172,7 +172,9 @@
   (let* ((z (+ z 719468))
          (era (%floor z 146097))
          (doe (- z (* era 146097)))
-         (yoe (%floor (- (+ doe (%floor doe 146096)) (+ (%floor doe 1460) (%floor doe 36524))) 365))
+         ;; Discount leap days, restore non-leap centuries, then account
+         ;; for February 29 at the very end of the 400-year era.
+         (yoe (%floor (- (+ doe (%floor doe 36524)) (+ (%floor doe 1460) (%floor doe 146096))) 365))
          (doy (- doe (- (+ (* 365 yoe) (%floor yoe 4)) (%floor yoe 100))))
          (mp (%floor (+ (* 5 doy) 2) 153))
          (day (+ (- doy (%floor (+ (* 153 mp) 2) 5)) 1))
