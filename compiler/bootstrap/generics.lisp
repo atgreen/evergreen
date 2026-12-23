@@ -53,7 +53,7 @@
         until (member parameter lambda-list-keywords)
         collect parameter))
 
-;; A generic using APPEND has a fourth signature field, its method order.
+;; The fourth signature field names a non-standard method combination.
 ;; It travels with the signature through cold images and native FASLs.
 ;; Signature = (optional-count tail-kind keyword-names [order [metadata]]).
 ;; A fifth field carries MOP metadata through the same paths: declarations
@@ -145,9 +145,9 @@
              (,slow ',name ,live ,@args ,p ,@(unless other (list class))))))))
 
 (defun live-generic-entry (s plan profile)
-  ;; Required arity is invariant. An empty generic may later accept
-  ;; optional or keyword arguments. Keep its full calling convention,
-  ;; including ordinary Lisp errors on missing required arguments.
+  ;; Redefinition can change the arity of a methodless generic. Saved
+  ;; function objects still call this entry, so check the live order
+  ;; before using the primary cache for the original arity.
   (let* ((name (generic-plan-name plan)) (state (generic-plan-state plan))
          (dispatch (mop-symbol s "%DISPATCH")) (tail (gensym))
          (a (gensym)) (b (gensym)) (ap (gensym)) (bp (gensym)))
@@ -159,14 +159,14 @@
                 (if ,tail
                     (,dispatch ',name ',state (list* ,a ,b ,tail) ',profile)
                     (,(mop-symbol s "%DISPATCH-OPTIONAL") ',name ',state ,a ,b ',profile))
-                (if ,ap
+                (if (and ,ap (cddr ',state) (null (cdddr ',state)))
                     ,(guarded-primary-call s name state profile a nil)
-                    (,dispatch ',name ',state nil ',profile)))))
+                    (,dispatch ',name ',state (if ,ap (list ,a) nil) ',profile)))))
       (2 `(lambda (&optional (,a nil ,ap) (,b nil ,bp) &rest ,tail)
             (if ,bp
-                (if ,tail
-                    (,dispatch ',name ',state (list* ,a ,b ,tail) ',profile)
-                    ,(guarded-primary-call s name state profile a b))
+                (if (and (null ,tail) (cdddr ',state) (null (cddddr ',state)))
+                    ,(guarded-primary-call s name state profile a b)
+                    (,dispatch ',name ',state (list* ,a ,b ,tail) ',profile))
                 (,dispatch ',name ',state (if ,ap (list ,a) nil) ',profile))))
       (t `(lambda (&rest ,tail) (,dispatch ',name ',state ,tail ',profile))))))
 
@@ -233,15 +233,24 @@
     (when (and early (session-function-publisher s)
                (not (handler-case (fdefinition name) (undefined-function () nil))))
       (install-helper-generic s plan))
-    (unless (= (generic-plan-arity plan) (length args))
-      (error "Incongruent method lambda list for ~S" name))
-    (if explicit
-        (progn
-          (dolist (row (generic-plan-methods plan))
-            (check-combination-qualifier name signature (first row))
-            (check-method-signature name signature (fourth row)))
-          (setf (car (cdr (generic-plan-state plan))) signature))
-        (check-method-signature name (generic-plan-signature plan) signature))
+    ;; Only DEFGENERIC withdraws its previous inline methods. A later
+    ;; DEFMETHOD on the same specializers has its own unmarked row.
+    ;; Validate the survivors before publishing a fresh cache identity.
+    (let ((rows (generic-plan-methods plan)))
+      (when (eq explicit :defgeneric)
+        (setf rows (remove-if (lambda (row) (eq (sixth (fourth row)) :defgeneric)) rows)))
+      (unless (or (= (generic-plan-arity plan) (length args)) (and explicit (null rows)))
+        (error "Incongruent method lambda list for ~S" name))
+      (if explicit
+          (progn
+            (dolist (row rows)
+              (check-combination-qualifier name signature (first row))
+              (check-method-signature name signature (fourth row)))
+            (setf (generic-plan-arity plan) (length args)
+                  (second (generic-plan-state plan)) signature)
+            (when (eq explicit :defgeneric)
+              (setf (car (generic-plan-state plan)) (copy-list rows))))
+          (check-method-signature name (generic-plan-signature plan) signature)))
     (unless early (setf (gethash name (session-functions s)) t))
     plan))
 
@@ -498,7 +507,7 @@ environment to lose. NIL for any other method."
         (when note (funcall note (generic-plan-state plan)))))
     method))
 
-(defun register-method (s name tail early &optional reader)
+(defun register-method (s name tail early &optional reader inline-method)
   (let* ((qualifier (pop-method-qualifiers tail))
          (tail (nthcdr (qualifier-count tail) tail))
          (lambda-list (pop tail))
@@ -512,7 +521,10 @@ environment to lose. NIL for any other method."
                          (append (ldiff extra aux) '(&allow-other-keys) aux))
                        extra))
          (args (loop for p in parameters collect (if (consp p) (first p) p)))
-         (signature (signature-with-metadata signature (append args extra)))
+         ;; Ownership travels with the signature through native FASLs.
+         (signature (if inline-method
+                        (append signature (list nil (append args extra) :defgeneric))
+                        (signature-with-metadata signature (append args extra))))
          (plan (ensure-generic-plan s name args signature nil early))
          (specs (progn
                   (unless (or (generic-plan-lambda-list plan) (standard-generic-name-p s name))
@@ -537,7 +549,7 @@ environment to lose. NIL for any other method."
     (unless (or (consp (fourth (generic-plan-signature plan)))
                 (member qualifier '(:primary :before :after :around append)))
       (error "Unsupported method qualifier ~S" qualifier))
-    (when (and (stringp (first tail)) (rest tail)) (pop tail))
+    (setf tail (definition-body tail))
     (let ((decls (loop while (and (consp (car tail)) (eq (caar tail) 'declare))
                        collect (pop tail))))
       (let ((params (list* next (append args bindings)))
@@ -601,7 +613,7 @@ environment to lose. NIL for any other method."
            (next (gensym "NEXT"))
            (originals (method-originals args extra tail)))
       ;; Adding the method checks QUALIFIER against the combination.
-      (when (and (stringp (first tail)) (rest tail)) (pop tail))
+      (setf tail (definition-body tail))
       (let ((decls (loop while (and (consp (car tail)) (eq (caar tail) 'declare))
                          collect (pop tail))))
         `(,(intern "ADD-NESTED-METHOD" (lookup-package (session-world s) "EGCL.XC"))
@@ -625,55 +637,77 @@ environment to lose. NIL for any other method."
           ((cdr qualifiers) qualifiers)
           (t (car qualifiers)))))
 
-;;; STANDARD keeps the plain signature and APPEND its legacy order
-;;; keyword. Any other combination is (:COMBINATION NAME . OPTIONS),
-;;; found by name when the generic function is first called.
+;;; All short combinations, including APPEND, validate the applicable
+;;; methods together before invoking even the outermost :AROUND.
 (defun combination-signature (signature options)
   (let ((option (assoc :method-combination options)))
     (cond ((null option) signature)
           ((and (symbolp (second option)) (string= (symbol-name (second option)) "STANDARD")
                 (null (cddr option)))
            signature)
-          ((assoc :method-combination (cdr (member option options)))
-           (error "Duplicate method combination"))
-          ((and (eq (second option) 'append)
-                (or (= (length option) 2)
-                    (and (= (length option) 3)
-                         (member (third option) '(:most-specific-first :most-specific-last)))))
-           ;; APPEND defaults to most-specific-first, but the MOP distinguishes
-           ;; no options from an explicit :MOST-SPECIFIC-FIRST.
-           (append signature (list (or (third option) :append))))
           ((and (second option) (symbolp (second option)))
            (append signature (list (list* :combination (second option) (cddr option)))))
           (t (error "Unsupported generic option ~S" option)))))
 
+;;; Preserve the diagnostic when the target condition library is available.
+(defun definition-error (s control &rest arguments)
+  (let ((report (and (world-condition-package (session-world s))
+                     (gethash (condition-symbol s "%PROGRAM-ERROR") (session-helpers s)))))
+    (if report
+        (funcall report (apply #'format nil control arguments))
+        (error 'program-error))))
+
+(defun check-generic-binding (s name)
+  ;; Check before publishing a callable, including when loading a FASL.
+  (when (and (session-function-publisher s) (world-resident (session-world s))
+             (or (and (symbolp name) (or (special-operator-p name) (read-macro-function name)))
+                 (and (fboundp name)
+                      (not (typep (fdefinition name) 'generic-function)))))
+    (definition-error s "~S already names a non-generic operator" name)))
+
+(defun check-generic-options (s name args options)
+  (let ((seen nil) (order args))
+    (dolist (option options)
+      (unless (consp option) (definition-error s "Invalid generic option ~S" option))
+      (let ((key (car option)))
+        (unless (member key '(:method declare))
+          (when (member key seen) (definition-error s "Duplicate generic option ~S" key))
+          (push key seen))
+        (case key
+          (:argument-precedence-order (setf order (cdr option)))
+          (:documentation
+           (unless (and (= (length option) 2) (stringp (second option)))
+             (definition-error s "Invalid generic documentation ~S" option)))
+          (:method-class
+           (unless (and (= (length option) 2) (eq (second option) (standard-name s "STANDARD-METHOD")))
+             (definition-error s "Unsupported method class ~S" option)))
+          ((:method :method-combination :generic-function-class declare))
+          (otherwise (definition-error s "Unsupported generic option ~S" option)))))
+    (unless (and (every #'symbolp args) (= (length args) (length (remove-duplicates args)))
+                 (= (length order) (length args)) (null (set-exclusive-or args order)))
+      (definition-error s "Invalid argument precedence order for ~S" name))
+    order))
+
 (defun register-generic (s form early)
   (destructuring-bind (op name parameters &rest options) form
     (declare (ignore op))
+    (when early (check-generic-binding s name))
     (let* ((args (required-parameters parameters))
+           (order (check-generic-options s name args options))
            (signature (combination-signature (generic-signature (nthcdr (length args) parameters))
                                              options))
            (signature (signature-with-metadata
                        signature (loop for option in options when (eq (car option) 'declare)
                                          append (cdr option))))
-           (plan (ensure-generic-plan s name args signature t early))
-           (order (or (cdr (assoc :argument-precedence-order options)) args)))
-      (unless (and (every #'symbolp args) (= (length args) (length (remove-duplicates args)))
-                   (= (length order) (length args)) (null (set-exclusive-or args order)))
-        (error "Invalid argument precedence order for ~S" name))
+           (plan (ensure-generic-plan s name args signature :defgeneric early)))
       (setf (cdr (cdr (generic-plan-state plan)))
             (mapcar (lambda (arg) (position arg args)) order))
       (note-generic-lambda-list s plan parameters)
       (when (and (not early) (session-native-file-p s))
         (record-action s (list :generic (list name signature (generic-plan-order plan) parameters))))
       (dolist (option options)
-        (case (car option)
-          (:method (register-method s name (cdr option) early))
-          ;; DECLARE allows only OPTIMIZE, which is advisory.
-          ;; :GENERIC-FUNCTION-CLASS is applied by the DEFGENERIC that follows.
-          ((:documentation :argument-precedence-order :method-combination declare
-            :generic-function-class))
-          (otherwise (error "Unsupported generic option ~S" option)))))))
+        (when (eq (car option) :method)
+          (register-method s name (cdr option) early nil t))))))
 
 (defun class-generic-plans (s &optional emit)
   ;; The cold registrar and the MOP entry must share the same state.
@@ -859,14 +893,6 @@ environment to lose. NIL for any other method."
 (defun resolve-class-order (name bases direct)
   (class-precedence name bases
                     (lambda (base) (unless (eq base t) (funcall direct base)))))
-
-;;; Preserve the diagnostic when the target condition library is available.
-(defun definition-error (s control &rest arguments)
-  (let ((report (and (world-condition-package (session-world s))
-                     (gethash (condition-symbol s "%PROGRAM-ERROR") (session-helpers s)))))
-    (if report
-        (funcall report (apply #'format nil control arguments))
-        (error 'program-error))))
 
 (defun class-definition-forms (s form nested)
   (destructuring-bind (op name parents slots &rest options) form

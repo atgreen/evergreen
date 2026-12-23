@@ -1346,7 +1346,8 @@
       (:generic
        (destructuring-bind (generic signature order &optional lambda-list) name
          (if signature
-             (let ((plan (ensure-generic-plan s generic order signature t t)))
+             (let ((plan (progn (check-generic-binding s generic)
+                                (ensure-generic-plan s generic order signature :defgeneric t))))
                (setf (cddr (generic-plan-state plan)) order)
                (when lambda-list (note-generic-lambda-list s plan lambda-list)))
              ;; Only a lambda list derived from a method (DEFMETHOD).
