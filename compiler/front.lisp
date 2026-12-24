@@ -3713,7 +3713,10 @@ slots. Assign each ID before following any edge, including backedges."
                  ;; Other slot types are declarations the writers leave
                  ;; unchecked, as CLHS permits.
                  (unless (eq type t)
-                   (or (and (eq type (standard-name session "DOUBLE-FLOAT")) :double)
+                   ;; Only the x64 structure emitter stores a raw suffix.
+                   ;; Other emitters check the type but keep the tagged value.
+                   (or (and (eq type (standard-name session "DOUBLE-FLOAT"))
+                            (if (eq egcl.abi::*machine-target* :x64) :double :boxed-double))
                        (and (octet-vector-type-p session type) :octet-vector)
                        (target-fixnum-interval session type)))))
              (field (slot inherited)
