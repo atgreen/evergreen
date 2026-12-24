@@ -17,3 +17,16 @@
       (array-type-error-p #'fill-pointer #2a((a)))
       (array-type-error-p #'fill-pointer #(1 2))
       (array-type-error-p #'vector-pop (vector 1)))
+;; One subscript addresses the whole storage vector, including past a fill pointer.
+(let ((v (make-array 130 :element-type 'bit :initial-element 0)) (i 62))
+  (list (setf (sbit v (incf i)) (progn (incf i) 1)) i
+        (sbit v 63) (sbit v 64) (setf (bit v 64) 1)
+        (funcall #'sbit v 64) (setf (sbit v 129) 1) (bit v 129)))
+(let* ((v (make-array 8 :element-type 'bit :initial-element 0))
+       (w (make-array 4 :element-type 'bit :displaced-to v :displaced-index-offset 2 :fill-pointer 1)))
+  (list (setf (bit w 3) 1) (bit w 3) (sbit v 5) (length w)))
+(let ((v (make-array 1 :element-type 'bit :initial-element 1)))
+  (list (handler-case (sbit v 1) (error () :bounds))
+        (handler-case (setf (sbit v -1) 0) (error () :bounds))
+        (handler-case (setf (bit v 0) 2) (error () :value))
+        (sbit v 0)))
