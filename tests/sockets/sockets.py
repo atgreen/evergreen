@@ -156,10 +156,12 @@ CHECKS = r"""
               (egcl-sockets:socket-option *c2* :keepalive))
        t)
 (check (egcl-sockets:socket-option *c2* :receive-timeout) nil)
-(check (progn (setf (egcl-sockets:socket-option *c2* :receive-timeout) 1/4)
+;; 200 ms is a whole number of ticks on 100, 250 and 1000 Hz kernels.
+;; A 250 Hz kernel rounds 250 ms up to 252 ms.
+(check (progn (setf (egcl-sockets:socket-option *c2* :receive-timeout) 1/5)
               (egcl-sockets:socket-option *c2* :receive-timeout))
-       1/4)
-(check (egcl::%socket-read-timeout *c2*) 250)
+       1/5)
+(check (egcl::%socket-read-timeout *c2*) 200)
 (check (progn (setf (egcl-sockets:socket-option *c2* :send-timeout) 2)
               (egcl-sockets:socket-option *c2* :send-timeout))
        2)

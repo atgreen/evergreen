@@ -7,7 +7,8 @@
 
 (defun checked-environment (s env)
   (let ((e (or env (session-root s))))
-    (unless (and (eq (session-expansion-owner s) (session-expansion-owner (environment-session e)))
+    (unless (and (environment-p e)
+                 (eq (session-expansion-owner s) (session-expansion-owner (environment-session e)))
                  (or (null (environment-extent e)) (car (environment-extent e))))
       (error "Foreign or expired expansion environment"))
     e))

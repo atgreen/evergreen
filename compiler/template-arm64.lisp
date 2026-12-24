@@ -866,9 +866,10 @@
                (check-field (home bounds)
                  (when bounds
                    (load-argument home)
-                   (if (eq bounds :octet-vector)
-                       (a64-check-octet-vector c failure)
-                       (a64-fixnum-guard c (first bounds) (second bounds) failure))))
+                   (case bounds
+                     (:octet-vector (a64-check-octet-vector c failure))
+                     (:boxed-double (a64-check-double c 0 failure))
+                     (otherwise (a64-fixnum-guard c (first bounds) (second bounds) failure)))))
                (dispatch ()
                  (load-argument (first inputs))
                  (a64-check-tag c +instance-tag+ miss)

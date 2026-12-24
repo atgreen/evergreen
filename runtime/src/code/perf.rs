@@ -12,7 +12,15 @@ use std::{
 
 unsafe extern "C" {
     fn clock_gettime(clock: i32, time: *mut [i64; 2]) -> i32;
+    #[cfg(not(target_os = "linux"))]
     fn gettid() -> i32;
+}
+
+// glibc before 2.30 lacks the gettid wrapper. The jitdump field is
+// always 32 bits, even when syscall returns a 64-bit long.
+#[cfg(target_os = "linux")]
+unsafe fn gettid() -> i32 {
+    unsafe { libc::syscall(libc::SYS_gettid) as i32 }
 }
 
 fn now() -> u64 {

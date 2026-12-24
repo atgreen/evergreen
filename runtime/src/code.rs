@@ -1391,6 +1391,9 @@ struct PollContext<'a> {
     profile_base: *mut u8,
 }
 
+// Each Linux entry adapter saves the suspended frame and its poll PC.
+const INTERRUPTS_SUPPORTED: bool = cfg!(any(target_arch = "x86_64", target_os = "linux"));
+
 /// Run the queued callable on this thread, nested below the poll at
 /// (FP, PC), then resume. The suspended segment stays walkable through a
 /// boundary record. Nested polls may collect: the suspended frames' homes
@@ -2371,11 +2374,12 @@ impl Window {
     /// changing page protection for each, until `end_protection_batch`.
     /// Nothing may run code installed meanwhile.
     pub(super) fn begin_protection_batch(&mut self, text_bound: usize) -> Result<(), LoadError> {
-        debug_assert!(self.next.is_multiple_of(PAGE));
+        let granule = protection_granule();
+        debug_assert!(self.next.is_multiple_of(granule));
         let data_begin = self
             .next
             .checked_add(text_bound)
-            .and_then(|n| n.checked_next_multiple_of(PAGE))
+            .and_then(|n| n.checked_next_multiple_of(granule))
             .filter(|&n| n < WINDOW)
             .ok_or(LoadError::Memory)?;
         self.protection_batch = Some(ProtectionBatch {
@@ -2393,6 +2397,7 @@ impl Window {
     /// bodies go after the counter area.
     pub(super) fn end_protection_batch(&mut self) -> Result<(), LoadError> {
         let Some(batch) = self.protection_batch.take() else { return Ok(()) };
+        let granule = protection_granule();
         let mut runs: Vec<(usize, usize)> = Vec::new();
         for (start, size) in batch.executable {
             match runs.last_mut() {
@@ -2401,14 +2406,14 @@ impl Window {
             }
         }
         for (start, end) in runs {
-            let (from, to) = (start / PAGE * PAGE, end.next_multiple_of(PAGE));
+            let (from, to) = (start / granule * granule, end.next_multiple_of(granule));
             self.protect(from, to - from, RX)?;
         }
-        let text_end = self.next.next_multiple_of(PAGE);
+        let text_end = self.next.next_multiple_of(granule);
         if batch.text_writable_end > text_end {
             self.protect(text_end, batch.text_writable_end - text_end, NONE)?;
         }
-        let data_end = batch.data_next.next_multiple_of(PAGE);
+        let data_end = batch.data_next.next_multiple_of(granule);
         if batch.data_writable_end > data_end {
             self.protect(data_end, batch.data_writable_end - data_end, NONE)?;
         }
@@ -2436,10 +2441,11 @@ impl Window {
     }
 
     fn extend_writable(base: NonNull<u8>, writable_end: &mut usize, start: usize, size: usize, limit: usize) -> Result<(), LoadError> {
+        let granule = protection_granule();
         let end = start + size;
         if end > *writable_end {
-            let from = (*writable_end).max(start / PAGE * PAGE);
-            let to = end.next_multiple_of(PAGE).max(*writable_end + BATCH_STEP).min(limit);
+            let from = (*writable_end).max(start / granule * granule);
+            let to = end.next_multiple_of(granule).max(*writable_end + BATCH_STEP).min(limit);
             if to < end {
                 return Err(LoadError::Memory);
             }
@@ -2465,6 +2471,8 @@ impl Window {
     fn protect(&self, start: usize, size: usize, prot: i32) -> Result<(), LoadError> {
         // Private callers supply page-aligned, disjoint subranges.
         assert!(start <= WINDOW && size <= WINDOW - start);
+        debug_assert!(start.is_multiple_of(protection_granule()));
+        debug_assert!(size.is_multiple_of(protection_granule()));
         if unsafe { mprotect(self.base.as_ptr().add(start), size, prot) } != 0 {
             return Err(LoadError::Memory);
         }
@@ -2602,9 +2610,12 @@ impl Window {
             0,
             compiler,
         )?;
+        let granule = protection_granule();
         // Pack each uninterrupted run in this unpublished unit. Instrumented
         // bodies keep their own text and writable counter pages in slot order.
-        let pack = compiler && cfg!(target_arch = "x86_64");
+        // One 64 KiB page per function can exhaust the code window
+        // before the compiler has finished loading on Power and Arm.
+        let pack = compiler && (cfg!(target_arch = "x86_64") || granule > PAGE);
         // Prebuilt callers may guard a later definition. Reserve one
         // immutable identity table for the entire unpublished image.
         let originals = if pack && objects.iter().any(|obj| obj.guard_definitions().next().is_some()) {
@@ -2615,7 +2626,7 @@ impl Window {
                 }
             }
             let start = w.next;
-            let bytes = (objects.len() * size_of::<usize>()).next_multiple_of(PAGE);
+            let bytes = (objects.len() * size_of::<usize>()).next_multiple_of(granule);
             if bytes > WINDOW - start {
                 return Err(LoadError::Memory);
             }
@@ -2651,7 +2662,7 @@ impl Window {
                 count = 1;
                 LinkMode::Unit
             } else {
-                end = end.next_multiple_of(PAGE);
+                end = end.next_multiple_of(granule);
                 w.protect(first, end - first, RW)?;
                 LinkMode::Packed { end, originals }
             };
@@ -2674,7 +2685,7 @@ impl Window {
                 // SAFETY: this private table has one aligned word per body.
                 unsafe { w.base.as_ptr().add(start).cast::<usize>().add(id).write(identity) };
             }
-            w.protect(start, (slot * size_of::<usize>()).next_multiple_of(PAGE), RO)?;
+            w.protect(start, (slot * size_of::<usize>()).next_multiple_of(granule), RO)?;
         }
         Ok(w)
     }
@@ -2705,11 +2716,12 @@ impl Window {
         if !obj.metadata.osr_entries.is_empty() && baseline.is_none() {
             return Err(LoadError::Resume);
         }
+        let granule = protection_granule();
         // A batched helper packs its text and keeps its counters apart.
         // Any other body during a batch starts on a page of its own.
         let batched = self.protection_batch.is_some() && matches!(mode, LinkMode::Helper) && offset == 0;
         if self.protection_batch.is_some() && !batched {
-            self.next = self.next.next_multiple_of(PAGE);
+            self.next = self.next.next_multiple_of(granule);
         }
         let page = self.next;
         let offset = if !batched && matches!(mode, LinkMode::Helper) && offset == 0 {
@@ -2719,7 +2731,7 @@ impl Window {
         };
         let start = page + offset;
         let packed = matches!(mode, LinkMode::Packed { .. });
-        let n = (offset + obj.text.len()).next_multiple_of(if packed || batched { 16 } else { PAGE });
+        let n = (offset + obj.text.len()).next_multiple_of(if packed || batched { 16 } else { granule });
         let revocable = obj
             .patches
             .iter()
@@ -2740,7 +2752,7 @@ impl Window {
             .checked_add(usize::from(revocable))
             .ok_or(LoadError::Bounds)?
             .checked_mul(8)
-            .and_then(|n| n.checked_next_multiple_of(PAGE))
+            .and_then(|n| n.checked_next_multiple_of(granule))
             .ok_or(LoadError::Bounds)?;
         if n > WINDOW - page || guard_bytes > WINDOW - page - n {
             return Err(LoadError::Memory);
@@ -2772,7 +2784,7 @@ impl Window {
         };
         let mut new_sites = Vec::new();
         let batched = batched && guard_bytes == 0;
-        if self.protection_batch.is_some() && !batched && !page.is_multiple_of(PAGE) {
+        if self.protection_batch.is_some() && !batched && !page.is_multiple_of(granule) {
             return Err(LoadError::Bounds);
         }
         let data_start = match &self.protection_batch {
@@ -2942,7 +2954,7 @@ impl Window {
             relative_field(start + p, target, &mut text[p..end])?;
         }
         let data_size = (new_sites.len() * size_of::<profile::Counts>())
-            .next_multiple_of(if batched { 16 } else { PAGE });
+            .next_multiple_of(if batched { 16 } else { granule });
         if data_size > WINDOW - data_start {
             return Err(LoadError::Memory);
         }
@@ -3517,6 +3529,31 @@ impl Drop for Window {
         self.bodies.clear();
         unsafe { munmap(self.base.as_ptr(), WINDOW) };
     }
+}
+
+#[test]
+fn packed_text_and_counters_end_on_distinct_kernel_pages() {
+    let granule = protection_granule();
+    let mut w = Window::reserve(1).unwrap();
+    let text = w.next;
+    assert_eq!(text, granule);
+    w.begin_protection_batch(32).unwrap();
+    let data = w.protection_batch.as_ref().unwrap().data_begin;
+    assert_eq!(data, text + granule);
+    // Two small bodies share a text page. The following page must
+    // remain writable when the batch becomes executable.
+    for i in [0, 16] {
+        w.open_batched(text + i, 16, data + i, 16).unwrap();
+        w.seal_body(text + i, 16).unwrap();
+        w.next += 16;
+        w.protection_batch.as_mut().unwrap().data_next += 16;
+    }
+    w.end_protection_batch().unwrap();
+    assert_eq!(w.next, data + granule);
+    // SAFETY: The batch reserved this counter word in the RW area.
+    unsafe { w.base.as_ptr().add(data).write_volatile(1) };
+    w.open_body(w.next, granule).unwrap();
+    w.seal_body(w.next, granule).unwrap();
 }
 
 #[test]

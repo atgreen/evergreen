@@ -723,9 +723,10 @@
                (check-field (home bounds)
                  (when bounds
                    (load-argument home)
-                   (if (eq bounds :octet-vector)
-                       (s390-check-octet-vector c failure)
-                       (s390-fixnum-guard c (first bounds) (second bounds) failure))))
+                   (case bounds
+                     (:octet-vector (s390-check-octet-vector c failure))
+                     (:boxed-double (s390-check-double c 2 failure))
+                     (otherwise (s390-fixnum-guard c (first bounds) (second bounds) failure)))))
                (dispatch ()
                  (load-argument (first inputs))
                  (s390-check-tag c +instance-tag+ miss)
@@ -1371,9 +1372,8 @@
              (s390-branch c 7 bad-arity)))
           ((:car :cdr :require-cons)
            (destructuring-bind (dst src &optional failure) (if (eq op :require-cons) (cons nil operands) operands)
-             (declare (ignore failure))
              (load-home 2 src)
-             (s390-check-tag c +list-tag+ bad-list)
+             (s390-check-tag c +list-tag+ (unary-failure-label c 2 failure bad-list))
              (cond ((eq op :require-cons)
                     (s390-compare-nil c 2)
                     (s390-branch c 8 bad-arity))
@@ -1506,8 +1506,8 @@
                (store-home dst 2))))
           ((:add :sub :rational-product)
            (destructuring-bind (dst lhs rhs &optional slot) operands
-             (declare (ignore slot))
-             (let ((slow (gensym)) (done (gensym)) (overflow (gensym)))
+             (let ((slow (gensym)) (done (gensym)) (overflow (gensym))
+                   (miss (numeric-miss c transfer (and (not shuffle) slot) lhs rhs +exec-number-error+)))
                (load-home 2 lhs)
                (load-home 3 rhs)
                (when (eq t *profile-t1*) (s390-profile c +profile-tags+ id))
@@ -1552,7 +1552,7 @@
                (s390-lghi c 5 (ecase op (:add 0) (:sub 1) (:rational-product 5)))
                (s390-call-helper c +exec-arithmetic+)
                (s390-sil c #xe558 +exec-pending+ 13 0)  ; CGHSI
-               (s390-branch c 7 transfer)
+               (s390-branch c 7 miss)
                (mark-label c done)
                (store-home dst 2))))
           (:ash-right
@@ -1826,6 +1826,32 @@
         (when shuffle (funcall shuffle :after id c #'load-home #'store-home)))
       (assert (member (second (car (last operations)))
                       '(:return :return-saved :forward-call :numeric-failure)))
+      ;; CAR and CDR leave the offending value in the first argument register.
+      (loop for ((reg . slot) . label) in (body-code-unary-failures c) do
+        (assert (= reg 2))
+        (mark-label c label)
+        (s390-count c 1)
+        (s390-named-dispatch c slot transfer nil)
+        (s390-epilogue c +status-normal+))
+      ;; The arithmetic helper clobbers the argument registers. Reload
+      ;; the original operands from their homes only on the error path.
+      (loop for (label lhs rhs target) in (body-code-numeric-inputs c) do
+        (mark-label c label)
+        (load-home 2 lhs)
+        (load-home 3 rhs)
+        (s390-branch c 15 target))
+      (loop for (slot label sentinel count) in (body-code-numeric-errors c) do
+        (mark-label c label)
+        ;; Consume only a numeric error. Allocation failures propagate.
+        (s390-lg c 8 +exec-pending+ 13)
+        (s390-lg c 1 sentinel 13)
+        (s390-rre c #xb920 8 1)                         ; CGR
+        (s390-branch c 7 transfer)
+        (s390-lghi c 8 0)
+        (s390-stg c 8 +exec-pending+ 13)
+        (s390-count c count)
+        (s390-named-dispatch c slot transfer nil)
+        (s390-epilogue c +status-normal+))
       ;; Resolve symbols only after argument evaluation and packing. R1
       ;; holds the designator and R8 its low tag. R0 and R2-R7 survive.
       (loop for (miss . entry) in symbol-calls do

@@ -177,9 +177,7 @@ pub(super) unsafe fn handshake(exec: &mut Execution, args: &[usize]) -> usize {
         return exec.nil;
     };
     let busy = unsafe { exec.team.cast::<super::team::Team>().as_ref() }.is_some_and(|t| t.busy());
-    // Nested entry is verified on x86-64 only; other targets refuse.
-    let supported = cfg!(target_arch = "x86_64");
-    if !supported || busy || !exec.boundary.is_null() || !callable_value(exec, ctx, callable) {
+    if !super::INTERRUPTS_SUPPORTED || busy || !exec.boundary.is_null() || !callable_value(exec, ctx, callable) {
         exec.pending = exec.type_error;
         return exec.nil;
     }

@@ -770,9 +770,10 @@
                (check-field (home bounds)
                  (when bounds
                    (load-argument home)
-                   (if (eq bounds :octet-vector)
-                       (ppc-check-octet-vector c failure)
-                       (ppc-fixnum-guard c (first bounds) (second bounds) failure))))
+                   (case bounds
+                     (:octet-vector (ppc-check-octet-vector c failure))
+                     (:boxed-double (ppc-check-double c 3 failure))
+                     (otherwise (ppc-fixnum-guard c (first bounds) (second bounds) failure)))))
                (dispatch ()
                  (load-argument (first inputs))
                  (ppc-check-tag c +instance-tag+ miss)
@@ -1327,9 +1328,8 @@
           ((:car :cdr :require-cons)
            (destructuring-bind (dst src &optional failure)
                (if (eq op :require-cons) (cons nil operands) operands)
-             (declare (ignore failure))
              (load-home 3 src)
-             (ppc-check-tag c +list-tag+ bad-list)
+             (ppc-check-tag c +list-tag+ (unary-failure-label c 3 failure bad-list))
              (cond ((eq op :require-cons)
                     (ppc-compare-nil c 3)
                     (ppc-branch c :eq bad-arity))
@@ -1473,8 +1473,8 @@
                (store-home dst 3))))
           ((:add :sub :rational-product)
            (destructuring-bind (dst lhs rhs &optional slot) operands
-             (declare (ignore slot))
-             (let ((slow (gensym)) (done (gensym)) (overflow (gensym)))
+             (let ((slow (gensym)) (done (gensym)) (overflow (gensym))
+                   (miss (numeric-miss c transfer slot lhs rhs +exec-number-error+)))
                (load-home 3 lhs)
                (load-home 4 rhs)
                ;; Both tags clear in the low bit means two fixnums.
@@ -1503,7 +1503,7 @@
                (ppc-mr c 3 +ppc-exec+)
                (ppc-li c 6 (ecase op (:add 0) (:sub 1) (:rational-product 5)))
                (ppc-call-helper c +exec-arithmetic+)
-               (ppc-pending c transfer)
+               (ppc-pending c miss)
                (mark-label c done)
                (store-home dst 3))))
           (:ash-right
@@ -1766,6 +1766,32 @@
           (when (after-call-p contract point) (resume id 1))))
       (assert (member (second (car (last operations)))
                       '(:return :return-saved :forward-call :numeric-failure)))
+      ;; CAR and CDR leave the offending value in the first argument register.
+      (loop for ((reg . slot) . label) in (body-code-unary-failures c) do
+        (assert (= reg 3))
+        (mark-label c label)
+        (ppc-count c 1)
+        (ppc-named-dispatch c slot transfer nil)
+        (ppc-epilogue c +status-normal+))
+      ;; The arithmetic helper clobbers the argument registers. Reload
+      ;; the original operands from their homes only on the error path.
+      (loop for (label lhs rhs target) in (body-code-numeric-inputs c) do
+        (mark-label c label)
+        (load-home 3 lhs)
+        (load-home 4 rhs)
+        (ppc-branch c :al target))
+      (loop for (slot label sentinel count) in (body-code-numeric-errors c) do
+        (mark-label c label)
+        ;; Consume only a numeric error. Allocation failures propagate.
+        (ppc-ld c 14 +ppc-exec+ +exec-pending+)
+        (ppc-ld c 15 +ppc-exec+ sentinel)
+        (ppc-cmpd c 14 15)
+        (ppc-branch c :ne transfer)
+        (ppc-li c 14 0)
+        (ppc-std c 14 +ppc-exec+ +exec-pending+)
+        (ppc-count c count)
+        (ppc-named-dispatch c slot transfer nil)
+        (ppc-epilogue c +status-normal+))
       ;; Resolve symbols only after argument evaluation and packing. r10
       ;; holds the designator and r12 its low tag. r9 and r3-r8 survive.
       (loop for (miss . entry) in symbol-calls do

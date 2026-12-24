@@ -35,19 +35,21 @@
                table))
     (values-list best)))
 
-(defun raw-slot-p (slot)
-  ;; Unboxed slots live in an untraced suffix (see the compiler's VARIANT).
+(defun double-slot-p (slot)
+  ;; Double slots always use the locking fallback for atomic operations.
   (let ((type (getf slot :type)))
     (and (symbolp type) (string= (symbol-name type) "DOUBLE-FLOAT"))))
 
 (defun structure-field (accessor)
   ;; (LAYOUT INDEX TYPE) for a tagged writable slot read by ACCESSOR, or NIL.
-  ;; Tagged fields come first, so INDEX skips the raw slots before it.
+  ;; Only x86-64 moves double slots to a raw suffix (see VARIANT).
   (multiple-value-bind (slot layout plan) (resident-structure-slot accessor)
-    (when (and slot (not (getf slot :read-only)) (not (raw-slot-p slot)))
+    (when (and slot (not (getf slot :read-only)) (not (double-slot-p slot)))
       (let* ((index (getf slot :index))
-             (raw (count-if (lambda (s) (and (< (getf s :index) index) (raw-slot-p s)))
-                            (getf plan :slots))))
+             (raw #-x86-64 0
+                  #+x86-64 (count-if (lambda (s)
+                                       (and (< (getf s :index) index) (double-slot-p s)))
+                                     (getf plan :slots))))
         (list layout (- index raw) (getf slot :type))))))
 
 (defun structure-type-error (object layout)
