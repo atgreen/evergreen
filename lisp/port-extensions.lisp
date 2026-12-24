@@ -764,7 +764,8 @@ fibers         list fibers and carriers
 fiber N        inspect a suspended fiber
 restarts       list available restarts
 N              invoke restart N
-abort          return to the top level~%"))
+abort          ~A~%"
+          (if *debugger-exit* "return to the top level" "signal an error in this worker")))
 
 (defun debugger-snapshot (text out)
   ;; The runtime returns copied names and offsets. Never associate the
@@ -845,46 +846,63 @@ abort          return to the top level~%"))
     (loop for frame in frames for i from 0 do (setf (frame-index frame) i))
     frames))
 
+(defvar *terminal-owner* (egcl-thread:make-mutex :name "Terminal debugger"))
+(defvar egcl-ext::*terminal-debugger* nil)
+
 (defun terminal-debugger (condition)
+  ;; Only an explicit stop should take over the terminal on a worker.
+  ;; Unhandled errors keep their normal join and fiber result protocol.
   (unless (or *in-terminal-debugger* (typep condition 'storage-condition)
+              (and (null *debugger-exit*) (typep condition 'error))
               (not (interactive-stream-p *standard-input*)))
-    (let* ((*in-terminal-debugger* t) (*print-circle* t) (*print-length* 10) (*print-level* 4)
-           (out *error-output*)
-           (threads (egcl-thread:all-threads)) (fibers (egcl-fiber:list-all-fibers))
-           (stopped (debugger-frames)) (frames stopped) (selected 0)
-           (restarts (compute-restarts condition)))
-      (format out "~&Debugger invoked on ~A: ~A~%Thread ~A~@[  fiber ~A~]~%"
-              (type-of condition) condition
-              (or (egcl-thread:thread-name (egcl-thread:current-thread)) "<unnamed>")
-              (let ((fiber (egcl-fiber:current-fiber)))
-                (and fiber (or (egcl-fiber:fiber-name fiber) "<unnamed>"))))
-      (when frames (debugger-frame (first frames) out))
-      (debugger-restarts restarts out)
-      (loop
-        (format out "Frame ~D | help, restart number or Enter for top level: " selected)
-        (finish-output out)
-        (let* ((line (string-downcase (string-trim '(#\Space #\Tab #\Return)
-                                                   (read-line *standard-input* nil ""))))
-               (number (debugger-index line)))
-          (cond ((or (zerop (length line)) (string= line "abort"))
-                 (if *debugger-exit* (throw *debugger-exit* nil) (return)))
-                ((and number (< number (length restarts)))
-                 (invoke-restart-interactively (nth number restarts)))
-                (t (handler-case
-                       (multiple-value-setq (selected frames)
-                         (debugger-command line frames selected stopped threads fibers restarts out))
-                     (error (c) (format out "~&Inspection failed. ~A~%" c))))))))))
+    (egcl-thread:with-mutex (*terminal-owner*)
+      (terminal-debugger-loop condition))))
+
+(defun terminal-debugger-loop (condition)
+  (let* ((*in-terminal-debugger* t) (*print-circle* t) (*print-length* 10) (*print-level* 4)
+         (out *error-output*)
+         (threads (egcl-thread:all-threads)) (fibers (egcl-fiber:list-all-fibers))
+         (stopped (debugger-frames)) (frames stopped) (selected 0)
+         (restarts (compute-restarts condition)))
+    (format out "~&Debugger invoked on ~A: ~A~%Thread ~A~@[  fiber ~A~]~%"
+            (type-of condition) condition
+            (or (egcl-thread:thread-name (egcl-thread:current-thread)) "<unnamed>")
+            (let ((fiber (egcl-fiber:current-fiber)))
+              (and fiber (or (egcl-fiber:fiber-name fiber) "<unnamed>"))))
+    (when frames (debugger-frame (first frames) out))
+    (debugger-restarts restarts out)
+    (loop
+      (format out "Frame ~D | help, restart number or Enter ~A: " selected
+              (if *debugger-exit* "for top level" "to abort worker"))
+      (finish-output out)
+      (let* ((line (string-downcase (string-trim '(#\Space #\Tab #\Return)
+                                                 (read-line *standard-input* nil ""))))
+             (number (debugger-index line)))
+        (cond ((or (zerop (length line)) (string= line "abort"))
+               (if *debugger-exit* (throw *debugger-exit* nil)
+                   (error "Worker break aborted")))
+              ((and number (< number (length restarts)))
+               (invoke-restart-interactively (nth number restarts)))
+              (t (handler-case
+                     (multiple-value-setq (selected frames)
+                       (debugger-command line frames selected stopped threads fibers restarts out))
+                   (error (c) (format out "~&Inspection failed. ~A~%" c)))))))))
 
 (defun call-with-terminal-debugger (thunk hook)
-  ;; Run inside the error handler, before HANDLER-CASE unwinds the form.
+  ;; Workers have independent special bindings. Share the terminal
+  ;; callback only for the duration of interactive evaluation, keeping
+  ;; the toplevel escape and all restart objects local to their stack.
   (let ((*debugger-exit* (gensym))
-        (egcl-ext::*terminal-debugger* #'terminal-debugger))
-    (declare (special egcl-ext::*terminal-debugger*))
-    (catch *debugger-exit*
-      (handler-bind ((error (lambda (condition)
-                              (funcall hook condition)
-                              (terminal-debugger condition))))
-        (funcall thunk)))))
+        (previous egcl-ext::*terminal-debugger*))
+    (unwind-protect
+         (progn
+           (setf egcl-ext::*terminal-debugger* #'terminal-debugger)
+           (catch *debugger-exit*
+             (handler-bind ((error (lambda (condition)
+                                     (funcall hook condition)
+                                     (terminal-debugger condition))))
+               (funcall thunk))))
+      (setf egcl-ext::*terminal-debugger* previous))))
 
 ;;; As SB-THREAD:TERMINATE-THREAD: unwind THREAD at its next safepoint,
 ;;; running its UNWIND-PROTECT cleanups. JOIN-THREAD then signals an

@@ -409,7 +409,7 @@
     (when box
       (setf (car box) condition)
       (throw box box)))
-  ;; The terminal REPL binds this after its hooks. Keep standalone
+  ;; The terminal REPL installs this while evaluating a form. Keep standalone
   ;; units independent of the frame, thread and fiber inspection code.
   (let ((debugger (%read-cell 'egcl-ext::*terminal-debugger* nil)))
     (when debugger (funcall debugger condition)))
