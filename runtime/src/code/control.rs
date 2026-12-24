@@ -530,32 +530,32 @@ impl<'a> Chain<'a> {
 
     #[inline(never)]
     fn unwind(&mut self, owner: usize, pending: &mut usize, packets: &mut Packets) -> usize {
-        while self.records.last().is_some_and(|r| r.owner == owner) {
-            let mut r = self.records.pop().unwrap();
-            packets.unwind_to(r.depth, *pending == DELIVER);
+        while let Some(slot) = self.records.len().checked_sub(1) {
+            let r = &mut self.records[slot];
+            if r.owner != owner {
+                break;
+            }
+            let depth = r.depth;
+            packets.unwind_to(depth, *pending == DELIVER);
             match r.kind {
-                Kind::Binding(undo) => self.bindings.restore(undo),
-                Kind::Progv => {}
-                Kind::Fresh { pair, previous } => {
-                    self.forget_fresh(pair[0], previous);
-                    while self.pop_fresh(owner, Some(r.depth)) {}
+                Kind::Binding(_) => self.unbind_pinned(owner),
+                Kind::Fresh { .. } => {
+                    while self.pop_fresh(owner, Some(depth)) {}
                 }
-                Kind::Lexical { tags, .. }
-                    if *pending >= GO_BASE && self.target == self.records.len() =>
-                {
+                Kind::Lexical { tags, .. } if *pending >= GO_BASE && self.target == slot => {
                     let index = *pending - GO_BASE;
                     assert!(index < tags);
-                    let landing = r.landing + index;
                     *pending = 0;
                     // GO re-enters the same dynamic extent.
-                    self.records.push(r);
-                    return landing;
+                    return r.landing + index;
                 }
                 Kind::Catch(_) | Kind::Lexical { tags: 0, .. }
-                    if *pending == DELIVER && self.target == self.records.len() =>
+                    if *pending == DELIVER && self.target == slot =>
                 {
                     *pending = 0;
-                    return r.landing;
+                    let landing = r.landing;
+                    self.records.pop();
+                    return landing;
                 }
                 Kind::Protect => {
                     // All cleanup paths have one packet above the saved
@@ -563,18 +563,18 @@ impl<'a> Chain<'a> {
                     if *pending != DELIVER {
                         packets.push_empty();
                     }
-                    // Reuse the disarmed record for the suspended transfer.
-                    // A throw escaping the cleanup discards it on the next pass.
+                    // A throw escaping cleanup discards this record on
+                    // the next pass. Keep it in place until then.
                     r.kind = Kind::Running {
                         token: *pending,
                         target: self.target,
                     };
                     *pending = 0;
-                    let landing = r.landing;
-                    self.records.push(r);
-                    return landing;
+                    return r.landing;
                 }
-                Kind::Catch(_) | Kind::Lexical { .. } | Kind::Running { .. } => {}
+                Kind::Progv | Kind::Catch(_) | Kind::Lexical { .. } | Kind::Running { .. } => {
+                    self.records.pop();
+                }
             }
         }
         0
@@ -1051,6 +1051,25 @@ unsafe fn symbol_cell_slow(
 // Only Fresh records use this marker. They have no transfer PC.
 const PROGV_BOTTOM: usize = 1;
 
+/// Read a proper two-element list without searching the heap spans.
+/// The caller supplies a live Lisp value and holds off GC for both reads.
+#[inline]
+unsafe fn rebind_names(names: usize, nil: usize) -> Option<(usize, usize)> {
+    let pair = |value: usize| {
+        if value == nil || value & TAG_MASK as usize != LIST_TAG as usize {
+            return None;
+        }
+        // As for compiled CAR and CDR, a non-NIL list word addresses
+        // two aligned fields. Another thread may be updating a field.
+        let p = std::ptr::with_exposed_provenance::<[AtomicUsize; 2]>(value - LIST_TAG as usize);
+        let [car, cdr] = unsafe { &*p };
+        Some((car.load(Ordering::Relaxed), cdr.load(Ordering::Relaxed)))
+    };
+    let (first, rest) = pair(names)?;
+    let (second, end) = pair(rest)?;
+    (end == nil).then_some((first, second))
+}
+
 #[inline(always)]
 fn cached_bound(chain: &mut Chain<'_>, symbol: usize) -> Option<usize> {
     let [cached, value] = *chain.read_slot(symbol);
@@ -1142,18 +1161,13 @@ unsafe fn dispatch(
             let kind = chain.bind_fresh(landing, key);
             chain.records.push(Record { owner, depth: packets.depth(), landing: 0, kind });
         }
-        CTRL_TRY_REBIND if key == landing && key != exec.nil
-            && key & TAG_MASK as usize == LIST_TAG as usize
+        CTRL_TRY_REBIND if key == landing
             && chain.records.capacity() - chain.records.len() >= 2
             && chain.keyword_adoption.is_some_and(|a| a.load(Ordering::Acquire) == 0) =>
         {
-            // Read both names and their cached values before publishing either.
-            // On a miss no record or cache entry has changed.
-            let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
-            if let Some((first, rest)) = heap.fields_unlocked(key)
-                && rest != exec.nil
-                && let Some((second, end)) = heap.fields_unlocked(rest)
-                && end == exec.nil
+            // Snapshot both values before publishing either binding.
+            // KEY is a live Lisp value and the probe cannot poll.
+            if let Some((first, second)) = unsafe { rebind_names(key, exec.nil) }
                 && let Some(a) = cached_bound(chain, first)
                 && let Some(b) = cached_bound(chain, second)
             {
@@ -1177,7 +1191,7 @@ unsafe fn dispatch(
             };
         }
         CTRL_END => {
-            let r = chain.records.pop().unwrap();
+            let r = chain.records.last().unwrap();
             assert_eq!(r.owner, owner);
             let Kind::Running { token, target } = r.kind else {
                 unreachable!()
@@ -1185,6 +1199,7 @@ unsafe fn dispatch(
             if token != 0 && token != DELIVER {
                 packets.unwind_to(r.depth, false);
             }
+            chain.records.pop();
             chain.target = target;
             exec.pending = token;
             return token;
@@ -1237,17 +1252,22 @@ unsafe fn dispatch(
             }
         }
         CTRL_END_PROGV => loop {
-            let record = chain.records.pop().unwrap();
+            let record = chain.records.last().unwrap();
             assert_eq!(record.owner, owner);
             match record.kind {
-                Kind::Progv => break,
+                Kind::Progv => {
+                    chain.records.pop();
+                    break;
+                }
                 Kind::Fresh { pair, previous } => {
+                    let bottom = record.landing == PROGV_BOTTOM;
+                    chain.records.pop();
                     chain.forget_fresh(pair[0], previous);
-                    if record.landing == PROGV_BOTTOM {
+                    if bottom {
                         break;
                     }
                 }
-                Kind::Binding(undo) => chain.bindings.restore(undo),
+                Kind::Binding(_) => chain.unbind_pinned(owner),
                 _ => unreachable!(),
             }
         },

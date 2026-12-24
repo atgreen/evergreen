@@ -742,6 +742,12 @@ def check_saved_cells(work, call, dump, disabled, promoted):
                     "(lambda () (values))))") == "NIL"
         assert call(f"(multiple-value-list (saved-rebind {names} {names} "
                     "(lambda () (values 1 2 3 4 (list 5)))))") == "(1 2 3 4 (5))"
+    # A non-list tail must miss the pair probe before reading the next
+    # cons. An invalid second name must not publish the first binding.
+    for malformed in ("(cons '*sample-cell* 42)", "(list '*sample-cell* 42)"):
+        assert call(f"(let ((*sample-cell* 11) (names {malformed})) "
+                    "(list (handler-case (saved-rebind names names (lambda () :entered)) "
+                    "(error () :invalid)) (incf *sample-cell*)))") == "(:INVALID 12)"
     # The short PROGV path must read both bindings before rebinding either.
     for names in ("*two-names*", "(list '*sample-cell* '*sample-cell*)"):
         assert call(f"(let ((*sample-cell* 11) (*second-cell* 22) (names {names})) "
