@@ -51,7 +51,8 @@ def main():
     for name in ('android.lisp', 'egl.lisp'):
         shutil.copy2(templates / name, assets / name)
     shutil.copy2(templates / ('egl-app.lisp' if args.template == 'egl' else 'minimal.lisp'), assets / 'app.lisp')
-    for name in ('Makefile', 'README.md', '.gitignore'):
+    shutil.copyfile(templates / 'gitignore.in', args.directory / '.gitignore')
+    for name in ('Makefile', 'README.md'):
         text = (templates / name).read_text().replace('@HOST@', args.host)
         (args.directory / name).write_text(text)
     (args.directory / 'app.json').write_text(json.dumps({

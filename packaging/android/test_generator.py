@@ -28,6 +28,7 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(config['name'], 'Hello & World')
         self.assertTrue((self.project / 'assets/app.lisp').is_file())
         self.assertIn('HOST', (self.project / 'Makefile').read_text())
+        self.assertIn('/.debug.keystore', (self.project / '.gitignore').read_text())
 
     def test_existing_directory_is_never_overwritten(self):
         self.project.mkdir()

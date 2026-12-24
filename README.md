@@ -156,7 +156,8 @@ The Ironclad port uses EGCL-EXT block operations for AES, GHASH, SHA-2
 and Keccak. Its AES uses secret-dependent table lookups. Do not use it
 where timing or cache side channels matter.
 
-Build signed Android applications with [egcl-apk-asdf](lib/egcl-apk/README.md)
+Build signed Android applications with `egcl-apk-asdf` from the
+[Android host package](packaging/linux/README.md#android)
 and the separate NativeActivity runtime.
 
 ## Platforms

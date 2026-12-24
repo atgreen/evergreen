@@ -66,6 +66,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends rpm
           cargo fetch --locked
+          git archive HEAD | tar -tf - > source-files
+          if grep -E '(^|/)(\.[^/]*|AGENTS\.md|CLAUDE\.md|[^/]*GOAL\.md|cols\.txt)(/|$)|^(lib/egcl-apk|packaging/android|examples/android-egl)/' source-files; then
+            exit 1
+          fi
           packaging/linux/build.sh srpm
 
       - name: Rebuild from only the SRPM on Fedora without network access
@@ -301,6 +305,12 @@ jobs:
       - name: Install the x86-64 target package and run egcl-aarch64-android
         run: |
           sudo apt-get install -y ./target/packages/egcl-target-aarch64-android_*_amd64.deb
+          egcl-android-new target/android-project
+          test -s target/android-project/.gitignore
+          test -f /usr/libexec/egcl/aarch64-android/lib/egcl-apk/egcl-apk-asdf.asd
+          rpm -qpl target/packages/*.x86_64.rpm > rpm-files
+          grep -Fx /usr/bin/egcl-android-new rpm-files
+          grep -Fx /usr/libexec/egcl/aarch64-android/lib/egcl-apk/egcl-apk-asdf.asd rpm-files
           echo '(list (+ 40 2) (machine-type) (and (member :android *features*) t) (stringp (asdf:asdf-version)))' |
             env PATH=/usr/bin:/bin egcl-aarch64-android --no-userinit >result
           grep -Fx '(42 "ARM64" T T)' result

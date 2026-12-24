@@ -1,4 +1,0 @@
-prefix-text AAAA
-            BBBB
-            CCCC
-            DDDD
