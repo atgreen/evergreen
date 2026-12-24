@@ -167,6 +167,44 @@ Check immediate ranges and branch reach after final layout. Use reserved veneers
 
 Run `tests/targets/run.sh` with Clang, rustc and both Linux GNU Rust targets installed, Rust's bundled linker, GDB, LLVM tools and QEMU user mode for the non-host target. Freestanding assembly probes test the first overflow slot, result registers, transfer indicator and a Rust call back into assembly on the same stack. They do not construct Lisp objects or implement unwinding. Run full native tests and performance gates on real machines for each ISA. Emulation is for correctness smoke tests only.
 
+## Native Linux checks
+
+Use a matching glibc build of the ASDF-enabled REPL at
+`target/release/egcl`. The socket tests also use
+`target/release/egcl-bootstrap` and `build/compiler.cold`. If you built
+elsewhere, copy all three files and the complete `tests` directory,
+including `.expected` files. Run these checks from the repository root
+on the target with a C compiler and Python 3.
+Leave `EGCL` and `QEMU_LD_PREFIX` unset so the socket suite also runs
+its native checks.
+
+```bash
+set -e
+uname -m
+getconf PAGESIZE
+for suite in scalars aggregates embedded callbacks; do
+    python3 "tests/ffi/$suite.py"
+done
+python3 tests/sockets/sockets.py
+bash tests/ports/run.sh
+for suite in allocation atomic-places backtraces basic concurrency fiber-roots \
+             interrupts library profiler terminate; do
+    actual=$(timeout 90 target/release/egcl --no-init \
+        --load "tests/threads/$suite.lisp" --eval '(uiop:quit)')
+    diff -u "tests/threads/$suite.expected" <(printf '%s\n' "$actual")
+done
+```
+
+Include a 64 KiB page kernel on Power or Arm. The runtime must keep
+writable counters and executable text on separate kernel pages.
+The fiber test forces collections while other stacks hold live objects.
+
+This is a subset of the release checks. The callback suite reports a
+skip outside Linux x86-64. The full `tests/threads/run.sh` also tests
+stack exhaustion in `call-on-worker.lisp` and `stack-exhaustion.lisp`.
+On s390x, ppc64le and AArch64 those cases can terminate the process
+before a Lisp handler runs.
+
 ## Distribution matrix
 
 Each Linux ISA has a dynamic glibc build (Rust target suffix unknown-linux-gnu) and a fully static musl build (unknown-linux-musl). Require no PT_INTERP or DT_NEEDED entries in static binaries, including delivered applications. Run in an empty runtime filesystem with only explicit application resources. Static refers to host dependencies. Template generation and OSR still need executable memory. Use [registered foreign symbols](ffi.md) for standalone builds. Dynamic glibc builds support the system loader. Include OS, object format, host ABI, linkage capabilities and architecture in the artifact compatibility key. Rebuild for a different target.
