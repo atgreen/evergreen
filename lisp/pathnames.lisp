@@ -53,18 +53,24 @@
           ((and directoryp (equal part "..")) :up)
           (t (%parse-pattern part)))))
 
+#+windows
+(defun %drive-prefix-p (text)
+  (and (>= (length text) 2) (alpha-char-p (char text 0)) (eql #\: (char text 1))))
+
 (defun %pathname (designator)
   (cond ((%pathnamep designator) designator)
         ((and (stringp designator) (%logical-prefix designator))
          (%parse-logical (%logical-prefix designator) designator
                          (1+ (position #\: designator))))
         ((stringp designator)
-         (let* ((text (copy-seq designator)) (n (length text))
+         (let* ((text #+windows (substitute #\/ #\\ designator) #-windows (copy-seq designator)) (n (length text))
                 (split 0) (dot nil) (parts nil) (root nil))
            (dotimes (i n)
              (let ((ch (char text i)))
                (cond ((eql ch #\/)
-                      (unless root (setf root (if (zerop i) :absolute :relative)))
+                      (unless root (setf root (if (or (zerop i)
+                                               #+windows (and (= i 2) (%drive-prefix-p text)))
+                                           :absolute :relative)))
                       (when (< split i) (push (%parse-part text split i t) parts))
                       (setf split (1+ i) dot nil))
                      ((and (eql ch #\.) (< split i)) (setf dot i)))))
@@ -185,7 +191,10 @@
          ;; As in Evergreen lib/boot.lisp, an absolute root contributes
          ;; exactly one slash, followed by a slash after each component.
          (prefix (with-output-to-string (out)
-                   (when (eq (car dir) :absolute) (write-char #\/ out))
+                   (when (and (eq (car dir) :absolute)
+                              #+windows (not (and (stringp (second dir))
+                                                  (%drive-prefix-p (second dir)))))
+                     (write-char #\/ out))
                    (dolist (part (cdr dir))
                      (%write-part part out)
                      (write-char #\/ out))))
@@ -366,7 +375,7 @@
 
 (defun %home-path (home host)
   (when (and (member host '(nil :unspecific)) home (plusp (length home))
-             (eql (char home 0) #\/))
+             (or (eql (char home 0) #\/) #+windows (%drive-prefix-p home)))
     (%pathname (if (eql (char home (1- (length home))) #\/)
                    home (concatenate 'string home "/")))))
 
@@ -592,9 +601,13 @@
 (defun %directory (designator &key (resolve-symlinks t))
   (let* ((pattern (%translate-logical-pathname designator))
          (parts (%path-directory pattern))
-         (root (if (eq (car parts) :absolute) "/"
-                   (%directory-namestring *default-pathname-defaults*)))
-         (pending (list (cons root (cdr parts))))
+         (drive #+windows (and (eq (car parts) :absolute) (stringp (second parts))
+                              (%drive-prefix-p (second parts)) (second parts))
+                #-windows nil)
+         (root (cond (drive (concatenate 'string drive "/"))
+                     ((eq (car parts) :absolute) "/")
+                     (t (%directory-namestring *default-pathname-defaults*))))
+         (pending (list (cons root (if drive (cddr parts) (cdr parts)))))
          (seen (make-hash-table :test 'equal))
          (found (make-hash-table :test 'equal))
          (results nil))
@@ -659,6 +672,7 @@
     ;; and parent components in order, including newly created parents.
     (dotimes (i (length dir))
       (when (and (plusp i) (eql (char dir i) #\/)
+                 #+windows (not (and (= i 2) (%drive-prefix-p dir)))
                  (not (eql (char dir (1- i)) #\/)))
         (let* ((name (subseq dir 0 i)) (status (%create-directory name)))
           (unless status (error 'file-error :pathname path))
@@ -690,7 +704,8 @@
   (let* ((text (%namestring pathname))
          (prefix (%directory-namestring defaults))
          (n (length prefix)))
-    (if (and (< 0 n) (eql (char prefix 0) #\/) (<= n (length text))
+    (if (and (< 0 n) (or (eql (char prefix 0) #\/) #+windows (%drive-prefix-p prefix))
+             (<= n (length text))
              (string= prefix text :end2 n))
         (subseq text n)
         text)))

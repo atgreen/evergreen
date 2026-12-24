@@ -10,29 +10,41 @@
         target_arch = "s390x",
         target_arch = "powerpc64"
     ),
-    any(target_os = "linux", target_os = "android")
+    any(
+        target_os = "linux",
+        target_os = "android",
+        all(windows, target_arch = "x86_64")
+    )
 ))]
 mod native;
 
 fn main() -> std::process::ExitCode {
     #[cfg(all(
         any(
-        target_arch = "x86_64",
-        target_arch = "aarch64",
-        target_arch = "s390x",
-        target_arch = "powerpc64"
-    ),
-        any(target_os = "linux", target_os = "android")
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "s390x",
+            target_arch = "powerpc64"
+        ),
+        any(
+            target_os = "linux",
+            target_os = "android",
+            all(windows, target_arch = "x86_64")
+        )
     ))]
     let result = native::run();
     #[cfg(not(all(
         any(
-        target_arch = "x86_64",
-        target_arch = "aarch64",
-        target_arch = "s390x",
-        target_arch = "powerpc64"
-    ),
-        any(target_os = "linux", target_os = "android")
+            target_arch = "x86_64",
+            target_arch = "aarch64",
+            target_arch = "s390x",
+            target_arch = "powerpc64"
+        ),
+        any(
+            target_os = "linux",
+            target_os = "android",
+            all(windows, target_arch = "x86_64")
+        )
     )))]
     let result: Result<Option<u8>, String> =
         Err("the preview requires Linux x86-64, AArch64, s390x or ppc64le".into());

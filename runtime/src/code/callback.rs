@@ -21,7 +21,7 @@
 //! C; its diagnostic text goes to CALLBACK-ERROR and to the enclosing
 //! foreign call, which then signals FFI-ERROR.
 //!
-//! Supported on Linux x86-64 with scalar arguments and results. Elsewhere
+//! Supported on Linux and Windows x86-64 with scalar arguments and results. Elsewhere
 //! operation 16 answers NIL. Callbacks entered on a thread with no foreign
 //! call in progress (a thread C created, or a call deferred while other
 //! Lisp threads run) fail the same way, without entering Lisp.
@@ -103,7 +103,7 @@ pub(super) fn take_failure() -> Option<String> {
 /// Operation 16: a new callback with the given result and argument type
 /// codes. None when this target has no callback entries.
 pub(super) fn create(result: u8, arguments: &[u8]) -> Option<usize> {
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    if !cfg!(all(any(target_os = "linux", windows), target_arch = "x86_64")) {
         return None;
     }
     let mut table = table();
@@ -205,20 +205,34 @@ unsafe fn enter(id: usize, regs: *const u64, stack: *const u64) -> Returned {
     };
     // Word 0 receives the result; words 1.. are the arguments, in order.
     let mut words = vec![0u64; 1 + arguments.len()];
-    let (mut gprs, mut fprs, mut spilled) = (0, 0, 0);
-    for (word, &code) in words[1..].iter_mut().zip(&arguments) {
+    #[cfg(windows)]
+    for (i, (word, &code)) in words[1..].iter_mut().zip(&arguments).enumerate() {
+        // Windows assigns slots by position across both register banks.
         *word = unsafe {
-            if code & FLOATING != 0 && fprs < 8 {
-                fprs += 1;
-                *regs.add(5 + fprs)
-            } else if code & FLOATING == 0 && gprs < 6 {
-                gprs += 1;
-                *regs.add(gprs - 1)
+            if i >= 4 {
+                *stack.add(i - 4)
             } else {
-                spilled += 1;
-                *stack.add(spilled - 1)
+                *regs.add(i + if code & FLOATING != 0 { 4 } else { 0 })
             }
         };
+    }
+    #[cfg(not(windows))]
+    {
+        let (mut gprs, mut fprs, mut spilled) = (0, 0, 0);
+        for (word, &code) in words[1..].iter_mut().zip(&arguments) {
+            *word = unsafe {
+                if code & FLOATING != 0 && fprs < 8 {
+                    fprs += 1;
+                    *regs.add(5 + fprs)
+                } else if code & FLOATING == 0 && gprs < 6 {
+                    gprs += 1;
+                    *regs.add(gprs - 1)
+                } else {
+                    spilled += 1;
+                    *stack.add(spilled - 1)
+                }
+            };
+        }
     }
     let exec = unsafe { &mut *exec };
     let address = words.as_mut_ptr() as usize;
@@ -248,22 +262,15 @@ static PAGES: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 /// The entry stub of callback ID, mapping a new page of stubs when needed.
 /// Pages are written, then made executable, and never unmapped: C may
 /// keep an entry after it is freed, and a reused identity reuses its stub.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64"))]
 fn stub(id: usize) -> Option<usize> {
     let mut pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
     while pages.len() <= id / STUBS_PER_PAGE {
         let first = pages.len() * STUBS_PER_PAGE;
         let page = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                PAGE,
-                libc::PROT_READ | libc::PROT_WRITE,
-                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS,
-                -1,
-                0,
-            )
+            super::mmap(std::ptr::null_mut(), PAGE, super::RW, super::PRIVATE_ANONYMOUS, -1, 0)
         };
-        if page == libc::MAP_FAILED {
+        if page as usize == usize::MAX {
             return None;
         }
         let bytes = unsafe { std::slice::from_raw_parts_mut(page.cast::<u8>(), PAGE) };
@@ -279,8 +286,8 @@ fn stub(id: usize) -> Option<usize> {
             at[8..16].copy_from_slice(&common.to_le_bytes());
             at[16..19].copy_from_slice(&[0x41, 0xff, 0xe2]);
         }
-        if unsafe { libc::mprotect(page, PAGE, libc::PROT_READ | libc::PROT_EXEC) } != 0 {
-            unsafe { libc::munmap(page, PAGE) };
+        if unsafe { super::mprotect(page, PAGE, super::RX) } != 0 {
+            unsafe { super::munmap(page, PAGE) };
             return None;
         }
         pages.push(page as usize);
@@ -288,12 +295,12 @@ fn stub(id: usize) -> Option<usize> {
     Some(pages[id / STUBS_PER_PAGE] + id % STUBS_PER_PAGE * STUB_BYTES)
 }
 
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[cfg(not(all(any(target_os = "linux", windows), target_arch = "x86_64")))]
 fn stub(_id: usize) -> Option<usize> {
     None
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64"))]
 unsafe extern "C" {
     fn egcl_callback_entry();
 }
@@ -336,3 +343,35 @@ std::arch::global_asm!(
     ".size egcl_callback_entry, . - egcl_callback_entry",
     dispatch = sym dispatch,
 );
+
+// The Windows ABI returns Returned indirectly in caller-owned memory.
+// Reserve home space, both banks of arguments and the 16-byte return value.
+// Entry RSP + 40 is the first argument above the four incoming home slots.
+#[cfg(windows)]
+std::arch::global_asm!(r#"
+.text
+.globl egcl_callback_entry
+.seh_proc egcl_callback_entry
+egcl_callback_entry:
+    sub rsp, 120
+    .seh_stackalloc 120
+    .seh_endprologue
+    mov [rsp+32], rcx
+    mov [rsp+40], rdx
+    mov [rsp+48], r8
+    mov [rsp+56], r9
+    movq [rsp+64], xmm0
+    movq [rsp+72], xmm1
+    movq [rsp+80], xmm2
+    movq [rsp+88], xmm3
+    lea rcx, [rsp+96]
+    mov edx, r11d
+    lea r8, [rsp+32]
+    lea r9, [rsp+160]
+    call {dispatch}
+    mov rax, [rsp+96]
+    movq xmm0, [rsp+104]
+    add rsp, 120
+    ret
+.seh_endproc
+"#, dispatch = sym dispatch);

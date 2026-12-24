@@ -1,7 +1,7 @@
 ;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-;;; Bootstrap emitter for Linux x86-64. Load the generated abi.lisp first.
+;;; Bootstrap emitter for x86-64. Load the generated abi.lisp first.
 (in-package #:egcl.abi)
 
 (defstruct body-code
@@ -33,7 +33,8 @@
   (if warm (values 29 8) (values 27 16)))
 (defun trip-thresholds () '(1 4 16))
 
-(defvar *object-target* +linux-x64+ "ABI target identifier written into each EGC1 header.")
+(defvar *object-target* (if (eq *target-os* :windows) +windows-x64+ +linux-x64+)
+  "ABI target identifier written into each EGC1 header.")
 (defvar *target-feature* :x86-64 "Target architecture feature visible to compiled source.")
 (defvar *target-byte-order* :little-endian "Byte order feature visible to compiled source.")
 (defvar *machine-target* :x64 "Instruction set the optimizing tiers select for.")
@@ -1039,7 +1040,15 @@ a matching count and falls through into the arity stub otherwise.")
       (octets c #x48 #x8d #x65 (ldb (byte 8 0) (- size)))
       (progn (octets c #x48 #x8d #xa5) (little c (- size) 4))))
 
+(defun emit-stack-probes (c size)
+  ;; Touch successive guard pages before moving RSP. TEST changes only
+  ;; flags and preserves the incoming argument registers and closure.
+  (when (eq *target-os* :windows)
+    (loop for offset from 4096 to size by 4096 do
+      (octets c #xf6 #x84 #x24) (little c (- offset) 4) (octets c 0))))
+
 (defun emit-frame-reservation (c size)
+  (emit-stack-probes c size)
   ;; SUB RSP,SIZE, with imm8 below 128 (see FRAME_RESERVATION).
   (if (< size 128)
       (octets c #x48 #x83 #xec size)
@@ -2802,6 +2811,7 @@ false.")
                           (let* ((n (if (consp payload) (first payload) payload))
                                  (raw (if (consp payload) (second payload) 0))
                                  (bytes (* 16 (ceiling n 2))))
+                            (emit-stack-probes c bytes)
                             (octets c #x48 #x81 #xec) (little c bytes 4)
                             (octets c #x48 #x8d #x70 (- 8 +instance-tag+)
                                     #x48 #x89 #xe7 #xb9)
@@ -2888,7 +2898,7 @@ false.")
          (resumes (length (body-code-resumes c)))
          ;; Only the x86-64 loader reads compact records.
          (small (and *compact-object-records*
-                     (eql *object-target* +linux-x64+)
+                     (or (eql *object-target* +linux-x64+) (eql *object-target* +windows-x64+))
                      (typep (pc c) '(unsigned-byte 16))
                      (loop for row in (body-code-fixups c)
                            always (and (typep (second row) '(unsigned-byte 8))

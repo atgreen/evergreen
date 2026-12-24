@@ -1,14 +1,15 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-//! Linux process environment for the single-threaded bootstrap CLI.
+//! Process environment for the single-threaded bootstrap CLI.
 use super::{ConsSpace, Execution, PackedString, Window, allocation_result};
+#[cfg(unix)]
 use std::ffi::{CString, c_char};
 
 #[test]
 fn mapped_runtime_preserves_the_bytewise_cache_key() {
     use std::hash::{DefaultHasher, Hasher};
-    let bytes = std::fs::read("/proc/self/exe").unwrap();
+    let bytes = std::fs::read(std::env::current_exe().unwrap()).unwrap();
     let mapped = Window::executable_bytes().unwrap();
     assert!(bytes == mapped.as_ref());
     let mut hash = DefaultHasher::new();
@@ -19,6 +20,7 @@ fn mapped_runtime_preserves_the_bytewise_cache_key() {
     );
 }
 
+#[cfg(unix)]
 unsafe extern "C" {
     fn setenv(name: *const c_char, value: *const c_char, overwrite: i32) -> i32;
     fn unsetenv(name: *const c_char) -> i32;
@@ -30,7 +32,7 @@ impl Window {
         self.compiler_id = id;
     }
 
-    /// An application appends its image to the unmodified Linux runtime.
+    /// An application appends its image to the unmodified runtime.
     pub fn application_offset(file: &mut std::fs::File) -> std::io::Result<Option<u64>> {
         Ok(Self::application_footer(file)?.map(|(offset, _)| offset))
     }
@@ -71,7 +73,7 @@ impl Window {
         if BINARY.get().is_none() {
             let mut hash = DefaultHasher::new();
             use std::io::{Read, Seek};
-            let mut file = std::fs::File::open("/proc/self/exe").ok()?;
+            let mut file = crate::executable_file().ok()?;
             let len = Self::application_offset(&mut file)
                 .ok()?
                 .unwrap_or(file.metadata().ok()?.len());
@@ -141,40 +143,44 @@ impl Window {
     }
 }
 
-/// The PROCESS-ENV helper compiled code calls. On Linux x86-64 a shim
+/// The PROCESS-ENV helper compiled code calls. On x86-64 a shim
 /// first records the calling body's frame in the execution, so a foreign
 /// call made through it can nest callbacks at that body's caller.
-pub(super) fn entry() -> unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize {
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub(super) fn entry() -> lisp_entry!(fn(*mut Execution, u32, *const usize, usize) -> usize) {
+    #[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64"))]
     {
+        #[cfg(windows)]
+        unsafe extern "sysv64" {
+            fn egcl_access_shim(exec: *mut Execution, mode: u32, ptr: *const usize, len: usize) -> usize;
+        }
+        #[cfg(unix)]
         unsafe extern "C" {
             fn egcl_access_shim(exec: *mut Execution, mode: u32, ptr: *const usize, len: usize) -> usize;
         }
         egcl_access_shim
     }
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(not(all(any(target_os = "linux", windows), target_arch = "x86_64")))]
     {
         access
     }
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64"))]
 std::arch::global_asm!(
     ".text",
     ".globl egcl_access_shim",
-    ".type egcl_access_shim, @function",
     ".p2align 4",
     "egcl_access_shim:",
     "mov qword ptr [rdi + {offset}], rbp",
     "jmp {access}",
-    ".size egcl_access_shim, . - egcl_access_shim",
     offset = const std::mem::offset_of!(Execution, helper_fp),
     access = sym access,
 );
 
 // As with FORMAT, the caller spills live words and passes a borrowed
 // argument slice. No Lisp call or collection can occur inside the helper.
-pub(super) unsafe extern "C" fn access(
+lisp_entry! {
+pub(super) unsafe fn access(
     exec: *mut Execution,
     mode: u32,
     ptr: *const usize,
@@ -221,6 +227,7 @@ pub(super) unsafe extern "C" fn access(
             exec.nil
         });
     }
+    #[cfg(unix)]
     if mode == 36 {
         return unsafe { super::sockets::operation(exec, args) };
     }
@@ -360,6 +367,8 @@ pub(super) unsafe extern "C" fn access(
                 else {
                     return exec.nil;
                 };
+                #[cfg(windows)]
+                { path = super::windows::lisp_path(&path); }
                 if !path.ends_with('/') {
                     path.push('/');
                 }
@@ -597,11 +606,21 @@ pub(super) unsafe extern "C" fn access(
         };
     }
     if let (18, &[path]) = (mode, args) {
+        #[cfg(unix)]
         use std::os::unix::fs::MetadataExt;
         let Some(metadata) = text(path).and_then(|name| std::fs::metadata(name).ok()) else {
             return exec.nil;
         };
         // Signed seconds preserve pre-1970 timestamps.
+        #[cfg(windows)]
+        return match metadata.modified() {
+            Ok(time) => match time.duration_since(std::time::UNIX_EPOCH) {
+                Ok(d) => (d.as_secs() as usize) << 1,
+                Err(e) => (-(e.duration().as_secs_f64().ceil() as isize) as usize) << 1,
+            },
+            Err(_) => exec.nil,
+        };
+        #[cfg(unix)]
         return (metadata.mtime() as usize) << 1;
     }
     if let (17, &[path]) = (mode, args) {
@@ -634,6 +653,8 @@ pub(super) unsafe extern "C" fn access(
         let Ok(mut name) = resolved.into_os_string().into_string() else {
             return exec.nil;
         };
+        #[cfg(windows)]
+        { name = super::windows::lisp_path(&name); }
         if metadata.is_dir() && !name.ends_with('/') {
             name.push('/');
         }
@@ -796,34 +817,57 @@ pub(super) unsafe extern "C" fn access(
         exec.pending = exec.type_error;
         return 0;
     }
-    let Ok(name) = CString::new(name) else {
-        exec.pending = exec.type_error;
-        return 0;
-    };
-    // SAFETY: The window owner guarantees exclusive environment access.
-    // libc copies the strings and retains no pointers into Lisp storage.
-    match (mode, args) {
-        (1, &[_, value]) => {
-            let Some(bytes) = text(value).and_then(|s| CString::new(s).ok()) else {
-                exec.pending = exec.type_error;
-                return 0;
-            };
-            if unsafe { setenv(name.as_ptr(), bytes.as_ptr(), 1) } == 0 {
-                return value;
+    #[cfg(windows)]
+    {
+        // Rust's Windows implementation uses the Unicode environment.
+        match (mode, args) {
+            (1, &[_, value]) => {
+                if let Some(bytes) = text(value).filter(|v| !v.contains('\0')) {
+                    unsafe { std::env::set_var(name, bytes) };
+                    return value;
+                }
             }
-        }
-        (2, &[_]) => {
-            if unsafe { unsetenv(name.as_ptr()) } == 0 {
+            (2, &[_]) => {
+                unsafe { std::env::remove_var(name) };
                 return exec.nil;
             }
+            _ => {}
         }
-        _ => {
+        exec.pending = exec.type_error;
+        0
+    }
+    #[cfg(unix)]
+    {
+        let Ok(name) = CString::new(name) else {
             exec.pending = exec.type_error;
             return 0;
+        };
+        // SAFETY: The window owner guarantees exclusive environment access.
+        // libc copies the strings and retains no pointers into Lisp storage.
+        match (mode, args) {
+            (1, &[_, value]) => {
+                let Some(bytes) = text(value).and_then(|s| CString::new(s).ok()) else {
+                    exec.pending = exec.type_error;
+                    return 0;
+                };
+                if unsafe { setenv(name.as_ptr(), bytes.as_ptr(), 1) } == 0 {
+                    return value;
+                }
+            }
+            (2, &[_]) => {
+                if unsafe { unsetenv(name.as_ptr()) } == 0 {
+                    return exec.nil;
+                }
+            }
+            _ => {
+                exec.pending = exec.type_error;
+                return 0;
+            }
         }
+        exec.pending = exec.storage_error;
+        0
     }
-    exec.pending = exec.storage_error;
-    0
+}
 }
 
 /// Held by the thread reading a line of standard input. A blocked reader
@@ -890,7 +934,7 @@ fn listing(ctx: &super::PollContext, function: usize) -> Option<String> {
     listing_text(bytes, &current.metadata, name, tier)
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64"))]
 fn listing_text(
     bytes: &[u8],
     meta: &crate::object::Metadata,
@@ -900,7 +944,7 @@ fn listing_text(
     Some(super::listing::x86_64(bytes, meta, name, tier))
 }
 
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+#[cfg(not(all(any(target_os = "linux", windows), target_arch = "x86_64")))]
 fn listing_text(_: &[u8], _: &crate::object::Metadata, _: &str, _: &str) -> Option<String> {
     None
 }
@@ -917,24 +961,29 @@ fn stdin_without_waiting(exec: &mut Execution, heap: &mut ConsSpace) -> usize {
         return (-1isize as usize) << 1;
     }
     let mut stdin = std::io::stdin().lock();
-    let mut fd = libc::pollfd {
-        fd: 0,
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    // SAFETY: one valid pollfd and a zero timeout.
-    let ready = unsafe { libc::poll(&mut fd, 1, 0) } > 0;
-    // Rust's buffer may hold input the descriptor no longer reports.
-    // Without readiness, refill only through a nonblocking descriptor.
-    // SAFETY: plain descriptor flag queries and updates.
-    let flags = if ready {
-        None
-    } else {
-        let flags = unsafe { libc::fcntl(0, libc::F_GETFL) };
-        if flags < 0 || unsafe { libc::fcntl(0, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
-            return exec.nil;
+    #[cfg(windows)]
+    if !super::windows::stdin_ready() { return (-3isize as usize) << 1; }
+    #[cfg(unix)]
+    let flags = {
+        let mut fd = libc::pollfd {
+            fd: 0,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd and a zero timeout.
+        let ready = unsafe { libc::poll(&mut fd, 1, 0) } > 0;
+        // Rust's buffer may hold input the descriptor no longer reports.
+        // Without readiness, refill only through a nonblocking descriptor.
+        // SAFETY: plain descriptor flag queries and updates.
+        if ready {
+            None
+        } else {
+            let flags = unsafe { libc::fcntl(0, libc::F_GETFL) };
+            if flags < 0 || unsafe { libc::fcntl(0, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
+                return exec.nil;
+            }
+            Some(flags)
         }
-        Some(flags)
     };
     let outcome = match stdin.fill_buf() {
         Ok([]) => Ok(None),
@@ -958,6 +1007,7 @@ fn stdin_without_waiting(exec: &mut Execution, heap: &mut ConsSpace) -> usize {
         Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => Err(true),
         Err(_) => Err(false),
     };
+    #[cfg(unix)]
     if let Some(flags) = flags {
         // SAFETY: restore the descriptor's original flags.
         unsafe { libc::fcntl(0, libc::F_SETFL, flags) };

@@ -14,9 +14,9 @@ autobins = false
 name = "egcl-bootstrap"
 path = "src/bin/egcl/main.rs"
 
-[target.'cfg(all(target_arch = "x86_64", target_os = "linux"))'.dependencies]
+[target.'cfg(all(target_arch = "x86_64", any(target_os = "linux", windows)))'.dependencies]
 iced-x86 = { version = "1.21.0", default-features = false, features = ["decoder", "nasm", "std"] }
 
 # EGCL-POSIX (src/code/posix.rs) on every Unix target.
-[target.'cfg(unix)'.dependencies]
+[dependencies]
 libc = "0.2.178"

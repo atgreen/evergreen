@@ -42,12 +42,10 @@ fn publish_core(
     image: &Window,
     data: &[u8],
 ) -> Result<(), String> {
-    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
     let tmp = format!("{path}.{}.tmp", process::id());
-    let mut out = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
+    let mut out = private_output(false)
         .open(&tmp)
         .map_err(|e| e.to_string())?;
     let _cleanup = TempProgram(PathBuf::from(&tmp));
@@ -57,12 +55,22 @@ fn publish_core(
         // A concurrent builder or dangling symlink must win over this writer.
         return fs::hard_link(tmp, path).map_err(|e| e.to_string());
     };
-    let before = old.metadata().map_err(|e| e.to_string())?;
-    let now = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
-    if now.is_file() && (now.dev(), now.ino()) == (before.dev(), before.ino()) {
-        fs::rename(tmp, path).map_err(|e| e.to_string())?;
+    #[cfg(windows)]
+    {
+        // Without the Unix device/inode comparison, leave a stale
+        // optional cache alone instead of clobbering a racing builder.
+        let _ = old;
+        Ok(())
     }
-    Ok(())
+    #[cfg(unix)]
+    {
+        let before = old.metadata().map_err(|e| e.to_string())?;
+        let now = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+        if now.is_file() && (now.dev(), now.ino()) == (before.dev(), before.ino()) {
+            fs::rename(tmp, path).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
 }
 
 fn initialize(
@@ -109,9 +117,9 @@ pub(super) fn run(
                 initialized = true
             }
             Err(e) if optional && e == "incompatible core" => {
-                use std::os::unix::fs::FileExt;
+                use std::io::{Seek, Read};
                 let mut magic = [0; 8];
-                if file.read_exact_at(&mut magic, 0).is_ok()
+                if file.rewind().and_then(|_| file.read_exact(&mut magic)).is_ok()
                     && &magic == b"EGHEAP02"
                     && fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
                 {

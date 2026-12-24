@@ -187,7 +187,9 @@
       (if (zerop base)
           (progn (bytes #x48 #x8d #xa5) (word (- size)))
           (progn
-            (bytes #x55 #x48 #x89 #xe5 #x48 #x81 #xec) (word size)
+            (bytes #x55 #x48 #x89 #xe5)
+            (egcl.abi::emit-stack-probes c size)
+            (bytes #x48 #x81 #xec) (word size)
             (bytes #x49 #x8b #xb7) (word egcl.abi::+exec-inline-data+)
             (bytes #x48 #x81 #xc6) (word (* 8 (- total base homes)))
             (bytes #x48 #x8d #xbd) (word (* -8 homes))

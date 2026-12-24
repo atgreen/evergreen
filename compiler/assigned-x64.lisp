@@ -2511,6 +2511,8 @@ before that constant, which then reloads the literal itself.")
                          ops))
         roots))))
 
+;; These fast paths require the Linux SIGFPE recovery record. The
+;; Windows compiler keeps the ordinary checked arithmetic operations.
 (defun x64-enter-fp-region (c slow)
   ;; All live Lisp operands are still in homes. Reserve R10 for the
   ;; thread-local recovery record until the common exit. No calls or
@@ -2821,6 +2823,7 @@ before that constant, which then reloads the literal itself.")
 
 #+egcl
 (defun lower-double-map (core)
+  (when (eq egcl.abi::*target-os* :windows) (return-from lower-double-map nil))
   ;; The generated loop verifies all three layouts and lengths before
   ;; touching the destination. A miss takes the original scalar loop.
   ;; Keep declaration checks before the loop. Track the current value of
@@ -3056,6 +3059,7 @@ before that constant, which then reloads the literal itself.")
             body))))))
 
 (defun lower-double-reduction (core)
+  (when (eq egcl.abi::*target-os* :windows) (return-from lower-double-reduction nil))
   ;; Track the current expression in each home, including packed temporaries.
   ;; Ignore copies, but reject any other writes, effects or side exits.
   (let* ((ops (core-function-operations core)) (arity (core-function-arity core))
@@ -5897,6 +5901,7 @@ before that constant, which then reloads the literal itself.")
             (t (return nil))))))
 
 (defun lower-double-accumulator (core &optional site operation (definition 0))
+  (when (eq egcl.abi::*target-os* :windows) (return-from lower-double-accumulator nil))
   ;; Preserve the declaration checks before a counted loop. Only the
   ;; original entry can reach the new chunk, with index zero.
   (let* ((ops (core-function-operations core))
@@ -6033,6 +6038,7 @@ before that constant, which then reloads the literal itself.")
 ;; Values in a run are either (:input home) or the zero-based index
 ;; of an earlier SSE result. Only speculate before the first effect.
 (defun lower-double-run (core &optional choice original sampled-site)
+  (when (eq egcl.abi::*target-os* :windows) (return-from lower-double-run nil))
   ;; Skip unrelated definitions before allocating the value table.
   (unless (or choice original
               (loop for op in (core-function-operations core)

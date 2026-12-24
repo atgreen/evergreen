@@ -44,6 +44,31 @@ fn main() {
     }
     .expect("SBCL or EGCL_HOST_LISP is required to generate the bootstrap ABI");
     assert!(status.success(), "invalid ABI schema");
+    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64") {
+        println!("cargo::rerun-if-changed=src/entry-x86_64.S");
+        let source = include_str!("src/entry-x86_64.S");
+        // Keep one instruction stream with format-specific unwind records.
+        let coff = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
+        if coff {
+            println!("cargo::rustc-link-arg-bin=egcl-bootstrap=-Wl,--stack,33554432");
+        }
+        let lines = source.lines().filter(|line| {
+            let line = line.trim_start();
+            if coff {
+                !(line.starts_with(".type ")
+                    || line.starts_with(".size ")
+                    || line.starts_with(".cfi_")
+                    || line.starts_with(".section .note.GNU-stack"))
+            } else {
+                !line.starts_with(".seh_")
+            }
+        });
+        std::fs::write(
+            std::path::Path::new(&out_dir).join("entry-x86_64.S"),
+            lines.collect::<Vec<_>>().join("\n"),
+        )
+        .unwrap();
+    }
     if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("powerpc64") {
         assemble_ppc64le(std::path::Path::new(&out_dir));
     }

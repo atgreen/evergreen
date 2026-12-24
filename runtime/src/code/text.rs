@@ -85,7 +85,8 @@ impl Window {
 // SAFETY: The emitter passes the active execution and a nonempty, aligned
 // stack slice of live tagged words. The single mutator owns the arenas
 // throughout the call. No argument pointer survives the return.
-pub(super) unsafe extern "C" fn text_op(
+lisp_entry! {
+pub(super) unsafe fn text_op(
     exec: *mut Execution,
     index: usize,
     argv: *const usize,
@@ -160,4 +161,5 @@ pub(super) unsafe extern "C" fn text_op(
         exec.pending = 8;
         0
     }
+}
 }

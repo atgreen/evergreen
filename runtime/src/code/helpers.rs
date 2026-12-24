@@ -484,7 +484,7 @@ impl Window {
             })
             .max()
             .unwrap_or(0);
-        if obj.target == Target::LinuxX64 {
+        if obj.target == Target::X64 {
             // X64-GUARD-BINDING pads the verified load/compare pair for
             // helper code. Re-resolve the local import on the owner. Load
             // the current cell on every call, even after redefinition.
@@ -877,7 +877,7 @@ impl Arena {
         }
         let mut obj = crate::object::verify(&bytes).ok()?;
         let m = &obj.metadata;
-        if obj.target != Target::LinuxX64
+        if obj.target != Target::X64
             || m.definition != meta.definition
             || m.revision != meta.revision
             || m.arity != meta.arity
@@ -1761,7 +1761,8 @@ fn adler_block(heap: &ConsSpace, args: &[usize]) -> Option<usize> {
 
 // Synchronous noncollecting call. The adapter owns the compiler heap and
 // suspended frame chain. No native helper can run until we return to Lisp.
-pub(super) unsafe extern "C" fn install(
+lisp_entry! {
+pub(super) unsafe fn install(
     exec: *mut Execution,
     mode: u32,
     ptr: *const usize,
@@ -1855,6 +1856,7 @@ pub(super) unsafe extern "C" fn install(
         };
         0
     })
+}
 }
 
 #[cfg(test)]
@@ -2058,7 +2060,7 @@ mod tests {
         ];
         let mut bytes: Vec<_> = [
             OBJECT_MAGIC,
-            Target::LinuxX64 as u32,
+            Target::X64 as u32,
             ABI_VERSION,
             TAG_VERSION,
             CALL_VERSION,

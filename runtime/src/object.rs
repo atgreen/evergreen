@@ -470,14 +470,44 @@ pub(super) fn rsp_below_fp(code: &[u8], size: u32) -> Option<usize> {
 /// SUB RSP,SIZE: imm32, or imm8 when SIZE is below 128. Returns the
 /// reserved size and the instruction length.
 fn frame_reservation(code: &[u8]) -> Option<(u32, usize)> {
-    match code.get(..3)? {
+    #[cfg(windows)]
+    let (code, probes) = {
+        let mut remaining = code;
+        let mut pages = 0i32;
+        while let [0xf6, 0x84, 0x24, a, b, c, d, 0, rest @ ..] = remaining {
+            pages += 1;
+            if i32::from_le_bytes([*a, *b, *c, *d]) != pages.checked_mul(-4096)? {
+                return None;
+            }
+            remaining = rest;
+        }
+        (remaining, pages as usize * 8)
+    };
+    let (size, len) = match code.get(..3)? {
         [0x48, 0x81, 0xec] => Some((u32::from_le_bytes(code.get(3..7)?.try_into().ok()?), 7)),
         [0x48, 0x83, 0xec] => {
             let size = *code.get(3)?;
             (size < 0x80).then_some((u32::from(size), 4))
         }
         _ => None,
+    }?;
+    #[cfg(windows)]
+    {
+        (size as usize / 4096 * 8 == probes).then_some((size, probes + len))
     }
+    #[cfg(not(windows))]
+    Some((size, len))
+}
+
+#[cfg(windows)]
+#[test]
+fn large_windows_frames_probe_each_page() {
+    let mut code = vec![0xf6, 0x84, 0x24, 0, 0xf0, 0xff, 0xff, 0];
+    code.extend([0x48, 0x81, 0xec, 0, 0x10, 0, 0]);
+    assert_eq!(frame_reservation(&code), Some((4096, 15)));
+    assert_eq!(frame_reservation(&code[8..]), None);
+    code[4] = 0xe0;
+    assert_eq!(frame_reservation(&code), None);
 }
 
 // Both OSR and recovery preserve the raw count at [rsp], even when
@@ -543,6 +573,20 @@ fn exit_extent(before: &[u8], ranged: bool, homes: u32) -> Result<u32, LoadError
         return Err(LoadError::Resume);
     }
     Ok(count * WORD)
+}
+
+pub(crate) fn x64_prefix(text: &[u8]) -> Result<(&[u8], usize), LoadError> {
+    // The call matrix can prefix an execution-local entry counter.
+    let body = match text {
+        [0x49, 0xff, 0x87, a, b, c, d, rest @ ..]
+            if u32::from_le_bytes([*a, *b, *c, *d]) == EXEC_DEOPTS =>
+        {
+            rest
+        }
+        _ => text,
+    };
+    let prefix = frameless_prefix(body)?;
+    Ok((body, prefix))
 }
 
 /// Accept exactly the no-frame single-value path. No memory operand
@@ -647,7 +691,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     }
     let target = r.word()?;
     let versions = [r.word()?, r.word()?, r.word()?, r.word()?, r.word()?];
-    Target::LinuxX64
+    Target::X64
         .check_versions(target, versions)
         .map_err(LoadError::Abi)?;
     let definition = r.word()?;
@@ -699,16 +743,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let text = &bytes[bytes.len() - len as usize..];
     // Both emitters check the full count before copying incoming words
     // into canonical homes. The walker depends on this exact stack extent.
-    // The call matrix can prefix an execution-local entry counter.
-    let body = match text {
-        [0x49, 0xff, 0x87, a, b, c, d, rest @ ..]
-            if u32::from_le_bytes([*a, *b, *c, *d]) == EXEC_DEOPTS =>
-        {
-            rest
-        }
-        _ => text,
-    };
-    let prefix = frameless_prefix(body)?;
+    let (body, prefix) = x64_prefix(text)?;
     let early_arity = (prefix != 0).then(|| u32::from(body[3]));
     let body = &body[prefix..];
     let prologue = (text.len() - body.len()) as u32;
@@ -1188,7 +1223,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             map.live = slots;
         }
     }
-    verify::maps(Target::LinuxX64, frame, len, &sites, &maps).map_err(LoadError::Abi)?;
+    verify::maps(Target::X64, frame, len, &sites, &maps).map_err(LoadError::Abi)?;
     let mut resumes = Vec::with_capacity(reserve(states));
     let mut keys = ResumeKeys::new(states);
     let mut outlined = HashMap::new();
@@ -1611,7 +1646,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         }
     }
     Ok(Verified {
-        target: Target::LinuxX64,
+        target: Target::X64,
         metadata: Metadata {
             osr_sources,
             osr_entries,

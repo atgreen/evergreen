@@ -797,7 +797,8 @@
                        (:s390x egcl.abi::+linux-s390x+)
                        (:aarch64 egcl.abi::+linux-arm64+)
                        (:ppc64le egcl.abi::+linux-ppc64le+)
-                       (t egcl.abi::+linux-x64+))
+                       (t (if (eq egcl.abi::*target-os* :windows)
+                              egcl.abi::+windows-x64+ egcl.abi::+linux-x64+)))
         egcl.abi::+abi-version+
         egcl.abi::+tag-version+ egcl.abi::+call-version+ egcl.abi::+map-version+
         egcl.abi::+primitive-version+ 11)) ; Core schema

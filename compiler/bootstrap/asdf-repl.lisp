@@ -28,14 +28,14 @@
   (unless (eql step 2)
     (setf *package* (find-package :cl-user)
           *default-pathname-defaults* (uiop:getcwd))
-    (checkout-source-registry))
+    #-windows (checkout-source-registry))
   (egcl-ext::%resident-repl #'asdf-repl-error step))
 
 ;;; Built-in modules. REQUIRE finds them in *MODULES*, and ASDF's
 ;;; :DEPENDS-ON finds them as preloaded systems.
 (defparameter *builtin-modules*
   '("EGCL-EXT" "EGCL-THREAD" "EGCL-FIBER" "EGCL-MOP" "EGCL-MOP-PROTOCOL"
-    "EGCL-GRAY-STREAMS" "EGCL-FFI" "EGCL-POSIX" "EGCL-SOCKETS" "EGCL-CLTL2"
+    "EGCL-GRAY-STREAMS" "EGCL-FFI" #-windows "EGCL-POSIX" #-windows "EGCL-SOCKETS" "EGCL-CLTL2"
     "EGCL-MACROEXPAND-ALL" "EGCL-CONCURRENCY"))
 
 (defun provide-builtin-modules ()

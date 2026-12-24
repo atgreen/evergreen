@@ -1,0 +1,51 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package :cl-user)
+(assert (and (member :windows *features*) (not (member :unix *features*))))
+(assert (string= (software-type) "Windows"))
+(assert (uiop:os-windows-p))
+(assert (uiop:absolute-pathname-p (uiop:getcwd)))
+(assert (uiop:absolute-pathname-p (user-homedir-pathname)))
+(assert (string= "C:/path/name" (namestring (pathname "C:\\path\\name"))))
+(assert (= 4 (egcl-ffi:foreign-type-size :long)))
+(assert (= 8 (egcl-ffi:foreign-type-size :pointer)))
+(let ((kernel (egcl-ffi:load-foreign-library "kernel32.dll")))
+  (unwind-protect
+       (assert (plusp (egcl-ffi:foreign-call
+                       (egcl-ffi:foreign-symbol-pointer "GetCurrentProcessId" kernel)
+                       :uint32 nil nil)))
+    (egcl-ffi:close-foreign-library kernel)))
+
+;; Mixed register classes and the fifth argument exercise both adapters.
+(let* ((types '(:int :double :int :double :int))
+       (callback (egcl-ffi:make-callback
+                  (lambda (a b c d e) (+ a b c d e)) :double types)))
+  (unwind-protect
+       (assert (= 42d0 (egcl-ffi:foreign-call (egcl-ffi:callback-pointer callback)
+                                              :double types '(1 2.5d0 3 4.5d0 31))))
+    (egcl-ffi:free-callback callback)))
+(format t "Windows FFI passed~%")
+(assert (= 42 (egcl-thread:join-thread (egcl-thread:make-thread (lambda () (+ 40 2))))))
+(let ((f (egcl-fiber:make-fiber (lambda () (egcl-fiber:fiber-yield) 42))))
+  (egcl-fiber:run-fibers (list f) :carrier-count 1)
+  (assert (= 42 (egcl-fiber:fiber-join f))))
+(egcl-ext:gc :full t)
+(format t "Windows workers passed~%")
+(with-open-file (out "sample λ.lisp" :direction :output :if-exists :supersede)
+  (write-line "(in-package :cl-user)" out)
+  (write-line "(defun windows-answer (x) (+ x 4))" out))
+(compile-file "sample λ.lisp")
+(delete-file "sample λ.lisp")
+(format t "Windows compilation passed~%")
+(with-open-file (out "win-test.asd" :direction :output :if-exists :supersede)
+  (write-line "(asdf:defsystem \"win-test\" :components ((:file \"win-test\")))" out))
+(with-open-file (out "win-test.lisp" :direction :output :if-exists :supersede)
+  (write-line "(in-package :cl-user)" out)
+  (write-line "(defun system-answer () 42)" out))
+(asdf:load-asd (truename "win-test.asd"))
+(asdf:load-system "win-test")
+(assert (= 42 (system-answer)))
+(let ((output (asdf:apply-output-translations (compile-file-pathname (truename "win-test.lisp")))))
+  (assert (not (find #\: (namestring output) :start 2))))
+(format t "Windows ASDF passed~%")

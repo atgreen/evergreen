@@ -1,11 +1,37 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-//! Single-mutator Linux bootstrap code window.
+//! Native code window.
+
+// The private x86-64 Lisp calling convention passes helper arguments
+// in SysV registers on both operating systems. Let LLVM provide the
+// transition to the host ABI at calls made inside these helpers.
+#[cfg(windows)]
+macro_rules! lisp_entry {
+    (fn $($ty:tt)*) => { unsafe extern "sysv64" fn $($ty)* };
+    ($(#[$attr:meta])* $vis:vis unsafe fn $($item:tt)*) => {
+        $(#[$attr])* $vis unsafe extern "sysv64" fn $($item)*
+    };
+}
+#[cfg(not(windows))]
+macro_rules! lisp_entry {
+    (fn $($ty:tt)*) => { unsafe extern "C" fn $($ty)* };
+    ($(#[$attr:meta])* $vis:vis unsafe fn $($item:tt)*) => {
+        $(#[$attr])* $vis unsafe extern "C" fn $($item)*
+    };
+}
+
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::{embedded, mmap, mprotect, munmap, perf};
+#[cfg(windows)]
+pub use windows::process_cpu_ns;
 mod bridge;
 mod clock;
 mod complex;
 mod control;
+#[cfg(unix)]
 mod embedded;
 mod ffi;
 mod callback;
@@ -17,6 +43,7 @@ mod terminal;
 mod process;
 mod unicode;
 mod lockstat;
+#[cfg(unix)]
 mod sockets;
 mod crypto;
 mod environment;
@@ -27,7 +54,7 @@ mod float;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod stack_guard;
 mod helpers;
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64"))]
 pub mod listing;
 pub use helpers::HelperRetry;
 mod deflate;
@@ -36,6 +63,7 @@ mod image;
 mod live;
 pub use live::{LiveCallee, LiveRequest, LiveWorker};
 mod packets;
+#[cfg(unix)]
 mod perf;
 mod publication;
 mod team;
@@ -70,7 +98,7 @@ core::arch::global_asm!(
 #[cfg(target_arch = "x86_64")]
 core::arch::global_asm!(
     include_str!(concat!(env!("OUT_DIR"), "/abi.inc")),
-    include_str!("entry-x86_64.S"),
+    include_str!(concat!(env!("OUT_DIR"), "/entry-x86_64.S")),
     options(att_syntax)
 );
 #[cfg(target_arch = "s390x")]
@@ -247,10 +275,21 @@ const RX: i32 = 5;
 const PRIVATE_ANONYMOUS: i32 = 0x22;
 
 unsafe extern "C" {
+    #[cfg(unix)]
     fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *mut u8;
+    #[cfg(unix)]
     fn mprotect(addr: *mut u8, len: usize, prot: i32) -> i32;
+    #[cfg(unix)]
     fn munmap(addr: *mut u8, len: usize) -> i32;
     fn egcl_closure_entry();
+}
+#[cfg(windows)]
+unsafe extern "sysv64" {
+    #[link_name = "egcl_enter"]
+    fn egcl_enter_asm(exec: *mut Execution, callable: usize, count: usize, args: *const usize, prefix: *mut usize) -> usize;
+}
+#[cfg(unix)]
+unsafe extern "C" {
     #[link_name = "egcl_enter"]
     fn egcl_enter_asm(
         exec: *mut Execution,
@@ -287,41 +326,41 @@ struct Execution {
     type_error: usize,
     storage_error: usize,
     number_error: usize,
-    poll: Option<unsafe extern "C" fn(*mut Execution, usize, usize) -> usize>,
+    poll: Option<lisp_entry!(fn(*mut Execution, usize, usize) -> usize)>,
     host_fp: usize,
-    arithmetic: unsafe extern "C" fn(*mut Execution, usize, usize, usize) -> usize,
+    arithmetic: lisp_entry!(fn(*mut Execution, usize, usize, usize) -> usize),
     deopts: usize,
     // Shared wrong-argument-count exit (egcl_shared_arity on x86-64).
     arity_stub: usize,
     // Shared speculation-miss logger (egcl_shared_miss on x86-64).
     miss_stub: usize,
-    prepare: unsafe extern "C" fn(*mut Execution, usize) -> usize,
-    capture: unsafe extern "C" fn(*mut Execution, usize, usize, usize, usize),
-    restore: unsafe extern "C" fn(*mut Execution) -> *const usize,
+    prepare: lisp_entry!(fn(*mut Execution, usize) -> usize),
+    capture: lisp_entry!(fn(*mut Execution, usize, usize, usize, usize)),
+    restore: lisp_entry!(fn(*mut Execution) -> *const usize),
     packets: *mut std::ffi::c_void,
-    control: unsafe extern "C" fn(*mut Execution, usize, u32, usize, usize) -> usize,
+    control: lisp_entry!(fn(*mut Execution, usize, u32, usize, usize) -> usize),
     chain: *mut std::ffi::c_void,
-    checkpoint: Option<unsafe extern "C" fn(*mut Execution, usize, usize) -> usize>,
-    format: unsafe extern "C" fn(*mut Execution, usize, *const usize, usize) -> usize,
+    checkpoint: Option<lisp_entry!(fn(*mut Execution, usize, usize) -> usize)>,
+    format: lisp_entry!(fn(*mut Execution, usize, *const usize, usize) -> usize),
     text_state: *mut std::ffi::c_void,
     literals: *const std::ffi::c_void,
     heap: *mut std::ffi::c_void,
-    combine: unsafe extern "C" fn(*mut Execution, usize, usize) -> *const usize,
-    pop_value: unsafe extern "C" fn(*mut Execution) -> packets::Popped,
-    extend_values: unsafe extern "C" fn(*mut Execution, usize) -> usize,
-    pack: unsafe extern "C" fn(*mut Execution, usize) -> usize,
+    combine: lisp_entry!(fn(*mut Execution, usize, usize) -> *const usize),
+    pop_value: lisp_entry!(fn(*mut Execution) -> packets::Popped),
+    extend_values: lisp_entry!(fn(*mut Execution, usize) -> usize),
+    pack: lisp_entry!(fn(*mut Execution, usize) -> usize),
     save_rest:
-        unsafe extern "C" fn(*mut Execution, *const usize, *const usize, usize, usize) -> usize,
-    instance: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
-    store_slot: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
-    vector: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
+        lisp_entry!(fn(*mut Execution, *const usize, *const usize, usize, usize) -> usize),
+    instance: lisp_entry!(fn(*mut Execution, u32, *const usize, usize) -> usize),
+    store_slot: lisp_entry!(fn(*mut Execution, u32, *const usize, usize) -> usize),
+    vector: lisp_entry!(fn(*mut Execution, u32, *const usize, usize) -> usize),
     inline_entry: usize,
     inline_data: *mut usize,
-    key: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
+    key: lisp_entry!(fn(*mut Execution, u32, *const usize, usize) -> usize),
     undefined_function: usize,
-    symbol_cell: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
-    install_code: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
-    process_env: unsafe extern "C" fn(*mut Execution, u32, *const usize, usize) -> usize,
+    symbol_cell: lisp_entry!(fn(*mut Execution, u32, *const usize, usize) -> usize),
+    install_code: lisp_entry!(fn(*mut Execution, u32, *const usize, usize) -> usize),
+    process_env: lisp_entry!(fn(*mut Execution, u32, *const usize, usize) -> usize),
     environment_writable: bool,
     directory_writable: bool,
     directory_removal: bool,
@@ -346,15 +385,15 @@ struct Execution {
     // Signals a type error compiled code found: (exec, fp, pc, kind, datum)
     // at a poll-shaped site. Before every target-dependent field, so its
     // offset is the same on all targets.
-    runtime_error: unsafe extern "C" fn(*mut Execution, usize, usize, usize, usize) -> usize,
-    peek_primary: unsafe extern "C" fn(*const Execution) -> usize,
+    runtime_error: lisp_entry!(fn(*mut Execution, usize, usize, usize, usize) -> usize),
+    peek_primary: lisp_entry!(fn(*const Execution) -> usize),
     controls: [control::Action; control::NUM_ACTIONS],
     // Lower bound for inline nursery stores since the last grant.
     cons_start: usize,
-    exclude_char: unsafe extern "C" fn(*mut Execution, usize, usize) -> usize,
-    string_copy: unsafe extern "C" fn(*mut Execution, usize, usize, usize, u32) -> usize,
+    exclude_char: lisp_entry!(fn(*mut Execution, usize, usize) -> usize),
+    string_copy: lisp_entry!(fn(*mut Execution, usize, usize, usize, u32) -> usize),
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    fp_region: unsafe extern "C" fn(*const Execution) -> *const (),
+    fp_region: lisp_entry!(fn(*const Execution) -> *const ()),
     fp_traps: u32,
     fp_fault: u32,
     requested_gc: bool,
@@ -527,7 +566,8 @@ unsafe fn local_vector(
 
 // Native callers supply tagged words followed by any raw suffix. Allocation may
 // arm the next mapped poll, but neither helper can collect or enter Lisp.
-unsafe extern "C" fn instance(
+lisp_entry! {
+unsafe fn instance(
     exec: *mut Execution,
     layout: u32,
     ptr: *const usize,
@@ -541,6 +581,7 @@ unsafe extern "C" fn instance(
     } else {
         unsafe { aggregate_instance(exec, layout, ptr, len) }
     }
+}
 }
 
 #[inline(never)]
@@ -674,7 +715,8 @@ fn fixnum_mod_follows_the_divisor() {
 
 // Only tagged operands from native frames. No collection or Lisp calls.
 // The buffer ABI reserves zero for a pending transfer.
-unsafe extern "C" fn key_operation(
+lisp_entry! {
+unsafe fn key_operation(
     exec: *mut Execution,
     mode: u32,
     ptr: *const usize,
@@ -746,6 +788,7 @@ unsafe extern "C" fn key_operation(
             0
         }
     }
+}
 }
 
 /// Integer kernels for the Lisp numeric library. The library has already
@@ -931,7 +974,8 @@ fn integer_out(out: &mut impl crate::heap::objects::Results, n: &Int) -> Option<
 
 // The two probes return NIL to request the Lisp fallback. Neither needs
 // the shared heap lock because parallel execution always takes that path.
-unsafe extern "C" fn exclude_char(exec: *mut Execution, item: usize, list: usize) -> usize {
+lisp_entry! {
+unsafe fn exclude_char(exec: *mut Execution, item: usize, list: usize) -> usize {
     let exec = unsafe { &mut *exec };
     if !exec.parallel && item & TAG_MASK as usize == CHARACTER_TAG as usize
         && unsafe { &mut *exec.heap.cast::<ConsSpace>() }.excludes_char(list, item >> 4)
@@ -940,15 +984,19 @@ unsafe extern "C" fn exclude_char(exec: *mut Execution, item: usize, list: usize
     }
     exec.nil
 }
+}
 
-unsafe extern "C" fn string_copy(
+lisp_entry! {
+unsafe fn string_copy(
     exec: *mut Execution, source: usize, start: usize, end: usize, mode: u32,
 ) -> usize {
     let exec = unsafe { &mut *exec };
     unsafe { helpers::short_string_copy(exec, mode, source, start, end) }.unwrap_or(exec.nil)
 }
+}
 
-unsafe extern "C" fn allocate_vector(
+lisp_entry! {
+unsafe fn allocate_vector(
     exec: *mut Execution,
     mode: u32,
     ptr: *const usize,
@@ -966,6 +1014,7 @@ unsafe extern "C" fn allocate_vector(
         }
     }
     unsafe { allocate_vector_slow(exec, mode, ptr, len) }
+}
 }
 
 #[inline(never)]
@@ -1030,7 +1079,8 @@ fn allocation_result(exec: &mut Execution, result: Option<usize>, due: bool) -> 
     }
 }
 
-unsafe extern "C" fn store_slot(
+lisp_entry! {
+unsafe fn store_slot(
     exec: *mut Execution,
     index: u32,
     ptr: *const usize,
@@ -1060,10 +1110,12 @@ unsafe extern "C" fn store_slot(
     };
     0
 }
+}
 
 // Noncollecting helper. The managed frame has spilled all live operands.
 // Exact results may allocate bignums and ratios, which arms the next poll.
-unsafe extern "C" fn arithmetic(
+lisp_entry! {
+unsafe fn arithmetic(
     exec: *mut Execution,
     l: usize,
     r: usize,
@@ -1191,6 +1243,7 @@ unsafe extern "C" fn arithmetic(
             0
         }
     }
+}
 }
 
 // Keep intermediate components unboxed when composing complex results.
@@ -1412,11 +1465,12 @@ unsafe fn run_callback(exec: &mut Execution, fp: usize, pc: usize, arguments: &[
     (status == 0 && prefix[0] >= 1).then_some(prefix[1])
 }
 
+lisp_entry! {
 /// The poll-shaped site of a T1 type-error stub or pending-code
 /// conversion: FP and PC are the frame and this site, KIND tells
 /// %SIGNAL-RUNTIME-ERROR which error, DATUM the object. Returns 1 when a
 /// handler's transfer is pending, else 0 with the error code pending.
-unsafe extern "C" fn runtime_error(
+unsafe fn runtime_error(
     exec: *mut Execution,
     fp: usize,
     pc: usize,
@@ -1439,6 +1493,7 @@ unsafe extern "C" fn runtime_error(
         (kind, datum)
     };
     usize::from(unsafe { signal_runtime_error(exec, fp, pc, &[kind, datum], code, false) })
+}
 }
 
 /// Signal an error found by compiled code as a Lisp condition, nested at
@@ -1469,7 +1524,8 @@ unsafe fn signal_runtime_error(
     escaping
 }
 
-unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
+lisp_entry! {
+unsafe fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     // Keep the walker and scheduler stack frames off the idle path.
     // The compiler arms this callback even when only a future inline
     // allocation might need service.
@@ -1539,6 +1595,7 @@ unsafe extern "C" fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
         return unsafe { service_poll(exec, fp, pc, dispatch) };
     }
     unsafe { team::schedule(exec, fp, pc) }
+}
 }
 
 #[inline(never)]
@@ -1782,6 +1839,8 @@ unsafe fn pinned_body_version(body: usize) -> Option<u64> {
 }
 
 struct Body {
+    #[cfg(windows)]
+    _unwind: windows::FunctionTable,
     name: Option<String>,
     counter: Option<NonNull<profile::Counts>>,
     version: publication::Version,
@@ -2614,7 +2673,7 @@ impl Window {
     ) -> Result<usize, LoadError> {
         // Install only text verified for the host instruction set.
         let host = if cfg!(target_arch = "x86_64") {
-            Some(Target::LinuxX64)
+            Some(Target::X64)
         } else if cfg!(target_arch = "s390x") {
             Some(Target::LinuxS390x)
         } else if cfg!(target_arch = "aarch64") {
@@ -2925,6 +2984,8 @@ impl Window {
             egcl_sync_text(dest, dest.add(text.len()));
             dest
         };
+        #[cfg(windows)]
+        let unwind = windows::FunctionTable::register(self.base, start, obj.text)?;
         if !packed && let Err(e) = self.seal_body(page, n) {
             self.protect(page, n + guard_bytes + data_size, NONE)?;
             return Err(e);
@@ -2962,6 +3023,8 @@ impl Window {
                 NonNull::new_unchecked(self.base.as_ptr().add(*offset).cast())
             });
         self.bodies.push(Body {
+            #[cfg(windows)]
+            _unwind: unwind,
             name,
             counter,
             version: publication::Version::new(baseline, guard_slots),
@@ -3433,6 +3496,9 @@ impl Drop for Window {
         // Exclusive ownership and synchronous invocation exclude active PCs.
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         stack_guard::unregister_window(self.base.as_ptr().addr());
+        // Deregister all function tables before releasing their unwind data.
+        #[cfg(windows)]
+        self.bodies.clear();
         unsafe { munmap(self.base.as_ptr(), WINDOW) };
     }
 }
