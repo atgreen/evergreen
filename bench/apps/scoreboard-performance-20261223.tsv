@@ -1,0 +1,39 @@
+implementation	benchmark	status	seconds	runs	version	egcl_commit	platform	warmups	session
+egcl	idle	ok	0.13203713500115555	3	EGCL 0.1.0 (local build)	local	Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	0	cold
+sbcl	idle	ok	0.0033974679972743616	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	0	cold
+egcl	fib	ok	0.00787818999378942	3	EGCL 0.1.0 (local build)	local	Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	12	warm
+sbcl	fib	ok	0.015202888011117466	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	12	warm
+egcl	tak	ok	0.014214306997018866	3	EGCL 0.1.0 (local build)	local	Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	12	warm
+sbcl	tak	ok	0.020539474993711337	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	12	warm
+egcl	sort	ok	0.031147511996096	3	EGCL 0.1.0 (local build)	local	Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	12	warm
+sbcl	sort	ok	0.16075608700339217	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	12	warm
+egcl	hash	ok	0.03406657300365623	3	EGCL 0.1.0 (local build)	local	Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	12	warm
+sbcl	hash	ok	0.052440368992392905	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	12	warm
+egcl	babel	ok	0.014361257999553345	3	EGCL 0.1.0 (local build)	local	Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	64	warm
+sbcl	babel	ok	0.0316023299965309	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	64	warm
+egcl	compile-alexandria	ok	0.3329710889956914	3	EGCL 0.1.0 (local build)	local	Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	0	cold
+sbcl	compile-alexandria	ok	0.2960343750019092	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	0	cold
+egcl	compile-ironclad	ok	5.861729763986659	3	EGCL 0.1.0 (local build)	local	Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	0	cold
+sbcl	compile-ironclad	ok	30.004907293012366	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	0	cold
+egcl	ppcre	ok	0.2551491580088623	3	EGCL 0.1.0 (local build)	local	Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	152	warm
+sbcl	ppcre	ok	0.09588481100217905	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	152	warm
+egcl	json	ok	0.6484725170012098	3	EGCL 0.1.0 (local build)	local	Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	24	warm
+sbcl	json	ok	0.6740886580082588	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	24	warm
+egcl	brightness	ok	0.006862228998215869	3	EGCL 0.1.0 (local build)	local	Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	30	warm
+sbcl	brightness	ok	0.16726153799390886	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	30	warm
+egcl	mix	ok	0.01364573699538596	3	EGCL 0.1.0 (local build)	local	Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	12	warm
+sbcl	mix	ok	0.03136130400525872	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	12	warm
+egcl	floats	ok	0.002219579997472465	3	EGCL 0.1.0 (local build)	local	Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	12	warm
+sbcl	floats	ok	0.005038108007283881	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	12	warm
+egcl	compile-ppcre	ok	0.684569807999651	3	EGCL 0.1.0 (local build)	local	Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	0	cold
+sbcl	compile-ppcre	ok	0.7479510949924588	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	0	cold
+egcl	log	ok	0.10113924799952656	3	EGCL 0.1.0 (local build)	local	Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	128	warm
+sbcl	log	ok	0.03375774700543843	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	128	warm
+egcl	compression	ok	0.030286475986940786	3	EGCL 0.1.0 (local build)	local	Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	230	warm
+sbcl	compression	ok	0.03760108999267686	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	230	warm
+egcl	filter	ok	0.0018996139988303185	3	EGCL 0.1.0 (local build)	local	Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	12	warm
+sbcl	filter	ok	0.004541257003438659	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	12	warm
+egcl	restarts	ok	0.001135158003307879	3	EGCL 0.1.0 (local build)	local	Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	256	warm
+sbcl	restarts	ok	0.001159496998297982	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	256	warm
+egcl	package-search	ok	0.023197233997052535	3	EGCL 0.1.0 (local build)	local	Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	12	warm
+sbcl	package-search	ok	0.005537461998756044	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 23 December 2026	12	warm

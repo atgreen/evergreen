@@ -1,5 +1,72 @@
 # Application comparison with SBCL
 
+## CL-JSON and full suite after the stream layout change · 24 December 2026
+
+![Median elapsed time for EGCL and SBCL across 19 applications](scoreboard-performance-20261224.svg)
+
+EGCL recorded lower medians on **11 of 15 warm workloads and 2 of 3
+cold builds**. SBCL started faster. CL-JSON was close in both directions.
+In the three suite trials its median was 688.17 ms on EGCL and 682.22 ms
+on SBCL.
+
+We also measured CL-JSON in separate processes with 24 warmups per engine.
+Each row compares the two engines in the same session. These runs are
+excluded from the chart.
+
+| EGCL revision | Pairs | EGCL median | SBCL median | EGCL wins | EGCL instructions (median) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `9d71ad08` (upstream) | 15 | 712.94 ms | 669.97 ms | 0 | 13.63 billion |
+| `74f3a387` (port) | 15 | 669.60 ms | 669.81 ms | 10 | 12.99 billion |
+| `74f3a387` (repeat) | 25 | 662.00 ms | 668.89 ms | 18 | 13.10 billion |
+
+The first port run took 6.1% less time than upstream and used 4.7%
+fewer instructions. The runs were sequential, and thermal throttle
+counters increased during the first port run. The small differences
+against SBCL varied across sessions.
+
+We used CPU 3 on an Intel Core Ultra 7 255H with Fedora 44 x86-64,
+TuneD's `throughput-performance` profile, SBCL 2.6.11-2.fc44 and
+[pinned dependencies](ocicl.csv). Both EGCL builds used `--bundle`.
+Executable SHA-256 prefixes were `01335f01288a` for upstream and
+`3a8ed9db045b` for the port. Each bar shows the median of three
+alternating trials on the port. The suite retried Babel twice, mix and
+compression once each, and package search three times as T2 code changed.
+Package search used fresh processes after the first warmup ended before
+its driver reached T2. Hardware counters ran separately.
+
+[Chart data](scoreboard-performance-20261224.tsv) · [Suite trials](scoreboard-performance-20261224-trials.csv) · [CL-JSON trials](scoreboard-performance-20261224-json.csv)
+
+## Full suite in Fedora Performance mode · 23 December 2026
+
+![Median elapsed time for EGCL and SBCL across 19 applications](scoreboard-performance-20261223.svg)
+
+**EGCL recorded lower medians on 12 of 15 warm workloads and 2 of 3
+cold builds.** SBCL started faster and led on Alexandria compilation,
+both CL-PPCRE log workloads and package search. Two of EGCL's leads
+were within 5%, CL-JSON and row validation.
+
+CL-JSON took **648.47 ms on EGCL and 674.09 ms on SBCL**. EGCL won all
+three suite pairs. In [two independent CL-JSON runs](scoreboard-performance-20261223-json.csv)
+under the same power profile, EGCL won 25 of 25 pairs and 13 of 15.
+Those runs used 24 warmups per implementation and are excluded from
+the chart.
+
+The suite ran on CPU 3 of an Intel Core Ultra 7 255H under Fedora 44
+x86-64 with TuneD's `throughput-performance` profile. EGCL used a local
+build on `a81fda73` with dynamic binding and string stream optimizations
+(binary SHA-256 prefix `e24579b4ef15`). SBCL was 2.6.11-2.fc44.
+Compare the two engines within this run. Earlier charts used different
+power settings or combined measurements from several runs.
+
+Each bar shows the median of three trials with alternating order.
+The scoreboard retried Babel twice and gzip once as the T2 code changed.
+Package search ran again in fresh processes with the same settings
+because the first warmup ended before its driver reached T2. All 19
+workloads used the [pinned dependencies](ocicl.csv). Hardware counters
+were collected separately.
+
+[Chart data](scoreboard-performance-20261223.tsv) · [Individual trials](scoreboard-performance-20261223-trials.csv)
+
 ## Babel UTF-8 and UTF-16LE · 22 December 2026
 
 ![Elapsed times for all 19 applications with updated Babel measurements](scoreboard-babel.svg)
