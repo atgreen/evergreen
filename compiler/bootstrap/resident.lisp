@@ -441,12 +441,20 @@
 (defun install-resident-macro (s definition)
   ;; Compile an expander only on its first use by loaded source. Replace
   ;; the thunk in the session so subsequent uses call the native body.
-  (let* ((name (second definition))
-         (macros (session-macros s)))
-    (setf (gethash name macros)
+  ;; Compiling them all at startup would wake the T2 worker.
+  (let* ((op (car definition)) (name (second definition))
+         (place-p (member op (list (standard-name s "DEFSETF")
+                                   (standard-name s "DEFINE-SETF-EXPANDER"))))
+         (table (cond (place-p (session-place-expanders s))
+                      ((eq op (standard-name s "DEFTYPE")) (session-types s))
+                      ((eq op (standard-name s "DEFINE-COMPILER-MACRO")) (session-compiler-macros s))
+                      (t (session-macros s)))))
+    (setf (gethash name table)
           (lambda (form env)
-            (install-definition s definition t nil)
-            (funcall (gethash name macros) form env)))))
+            (if place-p
+                (install-place-definition s definition nil)
+                (install-definition s definition t nil))
+            (funcall (gethash name table) form env)))))
 
 (defun write-resident-value (v depth)
   ;; Retain the REPL's depth and width bounds for recursive containers.
