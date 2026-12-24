@@ -189,6 +189,9 @@ impl LocalObjects {
 pub(super) type AddressSet = HashSet<usize, BuildHasherDefault<AddressHasher>>;
 
 const BUDGET: usize = 64 * 1024;
+// A program already reserves two of these budgets in eden. Use one
+// before collecting, leaving the other for allocation between polls.
+const PROGRAM_NURSERY: usize = 4 << 20;
 pub(super) const SMALL_NURSERY: usize = 8 << 20;
 const MEDIUM_NURSERY: usize = 128 << 20;
 const LARGE_NURSERY: usize = 384 << 20;
@@ -1119,6 +1122,7 @@ pub(crate) struct Objects {
     compiler_promotion_budget: Option<usize>,
     nursery_budget: usize,
     pub(super) allocated: usize,
+    eden_double_bytes: usize,
     pub(super) promoted: usize,
     pub string_moves: usize,
     // Bytes live after the last major collection (conses and objects).
@@ -1266,7 +1270,7 @@ impl Objects {
         // With threads running, eden failing to grant a buffer triggers
         // the collection (LocalObjects::due), as eden filling does for one
         // thread, so collection frequency follows bytes, not thread count.
-        2 * if self.compiler_heap() { self.nursery_budget } else { 64 * BUDGET } / size_of::<Block>()
+        2 * if self.compiler_heap() { self.nursery_budget } else { PROGRAM_NURSERY } / size_of::<Block>()
     }
 
     /// Build an object of `blocks` blocks directly in eden: a cursor bump
@@ -1312,7 +1316,14 @@ impl Objects {
 
     #[inline]
     pub(crate) fn double(&mut self, bits: u64) -> Option<usize> {
-        place_double(self, bits).or_else(|| self.double_outside_eden(bits))
+        if let Some(value) = place_double(self, bits) {
+            if !self.compiler_heap() {
+                self.eden_double_bytes += size_of::<Block>();
+            }
+            Some(value)
+        } else {
+            self.double_outside_eden(bits)
+        }
     }
 
     #[cold]
@@ -1851,7 +1862,12 @@ impl Objects {
             // promoting the survivors we just copied.
             self.nursery_due()
         } else {
-            self.allocated >= BUDGET || (!self.marking && self.major_due())
+            // Short-lived, pointer-free doubles occupy one eden block
+            // each. Charge them to the full nursery and heap limit, but
+            // keep the smaller collection interval for other allocations.
+            self.allocated >= PROGRAM_NURSERY
+                || self.allocated - self.eden_double_bytes >= BUDGET
+                || (!self.marking && self.major_due())
         }
     }
 
@@ -2408,6 +2424,7 @@ impl Copies {
         space.spare_leaves = std::mem::replace(&mut space.leaves, self.leaves);
         space.fresh.clear();
         space.allocated = 0;
+        space.eden_double_bytes = 0;
         space.survivors = self.survivors;
     }
 }
@@ -3215,6 +3232,28 @@ mod tests {
             }
             map.clear();
         }
+    }
+
+    #[test]
+    fn program_doubles_use_eden_without_delaying_other_collections() {
+        let mut heap = ConsSpace::new(16);
+        let half = heap.objects.eden_capacity() / 2;
+        for _ in 1..half {
+            heap.objects.double(0).unwrap();
+        }
+        assert!(!heap.objects.due());
+        heap.objects.double(0).unwrap();
+        assert!(heap.objects.due());
+        heap.collect(&mut [], false).unwrap();
+        assert_eq!(heap.objects.eden_double_bytes, 0);
+        assert!(!heap.objects.due());
+
+        heap.objects.double(0).unwrap();
+        heap.objects.allocated += super::BUDGET;
+        assert!(heap.objects.due());
+        heap.objects.allocated -= super::BUDGET;
+        heap.objects.promoted = heap.objects.promotion_budget();
+        assert!(heap.objects.due());
     }
 
     #[test]
