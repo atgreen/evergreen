@@ -88,6 +88,7 @@ jobs:
           python3 tests/asdf/arrays.py
           python3 tests/asdf/compile-file.py
           python3 tests/asdf/embed.py
+          python3 tests/asdf/definitions.py
           python3 tests/asdf/diagnostics.py
           python3 tests/asdf/default-promotion.py
           python3 tests/asdf/decimal-output.py

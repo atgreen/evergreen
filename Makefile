@@ -56,6 +56,7 @@ test-asdf: $(EGCL) ## Check the ASDF REPL over a pipe and a terminal
 	python3 tests/asdf/arrays.py
 	python3 tests/asdf/compile-file.py
 	python3 tests/asdf/embed.py
+	python3 tests/asdf/definitions.py
 	python3 tests/asdf/close-abort.py
 	python3 tests/asdf/heap-limit.py
 	python3 tests/asdf/stdin-debugger.py

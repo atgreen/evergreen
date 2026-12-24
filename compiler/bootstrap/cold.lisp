@@ -181,7 +181,13 @@
         (startup (public-package-names (session-world s)))
         (start-package (public-package-name (session-world s) (world-current (session-world s))))
         (world (session-world s)))
-    (labels ((private-name (prefix)
+    (labels ((expander-definition-p (op)
+               ;; The resident compiler needs these at its own compile
+               ;; time; the cold image keeps no expander tables.
+               (member op (mapcar (lambda (x) (standard-name s x))
+                                  '("DEFMACRO" "DEFINE-MODIFY-MACRO" "DEFINE-COMPILER-MACRO"
+                                    "DEFTYPE" "DEFSETF" "DEFINE-SETF-EXPANDER"))))
+             (private-name (prefix)
                ;; Keep compiler-owned identities independent of host GENSYM
                ;; activity. MAKE-SYMBOL still allocates a fresh identity.
                (make-symbol (format nil "~A~D" prefix (incf serial))))
@@ -253,7 +259,12 @@
                                (list (standard-name s "SETF") (standard-name s "*PACKAGE*")
                                      (list (intern "%RESOLVE" (world-package-library world))
                                            (string (second form)))) id)))
-                     ((and (eq s source-session) (eq (car form) (standard-name s "DEFMACRO")))
+                     ((and (eq s source-session) (expander-definition-p (car form)))
+                      ;; A computed TYPEP or SUBTYPEP needs the type at run
+                      ;; time even if no source is ever compiled.
+                      (when (and (eq (car form) (standard-name s "DEFTYPE"))
+                                 (symbolp (second form)) (world-mop-package world))
+                        (define (initializer (runtime-type-form s form nil) id)))
                       ;; Keep the definition in source order until we know
                       ;; whether this unit has a resident compiler.
                       (push form initializers))
@@ -314,7 +325,7 @@
                             (setf initializers nil)
                             (dolist (action actions)
                               (cond ((eq (car action) :register) (register-plan (cdr action)))
-                                    ((not (eq (car action) (standard-name s "DEFMACRO")))
+                                    ((not (expander-definition-p (car action)))
                                      (push action initializers)))))
                         (let ((source s) (current (world-current world))
                               (user-actions initializers)
@@ -372,7 +383,7 @@
                                  (let ((register (intern "REGISTER-SOURCE-MACRO" (lookup-package world "EGCL.XC"))))
                                    (dolist (action (reverse user-actions))
                                      (cond ((eq (car action) :register) (register-plan (cdr action)))
-                                           ((eq (car action) (standard-name s "DEFMACRO"))
+                                           ((expander-definition-p (car action))
                                             (define (initializer (list register (list 'quote action)) nil)))
                                            (t (push action initializers))))))
                             (setf s source (world-current world) current)))))
