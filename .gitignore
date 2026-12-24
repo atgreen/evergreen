@@ -6,6 +6,7 @@
 *.gate.lock*
 
 # Local build products and host compiler caches
+.egcl-apk-key
 /target/
 /build/
 *.fasl

@@ -1,6 +1,8 @@
 # Generate a Common Lisp Android app
 
-From the repository root, point ANDROID_HOME at your Android SDK.
+To build an APK from an ASDF system definition, see [egcl-apk-asdf](../../lib/egcl-apk/README.md).
+
+For the SDK generator, point ANDROID_HOME at your Android SDK.
 Install a JDK and the Evergreen `egcl-target-android` API 4 package.
 If installed elsewhere, set EGCL_ANDROID_RUNTIME to its directory.
 Run the generator with a new output directory.
