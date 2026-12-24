@@ -116,3 +116,12 @@
   (get-output-stream-string s))
 (let ((s (make-string-output-stream)))
   (handler-case (write-string "abc" s :start 4) (error () :range)))
+;; Short writes can span a buffer boundary and must not retain the source.
+(let* ((base (copy-seq "012λ中56"))
+       (slice (make-array 5 :element-type 'character :displaced-to base :displaced-index-offset 1))
+       (s (make-string-output-stream)))
+  (write-string "abcdefghijklmn" s)
+  (write-string slice s :start 1 :end 4)
+  (fill base #\?)
+  (write-string "xyz" s :start 1)
+  (get-output-stream-string s))

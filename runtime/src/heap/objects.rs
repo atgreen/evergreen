@@ -1408,6 +1408,35 @@ impl Objects {
     // Keep the native allocation helpers small. An established compiler
     // nursery has a byte budget and can reuse its existing space. Leave
     // first use, large objects and boxed fallback to the general allocator.
+
+    // Reserve the two ordinary objects together. The generic constructor
+    // handles cold layouts, exhaustion and a poll due between allocations.
+    pub(crate) fn ready_stream(&mut self, layout: u32, nil: usize) -> Option<(usize, bool)> {
+        if !self.compiler_heap()
+            || self.eden.space.is_empty()
+            || self.allocated.checked_add(5 * size_of::<Block>())? >= self.nursery_budget
+            || self.sizes.recent[layout as usize % self.sizes.recent.len()] != (layout, 9)
+        {
+            return None;
+        }
+        // The 16-character string occupies five blocks. The eight
+        // tagged slots follow in a separate five-block %OUTPUT instance.
+        let stream = header(layout, 9).ok()? as usize;
+        let string = header(STRING_LAYOUT, 10).ok()? as usize;
+        let value = self.place(10, HEAP_TAG, |w| {
+            let buffer = w.as_ptr().expose_provenance() + HEAP_TAG as usize;
+            w[0] = Block([string, 32]);
+            w[1..5].fill(Block([0; 2]));
+            w[5] = Block([stream, nil]);
+            w[6] = Block([0, nil]);
+            w[7] = Block([nil, buffer]);
+            w[8] = Block([0, 32]);
+            w[9] = Block([nil, 0]); // BASE and padding
+        })?;
+        let address = value - HEAP_TAG as usize + 5 * size_of::<Block>();
+        Some((address + INSTANCE_TAG as usize, self.nursery_due()))
+    }
+
     #[inline(always)]
     pub(crate) fn ready_zero_string(&mut self, len: usize) -> Option<(usize, bool)> {
         if !self.compiler_heap()
@@ -2926,6 +2955,40 @@ mod tests {
         assert_eq!(words[0].0[1], 10);
         assert_eq!(words[1].0, [12, 14]);
         assert_eq!(words[2].0, [16, 0]);
+    }
+
+    #[test]
+    fn stream_reservation_matches_the_separate_allocations() {
+        use super::{Block, FIRST_INSTANCE_LAYOUT, Objects};
+        let mut objects = Objects::default();
+        objects.configure_compiler();
+        let layout = FIRST_INSTANCE_LAYOUT;
+        let nil = 0x1001;
+        assert!(objects.ready_stream(layout, nil).is_none());
+        let buffer = objects.filled_string(16, '\0').unwrap();
+        let ordinary = objects.instance(layout, &[nil, 0, nil, nil, buffer, 0, 32, nil]).unwrap();
+        let start = objects.eden.next;
+        let bytes = size_of::<Block>();
+        assert_eq!(start, 10);
+        let before = objects.allocated;
+        objects.eden.space[start..start + 10].fill(Block([usize::MAX; 2]));
+        assert!(objects.ready_stream(layout + 1, nil).is_none());
+        objects.nursery_budget = before + 5 * bytes;
+        assert!(objects.ready_stream(layout, nil).is_none());
+        assert_eq!((objects.allocated, objects.eden.next), (before, start));
+        objects.nursery_budget = before + 10 * bytes;
+        let (combined, due) = objects.ready_stream(layout, nil).unwrap();
+        assert!(due && objects.eden.contains(combined));
+        assert_eq!(objects.allocated, objects.nursery_budget);
+        assert_eq!(combined, ordinary + 10 * bytes);
+        assert_eq!(objects.eden.next, start + 10);
+        for i in 0..10 {
+            let mut expected = objects.eden.space[i].0;
+            if i == 7 {
+                expected[1] = buffer + 10 * bytes;
+            }
+            assert_eq!(objects.eden.space[start + i].0, expected);
+        }
     }
 
     #[test]

@@ -1004,6 +1004,17 @@ unsafe fn allocate_vector(
 ) -> usize {
     let exec = unsafe { &mut *exec };
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
+    // A private output stream has no constructor arguments. Its layout
+    // number doubles as an allocation mode, above the vector primitives.
+    if mode >= FIRST_INSTANCE_LAYOUT && args.is_empty() {
+        if !exec.parallel {
+            let objects = unsafe { &mut (*exec.heap.cast::<ConsSpace>()).objects };
+            if let Some((value, due)) = objects.ready_stream(mode, exec.nil) {
+                return allocation_result(exec, Some(value), due);
+            }
+        }
+        return exec.nil;
+    }
     if let (3, &[size, initial]) = (mode, args)
         && size & 1 == 0
         && initial == CHARACTER_TAG as usize

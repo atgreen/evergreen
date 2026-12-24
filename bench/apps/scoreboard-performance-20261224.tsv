@@ -1,0 +1,39 @@
+implementation	benchmark	status	seconds	runs	version	egcl_commit	platform	warmups	session
+egcl	idle	ok	0.13254039100002046	3	Evergreen Common Lisp 0.1.0	74f3a38716cc4fb793a483d8188bcfb9ff1c1492	Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	0	cold
+sbcl	idle	ok	0.0028972669999802747	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	0	cold
+egcl	fib	ok	0.007832756999960111	3	Evergreen Common Lisp 0.1.0	74f3a38716cc4fb793a483d8188bcfb9ff1c1492	Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	12	warm
+sbcl	fib	ok	0.015184875000159082	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	12	warm
+egcl	tak	ok	0.014226468000060777	3	Evergreen Common Lisp 0.1.0	74f3a38716cc4fb793a483d8188bcfb9ff1c1492	Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	12	warm
+sbcl	tak	ok	0.021156497999982093	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	12	warm
+egcl	sort	ok	0.03302230999997846	3	Evergreen Common Lisp 0.1.0	74f3a38716cc4fb793a483d8188bcfb9ff1c1492	Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	12	warm
+sbcl	sort	ok	0.16496487499989598	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	12	warm
+egcl	hash	ok	0.0347569250000106	3	Evergreen Common Lisp 0.1.0	74f3a38716cc4fb793a483d8188bcfb9ff1c1492	Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	12	warm
+sbcl	hash	ok	0.052942684000072404	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	12	warm
+egcl	babel	ok	0.014422200999888446	3	Evergreen Common Lisp 0.1.0	74f3a38716cc4fb793a483d8188bcfb9ff1c1492	Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	64	warm
+sbcl	babel	ok	0.03248890199984089	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	64	warm
+egcl	compile-alexandria	ok	0.3662580180000532	3	Evergreen Common Lisp 0.1.0	74f3a38716cc4fb793a483d8188bcfb9ff1c1492	Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	0	cold
+sbcl	compile-alexandria	ok	0.29622619199994915	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	0	cold
+egcl	compile-ironclad	ok	6.11018172099989	3	Evergreen Common Lisp 0.1.0	74f3a38716cc4fb793a483d8188bcfb9ff1c1492	Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	0	cold
+sbcl	compile-ironclad	ok	30.032534466999778	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	0	cold
+egcl	ppcre	ok	0.2742605360001562	3	Evergreen Common Lisp 0.1.0	74f3a38716cc4fb793a483d8188bcfb9ff1c1492	Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	152	warm
+sbcl	ppcre	ok	0.09687786999984382	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	152	warm
+egcl	json	ok	0.6881723569999849	3	Evergreen Common Lisp 0.1.0	74f3a38716cc4fb793a483d8188bcfb9ff1c1492	Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	24	warm
+sbcl	json	ok	0.6822246280000854	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	24	warm
+egcl	brightness	ok	0.006669651000038357	3	Evergreen Common Lisp 0.1.0	74f3a38716cc4fb793a483d8188bcfb9ff1c1492	Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	30	warm
+sbcl	brightness	ok	0.17262586099991495	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	30	warm
+egcl	mix	ok	0.014244976999862047	3	Evergreen Common Lisp 0.1.0	74f3a38716cc4fb793a483d8188bcfb9ff1c1492	Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	12	warm
+sbcl	mix	ok	0.03322072600008141	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	12	warm
+egcl	floats	ok	0.0023289240000394784	3	Evergreen Common Lisp 0.1.0	74f3a38716cc4fb793a483d8188bcfb9ff1c1492	Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	12	warm
+sbcl	floats	ok	0.0051342839999506396	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	12	warm
+egcl	compile-ppcre	ok	0.7374087810001129	3	Evergreen Common Lisp 0.1.0	74f3a38716cc4fb793a483d8188bcfb9ff1c1492	Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	0	cold
+sbcl	compile-ppcre	ok	0.7518683789999159	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	0	cold
+egcl	log	ok	0.1076173880001079	3	Evergreen Common Lisp 0.1.0	74f3a38716cc4fb793a483d8188bcfb9ff1c1492	Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	128	warm
+sbcl	log	ok	0.03408635799996773	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	128	warm
+egcl	compression	ok	0.029592275999902995	3	Evergreen Common Lisp 0.1.0	74f3a38716cc4fb793a483d8188bcfb9ff1c1492	Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	230	warm
+sbcl	compression	ok	0.037775759999931324	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	230	warm
+egcl	filter	ok	0.0017952369998965878	3	Evergreen Common Lisp 0.1.0	74f3a38716cc4fb793a483d8188bcfb9ff1c1492	Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	12	warm
+sbcl	filter	ok	0.004434965999962515	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	12	warm
+egcl	restarts	ok	0.0010482380000667035	3	Evergreen Common Lisp 0.1.0	74f3a38716cc4fb793a483d8188bcfb9ff1c1492	Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	256	warm
+sbcl	restarts	ok	0.001360803999887139	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	256	warm
+egcl	package-search	ok	0.01986991500007207	3	Evergreen Common Lisp 0.1.0	74f3a38716cc4fb793a483d8188bcfb9ff1c1492	Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	12	warm
+sbcl	package-search	ok	0.005591194999851723	3	SBCL 2.6.11-2.fc44		Fedora 44 x86-64 · Performance · CPU 3 · 24 December 2026	12	warm

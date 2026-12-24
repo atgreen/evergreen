@@ -7,9 +7,13 @@
 (defstruct (%output (:constructor %open (&optional target base))
                     (:constructor %open-base-buffered
                         (&aux (buffer (make-string 16 :element-type 'base-char)) (capacity 16) (base t)))
-                    (:constructor %open-buffered (&aux (buffer (make-string 16)) (capacity 16)))
+                    (:constructor %open-buffered-slow (&aux (buffer (make-string 16)) (capacity 16)))
                     (:copier nil))
   chunks (size 0) target mid-line buffer (cursor 0) (capacity 0) base)
+
+(defun %open-buffered ()
+  (or (egcl-prim:try-stream-char :buffer-open)
+      (%open-buffered-slow)))
 
 ;;; NIL denotes a live private buffer. Closed streams retain their
 ;;; type without retaining the destination or needing a separate flag.
@@ -262,7 +266,8 @@
           (%grow-buffer stream n)
           (setf pos 0))
         (let ((buffer (%output-buffer stream)))
-          (%copy-into-buffer buffer pos string start n))
+          (unless (egcl-prim:copy-characters buffer pos string start n)
+            (%copy-into-buffer buffer pos string start n)))
         (setf (%output-cursor stream) (+ pos n))
         (return-from %write-string-to string)))
     (%send-output stream string start end))

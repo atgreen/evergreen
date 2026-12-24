@@ -139,11 +139,12 @@
                            (eq (car (fourth (first ops))) :buffer-nonspace)))))
             ((eq package (world-stream-package world))
              (and (<= (length ops) 192)
-                  ;; Builders allocate buffers, while extraction can copy
-                  ;; a slice without any character stores in this body.
+                  ;; Include bounded character copies as well as buffer
+                  ;; allocation and slice extraction.
                   (or (loop for op in ops
-                            thereis (and (eq (second op) :vector-call)
-                                         (member (fourth op) '(:string :slice))))
+                            thereis (case (second op)
+                                      (:vector-call (member (fourth op) '(:string :slice)))
+                                      (:install-code (eql (fourth op) 4))))
                       (find :char-store ops :key #'second)
                       (find :schar-store ops :key #'second))))
             ((eq package (world-hash-package world))

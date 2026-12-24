@@ -2735,6 +2735,11 @@ false.")
   ;; Both tiers place live inputs in tagged homes before a helper call.
   ;; RAX and R11 are scratch. Every guard precedes the first mutation.
   (destructuring-bind (kind operand variants &optional reader-error) descriptor
+    (when (eq kind :buffer-open)
+      (assert (and (null inputs) (= operand 9)))
+      ;; Instance layout IDs are disjoint from the vector fill modes.
+      (return-from emit-structure
+        (emit-buffer-call c +exec-vector+ (caar variants) nil homes transfer)))
     (when (member kind '(:buffer-read :buffer-write :buffer-peek :buffer-nonspace))
       (return-from emit-structure
         (emit-buffer-character c descriptor (lambda (reg index)
