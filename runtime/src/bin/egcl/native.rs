@@ -929,7 +929,8 @@ fn execute(
     let mut input = Reader(bytes);
     let count = input.word()?;
     let entry = input.word()?;
-    if entry >= count {
+    let osr_body = if tier == "T2-osr" { input.word()? } else { entry };
+    if entry >= count || osr_body >= count {
         return Err("invalid entry index".into());
     }
     let mut symbols = Vec::new();
@@ -994,7 +995,7 @@ fn execute(
         }
         names.push(name);
         baseline.push(body);
-        if tier != "T1" && (tier != "T2-osr" || slot == entry) {
+        if tier != "T1" && (tier != "T2-osr" || slot == osr_body) {
             variants.push((slot, verify(input.blob()?).map_err(load_error)?));
         }
     }
@@ -1241,27 +1242,27 @@ fn execute(
                 w.invoke_with_strings(selected, &argv, &mut [])
             } else if tier == "T2-osr" {
                 let site = w
-                    .metadata(entry)
+                    .metadata(osr_body)
                     .unwrap()
                     .osr_sources
                     .first()
                     .ok_or("missing OSR header")?
                     .operation;
                 let loop_site = egcl_runtime::code::recovery::LoopSite {
-                    baseline: entry,
-                    target: selected,
+                    baseline: osr_body,
+                    target: bodies[osr_body],
                     operation: site,
                     callers: 0,
                     first_visit: 3,
                 };
                 let stress = env::var("EGCL_GC_STRESS").as_deref() == Ok("1");
                 let (out, stats) = w
-                    .invoke_loop_with_gc(entry, &argv, loop_site, stress)
+                    .invoke_script_loop(entry, &argv, loop_site, stress)
                     .map_err(load_error)?;
                 if trace {
                     eprintln!(
-                        "osr-site={site} osr-visits={} osr-entries={} osr-refusal={:?}",
-                        stats.visits, stats.entries, stats.refused
+                        "osr-site={site} osr-visits={} osr-entries={} osr-refusal={:?} osr-body={}",
+                        stats.visits, stats.entries, stats.refused, names[osr_body]
                     );
                 }
                 out

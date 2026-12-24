@@ -473,7 +473,7 @@
         (values s (cdr index)
                 (map 'vector (lambda (n) (or (gethash n definitions)
                                              (error "Undefined function ~A" (if (symbolp n) (symbol-name n) n))))
-                     names) observations edges user-cores)))))
+                     names) observations edges user-cores (cdr (gethash requested slots)))))))
 
 (defun lower-closed-returns (cores)
   ;; Only the private preview unit has immutable definitions. A general
@@ -510,7 +510,7 @@
                 (remove-if-not (lambda (op) (gethash (first op) live)) ops))
           copy))))
 
-(defun preview-output (session entry cores observations edges user-cores tier out)
+(defun preview-output (session entry cores observations edges user-cores tier out &optional requested)
   (let* ((world (session-world session))
          (osr (equal tier "T2-osr"))
          (all-hot (not (or osr (equal tier "T1"))))
@@ -554,6 +554,8 @@
                                    (symbol-name base))))))
       (word (length cores))
       (word entry)
+      ;; Keep all initialization wrappers, but compile the requested loop.
+      (when osr (word requested))
       (word (length symbols))
       ;; Zero denotes an unbound symbol. Compound SETF names have
       ;; separate bindings and cannot serve as symbol designators.
@@ -587,7 +589,7 @@
                (word (cond ((find :cons ops :key #'second) 1)
                            ((some (lambda (op) (member (second op) '(:format :structure :key-call :process-env :install-code :symbol-cell :vector-call
                                                                :store :svstore :char-store :schar-store))) ops) 2) (t 0)))
-               (if (and osr (= entry (1- id)))
+               (if (and osr (= requested (1- id)))
                    (multiple-value-bind (base hot)
                        (funcall (or egcl.abi::*osr-compiler* (symbol-function 'compile-osr-pair))
                                 core id 1)
@@ -640,13 +642,13 @@
         (destructuring-bind (program mode input entry tier &rest providers) (host-argv)
           (declare (ignore program))
           (flet ((compile-input (stream)
-                   (multiple-value-bind (s index cores observations edges user-cores)
+                   (multiple-value-bind (s index cores observations edges user-cores requested)
                        (preview-unit stream entry (member mode '("--eval" "--list-eval") :test #'equal)
                                      providers (member mode '("--list-eval" "--list-script") :test #'equal) input)
                      (if (member tier '("auto" "auto-generic") :test #'equal)
                          (preview-adaptive s index cores observations edges user-cores tier out)
                          (progn
-                           (preview-output s index cores observations edges user-cores tier out)
+                           (preview-output s index cores observations edges user-cores tier out requested)
                            (finish-output out)
                            (when *profile-receiver*
                              (host-close-binary-output out)

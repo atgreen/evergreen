@@ -274,7 +274,7 @@ pub struct LoopSite {
 
 struct Osr {
     entry_pc: usize,
-    callers: usize,
+    callers: Option<usize>,
     inherited: usize,
     entry_packets: usize,
     visits: usize,
@@ -341,13 +341,39 @@ impl Window {
         site: LoopSite,
         stress: bool,
     ) -> Result<(Result<Vec<usize>, usize>, OsrStats), LoadError> {
+        unsafe { self.invoke_loop_at_depth(root, args, site, stress, Some(site.callers)) }
+    }
+
+    /// Use the first activation of the requested script body. The linker
+    /// can insert an arbitrary number of initialization wrappers.
+    ///
+    /// # Safety
+    /// The trusted graph must meet the requirements of [Window::invoke_osr].
+    pub unsafe fn invoke_script_loop(
+        &mut self,
+        root: usize,
+        args: &[usize],
+        site: LoopSite,
+        stress: bool,
+    ) -> Result<(Result<Vec<usize>, usize>, OsrStats), LoadError> {
+        unsafe { self.invoke_loop_at_depth(root, args, site, stress, None) }
+    }
+
+    unsafe fn invoke_loop_at_depth(
+        &mut self,
+        root: usize,
+        args: &[usize],
+        site: LoopSite,
+        stress: bool,
+        callers: Option<usize>,
+    ) -> Result<(Result<Vec<usize>, usize>, OsrStats), LoadError> {
         self.callable(root)?;
         let LoopSite {
             baseline: base,
             target,
             operation,
-            callers,
             first_visit,
+            ..
         } = site;
         let original = self.bodies.get(base).ok_or(LoadError::Bounds)?;
         let candidate = self.bodies.get(target).ok_or(LoadError::Bounds)?;
@@ -437,7 +463,10 @@ unsafe fn admit(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     let osr = ctx.route.as_deref_mut().unwrap().osr.as_mut().unwrap();
     // Use the validated walk for both observations. Frame addresses
     // can be reused by later calls at a different stack depth.
-    if ctx.callers != osr.callers {
+    if pc == osr.entry_pc && osr.callers.is_none() {
+        osr.callers = Some(ctx.callers);
+    }
+    if osr.callers != Some(ctx.callers) {
         return 0;
     }
     if pc == osr.entry_pc {
