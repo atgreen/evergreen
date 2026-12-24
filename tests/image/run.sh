@@ -12,7 +12,7 @@ egcl=$(realpath "${EGCL:-target/release/egcl}")
 work=$(mktemp -d "${TMPDIR:-target}/egcl-image.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 cat > "$work/app.lisp" <<'LISP'
-(defpackage :app (:use :cl))
+(defpackage :app (:use :cl) (:local-nicknames (:image-cl :cl)))
 (in-package :app)
 (let ((n 10)) (defun counter () (incf n)))
 (defun twice (f x) (funcall f (funcall f x)))
@@ -26,6 +26,8 @@ cat > "$work/app.lisp" <<'LISP'
 (defmethod area ((s sq)) (* (sq-side s) (sq-side s)))
 (defmethod area ((s number)) (* s 2))
 (defun main ()
+  (let ((*package* (find-package :app)))
+    (assert (eq 'cl:car (read-from-string "image-cl:car"))))
   (setf (cell) 7)
   (format t "~A ~A ~A ~A ~A ~A ~A~%" (counter) (counter) (twice #'add1 1) (cell)
           (list (area (make-sq :side 3)) (area 5))

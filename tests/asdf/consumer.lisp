@@ -9,4 +9,4 @@
     (write-line "consumer" out)))
 
 (defun answer ()
-  (add-offset 41))
+  (add-offset (probe-cl:1+ 40)))

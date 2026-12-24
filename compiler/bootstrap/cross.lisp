@@ -7,8 +7,8 @@
 (defun cross-unit (path)
   (let* ((w (make-world :features
                         (if (eq egcl.abi::*target-os* :windows)
-                            '(:egcl :common-lisp :windows :win32 :x86-64 :64-bit :little-endian)
-                            '(:egcl :common-lisp :unix :linux :x86-64 :64-bit :little-endian))))
+                            '(:egcl :common-lisp :package-local-nicknames :windows :win32 :x86-64 :64-bit :little-endian)
+                            '(:egcl :common-lisp :package-local-nicknames :unix :linux :x86-64 :64-bit :little-endian))))
          (s (new-session w)))
     (install-conditionals s)
     (with-open-file (in path :external-format :utf-8)

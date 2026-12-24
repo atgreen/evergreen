@@ -14,7 +14,7 @@
 (defun target-find-package (w designator)
   (if (packagep designator)
       (and (or (public-package-name w designator) (deleted-target-package-p w designator)) designator)
-      (values (registered-package w (string designator)))))
+      (values (source-package w (string designator)))))
 
 (defun required-target-package (w name)
   ;; KEYWORD cannot be renamed or deleted. Its identity is enough
@@ -23,7 +23,7 @@
     (return-from required-target-package name))
   ;; An object must still belong to this world. TARGET-FIND-PACKAGE
   ;; also accepts deleted objects, so check the live mapping directly.
-  (let ((pkg (if (packagep name) name (registered-package w (string name)))))
+  (let ((pkg (if (packagep name) name (source-package w (string name)))))
     (unless (and pkg (public-package-name w pkg)) (error 'package-error :package name))
     pkg))
 
@@ -103,7 +103,7 @@
     (when (member pkg (list (lookup-package w "CL") (find-package :keyword)))
       (error 'package-error :package pkg))
     (dolist (key names)
-      (let ((owner (target-find-package w key)))
+      (let ((owner (registered-package w key)))
         (when (and owner (not (eq owner pkg))) (error 'package-error :package pkg))))
     (when (world-resident w) (rename-package pkg (car names) (cdr names)))
     (dolist (key (cons old (target-nicknames w pkg))) (remhash key (world-packages w)))
@@ -120,14 +120,14 @@
                   do (error 'package-error :package designator)
                 collect pkg))
         (names (mapcar (lambda (key) (copy-seq (string key))) (cons name nicknames))))
-    (let ((existing (target-find-package w (car names))))
+    (let ((existing (registered-package w (car names))))
       (when existing
         (cerror "Return the existing package." 'package-error :package existing)
         (return-from make-target-package existing)))
     (setf names
           (cons (car names)
                 (loop for key in (cdr names)
-                      for owner = (target-find-package w key)
+                      for owner = (registered-package w key)
                       if owner do (cerror "Omit the conflicting nickname."
                                           'package-error :package owner)
                       else collect key)))
@@ -161,6 +161,11 @@
     ;; DELETE-PACKAGE disconnects the use list before detaching symbols.
     ;; Uninterning shadows first could expose conflicting inherited names.
     (delete-package pkg)
+    (unless (world-resident w)
+      (remhash pkg (world-locals w))
+      (maphash (lambda (owner bindings)
+                 (setf (gethash owner (world-locals w)) (remove pkg bindings :key #'cdr)))
+               (world-locals w)))
     (dolist (key (cons name aliases)) (remhash key (world-packages w)))
     (setf (gethash pkg (world-names w)) nil)
     t))
@@ -356,6 +361,7 @@
                  (list (intern arg (world-mop-package w))))
                 ((member arg '("%DOCUMENTATION-TABLE" "%READ-FUNCTION" "%RESERVE-FUNCTION" "%NATIVE-BODY" "%INSTALL-MACRO-QUERY" "%LIVE-TEAM-P" "%INSTALL-ARITY-SIGNALLER"
                                "%FINISH-COMPILATION-UNIT" "%ORIGINAL-KEYWORDS-P" "%STORE-DOCUMENTATION"
+                               "%GLOBAL-PACKAGE" "%LOCAL-PACKAGE"
                                "%PACKAGE-SYMBOLS" "%ITERATOR-ENTRIES" "%RECORD-FUNCTION-SOURCES") :test #'equal)
                  (cons (intern arg (world-package-library w)) (cddr form)))
                 ((member arg '("%OWNED-STORAGE" "%APPEND-OCTETS") :test #'equal)

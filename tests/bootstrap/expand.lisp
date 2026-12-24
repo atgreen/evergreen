@@ -339,6 +339,15 @@
         (assert (handler-case (progn (define bad) nil) (error () t))))
       (assert (eq pkg (lookup-package w "SHORT"))))))
 
+(let* ((s (new-session)) (w (session-world s)))
+  (with-input-from-string (in "(defpackage :provider (:export #:item))
+                               (defpackage :client (:use :cl) (:local-nicknames (:p :provider)))
+                               (in-package :client)")
+    (process-source s in))
+  (with-input-from-string (in "p:item")
+    (assert (eq (read-target w in) (find-symbol "ITEM" (lookup-package w "PROVIDER")))))
+  (assert (null (registered-package w "P"))))
+
 ;; Only direct, tail-only uses of the entire local group may become GO.
 (let* ((s (new-session)) (w (session-world s)) (env (environment s)))
   (flet ((converted (text)

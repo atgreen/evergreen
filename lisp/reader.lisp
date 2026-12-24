@@ -24,8 +24,8 @@
   (declare (ignore world))
   (%user-terminator-p char))
 
-(defun target-symbol (world package name &optional internal)
-  (declare (ignore world))
+(defun target-symbol (world package name &optional internal local)
+  (declare (ignore world local))
   (let ((pkg (if package (find-package package) *package*)))
     (unless pkg (error (%reader-package-error package nil)))
     (multiple-value-bind (symbol status) (find-symbol name pkg)

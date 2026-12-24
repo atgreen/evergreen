@@ -248,7 +248,7 @@
           ((multiple-value-bind (found status) (find-symbol name *package*)
              (and status (eq found symbol)))
            text)
-          (t (concatenate 'string (%name-text (package-name home) t 10)
+          (t (concatenate 'string (%name-text (%package-prefix home) t 10)
                           (if (eq (nth-value 1 (find-symbol name home)) :external) ":" "::")
                           text)))))
 

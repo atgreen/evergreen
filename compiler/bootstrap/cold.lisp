@@ -254,7 +254,11 @@
                      ((eq (car form) (standard-name s "DEFPACKAGE"))
                       (define (initializer
                                (list (intern "%PUBLISH-PACKAGE" (world-package-library world))
-                                     (string (second form))) id)))
+                                     (string (second form))
+                                     (list (standard-name s "QUOTE")
+                                           (loop for (key . args) in (cddr form)
+                                                 when (eq key :local-nicknames) append
+                                                 (mapcar (lambda (pair) (mapcar #'string pair)) args)))) id)))
                      ((eq (car form) (standard-name s "IN-PACKAGE"))
                       (define (initializer
                                (list (standard-name s "SETF") (standard-name s "*PACKAGE*")
