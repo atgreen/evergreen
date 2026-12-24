@@ -25,6 +25,9 @@ pub struct LiveCallee {
 
 pub trait LiveWorker {
     fn check(&mut self, request: LiveRequest, name: &str) -> Option<Vec<u8>>;
+    fn check_loop(&mut self, request: LiveRequest, name: &str, _calls: u32) -> Option<Vec<u8>> {
+        self.check(request, name)
+    }
     fn check_helper_loop(&mut self, _request: LiveRequest, _core: &[u8], _calls: u32) -> Option<Vec<u8>> {
         None
     }
@@ -448,7 +451,14 @@ pub(super) fn admit(ctx: &mut PollContext<'_>, fp: usize, pc: usize) -> Option<u
     if request.epoch == u64::MAX {
         return None;
     }
-    let bytes = live.worker.check(request, name)?;
+    let bytes = if let Some(counter) = body.counter {
+        // SAFETY: only the owner runs at this mapped checkpoint.
+        let calls = unsafe { (*counter.as_ptr()).heat };
+        live.worker.check_loop(request, name, calls)
+    } else {
+        // Explicit OSR checkpoints need no call profiling.
+        live.worker.check(request, name)
+    }?;
     let obj = crate::object::verify(&bytes).ok()?;
     let m = &obj.metadata;
     if obj.target != Target::X64

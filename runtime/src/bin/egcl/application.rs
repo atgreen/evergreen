@@ -142,7 +142,7 @@ use egcl_runtime::code::{HelperRetry, LiveRequest, LiveWorker};
 
 enum Request {
     Osr(LiveRequest),
-    HelperOsr(Vec<u8>),
+    HelperOsr(Vec<u8>, u32),
     Linked(u32, u32, Vec<usize>),
     Helper(Vec<u8>, Vec<usize>, Vec<usize>, Vec<LiveCallee>),
 }
@@ -251,13 +251,13 @@ impl Worker {
                 _ => None,
             };
             let result = match request {
-                Request::HelperOsr(bytes) => helper_osr
+                Request::HelperOsr(bytes, definition) => helper_osr
                     .ok_or_else(|| "missing helper OSR compiler".to_owned())
                     .and_then(|slot| {
                         let data = core_vector(w, bytes)?;
                         // SAFETY: the worker owns the copied Core vector and
                         // the trusted compiler roots its argument on entry.
-                        let result = unsafe { w.invoke_allocating(slot, &[data]) }
+                        let result = unsafe { w.invoke_allocating(slot, &[data, (definition as usize) << 1]) }
                             .map_err(|code| format!("helper OSR failed (transfer {code})"))?;
                         copy_object(w, &result, "helper OSR")
                     }),
@@ -622,7 +622,9 @@ impl Drop for Background {
 /// subset of saved library helpers. Both use the same lazy worker.
 pub(super) struct AutomaticHelpers {
     policy: Policy,
-    input: usize,
+    input: Option<usize>,
+    script: std::collections::BTreeMap<u32, Arc<[u8]>>,
+    trace: bool,
     worker: Arc<std::sync::Mutex<Option<Background>>>,
     attempted: std::collections::BTreeSet<(u32, Origin)>,
     attempted_loops: std::collections::BTreeSet<u32>,
@@ -638,7 +640,7 @@ impl LiveWorker for AutomaticHelpers {
 
     fn check_entry(&mut self, request: LiveRequest, name: &str, heat: u32) -> Option<Vec<u8>> {
         let key = (request.definition, Origin::Saved);
-        if request.operation.is_some() || !eligible_library(name, heat) {
+        if self.input.is_none() || request.operation.is_some() || !eligible_library(name, heat) {
             return None;
         }
         self.exchange(request, key, || {
@@ -647,20 +649,12 @@ impl LiveWorker for AutomaticHelpers {
     }
 
     fn check_helper_loop(&mut self, request: LiveRequest, core: &[u8], calls: u32) -> Option<Vec<u8>> {
-        // Two samples in one invocation distinguish a long loop from
-        // many short calls, which benefit more from entry specialization.
-        if calls == u32::MAX || self.attempted_loops.contains(&request.definition) {
-            return None;
-        }
-        let first = self.loop_starts.entry(request.definition)
-            .or_insert_with(|| (0, Instant::now()));
-        if first.0 != calls {
-            *first = (calls, Instant::now());
-            return None;
-        }
-        self.exchange(request, (request.definition, Origin::Helper), || {
-            Request::HelperOsr(core.to_vec())
-        })
+        self.loop_job(request, calls, || Request::HelperOsr(core.to_vec(), 1))
+    }
+
+    fn check_loop(&mut self, request: LiveRequest, _: &str, calls: u32) -> Option<Vec<u8>> {
+        let core = self.script.get(&request.definition)?.clone();
+        self.loop_job(request, calls, || Request::HelperOsr(core.to_vec(), request.definition))
     }
 
     fn check_helper(
@@ -676,11 +670,30 @@ impl LiveWorker for AutomaticHelpers {
     }
 
     fn declined_entry(&mut self, _: &str, _: egcl_runtime::object::LoadError) {}
-    fn admitted(&mut self, _: LiveRequest, _: &str) {}
+    fn admitted(&mut self, request: LiveRequest, name: &str) {
+        if self.trace && let Some(site) = request.operation {
+            eprintln!("osr-site={site} osr-entries=1 osr-body={name}");
+        }
+    }
     fn published(&mut self, _: usize, _: u32, _: u32, _: u64) {}
 }
 
 impl AutomaticHelpers {
+    fn loop_job(&mut self, request: LiveRequest, calls: u32, job: impl FnOnce() -> Request) -> Option<Vec<u8>> {
+        // Two samples in one invocation distinguish a long loop from
+        // many short calls, which benefit more from entry specialization.
+        if calls == u32::MAX || self.attempted_loops.contains(&request.definition) {
+            return None;
+        }
+        let first = self.loop_starts.entry(request.definition)
+            .or_insert_with(|| (0, Instant::now()));
+        if first.0 != calls {
+            *first = (calls, Instant::now());
+            return None;
+        }
+        self.exchange(request, (request.definition, Origin::Helper), job)
+    }
+
     fn exchange(
         &mut self,
         request: LiveRequest,
@@ -741,6 +754,17 @@ impl AutomaticHelpers {
 
     pub(super) fn new(w: &mut Window, names: &[String]) -> Option<Self> {
         let input = names.iter().position(|n| n == "EGCL.XC::HELPER-T2-INPUT")?;
+        Some(Self::session(w, Some(input)))
+    }
+
+    pub(super) fn script(w: &mut Window, cores: std::collections::BTreeMap<u32, Arc<[u8]>>, trace: bool) -> Self {
+        let mut owner = Self::session(w, None);
+        owner.script = cores;
+        owner.trace = trace;
+        owner
+    }
+
+    fn session(w: &mut Window, input: Option<usize>) -> Self {
         let worker = Arc::new(std::sync::Mutex::new(None::<Background>));
         let handle = Arc::downgrade(&worker);
         w.guard_environment_writes(move || {
@@ -755,18 +779,21 @@ impl AutomaticHelpers {
             drop(slot.take());
             true
         });
-        Some(Self {
+        Self {
             input,
+            script: Default::default(),
+            trace: false,
             policy: Policy::new(Instant::now()),
             worker,
             attempted: Default::default(),
             attempted_loops: Default::default(),
             loop_starts: Default::default(),
             pending: None,
-        })
+        }
     }
 
     pub(super) fn promote(&mut self, w: &mut Window, names: &[String]) {
+        let Some(input) = self.input else { return };
         self.loop_starts.clear();
         let Ok(mut slot) = self.worker.lock() else {
             return;
@@ -818,7 +845,7 @@ impl AutomaticHelpers {
             ),
             _ => bg.submit_helper(
                 w,
-                self.input,
+                input,
                 choice.site,
                 choice.heat,
                 choice.trigger,
