@@ -1,0 +1,10 @@
+# Keep local workflow files out of source archives at every depth.
+.* export-ignore
+AGENTS.md export-ignore
+CLAUDE.md export-ignore
+*GOAL.md export-ignore
+
+# APK development tools ship with the Android host package.
+/packaging/android export-ignore
+/lib/egcl-apk export-ignore
+/examples/android-egl export-ignore

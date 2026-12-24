@@ -14,3 +14,6 @@
 *.mir
 __pycache__/
 *.pyc
+
+# Output from tests/library/file-stream-columns.lisp
+/cols.txt

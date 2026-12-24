@@ -57,7 +57,9 @@ The x86-64 DEB requires a verified T2 release image. The x86-64 RPM
 rebuilds that image offline from source. Cross-target packages keep
 their existing build policies.
 
-The SRPM contains the spec, tracked sources and locked Cargo dependencies.
+The SRPM contains the spec, exported sources and locked Cargo dependencies.
+Creating it requires Python 3 to filter the vendor manifests. The RPM
+preparation step restores the Cargo configuration and checksum filenames.
 The RPM build runs the SBCL bootstrap and checks the installed executable
 against the freshly built bundle. To reproduce the binary RPM on Fedora 44
 using only the downloaded SRPM, install the build dependencies first.
@@ -72,6 +74,23 @@ package in a fresh container with networking disabled, verifies the
 DEB executable against the original, verifies the installed RPM files and
 evaluates Lisp with ASDF.
 Do not strip the binary after bundling. Its appended image is essential.
+
+## Android
+
+The x86-64 `egcl-target-aarch64-android` DEB and RPM provide the
+`egcl-aarch64-android` CLI launcher, `egcl-android-new` project generator,
+`egcl-apk-asdf` builder and EGL example. The device tarball contains the
+CLI and licenses. To build APKs, install the separate API 4 NativeActivity
+runtime. Copy the tools to a writable directory for the ASDF example.
+
+```sh
+mkdir egcl-android-example && cd egcl-android-example
+cp -Rf /usr/libexec/egcl/aarch64-android/{lib,examples,packaging} .
+cat lib/egcl-apk/README.md
+```
+
+Build the Android host packages from a Git checkout with
+`make android packages-android`. General source archives omit APK tooling.
 
 ## Cross-build the s390x packages
 

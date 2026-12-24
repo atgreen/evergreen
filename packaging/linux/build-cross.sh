@@ -127,16 +127,28 @@ for lib in ${interp:+"${interp##*/}"} $(readelf -d "$bin" | sed -n 's/.*NEEDED.*
 done
 install -Dm755 packaging/linux/egcl-cross "$stage/usr/bin/egcl-$name"
 if [[ $target == android ]]; then
+    # The APK builders run on the host. Keep the example and documentation
+    # in their source layout so the instructions work in a writable copy.
+    install -Dm755 -t "$dir/packaging/android" packaging/android/{egcl-android-new,build-apk.py}
+    install -Dm644 packaging/android/README.md "$dir/packaging/android/README.md"
+    install -Dm644 -t "$dir/packaging/android/templates" packaging/android/templates/{Makefile,README.md,*.lisp,gitignore.in}
+    install -Dm644 -t "$dir/lib/egcl-apk" lib/egcl-apk/{*.asd,*.lisp,README.md,ocicl.csv}
+    install -Dm644 -t "$dir/examples/android-egl" examples/android-egl/*.asd
+    install -Dm644 -t "$dir/examples/android-egl/assets" examples/android-egl/assets/*.lisp
+    ln -s "../libexec/egcl/$name/packaging/android/egcl-android-new" "$stage/usr/bin/egcl-android-new"
+
     # Static bionic from the NDK, which names its licences in NOTICE.
     ndk=${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}
     [[ -f $ndk/NOTICE ]] || { echo "Set ANDROID_NDK_HOME to the NDK that built $bin." >&2; exit 2; }
     install -Dm644 "$ndk/NOTICE" "$stage/usr/share/licenses/egcl-target-$name/NOTICE"
     license='GPL-3.0-or-later WITH Classpath-exception-2.0 AND BSD-2-Clause AND BSD-3-Clause AND MIT AND LicenseRef-Fedora-Public-Domain'
     libraries='statically linked with bionic'
+    python_dep=", python3"
     qemu_arch=aarch64
 else
     license='GPL-3.0-or-later WITH Classpath-exception-2.0 AND LGPL-2.1-or-later AND GPL-3.0-or-later WITH GCC-exception-3.1'
     libraries='with the glibc and libgcc libraries it needs'
+    python_dep=
     qemu_arch=$target
 fi
 install -Dm644 LICENSE "$stage/usr/share/licenses/egcl-target-$name/LICENSE"
@@ -155,7 +167,7 @@ Section: lisp
 Priority: optional
 Maintainer: Anthony Green <green@moxielogic.com>
 Homepage: https://github.com/atgreen/evergreen
-Depends: qemu-user | qemu-user-static
+Depends: qemu-user | qemu-user-static$python_dep
 Description: Evergreen Common Lisp for $name, run under QEMU
  The $name build of the Evergreen Common Lisp,
  with ASDF and UIOP bundled. The egcl-$name command runs it under QEMU

@@ -27,6 +27,11 @@ This build is intended for use with trusted code.
 
 %prep
 %setup -q
+mkdir -p .cargo
+mv -f cargo-config.toml .cargo/config.toml
+for crate in vendor/*; do
+    mv -f "$crate/cargo-checksum.json" "$crate/.cargo-checksum.json"
+done
 
 %build
 export CARGO_HOME="$PWD/.cargo-home"

@@ -21,6 +21,10 @@ URL: https://github.com/atgreen/evergreen
 Source0: stage.tar
 Requires: (/usr/bin/qemu-@ARCH@ or /usr/bin/qemu-@ARCH@-static)
 
+%if "@TARGET@" == "aarch64-android"
+Requires: python3
+%endif
+
 %description
 The @TARGET@ build of the Evergreen Common Lisp,
 with ASDF and UIOP bundled. The egcl-@TARGET@ command runs it on this
@@ -33,5 +37,8 @@ tar -xf %{SOURCE0} -C %{buildroot}
 
 %files
 %{_bindir}/egcl-@TARGET@
+%if "@TARGET@" == "aarch64-android"
+%{_bindir}/egcl-android-new
+%endif
 %{_libexecdir}/egcl/@TARGET@
 %license %{_datadir}/licenses/egcl-target-@TARGET@

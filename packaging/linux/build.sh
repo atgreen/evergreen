@@ -49,10 +49,20 @@ fi
 if [[ $part != deb ]]; then
     # No prebuilt EGCL in the SRPM. Include all locked crates for offline builds.
     src="egcl-$version"
-    mkdir -p "$tmp/SOURCES" "$tmp/$src/.cargo"
+    mkdir -p "$tmp/SOURCES" "$tmp/$src"
     git archive HEAD | tar -xf - -C "$tmp/$src"
-    (cd "$tmp/$src" && cargo vendor --offline --locked vendor >.cargo/config.toml)
-    tar -C "$tmp" -czf "$tmp/SOURCES/$src.tar.gz" "$src"
+    (cd "$tmp/$src" && cargo vendor --offline --locked vendor >cargo-config.toml)
+    # Cargo indexes even upstream editor settings. Keep checksums for every
+    # distributed file and restore Cargo's hidden filenames in RPM %prep.
+    python3 - "$tmp/$src/vendor" <<'PYTHON'
+import json, pathlib, sys
+for path in pathlib.Path(sys.argv[1]).glob('*/.cargo-checksum.json'):
+    manifest = json.loads(path.read_text())
+    manifest['files'] = {name: digest for name, digest in manifest['files'].items()
+                         if not any(part.startswith('.') for part in name.split('/'))}
+    path.with_name('cargo-checksum.json').write_text(json.dumps(manifest))
+PYTHON
+    tar -C "$tmp" --exclude='.*' -czf "$tmp/SOURCES/$src.tar.gz" "$src"
     sed "s/@VERSION@/$version/" packaging/linux/egcl.spec >"$tmp/egcl.spec"
     rpmbuild -bs --define "_topdir $tmp" "$tmp/egcl.spec"
     mv -f "$tmp"/SRPMS/*.src.rpm "$out/"

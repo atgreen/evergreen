@@ -32,7 +32,8 @@ applications. Check any implementation-specific code against the
   controls how the reader handles string literals.
 - Library interfaces include the metaobject protocol, Gray streams,
   sockets, foreign calls, CLtL2 environments and code walking.
-- Build a signed NativeActivity APK with [egcl-apk-asdf](lib/egcl-apk/README.md)
+- Build a signed NativeActivity APK with `egcl-apk-asdf` from the
+  [Android host package](packaging/linux/README.md#android)
   and the external API 4 Android runtime.
 
 ### Compatibility and testing
