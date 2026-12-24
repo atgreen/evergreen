@@ -2505,6 +2505,24 @@ fn osr_collections_follow_the_selected_header() {
 }
 
 #[test]
+fn osr_enters_requested_body_below_initializers() {
+    let log = run(
+        &[
+            "--tier",
+            "osr",
+            "--trace",
+            "--eval",
+            "(let ((v (make-array 32 :element-type 'bit :initial-element 0)))
+               (dotimes (i 32) (setf (sbit v i) 1))
+               (count 1 v))",
+        ],
+        Ok("32\n"),
+    );
+    assert!(log.contains("osr-body=MAIN"), "{log}");
+    assert!(log.contains("osr-visits=3 osr-entries=1 osr-refusal=None"), "{log}");
+}
+
+#[test]
 fn forced_loop_entry() {
     let ranged = concat!(
         env!("CARGO_MANIFEST_DIR"),

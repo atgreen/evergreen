@@ -82,9 +82,11 @@ target/release/egcl --tier osr --trace --script tests/preview/osr.lisp 1/2
 ```
 
 This diagnostic compiles both bodies ahead of time. Ordinary calls stay
-in T1. The outer invocation enters assigned T2 on the third T1 visit
+in T1. The requested function enters assigned T2 on the third T1 visit
 to its first marked loop header and retries on each later T1 visit.
-The selected entry must have fixed arity and a natural loop. The sum
+The selected function must contain a natural loop. Initialization
+wrappers still run before it. The trace names the selected function
+in `osr-body`. The sum
 prints 4950 after one transition. The second example prints 5 after
 eight guard failures and nine entries, including the final loop test.
 The trace reports header visits, entries, refusal and deoptimizations.
