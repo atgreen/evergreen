@@ -657,7 +657,13 @@
 (defun %make-instance (class &rest args)
   (multiple-value-bind (state standard) (%creation-state)
     (if (and standard (eq (car state) standard) (or (symbolp class) (%meta-p class)))
-        (%create-instance (if (%meta-p class) class (find-class class)) args)
+        ;; Resolve names in the live registry on every call so that
+        ;; (SETF FIND-CLASS) takes effect immediately. A miss can still
+        ;; materialize a structure or built-in class through FIND-CLASS.
+        (%create-instance (if (symbolp class)
+                              (or (gethash class (%classes-table)) (find-class class))
+                              class)
+                          args)
         (%dispatch 'make-instance state (cons class args) nil))))
 
 ;;; Advanced by every class definition or redefinition, which can change
@@ -731,7 +737,9 @@
     (loop while args do
       (unless (cdr args) (error "Missing initarg value"))
       (cond ((eq (car args) :allow-other-keys) (unless allow (setf allow (cdr args))))
-            ((not (member (car args) keys)) (unless unknown (setf unknown args))))
+            ((not (and keys (or (eq (car args) (car keys))
+                                (member (car args) (cdr keys)))))
+             (unless unknown (setf unknown args))))
       (setf args (cddr args)))
     (when (and unknown (not (car allow)))
       (error "Unknown initarg ~S" (car unknown)))))
@@ -741,10 +749,13 @@
 (defun %planned-fields (meta args)
   (let ((fields (%new-fields meta)) (i 0))
     (dolist (slot (%meta-slots meta))
-      (let ((supplied (and (second slot)
-                           (loop for tail on args by #'cddr
-                                 when (member (car tail) (second slot)) return (cdr tail))))
-            (shared (fourth slot)))
+      (let* ((keys (second slot))
+             (supplied (and keys
+                            (loop for tail on args by #'cddr
+                                  when (or (eq (car tail) (car keys))
+                                           (and (cdr keys) (member (car tail) (cdr keys))))
+                                    return (cdr tail))))
+             (shared (fourth slot)))
         (if shared
             (cond (supplied (setf (svref shared 1) (car supplied)))
                   ((and (third slot) (eq (svref shared 1) '%unbound))
@@ -762,7 +773,8 @@
          (plan (%instance-plan meta state)))
     (if (null plan)
         (%make-unplanned-instance meta args)
-        (let ((args (%planned-initargs (svref plan 4) args)))
+        (let* ((defaults (svref plan 4))
+               (args (if defaults (%planned-initargs defaults args) args)))
           (if (svref plan 3)
               (progn
                 (%check-planned-initargs (svref plan 5) args)
