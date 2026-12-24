@@ -91,6 +91,7 @@ jobs:
           python3 tests/asdf/definitions.py
           python3 tests/asdf/diagnostics.py
           python3 tests/asdf/default-promotion.py
+          python3 tests/asdf/batch-promotion.py
           python3 tests/asdf/decimal-output.py
           python3 tests/asdf/disassemble.py
           python3 tests/asdf/terminal.py

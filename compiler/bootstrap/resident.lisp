@@ -5,6 +5,7 @@
 
 (defvar *resident-session* nil)
 (defvar *pending-macros* nil)
+(defvar *pending-batch* nil)
 (defvar *linked-core* nil)
 (defvar *linked-specials* nil)
 
@@ -607,6 +608,11 @@
   (egcl-prim::library-helper "%INSTALL-ARITY-SIGNALLER")
   (let* ((s (resident-session)) (w (session-world s))
          (*active-compile-session* s) (end (gensym)) (pending nil) (discard-depth nil))
+    (when (and (eql step 2) *pending-batch*)
+      (let ((inputs *pending-batch*))
+        (setf *pending-batch* nil)
+        (resident-batch s inputs reporter))
+      (return-from resident-repl nil))
     (unless (eql step 2)
       ;; Select once, before init files can change the environment. The
       ;; ordinary stepped REPL may carry a sparse saved Core archive.
@@ -622,6 +628,11 @@
       ;; Piped input stays quiet, like the prompts.
       (let ((inputs (nth-value 3 (startup-options))))
         (when inputs
+          ;; Yield at the same boundary as the first REPL input so the
+          ;; owner can enable live promotion after the init hooks finish.
+          (when (and (eql step 1) (not (egcl-prim::library-helper "%LIVE-TEAM-P")))
+            (setf *pending-batch* inputs)
+            (return-from resident-repl 1))
           (resident-batch s inputs reporter)
           (return-from resident-repl nil)))
       (when (and interactive (not (startup-options))) (repl-banner))
