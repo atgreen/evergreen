@@ -204,11 +204,7 @@
 ;;; element type matches when it upgrades to the array's element type.
 (defun %md-element-matches (array element)
   (or (eq element '*)
-      (let ((want (%upgraded-array-element-type element)) (have (array-element-type array)))
-        ;; The two compound storage types differ in octet width.
-        (if (consp want)
-            (and (consp have) (eql (second want) (second have)))
-            (eq want have)))))
+      (%same-storage-type-p (%upgraded-array-element-type element) (array-element-type array))))
 
 (defun %md-dimensions-match (array dims)
   (let ((have (%md-dimensions array)))

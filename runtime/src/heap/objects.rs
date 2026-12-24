@@ -8,7 +8,7 @@ use crate::{
     abi::{
         ADJUSTABLE_VECTOR_LAYOUT, BIGNUM_LAYOUT, BIT_VECTOR_LAYOUT, BMP_STRING_LAYOUT,
         CALLABLE_LAYOUT, CALLABLE_TAG, COMPLEX_LAYOUT, DOUBLE_LAYOUT, DOUBLE_VECTOR_LAYOUT,
-        FIRST_INSTANCE_LAYOUT, HEAP_TAG, INSTANCE_TAG, LATIN1_STRING_LAYOUT, LITERAL_STRING_SIZE,
+        FIRST_INSTANCE_LAYOUT, HEAP_TAG, I16_VECTOR_LAYOUT, INSTANCE_TAG, LATIN1_STRING_LAYOUT, LITERAL_STRING_SIZE,
         OCTET_VECTOR_LAYOUT, RATIO_LAYOUT, SIMPLE_VECTOR_LAYOUT, SIZE_SHIFT, STRING_LAYOUT,
         SYMBOL_LAYOUT, TAG_MASK, U16_VECTOR_LAYOUT,
     },
@@ -265,7 +265,7 @@ impl<'a> View<'a> {
             STRING_LAYOUT | BMP_STRING_LAYOUT | LATIN1_STRING_LAYOUT => View::String(unsafe {
                 std::slice::from_raw_parts(std::ptr::with_exposed_provenance::<Words>(base), blocks)
             }),
-            OCTET_VECTOR_LAYOUT | U16_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT | DOUBLE_VECTOR_LAYOUT
+            OCTET_VECTOR_LAYOUT | U16_VECTOR_LAYOUT | I16_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT | DOUBLE_VECTOR_LAYOUT
             | BIGNUM_LAYOUT => View::PackedVector(blocks_at()),
             DOUBLE_LAYOUT => View::Double(blocks_at()),
             _ => View::Slots(blocks_at()),
@@ -976,7 +976,7 @@ fn eden_object(base: usize) -> Option<Object> {
             STRING_LAYOUT | BMP_STRING_LAYOUT | LATIN1_STRING_LAYOUT => {
                 Object::String(PackedString(Storage::borrowed(base, blocks)))
             }
-            OCTET_VECTOR_LAYOUT | U16_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT | DOUBLE_VECTOR_LAYOUT
+            OCTET_VECTOR_LAYOUT | U16_VECTOR_LAYOUT | I16_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT | DOUBLE_VECTOR_LAYOUT
             | BIGNUM_LAYOUT => Object::PackedVector(Storage::borrowed(base, blocks)),
             DOUBLE_LAYOUT => Object::Double(Storage::borrowed(base, blocks)),
             _ => Object::Slots(Storage::borrowed(base, blocks)),
@@ -1542,8 +1542,16 @@ impl Objects {
     }
 
     pub(crate) fn u16s(&mut self, len: usize, initial: u16) -> Option<usize> {
+        self.halfwords(U16_VECTOR_LAYOUT, len, initial)
+    }
+
+    pub(crate) fn i16s(&mut self, len: usize, initial: i16) -> Option<usize> {
+        self.halfwords(I16_VECTOR_LAYOUT, len, initial as u16)
+    }
+
+    fn halfwords(&mut self, layout: u32, len: usize, initial: u16) -> Option<usize> {
         self.packed_vector(
-            U16_VECTOR_LAYOUT,
+            layout,
             len,
             len.checked_mul(16)?,
             usize::from(initial) * 0x0001_0001_0001_0001,

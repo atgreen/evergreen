@@ -305,6 +305,10 @@ namestring, including relative directories. Validate the span and
 scalars during preflight. The receiving world's pathname reader runs
 once per node when the loader materializes the action.
 
+Tags 24 and 26 store unsigned and signed 16-bit vectors, respectively.
+A u32 element count precedes the packed little-endian values. Tag 26
+uses two's complement, so the bit pattern `0xffff` represents −1.
+
 Tag 20 embeds unsigned values directly. A table with even one wider
 key, non-immediate value or self-reference uses the general encoding.
 The table itself still owns a node ID and may have multiple incoming

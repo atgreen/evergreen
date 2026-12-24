@@ -425,7 +425,8 @@
           ((= layout +string-layout+)
            (octets c #xeb #x88 0 1 0 #x0d)                ; SLLG R8,R8,1
            (s390-rxy c #xe316 2 disp 2 8))                ; LLGF
-          ((or (= layout +bmp-string-layout+) (= layout +u16-vector-layout+))
+          ((= layout +i16-vector-layout+) (s390-rxy c #xe315 2 disp 2 8)) ; LGH
+        ((or (= layout +bmp-string-layout+) (= layout +u16-vector-layout+))
            (s390-rxy c #xe391 2 disp 2 8))                ; LLGH
           ((= layout +bit-vector-layout+)
            (s390-bit-address c)
@@ -438,7 +439,7 @@
              (s390-rxy c #xe390 2 disp 2 8)))))           ; LLGC
 
 (defun s390-array-tag (c layout)
-  (cond ((or (= layout +octet-vector-layout+) (= layout +u16-vector-layout+) (= layout +bit-vector-layout+))
+  (cond ((or (= layout +octet-vector-layout+) (= layout +u16-vector-layout+) (= layout +i16-vector-layout+) (= layout +bit-vector-layout+))
          (octets c #xeb #x22 0 1 0 #x0d))                 ; SLLG R2,R2,1
         ((/= layout +simple-vector-layout+)
          (octets c #xeb #x22 0 4 0 #x0d)                  ; SLLG R2,R2,4
@@ -551,15 +552,17 @@
          (if-layout +bit-vector-layout+ words)
          (if-layout +octet-vector-layout+ words)
          (if-layout +u16-vector-layout+ words)
+         (if-layout +i16-vector-layout+ words)
          (if-layout +double-vector-layout+ words)
          (s390-check-simple-string c failure))
         ((:svref :svstore) (s390-branch c 15 failure))
         (otherwise
-         (let ((octets (gensym)) (u16s (gensym)) (bits (gensym)) (doubles (gensym)))
+         (let ((octets (gensym)) (u16s (gensym)) (i16s (gensym)) (bits (gensym)) (doubles (gensym)))
            (if-layout +double-vector-layout+ doubles)
            (if-layout +bit-vector-layout+ bits)
            (if-layout +octet-vector-layout+ octets)
            (if-layout +u16-vector-layout+ u16s)
+           (if-layout +i16-vector-layout+ i16s)
            (cond (strings (s390-string-ref c load-index failure t) (s390-branch c 15 done))
                  (store-character
                   (s390-check-string-layout c failure)
@@ -597,21 +600,27 @@
                  (s390-array-payload c +bit-vector-layout+)
                  (s390-array-tag c +bit-vector-layout+)))
            (s390-branch c 15 done)
-           (mark-label c u16s)
-           (index)
-           (if load-byte
-               (progn
-                 (funcall load-byte)                      ; R3 = tagged value
-                 (s390-ri c #xa71 3 +fixnum-mask+)
-                 (s390-branch c 7 failure)
-                 (s390-ril c #xc2e 3 131070)                 ; CLGFI
-                 (s390-branch c 2 failure)
-                 (octets c #xeb #x33 0 1 0 #x0c)          ; SRLG R3,R3,1
-                 (s390-rxy c #xe370 3 (- 16 +heap-tag+) 2 8)) ; STHY
-               (progn
-                 (s390-array-payload c +u16-vector-layout+)
-                 (s390-array-tag c +u16-vector-layout+)))
-           (s390-branch c 15 done)
+           (dolist (layout (list +u16-vector-layout+ +i16-vector-layout+))
+             (let ((signed (= layout +i16-vector-layout+)))
+               (mark-label c (if signed i16s u16s))
+               (index)
+               (if load-byte
+                   (progn
+                     (funcall load-byte)                      ; R3 = tagged value
+                     ;; Bias only for the unsigned range check.
+                     (when signed
+                       (s390-ril c #xc28 3 65536)) ; AGFI R3,65536
+                     (s390-ri c #xa71 3 +fixnum-mask+)
+                     (s390-branch c 7 failure)
+                     (s390-ril c #xc2e 3 131070)                 ; CLGFI
+                     (s390-branch c 2 failure)
+                     (when signed (s390-ril c #xc28 3 -65536))
+                     (octets c #xeb #x33 0 1 0 #x0c)          ; SRLG R3,R3,1
+                     (s390-rxy c #xe370 3 (- 16 +heap-tag+) 2 8)) ; STHY
+                   (progn
+                     (s390-array-payload c layout)
+                     (s390-array-tag c layout)))
+               (s390-branch c 15 done)))
            (mark-label c octets)
            (index)
            (if load-byte
@@ -666,20 +675,21 @@
        (s390-compare-nil c 2)
        (s390-branch c 8 failure))
       (:elements (s390-buffer-call c +exec-vector+ 0 inputs homes transfer))
-      ((:fill :octets :u16s :bits :string :base-string :doubles)
+      ((:fill :octets :u16s :i16s :bits :string :base-string :doubles)
        (assert (= 2 (length inputs)))
        (load-input 2 (first inputs))
        (s390-fixnum-guard c 0 (- #xffffffff 2) failure)
        (when (eq mode :doubles)
          (load-input 3 (second inputs))
          (s390-check-double c 3 failure))
-       (when (member mode '(:octets :u16s :bits :base-string))
+       (when (member mode '(:octets :u16s :i16s :bits :base-string))
          (load-input 2 (second inputs))
-         (s390-fixnum-guard c 0 (ecase mode (:bits 1) ((:octets :base-string) 255) (:u16s 65535)) failure))
+         (s390-fixnum-guard c (if (eq mode :i16s) -32768 0)
+                           (ecase mode (:bits 1) ((:octets :base-string) 255) (:u16s 65535) (:i16s 32767)) failure))
        (when (eq mode :string)
          (load-input 2 (second inputs))
          (s390-check-tag c +character-tag+ failure))
-       (s390-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4) (:doubles 5) (:u16s 6) (:base-string 7))
+       (s390-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4) (:doubles 5) (:u16s 6) (:base-string 7) (:i16s 8))
                          inputs homes transfer))
       ((:store :svstore :char-store :schar-store)
        (destructuring-bind (owner index value) inputs
@@ -832,8 +842,8 @@
            (s390-sil c #xe558 (- 24 +instance-tag+) 2 0)
            (s390-branch c 7 miss)))
         ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector
-          :u16-vector :double-vector)
-         (when (member kind '(:bit-vector :u16-vector :double-vector)) (s390-unwrap-vector c))
+          :u16-vector :i16-vector :double-vector)
+         (when (member kind '(:bit-vector :u16-vector :i16-vector :double-vector)) (s390-unwrap-vector c))
          (when (eq kind :symbol) (if-nil hit))
          (s390-check-tag c +heap-tag+ miss)
          (s390-layout c 2 +heap-tag+)
@@ -843,6 +853,7 @@
                                (:complex +complex-layout+)
                                (:double-float +double-layout+)
                                (:u16-vector +u16-vector-layout+)
+                               (:i16-vector +i16-vector-layout+)
                                (:double-vector +double-vector-layout+)
                                (:ratio +ratio-layout+)
                                (:bignum +bignum-layout+)
@@ -1730,8 +1741,8 @@
              (store-home dst 2)))
           ((:store :svstore :char-store :schar-store)
            (destructuring-bind (dst owner index value &optional failure) operands
-             (declare (ignore failure))
-             (s390-vector-call c op (list owner index value) homes bad-list transfer)
+             (s390-vector-call c op (list owner index value) homes
+                              (indexed-miss c bad-list failure owner index value) transfer)
              (store-home dst 2)))
           (:vector-call
            (destructuring-bind (dst mode &rest inputs) operands
@@ -1843,6 +1854,16 @@
         (mark-label c bad-call)
         (s390-rxy c #xe371 +s390-sp+ (- frame) +s390-fp+)  ; LAY
         (s390-branch c 15 bad-list))
+      ;; Reload the original arguments after displacement and range checks.
+      ;; The Lisp failure entry signals a condition in the caller's handlers.
+      (loop for (label slot owner index value) in (body-code-indexed-failures c) do
+        (mark-label c label)
+        (load-home 2 owner)
+        (load-home 3 index)
+        (load-home 4 value)
+        (s390-count c 3)
+        (s390-named-dispatch c slot transfer nil)
+        (s390-epilogue c +status-normal+))
       (loop for label in (list bad-number bad-list exhausted bad-arity)
             for offset in (list +exec-number-error+ +exec-type-error+
                                 +exec-storage-error+ +exec-arity-error+)

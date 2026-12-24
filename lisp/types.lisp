@@ -47,6 +47,7 @@
 
 ;;; The element type an array of TYPE stores, as UPGRADED-ARRAY-ELEMENT-TYPE.
 (defun %ctype-upgrade (type)
+  (setf type (%expand-type type))
   (cond ((eq type '*) '*)
         ((null type) nil)
         ((member type '(double-float long-float)) 'double-float)
@@ -55,6 +56,7 @@
         ((%ctype-int-subtypep type 'bit) 'bit)
         ((%ctype-int-subtypep type '(unsigned-byte 8)) '(unsigned-byte 8))
         ((%ctype-int-subtypep type '(unsigned-byte 16)) '(unsigned-byte 16))
+        ((%ctype-int-subtypep type '(signed-byte 16)) '(signed-byte 16))
         (t t)))
 
 (defun %ctype-int-subtypep (left right)

@@ -35,9 +35,13 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     source = producer / "consumer.lisp"
     source.write_text(source.read_text().replace(
         "(add-offset 41)", """(let ((words #.(make-array 3 :element-type '(unsigned-byte 16)
-                                                        :initial-contents '(256 65535 41))))
+                                                        :initial-contents '(256 65535 41)))
+              (samples #.(make-array 3 :element-type '(signed-byte 16)
+                                      :initial-contents '(-32768 -1 32767))))
           (when (and (typep words '(simple-array (unsigned-byte 16) (*)))
-                     (= (aref words 1) 65535))
+                     (typep samples '(simple-array (signed-byte 16) (*)))
+                     (= (aref samples 0) -32768) (= (aref samples 1) -1)
+                     (= (aref samples 2) 32767) (= (aref words 1) 65535))
             (values (parse-integer (format nil "~D" (add-offset (aref words 2)))))))"""))
     run(producer, """
 (defun main ()

@@ -226,7 +226,7 @@
 ;;; EGCL-MOP's other names, such as its generic functions, are ordinary
 ;;; definitions made when the image is built.
 (defparameter *mop-library-functions*
-  '("DEFINE-LOAD-FORM-OBJECT" "LOAD-FORM-OBJECT" "STRUCTURE-PARTS" "READ-STRUCTURE" "SET-GENERIC-FUNCTION-CLASS" "STANDARD-COMPUTE-SLOTS" "STANDARD-EFFECTIVE-SLOT"
+  '("EXPAND-TYPE" "DEFINE-LOAD-FORM-OBJECT" "LOAD-FORM-OBJECT" "STRUCTURE-PARTS" "READ-STRUCTURE" "SET-GENERIC-FUNCTION-CLASS" "STANDARD-COMPUTE-SLOTS" "STANDARD-EFFECTIVE-SLOT"
     "STANDARD-COMPUTE-DEFAULT-INITARGS" "SET-CLASS-NAME" "STANDARD-SLOT-VALUE" "STANDARD-WRITE-SLOT" "STANDARD-SLOT-BOUNDP"
     "STANDARD-SLOT-MAKUNBOUND" "CLASS-DIRECT-SUPERCLASSES" "CLASS-DIRECT-SUBCLASSES" "CLASS-PRECEDENCE-LIST"
     "CLASS-DIRECT-SLOTS" "CLASS-SLOTS" "CLASS-DIRECT-DEFAULT-INITARGS" "CLASS-DEFAULT-INITARGS"
@@ -540,6 +540,8 @@
                                "STANDARD-COMPUTE-DEFAULT-INITARGS"
                                ;; The reader's #S.
                                "READ-STRUCTURE" "STRUCTURE-PARTS"
+                               ;; Runtime array element types.
+                               "EXPAND-TYPE"
                                ;; The old Evergreen's DEFTYPE registry.
                                "*TYPE-EXPANDERS*"))
     ;; Ports read that registry as CL::*TYPE-EXPANDERS*, internal to CL as

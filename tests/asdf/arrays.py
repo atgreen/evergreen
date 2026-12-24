@@ -27,6 +27,7 @@ with tempfile.TemporaryDirectory() as tmp:
 (defun lit-bits () #.(make-array '(2 3) :element-type 'bit :initial-contents '((1 0 1) (0 1 0))))
 (defun lit-chars () #.(make-array '(1 2) :element-type 'character :initial-contents '((#\\a #\\b))))
 (defun lit-octets () #.(make-array '(2 1) :element-type '(unsigned-byte 8) :initial-contents '((7) (255))))
+(defun lit-samples () #.(make-array '(1 2) :element-type '(signed-byte 16) :initial-contents '((-32768 32767))))
 (defun lit0 () #0A"zero")
 (defun lit-empty () #2A(() ()))
 """)
@@ -39,6 +40,7 @@ with tempfile.TemporaryDirectory() as tmp:
 (list (array-element-type (lit-bits)) (lit-bits))
 (list (array-element-type (lit-chars)) (lit-chars))
 (list (array-element-type (lit-octets)) (lit-octets))
+(list (array-element-type (lit-samples)) (lit-samples))
 (list (array-rank (lit0)) (lit0))
 (list (array-dimensions (lit-empty)) (lit-empty))
 """, work) == ["T",
@@ -48,5 +50,6 @@ with tempfile.TemporaryDirectory() as tmp:
                "(BIT #2A((1 0 1) (0 1 0)))",
                '(CHARACTER #2A((#\\a #\\b)))',
                "((UNSIGNED-BYTE 8) #2A((7) (255)))",
+               "((SIGNED-BYTE 16) #2A((-32768 32767)))",
                '(0 #0A"zero")',
                "((2 0) #2A(() ()))"]

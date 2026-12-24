@@ -937,11 +937,15 @@
                               ((equal element '(unsigned-byte 16))
                                (if host `(typep ,key '(vector (unsigned-byte 16)))
                                    (list *tag-test* key :u16-vector)))
+                              ((equal element '(signed-byte 16))
+                               (if host `(typep ,key '(vector (signed-byte 16)))
+                                   (list *tag-test* key :i16-vector)))
                               ((equal element '(unsigned-byte 8))
                                (if host `(typep ,key '(vector (unsigned-byte 8)))
                                    (list *tag-test* key :octet-vector)))
                               (t (decline))))
-                      (plain (and simple (or (eq element (named "DOUBLE-FLOAT")) (eq element '*) (equal element '(unsigned-byte 16)) (equal element '(unsigned-byte 8))))))
+                      (plain (and simple (or (eq element (named "DOUBLE-FLOAT")) (eq element '*)
+                                              (equal element '(signed-byte 16)) (equal element '(unsigned-byte 16)) (equal element '(unsigned-byte 8))))))
                  `(let ((,key ,value))
                     (and ,storage
                          ,@(when plain
@@ -1068,6 +1072,8 @@
                  ((eq type (named "BIT")) (test '(integer 0 1) value))
                  ((and (not host) (equal type (list (named "VECTOR") '(unsigned-byte 16))))
                   (list *tag-test* value :u16-vector))
+                 ((and (not host) (equal type (list (named "VECTOR") '(signed-byte 16))))
+                  (list *tag-test* value :i16-vector))
                  ((and (not host) (octet-vector-type-p s type)) (list *tag-test* value :octet-vector))
                  ((member (if (consp type) (car type) type)
                           (list (named "ARRAY") (named "SIMPLE-ARRAY") (named "VECTOR")))
@@ -1624,6 +1630,7 @@
              (let ((element (expand-derived-type s (first options) env)))
                (cond ((equal element '(unsigned-byte 8)) (result :simple-octets (second options)))
                      ((equal element '(unsigned-byte 16)) (result :simple-u16s (second options)))
+                     ((equal element '(signed-byte 16)) (result :simple-i16s (second options)))
                      ((member element (list t (standard-name s "FIXNUM")))
                       (result :simple (second options))))))
             ((eq name (standard-name s "VECTOR"))
@@ -1636,7 +1643,8 @@
                              ((or (eq element (standard-name s "BIT"))
                                   (equal element '(unsigned-byte 1))) :bits)
                              ((equal element '(unsigned-byte 8)) :octets)
-                             ((equal element '(unsigned-byte 16)) :u16s))
+                             ((equal element '(unsigned-byte 16)) :u16s)
+                             ((equal element '(signed-byte 16)) :i16s))
                        (rest options))))))))
 
 (defun transform-character-io (form env)
@@ -1765,6 +1773,7 @@
                      ((:bits :simple-bits) `(,make-array ,size :element-type ',(standard-name s "BIT")))
                      ((:octets :simple-octets) `(,make-array ,size :element-type '(unsigned-byte 8)))
                      ((:u16s :simple-u16s) `(,make-array ,size :element-type '(unsigned-byte 16)))
+                     ((:i16s :simple-i16s) `(,make-array ,size :element-type '(signed-byte 16)))
                      (t (list make-array size))))
                  (identity-test (seq listp)
                    (case kind
@@ -1781,11 +1790,8 @@
                      (:simple-octets
                       (list (standard-name s "TYPEP") seq
                             `(quote (,(standard-name s "SIMPLE-ARRAY") (unsigned-byte 8) (*)))))
-                     ((:u16s :simple-u16s)
-                      (list (standard-name s "TYPEP") seq
-                            (if (eq kind :simple-u16s)
-                                `(quote (,(standard-name s "SIMPLE-ARRAY") (unsigned-byte 16) (*)))
-                                `(quote (,(standard-name s "VECTOR") (unsigned-byte 16))))))
+                     ((:u16s :simple-u16s :i16s :simple-i16s)
+                      (list (standard-name s "TYPEP") seq type))
                      (:general `(and (not ,listp)
                                      (eq (,(standard-name s "ARRAY-ELEMENT-TYPE") ,seq) t)))))
                  (identity-octets (seq)
