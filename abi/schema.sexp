@@ -3,7 +3,7 @@
 
 ;; All offsets in bytes. Register numbers use instruction encoding order.
 ((object-magic #x31434745) (abi-version 1) (tag-version 7) (call-version 5) (map-version 1)
- (primitive-version 88) (primitive-invalid 0) (install-helper-miss 3)
+ (primitive-version 89) (primitive-invalid 0) (install-helper-miss 3)
  (linux-x64 1) (linux-arm64 2) (windows-x64 3) (linux-s390x 4) (linux-ppc64le 5)
  (word 8) (alignment 16) (tag-mask 15) (fixnum-mask 1)
  (list-tag 1) (callable-tag 3) (instance-tag 5) (heap-tag 7)
@@ -52,7 +52,7 @@
  (callable-layout 1) (symbol-layout 2)
  (simple-vector-layout 3) (ratio-layout 4) (string-layout 5)
  (latin1-string-layout 6) (bmp-string-layout 7) (octet-vector-layout 8)
- (adjustable-vector-layout 9) (double-layout 10) (complex-layout 11) (bit-vector-layout 12) (bignum-layout 13) (double-vector-layout 14) (u16-vector-layout 15) (first-instance-layout 16)
+ (adjustable-vector-layout 9) (double-layout 10) (complex-layout 11) (bit-vector-layout 12) (bignum-layout 13) (double-vector-layout 14) (u16-vector-layout 15) (i16-vector-layout 16) (first-instance-layout 17)
  (stack-argument-limit 256) (home-limit 1024) (count-limit #x40000000) (status-normal 0) (status-transfer 1)
  (saved-fp 0) (return-pc 8) (incoming 16)
  (map-tagged 1) (map-scalar 2) (map-interior 3)

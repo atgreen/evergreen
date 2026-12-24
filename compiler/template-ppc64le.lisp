@@ -473,6 +473,7 @@
         ((= layout +string-layout+)
          (ppc-sldi c 12 12 1)
          (ppc-load-indexed c 2 3 14 12))
+        ((= layout +i16-vector-layout+) (ppc c (ppc-x-form 3 14 12 343))) ; LHAX r3,r14,r12
         ((or (= layout +bmp-string-layout+) (= layout +u16-vector-layout+))
          (ppc-load-indexed c 1 3 14 12))
         ((= layout +bit-vector-layout+)
@@ -485,7 +486,7 @@
            (ppc-load-indexed c 0 3 14 12))))
 
 (defun ppc-array-tag (c layout)
-  (cond ((or (= layout +octet-vector-layout+) (= layout +u16-vector-layout+) (= layout +bit-vector-layout+))
+  (cond ((or (= layout +octet-vector-layout+) (= layout +u16-vector-layout+) (= layout +i16-vector-layout+) (= layout +bit-vector-layout+))
          (ppc-sldi c 3 3 1))
         ((/= layout +simple-vector-layout+)
          (ppc-sldi c 3 3 4)
@@ -588,15 +589,17 @@
          (if-layout +bit-vector-layout+ words)
          (if-layout +octet-vector-layout+ words)
          (if-layout +u16-vector-layout+ words)
+         (if-layout +i16-vector-layout+ words)
          (if-layout +double-vector-layout+ words)
          (ppc-check-simple-string c failure))
         ((:svref :svstore) (ppc-branch c :al failure))
         (otherwise
-         (let ((octets (gensym)) (u16s (gensym)) (bits (gensym)) (doubles (gensym)))
+         (let ((octets (gensym)) (u16s (gensym)) (i16s (gensym)) (bits (gensym)) (doubles (gensym)))
            (if-layout +double-vector-layout+ doubles)
            (if-layout +bit-vector-layout+ bits)
            (if-layout +octet-vector-layout+ octets)
            (if-layout +u16-vector-layout+ u16s)
+           (if-layout +i16-vector-layout+ i16s)
            (cond (strings (ppc-string-ref c load-index failure t) (ppc-branch c :al done))
                  (store-character
                   (ppc-check-string-layout c failure)
@@ -631,22 +634,28 @@
                  (ppc-array-payload c +bit-vector-layout+)
                  (ppc-array-tag c +bit-vector-layout+)))
            (ppc-branch c :al done)
-           (mark-label c u16s)
-           (index)
-           (if load-byte
-               (progn
-                 (funcall load-byte)                      ; r4 = tagged value
-                 (ppc-test-bits c 4 1)
-                 (ppc-branch c :ne failure)
-                 (ppc-cmpl-imm c 4 131070)
-                 (ppc-branch c :hi failure)
-                 (ppc-srdi c 4 4 1)
-                 (ppc-addi c 14 3 (- 16 +heap-tag+))
-                 (ppc-store-indexed c 1 4 14 12))
-               (progn
-                 (ppc-array-payload c +u16-vector-layout+)
-                 (ppc-array-tag c +u16-vector-layout+)))
-           (ppc-branch c :al done)
+           (dolist (layout (list +u16-vector-layout+ +i16-vector-layout+))
+             (let ((signed (= layout +i16-vector-layout+)))
+               (mark-label c (if signed i16s u16s))
+               (index)
+               (if load-byte
+                   (progn
+                     (funcall load-byte)                      ; r4 = tagged value
+                     ;; Bias only for the unsigned range check.
+                     (when signed
+                       (ppc c (ppc-d-form 15 4 4 1))) ; ADDIS r4,r4,1
+                     (ppc-test-bits c 4 1)
+                     (ppc-branch c :ne failure)
+                     (ppc-cmpl-imm c 4 131070)
+                     (ppc-branch c :hi failure)
+                     (when signed (ppc c (ppc-d-form 15 4 4 #xffff)))
+                     (ppc-srdi c 4 4 1)
+                     (ppc-addi c 14 3 (- 16 +heap-tag+))
+                     (ppc-store-indexed c 1 4 14 12))
+                   (progn
+                     (ppc-array-payload c layout)
+                     (ppc-array-tag c layout)))
+               (ppc-branch c :al done)))
            (mark-label c octets)
            (index)
            (if load-byte
@@ -704,20 +713,21 @@
        (ppc-compare-nil c 3)
        (ppc-branch c :eq failure))
       (:elements (ppc-buffer-call c +exec-vector+ 0 inputs homes transfer))
-      ((:fill :octets :u16s :bits :string :base-string :doubles)
+      ((:fill :octets :u16s :i16s :bits :string :base-string :doubles)
        (assert (= 2 (length inputs)))
        (load-input 3 (first inputs))
        (ppc-fixnum-guard c 0 (- #xffffffff 2) failure)
        (when (eq mode :doubles)
          (load-input 4 (second inputs))
          (ppc-check-double c 4 failure))
-       (when (member mode '(:octets :u16s :bits :base-string))
+       (when (member mode '(:octets :u16s :i16s :bits :base-string))
          (load-input 3 (second inputs))
-         (ppc-fixnum-guard c 0 (ecase mode (:bits 1) ((:octets :base-string) 255) (:u16s 65535)) failure))
+         (ppc-fixnum-guard c (if (eq mode :i16s) -32768 0)
+                           (ecase mode (:bits 1) ((:octets :base-string) 255) (:u16s 65535) (:i16s 32767)) failure))
        (when (eq mode :string)
          (load-input 3 (second inputs))
          (ppc-check-tag c +character-tag+ failure))
-       (ppc-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4) (:doubles 5) (:u16s 6) (:base-string 7))
+       (ppc-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4) (:doubles 5) (:u16s 6) (:base-string 7) (:i16s 8))
                         inputs homes transfer))
       ((:store :svstore :char-store :schar-store)
        (destructuring-bind (owner index value) inputs
@@ -867,8 +877,8 @@
            (ppc-cmp-imm c 12 0)
            (ppc-branch c :ne miss)))
         ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector
-          :u16-vector :double-vector)
-         (when (member kind '(:bit-vector :u16-vector :double-vector)) (ppc-unwrap-vector c))
+          :u16-vector :i16-vector :double-vector)
+         (when (member kind '(:bit-vector :u16-vector :i16-vector :double-vector)) (ppc-unwrap-vector c))
          (when (eq kind :symbol) (if-nil hit))
          (ppc-check-tag c +heap-tag+ miss)
          (ppc-layout c 3 +heap-tag+)
@@ -878,6 +888,7 @@
                                 (:complex +complex-layout+)
                                 (:double-float +double-layout+)
                                 (:u16-vector +u16-vector-layout+)
+                                (:i16-vector +i16-vector-layout+)
                                (:double-vector +double-vector-layout+)
                                 (:ratio +ratio-layout+)
                                 (:bignum +bignum-layout+)
@@ -1671,8 +1682,8 @@
              (store-home dst 3)))
           ((:store :svstore :char-store :schar-store)
            (destructuring-bind (dst owner index value &optional failure) operands
-             (declare (ignore failure))
-             (ppc-vector-call c op (list owner index value) homes bad-list transfer)
+             (ppc-vector-call c op (list owner index value) homes
+                              (indexed-miss c bad-list failure owner index value) transfer)
              (store-home dst 3)))
           (:vector-call
            (destructuring-bind (dst mode &rest inputs) operands
@@ -1781,6 +1792,16 @@
         (mark-label c bad-call)
         (ppc-frame-to-sp c frame)
         (ppc-branch c :al bad-list))
+      ;; Reload the original arguments after displacement and range checks.
+      ;; The Lisp failure entry signals a condition in the caller's handlers.
+      (loop for (label slot owner index value) in (body-code-indexed-failures c) do
+        (mark-label c label)
+        (load-home 3 owner)
+        (load-home 4 index)
+        (load-home 5 value)
+        (ppc-count c 3)
+        (ppc-named-dispatch c slot transfer nil)
+        (ppc-epilogue c +status-normal+))
       (loop for label in (list bad-number bad-list exhausted bad-arity)
             for offset in (list +exec-number-error+ +exec-type-error+
                                 +exec-storage-error+ +exec-arity-error+)

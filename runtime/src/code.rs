@@ -1049,6 +1049,11 @@ unsafe extern "C" fn allocate_vector_slow(
         (6, &[size, initial]) if size & 1 == 0 && initial & 1 == 0 && initial <= 131070 => {
             objects.u16s(size >> 1, (initial >> 1) as u16)
         }
+        (8, &[size, initial]) if size & 1 == 0 && initial & 1 == 0 => {
+            i16::try_from((initial as isize) >> 1)
+                .ok()
+                .and_then(|value| objects.i16s(size >> 1, value))
+        }
         (5, &[size, initial]) if size & 1 == 0 => {
             // The caller passed a rooted Lisp word. Capture its payload before allocation.
             unsafe { crate::data::double_bits(initial) }

@@ -49,6 +49,9 @@ def records(data):
         elif kind in (5, 11, 12, 25):
             length = word()
             pos += length * (4 if kind == 5 else 1)
+        elif kind in (24, 26):
+            length = word()
+            pos += 2 * length
         elif kind >= 128:
             pass  # EGF4 immediate fixnum
         elif kind == 14:

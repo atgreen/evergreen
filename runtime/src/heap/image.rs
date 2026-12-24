@@ -278,7 +278,7 @@ impl ConsSpace {
                     STRING_LAYOUT | BMP_STRING_LAYOUT | LATIN1_STRING_LAYOUT => {
                         Object::String(PackedString(mapping.range(offset, n)?))
                     }
-                    OCTET_VECTOR_LAYOUT | U16_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT
+                    OCTET_VECTOR_LAYOUT | U16_VECTOR_LAYOUT | I16_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT
                     | DOUBLE_VECTOR_LAYOUT | BIGNUM_LAYOUT => {
                         Object::PackedVector(mapping.range(offset, n)?)
                     }
@@ -427,6 +427,7 @@ mod tests {
             doubles,
             mixed,
             words,
+            h.objects.i16s(9, i16::MIN).unwrap(),
         ];
         h.dump(
             &mut file,
@@ -514,6 +515,14 @@ mod tests {
         assert_eq!(words[0].0[1], 5 << 1);
         assert_eq!(words[1].0[0], 0xabcd_abcd_abcd_abcd);
         assert_eq!(words[1].0[1].to_ne_bytes()[..2], 0xabcdu16.to_ne_bytes());
+        let Object::PackedVector(samples) = first.objects.get(a[10]).unwrap() else {
+            panic!()
+        };
+        assert_eq!(samples.len(), 3); // One header block and two blocks of eight halfwords.
+        assert_eq!(samples[0].0[0] as u32, I16_VECTOR_LAYOUT);
+        assert_eq!(samples[0].0[1], 9 << 1);
+        assert_eq!(samples[1].0, [0x8000_8000_8000_8000; 2]);
+        assert_eq!(samples[2].0[0].to_ne_bytes()[..2], i16::MIN.to_ne_bytes());
         let Object::Slots(s) = first.objects.get(a[8]).unwrap() else {
             panic!()
         };

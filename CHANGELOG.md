@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.1.1 (2026-12-24)
+
+### Smaller applications
+
+- EGCL packs `(signed-byte 16)` arrays into two bytes per element. On
+  64-bit systems this saves six bytes per sample for applications that
+  keep PCM audio in memory. Compiled files and saved images preserve the
+  signed element type.
+- Release builds omit native debug information from the launcher before
+  attaching the Lisp image. Do not run `strip` on a saved executable.
+  It can remove the application along with the debug information.
+- Together these changes reduced a Linux x86-64 build of Low Water from
+  571 MiB to 180 MiB with the same audio assets.
+
+### Array fixes
+
+- EGCL expands `deftype` aliases supplied at run time when choosing and
+  testing array element types. This fixes the byte buffers used by
+  Drakma when reading chunked HTTP responses in `ocicl`.
+- On s390x and ppc64le, Lisp handlers can catch type errors from invalid
+  indexed stores, including out-of-range writes to packed vectors.
+
+### Upgrading
+
+Recompile Lisp systems from source and rebuild saved applications with
+0.1.1. The array layout and primitive ABI have changed.
+
 ## 0.1.0 (2026-12-23)
 
 This is the first release of the rewritten Evergreen Common Lisp. The

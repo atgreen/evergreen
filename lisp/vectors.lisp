@@ -104,7 +104,8 @@
 (defun %vectorp (v)
   (or (%vector-p v) (simple-vector-p v) (simple-string-p v)
       (simple-bit-vector-p v) (typep v '(vector double-float)) (typep v '(vector (unsigned-byte 8)))
-      (typep v '(vector (unsigned-byte 16)))))
+      (typep v '(vector (unsigned-byte 16)))
+      (typep v '(vector (signed-byte 16)))))
 
 (defun %array-element-type (array)
   ;; Literal packing does not change the Lisp element type.
@@ -118,14 +119,17 @@
           ((typep v '(vector double-float)) 'double-float)
           ((typep v '(vector (unsigned-byte 8))) '(unsigned-byte 8))
           ((typep v '(vector (unsigned-byte 16))) '(unsigned-byte 16))
+          ((typep v '(vector (signed-byte 16))) '(signed-byte 16))
           (t (%require (simple-vector-p v)) t))))
 
 (defun %storage-width (type)
-  ;; The bit width of an unsigned integer element type with a specialized
-  ;; store, or NIL. Wider or signed types upgrade to T.
+  ;; Width of a packed integer store, negative for signed storage.
+  ;; Wider integer types upgrade to T.
   ;; TYPEP ranges, not INTEGERP or <=: the number library loads first.
   (cond ((eq type 'bit) 1)
         ((not (consp type)) nil)
+        ((and (eq (car type) 'signed-byte) (consp (cdr type)) (null (cddr type))
+              (typep (second type) '(integer 1 16))) -16)
         ((and (eq (car type) 'unsigned-byte) (consp (cdr type)) (null (cddr type))
               (typep (second type) '(integer 1 16)))
          (cond ((eql (second type) 1) 1) ((typep (second type) '(integer 2 8)) 8) (t 16)))
@@ -133,6 +137,10 @@
               (typep (second type) '(integer 1 65536)))
          (cond ((typep (second type) '(integer 1 2)) 1)
                ((typep (second type) '(integer 3 256)) 8) (t 16)))
+        ((and (eq (car type) 'integer) (consp (cdr type)) (consp (cddr type))
+              (null (cdddr type))
+              (typep (second type) '(integer -32768 -1))
+              (typep (third type) '(signed-byte 16))) -16)
         ((and (eq (car type) 'integer) (consp (cdr type)) (consp (cddr type))
               (null (cdddr type))
               (typep (second type) '(integer 0 4611686018427387903))
@@ -145,17 +153,25 @@
   (or (eq type 'character) (eq type 'base-char)
       (eq type 'standard-char) (eq type 'extended-char)))
 
+;;; The compiler expands literal DEFTYPEs. A computed element type needs
+;;; the running image's expanders. Standalone units can omit the MOP.
+(defun %expand-element-type (type)
+  (if (and type (not (eq type t)) (fboundp 'egcl-mop::expand-type))
+      (funcall 'egcl-mop::expand-type type)
+      type))
+
 (defun %upgraded-array-element-type (type &optional environment)
   (declare (ignore environment))
+  (setf type (%expand-element-type type))
   ;; NIL is its own upgraded type: no object is of type NIL.
   (cond ((null type) nil)
         ((or (eq type 'double-float) (eq type 'long-float)) 'double-float)
         ((or (eq type 'base-char) (eq type 'standard-char)) 'base-char)
         ((%character-type-p type) 'character)
-        ((eql (%storage-width type) 1) 'bit)
-        ((eql (%storage-width type) 8) '(unsigned-byte 8))
-        ((eql (%storage-width type) 16) '(unsigned-byte 16))
-        (t t)))
+        (t (case (%storage-width type)
+             (1 'bit) (8 '(unsigned-byte 8))
+             (16 '(unsigned-byte 16)) (-16 '(signed-byte 16))
+             (otherwise t)))))
 
 ;;; The storage of every element type below upgrades to T, but SBCL
 ;;; keeps a specialized store for it and so signals TYPE-ERROR on a
@@ -196,6 +212,7 @@
   ;; Select the same specialized backing stores and default fills as the
   ;; constant-type lowering. Every other element type upgrades to T, as
   ;; MAKE-ARRAY allows. Leave wrapping and contents to the caller.
+  (setf type (%expand-element-type type))
   (let ((width (%storage-width type)))
     (cond ((null type)
            (%require (typep size '(integer 0 4294967293)))
@@ -208,6 +225,10 @@
            (make-array size :element-type 'bit :initial-element (if supplied initial 0)))
           ((eql width 8)
            (make-array size :element-type '(unsigned-byte 8) :initial-element (if supplied initial 0)))
+          ((eql width -16)
+           (let ((checked (and supplied (%md-checked-type type))))
+             (when checked (%md-check-element checked initial))
+             (make-array size :element-type '(signed-byte 16) :initial-element (if supplied initial 0))))
           ((eql width 16)
            (make-array size :element-type '(unsigned-byte 16) :initial-element (if supplied initial 0)))
           ((or (eq type 'base-char) (eq type 'standard-char))
@@ -224,7 +245,8 @@
 (defun %typed-initialize (storage contents type)
   ;; Check every element before the first store, as SBCL leaves no
   ;; partly initialized array behind either.
-  (let ((checked (and (simple-vector-p storage) (%md-checked-type type))))
+  (let ((checked (and (or (simple-vector-p storage) (eql (%storage-width type) -16))
+                      (%md-checked-type type))))
     (when checked
       (if (listp contents)
           (let ((tail contents))
@@ -285,6 +307,8 @@
                              ((bit-vector-p storage) (make-array size :element-type 'bit))
                              ((typep storage '(vector (unsigned-byte 16)))
                               (make-array size :element-type '(unsigned-byte 16)))
+                             ((typep storage '(vector (signed-byte 16)))
+                              (make-array size :element-type '(signed-byte 16)))
                              ((typep storage '(vector (unsigned-byte 8)))
                               (make-array size :element-type '(unsigned-byte 8)))
                              (t (make-array size)))))
@@ -314,6 +338,12 @@
           (setf (aref storage i) (aref contents i))))
     storage))
 
+;; Upgraded integer types have both a signedness and a width. Avoid a
+;; dependency on EQUAL in the standalone vector library.
+(defun %same-storage-type-p (a b)
+  (or (eq a b)
+      (and (consp a) (consp b) (eq (car a) (car b)) (eql (second a) (second b)))))
+
 (defun %displaced (size type base offset fill adjustable initial initial-p contents contents-p)
   (%require (typep size '(integer 0 4294967293)))
   (%require (typep offset '(integer 0 4294967293)))
@@ -330,9 +360,7 @@
          (wanted (%upgraded-array-element-type type))
          (flag (if adjustable t nil)))
     (%require (typep (- (- (array-total-size storage) offset) size) '(integer 0 4294967293)))
-    (%require (or (eq wanted actual)
-                  (and (consp actual) (consp wanted)
-                       (eql (second wanted) (second actual)))))
+    (%require (%same-storage-type-p wanted actual))
     ;; Native indexing follows vector headers, never the multidimensional
     ;; parent. Give its first view a stable header that ADJUST-ARRAY can
     ;; update. Parents without views keep their direct storage.

@@ -6,10 +6,10 @@ Choose a trusted revision and unzip the artifact in a fresh directory.
 The unsigned artifacts expire after 30 days. A checksum detects a damaged
 download. It does not authenticate the publisher.
 
-A push of a version tag matching the workspace version, such as `v0.1.0`,
+A push of a version tag matching the workspace version, such as `v0.1.1`,
 builds release packages. The x86-64 artifact contains
-`egcl_0.1.0-1_amd64.deb`, `egcl-0.1.0-1.x86_64.rpm`,
-`egcl-0.1.0-1.src.rpm` and `SHA256SUMS`. The workflow rejects mismatched
+`egcl_0.1.1-1_amd64.deb`, `egcl-0.1.1-1.x86_64.rpm`,
+`egcl-0.1.1-1.src.rpm` and `SHA256SUMS`. The workflow rejects mismatched
 tags. Branch and pull request builds include `~test`, a timestamp and
 the commit in the package version. The workflow uploads artifacts to
 the run. Publishing a GitHub release is a separate operation.
@@ -73,6 +73,11 @@ Set `CONTAINER_ENGINE=podman` to use Podman. The check installs each
 package in a fresh container with networking disabled, verifies the
 DEB executable against the original, verifies the installed RPM files and
 evaluates Lisp with ASDF.
+
+Cargo strips native debug information from the release launcher before
+bundling. Saved applications inherit that launcher. To keep native debug
+information, set `CARGO_PROFILE_RELEASE_DEBUG=1` and
+`CARGO_PROFILE_RELEASE_STRIP=none` when building EGCL.
 Do not strip the binary after bundling. Its appended image is essential.
 
 ## Android

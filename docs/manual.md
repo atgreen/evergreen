@@ -575,6 +575,10 @@ The last command prints `Hello, Ada!`. The executable needs no source,
 SBCL or EGCL installation. Saving again replaces an existing file, as
 SBCL does.
 
+Do not run `strip` on a saved executable. Even `strip --strip-debug`
+can discard the Lisp image appended to the native launcher. The default
+release build removes native debug information before attaching the image.
+
 | Option | Meaning |
 |---|---|
 | `:toplevel FUNCTION` | Call FUNCTION with no arguments at startup |
