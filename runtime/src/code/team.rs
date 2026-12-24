@@ -5,8 +5,9 @@
 //! that touch the shared heap hold `Team::heap`. A collection stops every
 //! other thread at a poll, where it parks with copied tagged roots and no
 //! outstanding borrows of shared state.
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
 #[cfg_attr(windows, path = "team/windows.rs")]
+#[cfg_attr(not(target_arch = "x86_64"), path = "team/ucontext.rs")]
 mod stack;
 use crate::heap::objects::LocalObjects;
 use super::{
@@ -82,7 +83,7 @@ struct Held {
 
 #[derive(Default)]
 struct State {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
     stacks: BTreeMap<usize, stack::Stack>,
     fibers: Vec<usize>,
     locks: Vec<Held>,
@@ -126,7 +127,7 @@ impl State {
     }
 
     /// A runnable fiber bound to this carrier, round robin by ID.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
     fn runnable_fiber(&self, carrier: usize, after: usize, now: u64) -> Option<usize> {
         let ready = |(&id, r): (&usize, &Record)| {
             (r.carrier == Some(carrier)
@@ -274,7 +275,7 @@ impl Team {
             state.set(id, ThreadState::InLisp);
             return self.unpark(state, id);
         }
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
         if !exec.fiber.is_null() {
             if state.stop {
                 state = self.stopped(state, id);
@@ -294,12 +295,12 @@ impl Team {
         }
         state.set(id, ThreadState::Parked);
         self.wake.notify_all();
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
         let mut last = id;
         loop {
             state = self.wake.wait_while(state, |s| s.stop).unwrap();
             let now = micros();
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
             if let Some(next) = state.runnable_fiber(id, last, now) {
                 last = next;
                 let fiber = state.threads.get_mut(&next).unwrap();
@@ -834,7 +835,7 @@ impl Team {
 /// run it. Returns NIL when queued, 0 when the thread has finished.
 unsafe fn interrupt(exec: &mut Execution, id: usize, callable: usize) -> usize {
     if callable & crate::abi::TAG_MASK as usize != crate::abi::CALLABLE_TAG as usize
-        || !cfg!(target_arch = "x86_64")
+        || !super::INTERRUPTS_SUPPORTED
     {
         exec.pending = exec.type_error;
         return exec.nil;
@@ -1253,7 +1254,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 ..*exec
             });
             if fiber {
-                #[cfg(target_arch = "x86_64")]
+                #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
                 {
                     if args[3] & 1 != 0 {
                         return exec.nil;
@@ -1263,7 +1264,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                     };
                     state.stacks.insert(id, stack);
                 }
-                #[cfg(not(target_arch = "x86_64"))]
+                #[cfg(not(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"))))]
                 return exec.nil;
             } else {
                 // The adapter that installed this pointer waits for the scope

@@ -126,7 +126,7 @@ operation tests the ownership transfer needed for parking. The public
 `MAKE-THREAD` must let the caller progress independently and must not
 be implemented as a wrapper around this operation.
 
-### Stackful dispatch on Linux x86-64
+### Stackful dispatch on Linux
 
 The internal scheduler can run several Lisp stacks on one native
 carrier. Operation 13 of the thread primitive queues a zero-argument
@@ -139,9 +139,14 @@ A mapped handoff first publishes the same roots as a native worker.
 The fiber returns to the carrier's dispatch frame on the original
 stack. Only there may the scheduler put the saved stack back on the
 queue, release a completed mapping, or give another worker access to
-the heap. No scheduler mutex guard spans the switch. The switch saves
-the SysV preserved registers, MXCSR and the x87 control word. The
-carrier drains its fibers before it exits.
+the heap. No scheduler mutex guard spans the switch. The carrier
+drains its fibers before it exits.
+
+On x86-64 the switch saves the SysV preserved registers, MXCSR and
+the x87 control word. On AArch64, ppc64le and s390x the glibc build
+uses `makecontext` and `swapcontext`. The carrier passes the initial
+worker through thread-local storage. The stack allocation and guard
+use the kernel's page size.
 
 The native pipeline forces evacuation while two fibers suspend and
 checks their separate special bindings and carrier. Migration is

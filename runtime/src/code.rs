@@ -1391,6 +1391,9 @@ struct PollContext<'a> {
     profile_base: *mut u8,
 }
 
+// Each Linux entry adapter saves the suspended frame and its poll PC.
+const INTERRUPTS_SUPPORTED: bool = cfg!(any(target_arch = "x86_64", target_os = "linux"));
+
 /// Run the queued callable on this thread, nested below the poll at
 /// (FP, PC), then resume. The suspended segment stays walkable through a
 /// boundary record. Nested polls may collect: the suspended frames' homes
