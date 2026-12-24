@@ -515,10 +515,12 @@
             ;; Profiled helpers keep the original recovery layout.
             (when plain (forward-block-copies core))
             ;; Compact before emitting T1 and retaining Core so both tiers
-            ;; agree on recovery homes. Beyond 16 words frame references
-            ;; also need a full displacement on x86-64.
+            ;; agree on recovery homes. T2 can add a stack rest area
+            ;; even to a small set of homes. Beyond 16 words frame
+            ;; references also need a full displacement on x86-64.
             (when (and (or (eq egcl.abi::*profile-t1* :heat) saved)
-                       (> (core-function-homes core) 16))
+                       (or (core-function-stack-rest-site core)
+                           (> (core-function-homes core) 16)))
               (pack-local-homes core))
             (setf (aref objects i)
                   (coerce (if release
