@@ -179,7 +179,7 @@ impl Live<'_> {
             let end = (p + 8).min(code_len);
             relative_field(start + p, target, &mut text[p..end])?;
         }
-        let size = text.len().next_multiple_of(PAGE);
+        let size = text.len().next_multiple_of(protection_granule());
         if start - self.start + text.len() > size || size > WINDOW - self.start {
             return Err(LoadError::Memory);
         }
