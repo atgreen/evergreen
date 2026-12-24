@@ -272,7 +272,7 @@
            (and (symbolp op) (not (assoc op definitions))
                 (or (member op '(if progn setq))
                     (and (member (symbol-name op)
-                                 '("+" "-" "*" "/" "1+" "1-" "ZEROP" "=" "<" ">" "<=" ">="
+                                 '("+" "-" "*" "/" "1+" "1-" "ZEROP" "=" "/=" "<" ">" "<=" ">="
                                    "EQ" "EQL" "NOT" "NULL" "ATOM" "CONS" "CAR" "CDR" "LIST"
                                    "LOGAND" "LOGIOR" "LOGXOR" "ASH" "AREF" "LENGTH" "VALUES"
                                    "PLUSP" "MINUSP" "ODDP" "EVENP" "CONSP" "LISTP" "ENDP"
@@ -282,7 +282,12 @@
                          (eq op (standard-name s (symbol-name op)))
                          (not (assoc op (environment-macros env)))
                          (not (gethash op (session-macros s)))
-                         (not (compiler-expander op env))))
+                         ;; The built-in = and /= transform binds only fresh
+                         ;; temporaries and evaluates each operand once. Keep
+                         ;; rejecting unknown expanders that may capture locals.
+                         (let ((expander (compiler-expander op env)))
+                           (or (null expander)
+                               (eq expander #'transform-binary-comparison)))))
                 (loop for arg in (cdr x) always (local-tail-value-p s env definitions arg)))))))
 
 (defun local-tail-transfer (s env targets exit form)

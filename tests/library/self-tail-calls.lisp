@@ -19,3 +19,6 @@
 (stc-fact 20)
 (defun stc-closures (n acc) (if (zerop n) (mapcar #'funcall acc) (stc-closures (1- n) (cons (let ((k n)) (lambda () k)) acc))))
 (stc-closures 3 nil)
+;; The built-in numeric equality compiler macro must not prevent a LABELS loop.
+(labels ((f (n acc) (if (= n 0) acc (f (1- n) (1+ acc))))) (f 10000000 0))
+(labels ((f (n) (if (/= n 0) (f (1- n)) :done))) (f 10000000))
