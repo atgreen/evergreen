@@ -63,6 +63,20 @@
 (check "multiple-value-bind"
        (macroexpand-all '(symbol-macrolet ((a 5)) (multiple-value-bind (a) (values a) a)))
        '(multiple-value-bind (a) (values 5) a))
+(check "nested binding in macro expansion"
+       (eval (macroexpand-all
+              '(symbol-macrolet ((x 5))
+                (macrolet ((m () '(multiple-value-bind (x) (values (1+ x)) x))) (m)))))
+       6)
+(check "dotimes count outside binding, body and result inside"
+       (eval (macroexpand-all
+              '(symbol-macrolet ((i 3))
+                (let ((sum 0)) (dotimes (i i (list i sum)) (incf sum i))))))
+       '(3 3))
+(check "dotimes tags and declarations"
+       (macroexpand-all '(symbol-macrolet ((skip 5))
+                           (dotimes (i 2) (declare (ignore i)) (go skip) skip)))
+       '(dotimes (i 2) (declare (ignore i)) (go skip) skip))
 (check "expansion runs"
        (eval (macroexpand-all '(let ((s 0)) (dolist (i '(1 2 3 4)) (incf s i)) s)))
        10)

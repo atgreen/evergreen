@@ -160,6 +160,12 @@
     (apply-declarations next declare)))
 
 (defun install-cltl2 (s)
+  ;; The code walker handles binding forms in source syntax. Keep public
+  ;; MACROEXPAND-1's lowering of built-in macros out of its expansion loop.
+  (setf (gethash (target-symbol (session-world s) "EGCL-CLTL2" "%WALK-EXPAND-1" t)
+                 (session-helpers s))
+        (lambda (form env)
+          (expansion-step form (checked-environment s env) nil)))
   (flet ((install (name fn) (setf (gethash (cltl2-name s name) (session-helpers s)) fn)))
     (loop for (name fn) in (list (list "VARIABLE-INFORMATION" #'variable-information)
                                  (list "FUNCTION-INFORMATION" #'function-information)
