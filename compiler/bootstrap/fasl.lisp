@@ -1045,8 +1045,8 @@
              s (lambda ()
                  (with-open-file (file input :element-type '(unsigned-byte 8))
                    (dolist (definition (reverse *pending-macros*)) (install-resident-macro s definition))
-                   (with-input-from-string (in (source-text file))
-                     (process-source s in print))
+                   (call-with-file-source (source-text file)
+                                          (lambda (in) (process-source s in print)))
                    ;; Record the file's definitions once all are loaded.
                    (when (car *definition-notes*)
                      (let ((notes (nreverse (car *definition-notes*))) (*definition-notes* nil))

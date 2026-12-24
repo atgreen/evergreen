@@ -699,6 +699,78 @@ compiled with DEBUG 2 or more."
 (defvar *debugger-exit* nil)
 (defvar *in-terminal-debugger* nil)
 
+(defvar egcl-ext::*terminal-debugger* nil)
+
+;; Only DEBUG 3 bodies call %DEBUG-POINT. A STEP form or the outermost
+;; instrumented call owns the execution's step request. Neither another
+;; thread nor a different fiber can consume it.
+(defvar *frame-locations* nil)
+(defvar *step-control* nil)
+(defvar *at-debug-point* nil)
+(defvar *breakpoints* nil)
+(defvar *breakpoint-lock* (egcl-thread:make-mutex :name "Source breakpoints"))
+
+(defun breakpoint-key (target line)
+  (cond ((symbolp target)
+         (when line (error "Use a pathname for a line breakpoint."))
+         target)
+        ((typep line '(integer 1)) (list (namestring (truename target)) line))
+        (t (error "A file breakpoint needs a positive line number."))))
+
+(defun set-breakpoint (target &optional line)
+  "Stop at entry to a DEBUG 3 function or before a body form at a file and line."
+  (let ((key (breakpoint-key target line)))
+    (egcl-thread:with-mutex (*breakpoint-lock*)
+      (pushnew key *breakpoints* :test #'equal))
+    t))
+
+(defun clear-breakpoint (target &optional line)
+  "Remove the specified function or file and line breakpoint."
+  (let ((key (breakpoint-key target line)))
+    (egcl-thread:with-mutex (*breakpoint-lock*)
+      (setf *breakpoints* (remove key *breakpoints* :test #'equal)))
+    t))
+
+(defun clear-breakpoints ()
+  (egcl-thread:with-mutex (*breakpoint-lock*) (setf *breakpoints* nil)))
+
+(defun print-debug-site (site out)
+  (destructuring-bind (number file line op) site
+    (when (and file line) (format out "~A:~D  " file line))
+    (format out "form ~D~@[  ~S~]~%" number op)))
+
+(defun %debug-point (site)
+  (let* ((entry (first *frame-locations*))
+         (key (car entry))
+         (first (null (cdr entry)))
+         (mode (car *step-control*)))
+    (setf (cdr entry) site)
+    (when (and egcl-ext::*terminal-debugger* (not *in-terminal-debugger*)
+               (or (eq mode :step)
+                   (and mode (loop for tail on (cdr *step-control*) thereis (eq key tail)))
+                   (and first (member (caar key) *breakpoints*))
+                   (and (third site) *breakpoints*
+                        (member (list (second site) (third site)) *breakpoints* :test #'equal)))
+               (interactive-stream-p *standard-input*))
+      (setf (car *step-control*) nil (cdr *step-control*) nil)
+      (let ((*at-debug-point* t))
+        (break "Stopped in ~S" (caar key))))))
+
+(defun debugger-resume (line out)
+  (let ((restart (and (or *at-debug-point* (string= line "continue"))
+                      (find-restart 'continue))))
+    (cond ((and (null restart) (string= line "continue"))
+           (format out "No CONTINUE restart.~%"))
+          ((null restart) (format out "Stepping requires a source stop.~%"))
+          (t
+           (let ((key (caar *frame-locations*)))
+             (cond ((string= line "step") (setf (car *step-control*) :step))
+                   ((string= line "next")
+                    (setf (car *step-control*) :next (cdr *step-control*) key))
+                   ((string= line "out")
+                    (setf (car *step-control*) :out (cdr *step-control*) (cdr key)))))
+           (invoke-restart restart)))))
+
 (defun debugger-index (text)
   (when (and (plusp (length text)) (every #'digit-char-p text))
     (parse-integer text)))
@@ -757,7 +829,11 @@ compiled with DEBUG 2 or more."
 frame N        select a frame and show arguments
 up / down      move to caller / callee
 locals         inspect lexical values (DEBUG 3)
-source         locate the current definition
+source         show the selected source location
+step / next    step into / over the current body form
+out            run to a caller's next body form
+continue       run until another breakpoint
+breakpoints    list function and line breakpoints
 threads        list native threads
 thread N       inspect a thread stack
 fibers         list fibers and carriers
@@ -796,12 +872,19 @@ abort          ~A~%"
                         (unless (frame-arguments-available-p frame)
                           (format out "Arguments unavailable. Compile with DEBUG 2 to retain them.~%")))
                  (format out "No such frame.~%"))))
+          ((member line '("step" "next" "out" "continue") :test #'string=)
+           (debugger-resume line out))
+          ((string= line "breakpoints")
+           (format out "~&Breakpoints: ~S~%" *breakpoints*))
           ((string= line "source")
-           (let* ((frame (nth selected frames)) (fn (and frame (frame-function frame))))
-             (multiple-value-bind (file pos path) (and fn (definition-source fn))
-               (if file
-                   (format out "Current definition in ~A at character ~D~@[ (form ~S)~].~%" file pos path)
-                   (format out "No recorded definition source.~%")))))
+           (let* ((frame (nth selected frames))
+                  (site (and frame (cdr (assoc (frame-activation frame) *frame-locations*)))))
+             (if site
+                 (print-debug-site site out)
+                 (multiple-value-bind (file pos path) (and frame (definition-source (frame-function frame)))
+                   (if file
+                       (format out "Current definition in ~A at character ~D~@[ (form ~S)~].~%" file pos path)
+                       (format out "No recorded definition source.~%"))))))
           ((string= line "threads") (debugger-threads threads out))
           ((string= line "fibers") (debugger-fibers fibers out))
           ((string= command "thread")
@@ -840,15 +923,19 @@ abort          ~A~%"
                                    '("EGCL-CONDITIONS::%NO-DEBUGGER"
                                      "EGCL-CONDITIONS::%INVOKE-DEBUGGER"
                                      "EGCL-CONDITIONS::%BREAK"
+                                     "EGCL-PORTS::%DEBUG-POINT"
                                      "EGCL-CONDITIONS::%DISPATCH"
                                      "EGCL-CONDITIONS::%ERROR") :test #'string=))
           do (pop frames))
+    ;; A breakpoint can leave call adapters above the source frame.
+    ;; Match the activation, including for recursive calls to the same name.
+    (when *at-debug-point*
+      (setf frames (or (member (caar *frame-locations*) frames :key #'frame-activation)
+                       frames)))
     (loop for frame in frames for i from 0 do (setf (frame-index frame) i))
     frames))
 
 (defvar *terminal-owner* (egcl-thread:make-mutex :name "Terminal debugger"))
-(defvar egcl-ext::*terminal-debugger* nil)
-
 (defun terminal-debugger (condition)
   ;; Only an explicit stop should take over the terminal on a worker.
   ;; Unhandled errors keep their normal join and fiber result protocol.
@@ -870,6 +957,7 @@ abort          ~A~%"
             (let ((fiber (egcl-fiber:current-fiber)))
               (and fiber (or (egcl-fiber:fiber-name fiber) "<unnamed>"))))
     (when frames (debugger-frame (first frames) out))
+    (when *at-debug-point* (print-debug-site (cdar *frame-locations*) out))
     (debugger-restarts restarts out)
     (loop
       (format out "Frame ~D | help, restart number or Enter ~A: " selected
@@ -921,6 +1009,9 @@ abort          ~A~%"
              thread (lambda () (throw :egcl-thread-unhandled :egcl-thread-unhandled)))
           (error () nil))))
   thread)
+
+(import '(set-breakpoint clear-breakpoint clear-breakpoints) :egcl-ext)
+(export '(set-breakpoint clear-breakpoint clear-breakpoints) :egcl-ext)
 
 (import '(terminate-thread) :egcl-thread)
 (export '(terminate-thread) :egcl-thread)

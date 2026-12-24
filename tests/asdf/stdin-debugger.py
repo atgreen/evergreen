@@ -146,6 +146,47 @@ with tempfile.TemporaryDirectory() as home:
     assert seen.count("A = 5") == 1 and "A = 99" not in seen, seen
     assert "\r\n(15 5)\r\n" in seen, seen
 
+# File breakpoints and STEP stop before execution. The activation at
+# frame zero must be the user's, even under the compiler's call adapters.
+with tempfile.TemporaryDirectory() as home:
+    src = Path(home) / "step.lisp"
+    src.write_text("""(in-package :cl-user)
+(defun inner-probe (y)
+  (declare (optimize (debug 3)))
+  (incf y 5)
+  (+ y 1))
+(defun outer-probe (x)
+  (declare (optimize (debug 3)))
+  (let ((n x))
+    (incf n)
+    (setf n (inner-probe n))
+    (values n x)))
+""")
+    for file in [f'"{src}"', f'(compile-file "{src}")']:
+        seen = terminal([
+            ("CL-USER> ", f'(load {file})\n'),
+            ("CL-USER> ", "(step (outer-probe 35))\n"),
+            (prompt, "next\n"), (prompt, "locals\n"), (prompt, "next\n"),
+            (prompt, "step\n"), (prompt, "locals\n"), (prompt, "up\n"),
+            (prompt, "source\n"), (prompt, "out\n"), (prompt, "continue\n"),
+            ("CL-USER> ", f'(egcl-ext:set-breakpoint "{src}" 10)\n'),
+            ("CL-USER> ", "(outer-probe 35)\n"),
+            (prompt, "breakpoints\n"), (prompt, "next\n"), (prompt, "0\n"),
+            ("CL-USER> ", f'(egcl-ext:clear-breakpoint "{src}" 10)\n'),
+            ("CL-USER> ", "(egcl-ext:set-breakpoint 'inner-probe)\n"),
+            ("CL-USER> ", "(outer-probe 35)\n"), (prompt, "continue\n"),
+            ("CL-USER> ", "(egcl-ext:clear-breakpoints)\n"),
+            ("CL-USER> ", "(outer-probe 35)\n"), ("CL-USER> ", ":quit\n")])
+        assert seen.count("Stopped in OUTER-PROBE") == 6, seen
+        assert seen.count("Stopped in INNER-PROBE") == 2, seen
+        assert "0  (INNER-PROBE 36)" in seen and "N = 35" in seen and "Y = 36" in seen, seen
+        assert seen.count("step.lisp:10 ") == 3 and seen.count("step.lisp:11 ") == 2, seen
+        assert seen.count("\r\n42\r\n35\r\n") == 4, seen
+
+    code, out, err = piped(f'(load "{src}")\n(egcl-ext:set-breakpoint \'inner-probe)\n'
+                           '(step (outer-probe 35))\n')
+    assert code == 0 and "42\n35\n" in out and "Stopped in" not in err, (out, err)
+
 # Snapshot a live peer and a parked fiber. The numbered restart always
 # belongs to the stopping thread, including after a remote selection.
 seen = terminal([

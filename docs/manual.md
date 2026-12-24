@@ -192,7 +192,10 @@ Frame 0 | help, restart number or Enter for top level: 0
 | `bt` | Show the first 30 frames of the selected stack, innermost first |
 | `frame N`, `up`, `down` | Select a frame by number, move to its caller, or move to its callee |
 | `locals` | Show current lexical values for the selected `DEBUG 3` frame on the stopped stack |
-| `source` | Show the recorded file, character offset and form path of the current definition, if available |
+| `source` | Show the selected frame's current body form, or its definition location when available |
+| `step`, `next`, `out` | At a source stop, step into a call, step over it, or run to the next body form in a caller |
+| `continue` | Invoke the CONTINUE restart |
+| `breakpoints` | List active breakpoints |
 | `threads`, `thread N` | List native threads or capture a thread at its next poll |
 | `fibers`, `fiber N` | List fibers with their state and carrier, or inspect a suspended fiber |
 | `restarts`, `N` | List the original restarts or invoke one by number |
@@ -243,8 +246,7 @@ and `TOTAL = 17`, then `0` to continue. The readers for these values
 add work to each instrumented scope. Use this setting selectively.
 It covers named lexical parameters and bindings in the bodies of
 `LET`, `LET*` and `MULTIPLE-VALUE-BIND` in a `DEFUN`. Special variables,
-anonymous frames and peer snapshots have no lexical readout. Source
-stepping and restarting an arbitrary frame are still unsupported.
+anonymous frames and peer snapshots have no lexical readout.
 
 ### TRACE, STEP and DESCRIBE
 
@@ -268,7 +270,36 @@ CL-USER> (fact 3)
 `(untrace fact)` stops tracing FACT, and `(untrace)` stops tracing all
 functions. `(trace)` lists the traced functions.
 
-`STEP` evaluates its form without stopping. It does not single-step yet.
+Use `STEP` at the terminal to pause before the first instrumented
+body form reached during evaluation. Compile the functions you want to
+visit with `DEBUG 3`.
+
+```lisp
+(defun adjust (n)
+  (declare (optimize (debug 3)))
+  (incf n)
+  (* 2 n))
+(step (adjust 20))
+```
+
+Type `next` to execute the increment. Now `locals` shows `N = 21`.
+Type `continue` to finish and return 42. Calls without instrumentation
+and input from pipes run normally.
+
+To stop on subsequent calls, use `(egcl-ext:set-breakpoint 'adjust)`.
+For a source file use `(egcl-ext:set-breakpoint "example.lisp" 12)`
+with the one-based line of the opening parenthesis of a body form.
+Use the same arguments with `egcl-ext:clear-breakpoint` to remove it,
+or `(egcl-ext:clear-breakpoints)` to remove all breakpoints.
+
+Stops cover the original list forms in a `DEFUN` body and the bodies
+of its `LET`, `LET*` and `MULTIPLE-VALUE-BIND` forms. Nested argument
+expressions and compiler-generated forms have no separate stop.
+Line locations come from the file read by `LOAD` or `COMPILE-FILE`.
+Recompile after edits. Breakpoints apply across threads and fibers.
+Step commands resume the execution that stopped, even when you are
+looking at another stack. A breakpoint inside a call still interrupts
+`next` or `out`.
 
 `DESCRIBE` prints an object and its type. For a CLOS instance it also
 prints the slots. `APROPOS` and `APROPOS-LIST` find symbols by name.
