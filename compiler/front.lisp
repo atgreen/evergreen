@@ -3827,11 +3827,13 @@ slots. Assign each ID before following any edge, including backedges."
         (setf (gethash test sites) t))
       (and (plusp (hash-table-count sites)) sites))))
 
+(defvar *helper-osr* nil)
+
 (defun profiled-loop-headers (core)
   ;; A fixed frame without saved packets has a known import depth even
   ;; before CFG construction. Only a backward jump requests a checkpoint.
   (let ((ops (core-function-operations core)))
-    (if (and (eq egcl.abi::*profile-t1* :arithmetic)
+    (if (and (or *helper-osr* (eq egcl.abi::*profile-t1* :arithmetic))
              (eq egcl.abi::*machine-target* :x64)
              (null (core-function-minimum core))
              (not (core-function-rest-p core))

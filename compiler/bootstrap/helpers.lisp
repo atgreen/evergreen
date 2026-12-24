@@ -424,7 +424,10 @@
                                    (cond (mapped (emit-core-t1 mapped 1 1 nil 'emit-double-map))
                                          (reduction (emit-core-t1 reduction 1 1 nil 'emit-double-reduction))
                                          (summed (emit-core-t1 summed 1 1 nil 'emit-octet-sum))
-                                         (t (emit-seed core 1 1))))))
+                                         ;; Only the original Core has the same
+                                         ;; homes as the worker's loop imports.
+                                         (t (let ((*helper-osr* (and name (or collect-body *sample-helper-operands*))))
+                                              (emit-seed core 1 1)))))))
                        (pools (vector (coerce body-links 'simple-vector)
                                       (symbols)
                                       (coerce (session-string-pool unit) 'simple-vector)
