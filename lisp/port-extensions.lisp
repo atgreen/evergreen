@@ -686,6 +686,179 @@ compiled with DEBUG 2 or more."
         (format stream "(~S ...)" (or name :lambda))))
   frame)
 
+;;; A debugger session keeps the signalling stack and restart objects
+;;; live. Other stacks are snapshots only. No command evaluates input.
+(defvar *debugger-exit* nil)
+(defvar *in-terminal-debugger* nil)
+
+(defun debugger-index (text)
+  (when (and (plusp (length text)) (every #'digit-char-p text))
+    (parse-integer text)))
+
+(defun debugger-frame (frame out)
+  (format out "~&  ~D  " (frame-index frame))
+  (print-frame frame out)
+  (format out "  [definition ~D +~D]~%" (frame-definition frame) (frame-offset frame)))
+
+(defun debugger-restarts (restarts out)
+  (when restarts
+    (format out "~&Restarts:~%")
+    (loop for r in restarts for i from 0
+          do (format out "  ~D: [~A] ~A~%" i (restart-name r) r))))
+
+(defun debugger-threads (threads out)
+  (loop for thread in threads for i from 0 do
+    (format out "~&  ~D  ~A  ~A~%" i (or (egcl-thread:thread-name thread) "<unnamed>")
+            (cond ((eq thread (egcl-thread:current-thread)) "current")
+                  ((egcl-thread:thread-alive-p thread) "alive")
+                  (t "finished")))))
+
+(defun debugger-fibers (fibers out)
+  (unless fibers (format out "~&No fibers.~%"))
+  (loop for fiber in fibers for i from 0
+        for carrier = (egcl-fiber:fiber-carrier-thread fiber) do
+    (format out "~&  ~D  ~A  ~A~@[  on ~A~]~%" i
+            (or (egcl-fiber:fiber-name fiber) "<unnamed>")
+            (egcl-fiber:fiber-state fiber)
+            (and carrier (egcl-thread:thread-name carrier)))))
+
+(defun debugger-trace (frames out)
+  (loop for f in frames repeat 30 do (debugger-frame f out))
+  (when (> (length frames) 30)
+    (format out "~&~D more frames. Use frame N to inspect one.~%" (- (length frames) 30))))
+
+(defun debugger-help (out)
+  (format out "~&bt             show the stopped stack
+frame N        select a frame and show arguments
+up / down      move to caller / callee
+source         locate the current definition
+threads        list native threads
+thread N       inspect a thread stack
+fibers         list fibers and carriers
+fiber N        inspect a suspended fiber
+restarts       list available restarts
+N              invoke restart N
+abort          return to the top level~%"))
+
+(defun debugger-snapshot (text out)
+  ;; The runtime returns copied names and offsets. Never associate the
+  ;; signalling thread's dynamic argument bindings with another stack.
+  (with-input-from-string (input text)
+    (write-line (read-line input nil "") out)
+    (loop for line = (read-line input nil) while line
+          for parsed = (parse-frame-line line) for i from 0
+          when parsed collect (apply #'make-frame i parsed))))
+
+(defun debugger-command (line frames selected stopped threads fibers restarts out)
+  (let* ((split (position-if (lambda (ch) (member ch '(#\Space #\Tab))) line))
+         (command (subseq line 0 split))
+         (arg (and split (string-trim '(#\Space #\Tab) (subseq line split))))
+         (index (and arg (debugger-index arg)))
+         (number (debugger-index line)))
+    (cond ((or (string= line "help") (string= line "?"))
+           (debugger-help out))
+          ((string= line "bt") (debugger-trace frames out))
+          ((or (string= command "frame") (string= line "up") (string= line "down"))
+           (let* ((n (cond ((string= line "up") (1+ selected))
+                           ((string= line "down") (1- selected))
+                           (t index)))
+                  (frame (and n (<= 0 n) (< n (length frames)) (nth n frames))))
+             (if frame
+                 (progn (setf selected n) (debugger-frame frame out)
+                        (unless (frame-arguments-available-p frame)
+                          (format out "Arguments unavailable. Compile with DEBUG 2 to retain them.~%")))
+                 (format out "No such frame.~%"))))
+          ((string= line "source")
+           (let* ((frame (nth selected frames)) (fn (and frame (frame-function frame))))
+             (multiple-value-bind (file pos path) (and fn (definition-source fn))
+               (if file
+                   (format out "Current definition in ~A at character ~D~@[ (form ~S)~].~%" file pos path)
+                   (format out "No recorded definition source.~%")))))
+          ((string= line "threads") (debugger-threads threads out))
+          ((string= line "fibers") (debugger-fibers fibers out))
+          ((string= command "thread")
+           (let ((thread (and index (< index (length threads)) (nth index threads))))
+             (cond ((null thread) (format out "No such thread.~%"))
+                   ((eq thread (egcl-thread:current-thread))
+                    (setf frames stopped selected 0)
+                    (debugger-trace frames out))
+                   ((not (egcl-thread:thread-alive-p thread)) (format out "Thread finished.~%"))
+                   (t (let ((text (with-output-to-string (stream)
+                                    (egcl-thread:print-thread-backtrace thread :stream stream :count 200 :timeout 2))))
+                        (setf frames (debugger-snapshot text out) selected 0)
+                        (debugger-trace frames out))))))
+          ((string= command "fiber")
+           (let ((fiber (and index (< index (length fibers)) (nth index fibers))))
+             (cond ((null fiber) (format out "No such fiber.~%"))
+                   ((eq fiber (egcl-fiber:current-fiber))
+                    (setf frames stopped selected 0)
+                    (debugger-trace frames out))
+                   ((eq (egcl-fiber:fiber-state fiber) :suspended)
+                    (let ((text (with-output-to-string (stream)
+                                  (egcl-fiber:print-fiber-backtrace fiber :stream stream :count 200))))
+                      (setf frames (debugger-snapshot text out) selected 0)
+                      (debugger-trace frames out)))
+                   (t (format out "Fiber is not suspended.~%")))))
+          ((string= line "restarts") (debugger-restarts restarts out))
+          (number (format out "No such restart.~%"))
+          (t (format out "Unknown command. Type help for commands.~%")))
+    (values selected frames)))
+
+(defun debugger-frames ()
+  ;; Hide the condition protocol itself. Preserve every older frame,
+  ;; including recursive calls and anonymous user functions.
+  (let ((frames (capture-frames '("EGCL-PORTS::TERMINAL-DEBUGGER"))))
+    (loop while (and frames (member (frame-text (car frames))
+                                   '("EGCL-CONDITIONS::%NO-DEBUGGER"
+                                     "EGCL-CONDITIONS::%INVOKE-DEBUGGER"
+                                     "EGCL-CONDITIONS::%BREAK"
+                                     "EGCL-CONDITIONS::%DISPATCH"
+                                     "EGCL-CONDITIONS::%ERROR") :test #'string=))
+          do (pop frames))
+    (loop for frame in frames for i from 0 do (setf (frame-index frame) i))
+    frames))
+
+(defun terminal-debugger (condition)
+  (unless (or *in-terminal-debugger* (typep condition 'storage-condition)
+              (not (interactive-stream-p *standard-input*)))
+    (let* ((*in-terminal-debugger* t) (*print-circle* t) (*print-length* 10) (*print-level* 4)
+           (out *error-output*)
+           (threads (egcl-thread:all-threads)) (fibers (egcl-fiber:list-all-fibers))
+           (stopped (debugger-frames)) (frames stopped) (selected 0)
+           (restarts (compute-restarts condition)))
+      (format out "~&Debugger invoked on ~A: ~A~%Thread ~A~@[  fiber ~A~]~%"
+              (type-of condition) condition
+              (or (egcl-thread:thread-name (egcl-thread:current-thread)) "<unnamed>")
+              (let ((fiber (egcl-fiber:current-fiber)))
+                (and fiber (or (egcl-fiber:fiber-name fiber) "<unnamed>"))))
+      (when frames (debugger-frame (first frames) out))
+      (debugger-restarts restarts out)
+      (loop
+        (format out "Frame ~D | help, restart number or Enter for top level: " selected)
+        (finish-output out)
+        (let* ((line (string-downcase (string-trim '(#\Space #\Tab #\Return)
+                                                   (read-line *standard-input* nil ""))))
+               (number (debugger-index line)))
+          (cond ((or (zerop (length line)) (string= line "abort"))
+                 (if *debugger-exit* (throw *debugger-exit* nil) (return)))
+                ((and number (< number (length restarts)))
+                 (invoke-restart-interactively (nth number restarts)))
+                (t (handler-case
+                       (multiple-value-setq (selected frames)
+                         (debugger-command line frames selected stopped threads fibers restarts out))
+                     (error (c) (format out "~&Inspection failed. ~A~%" c))))))))))
+
+(defun call-with-terminal-debugger (thunk hook)
+  ;; Run inside the error handler, before HANDLER-CASE unwinds the form.
+  (let ((*debugger-exit* (gensym))
+        (egcl-ext::*terminal-debugger* #'terminal-debugger))
+    (declare (special egcl-ext::*terminal-debugger*))
+    (catch *debugger-exit*
+      (handler-bind ((error (lambda (condition)
+                              (funcall hook condition)
+                              (terminal-debugger condition))))
+        (funcall thunk)))))
+
 ;;; As SB-THREAD:TERMINATE-THREAD: unwind THREAD at its next safepoint,
 ;;; running its UNWIND-PROTECT cleanups. JOIN-THREAD then signals an
 ;;; error, as for a thread that failed. A parked thread wakes for it.

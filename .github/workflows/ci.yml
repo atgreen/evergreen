@@ -94,6 +94,7 @@ jobs:
           python3 tests/asdf/decimal-output.py
           python3 tests/asdf/disassemble.py
           python3 tests/asdf/terminal.py
+          python3 tests/asdf/stdin-debugger.py
           python3 tests/ffi/scalars.py
           python3 tests/ffi/aggregates.py
           python3 tests/ffi/embedded.py
