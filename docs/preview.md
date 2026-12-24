@@ -188,7 +188,7 @@ target/release/egcl --tier T2 --script tests/preview/optional.lisp 5 7
 Each initializer sees earlier parameters
 and bindings, including special bindings. An omitted initializer
 supplies NIL. Auxiliary variables consume homes without changing
-the argument count. See [the binding examples](../tests/preview/aux.lisp).
+the argument count. See [the binding examples](../tests/preview/aux-bindings.lisp).
 
 The [rest parameter](../tests/preview/rest.lisp) receives a fresh list
 of surplus arguments or NIL. The list occupies one home regardless of
