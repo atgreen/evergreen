@@ -142,6 +142,7 @@ use egcl_runtime::code::{HelperRetry, LiveRequest, LiveWorker};
 
 enum Request {
     Osr(LiveRequest),
+    HelperOsr(Vec<u8>),
     Linked(u32, u32, Vec<usize>),
     Helper(Vec<u8>, Vec<usize>, Vec<usize>, Vec<LiveCallee>),
 }
@@ -230,6 +231,7 @@ impl Worker {
         let osr = names
             .iter()
             .position(|n| n == "EGCL.XC::COMPILE-LINKED-OSR");
+        let helper_osr = names.iter().position(|n| n == "EGCL.XC::COMPILE-HELPER-OSR");
         let helper = names.iter().position(|n| n == "EGCL.XC::COMPILE-HELPER-T2");
         if self.trace {
             eprintln!(
@@ -249,6 +251,16 @@ impl Worker {
                 _ => None,
             };
             let result = match request {
+                Request::HelperOsr(bytes) => helper_osr
+                    .ok_or_else(|| "missing helper OSR compiler".to_owned())
+                    .and_then(|slot| {
+                        let data = core_vector(w, bytes)?;
+                        // SAFETY: the worker owns the copied Core vector and
+                        // the trusted compiler roots its argument on entry.
+                        let result = unsafe { w.invoke_allocating(slot, &[data]) }
+                            .map_err(|code| format!("helper OSR failed (transfer {code})"))?;
+                        copy_object(w, &result, "helper OSR")
+                    }),
                 Request::Osr(site) => osr
                     .ok_or_else(|| "missing OSR compiler".to_owned())
                     .and_then(|slot| {
@@ -613,11 +625,13 @@ pub(super) struct AutomaticHelpers {
     input: usize,
     worker: Arc<std::sync::Mutex<Option<Background>>>,
     attempted: std::collections::BTreeSet<(u32, Origin)>,
+    attempted_loops: std::collections::BTreeSet<u32>,
+    loop_starts: std::collections::BTreeMap<u32, (u32, Instant)>,
     pending: Option<((u32, Origin), u32)>,
 }
 
 impl LiveWorker for AutomaticHelpers {
-    // The ordinary image has no OSR sources.
+    // Saved library code in the ordinary image has no OSR sources.
     fn check(&mut self, _: LiveRequest, _: &str) -> Option<Vec<u8>> {
         None
     }
@@ -629,6 +643,23 @@ impl LiveWorker for AutomaticHelpers {
         }
         self.exchange(request, key, || {
             Request::Linked(request.definition, request.revision, Vec::new())
+        })
+    }
+
+    fn check_helper_loop(&mut self, request: LiveRequest, core: &[u8], calls: u32) -> Option<Vec<u8>> {
+        // Two samples in one invocation distinguish a long loop from
+        // many short calls, which benefit more from entry specialization.
+        if calls == u32::MAX || self.attempted_loops.contains(&request.definition) {
+            return None;
+        }
+        let first = self.loop_starts.entry(request.definition)
+            .or_insert_with(|| (0, Instant::now()));
+        if first.0 != calls {
+            *first = (calls, Instant::now());
+            return None;
+        }
+        self.exchange(request, (request.definition, Origin::Helper), || {
+            Request::HelperOsr(core.to_vec())
         })
     }
 
@@ -656,13 +687,21 @@ impl AutomaticHelpers {
         key: (u32, Origin),
         job: impl FnOnce() -> Request,
     ) -> Option<Vec<u8>> {
-        if self.attempted.contains(&key) {
+        // A declined loop import must not block ordinary entry promotion.
+        let is_loop = request.operation.is_some();
+        if !is_loop && self.attempted.contains(&key) {
             return None;
         }
-        // The owner is stopped at a non-collecting entry. Never pass
-        // managed data to the worker or wait for compilation here.
+        // Never pass managed data to the worker or wait for compilation.
         let mut slot = self.worker.try_lock().ok()?;
         if slot.is_none() {
+            // Restoring the compiler costs more than many complete runs.
+            // Require sustained backedges in this input before starting it.
+            if is_loop && self.loop_starts.get(&request.definition)?.1.elapsed()
+                < std::time::Duration::from_millis(20)
+            {
+                return None;
+            }
             // An environment write can cancel a boundary ticket in
             // this same input. Retire it before replacing the worker.
             if let Some((key, revision)) = self.pending.take() {
@@ -670,7 +709,11 @@ impl AutomaticHelpers {
                 self.policy.retry_cancelled(key, revision, Instant::now());
             }
             let Ok(worker) = Background::start() else {
-                self.attempted.insert(key);
+                if is_loop {
+                    self.attempted_loops.insert(request.definition);
+                } else {
+                    self.attempted.insert(key);
+                }
                 return None;
             };
             *slot = Some(worker);
@@ -682,7 +725,11 @@ impl AutomaticHelpers {
         bg.ensure_started();
         let reply = bg.take_completed(request).or_else(|| bg.poll_live(request));
         if let Some(result) = reply {
-            self.attempted.insert(key);
+            if is_loop {
+                self.attempted_loops.insert(request.definition);
+            } else {
+                self.attempted.insert(key);
+            }
             return result.ok();
         }
         if bg.live.is_none() {
@@ -713,11 +760,14 @@ impl AutomaticHelpers {
             policy: Policy::new(Instant::now()),
             worker,
             attempted: Default::default(),
+            attempted_loops: Default::default(),
+            loop_starts: Default::default(),
             pending: None,
         })
     }
 
     pub(super) fn promote(&mut self, w: &mut Window, names: &[String]) {
+        self.loop_starts.clear();
         let Ok(mut slot) = self.worker.lock() else {
             return;
         };

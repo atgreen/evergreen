@@ -25,6 +25,9 @@ pub struct LiveCallee {
 
 pub trait LiveWorker {
     fn check(&mut self, request: LiveRequest, name: &str) -> Option<Vec<u8>>;
+    fn check_helper_loop(&mut self, _request: LiveRequest, _core: &[u8], _calls: u32) -> Option<Vec<u8>> {
+        None
+    }
     fn check_helper(
         &mut self,
         _request: LiveRequest,
@@ -400,12 +403,22 @@ pub(super) fn install_entry(ctx: &mut PollContext<'_>, candidate: EntryCandidate
     Some(())
 }
 
+// The verified x64 checkpoint returns 31 bytes past the header.
+// Only import frames with no local multiple-value packets.
+pub(super) fn loop_source(body: &Body, relative: usize) -> Option<&crate::osr::Entry> {
+    body.metadata.osr_sources.iter()
+        .find(|s| s.depth == 0 && body.start + s.pc as usize + 31 == relative)
+}
+
 pub(super) fn admit(ctx: &mut PollContext<'_>, fp: usize, pc: usize) -> Option<usize> {
     let live = ctx.live.as_mut()?;
     if live.has_osr() {
         return None;
     }
     let base = live.base.as_ptr().addr();
+    if pc.wrapping_sub(base) >= WINDOW {
+        return ctx.helpers.as_deref_mut()?.live_loop(live.worker, fp, pc);
+    }
     let relative = pc.checked_sub(base)?;
     let id = ctx
         .bodies
@@ -425,10 +438,7 @@ pub(super) fn admit(ctx: &mut PollContext<'_>, fp: usize, pc: usize) -> Option<u
     {
         return None;
     }
-    let source = meta
-        .osr_sources
-        .iter()
-        .find(|s| s.depth == 0 && body.start + s.pc as usize + 31 == relative)?;
+    let source = loop_source(body, relative)?;
     let request = LiveRequest {
         definition: meta.definition,
         revision: meta.revision,

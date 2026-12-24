@@ -850,6 +850,17 @@ code generation.
 
 ### Live OSR on x86-64
 
+In the ordinary x86-64 bundle, retained named functions defined in the
+REPL, by LOAD or in a FASL can transfer to T2 in the middle of one call.
+The owner requires repeated loop samples with the same entry count.
+If the worker has not started, the samples must span at least 20 ms in
+the current input. This avoids restoring an entire compiler for a short
+loop. The worker receives copied Core and compiles an alternate entry
+for each natural loop. The owner checks the current body generation,
+frame extent, home layout and operation, and resolves imports through
+the original helper slots. A declined import leaves ordinary entry
+promotion available. EGCL_AUTO_T2=0 disables both paths.
+
 In an arithmetic-profiled saved unit, T1 finds backward jumps to
 labels in fixed-arity bodies without local packet pushes. These headers
 have zero local packet depth. Caller packets remain rooted and untouched.

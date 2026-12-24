@@ -155,6 +155,39 @@ struct LiveInput {
     slots: std::collections::BTreeMap<(usize, u32), u32>,
 }
 
+impl LiveInput {
+    fn relocate(
+        &self,
+        patches: &mut [(u32, Destination)],
+        tagged_end: u32,
+        inlined: bool,
+    ) -> Option<()> {
+        for (_, patch) in patches {
+            let key = match *patch {
+                Destination::Inline(ref target)
+                    if inlined
+                        && target.total as usize <= crate::abi::HOME_LIMIT as usize =>
+                {
+                    continue;
+                }
+                Destination::Local(_) => continue,
+                Destination::Resume(_, Phase::Before, Some(bytes))
+                    if bytes == tagged_end =>
+                {
+                    continue;
+                }
+                Destination::Slot(i) => (0, i),
+                Destination::Symbol(i) => (1, i),
+                Destination::String(i) => (2, i),
+                Destination::Literal(i) => (3, i),
+                _ => return None,
+            };
+            *patch = Destination::Slot(*self.slots.get(&key)?);
+        }
+        Some(())
+    }
+}
+
 pub(super) struct Arena {
     // Keyed by the pinned entry counter, independent of FASL-local IDs.
     live_inputs: std::collections::BTreeMap<usize, (usize, LiveInput)>,
@@ -810,6 +843,71 @@ impl Arena {
         ))
     }
 
+    // The checkpoint has returned from the GC poll. No managed pointer
+    // crosses the worker channel. Resolve all pool references against the
+    // original helper's stable slots, including current named bindings.
+    pub(super) fn live_loop(
+        &mut self,
+        worker: &mut dyn LiveWorker,
+        fp: usize,
+        pc: usize,
+    ) -> Option<usize> {
+        let base = self.code.base.as_ptr().addr();
+        let offset = pc.checked_sub(base)?;
+        let id = self.code.bodies.partition_point(|b| b.start < offset).checked_sub(1)?;
+        let body = &self.code.bodies[id];
+        let meta = &body.metadata;
+        if body.specialized
+            || offset >= body.start + body.len
+            || body.callable.entry.load(Ordering::Acquire) != base + body.start
+            || body.version.retry != HelperRetry::Initial
+            || meta.rest_start.is_some()
+            || meta.arity.start() != meta.arity.end()
+            || self.code.protection_batch.is_some()
+        {
+            return None;
+        }
+        let source = super::live::loop_source(body, offset)?;
+        let (owner, input) = self.live_inputs.get(&body.counter?.as_ptr().addr())?;
+        if *owner != id || input.dispatch.is_some() {
+            return None;
+        }
+        let ticket = self.code.body_ticket(id).ok()?;
+        let request = LiveRequest {
+            definition: HELPER_DEFINITION_BIT | u32::try_from(id + 1).ok()?,
+            revision: meta.revision,
+            epoch: ticket.generation,
+            operation: Some(source.operation),
+        };
+        // SAFETY: the sole owner is stopped at the mapped checkpoint.
+        // Short calls can accumulate many backedges across invocations.
+        let calls = unsafe { (*body.counter?.as_ptr()).heat };
+        let bytes = worker.check_helper_loop(request, &input.bytes, calls)?;
+        let mut obj = crate::object::verify(&bytes).ok()?;
+        let m = &obj.metadata;
+        if obj.target != Target::X64
+            || m.definition != meta.definition
+            || m.revision != meta.revision
+            || m.arity != meta.arity
+            || m.rest_start != meta.rest_start
+            || !super::recovery::import_fits(fp, m.frame.size)
+        {
+            return None;
+        }
+        let landing = m.osr_entries.iter().find(|e| {
+            e.operation == source.operation && e.depth == source.depth && e.homes == source.homes
+        })?.pc as usize;
+        input.relocate(&mut obj.patches, meta.frame.tagged_end, false)?;
+        self.code.validate_compilation(&ticket).ok()?;
+        let candidate = self.code
+            .install_body(obj, Some(id), &[], super::LinkMode::Helper, 0)
+            .ok()?;
+        self.code.promote(ticket, candidate).ok()?;
+        self.retire_input(id);
+        super::events::record("osr", id);
+        Some(base + self.code.bodies[candidate].start + landing)
+    }
+
     // At a non-collecting entry the owner can reuse the exact T1 slots,
     // including live named bindings. Only a verified child using the
     // preallocated recovery buffer may extend the logical frame stack.
@@ -931,28 +1029,7 @@ impl Arena {
             obj.patches.retain(|(pos, _)| !guards.contains(pos));
             obj.text = text.as_deref()?;
         }
-        for (_, patch) in &mut obj.patches {
-            let key = match *patch {
-                Destination::Inline(ref target)
-                    if !children.is_empty()
-                        && target.total as usize <= crate::abi::HOME_LIMIT as usize =>
-                {
-                    continue;
-                }
-                Destination::Local(_) => continue,
-                Destination::Resume(_, Phase::Before, Some(bytes))
-                    if bytes == meta.frame.tagged_end =>
-                {
-                    continue;
-                }
-                Destination::Slot(i) => (0, i),
-                Destination::Symbol(i) => (1, i),
-                Destination::String(i) => (2, i),
-                Destination::Literal(i) => (3, i),
-                _ => return None,
-            };
-            *patch = Destination::Slot(*input.slots.get(&key)?);
-        }
+        input.relocate(&mut obj.patches, meta.frame.tagged_end, !children.is_empty())?;
         self.code.validate_compilation(&ticket).ok()?;
         let candidate = self
             .code
