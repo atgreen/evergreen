@@ -1120,6 +1120,25 @@ slots. Assign each ID before following any edge, including backedges."
       (cond ((eq name (standard-name s "ARRAY-TOTAL-SIZE")) (intern "%MD-TOTAL-SIZE" package))
             ((eq name (standard-name s "ROW-MAJOR-AREF")) (intern "%MD-ROW-MAJOR-AREF" package))))))
 
+(defun debug-scope-body (marker scope raw specials body)
+  ;; Only DEBUG 3 DEFUNs introduce MARKER. Its scope includes the
+  ;; parameters. Inner scopes add only their own visible bindings.
+  ;; A reader shares lexical cells with SETQ and lives for this body's
+  ;; extent. A SPECIAL declaration can hide an outer lexical variable.
+  (let* ((stack (find-symbol "*FRAME-LOCALS*" "EGCL-PORTS"))
+         (entry (assoc marker raw))
+         (hidden (remove stack specials))
+         (names (loop for (var . home) in (if entry scope raw)
+                      when (and (integerp home) (symbol-package var)
+                                (not (eq var marker))
+                                (eql home (cdr (assoc var scope))))
+                        collect var)))
+    (if (or entry names hidden)
+        `((let ((,stack (,marker ,marker ',names ',hidden
+                                 (function (lambda () (list ,@names))))))
+            ,@body))
+        body)))
+
 (defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot resolve-symbols defer-pack local-links
                                       outer-vars outer-blocks outer-tags local-name file-body generic-entry)
   "SLOTS is an alist or an interning function returning a (name . index) pair."
@@ -1139,6 +1158,9 @@ slots. Assign each ID before following any edge, including backedges."
            (arity (cond (macro-p 2) (minimum (+ 1 minimum (length (cdr marker)))) (t (length required))))
            (next arity) (id 0) (ops nil) (types nil) (blocks nil) (tags nil) (targets nil)
            (environment-home (when nested (prog1 next (incf next))))
+           (debug-scope (and lift (not nested) (world-resident (session-world s))
+                             (find-package "EGCL-PORTS")
+                             (find-symbol "%DEBUG-SCOPE" "EGCL-PORTS")))
            (captures nil) (cells nil) (local-bodies nil)
            (pairs nil) (vectors nil) (rest-home nil) (rest-ops nil) (rest-site nil) (forwards nil)
            (trip-tests nil) (active-counters nil) (check-labels nil)
@@ -1830,6 +1852,8 @@ slots. Assign each ID before following any edge, including backedges."
                  (setf env (apply-declarations env (declaration-specs body)))
                  (let ((xs (declarations body extended raw))
                        (scope (dynamic-vars specials extended)))
+                   (when (and debug-scope (assoc debug-scope scope))
+                     (setf xs (debug-scope-body debug-scope scope raw specials xs)))
                    (if (and false-target (zerop bound) xs)
                        ;; A lexical body in test position can branch out
                        ;; directly, including through numeric predicates.

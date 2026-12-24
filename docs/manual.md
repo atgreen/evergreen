@@ -191,6 +191,7 @@ Frame 0 | help, restart number or Enter for top level: 0
 |---|---|
 | `bt` | Show the first 30 frames of the selected stack, innermost first |
 | `frame N`, `up`, `down` | Select a frame by number, move to its caller, or move to its callee |
+| `locals` | Show current lexical values for the selected `DEBUG 3` frame on the stopped stack |
 | `source` | Show the recorded file, character offset and form path of the current definition, if available |
 | `threads`, `thread N` | List native threads or capture a thread at its next poll |
 | `fibers`, `fiber N` | List fibers with their state and carrier, or inspect a suspended fiber |
@@ -208,8 +209,29 @@ to set the same limit.
 `(declare (optimize (debug 2)))` retains a function's entry arguments
 on the stopped stack. The debugger prints `...` when arguments are
 unavailable, including on remote stacks. A source location can refer to
-a newer definition after redefinition. Lexical locals, source stepping
-and restarting an arbitrary frame are still unsupported.
+a newer definition after redefinition.
+
+Use `DEBUG 3` when you need to see how a variable changed. For example,
+try this at the terminal.
+
+```lisp
+(defun inspect-total (n)
+  (declare (optimize (debug 3)))
+  (let ((total 10))
+    (incf total n)
+    (decf n)
+    (break "Check total")
+    total))
+(inspect-total 7)
+```
+
+The call still shows `(INSPECT-TOTAL 7)`. Type `locals` to see `N = 6`
+and `TOTAL = 17`, then `0` to continue. The readers for these values
+add work to each instrumented scope. Use this setting selectively.
+It covers named lexical parameters and bindings in the bodies of
+`LET`, `LET*` and `MULTIPLE-VALUE-BIND` in a `DEFUN`. Special variables,
+anonymous frames and peer snapshots have no lexical readout. Source
+stepping and restarting an arbitrary frame are still unsupported.
 
 ### TRACE, STEP and DESCRIBE
 

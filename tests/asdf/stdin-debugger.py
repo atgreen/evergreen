@@ -8,6 +8,7 @@ from pathlib import Path
 import pty
 import select
 import subprocess
+import tempfile
 import time
 
 binary = Path(__file__).resolve().parents[1].parent / "target/release/egcl"
@@ -112,6 +113,39 @@ assert seen.count("(HALF 84)") >= 3 and "Frame 1 |" in seen, seen
 assert "No such frame" in seen and "Unknown command" in seen, seen
 assert "\r\n42\r\n" in seen and "[RETRY]" in seen and ":RECOVERED" in seen, seen
 
+# Entry arguments stay fixed. Locals follow SETQ, nested scope and
+# recursive activations, including after a collection.
+seen = terminal([
+    ("CL-USER> ", """(defun descend (n) (declare (optimize (debug 3)))
+      (let ((x (+ n 30)))
+        (if (plusp n) (+ x (descend (1- n)))
+          (let ((x 90)) (incf n 4) (incf x) (egcl-ext:gc :full t)
+            (break "inspect") (+ x n)))))\n""".replace("\n ", " ")),
+    ("CL-USER> ", "(descend 1)\n"), (prompt, "locals\n"),
+    (prompt, "up\n"), (prompt, "locals\n"), (prompt, "0\n"),
+    ("CL-USER> ", ":quit\n")])
+assert "(DESCEND 0)" in seen and "N = 4" in seen and "X = 91" in seen, seen
+assert "(DESCEND 1)" in seen and "N = 1" in seen and "X = 31" in seen, seen
+assert "X = 30" not in seen and "\r\n126\r\n" in seen, seen
+
+# FASL code uses the same activation keys. A SPECIAL binding masks
+# the outer lexical variable until the dynamic scope has unwound.
+with tempfile.TemporaryDirectory() as home:
+    src = Path(home) / "locals.lisp"
+    src.write_text("""(defun inspect-values (a &optional (b 10))
+      (declare (optimize (debug 3)))
+      (multiple-value-bind (m n) (values a b)
+        (let ((a 99)) (declare (special a)) (break "inner"))
+        (incf m n) (break "outer") (values m a)))""")
+    seen = terminal([
+        ("CL-USER> ", f'(load (compile-file "{src}"))\n'),
+        ("CL-USER> ", "(multiple-value-list (inspect-values 5))\n"),
+        (prompt, "locals\n"), (prompt, "0\n"),
+        (prompt, "locals\n"), (prompt, "0\n"), ("CL-USER> ", ":quit\n")])
+    assert "M = 5" in seen and "N = 10" in seen and "M = 15" in seen, seen
+    assert seen.count("A = 5") == 1 and "A = 99" not in seen, seen
+    assert "\r\n(15 5)\r\n" in seen, seen
+
 # Snapshot a live peer and a parked fiber. The numbered restart always
 # belongs to the stopping thread, including after a remote selection.
 seen = terminal([
@@ -121,7 +155,8 @@ seen = terminal([
         (egcl-thread:terminate-thread worker)
         (egcl-thread:join-thread worker :default nil)))\n""".replace("\n ", " ")),
     (prompt, "threads\n"), (prompt, "thread 1\n"), (prompt, "frame 1\n"),
-    (prompt, "thread 0\n"), (prompt, "0\n"), ("CL-USER> ", ":quit\n")])
+    (prompt, "locals\n"), (prompt, "thread 0\n"), (prompt, "0\n"), ("CL-USER> ", ":quit\n")])
+assert "Locals unavailable" in seen, seen
 assert "Thread observer" in seen and "(SNOOZE ...)" in seen and ":RESUMED" in seen, seen
 
 seen = terminal([

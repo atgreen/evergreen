@@ -1154,6 +1154,12 @@
             (loop while (or (and (stringp (car body)) (cdr body))
                             (and (consp (car body)) (eq (caar body) 'declare)))
                   do (push (pop body) head))
+            ;; The lexical marker identifies this activation even when
+            ;; an inner LET shadows a parameter or the DEFUN recurses.
+            (let ((marker (and (= (definition-debug env form) 3)
+                               (find-symbol "%DEBUG-SCOPE" "EGCL-PORTS"))))
+              (when marker
+                (setf body `((let ((,marker ,var)) ,@body)))))
             `(,op ,name ,lambda-list ,@(nreverse head)
                   (,(standard-name s "LET")
                    ((,var (cons (list* ',name ,@(lambda-list-variables lambda-list) nil) ,var)))

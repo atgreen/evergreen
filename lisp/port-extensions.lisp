@@ -582,10 +582,17 @@ KIND, the first kind of definition found."
 ;;; outer entries) around its body (compiler/bootstrap/expand.lisp).
 (defvar *frame-arguments* nil)
 
+;; Key each active scope by the exact argument stack cons, not by
+;; function name. Only the selected activation's readers ever run.
+(defvar *frame-locals* nil)
+
+(defun %debug-scope (key names hidden reader)
+  (cons (list key names hidden reader) *frame-locals*))
+
 (defvar *debugger-frames* nil)
 
 (defstruct (frame (:constructor make-frame (index text definition offset)) (:copier nil))
-  index text definition offset (arguments nil) (arguments-p nil))
+  index text definition offset (arguments nil) (arguments-p nil) activation)
 
 (defun parse-frame-line (line)
   ;; "  I: NAME [definition D +OFFSET]"
@@ -602,7 +609,7 @@ KIND, the first kind of definition found."
   '("EGCL-PORTS::CAPTURE-FRAMES" "EGCL-PORTS::COMPUTE-BACKTRACE"
     "EGCL-PORTS::CALL-WITH-DEBUGGING-ENVIRONMENT"))
 
-(defun capture-frames (&optional (boundaries *frame-boundaries*))
+(defun capture-frames (&optional (boundaries *frame-boundaries*) locals)
   ;; The frames below the innermost one named in BOUNDARIES, renumbered
   ;; from 0, with arguments matched by name to DEBUG 2 entries.
   (let* ((text (with-output-to-string (out)
@@ -629,6 +636,7 @@ KIND, the first kind of definition found."
                     (let ((match (and name (member name entries :key #'car :test #'equal))))
                       (when match
                         (setf (frame-arguments frame) (copy-list (cdar match))
+                              (frame-activation frame) (and locals match)
                               (frame-arguments-p frame) t
                               entries (cdr match))))
                     frame))))
@@ -727,10 +735,28 @@ compiled with DEBUG 2 or more."
   (when (> (length frames) 30)
     (format out "~&~D more frames. Use frame N to inspect one.~%" (- (length frames) 30))))
 
+(defun debugger-locals (frame out)
+  (let* ((key (and frame (frame-activation frame)))
+         (scopes (and key (loop for entry in *frame-locals*
+                                when (eq (first entry) key) collect (cdr entry))))
+         (seen nil) (shown nil))
+    (if scopes
+        (progn
+          (loop for (names hidden reader) in scopes do
+            (setf seen (append hidden seen))
+            (loop for name in names for value in (funcall reader)
+                  unless (member name seen) do
+                    (push name seen)
+                    (setf shown t)
+                    (format out "~&  ~S = ~S~%" name value)))
+          (unless shown (format out "No lexical variables.~%")))
+        (format out "Locals unavailable. Use DEBUG 3 on the stopped stack.~%"))))
+
 (defun debugger-help (out)
   (format out "~&bt             show the stopped stack
 frame N        select a frame and show arguments
 up / down      move to caller / callee
+locals         inspect lexical values (DEBUG 3)
 source         locate the current definition
 threads        list native threads
 thread N       inspect a thread stack
@@ -758,6 +784,7 @@ abort          return to the top level~%"))
     (cond ((or (string= line "help") (string= line "?"))
            (debugger-help out))
           ((string= line "bt") (debugger-trace frames out))
+          ((string= line "locals") (debugger-locals (nth selected frames) out))
           ((or (string= command "frame") (string= line "up") (string= line "down"))
            (let* ((n (cond ((string= line "up") (1+ selected))
                            ((string= line "down") (1- selected))
@@ -807,7 +834,7 @@ abort          return to the top level~%"))
 (defun debugger-frames ()
   ;; Hide the condition protocol itself. Preserve every older frame,
   ;; including recursive calls and anonymous user functions.
-  (let ((frames (capture-frames '("EGCL-PORTS::TERMINAL-DEBUGGER"))))
+  (let ((frames (capture-frames '("EGCL-PORTS::TERMINAL-DEBUGGER") t)))
     (loop while (and frames (member (frame-text (car frames))
                                    '("EGCL-CONDITIONS::%NO-DEBUGGER"
                                      "EGCL-CONDITIONS::%INVOKE-DEBUGGER"
