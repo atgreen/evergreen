@@ -168,33 +168,48 @@ for the EGCL version and build. A new build compiles them again.
 
 ### The debugger and BREAK
 
-`BREAK` stops the program and lists the active restarts. On a terminal,
-type a restart number, or press Enter to return to the top level:
+At the terminal REPL, `BREAK`, `INVOKE-DEBUGGER` and unhandled errors
+let you inspect the stack before it unwinds. Type a restart number to
+invoke that restart. Enter or `abort` returns to the REPL. Input from a
+pipe and batch actions such as `--load` keep their usual error handling.
 
 ```lisp
-CL-USER> (defun half (x) (break "x is ~A" x) (/ x 2))
+CL-USER> (defun half (x) (declare (optimize (debug 2))) (break "pause") (/ x 2))
 HALF
 CL-USER> (half 84)
 
-Debugger invoked on SIMPLE-CONDITION: x is 84
+Debugger invoked on SIMPLE-CONDITION: pause
+Thread main thread
+  0  (HALF 84)  [definition 1 +633]
 Restarts:
   0: [CONTINUE] Return from BREAK.
-Choose a restart, or press Enter to return to the top level: 0
+Frame 0 | help, restart number or Enter for top level: 0
 42
 ```
 
-`INVOKE-DEBUGGER` works the same way. With input from a pipe, EGCL
-prints the message and returns to the top level. An unhandled error at
-the prompt prints its message and returns to the top level. It does
-not stop in the debugger. To see how you got there, print the stack:
+| Command | Action |
+|---|---|
+| `bt` | Show the first 30 frames of the selected stack, innermost first |
+| `frame N`, `up`, `down` | Select a frame by number, move to its caller, or move to its callee |
+| `source` | Show the recorded file, character offset and form path of the current definition, if available |
+| `threads`, `thread N` | List native threads or capture a thread at its next poll |
+| `fibers`, `fiber N` | List fibers with their state and carrier, or inspect a suspended fiber |
+| `restarts`, `N` | List the original restarts or invoke one by number |
+| `help`, `?` | Show all commands |
 
-```lisp
-(egcl-thread:print-thread-backtrace (egcl-thread:current-thread))
-```
+The thread and fiber numbers belong to this debugger session. Selecting
+a peer captures up to 200 frames. It can resume while you browse the
+snapshot. Select the thread marked `current` to return to the original
+stack. Restarts always run in the context that entered the debugger.
+The debugger stops waiting after two seconds if a thread cannot reach
+a poll. In Lisp, use `(egcl-thread:print-thread-backtrace thread :timeout 2)`
+to set the same limit.
 
-`*DEBUGGER-HOOK*` and `EGCL-EXT:*INVOKE-DEBUGGER-HOOK*` work as in SBCL.
-EGCL does not yet show frame locals, step through code or restart a
-frame.
+`(declare (optimize (debug 2)))` retains a function's entry arguments
+on the stopped stack. The debugger prints `...` when arguments are
+unavailable, including on remote stacks. A source location can refer to
+a newer definition after redefinition. Lexical locals, source stepping
+and restarting an arbitrary frame are still unsupported.
 
 ### TRACE, STEP and DESCRIBE
 

@@ -667,9 +667,13 @@
                              (write-line (condition-text condition reporter) *error-output*)))
                           ((eq item end) (setf pending nil) (return))
                           ((eq item :quit) (return-from resident-repl nil))
-                          (t (print-resident-results
-                              (handler-bind ((error #'call-debugger-hooks))
-                                (resident-eval s item)))))))))
+                          (t (let ((debugger (and interactive (find-package "EGCL-PORTS")
+                                                  (find-symbol "CALL-WITH-TERMINAL-DEBUGGER" "EGCL-PORTS"))))
+                               (print-resident-results
+                                (if (and debugger (fboundp debugger))
+                                    (funcall debugger (lambda () (resident-eval s item)) #'call-debugger-hooks)
+                                    (handler-bind ((error #'call-debugger-hooks))
+                                      (resident-eval s item)))))))))))
           (error (c)
             (setf pending nil discard-depth nil)
             (write-line (condition-text c reporter) *error-output*)))

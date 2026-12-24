@@ -96,11 +96,54 @@ seen = terminal([("> ", '(list (break "pause") :resumed)\n'),
                  ("> ", ":quit\n")])
 assert "[CONTINUE] Return from BREAK." in seen and "(NIL :RESUMED)" in seen, seen
 assert seen.rstrip().endswith("T\r\nCL-USER>"), seen
+
+# A debugger command is never interpreted as Lisp or a numeric prefix.
+# Keep the stopped stack intact across navigation and rejected commands.
+prompt = "top level: "
+seen = terminal([
+    ("CL-USER> ", '(defun half (x) (declare (optimize (debug 2))) (break "pause") (/ x 2))\n'),
+    ("CL-USER> ", '(half 84)\n'),
+    (prompt, "help\n"), (prompt, "bt\n"), (prompt, "frame 0\n"),
+    (prompt, "up\n"), (prompt, "down\n"), (prompt, "0junk\n"),
+    (prompt, "frame 2000\n"), (prompt, "restarts\n"), (prompt, "0\n"),
+    ("CL-USER> ", '(restart-case (error "oops") (retry () :recovered))\n'),
+    (prompt, "0\n"), ("CL-USER> ", ":quit\n")])
+assert seen.count("(HALF 84)") >= 3 and "Frame 1 |" in seen, seen
+assert "No such frame" in seen and "Unknown command" in seen, seen
+assert "\r\n42\r\n" in seen and "[RETRY]" in seen and ":RECOVERED" in seen, seen
+
+# Snapshot a live peer and a parked fiber. The numbered restart always
+# belongs to the stopping thread, including after a remote selection.
+seen = terminal([
+    ("CL-USER> ", "(defun snooze () (sleep 60))\n"),
+    ("CL-USER> ", """(let ((worker (egcl-thread:make-thread #'snooze :name "observer")))
+      (unwind-protect (progn (sleep 0.1) (break "inspect") :resumed)
+        (egcl-thread:terminate-thread worker)
+        (egcl-thread:join-thread worker :default nil)))\n""".replace("\n ", " ")),
+    (prompt, "threads\n"), (prompt, "thread 1\n"), (prompt, "frame 1\n"),
+    (prompt, "thread 0\n"), (prompt, "0\n"), ("CL-USER> ", ":quit\n")])
+assert "Thread observer" in seen and "(SNOOZE ...)" in seen and ":RESUMED" in seen, seen
+
+seen = terminal([
+    ("CL-USER> ", """(defun parked () (handler-case (egcl-fiber:fiber-sleep 60)
+      (egcl-fiber:fiber-cancelled () 42)))\n""".replace("\n ", " ")),
+    ("CL-USER> ", """(let* ((f (egcl-fiber:make-fiber #'parked :name "sleeper"))
+      (group (egcl-fiber:start-fibers (list f) :carrier-count 1)))
+      (loop until (eq :suspended (egcl-fiber:fiber-state f)) do (egcl-thread:thread-yield))
+      (break "inspect") (egcl-fiber:cancel-fiber f) (egcl-fiber:finish-fibers group))\n""".replace("\n ", " ")),
+    (prompt, "fibers\n"), (prompt, "fiber 0\n"), (prompt, "bt\n"),
+    (prompt, "0\n"), ("CL-USER> ", ":quit\n")])
+assert "Fiber sleeper (SUSPENDED)" in seen and seen.count("(PARKED ...)") >= 2, seen
+assert "\r\n(42)\r\n" in seen, seen
+
 # LISTEN does not wait for another thread blocked reading standard input.
 proc = subprocess.Popen([binary, *flags], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                         stderr=subprocess.PIPE, text=True)
 proc.stdin.write("(let ((th (egcl-thread:make-thread (lambda () (read-line)))))"
-                 " (sleep 0.5) (print (list :listen (listen) (read-char-no-hang)))"
+                 " (sleep 0.5)"
+                 " (handler-case (egcl-thread:print-thread-backtrace th :timeout 0.1)"
+                 "   (error (c) (format t \"~A~%\" c)))"
+                 " (print (list :listen (listen) (read-char-no-hang)))"
                  " (finish-output) (print (egcl-thread:join-thread th)))\n")
 proc.stdin.flush()
 seen = ""
@@ -111,7 +154,8 @@ while ":LISTEN" not in seen and time.time() < end:
 blocked = ":LISTEN" not in seen
 proc.stdin.write("from-thread\n")
 out, err = proc.communicate(timeout=60)
-assert not blocked, ("LISTEN waited for the reading thread", seen + out, err)
+assert not blocked, ("Debugger or LISTEN waited for the reading thread", seen + out, err)
+assert "did not reach a safepoint" in seen + out or "Thread " in seen + out, (seen + out, err)
 assert "(:LISTEN NIL NIL)" in seen + out and '"from-thread"' in out, (seen + out, err)
 
 

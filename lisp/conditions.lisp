@@ -409,6 +409,10 @@
     (when box
       (setf (car box) condition)
       (throw box box)))
+  ;; The terminal REPL binds this after its hooks. Keep standalone
+  ;; units independent of the frame, thread and fiber inspection code.
+  (let ((debugger (%read-cell 'egcl-ext::*terminal-debugger* nil)))
+    (when debugger (funcall debugger condition)))
   (unless (%match condition 'error)
     (%no-debugger condition))
   ;; A failed throw below is itself a runtime error, which may be signalled
@@ -451,7 +455,7 @@
         (handler-case (eq (funcall current) (car (funcall all)))
           (serious-condition () t)))))
 
-;;; There is no full debugger. At a terminal, offer the active restarts.
+;;; Outside the interactive REPL, offer a minimal terminal restart menu.
 ;;; Otherwise, or when none is chosen, signal an error, so that BREAK or
 ;;; INVOKE-DEBUGGER at the REPL returns to the prompt as an error does.
 ;;; Streams are found at run time, so units without them still link.
