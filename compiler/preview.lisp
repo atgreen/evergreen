@@ -34,7 +34,7 @@
 
 (defparameter *preview-features*
   ;; Android keeps :LINUX for the kernel and adds :ANDROID for bionic.
-  (append (list :egcl :common-lisp)
+  (append (list :egcl :common-lisp :package-local-nicknames)
           (if (eq egcl.abi::*target-os* :windows)
               (list :windows :win32) (list :unix :linux))
           (when (eq egcl.abi::*target-os* :android) (list :android))
@@ -258,6 +258,7 @@
             readers)
     (import (intern "%READER-PACKAGE-ERROR" conditions) readers)
     (import (intern "%READ-CELL" packages) conditions)
+    (import (intern "%PACKAGE-PREFIX" packages) streams)
     (import (list (intern "%RANDOM-STATE-WORDS" numbers) (intern "%RESTORE-RANDOM-STATE" numbers)) mop)
     (import (list (intern "%READ-CELL" packages) (intern "%READ-FUNCTION" packages)
                   (intern "%STREAM-TYPE" packages) (intern "%CONDITION-P" conditions)

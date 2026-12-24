@@ -15,10 +15,11 @@
   cl-package keyword-package
   (packages (make-hash-table :test #'equal))
   (names (make-hash-table))
+  (locals (make-hash-table :test #'eq))
   (symbols (make-hash-table))
   (plists (make-hash-table :test #'eq))
   (documentation (make-hash-table :test #'equal))
-  (features '(:egcl :common-lisp :ansi-cl))
+  (features '(:egcl :common-lisp :package-local-nicknames :ansi-cl))
   %evaluator %literal-validator feature-reader %current number-package vector-package hash-package sequence-package condition-package condition-plans stream-package input-package
   pathname-reader
   (pathname-literals (make-hash-table :test #'eq))
@@ -104,7 +105,7 @@
       ;; in the running image, outside the compiler's package helpers.
       #+egcl
       (when (world-resident world)
-        (let ((pkg (find-package name)))
+        (let ((pkg (egcl-prim::library-helper "%GLOBAL-PACKAGE" name)))
           (when pkg
             (let ((canonical (package-name pkg)))
               (setf (gethash pkg (world-names world)) canonical)
@@ -117,6 +118,44 @@
       (if (world-resident world)
           (error 'package-error :package name)
           (error "No target package ~S" name))))
+
+;;; Compiler and FASL references contain global names. Only a source
+;;; designator consults the owner. Never cache that answer globally.
+(defun local-package (w owner name)
+  #+egcl
+  (when (world-resident w)
+    (return-from local-package (egcl-prim::library-helper "%LOCAL-PACKAGE" name owner)))
+  (cdr (assoc name (gethash owner (world-locals w)) :test #'equal)))
+
+(defun source-package (w name)
+  (or (local-package w (if (world-resident w) *package* (world-current w)) name)
+      (registered-package w name)))
+
+(defun local-nickname-bindings (w name pkg nicknames options)
+  ;; Check every option before creating the owner or modifying its aliases.
+  (let ((bindings nil))
+    (dolist (option options)
+      (when (eq (car option) :local-nicknames)
+        (dolist (pair (cdr option))
+          (let* ((key (string (first pair)))
+                 (target (lookup-package w (string (second pair))))
+                 (old (or (cdr (assoc key bindings :test #'equal))
+                          (and pkg (local-package w pkg key)))))
+            (when (or (and old (not (eq old target)))
+                      (member key '("CL" "COMMON-LISP" "KEYWORD") :test #'equal)
+                      (equal key name) (member key nicknames :test #'equal)
+                      (and pkg (eq pkg (registered-package w key))))
+              (error 'package-error :package (or pkg name)))
+            (unless old (push (cons (copy-seq key) target) bindings))))))
+    (nreverse bindings)))
+
+(defun install-local-nicknames (w pkg bindings)
+  (dolist (binding bindings)
+    #+egcl
+    (when (world-resident w)
+      (egcl-ext:add-package-local-nickname (car binding) (cdr binding) pkg))
+    (unless (world-resident w)
+      (push binding (gethash pkg (world-locals w))))))
 
 (defun select-package (world name)
   (setf (world-current world) (lookup-package world name)))
@@ -170,11 +209,12 @@
           (name (error "Unavailable target symbol ~A:~A" package name))
           (t (error "No target package ~S" package)))))
 
-(defun target-symbol (world package name &optional internal)
+(defun target-symbol (world package name &optional internal local)
   (let ((pkg (if package
                  ;; Includes packages a compiled library such as UIOP made
                  ;; directly in the running image (UIOP:DEFINE-PACKAGE).
-                 (or (registered-package world package) (symbol-error world package nil))
+                 (or (if local (source-package world package) (registered-package world package))
+                     (symbol-error world package nil))
                  (world-current world))))
     (multiple-value-bind (symbol status) (find-symbol name pkg)
       ;; INTERN repeats FIND-SYMBOL for an accessible name. Even on a
@@ -358,7 +398,7 @@
           append (loop for entry in (library-row-entries row)
                        collect (library-entry-name entry))))
 
-(defun make-world (&key (features '(:egcl :common-lisp :ansi-cl)) evaluator)
+(defun make-world (&key (features '(:egcl :common-lisp :package-local-nicknames :ansi-cl)) evaluator)
   (let* ((w (%world :features (copy-list features) :%evaluator evaluator
                     ;; Objects with MAKE-LOAD-FORM are rebuilt at load time instead.
                     :%literal-validator (lambda (world value)
@@ -510,7 +550,7 @@
                                "EMBED-FOREIGN-LIBRARY" "EMBEDDED-FOREIGN-LIBRARIES" "EMBEDDED-FOREIGN-LIBRARY-P"
                                "FOREIGN-CALL" "FOREIGN-CALL-BUFFERED"
                                "MAKE-CALLBACK" "CALLBACK-POINTER" "FREE-CALLBACK" "CALLBACK-ERROR"))
-    (define-package w "EGCL-EXT" :exports '("MAP-READTABLE-MACRO-CHARACTERS" "READTABLE-BASE-CHAR-PREFERENCE" "INTERRUPT-CONDITION" "PACKAGE-LOCKED-ERROR" "HASH-TABLE-WEAKNESS" "FUNCALLABLE-STANDARD-CLASS" "FUNCALLABLE-INSTANCE-FUNCTION" "SET-FUNCALLABLE-INSTANCE-FUNCTION" "EXIT" "SAVE-LISP-AND-DIE" "*INIT-HOOKS*" "*GRAY-STREAM-DISPATCH*" "*INVOKE-DEBUGGER-HOOK*" "RAW-COMMAND-LINE-ARGUMENTS" "RUN-PROGRAM" "BRIDGE-REQUEST" "EMBED-FILE" "EMBEDDED-FILE-P" "EMBEDDED-FILES" "EVENTS-START" "EVENTS-STOP" "EVENTS-COUNT" "EVENTS-RESET" "EVENTS-REPORT" "EVENTS-JSON" "EVENTS-SUMMARY" "FLOAT-TRAPS" "SET-FLOAT-TRAPS" "FUNCTION-TIER" "FUNCTION-INVOKE-COUNT" "EXPLAIN-OPTIMIZATION" "GENERIC-METHOD-PROFILE" "GENERIC-RECEIVER-PROFILE" "GENERIC-RECEIVER-PROFILE-COUNT" "GENERIC-RECEIVER-PROFILE-DISTINCT-COUNT" "GETENV" "SETENV" "UNSETENV" "GETCWD" "CHDIR" "DELETE-DIRECTORY"))
+    (define-package w "EGCL-EXT" :exports '("MAP-READTABLE-MACRO-CHARACTERS" "READTABLE-BASE-CHAR-PREFERENCE" "INTERRUPT-CONDITION" "PACKAGE-LOCKED-ERROR" "HASH-TABLE-WEAKNESS" "FUNCALLABLE-STANDARD-CLASS" "FUNCALLABLE-INSTANCE-FUNCTION" "SET-FUNCALLABLE-INSTANCE-FUNCTION" "EXIT" "SAVE-LISP-AND-DIE" "*INIT-HOOKS*" "*GRAY-STREAM-DISPATCH*" "*INVOKE-DEBUGGER-HOOK*" "RAW-COMMAND-LINE-ARGUMENTS" "RUN-PROGRAM" "BRIDGE-REQUEST" "EMBED-FILE" "EMBEDDED-FILE-P" "EMBEDDED-FILES" "EVENTS-START" "EVENTS-STOP" "EVENTS-COUNT" "EVENTS-RESET" "EVENTS-REPORT" "EVENTS-JSON" "EVENTS-SUMMARY" "ADD-PACKAGE-LOCAL-NICKNAME" "REMOVE-PACKAGE-LOCAL-NICKNAME" "PACKAGE-LOCAL-NICKNAMES" "PACKAGE-LOCALLY-NICKNAMED-BY-LIST" "FLOAT-TRAPS" "SET-FLOAT-TRAPS" "FUNCTION-TIER" "FUNCTION-INVOKE-COUNT" "EXPLAIN-OPTIMIZATION" "GENERIC-METHOD-PROFILE" "GENERIC-RECEIVER-PROFILE" "GENERIC-RECEIVER-PROFILE-COUNT" "GENERIC-RECEIVER-PROFILE-DISTINCT-COUNT" "GETENV" "SETENV" "UNSETENV" "GETCWD" "CHDIR" "DELETE-DIRECTORY"))
     (define-package w "EGCL-CLTL2"
                     :exports '("VARIABLE-INFORMATION" "FUNCTION-INFORMATION"
                                "DECLARATION-INFORMATION" "AUGMENT-ENVIRONMENT"

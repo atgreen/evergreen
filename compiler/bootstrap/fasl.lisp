@@ -1328,8 +1328,12 @@
 (defun apply-fasl-effect (s kind name fn installed)
   (let ((w (session-world s)))
     (ecase kind
-      (:package (unless (find-package (string (car name)))
-                  (process-top-level s (cons 'defpackage name) t nil)))
+      (:package
+       (let ((pkg (registered-package w (string (car name)))))
+         (if pkg
+             (install-local-nicknames w pkg
+               (local-nickname-bindings w (string (car name)) pkg nil (cdr name)))
+             (process-top-level s (cons 'defpackage name) t nil))))
       (:declaim (setf (session-root s) (apply-declarations (session-root s) name)))
       (:select (setf *package* (select-package w name)))
       (:execute (funcall fn))

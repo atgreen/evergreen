@@ -3,6 +3,7 @@
 
 (defpackage #:egcl-asdf-probe
   (:use #:cl)
+  (:local-nicknames (#:probe-cl #:cl))
   (:export #:answer))
 (in-package #:egcl-asdf-probe)
 

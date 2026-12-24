@@ -135,10 +135,34 @@ a NIL name and returns NIL on repeat deletion. The host driver limits
 deletion to private packages of the current target world. The supplied
 UIOP DELETE-PACKAGE* uses NUKE-SYMBOL before deletion when requested.
 
+### Package-local nicknames
+
+EGCL advertises `:package-local-nicknames`. A nickname belongs to a
+package and follows the target package through a rename.
+
+```lisp
+(defpackage :report (:use :cl) (:local-nicknames (:paths :uiop)))
+(in-package :report)
+(paths:getcwd)
+```
+
+The reader and FIND-PACKAGE consult the current package first. The
+printer uses an alias for the symbol's home when one is available.
+Compiled references use the global package identity, so loading a FASL
+under a different *PACKAGE* cannot redirect a reference through the
+loader's nicknames. DEFPACKAGE records the alias definitions for replay.
+
+EGCL-EXT exports ADD-PACKAGE-LOCAL-NICKNAME,
+REMOVE-PACKAGE-LOCAL-NICKNAME, PACKAGE-LOCAL-NICKNAMES and
+PACKAGE-LOCALLY-NICKNAMED-BY-LIST. Adding an identical mapping again
+is harmless. Remove a mapping before replacing its target. Deleting a
+package drops both its own aliases and references to it. CL, COMMON-LISP,
+KEYWORD and the owner's own names are reserved.
+
 The bootstrap registry lasts for one entry invocation. Symbol mutation
-lists are processed sequentially. Conflict restarts, package-local nicknames
-and preserving dynamic symbols across independent FASL loads remain
-open. COPY-SYMBOL currently supports the default fresh copy only.
+lists are processed sequentially. Conflict restarts and preserving
+dynamic symbols across independent FASL loads remain open. COPY-SYMBOL
+currently supports the default fresh copy only.
 
 ## Two dependency graphs
 

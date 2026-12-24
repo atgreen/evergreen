@@ -398,3 +398,25 @@ with tempfile.TemporaryDirectory() as tmp:
 """, work)
     assert entries == ["T", ":READY", "T", "(11 22 (10) (20 1 2 3))",
                        "((10 3 4) (20 5 6))"], entries
+
+# FASL references use global identities, even when the loading package
+# gives both the library's full name and its short name other meanings.
+with tempfile.TemporaryDirectory() as tmp:
+    work = Path(tmp)
+    (work / "local.lisp").write_text("""(defpackage :ln-lib (:use) (:export :item))
+(defpackage :ln-client (:use :cl) (:local-nicknames (:n :ln-lib)))
+(in-package :ln-client)
+(defun saved-item () 'n:item)
+""")
+    assert run('(progn (compile-file "local.lisp") :ok)\n', work) == [":OK"]
+    forms = run("""(defpackage :wrong (:use) (:export :item))
+(defpackage :observer (:use :cl) (:local-nicknames (:n :wrong) (:ln-lib :wrong)))
+(in-package :observer)
+(load "local.fasl")
+(in-package :cl-user)
+(eq (ln-client::saved-item) 'ln-lib:item)
+(egcl-ext:remove-package-local-nickname :n :ln-client)
+(load "local.fasl")
+(let ((*package* (find-package :ln-client))) (eq (read-from-string "n:item") 'ln-lib:item))
+""", work)
+    assert forms[-4:] == ["T", "T", "T", "T"], forms

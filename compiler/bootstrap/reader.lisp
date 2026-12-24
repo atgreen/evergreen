@@ -287,7 +287,7 @@
                       (and (= 2 (length colons)) (= (first colons) (1+ (second colons)))))
                   (or (< (1+ (first colons)) (length s)) name-escaped))
              (target-symbol w (subseq s 0 (car (last colons)))
-                            (subseq s (1+ (first colons))) (cdr colons)))
+                            (subseq s (1+ (first colons))) (cdr colons) t))
             (t (error "Invalid package marker in ~A" s))))))
 
 (defun lower-backquote (w x)

@@ -385,7 +385,7 @@
         (error 'file-error :pathname (pathname directory)))))
 
 (defstruct (%package (:constructor %new (canonical aliases uses index shadows)) (:copier nil))
-  canonical aliases uses index shadows users present-snapshot)
+  canonical aliases uses index shadows users present-snapshot locals local-users)
 
 (defstruct (%registry (:constructor %new-registry (names home-index packages docs pending)) (:copier nil))
   names home-index packages docs pending macro-query standard-macros adopted-keyword-p
@@ -538,9 +538,31 @@
 
 (defun %packagep (x) (%package-p x))
 
+(defun %global-package (name)
+  (values (gethash name (%registry-names *registry*))))
+
+(defun %local-package (name owner)
+  (when (%package-p owner)
+    (cdr (assoc name (%package-locals owner) :test #'equal))))
+
 (defun %find-package (designator)
   (if (%package-p designator) designator
-      (let ((pkg (gethash (string designator) (%registry-names *registry*)))) pkg)))
+      (let ((name (string designator)))
+        ;; The initial *PACKAGE* itself is looked up before its first binding.
+        (or (%local-package name (%read-cell '*package* nil))
+            (%global-package name)))))
+
+(defun %package-prefix (home)
+  ;; Prefer a local spelling. If the current package shadows the
+  ;; canonical name, try a global nickname that still denotes HOME.
+  (dolist (pair (%package-locals *package*))
+    (when (eq home (cdr pair)) (return-from %package-prefix (car pair))))
+  (let ((name (%package-canonical home)))
+    (unless (%local-package name *package*) (return-from %package-prefix name))
+    (dolist (alias (%package-aliases home))
+      (when (eq home (find-package alias)) (return-from %package-prefix alias)))
+    (when *print-readably* (error 'print-not-readable :object home))
+    name))
 
 (defun %resolve (designator)
   (let ((pkg (find-package designator)))
@@ -1007,6 +1029,49 @@
         (setf tail (cdr tail))))
     (cdr head)))
 
+;;; Publish new list spines so readers may finish with an old snapshot.
+;;; Several names can lead to the same target, with a single reverse edge.
+(defun %package-local-nicknames (designator)
+  (let ((result nil))
+    (dolist (pair (%package-locals (%resolve designator)))
+      (push (cons (%copy-name (car pair)) (cdr pair)) result))
+    (nreverse result)))
+
+(defun %package-locally-nicknamed-by-list (designator)
+  (copy-list (%package-local-users (%resolve designator))))
+
+(defun %add-package-local-nickname (nickname target &optional (owner *package*))
+  (%call-with-registry-lock
+   (lambda ()
+     (let* ((pkg (%resolve owner)) (other (%resolve target))
+            (key (string nickname)) (old (%local-package key pkg)))
+       (cond ((eq old other) pkg)
+             ((or old (member key '("CL" "COMMON-LISP" "KEYWORD") :test #'equal)
+                  (eq pkg (%global-package key)))
+              (%conflict pkg))
+             (t
+              (let ((global (%global-package key)))
+                (when (and global (not (eq global other)))
+                  (warn "Local nickname ~A in ~A hides a global package" key (package-name pkg))))
+              (unless (member pkg (%package-local-users other))
+                (push pkg (%package-local-users other)))
+              (push (cons (%copy-name key) other) (%package-locals pkg))
+              pkg))))))
+
+(defun %unlink-local (pkg pair)
+  (let ((other (cdr pair)) (remaining (%without pair (%package-locals pkg))))
+    (setf (%package-locals pkg) remaining)
+    (unless (rassoc other remaining)
+      (setf (%package-local-users other) (%without pkg (%package-local-users other))))
+    t))
+
+(defun %remove-package-local-nickname (nickname &optional (owner *package*))
+  (%call-with-registry-lock
+   (lambda ()
+     (let* ((pkg (%resolve owner))
+            (pair (assoc (string nickname) (%package-locals pkg) :test #'equal)))
+       (and pair (%unlink-local pkg pair))))))
+
 (defun %unuse-package (names &optional (designator *package*))
   (if (%thread-op 24)
       (%unuse-package-locked names designator)
@@ -1216,6 +1281,10 @@
     (when (or (%package-users pkg) (eq pkg (find-package "COMMON-LISP"))
               (eq pkg (find-package "KEYWORD")))
       (%conflict pkg))
+    (dolist (pair (%package-locals pkg)) (%unlink-local pkg pair))
+    (dolist (user (%package-local-users pkg))
+      (dolist (pair (%package-locals user))
+        (when (eq pkg (cdr pair)) (%unlink-local user pair))))
     (let ((items (%table-values entries)))
       (unuse-package (%package-uses pkg) pkg)
       ;; Removing an import never detaches the symbol from its actual home.
@@ -1266,10 +1335,13 @@
       (remhash canonical pending))
     pkg))
 
-(defun %publish-package (name)
-  (if (%thread-op 24)
-      (%publish-package-locked name)
-      (%publish-package-unlocked name)))
+(defun %publish-package (name &optional locals)
+  (let ((pkg (if (%thread-op 24)
+                 (%publish-package-locked name)
+                 (%publish-package-unlocked name))))
+    (dolist (pair locals)
+      (%add-package-local-nickname (first pair) (%global-package (second pair)) pkg))
+    pkg))
 
 (defun %publish-package-locked (name)
   (%call-with-registry-lock (lambda () (%publish-package-unlocked name))))
@@ -1278,7 +1350,7 @@
   (let ((row (gethash name (%registry-pending *registry*))))
     (if row
         (%make-package name :nicknames (second row) :use (third row))
-        (%resolve name))))
+        (or (%global-package name) (error 'package-error :package name)))))
 
 (defun %rename-package (designator new-name &optional nicknames)
   (if (%thread-op 24)
@@ -1301,7 +1373,7 @@
     ;; registration. A package may reuse its own name as a nickname.
     (loop for x in (cons canonical nicknames) do
       (let* ((key (concatenate 'string (string x))) (owner (gethash key names)))
-        (when (and owner (not (eq owner pkg))) (%conflict pkg))
+        (when (or (%local-package key pkg) (and owner (not (eq owner pkg)))) (%conflict pkg))
         (unless (or (equal key canonical) (member key aliases :test #'equal))
           (push key aliases))))
     ;; USE-PACKAGE validates all inherited names before installing any
