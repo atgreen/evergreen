@@ -1,0 +1,53 @@
+# Changelog
+
+## 0.1.0 (unreleased)
+
+This is the first release of the rewritten Evergreen Common Lisp. The
+compiler is written in Lisp and the runtime in Rust. One executable
+contains the compiler, REPL, ASDF and UIOP.
+
+### Upgrading from 0.0.11
+
+The executable and Linux package are still named `egcl`. Keep a separate
+installation if you need the [legacy implementation](https://github.com/atgreen/evergreen/tree/legacy).
+Recompile Lisp systems from source and rebuild saved images and standalone
+applications. Check any implementation-specific code against the
+[manual](docs/manual.md) before switching.
+
+### Highlights
+
+- EGCL compiles directly to native code. On Linux x86-64, the T1 compiler
+  handles new code and T2 specializes hot functions using runtime profiles.
+  A failed assumption transfers execution back to T1. Use `disassemble`
+  and `egcl-ext:explain-optimization` to inspect the result.
+- The x86-64 Linux release build precompiles the compiler, REPL and
+  bundled libraries with T2. SBCL is only needed for the initial bootstrap.
+- Native threads run in parallel on a shared heap. Timber is the default
+  moving, generational collector. Grove adds experimental concurrent marking.
+- Save applications with `egcl-ext:save-lisp-and-die` and embed files and
+  shared libraries in the executable. Declare files and filtered directory
+  trees in ASDF with [egcl-embed-asdf](lib/egcl-embed/README.md).
+- Ordinary strings support Unicode. `base-string` stores one byte per
+  Latin-1 character. The [readtable preference](docs/representation.md)
+  controls how the reader handles string literals.
+- Library interfaces include the metaobject protocol, Gray streams,
+  sockets, foreign calls, CLtL2 environments and code walking.
+- Build a signed NativeActivity APK with [egcl-apk-asdf](lib/egcl-apk/README.md)
+  and the external API 4 Android runtime.
+
+### Compatibility and testing
+
+- On Linux x86-64 the default configuration passed 21,950 of 21,954
+  ANSI tests. Four disputed cases concern the index visible to `finally`
+  after an arithmetic `loop`. EGCL retains the exhausted index for
+  compatibility with existing libraries. Setting `egcl-ext:*loop-final-index*`
+  to `:last` before macroexpansion passed all 21,954 tests. See the
+  [results and reproduction commands](docs/ansi.md).
+- Linux x86-64 is the self-hosting target. The Linux AArch64, ppc64le
+  and s390x builds are tested under QEMU. AArch64 and ppc64le use T1.
+  See [Linux packages](packaging/linux/README.md).
+- Use trusted source, FASLs and images.
+
+## Earlier releases
+
+See the [legacy changelog through 0.0.11](https://github.com/atgreen/evergreen/blob/v0.0.11/CHANGELOG.md).

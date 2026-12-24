@@ -28,7 +28,7 @@ Exception. It is built with AI assistance, and comes with no warranty.
 > [Authorship & governance](#authorship--governance).
 
 [Getting EGCL](#getting-egcl) · [Using EGCL](#using-egcl) ·
-[Manual](docs/manual.md) · [Report a bug](https://github.com/atgreen/evergreen/issues)
+[Manual](docs/manual.md) · [Changelog](CHANGELOG.md) · [Report a bug](https://github.com/atgreen/evergreen/issues)
 
 The `main` branch develops EGCL 0.1.0. The previous implementation is on
 [`legacy`](https://github.com/atgreen/evergreen/tree/legacy), and its last
@@ -38,7 +38,10 @@ the history that led to the change.
 
 ## Getting EGCL
 
-There is no 0.1.0 release yet. Build it from source on x86-64 Linux.
+For binary RPMs, DEBs, source RPMs and checksums, see
+[Linux packages](packaging/linux/README.md). To build from source on x86-64 Linux,
+follow the steps below.
+
 Install Git, GNU Make, Bash, a C compiler and linker, Rust 2024 with
 Cargo, and SBCL for the first bootstrap. The build runs Cargo offline,
 so fetch the locked dependencies first:
@@ -151,6 +154,9 @@ read the same images and FASLs. See [Timber and Grove](docs/concurrent-gc.md).
 The Ironclad port uses EGCL-EXT block operations for AES, GHASH, SHA-2
 and Keccak. Its AES uses secret-dependent table lookups. Do not use it
 where timing or cache side channels matter.
+
+Build signed Android applications with [egcl-apk-asdf](lib/egcl-apk/README.md)
+and the separate NativeActivity runtime.
 
 ## Platforms
 

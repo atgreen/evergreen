@@ -34,8 +34,7 @@ fi
 bin=target/$triple/release/egcl
 [[ -f $bin ]] || { echo "Build $bin with compiler/bootstrap/build-cross.sh $target first." >&2; exit 2; }
 [[ $(tail -c 8 "$bin") == EGCLREP1 ]] || { echo "$bin has no bundled REPL image." >&2; exit 2; }
-base=$(awk -F'"' '/^version = / {print $2; exit}' Cargo.toml)
-version="$base~test.$(git log -1 --format=%ct).g$(git rev-parse --short=12 HEAD)"
+source packaging/linux/version.sh
 out=$PWD/target/packages
 mkdir -p "$out"
 tmp=$(mktemp -d "$out/.stage.XXXXXXXX")
@@ -71,9 +70,9 @@ Priority: optional
 Maintainer: Anthony Green <green@moxielogic.com>
 Homepage: https://github.com/atgreen/evergreen
 Depends: libc6 (>= ${glibc#GLIBC_}), libgcc-s1
-Description: Evergreen Common Lisp development preview
+Description: Evergreen Common Lisp
  Native Common Lisp compiler and REPL with ASDF and UIOP bundled.
- This test build is intended for use with trusted code.
+ This build is intended for use with trusted code.
 EOF
     debfile=$out/egcl_${version}-1_${deb_arch}.deb
     if command -v dpkg-deb >/dev/null; then
@@ -158,9 +157,9 @@ Maintainer: Anthony Green <green@moxielogic.com>
 Homepage: https://github.com/atgreen/evergreen
 Depends: qemu-user | qemu-user-static
 Description: Evergreen Common Lisp for $name, run under QEMU
- The $name build of the Evergreen Common Lisp development preview,
+ The $name build of the Evergreen Common Lisp,
  with ASDF and UIOP bundled. The egcl-$name command runs it under QEMU
- user-mode emulation. This test build is intended for trusted code.
+ user-mode emulation. This build is intended for trusted code.
 CONTROL
 tdebfile=$out/egcl-target-${name}_${version}-1_amd64.deb
 if command -v dpkg-deb >/dev/null; then

@@ -22,9 +22,9 @@ Source0: stage.tar
 Requires: (/usr/bin/qemu-@ARCH@ or /usr/bin/qemu-@ARCH@-static)
 
 %description
-The @TARGET@ build of the Evergreen Common Lisp development preview,
+The @TARGET@ build of the Evergreen Common Lisp,
 with ASDF and UIOP bundled. The egcl-@TARGET@ command runs it on this
-host under QEMU user-mode emulation, @LIBRARIES@. This test build is
+host under QEMU user-mode emulation, @LIBRARIES@. This build is
 intended for use with trusted code.
 
 %install

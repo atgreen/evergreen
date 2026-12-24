@@ -72,7 +72,7 @@ const PREVIEW: &str = concat!(
     include_str!("../../../../lisp/case.lisp"),
     include_str!("../../../../compiler/preview.lisp")
 );
-const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler preview
+const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler
 Usage: egcl [--repl [IMAGE [CORE]]] [--noinform] [--no-init] [--no-sysinit] [--no-userinit]
             [--sysinit FILE] [--userinit FILE]
        egcl [--no-init] {--load FILE | --eval FORM} ...
@@ -1685,7 +1685,7 @@ pub(super) fn run() -> Completion {
             }
             "--version" => {
                 println!(
-                    "Evergreen Common Lisp {} (R1 preview)",
+                    "Evergreen Common Lisp {}",
                     env!("CARGO_PKG_VERSION")
                 );
                 return Ok(None);

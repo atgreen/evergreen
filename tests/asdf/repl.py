@@ -93,7 +93,7 @@ with tempfile.TemporaryDirectory() as directory:
                              text=True, capture_output=True, check=True, timeout=10)
     manifest = tomllib.loads((here.parents[1] / "Cargo.toml").read_text())
     expected = manifest["workspace"]["package"]["version"]
-    assert version.stdout.split()[:4] == ["Evergreen", "Common", "Lisp", expected], version
+    assert version.stdout.strip() == f"Evergreen Common Lisp {expected}", version
     for flags in ([], ["--repl"]):
         result = subprocess.run([standalone, *flags], cwd=work, env=env, text=True,
                                 input="(lisp-implementation-version)\n(asdf:asdf-version)\n", capture_output=True,

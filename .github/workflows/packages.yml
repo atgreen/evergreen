@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-name: Linux test packages
+name: Linux packages
 on:
   pull_request:
     branches: [main]
@@ -12,6 +12,7 @@ on:
       - .github/workflows/packages.yml
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:

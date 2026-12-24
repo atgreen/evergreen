@@ -1,10 +1,18 @@
-# Linux test packages
+# Linux packages
 
 Download the **egcl-linux-x86_64** artifact from a successful
-[Linux test packages run](https://github.com/atgreen/evergreen/actions/workflows/packages.yml).
+[Linux packages run](https://github.com/atgreen/evergreen/actions/workflows/packages.yml).
 Choose a trusted revision and unzip the artifact in a fresh directory.
-These unsigned previews expire after 30 days. The filename includes the
-source commit. The checksum file verifies the download, not its origin.
+The unsigned artifacts expire after 30 days. A checksum detects a damaged
+download. It does not authenticate the publisher.
+
+A push of a version tag matching the workspace version, such as `v0.1.0`,
+builds release packages. The x86-64 artifact contains
+`egcl_0.1.0-1_amd64.deb`, `egcl-0.1.0-1.x86_64.rpm`,
+`egcl-0.1.0-1.src.rpm` and `SHA256SUMS`. The workflow rejects mismatched
+tags. Branch and pull request builds include `~test`, a timestamp and
+the commit in the package version. The workflow uploads artifacts to
+the run. Publishing a GitHub release is a separate operation.
 
 Run `sha256sum -c SHA256SUMS`, then install one package for your distribution.
 
