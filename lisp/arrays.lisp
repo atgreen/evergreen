@@ -265,17 +265,27 @@
       (%md-index array (if supplied (cons i more) nil))
       (progn (%require (and supplied (null more))) i)))
 
+;; For a vector with one subscript, AREF already checks the index and
+;; the stored bit. Other ranks need the row-major index calculation.
 (defun %bit (array &optional (i nil supplied) &rest more)
-  (aref (%bit-storage array) (%bit-index array i supplied more)))
+  (if (and supplied (null more) (bit-vector-p array))
+      (aref array i)
+      (aref (%bit-storage array) (%bit-index array i supplied more))))
 
 (defun %sbit (array &optional (i nil supplied) &rest more)
-  (aref (%simple-bit-storage array) (%bit-index array i supplied more)))
+  (if (and supplied (null more) (simple-bit-vector-p array))
+      (aref array i)
+      (aref (%simple-bit-storage array) (%bit-index array i supplied more))))
 
 (defun %set-bit (value array &optional (i nil supplied) &rest more)
-  (setf (aref (%bit-storage array) (%bit-index array i supplied more)) value))
+  (if (and supplied (null more) (bit-vector-p array))
+      (setf (aref array i) value)
+      (setf (aref (%bit-storage array) (%bit-index array i supplied more)) value)))
 
 (defun %set-sbit (value array &optional (i nil supplied) &rest more)
-  (setf (aref (%simple-bit-storage array) (%bit-index array i supplied more)) value))
+  (if (and supplied (null more) (simple-bit-vector-p array))
+      (setf (aref array i) value)
+      (setf (aref (%simple-bit-storage array) (%bit-index array i supplied more)) value)))
 
 (defun %matching-bit-storage (array model)
   (let ((storage (%bit-storage array)))
