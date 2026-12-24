@@ -31,7 +31,7 @@
       #-egcl (error message)))
 
 (defun whitespace (c)
-  (member c '(#\Space #\Tab #\Newline #\Return #\Page)))
+  (case c ((#\Space #\Tab #\Newline #\Return #\Page) t)))
 
 (defun skip-block-comment (stream)
   ;; The opening pair has been consumed. Delimiters never overlap,
@@ -51,8 +51,8 @@
   (and c (or (reader-terminator-p w c) c)))
 
 (defun token-terminator-p (syntax)
-  (or (eq syntax t)
-      (and (characterp syntax) (or (whitespace syntax) (find syntax "()'\";`,")))))
+  (or (eq syntax t) (whitespace syntax)
+      (case syntax ((#\( #\) #\' #\" #\; #\` #\,) t))))
 
 (defun next-char (w stream)
   (loop for c = (peek-char nil stream nil nil)
@@ -146,15 +146,22 @@
         (loop while (>= (compare-limbs a b) 0) do (double-limbs b) (incf exp))
         (loop while (and (> exp (- 1 bias)) (< (compare-limbs a b) 0))
               do (double-limbs a) (decf exp))
-        (dotimes (i precision)
-          (setf bits (+ bits bits))
-          (when (>= (compare-limbs a b) 0)
-            (subtract-limbs a b)
-            (incf bits))
-          (double-limbs a))
-        (let ((half (compare-limbs a b)))
-          (when (or (plusp half) (and (zerop half) (or sticky (oddp bits))))
-            (incf bits)))
+        (block significand
+          (dotimes (i precision)
+            (setf bits (+ bits bits))
+            (let ((delta (compare-limbs a b)))
+              ;; If the next bit consumes the remainder exactly, all
+              ;; remaining bits are zero and there is no rounding step.
+              (when (zerop delta)
+                (setf bits (ash (1+ bits) (- precision i 1)))
+                (return-from significand))
+              (when (plusp delta)
+                (subtract-limbs a b)
+                (incf bits)))
+            (double-limbs a))
+          (let ((half (compare-limbs a b)))
+            (when (or (plusp half) (and (zerop half) (or sticky (oddp bits))))
+              (incf bits))))
         (when (= bits (+ hidden hidden)) (incf exp) (setf bits hidden))
         (when (> exp bias) (error "Floating-point literal overflow"))))
     (let ((field (if (< bits hidden) 0 (+ bias exp)))

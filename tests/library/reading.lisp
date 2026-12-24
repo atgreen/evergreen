@@ -31,3 +31,8 @@
 (let ((v (make-array 3 :fill-pointer 2 :initial-contents '(9 8 7)))) v)
 (let ((v (vector nil))) (setf (aref v 0) v) (write-to-string v :circle t))
 (read-from-string "#*010 rest" t nil :preserve-whitespace t)
+;; Exact expansions can finish early. At and beyond a halfway point
+;; the reader must still round once to the requested precision.
+(mapcar (lambda (text) (multiple-value-list (integer-decode-float (read-from-string text))))
+        '("1.5" "-0.125d0" "32.0" "1.000000059604644775390625" "1.000000059604644775390626"
+          "1.00000011920928955078125" "1.0000000000000002220446049250313080847263336181640625d0"))
