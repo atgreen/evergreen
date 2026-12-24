@@ -161,7 +161,8 @@ impl Window {
 
 // Return 0 to stay, 1 for a pending transfer or a prevalidated landing.
 // The generated caller jumps only after returning from this Rust frame.
-pub(super) unsafe extern "C" fn checkpoint(exec: *mut Execution, fp: usize, pc: usize) -> usize {
+lisp_entry! {
+pub(super) unsafe fn checkpoint(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     if fp & 1 != 0 {
         // Odd values encode a profile counter, never a walkable frame.
         let state = unsafe { &mut *exec };
@@ -228,6 +229,7 @@ pub(super) unsafe extern "C" fn checkpoint(exec: *mut Execution, fp: usize, pc: 
         packet_depth,
     });
     next.landing
+}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

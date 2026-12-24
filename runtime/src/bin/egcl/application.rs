@@ -5,10 +5,10 @@
 use super::*;
 use egcl_runtime::code::LiveCallee;
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     hash::{DefaultHasher, Hasher},
     io::{self, Seek, SeekFrom},
-    os::unix::fs::OpenOptionsExt,
+
     path::Path,
     sync::{
         Arc,
@@ -327,7 +327,7 @@ impl Background {
             Ok("lazy") | Err(std::env::VarError::NotPresent) => true,
             _ => return Err("EGCL_WORKER_START must be eager or lazy".into()),
         };
-        let mut file = File::open("/proc/self/exe").map_err(|e| e.to_string())?;
+        let mut file = egcl_runtime::executable_file().map_err(|e| e.to_string())?;
         let (offset, true) = Window::application_footer(&mut file)
             .map_err(|e| e.to_string())?
             .ok_or("background T2 requires an embedded REPL")?
@@ -1340,15 +1340,12 @@ pub(super) fn save(
     if destination.file_name().is_none() || destination == temp {
         return Err("invalid destination".into());
     }
-    let mut out = OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(if executable { 0o700 } else { 0o600 })
+    let mut out = private_output(executable)
         .open(&temp)
         .map_err(|e| e.to_string())?;
     let result = (|| -> io::Result<()> {
         let offset = if executable {
-            let mut runtime = File::open("/proc/self/exe")?;
+            let mut runtime = egcl_runtime::executable_file()?;
             let len =
                 Window::application_offset(&mut runtime)?.unwrap_or(runtime.metadata()?.len());
             runtime.rewind()?;

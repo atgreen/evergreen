@@ -39,8 +39,9 @@ the history that led to the change.
 ## Getting EGCL
 
 For binary RPMs, DEBs, source RPMs and checksums, see
-[Linux packages](packaging/linux/README.md). To build from source on x86-64 Linux,
-follow the steps below.
+[Linux packages](packaging/linux/README.md). The
+[Windows x64 preview](packaging/windows/README.md) uses a per-user installer.
+To build from source on x86-64 Linux, follow the steps below.
 
 Install Git, GNU Make, Bash, a C compiler and linker, Rust 2024 with
 Cargo, and SBCL for the first bootstrap. The build runs Cargo offline,

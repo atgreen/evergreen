@@ -10,11 +10,23 @@ use egcl_runtime::{
 use std::{
     env, fs,
     io::{Read, Write},
-    os::unix::fs::OpenOptionsExt,
     path::PathBuf,
     process::{self, Child, ChildStdin, Command, Stdio},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+fn private_output(executable: bool) -> fs::OpenOptions {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(if executable { 0o700 } else { 0o600 });
+    }
+    #[cfg(windows)]
+    let _ = executable;
+    options
+}
 
 macro_rules! compiler {
     ($($path:literal),+) => {
@@ -146,6 +158,11 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
     if cfg!(target_arch = "powerpc64") {
         program.extend_from_slice(include_bytes!("../../../../compiler/template-ppc64le.lisp"));
         program.push(b'\n');
+    }
+    if cfg!(windows) || (save && env::var("EGCL_COLD_OS").as_deref() == Ok("windows")) {
+        program.extend_from_slice(
+            b"(setf egcl.abi::*target-os* :windows egcl.abi::*object-target* egcl.abi::+windows-x64+)\n",
+        );
     }
     if cfg!(target_os = "android") {
         program.extend_from_slice(b"(setf egcl.abi::*target-os* :android)\n");
@@ -384,10 +401,7 @@ fn spawn_compiler(
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     let path = env::temp_dir().join(format!("egcl-xc-{}-{nanos}.lisp", process::id()));
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
+    private_output(false)
         .open(&path)
         .map_err(|e| format!("cannot create cross-compiler program: {e}"))?;
     let file = TempProgram(path);
@@ -1085,7 +1099,7 @@ fn execute(
         if let Some(worker) = app.worker.take() {
             return worker.run(w, &names);
         }
-        if cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        if cfg!(all(any(target_os = "linux", windows), target_arch = "x86_64"))
             && app.repl
             && mode.is_none()
             && !full_profile
@@ -1573,6 +1587,9 @@ fn run_cold(w: &Window, result: &[usize], operands: &[String], trace: bool) -> R
 #[path = "repl.rs"]
 mod repl;
 
+#[cfg(windows)]
+use egcl_runtime::code::process_cpu_ns;
+#[cfg(unix)]
 fn process_cpu_ns() -> u64 {
     unsafe extern "C" {
         fn clock_gettime(clock: i32, out: *mut [i64; 2]) -> i32;
@@ -1613,7 +1630,7 @@ fn without_startup_options(bundled: bool) -> Result<Vec<String>, String> {
 }
 
 pub(super) fn run() -> Completion {
-    let mut runtime = std::fs::File::open("/proc/self/exe").map_err(|e| e.to_string())?;
+    let mut runtime = egcl_runtime::executable_file().map_err(|e| e.to_string())?;
     let image = Window::application_footer(&mut runtime).map_err(|e| e.to_string())?;
     if let Some((offset, false)) = image {
         return application::start(runtime, offset, false);

@@ -1519,7 +1519,7 @@ fn packed_arguments() {
 
 #[test]
 fn sequential_aux_bindings() {
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/aux.lisp");
+    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/preview/aux-bindings.lisp");
     for tier in ["T1", "T2"] {
         run(
             &["--tier", tier, "--script", script],

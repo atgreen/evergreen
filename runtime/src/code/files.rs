@@ -233,17 +233,22 @@ mod tests {
     #[test]
     fn open_files_prevent_core_dump_and_old_handles_stay_closed() {
         let mut w = Window::reserve(1).unwrap();
-        let first = w.inputs.open("/dev/null".into()).unwrap();
-        let mut sink = File::options().write(true).open("/dev/null").unwrap();
+        // The input must support file metadata, which Windows device
+        // handles need not provide. Use a regular file on both platforms.
+        let path = std::env::temp_dir().join(format!("egcl-dump-{}", std::process::id()));
+        let mut sink = File::create_new(&path).unwrap();
+        let first = w.inputs.open(path.to_str().unwrap().into()).unwrap();
         assert_eq!(
             w.dump_window(&mut sink, &[]).unwrap_err(),
             "cannot dump a window with open files"
         );
         assert_eq!(w.inputs.access(10, &[first]), Some(first));
-        let second = w.inputs.open("/dev/null".into()).unwrap();
+        let second = w.inputs.open(path.to_str().unwrap().into()).unwrap();
         assert_ne!(first, second);
         assert_eq!(w.inputs.access(8, &[first]), None);
         assert_eq!(w.inputs.access(10, &[second]), Some(second));
         assert!(w.inputs.empty());
+        drop(sink);
+        std::fs::remove_file(path).unwrap();
     }
 }

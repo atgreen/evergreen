@@ -236,7 +236,9 @@ at the bottom. The existing backedge and exit shuffles still apply."
            (cond (save (egcl.abi::emit-capture c) (resume id 1))
                  (dst (move-one dst '(:reg 0)) (resume id 1))
                  (t (leave-body #xf8)))))
-      (emit #x55 #x48 #x89 #xe5 #x48 #x81 #xec) (word32 frame)
+      (emit #x55 #x48 #x89 #xe5)
+      (egcl.abi::emit-stack-probes c frame)
+      (emit #x48 #x81 #xec) (word32 frame)
       (if minimum
           (egcl.abi::emit-ranged-entry c minimum (1- arity) homes argument-registers
                                        (lambda (h r) (memory #x89 r h)) entry-arity rest-p transfer)

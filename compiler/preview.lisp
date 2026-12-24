@@ -34,7 +34,9 @@
 
 (defparameter *preview-features*
   ;; Android keeps :LINUX for the kernel and adds :ANDROID for bionic.
-  (append (list :egcl :common-lisp :unix :linux)
+  (append (list :egcl :common-lisp)
+          (if (eq egcl.abi::*target-os* :windows)
+              (list :windows :win32) (list :unix :linux))
           (when (eq egcl.abi::*target-os* :android) (list :android))
           (list egcl.abi::*target-feature* :64-bit egcl.abi::*target-byte-order*)))
 

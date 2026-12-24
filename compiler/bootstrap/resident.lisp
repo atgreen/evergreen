@@ -557,7 +557,9 @@
 (defun load-init-files (reporter)
   (multiple-value-bind (noinform sysinit userinit) (startup-options)
     (declare (ignore noinform))
-    (when sysinit
+    ;; On Windows /etc would refer to the current drive, which can change
+    ;; with the launch directory. Only load a named system file there.
+    (when (and sysinit #+windows (not (eq sysinit :default)))
       (load-init-file (if (eq sysinit :default) "/etc/egclrc" sysinit)
                       (not (eq sysinit :default)) reporter))
     (when userinit

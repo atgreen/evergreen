@@ -1502,7 +1502,7 @@
     (when dispatch (%thread-op 36 dispatch))))
 
 (defun %user-homedir-pathname (&optional host)
-  (%home-path (%getenv "HOME") host))
+  (%home-path (or #+windows (%getenv "USERPROFILE") (%getenv "HOME")) host))
 
 ;;; Gray streams live in user code loaded into the image. It installs a
 ;;; dispatcher taking an operation keyword, the stream and arguments.

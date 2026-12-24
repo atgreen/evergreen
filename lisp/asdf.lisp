@@ -3167,6 +3167,15 @@ given DEFAULTS-PATHNAME as a base pathname."
   (defun directorize-pathname-host-device (pathname)
     "Given a PATHNAME, return a pathname that has representations of its HOST and DEVICE components
 added to its DIRECTORY component. This is useful for output translations."
+    ;; EGCL represents the drive as the first absolute directory component.
+    ;; A colon is illegal when that component moves into an ASDF cache.
+    #+(and egcl windows)
+    (let* ((parts (pathname-directory pathname)) (drive (second parts)))
+      (when (and (eq (first parts) :absolute) (stringp drive)
+                 (= 2 (length drive)) (eql #\: (char drive 1)))
+        (return-from directorize-pathname-host-device
+          (make-pathname :defaults pathname
+                         :directory (list* :absolute (subseq drive 0 1) (cddr parts))))))
     (os-cond
      ((os-unix-p)
       (when (physical-pathname-p pathname)

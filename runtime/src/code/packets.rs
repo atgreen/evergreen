@@ -192,7 +192,8 @@ impl Packet {
 // The native adapter exclusively owns the heap and packet stack. Publish
 // the generated allocation cursor before validating newly allocated cells.
 // No Lisp collection occurs until the caller has stored the next cursor.
-pub(super) unsafe extern "C" fn extend_values(exec: *mut Execution, cursor: usize) -> usize {
+lisp_entry! {
+pub(super) unsafe fn extend_values(exec: *mut Execution, cursor: usize) -> usize {
     let exec = unsafe { &mut *exec };
     let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
     let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };
@@ -208,13 +209,15 @@ pub(super) unsafe extern "C" fn extend_values(exec: *mut Execution, cursor: usiz
         }
     }
 }
+}
 
+lisp_entry! {
 /// EXTEND_VALUES while threads run, without the heap lock. The packet is
 /// this thread's own, and the conses it reads are found by the heap's
 /// fixed bounds (`ConsSpace::fields_unlocked`). Every cons this thread
 /// can reach lies in a grant below the shared cursor, so nothing needs
 /// publishing.
-pub(super) unsafe extern "C" fn extend_values_unlocked(exec: *mut Execution, cursor: usize) -> usize {
+pub(super) unsafe fn extend_values_unlocked(exec: *mut Execution, cursor: usize) -> usize {
     let exec = unsafe { &mut *exec };
     let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
     let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
@@ -229,11 +232,13 @@ pub(super) unsafe extern "C" fn extend_values_unlocked(exec: *mut Execution, cur
         }
     }
 }
+}
 
 // Entry spills six registers and passes the caller overflow base. Read
 // only supplied words. No collection or nested Lisp call is possible
 // until the packet owns all surplus arguments.
-pub(super) unsafe extern "C" fn save_rest(
+lisp_entry! {
+pub(super) unsafe fn save_rest(
     exec: *mut Execution,
     registers: *const usize,
     overflow: *const usize,
@@ -281,6 +286,7 @@ pub(super) unsafe extern "C" fn save_rest(
     }
     0
 }
+}
 
 // SysV x86-64 returns the pair in RAX and RDX, AAPCS64 in X0 and X1.
 // Both must be valid roots, including when the last item is NIL.
@@ -293,7 +299,8 @@ pub(super) struct Popped {
 // The native adapter grants exclusive access to this execution and its
 // packet storage. The caller owns a top packet, publishes both returned
 // words before any poll and releases the packet only at loop exit.
-pub(super) unsafe extern "C" fn pop_value(exec: *mut Execution) -> Popped {
+lisp_entry! {
+pub(super) unsafe fn pop_value(exec: *mut Execution) -> Popped {
     let exec = unsafe { &mut *exec };
     let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
     let slot = &mut packets.slots[packets.depth - 1];
@@ -317,6 +324,7 @@ pub(super) unsafe extern "C" fn pop_value(exec: *mut Execution) -> Popped {
         slot.tail[n - 4]
     };
     Popped { item, present: 0 } // tagged fixnum zero is true
+}
 }
 
 enum CombineError {
@@ -461,7 +469,8 @@ impl Packets {
 
 // The entry adapter owns the execution and packet stack exclusively.
 // Return NIL for ready, tagged one to poll and retry, zero for transfer.
-pub(super) unsafe extern "C" fn pack(exec: *mut Execution, groups: usize) -> usize {
+lisp_entry! {
+pub(super) unsafe fn pack(exec: *mut Execution, groups: usize) -> usize {
     let exec = unsafe { &mut *exec };
     let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
     match packets.pack(groups) {
@@ -473,12 +482,14 @@ pub(super) unsafe extern "C" fn pack(exec: *mut Execution, groups: usize) -> usi
         }
     }
 }
+}
 
 // Noncollecting helper. Generated code must copy stack and register arguments and
 // enter the callee before another service request or packet operation.
 // CALL is 0 for values, 1 for a call whose results are captured into the
 // reserved packet, and 2 for a tail call that returns them in registers.
-pub(super) unsafe extern "C" fn combine(
+lisp_entry! {
+pub(super) unsafe fn combine(
     exec: *mut Execution,
     groups: usize,
     call: usize,
@@ -495,6 +506,7 @@ pub(super) unsafe extern "C" fn combine(
         }
     }
 }
+}
 
 impl Execution {
     fn refresh(&mut self) {
@@ -507,7 +519,8 @@ impl Execution {
 
 // Reserve a packet before evaluating a producer, or grow scratch before
 // loading any result registers. The caller still has all sources in homes.
-pub(super) unsafe extern "C" fn prepare(exec: *mut Execution, tail: usize) -> usize {
+lisp_entry! {
+pub(super) unsafe fn prepare(exec: *mut Execution, tail: usize) -> usize {
     let exec = unsafe { &mut *exec };
     let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
     // A zero request pushes a packet, but only growing the separate
@@ -521,10 +534,12 @@ pub(super) unsafe extern "C" fn prepare(exec: *mut Execution, tail: usize) -> us
     }
     0
 }
+}
 
 // Non-safepoint leaf. The System V argument order keeps RDX, RCX and R8
 // in place. No allocation or traversal is permitted during publication.
-pub(super) unsafe extern "C" fn capture(
+lisp_entry! {
+pub(super) unsafe fn capture(
     exec: *mut Execution,
     a: usize,
     b: usize,
@@ -541,11 +556,13 @@ pub(super) unsafe extern "C" fn capture(
         exec.refresh();
     }
 }
+}
 
 // THE checks only the primary. Leave the entire packet rooted, including
 // the tail, until its actual consumer runs. Empty packets may have stale
 // prefix words, so never read the first word without checking the count.
-pub(super) unsafe extern "C" fn peek_primary(exec: *const Execution) -> usize {
+lisp_entry! {
+pub(super) unsafe fn peek_primary(exec: *const Execution) -> usize {
     let exec = unsafe { &*exec };
     let packets = unsafe { &*exec.packets.cast::<Packets>() };
     let slot = &packets.slots[packets.depth - 1];
@@ -555,9 +572,11 @@ pub(super) unsafe extern "C" fn peek_primary(exec: *const Execution) -> usize {
         slot.prefix[1]
     }
 }
+}
 
 // The caller consumes the prefix immediately before any slot can be reused.
-pub(super) unsafe extern "C" fn restore(exec: *mut Execution) -> *const usize {
+lisp_entry! {
+pub(super) unsafe fn restore(exec: *mut Execution) -> *const usize {
     let exec = unsafe { &mut *exec };
     let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
     packets.depth -= 1;
@@ -568,6 +587,7 @@ pub(super) unsafe extern "C" fn restore(exec: *mut Execution) -> *const usize {
         exec.refresh();
     }
     prefix
+}
 }
 
 #[cfg(test)]

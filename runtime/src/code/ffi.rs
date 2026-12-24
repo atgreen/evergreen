@@ -17,12 +17,19 @@
 use super::{ConsSpace, Execution, PackedString, allocation_result};
 use crate::bignum::Int;
 use std::collections::HashMap;
-use std::ffi::{CStr, CString, c_char, c_void};
+#[cfg(any(unix, test))]
+use std::ffi::CStr;
+use std::ffi::{CString, c_char, c_void};
 use std::sync::{Mutex, OnceLock};
 
 unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn free(p: *mut c_void);
+}
+#[cfg(windows)]
+use super::windows::{dlclose, dlopen, dlsym};
+#[cfg(unix)]
+unsafe extern "C" {
     fn dlopen(path: *const c_char, flags: i32) -> *mut c_void;
     fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
     fn dlerror() -> *const c_char;
@@ -57,6 +64,11 @@ fn libraries() -> std::sync::MutexGuard<'static, HashMap<usize, usize>> {
     table.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+#[cfg(windows)]
+fn loader_error() -> String {
+    std::io::Error::last_os_error().to_string()
+}
+#[cfg(unix)]
 fn loader_error() -> String {
     let p = unsafe { dlerror() };
     if p.is_null() {
@@ -69,6 +81,7 @@ fn loader_error() -> String {
 /// Make the C math library global once, as SBCL's runtime does, so a
 /// library that uses it without linking it still loads. Where libm is
 /// part of libc the call simply fails.
+#[cfg(unix)]
 fn preload_libm() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
@@ -288,6 +301,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 let path = text(exec, path).ok_or("library path must be a string")?;
                 let path = CString::new(path).map_err(|_| "NUL in library path")?;
                 super::embedded::STARTED.store(true, std::sync::atomic::Ordering::Release);
+                #[cfg(unix)]
                 preload_libm();
                 let handle = unsafe { dlopen(path.as_ptr(), RTLD_NOW | RTLD_GLOBAL) } as usize;
                 if handle == 0 {
@@ -527,31 +541,27 @@ fn called(exec: &mut Execution, Called(result, errno): Called) -> usize {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
 fn errno_location() -> *mut i32 {
     #[cfg(target_os = "linux")]
     return unsafe { libc::__errno_location() };
     #[cfg(target_os = "android")]
     return unsafe { libc::__errno() };
+    #[cfg(windows)]
+    {
+        unsafe extern "C" {
+            fn _errno() -> *mut i32;
+        }
+        unsafe { _errno() }
+    }
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
 fn get_errno() -> i32 {
     unsafe { *errno_location() }
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
 unsafe fn set_errno(code: i32) {
     unsafe { *errno_location() = code };
 }
-
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
-fn get_errno() -> i32 {
-    std::io::Error::last_os_error().raw_os_error().unwrap_or(0)
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
-unsafe fn set_errno(_code: i32) {}
 
 /// The layout Lisp computed for a structure or union: its size, alignment
 /// and every scalar leaf with its byte offset. Union members overlap.
@@ -913,7 +923,7 @@ impl Call {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", unix))]
 impl Call {
     /// System V eightbyte classes: true for SSE. None when the aggregate
     /// is larger than 16 bytes or has an unaligned field, which makes it
@@ -1019,7 +1029,10 @@ impl Call {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(windows)]
+mod win64;
+
+#[cfg(all(target_arch = "x86_64", unix))]
 std::arch::global_asm!(
     ".text",
     ".globl egcl_ffi_call",

@@ -30,6 +30,14 @@ pub enum Target {
 }
 
 impl Target {
+    /// The two x64 ports share the code verifier, but their object files
+    /// are not interchangeable.
+    pub(crate) const X64: Self = if cfg!(windows) {
+        Self::WindowsX64
+    } else {
+        Self::LinuxX64
+    };
+
     pub fn root_mask(self) -> u32 {
         match self {
             Self::LinuxArm64 => ARM64_ROOT_MASK,

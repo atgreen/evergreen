@@ -25,6 +25,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// struct tm on every 64-bit Linux C library: nine ints, then the
 /// glibc, musl and bionic extensions tm_gmtoff and tm_zone.
+#[cfg(unix)]
 #[repr(C)]
 #[derive(Default)]
 struct Tm {
@@ -34,19 +35,25 @@ struct Tm {
     zone: usize,
 }
 
+#[cfg(unix)]
 unsafe extern "C" {
     fn clock_gettime(clock: i32, out: *mut [i64; 2]) -> i32;
     fn localtime_r(time: *const i64, out: *mut Tm) -> *mut Tm;
     fn tzset();
 }
 
+#[cfg(unix)]
 const CLOCK_PROCESS_CPUTIME_ID: i32 = 2;
 
 fn micros(d: Duration) -> usize {
     (d.as_micros().min(isize::MAX as u128 >> 1) as usize) << 1
 }
 
+#[cfg(windows)]
+use super::windows::local_offset;
+
 /// The local offset east of UTC in seconds, and whether DST applies.
+#[cfg(unix)]
 fn local_offset(unix: i64) -> Option<(i64, bool)> {
     let mut tm = Tm::default();
     unsafe { tzset() };
@@ -79,6 +86,9 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 crate::data::integer_value(&mut heap.objects, &crate::bignum::Int::from_i128(ns));
             super::allocation_result(exec, result, heap.objects.due())
         }
+        #[cfg(windows)]
+        (Some(1), []) => micros(Duration::from_nanos(super::process_cpu_ns())),
+        #[cfg(unix)]
         (Some(1), []) => {
             // A timespec: seconds and nanoseconds.
             let mut t = [0i64; 2];
@@ -118,7 +128,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

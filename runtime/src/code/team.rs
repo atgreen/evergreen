@@ -6,6 +6,7 @@
 //! other thread at a poll, where it parks with copied tagged roots and no
 //! outstanding borrows of shared state.
 #[cfg(target_arch = "x86_64")]
+#[cfg_attr(windows, path = "team/windows.rs")]
 mod stack;
 use crate::heap::objects::LocalObjects;
 use super::{
@@ -744,7 +745,8 @@ impl Worker {
     }
 }
 
-unsafe extern "C" fn checkpoint(exec: *mut Execution, fp: usize, pc: usize) -> usize {
+lisp_entry! {
+unsafe fn checkpoint(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     if fp & 1 != 0 {
         // A hot entry counter, every 16K calls: request T2 code for it.
         // Freeze one that cannot be promoted while other threads may run
@@ -765,6 +767,7 @@ unsafe extern "C" fn checkpoint(exec: *mut Execution, fp: usize, pc: usize) -> u
     } else {
         unsafe { super::poll(exec, fp, pc) }
     }
+}
 }
 
 impl Team {
@@ -1447,10 +1450,12 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
 macro_rules! locked {
     ($($name:ident = $target:path : ($($arg:ident : $ty:ty),*) -> $ret:ty;)*) => {
         $(
-            unsafe extern "C" fn $name(exec: *mut Execution, $($arg: $ty),*) -> $ret {
+            lisp_entry! {
+            unsafe fn $name(exec: *mut Execution, $($arg: $ty),*) -> $ret {
                 let team = unsafe { &*(*exec).team.cast::<Team>() };
                 let _heap = team.lock_heap_named(super::lockstat::Site::Named(stringify!($name)));
                 unsafe { $target(exec, $($arg),*) }
+            }
             }
         )*
     };
@@ -1460,11 +1465,12 @@ locked! {
     locked_format = super::text::text_op: (a: usize, b: *const usize, c: usize) -> usize;
 }
 
+lisp_entry! {
 /// INSTALL-CODE's bounded string leaves (4 copy, 5 compare, 6 hash
 /// characters) touch only the payloads of their live arguments: no
 /// allocation, no object index, no barrier (characters are immediates).
 /// Installing code and the octet copy, which reads the index, stay locked.
-unsafe extern "C" fn locked_install(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
+unsafe fn locked_install(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
     if matches!(mode, 4..=6 | 9) {
         return unsafe { super::helpers::install(exec, mode, args, len) };
     }
@@ -1472,11 +1478,13 @@ unsafe extern "C" fn locked_install(exec: *mut Execution, mode: u32, args: *cons
     let _heap = team.lock_heap_named(super::lockstat::Site::Access(1000 + mode, 0));
     unsafe { super::helpers::install(exec, mode, args, len) }
 }
+}
 
+lisp_entry! {
 /// Reads use local bindings or a symbol's value word. Pinned writes
 /// update local bindings or atomic globals. Heap writes still need the
 /// lock for object tables and the generational barrier.
-unsafe extern "C" fn locked_symbol_cell(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
+unsafe fn locked_symbol_cell(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
     let pinned_write = matches!(mode, 1 | 2)
         && len > 0
         && unsafe { (&*(*exec).chain.cast::<Chain>()).pinned(*args) };
@@ -1506,12 +1514,14 @@ unsafe extern "C" fn locked_symbol_cell(exec: *mut Execution, mode: u32, args: *
     let _heap = team.lock_heap_named(super::lockstat::Site::Symbol(mode));
     unsafe { super::control::symbol_cell(exec, mode, args, len) }
 }
+}
 
+lisp_entry! {
 /// Identity hashes (mode 0) take their own reader-writer lock and EQL
 /// (mode 1) is pure, so neither needs the heap lock. A wrong argument
 /// count (mode 4) signals in nested Lisp, which must not hold it. Integer
 /// operations allocate and stay locked.
-unsafe extern "C" fn locked_key(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
+unsafe fn locked_key(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
     if matches!(mode, 0 | 1 | 4 | 5) {
         return unsafe { super::key_operation(exec, mode, args, len) };
     }
@@ -1547,11 +1557,13 @@ unsafe extern "C" fn locked_key(exec: *mut Execution, mode: u32, args: *const us
     let _heap = team.lock_heap_named(super::lockstat::Site::Named("locked_key"));
     unsafe { super::key_operation(exec, mode, args, len) }
 }
+}
 
+lisp_entry! {
 /// Boxing a double or making a closure needs no index or lock: the
 /// object goes on this thread's private list or pages. Other instances
 /// allocate into the shared tables.
-unsafe extern "C" fn locked_instance(exec: *mut Execution, layout: u32, args: *const usize, len: usize) -> usize {
+unsafe fn locked_instance(exec: *mut Execution, layout: u32, args: *const usize, len: usize) -> usize {
     let local = unsafe { (*exec).local_objects.cast::<LocalObjects>() };
     if !local.is_null() {
         if matches!(layout, crate::abi::DOUBLE_LAYOUT | crate::abi::CALLABLE_LAYOUT) {
@@ -1575,11 +1587,13 @@ unsafe extern "C" fn locked_instance(exec: *mut Execution, layout: u32, args: *c
     }
     value
 }
+}
 
+lisp_entry! {
 /// A store into a nursery cons, or one into an instance slot or vector
 /// element that needs no barrier (a young owner, or an immediate value),
 /// takes no heap lock. Strings and other stores take the locked path.
-unsafe extern "C" fn locked_store_slot(exec: *mut Execution, index: u32, args: *const usize, len: usize) -> usize {
+unsafe fn locked_store_slot(exec: *mut Execution, index: u32, args: *const usize, len: usize) -> usize {
     let heap = unsafe { &*(*exec).heap.cast::<ConsSpace>() };
     let nil = unsafe { (*exec).nil };
     let stored = match *unsafe { std::slice::from_raw_parts(args, len) } {
@@ -1605,6 +1619,7 @@ unsafe extern "C" fn locked_store_slot(exec: *mut Execution, index: u32, args: *
     let _heap = team.lock_heap_named(super::lockstat::Site::Named("locked_store_slot"));
     unsafe { super::store_slot(exec, index, args, len) }
 }
+}
 
 /// Paths that allocate without the heap lock box privately once the
 /// buffer is dry. Refill it first, briefly under the lock, when it is low.
@@ -1625,9 +1640,10 @@ unsafe fn refill_buffer(exec: *mut Execution, objects: &mut crate::heap::objects
     }
 }
 
+lisp_entry! {
 /// Simple vectors and strings bump this thread's buffer without the heap
 /// lock. The locked path refills the buffer.
-unsafe extern "C" fn locked_vector(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
+unsafe fn locked_vector(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
     let local = unsafe { (*exec).local_objects.cast::<LocalObjects>() };
     if let Some(local) = unsafe { local.as_mut() }
         && let Some(value) = unsafe { super::local_vector(exec, local, mode, args, len) }
@@ -1641,14 +1657,16 @@ unsafe extern "C" fn locked_vector(exec: *mut Execution, mode: u32, args: *const
     }
     unsafe { super::allocate_vector(exec, mode, args, len) }
 }
+}
 
+lisp_entry! {
 /// Exact operations on fixnums that cannot allocate need no heap lock.
 /// Floating-point arithmetic with a float operand and no exact rational
 /// one reads its operands raw. A double result is boxed in this thread's
 /// private list and a single-float result is immediate, so it needs no
 /// heap lock. Everything else may allocate bignums or touch the shared
 /// ratio arena and stays locked.
-unsafe extern "C" fn locked_arithmetic(exec: *mut Execution, l: usize, r: usize, operation: usize) -> usize {
+unsafe fn locked_arithmetic(exec: *mut Execution, l: usize, r: usize, operation: usize) -> usize {
     let double = |v: usize| unsafe { crate::data::double_bits(v) }.is_some();
     let single = |v: usize| v & crate::abi::TAG_MASK as usize == crate::abi::SINGLE_TAG as usize;
     let float_or_fixnum = |v: usize| v & 1 == 0 || single(v) || double(v);
@@ -1684,12 +1702,14 @@ unsafe extern "C" fn locked_arithmetic(exec: *mut Execution, l: usize, r: usize,
     let _heap = team.lock_heap_named(super::lockstat::Site::Named("locked_arithmetic"));
     unsafe { super::arithmetic(exec, l, r, operation) }
 }
+}
 
+lisp_entry! {
 /// Dynamic bindings, catch and unwind records live in the thread's own
 /// chain, and global values are atomic words, so control operations
 /// need no lock. Only vector PROGV packets use the shared object table.
 /// Short lists use fixed cons bounds and immutable symbol headers.
-unsafe extern "C" fn locked_control(
+unsafe fn locked_control(
     exec: *mut Execution,
     owner: usize,
     op: u32,
@@ -1706,13 +1726,15 @@ unsafe extern "C" fn locked_control(
     let _heap = team.lock_heap_named(super::lockstat::Site::Named("locked_control"));
     unsafe { super::control::control(exec, owner, op, landing, key) }
 }
+}
 
+lisp_entry! {
 /// Environment access under the heap lock, except thread operations that
 /// only touch team state, and a compare-and-swap on a cons. Its card mark is atomic, old space grows only while the world
 /// is stopped, and SATB logging is off while threads run in parallel,
 /// so it needs no lock. A vector or slot exchange needs none when it needs
 /// no barrier; others update the object table's dirty set and stay locked.
-unsafe extern "C" fn locked_access(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
+unsafe fn locked_access(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
     let team = unsafe { &*(*exec).team.cast::<Team>() };
     let first = (len > 0).then(|| unsafe { *args });
     if mode == 43 && matches!(first, Some(0 | 2)) {
@@ -1734,6 +1756,7 @@ unsafe extern "C" fn locked_access(exec: *mut Execution, mode: u32, args: *const
     }
     let _heap = team.lock_heap_named(super::lockstat::Site::Access(mode, first.unwrap_or(0)));
     unsafe { super::environment::access(exec, mode, args, len) }
+}
 }
 
 /// Switch the spawning execution to parallel mode before its first

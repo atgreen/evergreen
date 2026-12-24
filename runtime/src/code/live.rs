@@ -201,6 +201,8 @@ impl Live<'_> {
                 return Err(LoadError::Memory);
             }
         }
+        #[cfg(windows)]
+        let unwind = super::windows::FunctionTable::register(self.base, start, obj.text)?;
         let m = obj.metadata;
         self.start += size;
         let tier = if m.osr_entries.is_empty() {
@@ -210,6 +212,8 @@ impl Live<'_> {
         };
         self.installed.push((
             Body {
+                #[cfg(windows)]
+                _unwind: unwind,
                 name: Some(name.to_owned()),
                 counter: None,
                 start,
@@ -369,7 +373,7 @@ pub(super) fn install_entry(ctx: &mut PollContext<'_>, candidate: EntryCandidate
     let live = ctx.live.as_mut()?;
     let result = crate::object::verify(&bytes).and_then(|obj| {
         let m = &obj.metadata;
-        if obj.target != Target::LinuxX64
+        if obj.target != Target::X64
             || m.definition != meta.definition
             || m.revision != meta.revision
             || m.arity != meta.arity
@@ -437,7 +441,7 @@ pub(super) fn admit(ctx: &mut PollContext<'_>, fp: usize, pc: usize) -> Option<u
     let bytes = live.worker.check(request, name)?;
     let obj = crate::object::verify(&bytes).ok()?;
     let m = &obj.metadata;
-    if obj.target != Target::LinuxX64
+    if obj.target != Target::X64
         || m.definition != meta.definition
         || m.revision != meta.revision
         || m.arity != meta.arity

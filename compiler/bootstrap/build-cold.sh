@@ -9,6 +9,13 @@ cd "$(dirname "$0")/../.."
 heat=0
 release=0
 bundle=0
+windows=0
+if [[ ${1:-} == --windows ]]; then
+    [[ $# == 2 && -n $2 ]] || { echo "usage: $0 --windows DIR" >&2; exit 2; }
+    windows=1
+    bundle=1
+    set -- "$2/compiler.cold"
+fi
 if [[ ${1:-} == --bundle ]]; then bundle=1; shift; fi
 if [[ ${1:-} == --profile ]]; then
     heat=1
@@ -42,6 +49,10 @@ out=$(mktemp -d "$(dirname "$image")/.egcl-build.XXXXXXXX")
 trap 'rm -rf -- "$out"' EXIT
 cargo build --release --locked --offline --bin egcl-bootstrap
 sbcl --noinform --no-sysinit --no-userinit --script abi/generate.lisp "$out"
+if (( windows )); then
+    export EGCL_COLD_OS=windows
+    printf '(setf egcl.abi::*target-os* :windows)\n' >>"$out/abi.lisp"
+fi
 cat "$out/abi.lisp" compiler/{core,template}.lisp \
     compiler/bootstrap/{world,literals,reader,expand,environment,places,cltl2}.lisp \
     compiler/bootstrap/{structures,control,loop,generics,conditions,packages,metadata}.lisp \
@@ -60,9 +71,12 @@ if [[ -n ${2:-} ]]; then
     (set -C; cat "$out/unit.lisp" >"$2")
 fi
 target/release/egcl-bootstrap --build-cold "$out/unit.lisp" "$out/image"
-env -i PATH=/nonexistent target/release/egcl-bootstrap --dump-core "$out/image" "$out/core"
+# A Linux host cannot execute the Windows code objects to dump a core.
+if (( !windows )); then
+    env -i PATH=/nonexistent target/release/egcl-bootstrap --dump-core "$out/image" "$out/core"
+    mv -f -- "$out/core" "$image.core"
+fi
 mv -f -- "$out/image" "$image"
-mv -f -- "$out/core" "$image.core"
 
 # Explicit image builds are intermediate stages for bootstrap tests.
 if [[ $# == 0 || $bundle == 1 ]]; then
@@ -82,6 +96,12 @@ if [[ $# == 0 || $bundle == 1 ]]; then
         fi
         cat compiler/bootstrap/asdf-repl.lisp
     } >"$work/repl.lisp"
+    if (( windows )); then
+        # The target runtime saves the executable so its PE header and
+        # mapped heap offsets come from the same file.
+        mv -f "$work/repl.lisp" "$(dirname "$image")/repl.lisp"
+        exit 0
+    fi
     (
         cd "$work"
         env -i PATH=/nonexistent HOME="$work" EGCL_T1_HEAT="$heat" EGCL_IMAGE_T2="$release" \

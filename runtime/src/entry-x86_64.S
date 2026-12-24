@@ -6,27 +6,38 @@
 .text
 .global egcl_enter
 .type egcl_enter,@function
+.seh_proc egcl_enter
 egcl_enter:
     .cfi_startproc
     push %rbp
+    .seh_pushreg %rbp
     .cfi_def_cfa_offset 16
     .cfi_offset rbp,-16
     mov %rsp,%rbp
     .cfi_def_cfa_register rbp
     push %rbx
+    .seh_pushreg %rbx
     .cfi_offset rbx,-24
     push %r12
+    .seh_pushreg %r12
     .cfi_offset r12,-32
     push %r13
+    .seh_pushreg %r13
     .cfi_offset r13,-40
     push %r14
+    .seh_pushreg %r14
     .cfi_offset r14,-48
     push %r15
+    .seh_pushreg %r15
     .cfi_offset r15,-56
     push %r8
+    .seh_stackalloc 8
     // Preserve the host environment. EGCL starts with round-to-nearest,
     // masked exceptions, gradual underflow and clear sticky flags.
     sub $16,%rsp
+    .seh_stackalloc 16
+    .seh_setframe %rbp,64
+    .seh_endprologue
     stmxcsr -52(%rbp)
     movl $0x1f80,-56(%rbp)
     ldmxcsr -56(%rbp)
@@ -93,6 +104,7 @@ egcl_enter:
     .cfi_restore rbp
     ret
     .cfi_endproc
+.seh_endproc
 .size egcl_enter,.-egcl_enter
 
 // Preserve the closure and every argument. Follow the pinned body's
@@ -115,7 +127,12 @@ egcl_closure_entry:
 .text
 .global egcl_shared_arity
 .type egcl_shared_arity,@function
+.seh_proc egcl_shared_arity
 egcl_shared_arity:
+    // The jump inherits the originating body's RBP frame.
+    .seh_pushreg %rbp
+    .seh_setframe %rbp,0
+    .seh_endprologue
     pushq 8(%rbp)
     pushq (%rbp)
     mov %rsp,%rdx
@@ -128,6 +145,7 @@ egcl_shared_arity:
     lea (%rbp),%rsp
     pop %rbp
     ret
+.seh_endproc
 .size egcl_shared_arity,.-egcl_shared_arity
 
 // Shared speculation-miss logger for T2 guard exits, reached by
@@ -139,12 +157,16 @@ egcl_shared_arity:
 .text
 .global egcl_shared_miss
 .type egcl_shared_miss,@function
+.seh_proc egcl_shared_miss
 egcl_shared_miss:
     mov (%rsp),%rdx
     mov %r15,%rdi
     mov $EGCL_INSTALL_HELPER_MISS,%esi
     sub $8,%rsp
+    .seh_stackalloc 8
+    .seh_endprologue
     call *EGCL_EXEC_INSTALL_CODE(%r15)
     add $8,%rsp
     ret
+.seh_endproc
 .size egcl_shared_miss,.-egcl_shared_miss

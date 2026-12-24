@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-23)
 
 This is the first release of the rewritten Evergreen Common Lisp. The
 compiler is written in Lisp and the runtime in Rust. One executable
@@ -46,6 +46,8 @@ applications. Check any implementation-specific code against the
 - Linux x86-64 is the self-hosting target. The Linux AArch64, ppc64le
   and s390x builds are tested under QEMU. AArch64 and ppc64le use T1.
   See [Linux packages](packaging/linux/README.md).
+- The [Windows x64 preview](packaging/windows/README.md) includes a native
+  executable and per-user installer. Windows and Linux use separate FASLs.
 - Use trusted source, FASLs and images.
 
 ## Earlier releases

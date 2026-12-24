@@ -35,15 +35,20 @@ impl Window {
     }
 }
 
+#[cfg(windows)]
+use super::windows::{dlopen, dlsym};
+#[cfg(unix)]
 unsafe extern "C" {
     fn dlopen(path: *const c_char, flags: i32) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
     fn dlerror() -> *const c_char;
+}
+unsafe extern "C" {
     fn free(p: *mut c_void);
 }
 
 fn load(path: &CStr) -> Result<Entry, String> {
-    if !path.to_bytes().starts_with(b"/") {
+    if !std::path::Path::new(path.to_string_lossy().as_ref()).is_absolute() {
         return Err("EExpected absolute bridge library path".into());
     }
     // SAFETY: only the trusted path captured before running Lisp is used.
@@ -55,12 +60,17 @@ fn load(path: &CStr) -> Result<Entry, String> {
                 return Ok(std::mem::transmute::<*mut c_void, Entry>(entry));
             }
         }
-        let error = dlerror();
-        Err(if error.is_null() {
-            "EUnable to load bridge".into()
-        } else {
-            format!("E{}", CStr::from_ptr(error).to_string_lossy())
-        })
+        #[cfg(windows)]
+        return Err(format!("E{}", std::io::Error::last_os_error()));
+        #[cfg(unix)]
+        {
+            let error = dlerror();
+            Err(if error.is_null() {
+                "EUnable to load bridge".into()
+            } else {
+                format!("E{}", CStr::from_ptr(error).to_string_lossy())
+            })
+        }
     }
 }
 

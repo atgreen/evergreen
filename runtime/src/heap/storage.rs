@@ -4,7 +4,11 @@
 //! An owned allocation or an exclusive range of a private file mapping.
 //! A clone during evacuation always creates fresh, independent storage.
 use std::ops::{Deref, DerefMut};
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    all(windows, target_arch = "x86_64")
+))]
 use std::sync::Arc;
 
 pub(crate) struct Storage<T>(Backing<T>);
@@ -13,8 +17,15 @@ enum Backing<T> {
     Owned(Box<[T]>),
     /// Words in a space that owns them, such as eden. Dropping this
     /// frees nothing, and a clone is an owned copy.
-    Borrowed { base: usize, count: usize },
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    Borrowed {
+        base: usize,
+        count: usize,
+    },
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "android",
+        all(windows, target_arch = "x86_64")
+    ))]
     Mapped {
         owner: Arc<Mapping>,
         offset: usize,
@@ -49,7 +60,11 @@ impl<T> Deref for Storage<T> {
             Backing::Borrowed { base, count } => unsafe {
                 std::slice::from_raw_parts(std::ptr::with_exposed_provenance(*base), *count)
             },
-            #[cfg(any(target_os = "linux", target_os = "android"))]
+            #[cfg(any(
+                target_os = "linux",
+                target_os = "android",
+                all(windows, target_arch = "x86_64")
+            ))]
             Backing::Mapped {
                 owner,
                 offset,
@@ -65,7 +80,11 @@ impl<T> DerefMut for Storage<T> {
             Backing::Borrowed { base, count } => unsafe {
                 std::slice::from_raw_parts_mut(std::ptr::with_exposed_provenance_mut(*base), *count)
             },
-            #[cfg(any(target_os = "linux", target_os = "android"))]
+            #[cfg(any(
+                target_os = "linux",
+                target_os = "android",
+                all(windows, target_arch = "x86_64")
+            ))]
             Backing::Mapped {
                 owner,
                 offset,
@@ -77,19 +96,28 @@ impl<T> DerefMut for Storage<T> {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    all(windows, target_arch = "x86_64")
+))]
 pub(crate) struct Mapping {
     base: usize,
     len: usize,
     region: bool,
 }
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    all(windows, target_arch = "x86_64")
+))]
 impl Mapping {
     // Safety: the file must remain unchanged until the last range is dropped.
     pub(super) unsafe fn open(file: &std::fs::File) -> Result<Arc<Self>, String> {
         Self::map(file, 3)
     }
 
+    #[cfg(unix)]
     fn map(file: &std::fs::File, prot: i32) -> Result<Arc<Self>, String> {
         use std::os::fd::AsRawFd;
         let len = file.metadata().map_err(|e| e.to_string())?.len() as usize;
@@ -102,6 +130,7 @@ impl Mapping {
         Self::map_fd(-1, len, 3, 0x22).ok()
     }
 
+    #[cfg(unix)]
     fn map_fd(fd: i32, len: usize, prot: i32, flags: i32) -> Result<Arc<Self>, String> {
         unsafe extern "C" {
             fn mmap(p: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, offset: i64)
@@ -120,6 +149,60 @@ impl Mapping {
             region: fd == -1,
         }))
     }
+    #[cfg(windows)]
+    fn map(file: &std::fs::File, prot: i32) -> Result<Arc<Self>, String> {
+        use std::ffi::c_void;
+        use std::os::windows::io::AsRawHandle;
+        unsafe extern "system" {
+            fn CreateFileMappingW(
+                file: *mut c_void,
+                security: *const (),
+                protect: u32,
+                hi: u32,
+                lo: u32,
+                name: *const u16,
+            ) -> *mut c_void;
+            fn MapViewOfFile(
+                map: *mut c_void,
+                access: u32,
+                hi: u32,
+                lo: u32,
+                bytes: usize,
+            ) -> *mut u8;
+            fn CloseHandle(handle: *mut c_void) -> i32;
+        }
+        let len = file.metadata().map_err(|e| e.to_string())?.len() as usize;
+        if len == 0 || len > isize::MAX as usize {
+            return Err("invalid image size".into());
+        }
+        // Restoring a heap patches pointers in a private copy-on-write view.
+        let (protect, access) = if prot == 3 { (8, 1) } else { (2, 4) };
+        let handle = unsafe {
+            CreateFileMappingW(
+                file.as_raw_handle(),
+                std::ptr::null(),
+                protect,
+                0,
+                0,
+                std::ptr::null(),
+            )
+        };
+        if handle.is_null() {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        let base = unsafe { MapViewOfFile(handle, access, 0, 0, len) };
+        let err = std::io::Error::last_os_error();
+        unsafe { CloseHandle(handle) };
+        if base.is_null() {
+            return Err(err.to_string());
+        }
+        Ok(Arc::new(Self {
+            base: base.expose_provenance(),
+            len,
+            region: false,
+        }))
+    }
+
     // Safety: every bit pattern is valid for T, ranges are disjoint, and
     // no references into the requested range survive construction.
     pub(super) unsafe fn range<T>(
@@ -142,18 +225,30 @@ impl Mapping {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    all(windows, target_arch = "x86_64")
+))]
 pub(crate) struct Executable(Arc<Mapping>);
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    all(windows, target_arch = "x86_64")
+))]
 impl Executable {
     pub(crate) fn open() -> Option<Self> {
-        let file = std::fs::File::open("/proc/self/exe").ok()?;
+        let file = crate::executable_file().ok()?;
         Mapping::map(&file, 1).ok().map(Self)
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    all(windows, target_arch = "x86_64")
+))]
 impl AsRef<[u8]> for Executable {
     fn as_ref(&self) -> &[u8] {
         // SAFETY: Linux excludes writers to the running executable. This
@@ -161,12 +256,25 @@ impl AsRef<[u8]> for Executable {
         unsafe { std::slice::from_raw_parts(self.0.base as *const u8, self.0.len) }
     }
 }
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "android",
+    all(windows, target_arch = "x86_64")
+))]
 impl Drop for Mapping {
     fn drop(&mut self) {
+        #[cfg(windows)]
+        unsafe {
+            unsafe extern "system" {
+                fn UnmapViewOfFile(base: *const u8) -> i32;
+            }
+            UnmapViewOfFile(self.base as *const u8);
+        }
+        #[cfg(unix)]
         unsafe extern "C" {
             fn munmap(p: *mut u8, len: usize) -> i32;
         }
+        #[cfg(unix)]
         unsafe {
             munmap(self.base as *mut u8, self.len);
         }
@@ -176,7 +284,11 @@ impl Drop for Mapping {
 impl<T> Storage<T> {
     pub(super) fn region_base(&self) -> Option<usize> {
         match &self.0 {
-            #[cfg(any(target_os = "linux", target_os = "android"))]
+            #[cfg(any(
+                target_os = "linux",
+                target_os = "android",
+                all(windows, target_arch = "x86_64")
+            ))]
             Backing::Mapped { owner, .. } if owner.region => Some(owner.base),
             _ => None,
         }

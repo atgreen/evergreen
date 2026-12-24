@@ -719,7 +719,8 @@ pub(super) unsafe fn eql(a: usize, b: usize) -> bool {
 
 // No poll or Lisp call. A read substitutes the caller's private sentinel
 // for the runtime marker so Lisp can signal UNBOUND-VARIABLE after return.
-pub(super) unsafe extern "C" fn symbol_cell(
+lisp_entry! {
+pub(super) unsafe fn symbol_cell(
     exec: *mut Execution,
     mode: u32,
     ptr: *const usize,
@@ -752,6 +753,7 @@ pub(super) unsafe extern "C" fn symbol_cell(
         return value;
     }
     unsafe { symbol_cell_slow(exec, chain, mode, args) }
+}
 }
 
 #[inline(never)]
@@ -1056,7 +1058,7 @@ fn cached_bound(chain: &mut Chain<'_>, symbol: usize) -> Option<usize> {
         .then_some(value)
 }
 
-pub(super) type Action = unsafe extern "C" fn(*mut Execution, usize, u32, usize, usize) -> usize;
+pub(super) type Action = lisp_entry!(fn(*mut Execution, usize, u32, usize, usize) -> usize);
 pub(super) const NUM_ACTIONS: usize = CTRL_UNBIND_SPECIALS as usize + 1;
 
 // Specialize the single dispatch definition at the operation known by
@@ -1074,13 +1076,16 @@ pub(super) const ACTIONS: [Action; NUM_ACTIONS] = {
     entries
 };
 
-unsafe extern "C" fn action<const OP: u32>(
+lisp_entry! {
+unsafe fn action<const OP: u32>(
     exec: *mut Execution, owner: usize, _: u32, landing: usize, key: usize,
 ) -> usize {
     unsafe { dispatch(exec, owner, OP, landing, key) }
 }
+}
 
-pub(super) unsafe extern "C" fn control(
+lisp_entry! {
+pub(super) unsafe fn control(
     exec: *mut Execution,
     owner: usize,
     op: u32,
@@ -1088,6 +1093,7 @@ pub(super) unsafe extern "C" fn control(
     key: usize,
 ) -> usize {
     unsafe { dispatch(exec, owner, op, landing, key) }
+}
 }
 
 #[inline(always)]
