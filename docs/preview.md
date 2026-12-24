@@ -18,8 +18,12 @@ T2 code.
 | `--tier ssa` | General T2 with fixed stack locations | `tier=T2 mode=stack` |
 
 Use `--tier allocated` to inspect the general optimizer directly.
-To test automatic promotion and its profile-based decisions, run the
-ordinary REPL without a forced tier.
+In a bundled Linux x86-64 executable, an ordinary `--script` starts in
+T1. The host supplies packed Core for eligible user loops to the
+resident compiler. A long-running call can enter T2 on a loop backedge,
+even if the loop is outside MAIN. Use `--trace` to see the entry function
+and any subsequent `osr-body` transfer. Unsupported loops stay in T1.
+Explicit tiers, profiling and listings retain their existing behavior.
 
 On Linux x86-64 install Rust with Cargo and SBCL. From the repository root run
 
@@ -51,7 +55,7 @@ optional trace output go to stderr. Errors have nonzero exit status.
   in the final target package. Set `--entry NAME` before `--script` to
   select another function. Entry lookup uppercases the name. Arguments
   are decimal integers or ratios with positive denominators.
-* `--tier T1` selects the default compiler. T1 emits native code from
+* `--tier T1` keeps scripts in the template compiler. T1 emits native code from
   templates and supports the broadest subset.
 * `--tier T2` selects the older optimizer for user and provider functions.
   Functions that need double construction, double word access or

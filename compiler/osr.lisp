@@ -79,13 +79,13 @@
         collect (osr-entry-edge machine region)))
 
 #+egcl
-(defun compile-helper-osr (bytes)
+(defun compile-helper-osr (bytes definition)
   ;; The caller is already running. Preserve the exact packed home
   ;; assignment, with no entry-only guards or alternate lowerings.
   (handler-case
       (let* ((input (decode-metadata (session-world (resident-session)) bytes))
              (core (unpack-fasl-body 'helper (vector nil (car input))))
-             (machine (build-osr-machine core 1 1 :x64 (register-bank :x64))))
+             (machine (build-osr-machine core definition 1 :x64 (register-bank :x64))))
         (coerce (emit-osr-target machine (osr-edges machine)) 'simple-vector))
     (error () nil)))
 

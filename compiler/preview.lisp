@@ -513,7 +513,8 @@
 (defun preview-output (session entry cores observations edges user-cores tier out &optional requested)
   (let* ((world (session-world session))
          (osr (equal tier "T2-osr"))
-         (all-hot (not (or osr (equal tier "T1"))))
+         (live (equal tier "T1-live"))
+         (all-hot (not (or osr live (equal tier "T1"))))
          (machines (make-array (length cores) :initial-element nil))
          (strings (session-string-pool session))
         (features (symbol-index session (standard-name session "*FEATURES*")))
@@ -595,7 +596,17 @@
                                 core id 1)
                      (blob base)
                      (blob hot))
-                   (blob (emit-core-t1 core id 1)))
+                   (let* ((candidate (and live (gethash core user-cores)
+                                          (not (core-function-minimum core))
+                                          (not (core-function-rest-p core))
+                                          (find :jump ops :key #'second)))
+                          (data (and candidate
+                                     (ignore-errors
+                                       (encode-metadata world (list (packed-core-fields core) nil)))))
+                          (*helper-osr* (and data (<= (length data) 65536)))
+                          (egcl.abi::*profile-t1* (if *helper-osr* :heat egcl.abi::*profile-t1*)))
+                     (blob (emit-core-t1 core id 1))
+                     (when live (if *helper-osr* (blob data) (word 0)))))
                (when all-hot
                  (handler-case
                      (blob (if (aref machines (1- id))

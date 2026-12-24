@@ -121,7 +121,8 @@ EGCL_T2_PAIR=ABBA selects configured (A) or default (B) T2 for each --next.
 EGCL_DUMP_PROMOTIONS=1 prints newly installed automatic T2 code to stderr.
 Use --tier ssa for fixed homes or --tier allocated for global register assignment.
 Use --tier osr to enter assigned T2 on the third visit to a loop header.
-Default entry MAIN, default tier T1. Both cold modes run Lisp without SBCL.
+Default entry MAIN. Bundled Linux x86-64 scripts start in T1 and can enter T2
+in a hot loop. Use --tier T1 to stay in T1. Cold modes run without SBCL.
 The cross-compiler needs SBCL, or the bootstrap Lisp named by EGCL_HOST_LISP.
 Use trusted sources and images only.";
 
@@ -141,6 +142,9 @@ fn exit_status(window: &Window, boundary: Option<usize>, values: &[usize]) -> Op
 fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
     let mut program = Vec::new();
     program.extend_from_slice(COMPILER.as_bytes());
+    if tier == "T1-live" {
+        program.extend_from_slice(include_bytes!("../../../../compiler/bootstrap/metadata.lisp"));
+    }
     if cfg!(target_arch = "s390x") {
         // Replaces the x86-64 T1 templates, object target and specializer.
         program.extend_from_slice(include_bytes!("../../../../compiler/template-s390x.lisp"));
@@ -922,7 +926,8 @@ fn execute(
         hash.write(bytes);
         let _ = COMPILER_ID.set(hash.finish());
     }
-    let tier = if cold { "T1" } else { tier };
+    let live_script = tier == "T1-live";
+    let tier = if cold || live_script { "T1" } else { tier };
     let automatic = matches!(profile, Some(Profile::Auto(_)));
     let mut calls = args.split(|arg| automatic && arg == "--next");
     let args = calls.next().unwrap();
@@ -971,6 +976,7 @@ fn execute(
     let mut variants = Vec::new();
     let mut names = Vec::new();
     let mut allocation = 0;
+    let mut loop_cores = std::collections::BTreeMap::new();
     for slot in 0..count {
         let (name, _) = input.name()?;
         allocation |= input.word()?;
@@ -992,6 +998,12 @@ fn execute(
                 format!("{} to {}", counts.start(), counts.end())
             };
             return Err(format!("{name} expects {expected} arguments, got {}", argc));
+        }
+        if live_script {
+            let data = input.blob()?;
+            if !data.is_empty() {
+                loop_cores.insert(slot as u32 + 1, std::sync::Arc::from(data));
+            }
         }
         names.push(name);
         baseline.push(body);
@@ -1186,6 +1198,8 @@ fn execute(
         }
         return Ok(None);
     }
+    let mut script_worker = (!loop_cores.is_empty())
+        .then(|| application::AutomaticHelpers::script(w, loop_cores, trace));
     let mut current = args;
     let stepped =
         resident_tiering.is_some() || training_input.is_some() || automatic_helpers.is_some();
@@ -1236,6 +1250,8 @@ fn execute(
                     owner,
                     env::var("EGCL_GC_STRESS").as_deref() == Ok("1"),
                 )
+            } else if let Some(owner) = script_worker.as_mut() {
+                w.invoke_live(entry, &argv, owner, env::var("EGCL_GC_STRESS").as_deref() == Ok("1"))
             } else if cold {
                 w.invoke_compiler(entry, &argv)
             } else if interactive {
@@ -1698,6 +1714,7 @@ pub(super) fn run() -> Completion {
         );
     }
     let mut tier = "T1";
+    let mut explicit_tier = false;
     let mut providers = Vec::new();
     let mut entry = None;
     let mut trace = false;
@@ -1766,6 +1783,7 @@ pub(super) fn run() -> Completion {
             "--disassemble" => listing = true,
             "--profile" => profile = true,
             "--tier" => {
+                explicit_tier = true;
                 let name = args.next().ok_or("missing tier")?;
                 tier = match name.to_ascii_lowercase().as_str() {
                     "t1" | "template" => "T1",
@@ -1796,6 +1814,16 @@ pub(super) fn run() -> Completion {
                 }
                 if listing && (profile || !argv.is_empty()) {
                     return Err("--disassemble takes no runtime arguments or profile".into());
+                }
+                if cfg!(all(target_os = "linux", target_arch = "x86_64"))
+                    && image.is_some()
+                    && flag == "--script"
+                    && !explicit_tier
+                    && !profile
+                    && !listing
+                    && env::var_os("EGCL_AUTO_T2").is_none()
+                {
+                    tier = "T1-live";
                 }
                 let mode = match (listing, flag.as_str()) {
                     (true, "--script") => "--list-script",
