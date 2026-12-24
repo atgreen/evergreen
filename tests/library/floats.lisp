@@ -88,3 +88,13 @@
               least-positive-normalized-single-float least-positive-normalized-double-float
               1.0d-300 -3.0e-35 1.0d100))
 (mapcar #'rationalize '(0.1 -0.1d0 0.33333334 0.6666666666666666d0 2.5 -3.25d0 0.125d0))
+;; Mixed doubles and integers on both sides of the exact conversion limit.
+(defun mixed-double-ops (x y)
+  (mapcar (lambda (n) (multiple-value-list (integer-decode-float n)))
+          (list (+ x y) (- x y) (- y x) (* x y) (/ x y) (/ y x))))
+(mapcar (lambda (x) (mixed-double-ops x 1.5d0))
+        '(7 -7 9007199254740992 -9007199254740992 9007199254740993 1/3 0.5))
+(defun double-quotient (x y) (handler-case (/ x y) (division-by-zero () :zero)))
+(list (double-quotient 1d0 -0d0) (float-sign (double-quotient -0d0 2)))
+(defun double-product (x y) (handler-case (* x y) (floating-point-overflow () :overflow)))
+(double-product 1d300 1d300)

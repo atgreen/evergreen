@@ -1128,6 +1128,32 @@ unsafe fn store_slot(
 }
 }
 
+macro_rules! float_operation {
+    ($a:expr, $b:expr, $operation:expr) => {
+        match $operation {
+            0 => $a + $b,
+            1 => $a - $b,
+            2 => $a / $b,
+            _ => $a * $b,
+        }
+    };
+}
+
+#[inline]
+unsafe fn box_double(
+    ctx: &mut Execution,
+    objects: &mut crate::heap::objects::Objects,
+    bits: u64,
+) -> usize {
+    // While threads run, box privately without the heap lock.
+    let local = ctx.local_objects.cast::<crate::heap::objects::LocalObjects>();
+    if let Some(local) = unsafe { local.as_mut() } {
+        let due = local.due();
+        return allocation_result(ctx, local.double(bits), due);
+    }
+    allocation_result(ctx, objects.double(bits), objects.due())
+}
+
 // Noncollecting helper. The managed frame has spilled all live operands.
 // Exact results may allocate bignums and ratios, which arms the next poll.
 lisp_entry! {
@@ -1139,8 +1165,37 @@ unsafe fn arithmetic(
 ) -> usize {
     // All arguments come from the active trusted template invocation.
     let ctx = unsafe { &mut *exec };
-    let objects = unsafe { &mut (*ctx.heap.cast::<ConsSpace>()).objects };
     ctx.fp_fault = 0;
+    // EGCL_ENTER installs masked nearest-even arithmetic. Keep finite
+    // double operations out of the general rational and complex decoder.
+    // Nonfinite results still go through the checked trap service.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    if matches!(operation, 0..=2 | 5) && (l | r) & 1 != 0 {
+        let operand = |word: usize| {
+            if word & 1 == 0 {
+                let n = word as i64 >> 1;
+                (n.unsigned_abs() <= 1 << f64::MANTISSA_DIGITS).then_some(n as f64)
+            } else {
+                unsafe { crate::data::double_bits(word) }.map(f64::from_bits)
+            }
+        };
+        if let (Some(a), Some(b)) = (operand(l), operand(r)) {
+            let value = float_operation!(a, b, operation);
+            if value.is_finite() {
+                let objects = unsafe { &mut (*ctx.heap.cast::<ConsSpace>()).objects };
+                return unsafe { box_double(ctx, objects, value.to_bits()) };
+            }
+        }
+    }
+    unsafe { general_arithmetic(exec, l, r, operation) }
+}
+}
+
+// Keep the larger stack frame for exact arithmetic off the float path.
+#[cfg_attr(all(target_os = "linux", target_arch = "x86_64"), inline(never))]
+unsafe fn general_arithmetic(exec: *mut Execution, l: usize, r: usize, operation: usize) -> usize {
+    let ctx = unsafe { &mut *exec };
+    let objects = unsafe { &mut (*ctx.heap.cast::<ConsSpace>()).objects };
     // Fixnum overflow re-enters here. A 63-bit sum or product fits i128,
     // so only a result outside the fixnum range allocates limbs.
     if l & 1 == 0 && r & 1 == 0 && matches!(operation, 0 | 1 | 5 | 11) {
@@ -1227,14 +1282,7 @@ unsafe fn arithmetic(
             };
         }
         match real_arithmetic(&x, &y, operation, ctx.fp_traps) {
-            Ok(Real::Double(bits)) => {
-                // While threads run, box privately without the heap lock.
-                if let Some(local) = unsafe { ctx.local_objects.cast::<crate::heap::objects::LocalObjects>().as_mut() } {
-                    let due = local.due();
-                    return allocation_result(ctx, local.double(bits), due);
-                }
-                return allocation_result(ctx, objects.double(bits), objects.due());
-            }
+            Ok(Real::Double(bits)) => return unsafe { box_double(ctx, objects, bits) },
             Ok(Real::Single(bits)) => return ((bits as usize) << 32) | SINGLE_TAG as usize,
             Ok(Real::Rational(value)) => Some(value),
             Err(fault) => {
@@ -1260,7 +1308,6 @@ unsafe fn arithmetic(
         }
     }
 }
-}
 
 // Keep intermediate components unboxed when composing complex results.
 #[inline]
@@ -1276,12 +1323,7 @@ fn real_arithmetic(x: &Real, y: &Real, operation: usize, traps: u32) -> Result<R
                 // Invalid, overflow and division by zero all give nonfinite
                 // results in this mode. Only those need the checked service
                 // to reproduce the configured condition or exact NaN bits.
-                let result = match operation {
-                    0 => a + b,
-                    1 => a - b,
-                    2 => a / b,
-                    _ => a * b,
-                };
+                let result = float_operation!(a, b, operation);
                 if result.is_finite() {
                     u64::from(result.to_bits())
                 } else {
@@ -1300,12 +1342,7 @@ fn real_arithmetic(x: &Real, y: &Real, operation: usize, traps: u32) -> Result<R
                 if operation == 2 && b == 0.0 {
                     return Err(4);
                 }
-                let result = match operation {
-                    0 => a + b,
-                    1 => a - b,
-                    2 => a / b,
-                    _ => a * b,
-                };
+                let result = float_operation!(a, b, operation);
                 if !result.is_finite() {
                     return Err(0);
                 }
