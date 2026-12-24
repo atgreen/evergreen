@@ -18,3 +18,10 @@
 (ip-digest-n (reinitialize-instance (make-ip-digest :n 5)))
 (list (format nil "~@<~A~@[ while ~?~]~@:>" "d" "c ~A" (list 2)) (format nil "~@<~A~@[ while ~?~]~@:>" "d" nil nil) (format nil "~@<~@[x~A~]~@:>" 5))
 (progn (defpackage :ip-reexport (:use) (:import-from :cl "NIL" "T" "CAR") (:export "NIL" "T" "CAR")) (defpackage :ip-user (:use :ip-reexport)) (list (nth-value 1 (find-symbol "NIL" :ip-reexport)) (eq (find-symbol "NIL" :ip-user) nil)))
+;; Slot aliases and repeated keywords use the leftmost supplied value.
+(progn (defclass ip-names () ((v :initarg :first :initarg :second :reader ip-value))
+         (:default-initargs :first :default)) nil)
+(list (ip-value (make-instance 'ip-names :second nil :first 2))
+      (ip-value (make-instance 'ip-names :first 3 :first 4))
+      (ip-value (make-instance 'ip-names :second 5))
+      (ip-value (make-instance 'ip-names)))
