@@ -175,12 +175,14 @@
                 (lambda (form env) (declare (ignore env)) (list 'trace-functions (names form)))
                 (gethash (standard-name s "UNTRACE") (session-macros s))
                 (lambda (form env) (declare (ignore env)) (list 'untrace-functions (names form)))
-                ;; No single stepper: STEP evaluates its form, as the
-                ;; standard permits.
                 (gethash (standard-name s "STEP") (session-macros s))
                 (lambda (form env)
                   (declare (ignore env))
-                  (destructuring-bind (form) (cdr form) (list 'let nil form)))))
+                  (destructuring-bind (form) (cdr form)
+                    (let ((control (and (find-package "EGCL-PORTS")
+                                        (find-symbol "*STEP-CONTROL*" "EGCL-PORTS"))))
+                      (if control `(let ((,control (cons :step nil))) ,form)
+                          (list 'let nil form)))))))
         s)))
 
 ;;; CL:TRACE and CL:UNTRACE. A traced function's cell holds a wrapper
@@ -340,7 +342,9 @@
          (when (world-resident w) (prepare-resident-input s))
          (loop with start = (list nil)
                for number from 0
-               for form = (let ((*form-start* start)) (read-target w input nil end))
+               for form = (let ((*form-start* start))
+                            (when *source-offsets* (clrhash *source-offsets*))
+                            (read-target w input nil end))
                for before = *package*
                until (eq form end) do
                  (let ((values (let ((*top-level-offset* (car start))
@@ -394,8 +398,7 @@
         (return-from load-file-in-session (load-native-file s file)))
       (file-position file :start)
       (setf *definition-file* (namestring *load-truename*))
-      (with-input-from-string (input (source-text file))
-        (load-forms s input)))))
+      (call-with-file-source (source-text file) (lambda (input) (load-forms s input))))))
 
 (defun source-text (file)
   ;; Validate the entire source before the first compile-time effect.

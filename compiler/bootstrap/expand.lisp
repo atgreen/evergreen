@@ -47,6 +47,26 @@
 ;;; A definition records them with its lambda list in EGCL-PORTS, at
 ;;; once or, in COMPILE-FILE, from a load action at the end of the FASL.
 (defvar *definition-file* nil)
+(defvar *debug-forms* nil)
+(defvar *debug-source* nil)
+(defvar *debug-line-start* 0)
+(defvar *debug-line* 1)
+
+(defun call-with-file-source (text thunk)
+  ;; Do not keep the source text or the reader's form table in a FASL.
+  (let ((*debug-source* text) (*debug-line-start* 0) (*debug-line* 1)
+        (*source-offsets* (make-hash-table :test #'eq)))
+    (with-input-from-string (in text) (funcall thunk in))))
+
+(defun debug-source-line (form)
+  ;; Successive statements usually move forward through the same file.
+  (let ((offset (and *debug-source* *source-offsets* (gethash form *source-offsets*))))
+    (when offset
+      (when (< offset *debug-line-start*)
+        (setf *debug-line-start* 0 *debug-line* 1))
+      (incf *debug-line* (count #\Newline *debug-source* :start *debug-line-start* :end offset))
+      (setf *debug-line-start* offset)
+      *debug-line*)))
 (defvar *top-level-offset* nil)
 ;;; Reversed: the top-level form number, then the subform positions of
 ;;; enclosing PROGN, EVAL-WHEN, LOCALLY, MACROLET and SYMBOL-MACROLET
@@ -1143,6 +1163,31 @@
       (unless (listp (cdr tail)) (return)))
     (nreverse vars)))
 
+(defun retryable-debug-body (s args declarations key body)
+  ;; Give each attempt fresh lexical cells. A THROW to this activation
+  ;; runs intervening cleanups before GO starts the next attempt. A
+  ;; normal return transfers the entire values packet past the CATCH.
+  (let ((frames (find-symbol "*RETRY-FRAMES*" "EGCL-PORTS")))
+    (if (and frames
+             (every (lambda (arg)
+                      (and (symbolp arg) (not (member arg lambda-list-keywords))
+                           (not (globally-special-p s arg))))
+                    args)
+             (not (loop for spec in (declaration-specs declarations)
+                        thereis (and (member (car spec) '(special dynamic-extent))
+                                     (intersection args (cdr spec))))))
+        (let ((done (gensym)) (start (gensym)))
+          `((let ((,frames (cons ,key ,frames)))
+              (block ,done
+                (tagbody
+                   ,start
+                   (catch ,key
+                     (return-from ,done
+                       (let ,(loop for arg in args collect (list arg arg))
+                         ,@body)))
+                   (go ,start))))))
+        body)))
+
 (defun debug-arguments-definition (s form env)
   (let ((var (and (find-package "EGCL-PORTS") (find-symbol "*FRAME-ARGUMENTS*" "EGCL-PORTS"))))
     (if (and var (world-resident (session-world s))
@@ -1159,7 +1204,10 @@
             (let ((marker (and (= (definition-debug env form) 3)
                                (find-symbol "%DEBUG-SCOPE" "EGCL-PORTS"))))
               (when marker
-                (setf body `((let ((,marker ,var)) ,@body)))))
+                (setf *debug-forms* (list (source-cons-set form) 0
+                                          (and (source-tracking-p env form) *definition-file*))
+                      body (retryable-debug-body
+                            s lambda-list head var `((let ((,marker ,var)) ,@body))))))
             `(,op ,name ,lambda-list ,@(nreverse head)
                   (,(standard-name s "LET")
                    ((,var (cons (list* ',name ,@(lambda-list-variables lambda-list) nil) ,var)))
@@ -1255,6 +1303,7 @@
          (*source-environment* env)
          (*noted-undefined-variables* nil)
          (expanded (expand-for-core input env :compiler-macros nil))
+         (*debug-forms* nil)
          (form (debug-arguments-definition s expanded env))
          (*retain-definition-core* (and *retain-definition-core* (eq form expanded)))
          (op (and (consp form) (car form))) (w (session-world s)))

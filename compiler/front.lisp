@@ -1120,6 +1120,20 @@ slots. Assign each ID before following any edge, including backedges."
       (cond ((eq name (standard-name s "ARRAY-TOTAL-SIZE")) (intern "%MD-TOTAL-SIZE" package))
             ((eq name (standard-name s "ROW-MAJOR-AREF")) (intern "%MD-ROW-MAJOR-AREF" package))))))
 
+(defun debug-statements (body entry)
+  ;; Probe the original body forms, never the LETs added for inspection.
+  ;; Leave each result in its original context, including multiple values.
+  (destructuring-bind (source index file) *debug-forms*
+    (declare (ignore index))
+    (let ((point (find-symbol "%DEBUG-POINT" "EGCL-PORTS")) (out nil))
+      (dolist (form body (nreverse out))
+        (when (if (consp form) (gethash form source) (and entry (null out)))
+          (let ((site (list (incf (second *debug-forms*)) file
+                            (and file (consp form) (debug-source-line form))
+                            (and (consp form) (symbolp (car form)) (car form)))))
+            (push (list point (list 'quote site)) out)))
+        (push form out)))))
+
 (defun debug-scope-body (marker scope raw specials body)
   ;; Only DEBUG 3 DEFUNs introduce MARKER. Its scope includes the
   ;; parameters. Inner scopes add only their own visible bindings.
@@ -1133,8 +1147,15 @@ slots. Assign each ID before following any edge, including backedges."
                                 (not (eq var marker))
                                 (eql home (cdr (assoc var scope))))
                         collect var)))
+    (when (and *debug-forms* (not (assoc stack raw)))
+      (setf body (debug-statements body entry)))
     (if (or entry names hidden)
-        `((let ((,stack (,marker ,marker ',names ',hidden
+        `((let (,@(when entry
+                    (let ((control (find-symbol "*STEP-CONTROL*" "EGCL-PORTS"))
+                          (locations (find-symbol "*FRAME-LOCATIONS*" "EGCL-PORTS")))
+                      `((,control (or ,control (cons nil nil)))
+                        (,locations (cons (cons ,marker nil) ,locations)))))
+                (,stack (,marker ,marker ',names ',hidden
                                  (function (lambda () (list ,@names))))))
             ,@body))
         body)))

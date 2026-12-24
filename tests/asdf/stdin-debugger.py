@@ -146,6 +146,71 @@ with tempfile.TemporaryDirectory() as home:
     assert seen.count("A = 5") == 1 and "A = 99" not in seen, seen
     assert "\r\n(15 5)\r\n" in seen, seen
 
+# File breakpoints and STEP stop before execution. The activation at
+# frame zero must be the user's, even under the compiler's call adapters.
+with tempfile.TemporaryDirectory() as home:
+    src = Path(home) / "step.lisp"
+    src.write_text("""(in-package :cl-user)
+(defun inner-probe (y)
+  (declare (optimize (debug 3)))
+  (incf y 5)
+  (+ y 1))
+(defun outer-probe (x)
+  (declare (optimize (debug 3)))
+  (let ((n x))
+    (incf n)
+    (setf n (inner-probe n))
+    (values n x)))
+""")
+    for file in [f'"{src}"', f'(compile-file "{src}")']:
+        seen = terminal([
+            ("CL-USER> ", f'(load {file})\n'),
+            ("CL-USER> ", "(step (outer-probe 35))\n"),
+            (prompt, "next\n"), (prompt, "locals\n"), (prompt, "next\n"),
+            (prompt, "step\n"), (prompt, "locals\n"), (prompt, "up\n"),
+            (prompt, "source\n"), (prompt, "out\n"), (prompt, "continue\n"),
+            ("CL-USER> ", f'(egcl-ext:set-breakpoint "{src}" 10)\n'),
+            ("CL-USER> ", "(outer-probe 35)\n"),
+            (prompt, "breakpoints\n"), (prompt, "next\n"), (prompt, "0\n"),
+            ("CL-USER> ", f'(egcl-ext:clear-breakpoint "{src}" 10)\n'),
+            ("CL-USER> ", "(egcl-ext:set-breakpoint 'inner-probe)\n"),
+            ("CL-USER> ", "(outer-probe 35)\n"), (prompt, "continue\n"),
+            ("CL-USER> ", "(egcl-ext:clear-breakpoints)\n"),
+            ("CL-USER> ", "(outer-probe 35)\n"), ("CL-USER> ", ":quit\n")])
+        assert seen.count("Stopped in OUTER-PROBE") == 6, seen
+        assert seen.count("Stopped in INNER-PROBE") == 2, seen
+        assert "0  (INNER-PROBE 36)" in seen and "N = 35" in seen and "Y = 36" in seen, seen
+        assert seen.count("step.lisp:10 ") == 3 and seen.count("step.lisp:11 ") == 2, seen
+        assert seen.count("\r\n42\r\n35\r\n") == 4, seen
+
+    code, out, err = piped(f'(load "{src}")\n(egcl-ext:set-breakpoint \'inner-probe)\n'
+                           '(step (outer-probe 35))\n')
+    assert code == 0 and "42\n35\n" in out and "Stopped in" not in err, (out, err)
+
+# Retry the caller of an identically named recursive frame. Mutations
+# to parameter cells must not change the entry arguments. Run cleanups
+# for both abandoned activations before either new invocation begins.
+with tempfile.TemporaryDirectory() as home:
+    src = Path(home) / "retry.lisp"
+    src.write_text("""(defvar *runs* nil)
+(defvar *clean* nil)
+(defun retry-probe (n)
+  (declare (optimize (debug 3)))
+  (push (list n (length *clean*)) *runs*)
+  (unwind-protect
+      (if (plusp n) (retry-probe (decf n))
+          (when (< (length *runs*) 4) (error "try again")))
+    (push n *clean*))
+  (values n (length *clean*)))""")
+    seen = terminal([
+        ("CL-USER> ", f'(load (compile-file "{src}"))\n'),
+        ("CL-USER> ", "(multiple-value-list (retry-probe 1))\n"),
+        (prompt, "up\n"), (prompt, "locals\n"), (prompt, "retry\n"),
+        ("CL-USER> ", "(reverse *runs*)\n"), ("CL-USER> ", ":quit\n")])
+    assert "0  (RETRY-PROBE 0)" in seen and "1  (RETRY-PROBE 1)" in seen, seen
+    assert "N = 0" in seen and "\r\n(0 4)\r\n" in seen, seen
+    assert "((1 0) (0 0) (1 2) (0 2))" in seen, seen
+
 # Snapshot a live peer and a parked fiber. The numbered restart always
 # belongs to the stopping thread, including after a remote selection.
 seen = terminal([
@@ -155,8 +220,8 @@ seen = terminal([
         (egcl-thread:terminate-thread worker)
         (egcl-thread:join-thread worker :default nil)))\n""".replace("\n ", " ")),
     (prompt, "threads\n"), (prompt, "thread 1\n"), (prompt, "frame 1\n"),
-    (prompt, "locals\n"), (prompt, "thread 0\n"), (prompt, "0\n"), ("CL-USER> ", ":quit\n")])
-assert "Locals unavailable" in seen, seen
+    (prompt, "locals\n"), (prompt, "retry\n"), (prompt, "thread 0\n"), (prompt, "0\n"), ("CL-USER> ", ":quit\n")])
+assert "Locals unavailable" in seen and "Retry unavailable" in seen, seen
 assert "Thread observer" in seen and "(SNOOZE ...)" in seen and ":RESUMED" in seen, seen
 
 seen = terminal([
@@ -192,6 +257,20 @@ assert "Thread first" in seen and "Thread second" in seen and "fiber runner" in 
 assert seen.count("(STOP-HERE ...)") >= 4 and "(:CONTINUED :CONTINUED)" in seen, seen
 assert "\r\n(:CONTINUED)\r\n" in seen and "\r\n:ABORTED\r\n" in seen, seen
 assert "\r\n:FAILED\r\n" in seen, seen
+
+# Only one of the two fibers requests stepping. The other must
+# neither stop nor consume the request, even in the same function.
+seen = terminal([
+    ("CL-USER> ", """(defun worker-probe (x) (declare (optimize (debug 3)))
+                        (incf x) (+ x 10))\n""".replace("\n ", " ")),
+    ("CL-USER> ", """(egcl-fiber:run-fibers
+      (list (egcl-fiber:make-fiber (lambda () (step (worker-probe 4))) :name "stepping")
+            (egcl-fiber:make-fiber (lambda () (worker-probe 70)) :name "peer"))
+      :carrier-count 2)\n""".replace("\n ", " ")),
+    (worker_prompt, "next\n"), (worker_prompt, "locals\n"),
+    (worker_prompt, "continue\n"), ("CL-USER> ", ":quit\n")])
+assert seen.count("fiber stepping") == 2 and "X = 5" in seen, seen
+assert "fiber peer" not in seen and "\r\n(15 81)\r\n" in seen, seen
 
 # LISTEN does not wait for another thread blocked reading standard input.
 proc = subprocess.Popen([binary, *flags], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
