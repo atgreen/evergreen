@@ -1006,8 +1006,17 @@ def check_stream_calls(call, dump):
                    (= 2 (egcl-ext:function-tier 'peek-one))
                    (= 2 (egcl-ext:function-tier 'take-one))) (return :ready))))""")
     assert result == ":READY", result
-    for name in ("EMIT-ONE", "TAKE-ONE", "PEEK-ONE"):
+    for name in ("EMIT-ONE", "TAKE-ONE"):
         assert binding_guard_count(dump, name, arithmetic=False) == 1, name
+    # PEEK-CHAR T consults the current readtable even for characters
+    # above space. A binding guard alone cannot justify returning one.
+    assert installed_body(dump, "PEEK-ONE")
+    assert call(r'(let ((*readtable* (copy-readtable nil)) '
+                r'      (s (make-string-input-stream (copy-seq "xxa")))) '
+                r'(set-syntax-from-char #\x #\Space) '
+                r'(list (peek-one s t nil) (read-char s) (peek-one s nil :end)))'
+                ) == r"(#\a #\a :END)"
+    assert call(r'(peek-one (make-string-input-stream (copy-seq "xxa")) t nil)') == r"#\x"
     call("(egcl-ext:gc :full t)")
     # Codes below space need the full whitespace test. Preserve the
     # original arguments on every miss, including the EOF default.
