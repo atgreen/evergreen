@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - packaging/linux/**
+      - lib/egcl-embed/**
       - compiler/bootstrap/build-cross.sh
       - .github/workflows/packages.yml
   push:

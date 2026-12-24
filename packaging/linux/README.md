@@ -25,6 +25,8 @@ Both provide `/usr/bin/egcl`. The package name is also used by legacy
 Evergreen. Use a clean environment to keep both versions available.
 Run `egcl --version` and `echo '(asdf:asdf-version)' | egcl`.
 No SBCL installation is needed to run the packaged REPL.
+The native packages install [egcl-embed-asdf](../../lib/egcl-embed/README.md)
+in ASDF's default system source registry.
 
 ## Build from a clean checkout
 

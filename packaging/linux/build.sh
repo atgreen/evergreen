@@ -26,6 +26,8 @@ if [[ $part != srpm ]]; then
     [[ $glibc ]]
     mkdir -p "$tmp/deb/DEBIAN"
     install -Dm755 "$bin" "$tmp/deb/usr/bin/egcl"
+    install -Dm644 -t "$tmp/deb/usr/share/common-lisp/source/egcl-embed" \
+        lib/egcl-embed/{egcl-embed-asdf.asd,asdf-integration.lisp}
     install -Dm644 LICENSE "$tmp/deb/usr/share/doc/egcl/copyright"
     install -Dm644 LICENSE.classpath-exception "$tmp/deb/usr/share/doc/egcl/LICENSE.classpath-exception"
     cat >"$tmp/deb/DEBIAN/control" <<EOF

@@ -602,14 +602,25 @@
     ;; before expanding ** so a symlink cannot restart a walk. Without
     ;; RESOLVE-SYMLINKS, results keep the spelling of the walk instead of
     ;; their truenames, and a dangling symlink is left out, as on SBCL.
-    (flet ((collect (path)
-             (let ((path (if resolve-symlinks
-                             (%probe-file path)
-                             (and (%modified-seconds (%physical-filename path))
-                                  (%pathname path)))))
+    (labels ((record-path (path)
                (when (and path (not (gethash (%path-text path) found)))
                  (setf (gethash (%path-text path) found) t)
-                 (push path results)))))
+                 (push path results)))
+             (collect (path)
+               (record-path (if resolve-symlinks
+                                (%probe-file path)
+                                (and (%modified-seconds (%physical-filename path))
+                                     (%pathname path))))))
+      ;; A saved image may have no corresponding directories on disk.
+      ;; Match its absolute file names independently of the host walk.
+      (when (and (%embedded-entries) (or (%path-name pattern) (%path-type pattern)))
+        (let ((absolute (%merge-pathnames pattern root)))
+          (dolist (entry (%embedded-entries))
+            (let ((file (%pathname (%escaped-filename (car entry)))))
+              ;; DIRECTORY with no type matches only untyped files.
+              (when (and (or (%path-type pattern) (null (%path-type file)))
+                         (%pathname-match-p file absolute))
+                (record-path file))))))
       (loop while pending do
         (let* ((state (pop pending)) (prefix (car state)) (tail (cdr state)))
           (loop while (and tail (not (%wild-part-p (car tail)))) do

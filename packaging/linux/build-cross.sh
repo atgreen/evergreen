@@ -57,6 +57,8 @@ else
     # Debian package. Without dpkg-deb, assemble the same ar archive.
     deb=$tmp/deb
     install -Dm755 "$bin" "$deb/usr/bin/egcl"
+    install -Dm644 -t "$deb/usr/share/common-lisp/source/egcl-embed" \
+        lib/egcl-embed/{egcl-embed-asdf.asd,asdf-integration.lisp}
     install -Dm644 LICENSE "$deb/usr/share/doc/egcl/copyright"
     install -Dm644 LICENSE.classpath-exception "$deb/usr/share/doc/egcl/LICENSE.classpath-exception"
     mkdir -p "$deb/DEBIAN"
@@ -87,6 +89,7 @@ EOF
     # Binary RPM from the prebuilt executable.
     mkdir -p "$tmp/rpm/SOURCES"
     cp "$bin" LICENSE LICENSE.classpath-exception "$tmp/rpm/SOURCES/"
+    cp lib/egcl-embed/{egcl-embed-asdf.asd,asdf-integration.lisp} "$tmp/rpm/SOURCES/"
     sed -e "s/@VERSION@/$version/" -e "s/@ARCH@/$rpm_arch/" \
         packaging/linux/egcl-prebuilt.spec >"$tmp/rpm/egcl.spec"
     rpmbuild -bb --quiet --target "$rpm_arch" --define "_topdir $tmp/rpm" "$tmp/rpm/egcl.spec"

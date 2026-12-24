@@ -106,8 +106,9 @@ source, SBCL or EGCL installation:
 (egcl-ext:save-lisp-and-die "hello" :executable t :application t :toplevel #'main)
 ```
 
-`egcl-ext:embed-file` and `egcl-ffi:embed-foreign-library` carry files
-and shared libraries inside the executable. See
+Declare files and directory trees in your ASDF system with
+[egcl-embed-asdf](lib/egcl-embed/README.md). You can also call
+`egcl-ext:embed-file` and `egcl-ffi:embed-foreign-library` directly. See
 [Delivering programs](docs/manual.md#delivering-programs).
 
 ## Beyond ANSI
