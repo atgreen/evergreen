@@ -54,7 +54,9 @@ optional trace output go to stderr. Errors have nonzero exit status.
 * `--tier T1` selects the default compiler. T1 emits native code from
   templates and supports the broadest subset.
 * `--tier T2` selects the older optimizer for user and provider functions.
-  Linked library functions use general T2. To try general T2 throughout
+  Functions that need double construction, double word access or
+  general real arithmetic use the same general T2 backend as linked
+  library functions. To try general T2 throughout
   on Linux x86-64, use `--tier allocated` as described below.
   The older optimizer uses SSA, register
   allocation, guarded inlining of eligible

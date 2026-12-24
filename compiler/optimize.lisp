@@ -25,12 +25,20 @@
 (defvar *graph-emitter* nil)
 (defvar *profile-receiver* nil)
 
-(defun check-t2-support (core)
-  "Decline a known unsupported operation before constructing a variant.
-Unknown operations are malformed Core and must remain compiler errors."
-  (loop for (site op) in (core-function-operations core)
-        unless (eq :both (egcl.abi::core-contract-support (egcl.abi::core-contract op)))
-          do (error 't2-decline :name (core-function-name core) :site site :operation op)))
+(defun check-t2-support (core &key general-numbers)
+  "Return true for the legacy optimizer. The preview may use general T2
+for numeric operations. Still reject any other unsupported operation
+before emitting the unit, and treat unknown Core as a compiler error."
+  (let ((legacy t))
+    (loop for (site op) in (core-function-operations core)
+          unless (eq :both (egcl.abi::core-contract-support (egcl.abi::core-contract op)))
+            do (if (and general-numbers
+                        (member op '(:words-double :double-low :double-high
+                                     :rational-product :integer-product :rational-divide
+                                     :real-compare :rational-numerator :rational-denominator)))
+                   (setf legacy nil)
+                   (error 't2-decline :name (core-function-name core) :site site :operation op)))
+    legacy))
 
 (defun build-ssa (core definition revision)
   (let* ((size (core-function-homes core))

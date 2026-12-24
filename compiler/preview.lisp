@@ -530,9 +530,9 @@
     (when all-hot
       (when *graph-check*
         (loop for core across cores for id from 1
-              for preview = (and (equal tier "T2") (gethash core user-cores))
-              do (when preview (check-t2-support core))
-                 (let ((machine (funcall *graph-check* core id 1
+              for preview = (and (equal tier "T2") (gethash core user-cores)
+                                 (check-t2-support core :general-numbers t))
+              do (let ((machine (funcall *graph-check* core id 1
                                          :guard-fixnums (and (equal tier "T2-assigned") :assigned))))
                    (unless preview (setf (aref machines (1- id)) machine))))
         (format *error-output* "verified pruned SSA for ~D definitions~%" (length cores))))
