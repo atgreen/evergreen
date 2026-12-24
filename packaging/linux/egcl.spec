@@ -17,6 +17,7 @@ Source0: %{name}-%{version}.tar.gz
 BuildRequires: cargo >= 1.85
 BuildRequires: rust >= 1.85
 BuildRequires: gcc
+BuildRequires: binutils
 BuildRequires: sbcl
 BuildRequires: diffutils
 BuildRequires: /usr/bin/bash
@@ -37,6 +38,9 @@ done
 export CARGO_HOME="$PWD/.cargo-home"
 export CARGO_NET_OFFLINE=true
 export CARGO_BUILD_JOBS=%{_smp_build_ncpus}
+# Fedora's RUSTFLAGS override Cargo's release profile with -Cstrip=none.
+# Strip at link time, before the Lisp image is appended to the launcher.
+export RUSTFLAGS="${RUSTFLAGS:-} -Cdebuginfo=0 -Cstrip=debuginfo"
 compiler/bootstrap/build-cold.sh --bundle --release
 
 %install
@@ -47,6 +51,11 @@ install -Dm644 LICENSE.classpath-exception %{buildroot}%{_datadir}/licenses/egcl
 
 %check
 cmp target/release/egcl %{buildroot}%{_bindir}/egcl
+readelf -SW %{buildroot}%{_bindir}/egcl > sections
+if grep -E '[.](z?debug_info|z?debug_line)[[:space:]]' sections; then
+    echo "Unexpected DWARF in the bundled launcher" >&2
+    exit 1
+fi
 echo '(list (+ 40 2) (stringp (asdf:asdf-version)))' | env PATH=/nonexistent %{buildroot}%{_bindir}/egcl > result
 grep -Fx '(42 T)' result
 
