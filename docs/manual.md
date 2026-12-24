@@ -195,6 +195,7 @@ Frame 0 | help, restart number or Enter for top level: 0
 | `source` | Show the selected frame's current body form, or its definition location when available |
 | `step`, `next`, `out` | At a source stop, step into a call, step over it, or run to the next body form in a caller |
 | `continue` | Invoke the CONTINUE restart |
+| `retry` | Unwind to the selected frame and run its body again with the original arguments |
 | `breakpoints` | List active breakpoints |
 | `threads`, `thread N` | List native threads or capture a thread at its next poll |
 | `fibers`, `fiber N` | List fibers with their state and carrier, or inspect a suspended fiber |
@@ -247,6 +248,16 @@ add work to each instrumented scope. Use this setting selectively.
 It covers named lexical parameters and bindings in the bodies of
 `LET`, `LET*` and `MULTIPLE-VALUE-BIND` in a `DEFUN`. Special variables,
 anonymous frames and peer snapshots have no lexical readout.
+
+Use `retry` on a stopped `DEBUG 3` function with only required lexical
+parameters. For example, select the caller with `up` and type `retry`.
+The debugger unwinds intervening calls, runs their `UNWIND-PROTECT`
+cleanups, and starts a fresh attempt in the selected activation.
+This runs the original body with its entry arguments, even if a
+parameter was assigned a new value. Changes to objects, files and
+other side effects persist and may happen again. Peer snapshots and
+functions with optional, rest, keyword, auxiliary, special or
+dynamic-extent parameters do not support retry.
 
 ### TRACE, STEP and DESCRIBE
 

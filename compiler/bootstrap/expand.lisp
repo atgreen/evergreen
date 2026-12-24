@@ -1163,6 +1163,31 @@
       (unless (listp (cdr tail)) (return)))
     (nreverse vars)))
 
+(defun retryable-debug-body (s args declarations key body)
+  ;; Give each attempt fresh lexical cells. A THROW to this activation
+  ;; runs intervening cleanups before GO starts the next attempt. A
+  ;; normal return transfers the entire values packet past the CATCH.
+  (let ((frames (find-symbol "*RETRY-FRAMES*" "EGCL-PORTS")))
+    (if (and frames
+             (every (lambda (arg)
+                      (and (symbolp arg) (not (member arg lambda-list-keywords))
+                           (not (globally-special-p s arg))))
+                    args)
+             (not (loop for spec in (declaration-specs declarations)
+                        thereis (and (member (car spec) '(special dynamic-extent))
+                                     (intersection args (cdr spec))))))
+        (let ((done (gensym)) (start (gensym)))
+          `((let ((,frames (cons ,key ,frames)))
+              (block ,done
+                (tagbody
+                   ,start
+                   (catch ,key
+                     (return-from ,done
+                       (let ,(loop for arg in args collect (list arg arg))
+                         ,@body)))
+                   (go ,start))))))
+        body)))
+
 (defun debug-arguments-definition (s form env)
   (let ((var (and (find-package "EGCL-PORTS") (find-symbol "*FRAME-ARGUMENTS*" "EGCL-PORTS"))))
     (if (and var (world-resident (session-world s))
@@ -1181,7 +1206,8 @@
               (when marker
                 (setf *debug-forms* (list (source-cons-set form) 0
                                           (and (source-tracking-p env form) *definition-file*))
-                      body `((let ((,marker ,var)) ,@body)))))
+                      body (retryable-debug-body
+                            s lambda-list head var `((let ((,marker ,var)) ,@body))))))
             `(,op ,name ,lambda-list ,@(nreverse head)
                   (,(standard-name s "LET")
                    ((,var (cons (list* ',name ,@(lambda-list-variables lambda-list) nil) ,var)))

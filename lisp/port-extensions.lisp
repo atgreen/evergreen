@@ -705,6 +705,7 @@ compiled with DEBUG 2 or more."
 ;; instrumented call owns the execution's step request. Neither another
 ;; thread nor a different fiber can consume it.
 (defvar *frame-locations* nil)
+(defvar *retry-frames* nil)
 (defvar *step-control* nil)
 (defvar *at-debug-point* nil)
 (defvar *breakpoints* nil)
@@ -832,6 +833,7 @@ locals         inspect lexical values (DEBUG 3)
 source         show the selected source location
 step / next    step into / over the current body form
 out            run to a caller's next body form
+retry          restart the selected DEBUG 3 frame with its entry arguments
 continue       run until another breakpoint
 breakpoints    list function and line breakpoints
 threads        list native threads
@@ -874,6 +876,12 @@ abort          ~A~%"
                  (format out "No such frame.~%"))))
           ((member line '("step" "next" "out" "continue") :test #'string=)
            (debugger-resume line out))
+          ((string= line "retry")
+           (let* ((frame (nth selected frames))
+                  (key (and frame (frame-activation frame))))
+             (if (and key (member key *retry-frames*))
+                 (throw key nil)
+                 (format out "Retry unavailable for this frame.~%"))))
           ((string= line "breakpoints")
            (format out "~&Breakpoints: ~S~%" *breakpoints*))
           ((string= line "source")
@@ -926,7 +934,11 @@ abort          ~A~%"
                                      "EGCL-PORTS::%DEBUG-POINT"
                                      "EGCL-CONDITIONS::%DISPATCH"
                                      "EGCL-CONDITIONS::%ERROR") :test #'string=))
-          do (pop frames))
+          do (let ((name (frame-text (pop frames))))
+               ;; ERROR can arrive through the image's rest-argument adapter.
+               (when (and (string= name "EGCL-CONDITIONS::%ERROR") frames
+                          (eql 0 (search "#:LAMBDA" (frame-text (car frames)))))
+                 (pop frames))))
     ;; A breakpoint can leave call adapters above the source frame.
     ;; Match the activation, including for recursive calls to the same name.
     (when *at-debug-point*
