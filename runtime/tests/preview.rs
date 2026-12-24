@@ -2468,6 +2468,26 @@ fn assigned_arithmetic_guard() {
 }
 
 #[test]
+fn osr_collections_follow_the_selected_header() {
+    // SUM calls ADD on each iteration. Only stress mode should collect
+    // on every such call after the transition.
+    for stress in [false, true] {
+        let result = Command::new(env!("CARGO_BIN_EXE_egcl-bootstrap"))
+            .args(["--tier", "osr", "--trace", "--script", SUM, "100"])
+            .env("EGCL_GC_TRACE", "1")
+            .env("EGCL_GC_STRESS", if stress { "1" } else { "0" })
+            .output()
+            .unwrap();
+        let log = String::from_utf8(result.stderr).unwrap();
+        assert!(result.status.success(), "{log}");
+        assert_eq!(result.stdout, b"4950\n");
+        assert!(log.contains("osr-visits=3 osr-entries=1 "), "{log}");
+        let collections = log.matches("gc trigger ").count();
+        assert_eq!(collections >= 100, stress, "{log}");
+    }
+}
+
+#[test]
 fn forced_loop_entry() {
     let ranged = concat!(
         env!("CARGO_MANIFEST_DIR"),

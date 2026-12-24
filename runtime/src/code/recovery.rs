@@ -45,6 +45,16 @@ pub(super) struct Route {
     events: Vec<Event>,
 }
 
+impl Route {
+    // Only the selected entry and header need a validated caller count.
+    // Unrelated checkpoints still service ordinary allocation and GC requests.
+    pub(super) fn needs_walk(&self, pc: usize) -> bool {
+        self.osr
+            .as_ref()
+            .is_none_or(|osr| pc == osr.entry_pc || pc == osr.pc)
+    }
+}
+
 impl Window {
     /// Replace a named binding at the first visit to a body's first
     /// mapped poll. The bool records whether publication took place.
@@ -317,6 +327,20 @@ impl Window {
         args: &[usize],
         site: LoopSite,
     ) -> Result<(Result<Vec<usize>, usize>, OsrStats), LoadError> {
+        unsafe { self.invoke_loop_with_gc(root, args, site, true) }
+    }
+
+    /// As [Window::invoke_loop], with optional collection at every checkpoint.
+    ///
+    /// # Safety
+    /// The trusted graph must meet the requirements of [Window::invoke_osr].
+    pub unsafe fn invoke_loop_with_gc(
+        &mut self,
+        root: usize,
+        args: &[usize],
+        site: LoopSite,
+        stress: bool,
+    ) -> Result<(Result<Vec<usize>, usize>, OsrStats), LoadError> {
         self.callable(root)?;
         let LoopSite {
             baseline: base,
@@ -382,7 +406,11 @@ impl Window {
                 args,
                 Some(&mut []),
                 Some(&mut route),
-                super::PollMode::Forced,
+                if stress {
+                    super::PollMode::Forced
+                } else {
+                    super::PollMode::Allocating
+                },
                 None,
             )
         }

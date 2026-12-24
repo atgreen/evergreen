@@ -1247,8 +1247,16 @@ fn execute(
                     .first()
                     .ok_or("missing OSR header")?
                     .operation;
+                let loop_site = egcl_runtime::code::recovery::LoopSite {
+                    baseline: entry,
+                    target: selected,
+                    operation: site,
+                    callers: 0,
+                    first_visit: 3,
+                };
+                let stress = env::var("EGCL_GC_STRESS").as_deref() == Ok("1");
                 let (out, stats) = w
-                    .invoke_osr(entry, &argv, selected, site, 3)
+                    .invoke_loop_with_gc(entry, &argv, loop_site, stress)
                     .map_err(load_error)?;
                 if trace {
                     eprintln!(
