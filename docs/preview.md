@@ -86,7 +86,9 @@ The selected entry must have fixed arity and a natural loop. The sum
 prints 4950 after one transition. The second example prints 5 after
 eight guard failures and nine entries, including the final loop test.
 The trace reports header visits, entries, refusal and deoptimizations.
-The forced polls collect garbage, so use this mode for correctness checks.
+The selected entry and header force collection to validate the stack.
+Other checkpoints collect when needed. Set `EGCL_GC_STRESS=1` to force
+collection at every checkpoint, including in callees.
 
 Tier names accept either case. Older scripts can still use `template`
 for T1 and `optimized` for T2. The diagnostic option `--tier ssa` runs

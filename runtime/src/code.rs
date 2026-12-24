@@ -1607,7 +1607,7 @@ unsafe fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     if dispatch
         || !context.keep_armed
         || context.force
-        || context.route.is_some()
+        || context.route.as_ref().is_some_and(|route| route.needs_walk(pc))
         || exec.cons_next >= exec.cons_end
         || heap.objects.due()
     {
