@@ -34,8 +34,7 @@ fi
 bin=target/$triple/release/egcl
 [[ -f $bin ]] || { echo "Build $bin with compiler/bootstrap/build-cross.sh $target first." >&2; exit 2; }
 [[ $(tail -c 8 "$bin") == EGCLREP1 ]] || { echo "$bin has no bundled REPL image." >&2; exit 2; }
-base=$(awk -F'"' '/^version = / {print $2; exit}' Cargo.toml)
-version="$base~test.$(git log -1 --format=%ct).g$(git rev-parse --short=12 HEAD)"
+source packaging/linux/version.sh
 out=$PWD/target/packages
 mkdir -p "$out"
 tmp=$(mktemp -d "$out/.stage.XXXXXXXX")
@@ -57,6 +56,8 @@ else
     # Debian package. Without dpkg-deb, assemble the same ar archive.
     deb=$tmp/deb
     install -Dm755 "$bin" "$deb/usr/bin/egcl"
+    install -Dm644 -t "$deb/usr/share/common-lisp/source/egcl-embed" \
+        lib/egcl-embed/{egcl-embed-asdf.asd,asdf-integration.lisp}
     install -Dm644 LICENSE "$deb/usr/share/doc/egcl/copyright"
     install -Dm644 LICENSE.classpath-exception "$deb/usr/share/doc/egcl/LICENSE.classpath-exception"
     mkdir -p "$deb/DEBIAN"
@@ -69,9 +70,9 @@ Priority: optional
 Maintainer: Anthony Green <green@moxielogic.com>
 Homepage: https://github.com/atgreen/evergreen
 Depends: libc6 (>= ${glibc#GLIBC_}), libgcc-s1
-Description: Evergreen Common Lisp development preview
+Description: Evergreen Common Lisp
  Native Common Lisp compiler and REPL with ASDF and UIOP bundled.
- This test build is intended for use with trusted code.
+ This build is intended for use with trusted code.
 EOF
     debfile=$out/egcl_${version}-1_${deb_arch}.deb
     if command -v dpkg-deb >/dev/null; then
@@ -87,6 +88,7 @@ EOF
     # Binary RPM from the prebuilt executable.
     mkdir -p "$tmp/rpm/SOURCES"
     cp "$bin" LICENSE LICENSE.classpath-exception "$tmp/rpm/SOURCES/"
+    cp lib/egcl-embed/{egcl-embed-asdf.asd,asdf-integration.lisp} "$tmp/rpm/SOURCES/"
     sed -e "s/@VERSION@/$version/" -e "s/@ARCH@/$rpm_arch/" \
         packaging/linux/egcl-prebuilt.spec >"$tmp/rpm/egcl.spec"
     rpmbuild -bb --quiet --target "$rpm_arch" --define "_topdir $tmp/rpm" "$tmp/rpm/egcl.spec"
@@ -155,9 +157,9 @@ Maintainer: Anthony Green <green@moxielogic.com>
 Homepage: https://github.com/atgreen/evergreen
 Depends: qemu-user | qemu-user-static
 Description: Evergreen Common Lisp for $name, run under QEMU
- The $name build of the Evergreen Common Lisp development preview,
+ The $name build of the Evergreen Common Lisp,
  with ASDF and UIOP bundled. The egcl-$name command runs it under QEMU
- user-mode emulation. This test build is intended for trusted code.
+ user-mode emulation. This build is intended for trusted code.
 CONTROL
 tdebfile=$out/egcl-target-${name}_${version}-1_amd64.deb
 if command -v dpkg-deb >/dev/null; then

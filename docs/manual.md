@@ -588,8 +588,13 @@ before you save. Threads do not survive the save.
 
 ### Carrying files
 
+Add `"egcl-embed-asdf"` to your system's `:defsystem-depends-on` to
+declare assets alongside Lisp sources. The [extension guide](../lib/egcl-embed/README.md)
+shows how to use `:embedded-file` and how to select parts of an
+`:embedded-tree` with `:only`. Load the system before saving the application.
+
 `egcl-ext:embed-file` copies a file into the saved executable. `OPEN`,
-`PROBE-FILE` and `FILE-WRITE-DATE` find it at its virtual name:
+`PROBE-FILE`, `DIRECTORY` and `FILE-WRITE-DATE` find it at its virtual name:
 
 ```lisp
 (defun show ()

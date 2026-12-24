@@ -138,7 +138,9 @@ pub(super) fn run(
             &os[1..]
         );
         println!("Copyright (C) 2026 Anthony Green.");
-        println!("Licensed under the GNU GPL version 3 or later, with the Classpath Exception. No warranty.");
+        println!(
+            "Licensed under the GNU GPL version 3 or later, with the Classpath Exception. No warranty."
+        );
         println!();
         println!("Type :quit or press Ctrl-D to exit.");
         println!();
@@ -147,6 +149,7 @@ pub(super) fn run(
     let mut package = String::new();
     let mut prompt = "CL-USER".to_string();
     let mut continuation = false;
+    let mut discarding = false;
     let mut refresh = false;
     loop {
         if !refresh && (source.trim().is_empty() || continuation) {
@@ -169,7 +172,7 @@ pub(super) fn run(
                 if tty {
                     eprintln!();
                 }
-                return if continuation {
+                return if continuation && !discarding {
                     Err("incomplete form at EOF".into())
                 } else {
                     Ok(None)
@@ -238,6 +241,19 @@ pub(super) fn run(
         match (*kind, tail) {
             (0, []) => source.clear(),
             (2, []) => continuation = true,
+            (6, [used, diagnostic]) => {
+                // A failed read and the end of its discarded tail are
+                // separate replies. Keep any following top-level input.
+                source = source.chars().skip(used >> 1).collect();
+                discarding = *diagnostic != compiler.conses.nil();
+                if discarding {
+                    let message = compiler
+                        .string_value(*diagnostic)
+                        .ok_or("invalid reader diagnostic")?;
+                    eprintln!("egcl: {message}");
+                    continuation = source.trim().is_empty();
+                }
+            }
             (4, [fields, transcript, reader_package, used]) => {
                 let data = cold_unit(compiler, *fields)?;
                 let mut installed = false;

@@ -33,6 +33,7 @@ for distro in "${distros[@]}"; do
             rpm -V egcl
         fi
         egcl --version
+        egcl --no-init --eval "(asdf:load-system \"egcl-embed-asdf\")"
         answer=$(echo "(list (+ 40 2) (stringp (asdf:asdf-version)))" | env PATH=/nonexistent /usr/bin/egcl)
         test "$answer" = "(42 T)"
     ' sh "$hash"

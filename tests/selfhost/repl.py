@@ -94,9 +94,21 @@ assert run.returncode == 0 and run.stdout == expected, (run.stdout, run.stderr)
 errors = run.stderr.splitlines()
 assert len(errors) == 4 and all(
     text in line for text, line in zip(
-        ["oops", "Unmatched close", "Undefined function MISSING", "type error"], errors
+        ["oops", "Unmatched close", "Undefined function COMMON-LISP-USER::MISSING", "TYPE-ERROR"], errors
     )
 ), errors
+
+rejected = subprocess.run(cmd, env=env, input="""(+ 1 2) (let* ((x missing-reader-pkg:bad)
+       (y 42))
+  (write-line "leftover")) (+ 40 2)
+(+ 20 3)
+""", capture_output=True, text=True, check=True, timeout=90)
+assert rejected.stdout.splitlines() == ["3", "42", "23"], rejected
+assert len(rejected.stderr.splitlines()) == 1 and "MISSING-READER-PKG" in rejected.stderr, rejected
+
+truncated = subprocess.run(cmd, env=env, input="#(missing-reader-pkg:bad\n(print :leftover)\n",
+                           capture_output=True, text=True, check=True, timeout=90)
+assert not truncated.stdout and truncated.stderr == rejected.stderr, truncated
 
 # The terminal reader and Lisp READ-LINE consume the same buffered input.
 probe = """(read-line)

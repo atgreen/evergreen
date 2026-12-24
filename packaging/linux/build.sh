@@ -10,10 +10,8 @@ part=${1:-all}
 [[ $part == @(all|deb|srpm) ]] || { echo "usage: $0 [deb|srpm]" >&2; exit 2; }
 [[ $(uname -sm) == 'Linux x86_64' ]]
 bin=target/release/egcl
-base=$(awk -F'"' '/^version = / {print $2; exit}' Cargo.toml)
-[[ $base ]]
-[[ $part == srpm || $("$bin" --version) == "Evergreen Common Lisp $base "* ]]
-version="$base~test.$(git log -1 --format=%ct).g$(git rev-parse --short=12 HEAD)"
+source packaging/linux/version.sh
+[[ $part == srpm || $("$bin" --version) == "Evergreen Common Lisp $base" ]]
 out="$PWD/target/packages"
 mkdir -p "$out"
 tmp=$(mktemp -d "$out/.stage.XXXXXXXX")
@@ -26,6 +24,8 @@ if [[ $part != srpm ]]; then
     [[ $glibc ]]
     mkdir -p "$tmp/deb/DEBIAN"
     install -Dm755 "$bin" "$tmp/deb/usr/bin/egcl"
+    install -Dm644 -t "$tmp/deb/usr/share/common-lisp/source/egcl-embed" \
+        lib/egcl-embed/{egcl-embed-asdf.asd,asdf-integration.lisp}
     install -Dm644 LICENSE "$tmp/deb/usr/share/doc/egcl/copyright"
     install -Dm644 LICENSE.classpath-exception "$tmp/deb/usr/share/doc/egcl/LICENSE.classpath-exception"
     cat >"$tmp/deb/DEBIAN/control" <<EOF
@@ -37,9 +37,9 @@ Priority: optional
 Maintainer: Anthony Green <green@moxielogic.com>
 Homepage: https://github.com/atgreen/evergreen
 Depends: libc6 (>= ${glibc#GLIBC_}), libgcc-s1
-Description: Evergreen Common Lisp development preview
+Description: Evergreen Common Lisp
  Native Common Lisp compiler and REPL with ASDF and UIOP bundled.
- This test build is intended for use with trusted code.
+ This build is intended for use with trusted code.
 EOF
     dpkg-deb --root-owner-group --build "$tmp/deb" "$tmp/egcl_${version}-1_amd64.deb"
 

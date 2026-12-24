@@ -9,7 +9,7 @@
 Name: egcl
 Version: @VERSION@
 Release: 1
-Summary: Evergreen Common Lisp development preview
+Summary: Evergreen Common Lisp
 License: GPL-3.0-or-later WITH Classpath-exception-2.0
 URL: https://github.com/atgreen/evergreen
 ExclusiveArch: x86_64
@@ -23,7 +23,7 @@ BuildRequires: /usr/bin/bash
 
 %description
 Native Common Lisp compiler and REPL with ASDF and UIOP bundled.
-This test build is intended for use with trusted code.
+This build is intended for use with trusted code.
 
 %prep
 %setup -q
@@ -36,6 +36,7 @@ compiler/bootstrap/build-cold.sh --bundle --release
 
 %install
 install -Dm755 target/release/egcl %{buildroot}%{_bindir}/egcl
+install -Dm644 -t %{buildroot}%{_datadir}/common-lisp/source/egcl-embed lib/egcl-embed/egcl-embed-asdf.asd lib/egcl-embed/asdf-integration.lisp
 install -Dm644 LICENSE %{buildroot}%{_datadir}/licenses/egcl/LICENSE
 install -Dm644 LICENSE.classpath-exception %{buildroot}%{_datadir}/licenses/egcl/LICENSE.classpath-exception
 
@@ -46,4 +47,5 @@ grep -Fx '(42 T)' result
 
 %files
 %{_bindir}/egcl
+%{_datadir}/common-lisp/source/egcl-embed
 %license %{_datadir}/licenses/egcl
