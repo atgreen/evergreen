@@ -2806,10 +2806,11 @@ slots. Assign each ID before following any edge, including backedges."
                          ;; when a nullary subtraction actually runs.
                          (if (eq op :add) (constant 0) (named-call x vars nil)))
                         ;; Adding to or subtracting from integer zero loses
-                        ;; the sign of floating zero. Keep the numeric check.
+                        ;; the sign of floating zero. Keep the numeric check
+                        ;; and put the factor where range analysis expects it.
                         ((null (cdr args))
                          (checked-access :rational-product
-                                         (constant (if (eq op :add) 1 -1)) (first args)))
+                                         (first args) (constant (if (eq op :add) 1 -1))))
                         (t (reduce (lambda (a b) (checked-access op a b)) args)))))
                ((member (car x) (list '+ '- (standard-name s "AREF")
                                       (standard-name s "CHAR") (standard-name s "SCHAR")
