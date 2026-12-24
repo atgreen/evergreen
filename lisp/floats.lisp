@@ -249,20 +249,10 @@
           (values p (+ (+ (+ (- (* ahi bhi) p) (* ahi blo)) (* alo bhi)) (* alo blo))))))))
 
 (defun %sqrt-double (x)
-  (cond ((zerop x) x)
-        (t
-         ;; Scale into [1, 4) by an even power of two, iterate, then take
-         ;; one more step from the exact residual X - Y^2.
-         (multiple-value-bind (mantissa exponent) (%float-parts x)
-           (let* ((e (+ exponent (integer-length mantissa) -1))
-                  (k (if (evenp e) (ash e -1) (ash (- e 1) -1)))
-                  (f (%scale-float x (- (* 2 k))))
-                  (y (%scale-float 1d0 0)))
-             (setf y (* 0.5d0 (+ 1d0 f)))
-             (dotimes (i 6) (setf y (* 0.5d0 (+ y (/ f y)))))
-             (multiple-value-bind (p err) (%two-product y y)
-               (setf y (+ y (/ (- (- f p) err) (* 2d0 y)))))
-             (%scale-float y k))))))
+  ;; Callers supply a nonnegative double. Keep the diagnostic from
+  ;; %FLOAT-PARTS for infinities and NaNs.
+  (or (egcl-prim:try-float-sqrt x)
+      (error "~S is an infinity or NaN" x)))
 
 ;;; sqrt(X^2 + Y^2) without intermediate overflow or underflow. Scale
 ;;; the larger magnitude near 1, form both squares exactly with
@@ -308,7 +298,8 @@
               (%complex-in-format proto large (/ y (* 2d0 large))))))))
 
 (defun %sqrt (x)
-  (cond ((complexp x) (%complex-sqrt x))
+  (cond ((egcl-prim:try-float-sqrt x))
+        ((complexp x) (%complex-sqrt x))
         ((minusp x)
          (let ((root (%in-format (if (floatp x) x 1.0) (%sqrt-double (- (%real-double x))))))
            (complex (* root 0) root)))
@@ -723,8 +714,11 @@
              (error 'division-by-zero :operation 'expt :operands (list base power)))
            (if complex-result (* base power) (float 0 proto)))
           ((and (not complex-result) (plusp a))
-           (%exponential proto (* (%real-double power) (%log-double (%real-double a)))
-                         nil base power))
+           ;; Preserve contagion when POWER is the only double.
+           (if (= power 1/2)
+               (%in-format proto (%sqrt-double (%real-double a)))
+               (%exponential proto (* (%real-double power) (%log-double (%real-double a)))
+                             nil base power)))
           (t
            (let* ((x (%real-double a))
                   ;; A negative real is on the upper lip of the cut.

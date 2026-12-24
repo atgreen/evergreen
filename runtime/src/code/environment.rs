@@ -188,6 +188,39 @@ pub(super) unsafe fn access(
 ) -> usize {
     let exec = unsafe { &mut *exec };
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
+    // TRY-FLOAT-SQRT leaves complex results and exceptional inputs to
+    // Lisp. Test the bits before doing arithmetic, even for signalling NaNs.
+    // Both signs of zero survive unchanged. All negative encodings
+    // sort above positive infinity in an unsigned comparison.
+    if mode == 45 {
+        let &[x] = args else {
+            return exec.nil;
+        };
+        if x as u32 == crate::abi::SINGLE_TAG {
+            let bits = (x >> 32) as u32;
+            if bits << 1 == 0 {
+                return x;
+            }
+            if bits >= f32::INFINITY.to_bits() {
+                return exec.nil;
+            }
+            let root = f32::from_bits(bits).sqrt();
+            return ((root.to_bits() as usize) << 32) | crate::abi::SINGLE_TAG as usize;
+        }
+        // SAFETY: The caller supplies a live, tagged argument.
+        let Some(bits) = (unsafe { crate::data::double_bits(x) }) else {
+            return exec.nil;
+        };
+        if bits << 1 == 0 {
+            return x;
+        }
+        if bits >= f64::INFINITY.to_bits() {
+            return exec.nil;
+        }
+        let root = f64::from_bits(bits).sqrt();
+        let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+        return allocation_result(exec, heap.objects.double(root.to_bits()), heap.objects.due());
+    }
     if mode == 34 {
         return match args {
             [] => (exec.fp_traps as usize) << 1,
