@@ -136,6 +136,28 @@ seen = terminal([
 assert "Fiber sleeper (SUSPENDED)" in seen and seen.count("(PARKED ...)") >= 2, seen
 assert "\r\n(42)\r\n" in seen, seen
 
+# Explicit breaks retain the worker's stack and restart. Two stops
+# in one evaluation must take turns reading from the terminal.
+worker_prompt = "to abort worker: "
+seen = terminal([
+    ("CL-USER> ", '(defun stop-here () (break "worker") :continued)\n'),
+    ("CL-USER> ", """(let ((a (egcl-thread:make-thread #'stop-here :name "first"))
+                            (b (egcl-thread:make-thread #'stop-here :name "second")))
+                       (list (egcl-thread:join-thread a) (egcl-thread:join-thread b)))\n""".replace("\n ", " ")),
+    (worker_prompt, "threads\n"), (worker_prompt, "0\n"), (worker_prompt, "bt\n"), (worker_prompt, "0\n"),
+    ("CL-USER> ", """(egcl-fiber:run-fibers (list (egcl-fiber:make-fiber #'stop-here :name "runner"))
+                      :carrier-count 1)\n""".replace("\n ", " ")),
+    (worker_prompt, "fibers\n"), (worker_prompt, "0\n"),
+    ("CL-USER> ", "(egcl-thread:join-thread (egcl-thread:make-thread #'stop-here) :default :aborted)\n"),
+    (worker_prompt, "abort\n"),
+    ("CL-USER> ", """(egcl-thread:join-thread (egcl-thread:make-thread (lambda () (error "oops")))
+                      :default :failed)\n""".replace("\n ", " ")),
+    ("CL-USER> ", ":quit\n")])
+assert "Thread first" in seen and "Thread second" in seen and "fiber runner" in seen, seen
+assert seen.count("(STOP-HERE ...)") >= 4 and "(:CONTINUED :CONTINUED)" in seen, seen
+assert "\r\n(:CONTINUED)\r\n" in seen and "\r\n:ABORTED\r\n" in seen, seen
+assert "\r\n:FAILED\r\n" in seen, seen
+
 # LISTEN does not wait for another thread blocked reading standard input.
 proc = subprocess.Popen([binary, *flags], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                         stderr=subprocess.PIPE, text=True)

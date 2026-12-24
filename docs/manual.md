@@ -197,6 +197,19 @@ Frame 0 | help, restart number or Enter for top level: 0
 | `restarts`, `N` | List the original restarts or invoke one by number |
 | `help`, `?` | Show all commands |
 
+A worker can call `BREAK` while the terminal REPL evaluates a form.
+For example, try the following and use `bt`, then `0`, in the worker.
+
+```lisp
+(egcl-thread:join-thread
+ (egcl-thread:make-thread (lambda () (break "Paused") 42) :name "worker"))
+```
+
+Concurrent stops take turns at the prompt. A running fiber displays
+its own stack and name alongside its carrier. Enter or `abort` signals
+an error in the stopped worker. Unhandled worker errors still follow
+the normal thread or fiber join protocol.
+
 The thread and fiber numbers belong to this debugger session. Selecting
 a peer captures up to 200 frames. It can resume while you browse the
 snapshot. Select the thread marked `current` to return to the original

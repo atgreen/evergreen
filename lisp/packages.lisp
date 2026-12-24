@@ -73,17 +73,23 @@
 (defun %print-thread-backtrace (thread &key (stream *standard-output*) (count 20) timeout)
   (unless (and (integerp count) (not (minusp count)))
     (error 'type-error :datum count :expected-type '(integer 0)))
-  (let ((done nil) (start (%timeout-start timeout)))
+  ;; A running fiber reports its carrier as CURRENT-THREAD. Interrupt
+  ;; this execution instead. The carrier cannot run until we give back
+  ;; control, and its suspended frames are not the fiber's frames.
+  (let* ((fiber (and (eq thread (%current-thread)) (%current-fiber)))
+         (key (if fiber (%fiber-id fiber) (%registered-key thread)))
+         (done nil) (start (%timeout-start timeout)))
     ;; Avoid capturing an unrelated stack if the request is still queued
     ;; when the debugger stops waiting for a foreign call to return.
-    (%interrupt-thread thread (lambda () (unless done (%thread-op 33) (setf done t))))
+    (when (eql (%thread-op 32 key (lambda () (unless done (%thread-op 33) (setf done t)))) 0)
+      (error "Thread ~A has finished" (%thread-name thread)))
     (loop until (or done (not (%thread-alive-p thread))) do
       (when (and start (%expired start timeout))
         (setf done t)
         (error "Thread did not reach a safepoint within ~A seconds" timeout))
       (%thread-yield))
     (format stream "Thread ~A~%" (or (%thread-name thread) "<unnamed>"))
-    (let ((frames (and done (%thread-op 22 (%registered-key thread) (min count most-positive-fixnum)))))
+    (let ((frames (and done (%thread-op 22 key (min count most-positive-fixnum)))))
       (when frames (write-string frames stream))))
   (values))
 
