@@ -6,15 +6,15 @@
 ;;;; environment handle. A code walker over the CLtL2 environment
 ;;;; interface (EGCL-CLTL2). Quoted data is left alone, MACROLET and
 ;;;; SYMBOL-MACROLET disappear once their bodies are expanded, and
-;;;; compiler macros are not expanded. Forms the compiler handles itself
-;;;; without a macro (DEFUN, SETF, MULTIPLE-VALUE-BIND and the like) are
+;;;; compiler macros are not expanded. Forms the compiler lowers directly
+;;;; (DEFUN, SETF, MULTIPLE-VALUE-BIND and the like) are
 ;;;; walked by their own rules. Defining a macro inside the form
 ;;;; (DEFMACRO, DEFINE-COMPILER-MACRO) signals PROGRAM-ERROR: the walk
 ;;;; could not expand later uses of it.
 (defpackage :egcl-macroexpand-all (:use :common-lisp))
 (in-package :egcl-macroexpand-all)
 
-;;; MACROEXPAND-1 and the CLtL2 operators belong to the resident
+;;; The expansion step and the CLtL2 operators belong to the resident
 ;;; compiler, which binds them in the code it compiles; the bundle's own
 ;;; code cannot call them. EVAL compiles the calls there, once.
 (defvar *operators* nil)
@@ -23,7 +23,7 @@
   (or *operators*
       (setf *operators*
             (eval '(vector
-                    (lambda (form env) (macroexpand-1 form env))
+                    (lambda (form env) (egcl-cltl2::%walk-expand-1 form env))
                     (lambda (env variables symbol-macros functions macros)
                       (egcl-cltl2:augment-environment
                        env :variable variables :symbol-macro symbol-macros
@@ -47,8 +47,7 @@
 (defun walk-error (control &rest arguments)
   (error 'walk-error :format-control control :format-arguments arguments))
 
-;;; Operators the compiler implements without a macro function. Each is
-;;; walked by its own rule below; DEFINITIONS are returned unchanged.
+;;; These definitions contain syntax that is not evaluated as code.
 (defparameter *definitions*
   '(defpackage in-package deftype defstruct defclass defgeneric defmethod defsetf
     define-setf-expander define-modify-macro define-condition
@@ -158,6 +157,9 @@ parameters before it, and the environment of its body."
         collect (funcall walk-key key env)
         collect (walk value env)))
 
+(defun walk-tagbody (forms env)
+  (mapcar (lambda (x) (if (atom x) x (walk x env))) forms))
+
 (defun walk-compound (form env)
   (let ((operator (car form)))
     (case operator
@@ -173,8 +175,7 @@ parameters before it, and the environment of its body."
       (the (list 'the (second form) (walk (third form) env)))
       (go form)
       (load-time-value (list* operator (walk (second form) nil) (cddr form)))
-      (tagbody
-       (cons operator (mapcar (lambda (x) (if (atom x) x (walk x env))) (cdr form))))
+      (tagbody (cons operator (walk-tagbody (cdr form) env)))
       (setq
        ;; A symbol macro assigned by SETQ is assigned as SETF would.
        (if (loop for (name) on (cdr form) by #'cddr
@@ -201,6 +202,13 @@ parameters before it, and the environment of its body."
        (destructuring-bind (names values-form &rest body) (cdr form)
          (list* operator names (walk values-form env)
                 (walk-body body (bind-variables names env)))))
+      ((dotimes dolist)
+       (destructuring-bind ((name input &optional (result nil supplied)) &rest body) (cdr form)
+         (let ((inner (bind-variables (list name) env)))
+           (multiple-value-bind (decls forms) (body-declarations body)
+             (list* operator
+                    (list* name (walk input env) (when supplied (list (walk result inner))))
+                    (append decls (walk-tagbody forms inner)))))))
       ((flet labels)
        (destructuring-bind (definitions &rest body) (cdr form)
          (let* ((inner (augment-environment env :function (mapcar #'car definitions)))
