@@ -11,6 +11,8 @@
 (defvar *form-start* nil)
 (defvar *suppress*)
 (defvar *depth*)
+;; In a line-oriented REPL, count the lists and vectors the reader has
+;; opened. On a read error the caller still needs their closing delimiters.
 (defvar *reading-line* nil)
 
 (defvar *feature-expression*)
@@ -337,6 +339,10 @@
                    (cond ((eq x +end+) (incomplete-input stream "Expected form"))
                          ((eq x +dot+) (error 'reader-error :stream stream)) (t x))))
          (sequence-form (&optional vectorp)
+           (when *reading-line* (incf *reading-line*))
+           (prog1 (sequence-items vectorp)
+             (when *reading-line* (decf *reading-line*))))
+         (sequence-items (vectorp)
            (loop with elements = nil for c = (next-char w stream)
                  do (cond ((null c) (incomplete-input stream "Unclosed list"))
                           ((and (eql c #\)) (eql (reader-syntax w c) #\))) (read-char stream) (return (nreverse elements)))
@@ -545,6 +551,41 @@
                      (unless suppress
                        (if (zerop (hash-table-count *labels*)) x
                            (resolve x (make-hash-table))))))))))
+
+(defun skip-repl-tail (w stream depth)
+  ;; Consume only lexical units. Reading forms here could run reader
+  ;; macros or signal a second error in the text we are discarding.
+  (let ((*suppress* t))
+    (loop while (plusp depth) do
+      (multiple-value-bind (ch syntax) (next-char w stream)
+        (unless ch (incomplete-input stream "Unclosed list"))
+        (cond ((eql syntax #\() (read-char stream) (incf depth))
+              ((eql syntax #\)) (read-char stream) (decf depth))
+              ((eql syntax #\") (read-char stream) (read-string-literal w stream ch))
+              ((eql syntax #\#)
+               (read-char stream)
+               (loop for sub = (read-char stream) unless (digit-char-p sub) do
+                 (case sub
+                   (#\( (incf depth))
+                   (#\\ (character-token w stream))
+                   (#\| (skip-block-comment stream)))
+                 (return)))
+              ((token-terminator-p syntax) (read-char stream))
+              (t (token w stream)))))))
+
+(defun read-repl-item (w in end discard-depth)
+  ;; Both REPLs retain the current input on NEED-LINE. Once a read fails,
+  ;; retire its prefix immediately so reader macros there never run again.
+  (let ((*reading-line* 0))
+    (catch 'need-line
+      (handler-case
+          (if discard-depth
+              (progn (skip-repl-tail w in discard-depth) (values :discard nil nil))
+              (values :form (read-target w in nil end)))
+        (end-of-file () nil)
+        (error (c)
+          (unless (plusp *reading-line*) (error c))
+          (values :discard *reading-line* c))))))
 
 (defun read-text (w text errorp value start end preserve suppress)
   (with-input-from-string (input text :start start :end end)

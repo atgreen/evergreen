@@ -28,6 +28,22 @@ with tempfile.TemporaryDirectory() as directory:
         return subprocess.run([binary, *args], cwd=work, env=env, text=True,
                               input=stdin, capture_output=True, timeout=30)
 
+    # A reader error inside a pasted form must not turn its remaining
+    # subforms into top-level input. Resume at the very next form.
+    rejected = cli("--no-init", stdin=r'''(+ 1 2) (let* ((x missing-reader-pkg:bad)
+       (y 42)) ; )
+  (list ")" #\) '|)| #| ) #| ) |# |#)
+  #.(write-line "read-time")
+  (write-line "leftover")) (+ 40 2)
+(+ 20 3)
+''')
+    assert rejected.returncode == 0 and rejected.stdout.splitlines() == ["3", "42", "23"], rejected
+    assert rejected.stderr.splitlines() == ["Package MISSING-READER-PKG does not exist"], rejected
+
+    # The bad vector is still open at EOF. Its error was already reported.
+    truncated = cli("--no-init", stdin="#(missing-reader-pkg:bad\n(print :leftover)\n")
+    assert (truncated.returncode, truncated.stdout, truncated.stderr) == (0, "", rejected.stderr), truncated
+
     batch = cli("--no-init", "--eval", '(defpackage :batch (:use :cl))',
                 "-e", '(defparameter batch::*x* 40) (values (+ batch::*x* 2) (asdf:asdf-version))',
                 stdin='(error "unexpected stdin")')

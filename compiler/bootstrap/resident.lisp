@@ -596,7 +596,7 @@
   ;; Every step is a new invocation; register the arity signaller in each.
   (egcl-prim::library-helper "%INSTALL-ARITY-SIGNALLER")
   (let* ((s (resident-session)) (w (session-world s))
-         (*active-compile-session* s) (end (gensym)) (pending nil))
+         (*active-compile-session* s) (end (gensym)) (pending nil) (discard-depth nil))
     (unless (eql step 2)
       ;; Select once, before init files can change the environment. The
       ;; ordinary stepped REPL may carry a sparse saved Core archive.
@@ -630,26 +630,27 @@
         (finish-output *error-output*))
       (let ((line (read-line *standard-input* nil)))
         (unless line
-          (when pending (write-line "Incomplete input" *error-output*))
+          (when (and pending (not discard-depth)) (write-line "Incomplete input" *error-output*))
           (return))
         (setf pending (concatenate 'string (or pending "") line (string #\Newline)))
         (handler-case
             (with-input-from-string (in pending)
               (loop
                 (prepare-resident-input s)
-                (let* ((start (file-position in))
-                       (item (catch 'need-line
-                               (let ((*reading-line* t))
-                                 (handler-case (list (read-target w in nil end))
-                                   (end-of-file () nil))))))
-                  (unless item (setf pending (subseq pending start)) (return))
-                  (when (eq (car item) end) (setf pending nil) (return))
-                  (when (eq (car item) :quit) (return-from resident-repl nil))
-                  (print-resident-results
-                   (handler-bind ((error #'call-debugger-hooks))
-                     (resident-eval s (car item)))))))
+                (let ((start (file-position in)))
+                  (multiple-value-bind (kind item condition) (read-repl-item w in end discard-depth)
+                    (cond ((null kind) (setf pending (subseq pending start)) (return))
+                          ((eq kind :discard)
+                           (setf discard-depth item)
+                           (when condition
+                             (write-line (condition-text condition reporter) *error-output*)))
+                          ((eq item end) (setf pending nil) (return))
+                          ((eq item :quit) (return-from resident-repl nil))
+                          (t (print-resident-results
+                              (handler-bind ((error #'call-debugger-hooks))
+                                (resident-eval s item)))))))))
           (error (c)
-            (setf pending nil)
+            (setf pending nil discard-depth nil)
             (write-line (condition-text c reporter) *error-output*)))
         ;; Never split a reader operation or discard a partially read form.
         ;; Returning to the owner closes the scoped worker stacks.
