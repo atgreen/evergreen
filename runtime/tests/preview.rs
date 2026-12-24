@@ -621,6 +621,23 @@ fn native_control_and_values() {
 }
 
 #[test]
+fn forced_t2_numeric_operations() {
+    let log = run(
+        &[
+            "--tier", "T2", "--trace", "--eval",
+            "(let ((x 1.5d0)) (if (= (* x 4d0) 6d0) 1 0))",
+        ],
+        Ok("1\n"),
+    );
+    assert!(log.contains("tier=T2 "), "{log}");
+    // A floating constant must not hide a separate unsupported operation.
+    run(
+        &["--tier", "T2", "--eval", "(catch 'done 1d0)"],
+        Err("cannot lower"),
+    );
+}
+
+#[test]
 fn fail_without_running_a_partial_unit() {
     run(&["--tier", "invalid", "--eval", "1"], Err("unknown tier"));
     run(
