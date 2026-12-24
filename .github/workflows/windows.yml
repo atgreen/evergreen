@@ -36,8 +36,10 @@ jobs:
           rustup target add x86_64-pc-windows-gnu
           cargo fetch --locked
           packaging/windows/build.sh
-          cargo test --lib --target x86_64-pc-windows-gnu --release --locked --offline --no-run
-          cp target/x86_64-pc-windows-gnu/release/deps/egcl_runtime-*.exe build/windows/unit-tests.exe
+          cargo test --lib --target x86_64-pc-windows-gnu --release --locked --offline --no-run \
+            --message-format=json-render-diagnostics > build/windows/test-build.json
+          test_bin=$(jq -er 'select(.reason == "compiler-artifact" and .profile.test and .executable) | .executable' build/windows/test-build.json)
+          cp -f "$test_bin" build/windows/unit-tests.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: windows-bootstrap
