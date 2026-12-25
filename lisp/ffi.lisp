@@ -22,7 +22,20 @@
 ;;; #(sizeof(long) sizeof(wchar_t) sizeof(size_t) char-signed-p). Read
 ;;; once per process: an image may be restored on another target.
 (defvar *abi* nil)
-(push (lambda () (setf *abi* nil)) egcl-ext:*init-hooks*)
+(defvar *process* (list nil))
+
+;; A symbol and its derived pointers share a lifetime. An explicit
+;; lookup belongs to one open handle, even if the loader reused it.
+;; Default lookups may refer to any globally visible library.
+(defstruct lifetime (process *process*) (live t) (active 0))
+(defvar *namespace* (make-lifetime))
+(defvar *loader-lock* (egcl-thread:make-mutex :name "FFI loader"))
+
+(defun %check-lifetime (lifetime)
+  (unless (eq *process* (lifetime-process lifetime))
+    (%ffi-error "Foreign address belongs to a previous process"))
+  (unless (lifetime-live lifetime)
+    (%ffi-error "Foreign address is no longer live")))
 
 (defun %abi ()
   (or *abi* (setf *abi* (egcl-prim:foreign-operation 15))))
@@ -101,10 +114,11 @@ of long, wchar_t and size_t, and whether plain char is signed."
 ;;; from, which bounds its accesses and detects use after free. Pointers
 ;;; from MAKE-POINTER, foreign memory or C calls have none: their caller
 ;;; vouches for the address.
-(defstruct (foreign-pointer (:constructor %make-pointer (address owner))
+(defstruct (foreign-pointer (:constructor %make-pointer (address owner &optional lifetime))
                             (:predicate pointerp) (:copier nil))
   (address 0 :read-only t)
-  (owner nil :read-only t))
+  (owner nil :read-only t)
+  (lifetime nil :read-only t))
 
 (defmethod print-object ((pointer foreign-pointer) stream)
   (print-unreadable-object (pointer stream :type t)
@@ -121,7 +135,10 @@ of long, wchar_t and size_t, and whether plain char is signed."
   value)
 
 (defun make-pointer (address) (%make-pointer (%address address) nil))
-(defun pointer-address (pointer) (foreign-pointer-address (%pointer pointer)))
+(defun pointer-address (pointer)
+  (let ((lifetime (foreign-pointer-lifetime (%pointer pointer))))
+    (when lifetime (%check-lifetime lifetime))
+    (foreign-pointer-address pointer)))
 (defun pointer-eq (a b) (= (pointer-address a) (pointer-address b)))
 (defun null-pointer () (%make-pointer 0 nil))
 (defun null-pointer-p (pointer) (zerop (pointer-address pointer)))
@@ -129,7 +146,7 @@ of long, wchar_t and size_t, and whether plain char is signed."
 (defun inc-pointer (pointer bytes)
   (unless (integerp bytes) (error 'type-error :datum bytes :expected-type 'integer))
   (%make-pointer (ldb (byte 64 0) (+ (pointer-address pointer) bytes))
-                 (foreign-pointer-owner pointer)))
+                 (foreign-pointer-owner pointer) (foreign-pointer-lifetime pointer)))
 
 ;;; Memory
 
@@ -159,7 +176,7 @@ of long, wchar_t and size_t, and whether plain char is signed."
 (defun %access (pointer offset bytes)
   (unless (integerp offset) (error 'type-error :datum offset :expected-type 'integer))
   (let* ((owner (foreign-pointer-owner (%pointer pointer)))
-         (address (+ (foreign-pointer-address pointer) offset)))
+         (address (+ (pointer-address pointer) offset)))
     (cond (owner
            (unless (egcl-prim:foreign-operation 3 owner address bytes)
              (%ffi-error "Access of ~D bytes at #x~X is outside a live foreign allocation"
@@ -195,7 +212,7 @@ of long, wchar_t and size_t, and whether plain char is signed."
        (logior (ash (egcl-prim:double-high x) 32) (egcl-prim:double-low x))))
     (:pointer
      (cond ((null value) 0)
-           ((pointerp value) (foreign-pointer-address value))
+           ((pointerp value) (pointer-address value))
            (t (%address value))))
     (t (%ffi-error "VOID has no value"))))
 
@@ -247,7 +264,11 @@ of long, wchar_t and size_t, and whether plain char is signed."
 ;;; image, which the runtime knows by NAME. A saved image keeps the
 ;;; record but not the library: load it again in the new process.
 (defstruct (foreign-library (:constructor %make-library (name handle)) (:copier nil))
-  name handle (open t))
+  name handle (lifetime (make-lifetime)))
+
+(defun foreign-library-open (library)
+  (let ((life (foreign-library-lifetime library)))
+    (and (eq *process* (lifetime-process life)) (lifetime-live life))))
 
 (defmethod print-object ((library foreign-library) stream)
   (print-unreadable-object (library stream :type t)
@@ -274,27 +295,34 @@ of long, wchar_t and size_t, and whether plain char is signed."
   library)
 
 (defun close-foreign-library (library)
-  (%open-library library)
-  (let ((handle (foreign-library-handle library)))
-    (when handle
-      (let ((reply (egcl-prim:foreign-operation 7 handle)))
-        (when (stringp reply)
-          (%ffi-error "Cannot close ~A: ~A" (foreign-library-name library) reply)))))
-  (setf (foreign-library-open library) nil)
-  t)
+  (egcl-thread:with-mutex (*loader-lock*)
+    (%open-library library)
+    (let ((handle (foreign-library-handle library))
+          (life (foreign-library-lifetime library)))
+      (when (or (plusp (lifetime-active life))
+                (and handle (plusp (lifetime-active *namespace*))))
+        (%ffi-error "Cannot close ~A during a foreign call" (foreign-library-name library)))
+      (when handle
+        (let ((reply (egcl-prim:foreign-operation 7 handle)))
+          (when (stringp reply)
+            (%ffi-error "Cannot close ~A: ~A" (foreign-library-name library) reply)))
+        (setf (lifetime-live *namespace*) nil *namespace* (make-lifetime)))
+      (setf (lifetime-live life) nil)
+      t)))
 
 (defun foreign-symbol-pointer (name &optional library)
   (unless (stringp name) (error 'type-error :datum name :expected-type 'string))
-  (let ((address
-          (cond ((null library) (egcl-prim:foreign-operation 8 0 name))
-                ((foreign-library-handle (%open-library library))
-                 (egcl-prim:foreign-operation 8 (foreign-library-handle library) name))
-                (t (egcl-prim:foreign-operation 11 (foreign-library-name library) name)))))
-    (unless address
-      (if library
-          (%ffi-error "Foreign symbol ~A not found in ~A" name (foreign-library-name library))
-          (%ffi-error "Foreign symbol ~A not found" name)))
-    (%make-pointer address nil)))
+  (egcl-thread:with-mutex (*loader-lock*)
+    (let ((address
+            (cond ((null library) (egcl-prim:foreign-operation 8 0 name))
+                  ((foreign-library-handle (%open-library library))
+                   (egcl-prim:foreign-operation 8 (foreign-library-handle library) name))
+                  (t (egcl-prim:foreign-operation 11 (foreign-library-name library) name)))))
+      (unless address
+        (if library
+            (%ffi-error "Foreign symbol ~A not found in ~A" name (foreign-library-name library))
+            (%ffi-error "Foreign symbol ~A not found" name)))
+      (%make-pointer address nil (if library (foreign-library-lifetime library) *namespace*)))))
 
 ;;; Calls
 
@@ -333,6 +361,20 @@ starts with errno set to CODE."
   (check-type code (signed-byte 32))
   (egcl-prim:foreign-operation 14 code))
 
+;; Reserve the target until even a deferred call has returned. Never
+;; hold the loader mutex across C, which can call Lisp again.
+(defun %call-target (operation pointer descriptor)
+  (let ((life (foreign-pointer-lifetime pointer)))
+    (if life
+        (progn
+          (egcl-thread:with-mutex (*loader-lock*)
+            (%check-lifetime life)
+            (incf (lifetime-active life)))
+          (unwind-protect
+               (%native-result (%foreign-enter operation (foreign-pointer-address pointer) descriptor))
+            (egcl-thread:with-mutex (*loader-lock*) (decf (lifetime-active life)))))
+        (%native-result (%foreign-enter operation (pointer-address pointer) descriptor)))))
+
 (defun foreign-call (pointer return-type argument-types arguments &optional fixed-count)
   (unless (and (listp argument-types) (listp arguments)
                (list-length argument-types)
@@ -343,8 +385,7 @@ starts with errno set to CODE."
   (let ((function (pointer-address pointer)))
     (when (zerop function) (%ffi-error "Foreign call through a null pointer"))
     (multiple-value-bind (code kind) (%type-code return-type)
-      (let ((bits (%native-result
-                   (%foreign-enter 9 function (%descriptor code argument-types arguments fixed-count)))))
+      (let ((bits (%call-target 9 pointer (%descriptor code argument-types arguments fixed-count))))
         (%check-callbacks)
         (%bits-value kind bits)))))
 
@@ -414,7 +455,7 @@ starts with errno set to CODE."
                         collect (let ((size (foreign-type-size type)))
                                   (when (zerop size) (%ffi-error "VOID is not an argument type"))
                                   (list type (%access buffer 0 size)))))))
-      (%native-result (%foreign-enter 12 function (%buffered-descriptor fixed-count entries)))
+      (%call-target 12 pointer (%buffered-descriptor fixed-count entries))
       (%check-callbacks)
       (if (zerop result-size) nil result-buffer))))
 
@@ -427,9 +468,12 @@ starts with errno set to CODE."
 (defstruct (foreign-callback (:constructor %make-foreign-callback
                                  (function return-type argument-types))
                              (:copier nil))
-  function return-type argument-types (id nil))
+  function return-type argument-types (id nil) lifetime)
 
-(defvar *callbacks* (make-hash-table :test 'eql))
+;; Dispatch only reads the synchronized table. Serializing the native
+;; operations with publication and retirement also protects an ID from
+;; being freed between a live check and use. No lock spans user code.
+(defvar *callbacks* (make-hash-table :test 'eql :synchronized t))
 
 (defun %callback-codes (return-type argument-types)
   (flet ((scalar (type)
@@ -446,16 +490,20 @@ starts with errno set to CODE."
   (multiple-value-bind (result codes)
       (%callback-codes (foreign-callback-return-type callback)
                        (foreign-callback-argument-types callback))
-    (let ((id (egcl-prim:foreign-operation 16 result codes)))
-      (unless id (%ffi-error "Foreign callbacks are not supported on this target"))
-      (setf (foreign-callback-id callback) id
-            (gethash id *callbacks*) callback))))
+    (egcl-thread:with-mutex (*loader-lock*)
+      (let ((id (egcl-prim:foreign-operation 16 result codes)))
+        (unless id (%ffi-error "Foreign callbacks are not supported on this target"))
+        (setf (foreign-callback-id callback) id
+              (foreign-callback-lifetime callback) (make-lifetime)
+              (gethash id *callbacks*) callback)))))
 
-(push (lambda ()
-        (let ((saved (loop for callback being the hash-values of *callbacks* collect callback)))
-          (clrhash *callbacks*)
-          (mapc #'%register-callback saved)))
-      egcl-ext:*init-hooks*)
+(defun %restore-foreign-state ()
+  (setf *abi* nil *process* (list nil) *namespace* (make-lifetime))
+  (let ((saved (loop for callback being the hash-values of *callbacks* collect callback)))
+    (clrhash *callbacks*)
+    (mapc #'%register-callback saved)))
+
+(defvar egcl-ext::*restore-foreign-state* #'%restore-foreign-state)
 
 (defun make-callback (function return-type argument-types)
   (check-type function function)
@@ -470,20 +518,26 @@ starts with errno set to CODE."
   (or (foreign-callback-id callback) (%ffi-error "~S has been freed" callback)))
 
 (defun callback-pointer (callback)
-  (make-pointer (or (egcl-prim:foreign-operation 17 (%live-callback callback))
-                    (%ffi-error "~S has no C entry" callback))))
+  (egcl-thread:with-mutex (*loader-lock*)
+    (%make-pointer (or (egcl-prim:foreign-operation 17 (%live-callback callback))
+                       (%ffi-error "~S has no C entry" callback))
+                   nil (foreign-callback-lifetime callback))))
 
 (defun free-callback (callback)
-  (let* ((id (%live-callback callback))
-         (reply (egcl-prim:foreign-operation 18 id)))
-    (when (eql reply 0) (%ffi-error "Cannot free ~S while it runs" callback))
-    (remhash id *callbacks*)
-    (setf (foreign-callback-id callback) nil)
-    nil))
+  (egcl-thread:with-mutex (*loader-lock*)
+    (let ((id (%live-callback callback))
+          (life (foreign-callback-lifetime callback)))
+      (when (or (plusp (lifetime-active life))
+                (eql (egcl-prim:foreign-operation 18 id) 0))
+        (%ffi-error "Cannot free ~S while it runs" callback))
+      (remhash id *callbacks*)
+      (setf (lifetime-live life) nil (foreign-callback-id callback) nil)
+      nil)))
 
 (defun callback-error (callback)
   "Return and clear the text of CALLBACK's latest failure, or NIL."
-  (egcl-prim:foreign-operation 19 (%live-callback callback)))
+  (egcl-thread:with-mutex (*loader-lock*)
+    (egcl-prim:foreign-operation 19 (%live-callback callback))))
 
 (defun %condition-text (condition)
   (or (ignore-errors (princ-to-string condition))

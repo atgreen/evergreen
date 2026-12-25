@@ -151,6 +151,25 @@ CHECKS = r"""
        -8)
 (check (progn (callback-error *bad*) nil) nil)
 
+;; Reenter the loader while C is running. No mutex is held over C.
+(check (c "apply_int" :int '(:pointer :int)
+          (p (cb (lambda (x) (handler-case (close-foreign-library *lib*) (ffi-error () x)))
+                 :int '(:int))) 18) 18)
+(defun race-free (callback)
+  (handler-case (progn (free-callback callback) 1) (ffi-error () 0)))
+(defvar *shared* (cb #'identity :int '(:int)))
+(defvar *saved-entry* (inc-pointer (p *shared*) 0))
+(check (reduce #'+ (mapcar #'egcl-thread:join-thread
+                           (loop repeat 4 collect
+                             (egcl-thread:make-thread (lambda () (race-free *shared*)))))) 1)
+(fails (pointer-address *saved-entry*) ffi-error)
+(fails (callback-error *shared*) ffi-error)
+(defun churn ()
+  (loop repeat 40 for obj = (make-callback #'identity :int '(:int))
+        always (and (pointerp (callback-pointer obj)) (null (callback-error obj))
+                    (null (free-callback obj)))))
+(check (mapcar #'egcl-thread:join-thread
+               (loop repeat 4 collect (egcl-thread:make-thread #'churn))) '(t t t t))
 ;; A thread C created cannot enter Lisp: zero result and recorded text.
 (defvar *threaded* (cb (lambda (x) (* x x)) :int '(:int)))
 (check (c "on_thread" :int '(:pointer) (p *threaded*)) 0)

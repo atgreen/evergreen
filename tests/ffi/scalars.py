@@ -171,6 +171,20 @@ CHECKS = r"""
                ;; *LIB* still holds its own reference to the library.
                (c "count" :int nil)))
        '(nil :closed 2))
+(defvar *extra* (load-foreign-library (namestring (merge-pathnames "libffitest.so"))))
+(defvar *target* (foreign-symbol-pointer "count" *extra*))
+(defvar *alias* (inc-pointer *target* 0))
+(defvar *global* (foreign-symbol-pointer "abs"))
+(defvar *raw* (make-pointer (pointer-address *target*)))
+(check (close-foreign-library *extra*) t)
+(fails (pointer-address *target*) ffi-error)
+(fails (pointer-address *alias*) ffi-error)
+(fails (pointer-address *global*) ffi-error)
+(fails (mem-ref *alias* :int) ffi-error)
+(fails (foreign-call *alias* :int nil nil) ffi-error)
+(fails (foreign-call-buffered *target* :void nil nil nil) ffi-error)
+(check (pointer-eq *raw* (f "count")) t)
+(check (foreign-call (foreign-symbol-pointer "abs") :int '(:int) '(-12)) 12)
 """
 
 run(FIXTURE, CHECKS, "scalar")
