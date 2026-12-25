@@ -143,6 +143,29 @@ python3 bench/fasl/compare.py paired.csv
 
 The dedicated latency protocol uses one untimed compilation process per fixture per engine, removes the staged sources and touches artifact pages outside the timer. Each timed sample starts a fresh process, initializes its measurement function, loads each FASL once, then looks up and calls the last generated function or runs CL-PPCRE:SCAN. The 17 library files follow the pinned ASDF serial order without ASDF startup. Use 21 or more randomized paired trials. Unlike throughput trials, never pad a sample by reloading a module. The fixed-seed paired bootstrap takes 10,000 resamples. Require the upper endpoint of the 95% interval of the median eg2/SBCL ratio at most 1.00 in all eight comparisons. Missing, inconclusive or incorrect data cannot pass. Report p95, artifact bytes, first-call delta, startup and post-load traversal separately. Repeat cold-file tests on isolated machines with verified equivalent cache conditions. Do not use the warm control as cold evidence. Require parity for cold and warm loads on native targets with a matched SBCL. Mark unsupported comparisons unverified.
 
+For cold-file runs on an isolated Linux host, install util-linux
+`fincore` and set `TMPDIR` to a private directory on a disk-backed
+filesystem. Use the same CPU, build and library revision as the warm
+run. Save the control and paired samples separately.
+
+```sh
+taskset -c 0 python3 bench/fasl/run.py --cold > cold-control.csv
+taskset -c 0 python3 bench/fasl/run.py --cold --egcl ./target/release/egcl > cold-paired.csv
+python3 bench/fasl/compare.py cold-paired.csv
+```
+
+After each child reports readiness, it waits outside the timers.
+The parent syncs each temporary FASL, requests eviction with
+`POSIX_FADV_DONTNEED` on that file, and checks every fixture with
+`fincore`. The parent releases the child only if every page count is
+zero. No global cache flush is needed. This checks the Linux page
+cache for the FASLs only. It says nothing about device caches or
+process isolation. A shared-host run is diagnostic only.
+
+Cold rows append `cache=cold` and `resident_pages=0` to the usual
+columns. A failed check stops the run. Discard any partial output.
+The comparison rejects mixed cache modes and missing cold evidence.
+
 [Native FASL comparison](../bench/fasl/parity.md) includes paired samples, clock checks, and remaining gaps.
 
 [Reference samples](../bench/fasl/sbcl.csv) on Linux x86-64, CPU 0, SBCL 2.6.10-1.fc44, Intel Core Ultra 7 255H. Medians in milliseconds are calculated independently. These historical warm-cache controls predate the paired run.

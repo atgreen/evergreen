@@ -731,3 +731,38 @@ large total: 7.5266 [7.4942, 7.5578] regression
 cl-ppcre load: 1.0522 [1.0468, 1.0550] regression
 cl-ppcre total: 0.9894 [0.9833, 0.9912] pass
 ```
+
+## Cold-file diagnostic on the shared host (eg2-chy4)
+
+This run exercises the Linux page check. **Host isolation remains
+unverified.** Each of the 168 processes waited for zero resident pages
+across its private fixtures before beginning LOAD. These measurements
+cannot satisfy the isolated-host gate in eg2-5xix. The executable is
+the optimized symbol resolution build above (01125949). CPU 3, the
+same library revision and SBCL version, 21 randomized pairs.
+
+[Raw samples](rwf-chy4-diagnostic.csv). Times in milliseconds. LOAD and total show median / p95 (nearest rank). Other columns show medians.
+
+| Workload | Engine | Bytes | LOAD | First call | Total | Startup | Traversal |
+|---|---|---:|---:|---:|---:|---:|---:|
+| tiny | SBCL | 1303 | 0.6528 / 0.7193 | 0.0097 | 0.6631 / 0.7302 | 19.4552 | 0.0126 |
+| tiny | EGCL | 2132 | 0.6150 / 0.7700 | 0.0090 | 0.6240 / 0.7810 | 236.1251 | 1.4840 |
+| medium | SBCL | 38784 | 2.4613 / 2.6985 | 0.0102 | 2.4717 / 2.7090 | 19.4834 | 0.0163 |
+| medium | EGCL | 103626 | 5.9040 / 15.0280 | 0.0090 | 5.9130 / 15.0370 | 235.5211 | 1.6590 |
+| large | SBCL | 1243902 | 20.7447 / 29.5289 | 0.0141 | 20.7603 / 29.5423 | 19.5456 | 0.2958 |
+| large | EGCL | 3302819 | 132.4180 / 140.6150 | 0.0190 | 132.4360 / 140.6340 | 235.5862 | 5.9750 |
+| cl-ppcre | SBCL | 851069 | 170.9982 / 177.8052 | 10.2231 | 181.0769 / 188.2176 | 21.0013 | 0.0722 |
+| cl-ppcre | EGCL | 3107608 | 161.5230 / 168.8380 | 0.1130 | 161.6370 / 168.9520 | 256.6209 | 2.4070 |
+
+Paired EGCL/SBCL median ratios and 95% bootstrap intervals
+
+```text
+tiny load: 0.9848 [0.9282, 1.0272] inconclusive
+tiny total: 0.9731 [0.9282, 1.0088] inconclusive
+medium load: 2.8143 [2.2878, 3.9444] regression
+medium total: 2.8040 [2.2832, 3.9249] regression
+large load: 6.4152 [6.1473, 6.5117] regression
+large total: 6.4125 [6.1438, 6.5086] regression
+cl-ppcre load: 0.9451 [0.9215, 0.9571] pass
+cl-ppcre total: 0.8900 [0.8713, 0.9031] pass
+```
