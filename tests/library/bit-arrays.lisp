@@ -25,3 +25,11 @@
   (list (handler-case (bit-not a b) (error () :shape))
         (handler-case (bit-xor a b) (error () :shape))
         b))
+;; The vector path and the displaced fallback both evaluate each input once.
+(defun bit-place-order (a) (let ((i 0) (events nil)) (list (setf (bit (progn (push :array events) a) (progn (push :index events) i)) (progn (push :value events) (incf i))) (funcall #'bit a 0) (bit a 1) (reverse events))))
+(bit-place-order (make-array 2 :element-type 'bit :initial-element 0))
+(bit-place-order (make-array 2 :element-type 'bit :displaced-to (copy-seq #*000) :displaced-index-offset 1))
+(defun sbit-place-order (a) (let ((i 0)) (list (setf (sbit a i) (incf i)) (sbit a 0) (sbit a i))))
+(sbit-place-order (make-array 2 :element-type 'bit :initial-element 0))
+(let ((a (make-array nil :element-type 'bit :initial-element 0))) (list (setf (sbit a) 1) (bit a)))
+(let ((a (make-array '(2 3) :element-type 'bit :initial-element 0))) (list (setf (bit a 1 2) 1) (sbit a 1 2)))
