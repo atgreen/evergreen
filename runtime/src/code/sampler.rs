@@ -262,10 +262,13 @@ pub(super) unsafe fn take(exec: &mut Execution, fp: usize, pc: usize) {
                 .or_else(|| ctx.live.as_ref().and_then(|l| l.lookup(pc)))
         };
         crate::walk::frames(
-            fp,
-            pc,
-            exec.host_fp,
-            exec.boundary,
+            &crate::walk::Boundary {
+                fp,
+                pc,
+                host_fp: exec.host_fp,
+                prev: exec.boundary,
+                at_call: false,
+            },
             registry,
             lookup,
             |_, pc| {

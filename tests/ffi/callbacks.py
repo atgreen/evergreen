@@ -97,6 +97,19 @@ CHECKS = r"""
 (defvar *outer* (cb (lambda (x) (* 10 (c "apply_int" :int '(:pointer :int) (p *inc*) x))) :int '(:int)))
 (check (c "apply_int" :int '(:pointer :int) (p *outer*) 4) 50)
 
+;; The suspended Lisp code is at a foreign call return PC. No second
+;; interrupt can be delivered while the callback inspects the stack.
+(defun enter-callback (callback)
+  (1+ (foreign-call (p callback) :int '(:int) '(40))))
+(let ((callback (cb (lambda (n)
+                      (let ((frames (egcl-ext:compute-backtrace 0 20)))
+                        (egcl-ext:gc :full t)
+                        (if (find 'enter-callback frames :key #'egcl-ext:frame-name)
+                            (1+ n) 0)))
+                    :int '(:int))))
+  (unwind-protect (check (enter-callback callback) 42)
+    (free-callback callback)))
+
 ;; Collections inside callbacks move objects the suspended frames hold.
 (defun churn (k) (let ((junk (loop repeat 2000 collect (make-string 8)))) (egcl-ext:gc :full (zerop (mod k 10))) (length junk) k))
 (check (let* ((before (list 1 2 (make-string 3 :initial-element #\a) (vector 4 5)))

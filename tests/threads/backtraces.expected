@@ -1,3 +1,4 @@
 other (("Thread spinner" "INNER-SPIN" "MIDDLE-FN" "OUTER-FN") :SPUN)
 count 2
 self ("SELF-B" "SELF-A")
+interrupt (:SPUN ("INNER-SPIN" "MIDDLE-FN" "OUTER-FN"))

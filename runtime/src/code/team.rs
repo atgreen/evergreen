@@ -981,10 +981,7 @@ unsafe fn record_suspended_frames(exec: &mut Execution, debug_count: Option<usiz
     // this thread runs the interrupt.
     let walked = unsafe {
         crate::walk::frames(
-            boundary.fp,
-            boundary.pc,
-            boundary.host_fp,
-            boundary.prev,
+            boundary,
             registry,
             lookup,
             |fp, pc| {
@@ -1101,6 +1098,15 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
     }
     if args == [66] {
         return unsafe { record_suspended_frames(exec, None) };
+    }
+    // A nested Lisp entry already has a suspended segment. Polls
+    // inside it defer further interrupts until this entry returns.
+    if let &[76, key] = args {
+        return if key == exec.thread_id && !exec.boundary.is_null() {
+            0
+        } else {
+            exec.nil
+        };
     }
     if let &[74, count] = args {
         return unsafe { record_suspended_frames(exec, Some(count >> 1)) };

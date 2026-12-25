@@ -69,7 +69,19 @@ pub(crate) unsafe fn suspend<'a>(
 ) -> Result<Homes, ()> {
     let mut locations = Vec::new();
     let callers = unsafe {
-        frames(fp, pc, host_fp, outer, registry, lookup, |_, pc| frame(pc), |l| locations.push(l))?
+        frames(
+            &Boundary {
+                fp,
+                pc,
+                host_fp,
+                prev: outer,
+                at_call: false,
+            },
+            registry,
+            lookup,
+            |_, pc| frame(pc),
+            |l| locations.push(l),
+        )?
     };
     Ok(Homes { locations, callers })
 }
@@ -81,12 +93,8 @@ pub(crate) unsafe fn suspend<'a>(
 ///
 /// # Safety
 /// As for [`suspend`].
-#[allow(clippy::too_many_arguments)]
 pub(crate) unsafe fn frames<'a>(
-    mut fp: usize,
-    mut pc: usize,
-    mut host_fp: usize,
-    mut outer: *const Boundary,
+    boundary: &Boundary,
     registry: impl Iterator<Item = CodeRange<'a>> + Clone,
     lookup: impl Fn(usize) -> Option<CodeRange<'a>>,
     mut frame: impl FnMut(usize, usize),
@@ -96,7 +104,15 @@ pub(crate) unsafe fn frames<'a>(
     // Recovery counts frames of the innermost segment only.
     let mut innermost = true;
     let mut parent_size = None;
-    let mut at_call = false;
+    // A backtrace requested inside a callback starts at a return PC.
+    // A sampling poll or a thread interrupt starts at a poll PC.
+    let Boundary {
+        mut fp,
+        mut pc,
+        mut host_fp,
+        prev: mut outer,
+        mut at_call,
+    } = *boundary;
     loop {
         if !fp.is_multiple_of(16) || fp >= host_fp {
             return Err(());
@@ -172,7 +188,6 @@ pub(crate) unsafe fn frames<'a>(
                 return Err(());
             }
             // Below a nested entry, continue with the suspended segment.
-            // Its active frame stopped at a poll, so use the poll maps.
             let Some(boundary) = (unsafe { outer.as_ref() }) else {
                 break;
             };
