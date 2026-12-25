@@ -15,9 +15,9 @@ use super::{
     control::{Chain, Local},
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{
-        Condvar, Mutex, MutexGuard,
+        Arc, Condvar, Mutex, MutexGuard,
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     thread::{self, Scope},
@@ -56,8 +56,10 @@ struct Record {
     parked: Vec<usize>,
     // The running execution, armed by a collector. Zero when not running.
     exec: usize,
-    // Parked until the team's event count differs from this value.
-    seen: Option<u64>,
+    // The mutex word is a moving Lisp cons, rooted along with its queue.
+    mutex: Option<usize>,
+    #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
+    stack: Option<stack::Stack>,
     // A blocking native call deferred to this thread's next park, where
     // it runs with roots published, and its raw result.
     native: Option<NativeJob>,
@@ -81,20 +83,52 @@ struct Held {
     depth: usize,
 }
 
+/// Only the owning native thread dispatches these stacks. A mounted
+/// stack is in neither queue. The team lock makes publishing its roots,
+/// parking and observing a concurrent wakeup one atomic transition.
+#[derive(Default)]
+struct Carrier {
+    ready: VecDeque<usize>,
+    timers: BTreeSet<(u64, usize)>,
+    live: usize,
+    wake: Arc<Condvar>,
+    stopping: bool,
+    idle_hook: bool,
+}
+
 #[derive(Default)]
 struct State {
-    #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
-    stacks: BTreeMap<usize, stack::Stack>,
-    fibers: Vec<usize>,
+    carriers: BTreeMap<usize, Carrier>,
+    event_waiters: BTreeSet<usize>,
+    mutex_waiters: BTreeMap<usize, VecDeque<usize>>,
+    // Descriptor -> creation order, including fibers not yet submitted.
+    fibers: BTreeMap<usize, usize>,
+    serial: usize,
     locks: Vec<Held>,
     waiters: Vec<(usize, usize)>,
     last: usize,
     closing: bool,
     threads: BTreeMap<usize, Record>,
     stop: bool,
-    // Releases, notifications and exits, for waiters that park.
-    // Collections so far. A parked thread keeps its cons buffer unless
-    // a collection reset the nursery meanwhile.
+}
+
+// The collector reads roots, then visits them again in the same order
+// with forwarding addresses. Rebuild indexes only when keys actually move.
+fn trace_keys<V>(map: &mut BTreeMap<usize, V>, visit: &mut impl FnMut(&mut usize)) {
+    let mut moved = Vec::new();
+    for &key in map.keys() {
+        let mut new = key;
+        visit(&mut new);
+        if new != key {
+            moved.push((key, new));
+        }
+    }
+    // A destination can be another key's old address.
+    let values: Vec<_> = moved
+        .into_iter()
+        .map(|(old, new)| (new, map.remove(&old).unwrap()))
+        .collect();
+    map.extend(values);
 }
 
 impl State {
@@ -112,44 +146,74 @@ impl State {
             .map(|(&other, _)| other)
     }
 
-    /// Waiting for an event that has since happened, or due.
-    fn ready(&self, r: &Record, now: u64) -> bool {
-        self.closing
-            || !r.interrupts.is_empty()
-            || r.wake_at <= now
-            || r.seen.is_some_and(|seen| seen != EVENTS.load(Ordering::Acquire) & ((1 << 60) - 1))
+    /// A wake can precede the switch back to the carrier. In that
+    /// case the zero deadline makes the carrier enqueue the stack when
+    /// it gets it back. Otherwise move it out of the timer index once.
+    fn wake(&mut self, id: usize) {
+        let Some(record) = self.threads.get_mut(&id).filter(|r| r.result.is_none()) else {
+            return;
+        };
+        let deadline = std::mem::take(&mut record.wake_at);
+        if let Some(owner) = record.carrier {
+            let carrier = self.carriers.get_mut(&owner).unwrap();
+            if carrier.timers.remove(&(deadline, id)) {
+                carrier.ready.push_back(id);
+                carrier.wake.notify_one();
+            }
+        } else if let Some(carrier) = self.carriers.get(&id) {
+            carrier.wake.notify_one();
+        }
     }
 
-    /// Record an event and make every waiter that parked on it runnable.
-    /// Waiters re-check their condition, so a broad wakeup is safe.
+    // Only generic waits (joins, condition variables, native locks)
+    // use this sequence. Mutex contenders have their own queues.
     fn signal(&mut self) {
         EVENTS.fetch_add(1, Ordering::AcqRel);
+        for id in std::mem::take(&mut self.event_waiters) {
+            self.wake(id);
+        }
     }
 
-    /// A runnable fiber bound to this carrier, round robin by ID.
-    #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
-    fn runnable_fiber(&self, carrier: usize, after: usize, now: u64) -> Option<usize> {
-        let ready = |(&id, r): (&usize, &Record)| {
-            (r.carrier == Some(carrier)
-                && r.result.is_none()
-                && self.ready(r, now)
-                && self.stacks.contains_key(&id))
-            .then_some(id)
-        };
-        self.threads
-            .range(after + 1..)
-            .find_map(ready)
-            .or_else(|| self.threads.range(..=after).find_map(ready))
+    fn release(&mut self, word: usize) {
+        if let Some(queue) = self.mutex_waiters.get_mut(&word) {
+            let id = queue.pop_front().unwrap();
+            if queue.is_empty() {
+                self.mutex_waiters.remove(&word);
+            }
+            self.threads.get_mut(&id).unwrap().mutex = None;
+            self.wake(id);
+        }
     }
 
-    /// Earliest wake time among this thread and its sleeping fibers.
-    fn next_wake(&self, id: usize) -> u64 {
-        self.threads
-            .iter()
-            .filter(|&(&i, r)| i == id || (r.carrier == Some(id) && r.result.is_none()))
-            .map(|(_, r)| r.wake_at)
-            .min()
-            .unwrap_or(0)
+    fn cancel_wait(&mut self, id: usize) {
+        self.event_waiters.remove(&id);
+        let record = self.threads.get_mut(&id).unwrap();
+        // Timeout, cancellation or interrupt before the owner released.
+        if let Some(word) = record.mutex.take() {
+            let queue = self.mutex_waiters.get_mut(&word).unwrap();
+            queue.retain(|&waiter| waiter != id);
+            if queue.is_empty() {
+                self.mutex_waiters.remove(&word);
+            }
+        }
+        record.wake_at = 0;
+    }
+
+    fn resume(&mut self, id: usize) -> &mut Record {
+        self.cancel_wait(id);
+        let record = self.threads.get_mut(&id).unwrap();
+        record.state = ThreadState::InLisp;
+        record
+    }
+
+    fn close(&mut self) {
+        self.closing = true;
+        for carrier in self.carriers.values_mut() {
+            for (_, id) in std::mem::take(&mut carrier.timers) {
+                carrier.ready.push_back(id);
+            }
+            carrier.wake.notify_one();
+        }
     }
 
     // Request a poll from every other running execution. Store the
@@ -229,7 +293,8 @@ impl Team {
 
     pub fn trace(&self, mut visit: impl FnMut(&mut usize)) {
         let mut state = self.state.lock().unwrap();
-        state.fibers.iter_mut().for_each(&mut visit);
+        trace_keys(&mut state.fibers, &mut visit);
+        trace_keys(&mut state.mutex_waiters, &mut visit);
         for lock in &mut state.locks {
             visit(&mut lock.key);
         }
@@ -238,6 +303,9 @@ impl Team {
         }
         for record in state.threads.values_mut() {
             visit(&mut record.name);
+            if let Some(word) = &mut record.mutex {
+                visit(word);
+            }
             if let Some(handle) = &mut record.handle {
                 visit(handle);
             }
@@ -253,14 +321,18 @@ impl Team {
     }
 
     /// Wait at a poll with `roots` published. A fiber yields to its
-    /// carrier unless a collection is pending, when it waits in place.
+    /// carrier, which resumes it only between collections.
     /// A native thread first runs its own runnable fibers, then resumes
     /// once it is due and no collection is in progress.
-    fn park(&self, exec: &Execution, roots: Vec<usize>) -> (Vec<usize>, bool) {
+    fn park(&self, exec: &Execution, roots: Vec<usize>, frames: Vec<usize>) -> (Vec<usize>, bool) {
         let id = exec.thread_id;
         let mut state = self.state.lock().unwrap();
-        state.threads.get_mut(&id).unwrap().parked = roots;
-        if let Some(job) = state.threads.get_mut(&id).unwrap().native.take() {
+        let record = state.threads.get_mut(&id).unwrap();
+        record.parked = roots;
+        if record.carrier.is_some() {
+            record.frames = frames;
+        }
+        if let Some(job) = record.native.take() {
             // In native code: counted out, roots published, no locks held.
             // A fiber stays mounted on its carrier, as Loom pins a virtual
             // thread during a native call.
@@ -277,82 +349,81 @@ impl Team {
         }
         #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
         if !exec.fiber.is_null() {
+            state.set(id, ThreadState::Parked);
             if state.stop {
-                state = self.stopped(state, id);
-            } else {
-                // Return to the carrier's dispatch loop. No mutex guard
-                // survives a stack switch. The carrier marks us InLisp
-                // again, and resumes us only when no collection is pending.
-                state.set(id, ThreadState::Parked);
                 self.wake.notify_all();
-                drop(state);
-                unsafe {
-                    stack::suspend(exec.fiber);
-                }
-                state = self.state.lock().unwrap();
             }
-            return self.unpark(state, id);
+            drop(state);
+            unsafe { stack::suspend(exec.fiber) };
+            return self.unpark(self.state.lock().unwrap(), id);
         }
         state.set(id, ThreadState::Parked);
-        self.wake.notify_all();
-        #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
-        let mut last = id;
+        if state.stop {
+            self.wake.notify_all();
+        }
+        let wake = state.carriers.entry(id).or_default().wake.clone();
         loop {
             state = self.wake.wait_while(state, |s| s.stop).unwrap();
             let now = micros();
             #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
-            if let Some(next) = state.runnable_fiber(id, last, now) {
-                last = next;
-                let fiber = state.threads.get_mut(&next).unwrap();
-                fiber.wake_at = 0;
-                fiber.seen = None;
-                fiber.state = ThreadState::InLisp;
-                let stack = state.stacks.remove(&next).unwrap();
-                drop(state);
-                unsafe {
-                    stack.resume();
-                }
-                state = self.state.lock().unwrap();
-                // The fiber marked itself Parked or Exited before it
-                // returned here. A joiner may already have consumed a finished fiber's
-                // record before this carrier reacquired the state lock.
-                if state.threads.get(&next).is_some_and(|r| r.result.is_none()) {
-                    state.stacks.insert(next, stack);
-                } else {
-                    // Only now is it safe to unmap the completed stack.
-                    drop(stack);
-                    state.signal();
-                    if self.workers.fetch_sub(1, Ordering::Relaxed) == 1 {
-                        state.arm_others(id);
+            {
+                let carrier = state.carriers.get_mut(&id).unwrap();
+                while let Some(&(at, next)) = carrier.timers.first() {
+                    if at > now {
+                        break;
                     }
+                    carrier.timers.pop_first();
+                    carrier.ready.push_back(next);
                 }
-                self.wake.notify_all();
-                continue;
+                if let Some(next) = carrier.ready.pop_front() {
+                    let stack = state.resume(next).stack.take().unwrap();
+                    drop(state);
+                    unsafe { stack.resume() };
+                    state = self.state.lock().unwrap();
+                    // A joiner can consume the result before the final
+                    // switch back. Only this carrier can retire the stack.
+                    if let Some(r) = state.threads.get_mut(&next).filter(|r| r.result.is_none()) {
+                        r.stack = Some(stack);
+                        let at = r.wake_at;
+                        let ready = at == 0 || !r.interrupts.is_empty() || state.closing;
+                        let carrier = state.carriers.get_mut(&id).unwrap();
+                        if ready {
+                            carrier.ready.push_back(next);
+                        } else {
+                            carrier.timers.insert((at, next));
+                        }
+                    } else {
+                        let carrier = state.carriers.get_mut(&id).unwrap();
+                        carrier.live -= 1;
+                        if carrier.live == 0 && carrier.idle_hook {
+                            state.wake(id);
+                        }
+                        state.signal();
+                        if self.workers.fetch_sub(1, Ordering::Relaxed) == 1 {
+                            state.arm_others(id);
+                        }
+                        drop(state);
+                        drop(stack);
+                        state = self.state.lock().unwrap();
+                    }
+                    continue;
+                }
             }
-            if state.ready(&state.threads[&id], now) {
+            let record = &state.threads[&id];
+            if state.closing || !record.interrupts.is_empty() || record.wake_at <= now {
                 break;
             }
-            let wait = state.next_wake(id).max(now + 1) - now;
-            state = self
-                .wake
-                .wait_timeout(state, std::time::Duration::from_micros(wait.min(10_000)))
-                .unwrap()
-                .0;
+            let deadline = state.carriers[&id].timers.first()
+                .map_or(record.wake_at, |&(at, _)| at.min(record.wake_at));
+            state = if deadline == u64::MAX {
+                wake.wait(state).unwrap()
+            } else {
+                wake.wait_timeout(state, std::time::Duration::from_micros(deadline - now)).unwrap().0
+            };
         }
-        let record = state.threads.get_mut(&id).unwrap();
-        record.wake_at = 0;
-        record.seen = None;
-        record.state = ThreadState::InLisp;
+        state.carriers.get_mut(&id).unwrap().idle_hook = false;
+        state.resume(id);
         self.unpark(state, id)
-    }
-
-    // Count this thread out until the collection completes.
-    fn stopped<'g>(&self, mut state: MutexGuard<'g, State>, id: usize) -> MutexGuard<'g, State> {
-        state.set(id, ThreadState::Parked);
-        self.wake.notify_all();
-        let mut state = self.wake.wait_while(state, |s| s.stop).unwrap();
-        state.set(id, ThreadState::InLisp);
-        state
     }
 
     fn unpark(&self, mut state: MutexGuard<'_, State>, id: usize) -> (Vec<usize>, bool) {
@@ -457,7 +528,7 @@ pub(super) unsafe fn enter(
         }
         let status = unsafe { super::egcl_enter(exec, callable, count, args, prefix) };
         if team.busy() {
-            team.state.lock().unwrap().closing = true;
+            team.state.lock().unwrap().close();
             // Keep returned values alive while unjoined workers leave the
             // window. Scope exit joins every OS thread before releasing it.
             let output = unsafe { std::slice::from_raw_parts_mut(prefix, 4) };
@@ -468,7 +539,7 @@ pub(super) unsafe fn enter(
                 let mut values = output[1..1 + head].to_vec();
                 let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
                 values.extend_from_slice(&packets.scratch[..tail]);
-                unsafe { switch(exec, &mut values) };
+                unsafe { switch(exec, &mut values, Vec::new()) };
                 output[1..1 + head].copy_from_slice(&values[..head]);
                 unsafe { &mut *exec.packets.cast::<Packets>() }.scratch[..tail]
                     .copy_from_slice(&values[head..]);
@@ -497,7 +568,7 @@ pub(super) unsafe fn enter(
     status
 }
 
-unsafe fn switch(exec: &mut Execution, slots: &mut [usize]) -> bool {
+unsafe fn switch(exec: &mut Execution, slots: &mut [usize], frames: Vec<usize>) -> bool {
     let team = unsafe { &*exec.team.cast::<Team>() };
     let mut roots = slots.to_vec();
     let mut local = Local::default();
@@ -515,7 +586,7 @@ unsafe fn switch(exec: &mut Execution, slots: &mut [usize]) -> bool {
         }
     }
     let epoch = team.epoch();
-    let (roots, closing) = team.park(exec, roots);
+    let (roots, closing) = team.park(exec, roots, frames);
     let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
     chain.swap_local(&mut local);
     let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
@@ -577,7 +648,12 @@ unsafe extern "C" fn schedule_busy(
     // other fibers on the same carrier make progress. Park when asked to
     // yield or sleep, and for any pending collection.
     let fiber = !exec.fiber.is_null();
-    {
+    if fiber {
+        // Fibers always poll for slice expiry. Only native threads
+        // disarm the poll and need to synchronize with interrupt senders.
+        exec.poll = Some(super::poll);
+        exec.poll_requested = true;
+    } else {
         // A sender may enqueue after POLL drained the last callback.
         // Serialize disarming with enqueue so that either we see the
         // pending work or the sender arms the next poll after us.
@@ -588,7 +664,7 @@ unsafe extern "C" fn schedule_busy(
             .is_some_and(|r| !r.interrupts.is_empty())
             || exec.sample.load(Ordering::Acquire) != 0;
         exec.poll = Some(super::poll);
-        exec.poll_requested = fiber || pending;
+        exec.poll_requested = pending;
     }
     let now = micros();
     if fiber && exec.slice_end == 0 {
@@ -603,6 +679,9 @@ unsafe extern "C" fn schedule_busy(
         return 0;
     }
     exec.yield_now = false;
+    // Walk this stack without holding up the other carriers. Publish
+    // the validated PCs with the roots when the execution parks.
+    let mut frames = Vec::new();
     let homes = {
         let ctx = unsafe { &*exec.context.cast::<PollContext>() };
         let registry = ctx
@@ -611,15 +690,6 @@ unsafe extern "C" fn schedule_busy(
             .copied()
             .chain(ctx.helpers.iter().flat_map(|a| a.ranges()))
             .chain(ctx.live.iter().flat_map(super::live::Live::ranges));
-        // Snapshot only validated PCs. Never walk another execution's
-        // native stack, or retain references into the code registry.
-        let mut state = (!exec.fiber.is_null()).then(|| team.state.lock().unwrap());
-        let mut frames = state
-            .as_mut()
-            .map(|s| &mut s.threads.get_mut(&exec.thread_id).unwrap().frames);
-        if let Some(trace) = frames.as_mut() {
-            trace.clear();
-        }
         unsafe {
             let lookup = |pc| {
                 crate::walk::sorted_lookup(&ctx.registry, pc)
@@ -627,8 +697,8 @@ unsafe extern "C" fn schedule_busy(
                     .or_else(|| ctx.live.as_ref().and_then(|l| l.lookup(pc)))
             };
             crate::walk::suspend(fp, pc, exec.host_fp, exec.boundary, registry, lookup, |pc| {
-                if let Some(trace) = frames.as_mut() {
-                    trace.push(pc);
+                if fiber {
+                    frames.push(pc);
                 }
             })
         }
@@ -638,7 +708,7 @@ unsafe extern "C" fn schedule_busy(
         return 1;
     };
     let mut closing = false;
-    homes.visit(|slots| closing = unsafe { switch(exec, slots) });
+    homes.visit(|slots| closing = unsafe { switch(exec, slots, frames) });
     if closing && exec.thread_id != 0 {
         exec.pending = 5;
         return 1;
@@ -702,17 +772,10 @@ impl Worker {
         // A native worker cannot leave while its child stacks can still
         // return to it. Keep the primary result live over the drain.
         if exec.fiber.is_null() {
-            while team
-                .state
-                .lock()
-                .unwrap()
-                .threads
-                .values()
-                .any(|r| r.carrier == Some(id) && r.result.is_none())
-            {
+            while team.state.lock().unwrap().carriers.get(&id).is_some_and(|c| c.live != 0) {
                 let n = usize::from(status == 0 && prefix[0] != 0);
                 unsafe {
-                    switch(exec, &mut prefix[1..1 + n]);
+                    switch(exec, &mut prefix[1..1 + n], Vec::new());
                 }
             }
         }
@@ -725,6 +788,7 @@ impl Worker {
         exec.local_objects = std::ptr::null_mut();
         drop(inline_data);
         let mut state = team.state.lock().unwrap();
+        state.cancel_wait(id);
         let record = state.threads.get_mut(&id).unwrap();
         record.exec = 0;
         record.state = ThreadState::Exited;
@@ -733,16 +797,19 @@ impl Worker {
         } else {
             Ok(if prefix[0] == 0 { exec.nil } else { prefix[1] })
         });
+        if state.stop {
+            team.wake.notify_all();
+        }
         if fiber {
             // The carrier counts the worker out once the stack is free.
             return;
         }
+        state.carriers.remove(&id);
         state.signal();
         if team.workers.fetch_sub(1, Ordering::Relaxed) == 1 {
             // Let the survivors leave parallel mode at their next poll.
             state.arm_others(id);
         }
-        team.wake.notify_all();
     }
 }
 
@@ -866,8 +933,7 @@ unsafe fn interrupt(exec: &mut Execution, id: usize, callable: usize) -> usize {
             std::ptr::write_volatile(&raw mut (*target).poll_requested, true);
         }
     }
-    drop(state);
-    team.wake.notify_all();
+    state.wake(id);
     exec.nil
 }
 
@@ -1080,7 +1146,12 @@ pub(super) unsafe fn request_samples(
 /// The next function another thread queued for this one, if any.
 pub(super) fn next_interrupt(exec: &Execution) -> Option<usize> {
     let team = unsafe { exec.team.cast::<Team>().as_ref() }?;
-    team.state.lock().unwrap().threads.get_mut(&exec.thread_id)?.interrupts.pop_front()
+    let mut state = team.state.lock().unwrap();
+    let callback = state.threads.get_mut(&exec.thread_id)?.interrupts.pop_front()?;
+    // A callback may itself wait or leave the interrupted operation
+    // before its first park. Never leave a stale mutex registration.
+    state.cancel_wait(exec.thread_id);
+    Some(callback)
 }
 
 pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
@@ -1150,6 +1221,18 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
     if args == [54] {
         return mutex_token(exec);
     }
+    if args == [12] {
+        if team.busy() {
+            exec.yield_now = true;
+            super::request_poll(exec);
+        } else {
+            thread::yield_now();
+        }
+        return exec.nil;
+    }
+    if args == [14] {
+        return (micros() as usize) << 1;
+    }
     // Waiters read the event count before every attempt.
     if args == [52] {
         return ((EVENTS.load(Ordering::Acquire) & ((1 << 60) - 1)) as usize) << 1;
@@ -1204,12 +1287,16 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         &[36, id] => {
             if let Some(record) = state.threads.get_mut(&id).filter(|r| r.carrier.is_some()) {
                 record.cancelled = true;
-                record.wake_at = 0;
+                state.wake(id);
             }
             exec.nil
         }
         &[38, id] => {
-            if state.threads.get(&id).is_some_and(|r| r.wake_at != 0) {
+            // A sleep request precedes its poll. Expose :SUSPENDED
+            // only once that poll has also published the saved frames.
+            if state.threads.get(&id).is_some_and(|r| {
+                r.state == ThreadState::Parked && r.wake_at != 0
+            }) {
                 0
             } else {
                 exec.nil
@@ -1234,14 +1321,18 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             }
         }
         &[40, descriptor] => {
-            state.fibers.push(descriptor);
+            state.serial += 1;
+            let serial = state.serial;
+            state.fibers.insert(descriptor, serial);
             descriptor
         }
         [42] => {
             let objects = &mut unsafe { &mut *exec.heap.cast::<ConsSpace>() }.objects;
+            let mut descriptors: Vec<_> = state.fibers.iter().collect();
+            descriptors.sort_unstable_by_key(|&(_, order)| *order);
             super::allocation_result(
                 exec,
-                objects.vector(state.fibers.iter().copied()),
+                objects.vector(descriptors.into_iter().map(|(&fiber, _)| fiber)),
                 objects.due(),
             )
         }
@@ -1260,11 +1351,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             super::allocation_result(exec, heap.string(&out), heap.objects.due())
         }
         [32] => {
-            if state
-                .threads
-                .values()
-                .any(|r| r.carrier == Some(exec.thread_id) && r.result.is_none())
-            {
+            if state.carriers.get(&exec.thread_id).is_some_and(|c| c.live != 0) {
                 exec.nil
             } else {
                 0
@@ -1334,6 +1421,12 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 foreign_errno: 0,
                 ..*exec
             });
+            let mut record = Record {
+                carrier: fiber.then_some(carrier),
+                name,
+                start: Some(callable),
+                ..Record::default()
+            };
             if fiber {
                 #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
                 {
@@ -1343,7 +1436,11 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                     let Some(stack) = stack::Stack::new(worker, args[3] >> 1) else {
                         return exec.nil;
                     };
-                    state.stacks.insert(id, stack);
+                    record.stack = Some(stack);
+                    let owner = state.carriers.entry(carrier).or_default();
+                    owner.live += 1;
+                    owner.ready.push_back(id);
+                    owner.wake.notify_one();
                 }
                 #[cfg(not(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"))))]
                 return exec.nil;
@@ -1359,15 +1456,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                     return exec.nil;
                 }
             }
-            state.threads.insert(
-                id,
-                Record {
-                    carrier: fiber.then_some(carrier),
-                    name,
-                    start: Some(callable),
-                    ..Record::default()
-                },
-            );
+            state.threads.insert(id, record);
             team.workers.fetch_add(1, Ordering::Relaxed);
             exec.poll_requested = true;
             exec.poll = Some(super::poll);
@@ -1388,7 +1477,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         &[10, id] if state.threads.get(&id).is_some_and(|r| r.result.is_some()) => {
             let record = state.threads.remove(&id).unwrap();
             if record.carrier.is_some() {
-                state.fibers.retain(|&item| item != record.name);
+                state.fibers.remove(&record.name);
             }
             record.result.unwrap().unwrap_or(exec.nil)
         }
@@ -1399,21 +1488,43 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             if !team.busy() {
                 thread::yield_now();
             } else if (seen >> 1) as u64 == EVENTS.load(Ordering::Acquire) & ((1 << 60) - 1) {
-                let events = (seen >> 1) as u64;
+                state.event_waiters.insert(exec.thread_id);
                 let record = state.threads.get_mut(&exec.thread_id).unwrap();
-                record.seen = Some(events);
                 record.wake_at = micros() + 50_000;
                 exec.yield_now = true;
-                exec.poll_requested = true;
-                exec.poll = Some(super::poll);
+                super::request_poll(exec);
             }
             exec.nil
         }
-        [52] => ((EVENTS.load(Ordering::Acquire) & ((1 << 60) - 1)) as usize) << 1,
-        // A Lisp mutex was released with waiters parked on it.
-        [56] => {
-            state.signal();
-            team.wake.notify_all();
+        // The waiter already incremented the cons's waiter count. Recheck
+        // the owner under the same lock used by release, so even a release
+        // between the failed CAS and registration cannot be missed.
+        &[50, word, timeout] => {
+            let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+            if team.busy()
+                && heap.compare_exchange_cons(word, false, exec.nil, exec.nil)
+                    .is_some_and(|owner| owner != exec.nil)
+            {
+                state.mutex_waiters.entry(word).or_default().push_back(exec.thread_id);
+                let record = state.threads.get_mut(&exec.thread_id).unwrap();
+                record.mutex = Some(word);
+                record.wake_at = if timeout == exec.nil { u64::MAX } else { micros() + 50_000 };
+                exec.yield_now = true;
+                super::request_poll(exec);
+            }
+            exec.nil
+        }
+        &[56, word] => {
+            state.release(word);
+            exec.nil
+        }
+        // Scheduler-group shutdown is sticky: it can race the carrier
+        // between its Lisp stop check and the following park.
+        &[78, id] => {
+            if state.threads.get(&id).is_some_and(|r| r.result.is_none()) {
+                state.carriers.entry(id).or_default().stopping = true;
+                state.wake(id);
+            }
             exec.nil
         }
         // Queue this thread as a condition waiter. The caller releases
@@ -1421,20 +1532,25 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         &[58, cv] => {
             state.waiters.push((cv, exec.thread_id));
             state.signal();
-            team.wake.notify_all();
             exec.nil
         }
-        [12] => {
-            if team.busy() {
-                exec.yield_now = true;
-                exec.poll_requested = true;
-                exec.poll = Some(super::poll);
+        // A scheduler carrier can block indefinitely between submissions.
+        // Only an idle hook needs periodic callbacks with no live fibers.
+        &[12, hook] => {
+            let carrier = state.carriers.entry(exec.thread_id).or_default();
+            carrier.idle_hook = hook != exec.nil;
+            let deadline = if carrier.stopping {
+                0
+            } else if carrier.idle_hook && carrier.live == 0 {
+                micros() + 1000
             } else {
-                thread::yield_now();
-            }
+                u64::MAX
+            };
+            state.threads.get_mut(&exec.thread_id).unwrap().wake_at = deadline;
+            exec.yield_now = true;
+            super::request_poll(exec);
             exec.nil
         }
-        [14] => (micros() as usize) << 1,
         // Slots 8..12 are tagged fixnums. Only held locks and registered
         // waiters need native state. Trace their keys instead of hashing
         // moving addresses or serializing pointers into Lisp structures.
@@ -1468,7 +1584,6 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             if state.locks[i].depth == 0 {
                 state.locks.swap_remove(i);
                 state.signal();
-                team.wake.notify_all();
             }
             0
         }
@@ -1484,7 +1599,6 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             // the entire recursive depth, including after a timeout.
             state.waiters.push((cv, exec.thread_id));
             state.signal();
-            team.wake.notify_all();
             state.locks.swap_remove(i).depth << 1
         }
         &[22, cancel] => {
@@ -1513,7 +1627,6 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             });
             if woke != 0 {
                 state.signal();
-                team.wake.notify_all();
             }
             woke
         }

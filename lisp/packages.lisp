@@ -237,28 +237,29 @@
 
 ;;; Count in as a waiter before each attempt, so a release that misses
 ;;; the count finds the lock free for the next attempt, and one that sees
-;;; it signals. Park between attempts only if no signal came since.
+;;; it signals. The runtime checks the owner again before queuing.
 (defun %grab-contended (mutex word me start timeout)
-  ;; Spin briefly first, as HotSpot's ObjectMonitor does. A park and the
-  ;; wakeup that follows cost more than a short critical section.
-  (dotimes (i 50)
+  ;; A native thread can spin briefly. A fiber may be keeping the
+  ;; lock owner off the very same carrier.
+  (dotimes (i (if (%thread-op 14) 0 50))
     (when (null (egcl-prim:atomic-operation 0 word 0 nil me))
       (setf (%mutex-depth mutex) 1)
       (return-from %grab-contended t)))
   (%adjust-waiters word 1)
   (unwind-protect
        (loop
-         (let ((seen (%thread-events)))
-           (when (null (egcl-prim:atomic-operation 0 word 0 nil me))
-             (setf (%mutex-depth mutex) 1)
-             (return t))
-           (when (%expired start timeout) (return nil))
-           (%thread-wait seen)))
-    (%adjust-waiters word -1)))
+         (when (null (egcl-prim:atomic-operation 0 word 0 nil me))
+           (setf (%mutex-depth mutex) 1)
+           (return t))
+         (when (%expired start timeout) (return nil))
+         (%thread-op 25 word timeout))
+    (%adjust-waiters word -1)
+    ;; An interrupt can unwind the selected waiter before it retries.
+    (when (and (null (car word)) (> (cdr word) 0)) (%thread-op 28 word))))
 
 (defun %unlock-word (word me)
   (egcl-prim:atomic-operation 0 word 0 me nil)
-  (when (> (cdr word) 0) (%thread-op 28)))
+  (when (> (cdr word) 0) (%thread-op 28 word)))
 
 (defun %release-mutex (mutex &key (if-not-owner :error))
   (%check-mutex mutex)

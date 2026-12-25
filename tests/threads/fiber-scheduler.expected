@@ -1,0 +1,5 @@
+timers (:CANCELLED :SHORT :AWAKE)
+locks 1 #(128 128) NIL
+locks 4 #(128 128) NIL
+timeout (NIL :OK)
+shutdown
