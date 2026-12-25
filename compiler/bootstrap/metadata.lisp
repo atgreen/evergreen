@@ -171,7 +171,9 @@
                  v))
              (text (n small)
                (if small
-                   (let ((s (make-sequence (if (eq small :base) 'base-string 'string) (bound n 1))))
+                   (let ((s #+egcl (egcl-prim:make-base-string (bound n 1) 0)
+                            #-egcl (make-sequence (if (eq small :base) 'base-string 'string)
+                                                  (bound n 1))))
                      (dotimes (i n) (setf (char s i) (code-char (aref bytes (+ at i)))))
                      (incf at n)
                      s)
@@ -193,9 +195,15 @@
                (let* ((n (uint)) (home (unless (eql n #xffffffff) (text n small))))
                  (when (and world home) (lookup-package world home))
                  (let* ((name (text (uint) small))
-                        (node (if (and symbols (equal home "KEYWORD"))
-                                  (list :keyword name nil)
-                                  (list :symbol home name))))
+                        ;; A narrow uninterned name is a fresh, private base
+                        ;; string. Transfer it directly into its one graph-local
+                        ;; symbol. There is no package or dictionary effect.
+                        (node (cond #+egcl
+                                    ((and symbols small (null home))
+                                     (egcl-prim::library-helper "%NEW-SYMBOL" name nil))
+                                    ((and symbols (equal home "KEYWORD"))
+                                     (list :keyword name nil))
+                                    (t (list :symbol home name)))))
                    (when (and symbols home) (vector-push-extend node symbols))
                    node)))
              (edge ()

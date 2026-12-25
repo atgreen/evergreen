@@ -1483,6 +1483,9 @@
                        (error "Invalid FASL writer"))
                      (aref nodes (car tail)))
                    name)))
+    ;; A private symbol constructed during decode cannot be an import key.
+    (when (and (symbolp base) (null (symbol-package base)))
+      (return-from fasl-name-key nil))
     (unless (and (consp base) (eq (car base) :symbol))
       (error "Invalid FASL function name"))
     (when (second base) (list (second base) (third base) writer))))
