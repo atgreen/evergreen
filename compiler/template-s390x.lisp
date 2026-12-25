@@ -1742,11 +1742,11 @@
              (s390-branch c 15 transfer)))
           (:aref
            (destructuring-bind (dst array index &optional failure) operands
-             (declare (ignore failure))
              (load-home 2 array)
              (when (eq t *profile-t1*) (s390-profile c +profile-layout+ id))
-             (s390-vector-access c :aref (lambda () (load-home 8 index)) bad-list :strings t
-                                 :transfer transfer)
+             (s390-vector-access c :aref (lambda () (load-home 8 index))
+                                 (indexed-miss c bad-list failure array index)
+                                 :strings t :transfer transfer)
              (store-home dst 2)))
           ((:char :schar)
            (destructuring-bind (dst owner index &optional failure) operands
@@ -1908,8 +1908,8 @@
         (mark-label c label)
         (load-home 2 owner)
         (load-home 3 index)
-        (load-home 4 value)
-        (s390-count c 3)
+        (when value (load-home 4 value))
+        (s390-count c (if value 3 2))
         (s390-named-dispatch c slot transfer nil)
         (s390-epilogue c +status-normal+))
       (loop for label in (list bad-number bad-list exhausted bad-arity)

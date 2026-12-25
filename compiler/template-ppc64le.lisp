@@ -1681,10 +1681,10 @@
              (ppc-branch c :al transfer)))
           (:aref
            (destructuring-bind (dst array index &optional failure) operands
-             (declare (ignore failure))
              (load-home 3 array)
-             (ppc-vector-access c :aref (lambda () (load-home 12 index)) bad-list :strings t
-                                :transfer transfer)
+             (ppc-vector-access c :aref (lambda () (load-home 12 index))
+                                 (indexed-miss c bad-list failure array index)
+                                 :strings t :transfer transfer)
              (store-home dst 3)))
           ((:char :schar)
            (destructuring-bind (dst owner index &optional failure) operands
@@ -1843,8 +1843,8 @@
         (mark-label c label)
         (load-home 3 owner)
         (load-home 4 index)
-        (load-home 5 value)
-        (ppc-count c 3)
+        (when value (load-home 5 value))
+        (ppc-count c (if value 3 2))
         (ppc-named-dispatch c slot transfer nil)
         (ppc-epilogue c +status-normal+))
       (loop for label in (list bad-number bad-list exhausted bad-arity)
