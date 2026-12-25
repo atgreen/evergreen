@@ -29,7 +29,7 @@
            #:%socket-connect #:%socket-listen #:%socket-accept #:%socket-close
            #:%socket-listener-ready-p #:%socket-local-port #:%socket-listener-local-name
            #:%socket-local-name #:%socket-peer-name #:%socket-read-timeout
-           #:%socket-wait-for-input #:%socket-fd))
+           #:%socket-wait-for-input #:%socket-wait-for-any #:%socket-fd))
 
 (in-package :egcl-internal)
 
@@ -629,6 +629,59 @@ NIL or a negative timeout waits indefinitely and zero polls."
                       "wait")
              t))))
 
+(defun %ready-now-p (socket)
+  "Whether a read or accept on SOCKET, a socket stream or a listener
+handle, would answer at once: buffered input, end of file, a closed
+socket or a readable descriptor."
+  ;; Operation 7 answers a true value when readable, NIL when not, and a
+  ;; negative code for a closed or failed socket, which also reads at once.
+  (if (integerp socket)
+      (and (egcl-prim:socket-operation 7 socket 0) t)
+      (with-slots (input-start input-end eof) socket
+        (or (< input-start input-end) eof
+            (not (slot-value socket 'egcl-gray-streams::open-p))
+            (and (egcl-prim:socket-operation 7 (socket-handle socket) 0) t)))))
+
+(defun %socket-wait-for-any (sockets &optional timeout-ms)
+  "The SOCKETS (socket streams or listener handles) that can be read or
+accepted from at once, waiting until at least one can or TIMEOUT-MS
+passes. NIL or a negative timeout waits indefinitely and zero polls.
+The caller parks once on all of them, so a fiber's carrier runs other
+fibers meanwhile; a thread running alone polls them in turn."
+  (let ((deadline (and timeout-ms (> timeout-ms 0)
+                       (+ (%microseconds) (* 1000 timeout-ms)))))
+    (loop
+      (let ((ready (remove-if-not #'%ready-now-p sockets)))
+        (when (or ready (null sockets) (eql timeout-ms 0)) (return ready)))
+      (when (and deadline (>= (%microseconds) deadline)) (return nil))
+      (let ((handles (mapcar (lambda (s) (if (integerp s) s (socket-handle s))) sockets))
+            (fds nil)
+            (parked nil))
+        (unwind-protect
+             ;; Register all but the first without arming the park: any call
+             ;; after arming can be the poll that parks. Then arm with the
+             ;; first, the last step before yielding. An event on one
+             ;; registered earlier leaves a mark that arming sees.
+             (let ((cannot nil))
+               (dolist (handle (rest handles))
+                 (let ((fd (egcl-prim:socket-operation 32 handle 0)))
+                   (cond ((eql fd +cannot-park+) (setf cannot t) (return))
+                         ((not (minusp fd)) (push fd fds)))))
+               (unless cannot
+                 (let ((first (egcl-prim:socket-operation
+                               21 (first handles) 0
+                               (and deadline (max 0 (- deadline (%microseconds)))))))
+                   (unless (minusp first)
+                     (push first fds)
+                     (setf parked t)
+                     (egcl-thread:thread-yield)))))
+          (dolist (fd fds) (egcl-prim:socket-operation 22 fd 0)))
+        (if parked
+            (egcl-fiber:check-fiber-cancellation)
+            ;; Cannot park: poll each in turn with a short wait.
+            (dolist (handle handles)
+              (when (%socket-wait handle 2) (return))))))))
+
 (defun %socket-fd (stream)
   "The descriptor of STREAM, or NIL."
   (when (typep stream 'socket-stream)
@@ -876,7 +929,7 @@ octet vectors (4 elements for IPv4, 16 for IPv6), in resolver order."
 (import '(%socket-connect %socket-listen %socket-accept %socket-close
           %socket-listener-ready-p %socket-local-port %socket-listener-local-name
           %socket-local-name %socket-peer-name %socket-read-timeout
-          %socket-wait-for-input %socket-fd)
+          %socket-wait-for-input %socket-wait-for-any %socket-fd)
         :egcl)
 (import '(io-timeout socket-os-error socket-os-error-errno socket-os-error-kind) :egcl-ext)
 (export '(io-timeout socket-os-error socket-os-error-errno socket-os-error-kind) :egcl-ext)

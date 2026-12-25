@@ -190,6 +190,22 @@ CHECKS = r"""
          :carrier-count 2))
        (lambda (v) (equal v '(t 2 2 t))))
 
+;; %SOCKET-WAIT-FOR-ANY parks once on many sockets and answers the
+;; ready one promptly; a thread polling them in turn took seconds.
+(defvar *many-listener* (listener))
+(defvar *many* (loop repeat 50 collect (let ((c (egcl-sockets:socket-connect "127.0.0.1" (port *many-listener*))))
+                                         (list c (egcl-sockets:socket-accept *many-listener*)))))
+(defvar *sent-at* nil)
+(later 0.3 (lambda () (let ((s (second (nth 37 *many*)))) (setf *sent-at* (now)) (write-byte 1 s) (finish-output s))))
+(check (with-heartbeat (lambda ()
+                         (let ((ready (egcl::%socket-wait-for-any (mapcar #'first *many*) 5000)))
+                           (list (length ready) (eq (first ready) (first (nth 37 *many*)))
+                                 (< (- (now) *sent-at*) 0.1)))))
+       (lambda (v) (and (equal (first v) '(1 t t)) (> (second v) 15))))
+(check (egcl::%socket-wait-for-any (mapcar #'first *many*) 0) (lambda (v) (eql (length v) 1)))
+(dolist (p *many*) (mapc #'close p))
+(egcl-sockets:socket-close *many-listener*)
+
 ;; 64 echo connections on 4 carriers: server fibers wait together on one
 ;; listener, every exchange parks, and a garbage fiber forces collections
 ;; while they are parked.

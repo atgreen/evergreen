@@ -27,7 +27,7 @@ the `EGCL-SOCKETS` home.
 |---|---|
 | Connections | `%SOCKET-CONNECT host port &optional timeout-ms` resolves the host and tries each address in turn. It returns a bidirectional `(UNSIGNED-BYTE 8)` Gray stream with 8 KiB input and output buffers. `FORCE-OUTPUT` or `FINISH-OUTPUT` sends the buffered output. `CLOSE` flushes it unless `:ABORT` is true. |
 | Listeners | `%SOCKET-LISTEN &optional host port backlog reuse-address` returns an integer handle. The defaults are `"127.0.0.1"`, port 0, a backlog of 5 and `SO_REUSEADDR`. `%SOCKET-ACCEPT` blocks. `%SOCKET-CLOSE` shuts the listener down, which wakes a thread blocked in accept. |
-| Readiness | `%SOCKET-LISTENER-READY-P listener &optional timeout-ms` and `%SOCKET-WAIT-FOR-INPUT stream &optional timeout-ms` poll one descriptor. A negative timeout waits indefinitely and zero polls. The listener polls by default; the stream waits, as on Evergreen. Buffered input and end of file count as ready. `LISTEN` reads ready bytes into the buffer, so no data is lost. |
+| Readiness | `%SOCKET-LISTENER-READY-P listener &optional timeout-ms` and `%SOCKET-WAIT-FOR-INPUT stream &optional timeout-ms` poll one descriptor. `%SOCKET-WAIT-FOR-ANY sockets &optional timeout-ms` takes a list of socket streams and listener handles and answers those that can be read or accepted from at once, waiting until at least one can. A negative timeout waits indefinitely and zero polls. The listener polls by default; the stream waits, as on Evergreen. Buffered input and end of file count as ready. `LISTEN` reads ready bytes into the buffer, so no data is lost. |
 | Timeouts | `%SOCKET-READ-TIMEOUT stream &optional timeout-ms` reads or sets `SO_RCVTIMEO`. NIL clears it. A read that times out signals `IO-TIMEOUT`, a `STREAM-ERROR` and `SIMPLE-CONDITION`, and the stream stays usable. |
 | Names | `%SOCKET-LOCAL-NAME`, `%SOCKET-PEER-NAME` and `%SOCKET-LISTENER-LOCAL-NAME` return `(octets port)`. The vector has 4 octets for IPv4 and 16 for IPv6. A closed listener answers NIL, as does `%SOCKET-LOCAL-PORT`. `%SOCKET-FD` returns the descriptor. |
 | Errors | An OS failure signals `SOCKET-OS-ERROR`, a `FILE-ERROR` and `SIMPLE-CONDITION`. `SOCKET-OS-ERROR-ERRNO` returns its errno, or NIL for a host that did not resolve. `SOCKET-OS-ERROR-KIND` returns a portable keyword (see below). A closed handle fails with `EBADF`. |
@@ -81,8 +81,14 @@ it. Writes to a child's input pipe park until the pipe is writable, and
 each write is at most `PIPE_BUF` octets, which cannot block.
 `PROCESS-WAIT` parks on the child's pidfd until it exits.
 
+`%SOCKET-WAIT-FOR-ANY` parks once on all of its sockets: it registers
+each with the poller and is woken by whichever becomes ready first,
+instead of polling them in turn. Buffered input, end of file and a
+closed socket count as ready.
+
 Other targets have no poller, so fibers there wait as threads do.
-`tests/sockets/fibers.py` checks these paths.
+`tests/sockets/fibers.py` and `tests/sockets/fiber-races.py` check
+these paths.
 
 ## EGCL-SOCKETS
 
