@@ -40,6 +40,26 @@
 //! | 21 | handle direction delay-us          | descriptor, after arming a park|
 //! | 22 | descriptor direction               | NIL, after the fiber resumes   |
 //! | 23 | connection octets start end write  | START + count, or WOULD-BLOCK  |
+//! | 24 | host port datagram-p               | lookup ticket                  |
+//! | 25 | ticket                             | address count, or NIL (parked) |
+//! | 26 | ticket index                       | connection, connecting         |
+//! | 27 | connection                         | true when connected            |
+//! | 28 | ticket                             | NIL, after releasing it        |
+//! | 29 | ticket octets                      | number of addresses            |
+//!
+//! Operations 24-29 connect and resolve names without pinning a carrier.
+//! Operation 24 starts a lookup of HOST on the blocking pool
+//! (blocking.rs) and answers a ticket, or [`CANNOT_PARK`] for a thread
+//! running alone, which uses operations 0 and 20 instead. A numeric host
+//! needs no worker. Operation 25 answers the number of addresses found,
+//! or a failure code, once the lookup is done; until then it arms the
+//! caller's park and answers NIL. Operation 26 starts a nonblocking
+//! connect to the INDEXth address and answers the connection; operation
+//! 27 answers a true value once it has connected, after which it blocks as usual,
+//! or the connect's failure, or [`WOULD_BLOCK`] while it is in progress
+//! (the caller parks on it for writing). Operation 29 fills OCTETS with
+//! the addresses as operation 20 does. Operation 28 releases the ticket
+//! and its addresses; call it however the caller finishes.
 //!
 //! Operations 21-23 make socket waits park (netpoll.rs), as OpenJDK's
 //! NioSocketImpl does for virtual threads: a fiber gives its carrier
@@ -170,6 +190,62 @@ pub(super) fn register_pipe(pipe: std::fs::File) -> usize {
 struct Table {
     next: usize,
     open: HashMap<usize, Arc<Socket>>,
+}
+
+/// Resolved addresses by lookup ticket (operations 24-29).
+fn lookups() -> MutexGuard<'static, HashMap<u64, Vec<SocketAddr>>> {
+    static LOOKUPS: OnceLock<Mutex<HashMap<u64, Vec<SocketAddr>>>> = OnceLock::new();
+    LOOKUPS.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Fill OUT with 17-octet records, an address length (4 or 16) and the
+/// address, as many as fit. Answer how many.
+fn address_records(addresses: &[SocketAddr], out: &mut [u8]) -> usize {
+    let mut count = 0;
+    for (address, record) in addresses.iter().zip(out.chunks_exact_mut(17)) {
+        let ip: Vec<u8> = match address.ip() {
+            IpAddr::V4(ip) => ip.octets().to_vec(),
+            IpAddr::V6(ip) => ip.octets().to_vec(),
+        };
+        record[0] = ip.len() as u8;
+        record[1..=ip.len()].copy_from_slice(&ip);
+        count += 1;
+    }
+    count
+}
+
+/// Start a nonblocking connect to ADDRESS. The stream stays nonblocking
+/// until `finish_connect` sees it connected.
+fn start_connect(address: SocketAddr) -> Result<TcpStream, usize> {
+    let domain = if address.is_ipv4() { AF_INET } else { AF_INET6 };
+    let fd = unsafe { socket(i32::from(domain), SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0) };
+    if fd < 0 {
+        return Err(os_failure());
+    }
+    // SAFETY: a fresh descriptor this stream now owns.
+    let stream = unsafe { TcpStream::from_raw_fd(fd) };
+    let (raw, len) = sockaddr(address);
+    if unsafe { libc::connect(fd, raw.as_ptr().cast(), len) } == 0 {
+        stream.set_nonblocking(false).map_err(|e| failure(&e))?;
+        return Ok(stream);
+    }
+    match std::io::Error::last_os_error().raw_os_error() {
+        Some(libc::EINPROGRESS | libc::EINTR) => Ok(stream),
+        _ => Err(os_failure()),
+    }
+}
+
+/// T once STREAM's connect has completed, after making it blocking again,
+/// WOULD_BLOCK while it is in progress, or the connect's failure.
+fn finish_connect(stream: &TcpStream) -> Result<bool, usize> {
+    let mut fd = PollFd { fd: stream.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
+    if unsafe { poll(&mut fd, 1, 0) } == 0 {
+        return Ok(false);
+    }
+    match stream.take_error() {
+        Ok(None) => stream.set_nonblocking(false).map(|()| true).map_err(|e| failure(&e)),
+        Ok(Some(e)) | Err(e) => Err(failure(&e)),
+    }
 }
 
 fn table() -> MutexGuard<'static, Table> {
@@ -924,6 +1000,92 @@ pub(super) unsafe fn operation(
                 }
             }
         }
+        (Some(24), &[host, port, datagram]) => {
+            let (Some(host), Some(port)) = (text(host), fixnum(port).and_then(|p| u16::try_from(p).ok())) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            if !unsafe { super::team::can_park(exec) } {
+                return (CANNOT_PARK as usize) << 1;
+            }
+            let kind = if datagram == exec.nil { SOCK_STREAM } else { libc::SOCK_DGRAM };
+            let ticket = if host.parse::<IpAddr>().is_ok() {
+                super::blocking::ready(resolve(&host, port, kind))
+            } else {
+                super::blocking::submit(move || resolve(&host, port, kind))
+            };
+            (ticket as usize) << 1
+        }
+        (Some(25), &[ticket]) => {
+            let Some(ticket) = fixnum(ticket).and_then(|t| u64::try_from(t).ok()) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            if let Some(addresses) = lookups().get(&ticket) {
+                return addresses.len() << 1;
+            }
+            let park = || unsafe { super::team::io_park(exec, None) };
+            match super::blocking::poll::<Result<Vec<SocketAddr>, usize>>(ticket, park) {
+                super::blocking::Polled::Ready(Ok(addresses)) => {
+                    let count = addresses.len();
+                    lookups().insert(ticket, addresses);
+                    count << 1
+                }
+                super::blocking::Polled::Ready(Err(code)) => code,
+                super::blocking::Polled::Parked => exec.nil,
+                super::blocking::Polled::Missing => CLOSED,
+            }
+        }
+        (Some(26), &[ticket, index]) => {
+            let (Some(ticket), Some(index)) = (
+                fixnum(ticket).and_then(|t| u64::try_from(t).ok()),
+                fixnum(index).and_then(|i| usize::try_from(i).ok()),
+            ) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            let Some(address) = lookups().get(&ticket).and_then(|a| a.get(index).copied()) else {
+                return CLOSED;
+            };
+            match start_connect(address) {
+                Ok(stream) => register(Socket::Connection(stream)),
+                Err(code) => code,
+            }
+        }
+        (Some(27), &[handle]) => {
+            let Some(socket) = lookup(handle) else {
+                return CLOSED;
+            };
+            let Socket::Connection(stream) = &*socket else {
+                return CLOSED;
+            };
+            match finish_connect(stream) {
+                Ok(true) => 2,
+                Ok(false) => (WOULD_BLOCK as usize) << 1,
+                Err(code) => code,
+            }
+        }
+        (Some(28), &[ticket]) => {
+            if let Some(ticket) = fixnum(ticket).and_then(|t| u64::try_from(t).ok()) {
+                lookups().remove(&ticket);
+                super::blocking::release(ticket);
+            }
+            exec.nil
+        }
+        (Some(29), &[ticket, octets]) => {
+            let Some(ticket) = fixnum(ticket).and_then(|t| u64::try_from(t).ok()) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            let Some(addresses) = lookups().get(&ticket).cloned() else {
+                return CLOSED;
+            };
+            let Some(out) = heap.octets(octets) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            address_records(&addresses, out) << 1
+        }
         (Some(op @ (8 | 9)), &[handle, octets]) => {
             let Some(socket) = lookup(handle) else {
                 return CLOSED;
@@ -1161,17 +1323,7 @@ pub(super) unsafe fn operation(
                 exec.pending = exec.type_error;
                 return 0;
             };
-            let mut count = 0;
-            for (address, record) in addresses.iter().zip(out.chunks_exact_mut(17)) {
-                let ip: Vec<u8> = match address.ip() {
-                    IpAddr::V4(ip) => ip.octets().to_vec(),
-                    IpAddr::V6(ip) => ip.octets().to_vec(),
-                };
-                record[0] = ip.len() as u8;
-                record[1..=ip.len()].copy_from_slice(&ip);
-                count += 1;
-            }
-            count << 1
+            address_records(&addresses, out) << 1
         }
         _ => {
             exec.pending = exec.type_error;
