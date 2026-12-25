@@ -71,21 +71,41 @@ static int exception(JNIEnv *env) {
 }
 
 /* An alternate/suspended fiber stack is not a supported HotSpot entry stack. */
+/* On the main thread glibc's pthread_getattr_np parses /proc/self/maps,
+ * which costs hundreds of microseconds, so look the bounds up once per thread. */
+static _Thread_local uintptr_t stack_low, stack_high;
 static int native_stack(void) {
-    pthread_attr_t attributes;
-    void *base;
-    size_t size;
     char marker;
-    if (pthread_getattr_np(pthread_self(), &attributes)) { fail("Cannot inspect native thread stack"); return 0; }
-    int rc = pthread_attr_getstack(&attributes, &base, &size);
-    pthread_attr_destroy(&attributes);
+    if (!stack_high) {
+        pthread_attr_t attributes;
+        void *base;
+        size_t size;
+        if (pthread_getattr_np(pthread_self(), &attributes)) { fail("Cannot inspect native thread stack"); return 0; }
+        int rc = pthread_attr_getstack(&attributes, &base, &size);
+        pthread_attr_destroy(&attributes);
+        if (rc) { fail("Cannot inspect native thread stack"); return 0; }
+        stack_low = (uintptr_t)base;
+        stack_high = (uintptr_t)base + size;
+    }
     uintptr_t here = (uintptr_t)&marker;
-    if (rc || here < (uintptr_t)base || here >= (uintptr_t)base + size) {
+    if (here < stack_low || here >= stack_high) {
         fail("JVM calls require an ordinary native thread stack; switched fiber entry is unsupported");
         return 0;
     }
     return 1;
 }
+static pthread_key_t attachment_key;
+static pthread_once_t attachment_once = PTHREAD_ONCE_INIT;
+/* Hold the lock while detaching so ej_stop cannot begin destroying the VM
+ * between the state check and the detach. A thread that exits after
+ * shutdown started has nothing left to detach from. */
+static void detach_on_exit(void *unused) {
+    (void)unused;
+    pthread_mutex_lock(&lock);
+    if (state == 2) (*vm)->DetachCurrentThread(vm);
+    pthread_mutex_unlock(&lock);
+}
+static void make_attachment_key(void) { pthread_key_create(&attachment_key, detach_on_exit); }
 typedef struct Entry { JNIEnv *env; int attached, counted; } Entry;
 static void leave(Entry *entry) {
     if (entry->env) {
@@ -107,8 +127,11 @@ static int enter(Entry *entry) {
     JNIEnv *env = NULL;
     jint rc = (*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_8);
     if (rc == JNI_EDETACHED) {
+        /* Attaching costs hundreds of microseconds, so keep the thread
+         * attached until it exits instead of detaching after every call. */
+        pthread_once(&attachment_once, make_attachment_key);
         rc = (*vm)->AttachCurrentThreadAsDaemon(vm, (void **)&env, NULL);
-        entry->attached = rc == JNI_OK;
+        if (rc == JNI_OK) pthread_setspecific(attachment_key, vm);
     }
     if (rc != JNI_OK) { fail("Cannot attach current thread to JVM"); leave(entry); return 0; }
     if ((*env)->PushLocalFrame(env, 64) != JNI_OK) {
