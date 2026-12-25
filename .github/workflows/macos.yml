@@ -50,3 +50,15 @@ jobs:
           grep -Fx '(42 "ARM64" "Darwin" T T)' result
           echo '(progn (defun f (n) (if (< n 2) n (+ (f (- n 1)) (f (- n 2))))) (print (f 25)) (print (expt 2 100)) (terpri))' |
             "$egcl" --no-userinit
+
+      # A crash leaves a report with the faulting PC, the registers, the
+      # backtrace and, for EXC_BAD_INSTRUCTION, the instruction word.
+      - name: Show crash reports
+        if: failure()
+        run: |
+          for f in ~/Library/Logs/DiagnosticReports/*; do
+            [[ -f $f ]] || continue
+            echo "=== $f"
+            head -c 60000 "$f"
+            echo
+          done
