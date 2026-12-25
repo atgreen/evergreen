@@ -81,6 +81,8 @@ def main():
                        help="ask RT to evaluate arguments separately to exercise runtime paths")
     parser.add_argument("--loop-final-index", choices=("exhausted", "last"),
                         help="select EGCL's arithmetic LOOP policy before loading the suite")
+    parser.add_argument("--trap-underflow", action="store_true",
+                        help="enable the EXP and EXPT underflow trap before loading the suite")
     parser.add_argument("chapters", nargs="*")
     args = parser.parse_args()
     suite = args.suite.expanduser()
@@ -89,6 +91,9 @@ def main():
     command = [args.egcl.resolve(strict=True), "--no-init"]
     if args.loop_final_index:
         command.extend(["--eval", f"(setf egcl-ext:*loop-final-index* :{args.loop_final_index})"])
+    if args.trap_underflow:
+        command.extend(["--eval", "(egcl-ext:set-float-traps "
+                        "(adjoin :underflow (egcl-ext:float-traps)))"])
     if subprocess.run(["git", "-C", suite, "cat-file", "-e", REVISION + "^{commit}"],
                       stderr=subprocess.DEVNULL).returncode:
         parser.error(f"missing ansi-test {REVISION} in {suite}. Fetch the latest master there.")
@@ -108,8 +113,8 @@ def main():
     Path("build").mkdir(exist_ok=True)
     logs = Path(tempfile.mkdtemp(prefix="ansi-", dir="build"))
     print(f"ansi-test {REVISION}   logs in {logs}", flush=True)
-    print(f"RT mode {args.mode}, LOOP final index {args.loop_final_index or 'default'}",
-          flush=True)
+    print(f"RT mode {args.mode}, LOOP final index {args.loop_final_index or 'default'}, "
+          f"underflow trap {'enabled' if args.trap_underflow else 'default'}", flush=True)
     if args.combined:
         result = run(command, source, logs, "combined", args.mode)
         return int(result is None or result[1] != 0)

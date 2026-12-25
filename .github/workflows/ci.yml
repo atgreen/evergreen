@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   ansi:
-    name: ANSI suite (Linux x86-64, LOOP final index last)
+    name: ANSI suite (Linux x86-64, LOOP final index last, underflow trap enabled)
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -37,10 +37,10 @@ jobs:
           git clone --no-checkout https://gitlab.common-lisp.net/ansi-test/ansi-test.git ~/git/ansi-test
 
       - name: Evaluate isolated chapters with RT argument expansion
-        run: python3 tests/ansi.py --expanded --loop-final-index last
+        run: python3 tests/ansi.py --expanded --loop-final-index last --trap-underflow
 
       - name: Compile all chapters together
-        run: python3 tests/ansi.py --compile --combined --loop-final-index last
+        run: python3 tests/ansi.py --compile --combined --loop-final-index last --trap-underflow
 
       - name: Save failing ANSI logs
         if: failure()
@@ -84,6 +84,7 @@ jobs:
       - name: Exercise the standalone REPL, ASDF and profiling metadata
         run: |
           compiler/bootstrap/build-cold.sh --bundle
+          tests/library/run.sh tests/library/float-powers.lisp
           python3 tests/asdf/repl.py
           python3 tests/asdf/arrays.py
           python3 tests/asdf/compile-file.py
