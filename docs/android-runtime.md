@@ -1,7 +1,7 @@
 # Running EGCL inside Android apps
 
-Status: design, tracked by eg2-kqgu. A spike runs EGCL in an app on the
-android-34 x86_64 emulator; nothing here ships yet.
+Status: tracked by eg2-kqgu. The API 4 host runs on the android-34
+x86_64 emulator; AArch64 and packaging are not done, so nothing ships yet.
 
 Android apps built with [egcl-apk-asdf](../lib/egcl-apk/README.md) and
 [Evergreen Compose](https://github.com/atgreen/evergreen-compose) run on
@@ -85,6 +85,33 @@ computed a bignum and printed through logcat in 738 ms. So an x86-64
 image runs on Android as is. It reports `:LINUX` and "Linux", because
 the image fixes `*features*` and `software-type`; the library must add
 `:ANDROID` before app code runs.
+
+## API 4 host
+
+`runtime/src/android/` is the legacy host with its one interpreter call
+replaced. `lifecycle.rs` and `main_thread.rs` are unchanged. The library
+compiles its host's bundled `egcl` executable in and writes it to
+`internalDataPath/egcl-image/` on the first launch of each build, because
+the runtime reads its image from a file. It pushes `:ANDROID` onto
+`*features*` before loading `android.lisp`. `EGCL_RUNTIME::EMBED` may be
+called again, so a new Activity in the same process starts a new session.
+
+Build a runtime directory, then an app with the unchanged egcl-apk:
+
+```sh
+make release
+python3 packaging/android/build-runtime.py --ndk "$ANDROID_NDK_HOME" \
+    --output build/android-runtime --image x86_64-linux-android=target/release/egcl
+export EGCL_APK_RUNTIME=$PWD/build/android-runtime
+```
+
+Then follow [egcl-apk-asdf](../lib/egcl-apk/README.md) with
+`:apk-hosts ("x86_64-linux-android")` and `:apk-runtime-version "0.1.1"`.
+On the emulator the `android-egl` example draws its raymarched scene,
+receives touches, survives Home and return, and starts a second session
+in the same process after Back and relaunch. A window receives input
+only after it has drawn a frame, so the minimal template, which never
+draws, sees no touches on Android 14.
 
 ## Gaps
 

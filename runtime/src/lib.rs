@@ -45,28 +45,29 @@ struct Embedding {
     executable: std::path::PathBuf,
     arguments: Vec<std::ffi::OsString>,
 }
-static EMBEDDING: std::sync::OnceLock<Embedding> = std::sync::OnceLock::new();
+static EMBEDDING: std::sync::RwLock<Option<Embedding>> = std::sync::RwLock::new(None);
 
 /// Run as if EXECUTABLE had been started with ARGUMENTS, the first of
-/// which names the program. Call once, before any Lisp runs. Returns
-/// false if the process already chose its embedding.
-pub fn embed(executable: std::path::PathBuf, arguments: Vec<std::ffi::OsString>) -> bool {
-    EMBEDDING.set(Embedding { executable, arguments }).is_ok()
+/// which names the program. Call before Lisp runs. A host may start Lisp
+/// again later in the process, as Android does for a new Activity.
+pub fn embed(executable: std::path::PathBuf, arguments: Vec<std::ffi::OsString>) {
+    *EMBEDDING.write().unwrap_or_else(|e| e.into_inner()) = Some(Embedding { executable, arguments });
+}
+
+fn embedding<T>(f: impl FnOnce(&Embedding) -> T) -> Option<T> {
+    EMBEDDING.read().unwrap_or_else(|e| e.into_inner()).as_ref().map(f)
 }
 
 /// The command line, including the program name.
 pub fn arguments() -> Vec<std::ffi::OsString> {
-    match EMBEDDING.get() {
-        Some(e) => e.arguments.clone(),
-        None => std::env::args_os().collect(),
-    }
+    embedding(|e| e.arguments.clone()).unwrap_or_else(|| std::env::args_os().collect())
 }
 
 /// Open the running image, even if its original path has been replaced
 /// by a newer build on Linux.
 pub fn executable_file() -> std::io::Result<std::fs::File> {
-    if let Some(e) = EMBEDDING.get() {
-        return std::fs::File::open(&e.executable);
+    if let Some(path) = embedding(|e| e.executable.clone()) {
+        return std::fs::File::open(path);
     }
     #[cfg(windows)]
     let path = std::env::current_exe()?;
