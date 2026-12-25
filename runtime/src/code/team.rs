@@ -2244,6 +2244,18 @@ pub(super) unsafe fn io_park(exec: &mut Execution, delay: Option<u64>) -> Option
     Some((std::ptr::from_ref(team).addr(), exec.thread_id))
 }
 
+/// Whether the caller would park in `io_park`: a fiber, or a thread
+/// while other threads run.
+#[cfg(unix)]
+pub(super) unsafe fn can_park(exec: &Execution) -> bool {
+    let Some(team) = (unsafe { exec.team.cast::<Team>().as_ref() }) else {
+        return false;
+    };
+    let busy = team.busy();
+    let state = team.state.lock().unwrap();
+    state.threads.get(&exec.thread_id).is_some_and(|r| r.carrier.is_some() || busy)
+}
+
 /// Undo `io_park` when the descriptor could not be registered: the park
 /// that follows returns at once.
 #[cfg(unix)]

@@ -43,6 +43,8 @@ mod process;
 mod unicode;
 mod lockstat;
 #[cfg(unix)]
+mod blocking;
+#[cfg(unix)]
 mod netpoll;
 #[cfg(unix)]
 mod sockets;

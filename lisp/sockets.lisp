@@ -185,6 +185,68 @@ negative code. Answer :BLOCKING when the caller cannot park."
       (unless (eql result -65538) (return result))
       (egcl-thread:thread-yield))))
 
+;;; Name lookups and connects (operations 24-29). A lookup runs on the
+;;; runtime's blocking pool while the caller parks; a connect is
+;;; nonblocking, and the caller parks until it completes, as OpenJDK's
+;;; NioSocketImpl.connect does for a virtual thread.
+
+(defun %await-lookup (ticket)
+  "Park until the lookup TICKET is done. Answer its address count, or a
+negative code."
+  (loop
+    (let ((result (egcl-prim:socket-operation 25 ticket)))
+      (when result (return result)))
+    (egcl-thread:thread-yield)
+    (egcl-fiber:check-fiber-cancellation)))
+
+(defun %lookup (host port datagramp function)
+  "Call FUNCTION with the lookup ticket of HOST and its address count (or a
+negative code), and answer its values. Answer :BLOCKING when the caller
+cannot park."
+  (let ((ticket (egcl-prim:socket-operation 24 host port datagramp)))
+    (if (eql ticket +cannot-park+)
+        :blocking
+        (unwind-protect (funcall function ticket (%await-lookup ticket))
+          (egcl-prim:socket-operation 28 ticket)))))
+
+(defun %finish-connect (handle timeout-ms)
+  "Park until the connect of HANDLE completes. Answer T, or a negative code."
+  (let ((deadline (and timeout-ms (+ (%microseconds) (* 1000 timeout-ms)))))
+    (loop
+      ;; Operation 27 answers a true value (not T itself) once connected.
+      (let ((result (egcl-prim:socket-operation 27 handle)))
+        (cond ((eql result +would-block+))
+              ((and (integerp result) (minusp result)) (return result))
+              (t (return t))))
+      (when (and deadline (>= (%microseconds) deadline)) (return +timed-out+))
+      ;; The last other thread can exit meanwhile: then wait in slices.
+      (when (eq (%park-on handle 1 deadline) :blocking) (sleep 0.001)))))
+
+(defun %connect (host port timeout-ms)
+  "Connect to HOST and PORT, trying each address in turn with TIMEOUT-MS
+for each, as operation 0 does. Answer the connection handle or a negative
+code."
+  (let ((result
+          (%lookup host port nil
+                   (lambda (ticket count)
+                     (if (minusp count)
+                         count
+                         (let ((last +unresolved+))
+                           (dotimes (i count last)
+                             (let ((handle (egcl-prim:socket-operation 26 ticket i))
+                                   (status nil))
+                               (if (minusp handle)
+                                   (setf last handle)
+                                   (unwind-protect
+                                        (setf status (%finish-connect handle timeout-ms))
+                                     (unless (eq status t)
+                                       (egcl-prim:socket-operation 3 handle))))
+                               (cond ((eq status t) (return handle))
+                                     (status (setf last status)))))))))))
+    (if (eq result :blocking)
+        (egcl-prim:socket-operation 0 host port timeout-ms)
+        result)))
+
 (defun %receive (handle octets start end)
   "Read into OCTETS from START up to END, waiting for at least one octet."
   (let ((result (%transfer handle octets start end nil)))
@@ -480,8 +542,7 @@ and none is pending, or a negative code."
   "A connected (UNSIGNED-BYTE 8) stream to HOST and PORT."
   (check-type host string)
   (check-type port (integer 1 65535))
-  (open-socket-stream (checked (egcl-prim:socket-operation 0 host port (timeout-ms timeout-ms))
-                          "connect")))
+  (open-socket-stream (checked (%connect host port (timeout-ms timeout-ms)) "connect")))
 
 (defun %socket-listen (&optional (host "127.0.0.1") (port 0) (backlog 5)
                                        (reuse-address t))
@@ -602,8 +663,7 @@ octet vector of 4 (IPv4) or 16 (IPv6) elements."
 gives an octet stream; CHARACTER or :DEFAULT a bivalent UTF-8 stream.
 TIMEOUT bounds the connect in seconds; NODELAY sets TCP_NODELAY."
   (let ((class (stream-class element-type))
-        (handle (checked (egcl-prim:socket-operation 0 (host-string host) port
-                                                     (milliseconds timeout))
+        (handle (checked (%connect (host-string host) port (milliseconds timeout))
                          "connect"))
         (stream nil))
     (unwind-protect
@@ -771,7 +831,15 @@ octet vectors (4 elements for IPv4, 16 for IPv6), in resolver order."
   (if (vectorp host)
       (if (stringp host)
           (let* ((records (make-octets (* 17 32)))
-                 (count (checked (egcl-prim:socket-operation 20 host records) "lookup")))
+                 (parked (%lookup host 0 nil
+                                  (lambda (ticket count)
+                                    (if (minusp count)
+                                        count
+                                        (egcl-prim:socket-operation 29 ticket records)))))
+                 (count (checked (if (eq parked :blocking)
+                                     (egcl-prim:socket-operation 20 host records)
+                                     parked)
+                                 "lookup")))
             (loop for i from 0 below count
                   for at = (* 17 i)
                   collect (subseq records (1+ at) (+ at 1 (aref records at)))))

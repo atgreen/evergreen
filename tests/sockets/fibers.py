@@ -115,6 +115,39 @@ CHECKS = r"""
 (egcl-process:process-wait *p*)
 (egcl-process:process-close *p*)
 
+;; A connect to a listener whose accept queue is full waits for its
+;; timeout: Linux drops the SYN. The carrier keeps running meanwhile, and
+;; the failure is the same :TIMEOUT a thread gets.
+(defvar *full* (egcl-sockets:socket-listen "127.0.0.1" 0 :backlog 1))
+(defvar *held* (loop repeat 4 collect (ignore-errors (egcl-sockets:socket-connect "127.0.0.1" (port *full*) :timeout 0.2))))
+(check (with-heartbeat (lambda ()
+                         (handler-case (egcl-sockets:socket-connect "127.0.0.1" (port *full*) :timeout 0.5)
+                           (egcl-sockets:socket-os-error (e) (egcl-sockets:socket-os-error-kind e)))))
+       (lambda (v) (and (eq (first v) :timeout) (> (second v) 25))))
+(mapc (lambda (s) (when s (close s))) *held*)
+(egcl-sockets:socket-close *full*)
+
+;; Name lookups run on the blocking pool: more fibers than workers.
+(check (let ((fibers (loop repeat 40 collect (egcl-fiber:make-fiber (lambda () (egcl-sockets:resolve-host "localhost"))))))
+         (every (lambda (addresses) (member (vector 127 0 0 1) addresses :test #'equalp))
+                (egcl-fiber:run-fibers fibers :carrier-count 4)))
+       (lambda (v) (eq v t)))
+
+;; Connects by name: a lookup, then a connect, each parked.
+(defvar *named* (listener))
+(check (let ((servers (loop repeat 8 collect (egcl-fiber:make-fiber
+                                               (lambda () (let ((s (egcl-sockets:socket-accept *named*)))
+                                                            (prog1 (read-byte s) (close s)))))))
+             (clients (loop for i below 8
+                            collect (let ((i i))
+                                      (egcl-fiber:make-fiber
+                                       (lambda () (let ((s (egcl-sockets:socket-connect "localhost" (port *named*))))
+                                                    (write-byte i s) (finish-output s) (close s) i)))))))
+         (let ((results (egcl-fiber:run-fibers (append servers clients) :carrier-count 4)))
+           (list (sort (subseq results 0 8) #'<) (subseq results 8))))
+       (lambda (v) (equal v '((0 1 2 3 4 5 6 7) (0 1 2 3 4 5 6 7)))))
+(egcl-sockets:socket-close *named*)
+
 ;; 64 echo connections on 4 carriers: server fibers wait together on one
 ;; listener, every exchange parks, and a garbage fiber forces collections
 ;; while they are parked.
