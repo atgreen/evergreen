@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- `EXP` and `EXPT` return the rounded zero, including its sign, when a
+  nonzero result is too small to represent, as SBCL does by default.
+  Add the new `:underflow` trap to `egcl-ext:set-float-traps` to make
+  them signal `floating-point-underflow` instead.
+  ([#1775](https://github.com/atgreen/evergreen/pull/1775))
+
 ## 0.1.1 (2026-12-24)
 
 ### Smaller applications
