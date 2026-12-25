@@ -1,0 +1,169 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+"""Fiber-aware socket waits (runtime/src/code/netpoll.rs, eg2-6zj).
+
+A fiber waiting in accept, read or write parks on the poller, so its
+carrier runs other fibers meanwhile. Most checks run one carrier and a
+heartbeat fiber that ticks every 10 ms: before netpoll it ticked 0 times
+while another fiber waited. For a cross target set EGCL and
+QEMU_LD_PREFIX as for tests/ffi/fixture.py."""
+import os
+import shutil
+from pathlib import Path
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[2]
+egcl = os.environ.get("EGCL", str(root / "target/release/egcl"))
+
+CHECKS = r"""
+(defmacro check (form test)
+  `(let ((value (handler-case ,form (error (e) (list :error (type-of e) (princ-to-string e))))))
+     (format t "~:[FAIL~;ok~] ~S~%" (funcall ,test value) ',form)
+     (unless (funcall ,test value) (format t "  got ~S~%" value))))
+
+(defun now () (/ (get-internal-real-time) (float internal-time-units-per-second 1d0)))
+(defun listener () (egcl-sockets:socket-listen "127.0.0.1" 0 :backlog 128))
+(defun port (l) (nth-value 1 (egcl-sockets:socket-local-name l)))
+
+;;; Run WAITER beside a fiber that ticks every 10 ms until WAITER ends, on
+;;; one carrier. Answer WAITER's value and the ticks seen while it ran.
+(defun with-heartbeat (waiter)
+  (let* ((done nil) (ticks 0)
+         (w (egcl-fiber:make-fiber (lambda () (unwind-protect (funcall waiter) (setf done t)))))
+         (b (egcl-fiber:make-fiber (lambda () (loop until done do (incf ticks) (egcl-fiber:fiber-sleep 0.01))))))
+    (list (first (egcl-fiber:run-fibers (list w b) :carrier-count 1)) ticks)))
+
+(defun later (seconds function)
+  (egcl-thread:make-thread (lambda () (sleep seconds) (funcall function))))
+
+;; Accept: a thread connects after 0.5 s.
+(defvar *l* (listener))
+(later 0.5 (lambda () (close (egcl-sockets:socket-connect "127.0.0.1" (port *l*)))))
+(check (with-heartbeat (lambda () (let ((s (egcl-sockets:socket-accept *l*))) (close s) :accepted)))
+       (lambda (v) (and (eq (first v) :accepted) (> (second v) 25))))
+
+;; Read: the peer sends one byte after 0.5 s.
+(defvar *c* (egcl-sockets:socket-connect "127.0.0.1" (port *l*)))
+(defvar *s* (egcl-sockets:socket-accept *l*))
+(later 0.5 (lambda () (write-byte 7 *s*) (finish-output *s*)))
+(check (with-heartbeat (lambda () (read-byte *c*)))
+       (lambda (v) (and (eql (first v) 7) (> (second v) 25))))
+
+;; Write: 8 MB fills the socket buffers; the peer starts reading after 0.5 s.
+(defvar *big* (let ((v (make-array (* 8 1024 1024) :element-type '(unsigned-byte 8))))
+                (dotimes (i (length v) v) (setf (aref v i) (mod (* i 31) 251)))))
+(defvar *sum* nil)
+(later 0.5 (lambda ()
+             (let ((v (make-array (length *big*) :element-type '(unsigned-byte 8))))
+               (read-sequence v *s*)
+               (setf *sum* (equalp v *big*)))))
+(check (with-heartbeat (lambda () (write-sequence *big* *c*) (finish-output *c*) :written))
+       (lambda (v) (and (eq (first v) :written) (> (second v) 25))))
+(loop repeat 500 until *sum* do (sleep 0.01))
+(check *sum* (lambda (v) (eq v t)))
+
+;; A receive timeout signals IO-TIMEOUT after about that long.
+(egcl::%socket-read-timeout *c* 300)
+(check (with-heartbeat (lambda ()
+                         (let ((start (now)))
+                           (handler-case (read-byte *c*)
+                             (egcl-ext:io-timeout () (- (now) start))))))
+       (lambda (v) (and (realp (first v)) (< 0.25 (first v) 1.0) (> (second v) 15))))
+(egcl::%socket-read-timeout *c* nil)
+
+;; Cancellation wakes a fiber blocked in a read, which signals
+;; FIBER-CANCELLED. The socket still works afterwards.
+(check (let* ((a (egcl-fiber:make-fiber
+                  (lambda () (handler-case (read-byte *c*)
+                               (egcl-fiber:fiber-cancelled () :cancelled)))))
+              (b (egcl-fiber:make-fiber
+                  (lambda () (egcl-fiber:fiber-sleep 0.2) (egcl-fiber:cancel-fiber a) :cancelled-it))))
+         (egcl-fiber:run-fibers (list a b) :carrier-count 1))
+       (lambda (v) (equal v '(:cancelled :cancelled-it))))
+(write-byte 9 *s*) (finish-output *s*)
+(check (first (egcl-fiber:run-fibers (list (egcl-fiber:make-fiber (lambda () (read-byte *c*))))
+                                     :carrier-count 1))
+       (lambda (v) (eql v 9)))
+
+;; Closing a listener wakes a fiber waiting in accept.
+(defvar *l2* (listener))
+(later 0.3 (lambda () (egcl-sockets:socket-close *l2*)))
+(check (with-heartbeat (lambda () (handler-case (egcl-sockets:socket-accept *l2*)
+                                    (error () :closed))))
+       (lambda (v) (and (eq (first v) :closed) (> (second v) 10))))
+
+;; Peer close: a waiting read sees end of file.
+(later 0.3 (lambda () (close *s*)))
+(check (with-heartbeat (lambda () (read-byte *c* nil :eof)))
+       (lambda (v) (eq (first v) :eof)))
+(close *c*)
+
+;; A UDP receive and a read from a child's output pipe park too.
+(defvar *u* (egcl-sockets:udp-open :local-host "127.0.0.1" :local-port 0))
+(later 0.5 (lambda ()
+             (egcl-sockets:udp-send (egcl-sockets:udp-open)
+                                    (make-array 3 :element-type '(unsigned-byte 8) :initial-contents '(1 2 3))
+                                    :host "127.0.0.1" :port (nth-value 1 (egcl-sockets:socket-local-name *u*)))))
+(check (with-heartbeat (lambda () (egcl-sockets:udp-receive *u* (make-array 10 :element-type '(unsigned-byte 8)))))
+       (lambda (v) (and (eql (first v) 3) (> (second v) 25))))
+(egcl-sockets:socket-close *u*)
+(defvar *p* (egcl-process:launch-program '("/bin/sh" "-c" "@SLEEP@ 0.5; echo hello") :output :stream))
+(check (with-heartbeat (lambda () (read-line (egcl-process:process-output *p*))))
+       (lambda (v) (and (equal (first v) "hello") (> (second v) 25))))
+(egcl-process:process-wait *p*)
+(egcl-process:process-close *p*)
+
+;; 64 echo connections on 4 carriers: server fibers wait together on one
+;; listener, every exchange parks, and a garbage fiber forces collections
+;; while they are parked.
+(defvar *echo* (listener))
+(defvar *n* 64)
+(defvar *rounds* 40)
+(defun server ()
+  (let ((s (egcl-sockets:socket-accept *echo* :element-type 'character)))
+    (unwind-protect
+         (loop for line = (read-line s nil) while line
+               do (write-line line s) (finish-output s))
+      (close s))))
+(defun client (i)
+  (let ((s (egcl-sockets:socket-connect "127.0.0.1" (port *echo*) :element-type 'character)))
+    (unwind-protect
+         (loop for r below *rounds*
+               always (let ((text (format nil "~D-~D-~A" i r (make-string (mod (* i r) 200) :initial-element #\x))))
+                        (write-line text s) (finish-output s)
+                        (equal (read-line s) text)))
+      (close s))))
+(defvar *clients-done* 0)
+(check (let* ((servers (loop repeat *n* collect (egcl-fiber:make-fiber #'server)))
+              (clients (loop for i below *n*
+                             collect (let ((i i)) (egcl-fiber:make-fiber
+                                                   (lambda () (prog1 (client i) (incf *clients-done*)))))))
+              (garbage (egcl-fiber:make-fiber
+                        (lambda () (loop while (< *clients-done* *n*)
+                                         do (make-list 20000) (egcl-fiber:fiber-sleep 0.005))
+                          :garbage)))
+              (results (egcl-fiber:run-fibers (append servers clients (list garbage)) :carrier-count 4)))
+         (count t (subseq results *n* (* 2 *n*))))
+       (lambda (v) (eql v *n*)))
+(egcl-sockets:socket-close *echo*)
+"""
+
+with tempfile.TemporaryDirectory() as tmp:
+    work = Path(tmp)
+    # The child runs with PATH unset, so name sleep(1) absolutely.
+    checks = CHECKS.replace("@SLEEP@", shutil.which("sleep") or "/bin/sleep")
+    (work / "test.lisp").write_text(checks + '\n(format t "done~%")\n')
+    env = dict(PATH="/nonexistent", HOME=str(work))
+    if "QEMU_LD_PREFIX" in os.environ:
+        env["QEMU_LD_PREFIX"] = os.environ["QEMU_LD_PREFIX"]
+    proc = subprocess.run([egcl, "--noinform", "--no-userinit"], input='(load "test.lisp")\n',
+                          text=True, cwd=work, env=env, capture_output=True, timeout=300)
+    lines = proc.stdout.splitlines()
+    failures = [line for line in lines if not line.startswith("ok ")]
+    for line in failures[:-2]:
+        print(line)
+    assert proc.returncode == 0 and proc.stderr == "", proc
+    assert failures == ["done", "T"], "failures above"
+    print(f"{len(lines) - 2} fiber socket checks passed")
