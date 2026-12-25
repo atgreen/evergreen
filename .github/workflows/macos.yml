@@ -18,10 +18,12 @@ jobs:
         with:
           persist-credentials: false
 
-      # The build scripts need bash 4 or later; macOS ships 3.2.
-      - name: Install SBCL and bash
+      # The build scripts need bash 4 or later; macOS ships 3.2. The test
+      # scripts use GNU timeout, so put coreutils' unprefixed tools first.
+      - name: Install SBCL, bash and GNU coreutils
         run: |
-          brew install sbcl bash
+          brew install sbcl bash coreutils
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >>"$GITHUB_PATH"
           uname -a
           sw_vers
           bash --version | head -1
