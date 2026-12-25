@@ -141,6 +141,11 @@ mod imp {
         })
     }
 
+    /// How many waiters are registered in both directions, for tests.
+    pub(in super::super) fn registered() -> usize {
+        pollers().map_or(0, |p| p.iter().map(|p| p.waiters.lock().unwrap().values().map(Vec::len).sum::<usize>()).sum())
+    }
+
     pub(in super::super) fn deregister(direction: usize, fd: i32, id: usize) {
         let Some(poller) = pollers().and_then(|p| p.get(direction)) else {
             return;
@@ -180,6 +185,10 @@ mod imp {
     }
 
     pub(in super::super) fn deregister(_direction: usize, _fd: i32, _id: usize) {}
+
+    pub(in super::super) fn registered() -> usize {
+        0
+    }
 }
 
-pub(super) use imp::{deregister, register};
+pub(super) use imp::{deregister, register, registered};

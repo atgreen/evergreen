@@ -144,6 +144,11 @@ pub(super) fn poll<T: 'static>(ticket: u64, park: impl FnOnce() -> Option<(usize
     value.downcast::<T>().map_or(Polled::Missing, |v| Polled::Ready(*v))
 }
 
+/// How many tickets are outstanding, for tests.
+pub(super) fn outstanding() -> usize {
+    lock().slots.len()
+}
+
 /// Abandon TICKET. A job still queued is dropped; one already running
 /// finishes and its result is discarded.
 pub(super) fn release(ticket: u64) {

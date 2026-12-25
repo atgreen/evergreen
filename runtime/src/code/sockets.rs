@@ -67,6 +67,10 @@
 //! arguments) forgets the caller's pending lookup, if any; call it once
 //! the repeated operation is done, however it ends.
 //!
+//! Operation 31 (no arguments) answers how many parked waits the runtime
+//! still holds: poller registrations, pool tickets, lookups and pending
+//! in-operation lookups. Tests check that it returns to zero.
+//!
 //! Operations 21-23 make socket waits park (netpoll.rs), as OpenJDK's
 //! NioSocketImpl does for virtual threads: a fiber gives its carrier
 //! back, and a thread waits holding no lock. Operation 23 reads or
@@ -1223,6 +1227,13 @@ pub(super) unsafe fn operation(
                 return 0;
             };
             address_records(&addresses, out) << 1
+        }
+        (Some(31), &[]) => {
+            let count = super::netpoll::registered()
+                + super::blocking::outstanding()
+                + lookups().len()
+                + pending().len();
+            count << 1
         }
         (Some(30), &[]) => {
             if let Some((_, ticket)) = pending().remove(&exec.thread_id) {
