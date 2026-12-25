@@ -115,6 +115,24 @@ CHECKS = r"""
 (egcl-process:process-wait *p*)
 (egcl-process:process-close *p*)
 
+;; PROCESS-WAIT parks on the child's pidfd, and a write to a child's
+;; input pipe parks until the child reads.
+(check (with-heartbeat (lambda ()
+                         (egcl-process:process-wait
+                          (egcl-process:launch-program '("/bin/sh" "-c" "@SLEEP@ 0.5; exit 3")))))
+       (lambda (v) (and (eql (first v) 3) (> (second v) 25))))
+(check (with-heartbeat
+        (lambda ()
+          (let* ((p (egcl-process:launch-program '("/bin/sh" "-c" "@SLEEP@ 0.5; @WC@ -c")
+                                                 :input :stream :output :stream))
+                 (in (egcl-process:process-input p)))
+            (write-sequence (make-array 200000 :element-type '(unsigned-byte 8) :initial-element 65) in)
+            (close in)
+            (prog1 (string-trim " " (read-line (egcl-process:process-output p)))
+              (egcl-process:process-wait p)
+              (egcl-process:process-close p)))))
+       (lambda (v) (and (equal (first v) "200000") (> (second v) 25))))
+
 ;; A connect to a listener whose accept queue is full waits for its
 ;; timeout: Linux drops the SYN. The carrier keeps running meanwhile, and
 ;; the failure is the same :TIMEOUT a thread gets.
@@ -147,6 +165,30 @@ CHECKS = r"""
            (list (sort (subseq results 0 8) #'<) (subseq results 8))))
        (lambda (v) (equal v '((0 1 2 3 4 5 6 7) (0 1 2 3 4 5 6 7)))))
 (egcl-sockets:socket-close *named*)
+
+;; Operations that resolve a name inside themselves park on the pool and
+;; are repeated: listening, UDP sends and reverse lookups by name.
+(check (first
+        (egcl-fiber:run-fibers
+         (list (egcl-fiber:make-fiber
+                (lambda ()
+                  (let* ((l (egcl-sockets:socket-listen "localhost" 0))
+                         (u (egcl-sockets:udp-open :local-host "127.0.0.1" :local-port 0))
+                         (v (egcl-sockets:udp-open))
+                         (buffer (make-array 8 :element-type '(unsigned-byte 8))))
+                    (unwind-protect
+                         (list (integerp (nth-value 1 (egcl-sockets:socket-local-name l)))
+                               (egcl-sockets:udp-send v (make-array 2 :element-type '(unsigned-byte 8) :initial-contents '(5 6))
+                                                      :host "localhost"
+                                                      :port (nth-value 1 (egcl-sockets:socket-local-name u)))
+                               (egcl-sockets:udp-receive u buffer)
+                               (stringp (egcl-sockets:reverse-lookup (vector 127 0 0 1))))
+                      (egcl-sockets:socket-close l)
+                      (egcl-sockets:socket-close u)
+                      (egcl-sockets:socket-close v)))))
+               (egcl-fiber:make-fiber (lambda () (egcl-fiber:fiber-sleep 0.01) :other)))
+         :carrier-count 2))
+       (lambda (v) (equal v '(t 2 2 t))))
 
 ;; 64 echo connections on 4 carriers: server fibers wait together on one
 ;; listener, every exchange parks, and a garbage fiber forces collections
@@ -185,8 +227,9 @@ CHECKS = r"""
 
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
-    # The child runs with PATH unset, so name sleep(1) absolutely.
-    checks = CHECKS.replace("@SLEEP@", shutil.which("sleep") or "/bin/sleep")
+    # The child runs with PATH unset, so name sleep(1) and wc(1) absolutely.
+    checks = (CHECKS.replace("@SLEEP@", shutil.which("sleep") or "/bin/sleep")
+              .replace("@WC@", shutil.which("wc") or "/usr/bin/wc"))
     (work / "test.lisp").write_text(checks + '\n(format t "done~%")\n')
     env = dict(PATH="/nonexistent", HOME=str(work))
     if "QEMU_LD_PREFIX" in os.environ:

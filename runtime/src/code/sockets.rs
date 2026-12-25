@@ -61,6 +61,12 @@
 //! the addresses as operation 20 does. Operation 28 releases the ticket
 //! and its addresses; call it however the caller finishes.
 //!
+//! Operations 1, 14, 15, 16 and 19 resolve a name inside the operation.
+//! A caller that can park gets [`PARKED`] while the lookup runs on the
+//! pool; repeating the same operation collects it. Operation 30 (no
+//! arguments) forgets the caller's pending lookup, if any; call it once
+//! the repeated operation is done, however it ends.
+//!
 //! Operations 21-23 make socket waits park (netpoll.rs), as OpenJDK's
 //! NioSocketImpl does for virtual threads: a fiber gives its carrier
 //! back, and a thread waits holding no lock. Operation 23 reads or
@@ -71,9 +77,10 @@
 //! the fiber's deadline (DELAY-US microseconds, or NIL for none) and
 //! requests its park at the next poll. It answers the descriptor, which
 //! the caller passes to operation 22 once it resumes, however it was
-//! woken. Both answer [`CANNOT_PARK`] for a thread running alone, a pipe
-//! (operation 23) or a target without a poller; the caller then uses the
-//! blocking operations 2, 4, 5 and 7.
+//! woken. Both answer [`CANNOT_PARK`] for a thread running alone or a
+//! target without a poller; the caller then uses the blocking operations
+//! 2, 4, 5 and 7. On a pipe, operation 23 tests readiness first and writes
+//! at most PIPE_BUF octets, so it cannot block either.
 //!
 //! Operation 1 takes an optional fifth argument, IPV6_V6ONLY for the
 //! listener. Operation 2 takes an optional second argument: NIL accepts
@@ -127,6 +134,9 @@ const WOULD_BLOCK: isize = -65541;
 /// The caller cannot park: a thread running alone, a pipe for a
 /// nonblocking transfer, or a target without a poller.
 const CANNOT_PARK: isize = -65542;
+/// A lookup inside the operation is running on the blocking pool and the
+/// caller is armed to park: yield, then repeat the same operation.
+const PARKED: isize = -65543;
 /// The longest a blocking wait goes without checking for interrupts.
 const INTERRUPT_SLICE_MS: i32 = 20;
 /// A handle that is closed, unknown or of the wrong kind.
@@ -192,10 +202,126 @@ struct Table {
     open: HashMap<usize, Arc<Socket>>,
 }
 
+/// Lookups the blocking pool runs for operations that resolve inside
+/// themselves, by caller: what was asked, and the ticket.
+fn pending() -> MutexGuard<'static, HashMap<usize, (String, u64)>> {
+    static PENDING: OnceLock<Mutex<HashMap<usize, (String, u64)>>> = OnceLock::new();
+    PENDING.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Run JOB, a call that can block, for the request KEY. A caller that
+/// cannot park runs it now. Otherwise the first call submits it to the
+/// pool, arms the caller's park and answers None; the caller repeats the
+/// operation, and the call with the same KEY collects the result.
+unsafe fn parked<T: Send + 'static>(
+    exec: &mut Execution,
+    key: String,
+    job: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    if !unsafe { super::team::can_park(exec) } {
+        return Some(job());
+    }
+    let id = exec.thread_id;
+    let mut pending = pending();
+    let ticket = match pending.get(&id).cloned() {
+        Some((asked, ticket)) if asked == key => ticket,
+        stale => {
+            if let Some((_, ticket)) = stale {
+                super::blocking::release(ticket);
+            }
+            let ticket = super::blocking::submit(job);
+            pending.insert(id, (key, ticket));
+            ticket
+        }
+    };
+    let park = || unsafe { super::team::io_park(exec, None) };
+    match super::blocking::poll::<T>(ticket, park) {
+        super::blocking::Polled::Ready(value) => {
+            pending.remove(&id);
+            Some(value)
+        }
+        super::blocking::Polled::Parked => None,
+        // Released by another path: the repeat submits it again.
+        super::blocking::Polled::Missing => {
+            pending.remove(&id);
+            None
+        }
+    }
+}
+
+/// `resolve`, parked as `parked` describes. A numeric host needs no pool.
+unsafe fn resolve_parked(
+    exec: &mut Execution,
+    host: &str,
+    port: u16,
+    kind: i32,
+) -> Option<Result<Vec<SocketAddr>, usize>> {
+    if host.parse::<IpAddr>().is_ok() {
+        return Some(resolve(host, port, kind));
+    }
+    let owned = host.to_owned();
+    unsafe { parked(exec, format!("{kind} {port} {host}"), move || resolve(&owned, port, kind)) }
+}
+
+/// The host name of IP, as operation 19 answers it.
+fn reverse(ip: IpAddr) -> Result<String, usize> {
+    let (raw, len) = sockaddr(SocketAddr::new(ip, 0));
+    let mut name = [0u8; 1025];
+    let code = unsafe {
+        libc::getnameinfo(
+            raw.as_ptr().cast(),
+            len,
+            name.as_mut_ptr().cast(),
+            name.len() as _,
+            std::ptr::null_mut(),
+            0,
+            libc::NI_NAMEREQD,
+        )
+    };
+    if code != 0 {
+        return Err(lookup_failure(code));
+    }
+    let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+    Ok(String::from_utf8_lossy(&name[..end]).into_owned())
+}
+
 /// Resolved addresses by lookup ticket (operations 24-29).
 fn lookups() -> MutexGuard<'static, HashMap<u64, Vec<SocketAddr>>> {
     static LOOKUPS: OnceLock<Mutex<HashMap<u64, Vec<SocketAddr>>>> = OnceLock::new();
     LOOKUPS.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Operation 23 on a pipe, which has no per-call nonblocking flag: test
+/// readiness without waiting, then read, or write at most PIPE_BUF octets,
+/// which POSIX completes without blocking once the pipe is writable.
+fn pipe_transfer(fd: RawFd, bytes: &mut [u8], start: usize, write: bool) -> usize {
+    let mut ready = PollFd { fd, events: if write { libc::POLLOUT } else { POLLIN }, revents: 0 };
+    loop {
+        match unsafe { poll(&mut ready, 1, 0) } {
+            0 => return (WOULD_BLOCK as usize) << 1,
+            n if n > 0 => break,
+            _ if std::io::Error::last_os_error().kind() == ErrorKind::Interrupted => {}
+            _ => return os_failure(),
+        }
+    }
+    loop {
+        let n = unsafe {
+            if write {
+                libc::write(fd, bytes.as_ptr().cast(), bytes.len().min(libc::PIPE_BUF))
+            } else {
+                libc::read(fd, bytes.as_mut_ptr().cast(), bytes.len())
+            }
+        };
+        if n >= 0 {
+            return (start + n as usize) << 1;
+        }
+        let e = std::io::Error::last_os_error();
+        match e.kind() {
+            ErrorKind::Interrupted => {}
+            ErrorKind::WouldBlock => return (WOULD_BLOCK as usize) << 1,
+            _ => return failure(&e),
+        }
+    }
 }
 
 /// Fill OUT with 17-octet records, an address length (4 or 16) and the
@@ -395,8 +521,14 @@ fn resolve(host: &str, port: u16, kind: i32) -> Result<Vec<SocketAddr>, usize> {
 /// The first address of HOST that a datagram socket of the given family
 /// can use. An IPv6 socket reaches an IPv4 host through its mapped
 /// address, which the OS refuses when the socket is IPv6-only.
+#[cfg(test)]
 fn datagram_address(host: &str, port: u16, ipv6: bool) -> Result<SocketAddr, usize> {
-    let addresses = resolve(host, port, libc::SOCK_DGRAM)?;
+    pick_datagram(resolve(host, port, libc::SOCK_DGRAM)?, port, ipv6)
+}
+
+/// The address of ADDRESSES that a datagram socket of the given family
+/// can use, as `datagram_address` chooses it.
+fn pick_datagram(addresses: Vec<SocketAddr>, port: u16, ipv6: bool) -> Result<SocketAddr, usize> {
     match addresses.iter().find(|a| a.is_ipv6() == ipv6) {
         Some(&address) => Ok(address),
         None => match addresses[0] {
@@ -726,7 +858,10 @@ pub(super) unsafe fn operation(
                 return 0;
             };
             let only = only.first().map(|&v| v != exec.nil);
-            let addresses = match resolve(&host, port, SOCK_STREAM) {
+            let Some(addresses) = (unsafe { resolve_parked(exec, &host, port, SOCK_STREAM) }) else {
+                return (PARKED as usize) << 1;
+            };
+            let addresses = match addresses {
                 Ok(a) => a,
                 Err(code) => return code,
             };
@@ -958,9 +1093,10 @@ pub(super) unsafe fn operation(
             let Some(socket) = lookup(handle) else {
                 return CLOSED;
             };
-            let Socket::Connection(stream) = &*socket else {
-                // Pipes have no per-call nonblocking flag.
-                return (CANNOT_PARK as usize) << 1;
+            let (fd, is_pipe) = match &*socket {
+                Socket::Connection(stream) => (stream.as_raw_fd(), false),
+                Socket::Pipe(pipe) => (pipe.as_raw_fd(), true),
+                Socket::Listener(_) | Socket::Datagram(..) => return CLOSED,
             };
             let (Some(start), Some(end)) = (fixnum(start), fixnum(end)) else {
                 exec.pending = exec.type_error;
@@ -973,7 +1109,9 @@ pub(super) unsafe fn operation(
                 exec.pending = exec.type_error;
                 return 0;
             };
-            let fd = stream.as_raw_fd();
+            if is_pipe {
+                return pipe_transfer(fd, bytes, start as usize, write != exec.nil);
+            }
             loop {
                 // The octets stay on the Lisp heap only for this call, while
                 // the fiber runs: no buffer is exposed across a park.
@@ -1086,6 +1224,12 @@ pub(super) unsafe fn operation(
             };
             address_records(&addresses, out) << 1
         }
+        (Some(30), &[]) => {
+            if let Some((_, ticket)) = pending().remove(&exec.thread_id) {
+                super::blocking::release(ticket);
+            }
+            exec.nil
+        }
         (Some(op @ (8 | 9)), &[handle, octets]) => {
             let Some(socket) = lookup(handle) else {
                 return CLOSED;
@@ -1142,7 +1286,10 @@ pub(super) unsafe fn operation(
             let Socket::Datagram(d, ipv6) = &*socket else {
                 return CLOSED;
             };
-            let address = match datagram_address(&host, port, *ipv6) {
+            let Some(addresses) = (unsafe { resolve_parked(exec, &host, port, libc::SOCK_DGRAM) }) else {
+                return (PARKED as usize) << 1;
+            };
+            let address = match addresses.and_then(|a| pick_datagram(a, port, *ipv6)) {
                 Ok(a) => a,
                 Err(code) => return code,
             };
@@ -1175,7 +1322,10 @@ pub(super) unsafe fn operation(
                     exec.pending = exec.type_error;
                     return 0;
                 };
-                match datagram_address(&host, port, *ipv6) {
+                let Some(addresses) = (unsafe { resolve_parked(exec, &host, port, libc::SOCK_DGRAM) }) else {
+                    return (PARKED as usize) << 1;
+                };
+                match addresses.and_then(|a| pick_datagram(a, port, *ipv6)) {
                     Ok(a) => Some(a),
                     Err(code) => return code,
                 }
@@ -1290,24 +1440,13 @@ pub(super) unsafe fn operation(
                     return 0;
                 }
             };
-            let (raw, len) = sockaddr(SocketAddr::new(ip, 0));
-            let mut name = [0u8; 1025];
-            let code = unsafe {
-                libc::getnameinfo(
-                    raw.as_ptr().cast(),
-                    len,
-                    name.as_mut_ptr().cast(),
-                    name.len() as _,
-                    std::ptr::null_mut(),
-                    0,
-                    libc::NI_NAMEREQD,
-                )
+            let Some(name) = (unsafe { parked(exec, format!("reverse {ip}"), move || reverse(ip)) }) else {
+                return (PARKED as usize) << 1;
             };
-            if code != 0 {
-                return lookup_failure(code);
-            }
-            let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
-            let name = String::from_utf8_lossy(&name[..end]).into_owned();
+            let name = match name {
+                Ok(name) => name,
+                Err(code) => return code,
+            };
             heap.with(|heap, _| allocation_result(exec, heap.string(&name), heap.objects.due()))
         }
         (Some(20), &[host, octets]) => {

@@ -74,11 +74,15 @@ writable, reads its result and tries the next address on failure, with
 the timeout applying to each address as before. OpenJDK does the lookup
 part with its `Blocker`, which adds a carrier instead of using a pool.
 
-Lookups for `SOCKET-LISTEN` and the UDP functions, `REVERSE-LOOKUP`,
-writes to a child's input pipe and `PROCESS-WAIT` still pin the fiber's
-carrier while they wait (eg2-6zj.4). Other targets have no poller, so
-fibers there wait as threads do. `tests/sockets/fibers.py` checks these
-paths.
+The name lookups inside `SOCKET-LISTEN`, the UDP functions and
+`REVERSE-LOOKUP` use the same pool: the runtime answers that the lookup
+is pending, the caller parks, and the operation is repeated to collect
+it. Writes to a child's input pipe park until the pipe is writable, and
+each write is at most `PIPE_BUF` octets, which cannot block.
+`PROCESS-WAIT` parks on the child's pidfd until it exits.
+
+Other targets have no poller, so fibers there wait as threads do.
+`tests/sockets/fibers.py` checks these paths.
 
 ## EGCL-SOCKETS
 
