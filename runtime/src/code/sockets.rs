@@ -528,12 +528,54 @@ fn error_kind(errno: i32) -> usize {
     }
 }
 
-fn address(exec: &mut Execution, heap: &mut ConsSpace, name: SocketAddr, octets: usize) -> usize {
+/// The Lisp heap as one socket operation sees it. While other threads run
+/// (TEAM is set), each access takes the team's heap lock for itself alone,
+/// so a name lookup, connect, accept or transfer that blocks holds no lock
+/// another thread needs. Before, a blocked helper held it throughout, which
+/// serialized I/O across threads and carriers and could deadlock a peer.
+///
+/// A resolved octet slice stays valid once the lock is released: object
+/// words do not move when the heap's tables grow, and only a collection
+/// moves or frees them, which cannot start while this thread runs the
+/// helper. The octet vector is an argument of the operation, so it is live.
+struct Heap<'a> {
+    heap: *mut ConsSpace,
+    literals: *const Vec<PackedString>,
+    team: Option<&'a super::team::Team>,
+}
+
+impl Heap<'_> {
+    fn with<R>(&self, f: impl FnOnce(&mut ConsSpace, &[PackedString]) -> R) -> R {
+        let _guard = self.team.map(super::team::Team::lock_heap);
+        // SAFETY: the lock, or a single running thread, makes this the only
+        // borrow of the heap.
+        f(unsafe { &mut *self.heap }, unsafe { &*self.literals })
+    }
+
+    fn text(&self, v: usize) -> Option<String> {
+        self.with(|heap, literals| {
+            heap.string_value(v)
+                .or_else(|| literals.iter().find(|s| s.tagged() == v).map(PackedString::text))
+        })
+    }
+
+    /// The octets of the vector V. Use them only during this operation.
+    fn octets<'b>(&self, v: usize) -> Option<&'b mut [u8]> {
+        self.with(|heap, _| {
+            heap.objects.octet_slice_mut(v).map(|s| {
+                // SAFETY: see the type's comment.
+                unsafe { std::slice::from_raw_parts_mut(s.as_mut_ptr(), s.len()) }
+            })
+        })
+    }
+}
+
+fn address(exec: &mut Execution, heap: &Heap, name: SocketAddr, octets: usize) -> usize {
     let bytes: Vec<u8> = match name.ip() {
         std::net::IpAddr::V4(ip) => ip.octets().to_vec(),
         std::net::IpAddr::V6(ip) => ip.octets().to_vec(),
     };
-    match heap.objects.octet_slice_mut(octets) {
+    match heap.octets(octets) {
         Some(out) if out.len() >= bytes.len() => {
             out[..bytes.len()].copy_from_slice(&bytes);
             (usize::from(name.port()) * 32 + bytes.len()) << 1
@@ -545,17 +587,19 @@ fn address(exec: &mut Execution, heap: &mut ConsSpace, name: SocketAddr, octets:
     }
 }
 
-pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
-    let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
-    let literals = unsafe { &*exec.literals.cast::<Vec<PackedString>>() };
-    let text = |v| {
-        heap.string_value(v).or_else(|| {
-            literals
-                .iter()
-                .find(|s| s.tagged() == v)
-                .map(PackedString::text)
-        })
+/// TEAM is set when other threads may run and the caller holds no heap
+/// lock (team::locked_access); each heap access then locks for itself.
+pub(super) unsafe fn operation(
+    exec: &mut Execution,
+    args: &[usize],
+    team: Option<&super::team::Team>,
+) -> usize {
+    let heap = Heap {
+        heap: exec.heap.cast::<ConsSpace>(),
+        literals: exec.literals.cast::<Vec<PackedString>>(),
+        team,
     };
+    let text = |v| heap.text(v);
     let fixnum = |v: usize| (v & 1 == 0).then_some((v as isize) >> 1);
     let truth = |exec: &Execution, b: bool| if b { 2 } else { exec.nil };
     let Some((&op, args)) = args.split_first() else {
@@ -651,8 +695,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 return 0;
             };
             let Some(bytes) = heap
-                .objects
-                .octet_slice_mut(octets)
+                .octets(octets)
                 .and_then(|v| v.get_mut(usize::try_from(start).ok()?..usize::try_from(end).ok()?))
             else {
                 exec.pending = exec.type_error;
@@ -848,8 +891,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 return 0;
             };
             let Some(bytes) = heap
-                .objects
-                .octet_slice_mut(octets)
+                .octets(octets)
                 .and_then(|v| v.get_mut(usize::try_from(start).ok()?..usize::try_from(end).ok()?))
             else {
                 exec.pending = exec.type_error;
@@ -895,7 +937,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 _ => return CLOSED,
             };
             match name {
-                Ok(name) => address(exec, heap, name, octets),
+                Ok(name) => address(exec, &heap, name, octets),
                 Err(e) => failure(&e),
             }
         }
@@ -905,7 +947,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 return 0;
             };
             let message = std::io::Error::from_raw_os_error(errno).to_string();
-            allocation_result(exec, heap.string(&message), heap.objects.due())
+            heap.with(|heap, _| allocation_result(exec, heap.string(&message), heap.objects.due()))
         }
         (Some(11), &[handle]) => match lookup(handle) {
             Some(socket) => (socket.fd() as usize) << 1,
@@ -981,8 +1023,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 return 0;
             };
             let Some(bytes) = heap
-                .objects
-                .octet_slice_mut(octets)
+                .octets(octets)
                 .and_then(|v| v.get(usize::try_from(start).ok()?..usize::try_from(end).ok()?))
             else {
                 exec.pending = exec.type_error;
@@ -1012,8 +1053,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 return 0;
             };
             let Some(bytes) = heap
-                .objects
-                .octet_slice_mut(octets)
+                .octets(octets)
                 .and_then(|v| v.get_mut(usize::try_from(start).ok()?..usize::try_from(end).ok()?))
             else {
                 exec.pending = exec.type_error;
@@ -1026,7 +1066,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                     Err(e) => return failure(&e),
                 }
             };
-            let Some(out) = heap.objects.octet_slice_mut(from).filter(|o| o.len() >= 19) else {
+            let Some(out) = heap.octets(from).filter(|o| o.len() >= 19) else {
                 exec.pending = exec.type_error;
                 return 0;
             };
@@ -1078,7 +1118,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             }
         }
         (Some(19), &[octets]) => {
-            let ip = match heap.objects.octet_slice_mut(octets).map(|o| &*o) {
+            let ip = match heap.octets(octets).map(|o| &*o) {
                 Some(&[a, b, c, d]) => IpAddr::V4(Ipv4Addr::new(a, b, c, d)),
                 Some(o) if o.len() == 16 => {
                     IpAddr::V6(Ipv6Addr::from(<[u8; 16]>::try_from(o).unwrap_or_default()))
@@ -1106,7 +1146,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             }
             let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
             let name = String::from_utf8_lossy(&name[..end]).into_owned();
-            allocation_result(exec, heap.string(&name), heap.objects.due())
+            heap.with(|heap, _| allocation_result(exec, heap.string(&name), heap.objects.due()))
         }
         (Some(20), &[host, octets]) => {
             let Some(host) = text(host) else {
@@ -1117,7 +1157,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 Ok(a) => a,
                 Err(code) => return code,
             };
-            let Some(out) = heap.objects.octet_slice_mut(octets) else {
+            let Some(out) = heap.octets(octets) else {
                 exec.pending = exec.type_error;
                 return 0;
             };
