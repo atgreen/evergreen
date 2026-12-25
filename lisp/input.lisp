@@ -554,11 +554,13 @@
               (setf i (%read-sequence seq (car inputs) :start i :end limit))
               (when (< i limit) (%advance-input stream)))
       (return-from %read-sequence i))
-    (when (and (eql octets 1) (< start limit) (not (eq (%input-direction stream) :output))
-               (typep seq '(simple-array (unsigned-byte 8) (*))))
-      (return-from %read-sequence
-        (or (%next-octet (%input-source stream) seq start limit)
-            (error 'stream-error :stream stream))))
+    (when (and (eql octets 1) (< start limit) (not (eq (%input-direction stream) :output)))
+      (multiple-value-bind (storage offset) (%octet-window seq limit)
+        (when storage
+          (let ((stop (%next-octet (%input-source stream) storage
+                                   (+ offset start) (+ offset limit))))
+            (unless stop (error 'stream-error :stream stream))
+            (return-from %read-sequence (- stop offset))))))
     (when (listp seq) (setf tail (nthcdr start seq)))
     (dotimes (offset (- limit start))
       (let ((x (if octets (%read-byte stream nil) (%read-char stream nil))))
