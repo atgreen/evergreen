@@ -31,7 +31,9 @@ static JavaVM *vm;
 static void *jvm_library;
 static jclass helper, ambiguity_type;
 static jmethodID dispatch_id, box_id, kind_id, integer_id, real_id, take_output_id;
-static Reference *references;
+/* Live handles, hashed by id. The lock guards the table. */
+static Reference **references;
+static size_t reference_slots, reference_count;
 static Callback *callbacks;
 static Handle next_id = 1;
 static unsigned active;
@@ -149,11 +151,41 @@ static void delete_reference(JNIEnv *env, Reference *reference) {
     else (*env)->DeleteGlobalRef(env, reference->object);
     free(reference);
 }
+static Reference **slot(Handle id) { return &references[(size_t)id & (reference_slots - 1)]; }
+/* Called with lock held. */
+static Reference *find_reference(Handle id) {
+    if (!reference_slots) return NULL;
+    Reference *reference = *slot(id);
+    while (reference && reference->id != id) reference = reference->next;
+    return reference;
+}
+/* Called with lock held. Returns 0 when the table cannot grow. */
+static int insert_reference(Reference *reference) {
+    if (reference_count >= reference_slots) {
+        size_t slots = reference_slots ? reference_slots * 2 : 256;
+        Reference **table = calloc(slots, sizeof(*table));
+        if (!table) return 0;
+        for (size_t i = 0; i < reference_slots; ++i)
+            for (Reference *r = references[i], *next; r; r = next) {
+                next = r->next;
+                r->next = table[(size_t)r->id & (slots - 1)];
+                table[(size_t)r->id & (slots - 1)] = r;
+            }
+        free(references);
+        references = table;
+        reference_slots = slots;
+    }
+    Reference **link = slot(reference->id);
+    reference->next = *link;
+    *link = reference;
+    ++reference_count;
+    return 1;
+}
 /* Called with lock held. The returned entry is now detached from the table. */
 static Reference *unlink_reference(Reference *reference) {
-    Reference **link = &references;
+    Reference **link = slot(reference->id);
     while (*link && *link != reference) link = &(*link)->next;
-    if (*link) *link = reference->next;
+    if (*link) { *link = reference->next; --reference_count; }
     return reference;
 }
 static Handle retain(JNIEnv *env, jobject object, int weak) {
@@ -167,8 +199,9 @@ static Handle retain(JNIEnv *env, jobject object, int weak) {
         pthread_mutex_unlock(&lock); delete_reference(env, reference); fail("Handle identifiers exhausted"); return 0;
     }
     reference->id = next_id++;
-    reference->next = references;
-    references = reference;
+    if (!insert_reference(reference)) {
+        pthread_mutex_unlock(&lock); delete_reference(env, reference); fail("Native reference allocation failed"); return 0;
+    }
     Handle id = reference->id;
     pthread_mutex_unlock(&lock);
     return id;
@@ -176,8 +209,7 @@ static Handle retain(JNIEnv *env, jobject object, int weak) {
 static jobject local(JNIEnv *env, Handle id, int allow_cleared) {
     if (!id) return NULL;
     pthread_mutex_lock(&lock);
-    Reference *reference = references;
-    while (reference && reference->id != id) reference = reference->next;
+    Reference *reference = find_reference(id);
     if (!reference || reference->closed) { pthread_mutex_unlock(&lock); fail("Invalid or released Java reference"); return NULL; }
     ++reference->readers;
     pthread_mutex_unlock(&lock);
@@ -193,8 +225,7 @@ static jobject local(JNIEnv *env, Handle id, int allow_cleared) {
 }
 static int release(JNIEnv *env, Handle id) {
     pthread_mutex_lock(&lock);
-    Reference *reference = references;
-    while (reference && reference->id != id) reference = reference->next;
+    Reference *reference = find_reference(id);
     if (!reference || reference->closed) { pthread_mutex_unlock(&lock); return 0; }
     reference->closed = 1;
     Reference *retired = !reference->readers ? unlink_reference(reference) : NULL;
@@ -526,7 +557,7 @@ int ej_stop(int milliseconds) {
     if (milliseconds < 0) { fail("Negative shutdown timeout"); return 0; }
     pthread_mutex_lock(&lock);
     if (state == 2) {
-        if (active || references || callbacks) {
+        if (active || reference_count || callbacks) {
             pthread_mutex_unlock(&lock); fail("Release all Java references and callbacks, and finish active calls before stopping JVM"); return 0;
         }
         state = 3;

@@ -38,23 +38,37 @@ class Keyword:
         self.name, self.value = name, value
 
 
-def resolve(name):
-    if not isinstance(name, str):
-        return name
+# Dotted name -> (module name, attribute names). Finding the split means
+# failed imports, each a search of sys.path, so remember it. Attributes are
+# still read on every call, so redefinitions take effect.
+splits = {}
+
+
+def split(name):
     path = name.split(".")
     for end in range(len(path), 0, -1):
         module = ".".join(path[:end])
         try:
-            value = importlib.import_module(module)
+            importlib.import_module(module)
         except ModuleNotFoundError as exc:
             if exc.name != module and not module.startswith(exc.name + "."):
                 raise
             if end == 1:
                 raise
             continue
-        for attr in path[end:]:
-            value = getattr(value, attr)
-        return value
+        return module, path[end:]
+
+
+def resolve(name):
+    if not isinstance(name, str):
+        return name
+    if name not in splits:
+        splits[name] = split(name)
+    module, attrs = splits[name]
+    value = sys.modules.get(module) or importlib.import_module(module)
+    for attr in attrs:
+        value = getattr(value, attr)
+    return value
 
 
 def read(view, at):

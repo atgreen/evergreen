@@ -95,11 +95,10 @@ RETAIN returns an independent reference that escapes this scope."
        (defun ,name ,(if static `(&rest ,args) `(,receiver &rest ,args))
          ,@(when parameters-p `((unless (= (length ,args) ,(length parameters))
                                   (egcl-jvm::%fail "Wrong argument count for ~S" ',name))))
-         ,@(unless static `((egcl-jvm:with-java-objects ((expected (egcl-jvm:find-java-class (%class ,class))))
-                              (unless (call expected "isInstance" ,receiver)
-                                (egcl-jvm::%fail "Receiver is not an instance of ~A" ,class)))))
-         (%invoke ,(if static 10 9) ,(if static `(%class ,class) receiver) ,method
-                  ,(if parameters-p `(%signature ',parameters ',returns) nil) ,args))
+         ;; Operation 24 checks the receiver's class in the same request.
+         (%invoke ,(if static 10 24) ,(if static `(%class ,class) receiver) ,method
+                  ,(if parameters-p `(%signature ',parameters ',returns) nil)
+                  ,(if static args `(cons (%class ,class) ,args))))
        (setf (gethash ',name *bindings*)
              (list ,class ,method ,static ',parameters ',returns ,parameters-p))
        ',name)))
