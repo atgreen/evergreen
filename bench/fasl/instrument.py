@@ -51,11 +51,20 @@ measure("match", "(match-fasl-pattern pattern data p n symbols)")
 measure("actions", """(apply-fasl-action s (materialize-literal w (first action) t (fourth action))
                                   (second action) data (third action) (and (fourth action) cache))""")
 measure("materialize", "(materialize-literal w (first action) t (fourth action))")
+if "--native" in sys.argv or "--literals" in sys.argv:
+    measure("lookup", "(target-symbol w a b :literal)", "literals")
+    # Charge the resident identity check and its fallback to the same
+    # phase as the first lookup. Also support builds without this path.
+    literals = (lab / "compiler/bootstrap/literals.lisp").read_text()
+    start = literals.find("(let ((home (symbol-package b)))")
+    if start != -1:
+        end = literals.index("(target-symbol w a (symbol-name b) :literal)", start)
+        end += len("(target-symbol w a (symbol-name b) :literal)))")
+        measure("lookup", literals[start:end], "literals")
 if "--native" in sys.argv:
     if sys.argv[2:] != ["--native"]:
         raise ValueError("--native needs its own detailed build")
     measure("read_native", "(read-native-file s file)", multiple=True)
-    measure("lookup", "(target-symbol w a b :literal)", "literals")
     measure("worker", "(live-helper-pools pools (aref body 1) localp nil nil cache)")
     # Start after evaluating the arguments. A single-body definition
     # installs its code as the third argument to PUBLISH-LOADED-FUNCTION.
@@ -75,7 +84,6 @@ if "--literals" in sys.argv:
     begin = text.index("(dolist (entry tables)") + len("(dolist (entry tables)")
     end = text.index("\n    ;; Only conses", begin)
     measure("table_fill", text[begin:end].strip()[:-1], "literals")
-    measure("lookup", "(target-symbol w a b :literal)", "literals")
     measure("keyword", "(materialize-keyword w a)", "literals", count=3)
 measure("core", "(check-fasl-core nodes count high locations)")
 measure("resolve", """(dotimes (j (length links))

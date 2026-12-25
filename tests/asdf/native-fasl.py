@@ -211,6 +211,33 @@ with tempfile.TemporaryDirectory() as tmp:
 (and (eq (funcall *prior*) (original-key)) (not (eq (funcall *prior*) (replacement-key))))
 """) == ["T", "T", "*PRIOR*", "T", "T"]
 
+    # A shared dictionary spelling can name an inherited symbol, a
+    # replacement in its home or a new shadow between load actions.
+    assert run("""
+(in-package :egcl.xc)
+(let* ((w (session-world (resident-session)))
+       (pkg (make-package "FILE-SCOPE" :use '("COMMON-LISP")))
+       (inherited (list :symbol "FILE-SCOPE" "NIL"))
+       (present (list :symbol "FILE-SCOPE" "ITEM"))
+       (literal (list :symbol "COMMON-LISP" "NIL")))
+  (flet ((resolve (node) (materialize-literal w (vector node) t)))
+    (assert (null (resolve inherited)))
+    (assert (null (resolve literal)))
+    (let ((item (resolve present)))
+      (assert (eq item (third present)))
+      (assert (null (third literal)))
+      (egcl-ext:gc :full t)
+      (assert (eq item (resolve present)))
+      (assert (null (resolve literal)))
+      (shadow "NIL" pkg)
+      (assert (not (null (resolve inherited))))
+      (assert (eq (resolve inherited) (find-symbol "NIL" pkg)))
+      (let ((other (make-symbol "ITEM")))
+        (shadowing-import other pkg)
+        (and (null (symbol-package item))
+             (eq other (resolve present)))))))
+""")[-1] == "T"
+
     source = work / "provider.lisp"
     for name, op in (("plus", "+"), ("minus", "-")):
         source.write_text(f"""
