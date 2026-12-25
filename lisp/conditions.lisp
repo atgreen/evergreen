@@ -361,6 +361,10 @@
   (let ((*handlers* nil) (*restarts* nil) (*associations* nil))
     (catch '%unhandled
       (unless (eql step 2)
+        ;; Invalidate native addresses before any user hook can observe
+        ;; them, even when the hook was pushed after loading the FFI.
+        (when (boundp 'egcl-ext::*restore-foreign-state*)
+          (funcall (symbol-value 'egcl-ext::*restore-foreign-state*)))
         (%restore-default-pathname)
         (dolist (hook egcl-ext:*init-hooks*) (funcall hook)))
       ;; Only the bundled REPL receives a step argument. Ordinary saved
