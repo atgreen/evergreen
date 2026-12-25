@@ -103,3 +103,14 @@
 (mapcar #'root-rounded-once '(0 1 2 16777216 16777217 9007199254740993 4611686018427387903))
 (defun single-results (a b) (list (+ a b) (- a b) (* a b) (/ a b)))
 (single-results 1.5 0.5)
+
+;; Exact comparisons on either side of the single and double precision limits.
+(loop for (x y) in '((16777216 16777216f0) (16777217 16777216f0)
+                     (-16777217 -16777216f0) (9007199254740993 9007199254740992d0)
+                     (0 -0f0) (-2 0.25f0) (1/3 0.33333334f0))
+      collect (list (< x y) (= x y) (< y x)))
+(loop for x in '(1.5f0 -1.5f0 1.5d0 -1.5d0)
+      collect (list (+ 3 x) (- x 2) (/ 3 x) (* x 2) (= (expt x 2) (* x x))))
+(loop for x in '(0f0 -0f0 0d0 -0d0 -3.75f0 12.875d0
+                 -4611686018427387904d0 4611686018427387904d0 1d80 -1f32)
+      collect (list (truncate x) (floor x) (ceiling x) (round x)))

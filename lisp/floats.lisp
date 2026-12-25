@@ -176,9 +176,10 @@
 
 ;;; The integer part of a float, toward zero.
 (defun %float-truncate-integer (f)
-  (multiple-value-bind (mantissa exponent negative) (%float-parts f)
-    (let ((magnitude (ash mantissa exponent)))
-      (if negative (- magnitude) magnitude))))
+  (or (%integer-operation 14 f 0)
+      (multiple-value-bind (mantissa exponent negative) (%float-parts f)
+        (let ((magnitude (ash mantissa exponent)))
+          (if negative (- magnitude) magnitude)))))
 
 (defun %truncate-floats (x y operation)
   (%check-division operation x y)
