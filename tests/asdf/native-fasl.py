@@ -106,6 +106,28 @@ with tempfile.TemporaryDirectory() as tmp:
                 (not (member label labels)) (push label labels) t)))))
 """) == ["T", "T", "NIL", "T"]
 
+    # Publishing a just-loaded body usually finds it at the end of the
+    # helper arena. An alias can refer to any earlier body, even after
+    # reload, and ordinary and SETF names have independent cells.
+    assert run("""
+(load "series.fasl")
+(defparameter *old-first* #'series::f120)
+(load "series.fasl")
+(let ((new #'series::f120))
+  (setf (symbol-function 'alias) *old-first*
+        (fdefinition '(setf alias)) #'series::f139
+        (fdefinition 'image-alias) #'car)
+  (egcl-ext:gc :full t)
+  (and (not (eq new *old-first*))
+       (eq *old-first* (symbol-function 'alias))
+       (eq #'series::f139 (fdefinition '(setf alias)))
+       (= 122 (funcall (symbol-function 'alias) 2))
+       (= 142 (funcall (fdefinition '(setf alias)) 3))
+       (= 42 (funcall (fdefinition 'image-alias) '(42)))
+       (handler-case (setf (fdefinition 'alias) 123) (type-error () t))
+       (eq *old-first* (fdefinition 'alias))))
+""") == ["T", "*OLD-FIRST*", "T", "T"]
+
     # Repair both checksums so the graph or object verifier must reject
     # damage to a later definition before the package action runs.
     data = (work / "series.fasl").read_bytes()
