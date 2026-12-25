@@ -269,17 +269,12 @@
           (setf *generator* (%initial-state)))
         (%wrap-random-state *generator*))))
 
-;;; Fill BYTES, an (UNSIGNED-BYTE 8) vector, from START to END with
-;;; bytes from the kernel's cryptographic generator.
+;;; Fill BYTES, a simple (UNSIGNED-BYTE 8) vector, from START to END
+;;; with bytes from the OS's cryptographic generator: getrandom on Linux,
+;;; ProcessPrng on Windows (runtime/src/code/crypto.rs, selector 9).
 (defun %fill-os-random-bytes (bytes start end)
-  (let ((in (open "/dev/urandom" :element-type '(unsigned-byte 8))))
-    (unwind-protect
-         (loop while (< start end) do
-           (let ((next (read-sequence bytes in :start start :end end)))
-             (when (eql next start)
-               (error "Could not read OS random bytes from /dev/urandom"))
-             (setf start next)))
-      (close in)))
+  (unless (egcl-prim:crypto-block 9 bytes start end)
+    (error "Could not read OS random bytes"))
   bytes)
 
 ;;; 55 words of OS entropy, at least one odd so the lagged Fibonacci
