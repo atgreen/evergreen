@@ -98,3 +98,8 @@
 (list (double-quotient 1d0 -0d0) (float-sign (double-quotient -0d0 2)))
 (defun double-product (x y) (handler-case (* x y) (floating-point-overflow () :overflow)))
 (double-product 1d300 1d300)
+;; Integer roots are rounded to single only after the double square root.
+(defun root-rounded-once (n) (let ((x (sqrt n))) (and (typep x 'single-float) (= x (float (sqrt (float n 1d0)) 1.0)))))
+(mapcar #'root-rounded-once '(0 1 2 16777216 16777217 9007199254740993 4611686018427387903))
+(defun single-results (a b) (list (+ a b) (- a b) (* a b) (/ a b)))
+(single-results 1.5 0.5)

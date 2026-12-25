@@ -18,3 +18,6 @@
         (progn (setf (find-class 'name-alias) b) (make-by-alias))
         (progn (setf (find-class 'name-alias) nil)
                (handler-case (make-by-alias) (error () :missing)))))
+;; Renaming a class leaves the binding alone until DEFCLASS replaces it.
+(progn (defclass old-binding () ()) t)
+(let ((old (class-of (make-instance 'old-binding)))) (setf (class-name old) 'renamed-binding) (list (eq old (class-of (make-instance 'old-binding))) (progn (eval '(defclass old-binding () ())) (eq old (class-of (make-instance 'old-binding))))))

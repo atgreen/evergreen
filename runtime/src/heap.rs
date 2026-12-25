@@ -158,6 +158,9 @@ pub struct ConsSpace {
     // first hash of an object takes the write lock. The collector, which
     // runs with every other thread stopped, uses `get_mut`.
     identity: Identity,
+    // A lone mutator can reuse the final hash of a symbol without
+    // locking its identity shard. These addresses are never roots.
+    symbol_hashes: [(usize, usize); 32],
     // Weak keys in from-space. Track each on first assignment only.
     // Old, mapped and pinned keys stay in the main table across minors.
     young_hashes: Vec<usize>,
@@ -205,6 +208,7 @@ impl ConsSpace {
             free: Vec::new(),
             cards: Vec::new(),
             identity: Default::default(),
+            symbol_hashes: Default::default(),
             young_hashes: Vec::new(),
             weak: Default::default(),
             completed_bytes: 0,
@@ -476,6 +480,25 @@ impl ConsSpace {
         self.identity.assign(v)
     }
 
+    pub(crate) fn symbol_hash(&self, key: usize) -> usize {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        self.assign_hash(key).hash(&mut hash);
+        (hash.finish() as u32 as usize + 1) << 1
+    }
+
+    #[inline]
+    pub(crate) fn cached_symbol_hash(&mut self, key: usize) -> usize {
+        let index = ((key >> 4) ^ (key >> 10)) % self.symbol_hashes.len();
+        let (symbol, hash) = self.symbol_hashes[index];
+        if symbol == key {
+            return hash;
+        }
+        let hash = self.symbol_hash(key);
+        self.symbol_hashes[index] = (key, hash);
+        hash
+    }
+
     /// Track newly hashed young keys so a minor collection forwards them.
     /// Run at the start of a collection, before anything moves.
     fn classify_new_hashes(&mut self) {
@@ -723,6 +746,9 @@ impl ConsSpace {
         static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let trace = *TRACE.get_or_init(|| std::env::var_os("EGCL_GC_TRACE").is_some());
         let start = std::time::Instant::now();
+        // A minor can move a symbol or reuse its address. Only the
+        // identity table follows objects through collection and restore.
+        self.symbol_hashes.fill((0, 0));
         self.classify_new_hashes();
         // No forwarding or root mutation until every possible promotion fits.
         // Near the heap limit every collection is full: only a sweep
@@ -994,6 +1020,25 @@ impl Evacuation {
 #[cfg(test)]
 mod reservation_tests {
     use super::*;
+
+    #[test]
+    fn symbol_hash_cache_follows_identity_not_reused_addresses() {
+        let mut heap = ConsSpace::new(16);
+        let nil = heap.nil();
+        let symbol = |heap: &mut ConsSpace| heap.objects.symbol(0, nil, nil, nil).unwrap();
+        let first = symbol(&mut heap);
+        let hash = heap.cached_symbol_hash(first);
+        assert_eq!(hash, heap.symbol_hash(first));
+        let mut roots = [first];
+        heap.collect(&mut roots, false).unwrap();
+        assert_ne!(roots[0], first);
+        let second = symbol(&mut heap);
+        assert_eq!(second, first);
+        assert_eq!(heap.cached_symbol_hash(second), heap.symbol_hash(second));
+        assert_eq!(heap.cached_symbol_hash(roots[0]), hash);
+        heap.collect(&mut roots, true).unwrap();
+        assert_eq!(heap.cached_symbol_hash(roots[0]), hash);
+    }
 
     #[test]
     fn alist_rejection_tracks_mutation_and_reclamation() {

@@ -36,3 +36,9 @@
 (mapcar (lambda (text) (multiple-value-list (integer-decode-float (read-from-string text))))
         '("1.5" "-0.125d0" "32.0" "1.000000059604644775390625" "1.000000059604644775390626"
           "1.00000011920928955078125" "1.0000000000000002220446049250313080847263336181640625d0"))
+;; Only top-level token boundaries consume following whitespace.
+(with-input-from-string (s "(a (b c))  d  ") (list (read-preserving-whitespace s) (file-position s) (read s) (file-position s)))
+(with-input-from-string (s "#(a b)  1  ") (list (read s) (read-preserving-whitespace s) (file-position s)))
+(let ((x (read-from-string "(#1=(a . #1#) #1# #2=nil #2#)"))) (list (eq (car x) (cdar x)) (eq (car x) (cadr x)) (cddr x)))
+(handler-case (read-from-string "#1#") (error () :missing))
+(handler-case (read-from-string "(#1=nil #1=2)") (error () :duplicate))

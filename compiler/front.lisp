@@ -1401,6 +1401,24 @@ slots. Assign each ID before following any edge, including backedges."
              (let ((slot (and library (slot-for (list (intern name library))))))
                (unless slot (error "Missing vector library for ~A" name))
                (apply #'new :call (cdr slot) homes)))
+           (bit-access (name homes storep)
+             ;; HOMES are in evaluation order. Even on a miss, the array,
+             ;; subscripts and stored value have already been evaluated once.
+             (let ((args (if storep (cons (car (last homes)) (butlast homes)) homes)))
+               (if (/= (length homes) (if storep 3 2))
+                   (library-call name args)
+                   (let ((miss (gensym)) (done (gensym)) (dst next))
+                     (incf next)
+                     ;; Both BIT and SBIT accept a simple vector of bits.
+                     ;; AREF checks bounds and the stored value. Leave other
+                     ;; representations and rank diagnostics to the library.
+                     (emit :branch-nil (new :tag-test (first homes) (constant t) :simple-bit-vector) miss)
+                     (emit :copy dst (apply #'checked-access (if storep :store :aref) homes))
+                     (emit :jump done)
+                     (emit :label miss)
+                     (emit :copy dst (library-call name args))
+                     (emit :label done)
+                     dst))))
            (vector-dimension (size)
              ;; Accept an integer or a singleton list, after all argument
              ;; side effects. Leave the original argument home untouched.
@@ -2630,9 +2648,13 @@ slots. Assign each ID before following any edge, including backedges."
                ((member (car x) require-ops)
                 (new :vector-call :require (expr (second x) vars)))
                ((member (call-name s x) vector-functions)
-                (library-call (concatenate 'string "%" (symbol-name (call-name s x)))
-                              (inputs (if (eq (car x) (standard-name s "FUNCALL"))
+                (let* ((op (call-name s x))
+                       (name (concatenate 'string "%" (symbol-name op)))
+                       (homes (inputs (if (eq (car x) (standard-name s "FUNCALL"))
                                           (cddr x) (cdr x)) vars)))
+                  (if (member op (list (standard-name s "BIT") (standard-name s "SBIT")))
+                      (bit-access name homes nil)
+                      (library-call name homes))))
                ((member (call-name s x) array-operators)
                 (let* ((op (call-name s x))
                        (reader (and (md-array-library) (array-reader-helper s op)))
@@ -2740,8 +2762,8 @@ slots. Assign each ID before following any edge, including backedges."
                     ;; Snapshot even the last subscript before evaluating RHS.
                     (let ((args (inputs (append (cdr place) (list rhs)) vars)))
                       (return-from expanded-expr-1
-                        (library-call (if (eq (car place) (standard-name s "BIT")) "%SET-BIT" "%SET-SBIT")
-                                      (cons (car (last args)) (butlast args))))))
+                        (bit-access (if (eq (car place) (standard-name s "BIT")) "%SET-BIT" "%SET-SBIT")
+                                    args t))))
                   (when (and sequences (consp place) (eq (car place) (standard-name s "ELT")))
                     (destructuring-bind (seq index) (cdr place)
                       (return-from expanded-expr-1
