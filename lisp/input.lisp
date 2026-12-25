@@ -444,11 +444,13 @@
 (defun %file-stream-pathname (stream)
   (and (%input-p stream) (%input-pathname stream)))
 
-(defun %send-file (stream data binary)
+(defun %send-file (stream data binary &optional start end)
   (%check-open stream)
   (unless (and (not (eq (%input-direction stream) :input))
                (eq (null binary) (null (%input-binary stream)))
-               (%file-write (%input-source stream) data))
+               (if start
+                   (%file-write (%input-source stream) data start end)
+                   (%file-write (%input-source stream) data)))
     (error 'stream-error :stream stream))
   (when (and (not binary) (plusp (length data)))
     ;; The column, or NIL at the start of a line, as for terminal streams.
