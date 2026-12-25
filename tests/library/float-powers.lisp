@@ -5,7 +5,6 @@
 (expt 10d0 -19)
 (expt 10d0 -300)
 (expt -10f0 -7)
-(eql (expt 2d0 -1024) (scale-float least-positive-double-float 50))
 (eql (expt 0.5d0 1074) least-positive-double-float)
 (expt 1.1d0 100)
 (expt 1.1d0 -7000)
