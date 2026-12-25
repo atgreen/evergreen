@@ -1422,9 +1422,11 @@ mod tests {
         assert_eq!(socket_option(fd, 4, Some(us)), Ok(expected));
         let none = Some(OptionValue::Micros(None));
         assert_eq!(socket_option(fd, 4, none), Ok(OptionValue::Micros(None)));
-        // TCP_NODELAY does not apply to UDP.
+        // TCP_NODELAY does not apply to UDP. Linux says so; Winsock may
+        // call the argument invalid instead.
         let code = socket_option(fd, 0, None).unwrap_err() as isize >> 1;
-        assert!(matches!(error_kind(-code as i32), 7 | 9));
+        let kind = error_kind(-code as i32);
+        assert!(matches!(kind, 4 | 7 | 9), "errno {} has kind {kind}", -code);
     }
 
     #[test]
