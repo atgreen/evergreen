@@ -1723,6 +1723,14 @@ unsafe fn refill_buffer(exec: *mut Execution, objects: &mut crate::heap::objects
 }
 
 lisp_entry! {
+unsafe fn locked_packed(exec: *mut Execution, v: usize, index: usize, value: usize) -> usize {
+    let team = unsafe { &*(*exec).team.cast::<Team>() };
+    let _heap = team.lock_heap();
+    unsafe { super::packed::access(exec, v, index, value) }
+}
+}
+
+lisp_entry! {
 /// Simple vectors and strings bump this thread's buffer without the heap
 /// lock. The locked path refills the buffer.
 unsafe fn locked_vector(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
@@ -1854,6 +1862,7 @@ unsafe fn enter_parallel(exec: &mut Execution) {
     exec.instance = locked_instance;
     exec.store_slot = locked_store_slot;
     exec.vector = locked_vector;
+    exec.packed = locked_packed;
     exec.key = locked_key;
     exec.symbol_cell = locked_symbol_cell;
     exec.install_code = locked_install;
@@ -1943,6 +1952,7 @@ unsafe fn leave_parallel(exec: &mut Execution) {
     exec.instance = super::instance;
     exec.store_slot = super::store_slot;
     exec.vector = super::allocate_vector;
+    exec.packed = super::packed::access;
     exec.key = super::key_operation;
     exec.symbol_cell = super::control::symbol_cell;
     exec.install_code = super::helpers::install;

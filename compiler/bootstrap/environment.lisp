@@ -1637,7 +1637,7 @@
                (cond ((equal element '(unsigned-byte 8)) (result :simple-octets (second options)))
                      ((equal element '(unsigned-byte 16)) (result :simple-u16s (second options)))
                      ((equal element '(signed-byte 16)) (result :simple-i16s (second options)))
-                     ((member element (list t (standard-name s "FIXNUM")))
+                     ((eq element t)
                       (result :simple (second options))))))
             ((eq name (standard-name s "VECTOR"))
              (let ((element (if options (expand-derived-type s (first options) env) '*)))

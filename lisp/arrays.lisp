@@ -53,10 +53,7 @@
   (%require (not (and initial-p contents-p)))
   (when (and displaced-to (or initial-p contents-p))
     (error "A displaced array takes no initial element or contents"))
-  (let ((total 1)
-        (checked (and (eq (%upgraded-array-element-type element-type) t)
-                      (%md-checked-type element-type))))
-    (when (and checked initial-p) (%md-check-element checked initial-element))
+  (let ((total 1))
     (dolist (n dimensions)
       (%require (typep n '(integer 0 4294967293)))
       (setf total (* total n)))
@@ -73,8 +70,7 @@
       (when contents-p
         (labels ((walk (x dims)
                    (if (null dims)
-                       (progn (when checked (%md-check-element checked x))
-                              (setf (aref storage i) x) (setf i (+ i 1)))
+                       (progn (setf (aref storage i) x) (setf i (+ i 1)))
                        (progn
                          (%require (eq (length x) (car dims)))
                          (if (listp x)
@@ -83,7 +79,6 @@
           (walk initial-contents dimensions)))
       (let ((array (%new-md-array (%copy-dimensions dimensions) storage)))
         (when adjustable (setf (%md-adjustable array) t))
-        (setf (%md-checked array) checked)
         array))))
 
 ;;; Preserve the header referenced by displaced children. Check the new
@@ -112,7 +107,7 @@
   (%require (%array-p array))
   (%require (and (listp dimensions) (eq (length dimensions) (length (%md-dimensions array)))))
   (when fill-pointer (error "An array of rank ~D cannot have a fill pointer" (length dimensions)))
-  (let* ((type (cond (type-p element-type) ((%md-checked array))
+  (let* ((type (cond (type-p element-type)
                      (t (array-element-type (%md-storage array)))))
          (new (apply #'%make-md-array dimensions :element-type type
                      (append (when initial-p (list :initial-element initial-element))
@@ -126,8 +121,7 @@
           (if (%vector-p storage)
               (%replace-vector-header storage (%md-storage new))
               (setf (%md-storage array) (%md-storage new)))
-          (setf (%md-dimensions array) (%md-dimensions new)
-                (%md-checked array) (%md-checked new))
+          (setf (%md-dimensions array) (%md-dimensions new))
           array)
         new)))
 
@@ -155,8 +149,7 @@
     (aref (%md-storage array) index)))
 
 (defun %md-set-aref (array value &rest subscripts)
-  (let ((index (%md-index array subscripts)) (checked (%md-checked array)))
-    (when checked (%md-check-element checked value))
+  (let ((index (%md-index array subscripts)))
     (setf (aref (%md-storage array) index) value)))
 
 ;;; Two subscripts, the common case, without a subscript list. Anything
@@ -176,9 +169,7 @@
 (defun %md-set-aref2 (array value i j)
   (let ((index (%md-index2 array i j)))
     (if index
-        (let ((checked (%md-checked array)))
-          (when checked (%md-check-element checked value))
-          (setf (aref (%md-storage array) index) value))
+        (setf (aref (%md-storage array) index) value)
         (%md-set-aref array value i j))))
 
 (defun %md-total-size (array)
@@ -190,9 +181,7 @@
 
 (defun %md-set-row-major-aref (array index value)
   (if (%array-p array)
-      (let ((checked (%md-checked array)))
-        (when checked (%md-check-element checked value))
-        (setf (aref (%md-storage array) index) value))
+      (setf (aref (%md-storage array) index) value)
       (setf (row-major-aref array index) value)))
 
 (defun %md-same-shape (a b)

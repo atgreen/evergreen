@@ -20,10 +20,7 @@
                    (:conc-name %md-))
   dimensions storage
   ;; Made with :ADJUSTABLE T: ADJUST-ARRAY changes this array in place.
-  adjustable
-  ;; The type every stored element must have when STORAGE is a T vector
-  ;; for a narrower declared element type, or NIL (see %MD-CHECKED-TYPE).
-  checked)
+  adjustable)
 
 (defun %array-displacement (v)
   (%check-array v)
@@ -105,7 +102,16 @@
   (or (%vector-p v) (simple-vector-p v) (simple-string-p v)
       (simple-bit-vector-p v) (typep v '(vector double-float)) (typep v '(vector (unsigned-byte 8)))
       (typep v '(vector (unsigned-byte 16)))
-      (typep v '(vector (signed-byte 16)))))
+      (typep v '(vector (signed-byte 16)))
+      (not (null (egcl-prim:packed-vector-kind v)))))
+
+;; Keep the codes in sync with runtime/src/code/packed.rs.
+(defun %packed-element-type (code)
+  (case code
+    (1 '(signed-byte 8)) (2 '(unsigned-byte 32)) (3 '(signed-byte 32))
+    (4 '(unsigned-byte 64)) (5 '(signed-byte 64)) (6 'single-float) (7 'fixnum) (8 '(unsigned-byte 62))
+    (9 '(unsigned-byte 7)) (10 '(unsigned-byte 15))
+    (11 '(unsigned-byte 31)) (12 '(unsigned-byte 63))))
 
 (defun %array-element-type (array)
   ;; Literal packing does not change the Lisp element type.
@@ -120,33 +126,56 @@
           ((typep v '(vector (unsigned-byte 8))) '(unsigned-byte 8))
           ((typep v '(vector (unsigned-byte 16))) '(unsigned-byte 16))
           ((typep v '(vector (signed-byte 16))) '(signed-byte 16))
-          (t (%require (simple-vector-p v)) t))))
+          ((simple-vector-p v) t)
+          (t (%packed-element-type (egcl-prim:packed-vector-kind v))))))
+
+;; Keep each intersection of a signed and unsigned store. For example
+;; (INTEGER 0 127) must upgrade to a subtype of both UB8 and SB8.
+(defun %unsigned-width (n)
+  (cond ((typep n 'bit) 1)
+        ((typep n '(unsigned-byte 7)) 7) ((typep n '(unsigned-byte 8)) 8)
+        ((typep n '(unsigned-byte 15)) 15) ((typep n '(unsigned-byte 16)) 16)
+        ((typep n '(unsigned-byte 31)) 31) ((typep n '(unsigned-byte 32)) 32)
+        ((typep n '(unsigned-byte 62)) 62) ((typep n '(unsigned-byte 63)) 63)
+        ((typep n '(unsigned-byte 64)) 64)))
 
 (defun %storage-width (type)
-  ;; Width of a packed integer store, negative for signed storage.
-  ;; Wider integer types upgrade to T.
-  ;; TYPEP ranges, not INTEGERP or <=: the number library loads first.
+  ;; Width of the narrowest integer store, negative for signed storage.
+  ;; Use constant TYPEP ranges because the number library loads first.
   (cond ((eq type 'bit) 1)
-        ((not (consp type)) nil)
-        ((and (eq (car type) 'signed-byte) (consp (cdr type)) (null (cddr type))
-              (typep (second type) '(integer 1 16))) -16)
-        ((and (eq (car type) 'unsigned-byte) (consp (cdr type)) (null (cddr type))
-              (typep (second type) '(integer 1 16)))
-         (cond ((eql (second type) 1) 1) ((typep (second type) '(integer 2 8)) 8) (t 16)))
-        ((and (eq (car type) 'mod) (consp (cdr type)) (null (cddr type))
-              (typep (second type) '(integer 1 65536)))
-         (cond ((typep (second type) '(integer 1 2)) 1)
-               ((typep (second type) '(integer 3 256)) 8) (t 16)))
-        ((and (eq (car type) 'integer) (consp (cdr type)) (consp (cddr type))
-              (null (cdddr type))
-              (typep (second type) '(integer -32768 -1))
-              (typep (third type) '(signed-byte 16))) -16)
-        ((and (eq (car type) 'integer) (consp (cdr type)) (consp (cddr type))
-              (null (cdddr type))
-              (typep (second type) '(integer 0 4611686018427387903))
-              (typep (third type) '(integer -4611686018427387904 65535)))
-         (cond ((typep (third type) '(integer -4611686018427387904 1)) 1)
-               ((typep (third type) '(integer 2 255)) 8) (t 16)))))
+        ((eq type 'fixnum) -63)
+        ((or (eq type 'single-float) (eq type 'short-float)) :single)
+        ((not (and (consp type) (consp (cdr type)))) nil)
+        ((and (null (cddr type)) (eq (car type) 'signed-byte))
+         (let ((n (second type)))
+           (cond ((typep n '(integer 1 8)) -8) ((typep n '(integer 9 16)) -16)
+                 ((typep n '(integer 17 32)) -32) ((typep n '(integer 33 63)) -63)
+                 ((eql n 64) -64))))
+        ((and (null (cddr type)) (eq (car type) 'unsigned-byte)
+              (typep (second type) '(integer 1 64)))
+         (%unsigned-width (- (ash 1 (second type)) 1)))
+        ((and (null (cddr type)) (eq (car type) 'mod)
+              (typep (second type) '(integer 1 18446744073709551616)))
+         (%unsigned-width (- (second type) 1)))
+        ((and (eq (car type) 'eql) (null (cddr type)) (typep (second type) 'integer))
+         (%storage-width (list 'integer (second type) (second type))))
+        ((and (eq (car type) 'integer) (consp (cddr type)) (null (cdddr type)))
+         (let ((lo (second type)) (hi (third type)))
+           (when (and (consp lo) (null (cdr lo)) (typep (car lo) 'integer))
+             (setf lo (+ (car lo) 1)))
+           (when (and (consp hi) (null (cdr hi)) (typep (car hi) 'integer))
+             (setf hi (- (car hi) 1)))
+           (cond ((typep lo '(unsigned-byte 64))
+                  (%unsigned-width hi))
+                 ((and (typep lo '(signed-byte 8)) (typep hi '(signed-byte 8))) -8)
+                 ((and (typep lo '(signed-byte 16)) (typep hi '(signed-byte 16))) -16)
+                 ((and (typep lo '(signed-byte 32)) (typep hi '(signed-byte 32))) -32)
+                 ((and (typep lo 'fixnum) (typep hi 'fixnum)) -63)
+                 ((and (typep lo '(signed-byte 64)) (typep hi '(signed-byte 64))) -64))))))
+
+(defun %packed-code (width)
+  (case width (-8 1) (32 2) (-32 3) (64 4) (-64 5) (:single 6) (-63 7) (62 8)
+        (7 9) (15 10) (31 11) (63 12)))
 
 (defun %character-type-p (type)
   ;; EQ tests, not MEMBER: the sequence library loads before this one.
@@ -168,45 +197,21 @@
         ((or (eq type 'double-float) (eq type 'long-float)) 'double-float)
         ((or (eq type 'base-char) (eq type 'standard-char)) 'base-char)
         ((%character-type-p type) 'character)
-        (t (case (%storage-width type)
-             (1 'bit) (8 '(unsigned-byte 8))
-             (16 '(unsigned-byte 16)) (-16 '(signed-byte 16))
-             (otherwise t)))))
+        (t (let ((width (%storage-width type)))
+             (case width
+               (1 'bit) (8 '(unsigned-byte 8))
+               (16 '(unsigned-byte 16)) (-16 '(signed-byte 16))
+               (otherwise (or (%packed-element-type (%packed-code width)) t)))))))
 
-;;; The storage of every element type below upgrades to T, but SBCL
-;;; keeps a specialized store for it and so signals TYPE-ERROR on a
-;;; wrong element. Arrays of rank other than one check stores against
-;;; the declared type, widened to such a store so that no element SBCL
-;;; accepts is rejected. Vectors check only their initial elements and
-;;; start from zero, as SBCL's do (eg2-zt7e.72). Other element types are
-;;; not checked.
-(defun %md-checked-type (type)
-  (flet ((width (bits)
-           (cond ((not (typep bits '(integer 1 64))) nil)
-                 ((typep bits '(integer 1 8)) 8) ((typep bits '(integer 9 16)) 16)
-                 ((typep bits '(integer 17 32)) 32) (t 64))))
-    (cond ((or (eq type 'fixnum) (eq type 'single-float)) type)
-          ((and (consp type) (consp (cdr type)) (null (cddr type))
-                (member (car type) '(signed-byte unsigned-byte)))
-           (let ((bits (width (second type))))
-             (and bits (not (and (eq (car type) 'unsigned-byte) (eql bits 8)))
-                  (list (car type) bits))))
-          (t nil))))
-
-(defun %md-check-element (type value)
-  ;; Constant types: TYPEP of a computed type parses it on every store.
-  ;; SBCL's fixnums are wider than EGCL's.
-  (unless (cond ((eq type 'fixnum) (or (typep value 'fixnum) (typep value '(signed-byte 64))))
-                ((eq type 'single-float) (typep value 'single-float))
-                ((eq (car type) 'signed-byte)
-                 (case (second type)
-                   (8 (typep value '(signed-byte 8))) (16 (typep value '(signed-byte 16)))
-                   (32 (typep value '(signed-byte 32))) (t (typep value '(signed-byte 64)))))
-                (t (case (second type)
-                     (16 (typep value '(unsigned-byte 16))) (32 (typep value '(unsigned-byte 32)))
-                     (t (typep value '(unsigned-byte 64))))))
-    (error 'type-error :datum value :expected-type type))
-  value)
+(defun %check-packed-initial (code value)
+  (unless (case code
+            (1 (typep value '(signed-byte 8))) (2 (typep value '(unsigned-byte 32)))
+            (3 (typep value '(signed-byte 32))) (4 (typep value '(unsigned-byte 64)))
+            (5 (typep value '(signed-byte 64))) (6 (typep value 'single-float))
+            (7 (typep value 'fixnum)) (8 (typep value '(unsigned-byte 62)))
+            (9 (typep value '(unsigned-byte 7))) (10 (typep value '(unsigned-byte 15)))
+            (11 (typep value '(unsigned-byte 31))) (12 (typep value '(unsigned-byte 63))))
+    (error 'type-error :datum value :expected-type (%packed-element-type code))))
 
 (defun %typed-storage (size type initial supplied)
   ;; Select the same specialized backing stores and default fills as the
@@ -221,14 +226,18 @@
            (%make "" nil 0 size nil))
           ((or (eq type 'double-float) (eq type 'long-float))
            (make-array size :element-type 'double-float :initial-element (if supplied initial 0d0)))
+          ((%packed-code width)
+           (%require (typep size '(integer 0 4294967293)))
+           (let* ((code (%packed-code width))
+                  (value (if supplied initial (if (eq width :single) 0f0 0))))
+             (%check-packed-initial code value)
+             (egcl-prim:make-packed-vector size code value)))
           ((eql width 1)
            (make-array size :element-type 'bit :initial-element (if supplied initial 0)))
           ((eql width 8)
            (make-array size :element-type '(unsigned-byte 8) :initial-element (if supplied initial 0)))
           ((eql width -16)
-           (let ((checked (and supplied (%md-checked-type type))))
-             (when checked (%md-check-element checked initial))
-             (make-array size :element-type '(signed-byte 16) :initial-element (if supplied initial 0))))
+           (make-array size :element-type '(signed-byte 16) :initial-element (if supplied initial 0)))
           ((eql width 16)
            (make-array size :element-type '(unsigned-byte 16) :initial-element (if supplied initial 0)))
           ((or (eq type 'base-char) (eq type 'standard-char))
@@ -237,24 +246,7 @@
            (egcl-prim:make-base-string size (if supplied (char-code initial) 0)))
           ((%character-type-p type)
            (make-string size :initial-element (if supplied initial (code-char 0))))
-          (t (let ((checked (%md-checked-type type)))
-               (cond ((not checked) (make-array size :initial-element initial))
-                     (supplied (make-array size :initial-element (%md-check-element checked initial)))
-                     (t (make-array size :initial-element (if (eq type 'single-float) 0f0 0)))))))))
-
-(defun %typed-initialize (storage contents type)
-  ;; Check every element before the first store, as SBCL leaves no
-  ;; partly initialized array behind either.
-  (let ((checked (and (or (simple-vector-p storage) (eql (%storage-width type) -16))
-                      (%md-checked-type type))))
-    (when checked
-      (if (listp contents)
-          (let ((tail contents))
-            (loop while (consp tail) do
-              (%md-check-element checked (car tail))
-              (setf tail (cdr tail))))
-          (dotimes (i (length contents)) (%md-check-element checked (aref contents i)))))
-    (%initialize storage contents)))
+          (t (make-array size :initial-element initial)))))
 
 (defun %check-string-type (type)
   (%require (or (null type) (%character-type-p type))))
@@ -303,15 +295,7 @@
             (error 'type-error :datum value :expected-type nil))
           (let* ((delta (if supplied extension (if (eq index 0) 1 index)))
                  (size (+ index delta))
-                 (next (cond ((stringp storage) (make-string size :element-type (%array-element-type storage)))
-                             ((bit-vector-p storage) (make-array size :element-type 'bit))
-                             ((typep storage '(vector (unsigned-byte 16)))
-                              (make-array size :element-type '(unsigned-byte 16)))
-                             ((typep storage '(vector (signed-byte 16)))
-                              (make-array size :element-type '(signed-byte 16)))
-                             ((typep storage '(vector (unsigned-byte 8)))
-                              (make-array size :element-type '(unsigned-byte 8)))
-                             (t (make-array size)))))
+                 (next (%typed-storage size (%array-element-type storage) nil nil)))
             (dotimes (i index) (setf (aref next i) (aref v i)))
             ;; Check the element before publishing either change.
             (setf (aref next index) value)
@@ -351,7 +335,7 @@
     ;; The displacement target may be a runtime expression returning NIL.
     (%require (eq offset 0))
     (let ((storage (%typed-storage size type initial initial-p)))
-      (when contents-p (%typed-initialize storage contents type))
+      (when contents-p (%initialize storage contents))
       (return-from %displaced (%wrap storage fill adjustable))))
   (%require (not (or initial-p contents-p)))
   (let* ((md (%array-p base))
