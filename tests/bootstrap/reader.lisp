@@ -20,6 +20,15 @@
   ;; to the set of accessible symbols between actions.
   (let* ((pkg (lookup-package w "LOOKUP"))
          (graph (vector (list :symbol "LOOKUP" "CAR"))))
+    (assert (null (materialize-literal w (vector (list :symbol "LOOKUP" "NIL")))))
+    (assert (eq :inherited (nth-value 1 (find-symbol "NIL" pkg))))
+    (let* ((fresh (vector (list :symbol "LOOKUP" "NEW-LITERAL")))
+           (sym (materialize-literal w fresh)))
+      (assert (eq pkg (symbol-package sym)))
+      (assert (eq :internal (nth-value 1 (find-symbol "NEW-LITERAL" pkg))))
+      (assert (eq sym (materialize-literal w fresh)))
+      (assert (unintern sym pkg))
+      (assert (not (eq sym (materialize-literal w fresh)))))
     (assert (eq 'car (materialize-literal w graph)))
     (shadow "CAR" pkg)
     (let ((local (materialize-literal w graph)))
@@ -30,11 +39,17 @@
   (dolist (name '("COMMON-LISP" "CL"))
     (assert (handler-case (progn (target-symbol w name "MISSING-CL-NAME" t) nil)
               (error () t)))
+    (assert (handler-case
+                (progn (materialize-literal w (vector (list :symbol name "MISSING-CL-NAME"))) nil)
+              (error () t)))
     (assert (null (find-symbol "MISSING-CL-NAME" (lookup-package w name)))))
   ;; An existing host keyword must become visible to this world.
   (let ((key :lookup-hit-probe))
     (remhash (symbol-name key) (world-keywords w))
     (assert (eq key (target-symbol w "KEYWORD" (symbol-name key))))
+    (assert (eq key (gethash (symbol-name key) (world-keywords w))))
+    (remhash (symbol-name key) (world-keywords w))
+    (assert (eq key (materialize-literal w (vector (list :symbol "KEYWORD" (symbol-name key))))))
     (assert (eq key (gethash (symbol-name key) (world-keywords w))))))
 
 (let ((w (make-world)) (other (make-world)))

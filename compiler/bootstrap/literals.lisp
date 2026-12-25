@@ -282,7 +282,7 @@ fresh pairs and vectors. Otherwise CONSUME transfers the edge shells too."
                           (or (cdr b) (setf (cdr b) (materialize-keyword w a)))
                           (materialize-keyword w a))
                       #-egcl (materialize-keyword w a))
-                     (:symbol (if a (target-symbol w a b t) (make-symbol b)))
+                     (:symbol (if a (target-symbol w a b :literal) (make-symbol b)))
                      (:package (lookup-package w a))
                      (:cons (cons a b))
                      (:vector (if consume a (copy-seq a)))
