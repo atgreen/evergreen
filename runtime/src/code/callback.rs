@@ -25,6 +25,9 @@
 //! operation 16 answers NIL. Callbacks entered on a thread with no foreign
 //! call in progress (a thread C created, or a call deferred while other
 //! Lisp threads run) fail the same way, without entering Lisp.
+// Entry stubs exist on x86-64 Linux and Windows only. Elsewhere the
+// table, dispatcher and stub pages are never used.
+#![cfg_attr(not(all(any(target_os = "linux", windows), target_arch = "x86_64")), allow(dead_code))]
 use super::Execution;
 use std::cell::{Cell, RefCell};
 use std::sync::Mutex;
