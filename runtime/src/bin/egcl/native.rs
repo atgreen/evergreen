@@ -1052,11 +1052,13 @@ fn execute(
     let mode = env::var("EGCL_AUTO_T2").ok();
     let background = application.as_ref().is_some_and(|app| app.repl)
         && matches!(mode.as_deref(), Some("background" | "adaptive"));
-    // SAFETY: only the application invokes bridges. Process environment
-    // mutation is disabled with explicit background profiling. The
-    // ordinary REPL registers a worker shutdown guard before spawning.
+    // SAFETY: process environment mutation is disabled with explicit
+    // background profiling. The ordinary REPL registers a worker shutdown
+    // guard before spawning, and loading a foreign library refuses later
+    // writes because its threads may read the environment.
     if !worker {
-        if !unsafe { w.configure_bridges() } && !background {
+        w.enable_native_libraries();
+        if !background {
             unsafe { w.enable_environment_writes() };
         }
         w.enable_directory_changes();
