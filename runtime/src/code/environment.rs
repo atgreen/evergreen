@@ -61,7 +61,7 @@ impl Window {
 
     /// Where a saved image's footer ends: the end of the file, or on
     /// macOS the end of the string table, which the code signature follows.
-    fn payload_end(file: &mut std::fs::File) -> std::io::Result<u64> {
+    pub fn payload_end(file: &mut std::fs::File) -> std::io::Result<u64> {
         let length = file.metadata()?.len();
         #[cfg(target_os = "macos")]
         {
@@ -100,6 +100,17 @@ impl Window {
             let len = Self::application_offset(&mut file)
                 .ok()?
                 .unwrap_or(file.metadata().ok()?.len());
+            // A saved macOS executable carries the runtime unsigned and
+            // re-signed, so both hash the runtime as it is before signing.
+            #[cfg(target_os = "macos")]
+            {
+                file.rewind().ok()?;
+                let mut binary = Vec::new();
+                file.take(len).read_to_end(&mut binary).ok()?;
+                let _ = crate::macho::unsigned_base(&mut binary);
+                hash.write(&binary);
+            }
+            #[cfg(not(target_os = "macos"))]
             if let Some(binary) = Self::executable_bytes() {
                 hash.write(binary.as_ref().get(..usize::try_from(len).ok()?)?);
             } else {

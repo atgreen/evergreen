@@ -1574,10 +1574,12 @@ fn load(mut file: File, offset: u64, repl: bool, worker: Option<Worker>) -> Comp
     // files still use a private copy for verification and linking.
     let executable = (offset != 0).then(Window::executable_bytes).flatten();
     let read = (|| -> io::Result<_> {
-        let end = file
-            .metadata()?
-            .len()
-            .saturating_sub(if offset == 0 { 0 } else { 16 });
+        // An embedded image ends at its footer, which a macOS signature follows.
+        let end = if offset == 0 {
+            file.metadata()?.len()
+        } else {
+            Window::payload_end(&mut file)?.saturating_sub(16)
+        };
         file.seek(SeekFrom::Start(offset))?;
         let mut header = [0; 40];
         file.read_exact(&mut header)?;
