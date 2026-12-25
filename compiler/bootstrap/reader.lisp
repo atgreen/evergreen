@@ -332,7 +332,8 @@
     (cond ((null values) +skip+) (*suppress* nil) (t (car values)))))
 
 (defun read-target (w stream &optional (eof-error-p t) eof-value consume-space suppress recursive)
-  (let ((*labels* (make-hash-table)) (*suppress* suppress)
+  ;; Most forms have no circularity labels. Allocate on the first #n=.
+  (let ((*labels* nil) (*suppress* suppress)
         (*depth* (if (and recursive (boundp '*depth*)) *depth* 0))
         (*feature-expression* nil) (boundary nil))
     (labels
@@ -347,8 +348,13 @@
                          ((eq x +dot+) (error 'reader-error :stream stream)) (t x))))
          (sequence-form (&optional vectorp)
            (when *reading-line* (incf *reading-line*))
-           (prog1 (sequence-items vectorp)
-             (when *reading-line* (decf *reading-line*))))
+           ;; The closing delimiter always follows the last element.
+           ;; No inner token can end at the outer whitespace boundary.
+           (let ((outer consume-space))
+             (setf consume-space nil)
+             (prog1 (sequence-items vectorp)
+               (setf consume-space outer boundary nil)
+               (when *reading-line* (decf *reading-line*)))))
          (sequence-items (vectorp)
            (loop with elements = nil for c = (next-char w stream)
                  do (cond ((null c) (incomplete-input stream "Unclosed list"))
@@ -485,12 +491,13 @@
                           (funcall 'make-array (nreverse dimensions)
                                    :initial-contents contents))))))
                (#\= (cond (*suppress* +skip+)
-                          (t (when (nth-value 1 (gethash n *labels*))
+                          (t (unless *labels* (setf *labels* (make-hash-table)))
+                             (when (nth-value 1 (gethash n *labels*))
                                (error "Duplicate label ~D" n))
                              (setf (gethash n *labels*) (make-link :number n))
                              (setf (gethash n *labels*) (required)))))
                (#\# (unless *suppress*
-                      (multiple-value-bind (v found) (gethash n *labels*)
+                      (multiple-value-bind (v found) (and *labels* (gethash n *labels*))
                         (unless found (error "Undefined label ~D" n)) v)))
                (otherwise (error 'reader-error :stream stream)))))
          (item ()
@@ -556,7 +563,7 @@
                                 (whitespace (reader-syntax w (peek-char nil stream nil))))
                        (read-char stream))
                      (unless suppress
-                       (if (zerop (hash-table-count *labels*)) x
+                       (if (null *labels*) x
                            (resolve x (make-hash-table))))))))))
 
 (defun skip-repl-tail (w stream depth)

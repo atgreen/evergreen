@@ -64,10 +64,10 @@
             (return ch))))))
 
 (defun %file-position (stream &optional position)
-  (when (%gray-stream-p stream)
-    (return-from %file-position
-      (if position (%gray :file-position stream position) (%gray :file-position stream))))
   (unless (%input-p stream)
+    (when (%gray-stream-p stream)
+      (return-from %file-position
+        (if position (%gray :file-position stream position) (%gray :file-position stream))))
     (case (type-of stream)
       (broadcast-stream
        (let ((last (car (last (broadcast-stream-streams stream)))))
