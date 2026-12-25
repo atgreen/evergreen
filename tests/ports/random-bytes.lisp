@@ -33,6 +33,11 @@
        ;; 64 bytes all equal to 7 after a fill has probability 2^-512.
        (let ((v (octets 70))) (egcl-ext:fill-random-bytes v :start 3 :end 67) (every (lambda (b) (= b 7)) (subseq v 3 67)))
        nil)
+(check "adjustable vector"
+       (let ((v (make-array 40 :element-type '(unsigned-byte 8) :initial-element 7 :adjustable t)))
+         (egcl-ext:fill-random-bytes v :start 4 :end 36)
+         (list (subseq v 0 4) (subseq v 36) (every (lambda (b) (= b 7)) (subseq v 4 36))))
+       (list (octets 4) (octets 4) nil))
 (check "bad end" (egcl-ext:fill-random-bytes (octets 3) :start 2 :end 5) :error)
 (check "start past end" (egcl-ext:fill-random-bytes (octets 3) :start 2 :end 1) :error)
 (check "string" (egcl-ext:fill-random-bytes "abc") :error)

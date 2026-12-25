@@ -155,8 +155,55 @@ fn kernel(heap: &mut ConsSpace, args: &[usize]) -> Option<()> {
             keccak_f1600(&mut state);
             store(heap, regs, state)
         }
+        // Selector 9: fill an octet vector from START to END with OS
+        // random bytes.
+        [18, v, from, to] => {
+            let out = heap.objects.octet_slice_mut(v)?.get_mut(index(from)?..index(to)?)?;
+            os_random(out).then_some(())
+        }
         _ => None,
     }
+}
+
+/// Fill OUT from the operating system's cryptographic generator, as Rust's
+/// std seeds its hashers: getrandom on Linux and Android, ProcessPrng on
+/// Windows, /dev/urandom elsewhere. False if the OS gave none.
+fn os_random(out: &mut [u8]) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    {
+        let mut done = 0;
+        while done < out.len() {
+            let rest = &mut out[done..];
+            let n = unsafe { libc::getrandom(rest.as_mut_ptr().cast(), rest.len(), 0) };
+            if n > 0 {
+                done += n as usize;
+            } else if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
+                // A kernel without getrandom (before 3.17): the device.
+                return urandom(&mut out[done..]);
+            }
+        }
+        true
+    }
+    #[cfg(windows)]
+    {
+        // Always present on Windows 10 and later, and documented never to
+        // fail. mingw has no import library for it, as for std.
+        #[link(name = "bcryptprimitives", kind = "raw-dylib")]
+        unsafe extern "system" {
+            fn ProcessPrng(data: *mut u8, len: usize) -> i32;
+        }
+        unsafe { ProcessPrng(out.as_mut_ptr(), out.len()) != 0 }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
+    {
+        urandom(out)
+    }
+}
+
+#[cfg(not(windows))]
+fn urandom(out: &mut [u8]) -> bool {
+    use std::io::Read;
+    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(out)).is_ok()
 }
 
 pub(super) fn operation(exec: &mut Execution, heap: &mut ConsSpace, args: &[usize]) -> usize {
@@ -578,6 +625,14 @@ fn sha256_compress(h: &mut [u32; 8], chunk: &[u8; 64]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn os_random_fills_with_fresh_bytes() {
+        let (mut a, mut b) = ([0u8; 64], [0u8; 64]);
+        assert!(os_random(&mut a) && os_random(&mut b));
+        assert_ne!(a, [0; 64]);
+        assert_ne!(a, b);
+        assert!(os_random(&mut []));
+    }
     #[test]
     fn sha512_compress_matches_fips_180_4_abc() {
         let mut state: [u64; 8] = [
