@@ -252,8 +252,13 @@ mod tests {
             ("wuntraced", libc::WUNTRACED), ("sigstop", libc::SIGSTOP),
             ("sigcont", libc::SIGCONT), ("sigterm", libc::SIGTERM), ("sigkill", libc::SIGKILL),
         ] {
-            let spelled = if value == 0x20 { "#x20".to_string() } else { value.to_string() };
-            assert!(lisp.contains(&format!("(defvar {name} {spelled})")), "{name} = {value}");
+            let spelled = if matches!(value, 0x20 | 0x1000) { format!("#x{value:x}") } else { value.to_string() };
+            let line = lisp.lines().find(|l| l.starts_with(&format!("(defvar {name} "))).unwrap();
+            let branch = if cfg!(target_os = "macos") { "#+darwin" } else { "#-darwin" };
+            assert!(
+                line == format!("(defvar {name} {spelled})") || line.contains(&format!("{branch} {spelled}")),
+                "{name} = {value}: {line}"
+            );
         }
     }
 }

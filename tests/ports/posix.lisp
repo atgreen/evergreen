@@ -18,6 +18,8 @@
     (:arm64   '(172 160 (220 17 0 0 0 0) 94 (73 0 0 0 0 0)))
     (:ppc64le '(20 122 (2) 234 (29)))
     (:s390x   '(20 122 (2) 248 (29)))))
+;; macOS has no stable syscall numbers, so RAW-SYSCALL answers ENOSYS.
+(defvar *raw* (not (member :darwin *features*)))
 
 (defvar *failures* 0)
 (defmacro check (name form expected)
@@ -32,11 +34,13 @@
     (egcl-posix:syscall-error (e) (egcl-posix:syscall-errno e))))
 
 (check "strerror" (egcl-posix:strerror 2) "No such file or directory")
-(check "getpid" (= (egcl-posix:getpid) (egcl-posix:raw-syscall (first *syscalls*))) t)
+(check "getpid" (if *raw* (= (egcl-posix:getpid) (egcl-posix:raw-syscall (first *syscalls*))) (plusp (egcl-posix:getpid))) t)
 (check "getppid" (plusp (egcl-posix:getppid)) t)
 (check "pagesize" (zerop (mod (egcl-posix:getpagesize) 4096)) t)
 ;; uname(NULL) faults on all four targets, including those without open.
-(check "raw-syscall errno" (multiple-value-list (egcl-posix:raw-syscall (second *syscalls*) 0)) '(-1 14))
+(if *raw*
+    (check "raw-syscall errno" (multiple-value-list (egcl-posix:raw-syscall (second *syscalls*) 0)) '(-1 14))
+    (check "raw-syscall ENOSYS" (multiple-value-list (egcl-posix:raw-syscall 20)) '(-1 78)))
 (check "open ENOENT" (errno-of (lambda () (egcl-posix:open "/nonexistent/x" egcl-posix:o-rdonly))) 2)
 (check "close EBADF" (errno-of (lambda () (egcl-posix:close 99999))) 9)
 (check "kill ESRCH" (errno-of (lambda () (egcl-posix:kill 999999 0))) 3)
@@ -74,6 +78,7 @@
       (egcl-posix:raw-syscall (fourth *syscalls*) 0))
     pid))
 
+(when *raw*
 (check "waitpid exit"
        (let ((pid (spawn (fourth *syscalls*) 7)))
          (multiple-value-bind (r status) (egcl-posix:waitpid pid 0)
@@ -87,7 +92,7 @@
                (multiple-value-bind (r status) (egcl-posix:waitpid pid 0)
                  (list (= r pid) (egcl-posix:wifsignaled status)
                        (= (egcl-posix:wtermsig status) egcl-posix:sigterm)))))
-       '(0 0 (t t t)))
+       '(0 0 (t t t))))
 
 ;; Each thread sees its own call's errno, including from OPEN, which is
 ;; deferred to the thread's next park while other threads run.
