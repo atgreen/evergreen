@@ -12,6 +12,7 @@ on:
       - .github/workflows/windows.yml
       - packaging/windows/**
       - tests/windows/**
+      - tests/sockets/**
       - runtime/**
       - compiler/**
       - abi/**
@@ -75,6 +76,11 @@ jobs:
       - name: Save the standalone executable and package it
         shell: bash
         run: bash packaging/windows/package.sh
+      - name: Exercise sockets over loopback
+        shell: pwsh
+        run: |
+          $env:EGCL = (Resolve-Path build/windows/egcl.exe).Path
+          python tests/sockets/sockets.py
       - name: Install, run Lisp, save an application and uninstall
         shell: pwsh
         run: ./tests/windows/check.ps1

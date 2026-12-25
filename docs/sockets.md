@@ -86,9 +86,33 @@ each with the poller and is woken by whichever becomes ready first,
 instead of polling them in turn. Buffered input, end of file and a
 closed socket count as ready.
 
-Other targets have no poller, so fibers there wait as threads do.
-`tests/sockets/fibers.py` and `tests/sockets/fiber-races.py` check
-these paths.
+Other targets, Windows among them, have no poller yet, so fibers there
+wait as threads do. `tests/sockets/fibers.py` and
+`tests/sockets/fiber-races.py` check these paths.
+
+### Windows
+
+The same interface runs on Winsock 2. The system calls are in
+`runtime/src/code/sockets/windows.rs`, and the Linux ones in
+`sockets/unix.rs`. Winsock has no per-call `MSG_DONTWAIT`, and a socket's
+mode is shared by every thread using it, so Windows sockets stay
+nonblocking. A blocking read, write, accept or datagram receive tries the
+call, then waits for readiness with `WSAPoll` in 20 ms slices, up to the
+socket's own timeout. A close ends the wait, which shutting the socket
+down does not reliably do there. Differences from Linux:
+
+- errno values are Winsock's (`WSAECONNREFUSED` is 10061). The error
+  kinds below are the same.
+- `reuse-address` is ignored. Windows already rebinds a port with lingering
+  connections, and its `SO_REUSEADDR` would let another socket take over
+  the port.
+- A new IPv6 socket accepts IPv4-mapped addresses, as on Linux, unless
+  `:ipv6-only` asks otherwise.
+- A datagram longer than the buffer fills it and the rest is dropped, and
+  a connected datagram socket that learns of an ICMP port unreachable
+  fails with kind `:connection-refused`, both as on Linux.
+- There are no pipes to child processes: `RUN-PROGRAM` does not support
+  Windows ([processes.md](processes.md)).
 
 ## EGCL-SOCKETS
 

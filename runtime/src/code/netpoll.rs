@@ -198,7 +198,7 @@ mod imp {
 
     pub(in super::super) fn register(
         _direction: usize,
-        _fd: i32,
+        _fd: super::super::sockets::Handle,
         _team: usize,
         _id: usize,
         _socket: Arc<dyn Send + Sync>,
@@ -206,7 +206,7 @@ mod imp {
         Err(38) // ENOSYS: the caller waits as a thread does.
     }
 
-    pub(in super::super) fn deregister(_direction: usize, _fd: i32, _id: usize) {}
+    pub(in super::super) fn deregister(_direction: usize, _fd: super::super::sockets::Handle, _id: usize) {}
 
     pub(in super::super) fn registered() -> usize {
         0

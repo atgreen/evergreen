@@ -278,7 +278,6 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
             exec.nil
         });
     }
-    #[cfg(unix)]
     if mode == 36 {
         return unsafe { super::sockets::operation(exec, args, None) };
     }

@@ -102,12 +102,13 @@ CHECKS = r"""
 (check (handler-case (read-byte *client*) (stream-error () :closed)) :closed)
 
 ;; OS failures carry their errno.
-(check (errno-of (lambda () (egcl::%socket-listen "127.0.0.1" *port* 5 nil))) 98)
+;; Winsock numbers its errors from 10000.
+(check (errno-of (lambda () (egcl::%socket-listen "127.0.0.1" *port* 5 nil))) #+windows 10048 #-windows 98)
 (egcl::%socket-close *listener*)
 (check (egcl::%socket-local-port *listener*) nil)
 (check (egcl::%socket-listener-local-name *listener*) nil)
-(check (errno-of (lambda () (egcl::%socket-connect "127.0.0.1" *port*))) 111)
-(check (errno-of (lambda () (egcl::%socket-accept *listener*))) 9)
+(check (errno-of (lambda () (egcl::%socket-connect "127.0.0.1" *port*))) #+windows 10061 #-windows 111)
+(check (errno-of (lambda () (egcl::%socket-accept *listener*))) #+windows 10009 #-windows 9)
 (check (let ((e (handler-case (egcl::%socket-connect "127.0.0.1" *port*) (error (e) e))))
          (list (typep e 'file-error) (and (search "refused" (princ-to-string e)) t)))
        '(t t))
@@ -244,6 +245,8 @@ CHECKS = r"""
 (egcl-sockets:socket-close *u1*)
 (egcl-sockets:udp-send *u4* (octets 1))
 (sleep 0.1)
+;; A refusal that never arrives (wine drops it) fails instead of hanging.
+(setf (egcl-sockets:socket-option *u4* :receive-timeout) 2)
 (check (kind-of (lambda () (egcl-sockets:udp-receive *u4* (make-array 4 :element-type '(unsigned-byte 8)))))
        :connection-refused)
 (egcl-sockets:socket-close *u4*)
@@ -267,12 +270,18 @@ CHECKS = r"""
 
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
-    (work / "test.lisp").write_text(CHECKS + '\n(format t "done~%")\n')
+    (work / "test.lisp").write_text(CHECKS + '\n(format t "done~%")\n', encoding="utf-8")
     env = dict(PATH="/nonexistent", HOME=str(work))
     if "QEMU_LD_PREFIX" in os.environ:
         env["QEMU_LD_PREFIX"] = os.environ["QEMU_LD_PREFIX"]
+    if os.name == "nt":
+        # Winsock does not start without it (WSAEPROVIDERFAILEDINIT).
+        env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+        # The Windows homes, isolated as HOME is: ASDF's cache needs one.
+        for name in ("USERPROFILE", "LOCALAPPDATA", "APPDATA"):
+            env[name] = str(work)
     proc = subprocess.run([egcl, "--noinform", "--no-userinit"], input='(load "test.lisp")\n',
-                          text=True, cwd=work, env=env, capture_output=True, timeout=300)
+                          text=True, encoding="utf-8", cwd=work, env=env, capture_output=True, timeout=300)
     lines = proc.stdout.splitlines()
     failures = [line for line in lines if not line.startswith("ok ")]
     for line in failures[:-2]:

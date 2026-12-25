@@ -126,9 +126,15 @@ use super::{ConsSpace, Execution, PackedString, allocation_result};
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+/// The system calls, which differ between Unix and Windows.
+#[cfg_attr(unix, path = "sockets/unix.rs")]
+#[cfg_attr(windows, path = "sockets/windows.rs")]
+mod sys;
+pub(super) use sys::Handle;
+use sys::{AF_INET, AF_INET6, OPTIONS, Raw, SOCK_DGRAM, SOCK_STREAM};
 
 /// A host that did not resolve carries no errno.
 const UNRESOLVED: isize = -65536;
@@ -151,34 +157,7 @@ const PARKED: isize = -65543;
 /// The longest a blocking wait goes without checking for interrupts.
 const INTERRUPT_SLICE_MS: i32 = 20;
 /// A handle that is closed, unknown or of the wrong kind.
-const CLOSED: usize = (-9isize as usize) << 1; // EBADF
-
-#[repr(C)]
-struct PollFd {
-    fd: i32,
-    events: i16,
-    revents: i16,
-}
-
-unsafe extern "C" {
-    fn socket(domain: i32, kind: i32, protocol: i32) -> i32;
-    fn setsockopt(fd: i32, level: i32, name: i32, value: *const u8, len: u32) -> i32;
-    fn bind(fd: i32, address: *const u8, len: u32) -> i32;
-    fn listen(fd: i32, backlog: i32) -> i32;
-    fn shutdown(fd: i32, how: i32) -> i32;
-    fn poll(fds: *mut PollFd, count: std::ffi::c_ulong, timeout: i32) -> i32;
-}
-
-// Linux values, shared by every EGCL target architecture.
-const AF_INET: u16 = 2;
-const AF_INET6: u16 = 10;
-const SOCK_STREAM: i32 = 1;
-const SOCK_NONBLOCK: i32 = 0o4000;
-const SOCK_CLOEXEC: i32 = 0o2000000;
-const SOL_SOCKET: i32 = 1;
-const SO_REUSEADDR: i32 = 2;
-const SHUT_RDWR: i32 = 2;
-const POLLIN: i16 = 1;
+const CLOSED: usize = (-(sys::EBADF as isize) as usize) << 1;
 
 enum Socket {
     Listener(TcpListener),
@@ -187,22 +166,25 @@ enum Socket {
     Datagram(UdpSocket, bool),
     /// One end of a pipe to a child process (process.rs). Reads, writes,
     /// waits, close and the descriptor work as for a connection.
+    #[cfg(unix)]
     Pipe(std::fs::File),
 }
 
 impl Socket {
-    fn fd(&self) -> RawFd {
+    fn handle(&self) -> Handle {
         match self {
-            Self::Listener(l) => l.as_raw_fd(),
-            Self::Connection(c) => c.as_raw_fd(),
-            Self::Datagram(d, _) => d.as_raw_fd(),
-            Self::Pipe(p) => p.as_raw_fd(),
+            Self::Listener(l) => l.handle(),
+            Self::Connection(c) => c.handle(),
+            Self::Datagram(d, _) => d.handle(),
+            #[cfg(unix)]
+            Self::Pipe(p) => p.handle(),
         }
     }
 }
 
 /// Register the parent's end of a pipe, as a handle operations 3, 4, 5,
 /// 7 and 11 accept.
+#[cfg(unix)]
 pub(super) fn register_pipe(pipe: std::fs::File) -> usize {
     register(Socket::Pipe(pipe))
 }
@@ -277,62 +259,13 @@ unsafe fn resolve_parked(
 /// The host name of IP, as operation 19 answers it.
 fn reverse(ip: IpAddr) -> Result<String, usize> {
     let (raw, len) = sockaddr(SocketAddr::new(ip, 0));
-    let mut name = [0u8; 1025];
-    let code = unsafe {
-        libc::getnameinfo(
-            raw.as_ptr().cast(),
-            len,
-            name.as_mut_ptr().cast(),
-            name.len() as _,
-            std::ptr::null_mut(),
-            0,
-            libc::NI_NAMEREQD,
-        )
-    };
-    if code != 0 {
-        return Err(lookup_failure(code));
-    }
-    let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
-    Ok(String::from_utf8_lossy(&name[..end]).into_owned())
+    sys::name_of(&raw, len)
 }
 
 /// Resolved addresses by lookup ticket (operations 24-29).
 fn lookups() -> MutexGuard<'static, HashMap<u64, Vec<SocketAddr>>> {
     static LOOKUPS: OnceLock<Mutex<HashMap<u64, Vec<SocketAddr>>>> = OnceLock::new();
     LOOKUPS.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// Operation 23 on a pipe, which has no per-call nonblocking flag: test
-/// readiness without waiting, then read, or write at most PIPE_BUF octets,
-/// which POSIX completes without blocking once the pipe is writable.
-fn pipe_transfer(fd: RawFd, bytes: &mut [u8], start: usize, write: bool) -> usize {
-    let mut ready = PollFd { fd, events: if write { libc::POLLOUT } else { POLLIN }, revents: 0 };
-    loop {
-        match unsafe { poll(&mut ready, 1, 0) } {
-            0 => return (WOULD_BLOCK as usize) << 1,
-            n if n > 0 => break,
-            _ if std::io::Error::last_os_error().kind() == ErrorKind::Interrupted => {}
-            _ => return os_failure(),
-        }
-    }
-    loop {
-        let n = unsafe {
-            if write {
-                libc::write(fd, bytes.as_ptr().cast(), bytes.len().min(libc::PIPE_BUF))
-            } else {
-                libc::read(fd, bytes.as_mut_ptr().cast(), bytes.len())
-            }
-        };
-        if n >= 0 {
-            return (start + n as usize) << 1;
-        }
-        let e = std::io::Error::last_os_error();
-        match e.kind() {
-            ErrorKind::Interrupted => {}
-            ErrorKind::WouldBlock => return (WOULD_BLOCK as usize) << 1,
-            _ => return failure(&e),
-        }
-    }
 }
 
 /// Fill OUT with 17-octet records, an address length (4 or 16) and the
@@ -354,32 +287,24 @@ fn address_records(addresses: &[SocketAddr], out: &mut [u8]) -> usize {
 /// Start a nonblocking connect to ADDRESS. The stream stays nonblocking
 /// until `finish_connect` sees it connected.
 fn start_connect(address: SocketAddr) -> Result<TcpStream, usize> {
-    let domain = if address.is_ipv4() { AF_INET } else { AF_INET6 };
-    let fd = unsafe { socket(i32::from(domain), SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0) };
-    if fd < 0 {
-        return Err(os_failure());
-    }
-    // SAFETY: a fresh descriptor this stream now owns.
-    let stream = unsafe { TcpStream::from_raw_fd(fd) };
+    let handle = sys::new_socket(address.is_ipv6(), SOCK_STREAM, true)?;
+    // SAFETY: a fresh socket this stream now owns.
+    let stream: TcpStream = unsafe { sys::adopt(handle) };
     let (raw, len) = sockaddr(address);
-    if unsafe { libc::connect(fd, raw.as_ptr().cast(), len) } == 0 {
+    if sys::connect_to(handle, &raw, len)? && !sys::NONBLOCKING {
         stream.set_nonblocking(false).map_err(|e| failure(&e))?;
-        return Ok(stream);
     }
-    match std::io::Error::last_os_error().raw_os_error() {
-        Some(libc::EINPROGRESS | libc::EINTR) => Ok(stream),
-        _ => Err(os_failure()),
-    }
+    Ok(stream)
 }
 
-/// T once STREAM's connect has completed, after making it blocking again,
-/// WOULD_BLOCK while it is in progress, or the connect's failure.
+/// T once STREAM's connect has completed, after making it blocking again
+/// (on Unix), false while it is in progress, or the connect's failure.
 fn finish_connect(stream: &TcpStream) -> Result<bool, usize> {
-    let mut fd = PollFd { fd: stream.as_raw_fd(), events: libc::POLLOUT, revents: 0 };
-    if unsafe { poll(&mut fd, 1, 0) } == 0 {
+    if !sys::ready(stream.handle(), true, 0)? {
         return Ok(false);
     }
     match stream.take_error() {
+        Ok(None) if sys::NONBLOCKING => Ok(true),
         Ok(None) => stream.set_nonblocking(false).map(|()| true).map_err(|e| failure(&e)),
         Ok(Some(e)) | Err(e) => Err(failure(&e)),
     }
@@ -402,7 +327,7 @@ fn register(socket: Socket) -> usize {
 }
 
 /// Remove a pipe from the table and return it, for tests.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) fn take_pipe(handle: usize) -> Option<std::fs::File> {
     let socket = table().open.remove(&(handle >> 1))?;
     match Arc::try_unwrap(socket) {
@@ -426,8 +351,76 @@ fn failure(e: &std::io::Error) -> usize {
     (code as usize) << 1
 }
 
-fn os_failure() -> usize {
-    failure(&std::io::Error::last_os_error())
+/// Whether HANDLE (tagged) is still in the table.
+fn is_open(handle: usize) -> bool {
+    table().open.contains_key(&(handle >> 1))
+}
+
+/// Wait until the socket ID (its tagged handle) is ready to read or write,
+/// for at most TIMEOUT. Wait in short slices, so closing ID ends the wait
+/// with [`CLOSED`]; [`TIMED_OUT`] when TIMEOUT passes.
+fn wait(id: usize, handle: Handle, write: bool, timeout: Option<Duration>) -> Result<(), usize> {
+    let deadline = timeout.map(|t| Instant::now() + t);
+    loop {
+        if !is_open(id) {
+            return Err(CLOSED);
+        }
+        let slice = match deadline {
+            None => INTERRUPT_SLICE_MS,
+            Some(d) => match d.saturating_duration_since(Instant::now()) {
+                left if left.is_zero() => return Err((TIMED_OUT as usize) << 1),
+                left => i32::try_from(left.as_millis()).unwrap_or(i32::MAX).clamp(1, INTERRUPT_SLICE_MS),
+            },
+        };
+        if sys::ready(handle, write, slice)? {
+            return Ok(());
+        }
+    }
+}
+
+/// Make ATTEMPT, a call on the socket ID, until it neither is interrupted
+/// nor would block. A blocking socket (Unix) would block only once its
+/// timeout expires, which fails with [`TIMED_OUT`]. A nonblocking one
+/// (Windows) waits for readiness first, for at most the socket's TIMEOUT.
+fn blocking<T>(
+    id: usize,
+    handle: Handle,
+    write: bool,
+    timeout: impl Fn() -> Option<Duration>,
+    mut attempt: impl FnMut() -> std::io::Result<T>,
+) -> Result<T, usize> {
+    loop {
+        match attempt() {
+            Ok(v) => return Ok(v),
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) if sys::NONBLOCKING && e.kind() == ErrorKind::WouldBlock => {
+                wait(id, handle, write, timeout())?;
+            }
+            Err(e) => return Err(failure(&e)),
+        }
+    }
+}
+
+/// Read into, or write all of, BYTES on the stream S of socket ID. Answer
+/// the count, 0 at end of file.
+fn transfer<S>(id: usize, s: &S, write: bool, bytes: &mut [u8], timeout: impl Fn(bool) -> Option<Duration>) -> Result<usize, usize>
+where
+    S: Raw,
+    for<'a> &'a S: Read + Write,
+{
+    let handle = s.handle();
+    if !write {
+        return blocking(id, handle, false, || timeout(false), || { let mut s = s; s.read(bytes) });
+    }
+    let mut done = 0;
+    while done < bytes.len() {
+        let rest = &bytes[done..];
+        match blocking(id, handle, true, || timeout(true), || { let mut s = s; s.write(rest) })? {
+            0 => return Err(failure(&ErrorKind::WriteZero.into())),
+            n => done += n,
+        }
+    }
+    Ok(done)
 }
 
 fn milliseconds(exec: &Execution, v: usize) -> Option<Option<Duration>> {
@@ -462,38 +455,23 @@ fn sockaddr(address: SocketAddr) -> ([u8; 28], u32) {
     (raw, len)
 }
 
-/// The socket address in a sockaddr from getaddrinfo, or None for
-/// another family.
-unsafe fn socket_address(raw: *const libc::sockaddr) -> Option<SocketAddr> {
-    match i32::from(unsafe { (*raw).sa_family }) {
-        libc::AF_INET => {
-            let a = unsafe { &*raw.cast::<libc::sockaddr_in>() };
-            let ip = Ipv4Addr::from(u32::from_be(a.sin_addr.s_addr));
-            Some(SocketAddr::new(IpAddr::V4(ip), u16::from_be(a.sin_port)))
+/// The socket address in the sockaddr at RAW (as `sockaddr` lays it
+/// out), or None for another family.
+unsafe fn socket_address(raw: *const u8) -> Option<SocketAddr> {
+    let bytes = |at: usize, n: usize| unsafe { std::slice::from_raw_parts(raw.add(at), n) };
+    let port = || u16::from_be_bytes([bytes(2, 2)[0], bytes(2, 2)[1]]);
+    let word = |at| u32::from_ne_bytes(<[u8; 4]>::try_from(bytes(at, 4)).unwrap_or_default());
+    match u16::from_ne_bytes([bytes(0, 2)[0], bytes(0, 2)[1]]) {
+        AF_INET => {
+            let ip = <[u8; 4]>::try_from(bytes(4, 4)).ok()?;
+            Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::from(ip)), port()))
         }
-        libc::AF_INET6 => {
-            let a = unsafe { &*raw.cast::<libc::sockaddr_in6>() };
-            Some(SocketAddr::V6(std::net::SocketAddrV6::new(
-                Ipv6Addr::from(a.sin6_addr.s6_addr),
-                u16::from_be(a.sin6_port),
-                a.sin6_flowinfo,
-                a.sin6_scope_id,
-            )))
+        AF_INET6 => {
+            let ip = <[u8; 16]>::try_from(bytes(8, 16)).ok()?;
+            Some(SocketAddr::V6(std::net::SocketAddrV6::new(Ipv6Addr::from(ip), port(), word(4), word(24))))
         }
         _ => None,
     }
-}
-
-/// The failure code for a getaddrinfo or getnameinfo result.
-fn lookup_failure(code: i32) -> usize {
-    let code = match code {
-        libc::EAI_AGAIN => NAME_TRY_AGAIN,
-        libc::EAI_FAIL => NAME_NO_RECOVERY,
-        libc::EAI_SYSTEM => return os_failure(),
-        libc::EAI_MEMORY => -(libc::ENOMEM as isize),
-        _ => UNRESOLVED,
-    };
-    (code as usize) << 1
 }
 
 /// The addresses of HOST for sockets of KIND, in resolver order. Unlike
@@ -502,26 +480,13 @@ fn resolve(host: &str, port: u16, kind: i32) -> Result<Vec<SocketAddr>, usize> {
     let Ok(name) = std::ffi::CString::new(host) else {
         return Err((UNRESOLVED as usize) << 1);
     };
-    let mut hints: libc::addrinfo = unsafe { std::mem::zeroed() };
-    hints.ai_socktype = kind;
-    let mut list: *mut libc::addrinfo = std::ptr::null_mut();
-    let code = unsafe { libc::getaddrinfo(name.as_ptr(), std::ptr::null(), &hints, &mut list) };
-    if code != 0 {
-        return Err(lookup_failure(code));
-    }
     let mut addresses = Vec::new();
-    let mut entry = list;
-    while !entry.is_null() {
-        let info = unsafe { &*entry };
-        if let Some(mut address) = unsafe { socket_address(info.ai_addr) } {
-            address.set_port(port);
-            if !addresses.contains(&address) {
-                addresses.push(address);
-            }
+    for mut address in sys::lookup(&name, kind)? {
+        address.set_port(port);
+        if !addresses.contains(&address) {
+            addresses.push(address);
         }
-        entry = info.ai_next;
     }
-    unsafe { libc::freeaddrinfo(list) };
     if addresses.is_empty() {
         Err((UNRESOLVED as usize) << 1)
     } else {
@@ -534,7 +499,7 @@ fn resolve(host: &str, port: u16, kind: i32) -> Result<Vec<SocketAddr>, usize> {
 /// address, which the OS refuses when the socket is IPv6-only.
 #[cfg(test)]
 fn datagram_address(host: &str, port: u16, ipv6: bool) -> Result<SocketAddr, usize> {
-    pick_datagram(resolve(host, port, libc::SOCK_DGRAM)?, port, ipv6)
+    pick_datagram(resolve(host, port, SOCK_DGRAM)?, port, ipv6)
 }
 
 /// The address of ADDRESSES that a datagram socket of the given family
@@ -546,7 +511,7 @@ fn pick_datagram(addresses: Vec<SocketAddr>, port: u16, ipv6: bool) -> Result<So
             SocketAddr::V4(a) if ipv6 => {
                 Ok(SocketAddr::new(IpAddr::V6(a.ip().to_ipv6_mapped()), port))
             }
-            _ => Err((-(libc::EAFNOSUPPORT as isize) as usize) << 1),
+            _ => Err((-(sys::EAFNOSUPPORT as isize) as usize) << 1),
         },
     }
 }
@@ -555,6 +520,11 @@ fn pick_datagram(addresses: Vec<SocketAddr>, port: u16, ipv6: bool) -> Result<So
 /// backlog, so the listener is created here to honour both requests,
 /// and IPV6_V6ONLY when given. The listener does not block, so an accept
 /// can decline to wait; see [`accept`].
+///
+/// Windows already lets a listener bind a port whose old connections
+/// linger, which is what SO_REUSEADDR asks for on Unix; its own
+/// SO_REUSEADDR would let another socket take over the port, so REUSE is
+/// left unset there.
 fn listener(
     address: SocketAddr,
     backlog: i32,
@@ -562,99 +532,43 @@ fn listener(
     ipv6_only: Option<bool>,
 ) -> Result<TcpListener, usize> {
     let (raw, len) = sockaddr(address);
-    let domain = i32::from(if address.is_ipv4() { AF_INET } else { AF_INET6 });
-    let fd = unsafe { socket(domain, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0) };
-    if fd < 0 {
-        return Err(os_failure());
-    }
-    // The listener owns the descriptor from here, so every exit closes it.
-    let owned = unsafe { TcpListener::from_raw_fd(fd) };
-    let flag = i32::from(reuse).to_ne_bytes();
-    if unsafe { setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, flag.as_ptr(), 4) } != 0 {
-        return Err(os_failure());
+    let handle = sys::new_socket(address.is_ipv6(), SOCK_STREAM, true)?;
+    // The listener owns the socket from here, so every exit closes it.
+    let owned: TcpListener = unsafe { sys::adopt(handle) };
+    if cfg!(unix) {
+        sys::set_int(handle, OPTIONS[2], i32::from(reuse))?;
     }
     if let (Some(only), true) = (ipv6_only, address.is_ipv6()) {
-        set_int(fd, libc::IPPROTO_IPV6, libc::IPV6_V6ONLY, i32::from(only))?;
+        sys::set_int(handle, sys::IPV6_ONLY, i32::from(only))?;
     }
-    if unsafe { bind(fd, raw.as_ptr(), len) } != 0 || unsafe { listen(fd, backlog) } != 0 {
-        return Err(os_failure());
-    }
+    sys::bind_to(handle, &raw, len)?;
+    sys::listen_on(handle, backlog)?;
     Ok(owned)
 }
 
-/// Accept a connection on L. Without WAIT, answer None when none is
-/// pending. The listener does not block, so a waiting accept polls; a
-/// close shuts the listener down, which ends the poll.
-fn accept(l: &TcpListener, wait: bool) -> std::io::Result<Option<TcpStream>> {
+/// Accept a connection on L, the listener ID. Without WAIT, answer None
+/// when none is pending. The listener does not block, so a waiting accept
+/// waits for readiness, which closing ID ends.
+fn accept(id: usize, l: &TcpListener, wait: bool) -> Result<Option<TcpStream>, usize> {
     loop {
         match l.accept() {
             Ok((stream, _)) => {
-                stream.set_nonblocking(false)?;
+                stream.set_nonblocking(sys::NONBLOCKING).map_err(|e| failure(&e))?;
                 return Ok(Some(stream));
             }
             Err(e) if e.kind() == ErrorKind::Interrupted => {}
             Err(e) if e.kind() == ErrorKind::WouldBlock && !wait => return Ok(None),
-            Err(e) if e.kind() == ErrorKind::WouldBlock => {
-                let mut fd = PollFd {
-                    fd: l.as_raw_fd(),
-                    events: POLLIN,
-                    revents: 0,
-                };
-                if unsafe { poll(&mut fd, 1, -1) } < 0 {
-                    let e = std::io::Error::last_os_error();
-                    if e.kind() != ErrorKind::Interrupted {
-                        return Err(e);
-                    }
-                }
-            }
-            Err(e) => return Err(e),
+            Err(e) if e.kind() == ErrorKind::WouldBlock => self::wait(id, l.handle(), false, None)?,
+            Err(e) => return Err(failure(&e)),
         }
     }
 }
 
 /// An unbound UDP socket.
 fn datagram(ipv6: bool) -> Result<UdpSocket, usize> {
-    let domain = if ipv6 { AF_INET6 } else { AF_INET };
-    let fd = unsafe { socket(i32::from(domain), libc::SOCK_DGRAM | SOCK_CLOEXEC, 0) };
-    if fd < 0 {
-        return Err(os_failure());
-    }
-    Ok(unsafe { UdpSocket::from_raw_fd(fd) })
+    let handle = sys::new_socket(ipv6, SOCK_DGRAM, false)?;
+    Ok(unsafe { sys::adopt(handle) })
 }
-
-fn set_int(fd: RawFd, level: i32, name: i32, value: i32) -> Result<(), usize> {
-    let size = std::mem::size_of::<i32>() as libc::socklen_t;
-    let ptr = std::ptr::from_ref(&value).cast();
-    if unsafe { libc::setsockopt(fd, level, name, ptr, size) } == 0 {
-        Ok(())
-    } else {
-        Err(os_failure())
-    }
-}
-
-fn get_int(fd: RawFd, level: i32, name: i32) -> Result<i32, usize> {
-    let mut value: i32 = 0;
-    let mut size = std::mem::size_of::<i32>() as libc::socklen_t;
-    let ptr = std::ptr::from_mut(&mut value).cast();
-    if unsafe { libc::getsockopt(fd, level, name, ptr, &mut size) } == 0 {
-        Ok(value)
-    } else {
-        Err(os_failure())
-    }
-}
-
-/// The level and name of each operation 18 option code.
-const OPTIONS: [(i32, i32); 9] = [
-    (libc::IPPROTO_TCP, libc::TCP_NODELAY),
-    (libc::SOL_SOCKET, libc::SO_KEEPALIVE),
-    (libc::SOL_SOCKET, libc::SO_REUSEADDR),
-    (libc::SOL_SOCKET, libc::SO_BROADCAST),
-    (libc::SOL_SOCKET, libc::SO_RCVTIMEO),
-    (libc::SOL_SOCKET, libc::SO_SNDTIMEO),
-    (libc::SOL_SOCKET, libc::SO_RCVBUF),
-    (libc::SOL_SOCKET, libc::SO_SNDBUF),
-    (libc::IPPROTO_IPV6, libc::IPV6_V6ONLY),
-];
 
 /// The value of a socket option, in the form operation 18 describes.
 #[derive(Debug, PartialEq)]
@@ -665,86 +579,42 @@ enum OptionValue {
 }
 
 /// Set the option with operation 18 CODE to NEW when given, then read it.
-fn socket_option(fd: RawFd, code: usize, new: Option<OptionValue>) -> Result<OptionValue, usize> {
-    let (level, name) = OPTIONS[code];
-    let timeval_size = std::mem::size_of::<libc::timeval>() as libc::socklen_t;
+fn socket_option(handle: Handle, code: usize, new: Option<OptionValue>) -> Result<OptionValue, usize> {
+    let option = OPTIONS[code];
     match new {
-        Some(OptionValue::Flag(on)) => set_int(fd, level, name, i32::from(on))?,
-        Some(OptionValue::Bytes(n)) => set_int(fd, level, name, n)?,
-        Some(OptionValue::Micros(us)) => {
-            let us = us.unwrap_or(0);
-            let tv = libc::timeval {
-                tv_sec: libc::time_t::try_from(us / 1_000_000)
-                    .map_err(|_| (-(libc::EDOM as isize) as usize) << 1)?,
-                tv_usec: (us % 1_000_000) as libc::suseconds_t,
-            };
-            let ptr = std::ptr::from_ref(&tv).cast();
-            if unsafe { libc::setsockopt(fd, level, name, ptr, timeval_size) } != 0 {
-                return Err(os_failure());
-            }
-        }
+        Some(OptionValue::Flag(on)) => sys::set_int(handle, option, i32::from(on))?,
+        Some(OptionValue::Bytes(n)) => sys::set_int(handle, option, n)?,
+        Some(OptionValue::Micros(us)) => sys::set_timeout(handle, option, us.unwrap_or(0))?,
         None => {}
     }
     Ok(match code {
         4 | 5 => {
-            let mut tv: libc::timeval = unsafe { std::mem::zeroed() };
-            let mut size = timeval_size;
-            let ptr = std::ptr::from_mut(&mut tv).cast();
-            if unsafe { libc::getsockopt(fd, level, name, ptr, &mut size) } != 0 {
-                return Err(os_failure());
-            }
-            let us = (tv.tv_sec as u64) * 1_000_000 + tv.tv_usec as u64;
+            let us = sys::get_timeout(handle, option)?;
             OptionValue::Micros((us > 0).then_some(us))
         }
-        6 | 7 => OptionValue::Bytes(get_int(fd, level, name)?),
-        _ => OptionValue::Flag(get_int(fd, level, name)? != 0),
+        6 | 7 => OptionValue::Bytes(sys::get_int(handle, option)?),
+        _ => OptionValue::Flag(sys::get_int(handle, option)? != 0),
     })
 }
 
 /// The index of ERRNO's keyword in +ERROR-KINDS+ (lisp/sockets.lisp).
 /// The order follows Miser's socket error kinds.
 fn error_kind(errno: i32) -> usize {
-    match errno {
-        libc::EINTR => 1,
-        libc::EBADF | libc::ENOTSOCK => 2,
-        libc::EPERM | libc::EACCES => 3,
-        libc::EINVAL => 4,
-        libc::ENOMEM => 5,
-        libc::ENOBUFS => 6,
-        libc::EPROTONOSUPPORT | libc::EPROTOTYPE | libc::ENOPROTOOPT => 7,
-        libc::EAFNOSUPPORT | libc::ESOCKTNOSUPPORT => 8,
-        libc::EOPNOTSUPP => 9,
-        libc::EADDRINUSE => 10,
-        libc::EADDRNOTAVAIL => 11,
-        libc::ENETDOWN => 12,
-        libc::ENETUNREACH => 13,
-        libc::ENETRESET => 14,
-        libc::ECONNABORTED | libc::EPIPE => 15,
-        libc::ECONNRESET => 16,
-        libc::ESHUTDOWN => 17,
-        libc::ETIMEDOUT => 18,
-        libc::EAGAIN => 19,
-        libc::ECONNREFUSED => 20,
-        libc::EHOSTDOWN => 21,
-        libc::EHOSTUNREACH => 22,
-        libc::ENOTCONN => 23,
-        libc::EINPROGRESS | libc::EALREADY => 24,
-        // Whatever std classifies that the table above does not.
-        _ => match std::io::Error::from_raw_os_error(errno).kind() {
-            ErrorKind::TimedOut => 18,
-            ErrorKind::ConnectionRefused => 20,
-            ErrorKind::ConnectionReset => 16,
-            ErrorKind::ConnectionAborted | ErrorKind::BrokenPipe => 15,
-            ErrorKind::AddrInUse => 10,
-            ErrorKind::AddrNotAvailable => 11,
-            ErrorKind::HostUnreachable => 22,
-            ErrorKind::NetworkUnreachable => 13,
-            ErrorKind::NetworkDown => 12,
-            ErrorKind::PermissionDenied => 3,
-            ErrorKind::OutOfMemory => 5,
-            _ => 0,
-        },
-    }
+    // Whatever std classifies that the target's table does not.
+    sys::error_kind(errno).unwrap_or_else(|| match std::io::Error::from_raw_os_error(errno).kind() {
+        ErrorKind::TimedOut => 18,
+        ErrorKind::ConnectionRefused => 20,
+        ErrorKind::ConnectionReset => 16,
+        ErrorKind::ConnectionAborted | ErrorKind::BrokenPipe => 15,
+        ErrorKind::AddrInUse => 10,
+        ErrorKind::AddrNotAvailable => 11,
+        ErrorKind::HostUnreachable => 22,
+        ErrorKind::NetworkUnreachable => 13,
+        ErrorKind::NetworkDown => 12,
+        ErrorKind::PermissionDenied => 3,
+        ErrorKind::OutOfMemory => 5,
+        _ => 0,
+    })
 }
 
 /// The Lisp heap as one socket operation sees it. While other threads run
@@ -852,7 +722,7 @@ pub(super) unsafe fn operation(
                     Some(t) => TcpStream::connect_timeout(&address, t),
                     None => TcpStream::connect(address),
                 };
-                match attempt {
+                match attempt.and_then(|s| s.set_nonblocking(sys::NONBLOCKING).map(|()| s)) {
                     Ok(stream) => return register(Socket::Connection(stream)),
                     Err(e) => last = failure(&e),
                 }
@@ -888,10 +758,10 @@ pub(super) unsafe fn operation(
         (Some(2), &[handle, ref wait @ ..]) if wait.len() <= 1 => {
             let wait = wait.first().is_none_or(|&w| w != exec.nil);
             match lookup(handle).as_deref() {
-                Some(Socket::Listener(l)) => match accept(l, wait) {
+                Some(Socket::Listener(l)) => match accept(handle, l, wait) {
                     Ok(Some(stream)) => register(Socket::Connection(stream)),
                     Ok(None) => exec.nil,
-                    Err(e) => failure(&e),
+                    Err(code) => code,
                 },
                 _ => CLOSED,
             }
@@ -905,7 +775,7 @@ pub(super) unsafe fn operation(
             };
             // Wake a thread blocked in accept or read on this socket. The
             // descriptor closes when its last reference drops.
-            unsafe { shutdown(socket.fd(), SHUT_RDWR) };
+            sys::shut(socket.handle());
             2
         }
         (Some(op @ (4 | 5)), &[handle, octets, start, end]) => {
@@ -923,24 +793,18 @@ pub(super) unsafe fn operation(
                 exec.pending = exec.type_error;
                 return 0;
             };
-            fn transfer(mut stream: impl Read + Write, op: isize, bytes: &mut [u8]) -> std::io::Result<usize> {
-                if op == 4 {
-                    stream.read(bytes)
-                } else {
-                    stream.write_all(bytes).map(|()| bytes.len())
-                }
-            }
-            loop {
-                let result = match &*socket {
-                    Socket::Connection(stream) => transfer(stream, op, bytes),
-                    Socket::Pipe(pipe) => transfer(pipe, op, bytes),
-                    Socket::Listener(_) | Socket::Datagram(..) => return CLOSED,
-                };
-                match result {
-                    Ok(n) => break (start as usize + n) << 1,
-                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                    Err(e) => break failure(&e),
-                }
+            let write = op == 5;
+            let result = match &*socket {
+                Socket::Connection(stream) => transfer(handle, stream, write, bytes, |write| {
+                    if write { stream.write_timeout() } else { stream.read_timeout() }.ok().flatten()
+                }),
+                #[cfg(unix)]
+                Socket::Pipe(pipe) => transfer(handle, pipe, write, bytes, |_| None),
+                Socket::Listener(_) | Socket::Datagram(..) => return CLOSED,
+            };
+            match result {
+                Ok(n) => (start as usize + n) << 1,
+                Err(code) => code,
             }
         }
         (Some(6), &[handle, ref rest @ ..]) if rest.len() <= 1 => {
@@ -989,7 +853,7 @@ pub(super) unsafe fn operation(
                 let timeout = match &*socket {
                     Socket::Connection(c) => c.read_timeout(),
                     Socket::Datagram(d, _) => d.read_timeout(),
-                    Socket::Listener(_) | Socket::Pipe(_) => Ok(None),
+                    _ => Ok(None),
                 };
                 timeout
                     .ok()
@@ -999,7 +863,7 @@ pub(super) unsafe fn operation(
                 timeout
             };
             let timeout = i32::try_from(timeout.max(-1)).unwrap_or(i32::MAX);
-            let fd = socket.fd();
+            let fd = socket.handle();
             drop(socket);
             // Poll returns the ready count or a failure code. Wait in
             // short slices so INTERRUPT-THREAD can wake the thread: a
@@ -1010,12 +874,7 @@ pub(super) unsafe fn operation(
                 // SAFETY: the execution outlives its own deferred job.
                 let interrupted =
                     unsafe { &*(interrupted as *const std::sync::atomic::AtomicBool) };
-                let mut fd = PollFd {
-                    fd,
-                    events: POLLIN,
-                    revents: 0,
-                };
-                let start = std::time::Instant::now();
+                let start = Instant::now();
                 loop {
                     let remaining = if timeout < 0 {
                         INTERRUPT_SLICE_MS
@@ -1023,17 +882,16 @@ pub(super) unsafe fn operation(
                         let spent = i32::try_from(start.elapsed().as_millis()).unwrap_or(i32::MAX);
                         (timeout - spent.min(timeout)).min(INTERRUPT_SLICE_MS)
                     };
-                    match unsafe { poll(&mut fd, 1, remaining) } {
-                        n if n > 0 => break Ok(true),
-                        0 if timeout >= 0 && remaining < INTERRUPT_SLICE_MS => break Ok(false),
-                        0 if interrupted.load(std::sync::atomic::Ordering::Acquire) => {
+                    // A close counts as ready: the operation then fails.
+                    match sys::ready(fd, false, remaining) {
+                        Ok(true) => break Ok(true),
+                        Ok(false) if !is_open(handle) => break Ok(true),
+                        Ok(false) if timeout >= 0 && remaining < INTERRUPT_SLICE_MS => break Ok(false),
+                        Ok(false) if interrupted.load(std::sync::atomic::Ordering::Acquire) => {
                             break Err((DEFERRED as usize) << 1);
                         }
-                        0 => continue,
-                        _ if std::io::Error::last_os_error().kind() == ErrorKind::Interrupted => {
-                            continue;
-                        }
-                        _ => break Err(os_failure()),
+                        Ok(false) => continue,
+                        Err(code) => break Err(code),
                     }
                 }
             };
@@ -1073,7 +931,7 @@ pub(super) unsafe fn operation(
                 exec.pending = exec.type_error;
                 return 0;
             };
-            let fd = socket.fd();
+            let fd = socket.handle();
             let Some((team, id)) = (unsafe { super::team::io_park(exec, delay) }) else {
                 return (CANNOT_PARK as usize) << 1;
             };
@@ -1098,7 +956,7 @@ pub(super) unsafe fn operation(
         }
         (Some(22), &[fd, direction]) => {
             let (Some(fd), Some(direction @ 0..=1)) = (
-                fixnum(fd).and_then(|f| i32::try_from(f).ok()),
+                fixnum(fd).and_then(|f| Handle::try_from(f).ok()),
                 fixnum(direction),
             ) else {
                 exec.pending = exec.type_error;
@@ -1111,11 +969,6 @@ pub(super) unsafe fn operation(
             let Some(socket) = lookup(handle) else {
                 return CLOSED;
             };
-            let (fd, is_pipe) = match &*socket {
-                Socket::Connection(stream) => (stream.as_raw_fd(), false),
-                Socket::Pipe(pipe) => (pipe.as_raw_fd(), true),
-                Socket::Listener(_) | Socket::Datagram(..) => return CLOSED,
-            };
             let (Some(start), Some(end)) = (fixnum(start), fixnum(end)) else {
                 exec.pending = exec.type_error;
                 return 0;
@@ -1127,32 +980,21 @@ pub(super) unsafe fn operation(
                 exec.pending = exec.type_error;
                 return 0;
             };
-            if is_pipe {
-                return pipe_transfer(fd, bytes, start as usize, write != exec.nil);
-            }
+            let write = write != exec.nil;
             loop {
                 // The octets stay on the Lisp heap only for this call, while
                 // the fiber runs: no buffer is exposed across a park.
-                let n = unsafe {
-                    if write == exec.nil {
-                        libc::recv(fd, bytes.as_mut_ptr().cast(), bytes.len(), libc::MSG_DONTWAIT)
-                    } else {
-                        libc::send(
-                            fd,
-                            bytes.as_ptr().cast(),
-                            bytes.len(),
-                            libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL,
-                        )
-                    }
+                let result = match &*socket {
+                    Socket::Connection(stream) => sys::transfer_now(stream.handle(), bytes, write),
+                    #[cfg(unix)]
+                    Socket::Pipe(pipe) => sys::pipe_transfer(pipe.handle(), bytes, write),
+                    Socket::Listener(_) | Socket::Datagram(..) => return CLOSED,
                 };
-                if n >= 0 {
-                    break (start as usize + n as usize) << 1;
-                }
-                let e = std::io::Error::last_os_error();
-                match e.kind() {
-                    ErrorKind::Interrupted => continue,
-                    ErrorKind::WouldBlock => break (WOULD_BLOCK as usize) << 1,
-                    _ => break failure(&e),
+                match result {
+                    Ok(n) => break (start as usize + n) << 1,
+                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => break (WOULD_BLOCK as usize) << 1,
+                    Err(e) => break failure(&e),
                 }
             }
         }
@@ -1164,7 +1006,7 @@ pub(super) unsafe fn operation(
             if !unsafe { super::team::can_park(exec) } {
                 return (CANNOT_PARK as usize) << 1;
             }
-            let kind = if datagram == exec.nil { SOCK_STREAM } else { libc::SOCK_DGRAM };
+            let kind = if datagram == exec.nil { SOCK_STREAM } else { SOCK_DGRAM };
             let ticket = if host.parse::<IpAddr>().is_ok() {
                 super::blocking::ready(resolve(&host, port, kind))
             } else {
@@ -1257,7 +1099,7 @@ pub(super) unsafe fn operation(
             let Some((team, id)) = (unsafe { super::team::io_waiter(exec) }) else {
                 return (CANNOT_PARK as usize) << 1;
             };
-            let fd = socket.fd();
+            let fd = socket.handle();
             match super::netpoll::register(direction, fd, team, id, socket) {
                 Ok(()) => (fd as usize) << 1,
                 Err(38) => (CANNOT_PARK as usize) << 1,
@@ -1303,7 +1145,7 @@ pub(super) unsafe fn operation(
             heap.with(|heap, _| allocation_result(exec, heap.string(&message), heap.objects.due()))
         }
         (Some(11), &[handle]) => match lookup(handle) {
-            Some(socket) => (socket.fd() as usize) << 1,
+            Some(socket) => (socket.handle() as usize) << 1,
             None => CLOSED,
         },
         (Some(12), &[errno]) => match fixnum(errno).and_then(|e| i32::try_from(e).ok()) {
@@ -1333,7 +1175,7 @@ pub(super) unsafe fn operation(
             let Socket::Datagram(d, ipv6) = &*socket else {
                 return CLOSED;
             };
-            let Some(addresses) = (unsafe { resolve_parked(exec, &host, port, libc::SOCK_DGRAM) }) else {
+            let Some(addresses) = (unsafe { resolve_parked(exec, &host, port, SOCK_DGRAM) }) else {
                 return (PARKED as usize) << 1;
             };
             let address = match addresses.and_then(|a| pick_datagram(a, port, *ipv6)) {
@@ -1347,10 +1189,9 @@ pub(super) unsafe fn operation(
                 };
             }
             let (raw, len) = sockaddr(address);
-            if unsafe { bind(d.as_raw_fd(), raw.as_ptr(), len) } == 0 {
-                truth(exec, true)
-            } else {
-                os_failure()
+            match sys::bind_to(d.handle(), &raw, len) {
+                Ok(()) => truth(exec, true),
+                Err(code) => code,
             }
         }
         (Some(16), &[handle, octets, start, end, host, port]) => {
@@ -1369,7 +1210,7 @@ pub(super) unsafe fn operation(
                     exec.pending = exec.type_error;
                     return 0;
                 };
-                let Some(addresses) = (unsafe { resolve_parked(exec, &host, port, libc::SOCK_DGRAM) }) else {
+                let Some(addresses) = (unsafe { resolve_parked(exec, &host, port, SOCK_DGRAM) }) else {
                     return (PARKED as usize) << 1;
                 };
                 match addresses.and_then(|a| pick_datagram(a, port, *ipv6)) {
@@ -1388,16 +1229,13 @@ pub(super) unsafe fn operation(
                 exec.pending = exec.type_error;
                 return 0;
             };
-            loop {
-                let result = match target {
-                    Some(address) => d.send_to(bytes, address),
-                    None => d.send(bytes),
-                };
-                match result {
-                    Ok(n) => break n << 1,
-                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                    Err(e) => break failure(&e),
-                }
+            let sent = blocking(handle, d.handle(), true, || d.write_timeout().ok().flatten(), || match target {
+                Some(address) => d.send_to(bytes, address),
+                None => d.send(bytes),
+            });
+            match sent {
+                Ok(n) => n << 1,
+                Err(code) => code,
             }
         }
         (Some(17), &[handle, octets, start, end, from]) => {
@@ -1418,12 +1256,10 @@ pub(super) unsafe fn operation(
                 exec.pending = exec.type_error;
                 return 0;
             };
-            let (count, sender) = loop {
-                match d.recv_from(bytes) {
-                    Ok(received) => break received,
-                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
-                    Err(e) => return failure(&e),
-                }
+            let received = blocking(handle, d.handle(), false, || d.read_timeout().ok().flatten(), || sys::receive_from(d, bytes));
+            let (count, sender) = match received {
+                Ok(received) => received,
+                Err(code) => return code,
             };
             let Some(out) = heap.octets(from).filter(|o| o.len() >= 19) else {
                 exec.pending = exec.type_error;
@@ -1468,7 +1304,7 @@ pub(super) unsafe fn operation(
             let Some(socket) = lookup(handle) else {
                 return CLOSED;
             };
-            match socket_option(socket.fd(), code, new) {
+            match socket_option(socket.handle(), code, new) {
                 Ok(OptionValue::Flag(on)) => truth(exec, on),
                 Ok(OptionValue::Micros(None)) => exec.nil,
                 Ok(OptionValue::Micros(Some(us))) => (us as usize) << 1,
@@ -1529,13 +1365,13 @@ mod tests {
         let first = register(Socket::Listener(l));
         let waiter = lookup(first).unwrap();
         let blocked = std::thread::spawn(move || match &*waiter {
-            Socket::Listener(l) => accept(l, true).is_err(),
+            Socket::Listener(l) => accept(first, l, true).is_err(),
             _ => false,
         });
         std::thread::sleep(Duration::from_millis(50));
         assert!(!blocked.is_finished());
         let socket = table().open.remove(&(first >> 1)).unwrap();
-        unsafe { shutdown(socket.fd(), SHUT_RDWR) };
+        sys::shut(socket.handle());
         drop(socket);
         assert!(blocked.join().unwrap());
         assert!(lookup(first).is_none());
@@ -1551,28 +1387,34 @@ mod tests {
         let l = listener("127.0.0.1:0".parse().unwrap(), 5, false, None).unwrap();
         let taken = l.local_addr().unwrap();
         let code = listener(taken, 5, false, None).unwrap_err();
-        assert_eq!((code as isize) >> 1, -98); // EADDRINUSE
-        assert_eq!(error_kind(98), 10);
+        assert_eq!((code as isize) >> 1, -(sys::EADDRINUSE as isize));
+        assert_eq!(error_kind(sys::EADDRINUSE), 10);
     }
 
     #[test]
     fn accept_without_waiting_and_accepted_streams_block() {
         let l = listener("127.0.0.1:0".parse().unwrap(), 5, true, None).unwrap();
-        assert!(accept(&l, false).unwrap().is_none());
-        let _client = TcpStream::connect(l.local_addr().unwrap()).unwrap();
-        let server = accept(&l, true).unwrap().unwrap();
+        let address = l.local_addr().unwrap();
+        let id = register(Socket::Listener(l));
+        let socket = lookup(id).unwrap();
+        let Socket::Listener(l) = &*socket else { unreachable!() };
+        assert!(accept(id, l, false).unwrap().is_none());
+        let _client = TcpStream::connect(address).unwrap();
+        let server = accept(id, l, true).unwrap().unwrap();
         let timeout = Some(Duration::from_millis(20));
         server.set_read_timeout(timeout).unwrap();
-        // A non-blocking stream would answer at once; this one times out.
-        let start = std::time::Instant::now();
-        assert!((&server).read(&mut [0u8]).is_err());
+        // A read that did not wait would answer at once; this one times out.
+        let start = Instant::now();
+        let read = transfer(id, &server, false, &mut [0u8], |_| server.read_timeout().ok().flatten());
+        assert_eq!(read, Err((TIMED_OUT as usize) << 1));
         assert!(start.elapsed() >= Duration::from_millis(15));
+        table().open.remove(&(id >> 1));
     }
 
     #[test]
     fn options_read_back() {
         let d = datagram(false).unwrap();
-        let fd = d.as_raw_fd();
+        let fd = d.handle();
         let on = Some(OptionValue::Flag(true));
         assert_eq!(socket_option(fd, 3, on), Ok(OptionValue::Flag(true)));
         let us = OptionValue::Micros(Some(1_500_000));
@@ -1580,9 +1422,11 @@ mod tests {
         assert_eq!(socket_option(fd, 4, Some(us)), Ok(expected));
         let none = Some(OptionValue::Micros(None));
         assert_eq!(socket_option(fd, 4, none), Ok(OptionValue::Micros(None)));
-        // TCP_NODELAY does not apply to UDP.
+        // TCP_NODELAY does not apply to UDP. Linux says so; Winsock may
+        // call the argument invalid instead.
         let code = socket_option(fd, 0, None).unwrap_err() as isize >> 1;
-        assert!(matches!(error_kind(-code as i32), 7 | 9));
+        let kind = error_kind(-code as i32);
+        assert!(matches!(kind, 4 | 7 | 9), "errno {} has kind {kind}", -code);
     }
 
     #[test]

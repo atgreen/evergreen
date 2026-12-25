@@ -42,11 +42,8 @@ mod terminal;
 mod process;
 mod unicode;
 mod lockstat;
-#[cfg(unix)]
 mod blocking;
-#[cfg(unix)]
 mod netpoll;
-#[cfg(unix)]
 mod sockets;
 mod crypto;
 mod environment;

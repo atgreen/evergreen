@@ -1959,7 +1959,6 @@ unsafe fn locked_access(exec: *mut Execution, mode: u32, args: *const usize, len
     }
     // Socket operations lock the heap only around their own heap accesses,
     // never across a system call that can block (sockets::Heap).
-    #[cfg(unix)]
     if mode == 36 {
         let args = unsafe { std::slice::from_raw_parts(args, len) };
         return unsafe { super::sockets::operation(&mut *exec, args, Some(team)) };
@@ -2223,7 +2222,6 @@ pub(super) unsafe fn defer_native<T: Send + 'static>(
 /// The caller registers the descriptor only after this returns. An event
 /// that arrives before the caller has parked clears the deadline, so it
 /// is runnable again at once and no wakeup is lost.
-#[cfg(unix)]
 pub(super) unsafe fn io_park(exec: &mut Execution, delay: Option<u64>) -> Option<(usize, usize)> {
     let team = unsafe { exec.team.cast::<Team>().as_ref() }?;
     let busy = team.busy();
@@ -2246,7 +2244,6 @@ pub(super) unsafe fn io_park(exec: &mut Execution, delay: Option<u64>) -> Option
 
 /// Whether the caller would park in `io_park`: a fiber, or a thread
 /// while other threads run.
-#[cfg(unix)]
 pub(super) unsafe fn can_park(exec: &Execution) -> bool {
     let Some(team) = (unsafe { exec.team.cast::<Team>().as_ref() }) else {
         return false;
@@ -2259,14 +2256,12 @@ pub(super) unsafe fn can_park(exec: &Execution) -> bool {
 /// The team and ID `io_park` would answer, without arming anything: for
 /// registering more descriptors on a park that is already armed. Arming
 /// again could undo a wakeup that has already cleared the deadline.
-#[cfg(unix)]
 pub(super) unsafe fn io_waiter(exec: &Execution) -> Option<(usize, usize)> {
     unsafe { can_park(exec) }.then_some((exec.team as usize, exec.thread_id))
 }
 
 /// Undo `io_park` when the descriptor could not be registered: the park
 /// that follows returns at once.
-#[cfg(unix)]
 pub(super) unsafe fn io_unpark(exec: &Execution) {
     if let Some(team) = unsafe { exec.team.cast::<Team>().as_ref() } {
         let mut state = team.state.lock().unwrap();
@@ -2279,7 +2274,6 @@ pub(super) unsafe fn io_unpark(exec: &Execution) {
 /// Wake fiber ID of TEAM, a pointer from `io_park`, from the poller
 /// thread. The poller still holds the registration, which the fiber
 /// removes before it can finish, so the team is alive.
-#[cfg(unix)]
 pub(super) unsafe fn io_wake(team: usize, id: usize) {
     let team = unsafe { &*(team as *const Team) };
     team.state.lock().unwrap().wake(id);
