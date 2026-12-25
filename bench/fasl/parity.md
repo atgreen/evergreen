@@ -1201,3 +1201,171 @@ large total: 4.8988 [4.7352, 4.9669] regression
 cl-ppcre load: 0.9053 [0.8935, 0.9302] pass
 cl-ppcre total: 0.8572 [0.8448, 0.8774] pass
 ```
+
+## Batched helper text (eg2-mbs8)
+
+The Linux x86-64 helper window packs subsequent equal-size bodies
+into the unused space on a new text page before the RX transition.
+Each action verifies its own relocated bytes and publishes only its
+own callable. See [native installation](../../docs/fasl.md).
+
+In a separate default-build run of the 4,096-function workload, the
+increase in minor faults from READY through traversal fell from 7,040
+to 3,339. Resident growth fell from 28,160 to 13,356 KiB. Each run
+added 128 mappings, with no major faults and no writable executable
+mappings at either observation. These counts come from /proc/PID/stat,
+status and maps. Whole-process strace -c -e mprotect runs counted
+8,981 protection calls before the change and 1,557 after. Timing
+samples exclude all tracing.
+
+[Default build pairs](rwf-mbs8-direct.csv) and
+[optimized release pairs](rwf-mbs8-pairs.csv) compare 62335d73 with
+this change over 21 randomized pairs per fixture on CPU 3.
+Times are medians in milliseconds. Ratios are paired medians with
+95% bootstrap intervals (10,000 resamples, seed 2026).
+
+| Default build | LOAD | Ratio | Through first result | Ratio |
+|---|---:|---:|---:|---:|
+| 128 | 4.630 → 3.947 | 0.845 [0.838, 0.864] | 4.643 → 3.961 | 0.846 [0.838, 0.864] |
+| 4096 | 115.833 → 89.273 | 0.766 [0.748, 0.782] | 115.856 → 89.309 | 0.766 [0.748, 0.782] |
+
+| Optimized release | LOAD | Ratio | Through first result | Ratio |
+|---|---:|---:|---:|---:|
+| 1 | 0.482 → 0.483 | 0.981 [0.970, 1.015] | 0.491 → 0.492 | 0.982 [0.969, 1.016] |
+| 128 | 3.844 → 3.169 | 0.823 [0.811, 0.826] | 3.853 → 3.178 | 0.823 [0.812, 0.827] |
+| 4096 | 95.565 → 72.727 | 0.759 [0.757, 0.761] | 95.584 → 72.746 | 0.759 [0.757, 0.761] |
+| cl-ppcre | 133.530 → 133.182 | 1.000 [0.987, 1.006] | 133.637 → 133.291 | 1.000 [0.987, 1.006] |
+
+Using the warm SBCL release comparison below as the reference,
+this recovers about 25% of the prior 128-definition LOAD gap and
+30% of the 4,096-definition gap. The remaining median differences in
+the separate warm comparison are 1.95 and 53.69 ms. Only tiny and
+CL-PPCRE pass for both LOAD and total in the optimized release.
+The shared host cannot establish cold-file parity.
+
+Release SHA-256 `4ade3b40682767edc447e2c2241bb6b67668917a011d4d1c948bfc25f0767a3b`.
+Default SHA-256 `8ba2dde6148ab9de1731ec5890e67406ec18e87ca3f6cd29ce9585f66f7b4de6`.
+
+## Batched helper text against SBCL, optimized release
+
+[Raw samples](rwf-mbs8-rel-gate.csv). Times in milliseconds. LOAD and total show median / p95 (nearest rank). Other columns show medians.
+
+| Workload | Engine | Bytes | LOAD | First call | Total | Startup | Traversal |
+|---|---|---:|---:|---:|---:|---:|---:|
+| tiny | SBCL | 1303 | 0.5989 / 0.6388 | 0.0091 | 0.6079 / 0.6487 | 19.1187 | 0.0124 |
+| tiny | EGCL | 2132 | 0.4990 / 0.5920 | 0.0090 | 0.5070 / 0.6010 | 229.3386 | 1.4000 |
+| medium | SBCL | 38784 | 1.1827 / 1.2379 | 0.0095 | 1.1915 / 1.2471 | 19.3269 | 0.0161 |
+| medium | EGCL | 103626 | 3.1350 / 3.3780 | 0.0090 | 3.1440 / 3.3880 | 228.8816 | 1.4480 |
+| large | SBCL | 1243902 | 18.9325 / 19.2023 | 0.0136 | 18.9460 / 19.2204 | 19.3140 | 0.2813 |
+| large | EGCL | 3302819 | 72.6250 / 73.5840 | 0.0170 | 72.6430 / 73.6030 | 228.4103 | 5.3240 |
+| cl-ppcre | SBCL | 851069 | 160.1343 / 162.2688 | 10.1767 | 170.4344 / 172.5313 | 20.8343 | 0.0703 |
+| cl-ppcre | EGCL | 3107608 | 134.0490 / 135.5700 | 0.1100 | 134.1580 / 135.6780 | 249.8612 | 2.3280 |
+
+Paired EGCL/SBCL median ratios and 95% bootstrap intervals
+
+```text
+tiny load: 0.8298 [0.8030, 0.8999] pass
+tiny total: 0.8319 [0.8032, 0.9013] pass
+medium load: 2.6928 [2.6368, 2.7288] regression
+medium total: 2.6787 [2.6227, 2.7167] regression
+large load: 3.8336 [3.8104, 3.8440] regression
+large total: 3.8317 [3.8086, 3.8421] regression
+cl-ppcre load: 0.8328 [0.8278, 0.8374] pass
+cl-ppcre total: 0.7833 [0.7790, 0.7884] pass
+```
+
+## Batched helper text against SBCL, default build
+
+[Raw samples](rwf-mbs8-default-gate.csv). Times in milliseconds. LOAD and total show median / p95 (nearest rank). Other columns show medians.
+
+| Workload | Engine | Bytes | LOAD | First call | Total | Startup | Traversal |
+|---|---|---:|---:|---:|---:|---:|---:|
+| tiny | SBCL | 1303 | 0.6671 / 0.7090 | 0.0077 | 0.6753 / 0.7205 | 19.0137 | 0.0132 |
+| tiny | EGCL | 2132 | 0.6400 / 0.6630 | 0.0110 | 0.6500 / 0.6740 | 242.1629 | 1.9140 |
+| medium | SBCL | 38784 | 1.2543 / 1.3269 | 0.0081 | 1.2622 / 1.3355 | 18.8486 | 0.0174 |
+| medium | EGCL | 103626 | 3.8550 / 3.9820 | 0.0130 | 3.8680 / 3.9960 | 241.9989 | 2.0120 |
+| large | SBCL | 1243902 | 19.5795 / 19.9081 | 0.0168 | 19.5978 / 19.9238 | 19.8289 | 0.3626 |
+| large | EGCL | 3302819 | 87.5820 / 90.7720 | 0.0220 | 87.6060 / 90.7940 | 244.2978 | 7.0040 |
+| cl-ppcre | SBCL | 851069 | 168.6757 / 233.1046 | 11.0177 | 179.9037 / 245.3806 | 21.5489 | 0.0832 |
+| cl-ppcre | EGCL | 3107608 | 169.5010 / 352.2990 | 0.1500 | 169.6500 / 352.4520 | 271.8138 | 2.9800 |
+
+Paired EGCL/SBCL median ratios and 95% bootstrap intervals
+
+```text
+tiny load: 0.9661 [0.9307, 0.9980] pass
+tiny total: 0.9659 [0.9318, 1.0043] inconclusive
+medium load: 3.0569 [3.0222, 3.1275] regression
+medium total: 3.0444 [3.0125, 3.1187] regression
+large load: 4.4773 [4.4417, 4.5203] regression
+large total: 4.4750 [4.4388, 4.5170] regression
+cl-ppcre load: 1.0049 [0.9972, 1.0277] inconclusive
+cl-ppcre total: 0.9438 [0.9361, 0.9649] pass
+```
+
+## Batched helper text with nonresident files on the shared host (diagnostic only)
+
+[Raw samples](rwf-mbs8-cold.csv). Times in milliseconds. LOAD and total show median / p95 (nearest rank). Other columns show medians.
+
+| Workload | Engine | Bytes | LOAD | First call | Total | Startup | Traversal |
+|---|---|---:|---:|---:|---:|---:|---:|
+| tiny | SBCL | 1303 | 0.6536 / 0.7127 | 0.0097 | 0.6634 / 0.7233 | 19.3878 | 0.0126 |
+| tiny | EGCL | 2132 | 0.6130 / 0.6780 | 0.0090 | 0.6230 / 0.6870 | 229.9627 | 1.4570 |
+| medium | SBCL | 38784 | 2.2358 / 2.9712 | 0.0103 | 2.2440 / 2.9822 | 19.4123 | 0.0162 |
+| medium | EGCL | 103626 | 4.5350 / 13.3180 | 0.0100 | 4.5450 / 13.3280 | 230.4726 | 1.5530 |
+| large | SBCL | 1243902 | 20.4646 / 29.5123 | 0.0142 | 20.4765 / 29.5265 | 19.6366 | 0.2912 |
+| large | EGCL | 3302819 | 75.7470 / 84.3860 | 0.0180 | 75.7640 / 84.4060 | 230.7860 | 5.4120 |
+| cl-ppcre | SBCL | 851069 | 169.6435 / 178.6747 | 10.1857 | 179.8718 / 188.6621 | 20.9965 | 0.0689 |
+| cl-ppcre | EGCL | 3107608 | 155.4460 / 163.9180 | 0.1070 | 155.5540 / 164.0190 | 251.3382 | 2.3370 |
+
+Paired EGCL/SBCL median ratios and 95% bootstrap intervals
+
+```text
+tiny load: 0.9513 [0.9231, 0.9699] pass
+tiny total: 0.9525 [0.9246, 0.9712] pass
+medium load: 2.8242 [2.2306, 4.8576] regression
+medium total: 2.8105 [2.2227, 4.8467] regression
+large load: 3.7027 [3.6357, 3.7379] regression
+large total: 3.7014 [3.6336, 3.7359] regression
+cl-ppcre load: 0.9026 [0.8997, 0.9309] pass
+cl-ppcre total: 0.8554 [0.8480, 0.8818] pass
+```
+
+## After batching, exclusive native LOAD times (eg2-mbs8)
+
+[Raw diagnostic samples](rwf-mbs8-phases.csv) use the eg2-341t protocol
+above with this optimized release and a new instrumented build. Each
+row summarizes 21 pairs on CPU 3. Report the probe overhead separately
+because timer costs differ by phase.
+
+| Workload | Control LOAD (ms) | Instrumented LOAD (ms) | Paired probe/control ratio [95% interval] |
+|---|---:|---:|---:|
+| tiny | 0.514 | 0.531 | 1.054 [1.022, 1.072] |
+| medium | 3.178 | 3.757 | 1.173 [1.155, 1.191] |
+| large | 73.193 | 89.735 | 1.221 [1.210, 1.238] |
+| cl-ppcre | 133.850 | 138.785 | 1.037 [1.033, 1.044] |
+
+| Exclusive time (ms) | Tiny | Medium | Large | CL-PPCRE |
+|---|---:|---:|---:|---:|
+| File read and checksum | 0.008 | 0.083 | 2.362 | 2.523 |
+| Native object verification | 0.011 | 0.336 | 4.600 | 6.337 |
+| Decode and pattern match | 0.054 | 0.325 | 6.836 | 10.302 |
+| Other preflight | 0.103 | 0.359 | 8.813 | 13.070 |
+| Symbol resolution | 0.011 | 0.428 | 11.755 | 3.709 |
+| Other literal reconstruction | 0.038 | 0.366 | 10.227 | 4.330 |
+| Link resolution | 0.008 | 0.060 | 1.640 | 1.875 |
+| Worker input | 0.061 | 0.396 | 7.312 | 41.472 |
+| Code installation | 0.035 | 0.504 | 16.865 | 13.748 |
+| Core retention | 0.002 | 0.116 | 2.278 | 0.549 |
+| Publication | 0.009 | 0.359 | 10.182 | 0.938 |
+| Remaining actions | 0.063 | 0.253 | 5.844 | 35.649 |
+| Seed emission | 0.000 | 0.000 | 0.000 | 1.188 |
+| Other native time | 0.004 | 0.018 | 0.563 | 0.210 |
+
+The large probe still verified and installed 4,097 bodies and published
+4,096 functions. Installation now accounts for 16.865 ms of its
+89.735 ms median LOAD. Symbol resolution and the rest of literal
+reconstruction together cost about 22 ms. Preflight and publication
+also remain material. No one of these phases accounts for the entire
+53.69 ms uninstrumented gap to SBCL.
+
+Probe SHA-256 `f2aad845ae8458481b2a4959c5f851b3c691e8c7350d57482ae44ce712102f2d`.

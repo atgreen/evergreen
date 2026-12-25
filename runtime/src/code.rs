@@ -2056,6 +2056,8 @@ pub struct Window {
     // Unused, aligned suffix of the last live helper counter page.
     // The entire page precedes next and remains RW for the window's life.
     helper_counters: std::ops::Range<usize>,
+    // Unpublished suffix of the last sealed helper page and body size.
+    helper_text: Option<(std::ops::Range<usize>, usize)>,
     closure_bindings: std::collections::BTreeMap<u32, ClosureBinding>,
     helpers: Option<Box<helpers::Arena>>,
     identity: std::sync::Arc<()>,
@@ -2134,9 +2136,9 @@ fn literal_nodes(mut graph: &[u64]) -> Result<Vec<LiteralNode<'_>>, LoadError> {
 }
 
 #[derive(Clone, Copy)]
-enum LinkMode {
+enum LinkMode<'a> {
     Live,
-    Helper,
+    Helper(Option<helpers::Run<'a>>),
     Unit,
     // The unpublished compiler window owns the writable span up to end.
     Packed { end: usize, originals: Option<usize> },
@@ -2245,6 +2247,7 @@ impl Window {
             inline_data: Vec::new(),
             protection_batch: None,
             helper_counters: 0..0,
+            helper_text: None,
             environment_writable: false,
             before_env_write: None,
             directory_writable: false,
@@ -2808,7 +2811,7 @@ impl Window {
         obj: Verified<'_>,
         baseline: Option<usize>,
         observed: &[usize],
-        mode: LinkMode,
+        mode: LinkMode<'_>,
         offset: usize,
     ) -> Result<usize, LoadError> {
         // Install only text verified for the host instruction set.
@@ -2832,19 +2835,32 @@ impl Window {
         let granule = protection_granule();
         // A batched helper packs its text and keeps its counters apart.
         // Any other body during a batch starts on a page of its own.
-        let batched = self.protection_batch.is_some() && matches!(mode, LinkMode::Helper) && offset == 0;
+        let helper = matches!(mode, LinkMode::Helper(_));
+        let batched = self.protection_batch.is_some() && helper && offset == 0;
         if self.protection_batch.is_some() && !batched {
             self.next = self.next.next_multiple_of(granule);
         }
         let page = self.next;
-        let offset = if !batched && matches!(mode, LinkMode::Helper) && offset == 0 {
-            entry_padding(obj.text.len(), self.bodies.len())
-        } else {
-            offset
+        let run = match mode {
+            LinkMode::Helper(run) if !batched && baseline.is_none() => run,
+            _ => None,
         };
-        let start = page + offset;
+        let candidate = self
+            .helper_text
+            .take()
+            .filter(|(range, len)| run.is_some() && *len == obj.text.len() && range.len() >= *len);
+        let staged = candidate.is_some();
+        let pad =
+            if !batched && helper && offset == 0 && !run.is_some_and(|r| r.follows(obj.text.len()))
+            {
+                entry_padding(obj.text.len(), self.bodies.len())
+            } else {
+                offset
+            };
+        let start = candidate.as_ref().map_or(page + pad, |(r, _)| r.start);
         let packed = matches!(mode, LinkMode::Packed { .. });
-        let n = (offset + obj.text.len()).next_multiple_of(if packed || batched { 16 } else { granule });
+        let n =
+            (pad + obj.text.len()).next_multiple_of(if packed || batched { 16 } else { granule });
         let revocable = obj
             .patches
             .iter()
@@ -2855,7 +2871,7 @@ impl Window {
         let mut dependencies = std::collections::BTreeSet::new();
         // Helper guards are already patched into the code by the owner.
         // Their observed children need recovery targets but no data page.
-        let expected = if matches!(mode, LinkMode::Helper) {
+        let expected = if helper {
             &[][..]
         } else {
             observed
@@ -2878,7 +2894,7 @@ impl Window {
         // number. Keep the object metadata intact. Give the immutable
         // callable the same arena index as its heat, in a disjoint space
         // from primary definitions. Closure copies inherit this token.
-        let profile_definition = if matches!(mode, LinkMode::Helper) {
+        let profile_definition = if helper {
             u32::try_from(self.bodies.len() + 1).map_err(|_| LoadError::Bounds)?
         } else {
             obj.metadata.definition
@@ -2887,7 +2903,7 @@ impl Window {
             if profile_definition & HELPER_DEFINITION_BIT != 0 {
                 return Err(LoadError::Bounds);
             }
-            if matches!(mode, LinkMode::Helper) {
+            if helper {
                 profile_definition | HELPER_DEFINITION_BIT
             } else {
                 profile_definition
@@ -2904,7 +2920,7 @@ impl Window {
         // adjacent text pages together by packing counters into the unused
         // tail of an earlier RW page. Never split a body's counters.
         let live_helper = cfg!(all(target_os = "linux", target_arch = "x86_64"))
-            && matches!(mode, LinkMode::Helper)
+            && helper
             && self.protection_batch.is_none();
         let stride = size_of::<profile::Counts>();
         let reuse = live_helper
@@ -2924,8 +2940,8 @@ impl Window {
         let mut guard_slots = Vec::new();
         let mut next_arity = None;
         let mut staging = 0;
-        for (pos, to) in obj.patches {
-            let target = match to {
+        for &(pos, ref to) in &obj.patches {
+            let target = match *to {
                 Destination::Profile { kind, operation } => {
                     let site = profile::Site {
                         definition: profile_definition,
@@ -2936,11 +2952,11 @@ impl Window {
                     self.profile_offset(site, data_start, &mut new_sites)?
                 }
                 Destination::Local(off) => start + off as usize,
-                Destination::Inline(t) => {
+                Destination::Inline(ref t) => {
                     // A helper child is identified by its arena version.
                     // The root still uses the compilation unit's definition.
                     let matches_target = |body: &Body| {
-                        if t.base != 0 && matches!(mode, LinkMode::Helper) {
+                        if t.base != 0 && helper {
                             body.callable.version
                                 == (u64::from(t.definition) << 32 | u64::from(t.revision))
                         } else {
@@ -3082,6 +3098,18 @@ impl Window {
             let end = (p + 8).min(text.len());
             relative_field(start + p, target, &mut text[p..end])?;
         }
+        // Recheck the entire image after ordinary slot resolution, object
+        // verification and relocation. A changed input, import or profile
+        // address discards the suffix and retries on a fresh writable page.
+        if staged {
+            // SAFETY: Only a successful RX transition sets helper_text.
+            // The unpublished range is disjoint from all installed bodies.
+            let sealed =
+                unsafe { std::slice::from_raw_parts(self.base.as_ptr().add(start), text.len()) };
+            if (!reuse && !new_sites.is_empty()) || guard_bytes != 0 || sealed != text {
+                return self.install_body(obj, baseline, observed, mode, offset);
+            }
+        }
         let counter_bytes = new_sites.len() * stride;
         // Only newly opened pages participate in rollback on seal failure.
         let data_size = if reuse {
@@ -3109,7 +3137,7 @@ impl Window {
             }
         } else if batched {
             self.open_batched(page, n, data_start, data_size)?;
-        } else {
+        } else if !staged {
             self.open_body(page, n + guard_bytes + data_size)?;
         }
         unsafe { self.initialize_profiles(&new_sites) };
@@ -3141,7 +3169,9 @@ impl Window {
         // This unshared range is writable only until the RX transition.
         let entry = unsafe {
             let dest = self.base.as_ptr().add(start);
-            dest.copy_from_nonoverlapping(text.as_ptr(), text.len());
+            if !staged {
+                dest.copy_from_nonoverlapping(text.as_ptr(), text.len());
+            }
             // No entry can be observed until after cache maintenance.
             #[cfg(target_arch = "aarch64")]
             arm64::sync_text(dest, dest.add(text.len()));
@@ -3151,10 +3181,42 @@ impl Window {
         };
         #[cfg(windows)]
         let unwind = windows::FunctionTable::register(self.base, start, obj.text)?;
-        if !packed && let Err(e) = self.seal_body(page, n) {
+        let mut remaining = None;
+        if let Some((mut range, len)) = candidate {
+            range.start += len.next_multiple_of(16);
+            if !range.is_empty() {
+                remaining = Some((range, len));
+            }
+        } else if let Some(run) = run
+            && pad == 0
+            && n == granule
+            && guard_bytes == 0
+            && !text.is_empty()
+            && run.follows(text.len())
+        {
+            let limit = if reuse {
+                self.helper_counters.end
+            } else {
+                data_start + data_size
+            };
+            // SAFETY: open_body made this entire private text page RW.
+            let buffer = unsafe { std::slice::from_raw_parts_mut(entry, n) };
+            let end = run.fill(buffer, page, text.len(), data_start + counter_bytes..limit);
+            // Do not seal a partially patched final candidate.
+            buffer[end..].fill(0);
+            let next = text.len().next_multiple_of(16);
+            if end > next {
+                remaining = Some((page + next..page + end, text.len()));
+            }
+        }
+        if !staged
+            && !packed
+            && let Err(e) = self.seal_body(page, n)
+        {
             self.protect(page, n + guard_bytes + data_size, NONE)?;
             return Err(e);
         }
+        self.helper_text = remaining;
         let callable = Box::new(Callable {
             header: header(CALLABLE_LAYOUT, 4).unwrap(),
             entry: AtomicUsize::new(entry.addr()),
@@ -3166,8 +3228,10 @@ impl Window {
             if let Some(batch) = self.protection_batch.as_mut() {
                 batch.data_next = data_start + data_size;
             }
-        } else if reuse {
-            self.next = page + n + guard_bytes;
+        } else if staged || reuse {
+            if !staged {
+                self.next = page + n + guard_bytes;
+            }
             self.helper_counters.start += counter_bytes;
         } else {
             self.next = data_start + data_size;

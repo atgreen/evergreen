@@ -234,6 +234,20 @@ address or a resolved pool reference. The input offset only selects
 the front candidate. Compare every byte, including header and text,
 before taking metadata and borrowing text from the current vector.
 Resolve pools and apply relocations at installation as usual.
+Beyond 256 objects, retain up to 65,536 offset ranges within the same
+3 MiB limit. Once the queue empties, reverify those ranges against
+the current vector in groups of up to 256. Stop on invalid input and
+let the corresponding install report the error.
+
+For consecutive equal-size bodies, the installer may fill the spare
+space on a new helper text page before sealing it. It predicts slot and
+counter offsets using the current body and patches only supported
+relocations. It creates no future bindings, roots, counters or callable
+entries. At each action, relocate the verified body independently and
+compare the complete result with the sealed bytes. A mismatch discards
+the unused tail and retries on a new page. Never reopen executable
+pages for writing. Each successful action publishes just its own body
+and initializes its own writable counters.
 
 Live compilation can install unrelated objects between actions.
 An unrelated offset leaves the queue alone. A byte mismatch at the

@@ -16,6 +16,9 @@ const NESTED_HELPER_IMPORT: u32 = 0x8000_0000;
 #[derive(Default)]
 struct Preflight {
     pending: std::collections::VecDeque<Checked>,
+    // Past the snapshot limit keep only offset hints. They confer no
+    // validation and cannot retain any part of the source vector.
+    spans: std::collections::VecDeque<std::ops::Range<usize>>,
     bytes: usize,
     end: usize,
 }
@@ -37,23 +40,55 @@ impl Preflight {
         };
         if start < self.end || self.end == 0 {
             self.pending.clear();
+            self.spans.clear();
             self.bytes = 0;
         }
         self.end = start + bytes.len();
         // Record counts (and thus decoded storage) are bounded by the
         // serialized size. Charge skipped objects too, to keep FIFO order.
         self.bytes = self.bytes.saturating_add(bytes.len());
-        if self.bytes <= 3 * 1024 * 1024 && self.pending.len() < 256 {
-            self.pending.push_back(Checked {
-                start,
-                snapshot: bytes.into(),
-                text_len: obj.text.len(),
-                metadata: obj.metadata,
-                patches: obj.patches,
-                target: obj.target,
-            });
+        if self.bytes <= 3 * 1024 * 1024 {
+            if self.pending.len() < 256 {
+                self.remember(start, bytes, obj);
+            } else if cfg!(all(target_os = "linux", target_arch = "x86_64"))
+                && self.spans.len() < 65_536
+            {
+                self.spans.push_back(start..self.end);
+            }
         }
         true
+    }
+
+    fn remember(&mut self, start: usize, bytes: &[u8], obj: Verified<'_>) {
+        self.pending.push_back(Checked {
+            start,
+            snapshot: bytes.into(),
+            text_len: obj.text.len(),
+            metadata: obj.metadata,
+            patches: obj.patches,
+            target: obj.target,
+        });
+    }
+
+    fn refill(&mut self, start: usize, data: &[u8]) {
+        if !self.pending.is_empty() || self.spans.front().map(|s| s.start) != Some(start) {
+            return;
+        }
+        while self.pending.len() < 256 {
+            let Some(span) = self.spans.pop_front() else {
+                break;
+            };
+            let at = span.start;
+            let Some((bytes, obj)) = data
+                .get(span)
+                .and_then(|b| crate::object::verify(b).ok().map(|obj| (b, obj)))
+            else {
+                // Leave error reporting to the corresponding install.
+                self.spans.clear();
+                break;
+            };
+            self.remember(at, bytes, obj);
+        }
     }
 
     fn take<'a>(&mut self, start: usize, bytes: &'a [u8]) -> Option<Verified<'a>> {
@@ -68,6 +103,7 @@ impl Preflight {
         // before reusing anything, even if this is the same Lisp object.
         if checked.snapshot.as_ref() != bytes {
             self.pending.clear();
+            self.spans.clear();
             return None;
         }
         Some(Verified {
@@ -76,6 +112,88 @@ impl Preflight {
             patches: checked.patches,
             target: checked.target,
         })
+    }
+}
+
+// Fill the unused part of a new text page with subsequent verified
+// bodies. Predict only offsets, never pool values or Lisp identities.
+// The installer still checks every relocated byte before taking a body.
+#[derive(Clone, Copy)]
+pub(super) struct Run<'a> {
+    upcoming: &'a std::collections::VecDeque<Checked>,
+    slots: &'a [u32],
+    first: u32,
+    step: u32,
+}
+
+impl Run<'_> {
+    pub(super) fn follows(&self, len: usize) -> bool {
+        self.upcoming.front().is_some_and(|obj| obj.text_len == len)
+    }
+
+    pub(super) fn fill(
+        self,
+        page: &mut [u8],
+        base: usize,
+        len: usize,
+        mut counters: std::ops::Range<usize>,
+    ) -> usize {
+        let stride = len.next_multiple_of(16);
+        let mut end = stride;
+        for (i, obj) in self.upcoming.iter().enumerate() {
+            if obj.target != crate::verify::Target::X64
+                || !obj.metadata.osr_entries.is_empty()
+                || obj.text_len != len
+                || end + stride > page.len()
+            {
+                break;
+            }
+            let text = &mut page[end..end + len];
+            text.copy_from_slice(&obj.snapshot[obj.snapshot.len() - len..]);
+            let mut slots = self.slots.iter();
+            let start = base + end;
+            // Existing slots often repeat. Fresh slots often advance by
+            // the same number per definition. An incorrect guess only
+            // costs the unused tail of this page.
+            for &(at, ref dest) in &obj.patches {
+                let target = match *dest {
+                    Destination::Local(off) => start + off as usize,
+                    Destination::Profile { .. } => {
+                        let counter = counters.start;
+                        counters.start += size_of::<profile::Counts>();
+                        if counters.start > counters.end {
+                            return end;
+                        }
+                        counter
+                    }
+                    Destination::Slot(_)
+                    | Destination::Symbol(_)
+                    | Destination::String(_)
+                    | Destination::Literal(_) => {
+                        let Some(&slot) = slots.next() else {
+                            return end;
+                        };
+                        let delta = if slot < self.first {
+                            0
+                        } else {
+                            self.step as usize * (i + 1)
+                        };
+                        let target = (slot as usize + delta) * size_of::<usize>();
+                        if target >= POOL_BYTES {
+                            return end;
+                        }
+                        target
+                    }
+                    _ => return end,
+                };
+                let at = at as usize;
+                if relative_field(start + at, target, &mut text[at..]).is_err() {
+                    return end;
+                }
+            }
+            end += stride;
+        }
+        end
     }
 }
 
@@ -614,6 +732,7 @@ impl Window {
             Some((&self.conses, pools)),
             Some(ticket.owner),
             &children,
+            false,
         )?;
         let owner = ticket.owner;
         arena.code.promote(ticket, id)?;
@@ -919,7 +1038,7 @@ impl Arena {
         input.relocate(&mut obj.patches, meta.frame.tagged_end, false)?;
         self.code.validate_compilation(&ticket).ok()?;
         let candidate = self.code
-            .install_body(obj, Some(id), &[], super::LinkMode::Helper, 0)
+            .install_body(obj, Some(id), &[], super::LinkMode::Helper(None), 0)
             .ok()?;
         self.code.promote(ticket, candidate).ok()?;
         self.retire_input(id);
@@ -1052,7 +1171,7 @@ impl Arena {
         self.code.validate_compilation(&ticket).ok()?;
         let candidate = self
             .code
-            .install_body(obj, Some(id), &children, super::LinkMode::Helper, 0)
+            .install_body(obj, Some(id), &children, super::LinkMode::Helper(None), 0)
             .ok()?;
         self.code.promote(ticket, candidate).ok()?;
         self.published_entry(id, candidate);
@@ -1235,17 +1354,26 @@ impl Arena {
         // FASL preflight checks every body before the first load action.
         // NIL pools request validation without allocating slots or code.
         if pools == heap.nil() {
+            self.code.helper_text = None;
             let valid = match bounds {
                 [start, _] => self.preflight.check(start >> 1, &bytes),
                 _ => crate::object::verify(&bytes).is_ok(),
             };
             return Ok(if valid { code } else { heap.nil() });
         }
+        if let [start, _] = bounds
+            && !self.preflight.spans.is_empty()
+            && let Some(data) = heap.objects.octet_slice(code)
+        {
+            self.preflight.refill(start >> 1, data);
+        }
         let result = if let [start, _] = bounds
             && let Some(obj) = self.preflight.take(start >> 1, &bytes)
         {
-            self.link_verified(obj, Some((heap, pools)))?
+            let id = self.link_observed(obj, Some((heap, pools)), None, &[], true)?;
+            self.code.callable(id)?
         } else {
+            self.code.helper_text = None;
             self.link(&bytes, Some((heap, pools)))?
         };
         #[cfg(target_os = "linux")]
@@ -1321,7 +1449,7 @@ impl Arena {
         source: Option<(&ConsSpace, usize)>,
         baseline: Option<usize>,
     ) -> Result<usize, LoadError> {
-        self.link_observed(obj, source, baseline, &[])
+        self.link_observed(obj, source, baseline, &[], false)
     }
 
     fn link_observed(
@@ -1330,6 +1458,7 @@ impl Arena {
         source: Option<(&ConsSpace, usize)>,
         baseline: Option<usize>,
         children: &[usize],
+        fasl: bool,
     ) -> Result<usize, LoadError> {
         // All four pool references use RIP-relative loads. Keep the actual
         // tagged objects, including uninterned symbols, in traced RW slots.
@@ -1418,9 +1547,15 @@ impl Arena {
         }
         // Literal zero is valid. The linker must not interpret it as an
         // unresolved named call. Publish only after verification and W^X.
-        let id = self
-            .code
-            .install_body(obj, baseline, children, super::LinkMode::Helper, 0)?;
+        let run = (fasl && cfg!(all(target_os = "linux", target_arch = "x86_64"))).then_some(Run {
+            upcoming: &self.preflight.pending,
+            slots: &self.last_plan,
+            first: self.used,
+            step: next - self.used,
+        });
+        let id =
+            self.code
+                .install_body(obj, baseline, children, super::LinkMode::Helper(run), 0)?;
         if baseline.is_none()
             && let Some((heap, pools)) = source
             && let Some(data) = heap.element(pools, 5)
@@ -2538,14 +2673,13 @@ mod tests {
     }
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    #[test]
-    fn live_helpers_share_counter_pages_without_aliasing_or_reopening_text() {
+    fn profiled_object() -> Vec<u8> {
         // One entry counter before the first resume. Keep the ordinary
         // verifier and linker in the test, including RIP displacement.
         let mut bytes = object(1, 0);
         let counter = [
-            0x4c, 0x8d, 0x1d, 0, 0, 0, 0, 0x41, 0x8b, 0x1b, 0x83, 0xfb, 0xff, 0x74, 6, 0x83,
-            0xc3, 1, 0x41, 0x89, 0x1b,
+            0x4c, 0x8d, 0x1d, 0, 0, 0, 0, 0x41, 0x8b, 0x1b, 0x83, 0xfb, 0xff, 0x74, 6, 0x83, 0xc3,
+            1, 0x41, 0x89, 0x1b,
         ];
         bytes[11 * 4..12 * 4].copy_from_slice(&43u32.to_le_bytes());
         bytes[12 * 4..13 * 4].copy_from_slice(&1u32.to_le_bytes());
@@ -2553,9 +2687,17 @@ mod tests {
         bytes.splice(bytes.len() - 1..bytes.len() - 1, counter);
         bytes.splice(
             15 * 4..15 * 4,
-            [24, PROFILE_ENTRY, 0].into_iter().flat_map(u32::to_le_bytes),
+            [24, PROFILE_ENTRY, 0]
+                .into_iter()
+                .flat_map(u32::to_le_bytes),
         );
+        bytes
+    }
 
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn live_helpers_share_counter_pages_without_aliasing_or_reopening_text() {
+        let bytes = profiled_object();
         let mut window = Window::reserve(1).unwrap();
         window.enable_compiler().unwrap();
         let arena = window.helpers.as_mut().unwrap();
@@ -2571,7 +2713,10 @@ mod tests {
             unsafe {
                 let field = arena.code.base.as_ptr().add(body.start + 24);
                 let displacement = field.cast::<i32>().read_unaligned();
-                assert_eq!(field.add(4).wrapping_offset(displacement as isize).cast(), ptr);
+                assert_eq!(
+                    field.add(4).wrapping_offset(displacement as isize).cast(),
+                    ptr
+                );
                 (*ptr).heat = i as u32 + 1;
             }
         }
@@ -2616,6 +2761,110 @@ mod tests {
         assert_eq!(arena.code.epochs.len(), arena.code.slots);
         assert!(arena.code.slots > arena.used as usize);
         assert!(arena.code.bodies[0].start >= POOL_BYTES);
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn fasl_pages_publish_one_body_at_a_time_across_refills() {
+        let mut window = Window::reserve(1).unwrap();
+        window.enable_compiler().unwrap();
+        let arena = window.helpers.as_mut().unwrap();
+        let mut heap = ConsSpace::new(16);
+        let nil = heap.nil();
+        let pools = heap.vector(4, nil).unwrap();
+        let bytes = profiled_object();
+        let len = bytes.len();
+        let data = heap.octets(300 * len, 0).unwrap();
+        let bounds = |i: usize| [2 * i * len, 2 * (i + 1) * len];
+        for i in 0..300 {
+            heap.objects.octet_slice_mut(data).unwrap()[i * len..(i + 1) * len]
+                .copy_from_slice(&bytes);
+            assert_eq!(arena.install(&heap, data, nil, &bounds(i)), Ok(data));
+        }
+        let start = arena.code.next;
+        assert_eq!(arena.preflight.pending.len(), 256);
+        assert_eq!(arena.preflight.spans.len(), 44);
+        for i in 0..300 {
+            let callable = arena.install(&heap, data, pools, &bounds(i)).unwrap();
+            assert_eq!(arena.code.bodies.len(), i + 1);
+            assert_eq!(arena.code.callable(i), Ok(callable));
+            assert_eq!(arena.code.profiles.len(), i + 1);
+            let body = &arena.code.bodies[i];
+            let ptr = body.counter.unwrap().as_ptr();
+            // SAFETY: No code runs while we inspect the linked field
+            // and write its independent, writable profile record.
+            unsafe {
+                let field = arena.code.base.as_ptr().add(body.start + 24);
+                let displacement = field.cast::<i32>().read_unaligned();
+                assert_eq!(
+                    field.add(4).wrapping_offset(displacement as isize).cast(),
+                    ptr
+                );
+                (*ptr).heat = i as u32 + 1;
+            }
+        }
+        // 64 counters and their small text bodies fit each pair of pages.
+        assert_eq!(arena.code.next - start, 10 * protection_granule());
+        assert!(arena.preflight.spans.is_empty());
+        for (i, body) in arena.code.bodies.iter().enumerate() {
+            // SAFETY: No execution and the arena still owns the records.
+            unsafe { assert_eq!(body.counter.unwrap().as_ref().heat, i as u32 + 1) };
+        }
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn changed_slot_discards_sealed_tail_and_changed_bytes_still_fail() {
+        let mut window = Window::reserve(1).unwrap();
+        window.enable_compiler().unwrap();
+        let arena = window.helpers.as_mut().unwrap();
+        let mut heap = ConsSpace::new(16);
+        let nil = heap.nil();
+        let literals = heap.vector(1, 42).unwrap();
+        let pools = heap.vector(4, literals).unwrap();
+        // A verified literal load with a RIP-relative address.
+        let mut bytes = object(1, 7);
+        bytes[12 * 4..13 * 4].copy_from_slice(&1u32.to_le_bytes());
+        let p = bytes.len() - 7;
+        bytes[p..].copy_from_slice(&[0x4c, 0x8b, 0x05, 0, 0, 0, 0]);
+        bytes.splice(
+            15 * 4..15 * 4,
+            [25u32, 10, 0].into_iter().flat_map(u32::to_le_bytes),
+        );
+        let len = bytes.len();
+        let data = heap.octets(3 * len, 0).unwrap();
+        let bounds = |i: usize| [2 * i * len, 2 * (i + 1) * len];
+        for i in 0..3 {
+            heap.objects.octet_slice_mut(data).unwrap()[i * len..(i + 1) * len]
+                .copy_from_slice(&bytes);
+            assert_eq!(arena.install(&heap, data, nil, &bounds(i)), Ok(data));
+        }
+        arena.install(&heap, data, pools, &bounds(0)).unwrap();
+        assert!(arena.code.helper_text.is_some());
+        let end = arena.code.next;
+        // Simulate an import consuming the predicted slot between actions.
+        arena.code.slot(1).unwrap().store(24, Ordering::Relaxed);
+        arena.used += 1;
+        arena.install(&heap, data, pools, &bounds(1)).unwrap();
+        let body = &arena.code.bodies[1];
+        assert!(body.start >= end);
+        // SAFETY: The newly installed code is readable until arena drop.
+        unsafe {
+            let field = arena.code.base.as_ptr().add(body.start + 25);
+            let displacement = field.cast::<i32>().read_unaligned();
+            assert_eq!(
+                field.add(4).wrapping_offset(displacement as isize).cast(),
+                arena.code.slot(2).unwrap().as_ptr()
+            );
+        }
+        assert!(arena.code.helper_text.is_some());
+        heap.objects.octet_slice_mut(data).unwrap()[2 * len] ^= 1;
+        assert_eq!(
+            arena.install(&heap, data, pools, &bounds(2)),
+            Err(LoadError::Format)
+        );
+        assert_eq!(arena.code.bodies.len(), 2);
+        assert!(arena.code.helper_text.is_none());
     }
 
     #[test]
