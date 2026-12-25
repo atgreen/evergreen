@@ -270,12 +270,10 @@ pub(super) fn pipe_ready(handle: Handle, timeout: i32) -> Result<bool, usize> {
 /// readiness without waiting, then read, or write at most PIPE_BUF octets,
 /// which POSIX completes without blocking once the pipe is writable.
 pub(super) fn pipe_transfer(fd: Handle, bytes: &mut [u8], write: bool) -> std::io::Result<usize> {
-    loop {
-        match ready(fd, write, 0) {
-            Ok(true) => break,
-            Ok(false) => return Err(ErrorKind::WouldBlock.into()),
-            Err(_) => return Err(std::io::Error::last_os_error()),
-        }
+    match ready(fd, write, 0) {
+        Ok(true) => {}
+        Ok(false) => return Err(ErrorKind::WouldBlock.into()),
+        Err(_) => return Err(std::io::Error::last_os_error()),
     }
     let n = unsafe {
         if write {
