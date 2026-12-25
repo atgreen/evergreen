@@ -277,14 +277,14 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       # The runner image provides the NDK in ANDROID_NDK_LATEST_HOME.
-      - name: Install QEMU and the Android Rust target
+      - name: Install QEMU and the Android Rust targets
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends sbcl rpm qemu-user-static binfmt-support
           sudo update-binfmts --enable qemu-aarch64 || true
           test -e /proc/sys/fs/binfmt_misc/qemu-aarch64
           test -x "$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang"
-          rustup target add aarch64-linux-android
+          rustup target add aarch64-linux-android x86_64-linux-android
 
       # A static bionic executable runs under QEMU without a sysroot. The
       # x86-64 release executable is the image of the x86_64 app runtime.
