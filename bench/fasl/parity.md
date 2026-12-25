@@ -90,3 +90,59 @@ counts overlap and include instrumentation overhead. The loader prepares
 live helper pools by encoding metadata again (eg2-4t38) and rebuilds helper
 groups while publishing functions (eg2-stsh). Eliminating byte-at-a-time
 reads alone cannot account for this gap.
+
+## After the three P1 changes
+
+Each change received a fresh comparison against SBCL on CPU 3 using
+the same protocol and default build. The rows show paired median
+EGCL/SBCL ratios for load / through first result. Samples were paired
+within each row, so differences between rows include machine drift.
+The default build missed all eight thresholds in each run.
+
+| Merged code | One function | 128 functions | 4,096 functions | CL-PPCRE |
+|---|---:|---:|---:|---:|
+| [7a5926af baseline](rwf-baseline.csv) | 2.655 / 2.649 | 12.085 / 12.040 | 21.691 / 21.678 | 1.123 / 1.057 |
+| [196115ba bulk reads](rwf-cp92.csv) | 2.664 / 2.658 | 12.248 / 12.199 | 22.076 / 22.066 | 1.128 / 1.061 |
+| [f1336896 private symbols](rwf-nine.csv) | 2.741 / 2.732 | 12.085 / 12.025 | 22.021 / 22.005 | 1.111 / 1.045 |
+| [dd433202 stamp paths](rwf-wnoi.csv) | 2.573 / 2.569 | 12.066 / 12.025 | 21.693 / 21.679 | 1.092 / 1.028 |
+
+The release run below uses `make release` at dd433202. SHA-256
+`f32dc103b096b293f87ddc235e40a9b08174f5111cf154036a87c7f71956bf3c`. The other measurements above
+use `make build` unless explicitly labeled as release results.
+The minimum positive clock increments were 30 ns for SBCL and
+1 microsecond for EGCL. Both CL-PPCRE bounds pass. The six generated
+workload comparisons still fail, leaving eg2-rwf open.
+
+The optimized image also showed both helper costs in a separate
+diagnostic at 7a5926af. On 4,096 functions, 410 of 2,342 user-cycle
+samples included PRIVATE-HELPER-SYMBOL and 682 included
+ENCODE-METADATA. The counts use the same sampling settings as the
+default-build profile above. No diagnostics ran in the paired trials.
+
+## Optimized release after the batch
+
+[Raw samples](rwf-merged-release.csv). Times in milliseconds. LOAD and total show median / p95 (nearest rank). Other columns show medians.
+
+| Workload | Engine | Bytes | LOAD | First call | Total | Startup | Traversal |
+|---|---|---:|---:|---:|---:|---:|---:|
+| tiny | SBCL | 1302 | 0.6027 / 0.6654 | 0.0049 | 0.6074 / 0.6709 | 18.5370 | 0.0126 |
+| tiny | EGCL | 2128 | 1.2360 / 1.3890 | 0.0090 | 1.2450 / 1.3980 | 231.9541 | 1.0950 |
+| medium | SBCL | 38783 | 1.1986 / 1.2515 | 0.0057 | 1.2045 / 1.2576 | 18.6731 | 0.0163 |
+| medium | EGCL | 103622 | 11.9930 / 12.5160 | 0.0110 | 12.0040 / 12.5270 | 232.9580 | 1.3860 |
+| large | SBCL | 1243901 | 18.9303 / 19.2726 | 0.0101 | 18.9403 / 19.2836 | 18.7785 | 0.2852 |
+| large | EGCL | 3302815 | 352.4250 / 355.1790 | 0.0190 | 352.4440 / 355.1980 | 232.8415 | 6.3100 |
+| cl-ppcre | SBCL | 851052 | 159.9965 / 161.7030 | 10.1939 | 170.1891 / 171.9295 | 20.1729 | 0.0748 |
+| cl-ppcre | EGCL | 3107540 | 145.0100 / 148.9790 | 0.1090 | 145.1250 / 149.0890 | 253.2068 | 2.3350 |
+
+Paired EGCL/SBCL median ratios and 95% bootstrap intervals
+
+```text
+tiny load: 2.0500 [1.9726, 2.0875] regression
+tiny total: 2.0470 [1.9710, 2.0836] regression
+medium load: 10.3007 [10.0228, 10.3972] regression
+medium total: 10.2651 [9.9862, 10.3606] regression
+large load: 18.5814 [18.3750, 18.6741] regression
+large total: 18.5740 [18.3648, 18.6659] regression
+cl-ppcre load: 0.9050 [0.9019, 0.9116] pass
+cl-ppcre total: 0.8516 [0.8484, 0.8575] pass
+```
