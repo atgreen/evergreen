@@ -136,13 +136,20 @@ if [[ $# == 0 || $bundle == 1 ]]; then
     fi
     (
         cd "$work"
-        env -i PATH=/nonexistent HOME="$work" EGCL_T1_HEAT="$heat" EGCL_IMAGE_T2="$release" \
-            "$root/target/release/egcl-bootstrap" --cold-file "$image" repl.lisp
         # Mark only this private output as CLI-capable. Saved applications
         # still get every argument. Never patch Cargo's hard-linked binary.
-        [[ $(tail -c 8 egcl-asdf) == EGCLAPP1 ]]
-        printf EGCLREP1 | dd of=egcl-asdf bs=1 seek="$(($(wc -c <egcl-asdf) - 8))" \
-            conv=notrunc"$([[ $host == Linux* ]] && echo ,fsync)" status=none
+        # A Mac marks it as it saves, because the signature covers the mark.
+        mark=()
+        if [[ $host == Darwin* ]]; then mark=(EGCL_SAVE_REPL=1); fi
+        env -i PATH=/nonexistent HOME="$work" EGCL_T1_HEAT="$heat" EGCL_IMAGE_T2="$release" "${mark[@]}" \
+            "$root/target/release/egcl-bootstrap" --cold-file "$image" repl.lisp
+        if [[ $host == Darwin* ]]; then
+            codesign --verify --strict egcl-asdf
+        else
+            [[ $(tail -c 8 egcl-asdf) == EGCLAPP1 ]]
+            printf EGCLREP1 | dd of=egcl-asdf bs=1 seek="$(($(stat -c %s egcl-asdf) - 8))" \
+                conv=notrunc,fsync status=none
+        fi
         if (( release )); then
             "$root/compiler/bootstrap/check-release.sh" ./egcl-asdf
         fi

@@ -17,6 +17,8 @@ pub mod bignum;
 pub mod code;
 pub mod data;
 pub mod heap;
+#[cfg(any(target_os = "macos", test))]
+pub mod macho;
 pub mod object;
 pub mod osr;
 pub mod verify;

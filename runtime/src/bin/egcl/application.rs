@@ -1435,12 +1435,28 @@ pub(super) fn save(
         .open(&temp)
         .map_err(|e| e.to_string())?;
     let result = (|| -> io::Result<()> {
+        // The runtime: on macOS unsigned, its header kept for the
+        // signature fix-up below.
+        #[cfg(target_os = "macos")]
+        let mut header = Vec::new();
         let offset = if executable {
             let mut runtime = egcl_runtime::executable_file()?;
             let len =
                 Window::application_offset(&mut runtime)?.unwrap_or(runtime.metadata()?.len());
             runtime.rewind()?;
-            io::copy(&mut runtime.take(len), &mut out)?
+            #[cfg(not(target_os = "macos"))]
+            let copied = io::copy(&mut runtime.take(len), &mut out)?;
+            #[cfg(target_os = "macos")]
+            let copied = {
+                let mut base = Vec::new();
+                runtime.take(len).read_to_end(&mut base)?;
+                egcl_runtime::macho::unsigned_base(&mut base).map_err(io::Error::other)?;
+                out.write_all(&base)?;
+                base.truncate(egcl_runtime::macho::commands_size(&base).unwrap());
+                header = base;
+                out.stream_position()?
+            };
+            copied
         } else {
             0
         };
@@ -1459,10 +1475,24 @@ pub(super) fn save(
         w.dump_window(&mut out, &[]).map_err(io::Error::other)?;
         if executable {
             out.write_all(&offset.to_le_bytes())?;
-            out.write_all(b"EGCLAPP1")?;
+            // The build marks the bundled REPL, which accepts runtime
+            // flags, before a macOS signature would forbid a later patch.
+            let repl = std::env::var_os("EGCL_SAVE_REPL").is_some();
+            out.write_all(if repl { b"EGCLREP1" } else { b"EGCLAPP1" })?;
+        }
+        #[cfg(target_os = "macos")]
+        if executable {
+            let total = out.stream_position()?;
+            egcl_runtime::macho::cover(&mut header, total).map_err(io::Error::other)?;
+            out.seek(SeekFrom::Start(0))?;
+            out.write_all(&header)?;
         }
         out.sync_all()?;
         drop(out);
+        #[cfg(target_os = "macos")]
+        if executable {
+            sign(&temp)?;
+        }
         // Never truncate a mapped image, even on a failed save. A rename
         // replaces an existing file, as SBCL's save does, while processes
         // that mapped the old one keep its inode.
@@ -1470,6 +1500,44 @@ pub(super) fn save(
     })();
     let _ = fs::remove_file(temp);
     result.map_err(|e| format!("{name}: {e}"))
+}
+
+/// The hardened runtime with JIT memory, and libraries that other teams
+/// or ad-hoc signatures signed, since EGCL-FFI loads the user's own.
+#[cfg(target_os = "macos")]
+const ENTITLEMENTS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+</dict>
+</plist>
+"#;
+
+/// Sign a saved executable: ad hoc, or with EGCL_CODESIGN_IDENTITY, such
+/// as a Developer ID for notarization.
+#[cfg(target_os = "macos")]
+fn sign(path: &Path) -> io::Result<()> {
+    let identity = std::env::var("EGCL_CODESIGN_IDENTITY").unwrap_or_else(|_| "-".into());
+    let entitlements = path.with_extension("entitlements");
+    fs::write(&entitlements, ENTITLEMENTS)?;
+    let output = std::process::Command::new("/usr/bin/codesign")
+        .args(["--force", "--sign", &identity, "--options", "runtime", "--entitlements"])
+        .arg(&entitlements)
+        .arg(path)
+        .output();
+    let _ = fs::remove_file(&entitlements);
+    let output = output?;
+    if !output.status.success() {
+        return Err(io::Error::other(format!(
+            "codesign: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )));
+    }
+    Ok(())
 }
 
 pub(super) struct Restore {

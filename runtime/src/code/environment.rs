@@ -41,10 +41,11 @@ impl Window {
     /// always own argv, even when renamed or invoked with --help.
     pub fn application_footer(file: &mut std::fs::File) -> std::io::Result<Option<(u64, bool)>> {
         use std::io::{Read, Seek, SeekFrom};
-        if file.metadata()?.len() < 16 {
+        let end = Self::payload_end(file)?;
+        if end < 16 {
             return Ok(None);
         }
-        file.seek(SeekFrom::End(-16))?;
+        file.seek(SeekFrom::Start(end - 16))?;
         let mut footer = [0; 16];
         file.read_exact(&mut footer)?;
         let repl = match &footer[8..] {
@@ -56,6 +57,28 @@ impl Window {
             u64::from_le_bytes(footer[..8].try_into().unwrap()),
             repl,
         )))
+    }
+
+    /// Where a saved image's footer ends: the end of the file, or on
+    /// macOS the end of the string table, which the code signature follows.
+    fn payload_end(file: &mut std::fs::File) -> std::io::Result<u64> {
+        let length = file.metadata()?.len();
+        #[cfg(target_os = "macos")]
+        {
+            use std::io::{Read, Seek, SeekFrom};
+            let mut header = vec![0; 32];
+            file.seek(SeekFrom::Start(0))?;
+            if file.read_exact(&mut header).is_ok()
+                && let Some(size) = crate::macho::commands_size(&header)
+            {
+                header.resize(size, 0);
+                file.read_exact(&mut header[32..])?;
+                if let Some(end) = crate::macho::payload_end(&header).filter(|&e| e <= length) {
+                    return Ok(end);
+                }
+            }
+        }
+        Ok(length)
     }
 
     /// Read-only view of the running executable, including any saved image.
