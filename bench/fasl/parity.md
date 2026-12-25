@@ -459,3 +459,93 @@ cl-ppcre total: 0.9801 [0.9725, 0.9847] pass
 ```
 
 Default build SHA-256 `d3015dfd2e14e238b8ac8adf3f3962fd66def643252169f60cf84c2594b50857`.
+
+## Preflight for repeated definitions (eg2-rw2r)
+
+The [preflight diagnostic](rwf-rw2r-preflight.csv) above was repeated
+with af7ec23f and the new loader on Linux x86-64. Each series used 11
+fresh processes, CPU 3 and warm file pages. Before any package action,
+median READ-NATIVE-FILE time fell from 1.884 to 0.958 ms for
+128 definitions and from 49.482 to 18.620 ms for 4,096. The loader
+compares each matching graph against a validated record, checks each
+object and checksum, and shares immutable index shells until the load
+actions create private vectors and pairs. The full measurements below
+include materialization, symbol lookup, installation and Core retention.
+
+[Optimized release pairs](rwf-rw2r-pairs.csv) compare af7ec23f with
+this change. Medians are in milliseconds. Ratios use 15 randomized
+pairs and 95% bootstrap intervals (10,000 resamples, seed 2026).
+Release SHA-256 `83accd5f035738340e39fc36d176dc97c9d133696ddeb938bd4b29aa3e799cdf`.
+
+| Fixture | LOAD | Ratio | Through first result | Ratio |
+|---|---:|---:|---:|---:|
+| 1 | 0.499 → 0.517 | 1.036 [1.002, 1.116] | 0.508 → 0.526 | 1.037 [1.000, 1.114] |
+| 128 | 5.745 → 4.994 | 0.879 [0.857, 0.897] | 5.756 → 5.005 | 0.879 [0.859, 0.892] |
+| 4096 | 172.714 → 142.018 | 0.823 [0.818, 0.835] | 172.734 → 142.038 | 0.823 [0.818, 0.835] |
+| cl-ppcre | 140.432 → 141.118 | 1.002 [0.996, 1.012] | 140.543 → 141.229 | 1.001 [0.996, 1.012] |
+
+An independent [61-pair tiny repeat](rwf-rw2r-tiny.csv) used order
+seed 2027 and bootstrap seed 2026. LOAD rose from 0.490 to 0.505 ms
+with a ratio of 1.039 [1.025, 1.053]. Total rose from 0.498 to
+0.514 ms with a ratio of 1.039 [1.026, 1.050]. This small regression
+is tracked in eg2-ghqv. The release still beats SBCL on tiny and
+CL-PPCRE. Preflight fits below SBCL's full median LOAD on medium and
+large by itself. Complete loads still exceed the budget on both.
+
+## Repeated definitions against SBCL, optimized release
+
+[Raw samples](rwf-rw2r-rel-gate.csv). Times in milliseconds. LOAD and total show median / p95 (nearest rank). Other columns show medians.
+
+| Workload | Engine | Bytes | LOAD | First call | Total | Startup | Traversal |
+|---|---|---:|---:|---:|---:|---:|---:|
+| tiny | SBCL | 1303 | 0.5993 / 0.6696 | 0.0049 | 0.6053 / 0.6743 | 18.0814 | 0.0125 |
+| tiny | EGCL | 2132 | 0.5420 / 0.5710 | 0.0090 | 0.5500 / 0.5790 | 229.9014 | 1.4180 |
+| medium | SBCL | 38784 | 1.1855 / 1.2208 | 0.0060 | 1.1916 / 1.2269 | 17.7188 | 0.0163 |
+| medium | EGCL | 103626 | 4.9830 / 5.1620 | 0.0100 | 4.9930 / 5.1720 | 230.4169 | 1.5830 |
+| large | SBCL | 1243902 | 18.9653 / 19.3382 | 0.0105 | 18.9757 / 19.3494 | 18.4353 | 0.2900 |
+| large | EGCL | 3302819 | 139.8630 / 143.0400 | 0.0190 | 139.8820 / 143.0600 | 229.6323 | 5.9260 |
+| cl-ppcre | SBCL | 851069 | 160.1545 / 161.7653 | 10.1840 | 170.4542 / 172.3452 | 19.7842 | 0.0721 |
+| cl-ppcre | EGCL | 3107608 | 139.8470 / 143.5710 | 0.1180 | 139.9590 / 143.6850 | 249.8786 | 2.3440 |
+
+Paired EGCL/SBCL median ratios and 95% bootstrap intervals
+
+```text
+tiny load: 0.9027 [0.8770, 0.9179] pass
+tiny total: 0.9086 [0.8848, 0.9219] pass
+medium load: 4.2127 [4.1729, 4.2886] regression
+medium total: 4.2051 [4.1599, 4.2751] regression
+large load: 7.3486 [7.3103, 7.4272] regression
+large total: 7.3462 [7.3070, 7.4234] regression
+cl-ppcre load: 0.8756 [0.8695, 0.8776] pass
+cl-ppcre total: 0.8245 [0.8187, 0.8264] pass
+```
+
+## Repeated definitions against SBCL, default build
+
+[Raw samples](rwf-rw2r-default.csv). Times in milliseconds. LOAD and total show median / p95 (nearest rank). Other columns show medians.
+
+| Workload | Engine | Bytes | LOAD | First call | Total | Startup | Traversal |
+|---|---|---:|---:|---:|---:|---:|---:|
+| tiny | SBCL | 1303 | 0.6172 / 0.6487 | 0.0052 | 0.6235 / 0.6541 | 18.2667 | 0.0126 |
+| tiny | EGCL | 2132 | 0.6120 / 0.6300 | 0.0100 | 0.6230 / 0.6400 | 240.5150 | 1.8520 |
+| medium | SBCL | 38784 | 1.2537 / 1.3253 | 0.0065 | 1.2604 / 1.3321 | 18.5280 | 0.0170 |
+| medium | EGCL | 103626 | 5.6970 / 5.9370 | 0.0130 | 5.7100 / 5.9520 | 242.2317 | 1.9980 |
+| large | SBCL | 1243902 | 19.2045 / 19.6842 | 0.0117 | 19.2143 / 19.6990 | 18.6444 | 0.3121 |
+| large | EGCL | 3302819 | 157.7860 / 159.7210 | 0.0210 | 157.8090 / 159.7430 | 240.9491 | 7.3090 |
+| cl-ppcre | SBCL | 851069 | 161.9919 / 162.7102 | 10.4020 | 172.4606 / 173.2364 | 19.6167 | 0.0759 |
+| cl-ppcre | EGCL | 3107608 | 170.3840 / 172.7210 | 0.1440 | 170.5340 / 172.8650 | 267.7685 | 2.9160 |
+
+Paired EGCL/SBCL median ratios and 95% bootstrap intervals
+
+```text
+tiny load: 0.9848 [0.9685, 1.0229] inconclusive
+tiny total: 0.9938 [0.9791, 1.0327] inconclusive
+medium load: 4.5481 [4.5043, 4.5818] regression
+medium total: 4.5347 [4.4937, 4.5723] regression
+large load: 8.1995 [8.1558, 8.2285] regression
+large total: 8.1947 [8.1522, 8.2253] regression
+cl-ppcre load: 1.0525 [1.0479, 1.0553] regression
+cl-ppcre total: 0.9900 [0.9858, 0.9935] pass
+```
+
+Default build SHA-256 `9d78087c6afe73fd79141b92fa4ddc2acfde13e46d3b1665bec110031f20d8b1`.

@@ -129,7 +129,7 @@
       (incf value 256))))
 
 (defun decode-metadata (world bytes &optional (start 0) (end (length bytes))
-                                             (high (metadata-high-bytes)) symbols)
+                                             (high (metadata-high-bytes)) symbols locations)
   (unless (and (<= 0 start) (<= start end) (<= end (length bytes)))
     (error "Invalid metadata section"))
   ;; Bound counts by the remaining section before allocating. Resolve
@@ -363,12 +363,14 @@
       (setf count (uint))
       (when (zerop count) (error "Missing metadata root"))
       ;; FASL programs can encode a small integer in the opcode.
-      (let ((nodes (make-array (bound count (if symbols 1 3)))) (p at))
+      (let* ((nodes (make-array (bound count (if symbols 1 3)))) (p at)
+             (offsets (when locations (setf (car locations) (make-array count)))))
         ;; Keep the cursor local through short integer and cons records.
         ;; Other tags share it with the field readers.
         (dotimes (i count)
           (unless (typep (- end p) '(integer 1 4611686018427387903))
             (error "Truncated metadata at ~D" p))
+          (when offsets (setf (aref offsets i) p))
           (let ((tag (aref bytes p)))
             (cond ((and symbols (typep tag '(integer 128 255)))
                    (setf (aref nodes i) (- tag 128))

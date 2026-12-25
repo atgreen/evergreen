@@ -289,6 +289,23 @@ checks packet combinations and overlapping destinations in validation
 mode. A temporary argument list grows to the largest arity in one
 action. Its suffixes are reused.
 
+For adjacent single-body function definitions with the same metadata
+length (at most 4096 bytes), preflight can reuse the last validated
+graph. The decoder records the boundaries of each node. The Core
+validator records immediate fields whose entire 15-bit range is legal.
+A masked comparison checks every bit except those fields and Latin-1
+name bytes for private symbols and the final function name. The high
+bit distinguishing an immediate from a dictionary index must match.
+The only new dictionary entry must be the final node, so all earlier
+references still select the same descriptors. A mismatch or unsupported
+record uses the full decoder. Each group still passes native object,
+target and binding checksum checks before any load action.
+
+Matching actions share only the index shells and file descriptors.
+Each gets fresh byte arrays, private symbols and a function name entry.
+Materialization fills fresh pairs and vectors from the shared indices
+and resolves names in action order. No pattern survives the load.
+
 After preflight the loader consumes each action's private node vector
 as its object table. Integers are already final. Conses and general
 vectors keep their indices until every object has a shell. Resolve

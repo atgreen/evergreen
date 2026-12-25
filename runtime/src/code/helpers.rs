@@ -1468,17 +1468,35 @@ impl Arena {
 // EQUALP can compare whole blocks only when both logical elements are
 // octets. Views and mixed representations need ordinary Lisp comparison.
 fn equal_octets(heap: &ConsSpace, args: &[usize]) -> Option<usize> {
-    let &[left, right, start, count] = args else {
-        return None;
+    // A mask selects the significant bits of two independent regions.
+    // The FASL reader uses this to match previously validated records.
+    let (left, right, start, count, other, mask) = match *args {
+        [a, b, i, n] => (a, b, i, n, i, None),
+        [a, b, i, n, j, m] => (a, b, i, n, j, Some(m)),
+        _ => return None,
     };
-    if (start | count) & 1 != 0 || count >> 1 > 4096 {
+    if (start | other | count) & 1 != 0 || count >> 1 > 4096 {
         return None;
     }
     let (start, n) = (start >> 1, count >> 1);
     let a = heap.objects.octet_slice(left)?.get(start..)?.get(..n)?;
-    let b = heap.objects.octet_slice(right)?.get(start..)?.get(..n)?;
+    let b = heap
+        .objects
+        .octet_slice(right)?
+        .get(other >> 1..)?
+        .get(..n)?;
+    let equal = if let Some(m) = mask {
+        let bits = heap.objects.octet_slice(m)?.get(..n)?;
+        a.iter()
+            .zip(b)
+            .zip(bits)
+            .fold(0, |diff, ((&x, &y), &mask)| diff | ((x ^ y) & mask))
+            == 0
+    } else {
+        a == b
+    };
     // Same result convention as EQUAL-CHARACTERS.
-    Some(if a == b { 2 } else { 4 })
+    Some(if equal { 2 } else { 4 })
 }
 
 // Bound non-polling work. A small temporary keeps the two heap borrows
@@ -2061,6 +2079,14 @@ mod tests {
         assert_eq!(equal_octets(&heap, &[x, y, 1, 2]), None);
         assert_eq!(equal_octets(&heap, &[x, y, usize::MAX - 1, 2]), None);
         assert_eq!(equal_octets(&heap, &[x, heap.nil(), 0, 2]), None);
+        let mask = heap.octets(2, 0x80).unwrap();
+        assert_eq!(equal_octets(&heap, &[y, y, 2, 4, 0, mask]), Some(2));
+        heap.objects.octet_slice_mut(y).unwrap()[0] = 0x80;
+        assert_eq!(equal_octets(&heap, &[y, y, 2, 4, 0, mask]), Some(4));
+        assert_eq!(equal_octets(&heap, &[y, y, 2, 6, 0, mask]), None);
+        assert_eq!(equal_octets(&heap, &[y, y, 2, 4, 1, mask]), None);
+        assert_eq!(equal_octets(&heap, &[y, y, 2, 4, 8192, mask]), None);
+        assert_eq!(equal_octets(&heap, &[y, y, 2, 4, 0, heap.nil()]), None);
     }
 
     #[test]

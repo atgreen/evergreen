@@ -244,10 +244,12 @@ Edges are indices. Assign an index before traversing any children."
         known
         (target-symbol w "KEYWORD" name t))))
 
-(defun materialize-literal (w nodes &optional consume)
+(defun materialize-literal (w nodes &optional consume shared)
   "Rebuild a trusted graph. CONSUME transfers ownership of the EMG1 node
-vector and its private pairs and edge vectors to this function."
-  (let ((objects (if consume nodes (copy-seq nodes))) (complexes nil) (tables nil) (arrays nil))
+vector. With SHARED, read indices from that immutable vector and allocate
+fresh pairs and vectors. Otherwise CONSUME transfers the edge shells too."
+  (let* ((objects (if consume nodes (copy-seq nodes))) (edges (or shared objects))
+         (complexes nil) (tables nil) (arrays nil))
     ;; Decoded strings, bit vectors and simple vectors need no descriptor.
     ;; Only the last kind carries unresolved edges. Octets keep their tag
     ;; for packed Core validation. The encoder still uses tagged records.
@@ -261,9 +263,11 @@ vector and its private pairs and edge vectors to this function."
           ((symbolp node)
            (unless consume (setf (aref objects i) (make-symbol (symbol-name node)))))
           ((not (consp node))
-           (unless consume (setf (aref objects i) (copy-seq node))))
+           (cond (shared (setf (aref objects i) (make-array (length node))))
+                 ((not consume) (setf (aref objects i) (copy-seq node)))))
           ((integerp (car node))
-           (unless consume (setf (aref objects i) (cons (car node) (cdr node)))))
+           (when (or shared (not consume))
+             (setf (aref objects i) (cons (car node) (cdr node)))))
           (t
            (destructuring-bind (kind a &optional b) node
              (setf (aref objects i)
@@ -333,8 +337,9 @@ vector and its private pairs and edge vectors to this function."
                (setf (car obj) (aref objects (car obj))
                      (cdr obj) (aref objects (cdr obj))))
               ((simple-vector-p obj)
-               (dotimes (j (length obj))
-                 (setf (aref obj j) (aref objects (aref obj j))))))))
+               (let ((indices (aref edges i)))
+                 (dotimes (j (length obj))
+                   (setf (aref obj j) (aref objects (aref indices j)))))))))
     (dolist (entry arrays)
       (let ((array (aref objects (car entry))) (elements (aref objects (cdr entry))))
         (unless (and (simple-vector-p elements)

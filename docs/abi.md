@@ -1128,6 +1128,14 @@ the two vectors, start and count. It returns fixnum 1 for equal, 2
 for different, or NIL to request ordinary element comparison.
 Rebuild images and FASLs.
 
+The optional six-argument EQUAL-OCTETS form appends the second
+vector's start and a flat octet mask. It compares the selected bits
+of the two regions using the first COUNT bytes of the mask. The same
+limit and return convention apply. A short mask, invalid span or
+unsupported representation returns NIL. Older mode 7 implementations
+return NIL for this arity too, so the loader always has a full decode
+fallback and the primitive version is unchanged.
+
 Primitive version 81 adds CTRL_BIND_SYMBOLS (21) and CTRL_UNBIND_SPECIALS
 (22) on x86-64. For a bind, RCX counts words in the R8 stack array of
 alternating tagged names and values (up to 16 pairs). The helper installs
