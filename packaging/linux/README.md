@@ -85,8 +85,9 @@ Do not strip the binary after bundling. Its appended image is essential.
 The x86-64 `egcl-target-aarch64-android` DEB and RPM provide the
 `egcl-aarch64-android` CLI launcher, `egcl-android-new` project generator,
 `egcl-apk-asdf` builder and EGL example. The device tarball contains the
-CLI and licenses. To build APKs, install the separate API 4 NativeActivity
-runtime. Copy the tools to a writable directory for the ASDF example.
+CLI and licenses. To build APKs, also install `egcl-target-android`,
+the API 4 NativeActivity runtime built by `make packages-android`; see
+[Running EGCL inside Android apps](../../docs/android-runtime.md). Copy the tools to a writable directory for the ASDF example.
 
 ```sh
 mkdir egcl-android-example && cd egcl-android-example

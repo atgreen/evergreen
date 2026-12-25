@@ -1,7 +1,9 @@
 # Running EGCL inside Android apps
 
-Status: tracked by eg2-kqgu. The API 4 host runs on the android-34
-x86_64 emulator; AArch64 and packaging are not done, so nothing ships yet.
+Status: tracked by eg2-kqgu. The API 4 host runs Evergreen Compose and
+the android-egl example on the android-34 x86_64 emulator.
+`make packages-android` builds `egcl-target-android` for arm64-v8a and
+x86_64, but the AArch64 library has not run on a device yet.
 
 Android apps built with [egcl-apk-asdf](../lib/egcl-apk/README.md) and
 [Evergreen Compose](https://github.com/atgreen/evergreen-compose) run on
@@ -99,11 +101,14 @@ called again, so a new Activity in the same process starts a new session.
 Build a runtime directory, then an app with the unchanged egcl-apk:
 
 ```sh
-make release
-python3 packaging/android/build-runtime.py --ndk "$ANDROID_NDK_HOME" \
-    --output build/android-runtime --image x86_64-linux-android=target/release/egcl
+make release android android-runtime   # needs ANDROID_NDK_HOME and QEMU
 export EGCL_APK_RUNTIME=$PWD/build/android-runtime
 ```
+
+`make packages-android` also packages that directory as
+`egcl-target-android`, an architecture-independent .deb and .rpm that
+install `/usr/libexec/egcl/android/` with no dependency on an `egcl`
+version, so they sit beside EGCL 0.1.x and `egcl-target-aarch64-android`.
 
 Then follow [egcl-apk-asdf](../lib/egcl-apk/README.md) with
 `:apk-hosts ("x86_64-linux-android")` and `:apk-runtime-version "0.1.1"`.

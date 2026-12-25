@@ -12,7 +12,7 @@ SOURCES := $(shell find abi compiler lisp runtime/src -type f \( -name "*.lisp" 
 
 .DEFAULT_GOAL := build
 .PHONY: build release profile repl test test-library test-ansi test-ansi-combined test-bootstrap test-cold test-selfhost \
-        test-preview test-asdf test-ffi test-sockets test-threads test-ports test-all lint packages s390x packages-s390x aarch64 packages-aarch64 ppc64le packages-ppc64le android packages-android clean help
+        test-preview test-asdf test-ffi test-sockets test-threads test-ports test-all lint packages s390x packages-s390x aarch64 packages-aarch64 android-runtime ppc64le packages-ppc64le android packages-android clean help
 
 $(EGCL): $(SOURCES)
 	compiler/bootstrap/build-cold.sh --bundle
@@ -109,8 +109,14 @@ packages-ppc64le: ## Package the ppc64le build, and egcl-target-ppc64le-linux fo
 android: ## Cross-build static target/aarch64-linux-android/release/egcl (needs ANDROID_NDK_HOME, QEMU)
 	compiler/bootstrap/build-cross.sh android
 
-packages-android: ## Package the Android build as a tarball, and egcl-target-aarch64-android for x86-64
+android-runtime: ## Build the API 4 app runtime in build/android-runtime from release and android builds (needs ANDROID_NDK_HOME)
+	python3 packaging/android/build-runtime.py --ndk "$$ANDROID_NDK_HOME" --output build/android-runtime \
+	    --image x86_64-linux-android=target/release/egcl \
+	    --image aarch64-linux-android=target/aarch64-linux-android/release/egcl
+
+packages-android: android-runtime ## Package the Android build as a tarball, egcl-target-aarch64-android, and egcl-target-android
 	packaging/linux/build-cross.sh android
+	packaging/android/package-runtime.sh build/android-runtime
 
 clean: ## Remove Cargo output and built images
 	cargo clean
