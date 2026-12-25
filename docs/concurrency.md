@@ -84,12 +84,11 @@ of NIL to the token, and re-entry bumps a depth only the owner touches.
 Release swaps the token back and signals only if waiters are counted.
 The token is the execution's ID with a per-run tag in its high bits,
 so a lock held when an image was saved counts as abandoned after
-restore and the next grab takes it over. The runtime keeps a FIFO
-queue of condition waiters, guarded by the team mutex.
+restore and the next grab takes it over. The team mutex guards a FIFO
+queue per contended mutex word and a separate list of condition waiters.
 The collector updates these Lisp identities when it moves an object.
 No native address, owner or waiter is stored in the Lisp structure.
-The table uses a linear scan of held locks, so the number of unlocked
-mutexes does not affect lookup cost.
+The runtime drops each mutex queue when its last waiter leaves.
 
 The scheduler guard protects registration and release as one operation.
 CONDITION-WAIT drops the full recursive depth. A notification removes
@@ -142,6 +141,14 @@ queue, release a completed mapping, or give another worker access to
 the heap. No scheduler mutex guard spans the switch. The carrier
 drains its fibers before it exits.
 
+Each carrier has a FIFO of runnable execution IDs and an ordered set
+of (deadline, ID) pairs under the team lock. It moves due timers to the
+FIFO before choosing the next stack. A wake before the stack returns
+clears its deadline so the carrier queues it immediately. A later wake
+removes the timer and queues the stack exactly once. Finished fibers
+leave these queues immediately. Their descriptors remain indexed until
+join, and LIST-ALL-FIBERS reports them in creation order.
+
 On x86-64 the switch saves the SysV preserved registers, MXCSR and
 the x87 control word. On AArch64, ppc64le and s390x the glibc build
 uses `makecontext` and `swapcontext`. The carrier passes the initial
@@ -183,8 +190,10 @@ FIBER-ERROR exposes the failed fiber and the original condition.
 
 In the bootstrap --repl, create and finish a running group in the same
 form. An unscheduled fiber or a completed group may cross forms. The
-bundled CLI can also keep running groups alive across forms. Idle carriers yield cooperatively and can consume
-CPU. Execution on the shared heap is still serialized.
+bundled CLI can also keep running groups alive across forms. Idle
+carriers wait on their own condition variables until the next deadline,
+submission, wakeup or shutdown. With an idle hook and no live fibers,
+the carrier checks the hook every millisecond.
 
 FIBER-SLEEP suspends a fiber until a monotonic deadline. FIBER-PARK
 checks a Lisp predicate between short sleeps. CANCEL-FIBER records a
@@ -256,19 +265,17 @@ waits still block inside helpers.
 
 ### Waiting
 
-JOIN-THREAD, GRAB-MUTEX, CONDITION-WAIT and fiber joins park instead
-of spinning. A waiter reads the team's event count before testing its
-condition and parks only if the count has not changed. Releases,
-notifications and exits bump it and wake parked threads, which retest.
-A contended mutex grabber counts itself in as a waiter before each
-attempt, so a release either sees the count and signals or leaves the
-lock free for the next attempt.
+Thread and fiber joins, native locks and condition waits read the team's
+event count before testing their condition. They park only if the count
+has not changed. Notifications, native releases and exits advance it and
+wake registered event waiters to retest.
 
-Two HotSpot refinements were measured and not adopted. Keying each
-park to one lock word, as the Parker does, and spinning before parking
-both left eight threads contending one mutex within noise of the event
-count (130-200 ms against 157 ms for 160,000 increments). A park costs
-a stack walk and root publication, which dominates either way.
+A contended Lisp mutex grabber counts itself in before retrying. If
+the retry fails, the runtime checks the owner under the team lock before
+queuing the waiter. This closes the race with a concurrent unlock. Release
+wakes one waiter for that word, which competes to acquire it again. A
+native thread spins briefly before registering. A fiber parks promptly
+because the owner may need the same carrier to make progress.
 
 ### Allocation
 

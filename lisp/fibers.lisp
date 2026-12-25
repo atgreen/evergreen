@@ -204,7 +204,7 @@
     (when (and hook (%thread-op 16) (not (%scheduler-group-idle-error group)))
       (handler-case (funcall hook group)
         (error (c) (setf (%scheduler-group-idle-error group) c))))
-    (%thread-yield)))
+    (%thread-op 6 hook)))
 
 (defun %start-fibers (fibers &key (carrier-count (%thread-op 15)) idle-hook)
   (unless (and (integerp carrier-count) (> carrier-count 0))
@@ -247,6 +247,8 @@
             (push (and (car packet) (cadr packet)) results)
             (unless (car packet) (setq failure fiber))))
         (setf (%scheduler-group-stopping group) t)
+        (dolist (carrier (%scheduler-group-carrier-list group))
+          (%thread-op 39 (%registered-key carrier)))
         (dolist (carrier (%scheduler-group-carrier-list group)) (%join-thread carrier))
         (setf (%scheduler-group-results group) results)
         (setf (%scheduler-group-failure group) failure)
