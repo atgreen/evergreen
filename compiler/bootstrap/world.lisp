@@ -216,6 +216,14 @@
                  (or (if local (source-package world package) (registered-package world package))
                      (symbol-error world package nil))
                  (world-current world))))
+    ;; A literal requests the symbol itself, including inherited NIL.
+    ;; INTERN performs the accessibility search and installs a new name
+    ;; on a miss. Avoid a second search through the entire use list.
+    ;; Keep the CL restriction and the world's KEYWORD registration below.
+    (when (and (eq internal :literal)
+               (not (eq pkg (world-cl-package world)))
+               (not (eq pkg (world-keyword-package world))))
+      (return-from target-symbol (values (intern name pkg))))
     (multiple-value-bind (symbol status) (find-symbol name pkg)
       ;; INTERN repeats FIND-SYMBOL for an accessible name. Even on a
       ;; hit, register keywords in this world and enforce package access.

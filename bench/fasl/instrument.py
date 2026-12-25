@@ -63,7 +63,7 @@ if "--literals" in sys.argv:
     begin = text.index("(dolist (entry tables)") + len("(dolist (entry tables)")
     end = text.index("\n    ;; Only conses", begin)
     measure("table_fill", text[begin:end].strip()[:-1], "literals")
-    measure("lookup", "(target-symbol w a b t)", "literals")
+    measure("lookup", "(target-symbol w a b :literal)", "literals")
     measure("keyword", "(materialize-keyword w a)", "literals", count=3)
 measure("core", "(check-fasl-core nodes count high locations)")
 measure("resolve", """(dotimes (j (length links))

@@ -876,7 +876,8 @@
 
 (defun %publish-function (name body)
   (let ((symbol (%function-base name)) (writer (consp name)))
-    (let ((package (if (symbol-package symbol) (package-name (symbol-package symbol)) "#")))
+    (let* ((home (symbol-package symbol))
+           (package (if home (package-name home) "#")))
       (%native-body body (if (%native-body body 10)
                              (vector package (symbol-name symbol) writer)
                              (concatenate 'string (if writer "SETF-" "") package "::" (symbol-name symbol)))))
