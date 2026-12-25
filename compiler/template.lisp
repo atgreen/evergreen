@@ -15,6 +15,8 @@
   unary-failures svref-failures indexed-failures numeric-inputs numeric-errors
   (labels (make-hash-table :test #'eql))
   fixups calls resumes profile-stubs site-masks
+  ;; Reverse emission order, each row (poll PC, definition, Core operation).
+  inline-polls
   ;; The label of the wrong-argument-count stub, made on first use.
   entry-arity
   ;; (KIND . LABEL) for each runtime-error stub this body references.
@@ -2912,6 +2914,7 @@ false.")
   (let* ((fixups (length (body-code-fixups c)))
          (calls (length (body-code-calls c)))
          (resumes (length (body-code-resumes c)))
+         (inline-polls (body-code-inline-polls c))
          ;; Only the x86-64 loader reads compact records.
          (small (and *compact-object-records*
                      (or (eql *object-target* +linux-x64+) (eql *object-target* +windows-x64+))
@@ -2926,7 +2929,7 @@ false.")
          (masks (body-code-site-masks c))
          (wide (and masks (or (some (lambda (pc) (logbitp 31 pc)) (body-code-calls c))
                               (some (lambda (mask) (> mask #xffffffff)) masks))))
-         (start (+ 60 (* 4 calls) (* (if wide 8 4) (length masks)) (* (if small 5 12) (+ fixups resumes))))
+         (start (+ 60 (* 12 (length inline-polls)) (* 4 calls) (* (if wide 8 4) (length masks)) (* (if small 5 12) (+ fixups resumes))))
          (obj (make-array (+ start (pc c)) :element-type '(unsigned-byte 8)))
          (pos 0) (high (byte 8 8)))
     (labels ((word32 (x)
@@ -2949,6 +2952,7 @@ false.")
                    (progn (word32 a) (word32 kind) (word32 b)))))
       (check-type fixups (unsigned-byte 31))
       (check-type calls (unsigned-byte 30))
+      (check-type resumes (unsigned-byte 31))
       (mapc #'word32
             (list +object-magic+ *object-target* +abi-version+ +tag-version+
                   +call-version+ +map-version+ +primitive-version+
@@ -2958,7 +2962,8 @@ false.")
                                              1 (max 0 (- arity 6))) 16)))
                   (pc c)
                   (if small (logior #x80000000 fixups) fixups)
-                  (logior (cond (wide #xc0000000) (masks #x80000000) (t 0)) calls) resumes))
+                  (logior (cond (wide #xc0000000) (masks #x80000000) (t 0)) calls)
+                  (if inline-polls (logior #x80000000 resumes) resumes)))
       (loop for (offset kind value) in (reverse (body-code-fixups c))
             do (triple offset kind
                        (if (or (= kind +invoke-guard+) (= kind +profile-sample+) (member kind '(0 3 7 8)))
@@ -2973,6 +2978,9 @@ false.")
           (when wide (word32 (ash mask -32)))))
       (loop for (id kind offset) in (reverse (body-code-resumes c))
             do (triple id kind offset))
+      ;; Only x64 named inlining emits this optional diagnostic table.
+      ;; The text size delimits it, independently of compact records.
+      (dolist (row (reverse inline-polls)) (mapc #'word32 row))
       (assert (= pos start))
       (copy-code-prefix obj start (body-code-bytes c) (pc c)))))
 

@@ -362,7 +362,7 @@
                 ((member arg '("%DOCUMENTATION-TABLE" "%READ-FUNCTION" "%RESERVE-FUNCTION" "%NATIVE-BODY" "%INSTALL-MACRO-QUERY" "%LIVE-TEAM-P" "%INSTALL-ARITY-SIGNALLER"
                                "%FINISH-COMPILATION-UNIT" "%ORIGINAL-KEYWORDS-P" "%STORE-DOCUMENTATION"
                                "%GLOBAL-PACKAGE" "%LOCAL-PACKAGE"
-                               "%PACKAGE-SYMBOLS" "%ITERATOR-ENTRIES" "%RECORD-FUNCTION-SOURCES") :test #'equal)
+                               "%PACKAGE-SYMBOLS" "%ITERATOR-ENTRIES" "%RECORD-FUNCTION-SOURCES" "%OPERATION-SOURCE") :test #'equal)
                  (cons (intern arg (world-package-library w)) (cddr form)))
                 ((member arg '("%OWNED-STORAGE" "%APPEND-OCTETS") :test #'equal)
                  (list (standard-name s "FUNCTION") (intern arg (world-vector-package w))))

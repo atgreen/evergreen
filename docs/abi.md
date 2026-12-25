@@ -183,6 +183,17 @@ resume directory. This extends the internal object transport only.
 | 11 | One 64-bit mask per site, including polls |
 | 01 | Invalid |
 
+In x86-64 objects bit 31 of the resume count indicates an inline
+diagnostic table between the last resume and the start of machine
+code. The low 31 bits count resumes. Each diagnostic row has three
+little-endian 32-bit words giving the poll return PC, original
+definition and original Core operation. Consecutive rows at the same PC
+describe a chain of 2 to 16 activations, outermost first. The physical
+caller supplies the first operation. Each child uses its original
+definition identity, including the helper arena bit when applicable.
+The verifier requires increasing groups of mapped poll PCs. Only stack
+display uses these rows. GC and deoptimization use their own maps.
+
 Use physical PC order for both arrays, including outlined slow paths.
 Older loaders reject wide records on length. Bit i selects the tagged
 word at RBP − 8(i + 1). Zero is a valid empty set. Require fixed or

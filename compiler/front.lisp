@@ -1130,7 +1130,8 @@ slots. Assign each ID before following any edge, including backedges."
         (when (if (consp form) (gethash form source) (and entry (null out)))
           (let ((site (list (incf (second *debug-forms*)) file
                             (and file (consp form) (debug-source-line form))
-                            (and (consp form) (symbolp (car form)) (car form)))))
+                            (and (consp form) (symbolp (car form)) (car form))
+                            (and file (consp form) (debug-source-column form)))))
             (push (list point (list 'quote site)) out)))
         (push form out)))))
 

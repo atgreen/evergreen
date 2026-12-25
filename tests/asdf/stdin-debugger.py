@@ -5,6 +5,7 @@
 streams, over a pipe and a terminal."""
 import os
 from pathlib import Path
+import platform
 import pty
 import select
 import subprocess
@@ -198,12 +199,52 @@ with tempfile.TemporaryDirectory() as home:
         assert seen.count("Stopped in OUTER-PROBE") == 6, seen
         assert seen.count("Stopped in INNER-PROBE") == 2, seen
         assert "0  (INNER-PROBE 36)" in seen and "N = 35" in seen and "Y = 36" in seen, seen
-        assert seen.count("step.lisp:10 ") == 3 and seen.count("step.lisp:11 ") == 2, seen
+        assert seen.count("step.lisp:10:5 ") == 3 and seen.count("step.lisp:11:5 ") == 2, seen
         assert seen.count("\r\n42\r\n35\r\n") == 4, seen
 
     code, out, err = piped(f'(load "{src}")\n(egcl-ext:set-breakpoint \'inner-probe)\n'
                            '(step (outer-probe 35))\n')
     assert code == 0 and "42\n35\n" in out and "Stopped in" not in err, (out, err)
+
+# At the poll in INNER the native stack contains only OUTER. Preserve
+# both logical calls and their original source across a peer snapshot.
+if (platform.system() == "Linux" and platform.machine() == "x86_64"
+        and os.getenv("EGCL_AUTO_T2") != "0"):
+    with tempfile.TemporaryDirectory() as home:
+        src = Path(home) / "inline.lisp"
+        src.write_text("""(defun inner (n)
+  (dotimes (i n i)))
+(defun middle (n) (+ 0 (inner n)))
+(defun outer (n i)
+  (dotimes (j i n)
+    (setq n (middle n))))
+""")
+        # Return to the prompt to let the worker compile the named path.
+        warm = [("CL-USER> ", "(outer 0 20000)\n"), ("CL-USER> ", "(sleep 0.03)\n")]
+        seen = terminal([
+            ("CL-USER> ", f'(load "{src}")\n'), *warm * 15,
+            ("CL-USER> ", "(defvar *captured* nil)\n"),
+            ("CL-USER> ", """(let ((th (egcl-thread:make-thread
+                    (lambda () (outer 100000000000 1)) :name "spinner")))
+              (unwind-protect
+                (progn (sleep 0.05)
+                  (let ((text (with-output-to-string (out)
+                          (egcl-thread:print-thread-backtrace th :stream out :timeout 2))))
+                    (setq *captured* (first (egcl-ports::debugger-snapshot text *standard-output*))))
+                  (break "peer"))
+                (egcl-thread:terminate-thread th)
+                (egcl-thread:join-thread th :default nil)))\n""".replace("\n ", " ")),
+            (prompt, "thread 1\n"), (prompt, "source\n"), (prompt, "up\n"),
+            (prompt, "source\n"), (prompt, "up\n"), (prompt, "source\n"),
+            (prompt, "frame 0\n"), (prompt, "retry\n"), (prompt, "continue\n"),
+            ("CL-USER> ", "(defun inner (n) (+ n 42))\n"),
+            ("CL-USER> ", "(egcl-ports::debugger-source *captured* *standard-output*)\n"),
+            ("CL-USER> ", ":quit\n")])
+        assert "0  (INNER ...)  [inlined] [T2]" in seen, seen
+        assert "1  (MIDDLE ...)  [inlined] [T2]" in seen and "2  (OUTER ...)" in seen, seen
+        assert "inline.lisp:2:3  (DOTIMES (I N I))" in seen, seen
+        assert "inline.lisp:3:24  (INNER N)" in seen and "inline.lisp:6:13  (MIDDLE N)" in seen, seen
+        assert "Retry unavailable" in seen and "Source unavailable for this version" in seen, seen
 
 # Retry the caller of an identically named recursive frame. Mutations
 # to parameter cells must not change the entry arguments. Run cleanups

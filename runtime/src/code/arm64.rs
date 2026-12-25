@@ -583,6 +583,7 @@ impl Unit {
                 .collect()
         };
         Ok(Metadata {
+            inline_polls: Vec::new(),
             osr_sources: vec![],
             osr_entries: vec![],
             definition: self.definition,

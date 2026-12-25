@@ -62,11 +62,16 @@
   ;; Successive statements usually move forward through the same file.
   (let ((offset (and *debug-source* *source-offsets* (gethash form *source-offsets*))))
     (when offset
-      (when (< offset *debug-line-start*)
-        (setf *debug-line-start* 0 *debug-line* 1))
-      (incf *debug-line* (count #\Newline *debug-source* :start *debug-line-start* :end offset))
+      (if (< offset *debug-line-start*)
+          (decf *debug-line* (count #\Newline *debug-source* :start offset :end *debug-line-start*))
+          (incf *debug-line* (count #\Newline *debug-source* :start *debug-line-start* :end offset)))
       (setf *debug-line-start* offset)
       *debug-line*)))
+
+(defun debug-source-column (form)
+  (let ((offset (and *debug-source* *source-offsets* (gethash form *source-offsets*))))
+    (when offset
+      (- offset (or (position #\Newline *debug-source* :end offset :from-end t) -1)))))
 (defvar *top-level-offset* nil)
 ;;; Reversed: the top-level form number, then the subform positions of
 ;;; enclosing PROGN, EVAL-WHEN, LOCALLY, MACROLET and SYMBOL-MACROLET

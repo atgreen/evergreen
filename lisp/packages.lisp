@@ -759,8 +759,8 @@
 ;;; Each operation from OPERATION on came from FORM.
 (defvar *function-sources* (make-hash-table :test 'eq :weakness :key :synchronized t))
 
-(defun %record-function-sources (fn sources)
-  (setf (gethash fn *function-sources*) sources)
+(defun %record-function-sources (fn sources positions)
+  (setf (gethash fn *function-sources*) (cons sources positions))
   fn)
 
 (defun %source-form-at (sources operation)
@@ -768,6 +768,14 @@
     (loop while (and sources (<= (car (car sources)) operation)) do
       (setf form (cdr (car sources)) sources (cdr sources)))
     form))
+
+(defun %operation-source (fn definition operation)
+  ;; Reject a newer definition even if its name and operation match.
+  (when (eql definition (%native-body fn 9))
+    (let* ((info (gethash (%native-body fn 8) *function-sources*))
+           (form (%source-form-at (car info) operation))
+           (position (assoc form (cdr info))))
+      (values form (second position) (third position) t))))
 
 ;;; The last operation a listing line names as a resume point, which
 ;;; is the one that runs next, or NIL.
@@ -829,7 +837,7 @@
          (text (and (functionp function) (%native-body function 7))))
     (cond ((stringp text)
            (%write-annotated-listing
-            text (gethash (%native-body function 8) *function-sources*)))
+            text (car (gethash (%native-body function 8) *function-sources*))))
           ((functionp function)
            (format t "; No native listing of ~S is available on this platform.~%" fn))
           ((special-operator-p fn) (format t "; ~S is a special operator and has no code of its own.~%" fn))

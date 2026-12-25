@@ -452,7 +452,7 @@ pub(super) unsafe fn access(
         };
         // Only diagnostic reads follow the environment wrapper. A string
         // query names the exact descriptor supplied during installation.
-        let function = if matches!(query, 0 | 2 | 4 | 6 | 8 | 10 | 14 | 16) {
+        let function = if matches!(query, 0 | 2 | 4 | 6 | 8 | 10 | 14 | 16 | 18) {
             heap.objects.closure_body(function).unwrap_or(function)
         } else {
             function
@@ -497,6 +497,10 @@ pub(super) unsafe fn access(
         let Some(owner) = bodies.iter().rev().find(|b| matches(b)) else {
             return exec.nil;
         };
+        // Immutable arena identity, even if calls now enter promoted code.
+        if query == 18 {
+            return ((owner.callable.version >> 32) as usize) << 1;
+        }
         let active = owner
             .callable
             .entry

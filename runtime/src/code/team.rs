@@ -871,6 +871,19 @@ unsafe fn interrupt(exec: &mut Execution, id: usize, callable: usize) -> usize {
     exec.nil
 }
 
+// Named inlining records the original callable identity, including
+// the helper arena bit. A local object number alone is not unique.
+fn inline_body<'a>(ctx: &'a PollContext<'_>, definition: u32) -> Option<&'a super::Body> {
+    use crate::abi::HELPER_DEFINITION_BIT;
+    let index = (definition & !HELPER_DEFINITION_BIT).checked_sub(1)? as usize;
+    let body = if definition & HELPER_DEFINITION_BIT != 0 {
+        ctx.helpers.as_deref()?.code.bodies.get(index)?
+    } else {
+        ctx.bodies.get(index)?
+    };
+    (!body.specialized && body.callable.version >> 32 == u64::from(definition)).then_some(body)
+}
+
 fn format_frames(ctx: &PollContext<'_>, frames: &[usize], count: usize) -> String {
     let mut out = String::new();
     for (i, &pc) in frames.iter().take(count).enumerate() {
@@ -895,18 +908,44 @@ fn format_frames(ctx: &PollContext<'_>, frames: &[usize], count: usize) -> Strin
             .into_iter()
             .find(|(start, b)| pc >= *start && pc - *start < b.len)
         {
-            let name = b.name.as_deref().unwrap_or("<lambda>");
-            let _ = writeln!(
-                out,
-                "  {i}: {name} [definition {} +{}] [T{}]",
-                b.metadata.definition,
-                pc - start,
-                if b.specialized || b.precompiled_t2 {
-                    2
-                } else {
-                    1
+            let offset = pc - start;
+            let sites = &b.metadata.inline_polls;
+            let begin = sites.partition_point(|s| (s.pc as usize) < offset);
+            let end = sites.partition_point(|s| s.pc as usize <= offset);
+            let chain = &sites[begin..end];
+            // Keep physical numbering stable for the binding snapshot.
+            // The debugger assigns consecutive display indices after parsing.
+            for (depth, site) in chain.iter().enumerate().skip(1).rev() {
+                if let Some(child) = inline_body(ctx, site.definition) {
+                    let name = child.name.as_deref().unwrap_or("<lambda>");
+                    let _ = writeln!(
+                        out,
+                        "  {i}.{depth}: {name} [definition {}] [T2] [inline op {} body {}]",
+                        child.metadata.definition, site.operation, site.definition
+                    );
                 }
+            }
+            let name = b.name.as_deref().unwrap_or("<lambda>");
+            let tier = if b.specialized || b.precompiled_t2 {
+                2
+            } else {
+                1
+            };
+            let _ = write!(
+                out,
+                "  {i}: {name} [definition {} +{offset}] [T{tier}]",
+                b.metadata.definition
             );
+            if let Some(root) = chain.first() {
+                let mut definition = (b.callable.version >> 32) as u32;
+                if definition & crate::abi::HELPER_DEFINITION_BIT != 0
+                    && let Some(owner) = b.version.baseline
+                {
+                    definition = crate::abi::HELPER_DEFINITION_BIT | (owner as u32 + 1);
+                }
+                let _ = write!(out, " [op {} body {definition}]", root.operation);
+            }
+            out.push('\n');
         }
     }
     out
