@@ -76,6 +76,84 @@ with tempfile.TemporaryDirectory() as tmp:
        (eq (aref v 5) (graph-home::shared-name))))
 """) == ["T", "*OLD*", "T", "T"]
 
+    # A run of same-size definitions changes Latin-1 names, gensyms and
+    # small immediates. Finish with a reference through the file dictionary.
+    series = work / "series.lisp"
+    series.write_text("(defpackage :series (:use :cl)) (in-package :series)\n" +
+                      "".join(f"(defun f{i} (x) (+ x {i}))\n" for i in range(120, 140)) +
+                      "(defun ref () 'f137)\n")
+    run('(compile-file "series.lisp")')
+    series.unlink()
+    assert run("""
+(with-open-file (f "series.fasl" :element-type '(unsigned-byte 8))
+  (read-byte f)
+  (let ((actions (egcl.xc::read-native-file (egcl.xc::resident-session) f)))
+    (and (not (find-package "SERIES"))
+         (loop for tail on actions thereis
+           (and (fourth (car tail)) (eq (fourth (car tail)) (fourth (cadr tail))))))))
+(load "series.fasl")
+(egcl-ext:gc :full t)
+(let ((labels nil))
+  (and (eq (series::ref) 'series::f137)
+       (loop for i from 120 below 140 always
+         (let* ((sym (find-symbol (format nil "F~D" i) "SERIES"))
+                (fn (symbol-function sym))
+                (ops (egcl.xc::core-function-operations (egcl.xc::loaded-core fn)))
+                (label (third (find :label ops :key #'second))))
+           (and (= (funcall fn 7) (+ 7 i))
+                (= (fourth (find :constant ops :key #'second)) i)
+                label (null (symbol-package label))
+                (not (member label labels)) (push label labels) t)))))
+""") == ["T", "T", "NIL", "T"]
+
+    # Repair both checksums so the graph or object verifier must reject
+    # damage to a later definition before the package action runs.
+    data = (work / "series.fasl").read_bytes()
+    pos = 52
+    while pos < len(data):
+        start = pos
+        pos += 4 + unpack_from("<I", data, pos)[0]
+        meta = data[start + 4:pos]
+        count, = unpack_from("<I", data, pos)
+        pos += 4
+        obj = pos + 4
+        for _ in range(count):
+            pos += 4 + unpack_from("<I", data, pos)[0]
+        if meta.endswith(b"F137"):
+            break
+        if count:
+            pos += 4
+    else:
+        raise AssertionError("missing repeated definition")
+    nodes = list(records(meta))
+    [packed] = [r for r, _ in nodes if r[0] == 12 and len(r) > 8]
+    words = start + 4 + meta.index(packed) + 5
+    assert unpack_from("<H", data, words + 8)[0] == 137
+    # The immediate itself may vary. Without a new group checksum,
+    # the original native code must never run with different Core.
+    bad = bytearray(data)
+    bad[words + 8] ^= 1
+    bad[48:52] = pack("<I", zlib.adler32(bad[52:]))
+    (work / "unbound.fasl").write_bytes(bad)
+    assert run("""
+(handler-case (load "unbound.fasl") (error (c) (princ-to-string c)))
+(find-package "SERIES")
+""") == ['"Mismatched FASL Core and native objects"', "NIL"]
+
+    for offset, replacement in ((words + 8, b"\xff\xff"),  # invalid dictionary index
+                                (words + 6, b"\xff\x7f"),  # destination past last home
+                                (start + 4 + 8 + 5, b"\xff\xff"),  # dangling edge
+                                (obj, b"BAD!")):
+        bad = bytearray(data)
+        bad[offset:offset + len(replacement)] = replacement
+        bad[pos:pos + 4] = pack("<I", zlib.adler32(bad[start:pos]))
+        bad[48:52] = pack("<I", zlib.adler32(bad[52:]))
+        (work / "damaged.fasl").write_bytes(bad)
+        assert run("""
+(handler-case (load "damaged.fasl") (error () :rejected))
+(find-package "SERIES")
+""") == [":REJECTED", "NIL"]
+
     # Keywords share a file spelling. An ordinary interned symbol may be
     # detached by an intervening action and has to resolve again.
     keys = work / "keys.lisp"
