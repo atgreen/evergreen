@@ -79,7 +79,8 @@ with tempfile.TemporaryDirectory() as home:
         events = report["events"]
         assert int(count) == len(events) and not report["dropped"]
         assert (reset, empty) == ("NIL", "0")
-        assert "install" in {e["kind"] for e in events}
+        assert {"install", "foreign"} <= {e["kind"] for e in events}
+        assert any(e["duration_ns"] > 0 for e in events if e["kind"] == "foreign")
         times = [e["ns"] for e in events]
         assert times == sorted(times)
         print(f"{phase} ASDF load, JNI, CPython and {count} ordered events passed")
