@@ -70,18 +70,26 @@
 ;;; Print THREAD's Lisp frames, innermost first, as of its next poll.
 ;;; Like SBCL's (interrupt-thread th #'print-backtrace), it interrupts the
 ;;; thread to record them, then prints them here.
-(defun %print-thread-backtrace (thread &key (stream *standard-output*) (count 20) timeout)
+(defun %print-thread-backtrace (thread &key (stream *standard-output*) (count 20) timeout bindings)
   (unless (and (integerp count) (not (minusp count)))
     (error 'type-error :datum count :expected-type '(integer 0)))
   ;; A running fiber reports its carrier as CURRENT-THREAD. Interrupt
   ;; this execution instead. The carrier cannot run until we give back
   ;; control, and its suspended frames are not the fiber's frames.
-  (let* ((fiber (and (eq thread (%current-thread)) (%current-fiber)))
+  (when (and bindings (not (eq thread (%current-thread))))
+    (error "Binding capture requires the current execution"))
+  (let* ((snapshot nil)
+         (fiber (and (eq thread (%current-thread)) (%current-fiber)))
          (key (if fiber (%fiber-id fiber) (%registered-key thread)))
+         (limit (min count most-positive-fixnum))
          (done nil) (start (%timeout-start timeout)))
     ;; Avoid capturing an unrelated stack if the request is still queued
     ;; when the debugger stops waiting for a foreign call to return.
-    (when (eql (%thread-op 32 key (lambda () (unless done (%thread-op 33) (setf done t)))) 0)
+    (when (eql (%thread-op 32 key
+                           (lambda ()
+                             (unless done
+                               (if bindings (setf snapshot (%thread-op 37 limit)) (%thread-op 33))
+                               (setf done t)))) 0)
       (error "Thread ~A has finished" (%thread-name thread)))
     (loop until (or done (not (%thread-alive-p thread))) do
       (when (and start (%expired start timeout))
@@ -89,9 +97,10 @@
         (error "Thread did not reach a safepoint within ~A seconds" timeout))
       (%thread-yield))
     (format stream "Thread ~A~%" (or (%thread-name thread) "<unnamed>"))
-    (let ((frames (and done (%thread-op 22 key (min count most-positive-fixnum)))))
-      (when frames (write-string frames stream))))
-  (values))
+    (let ((frames (if bindings (and snapshot (svref snapshot 0))
+                      (and done (%thread-op 22 key limit)))))
+      (when frames (write-string frames stream)))
+    (if bindings snapshot (values))))
 
 (defun %interrupt-thread (thread function)
   (when (eql (%thread-op 32 (%registered-key thread) (lambda () (funcall function))) 0)

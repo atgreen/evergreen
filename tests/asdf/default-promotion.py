@@ -663,6 +663,10 @@ def check_saved_cells(work, call, dump, disabled, promoted):
     assert call("(dotimes (i 12000) (bind-sample i #'read-sample))") == "NIL"
     if not disabled:
         promoted("bind-sample")
+    # Inspect the active binding frame below a fresh callback.
+    tier = call("(bind-sample 15 (lambda () (egcl-ext:frame-tier "
+                "(find 'bind-sample (egcl-ext:compute-backtrace 0 nil) :key #'egcl-ext:frame-name))))")
+    assert tier == ("1" if disabled else "2"), tier
     assert call("(bind-sample (list 42) (lambda () (egcl-ext:gc :full t) "
                 "(list *sample-cell* *print-base*)))") == "((42) 8)"
     assert call("(catch 'out (bind-sample (list 43) (lambda () (egcl-ext:gc :full t) "

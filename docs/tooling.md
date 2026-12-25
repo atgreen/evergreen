@@ -136,6 +136,7 @@ records them. Runtime and foreign frames do not appear.
 |---|---|
 | `frame-name` | A symbol or `(SETF symbol)`, the printed name when it does not resolve to a symbol (library code), or `NIL` for an anonymous function |
 | `frame-function` | The current definition of that name, or `NIL`. After a redefinition, this is the new function |
+| `frame-tier` | The executing code tier (1 or 2) of the physical frame, even after promotion or redefinition |
 | `frame-arguments` | The values of the frame's parameters on entry, in lambda-list order, `&AUX` excluded. `NIL` if not kept |
 | `frame-arguments-available-p` | True when the function was compiled at `DEBUG` 2 or more |
 | `print-frame` | Prints `(NAME ARG...)`, or `(NAME ...)` without arguments |

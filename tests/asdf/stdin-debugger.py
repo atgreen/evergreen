@@ -113,6 +113,24 @@ assert seen.count("(HALF 84)") >= 3 and "Frame 1 |" in seen, seen
 assert "No such frame" in seen and "Unknown command" in seen, seen
 assert "\r\n42\r\n" in seen and "[RETRY]" in seen and ":RECOVERED" in seen, seen
 
+# The caller's hidden values survive a collection, even under another
+# binding by the debugger. No DEBUG declaration is necessary.
+seen = terminal([
+    ("CL-USER> ", "(defvar *stage* :global)\n"),
+    ("CL-USER> ", """(defun inner ()
+      (let* ((*stage* nil) (*stage* :inside) (*print-base* 16) (*read-base* 8))
+        (setq *stage* :changed)
+        (progv '(*empty*) nil (egcl-ext:gc :full t) (break "here") *stage*)))\n""".replace("\n ", " ")),
+    ("CL-USER> ", "(defun outer () (let ((*stage* :outer) (*print-base* 8)) (list (inner) *stage*)))\n"),
+    ("CL-USER> ", "(outer)\n"),
+    (prompt, "specials\n"), (prompt, "up\n"), (prompt, "specials\n"), (prompt, "0\n"),
+    ("CL-USER> ", "*stage*\n"), ("CL-USER> ", ":quit\n")])
+assert "(INNER ...)" in seen and "[T1]" in seen, seen
+assert "*EMPTY* = <unbound>" in seen and "*PRINT-BASE* = 16" in seen, seen
+assert "*STAGE* = :CHANGED\r\n  *STAGE* = NIL" in seen, seen
+assert "(OUTER ...)" in seen and "*PRINT-BASE* = 8\r\n  *STAGE* = :OUTER" in seen, seen
+assert "(:CHANGED :OUTER)" in seen and "\r\n:GLOBAL\r\n" in seen, seen
+
 # Entry arguments stay fixed. Locals follow SETQ, nested scope and
 # recursive activations, including after a collection.
 seen = terminal([
@@ -220,7 +238,9 @@ seen = terminal([
         (egcl-thread:terminate-thread worker)
         (egcl-thread:join-thread worker :default nil)))\n""".replace("\n ", " ")),
     (prompt, "threads\n"), (prompt, "thread 1\n"), (prompt, "frame 1\n"),
-    (prompt, "locals\n"), (prompt, "retry\n"), (prompt, "thread 0\n"), (prompt, "0\n"), ("CL-USER> ", ":quit\n")])
+    (prompt, "locals\n"), (prompt, "specials\n"), (prompt, "retry\n"),
+    (prompt, "thread 0\n"), (prompt, "0\n"), ("CL-USER> ", ":quit\n")])
+assert "Dynamic bindings unavailable" in seen, seen
 assert "Locals unavailable" in seen and "Retry unavailable" in seen, seen
 assert "Thread observer" in seen and "(SNOOZE ...)" in seen and ":RESUMED" in seen, seen
 
@@ -231,8 +251,9 @@ seen = terminal([
       (group (egcl-fiber:start-fibers (list f) :carrier-count 1)))
       (loop until (eq :suspended (egcl-fiber:fiber-state f)) do (egcl-thread:thread-yield))
       (break "inspect") (egcl-fiber:cancel-fiber f) (egcl-fiber:finish-fibers group))\n""".replace("\n ", " ")),
-    (prompt, "fibers\n"), (prompt, "fiber 0\n"), (prompt, "bt\n"),
+    (prompt, "fibers\n"), (prompt, "fiber 0\n"), (prompt, "bt\n"), (prompt, "specials\n"),
     (prompt, "0\n"), ("CL-USER> ", ":quit\n")])
+assert "Dynamic bindings unavailable" in seen, seen
 assert "Fiber sleeper (SUSPENDED)" in seen and seen.count("(PARKED ...)") >= 2, seen
 assert "\r\n(42)\r\n" in seen, seen
 
@@ -240,19 +261,21 @@ assert "\r\n(42)\r\n" in seen, seen
 # in one evaluation must take turns reading from the terminal.
 worker_prompt = "to abort worker: "
 seen = terminal([
-    ("CL-USER> ", '(defun stop-here () (break "worker") :continued)\n'),
+    ("CL-USER> ", '(defun stop-here () (let ((*print-base* 12)) (break "worker") :continued))\n'),
     ("CL-USER> ", """(let ((a (egcl-thread:make-thread #'stop-here :name "first"))
                             (b (egcl-thread:make-thread #'stop-here :name "second")))
                        (list (egcl-thread:join-thread a) (egcl-thread:join-thread b)))\n""".replace("\n ", " ")),
-    (worker_prompt, "threads\n"), (worker_prompt, "0\n"), (worker_prompt, "bt\n"), (worker_prompt, "0\n"),
+    (worker_prompt, "threads\n"), (worker_prompt, "specials\n"), (worker_prompt, "0\n"),
+    (worker_prompt, "bt\n"), (worker_prompt, "specials\n"), (worker_prompt, "0\n"),
     ("CL-USER> ", """(egcl-fiber:run-fibers (list (egcl-fiber:make-fiber #'stop-here :name "runner"))
                       :carrier-count 1)\n""".replace("\n ", " ")),
-    (worker_prompt, "fibers\n"), (worker_prompt, "0\n"),
+    (worker_prompt, "fibers\n"), (worker_prompt, "specials\n"), (worker_prompt, "0\n"),
     ("CL-USER> ", "(egcl-thread:join-thread (egcl-thread:make-thread #'stop-here) :default :aborted)\n"),
     (worker_prompt, "abort\n"),
     ("CL-USER> ", """(egcl-thread:join-thread (egcl-thread:make-thread (lambda () (error "oops")))
                       :default :failed)\n""".replace("\n ", " ")),
     ("CL-USER> ", ":quit\n")])
+assert seen.count("*PRINT-BASE* = 12") == 3, seen
 assert "Thread first" in seen and "Thread second" in seen and "fiber runner" in seen, seen
 assert seen.count("(STOP-HERE ...)") >= 4 and "(:CONTINUED :CONTINUED)" in seen, seen
 assert "\r\n(:CONTINUED)\r\n" in seen and "\r\n:ABORTED\r\n" in seen, seen
