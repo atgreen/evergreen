@@ -41,9 +41,9 @@ static _Thread_local jchar error_text[4096];
 static _Thread_local int error_length, error_kind;
 static _Thread_local unsigned callback_depth;
 
-int tj_error_kind(void) { return error_kind; }
-int tj_error_length(void) { return error_length; }
-void tj_error_copy(jchar *out) { if (error_length) memcpy(out, error_text, (size_t)error_length * sizeof(jchar)); }
+int ej_error_kind(void) { return error_kind; }
+int ej_error_length(void) { return error_length; }
+void ej_error_copy(jchar *out) { if (error_length) memcpy(out, error_text, (size_t)error_length * sizeof(jchar)); }
 static void clear_error(void) { error_kind = error_length = 0; }
 static void fail(const char *text) {
     error_kind = 1;
@@ -179,20 +179,20 @@ static int release(JNIEnv *env, Handle id) {
     if (retired) delete_reference(env, retired);
     return 1;
 }
-int tj_release(Handle id) { Entry entry; if (!enter(&entry)) return 0; int result = release(entry.env, id); leave(&entry); return result; }
-Handle tj_copy(Handle id, int weak, int promote) {
+int ej_release(Handle id) { Entry entry; if (!enter(&entry)) return 0; int result = release(entry.env, id); leave(&entry); return result; }
+Handle ej_copy(Handle id, int weak, int promote) {
     Entry entry; if (!enter(&entry)) return 0;
     jobject object = local(entry.env, id, promote);
     Handle result = error_kind || (promote && !object) ? 0 : retain(entry.env, object, weak);
     leave(&entry); return result;
 }
-int tj_same(Handle a, Handle b) {
+int ej_same(Handle a, Handle b) {
     Entry entry; if (!enter(&entry)) return 0;
     jobject first = local(entry.env, a, 0), second = local(entry.env, b, 0);
     int result = !error_kind && (*entry.env)->IsSameObject(entry.env, first, second);
     leave(&entry); return result;
 }
-Handle tj_box(int kind, int64_t integer, double real, const jchar *text, int length) {
+Handle ej_box(int kind, int64_t integer, double real, const jchar *text, int length) {
     Entry entry; if (!enter(&entry)) return 0;
     JNIEnv *env = entry.env;
     jstring string = NULL;
@@ -207,7 +207,7 @@ Handle tj_box(int kind, int64_t integer, double real, const jchar *text, int len
     }
     leave(&entry); return result;
 }
-Handle tj_call(int op, Handle target, Handle name, Handle signature, const Handle *arguments, int count) {
+Handle ej_call(int op, Handle target, Handle name, Handle signature, const Handle *arguments, int count) {
     Entry entry; if (!enter(&entry)) return 0;
     JNIEnv *env = entry.env;
     Handle result = 0;
@@ -233,25 +233,25 @@ Handle tj_call(int op, Handle target, Handle name, Handle signature, const Handl
     }
     leave(&entry); return result;
 }
-int tj_kind(Handle id) {
+int ej_kind(Handle id) {
     Entry entry; if (!enter(&entry)) return -1;
     jobject value = local(entry.env, id, 0);
     int result = error_kind ? -1 : (*entry.env)->CallStaticIntMethod(entry.env, helper, kind_id, value);
     leave(&entry); return result;
 }
-int64_t tj_integer(Handle id) {
+int64_t ej_integer(Handle id) {
     Entry entry; if (!enter(&entry)) return 0;
     jobject value = local(entry.env, id, 0);
     int64_t result = error_kind ? 0 : (*entry.env)->CallStaticLongMethod(entry.env, helper, integer_id, value);
     leave(&entry); return result;
 }
-double tj_real(Handle id) {
+double ej_real(Handle id) {
     Entry entry; if (!enter(&entry)) return 0;
     jobject value = local(entry.env, id, 0);
     double result = error_kind ? 0 : (*entry.env)->CallStaticDoubleMethod(entry.env, helper, real_id, value);
     leave(&entry); return result;
 }
-int tj_text(Handle id, jchar *out, int capacity) {
+int ej_text(Handle id, jchar *out, int capacity) {
     Entry entry; if (!enter(&entry)) return -1;
     JNIEnv *env = entry.env;
     jobject value = local(env, id, 0);
@@ -270,7 +270,7 @@ int tj_text(Handle id, jchar *out, int capacity) {
     leave(&entry); return length;
 }
 
-void tj_callback_error(const jchar *text, int length) {
+void ej_callback_error(const jchar *text, int length) {
     if (!callback_depth) { fail("No active Java callback"); return; }
     error_kind = 1;
     error_length = length < 0 ? 0 : length > 4095 ? 4095 : length;
@@ -315,7 +315,7 @@ static jobject JNICALL invoke_lisp(JNIEnv *env, jclass type, jlong id, jstring n
     pthread_mutex_unlock(&lock);
     return answer;
 }
-Handle tj_callback(void *function) {
+Handle ej_callback(void *function) {
     Entry entry; if (!enter(&entry)) return 0;
     Callback *callback = calloc(1, sizeof(*callback));
     Handle result = 0;
@@ -331,7 +331,7 @@ Handle tj_callback(void *function) {
     }
     leave(&entry); return result;
 }
-int tj_callback_release(Handle id) {
+int ej_callback_release(Handle id) {
     Entry entry; if (!enter(&entry)) return 0;
     pthread_mutex_lock(&lock);
     Callback **link = &callbacks;
@@ -432,7 +432,7 @@ done:
     pthread_mutex_unlock(&lock);
     return NULL;
 }
-int tj_start(const char *library, const char *classpath, const char *options, int attach) {
+int ej_start(const char *library, const char *classpath, const char *options, int attach) {
     clear_error();
     if (!native_stack()) return 0;
     pthread_mutex_lock(&lock);
@@ -453,8 +453,8 @@ int tj_start(const char *library, const char *classpath, const char *options, in
 /* Everything Java wrote to stream WHICH (0=out, 1=err) since the last call, as a
  * String handle, or 0 when there was nothing -- the common case, so this stays cheap
  * enough to call at every crossing. Returning a handle rather than copying bytes out
- * lets Lisp read it through the existing tj_text path instead of new plumbing. */
-Handle tj_drain_output(int which) {
+ * lets Lisp read it through the existing ej_text path instead of new plumbing. */
+Handle ej_drain_output(int which) {
     Entry entry; if (!enter(&entry)) return 0;
     JNIEnv *env = entry.env;
     Handle id = 0;
@@ -465,7 +465,7 @@ Handle tj_drain_output(int which) {
     leave(&entry); return id;
 }
 
-int tj_state(void) { pthread_mutex_lock(&lock); int result = state; pthread_mutex_unlock(&lock); return result; }
+int ej_state(void) { pthread_mutex_lock(&lock); int result = state; pthread_mutex_unlock(&lock); return result; }
 
 static pthread_cond_t stopped = PTHREAD_COND_INITIALIZER;
 static int stop_result = JNI_ERR;
@@ -497,7 +497,7 @@ static void *stop_worker(void *unused) {
     pthread_mutex_unlock(&lock);
     return NULL;
 }
-int tj_stop(int milliseconds) {
+int ej_stop(int milliseconds) {
     clear_error();
     if (!native_stack()) return 0;
     if (milliseconds < 0) { fail("Negative shutdown timeout"); return 0; }
