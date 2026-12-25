@@ -819,6 +819,11 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
             (20, &[path, policy, direction]) if exec.file_output => {
                 text(path).and_then(|s| inputs.output(s, policy, direction))
             }
+            (21, &[id, vector, start, end]) if exec.file_output && (start | end) & 1 == 0 => heap
+                .objects
+                .octet_slice(vector)
+                .and_then(|v| v.get(start >> 1..end >> 1))
+                .and_then(|bytes| inputs.write(id, bytes)),
             (21, &[id, data]) if exec.file_output => {
                 if data & 1 == 0 {
                     u8::try_from(data >> 1)
