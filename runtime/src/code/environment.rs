@@ -280,7 +280,7 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
     }
     #[cfg(unix)]
     if mode == 36 {
-        return unsafe { super::sockets::operation(exec, args) };
+        return unsafe { super::sockets::operation(exec, args, None) };
     }
     if mode == 41 {
         if let &[full] = args
