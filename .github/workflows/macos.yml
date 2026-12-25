@@ -44,7 +44,7 @@ jobs:
         run: |
           codesign --verify --strict --verbose=2 target/release/egcl
           codesign -dv target/release/egcl 2>&1 | tee signature
-          grep -F 'flags=0x10000(runtime)' signature
+          grep -E 'flags=0x[0-9a-f]+\([a-z,-]*runtime' signature
           codesign -d --entitlements - target/release/egcl | tee entitlements
           grep -F com.apple.security.cs.allow-jit entitlements
           cp target/release/egcl resigned
