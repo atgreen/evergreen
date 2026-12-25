@@ -68,6 +68,18 @@ class FreshLoad(unittest.TestCase):
                     cold_files([alias])
                 advise.assert_not_called()
 
+    def test_exclusive_native_counters(self):
+        from native_phases import counters
+        log = ("startup.load 4000 1\nnative.load 700 1\nnative.read_native 200 1\n"
+               "native.read 100 1\nnative.checksum 50 1\noutside.install 1500 1\n")
+        phases = counters(log, 1, 1000)
+        self.assertEqual(sum(pair[0] for pair in phases.values()), 1050)
+        for broken, files in ((log, 17), ("", 1), (log + "native.load 400 1\n", 1),
+                              (log + "native.install 1001 1\n", 1),
+                              (log + "native.worker -1 1\n", 1)):
+            with self.assertRaises(ValueError):
+                counters(broken, files, 1000)
+
     def test_cache_evidence(self):
         warm = dict(workload="tiny", engine="sbcl", sample="0", load_ns="12",
                     first_ns="1", total_ns="13", result="7")

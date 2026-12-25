@@ -51,6 +51,18 @@ measure("match", "(match-fasl-pattern pattern data p n symbols)")
 measure("actions", """(apply-fasl-action s (materialize-literal w (first action) t (fourth action))
                                   (second action) data (third action) (and (fourth action) cache))""")
 measure("materialize", "(materialize-literal w (first action) t (fourth action))")
+if "--native" in sys.argv:
+    if sys.argv[2:] != ["--native"]:
+        raise ValueError("--native needs its own detailed build")
+    measure("read_native", "(read-native-file s file)", multiple=True)
+    measure("lookup", "(target-symbol w a b :literal)", "literals")
+    measure("worker", "(live-helper-pools pools (aref body 1) localp nil nil cache)")
+    # Start after evaluating the arguments. A single-body definition
+    # installs its code as the third argument to PUBLISH-LOADED-FUNCTION.
+    resident = (lab / "compiler/bootstrap/resident.lisp").read_text()
+    begin = resident.index("(let ((publish (session-publisher-key s))")
+    end = resident.index("\n  name)", begin)
+    measure("publish", resident[begin:end], "resident")
 if "--literals" in sys.argv:
     # One timer per graph for the final pass. Only interned symbols
     # get individual timers during the initial construction pass.
@@ -310,6 +322,19 @@ if request:
                 stage("shutdown");
             }
         } else if index == 0 { stack.pop().unwrap(); }""")
+
+if "--native" in sys.argv:
+    # Keep driver compilation and first use outside native LOAD. Only
+    # change the stage at the outer boundary, preserving nested phases.
+    change(src / "timing.rs", "if index == 0 { stack.pop().unwrap(); }",
+           """if index == 0 {
+            let (label, scope) = stack.pop().unwrap();
+            drop(scope);
+            if label == "load" && stack.is_empty() { stage("outside"); }
+        } else if labels[index] == "load" && stack.is_empty() {
+            stage("native");
+            stack.push(("load", enter("load")));
+        }""")
 
 if "--collections" in sys.argv[2:]:
     heap = src / "heap.rs"

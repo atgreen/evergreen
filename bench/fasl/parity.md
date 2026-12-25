@@ -881,3 +881,87 @@ large total: 5.8523 [4.3782, 6.0415] regression
 cl-ppcre load: 0.9338 [0.9234, 0.9408] pass
 cl-ppcre total: 0.8814 [0.8713, 0.8870] pass
 ```
+
+## Where the remaining LOAD time goes (eg2-341t)
+
+[Raw diagnostic samples](rwf-341t.csv) compare an uninstrumented
+optimized release at d401f1b0 and a disposable build of the same source
+with exclusive wall timers. Each runs its own source-free artifacts,
+with the fixtures, result checks and warm-page conditions above. Each
+sample starts a new process. This experiment measures probe overhead
+and phase costs separately from the SBCL gate.
+
+| Workload | Control LOAD (ms) | Instrumented LOAD (ms) | Paired probe/control ratio [95% interval] |
+|---|---:|---:|---:|
+| tiny | 0.526 | 0.541 | 1.019 [0.990, 1.046] |
+| medium | 4.619 | 5.135 | 1.107 [1.074, 1.122] |
+| large | 116.448 | 133.277 | 1.150 [1.140, 1.154] |
+| cl-ppcre | 138.610 | 143.335 | 1.031 [1.026, 1.035] |
+
+Medians over 21 pairs per workload on CPU 3. Intervals are bootstrap
+percentiles of the paired median with 10,000 resamples and seed 2026.
+Probe overhead includes any change in code generation from the markers.
+Do not scale individual phases by the aggregate ratio.
+
+| Exclusive time (ms) | Tiny | Medium | Large | CL-PPCRE |
+|---|---:|---:|---:|---:|
+| File read and checksum | 0.008 | 0.083 | 2.378 | 2.536 |
+| Native object verification | 0.011 | 0.335 | 4.537 | 6.368 |
+| Decode and pattern match | 0.054 | 0.328 | 6.671 | 10.380 |
+| Other preflight | 0.102 | 0.356 | 8.782 | 13.124 |
+| Symbol resolution | 0.011 | 0.486 | 13.494 | 3.824 |
+| Other literal reconstruction | 0.038 | 0.364 | 10.383 | 4.234 |
+| Link resolution | 0.008 | 0.066 | 1.771 | 1.966 |
+| Worker input | 0.057 | 0.380 | 8.249 | 41.463 |
+| Code installation | 0.041 | 1.822 | 55.283 | 17.773 |
+| Core retention | 0.002 | 0.114 | 2.846 | 0.581 |
+| Publication | 0.009 | 0.374 | 10.962 | 0.970 |
+| Remaining actions | 0.063 | 0.262 | 6.600 | 35.905 |
+| Seed emission | 0.000 | 0.000 | 0.000 | 1.215 |
+| Other native time | 0.004 | 0.020 | 0.726 | 0.218 |
+
+The timer begins after opening the file and recognizing its first byte.
+Pathname handling, open, close and the surrounding LOAD calls contribute
+to elapsed time outside these rows. Each cell is a median of per-sample
+sums, so columns need not sum to the median elapsed time. Missing phase
+fields in probe rows indicate no calls. Controls have no phase counters.
+
+Native object verification includes the runtime preflight call. Other
+preflight includes section bookkeeping, Core checks, binding checksums
+and link validation. Symbol resolution covers TARGET-SYMBOL for literal
+symbols. Keyword handling stays in literal reconstruction. Worker input
+measures LIVE-HELPER-POOLS. Publication starts after evaluating the body
+argument, excluding code installation. The remaining actions include
+dispatch and initialization effects. No slow polls or garbage collections were
+recorded inside these native loads.
+
+Code installation dominates both generated workloads that missed the
+gate. At 4,096 functions it took 55.283 ms, versus the complete SBCL LOAD
+median of 18.897 ms in the preceding warm release comparison. Even the
+unmodified 116.448 ms LOAD would need to shed about 98 ms to match
+that median. Target installation first (eg2-0a80), then address the
+remaining preflight and symbol costs together. A faster installer alone
+is unlikely to close the gap.
+
+For N generated definitions each probe published N functions, verified,
+installed and retained N+1 bodies and performed 4N+5 literal symbol
+lookups. CL-PPCRE instead spent the most time preparing worker inputs
+and running the remaining actions. Its 17 files accounted for 762
+preflight calls, 836 installation calls and three EMIT-SEED calls.
+
+Control SHA-256 `cd3fd93e0839b216833b76ab6470de9d00021866a6655030bd72f1fe73e03291`.
+Probe SHA-256 `dd050e2817c3c026546dc8390ab6e09501c0382d372e6a407c6ddda403b6b0ad`.
+
+To repeat on Linux x86-64 with a disk-backed TMPDIR and PPCRE pointing
+to the pinned sources, run from a clean checkout at the report revision.
+
+```sh
+make release
+mkdir -p build
+lab=$(mktemp -d "$PWD/build/native.XXXXXXXX")
+git archive HEAD | tar -x -C "$lab"
+python3 bench/fasl/instrument.py "$lab" --native
+make -C "$lab" release
+taskset -c 3 python3 bench/fasl/native_phases.py target/release/egcl \
+    "$lab/target/release/egcl" --ppcre "$PPCRE" --samples 21 > phases.csv
+```
