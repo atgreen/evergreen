@@ -811,7 +811,7 @@ unsafe fn key_operation(
 /// The words are live tagged values from a native frame.
 unsafe fn integer_operation(exec: &mut Execution, op: usize, x: usize, rest: &[usize]) -> usize {
     let objects = unsafe { &mut (*exec.heap.cast::<ConsSpace>()).objects };
-    match unsafe { integer_kernel(objects, op, x, rest) } {
+    match unsafe { integer_kernel(objects, exec.nil, op, x, rest) } {
         Some(word) => allocation_result(exec, Some(word), objects.due()),
         None => {
             exec.pending = exec.type_error;
@@ -833,7 +833,7 @@ unsafe fn local_integer(
     x: usize,
     rest: &[usize],
 ) -> Option<usize> {
-    let word = unsafe { integer_kernel(local, op, x, rest) }?;
+    let word = unsafe { integer_kernel(local, exec.nil, op, x, rest) }?;
     let due = local.due();
     Some(allocation_result(exec, Some(word), due))
 }
@@ -892,6 +892,7 @@ unsafe fn local_exact(
 /// As for [`integer_operation`].
 unsafe fn integer_kernel(
     out: &mut impl crate::heap::objects::Results,
+    nil: usize,
     op: usize,
     x: usize,
     rest: &[usize],
@@ -899,6 +900,26 @@ unsafe fn integer_kernel(
     use crate::bignum::Round;
     let int = |v: usize| unsafe { crate::data::integer(v) };
     let small = |v: usize| (v & 1 == 0).then_some(v as i64 >> 1);
+    // TRUNCATE a finite float toward zero. Saturating i64 conversion
+    // lands outside the fixnum range on overflow. NIL asks Lisp to
+    // construct a bignum or handle an infinity or NaN as before.
+    if op == 14 << 1 {
+        let f = if x as u32 == SINGLE_TAG {
+            f32::from_bits((x >> 32) as u32) as f64
+        } else {
+            f64::from_bits(unsafe { crate::data::double_bits(x) }?)
+        };
+        return Some(if f.is_finite() {
+            crate::data::fixnum(f as i64 as i128).unwrap_or(nil)
+        } else {
+            nil
+        });
+    }
+    // INTEGER-LENGTH counts the bits below the infinite sign extension.
+    if op == 8 << 1 && let Some(n) = small(x) {
+        let magnitude = if n < 0 { !n } else { n } as u64;
+        return Some((u64::BITS - magnitude.leading_zeros()) as usize * 2);
+    }
     // A 63-bit operand shifted by up to 62 bits fits in i128.
     // Keep the limb path for results that need a bignum.
     if op >> 1 == 4
@@ -1184,28 +1205,53 @@ unsafe fn arithmetic(
     // float operations out of the general rational and complex decoder.
     // Nonfinite results still go through the checked trap service.
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    if matches!(operation, 0..=2 | 5) && (l | r) & 1 != 0 {
-        if l as u32 == SINGLE_TAG && r as u32 == SINGLE_TAG {
-            let a = f32::from_bits((l >> 32) as u32);
-            let b = f32::from_bits((r >> 32) as u32);
-            let value = float_operation!(a, b, operation);
-            if value.is_finite() {
-                return ((value.to_bits() as usize) << 32) | SINGLE_TAG as usize;
-            }
-        }
-        let operand = |word: usize| {
-            if word & 1 == 0 {
-                let n = word as i64 >> 1;
-                (n.unsigned_abs() <= 1 << f64::MANTISSA_DIGITS).then_some(n as f64)
-            } else {
-                unsafe { crate::data::double_bits(word) }.map(f64::from_bits)
-            }
+    if matches!(operation, 0..=2 | 5 | 6) && (l | r) & 1 != 0 {
+        // An exactly representable fixnum can share its peer's format
+        // even for comparison. Leave larger integers to the exact path.
+        let small = |v: usize, digits| {
+            let n = v as i64 >> 1;
+            (v & 1 == 0 && n.unsigned_abs() <= 1u64 << digits).then_some(n)
         };
-        if let (Some(a), Some(b)) = (operand(l), operand(r)) {
-            let value = float_operation!(a, b, operation);
-            if value.is_finite() {
-                let objects = unsafe { &mut (*ctx.heap.cast::<ConsSpace>()).objects };
-                return unsafe { box_double(ctx, objects, value.to_bits()) };
+        if l as u32 == SINGLE_TAG || r as u32 == SINGLE_TAG {
+            let operand = |word: usize| {
+                if word as u32 == SINGLE_TAG {
+                    Some(f32::from_bits((word >> 32) as u32))
+                } else {
+                    small(word, f32::MANTISSA_DIGITS).map(|n| n as f32)
+                }
+            };
+            if let (Some(a), Some(b)) = (operand(l), operand(r)) {
+                if operation == 6 {
+                    if let Some(order) = a.partial_cmp(&b) {
+                        return (order as isize * 2) as usize;
+                    }
+                } else {
+                    let value = float_operation!(a, b, operation);
+                    if value.is_finite() {
+                        return ((value.to_bits() as usize) << 32) | SINGLE_TAG as usize;
+                    }
+                }
+            }
+        } else {
+            let operand = |word: usize| {
+                if word & 1 == 0 {
+                    small(word, f64::MANTISSA_DIGITS).map(|n| n as f64)
+                } else {
+                    unsafe { crate::data::double_bits(word) }.map(f64::from_bits)
+                }
+            };
+            if let (Some(a), Some(b)) = (operand(l), operand(r)) {
+                if operation == 6 {
+                    if let Some(order) = a.partial_cmp(&b) {
+                        return (order as isize * 2) as usize;
+                    }
+                } else {
+                    let value = float_operation!(a, b, operation);
+                    if value.is_finite() {
+                        let objects = unsafe { &mut (*ctx.heap.cast::<ConsSpace>()).objects };
+                        return unsafe { box_double(ctx, objects, value.to_bits()) };
+                    }
+                }
             }
         }
     }

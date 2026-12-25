@@ -162,3 +162,7 @@
 (every (lambda (s) (and (boundp s) (constantp s) (eql (symbol-value s) (eval s))))
        '(boole-1 boole-clr boole-set boole-xor pi most-positive-fixnum short-float-epsilon
          double-float-negative-epsilon least-positive-single-float char-code-limit))
+
+(loop for n in '(0 -1 1 -2 2 -3 4611686018427387903 -4611686018427387904
+                 4611686018427387904 -4611686018427387905)
+      collect (integer-length n))

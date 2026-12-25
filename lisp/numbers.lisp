@@ -402,15 +402,8 @@
       (%abs a)))
 
   (defun %integer-length (x)
-    (unless (typep x 'fixnum)
-      (%require (typep x 'bignum))
-      (return-from %integer-length (%integer-operation 8 x 0)))
-    (let ((n (if (%minusp x) (%lognot x) x)) (bits 0))
-      (dolist (shift '(32 16 8 4 2 1))
-        (let ((upper (%ash n (- 0 shift))))
-          (unless (eq upper 0)
-            (setf n upper bits (+ bits shift)))))
-      (+ bits n)))
+    (%require (%integerp x))
+    (%integer-operation 8 x 0))
 
   ;; Floating division must reach the processor, including both signs
   ;; of zero. Exact division by zero is independent of the trap mask.
@@ -466,7 +459,10 @@
     ;; infinities and NaNs multiply in their format.
     (when (and (floatp base) (not (eq power 0)) (%finite-nonzero-float-p base))
       (return-from %expt
-        (%check-power-underflow (%float-integer-power base power) base power)))
+        ;; A square needs just one multiplication rounded in BASE's format.
+        (%check-power-underflow (if (eq power 2) (* base base)
+                                    (%float-integer-power base power))
+                                base power)))
     (when (floatp base)
       (let ((result (if (typep base 'double-float) 1d0 1.0))
             (n (if (< power 0) (- 0 power) power)) (square base))
