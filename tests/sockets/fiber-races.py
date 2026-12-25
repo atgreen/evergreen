@@ -11,8 +11,9 @@ timeout below reports. The last check asks the runtime how many parked
 waits it still holds (socket operation 31); it must be zero."""
 import os
 from pathlib import Path
-import subprocess
 import tempfile
+
+import harness
 
 root = Path(__file__).resolve().parents[2]
 egcl = os.environ.get("EGCL", str(root / "target/release/egcl"))
@@ -147,12 +148,7 @@ CHECKS = r"""
 
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
-    (work / "test.lisp").write_text(CHECKS + '\n(format t "done~%")\n')
-    env = dict(PATH="/nonexistent", HOME=str(work))
-    if "QEMU_LD_PREFIX" in os.environ:
-        env["QEMU_LD_PREFIX"] = os.environ["QEMU_LD_PREFIX"]
-    proc = subprocess.run([egcl, "--noinform", "--no-userinit"], input='(load "test.lisp")\n',
-                          text=True, cwd=work, env=env, capture_output=True, timeout=300)
+    proc = harness.run(egcl, work, CHECKS + '\n(format t "done~%")\n')
     lines = proc.stdout.splitlines()
     failures = [line for line in lines if not line.startswith("ok ")]
     for line in failures[:-2]:

@@ -11,8 +11,9 @@ QEMU_LD_PREFIX as for tests/ffi/fixture.py."""
 import os
 import shutil
 from pathlib import Path
-import subprocess
 import tempfile
+
+import harness
 
 root = Path(__file__).resolve().parents[2]
 egcl = os.environ.get("EGCL", str(root / "target/release/egcl"))
@@ -109,6 +110,9 @@ CHECKS = r"""
 (check (with-heartbeat (lambda () (egcl-sockets:udp-receive *u* (make-array 10 :element-type '(unsigned-byte 8)))))
        (lambda (v) (and (eql (first v) 3) (> (second v) 25))))
 (egcl-sockets:socket-close *u*)
+;; Windows has no RUN-PROGRAM (docs/processes.md), so no pipes.
+#-windows
+(progn
 (defvar *p* (egcl-process:launch-program '("/bin/sh" "-c" "@SLEEP@ 0.5; echo hello") :output :stream))
 (check (with-heartbeat (lambda () (read-line (egcl-process:process-output *p*))))
        (lambda (v) (and (equal (first v) "hello") (> (second v) 25))))
@@ -131,11 +135,14 @@ CHECKS = r"""
             (prog1 (string-trim " " (read-line (egcl-process:process-output p)))
               (egcl-process:process-wait p)
               (egcl-process:process-close p)))))
-       (lambda (v) (and (equal (first v) "200000") (> (second v) 25))))
+       (lambda (v) (and (equal (first v) "200000") (> (second v) 25)))))
 
 ;; A connect to a listener whose accept queue is full waits for its
 ;; timeout: Linux drops the SYN. The carrier keeps running meanwhile, and
-;; the failure is the same :TIMEOUT a thread gets.
+;; the failure is the same :TIMEOUT a thread gets. Windows refuses the
+;; connection at once instead.
+#-windows
+(progn
 (defvar *full* (egcl-sockets:socket-listen "127.0.0.1" 0 :backlog 1))
 (defvar *held* (loop repeat 4 collect (ignore-errors (egcl-sockets:socket-connect "127.0.0.1" (port *full*) :timeout 0.2))))
 (check (with-heartbeat (lambda ()
@@ -143,7 +150,7 @@ CHECKS = r"""
                            (egcl-sockets:socket-os-error (e) (egcl-sockets:socket-os-error-kind e)))))
        (lambda (v) (and (eq (first v) :timeout) (> (second v) 25))))
 (mapc (lambda (s) (when s (close s))) *held*)
-(egcl-sockets:socket-close *full*)
+(egcl-sockets:socket-close *full*))
 
 ;; Name lookups run on the blocking pool: more fibers than workers.
 (check (let ((fibers (loop repeat 40 collect (egcl-fiber:make-fiber (lambda () (egcl-sockets:resolve-host "localhost"))))))
@@ -246,12 +253,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # The child runs with PATH unset, so name sleep(1) and wc(1) absolutely.
     checks = (CHECKS.replace("@SLEEP@", shutil.which("sleep") or "/bin/sleep")
               .replace("@WC@", shutil.which("wc") or "/usr/bin/wc"))
-    (work / "test.lisp").write_text(checks + '\n(format t "done~%")\n')
-    env = dict(PATH="/nonexistent", HOME=str(work))
-    if "QEMU_LD_PREFIX" in os.environ:
-        env["QEMU_LD_PREFIX"] = os.environ["QEMU_LD_PREFIX"]
-    proc = subprocess.run([egcl, "--noinform", "--no-userinit"], input='(load "test.lisp")\n',
-                          text=True, cwd=work, env=env, capture_output=True, timeout=300)
+    proc = harness.run(egcl, work, checks + '\n(format t "done~%")\n')
     lines = proc.stdout.splitlines()
     failures = [line for line in lines if not line.startswith("ok ")]
     for line in failures[:-2]:

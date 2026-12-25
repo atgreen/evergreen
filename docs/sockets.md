@@ -43,7 +43,7 @@ resumes the wait.
 
 ### Fibers
 
-On Linux, a fiber that reads, writes or accepts on a TCP socket parks
+On Linux and Windows, a fiber that reads, writes or accepts on a TCP socket parks
 instead of blocking, so its carrier runs other fibers meanwhile. The
 design follows OpenJDK's virtual threads (`NioSocketImpl` and `Poller`):
 
@@ -86,9 +86,22 @@ each with the poller and is woken by whichever becomes ready first,
 instead of polling them in turn. Buffered input, end of file and a
 closed socket count as ready.
 
-Other targets, Windows among them, have no poller yet, so fibers there
-wait as threads do. `tests/sockets/fibers.py` and
-`tests/sockets/fiber-races.py` check these paths.
+Other targets have no poller, so fibers there wait as threads do.
+`tests/sockets/fibers.py` and `tests/sockets/fiber-races.py` check these
+paths on Linux and Windows.
+
+On Windows the poller follows OpenJDK's `WEPollPoller` and the wepoll
+library under it (`runtime/src/code/netpoll/windows.rs`). The AFD driver
+behind Winsock answers `IOCTL_AFD_POLL`, a one-shot readiness poll that
+completes through an I/O completion port, and one thread waits on that
+port. As in wepoll, a socket has at most one poll outstanding, asking for
+the union of what its readers and writers wait for; a waiter that needs
+more cancels it and the poller resubmits. OpenJDK instead does not poll
+for writes on Windows and retries them after a sleep. The kernel writes
+into a small poll block, which lives until its completion arrives even
+after a cancel; nothing on the Lisp heap goes to the kernel. Closing a
+socket wakes its waiters directly, since shutting a listener down does
+not complete its poll.
 
 ### Windows
 
