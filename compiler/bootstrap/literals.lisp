@@ -268,7 +268,16 @@ vector and its private pairs and edge vectors to this function."
            (destructuring-bind (kind a &optional b) node
              (setf (aref objects i)
                    (ecase kind
-                     (:keyword (materialize-keyword w a))
+                     (:keyword
+                      ;; The file dictionary spans actions. Keep the name
+                      ;; for re-resolution after any KEYWORD package edit.
+                      #+egcl
+                      (if (and consume b (world-resident w)
+                               (egcl-prim::library-helper "%ORIGINAL-KEYWORDS-P"
+                                                          (world-keyword-package w)))
+                          (or (cdr b) (setf (cdr b) (materialize-keyword w a)))
+                          (materialize-keyword w a))
+                      #-egcl (materialize-keyword w a))
                      (:symbol (if a (target-symbol w a b t) (make-symbol b)))
                      (:package (lookup-package w a))
                      (:cons (cons a b))

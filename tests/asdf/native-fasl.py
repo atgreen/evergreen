@@ -76,6 +76,41 @@ with tempfile.TemporaryDirectory() as tmp:
        (eq (aref v 5) (graph-home::shared-name))))
 """) == ["T", "*OLD*", "T", "T"]
 
+    # Keywords share a file spelling. An ordinary interned symbol may be
+    # detached by an intervening action and has to resolve again.
+    keys = work / "keys.lisp"
+    keys.write_text("""
+(defun original-key () 'egcl-file-key)
+(defun alias-key () 'egcl-file-key)
+(defun key-before () :egcl-file-key)
+(eval-when (:load-toplevel)
+  (unintern (original-key) *package*))
+(defun key-after () :egcl-file-key)
+(defun replacement-key () 'egcl-file-key)
+(defun also-replaced () 'egcl-file-key)
+""")
+    run('(compile-file "keys.lisp")')
+    keys.unlink()
+    # Reading all action graphs must not intern an operand or fill its
+    # symbol slot. Only the first action that needs it can do that.
+    assert run("""
+(with-open-file (f "keys.fasl" :element-type '(unsigned-byte 8))
+  (read-byte f)
+  (egcl.xc::read-native-file (egcl.xc::resident-session) f)
+  (null (find-symbol "EGCL-FILE-KEY" :keyword)))
+""") == ["T"]
+    assert run("""
+(load "keys.fasl")
+(let ((old (original-key)) (new (replacement-key)))
+  (egcl-ext:gc :full t)
+  (and (eq old (alias-key)) (null (symbol-package old)) (not (eq old new))
+       (eq new (also-replaced)) (eq new (find-symbol "EGCL-FILE-KEY"))
+       (eq (key-before) (key-after)) (eq (key-after) :egcl-file-key)))
+(defparameter *prior* #'replacement-key)
+(load "keys.fasl")
+(and (eq (funcall *prior*) (original-key)) (not (eq (funcall *prior*) (replacement-key))))
+""") == ["T", "T", "*PRIOR*", "T", "T"]
+
     source = work / "provider.lisp"
     for name, op in (("plus", "+"), ("minus", "-")):
         source.write_text(f"""
