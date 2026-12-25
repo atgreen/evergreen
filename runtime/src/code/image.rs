@@ -9,7 +9,12 @@ impl Window {
         let mut values = vec![self.conses.nil()];
         values.extend((0..self.symbols.len()).map(|i| self.symbol(i).unwrap()));
         values.extend(self.strings.iter().map(PackedString::tagged));
-        values.extend((0..self.bodies.len()).map(|i| self.callable(i).unwrap()));
+        // Live T2 entries redirect an existing callable. The saved unit
+        // links only the original bodies, so transient code must not
+        // move the first helper ordinal in the snapshot.
+        values.extend(self.bodies.iter().enumerate()
+            .filter(|(_, body)| body.version.baseline.is_none())
+            .map(|(i, _)| self.callable(i).unwrap()));
         values
     }
 

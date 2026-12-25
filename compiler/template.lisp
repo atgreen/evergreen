@@ -1901,8 +1901,21 @@ false.")
         (push entry (body-code-svref-failures c))
         entry)))
 
+;; The index is already checked and includes all displacement. A read
+;; can box a 64-bit integer, so T2 saves live registers as for doubles.
+(defun emit-packed-access (c load-byte failure transfer)
+  (if load-byte
+      (progn (funcall load-byte) (octets c #x48 #x89 #xd1)) ; RCX = value
+      (progn (octets c #xb9) (little c +reserved-tag+ 4)))
+  (octets c #x4c #x89 #xda #x48 #x89 #xc6) ; RDX = R11, RSI = RAX
+  (emit-helper c +exec-packed+)
+  (if load-byte
+      (progn (octets c #x48 #x85 #xc0 #x0f #x84) (reference c 0 failure))
+      (progn (octets c #x49 #x83 #x7f +exec-pending+ 0 #x0f #x85)
+             (reference c 0 transfer))))
+
 (defun emit-vector-access (c op load-index failure &key strings store-word store-character load-byte logical
-                                                        svref-slot transfer box)
+                                                        svref-slot transfer box packed-stub)
   ;; Both vector layouts have a tagged length. No interior address survives
   ;; a poll. Only tagged writes need the remembered-set helper.
   (let ((words (fresh-label)) (done (fresh-label)) (index-failure failure))
@@ -1932,15 +1945,18 @@ false.")
          (if-layout +octet-vector-layout+ words)
          (if-layout +u16-vector-layout+ words)
          (if-layout +i16-vector-layout+ words)
+         (if-layout +packed-vector-layout+ words)
          (check-simple-string c failure))
         ((:svref :svstore) (jump failure))
         (otherwise
-         (let ((octets (fresh-label)) (u16s (fresh-label)) (i16s (fresh-label)) (bits (fresh-label)) (doubles (fresh-label)))
+         (let ((octets (fresh-label)) (u16s (fresh-label)) (i16s (fresh-label)) (packed (fresh-label)) (bits (fresh-label)) (doubles (fresh-label)))
            (if-layout +double-vector-layout+ doubles)
            (if-layout +bit-vector-layout+ bits)
            (if-layout +octet-vector-layout+ octets)
            (if-layout +u16-vector-layout+ u16s)
            (if-layout +i16-vector-layout+ i16s)
+           (when (member op '(:aref :store))
+             (if-layout +packed-vector-layout+ packed))
            (cond (strings (emit-string-ref c load-index failure t) (jump done))
                  (store-character
                   (check-writable-string c failure t)
@@ -1948,6 +1964,13 @@ false.")
                   (funcall store-character)
                   (jump done))
                  (t (jump failure)))
+           (mark-label c packed)
+           (index)
+           (cond (packed-stub (jump packed-stub))
+                   ((or load-byte transfer)
+                    (emit-packed-access c load-byte failure transfer)
+                    (jump done))
+                   (t (jump failure)))
            (mark-label c doubles)
            (index)
            (if load-byte
@@ -2349,6 +2372,8 @@ false.")
        (octets c #x49 #x3b #x47 +exec-nil+ #x0f #x84)
        (reference c 0 failure))
       (:elements (emit-buffer-call c +exec-vector+ 0 inputs homes transfer))
+      (:packed (emit-buffer-call c +exec-vector+ 9 inputs homes transfer))
+      (:packed-kind (emit-buffer-call c +exec-vector+ 10 inputs homes transfer))
       ((:fill :octets :u16s :i16s :bits :string :base-string :doubles)
        (assert (= 2 (length inputs)))
        (load-input 0 (first inputs))
@@ -3641,10 +3666,10 @@ false.")
                   (declare (ignore dst))
                   (funcall shuffle :aref id c #'load-home #'store-home
                            (list (indexed-miss c bad-list slot owner index) owner index transfer
-                                 (lambda (load-owner load-index failure box)
+                                 (lambda (load-owner load-index failure box packed-stub)
                                    (funcall load-owner)
                                    (emit-vector-access c :aref load-index failure
-                                                       :strings t :box box))))))
+                                                       :strings t :box box :packed-stub packed-stub))))))
                ((eq op :function)
                 (funcall shuffle :function id c #'load-home #'store-home operands))
                ((eq op :read-special)

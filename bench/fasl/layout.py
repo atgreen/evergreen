@@ -49,6 +49,11 @@ def records(data):
         elif kind in (5, 11, 12, 25):
             length = word()
             pos += length * (4 if kind == 5 else 1)
+        elif kind == 27:
+            width = (0, 1, 4, 4, 8, 8, 4, 8, 8, 1, 2, 4, 8)[data[pos]]
+            pos += 1
+            length = word()
+            pos += width * length
         elif kind in (24, 26):
             length = word()
             pos += 2 * length

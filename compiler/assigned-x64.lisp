@@ -5051,14 +5051,14 @@ before that constant, which then reloads the literal itself.")
                     (let* ((leaf (gethash id (move-schedule-leaves schedule)))
                            (inputs (assigned-leaf-inputs leaf))
                            (dst (assigned-leaf-output leaf))
-                           (fail (gensym)) (box (gensym)) (done (gensym)))
+                           (fail (gensym)) (box (gensym)) (packed (gensym)) (done (gensym)))
                       (funcall emit
                                (lambda () (encode-assigned-move c homes load store '(:reg 0) (first inputs)))
                                (lambda () (encode-assigned-move c homes load store '(:reg 11) (second inputs)))
-                               fail box)
+                               fail box packed)
                       (egcl.abi::mark-label c done)
                       (when dst (encode-assigned-move c homes load store dst '(:reg 0)))
-                      (push (list fail box done id miss owner-home index-home inputs transfer) aref-stubs)
+                      (push (list fail box packed done id miss owner-home index-home inputs transfer) aref-stubs)
                       t)))
                  (:function
                   ;; MOV RAX,[RIP+cell] and the wide store to the result's
@@ -5254,7 +5254,7 @@ before that constant, which then reloads the literal itself.")
                     (unless (zerop a) (x64-rr c #x89 a 0))
                     (egcl.abi::octets c #xe9)
                     (egcl.abi::reference c 0 done))
-                  (loop for (fail box done site miss owner-home index-home inputs transfer) in aref-stubs
+                  (loop for (fail box packed done site miss owner-home index-home inputs transfer) in aref-stubs
                         for saves = (gethash site (move-schedule-numeric-saves schedule)) do
                     ;; A failure never resumes. Its linked handler reads the
                     ;; original operands from their homes, as in T1.
@@ -5263,6 +5263,12 @@ before that constant, which then reloads the literal itself.")
                     (encode-assigned-move c homes load store (list :slot index-home) (second inputs))
                     (egcl.abi::octets c #xe9)
                     (egcl.abi::reference c 0 miss)
+                    (egcl.abi::mark-label c packed)
+                    (moves saves)
+                    (egcl.abi::emit-packed-access c nil nil transfer)
+                    (loop for (slot reg) in saves do (encode-assigned-move c homes load store reg slot))
+                    (egcl.abi::octets c #xe9)
+                    (egcl.abi::reference c 0 done)
                     ;; Box a raw double from RAX with the noncollecting
                     ;; constructor, preserving the live registers.
                     (egcl.abi::mark-label c box)
