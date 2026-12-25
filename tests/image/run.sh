@@ -73,3 +73,20 @@ else
     echo "FAIL resaved image: expected '$expected', got '$actual'"
     exit 1
 fi
+
+# Native callbacks are currently available only on Linux x86-64.
+if [[ $("$egcl" --no-init --eval '(and (member :linux *features*) (member :x86-64 *features*) t)' --eval '(uiop:quit)') == T ]]; then
+    cat > "$work/callback.lisp" <<'LISP'
+(defvar *callback* (egcl-ffi:make-callback #'1+ :int '(:int)))
+(defvar *old-pointer* (egcl-ffi:callback-pointer *callback*))
+(defun call-restored ()
+  (assert (handler-case (progn (egcl-ffi:pointer-address *old-pointer*) nil)
+            (egcl-ffi:ffi-error () t)))
+  (assert (= 42 (egcl-ffi:foreign-call (egcl-ffi:callback-pointer *callback*)
+                                       :int '(:int) '(41))))
+  (format t "PASS restored callback~%"))
+LISP
+    (cd "$work" && "$egcl" --no-init --load callback.lisp \
+        --eval '(egcl-ext:save-lisp-and-die "callback" :executable t :application t :toplevel (function call-restored))' \
+        >callback.log 2>&1 && ./callback) || { cat "$work/callback.log"; exit 1; }
+fi

@@ -498,6 +498,9 @@ starts with errno set to CODE."
               (gethash id *callbacks*) callback)))))
 
 (defun %restore-foreign-state ()
+  ;; A restored application enters %RESUME-IMAGE directly, bypassing
+  ;; the REPL entry that registers the dispatcher with each invocation.
+  (egcl-prim::library-helper "%INSTALL-ARITY-SIGNALLER")
   (setf *abi* nil *process* (list nil) *namespace* (make-lifetime))
   (let ((saved (loop for callback being the hash-values of *callbacks* collect callback)))
     (clrhash *callbacks*)
