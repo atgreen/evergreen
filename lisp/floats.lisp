@@ -316,9 +316,10 @@
            (%scale-float sum k)))))
 
 (defun %check-power-underflow (value base power)
-  ;; Callers have excluded an exact zero. Preserve subnormals, and make
-  ;; the correctly signed rounded result available through CONTINUE.
-  (when (zerop value)
+  ;; Callers have excluded an exact zero. Preserve subnormals. With the
+  ;; :UNDERFLOW trap enabled, signal and make the correctly signed rounded
+  ;; result available through CONTINUE; masked, as by default, return it.
+  (when (and (zerop value) (not (zerop (logand (egcl-prim:float-control) 16))))
     (cerror "Use the rounded zero." 'floating-point-underflow
             :operation (if power 'expt 'exp)
             :operands (if power (list base power) (list base))))

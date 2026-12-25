@@ -722,6 +722,7 @@
 
 (defun %float-traps ()
   (let ((mask (egcl-prim:float-control)) traps)
+    (unless (zerop (logand mask 16)) (push :underflow traps))
     (unless (zerop (logand mask 8)) (push :overflow traps))
     (unless (zerop (logand mask 4)) (push :divide-by-zero traps))
     (unless (zerop (logand mask 1)) (push :invalid traps))
@@ -731,7 +732,7 @@
   (let ((mask 0))
     (dolist (trap traps)
       (setq mask (logior mask
-                         (ecase trap (:invalid 1) (:divide-by-zero 4) (:overflow 8)))))
+                         (ecase trap (:invalid 1) (:divide-by-zero 4) (:overflow 8) (:underflow 16)))))
     (egcl-prim:float-control 0 mask)
     (%float-traps)))
 
