@@ -119,7 +119,7 @@ fn configure(mask: u32) -> *const Region {
 // Called with the normal runtime FP environment, before any JIT operand
 // is loaded. R10 holds the returned thread-local pointer until the exit.
 pub(super) unsafe extern "C" fn region(exec: *const Execution) -> *const () {
-    configure(unsafe { (*exec).fp_traps }).cast()
+    configure(unsafe { (*exec).fp_traps } & super::HARDWARE_FP_TRAPS).cast()
 }
 
 pub(super) fn calculate(mask: u32, op: usize, a: u64, b: u64, double: bool) -> Result<u64, u32> {

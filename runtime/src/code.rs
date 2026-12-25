@@ -315,6 +315,10 @@ unsafe fn egcl_enter(
     unsafe { egcl_enter_asm(exec, callable, count, args, prefix) }
 }
 
+/// The FP traps the hardware or checked arithmetic can raise. The
+/// underflow bit (16) is a Lisp-level setting and never unmasks a fault.
+const HARDWARE_FP_TRAPS: u32 = 0x0d;
+
 #[repr(C)]
 struct Execution {
     scratch: *mut usize,
@@ -396,6 +400,9 @@ struct Execution {
     packed: lisp_entry!(fn(*mut Execution, usize, usize, usize) -> usize),
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     fp_region: lisp_entry!(fn(*const Execution) -> *const ()),
+    // Enabled FP traps: invalid 1, division by zero 4, overflow 8 and
+    // underflow 16. Only HARDWARE_FP_TRAPS reach MXCSR or checked
+    // arithmetic; underflow is consulted by Lisp (EXP and EXPT).
     fp_traps: u32,
     fp_fault: u32,
     requested_gc: bool,
@@ -1286,7 +1293,7 @@ unsafe fn general_arithmetic(exec: *mut Execution, l: usize, r: usize, operation
                 }
             };
         }
-        match real_arithmetic(&x, &y, operation, ctx.fp_traps) {
+        match real_arithmetic(&x, &y, operation, ctx.fp_traps & HARDWARE_FP_TRAPS) {
             Ok(Real::Double(bits)) => return unsafe { box_double(ctx, objects, bits) },
             Ok(Real::Single(bits)) => return ((bits as usize) << 32) | SINGLE_TAG as usize,
             Ok(Real::Rational(value)) => Some(value),

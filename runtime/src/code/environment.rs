@@ -225,7 +225,7 @@ pub(super) unsafe fn access(
         return match args {
             [] => (exec.fp_traps as usize) << 1,
             [2] => (exec.fp_fault as usize) << 1,
-            [0, mask] if mask & !0x1a == 0 => {
+            [0, mask] if mask & !0x3a == 0 => {
                 exec.fp_traps = (mask >> 1) as u32;
                 *mask
             }

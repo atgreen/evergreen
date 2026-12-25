@@ -6,32 +6,27 @@ specific cases. Passing a chapter does not establish complete conformance.
 
 ## Results on Linux x86-64
 
-On 2026-12-23, EGCL passed **21,954 of 21,954 tests** with
-`egcl-ext:*loop-final-index*` set to `:last`. The default setting passed
-**21,950 of 21,954 tests**. The regular build
-([55b24ccf](https://github.com/atgreen/evergreen/commit/55b24ccffcc3cff9363164274dfbb26cdff686bb))
-and the T2 release build
-([083c9ba3](https://github.com/atgreen/evergreen/commit/083c9ba32f5ae005d4010eb22e828ca1071bd8da))
-gave the same results on the unmodified suite.
+EGCL passes **21,942 of 21,954 tests** with its default settings. The
+suite expects a different final index for arithmetic `LOOP` and an
+underflow condition from `EXP` and `EXPT` when a result rounds to zero.
+Selecting `:last` and enabling the `:underflow` trap gives **21,954 of
+21,954**. All tests run in both configurations.
 
-| Arithmetic `LOOP` setting | Isolated chapters | Combined run | Pass rate |
-|---|---:|---:|---:|
-| `:exhausted` (default) | 21,950 / 21,954 | 21,950 / 21,954 | 99.982% |
-| `:last` | 21,954 / 21,954 | 21,954 / 21,954 | 100% |
+| Settings | Isolated chapters, expanded evaluation | Combined run, batch compilation |
+|---|---:|---:|
+| Defaults | 21,942 / 21,954 | 21,942 / 21,954 |
+| `:last` and `:underflow` enabled | 21,954 / 21,954 | 21,954 / 21,954 |
 
-The results were identical with ordinary evaluation, expanded evaluation
-and batch compilation. All 24 chapters completed in each of the 12 runs
-per build. The release image starts with precompiled T2 definitions.
-Code entered at the REPL starts in T1. The release check calls the
-precompiled `LENGTH` and verifies both slots of the resulting `TYPE-ERROR`
-for an invalid argument.
-The updated suite adds nine numeric `EQUALP` hash-table tests and corrects
-a date guard. All nine new tests pass with both settings.
+These results use the regular build at
+[da52b603](https://github.com/atgreen/evergreen/commit/da52b60331a27981e0a467e04f6c818f9b74f11c).
+Earlier builds signalled underflow by default, including the
+[regular](https://github.com/atgreen/evergreen/commit/55b24ccffcc3cff9363164274dfbb26cdff686bb)
+and [T2 release](https://github.com/atgreen/evergreen/commit/083c9ba32f5ae005d4010eb22e828ca1071bd8da)
+builds tested on 2026-12-23. They passed 21,950 tests by default and
+all 21,954 with `:last`.
 
-The table below shows the default results.
-With `:last`, `iteration` passes 843 of 843 and every other chapter
-has the same results. All default runs exited nonzero and all
-`:last` runs exited successfully.
+The chapter breakdown below uses the current defaults. In CI,
+`iteration` passes 843 of 843 and `numbers` passes 1,444 of 1,444.
 
 | Chapter | Passed | Failed |
 |---|---:|---:|
@@ -46,7 +41,7 @@ has the same results. All default runs exited nonzero and all
 | `hash-tables` | 167 | 0 |
 | `iteration` | 839 | 4 |
 | `misc` | 740 | 0 |
-| `numbers` | 1,444 | 0 |
+| `numbers` | 1,436 | 8 |
 | `objects` | 863 | 0 |
 | `packages` | 500 | 0 |
 | `pathnames` | 215 | 0 |
@@ -59,9 +54,9 @@ has the same results. All default runs exited nonzero and all
 | `symbols` | 1,145 | 0 |
 | `system-construction` | 77 | 0 |
 | `types-and-classes` | 627 | 0 |
-| **Total** | **21,950** | **4** |
+| **Total** | **21,942** | **12** |
 
-See [the four default failures](#interpreting-the-raw-failures) for the specific
+See [the twelve default failures](#interpreting-the-raw-failures) for the specific
 differences from the expected results.
 
 ## How conformance is checked
@@ -110,20 +105,17 @@ lambda applications. This exercises runtime paths such as calling
 `ARRAY-TOTAL-SIZE` through `SYMBOL-FUNCTION`. Use either `--expanded`
 or `--compile` in a single run.
 
-To reproduce the `:last` runs, select the policy before the suite loads.
+To reproduce the [CI](../.github/workflows/ci.yml) runs, select both
+settings before loading the suite.
 
 ```sh
-for mode in '' --expanded --compile; do
-  python3 tests/ansi.py $mode --loop-final-index last
-  python3 tests/ansi.py $mode --combined --loop-final-index last
-done
+python3 tests/ansi.py --expanded --loop-final-index last --trap-underflow
+python3 tests/ansi.py --compile --combined --loop-final-index last --trap-underflow
 ```
 
-Omit `--loop-final-index last` to test the default. The ANSI job in
-[CI](../.github/workflows/ci.yml) uses `:last` on pushes to main and
-manual runs, with expanded evaluation in isolated chapters and batch
-compilation in one image. The REPL tests check the default and the
-effect of selecting `:last` when compiling a file.
+Omit either option to use the corresponding EGCL default. The runner
+prints both settings. The library tests in `tests/library/float-powers.lisp`
+check both masked and enabled underflow independently of the ANSI suite.
 
 A failed test, failed load, timeout (240 seconds per chapter or 900 seconds
 for the combined run), empty run or mismatch between registered and completed
@@ -144,7 +136,13 @@ Agreement with SBCL on these cases is not proof of conformance.
 
 ### Interpreting the raw failures
 
-All four cases assume that `FINALLY` sees the last in-range value of an
+Eight tests (`EXP.ERROR.8` through `EXP.ERROR.11` and `EXPT.ERROR.8`
+through `EXPT.ERROR.11`) expect `FLOATING-POINT-UNDERFLOW`. EGCL returns
+a signed zero by default. `--trap-underflow` adds `:underflow` to the
+existing [float traps](conditions.md#floating-point-traps-on-linux-x86-64)
+for the test process. It leaves ordinary arithmetic unchanged.
+
+The other four cases assume that `FINALLY` sees the last in-range value of an
 [arithmetic iteration variable](https://www.lispworks.com/documentation/HyperSpec/Body/06_abaa.htm).
 The suite marks them with `:loop-iteration-values-in-finally` and
 `:ansi-spec-problem`. The runner keeps all four enabled.

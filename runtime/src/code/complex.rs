@@ -197,7 +197,7 @@ pub(super) unsafe fn arithmetic(
         ctx.pending = ctx.number_error;
         return 0;
     };
-    match calculate(x, y, operation, ctx.fp_traps) {
+    match calculate(x, y, operation, ctx.fp_traps & super::HARDWARE_FP_TRAPS) {
         Ok(pair) => allocation_result(ctx, store(objects, pair), objects.due()),
         Err(fault) => {
             ctx.fp_fault = fault;

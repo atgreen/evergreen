@@ -1437,6 +1437,29 @@ egcl-ext:*loop-final-index*
          "(:OVERFLOW +)", "3.0d0", "(2146435072 (:ZERO /))", "(2146435072 (:ZERO /))",
          ":EXACT", ":SINGLE", "(:INVALID *)", "(:ZERO /)", ":MIXED", "(2.5 0.4 -7.5d0)"]
 
+        # SBCL 2.2.9 disagrees with newer SBCL on this subnormal.
+        # Check the type and exact value independently of the host.
+        assert run("""
+(let ((v (expt 2d0 -1024)))
+  (list (typep v 'double-float) (= (rational v) (/ 1 (ash 1 1024)))))
+""") == ["(T T)"]
+
+        # The underflow bit controls EXP and EXPT only. The CONTINUE
+        # restart must preserve the sign of a negative rounded zero.
+        assert run("""
+(egcl-ext:set-float-traps (cons :underflow (egcl-ext:float-traps)))
+(let ((seen nil))
+  (let ((z (handler-bind ((floating-point-underflow
+                            (lambda (c) (setf seen t) (continue c))))
+             (expt -0.5d0 2001))))
+    (list seen (zerop z) (minusp (float-sign z)))))
+(plusp (exp -744d0))
+(defun tiny-product (x) (* x x))
+(zerop (tiny-product 1f-30))
+(plusp (tiny-product 1d-160))
+""") == ["(:INVALID :DIVIDE-BY-ZERO :OVERFLOW :UNDERFLOW)", "(T T T)",
+         "T", "TINY-PRODUCT", "T", "T"]
+
         assert run("""
 (defparameter *inf* (egcl-prim:words-double 0 #x7ff00000))
 (defun component-words (x y)

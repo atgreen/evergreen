@@ -100,9 +100,12 @@ Underflow and inexact remain masked for ordinary arithmetic. Exact division
 by zero always signals.
 
 For finite arguments, `EXP` and `EXPT` preserve representable subnormal
-results. When a nonzero result rounds to zero they signal
-`FLOATING-POINT-UNDERFLOW`. Invoke `CONTINUE` to use the rounded zero,
-including its sign.
+results. When a nonzero result rounds to zero, they return that zero,
+including its sign, as SBCL does by default. Add `:UNDERFLOW` to the
+float traps to make them signal `FLOATING-POINT-UNDERFLOW` instead.
+Invoke `CONTINUE` to use the rounded zero. The `:UNDERFLOW` trap applies
+only to `EXP` and `EXPT`. Ordinary arithmetic never signals underflow,
+even when the trap is enabled.
 
 ```lisp
 (let ((saved (egcl-ext:float-traps)))
@@ -114,7 +117,8 @@ including its sign.
 ```
 
 The setting belongs to the current execution. Threads and fibers copy
-the initial setting and can change it independently. NIL masks all three.
+the initial setting and can change it independently. NIL masks all of
+them. The default is `(:INVALID :DIVIDE-BY-ZERO :OVERFLOW)`.
 The signal handler redirects a synchronous fault inside the active
 machine-code range to its local exit. The runtime restores MXCSR before
 Lisp receives the condition with the binary operation and operands.
