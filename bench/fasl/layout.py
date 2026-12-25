@@ -108,9 +108,9 @@ def graph_sizes(data, bodies, ir=None):
 
     cores = []
     for i in body_ids:
-        pools, core = edges[i]
+        pools, core, *descriptors = edges[i]
         assert len(edges[core]) == 9
-        edges[i] = (pools,)
+        edges[i] = (pools, *descriptors)
         cores.append(core)
     live = reachable([0])
     exclusive = reachable(cores) - live
@@ -185,6 +185,9 @@ def layout(files, ir=None):
                 totals["calls"] += 4 * calls
                 totals["states"] += stride * states
                 pos += length
+            if bodies and data[4] >= 5:
+                totals["bindings"] += 4
+                pos += 4
         assert pos == len(data)
     assert sum(totals.values()) == sum(f.stat().st_size for f in files)
     return totals

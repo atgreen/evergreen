@@ -69,11 +69,12 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
         assert int.from_bytes(data[48:52], "little") == zlib.adler32(data[52:])
         (consumer / name).write_bytes(data)
     original = (producer / "package.fasl").read_bytes()
-    assert original[4] == 4 and original[10:12] == bytes([primitive, 11]), original[:13]
-    for name, offset in (("version", 4), ("primitive", 10), ("schema", 11), ("build", 12), ("payload", -1)):
+    assert original[4] == 5 and original[10:12] == bytes([primitive, 11]), original[:13]
+    for name, offset in (("version", 4), ("target", 5), ("abi", 6),
+                         ("tag", 7), ("call", 8), ("map", 9), ("primitive", 10), ("schema", 11), ("build", 12), ("payload", -1)):
         data = bytearray(original)
         if name == "version":
-            data[offset] = 3  # Previous graph-only action format.
+            data[offset] = 4  # Previous format without Core/native bindings.
         elif name == "schema":
             data[offset] = 10  # No division or rational accessor failure links.
         else:
@@ -216,7 +217,7 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     (consumer / "boundary").write_bytes(extra_node(integer(1, 8, 1 << 62)))
     trace = run(consumer, """
 (defun main ()
-  (dolist (file '("version" "primitive" "schema" "build" "payload" "truncated" "object"
+  (dolist (file '("version" "target" "abi" "tag" "call" "map" "primitive" "schema" "build" "payload" "truncated" "object"
                   "width" "fix-kind" "state-kind"
                   "surplus" "missing" "home" "source-home" "immediate"
                   "unsigned" "dictionary" "odd" "ref" "underflow" "body-op" "defer"

@@ -10,11 +10,12 @@ Test fresh processes at distinct bases with source unavailable, expansion counte
 
 ## FOP programs and body selection
 
-The resident Linux x86-64 writer emits **EGF4**. Its load operations
+The resident writer emits **EGF5**. Its load operations
 (FOPs) run only during LOAD. Each group has its own operand stack,
 literal pool and local callable table. Groups run in source order
-after file-wide structural preflight. The outer framing and EGC1
-objects are unchanged. Recompile EGF3 files. A version mismatch
+after file-wide structural preflight. The file header and EGC1 objects
+retain their existing sizes. Each group with code ends with a new
+four-byte checksum. Recompile EGF4 and older files. A version mismatch
 fails before any definition or package effect.
 
 The EMG1 root is a simple vector containing NIL, a simple octet
@@ -32,14 +33,17 @@ retains its existing integer encoding.
 | Byte (decimal) | Stack and table effect |
 |---|---|
 | 0–5 | Push the indicated literal relative to root slot 3. |
-| 18, 19, 20, 22 | LIST consumes 2, 3, 4 or 6 operands and pushes one descriptor in source order. |
+| 18, 20, 21, 22 | LIST consumes 2, 4, 5 or 6 operands and pushes one descriptor in source order. |
 | 32 | LOAD-CODE consumes the next native section and matching body descriptor. Resolve imports, install it and save the callable in the next local slot. Keep the descriptor on the stack. |
 | 64–68 | Finish with PACKAGE, DECLAIM, SELECT, GENERIC or CONSTANT. No code is allowed. |
 | 69–78 | Finish with EXECUTE, CONDITION, METHOD, SPECIAL, FUNCTION, MODIFY, PLACE, MACRO, COMPILER-MACRO or TYPE. Use the last callable. |
+| 79–84 | Finish with LAYOUT, CONSTANT-INIT, READER-METHOD, SHORT-DEFSETF, DECLARATION or LONG-DEFSETF. LAYOUT and SHORT-DEFSETF have no body. |
+| 85 | INLINE-FUNCTION publishes the last callable and records its checked inline interface. |
 
 Preflight checks the terminal opcode first. Its signature determines
-the exact shape of the preceding stack program. CONSTANT and MODIFY
-use two fields, GENERIC three, METHOD four and CONDITION six. These
+the exact shape of the preceding stack program. CONSTANT, MODIFY,
+both DEFSETF forms and INLINE-FUNCTION use two fields, GENERIC and
+METHOD four, READER-METHOD five and CONDITION six. These
 require exactly that many pushes and one matching LIST. Other effects
 require a single push. Only LOAD-CODE may follow the operand prefix,
 once per body, before the single terminal effect. Reject unknown
@@ -52,14 +56,14 @@ during execution retain earlier effects.
 
 ### Lazy T1 compilation (design for a subsequent format)
 
-Keep the action language independent of body representation. EGF4
+Keep the action language independent of body representation. EGF5
 requires native text for every body. In the next format, add a body
 directory with separate descriptor and native counts. Give each
 descriptor a Core slice, pools, entry signature, closure layout,
 source identity and optional native section index. Use a reserved
 body opcode, 33 (DEFER-CODE), to consume a descriptor without consuming
 native text. Both body operations produce the same callable slot.
-Version the change and reject opcode 33 in EGF4. Check every slice,
+Version the change and reject opcode 33 in EGF5. Check every slice,
 Core contract, import kind, local ordinal and native index before
 effects. The presence of Core alone never licenses reuse across targets
 with different reader features, primitive semantics or ABI.
@@ -165,7 +169,32 @@ contains the FOP program, its literals and one pool vector and Core
 record per object. Imports name a function, a compiler service or a
 previous local body. Native bytes contain relocation indices.
 The last object implements the action. Package and package-selection
-actions have no bodies.
+actions have no bodies. The target byte identifies the architecture
+and native ABI used by the emitter. Each EGC1 target must match it.
+The build fingerprint further restricts reuse to the same image.
+
+When the body count is positive, a little-endian u32 follows the last
+object. It is Adler-32, starting at 1, from the first byte of the
+metadata length through the final byte of native code, inclusive.
+This binds the ordered objects to their Core and literal graph even
+if the outer file checksum is regenerated when copying sections.
+These checks detect accidental corruption in trusted build products.
+Never load an untrusted executable file.
+
+In 11 fresh Linux x86-64 processes on a shared host, 100 definitions
+of the form `(defun probe-N (x) (+ x K))`, with K from 1 to 100,
+produced 101 groups including the definition recorder. The 82,167
+bytes comprised 31,144 text, 13,804 Core-only data, 20,042 other
+graph data, 6,060 object headers, 6,535 fixups, 404 call words,
+2,510 state records, 1,264 framing and 404 group checksums, all in
+bytes. The median LOAD took 16.03 ms against 15.70 ms on 67a9f025.
+A separate read and preflight after loading took 2.75 ms. The
+first checked call took 8 microseconds in both builds. The process
+gained 420 KiB of executable mappings and 420 KiB of executable
+resident memory in both builds, including REPL activity. The final
+function had a different code address in every process. The reader
+currently copies the payload into an octet vector. File mapping
+and lifetime management for retained Core are tracked in eg2-qzd0.
 
 ### Linux x86-64 EGC1 records
 
@@ -407,8 +436,36 @@ return lowering. Imports require the same target world, symbol, slot,
 revision and matching core including type facts. The preview assigns
 revision one to each unique definition. Only eligible binary arithmetic
 leaves inline, with a binding guard. Imports install no compile-time
-helper or load action. Persistent indices, compound function names and
-cross-build version checking remain part of the file format work.
+helper or load action. The resident compiler also accepts a file manifest.
+
+```lisp
+(compile-file "consumer.lisp" :inline-files '("provider.fasl"))
+```
+
+Each listed file passes the same target, version, build, object, Core
+and group checks as LOAD. Preflight indexes INLINE-FUNCTION records
+by exact package and symbol names and a SETF flag. It neither interns
+the producer's symbols nor runs its actions. The index lives in the
+consumer compilation session. The last matching export wins. A
+provider macro still needs a separate compile-time dependency.
+
+The first interface covers fixed two-argument functions declared INLINE
+whose Core returns exactly the sum or difference of the arguments in
+order. A group stores the name and operation alongside the full Core.
+On installation the loader checks the operation against that callable's
+retained Core. The consumer records a symbolic dependency containing
+the name, operation and group checksum. A match pins the provider in a
+traced slot. After evaluating arguments once, T1 compares that slot
+with the current named slot. A different definition uses the ordinary
+call path with its full multiple-value protocol. A stale or missing
+provider at installation permanently takes the ordinary path for that
+consumer. NOTINLINE and unsupported bodies emit ordinary calls.
+[Fresh-process tests](../tests/asdf/native-fasl.py) exercise both paths,
+a replaced provider, source removal, ordered effects, moving GC,
+registry lookup and SSA recovery and OSR fixtures.
+
+The broader design below also covers general inline bodies and
+independently addressable Core slices.
 
 Provide a separate export index keyed by target package and exact symbol, including SETF names, lexical origin, semantic revision, declarations, dependency versions, core offset and digest. A producer DECLAIM INLINE retains an inlineable core body. When the build manifest makes that interface available, import it into the consumer compilation environment without executing unrelated runtime load thunks. Distinguish importing IR from making helpers callable. Compile-time helpers and expanders require explicit phase dependencies per [bootstrap](bootstrap.md). Normal LOAD still performs its ordered actions.
 

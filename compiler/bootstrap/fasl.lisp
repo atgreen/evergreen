@@ -792,13 +792,16 @@
                     'simple-vector))))
     (error () nil)))
 
+(defun fasl-target ()
+  (ecase egcl.abi::*target-architecture*
+    (:s390x egcl.abi::+linux-s390x+)
+    (:aarch64 egcl.abi::+linux-arm64+)
+    (:ppc64le egcl.abi::+linux-ppc64le+)
+    (:x86-64 (if (eq egcl.abi::*target-os* :windows)
+                 egcl.abi::+windows-x64+ egcl.abi::+linux-x64+))))
+
 (defun fasl-header ()
-  (list 0 69 71 70 4 (case egcl.abi::*target-architecture*
-                       (:s390x egcl.abi::+linux-s390x+)
-                       (:aarch64 egcl.abi::+linux-arm64+)
-                       (:ppc64le egcl.abi::+linux-ppc64le+)
-                       (t (if (eq egcl.abi::*target-os* :windows)
-                              egcl.abi::+windows-x64+ egcl.abi::+linux-x64+)))
+  (list 0 69 71 70 5 (fasl-target)
         egcl.abi::+abi-version+
         egcl.abi::+tag-version+ egcl.abi::+call-version+ egcl.abi::+map-version+
         egcl.abi::+primitive-version+ 11)) ; Core schema
@@ -815,9 +818,9 @@
       (let ((packed (make-array (length data) :element-type '(unsigned-byte 8))))
         (dotimes (i (length data) packed) (setf (aref packed i) (aref data i))))))
 
-(defun fasl-checksum (data)
+(defun fasl-checksum (data &optional (i 0) (size (length data)))
   ;; Keep only tagged objects and offsets across the loop poll.
-  (let* ((bytes (fasl-octets data)) (size (length bytes)) (i 0) (state 1))
+  (let ((bytes (fasl-octets data)) (state 1))
     (do () ((eql i size) state)
       (let ((end (min size (+ i 65536))))
         (setf state (or (egcl-prim:adler32-block bytes i end state)
@@ -825,23 +828,24 @@
               i end)))))
 
 (defun pack-fasl-sections (sections)
-  ;; Each action owns its finished metadata and object vectors. The only
-  ;; standalone words are object counts. Size once before opening the file.
+  ;; Each action ends in a zero count or a :BINDING placeholder. Compute
+  ;; the group checksum directly over the finished graph and T1 objects.
   (let ((size 0))
     (loop for item across sections do
       (incf size 4)
-      (unless (integerp item) (incf size (length item))))
+      (when (vectorp item) (incf size (length item))))
     (unless (typep size '(unsigned-byte 32)) (error "FASL field overflow"))
     (let ((out (make-array size :element-type '(unsigned-byte 8)))
-          (at 0))
+          (at 0) (start 0))
       (loop for item across sections do
-        (let* ((countp (integerp item))
-               (n (if countp item (length item))))
+        (let ((n (cond ((integerp item) item)
+                       ((eq item :binding) (fasl-checksum out start at))
+                       (t (length item)))))
           (unless (typep n '(unsigned-byte 32)) (error "FASL field overflow"))
           (dotimes (i 4)
             (setf (aref out at) (ldb (byte 8 (* 8 i)) n))
             (incf at))
-          (unless countp
+          (when (vectorp item)
             ;; Copy metadata in the same blocks as T1 code. N is the
             ;; logical length, excluding any unused builder capacity.
             (let ((i 0) (source (funcall (egcl-prim::library-helper "%OWNED-STORAGE") item)))
@@ -851,7 +855,8 @@
                     (dotimes (j size)
                       (setf (aref out (+ at j)) (aref item (+ i j)))))
                   (incf at size)
-                  (incf i size)))))))
+                  (incf i size)))))
+          (when (or (eql item 0) (eq item :binding)) (setf start at))))
       out)))
 
 (defun write-native-file (path builder)
@@ -867,16 +872,16 @@
       (write-sequence data out))))
 
 (defun fasl-effects ()
-  ;; Order is part of EGF4. The first five effects and :LAYOUT take no callable.
+  ;; Order is part of EGF5. Append new effects to preserve opcode numbers.
   #(:package :declaim :select :generic :constant :execute :condition
     :method :special :function :modify :place :macro :compiler-macro :type :layout :constant-init
-    :reader-method :short-defsetf :declaration :long-defsetf))
+    :reader-method :short-defsetf :declaration :long-defsetf :inline-function))
 
 (defun fop-fields (kind)
   ;; Only split fresh compiler descriptors. User lists, even when
   ;; circular or shared with a pool, stay in the literal table.
   (case kind
-    ((:constant :modify :short-defsetf :long-defsetf) 2)
+    ((:constant :modify :short-defsetf :long-defsetf :inline-function) 2)
     (:generic 4)
     (:method 4)
     (:reader-method 5)
@@ -907,18 +912,38 @@
       (setf (aref code pc) (+ 64 (position kind (fasl-effects))))
       root)))
 
+;; Recognize a complete leaf, including its argument order and single
+;; result. Its interface is a projection of the actual emitted Core.
+(defun fasl-inline-leaf (core)
+  (when (and (= (core-function-arity core) 2) (null (core-function-minimum core))
+             (not (core-function-rest-p core)))
+    (let* ((body (without-block-landing core))
+           (ops (and body (core-function-operations body)))
+           (op (first ops)) (ret (second ops)))
+      (when (and (= (length ops) 2) (member (second op) '(:add :sub))
+                 (eql (fourth op) 0) (eql (fifth op) 1)
+                 (eq (second ret) :return) (equal (cddr ret) (list (third op))))
+        (second op)))))
+
 (defun fasl-action (s form out symbols)
-  (let ((op (car form)) (name (second form)) (bodies nil) (objects nil) (next 0))
+  (let ((op (car form)) (name (second form)) (bodies nil) (objects nil) (next 0)
+        (inlinep nil) (leaf nil))
     (labels ((collect-body (bytes pools core descriptors)
+               (when inlinep (setf leaf (fasl-inline-leaf core)))
                (push bytes objects)
                (let ((fields (fasl-core-fields core)))
                  (push (if descriptors (vector pools fields descriptors)
                            (vector pools fields)) bodies))
                (prog1 (list :local next) (incf next)))
              (emit-body (kind key lambda-form)
+               (setf inlinep (and (eq kind :function)
+                                  (symbol-package (if (consp key) (second key) key))
+                                  (eq 'inline (cdr (assoc key (environment-inlining (session-root s))
+                                                         :test #'equal)))))
                (install-cold-helper s lambda-form *source-environment* #'collect-body
                                     nil (when (eq kind :function) key))
-               (list kind key (coerce (nreverse bodies) 'simple-vector))))
+               (list (if leaf :inline-function kind) (if leaf (list key leaf) key)
+                     (coerce (nreverse bodies) 'simple-vector))))
       (let ((action
               (cond ((eq op 'defun)
                      (emit-body :function name
@@ -982,13 +1007,14 @@
         (let ((program (fasl-program action)))
           (vector-push-extend (encode-metadata (session-world s) program symbols) out))
         (vector-push-extend next out)
-        (dolist (obj (nreverse objects)) (vector-push-extend obj out))))))
+        (dolist (obj (nreverse objects)) (vector-push-extend obj out))
+        (when (plusp next) (vector-push-extend :binding out))))))
 
 (defun fasl-table (table)
   (funcall (egcl-prim::library-helper "%COPY-COMPILER-TABLE") table))
 
 (defun compile-source (input &key (output-file nil supplied) (verbose *compile-verbose*)
-                             (print *compile-print*) (external-format :default))
+                             (print *compile-print*) (external-format :default) inline-files)
   (unless (member external-format '(:default :utf-8)) (error "Unsupported source encoding"))
   (let* ((start (when verbose (get-internal-real-time)))
          (parent (resident-session)) (s (copy-session parent))
@@ -1012,6 +1038,7 @@
     (setf (session-root s) root (environment-session root) s
           (session-function-publisher s) nil
           (session-native-file-p s) t
+          (session-inline-imports s) (when inline-files (fasl-inline-imports s inline-files))
           (session-operator-groups s) nil
           (session-layouts s) (fasl-table (session-layouts parent))
           (session-typed-structures s) (fasl-table (session-typed-structures parent))
@@ -1081,6 +1108,7 @@
       (funcall (egcl-prim::library-helper "%FORWARD-DESIGNATORS") (session-helpers s) own)
       (adjust-array data 0 :fill-pointer 0)
       (setf (session-actions s) (make-array 0 :adjustable t :fill-pointer 0)
+            (session-inline-imports s) nil
             (session-helpers s) own
             (session-functions s) (empty (session-functions s))
             (session-helper-links s) (empty (session-helper-links s))
@@ -1091,6 +1119,20 @@
             (session-place-expanders s) (empty (session-place-expanders s))
             (session-types s) (empty (session-types s))))))
 
+;; One revision per currently exported name. Keep the provider callable
+;; in the ordinary traced pool of each importing body.
+(defvar *loaded-inline* nil)
+
+(defun fasl-inline-target (link)
+  ;; Compare the pinned slot with the mutable named slot on each call.
+  ;; A private fresh closure makes a missing or stale import miss.
+  (let* ((name (second link))
+         (entry (and *loaded-inline* (gethash name *loaded-inline*))))
+    (if (and entry (equal (cdr entry) (cddr link))
+             (fboundp name) (eq (car entry) (fdefinition name)))
+        (car entry)
+        (lambda () (error "Unmatched FASL inline reference ~S" link)))))
+
 (defun fasl-link (s link installed)
   (case link
     (:read (egcl-prim::library-helper "%RESIDENT-VALUE"))
@@ -1098,6 +1140,7 @@
     (:resolve (funcall (egcl-prim::library-helper "%DESIGNATOR-RESOLVER")
                        (session-helpers s)))
     (t (ecase (first link)
+         (:inline (fasl-inline-target link))
          (:layout-miss (layout-miss-helper s link))
          (:structure-error (structure-error-handler (second link)))
          (:name (or (helper-import s (second link)) (error "Missing FASL import")))
@@ -1126,7 +1169,7 @@
                      (or (= fields 1) (= (aref code fields) (+ 16 fields))))
           (error "Invalid FASL operand stack"))
         (dotimes (i fields)
-          (unless (< (aref code i) fields) (error "Invalid FASL literal reference")))
+          (unless (= (aref code i) i) (error "Invalid FASL literal reference")))
         (dotimes (i count)
           (unless (= (aref code (+ start i)) 32) (error "Invalid FASL body operation")))
         kind))))
@@ -1298,10 +1341,11 @@
       (if localp (retain-local-core fn (or name :initializer) i body)
           (retain-loaded-core fn name body)))))
 
-(defun apply-fasl-action (s root objects data)
+(defun apply-fasl-action (s root objects data digest)
   ;; Preflight bounds the stack to six literal operands. LOAD-CODE
   ;; saves each callable by ordinal for later :LOCAL links.
   (let* ((code (aref root 1)) (bodies (aref root 2))
+         (kind (aref (fasl-effects) (- (aref code (1- (length code))) 64)))
          (installed (make-array (length objects) :initial-element nil))
          (stack nil) (i 0))
     (dotimes (pc (length code))
@@ -1310,23 +1354,21 @@
               ((< op 32) (setf stack (list (nreverse stack))))
               ((= op 32)
                ;; Nested bodies are emitted before the defining function.
-               (fop-load-code s (car stack) (aref bodies i) (aref objects i) data installed i
+               (fop-load-code s (if (eq kind :inline-function) (caar stack) (car stack))
+                              (aref bodies i) (aref objects i) data installed i
                               (and (< (1+ i) (length bodies))
                                    ;; Initializers can publish closures too.
                                    ;; Only their nested bodies lack a global
                                    ;; binding. Use the pinned callable as key.
-                                   (let ((effect (- (aref code (1- (length code))) 64)))
-                                     (or (= effect (position :function (fasl-effects)))
-                                         (= effect (position :special (fasl-effects)))
-                                         (= effect (position :constant-init (fasl-effects)))
-                                         (= effect (position :execute (fasl-effects)))))))
+                                   (member kind '(:function :inline-function :special
+                                                  :constant-init :execute))))
                (incf i))
               (t (return-from apply-fasl-action
-                   (apply-fasl-effect s (aref (fasl-effects) (- op 64))
+                   (apply-fasl-effect s kind
                                       (car stack) (when (plusp i) (aref installed (1- i)))
-                                      installed))))))))
+                                      installed digest))))))))
 
-(defun apply-fasl-effect (s kind name fn installed)
+(defun apply-fasl-effect (s kind name fn installed digest)
   (let ((w (session-world s)))
     (ecase kind
       (:package
@@ -1411,6 +1453,11 @@
                (error "Incompatible included structure ~S" parent))))
          (register-structure-plan s plan t)))
       (:function (publish-loaded-function s name fn))
+      (:inline-function
+       (unless *loaded-inline* (setf *loaded-inline* (make-hash-table :test #'equal)))
+       (when (eq (second name) (fasl-inline-leaf (loaded-core fn)))
+         (setf (gethash (first name) *loaded-inline*) (list fn (second name) digest)))
+       (publish-loaded-function s (first name) fn))
       (:modify (setf (gethash (first name) (session-macros s))
                      (wrap-modify-expander s (second name) fn)))
       (:short-defsetf
@@ -1425,9 +1472,57 @@
       (:compiler-macro (setf (gethash name (session-compiler-macros s)) fn))
       (:type (setf (gethash name (session-types s)) fn)))))
 
-(defun load-native-file (s file)
-  ;; LOAD consumed the distinguishing NUL byte. Reject a different image
-  ;; and check all section boundaries before performing any load actions.
+(defun fasl-name-key (nodes index)
+  ;; Work entirely with uninterned descriptions during preflight. Bound
+  ;; the walk to the two conses of a compound function name.
+  (let* ((name (aref nodes index)) (writer (and (consp name) (integerp (car name))))
+         (base (if writer
+                   (let ((tail (aref nodes (cdr name))))
+                     (unless (and (equal (aref nodes (car name)) '(:symbol "COMMON-LISP" "SETF"))
+                                  (equal (aref nodes (cdr tail)) '(:symbol "COMMON-LISP" "NIL")))
+                       (error "Invalid FASL writer"))
+                     (aref nodes (car tail)))
+                   name)))
+    (unless (and (consp base) (eq (car base) :symbol))
+      (error "Invalid FASL function name"))
+    (when (second base) (list (second base) (third base) writer))))
+
+(defun fasl-leaf-op (node)
+  (let ((op (and (consp node) (eq (car node) :keyword) (find-symbol (second node) :keyword))))
+    (unless (member op '(:add :sub)) (error "Invalid FASL inline operation"))
+    op))
+
+(defun check-fasl-links (nodes count)
+  (let* ((root (aref nodes 0)) (bodies (aref nodes (aref root 2))))
+    (dotimes (i count)
+      (let* ((body (aref nodes (aref bodies i))) (pools (aref nodes (aref body 0)))
+             (links (aref nodes (aref pools 0))))
+        (unless (and (simple-vector-p pools) (= (length pools) 4) (simple-vector-p links))
+          (error "Invalid FASL pools"))
+        (loop for index across links for link = (aref nodes index) do
+          (if (eq (car link) :keyword)
+              (unless (member (second link) '("READ" "BIND" "RESOLVE") :test #'equal)
+                (error "Invalid FASL service"))
+              (let* ((tag (aref nodes (car link))) (tail (aref nodes (cdr link)))
+                     (kind (and (eq (car tag) :keyword) (find-symbol (second tag) :keyword))))
+                (case kind
+                  (:local
+                   (let ((id (aref nodes (car tail))))
+                     (unless (and (integerp id) (<= 0 id) (< id i))
+                       (error "Invalid FASL local import"))))
+                  (:inline
+                   (fasl-name-key nodes (car tail))
+                   (let* ((op (aref nodes (cdr tail))) (revision (aref nodes (cdr op))))
+                     (fasl-leaf-op (aref nodes (car op)))
+                     (unless (and (typep (aref nodes (car revision)) '(unsigned-byte 32))
+                                  (equal (aref nodes (cdr revision)) '(:symbol "COMMON-LISP" "NIL")))
+                       (error "Invalid FASL inline revision"))))
+                  ((:name :structure-error :layout-miss))
+                  (otherwise (error "Invalid FASL import"))))))))))
+
+(defun read-native-file (s file &optional imports)
+  ;; The caller consumed the distinguishing NUL byte. Reject a different
+  ;; image and check all sections before performing any load actions.
   (dolist (x (cdr (fasl-header)))
     (unless (eql (read-byte file nil) x) (error "Incompatible FASL")))
   (loop for c across (egcl-ext::%build-fingerprint) do
@@ -1439,7 +1534,8 @@
       (file-position file start)
       (let ((data (make-array size :element-type '(unsigned-byte 8))) (at 0) (actions nil)
             (symbols (make-array 64 :adjustable t :fill-pointer 0))
-            (w (session-world s)) (high (metadata-high-bytes)) (*active-compile-session* s))
+            (target (fasl-target)) (inline-op (+ 64 (position :inline-function (fasl-effects))))
+            (high (metadata-high-bytes)) (*active-compile-session* s))
         (unless (and (= size (read-sequence data file)) (= digest (fasl-checksum data)))
           (error "Corrupt FASL"))
         (labels ((uint ()
@@ -1450,22 +1546,50 @@
                      (unless (<= end size) (error "Short FASL section"))
                      (prog1 (cons at end) (setf at end)))))
           (loop while (< at size) do
-            (let* ((metadata (section)) (count (uint)))
+            (let* ((start at) (metadata (section)) (count (uint)))
               (unless (<= (* 4 count) (- size at)) (error "Invalid FASL count"))
               (let ((objects (make-array count)))
                 (dotimes (i count)
                   (let ((span (section)))
-                    (unless (egcl-prim:install-code data nil (car span) (cdr span))
+                    ;; The object verifier also accepts cross-target input.
+                    ;; Native LOAD requires the target of this very image.
+                    (unless (and (>= (- (cdr span) (car span)) 8)
+                                 (= (aref data (+ (car span) 4)) target)
+                                 (egcl-prim:install-code data nil (car span) (cdr span)))
                       (error "Invalid FASL object"))
                     (setf (aref objects i) span)))
                 (let ((nodes (decode-metadata nil data (car metadata) (cdr metadata) high symbols)))
                   (check-fasl-core nodes count high)
-                  (push (cons nodes objects) actions))))))
-        (let ((previous (world-current w)))
-          (unwind-protect
-               (progn
-                 (setf (world-current w) *package*)
-                 (dolist (action (nreverse actions))
-                   (apply-fasl-action s (materialize-literal w (car action) t) (cdr action) data)))
-            (setf (world-current w) previous))))))
+                  (let ((binding (and (plusp count) (fasl-checksum data start at))))
+                    (when (and binding (/= binding (uint)))
+                      (error "Mismatched FASL Core and native objects"))
+                    (check-fasl-links nodes count)
+                    (let* ((root (aref nodes 0)) (code (second (aref nodes (aref root 1)))))
+                      (when (= (aref code (1- (length code))) inline-op)
+                        (let ((key (fasl-name-key nodes (aref root 3)))
+                              (op (fasl-leaf-op (aref nodes (aref root 4)))))
+                          (when (and imports key) (setf (gethash key imports) (list op binding))))))
+                    (unless imports (push (list nodes objects binding) actions))))))))
+        (values (nreverse actions) data)))))
+
+(defun fasl-inline-imports (s files)
+  ;; Index exact package and symbol spellings, even for SETF names.
+  ;; The provider might define a package that does not exist here.
+  (let ((index (make-hash-table :test #'equal)))
+    (dolist (path files)
+      (with-open-file (file path :element-type '(unsigned-byte 8))
+        (unless (eql 0 (read-byte file nil)) (error "Expected native FASL"))
+        (read-native-file s file index)))
+    index))
+
+(defun load-native-file (s file)
+  (multiple-value-bind (actions data) (read-native-file s file)
+    (let* ((w (session-world s)) (previous (world-current w)) (*active-compile-session* s))
+      (unwind-protect
+           (progn
+             (setf (world-current w) *package*)
+             (dolist (action actions)
+               (apply-fasl-action s (materialize-literal w (first action) t)
+                                  (second action) data (third action))))
+        (setf (world-current w) previous))))
   t)
