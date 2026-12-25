@@ -33,6 +33,7 @@ pub trait LiveWorker {
     }
     fn check_helper(
         &mut self,
+        _retry: super::HelperRetry,
         _request: LiveRequest,
         _core: &[u8],
         _samples: &dyn Fn() -> (Vec<usize>, Vec<usize>, Vec<LiveCallee>),

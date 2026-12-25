@@ -659,11 +659,12 @@ impl LiveWorker for AutomaticHelpers {
 
     fn check_helper(
         &mut self,
+        retry: HelperRetry,
         request: LiveRequest,
         core: &[u8],
         samples: &dyn Fn() -> (Vec<usize>, Vec<usize>, Vec<LiveCallee>),
     ) -> Option<Vec<u8>> {
-        self.exchange(request, (request.definition, Origin::Helper), || {
+        self.exchange(request, (request.definition, helper_origin(retry)), || {
             let (operands, imports, path) = samples();
             Request::Helper(core.to_vec(), operands, imports, path)
         })
@@ -1126,12 +1127,15 @@ fn live_entry_waits_for_restore_and_releases_the_slot_across_phases() {
 }
 
 fn helper_attempt(w: &Window, definition: u32) -> (u32, Origin) {
-    let origin = match w.helper_retry(definition) {
+    (definition, helper_origin(w.helper_retry(definition)))
+}
+
+fn helper_origin(retry: HelperRetry) -> Origin {
+    match retry {
         HelperRetry::Initial => Origin::Helper,
         HelperRetry::Selective => Origin::SelectiveHelper,
         HelperRetry::Generic => Origin::GenericHelper,
-    };
-    (definition, origin)
+    }
 }
 
 impl ResidentTiering {
