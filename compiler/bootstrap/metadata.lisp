@@ -202,7 +202,9 @@
                                     ((and symbols small (null home))
                                      (egcl-prim::library-helper "%NEW-SYMBOL" name nil))
                                     ((and symbols (equal home "KEYWORD"))
-                                     (list :keyword name nil))
+                                     ;; Per-file caches. Preflight writes the contract
+                                     ;; and LOAD resolves the symbol at its first use.
+                                     (list :keyword name (cons nil nil)))
                                     (t (list :symbol home name)))))
                    (when (and symbols home) (vector-push-extend node symbols))
                    node)))

@@ -1200,14 +1200,14 @@
                  ;; opcode uses populate its private validation slot.
                  (unless (and (consp entry) (eq (car entry) :keyword))
                    (error "Invalid FASL opcode"))
-                 (or (third entry)
+                 (or (car (third entry))
                      (progn
                        ;; Cache a direct walk only for independent fields.
                        ;; Packet combinations and overlapping destinations
                        ;; still require the shared operand decoder.
                        (let* ((schema (egcl.abi::core-contract (find-symbol (second entry) :keyword)))
                               (roles (egcl.abi::core-contract-roles schema)))
-                         (setf (third entry)
+                         (setf (car (third entry))
                                (if (and (not (eq :combine (egcl.abi::core-contract-packet schema)))
                                         (loop for role in roles
                                               always (member role '(:dst :src :imm :u32 :inputs))))
@@ -1337,17 +1337,26 @@
            (input (live-helper-pools pools (aref body 1) localp))
            (fn (if bytes (egcl-prim:install-code bytes input 0 (length bytes))
                    (egcl-prim:install-code data input (car span) (cdr span)))))
-      (setf (aref installed i) fn)
+      (when installed (setf (aref installed i) fn))
       (if localp (retain-local-core fn (or name :initializer) i body)
-          (retain-loaded-core fn name body)))))
+          (retain-loaded-core fn name body))
+      fn)))
 
 (defun apply-fasl-action (s root objects data digest)
   ;; Preflight bounds the stack to six literal operands. LOAD-CODE
   ;; saves each callable by ordinal for later :LOCAL links.
   (let* ((code (aref root 1)) (bodies (aref root 2))
          (kind (aref (fasl-effects) (- (aref code (1- (length code))) 64)))
-         (installed (make-array (length objects) :initial-element nil))
+         (single (and (eq kind :function) (= (length objects) 1)))
+         (installed (unless single (make-array (length objects) :initial-element nil)))
          (stack nil) (i 0))
+    ;; Preflight proved PUSH 0, LOAD-CODE, FUNCTION and excluded local
+    ;; imports. No operand stack or callable table can escape this group.
+    (when single
+      (let ((name (aref root 3)))
+        (return-from apply-fasl-action
+          (publish-loaded-function s name
+            (fop-load-code s name (aref bodies 0) (aref objects 0) data nil 0 nil)))))
     (dotimes (pc (length code))
       (let ((op (aref code pc)))
         (cond ((< op 16) (push (aref root (+ 3 op)) stack))

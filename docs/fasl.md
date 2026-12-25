@@ -49,6 +49,9 @@ require a single push. Only LOAD-CODE may follow the operand prefix,
 once per body, before the single terminal effect. Reject unknown
 instructions, out-of-range operands, missing or extra bodies, stack
 mismatches and trailing bytes. A typical DEFUN emits 0, 32, 73.
+For this single-body FUNCTION program, the loader can pass the name
+directly to the installer and publish the returned callable. Preflight
+has excluded local imports, so no local callable table is needed.
 A DEFMETHOD with one helper emits 0, 1, 2, 3, 20, 32, 32, 71.
 The second body may import the first by local ordinal. This restricted
 grammar bounds stack depth and needs no arbitrary jumps. Lisp errors
@@ -275,8 +278,12 @@ opcodes before interning symbols. Each keyword spelling in the file
 dictionary has a private slot for its operand contract. Only an opcode
 use fills the slot. A keyword used as data need not name an operation.
 Every instruction still checks its own arity, frame bounds and operands.
-The slot holds no target symbol and expires with the file preflight
-and load actions.
+Preflight leaves a separate symbol slot empty. During execution the
+resident loader can reuse a keyword resolved by an earlier action in
+the same file while the registry still has its original keyword
+bindings. A package edit invalidates the shortcut. Ordinary interned
+names always resolve in their own action. Both slots expire with the
+file's load actions.
 Independent operands are checked in place. The shared operand decoder
 checks packet combinations and overlapping destinations in validation
 mode. A temporary argument list grows to the largest arity in one
