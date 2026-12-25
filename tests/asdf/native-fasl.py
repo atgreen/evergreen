@@ -78,9 +78,10 @@ with tempfile.TemporaryDirectory() as tmp:
 
     # A run of same-size definitions changes Latin-1 names, gensyms and
     # small immediates. Finish with a reference through the file dictionary.
+    # Cross the 256-object preflight buffer, then check every function after GC.
     series = work / "series.lisp"
     series.write_text("(defpackage :series (:use :cl)) (in-package :series)\n" +
-                      "".join(f"(defun f{i} (x) (+ x {i}))\n" for i in range(120, 140)) +
+                      "".join(f"(defun f{i} (x) (+ x {i}))\n" for i in range(120, 420)) +
                       "(defun ref () 'f137)\n")
     run('(compile-file "series.lisp")')
     series.unlink()
@@ -95,7 +96,7 @@ with tempfile.TemporaryDirectory() as tmp:
 (egcl-ext:gc :full t)
 (let ((labels nil))
   (and (eq (series::ref) 'series::f137)
-       (loop for i from 120 below 140 always
+       (loop for i from 120 below 420 always
          (let* ((sym (find-symbol (format nil "F~D" i) "SERIES"))
                 (fn (symbol-function sym))
                 (ops (egcl.xc::core-function-operations (egcl.xc::loaded-core fn)))
