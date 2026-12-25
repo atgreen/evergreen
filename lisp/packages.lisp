@@ -876,9 +876,10 @@
 
 (defun %publish-function (name body)
   (let ((symbol (%function-base name)) (writer (consp name)))
-    (%native-body body (concatenate 'string (if writer "SETF-" "")
-                                   (if (symbol-package symbol) (package-name (symbol-package symbol)) "#")
-                                   "::" (symbol-name symbol)))
+    (let ((package (if (symbol-package symbol) (package-name (symbol-package symbol)) "#")))
+      (%native-body body (if (%native-body body 10)
+                             (vector package (symbol-name symbol) writer)
+                             (concatenate 'string (if writer "SETF-" "") package "::" (symbol-name symbol)))))
     (%grab-mutex *publish-lock*)
     (unwind-protect
          (progn

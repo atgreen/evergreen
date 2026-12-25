@@ -10,7 +10,9 @@
   ;; (OPERATION . FORM) in ascending order: each operation from OPERATION
   ;; on came from source FORM. Only resident compilations record these,
   ;; for DISASSEMBLE. FASLs do not keep them.
-  sources)
+  sources debug-locals)
+
+(defvar *record-debug-locals* nil)
 
 ;;; Every cons of the definition being lowered, so that forms a macro
 ;;; made are never shown as source. Nested lambdas share the outer set.
@@ -1245,7 +1247,7 @@ slots. Assign each ID before following any edge, including backedges."
                                 (source-cons-set definition))))
            ;; Expanded form -> the source form it came from.
            (origins (when source-conses (make-hash-table :test 'eq)))
-           (source-marks nil) (current-source nil)
+           (source-marks nil) (current-source nil) (debug-locals nil)
            (env (checked-environment s *source-environment*)))
       (unless (or macro-p (eq kind (standard-name s "DEFUN")))
         (error "Unsupported native definition ~S" kind))
@@ -1890,7 +1892,8 @@ slots. Assign each ID before following any edge, including backedges."
                    ;; LET evaluates every initializer in the outer environment.
                    (when (eq op 'let) (mapc #'install (reverse raw))))
                  (setf env (apply-declarations env (declaration-specs body)))
-                 (let ((xs (declarations body extended raw))
+                 (let ((begin (1+ id))
+                       (xs (declarations body extended raw))
                        (scope (dynamic-vars specials extended)))
                    (when (and debug-scope (assoc debug-scope scope))
                      (setf xs (debug-scope-body debug-scope scope raw specials xs)))
@@ -1901,6 +1904,13 @@ slots. Assign each ID before following any edge, including backedges."
                          (loop while (cdr xs) do (for-effect (pop xs) scope))
                          (branch-if-false (car xs) scope false-target))
                        (let ((value (if named (named-body xs scope save) (in-context xs scope save))))
+                         ;; The initializer has completed at BEGIN. Only expose
+                         ;; direct lexical homes, never a dynamic binding.
+                         (when (and *record-debug-locals* (not named) (<= begin id))
+                           (loop for (var . home) in raw
+                                 when (and (integerp home) (>= home arity)
+                                           (not (member var specials)) (symbol-package var))
+                                   do (push (vector (symbol-name var) home begin (1+ id)) debug-locals)))
                          (loop repeat bound do (emit (if packet :end-progv :unbind-special)))
                          (if false-target (emit :branch-nil value false-target) value)))))))
            (simple-fixnum-p (x vars)
@@ -3633,6 +3643,8 @@ slots. Assign each ID before following any edge, including backedges."
                                         :operations ops :stack-rest-site rest-site
                                         :trip-tests trip-tests :types types
                                         :notinline notinline :recovery nil
+                                        :debug-locals (unless (or cells captures pairs vectors rest-home)
+                                                        debug-locals)
                                         :sources (nreverse source-marks))))
           ;; Private error paths introduce many short-lived temporaries.
           ;; Reuse their homes even when the uncompressed frame fits.
@@ -4196,6 +4208,8 @@ slots. Assign each ID before following any edge, including backedges."
       (setf (core-function-operations core) (nreverse ordered)))))
 
 (defun pack-local-homes (core &optional internal)
+  ;; Packing may reuse a lexical home before the source scope ends.
+  (setf (core-function-debug-locals core) nil)
   ;; Labels delimit single-entry regions. Branches can leave a region
   ;; early, but cannot bypass a definition and resume within the region.
   ;; Share only temporaries written before any read in each region that

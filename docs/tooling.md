@@ -30,6 +30,59 @@ uses this command on a relocated pair of installed T2 and T1 bodies.
 These are compiler and CLI tools. The running Lisp image still needs
 CL:DISASSEMBLE and live AArch64 version lookup.
 
+## Debugging Linux baseline code
+
+Set `EGCL_GDB_JIT=1` before starting the process. For a source file
+that defines and calls `PROBE` in `CL-USER`, use the full package name
+and quote the function name in GDB.
+
+```sh
+EGCL_GDB_JIT=1 gdb --args target/release/egcl --no-init --load probe.lisp
+```
+
+```gdb
+set breakpoint pending on
+break 'COMMON-LISP-USER::PROBE'
+run
+break probe.lisp:5
+continue
+info args
+info locals
+bt
+```
+
+Choose an executable line inside the lexical scope for the second stop.
+A name breakpoint can land before arguments have been spilled. The
+`egcl_word` values are raw tagged words, so the fixnum 21 appears as 42.
+GDB can display a version's unique `eg2_d…_t1_v…` linkage name in a
+backtrace. A breakpoint on that name targets that particular installation.
+Redefinition keeps both versions registered while their code remains live.
+
+The runtime batches the initial code window and restored helper code,
+then registers new baseline helpers as they are installed. New source or
+name records replace the corresponding symfile before publication. GDB
+can attach after installation. Window teardown unregisters the symfiles
+before releasing executable memory. Set `EGCL_GDB_JIT=trace` to print ELF
+sizes and separate generation and registration times. Both settings are
+off by default.
+
+Resident compilation of source files provides lines and columns for
+tracked reader forms, required arguments and direct lexical homes.
+Packed or captured locals can be unavailable. Saved code without source
+records still has address ranges, unwind information, linkage names and
+numbered argument homes when the frame layout permits. This path covers
+Linux T1 code on x86-64, AArch64, ppc64le and s390x. T2, inline frames and
+parked fibers need separate debugger support.
+
+After `make build`, run `tests/targets/jit-live.sh` for native GDB launch
+and late attach. This requires GDB with Python and permission to trace a
+child. Run `tests/targets/jit.sh` for the native emitter or pass one or
+more of `x86_64 aarch64 powerpc64le s390x`. The script uses SBCL, jq,
+LLVM's dwarfdump and GDB. Cross runs use QEMU user mode with a private
+Unix socket and a multi-architecture GDB. AArch64 and ppc64le use Rust's
+musl targets. For s390x, use a GNU cross toolchain or set
+`S390X_GNU_SYSROOT` to a glibc 2.34 or newer runtime tree to link with Zig.
+
 ## Naming and DWARF
 
 Use [DWARF 5](https://dwarfstd.org/doc/DWARF5.pdf) compilation units with provisional private language code 0xe702. There is no Common Lisp entry in the [DWARF 5 language table](https://dwarfstd.org/languages.html). Emit a DW_TAG_subprogram per concrete body. DW_AT_name carries a readable Lisp name such as MY-PKG::FOO. DW_AT_linkage_name names a unique ELF function such as eg2_d42_t1_v3. Keep the runtime definition ID unique across loads. Emit an additional readable ELF alias when unambiguous. GDB 18.1 resolved the linkage name but missed the display name alone in the minimal fixture. The alias allowed `break 'MY-PKG::FOO'` on both static targets. Use explicit version names for ambiguity and a helper to track current or all bodies through redefinition.

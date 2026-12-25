@@ -4,6 +4,11 @@
 use std::{env, process::Command};
 
 fn main() {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        for symbol in ["__jit_debug_descriptor", "__jit_debug_register_code"] {
+            println!("cargo::rustc-link-arg-bin=egcl-bootstrap=-Wl,--export-dynamic-symbol={symbol}");
+        }
+    }
     println!("cargo::rerun-if-changed=../abi/schema.sexp");
     println!("cargo::rerun-if-changed=../abi/generate.lisp");
     println!("cargo::rerun-if-env-changed=EGCL_HOST_LISP");
