@@ -1163,12 +1163,18 @@
     (setf (%registry-keyword-edited-p *registry*) t)))
 
 (defun %use-package-unlocked (names &optional (designator *package*))
-  (let ((pkg (%resolve designator)) (proposed (make-hash-table :test 'equal))
-        (additions nil))
-    (loop for parent in (%parents names) do
-      (unless (member parent (%package-uses pkg))
-        (%check-use pkg parent proposed)
-        (push parent additions)))
+  (let* ((pkg (%resolve designator)) (parents (%parents names)) (additions nil))
+    ;; A single parent cannot introduce a conflict into an empty package.
+    ;; Resolve and deduplicate first. Two new parents may conflict with
+    ;; each other even when no symbol is present or inherited yet.
+    (if (and parents (null (cdr parents)) (null (%package-uses pkg))
+             (zerop (hash-table-count (%package-entries pkg))))
+        (setf additions parents)
+        (let ((proposed (make-hash-table :test 'equal)))
+          (dolist (parent parents)
+            (unless (member parent (%package-uses pkg))
+              (%check-use pkg parent proposed)
+              (push parent additions)))))
     (%note-keyword-edit pkg)
     (loop for parent in additions do
       (push parent (%package-uses pkg))
