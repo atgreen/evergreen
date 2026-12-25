@@ -36,12 +36,29 @@ jobs:
           cargo fetch --locked
           make build
 
-      # The image is appended after the linker's ad-hoc signature.
-      - name: Inspect the signature
+      # The image sits inside the signature, so strict validation passes,
+      # the hardened runtime is on, and the file can be signed again, as a
+      # release would with a Developer ID before notarizing.
+      - name: Check the signature
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
-          codesign -dv target/release/egcl 2>&1 || true
-          codesign --verify --strict --verbose target/release/egcl 2>&1 || true
+          codesign --verify --strict --verbose=2 target/release/egcl
+          codesign -dv target/release/egcl 2>&1 | tee signature
+          grep -F 'flags=0x10000(runtime)' signature
+          codesign -d --entitlements - target/release/egcl | tee entitlements
+          grep -F com.apple.security.cs.allow-jit entitlements
+          cp target/release/egcl resigned
+          codesign --force --sign - --options runtime --entitlements tests/macos/entitlements.plist resigned
+          codesign --verify --strict resigned
+          echo '(+ 40 2)' | ./resigned --no-userinit | grep -Fx 42
+
+      - name: JIT probe under the hardened runtime
+        if: ${{ !cancelled() }}
+        run: |
+          clang -O1 -o probe tests/macos/jit-probe.c
+          codesign --force --sign - --options runtime --entitlements tests/macos/entitlements.plist probe
+          ./probe | tee probe.out
+          grep -Fx '0 failure(s)' probe.out
 
       - name: Smoke test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
