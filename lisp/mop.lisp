@@ -1529,17 +1529,33 @@
   (let ((table (%read-cell '*receiver-profiles* nil)))
     (when table (gethash name table))))
 
+(defun %install-receiver-profile (name shared)
+  ;; Recheck under the writer lock. Live generic entries retain the
+  ;; winning vector by identity, including across method replacement.
+  (let ((old (%read-cell '*receiver-profiles* nil)))
+    (or (and old (gethash name old))
+        ;; Readers may still hold OLD. Detach the table on insertion,
+        ;; preserving all the profile vectors, and publish only once
+        ;; growth and rehashing are complete. EQUAL joins SETF names.
+        (let ((table (cond ((null old) (make-hash-table :test 'equal))
+                           (shared (%copy-compiler-table old))
+                           (t old)))
+              ;; EMIT-PRIMARY-LINE expects exactly 16 slots.
+              (profile (vector nil 0 0 nil nil nil nil 0 0 0 0 nil nil nil nil nil)))
+          (setf (gethash name table) profile)
+          (unless (eq table old) (setf *receiver-profiles* table))
+          profile))))
+
+(defun %new-receiver-profile (name)
+  ;; Keep the closure and its captured NAME off the hit path. Key the
+  ;; lock by the symbol so creation of the first table is protected too.
+  (if (%live-team-p)
+      (%call-with-lock '*receiver-profiles* (lambda () (%install-receiver-profile name t)))
+      (%install-receiver-profile name nil)))
+
 (defun %ensure-receiver-profile (name)
-  ;; The application's symbol plist can be replaced independently.
-  ;; EQUAL keeps separately read (SETF name) keys together.
-  ;; EMIT-PRIMARY-LINE checks for exactly 16 slots. Required arity
-  ;; is fixed for a generic, so slot 15 holds either unary reader
-  ;; offsets or a binary primary. Changing methods clears both uses.
-  (unless (%read-cell '*receiver-profiles* nil)
-    (setf *receiver-profiles* (make-hash-table :test 'equal)))
-  (or (gethash name *receiver-profiles*)
-      (setf (gethash name *receiver-profiles*)
-            (vector nil 0 0 nil nil nil nil 0 0 0 0 nil nil nil nil nil))))
+  (let ((table (%read-cell '*receiver-profiles* nil)))
+    (or (and table (gethash name table)) (%new-receiver-profile name))))
 
 (defun %observe-receiver (profile methods receiver &optional receiver-classes)
   ;; The live entry roots this same profile in its literal pool. Keep
