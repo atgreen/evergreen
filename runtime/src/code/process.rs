@@ -14,7 +14,12 @@
 //! | 0  | argv input output error environment directory | #(pid input output error) |
 //! | 1  | pid hang                                    | status, or NIL if running   |
 //! | 2  | pid signal                                  | 0                           |
+//! | 3  | pid                                         | handle readable at exit     |
 //!
+//! Call 3 opens a pidfd for PID and registers it in the socket table as a
+//! pipe, so a fiber can park on it with socket operation 21 until the
+//! child ends, then collect the status with call 1 without hanging. It
+//! fails with -ENOSYS where the kernel or target has no pidfd_open.
 //! ARGV is a simple vector of strings. INPUT, OUTPUT and ERROR are each
 //! 0 for the null device, 1 to inherit this process's descriptor, 2 for a
 //! pipe, 3 (ERROR only) to share OUTPUT, or a file name: read for INPUT,
@@ -141,6 +146,24 @@ fn spawn(
     ])
 }
 
+/// A socket-table handle that becomes readable when PID ends (call 3).
+#[cfg(target_os = "linux")]
+fn pidfd(pid: i32) -> usize {
+    use std::os::fd::FromRawFd;
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    if fd < 0 {
+        return (errno(&std::io::Error::last_os_error()) as isize as usize) << 1;
+    }
+    // SAFETY: a fresh descriptor this file now owns.
+    let file = unsafe { std::fs::File::from_raw_fd(fd as i32) };
+    super::sockets::register_pipe(file)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn pidfd(_pid: i32) -> usize {
+    ((-libc::ENOSYS) as isize as usize) << 1
+}
+
 /// The status of PID, waiting for it to end when HANG is true.
 fn wait(pid: i32, hang: bool) -> Option<i64> {
     let mut status = 0;
@@ -239,6 +262,13 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 Some(job) => Some(job().0),
             }
         })(),
+        Some((Some(3), &[pid])) => {
+            let Some(pid) = fixnum(pid).and_then(|p| i32::try_from(p).ok()) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            return pidfd(pid);
+        }
         Some((Some(2), &[pid, signal])) => (|| {
             let pid = i32::try_from(fixnum(pid)?).ok().filter(|&p| p > 0)?;
             let signal = i32::try_from(fixnum(signal)?).ok()?;

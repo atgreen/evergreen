@@ -260,12 +260,11 @@ published its roots. While other threads run:
   the result.
 
 A fiber stays mounted on its carrier during such a call, as Loom pins a
-virtual thread in native code. Socket reads, writes, accepts and
-connects, UDP receives, `RESOLVE-HOST` and reads from a child's output
-are the exception on Linux: a fiber parks on the I/O poller or the
-blocking pool and its carrier runs other fibers (see
-[Fibers](sockets.md#fibers) in the sockets guide). Other name lookups,
-pipe writes and subprocess waits still block inside helpers.
+virtual thread in native code. Sockets, name lookups, pipes to child
+processes and `PROCESS-WAIT` are the exception on Linux: a fiber parks
+on the I/O poller or the blocking pool and its carrier runs other fibers
+(see [Fibers](sockets.md#fibers) in the sockets guide). Reading a line
+of stdin and foreign calls still keep the carrier.
 
 ### Waiting
 

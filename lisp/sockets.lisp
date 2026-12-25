@@ -81,6 +81,7 @@ NIL for a condition that is not a socket failure."
 (defconstant +name-no-recovery+ -65540)
 (defconstant +would-block+ -65541)
 (defconstant +cannot-park+ -65542)
+(defconstant +parked+ -65543)
 
 (defun socket-failure (code operation &optional stream)
   "Signal the condition for the negative runtime result CODE."
@@ -184,6 +185,23 @@ negative code. Answer :BLOCKING when the caller cannot park."
     (let ((result (egcl-prim:socket-operation 7 handle timeout-ms)))
       (unless (eql result -65538) (return result))
       (egcl-thread:thread-yield))))
+
+;;; Operations 1, 14, 15, 16 and 19 resolve a name inside themselves. A
+;;; caller that can park gets +PARKED+ while the lookup runs on the pool,
+;;; yields, and repeats the operation to collect it.
+(defun %repeat-parked (function)
+  "Call FUNCTION, a socket operation that may park for a name lookup,
+until it answers something other than +PARKED+, and answer that."
+  (unwind-protect
+       (loop
+         (let ((result (funcall function)))
+           (unless (eql result +parked+) (return result)))
+         (egcl-thread:thread-yield)
+         (egcl-fiber:check-fiber-cancellation))
+    (egcl-prim:socket-operation 30)))
+
+(defmacro parked-operation (&rest arguments)
+  `(%repeat-parked (lambda () (egcl-prim:socket-operation ,@arguments))))
 
 ;;; Name lookups and connects (operations 24-29). A lookup runs on the
 ;;; runtime's blocking pool while the caller parks; a connect is
@@ -550,7 +568,7 @@ and none is pending, or a negative code."
   (check-type host string)
   (check-type port (integer 0 65535))
   (check-type backlog (integer 0 2147483647))
-  (checked (egcl-prim:socket-operation 1 host port backlog (and reuse-address t)) "listen"))
+  (checked (parked-operation 1 host port backlog (and reuse-address t)) "listen"))
 
 (defun %socket-accept (listener)
   "Wait for a connection on LISTENER and return its stream."
@@ -680,8 +698,8 @@ IPV6-ONLY sets IPV6_V6ONLY before an IPv6 listener binds."
   (check-type backlog (integer 0 2147483647))
   (let ((host (host-string host)) (reuse (and reuse-address t)))
     (checked (if ipv6-only-p
-                 (egcl-prim:socket-operation 1 host port backlog reuse (and ipv6-only t))
-                 (egcl-prim:socket-operation 1 host port backlog reuse))
+                 (parked-operation 1 host port backlog reuse (and ipv6-only t))
+                 (parked-operation 1 host port backlog reuse))
              "listen")))
 
 (defun socket-accept (listener &key (wait t) (element-type '(unsigned-byte 8)))
@@ -774,7 +792,7 @@ connect it. IPV6-ONLY sets IPV6_V6ONLY first."
   "Bind SOCKET to the local HOST and PORT, then return it."
   (check-type socket datagram-socket)
   (check-type port (integer 0 65535))
-  (checked (egcl-prim:socket-operation 14 (datagram-socket-handle socket) (host-string host) port)
+  (checked (parked-operation 14 (datagram-socket-handle socket) (host-string host) port)
            "bind")
   socket)
 
@@ -783,7 +801,7 @@ connect it. IPV6-ONLY sets IPV6_V6ONLY first."
 sends there by default and receives only from there."
   (check-type socket datagram-socket)
   (check-type port (integer 0 65535))
-  (checked (egcl-prim:socket-operation 15 (datagram-socket-handle socket) (host-string host) port)
+  (checked (parked-operation 15 (datagram-socket-handle socket) (host-string host) port)
            "connect")
   socket)
 
@@ -796,7 +814,7 @@ the connected peer when HOST is NIL. Return the count sent."
     (check-type start (integer 0))
     (assert (<= start end (length octets)) (start end))
     (when host (check-type port (integer 1 65535)))
-    (checked (egcl-prim:socket-operation 16 (datagram-socket-handle socket) simple start end
+    (checked (parked-operation 16 (datagram-socket-handle socket) simple start end
                                          (and host (host-string host)) port)
              "send")))
 
@@ -849,7 +867,7 @@ octet vectors (4 elements for IPv4, 16 for IPv6), in resolver order."
 (defun reverse-lookup (address)
   "The host name for ADDRESS, an octet vector or address string."
   (let ((octets (if (stringp address) (first (resolve-host address)) (simple-octets address))))
-    (checked (egcl-prim:socket-operation 19 octets) "reverse lookup")))
+    (checked (parked-operation 19 octets) "reverse lookup")))
 
 
 ;;; The compiler gives functions named in EGCL and EGCL-EXT fixed library

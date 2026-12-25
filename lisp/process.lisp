@@ -182,14 +182,31 @@ is searched for in PATH."
           (when wait (process-wait process))
           process)))))
 
+;;; Wait for PID by parking on its pidfd (foreign operation 24, call 3)
+;;; until it ends, so a fiber's carrier runs other fibers meanwhile and a
+;;; thread holds no lock. Answer the status, or NIL when the caller cannot
+;;; park or the target has no pidfd; the caller then waits as before.
+(defun %parked-status (pid)
+  (or (egcl-prim:foreign-operation 24 1 pid nil)
+      (let ((handle (egcl-prim:foreign-operation 24 3 pid)))
+        (unless (minusp handle)
+          (unwind-protect
+               (loop
+                 (let ((status (egcl-prim:foreign-operation 24 1 pid nil)))
+                   (when status (return status)))
+                 (when (eq (egcl-sockets::%park-on handle 0 nil) :blocking)
+                   (return nil)))
+            (egcl-prim:socket-operation 3 handle))))))
+
 (defun %status (process hang)
   (or (process-code process)
-      (let ((status (loop
-                      (let ((r (egcl-prim:foreign-operation 24 1 (process-pid process) hang)))
-                        ;; While other threads run, a blocking wait runs at
-                        ;; this thread's next park and answers -65538.
-                        (unless (eql r -65538) (return r))
-                        (egcl-thread:thread-yield)))))
+      (let ((status (or (and hang (%parked-status (process-pid process)))
+                        (loop
+                          (let ((r (egcl-prim:foreign-operation 24 1 (process-pid process) hang)))
+                            ;; While other threads run, a blocking wait runs at
+                            ;; this thread's next park and answers -65538.
+                            (unless (eql r -65538) (return r))
+                            (egcl-thread:thread-yield))))))
         (when (and status (minusp status))
           (error "Cannot wait for process ~D: ~A" (process-pid process)
                  (egcl-prim:socket-operation 10 (- status))))
