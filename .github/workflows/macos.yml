@@ -4,13 +4,23 @@ name: macOS arm64
 on:
   workflow_dispatch:
   push:
-    branches: [feat/macos-spike]
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/macos.yml
+      - tests/**
+      - runtime/**
+      - compiler/**
+      - abi/**
+      - lisp/**
+      - Cargo.*
 
 permissions:
   contents: read
 
 jobs:
-  spike:
+  arm64:
     runs-on: macos-15
     timeout-minutes: 180
     steps:
