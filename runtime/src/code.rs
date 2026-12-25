@@ -2055,6 +2055,9 @@ pub struct Window {
     #[cfg(target_os = "linux")]
     jit: jit::Registry,
     protection_batch: Option<ProtectionBatch>,
+    // Unused, aligned suffix of the last live helper counter page.
+    // The entire page precedes next and remains RW for the window's life.
+    helper_counters: std::ops::Range<usize>,
     closure_bindings: std::collections::BTreeMap<u32, ClosureBinding>,
     helpers: Option<Box<helpers::Arena>>,
     identity: std::sync::Arc<()>,
@@ -2244,6 +2247,7 @@ impl Window {
             packets: Packets::default(),
             inline_data: Vec::new(),
             protection_batch: None,
+            helper_counters: 0..0,
             environment_writable: false,
             before_env_write: None,
             directory_writable: false,
@@ -2900,7 +2904,23 @@ impl Window {
         if self.protection_batch.is_some() && !batched && !page.is_multiple_of(granule) {
             return Err(LoadError::Bounds);
         }
+        // Live helpers must seal text before returning a callable. Keep
+        // adjacent text pages together by packing counters into the unused
+        // tail of an earlier RW page. Never split a body's counters.
+        let live_helper = cfg!(all(target_os = "linux", target_arch = "x86_64"))
+            && matches!(mode, LinkMode::Helper)
+            && self.protection_batch.is_none();
+        let stride = size_of::<profile::Counts>();
+        let reuse = live_helper
+            && !self.helper_counters.is_empty()
+            && obj
+                .patches
+                .iter()
+                .filter(|(_, dest)| matches!(dest, Destination::Profile { .. }))
+                .count()
+                <= self.helper_counters.len() / stride;
         let data_start = match &self.protection_batch {
+            None if reuse => self.helper_counters.start,
             Some(batch) if batched => batch.data_next,
             _ => page + n + guard_bytes,
         };
@@ -3066,8 +3086,16 @@ impl Window {
             let end = (p + 8).min(text.len());
             relative_field(start + p, target, &mut text[p..end])?;
         }
-        let data_size = (new_sites.len() * size_of::<profile::Counts>())
-            .next_multiple_of(if batched { 16 } else { granule });
+        let counter_bytes = new_sites.len() * stride;
+        // Only newly opened pages participate in rollback on seal failure.
+        let data_size = if reuse {
+            if counter_bytes > self.helper_counters.len() {
+                return Err(LoadError::Bounds);
+            }
+            0
+        } else {
+            counter_bytes.next_multiple_of(if batched { 16 } else { granule })
+        };
         if data_size > WINDOW - data_start {
             return Err(LoadError::Memory);
         }
@@ -3142,8 +3170,14 @@ impl Window {
             if let Some(batch) = self.protection_batch.as_mut() {
                 batch.data_next = data_start + data_size;
             }
+        } else if reuse {
+            self.next = page + n + guard_bytes;
+            self.helper_counters.start += counter_bytes;
         } else {
             self.next = data_start + data_size;
+            if live_helper && counter_bytes != 0 {
+                self.helper_counters = data_start + counter_bytes..self.next;
+            }
         }
         self.profiles.extend(new_sites);
         let id = self.bodies.len();

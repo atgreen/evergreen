@@ -2537,6 +2537,53 @@ mod tests {
         assert_eq!(arena.code.bodies.len(), 1);
     }
 
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn live_helpers_share_counter_pages_without_aliasing_or_reopening_text() {
+        // One entry counter before the first resume. Keep the ordinary
+        // verifier and linker in the test, including RIP displacement.
+        let mut bytes = object(1, 0);
+        let counter = [
+            0x4c, 0x8d, 0x1d, 0, 0, 0, 0, 0x41, 0x8b, 0x1b, 0x83, 0xfb, 0xff, 0x74, 6, 0x83,
+            0xc3, 1, 0x41, 0x89, 0x1b,
+        ];
+        bytes[11 * 4..12 * 4].copy_from_slice(&43u32.to_le_bytes());
+        bytes[12 * 4..13 * 4].copy_from_slice(&1u32.to_le_bytes());
+        bytes[17 * 4..18 * 4].copy_from_slice(&42u32.to_le_bytes());
+        bytes.splice(bytes.len() - 1..bytes.len() - 1, counter);
+        bytes.splice(
+            15 * 4..15 * 4,
+            [24, PROFILE_ENTRY, 0].into_iter().flat_map(u32::to_le_bytes),
+        );
+
+        let mut window = Window::reserve(1).unwrap();
+        window.enable_compiler().unwrap();
+        let arena = window.helpers.as_mut().unwrap();
+        let start = arena.code.next;
+        let page = protection_granule();
+        let per_page = page / size_of::<profile::Counts>();
+        for i in 0..=per_page {
+            arena.link(&bytes, None).unwrap();
+            let body = &arena.code.bodies[i];
+            let ptr = body.counter.unwrap().as_ptr();
+            // SAFETY: Installed text is readable. No code runs while the
+            // test owns the window and writes the linked counter.
+            unsafe {
+                let field = arena.code.base.as_ptr().add(body.start + 24);
+                let displacement = field.cast::<i32>().read_unaligned();
+                assert_eq!(field.add(4).wrapping_offset(displacement as isize).cast(), ptr);
+                (*ptr).heat = i as u32 + 1;
+            }
+        }
+        assert_eq!(arena.code.next - start, (per_page + 3) * page);
+        for (i, body) in arena.code.bodies.iter().enumerate() {
+            // SAFETY: Each counter remains live until the window drops.
+            unsafe {
+                assert_eq!(body.counter.unwrap().as_ref().heat, i as u32 + 1);
+            }
+        }
+    }
+
     #[cfg(target_arch = "x86_64")]
     #[test]
     fn helper_pool_grows_mid_body_without_moving_roots() {
