@@ -160,6 +160,68 @@
           when (eq (aref links slot) reader) collect (list slot :read))))
 
 #+egcl
+(defun flat-helper-input (world fields)
+  ;; Private transfer to the live worker only. In a packed Core the
+  ;; operations already index a dictionary. When its only objects are
+  ;; keywords and private labels, copy the words and send one spelling
+  ;; per entry instead of building a second graph. A zero prefix cannot
+  ;; start EMG1. Nothing in this representation goes into the FASL.
+  (let ((words (aref fields 4)))
+    (unless (and (consp words) (= (length fields) 9)
+                 (typep (aref fields 0) '(unsigned-byte 8))
+                 (typep (aref fields 3) '(unsigned-byte 8))
+                 (null (aref fields 1)) (null (aref fields 2))
+                 (null (aref fields 5)) (null (aref fields 6))
+                 (null (aref fields 7)) (null (aref fields 8))
+                 (typep (car words) '(simple-array (unsigned-byte 8) (*)))
+                 (<= (length (car words)) 4096)
+                 (simple-vector-p (cdr words)) (<= (length (cdr words)) 32))
+      (return-from flat-helper-input nil))
+    (let* ((refs (cdr words)) (blob (car words)) (size (+ 4 (length blob))))
+      (dotimes (i (length refs))
+        (let* ((x (aref refs i)) (name (and (symbolp x) (symbol-name x))))
+          (unless (and name (< (length name) 128))
+            (return-from flat-helper-input nil))
+          (incf size (1+ (length name)))))
+      (let ((bytes (make-array size :element-type '(unsigned-byte 8))) (p 4))
+        (setf (aref bytes 0) 0 (aref bytes 1) (aref fields 0)
+              (aref bytes 2) (aref fields 3) (aref bytes 3) (length refs))
+        (dotimes (i (length refs))
+          (let* ((x (aref refs i)) (name (symbol-name x)) (pkg (symbol-package x)))
+            ;; The writer deduplicates by EQ. A repeated private entry
+            ;; in other input needs a real graph to preserve its identity.
+            (setf (aref bytes p)
+                  (cond ((eq pkg (world-keyword-package world)) (+ 128 (length name)))
+                        ((and (null pkg) (not (position x refs :end i))) (length name))
+                        (t (return-from flat-helper-input nil))))
+            (incf p)
+            (dotimes (j (length name))
+              (let ((code (char-code (char name j))))
+                (unless (typep code '(unsigned-byte 8))
+                  (return-from flat-helper-input nil))
+                (setf (aref bytes p) code)
+                (incf p)))))
+        (and (egcl-prim:copy-octets bytes p blob 0 (length blob)) bytes)))))
+
+#+egcl
+(defun decode-helper-input (world bytes)
+  ;; The worker receives a simple vector of octets in a separate heap.
+  (unless (eql (aref bytes 0) 0)
+    (return-from decode-helper-input (decode-metadata world bytes)))
+  (let ((refs (make-array (aref bytes 3))) (p 4))
+    (dotimes (i (length refs))
+      (let* ((tag (aref bytes p)) (name (make-string (logand tag 127))))
+        (incf p)
+        (dotimes (j (length name))
+          (setf (char name j) (code-char (aref bytes p)))
+          (incf p))
+        (setf (aref refs i) (if (< tag 128) (make-symbol name)
+                                (materialize-keyword world name)))))
+    (list (vector (aref bytes 1) nil nil (aref bytes 2)
+                  (cons (subseq bytes p) refs) nil nil nil nil)
+          nil)))
+
+#+egcl
 (defun live-helper-pools (pools fields &optional localp profile-index state-index)
   ;; An entry checkpoint cannot allocate in the managed heap. Hand the
   ;; installer only relocatable Core. A lifted leaf can be inlined at
@@ -173,11 +235,16 @@
           ;; its own, while a local leaf is retained only for inlining.
           (when (<= (if (consp words) (ash (length (car words)) -1) (length words))
                     (if localp 32 4096))
-            (let* ((data (encode-metadata (session-world (resident-session))
-                                          (cond (profile-index (list fields :generic))
-                                                (localp (list fields :local (fixed-product-import-p pools)))
-                                                (t (list* fields nil (resident-read-imports (aref pools 0)))))))
-                   (bytes (fasl-octets data)))
+            (let* ((world (session-world (resident-session)))
+                   (readers (unless (or profile-index localp)
+                              (resident-read-imports (aref pools 0))))
+                   (bytes (or (and (not (or profile-index localp readers))
+                                   (flat-helper-input world fields))
+                              (fasl-octets
+                               (encode-metadata
+                                world (cond (profile-index (list fields :generic))
+                                            (localp (list fields :local (fixed-product-import-p pools)))
+                                            (t (list* fields nil readers))))))))
               (return-from live-helper-pools
                 (cond (profile-index
                        ;; Only literal indices survive installation. Both

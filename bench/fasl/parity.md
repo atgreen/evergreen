@@ -194,3 +194,94 @@ large total: 14.7251 [14.6794, 14.7906] regression
 cl-ppcre load: 0.8874 [0.8836, 0.8898] pass
 cl-ppcre total: 0.8356 [0.8319, 0.8374] pass
 ```
+
+## Compact worker transfer (eg2-4t38)
+
+The 4,096-function workload repeatedly traversed packed Core to make
+a private input for live optimization. In separate user-cycle profiles
+of the default build, LIVE-HELPER-POOLS went from 985 of 2,242 samples
+to 107 of 1,301, and ENCODE-METADATA from 902 to 1. The remaining
+samples include 290 in READ-NATIVE-FILE, 264 in MATERIALIZE-LITERAL
+and 253 in APPLY-FASL-ACTION. These are inclusive stack counts from
+single diagnostic runs with incomplete unwinding. They can overlap.
+
+[Direct comparisons](rwf-transfer-pairs.csv) used the same warm-page
+procedure as the publisher comparison, 15 fresh-process pairs per
+fixture. Both binaries used `make release`. The reference was the
+publisher change merged in f714f38f. The candidate was f714f38f plus
+the transfer change, SHA-256 `3dfee0196033e3fdf42e458f9b763660d3dddb05edb09073fb175844648f4726`.
+Times are medians in milliseconds. Ratios are paired candidate/reference
+medians with 95% intervals (10,000 bootstrap samples, seed 2026).
+
+| Fixture | LOAD | Ratio | Through first result | Ratio |
+|---|---:|---:|---:|---:|
+| 1 | 1.331 → 1.409 | 1.033 [1.009, 1.090] | 1.340 → 1.419 | 1.033 [0.978, 1.090] |
+| 128 | 9.920 → 6.662 | 0.669 [0.664, 0.683] | 9.932 → 6.673 | 0.670 [0.664, 0.683] |
+| 4096 | 280.856 → 176.427 | 0.631 [0.623, 0.634] | 280.877 → 176.446 | 0.631 [0.623, 0.634] |
+| cl-ppcre | 143.510 → 141.542 | 0.985 [0.972, 0.994] | 143.617 → 141.649 | 0.985 [0.972, 0.994] |
+
+The first 15 pairs suggested a small regression on one definition.
+A separate [101-pair repeat](rwf-transfer-tiny.csv) with the same
+binaries and procedure did not reproduce a clear change.
+
+| Fixture | LOAD | Ratio | Through first result | Ratio |
+|---|---:|---:|---:|---:|
+| 1 | 1.423 → 1.409 | 1.001 [0.983, 1.014] | 1.432 → 1.419 | 1.001 [0.983, 1.014] |
+
+## Worker transfer against SBCL, optimized release
+
+[Raw samples](rwf-transfer-rel-gate.csv). Times in milliseconds. LOAD and total show median / p95 (nearest rank). Other columns show medians.
+
+| Workload | Engine | Bytes | LOAD | First call | Total | Startup | Traversal |
+|---|---|---:|---:|---:|---:|---:|---:|
+| tiny | SBCL | 1303 | 0.6105 / 0.6877 | 0.0048 | 0.6153 / 0.6939 | 18.6679 | 0.0126 |
+| tiny | EGCL | 2132 | 1.2930 / 1.3780 | 0.0090 | 1.3020 / 1.3880 | 233.8871 | 1.1630 |
+| medium | SBCL | 38784 | 1.2079 / 1.2455 | 0.0053 | 1.2122 / 1.2522 | 18.8354 | 0.0163 |
+| medium | EGCL | 103626 | 6.5060 / 6.8610 | 0.0110 | 6.5160 / 6.8730 | 233.4579 | 1.3370 |
+| large | SBCL | 1243902 | 19.0292 / 19.5022 | 0.0100 | 19.0407 / 19.5147 | 18.9108 | 0.2740 |
+| large | EGCL | 3302819 | 177.3630 / 181.1590 | 0.0190 | 177.3810 / 181.1800 | 234.0140 | 6.0340 |
+| cl-ppcre | SBCL | 851069 | 161.8529 / 165.2853 | 10.4122 | 172.1967 / 176.1044 | 20.2874 | 0.0759 |
+| cl-ppcre | EGCL | 3107608 | 143.9320 / 147.2710 | 0.1120 | 144.0430 / 147.4000 | 257.0962 | 2.3630 |
+
+Paired EGCL/SBCL median ratios and 95% bootstrap intervals
+
+```text
+tiny load: 2.0751 [1.9703, 2.1746] regression
+tiny total: 2.0775 [1.9765, 2.1717] regression
+medium load: 5.4591 [5.3519, 5.5451] regression
+medium total: 5.4276 [5.3388, 5.5233] regression
+large load: 9.3587 [9.2465, 9.4617] regression
+large total: 9.3545 [9.2427, 9.4583] regression
+cl-ppcre load: 0.8868 [0.8838, 0.8920] pass
+cl-ppcre total: 0.8346 [0.8310, 0.8383] pass
+```
+
+## Worker transfer against SBCL, default build
+
+[Raw samples](rwf-transfer-default.csv). Times in milliseconds. LOAD and total show median / p95 (nearest rank). Other columns show medians.
+
+| Workload | Engine | Bytes | LOAD | First call | Total | Startup | Traversal |
+|---|---|---:|---:|---:|---:|---:|---:|
+| tiny | SBCL | 1303 | 0.7149 / 0.8162 | 0.0062 | 0.7211 / 0.8238 | 19.7872 | 0.0135 |
+| tiny | EGCL | 2132 | 1.7490 / 1.9410 | 0.0110 | 1.7610 / 1.9540 | 253.6435 | 1.5130 |
+| medium | SBCL | 38784 | 1.2362 / 1.3408 | 0.0063 | 1.2421 / 1.3476 | 18.3305 | 0.0171 |
+| medium | EGCL | 103626 | 8.0790 / 8.3900 | 0.0140 | 8.0960 / 8.4060 | 247.5692 | 1.7690 |
+| large | SBCL | 1243902 | 19.2167 / 19.4854 | 0.0125 | 19.2295 / 19.4963 | 18.6943 | 0.3280 |
+| large | EGCL | 3302819 | 205.8140 / 209.4040 | 0.0220 | 205.8370 / 209.4260 | 246.8765 | 7.2510 |
+| cl-ppcre | SBCL | 851069 | 163.0817 / 166.4495 | 10.4984 | 173.6180 / 181.4187 | 20.6363 | 0.0806 |
+| cl-ppcre | EGCL | 3107608 | 174.5730 / 179.3910 | 0.1470 | 174.7170 / 179.5450 | 275.2425 | 2.9090 |
+
+Paired EGCL/SBCL median ratios and 95% bootstrap intervals
+
+```text
+tiny load: 2.5172 [2.4735, 2.5446] regression
+tiny total: 2.5105 [2.4672, 2.5402] regression
+medium load: 6.4287 [6.2730, 6.5872] regression
+medium total: 6.4087 [6.2557, 6.5709] regression
+large load: 10.6537 [10.5756, 10.7373] regression
+large total: 10.6481 [10.5683, 10.7332] regression
+cl-ppcre load: 1.0692 [1.0631, 1.0776] regression
+cl-ppcre total: 1.0054 [0.9996, 1.0133] inconclusive
+```
+
+Default build SHA-256 `eb2693ef10729832d405fdc88dd47a879ba19f3661a54544a37d0be86534b69a`.

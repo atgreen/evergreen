@@ -89,6 +89,7 @@ with tempfile.TemporaryDirectory() as tmp:
 (defun merge-two (x y) (expand-once x y))
 (defun (setf combine) (x y) (- x y))
 (defun total (n) (let ((a 0)) (dotimes (i n a) (incf a i))))
+(defun packed-loop (x) (loop for i below x sum i))
 (push :last *events*)
 """)
         assert run(f'(progn (compile-file "provider.lisp" :output-file "{name}.fasl") :ok)') == [":OK"]
@@ -205,6 +206,51 @@ with tempfile.TemporaryDirectory() as tmp:
 (list (fast 30 12) (slow 30 12) (egcl-ext:function-invoke-count #'merge-two))
 """) == ["T", "T", "(18 18 2)"]
     if platform.system() == "Linux" and platform.machine() == "x86_64":
+        # The worker gets a simple vector in a separate heap. Exercise both
+        # entry and OSR compilation from the exact bytes sent by LOAD.
+        rows = run("""
+(load "plus.fasl")
+(in-package :egcl.xc)
+(let* ((body (cdr (gethash #'cl-user::packed-loop *loaded-core*)))
+       (input (live-helper-pools (aref body 0) (aref body 1)))
+       (bytes (coerce (aref input 4) 'simple-vector)))
+  (egcl-ext:gc :full t)
+  (list (aref bytes 0) (plusp (length (compile-helper-t2 bytes nil nil)))
+        (plusp (length (compile-helper-osr bytes 1)))))
+(let* ((world (session-world (resident-session)))
+       (refs (vector :label (make-symbol "café") (make-symbol "café")))
+       (words (cons (make-array 2 :element-type '(unsigned-byte 8) :initial-element 0) refs))
+       (fields (vector 1 nil nil 4 words nil nil nil nil))
+       (pools (vector #() #() #() #())))
+  (flet ((transfer ()
+           (coerce (aref (live-helper-pools pools fields) 4) 'simple-vector)))
+    (let* ((small (transfer))
+           (a (cdr (aref (car (decode-helper-input world small)) 4))))
+      (setf (aref refs 2) (aref refs 1))
+      (let* ((graph (transfer))
+             (b (cdr (aref (car (decode-helper-input world graph)) 4))))
+        (setf (aref refs 2) (make-symbol "λ"))
+        (and (zerop (aref small 0)) (eq :label (aref a 0))
+             (not (eq (aref a 1) (aref a 2)))
+             (string= (symbol-name (aref a 1)) "café")
+             (plusp (aref graph 0)) (eq (aref b 1) (aref b 2))
+             (plusp (aref (transfer) 0)))))))
+(let* ((world (session-world (resident-session)))
+       (words (cons (make-array 2 :element-type '(unsigned-byte 8) :initial-element 0)
+                    (vector :return)))
+       (fields (vector 1 nil nil 4 words nil nil nil nil))
+       (pools (vector #() #() #() #()))
+       (reader (fasl-link nil :read nil)))
+  (flet ((decode (input i)
+           (decode-helper-input world (coerce (aref input i) 'simple-vector))))
+    (let ((local (decode (live-helper-pools pools fields t) 5))
+          (generic (decode (live-helper-pools pools fields nil 0 1) 4)))
+      (setf (aref pools 0) (vector reader))
+      (let ((named (decode (live-helper-pools pools fields) 4)))
+        (and (eq :local (second local)) (eq :generic (second generic))
+             (equal '((0 :read)) (cddr named)))))))
+""")
+        assert rows[-3:] == ["(0 T T)", "T", "T"], rows
         # Consume private Core copies as fixtures. The SSA verifier checks
         # recovery maps. Build an OSR object without publishing a new tier.
         rows = run(direct + """

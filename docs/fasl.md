@@ -291,6 +291,17 @@ and octet vectors hold data and never undergo index substitution.
 Replacing a symbol entry leaves the shared description intact for
 later actions. Non-consuming bootstrap callers get independent copies.
 
+On x86-64 the live compiler worker receives a private copy of the
+optimizer input. Named, fixed-arity bodies with no reader imports or
+additional metadata can transfer packed instructions unchanged. The
+worker message starts with a zero byte, followed by one byte each for
+arity, home count and dictionary length. Each Latin-1 spelling has a
+seven-bit length with the high bit set for a keyword and clear for a
+private symbol. The remaining bytes are the packed instructions.
+Dictionary indices preserve repeated references to each private label.
+Other inputs, including local and generic bodies, use EMG1. This
+transient message never changes the file format or retained Core.
+
 In the symbol pool, strings import the image's private condition stack
 symbols and unbound marker. LOAD resolves these four names against the
 executing image. An ordinary uninterned symbol keeps its own identity,
