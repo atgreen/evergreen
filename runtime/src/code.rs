@@ -273,7 +273,36 @@ fn protection_granule() -> usize {
 const NONE: i32 = 0;
 const RO: i32 = 1;
 const RW: i32 = 3;
+// On macOS, text is RWX in a MAP_JIT window. Each thread's JIT write
+// protection keeps it W^X: executable, and writable only inside
+// jit_writes, which the hardened runtime allows with com.apple.security.cs.allow-jit.
+#[cfg(not(target_os = "macos"))]
 const RX: i32 = 5;
+#[cfg(target_os = "macos")]
+const RX: i32 = 7;
+/// Flags for a code window's reservation.
+#[cfg(not(target_os = "macos"))]
+const CODE_WINDOW: i32 = PRIVATE_ANONYMOUS;
+#[cfg(target_os = "macos")]
+const CODE_WINDOW: i32 = PRIVATE_ANONYMOUS | libc::MAP_JIT;
+
+/// Run WRITE with this thread allowed to write, but not execute, the
+/// RWX text of a MAP_JIT window. Other threads keep executing it.
+#[cfg(target_os = "macos")]
+pub(crate) fn jit_writes<T>(write: impl FnOnce() -> T) -> T {
+    unsafe extern "C" {
+        fn pthread_jit_write_protect_np(enabled: i32);
+    }
+    struct Protect;
+    impl Drop for Protect {
+        fn drop(&mut self) {
+            unsafe { pthread_jit_write_protect_np(1) };
+        }
+    }
+    unsafe { pthread_jit_write_protect_np(0) };
+    let _protect = Protect;
+    write()
+}
 #[cfg(unix)]
 const PRIVATE_ANONYMOUS: i32 = libc::MAP_PRIVATE | libc::MAP_ANON;
 #[cfg(windows)]
@@ -1417,7 +1446,7 @@ fn real_arithmetic(x: &Real, y: &Real, operation: usize, traps: u32) -> Result<R
                 if !result.is_finite() {
                     return Err(0);
                 }
-                result.to_bits()
+                u64::from(result.to_bits())
             }
         }};
     }
@@ -1561,6 +1590,8 @@ unsafe fn run_handshake(
 /// RETURN-FROM or GO can leave it, since C frames lie between it and the
 /// suspended Lisp. Returns the dispatcher's primary value, or None when
 /// there is no dispatcher or the entry ended in a transfer or error.
+// Only FFI callback entries, which exist on x86-64 Linux and Windows, call back.
+#[cfg_attr(not(all(any(target_os = "linux", windows), target_arch = "x86_64")), allow(dead_code))]
 unsafe fn run_callback(exec: &mut Execution, fp: usize, pc: usize, arguments: &[usize]) -> Option<usize> {
     let callable = unsafe { exec.context.cast::<PollContext>().as_ref() }?.callback_dispatcher?;
     let boundary = crate::walk::Boundary {
@@ -2181,7 +2212,7 @@ impl Window {
             .map(|s| PackedString::literal(s).ok_or(LoadError::Bounds))
             .collect::<Result<Vec<_>, _>>()?;
         // No requested address or fixed mapping. The window owns this whole range.
-        let p = unsafe { mmap(std::ptr::null_mut(), WINDOW, NONE, PRIVATE_ANONYMOUS, -1, 0) };
+        let p = unsafe { mmap(std::ptr::null_mut(), WINDOW, NONE, CODE_WINDOW, -1, 0) };
         if p.addr() == usize::MAX {
             return Err(LoadError::Memory);
         }
