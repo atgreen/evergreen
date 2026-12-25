@@ -54,6 +54,8 @@ mod float;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod stack_guard;
 mod helpers;
+#[cfg(target_os = "linux")]
+mod jit;
 #[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64"))]
 pub mod listing;
 pub use helpers::HelperRetry;
@@ -2048,6 +2050,8 @@ struct ProtectionBatch {
 const BATCH_STEP: usize = 64 << 20;
 
 pub struct Window {
+    #[cfg(target_os = "linux")]
+    jit: jit::Registry,
     protection_batch: Option<ProtectionBatch>,
     closure_bindings: std::collections::BTreeMap<u32, ClosureBinding>,
     helpers: Option<Box<helpers::Arena>>,
@@ -2210,6 +2214,8 @@ impl Window {
             next: size,
             slots,
             bodies: Vec::new(),
+            #[cfg(target_os = "linux")]
+            jit: Default::default(),
             perf_labels: Default::default(),
             profiles: Default::default(),
             closure_bindings: Default::default(),
@@ -3379,6 +3385,8 @@ impl Window {
         mode: PollMode,
         worker: Option<&mut dyn LiveWorker>,
     ) -> Result<[usize; 4], usize> {
+        #[cfg(target_os = "linux")]
+        self.register_code();
         // A live helper may install an inline exit while Execution borrows
         // this buffer. Reserve the full verified bound before taking its pointer.
         if worker.is_some() && self.inline_data.len() < crate::abi::HOME_LIMIT as usize {
@@ -3628,6 +3636,8 @@ impl Window {
 impl Drop for Window {
     fn drop(&mut self) {
         // Exclusive ownership and synchronous invocation exclude active PCs.
+        #[cfg(target_os = "linux")]
+        drop(std::mem::take(&mut self.jit));
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         stack_guard::unregister_window(self.base.as_ptr().addr());
         // Deregister all function tables before releasing their unwind data.

@@ -456,6 +456,12 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
         return allocation_result(exec, heap.string(&reply), heap.objects.due());
     }
     if let (29, &[function, query]) = (mode, args) {
+        // Query 10 gates the debugger's structured names and source tables.
+        if query == 20 {
+            #[cfg(target_os = "linux")]
+            if super::jit::enabled() { return 0; }
+            return exec.nil;
+        }
         // Query 6 lets the loader skip making diagnostic labels entirely.
         if query == 12 {
             return if super::perf::enabled() { 0 } else { exec.nil };
@@ -490,6 +496,12 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
         {
             if let Some(name) = text(query) {
                 arena.code.name_body(id, &name, false);
+                #[cfg(target_os = "linux")]
+                arena.code.refresh_debug(id, None, None);
+                return function;
+            }
+            #[cfg(target_os = "linux")]
+            if super::jit::enabled() && arena.code.debug_query(id, heap, query, text).is_some() {
                 return function;
             }
             // A single-string vector labels the mapping without naming

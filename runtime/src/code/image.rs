@@ -247,6 +247,8 @@ impl Window {
                     }
                     if let Some(helpers) = arena.as_mut() {
                         helpers.code.end_protection_batch().map_err(|_| "helper code protection")?;
+                        #[cfg(target_os = "linux")]
+                        helpers.code.register_code();
                     }
                     if arena.is_some() {
                         saved_code = Some(super::helpers::SavedCode { packed: packed.to_vec(), table: table.clone() });

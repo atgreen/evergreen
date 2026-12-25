@@ -1248,6 +1248,8 @@ impl Arena {
         } else {
             self.link(&bytes, Some((heap, pools)))?
         };
+        #[cfg(target_os = "linux")]
+        self.code.register_code();
         if let Some(objects) = &mut self.recording {
             objects.push(Recorded {
                 id: self.code.bodies.len() - 1,

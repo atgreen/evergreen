@@ -340,6 +340,24 @@
           when line collect (list form line (debug-source-column form)))))
 
 #+egcl
+(defun publish-debug-source (fn core args)
+  ;; Pass only copied names and numeric positions through the native
+  ;; boundary. No movable Lisp pointer survives in a debugger symfile.
+  (let ((file (fourth (car *definition-note*))))
+    (egcl-prim::library-helper
+     "%NATIVE-BODY" fn
+     (vector (or file "<egcl>")
+             (coerce (loop for arg in args
+                           while (and (symbolp arg) (not (member arg lambda-list-keywords)))
+                           collect (symbol-name arg)) 'simple-vector)
+             (coerce (when (and file *debug-source*)
+                       (loop for (op . form) in (core-function-sources core)
+                             for line = (debug-source-line form)
+                             when line collect (vector op line (debug-source-column form))))
+                     'simple-vector)
+             (coerce (core-function-debug-locals core) 'simple-vector)))))
+
+#+egcl
 (defun install-cold-helper (s form env &optional collect-body closed-layouts published-name kind)
   ;; Every compile and install in the resident world comes through here.
   (with-world-lock
@@ -361,6 +379,8 @@
           (session-literal-indices unit) (make-hash-table :test #'eq))
     (let* ((local-index 0)
            (definition (list* 'defun (gensym "HELPER") (cdr form)))
+           (*record-debug-locals* (and published-name (not collect-body)
+                                       (egcl-prim::library-helper "%NATIVE-BODY" nil 10)))
            (imports (when collect-body (make-hash-table :test #'equal)))
            (links (make-array 4 :adjustable t :fill-pointer 0)))
       (labels ((link (fn)
@@ -454,6 +474,8 @@
                                            (packed-core-fields core)))
                               (input (live-helper-pools pools fields (null name)))
                               (fn (egcl-prim:install-code bytes input 0 (length bytes))))
+                         (when (and name *record-debug-locals*)
+                           (publish-debug-source fn core (third definition)))
                          ;; Only published DEFUNs outlive the compilation by
                          ;; design. Don't root every temporary evaluator here.
                          ;; Source forms for DISASSEMBLE, held weakly by FN.
