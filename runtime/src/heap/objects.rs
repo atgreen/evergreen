@@ -1314,9 +1314,20 @@ impl Objects {
         Some(value)
     }
 
-    #[inline]
+    #[inline(always)]
     pub(crate) fn double(&mut self, bits: u64) -> Option<usize> {
-        if let Some(value) = place_double(self, bits) {
+        // A double fills exactly one block. Only compute the capacity
+        // and try to grow eden on the first allocation or exhaustion.
+        let value = if let Some(block) = self.eden.space.get_mut(self.eden.next) {
+            let allocated = self.allocated.checked_add(size_of::<Block>())?;
+            *block = Block([header(DOUBLE_LAYOUT, 2).ok()? as usize, bits as usize]);
+            self.eden.next += 1;
+            self.allocated = allocated;
+            Some(std::ptr::from_ref(block).expose_provenance() + HEAP_TAG as usize)
+        } else {
+            self.reserve_double(bits)
+        };
+        if let Some(value) = value {
             if !self.compiler_heap() {
                 self.eden_double_bytes += size_of::<Block>();
             }
@@ -1324,6 +1335,11 @@ impl Objects {
         } else {
             self.double_outside_eden(bits)
         }
+    }
+
+    #[cold]
+    fn reserve_double(&mut self, bits: u64) -> Option<usize> {
+        place_double(self, bits)
     }
 
     #[cold]

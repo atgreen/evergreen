@@ -1151,7 +1151,7 @@ macro_rules! float_operation {
     };
 }
 
-#[inline]
+#[inline(always)]
 unsafe fn box_double(
     ctx: &mut Execution,
     objects: &mut crate::heap::objects::Objects,
@@ -1179,10 +1179,18 @@ unsafe fn arithmetic(
     let ctx = unsafe { &mut *exec };
     ctx.fp_fault = 0;
     // EGCL_ENTER installs masked nearest-even arithmetic. Keep finite
-    // double operations out of the general rational and complex decoder.
+    // float operations out of the general rational and complex decoder.
     // Nonfinite results still go through the checked trap service.
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     if matches!(operation, 0..=2 | 5) && (l | r) & 1 != 0 {
+        if l as u32 == SINGLE_TAG && r as u32 == SINGLE_TAG {
+            let a = f32::from_bits((l >> 32) as u32);
+            let b = f32::from_bits((r >> 32) as u32);
+            let value = float_operation!(a, b, operation);
+            if value.is_finite() {
+                return ((value.to_bits() as usize) << 32) | SINGLE_TAG as usize;
+            }
+        }
         let operand = |word: usize| {
             if word & 1 == 0 {
                 let n = word as i64 >> 1;

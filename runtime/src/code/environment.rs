@@ -196,6 +196,12 @@ pub(super) unsafe fn access(
         let &[x] = args else {
             return exec.nil;
         };
+        // SQRT of a nonnegative fixnum returns a single. Match the
+        // Lisp path's double argument and root before narrowing once.
+        if x & 1 == 0 && (x as isize) >= 0 {
+            let root = ((x >> 1) as f64).sqrt() as f32;
+            return ((root.to_bits() as usize) << 32) | crate::abi::SINGLE_TAG as usize;
+        }
         if x as u32 == crate::abi::SINGLE_TAG {
             let bits = (x >> 32) as u32;
             if bits << 1 == 0 {
@@ -221,6 +227,13 @@ pub(super) unsafe fn access(
         let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
         return allocation_result(exec, heap.objects.double(root.to_bits()), heap.objects.due());
     }
+    unsafe { general_access(exec, mode, args) }
+}
+}
+
+// Keep the large frame for environment and I/O operations off the SQRT path.
+#[inline(never)]
+unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usize {
     if mode == 34 {
         return match args {
             [] => (exec.fp_traps as usize) << 1,
@@ -836,7 +849,7 @@ pub(super) unsafe fn access(
         exec.pending = exec.type_error;
         return 0;
     };
-    if mode == 0 && len == 1 {
+    if mode == 0 && args.len() == 1 {
         let Ok(value) = std::env::var(name) else {
             return exec.nil;
         };
@@ -904,7 +917,6 @@ pub(super) unsafe fn access(
         exec.pending = exec.storage_error;
         0
     }
-}
 }
 
 /// Held by the thread reading a line of standard input. A blocked reader
