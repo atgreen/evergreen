@@ -79,8 +79,11 @@ jobs:
       - name: Exercise sockets over loopback
         shell: pwsh
         run: |
+          $PSNativeCommandUseErrorActionPreference = $true
           $env:EGCL = (Resolve-Path build/windows/egcl.exe).Path
           python tests/sockets/sockets.py
+          python tests/sockets/fibers.py
+          python tests/sockets/fiber-races.py
       - name: Install, run Lisp, save an application and uninstall
         shell: pwsh
         run: ./tests/windows/check.ps1

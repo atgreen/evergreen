@@ -776,6 +776,9 @@ pub(super) unsafe fn operation(
             // Wake a thread blocked in accept or read on this socket. The
             // descriptor closes when its last reference drops.
             sys::shut(socket.handle());
+            // Wake fibers parked on it where shutting down does not
+            // (Windows), while this reference keeps its handle unreused.
+            super::netpoll::closing(socket.handle());
             2
         }
         (Some(op @ (4 | 5)), &[handle, octets, start, end]) => {
@@ -937,6 +940,11 @@ pub(super) unsafe fn operation(
             };
             match super::netpoll::register(direction, fd, team, id, socket) {
                 Ok(()) => {
+                    // Closed while registering: operation 3 may have looked
+                    // for waiters before this one arrived.
+                    if !is_open(handle) {
+                        super::netpoll::closing(fd);
+                    }
                     // An event on a descriptor registered earlier for this
                     // park (operation 32) found it unarmed: park not at all.
                     if super::netpoll::take_fired(id) {
@@ -1101,7 +1109,12 @@ pub(super) unsafe fn operation(
             };
             let fd = socket.handle();
             match super::netpoll::register(direction, fd, team, id, socket) {
-                Ok(()) => (fd as usize) << 1,
+                Ok(()) => {
+                    if !is_open(handle) {
+                        super::netpoll::closing(fd);
+                    }
+                    (fd as usize) << 1
+                }
                 Err(38) => (CANNOT_PARK as usize) << 1,
                 Err(errno) => ((-(errno as isize)) as usize) << 1,
             }

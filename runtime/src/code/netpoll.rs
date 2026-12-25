@@ -167,6 +167,9 @@ mod imp {
         waiting + fired().len()
     }
 
+    /// FD is closing. Its shutdown already wakes epoll waiters as a hangup.
+    pub(in super::super) fn closing(_fd: i32) {}
+
     pub(in super::super) fn deregister(direction: usize, fd: i32, id: usize) {
         let Some(poller) = pollers().and_then(|p| p.get(direction)) else {
             return;
@@ -192,7 +195,11 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+#[path = "netpoll/windows.rs"]
+mod imp;
+
+#[cfg(not(any(target_os = "linux", windows)))]
 mod imp {
     use std::sync::Arc;
 
@@ -212,9 +219,11 @@ mod imp {
         0
     }
 
+    pub(in super::super) fn closing(_fd: super::super::sockets::Handle) {}
+
     pub(in super::super) fn take_fired(_id: usize) -> bool {
         false
     }
 }
 
-pub(super) use imp::{deregister, register, registered, take_fired};
+pub(super) use imp::{closing, deregister, register, registered, take_fired};
