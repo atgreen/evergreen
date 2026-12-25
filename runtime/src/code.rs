@@ -743,10 +743,12 @@ unsafe fn key_operation(
         {
             // A symbol cannot be numeric or a newly allocated cons.
             // Keep the same identity hash across GC and core restoration.
-            let heap = unsafe { &*exec.heap.cast::<ConsSpace>() };
-            let mut hash = DefaultHasher::new();
-            heap.assign_hash(key).hash(&mut hash);
-            (hash.finish() as u32 as usize + 1) << 1
+            let heap = exec.heap.cast::<ConsSpace>();
+            if unsafe { team::parallel(exec) }.is_none() {
+                unsafe { &mut *heap }.cached_symbol_hash(key)
+            } else {
+                unsafe { &*heap }.symbol_hash(key)
+            }
         }
         (0, &[key]) => {
             let mut hash = DefaultHasher::new();
