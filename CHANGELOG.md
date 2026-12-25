@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- LOOP accepts a standard atomic type name such as `single-float`,
+  `double-float`, `integer` or `string` after a variable without
+  `of-type`, as SBCL does. For example, `(loop for x single-float = ...)`
+  no longer fails with "Unsupported LOOP driver".
+  ([#1774](https://github.com/atgreen/evergreen/pull/1774))
+
 ## 0.1.1 (2026-12-24)
 
 ### Smaller applications
