@@ -149,7 +149,18 @@ sbcl --noinform --no-sysinit --no-userinit --script compiler/bootstrap/embed.lis
 cat "$out/base.lisp" "$out/libraries.lisp" compiler/repl.lisp \
     compiler/bootstrap/{helpers,diagnostics,cold,resident,fasl}.lisp >"$out/unit.lisp"
 "$bin" --build-cold "$out/unit.lisp" "$out/image"
-env -i PATH=/nonexistent QEMU_LD_PREFIX="$qroot" "$bin" --dump-core "$out/image" "$out/core"
+# On a Mac, a crash reruns the step under lldb to show where it failed.
+diagnose() {
+    local status=$?
+    if [[ $target == macos ]] && ((status > 128)) && command -v lldb >/dev/null; then
+        lldb --batch -o run -k 'bt 40' -k 'register read' \
+            -k 'disassemble -s $pc-64 -c 32' -k 'image lookup -a $pc' -k 'memory region $pc' \
+            -k quit -- "$@" || true
+    fi
+    exit "$status"
+}
+env -i PATH=/nonexistent QEMU_LD_PREFIX="$qroot" "$bin" --dump-core "$out/image" "$out/core" ||
+    diagnose "$bin" --dump-core "$out/image" "$out/core"
 mv -f -- "$out/image" "$image"
 mv -f -- "$out/core" "$image.core"
 
