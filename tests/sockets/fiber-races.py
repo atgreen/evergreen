@@ -128,6 +128,18 @@ CHECKS = r"""
             :carrier-count 2)))
        (lambda (v) (eq v :done)))
 
+;; A wait on several sockets against one becoming ready at a random
+;; moment, including while the others are still being registered.
+(check (let ((missed 0))
+         (dotimes (i 100 missed)
+           (let* ((pairs (loop repeat 8 collect (pair)))
+                  (target (nth (random 8 *random*) pairs))
+                  (ready (first (fibers (lambda () (egcl::%socket-wait-for-any (mapcar #'first pairs) 2000))
+                                        (lambda () (jitter 2) (write-byte 3 (second target)) (finish-output (second target)) :sent)))))
+             (unless (equal ready (list (first target))) (incf missed))
+             (dolist (p pairs) (mapc #'close p)))))
+       (lambda (v) (eql v 0)))
+
 ;; Nothing is left registered, queued or pending.
 (egcl-sockets:socket-close *l*)
 (check (progn (sleep 0.2) (egcl-prim:socket-operation 31)) (lambda (v) (eql v 0)))

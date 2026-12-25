@@ -67,6 +67,13 @@
 //! arguments) forgets the caller's pending lookup, if any; call it once
 //! the repeated operation is done, however it ends.
 //!
+//! Operation 32 (handle direction) registers a descriptor without arming
+//! a park, so one park can wait for any of several sockets: register all
+//! but one with operation 32, then arm with operation 21 on the last,
+//! immediately before yielding. An event on an earlier descriptor leaves a
+//! mark that operation 21 finds, so it is not lost (netpoll.rs). It
+//! answers the descriptor for operation 22, or [`CANNOT_PARK`].
+//!
 //! Operation 31 (no arguments) answers how many parked waits the runtime
 //! still holds: poller registrations, pool tickets, lookups and pending
 //! in-operation lookups. Tests check that it returns to zero.
@@ -1071,7 +1078,14 @@ pub(super) unsafe fn operation(
                 return (CANNOT_PARK as usize) << 1;
             };
             match super::netpoll::register(direction, fd, team, id, socket) {
-                Ok(()) => (fd as usize) << 1,
+                Ok(()) => {
+                    // An event on a descriptor registered earlier for this
+                    // park (operation 32) found it unarmed: park not at all.
+                    if super::netpoll::take_fired(id) {
+                        unsafe { super::team::io_unpark(exec) };
+                    }
+                    (fd as usize) << 1
+                }
                 Err(errno) => {
                     unsafe { super::team::io_unpark(exec) };
                     if errno == 38 {
@@ -1227,6 +1241,28 @@ pub(super) unsafe fn operation(
                 return 0;
             };
             address_records(&addresses, out) << 1
+        }
+        (Some(32), &[handle, direction]) => {
+            let Some(socket) = lookup(handle) else {
+                return CLOSED;
+            };
+            let direction = match fixnum(direction) {
+                Some(0) => super::netpoll::READ,
+                Some(1) => super::netpoll::WRITE,
+                _ => {
+                    exec.pending = exec.type_error;
+                    return 0;
+                }
+            };
+            let Some((team, id)) = (unsafe { super::team::io_waiter(exec) }) else {
+                return (CANNOT_PARK as usize) << 1;
+            };
+            let fd = socket.fd();
+            match super::netpoll::register(direction, fd, team, id, socket) {
+                Ok(()) => (fd as usize) << 1,
+                Err(38) => (CANNOT_PARK as usize) << 1,
+                Err(errno) => ((-(errno as isize)) as usize) << 1,
+            }
         }
         (Some(31), &[]) => {
             let count = super::netpoll::registered()

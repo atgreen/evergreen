@@ -2256,6 +2256,14 @@ pub(super) unsafe fn can_park(exec: &Execution) -> bool {
     state.threads.get(&exec.thread_id).is_some_and(|r| r.carrier.is_some() || busy)
 }
 
+/// The team and ID `io_park` would answer, without arming anything: for
+/// registering more descriptors on a park that is already armed. Arming
+/// again could undo a wakeup that has already cleared the deadline.
+#[cfg(unix)]
+pub(super) unsafe fn io_waiter(exec: &Execution) -> Option<(usize, usize)> {
+    unsafe { can_park(exec) }.then_some((exec.team as usize, exec.thread_id))
+}
+
 /// Undo `io_park` when the descriptor could not be registered: the park
 /// that follows returns at once.
 #[cfg(unix)]

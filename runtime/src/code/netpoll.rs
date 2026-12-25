@@ -21,7 +21,13 @@
 //! The poller wakes fibers while holding the registry lock, and a fiber
 //! removes its own registration under the same lock when it resumes. A
 //! fiber that has deregistered can therefore receive no stale wakeup.
-//! Lock order: registry, then the team state.
+//! Lock order: registry, then the team state, then the fired set.
+//!
+//! A waiter can register several descriptors for one park (socket
+//! operation 32), arming the park only with the last (operation 21). An
+//! event on an earlier one would find nothing armed to wake, so the
+//! poller also marks the waiter as fired, as LockSupport.unpark leaves a
+//! permit; arming takes the mark and, if it was set, disarms at once.
 
 /// Wait until the descriptor is readable (or has hung up).
 pub(super) const READ: usize = 0;
@@ -30,8 +36,20 @@ pub(super) const WRITE: usize = 1;
 
 #[cfg(target_os = "linux")]
 mod imp {
-    use std::collections::HashMap;
-    use std::sync::{Arc, Mutex, OnceLock};
+    use std::collections::{HashMap, HashSet};
+    use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+
+    /// Waiters an event reached, until they arm or deregister.
+    fn fired() -> MutexGuard<'static, HashSet<usize>> {
+        static FIRED: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
+        FIRED.get_or_init(Default::default).lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Take ID's fired mark: whether an event reached it since it last
+    /// armed or deregistered.
+    pub(in super::super) fn take_fired(id: usize) -> bool {
+        fired().remove(&id)
+    }
 
     struct Waiter {
         team: usize,
@@ -92,6 +110,7 @@ mod imp {
                     let fd = { event.u64 } as i32;
                     for waiter in waiters.remove(&fd).unwrap_or_default() {
                         unsafe { super::super::team::io_wake(waiter.team, waiter.id) };
+                        fired().insert(waiter.id);
                     }
                 }
             }
@@ -143,7 +162,9 @@ mod imp {
 
     /// How many waiters are registered in both directions, for tests.
     pub(in super::super) fn registered() -> usize {
-        pollers().map_or(0, |p| p.iter().map(|p| p.waiters.lock().unwrap().values().map(Vec::len).sum::<usize>()).sum())
+        let waiting: usize = pollers()
+            .map_or(0, |p| p.iter().map(|p| p.waiters.lock().unwrap().values().map(Vec::len).sum::<usize>()).sum());
+        waiting + fired().len()
     }
 
     pub(in super::super) fn deregister(direction: usize, fd: i32, id: usize) {
@@ -151,6 +172,7 @@ mod imp {
             return;
         };
         let mut waiters = poller.waiters.lock().unwrap();
+        fired().remove(&id);
         let Some(list) = waiters.get_mut(&fd) else {
             return;
         };
@@ -189,6 +211,10 @@ mod imp {
     pub(in super::super) fn registered() -> usize {
         0
     }
+
+    pub(in super::super) fn take_fired(_id: usize) -> bool {
+        false
+    }
 }
 
-pub(super) use imp::{deregister, register, registered};
+pub(super) use imp::{deregister, register, registered, take_fired};
