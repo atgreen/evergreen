@@ -61,7 +61,22 @@
                (emit (form) (push form body))
                (read-type ()
                  (cond ((at "OF-TYPE") (take) (take))
-                       ((member (key) '("FIXNUM" "FLOAT" "T" "NIL") :test #'equal) (take))
+                       ;; ANSI's simple-type-spec is FIXNUM, FLOAT, T or NIL; like SBCL,
+                       ;; also accept a standard atomic type name without OF-TYPE.
+                       ;; None of these names is a LOOP keyword, so the two cannot clash.
+                       ((member (key) '("FIXNUM" "FLOAT" "T" "NIL"
+                                        "ARRAY" "ATOM" "BASE-CHAR" "BASE-STRING" "BIGNUM" "BIT"
+                                        "BIT-VECTOR" "CHARACTER" "COMPILED-FUNCTION" "COMPLEX"
+                                        "CONS" "DOUBLE-FLOAT" "EXTENDED-CHAR" "FUNCTION"
+                                        "HASH-TABLE" "INTEGER" "KEYWORD" "LIST" "LONG-FLOAT"
+                                        "NULL" "NUMBER" "PACKAGE" "PATHNAME" "RANDOM-STATE"
+                                        "RATIO" "RATIONAL" "READTABLE" "REAL" "SEQUENCE"
+                                        "SHORT-FLOAT" "SIMPLE-ARRAY" "SIMPLE-BASE-STRING"
+                                        "SIMPLE-BIT-VECTOR" "SIMPLE-STRING" "SIMPLE-VECTOR"
+                                        "SINGLE-FLOAT" "STANDARD-CHAR" "STREAM" "STRING"
+                                        "SYMBOL" "VECTOR")
+                                :test #'equal)
+                        (take))
                        (t t)))
                (default-value (type)
                  (cond ((subtypep type 'float) (coerce 0 type))
