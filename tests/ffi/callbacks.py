@@ -20,6 +20,11 @@ FIXTURE = r"""
 #include <stdlib.h>
 
 int apply_int(int (*f)(int), int x) { return f(x); }
+int borrow(unsigned char *p, int (*f)(int)) {
+    p[0] = 21;
+    int result = f(7);
+    return result + p[0] + p[1];
+}
 signed char apply_char(signed char (*f)(void)) { return f(); }
 unsigned short apply_ushort(unsigned short (*f)(void)) { return f(); }
 long long apply_wide(long long (*f)(long long)) { return f(-5000000000LL); }
@@ -67,6 +72,23 @@ CHECKS = r"""
 (defun cb (function ret types) (make-callback function ret types))
 (defun p (callback) (callback-pointer callback))
 
+(check (let* ((v (make-shareable-byte-vector 2))
+              (callback (cb (lambda (x)
+                              (egcl-ext:gc :full t)
+                              (setf (aref v 1) x)
+                              (aref v 0)) :int '(:int))))
+         (unwind-protect
+              (with-pointer-to-vector-data (data v)
+                (c "borrow" :int '(:pointer :pointer) data (p callback)))
+           (free-callback callback)))
+       49)
+;; The lease alone must keep the temporary vector alive while C is suspended.
+(check (let ((callback (cb (lambda (x) (egcl-ext:gc :full t) x) :int '(:int))))
+         (unwind-protect
+              (with-pointer-to-vector-data (data (make-shareable-byte-vector 2))
+                (c "borrow" :int '(:pointer :pointer) data (p callback)))
+           (free-callback callback)))
+       28)
 (defvar *inc* (cb (lambda (x) (+ x 1)) :int '(:int)))
 (check (c "apply_int" :int '(:pointer :int) (p *inc*) 41) 42)
 (check (foreign-call (p *inc*) :int '(:int) '(-1)) 0)

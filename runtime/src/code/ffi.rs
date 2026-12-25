@@ -6,8 +6,8 @@
 //! Lisp marshals every value to raw bits before it reaches this module:
 //! integers as two's-complement words and floats as their IEEE bits. The
 //! runtime only moves bits between Lisp integers, C memory and registers,
-//! so no Lisp object is live across a foreign call and nothing here can
-//! collect. A call that re-enters Lisp needs callbacks (eg2-6i0.4).
+//! with Lisp keeping borrowed nonmoving buffers rooted across calls.
+//! A call that re-enters Lisp needs callbacks (eg2-6i0.4).
 //! Buffered calls (operation 12) read each argument from foreign storage
 //! and write the result to foreign storage, so structures and unions pass
 //! by value under each target's aggregate rules.
@@ -185,6 +185,8 @@ fn reply(exec: &mut Execution, result: Result<usize, String>) -> usize {
 /// | 22 | EGCL-TERMINAL (terminal.rs) | |
 /// | 23 | EGCL-PROFILE sampler (sampler.rs) | |
 /// | 24 | EGCL-EXT processes (process.rs) | |
+/// | 26 | length | zeroed nonmoving octet vector |
+/// | 27 | vector, scalar code | stable native data address, or NIL to copy |
 ///
 /// Calls 9 and 12 start the callee with errno as operation 14 reports it
 /// and save errno as the callee left it before any other code runs, so
@@ -214,6 +216,21 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         (Some(22), args) => unsafe { super::terminal::operation(exec, args) },
         // EGCL-PROFILE: the statistical profiler.
         (Some(23), args) => unsafe { super::sampler::operation(exec, args) },
+        (Some(26), &[len]) => {
+            let Some(n @ 0..=0xffff_fffd) = fixnum(len) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            let objects = unsafe { &mut (*exec.heap.cast::<ConsSpace>()).objects };
+            allocation_result(exec, objects.shareable_octets(n as usize), objects.due())
+        }
+        (Some(27), &[v, code]) => {
+            let objects = unsafe { &(*exec.heap.cast::<ConsSpace>()).objects };
+            match unsafe { super::packed::foreign_data(objects, v, code >> 1) } {
+                Some(address) => result_integer(exec, 8, address as u64),
+                None => exec.nil,
+            }
+        }
         (Some(0), &[bytes]) => {
             let Some(bytes) = fixnum(bytes).and_then(|n| usize::try_from(n).ok()) else {
                 exec.pending = exec.type_error;

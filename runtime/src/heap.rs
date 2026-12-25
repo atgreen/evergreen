@@ -749,6 +749,8 @@ impl ConsSpace {
         // A minor can move a symbol or reuse its address. Only the
         // identity table follows objects through collection and restore.
         self.symbol_hashes.fill((0, 0));
+        // Pinned bytes leave the nursery budget before the sweep.
+        self.completed_bytes = self.completed_bytes.saturating_add(self.objects.adopt_pinned());
         self.classify_new_hashes();
         // No forwarding or root mutation until every possible promotion fits.
         // Near the heap limit every collection is full: only a sweep
