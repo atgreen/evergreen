@@ -44,7 +44,8 @@
 (defun publish-loaded-function (s name body)
   ;; Keep calls through previously installed helpers late-bound too.
   ;; Their fallback is FDEFINITION in the running image.
-  (let ((publish (private-helper-symbol (session-world s) "%PUBLISH-FUNCTION"))
+  ;; Only the private symbol is stable. Read the current helper every time.
+  (let ((publish (session-publisher-key s))
         (link (gethash name (session-helper-links s))))
     (funcall (gethash publish (session-helpers s)) name body)
     (setf (gethash name (session-functions s)) :loaded)
@@ -154,7 +155,8 @@
                 (cond (symbol-macro-p (install-symbol-macro session name expander))
                       (expander (setf (gethash name macros) expander))
                       (t (or (gethash name macros) (intrinsic-macro-p name cl))))))))
-        (setf (session-function-publisher s) #'publish-loaded-function
+        (setf (session-publisher-key s) (private-helper-symbol w "%PUBLISH-FUNCTION")
+              (session-function-publisher s) #'publish-loaded-function
               (world-resident w) t
               (world-feature-reader w) (lambda () *features*)
               *resident-session* s)
@@ -167,7 +169,7 @@
               (gethash '(setf symbol-function) (session-helpers s)) #'write-symbol-function)
         ;; Standard functions the resident compiler implements itself
         ;; still need function cells, for FBOUNDP and FUNCALL of a symbol.
-        (let ((publish (gethash (private-helper-symbol w "%PUBLISH-FUNCTION") (session-helpers s))))
+        (let ((publish (gethash (session-publisher-key s) (session-helpers s))))
           (funcall publish (standard-name s "COMPILE") #'compile-function)
           (funcall publish (standard-name s "COPY-STRUCTURE") #'copy-structure-object))
         (flet ((names (form) (list 'quote (cdr form))))

@@ -94,6 +94,31 @@ with tempfile.TemporaryDirectory() as tmp:
         assert run(f'(progn (compile-file "provider.lisp" :output-file "{name}.fasl") :ok)') == [":OK"]
         source.unlink()
 
+    # The private key survives GC. The callable in the helper table can
+    # change after session creation, including between two FASL loads.
+    assert run("""
+(load "plus.fasl")
+(let* ((s (egcl.xc::resident-session))
+       (helpers (egcl.xc::session-helpers s))
+       (key (egcl.xc::private-helper-symbol (egcl.xc::session-world s) "%PUBLISH-FUNCTION"))
+       (original (gethash key helpers))
+       (prior #'merge-two)
+       (seen nil))
+  (unwind-protect
+       (progn
+         (setf (gethash key helpers)
+               (lambda (name body)
+                 (push name seen)
+                 (funcall original name body)))
+         (egcl-ext:gc :full t)
+         (load "minus.fasl")
+         (list (count 'merge-two seen) (count '(setf combine) seen :test #'equal)
+               (merge-two 40 2) (funcall prior 40 2)))
+    (setf (gethash key helpers) original)))
+(load "plus.fasl")
+(merge-two 40 2)
+""") == ["T", "(1 1 38 42)", "T", "42"]
+
     # Transplant a complete, independently valid native section and repair
     # the file checksum. A structural EGC1 check alone cannot catch this.
     plus = (work / "plus.fasl").read_bytes()
