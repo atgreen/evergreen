@@ -867,9 +867,12 @@ unsafe fn symbol_cell_slow(
                     let matches = |b: &super::Body| {
                         std::ptr::from_ref(&*b.callable).addr() | CALLABLE_TAG as usize == args[2]
                     };
+                    // LOAD normally publishes the body it just appended.
+                    // Search newest first so a run of N definitions needs
+                    // N probes. Aliases still check every older body.
                     ctx.helpers
                         .as_ref()
-                        .is_some_and(|arena| arena.code.bodies.iter().any(matches))
+                        .is_some_and(|arena| arena.code.bodies.iter().rev().any(matches))
                         || ctx.bodies.iter().any(matches)
                 }));
         if !static_slot {
