@@ -133,17 +133,19 @@ Run `sbcl --noinform --script tests/tiering.lisp` for reference results. The loo
 
 Require eg2 to match or beat SBCL on **each** workload for both LOAD and total elapsed wall time from immediately before LOAD through the first checked result. Neither an average across workloads nor a faster compiler offsets a regression. Use each implementation's own native FASLs produced from identical source. Run with default release safety and tooling, no debugger attached, no preloaded target definitions and no pre-resolved workload symbols. Check the result outside the timed region. Source compilation is a separate measurement.
 
-On the Linux x86-64 reference host run from the repository root with a chosen CPU and the sibling Evergreen checkout or provide --ppcre pointing to CL-PPCRE 20250606-a2ea581. The candidate must support --script and a monotonic GET-INTERNAL-REAL-TIME at microsecond resolution or better. The SBCL adapter uses CLOCK_MONOTONIC. Verify clock resolution before release comparisons.
+On the Linux x86-64 reference host run from the repository root with a chosen CPU and the sibling Evergreen checkout or provide --ppcre pointing to CL-PPCRE 20250606-a2ea581. Use the bundled resident EGCL with --no-init --load (or --eg2 for a standalone --script adapter) and a monotonic GET-INTERNAL-REAL-TIME at microsecond resolution or better. The SBCL adapter uses CLOCK_MONOTONIC. Verify clock resolution before release comparisons.
 
 ```sh
 taskset -c 0 python3 bench/fasl/run.py > control.csv
-taskset -c 0 python3 bench/fasl/run.py --eg2 ./target/release/eg2 > paired.csv
+taskset -c 0 python3 bench/fasl/run.py --egcl ./target/release/egcl > paired.csv
 python3 bench/fasl/compare.py paired.csv
 ```
 
 The dedicated latency protocol uses one untimed compilation process per fixture per engine, removes the staged sources and touches artifact pages outside the timer. Each timed sample starts a fresh process, initializes its measurement function, loads each FASL once, then looks up and calls the last generated function or runs CL-PPCRE:SCAN. The 17 library files follow the pinned ASDF serial order without ASDF startup. Use 21 or more randomized paired trials. Unlike throughput trials, never pad a sample by reloading a module. The fixed-seed paired bootstrap takes 10,000 resamples. Require the upper endpoint of the 95% interval of the median eg2/SBCL ratio at most 1.00 in all eight comparisons. Missing, inconclusive or incorrect data cannot pass. Report p95, artifact bytes, first-call delta, startup and post-load traversal separately. Repeat cold-file tests on isolated machines with verified equivalent cache conditions. Do not use the warm control as cold evidence. Require parity for cold and warm loads on native targets with a matched SBCL. Mark unsupported comparisons unverified.
 
-[Reference samples](../bench/fasl/sbcl.csv) on Linux x86-64, CPU 0, SBCL 2.6.10-1.fc44, Intel Core Ultra 7 255H. Medians in milliseconds are calculated independently. These warm-cache controls have no eg2 counterpart yet.
+[Native FASL comparison](../bench/fasl/parity.md) includes paired samples, clock checks, and remaining gaps.
+
+[Reference samples](../bench/fasl/sbcl.csv) on Linux x86-64, CPU 0, SBCL 2.6.10-1.fc44, Intel Core Ultra 7 255H. Medians in milliseconds are calculated independently. These historical warm-cache controls predate the paired run.
 
 | Fixture | FASL bytes | LOAD | First call | Through first result |
 |---|---:|---:|---:|---:|
