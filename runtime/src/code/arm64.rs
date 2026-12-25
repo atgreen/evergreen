@@ -7,8 +7,19 @@ use super::*;
 use crate::verify::{Frame, Location, Map, Site, Target, maps};
 use std::collections::{BTreeMap, BTreeSet};
 
+// macOS traps reads of CTR_EL0, so the system cleans and invalidates.
+#[cfg(target_os = "macos")]
+pub(super) unsafe fn sync_text(begin: *mut u8, end: *mut u8) {
+    unsafe extern "C" {
+        fn sys_icache_invalidate(start: *mut u8, len: usize);
+    }
+    unsafe { sys_icache_invalidate(begin, end.addr() - begin.addr()) };
+    unsafe { std::arch::asm!("isb") };
+}
+
 // Single mutator on Linux. Clean writes to the point of unification,
 // then invalidate each instruction line and synchronize this thread.
+#[cfg(not(target_os = "macos"))]
 pub(super) unsafe fn sync_text(begin: *mut u8, end: *mut u8) {
     use std::arch::asm;
     let ctr: usize;
