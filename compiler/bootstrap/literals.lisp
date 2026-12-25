@@ -244,12 +244,72 @@ Edges are indices. Assign an index before traversing any children."
         known
         (target-symbol w "KEYWORD" name t))))
 
-(defun materialize-literal (w nodes &optional consume shared)
-  "Rebuild a trusted graph. CONSUME transfers ownership of the EMG1 node
-vector. With SHARED, read indices from that immutable vector and allocate
-fresh pairs and vectors. Otherwise CONSUME transfers the edge shells too."
-  (let* ((objects (if consume nodes (copy-seq nodes))) (edges (or shared objects))
-         (complexes nil) (tables nil) (arrays nil))
+(defun materialize-symbol (w node consume)
+  (let ((kind (car node)) (a (second node)) (b (third node)))
+    (ecase kind
+      (:keyword
+       ;; The file dictionary spans actions. Keep the name
+       ;; for re-resolution after any KEYWORD package edit.
+       #+egcl
+       (if (and consume b (world-resident w)
+                (egcl-prim::library-helper "%ORIGINAL-KEYWORDS-P"
+                                           (world-keyword-package w)))
+           (or (cdr b) (setf (cdr b) (materialize-keyword w a)))
+           (materialize-keyword w a))
+       #-egcl (materialize-keyword w a))
+      (:symbol
+       (cond
+         ((null a) (make-symbol b))
+         #+egcl
+         ((symbolp b)
+          ;; A resident action resolved this dictionary entry.
+          ;; Reuse only while the symbol is still present by
+          ;; virtue of its home in the very same package
+          ;; TARGET-SYMBOL would search. An inherited symbol,
+          ;; import or detached name requires full lookup.
+          (let ((home (symbol-package b)))
+            (if (and home (eq home (gethash a (world-packages w))))
+                b
+                (target-symbol w a (symbol-name b) :literal))))
+         (t
+          (let ((symbol (target-symbol w a b :literal)))
+            #+egcl
+            (when (and consume (world-resident w))
+              ;; The symbol itself preserves the spelling,
+              ;; including when the resolved symbol is NIL.
+              (setf (third node) symbol))
+            symbol)))))))
+
+(defun materialize-pattern (w objects plan)
+  ;; FASL-PATTERN classified every record while building the mask.
+  ;; Only symbol references need package effects. Preserve their order.
+  (dolist (i (aref plan 0))
+    (setf (aref objects i) (materialize-symbol w (aref objects i) t)))
+  (dolist (i (aref plan 1))
+    (setf (aref objects i) (second (aref objects i))))
+  ;; Allocate every shell before resolving edges, including back edges.
+  ;; The per-action vector is private, but its index records are shared.
+  (dolist (entry (aref plan 2))
+    (setf (aref objects (car entry)) (make-array (length (cdr entry)))))
+  (dolist (i (aref plan 3))
+    (let ((indices (aref objects i)))
+      (setf (aref objects i) (cons (car indices) (cdr indices)))))
+  (dolist (i (aref plan 3))
+    (let ((pair (aref objects i)))
+      (setf (car pair) (aref objects (car pair))
+            (cdr pair) (aref objects (cdr pair)))))
+  (dolist (entry (aref plan 2))
+    (let ((v (aref objects (car entry))) (indices (cdr entry)))
+      (dotimes (j (length v))
+        (setf (aref v j) (aref objects (aref indices j))))))
+  (aref objects 0))
+
+(defun materialize-literal (w nodes &optional consume plan)
+  "Rebuild a trusted graph. CONSUME transfers the EMG1 node vector
+and, unless PLAN supplies the edges, its index shells."
+  (when plan (return-from materialize-literal (materialize-pattern w nodes plan)))
+  (let ((objects (if consume nodes (copy-seq nodes)))
+        (complexes nil) (tables nil) (arrays nil))
     ;; Decoded strings, bit vectors and simple vectors need no descriptor.
     ;; Only the last kind carries unresolved edges. Octets keep their tag
     ;; for packed Core validation. The encoder still uses tagged records.
@@ -263,47 +323,16 @@ fresh pairs and vectors. Otherwise CONSUME transfers the edge shells too."
           ((symbolp node)
            (unless consume (setf (aref objects i) (make-symbol (symbol-name node)))))
           ((not (consp node))
-           (cond (shared (setf (aref objects i) (make-array (length node))))
-                 ((not consume) (setf (aref objects i) (copy-seq node)))))
+           (unless consume (setf (aref objects i) (copy-seq node))))
           ((integerp (car node))
-           (when (or shared (not consume))
+           (unless consume
              (setf (aref objects i) (cons (car node) (cdr node)))))
+          ((or (eq (car node) :keyword) (eq (car node) :symbol))
+           (setf (aref objects i) (materialize-symbol w node consume)))
           (t
            (destructuring-bind (kind a &optional b) node
              (setf (aref objects i)
                    (ecase kind
-                     (:keyword
-                      ;; The file dictionary spans actions. Keep the name
-                      ;; for re-resolution after any KEYWORD package edit.
-                      #+egcl
-                      (if (and consume b (world-resident w)
-                               (egcl-prim::library-helper "%ORIGINAL-KEYWORDS-P"
-                                                          (world-keyword-package w)))
-                          (or (cdr b) (setf (cdr b) (materialize-keyword w a)))
-                          (materialize-keyword w a))
-                      #-egcl (materialize-keyword w a))
-                     (:symbol
-                      (cond
-                        ((null a) (make-symbol b))
-                        #+egcl
-                        ((symbolp b)
-                         ;; A resident action resolved this dictionary entry.
-                         ;; Reuse only while the symbol is still present by
-                         ;; virtue of its home in the very same package
-                         ;; TARGET-SYMBOL would search. An inherited symbol,
-                         ;; import or detached name requires full lookup.
-                         (let ((home (symbol-package b)))
-                           (if (and home (eq home (gethash a (world-packages w))))
-                               b
-                               (target-symbol w a (symbol-name b) :literal))))
-                        (t
-                         (let ((symbol (target-symbol w a b :literal)))
-                           #+egcl
-                           (when (and consume (world-resident w))
-                             ;; The symbol itself preserves the spelling,
-                             ;; including when the resolved symbol is NIL.
-                             (setf (third node) symbol))
-                           symbol))))
                      (:package (lookup-package w a))
                      (:cons (cons a b))
                      (:vector (if consume a (copy-seq a)))
@@ -358,9 +387,8 @@ fresh pairs and vectors. Otherwise CONSUME transfers the edge shells too."
                (setf (car obj) (aref objects (car obj))
                      (cdr obj) (aref objects (cdr obj))))
               ((simple-vector-p obj)
-               (let ((indices (aref edges i)))
-                 (dotimes (j (length obj))
-                   (setf (aref obj j) (aref objects (aref indices j)))))))))
+               (dotimes (j (length obj))
+                 (setf (aref obj j) (aref objects (aref obj j))))))))
     (dolist (entry arrays)
       (let ((array (aref objects (car entry))) (elements (aref objects (cdr entry))))
         (unless (and (simple-vector-p elements)

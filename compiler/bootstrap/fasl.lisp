@@ -1550,7 +1550,7 @@
   (let* ((root (aref nodes 0)) (last (1- (length nodes)))
          (name (aref nodes last)) (program (aref root 1))
          (mask (make-array size :element-type '(unsigned-byte 8) :initial-element 255))
-         (patches nil))
+         (patches nil) (names nil) (octets nil) (vectors nil) (pairs nil))
     ;; Exactly one dictionary addition, after every reference. Exclude
     ;; special spellings (NIL and SETF) used in structural checks.
     (unless (and (= last (aref root 3)) (consp name) (eq :symbol (car name))
@@ -1560,14 +1560,19 @@
     (dotimes (i (length nodes))
       (let* ((pos (aref offsets i)) (tag (aref data pos)) (node (aref nodes i)))
         (cond
-          ((or (>= tag 128) (member tag '(14 15 18 19))))
+          ((or (>= tag 128) (= tag 14)))
+          ((= tag 15) (push (cons i node) vectors))
+          ((= tag 19) (push i pairs))
+          ((= tag 18) (push i names))
           ((= tag 17)
+           (when (= i last) (push i names))
            (unless (or (= i last) (symbolp node)) (return-from fasl-pattern nil))
            (let* ((n (length (if (= i last) (third name) (symbol-name node))))
                   (p (- (if (= i last) size (- (aref offsets (1+ i)) start)) n)))
              (dotimes (j n) (setf (aref mask (+ p j)) 0))
              (push (list i p n) patches)))
           ((= tag 12)
+           (push i octets)
            (let ((p (+ (- pos start) 5)))
              (push (list i p (length (second node))) patches)
              (unless (= i program)
@@ -1576,9 +1581,11 @@
                    (let ((at (+ p (cdr entry))))
                      (setf (aref mask at) 0 (aref mask (1+ at)) 128)))))))
           (t (return-from fasl-pattern nil)))))
-    ;; Preserve the index shells even when the first action consumes
-    ;; its own node vector. LOAD fills private shells from these edges.
-    (vector (copy-seq nodes) start mask patches)))
+    ;; The mask fixes every node kind. Record the ordered dictionary
+    ;; references, octet wrappers and edge shells once for the whole run.
+    ;; Each action consumes a private node vector, including the first.
+    (vector (copy-seq nodes) start mask patches
+            (vector (nreverse names) octets vectors pairs))))
 
 (defun match-fasl-pattern (pattern data start size symbols)
   (let ((mask (aref pattern 2)))
@@ -1665,7 +1672,7 @@
                         (let ((key (fasl-name-key nodes (aref root 3)))
                               (op (fasl-leaf-op (aref nodes (aref root 4)))))
                           (when (and imports key) (setf (gethash key imports) (list op binding))))))
-                    (unless imports (push (list nodes objects binding (and pattern (aref pattern 0))) actions))))))))
+                    (unless imports (push (list nodes objects binding (and pattern (aref pattern 4))) actions))))))))
         (values (nreverse actions) data)))))
 
 (defun fasl-inline-imports (s files)
