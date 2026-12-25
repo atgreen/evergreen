@@ -160,7 +160,41 @@
           when (eq (aref links slot) reader) collect (list slot :read))))
 
 #+egcl
-(defun flat-helper-input (world fields)
+(defun reuse-helper-dictionary (world refs blob cache)
+  ;; The prefix contains the arity and home count as well as the symbol
+  ;; dictionary. Only use it while every keyword still has its original
+  ;; binding. A private label must be checked and written afresh.
+  (let ((keys (car cache)) (prefix (cdr cache)))
+    (unless (and keys (= (length refs) (length keys))
+                 (egcl-prim::library-helper "%ORIGINAL-KEYWORDS-P"
+                                            (world-keyword-package world)))
+      (return-from reuse-helper-dictionary nil))
+    (let* ((n (length prefix)) (p 4)
+           (bytes (make-array (+ n (length blob)) :element-type '(unsigned-byte 8))))
+      (unless (egcl-prim:copy-octets bytes 0 prefix 0 n)
+        (return-from reuse-helper-dictionary nil))
+      (dotimes (i (length refs))
+        (let ((x (aref refs i)) (tag (aref prefix p)))
+          (incf p)
+          (cond ((>= tag 128)
+                 (unless (eq x (aref keys i)) (return-from reuse-helper-dictionary nil))
+                 (incf p (- tag 128)))
+                (t
+                 (unless (and (symbolp x) (not (symbol-package x))
+                              (not (position x refs :end i)))
+                   (return-from reuse-helper-dictionary nil))
+                 (let ((name (symbol-name x)))
+                   (unless (= tag (length name)) (return-from reuse-helper-dictionary nil))
+                   (dotimes (j tag)
+                     (let ((code (char-code (char name j))))
+                       (unless (typep code '(unsigned-byte 8))
+                         (return-from reuse-helper-dictionary nil))
+                       (setf (aref bytes p) code)
+                       (incf p))))))))
+      (and (egcl-prim:copy-octets bytes n blob 0 (length blob)) bytes))))
+
+#+egcl
+(defun flat-helper-input (world fields &optional cache)
   ;; Private transfer to the live worker only. In a packed Core the
   ;; operations already index a dictionary. When its only objects are
   ;; keywords and private labels, copy the words and send one spelling
@@ -178,6 +212,11 @@
                  (simple-vector-p (cdr words)) (<= (length (cdr words)) 32))
       (return-from flat-helper-input nil))
     (let* ((refs (cdr words)) (blob (car words)) (size (+ 4 (length blob))))
+      (when (and cache (cdr cache)
+                 (= (aref fields 0) (aref (cdr cache) 1))
+                 (= (aref fields 3) (aref (cdr cache) 2)))
+        (let ((bytes (reuse-helper-dictionary world refs blob cache)))
+          (when bytes (return-from flat-helper-input bytes))))
       (dotimes (i (length refs))
         (let* ((x (aref refs i)) (name (and (symbolp x) (symbol-name x))))
           (unless (and name (< (length name) 128))
@@ -201,6 +240,11 @@
                   (return-from flat-helper-input nil))
                 (setf (aref bytes p) code)
                 (incf p)))))
+        (when (and cache (<= p 4096))
+          ;; A failed allocation can unwind to LIVE-HELPER-POOLS.
+          ;; Finish both copies before replacing either half.
+          (let ((keys (copy-seq refs)) (prefix (subseq bytes 0 p)))
+            (setf (car cache) keys (cdr cache) prefix)))
         (and (egcl-prim:copy-octets bytes p blob 0 (length blob)) bytes)))))
 
 #+egcl
@@ -222,7 +266,7 @@
           nil)))
 
 #+egcl
-(defun live-helper-pools (pools fields &optional localp profile-index state-index)
+(defun live-helper-pools (pools fields &optional localp profile-index state-index cache)
   ;; An entry checkpoint cannot allocate in the managed heap. Hand the
   ;; installer only relocatable Core. A lifted leaf can be inlined at
   ;; its call site but cannot be entered without its environment.
@@ -239,7 +283,7 @@
                    (readers (unless (or profile-index localp)
                               (resident-read-imports (aref pools 0))))
                    (bytes (or (and (not (or profile-index localp readers))
-                                   (flat-helper-input world fields))
+                                   (flat-helper-input world fields cache))
                               (fasl-octets
                                (encode-metadata
                                 world (cond (profile-index (list fields :generic))

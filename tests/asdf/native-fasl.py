@@ -384,8 +384,36 @@ with tempfile.TemporaryDirectory() as tmp:
       (let ((named (decode (live-helper-pools pools fields) 4)))
         (and (eq :local (second local)) (eq :generic (second generic))
              (equal '((0 :read)) (cddr named)))))))
+(let* ((world (session-world (resident-session)))
+       (cache (cons nil nil))
+       (refs (vector :label (make-symbol "L1") :return))
+       (blob (make-array 2 :element-type '(unsigned-byte 8) :initial-element 0))
+       (fields (vector 1 nil nil 4 (cons blob refs) nil nil nil nil)))
+  (flet ((send () (flat-helper-input world fields cache)))
+    (let* ((first (send)) (prefix (cdr cache)))
+      (assert prefix)
+      (setf (aref refs 1) (make-symbol "L2") (aref blob 0) 7)
+      (egcl-ext:gc :full t)
+      (let ((next (send)))
+        (assert (eq prefix (cdr cache)))
+        (assert (not (eq first next)))
+        (assert (eql 0 (aref first (1- (length first)))))
+        (assert (equalp next (flat-helper-input world fields))))
+      (setf (aref fields 3) 5)
+      (assert (eql 5 (aref (send) 2)))
+      (setf (aref refs 2) :egcl-worker-test-key)
+      (assert (equalp (send) (flat-helper-input world fields)))
+      (setf (aref refs 1) (make-symbol "λ2"))
+      (assert (not (send)))
+      (setf (aref refs 1) (make-symbol "L3"))
+      (assert (send))
+      ;; A different registry cannot validate the original keyword homes.
+      (assert (not (reuse-helper-dictionary (%world) refs blob cache)))
+      (setf (aref refs 2) (make-symbol "EGCL-WORKER-TEST-KEY"))
+      (and (not (reuse-helper-dictionary world refs blob cache))
+           (equalp (send) (flat-helper-input world fields))))))
 """)
-        assert rows[-3:] == ["(0 T T)", "T", "T"], rows
+        assert rows[-4:] == ["(0 T T)", "T", "T", "T"], rows
         # Consume private Core copies as fixtures. The SSA verifier checks
         # recovery maps. Build an OSR object without publishing a new tier.
         rows = run(direct + """
