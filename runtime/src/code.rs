@@ -38,7 +38,6 @@ mod callback;
 mod posix;
 #[cfg(unix)]
 mod terminal;
-#[cfg(unix)]
 mod process;
 mod unicode;
 mod lockstat;

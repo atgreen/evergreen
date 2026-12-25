@@ -124,8 +124,9 @@ down does not reliably do there. Differences from Linux:
 - A datagram longer than the buffer fills it and the rest is dropped, and
   a connected datagram socket that learns of an ICMP port unreachable
   fails with kind `:connection-refused`, both as on Linux.
-- There are no pipes to child processes: `RUN-PROGRAM` does not support
-  Windows ([processes.md](processes.md)).
+- A pipe to a child process ([processes.md](processes.md)) has no
+  readiness the poller can wait for, so a fiber reading or writing one
+  waits as a thread does (eg2-6zj.8.3).
 
 ## EGCL-SOCKETS
 

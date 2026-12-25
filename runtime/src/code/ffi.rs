@@ -207,7 +207,6 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         #[cfg(unix)]
         (Some(20), args) => unsafe { super::posix::operation(exec, args) },
         // Child processes for EGCL-EXT:LAUNCH-PROGRAM.
-        #[cfg(unix)]
         (Some(24), args) => unsafe { super::process::operation(exec, args) },
         // CHAR-NAME and NAME-CHAR beyond the control characters.
         (Some(21), args) => unsafe { super::unicode::operation(exec, args) },

@@ -324,19 +324,21 @@
     args))
 
 (defun %run-program (command &key input output error-output)
-  ;; Only string commands request shell parsing. Preserve empty argv entries.
+  ;; Only string commands request shell parsing: the runtime runs them
+  ;; with /bin/sh -c, or cmd.exe on Windows. Preserve empty argv entries.
   ;; :INTERACTIVE for INPUT, OUTPUT or ERROR-OUTPUT shares this process's
   ;; descriptor. Otherwise input is empty and output is captured.
-  (let ((args (if (stringp command) (list "/bin/sh" "-c" command) command))
+  (let ((args (if (stringp command) (list #+windows "cmd.exe" #-windows "/bin/sh") command))
         (inherit (vector (eq input :interactive) (eq output :interactive)
                          (eq error-output :interactive))))
     (unless (and (consp args) (list-length args))
       (error "Expected a command string or nonempty list of strings"))
-    (let ((argv (make-array (length args))) (i 0))
-      (dolist (arg args)
-        (unless (stringp arg) (error 'type-error :datum arg :expected-type 'string))
-        (setf (svref argv i) arg)
-        (incf i))
+    (let ((argv (if (stringp command) command (make-array (length args)))) (i 0))
+      (unless (stringp command)
+        (dolist (arg args)
+          (unless (stringp arg) (error 'type-error :datum arg :expected-type 'string))
+          (setf (svref argv i) arg)
+          (incf i)))
       (when (or (svref inherit 1) (svref inherit 2))
         (finish-output *standard-output*)
         (finish-output *error-output*))

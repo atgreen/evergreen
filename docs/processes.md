@@ -5,8 +5,8 @@
 close its streams. UIOP's `LAUNCH-PROGRAM`, `WAIT-PROCESS`,
 `PROCESS-ALIVE-P`, `TERMINATE-PROCESS`, `PROCESS-INFO-PID` and
 `CLOSE-STREAMS` use them, and so does `UIOP:RUN-PROGRAM` for a list
-command. A string command still runs through `/bin/sh` and
-`EGCL-EXT:RUN-PROGRAM`.
+command. A string command runs through the shell and
+`EGCL-EXT:RUN-PROGRAM`. Both work on Linux and Windows.
 
 `lisp/process.lisp` defines the Lisp half in the bundled REPL. The names
 are homed in `EGCL-PROCESS` and imported into `EGCL-EXT`, as the socket
@@ -25,7 +25,7 @@ names are (see [sockets](sockets.md)). The runtime half is
 
 | Function | Behavior |
 |---|---|
-| `LAUNCH-PROGRAM command &key input output error-output environment directory wait` | `COMMAND` is a list of a program and its arguments, or a string run with `/bin/sh -c`. A program name without a slash is searched for in `PATH`. `INPUT`, `OUTPUT` and `ERROR-OUTPUT` are each `NIL` for the null device, `T`, `:INHERIT` or `:INTERACTIVE` for this process's own descriptor, `:STREAM` for a pipe, or a pathname. A pathname is read for input and appended to, and created if missing, for output. `ERROR-OUTPUT` may be `:OUTPUT` to share the output. `ENVIRONMENT` is a list of `"NAME=VALUE"` strings that replaces the inherited environment, as on SBCL. `DIRECTORY` is the child's working directory; the Lisp process's own directory does not change. `WAIT` true waits before returning. It returns a `PROCESS`. A program that cannot start signals a `FILE-ERROR`. |
+| `LAUNCH-PROGRAM command &key input output error-output environment directory wait` | `COMMAND` is a list of a program and its arguments, or a string for the shell: `/bin/sh -c`, or on Windows `cmd.exe /d /s /c` with the string passed as typed. A program name without a slash is searched for in `PATH`. `INPUT`, `OUTPUT` and `ERROR-OUTPUT` are each `NIL` for the null device, `T`, `:INHERIT` or `:INTERACTIVE` for this process's own descriptor, `:STREAM` for a pipe, or a pathname. A pathname is read for input and appended to, and created if missing, for output. `ERROR-OUTPUT` may be `:OUTPUT` to share the output. `ENVIRONMENT` is a list of `"NAME=VALUE"` strings that replaces the inherited environment, as on SBCL. `DIRECTORY` is the child's working directory; the Lisp process's own directory does not change. `WAIT` true waits before returning. It returns a `PROCESS`. A program that cannot start signals a `FILE-ERROR`. |
 | `PROCESS-INPUT`, `PROCESS-OUTPUT`, `PROCESS-ERROR-OUTPUT` | The stream for each `:STREAM` argument, or `NIL`. Each is a bivalent Gray stream: characters as UTF-8, where a malformed sequence reads as U+FFFD, and octets. Output is buffered; `FINISH-OUTPUT` or `CLOSE` sends it. Closing the input stream gives the child end of file. |
 | `PROCESS-WAIT process` | Waits for the process to end. Returns the exit code, or 128 plus the signal that ended it, with the signal as a second value. |
 | `PROCESS-EXIT-CODE process` | As `PROCESS-WAIT`, but `NIL` at once while the process runs. |
@@ -40,9 +40,24 @@ blocking read first waits for readiness at the thread's next park, and a
 blocking `PROCESS-WAIT` runs there too, so collections need not wait.
 Starting a process needs the subprocess permission, which the CLI grants.
 
+On Windows:
+
+- The shell is `%ComSpec%`, normally `cmd.exe`. `/d` skips AutoRun
+  commands, and `/s` lets cmd parse the string exactly as typed, quotes
+  and `^` escapes included. A list command's arguments are quoted for the
+  usual Windows command-line parser.
+- `PROCESS-KILL` ends the process with `TerminateProcess`, whatever the
+  signal; signal 0 only checks that it runs. Its status then reports that
+  signal, so `PROCESS-WAIT` answers 128 plus the signal and the signal, as
+  on Unix.
+- Exit codes are 32-bit, so a status above 255, such as `#xC0000005` for
+  an access violation, is an exit code and not a signal.
+- Programs end lines with CR LF; `READ-LINE` keeps the CR.
+- A fiber reading a pipe or waiting for a process waits as a thread does.
+
 Not supported: Lisp streams other than files as `INPUT` or `OUTPUT` (UIOP
 signals a parameter error; `UIOP:RUN-PROGRAM` copies through a pipe or a
-temporary file instead), pseudo-terminals, process groups, and Windows.
-Run `tests/ports/run.sh` for `tests/ports/process.lisp` and
+temporary file instead), pseudo-terminals and process groups. Run
+`tests/ports/run.sh` for `tests/ports/process.lisp` and
 `tests/library/run.sh tests/library/launch-program.lisp` to compare UIOP
-with SBCL.
+with SBCL; the Windows workflow runs `tests/windows/process.lisp`.

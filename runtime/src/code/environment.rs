@@ -720,20 +720,27 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
         if !exec.subprocesses {
             return exec.nil;
         }
-        let Some(program) = heap.element(argv, 0).and_then(text) else {
+        // ARGV is a vector of a program and its arguments, or a string
+        // for the shell (process.rs, `command`).
+        let program = match text(argv) {
+            Some(shell) => Some(super::process::Program::Shell(shell)),
+            None => {
+                let mut words = Vec::new();
+                while let Some(word) = heap.element(argv, words.len()) {
+                    let Some(arg) = text(word) else {
+                        exec.pending = exec.type_error;
+                        return 0;
+                    };
+                    words.push(arg);
+                }
+                (!words.is_empty()).then_some(super::process::Program::Argv(words))
+            }
+        };
+        let Some(program) = program else {
             exec.pending = exec.type_error;
             return 0;
         };
-        let mut command = std::process::Command::new(program);
-        let mut index = 1;
-        while let Some(word) = heap.element(argv, index) {
-            let Some(arg) = text(word) else {
-                exec.pending = exec.type_error;
-                return 0;
-            };
-            command.arg(arg);
-            index += 1;
-        }
+        let mut command = super::process::command(&program);
         // An optional vector of three flags lets standard input, output
         // and error output be inherited instead of captured. Standard
         // input is otherwise the null device.
@@ -760,7 +767,11 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
             return exec.nil;
         };
         let result = (|| {
-            let status = (output.status.code().unwrap_or(-1) as usize) << 1;
+            let code = output.status.code().map_or(-1, i64::from);
+            // Windows reports a DWORD as an i32.
+            #[cfg(windows)]
+            let code = i64::from(code as u32);
+            let status = (code as isize as usize) << 1;
             let stdout = heap.string(&String::from_utf8_lossy(&output.stdout))?;
             let stderr = heap.string(&String::from_utf8_lossy(&output.stderr))?;
             heap.objects.vector([status, stdout, stderr].into_iter())

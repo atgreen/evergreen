@@ -221,6 +221,11 @@ pub(super) fn transfer_now(
     }
 }
 
+/// Whether the pipe HANDLE is readable within TIMEOUT milliseconds.
+pub(super) fn pipe_ready(handle: Handle, timeout: i32) -> Result<bool, usize> {
+    ready(handle, false, timeout)
+}
+
 /// Operation 23 on a pipe, which has no per-call nonblocking flag: test
 /// readiness without waiting, then read, or write at most PIPE_BUF octets,
 /// which POSIX completes without blocking once the pipe is writable.

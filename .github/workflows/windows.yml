@@ -94,6 +94,12 @@ jobs:
           $out = & ./build/windows/egcl.exe --no-init --load tests/ports/random-bytes.lisp --eval '(uiop:quit)' 2>&1
           $out
           if (($out | Select-Object -Last 1) -ne 'RANDOM-BYTES-PASS') { throw 'OS random bytes failed' }
+      - name: Run child processes
+        shell: pwsh
+        run: |
+          $out = & ./build/windows/egcl.exe --no-init --load tests/windows/process.lisp --eval '(uiop:quit)' 2>&1
+          $out
+          if (($out | Select-Object -Last 1) -ne 'WINDOWS-PROCESS-PASS') { throw 'child processes failed' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: egcl-windows-x64-preview
