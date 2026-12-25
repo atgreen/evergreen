@@ -3561,6 +3561,14 @@ without a matching T1 tag or layout counter in this owner and revision.
 Such misses prevent retry.
 Late exits from an exhausted version cannot change the owner's policy.
 
+An ordinary live helper can retry within the same input. A specialized
+entry keeps its Core and relocation slots while a retry is possible.
+After demotion the owner waits for 65,536 fresh calls before submitting
+another job. The initial, selective and generic attempts have separate
+scheduler keys. Dispatch retries still need the Lisp pools available
+at an input boundary. A generic entry or an unrepairable exit retires
+the live input, retaining only small wrappers for inlining.
+
 After a successful sampled demotion the first retry suppresses only
 the failed assumptions at the affected operations. A fixnum miss still
 allows fresh heap-pair samples to qualify a double path. A double miss

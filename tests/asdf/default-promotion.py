@@ -2401,3 +2401,25 @@ with tempfile.TemporaryDirectory() as directory:
     app = subprocess.run([work / "app"], cwd=work, text=True, capture_output=True,
                          check=True, timeout=15)
     assert app.stdout.strip() == "42" and not app.stderr, app
+
+    # No REPL boundary separates the first promotion, eight guard misses
+    # and the fresh sample window for the retry.
+    (work / "retry.lisp").write_text("""
+(defun affine (x) (+ (* x 2) 1))
+(defun heat-affine (v expected)
+  (loop repeat 1200 until (= 2 (egcl-ext:function-tier 'affine))
+        do (dotimes (j 10000) (assert (= expected (affine v))))
+           (sleep .002))
+  (print (egcl-ext:function-tier 'affine)))
+(progn
+  (heat-affine 2 5)
+  (dotimes (i 8) (assert (= 5.5 (affine 2.25))))
+  (print (egcl-ext:function-tier 'affine))
+  (heat-affine 2.25 5.5)
+  (dotimes (i 128) (assert (= 5.5 (affine 2.25))))
+  (print (egcl-ext:function-tier 'affine)))
+""")
+    retry = subprocess.run([binary, "--no-init", "--load", "retry.lisp"], cwd=work,
+                           env=dict(HOME=directory), input="", text=True,
+                           capture_output=True, check=True, timeout=20)
+    assert retry.stdout.split() == ["2", "1", "2", "2"] and not retry.stderr, retry

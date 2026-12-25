@@ -149,6 +149,7 @@ impl LiveDispatch {
 
 struct LiveInput {
     dispatch: Option<LiveDispatch>,
+    leaf_only: bool,
     // Keep both generations on the owner until the caller's reply.
     path: std::cell::Cell<[Option<(usize, u64)>; 2]>,
     bytes: Vec<u8>,
@@ -616,7 +617,7 @@ impl Window {
         )?;
         let owner = ticket.owner;
         arena.code.promote(ticket, id)?;
-        arena.retire_input(owner);
+        arena.published_entry(owner, id);
         Ok(())
     }
 
@@ -704,6 +705,23 @@ fn patch_guard(text: &mut [u8], cmp: u32, cell: usize, callable: usize) -> Resul
 }
 
 impl Arena {
+    // A sampled exit may need the same Core and all its relocation slots
+    // again before the next REPL boundary. Dispatch retries still require
+    // the owner's Lisp pools. Generic code has no further retry.
+    fn published_entry(&mut self, owner: usize, candidate: usize) {
+        let body = &self.code.bodies[owner];
+        if self.code.bodies[candidate].specialized
+            && body.version.retry != HelperRetry::Generic
+            && let Some(counter) = body.counter
+            && let Some((_, input)) = self.live_inputs.get(&counter.as_ptr().addr())
+            && input.dispatch.is_none()
+        {
+            input.path.set([None; 2]);
+            return;
+        }
+        self.retire_input(owner);
+    }
+
     fn retire_input(&mut self, owner: usize) {
         let Some(counter) = self.code.bodies[owner].counter else {
             return;
@@ -713,6 +731,7 @@ impl Arena {
             // A promoted wrapper may still be inlined into its caller.
             // Keep only import indices for validating its own call.
             if input.bytes.len() <= MAX_LIVE_CALLEE_BYTES {
+                input.leaf_only = true;
                 input.slots.retain(|&(pool, _), _| pool == 0);
                 input.path.set([None; 2]);
             } else {
@@ -869,7 +888,7 @@ impl Arena {
         }
         let source = super::live::loop_source(body, offset)?;
         let (owner, input) = self.live_inputs.get(&body.counter?.as_ptr().addr())?;
-        if *owner != id || input.dispatch.is_some() {
+        if *owner != id || input.leaf_only || input.dispatch.is_some() {
             return None;
         }
         let ticket = self.code.body_ticket(id).ok()?;
@@ -928,7 +947,7 @@ impl Arena {
             || body.counter?.as_ptr().addr() != counter
             || body.callable.entry.load(Ordering::Acquire)
                 != self.code.base.as_ptr().addr() + body.start
-            || body.version.retry != HelperRetry::Initial
+            || input.leaf_only
             || (meta.rest_start.is_some() && input.dispatch.is_none())
         {
             return None;
@@ -946,7 +965,7 @@ impl Arena {
             epoch: ticket.generation,
             operation: None,
         };
-        let bytes = worker.check_helper(request, &input.bytes, &|| {
+        let bytes = worker.check_helper(body.version.retry, request, &input.bytes, &|| {
             let mut path = self.live_path(id, input);
             if let Some(dispatch) = &input.dispatch {
                 let observed = input.path.get()[0].and_then(|(child, _)| {
@@ -1036,7 +1055,7 @@ impl Arena {
             .install_body(obj, Some(id), &children, super::LinkMode::Helper, 0)
             .ok()?;
         self.code.promote(ticket, candidate).ok()?;
-        self.retire_input(id);
+        self.published_entry(id, candidate);
         Some(())
     }
 
@@ -1092,7 +1111,11 @@ impl Arena {
             .iter()
             .all(|&(site, kind)| site != 0 || kind == Assumption::Structure);
         // A stale frame must not reset a newer entry's heat or policy.
-        if self.code.demote(id).is_err() || !repairable {
+        if self.code.demote(id).is_err() {
+            return;
+        }
+        if !repairable {
+            self.retire_input(owner);
             return;
         }
         let next = match self.code.bodies[owner].version.retry {
@@ -1425,6 +1448,7 @@ impl Arena {
                 (
                     id,
                     LiveInput {
+                        leaf_only: false,
                         dispatch,
                         path: Default::default(),
                         bytes: bytes.to_vec(),
@@ -2311,6 +2335,7 @@ mod tests {
         w.enable_compiler().unwrap();
         let arena = w.helpers.as_mut().unwrap();
         let input = LiveInput {
+            leaf_only: false,
             dispatch: None,
             bytes: Vec::new(),
             slots: [((0, 2), 0), ((1, 3), 0), ((0, u32::MAX), 0)].into(),
@@ -2338,6 +2363,7 @@ mod tests {
         let replacement = arena.link(&bytes, None).unwrap();
         let cell = arena.code.slot(0).unwrap();
         let input = LiveInput {
+            leaf_only: false,
             dispatch: None,
             bytes: Vec::new(),
             slots: [((0, 7), 0)].into(),
@@ -2373,6 +2399,7 @@ mod tests {
             (
                 0,
                 LiveInput {
+                    leaf_only: false,
                     dispatch: None,
                     bytes: Vec::new(),
                     slots: [((0, 7), 1)].into(),
@@ -2382,6 +2409,7 @@ mod tests {
         );
         arena.retire_input(0);
         let input = LiveInput {
+            leaf_only: false,
             dispatch: None,
             bytes: Vec::new(),
             slots: [((0, 7), 0)].into(),
