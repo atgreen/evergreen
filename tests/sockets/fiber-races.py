@@ -5,8 +5,8 @@
 
 Each check repeats a race many times with random timing: close against a
 waiting read, a receive timeout against arriving data, cancellation
-against arriving data, an interrupt of a thread parked in a read, and
-descriptor reuse after a close. A lost wakeup hangs the run, which the
+against arriving data, an interrupt of a thread parked in a read,
+descriptor reuse after a close, and cancellation of a pipe read. A lost wakeup hangs the run, which the
 timeout below reports. The last check asks the runtime how many parked
 waits it still holds (socket operation 31); it must be zero."""
 import os
@@ -140,6 +140,36 @@ CHECKS = r"""
              (unless (equal ready (list (first target))) (incf missed))
              (dolist (p pairs) (mapc #'close p)))))
        (lambda (v) (eql v 0)))
+
+;; Cancellation against arriving data on a pipe: a cancelled reader of a
+;; child's output loses nothing, so the next read gets the byte. The child
+;; is this Lisp, echoing each line as it arrives.
+(check (let* ((lost 0) (cancelled 0)
+              (p (egcl-process:launch-program
+                  (list (first (egcl-ext:raw-command-line-arguments)) "--noinform" "--no-userinit" "--eval"
+                        "(loop (let ((line (read-line *standard-input* nil))) (unless line (egcl::%exit 0)) (write-line line) (finish-output)))")
+                  :input :stream :output :stream))
+              (in (egcl-process:process-input p))
+              (out (egcl-process:process-output p))
+              (line (make-array 2 :element-type '(unsigned-byte 8) :initial-contents '(120 10))))
+         (dotimes (i 50)
+           (let* ((reader (egcl-fiber:make-fiber
+                           (lambda () (handler-case (read-byte out)
+                                        (egcl-fiber:fiber-cancelled () :cancelled)))))
+                  (got (first (egcl-fiber:run-fibers
+                               (list reader
+                                     (egcl-fiber:make-fiber (lambda () (jitter 3) (egcl-fiber:cancel-fiber reader) :cancel))
+                                     (egcl-fiber:make-fiber (lambda () (jitter 3) (write-sequence line in) (finish-output in) :sent)))
+                               :carrier-count 2))))
+             (when (eq got :cancelled)
+               (incf cancelled)
+               (setf got (read-byte out)))
+             (unless (eql got 120) (incf lost))
+             ;; The rest of the line, LF or CR LF.
+             (loop until (eql (read-byte out) 10))))
+         (close in)
+         (list lost (egcl-process:process-wait p) (egcl-process:process-close p)))
+       (lambda (v) (equal v '(0 0 t))))
 
 ;; Nothing is left registered, queued or pending.
 (egcl-sockets:socket-close *l*)

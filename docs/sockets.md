@@ -125,8 +125,13 @@ down does not reliably do there. Differences from Linux:
   a connected datagram socket that learns of an ICMP port unreachable
   fails with kind `:connection-refused`, both as on Linux.
 - A pipe to a child process ([processes.md](processes.md)) has no
-  readiness the poller can wait for, so a fiber reading or writing one
-  waits as a thread does (eg2-6zj.8.3).
+  readiness the poller can wait for and no overlapped I/O. A fiber's read
+  or write of one runs on the blocking pool, in a buffer of the pool's
+  own, while the fiber parks, as OpenJDK runs such a call under a
+  `Blocker` (`runtime/src/code/sockets/pipes.rs`). Octets a cancelled
+  reader's read brings in go to the next read, and a cancelled write still
+  completes. A fiber waiting for a child process parks on its process
+  handle through the Windows thread pool (`RegisterWaitForSingleObject`).
 
 ## EGCL-SOCKETS
 

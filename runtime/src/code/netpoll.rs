@@ -227,3 +227,16 @@ mod imp {
 }
 
 pub(super) use imp::{closing, deregister, register, registered, take_fired};
+#[cfg(windows)]
+pub(super) use imp::register_wait;
+
+/// Wait for a waitable handle; only Windows has them (netpoll/windows.rs).
+#[cfg(not(windows))]
+pub(super) fn register_wait(
+    _fd: super::sockets::Handle,
+    _team: usize,
+    _id: usize,
+    _socket: std::sync::Arc<dyn Send + Sync>,
+) -> Result<(), i32> {
+    Err(38) // ENOSYS: the caller waits as a thread does.
+}

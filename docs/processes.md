@@ -53,7 +53,9 @@ On Windows:
 - Exit codes are 32-bit, so a status above 255, such as `#xC0000005` for
   an access violation, is an exit code and not a signal.
 - Programs end lines with CR LF; `READ-LINE` keeps the CR.
-- A fiber reading a pipe or waiting for a process waits as a thread does.
+- A fiber reading or writing a pipe parks while the runtime's blocking
+  pool makes the call, and `PROCESS-WAIT` parks on the process handle;
+  see [sockets](sockets.md#windows).
 
 Not supported: Lisp streams other than files as `INPUT` or `OUTPUT` (UIOP
 signals a parameter error; `UIOP:RUN-PROGRAM` copies through a pipe or a

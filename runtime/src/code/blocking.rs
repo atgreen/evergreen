@@ -144,6 +144,12 @@ pub(super) fn poll<T: 'static>(ticket: u64, park: impl FnOnce() -> Option<(usize
     value.downcast::<T>().map_or(Polled::Missing, |v| Polled::Ready(*v))
 }
 
+/// Whether TICKET's result is in, without taking it.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(super) fn finished(ticket: u64) -> bool {
+    lock().slots.get(&ticket).is_some_and(|s| s.result.is_some())
+}
+
 /// How many tickets are outstanding, for tests.
 pub(super) fn outstanding() -> usize {
     lock().slots.len()
