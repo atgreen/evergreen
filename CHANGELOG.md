@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- The Java and Python bridges load through EGCL-FFI and make one foreign
+  call per request, so `EGCL_JVM_BRIDGE` and `EGCL_PYTHON_BRIDGE` are no
+  longer needed and no longer stop Lisp from setting environment
+  variables. Java calls with doubles or overloaded methods take about
+  half as long. `egcl-python` loads again: `py:call-method` no longer
+  collides with `cl:call-method`. It finds libpython and the virtual
+  environment's `sys.path` from `python3` or `EGCL_PYTHON`, needs no
+  Python headers, and its shim is optional. `py:call` and
+  `py:call-method` take Python keyword arguments, and integers of any
+  size and `bytes` pass by value. Very cheap Python calls are slower
+  than before.
+
 - LOOP accepts a standard atomic type name such as `single-float`,
   `double-float`, `integer` or `string` after a variable without
   `of-type`, as SBCL does. For example, `(loop for x single-float = ...)`

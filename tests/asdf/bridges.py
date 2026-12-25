@@ -1,11 +1,16 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-"""Exercise native CPython and JNI in one CLI, with cold and cached ASDF loads."""
+"""Exercise embedded CPython and JNI through EGCL-FFI in one CLI.
+
+Run make -C lib/egcl-jvm and make -C lib/egcl-python first. The program runs
+with cold and cached ASDF loads, then once more without the Python shim.
+"""
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
@@ -19,6 +24,13 @@ program = """(progn (setf *compile-verbose* nil) (values))
 (let ((p (py:resolve "__main__.p"))) (setf (py:getattr p "x") 10) (list (py:getattr p "x") (py:typep p "builtins.object") (py:release p)))
 (py:call-method "héλ" "upper")
 (handler-case (py:call "math.sqrt" -1) (py:exception (e) (py:exception-kind e)))
+(py:call "builtins.pow" 2 100)
+(py:call "builtins.int" (expt 10 30))
+(py:str (py:call "builtins.dict" :a-b 1 :c 2))
+(py:call "builtins.bytes" (py:call "builtins.range" 3))
+(py:call "builtins.len" (coerce #(1 2 3 4) '(vector (unsigned-byte 8))))
+(length (py:call "builtins.str" (make-string 10000 :initial-element #\\x)))
+(py:call "operator.add" 1.5d0 2)
 (asdf:load-system :egcl-jvm)
 (defparameter *vm* (java:start-jvm :options '("-Xcheck:jni" "-Xmx128m")))
 (java:static "java.lang.Math" "max" 21 42)
@@ -27,6 +39,9 @@ program = """(progn (setf *compile-verbose* nil) (values))
 (java:with-scope () (let ((s (java:new "java.lang.StringBuilder"))) (java:call s "append" "λ😀") (java:call s "toString")))
 (java:with-scope () (let ((a (java:new-array :int 3))) (setf (java:array-ref a 1) 42) (list (java:array-ref a 1) (java:array-length a))))
 (handler-case (egcl-jvm:call-static "java.lang.Integer" "parseInt" "(Ljava/lang/String;)I" "XX") (java:java-error () :caught))
+(java:static "java.lang.Float" "valueOf" (java:as :float 1.5))
+(length (java:call "x" "repeat" 10000))
+(java:with-scope () (java:call (java:static-field "java.lang.System" "out") "println" "hello from java"))
 (java:stop-jvm *vm*)
 (egcl-ext:events-stop)
 (egcl-ext:events-count)
@@ -35,14 +50,19 @@ program = """(progn (setf *compile-verbose* nil) (values))
 (egcl-ext:events-count)
 """
 expected = ['NIL', 'T', 'T', '3.0d0', 'NIL', '(10 T NIL)', '"HÉΛ"', '"ValueError"',
-            'T', '*VM*', '42', '3.0d0', '42', '"λ😀"', '(42 3)', ':CAUGHT', 'T', 'NIL']
+            '1267650600228229401496703205376', '1000000000000000000000000000000',
+            '"{\'a_b\': 1, \'c\': 2}"', '#(0 1 2)', '4', '10000', '3.5d0',
+            'T', '*VM*', '42', '3.0d0', '42', '"λ😀"', '(42 3)', ':CAUGHT',
+            '1.5', '10000', 'hello from java', 'NIL', 'T', 'NIL']
+shim = root / "lib/egcl-python/build/libegcl_python.so"
+assert (root / "lib/egcl-jvm/build/libegcl_jvm.so").exists(), "run make -C lib/egcl-jvm"
+assert shim.exists(), "run make -C lib/egcl-python"
 with tempfile.TemporaryDirectory() as home:
     env = dict(HOME=home, PATH="/nonexistent", JAVA_HOME=os.environ["JAVA_HOME"],
-               EGCL_JVM_BRIDGE=str(root / "lib/egcl-jvm/build/libegcl_jvm.so"),
-               EGCL_PYTHON_BRIDGE=str(root / "lib/egcl-python/build/libegcl_python.so"),
+               EGCL_PYTHON=sys.executable,
                CL_SOURCE_REGISTRY=f'(:source-registry (:tree "{root}/lib/") :ignore-inherited-configuration)')
-    for phase in ("cold", "warm"):
-        p = subprocess.run([binary], input=program, cwd=home, env=env, text=True,
+    for phase, extra in (("cold", {}), ("warm", {}), ("shimless", {"EGCL_PYTHON_SHIM": "/nonexistent"})):
+        p = subprocess.run([binary], input=program, cwd=home, env=env | extra, text=True,
                            capture_output=True, timeout=90)
         lines = p.stdout.splitlines()
         assert p.returncode == 0 and not p.stderr, (p.returncode, p.stderr[:400])
@@ -52,8 +72,7 @@ with tempfile.TemporaryDirectory() as home:
         events = report["events"]
         assert int(count) == len(events) and not report["dropped"]
         assert (reset, empty) == ("NIL", "0")
-        assert {"install", "python", "jvm"} <= {e["kind"] for e in events}
+        assert "install" in {e["kind"] for e in events}
         times = [e["ns"] for e in events]
         assert times == sorted(times)
-        assert any(e["duration_ns"] > 0 for e in events if e["kind"] == "python")
         print(f"{phase} ASDF load, JNI, CPython and {count} ordered events passed")

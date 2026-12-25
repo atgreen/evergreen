@@ -45,7 +45,6 @@ completion time `ns` on a monotonic clock,
 |---|---|---|
 | install | Native object bytes | Successful resident code installation, excluding Lisp compilation |
 | gc-moved | Moved objects reported by the collector | Collection callback including root updates, excluding the outer stack walk |
-| python, jvm | Protocol field count | Native bridge dispatch, including argument conversion inside the bridge |
 | promotion | Candidate body index | Publication point |
 | osr | Target body index | Successful loop entry |
 | transition | Operation ID | Explicit recovery transition |
@@ -84,30 +83,37 @@ not hide data from someone who can read the executable.
 
 ## Optional in-process bridges
 
-From the checkout root, set JAVA_HOME to a JDK with JNI headers and
-choose a CPython installation with development headers, a shared library
-on the loader path and a matching python3-config. Tested with OpenJDK 25
-and CPython 3.14 on glibc Linux.
+Both bridges load their guest into the Lisp process through EGCL-FFI.
+From the checkout root, set JAVA_HOME to a JDK with JNI headers. Python
+needs a CPython 3.9 or later built with a shared libpython. Tested with
+OpenJDK 25 and CPython 3.14 on glibc Linux.
 
 ```sh
 export JAVA_HOME=/usr/lib/jvm/java-openjdk
-make -C lib/egcl-jvm
-make -C lib/egcl-python PYTHON=/usr/bin/python3
-export EGCL_JVM_BRIDGE="$PWD/lib/egcl-jvm/build/libegcl_jvm.so"
-export EGCL_PYTHON_BRIDGE="$PWD/lib/egcl-python/build/libegcl_python.so"
+make -C lib/egcl-jvm        # required for Java
+make -C lib/egcl-python     # optional for Python, needs only a C compiler
 export XDG_CACHE_HOME="$PWD/build/bridge-cache"
 mkdir -p "$XDG_CACHE_HOME"
 export CL_SOURCE_REGISTRY="(:source-registry (:tree \"$PWD/lib/\") :ignore-inherited-configuration)"
 ./target/release/egcl
 ```
 
-Set only the bridge variables you need. They select trusted native
-libraries by absolute path at process startup. Enabling either disables
-Lisp environment writes because guest threads can read the environment.
-The CLI loads the selected library on first use. Calls are synchronous,
-run in the same process and have its full permissions. No Lisp heap
-addresses are passed to the guest. The private protocol copies UTF-8
-fields and rejects embedded NUL arguments.
+Each Lisp call packs its arguments into a reusable nonmoving buffer and
+makes one foreign call. The guest writes its reply into the same buffer.
+Strings travel as UTF-8 and may contain NUL. Calls are synchronous, run
+in the same process and have its full permissions.
+
+EGCL-JVM loads `build/libegcl_jvm.so` from its system directory, or the
+library named by EGCL_JVM_LIBRARY. Java's System.out and System.err
+output returns with each call and goes to `*standard-output*` and
+`*error-output*`.
+
+PY runs `python3`, or the interpreter named by EGCL_PYTHON, once to find
+its shared libpython and its `sys.path`, so a virtual environment's
+packages are importable. EGCL_PYTHON_LIBRARY names the library directly
+and skips that step. The optional shim built by `make -C lib/egcl-python`
+saves a few foreign calls per request. Without it, PY makes them itself.
+EGCL_PYTHON_SHIM names another shim.
 
 ### Python
 
@@ -124,10 +130,13 @@ fields and rejects embedded NUL arguments.
   (py:exception (e) (py:exception-kind e))) ; "ValueError"
 ```
 
-PY also supports IMPORT, CALL-METHOD, TYPEP, OBJECTP and STR.
-NIL goes to None. False and None both return NIL. Fixnum-sized integers,
-finite floats and ordinary strings return by value. Explicitly release
-other Python objects. CPython stays initialized for the process lifetime.
+PY also supports IMPORT, CALL-METHOD, TYPEP, OBJECTP and STR. In CALL and
+CALL-METHOD, a keyword and the value after it become a Python keyword
+argument, with dashes as underscores: `(py:call "builtins.sorted" xs
+:reverse t)`. NIL goes to None. False and None both return NIL. Integers
+of any size, finite floats, strings and `bytes` return by value. Octet
+vectors go to `bytes`. Explicitly release other Python objects. CPython
+stays initialized for the process lifetime.
 
 ### Java
 
@@ -155,9 +164,9 @@ guest objects or sessions in an image. Their IDs belong to one process.
 
 ## Check the examples
 
-After building the REPL and both bridges, with JAVA_HOME set, run
-`python3 tests/asdf/bridges.py` for cold and cached systems plus event
-validation. Run `python3 tests/selfhost/embedded.py` to build a separate
+After building the REPL and both bridge libraries, with JAVA_HOME set,
+run `python3 tests/asdf/bridges.py` for cold and cached systems, Python
+without its shim and event validation. Run `python3 tests/selfhost/embedded.py` to build a separate
 executable, delete its inputs and check its binary and character reads.
 
 ## Inspect a running definition
