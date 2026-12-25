@@ -44,6 +44,7 @@ mod process;
 mod unicode;
 mod lockstat;
 #[cfg(unix)]
+mod netpoll;
 mod sockets;
 mod crypto;
 mod environment;

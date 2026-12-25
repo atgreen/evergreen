@@ -79,6 +79,8 @@ NIL for a condition that is not a socket failure."
 (defconstant +timed-out+ -65537)
 (defconstant +name-try-again+ -65539)
 (defconstant +name-no-recovery+ -65540)
+(defconstant +would-block+ -65541)
+(defconstant +cannot-park+ -65542)
 
 (defun socket-failure (code operation &optional stream)
   "Signal the condition for the negative runtime result CODE."
@@ -101,15 +103,114 @@ NIL for a condition that is not a socket failure."
           (t (fail (svref *error-kinds* (egcl-prim:socket-operation 12 (- code)))
                    (- code) (egcl-prim:socket-operation 10 (- code)))))))
 
+;;; Parking waits (runtime operations 21-23, netpoll.rs). As in OpenJDK's
+;;; NioSocketImpl, each transfer is tried without waiting, and the caller
+;;; parks on the descriptor only when it would block. A fiber's carrier
+;;; runs other fibers meanwhile. A thread parks holding no lock: blocking
+;;; inside a socket helper would hold the heap lock every other thread
+;;; needs, so a thread could wait forever for a peer that cannot run.
+;;; Each helper answers :BLOCKING when the caller cannot park (a thread
+;;; running alone, a pipe, a target without a poller); the caller then
+;;; uses the blocking operations.
+
+(defun %microseconds () (get-internal-real-time))
+
+(defun %park-on (handle direction deadline)
+  "Park until HANDLE is ready to read (DIRECTION 0) or write (1), DEADLINE
+(in %MICROSECONDS, or NIL) passes, or the caller is cancelled or
+interrupted. Answer :BLOCKING when the caller cannot park, else NIL."
+  (let ((fd (egcl-prim:socket-operation
+             21 handle direction (and deadline (max 0 (- deadline (%microseconds)))))))
+    (cond ((eql fd +cannot-park+) :blocking)
+          ((minusp fd) (checked fd "wait"))
+          (t
+           ;; The park happens at the poll on entry to THREAD-YIELD. Remove
+           ;; the registration however the caller wakes, even by a throw
+           ;; from an interrupt.
+           (unwind-protect (egcl-thread:thread-yield)
+             (egcl-prim:socket-operation 22 fd direction))
+           (egcl-fiber:check-fiber-cancellation)
+           nil))))
+
+(defun %io-deadline (handle option)
+  "The deadline of HANDLE's receive (OPTION 4) or send (5) timeout, or NIL."
+  (let ((us (egcl-prim:socket-operation 18 handle option)))
+    (and (integerp us) (plusp us) (+ (%microseconds) us))))
+
+(defun %transfer (handle octets start end writep)
+  "Read into (WRITEP false) or write all of OCTETS from START to END,
+parking while the connection is not ready. Answer what operations 4 and
+5 answer: START + count for a read (START at end of file), END for a
+write, or a negative code. Answer :BLOCKING and the next start when the
+caller must continue blocking."
+  (let ((deadline :unset) (direction (if writep 1 0)))
+    (loop
+      (let ((result (egcl-prim:socket-operation 23 handle octets start end writep)))
+        (cond ((eql result +cannot-park+) (return (values :blocking start)))
+              ((eql result +would-block+)
+               (when (eq deadline :unset)
+                 (setf deadline (%io-deadline handle (if writep 5 4))))
+               (when (and deadline (>= (%microseconds) deadline))
+                 (return +timed-out+))
+               (when (eq (%park-on handle direction deadline) :blocking)
+                 (return (values :blocking start))))
+              ;; A partial write: send the rest.
+              ((and writep (>= result 0) (< result end)) (setf start result))
+              (t (return result)))))))
+
+(defun %parked-wait (handle timeout-ms)
+  "Wait, parked, until HANDLE is readable, as operation 7 does: T, NIL
+after TIMEOUT-MS (-2 for the receive timeout, negative for none), or a
+negative code. Answer :BLOCKING when the caller cannot park."
+  (let ((deadline (cond ((eql timeout-ms -2) :unset)
+                        ((minusp timeout-ms) nil)
+                        (t (+ (%microseconds) (* 1000 timeout-ms))))))
+    (loop
+      (let ((ready (egcl-prim:socket-operation 7 handle 0)))
+        (when (or ready (eql timeout-ms 0)) (return ready)))
+      (when (eq deadline :unset) (setf deadline (%io-deadline handle 4)))
+      (when (and deadline (>= (%microseconds) deadline)) (return nil))
+      (when (eq (%park-on handle 0 deadline) :blocking) (return :blocking)))))
+
 (defun %socket-wait (handle timeout-ms)
-  ;; Wait until HANDLE is readable. While other threads run, a wait that
-  ;; can block is deferred to this thread's next park, so collections
-  ;; need not wait for it: the runtime answers -65538, the thread yields
-  ;; and asks again for the result.
+  ;; Wait until HANDLE is readable, parked on the poller. Otherwise (a
+  ;; thread alone, a target without a poller) a wait that can block is
+  ;; deferred to the thread's next park while other threads run, so
+  ;; collections need not wait for it: the runtime answers -65538, the
+  ;; thread yields and asks again for the result.
+  (let ((parked (%parked-wait handle timeout-ms)))
+    (unless (eq parked :blocking) (return-from %socket-wait parked)))
   (loop
     (let ((result (egcl-prim:socket-operation 7 handle timeout-ms)))
       (unless (eql result -65538) (return result))
       (egcl-thread:thread-yield))))
+
+(defun %receive (handle octets start end)
+  "Read into OCTETS from START up to END, waiting for at least one octet."
+  (let ((result (%transfer handle octets start end nil)))
+    (if (eq result :blocking)
+        (progn (%socket-wait handle -2)
+               (egcl-prim:socket-operation 4 handle octets start end))
+        result)))
+
+(defun %send (handle octets start end)
+  "Write all of OCTETS from START to END."
+  (multiple-value-bind (result next) (%transfer handle octets start end t)
+    (if (eq result :blocking)
+        (egcl-prim:socket-operation 5 handle octets next end)
+        result)))
+
+(defun %accept (listener waitp)
+  "The handle of the next connection on LISTENER, NIL when WAITP is false
+and none is pending, or a negative code."
+  (loop
+    (let ((handle (egcl-prim:socket-operation 2 listener nil)))
+      (cond ((or handle (not waitp)) (return handle))
+            ;; Another waiter can take the connection between readiness
+            ;; and the accept, so a blocking caller also asks without
+            ;; waiting and loops.
+            ((eq (%park-on listener 0 nil) :blocking)
+             (%socket-wait listener -2))))))
 
 (defun checked (result operation &optional stream)
   (if (and (integerp result) (minusp result))
@@ -145,9 +246,7 @@ NIL for a condition that is not a socket failure."
   (with-slots (input input-start input-end eof) stream
     (cond ((< input-start input-end) t)
           (eof nil)
-          (t (%socket-wait (live-handle stream) -2)
-             (let ((end (checked (egcl-prim:socket-operation
-                                  4 (live-handle stream) input 0 +buffer-size+)
+          (t (let ((end (checked (%receive (live-handle stream) input 0 +buffer-size+)
                                  "read" stream)))
                (setf input-start 0 input-end end)
                (if (zerop end) (progn (setf eof t) nil) t))))))
@@ -157,8 +256,7 @@ NIL for a condition that is not a socket failure."
     (when (plusp output-end)
       (let ((end output-end))
         (setf output-end 0)
-        (checked (egcl-prim:socket-operation 5 (live-handle stream) output 0 end)
-                 "write" stream)))
+        (checked (%send (live-handle stream) output 0 end) "write" stream)))
     nil))
 
 (defmethod stream-read-byte ((stream socket-stream))
@@ -396,8 +494,7 @@ NIL for a condition that is not a socket failure."
 (defun %socket-accept (listener)
   "Wait for a connection on LISTENER and return its stream."
   (check-type listener integer)
-  (%socket-wait listener -2)
-  (open-socket-stream (checked (egcl-prim:socket-operation 2 listener) "accept")))
+  (open-socket-stream (checked (%accept listener t) "accept")))
 
 (defun %socket-close (listener)
   "Close a listener handle, waking a pending accept. A stream closes with CLOSE."
@@ -532,8 +629,7 @@ IPV6-ONLY sets IPV6_V6ONLY before an IPv6 listener binds."
 NIL, answer NIL at once when no connection is pending."
   (check-type listener integer)
   (let ((class (stream-class element-type)))
-    (when wait (%socket-wait listener -2))
-    (let ((handle (checked (egcl-prim:socket-operation 2 listener (and wait t)) "accept")))
+    (let ((handle (checked (%accept listener wait) "accept")))
       (and handle (open-socket-stream handle class)))))
 
 (defun socket-close (socket)

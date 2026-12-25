@@ -259,9 +259,12 @@ published its roots. While other threads run:
   work the same way; repeating the operation after the yield returns
   the result.
 
-A fiber stays mounted on its carrier during the call, as Loom pins a
-virtual thread in native code. Socket writes, connects and subprocess
-waits still block inside helpers.
+A fiber stays mounted on its carrier during such a call, as Loom pins a
+virtual thread in native code. Socket reads, writes and accepts, UDP
+receives and reads from a child's output are the exception on Linux: a
+fiber parks on the I/O poller and its carrier runs other fibers (see
+[Fibers](sockets.md#fibers) in the sockets guide). Socket connects, name
+lookups, pipe writes and subprocess waits still block inside helpers.
 
 ### Waiting
 

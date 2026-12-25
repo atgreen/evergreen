@@ -34,12 +34,42 @@ the `EGCL-SOCKETS` home.
 | Element types | `EGCL-INTERNAL::%EXPAND-TYPE-SPEC` returns `(UNSIGNED-BYTE 8)` or `CHARACTER` for a type equivalent to one of them, such as `FLEXI-STREAMS:OCTET`. |
 | Permission | The CLI enables networking with `Window::enable_network`. An embedder that does not enable it cannot open connections, listeners or datagram sockets, or look up names. |
 
-Not supported: Unix-domain sockets, cooperative fiber waits, connect
-deadlines that span several addresses, and sandbox policy. A blocking
-call holds its thread inside a runtime helper, like a blocking file read.
-While other threads run, a read, receive or accept first waits for
-readiness in 20 ms slices, so `INTERRUPT-THREAD` wakes the waiting
-thread, runs the interrupt and then resumes the wait.
+Not supported: Unix-domain sockets, connect deadlines that span several
+addresses, and sandbox policy. A blocking call holds its thread inside a
+runtime helper, like a blocking file read. While other threads run, a
+read, receive or accept first waits for readiness in 20 ms slices, so
+`INTERRUPT-THREAD` wakes the waiting thread, runs the interrupt and then
+resumes the wait.
+
+### Fibers
+
+On Linux, a fiber that reads, writes or accepts on a TCP socket parks
+instead of blocking, so its carrier runs other fibers meanwhile. The
+design follows OpenJDK's virtual threads (`NioSocketImpl` and `Poller`):
+
+1. The fiber tries the transfer without waiting (`MSG_DONTWAIT`). The
+   socket itself stays in blocking mode, so threads that share it are
+   unaffected.
+2. If the transfer would block, the fiber registers the descriptor with
+   a poller and parks. The poller is two Rust threads, one for reads and
+   one for writes, each waiting in `epoll_wait` on one-shot
+   registrations. It never touches the Lisp heap.
+3. When the descriptor is ready, the poller wakes the fiber through its
+   carrier's queue. The fiber removes its registration and tries again.
+   A partial write keeps its place.
+
+The socket's receive and send timeouts become the park's deadline, and
+an expired one signals `IO-TIMEOUT` as it does for a thread.
+`CANCEL-FIBER` and `INTERRUPT-THREAD` wake a parked fiber. Closing a
+socket wakes the fibers waiting on it, and their operations then fail
+as for a thread. `WAIT-FOR-INPUT`, `%SOCKET-LISTENER-READY-P`,
+`UDP-RECEIVE` and reads from a child process's output pipe wait for
+readiness on the poller in the same way, then read.
+
+Connects, name lookups, writes to a child's input pipe and
+`PROCESS-WAIT` still pin the fiber's carrier while they wait
+(eg2-6zj.3, eg2-6zj.4). Other targets have no poller, so fibers there
+wait as threads do. `tests/sockets/fibers.py` checks these paths.
 
 ## EGCL-SOCKETS
 

@@ -2184,6 +2184,60 @@ pub(super) unsafe fn defer_native<T: Send + 'static>(
     None
 }
 
+/// Prepare a fiber or thread to wait for a descriptor (netpoll.rs), as
+/// OpenJDK's Poller.poll prepares a virtual thread to park: arm the
+/// deadline, then request the park at the next poll. DELAY is in
+/// microseconds; None waits until the poller, a cancellation or an
+/// interrupt wakes it. Returns the team and the caller's ID for the
+/// poller's wakeup.
+///
+/// A fiber gives its carrier back. A thread parks as a sleeping thread
+/// does, holding no lock, instead of blocking inside a socket helper,
+/// which holds the heap lock that every other thread needs. A thread
+/// running alone gets None and may block in the helper.
+///
+/// The caller registers the descriptor only after this returns. An event
+/// that arrives before the caller has parked clears the deadline, so it
+/// is runnable again at once and no wakeup is lost.
+pub(super) unsafe fn io_park(exec: &mut Execution, delay: Option<u64>) -> Option<(usize, usize)> {
+    let team = unsafe { exec.team.cast::<Team>().as_ref() }?;
+    let busy = team.busy();
+    let mut state = team.state.lock().unwrap();
+    let record = state.threads.get_mut(&exec.thread_id)?;
+    if record.carrier.is_none() && !busy {
+        return None;
+    }
+    // A sticky cancellation leaves the deadline clear, so the park
+    // returns at once and Lisp signals FIBER-CANCELLED.
+    if !record.cancelled {
+        record.wake_at = delay.map_or(u64::MAX, |d| micros().saturating_add(d).max(1));
+    }
+    drop(state);
+    exec.yield_now = true;
+    exec.poll_requested = true;
+    exec.poll = Some(super::poll);
+    Some((std::ptr::from_ref(team).addr(), exec.thread_id))
+}
+
+/// Undo `io_park` when the descriptor could not be registered: the park
+/// that follows returns at once.
+pub(super) unsafe fn io_unpark(exec: &Execution) {
+    if let Some(team) = unsafe { exec.team.cast::<Team>().as_ref() } {
+        let mut state = team.state.lock().unwrap();
+        if let Some(record) = state.threads.get_mut(&exec.thread_id) {
+            record.wake_at = 0;
+        }
+    }
+}
+
+/// Wake fiber ID of TEAM, a pointer from `io_park`, from the poller
+/// thread. The poller still holds the registration, which the fiber
+/// removes before it can finish, so the team is alive.
+pub(super) unsafe fn io_wake(team: usize, id: usize) {
+    let team = unsafe { &*(team as *const Team) };
+    team.state.lock().unwrap().wake(id);
+}
+
 /// The result of this thread's completed deferred job, if it has one of
 /// type T. Another type is left in place.
 pub(super) unsafe fn take_native_result<T: 'static>(exec: &Execution) -> Option<T> {

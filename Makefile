@@ -70,6 +70,7 @@ test-ffi: $(EGCL) ## Call C fixtures through EGCL-FFI, including embedded librar
 
 test-sockets: $(EGCL) ## Connect, listen and transfer over loopback sockets
 	python3 tests/sockets/sockets.py
+	python3 tests/sockets/fibers.py
 
 test-threads: $(EGCL) ## Run Lisp threads in parallel: GC, specials, locks, waits
 	tests/threads/run.sh

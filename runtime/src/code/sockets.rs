@@ -37,6 +37,23 @@
 //! | 18 | handle option [value]              | the option's value             |
 //! | 19 | octets                             | host name, a string            |
 //! | 20 | host octets                        | number of addresses            |
+//! | 21 | handle direction delay-us          | descriptor, after arming a park|
+//! | 22 | descriptor direction               | NIL, after the fiber resumes   |
+//! | 23 | connection octets start end write  | START + count, or WOULD-BLOCK  |
+//!
+//! Operations 21-23 make socket waits park (netpoll.rs), as OpenJDK's
+//! NioSocketImpl does for virtual threads: a fiber gives its carrier
+//! back, and a thread waits holding no lock. Operation 23 reads or
+//! writes without waiting (MSG_DONTWAIT), answering [`WOULD_BLOCK`] when
+//! the connection is not ready and START + count otherwise (START at end
+//! of file; a write may be partial). Operation 21 then registers the
+//! descriptor with the poller for DIRECTION (0 to read, 1 to write), arms
+//! the fiber's deadline (DELAY-US microseconds, or NIL for none) and
+//! requests its park at the next poll. It answers the descriptor, which
+//! the caller passes to operation 22 once it resumes, however it was
+//! woken. Both answer [`CANNOT_PARK`] for a thread running alone, a pipe
+//! (operation 23) or a target without a poller; the caller then uses the
+//! blocking operations 2, 4, 5 and 7.
 //!
 //! Operation 1 takes an optional fifth argument, IPV6_V6ONLY for the
 //! listener. Operation 2 takes an optional second argument: NIL accepts
@@ -85,6 +102,11 @@ const DEFERRED: isize = -65538;
 const NAME_TRY_AGAIN: isize = -65539;
 /// A name lookup that failed for good (EAI_FAIL).
 const NAME_NO_RECOVERY: isize = -65540;
+/// A fiber's nonblocking transfer found the connection not ready.
+const WOULD_BLOCK: isize = -65541;
+/// The caller cannot park: a thread running alone, a pipe for a
+/// nonblocking transfer, or a target without a poller.
+const CANNOT_PARK: isize = -65542;
 /// The longest a blocking wait goes without checking for interrupts.
 const INTERRUPT_SLICE_MS: i32 = 20;
 /// A handle that is closed, unknown or of the wrong kind.
@@ -764,6 +786,100 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             match result {
                 Ok(ready) => truth(exec, ready),
                 Err(code) => code,
+            }
+        }
+        (Some(21), &[handle, direction, delay]) => {
+            let Some(socket) = lookup(handle) else {
+                return CLOSED;
+            };
+            let direction = match fixnum(direction) {
+                Some(0) => super::netpoll::READ,
+                Some(1) => super::netpoll::WRITE,
+                _ => {
+                    exec.pending = exec.type_error;
+                    return 0;
+                }
+            };
+            let delay = if delay == exec.nil {
+                None
+            } else if let Some(d) = fixnum(delay).and_then(|d| u64::try_from(d).ok()) {
+                Some(d)
+            } else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            let fd = socket.fd();
+            let Some((team, id)) = (unsafe { super::team::io_park(exec, delay) }) else {
+                return (CANNOT_PARK as usize) << 1;
+            };
+            match super::netpoll::register(direction, fd, team, id, socket) {
+                Ok(()) => (fd as usize) << 1,
+                Err(errno) => {
+                    unsafe { super::team::io_unpark(exec) };
+                    if errno == 38 {
+                        (CANNOT_PARK as usize) << 1
+                    } else {
+                        ((-(errno as isize)) as usize) << 1
+                    }
+                }
+            }
+        }
+        (Some(22), &[fd, direction]) => {
+            let (Some(fd), Some(direction @ 0..=1)) = (
+                fixnum(fd).and_then(|f| i32::try_from(f).ok()),
+                fixnum(direction),
+            ) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            super::netpoll::deregister(direction as usize, fd, exec.thread_id);
+            exec.nil
+        }
+        (Some(23), &[handle, octets, start, end, write]) => {
+            let Some(socket) = lookup(handle) else {
+                return CLOSED;
+            };
+            let Socket::Connection(stream) = &*socket else {
+                // Pipes have no per-call nonblocking flag.
+                return (CANNOT_PARK as usize) << 1;
+            };
+            let (Some(start), Some(end)) = (fixnum(start), fixnum(end)) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            let Some(bytes) = heap
+                .objects
+                .octet_slice_mut(octets)
+                .and_then(|v| v.get_mut(usize::try_from(start).ok()?..usize::try_from(end).ok()?))
+            else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            let fd = stream.as_raw_fd();
+            loop {
+                // The octets stay on the Lisp heap only for this call, while
+                // the fiber runs: no buffer is exposed across a park.
+                let n = unsafe {
+                    if write == exec.nil {
+                        libc::recv(fd, bytes.as_mut_ptr().cast(), bytes.len(), libc::MSG_DONTWAIT)
+                    } else {
+                        libc::send(
+                            fd,
+                            bytes.as_ptr().cast(),
+                            bytes.len(),
+                            libc::MSG_DONTWAIT | libc::MSG_NOSIGNAL,
+                        )
+                    }
+                };
+                if n >= 0 {
+                    break (start as usize + n as usize) << 1;
+                }
+                let e = std::io::Error::last_os_error();
+                match e.kind() {
+                    ErrorKind::Interrupted => continue,
+                    ErrorKind::WouldBlock => break (WOULD_BLOCK as usize) << 1,
+                    _ => break failure(&e),
+                }
             }
         }
         (Some(op @ (8 | 9)), &[handle, octets]) => {
