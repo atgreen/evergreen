@@ -2823,6 +2823,18 @@ egcl-fiber:*pinned-blocking-action*
         assert output[-2:] == [":INLINE-TEST", "42"], output
         assert (work / "compiled.log").read_text() == "package\nconsumer\n", phase
 
+    # Age just one output. A fresh session must consult the current
+    # timestamp and rebuild only that component, without a clock sleep.
+    [consumer] = (work / ".cache").rglob("consumer.fasl")
+    os.utime(consumer, (1_600_000_000, 1_600_000_000))
+    output = run("""(asdf:load-asd (truename "egcl-asdf-probe.asd"))
+(asdf:load-system "egcl-asdf-probe")
+(uiop:symbol-call :egcl-asdf-probe :answer)
+""")
+    assert output[-1] == "42", output
+    assert (work / "compiled.log").read_text() == "package\nconsumer\nconsumer\n"
+    assert consumer.stat().st_mtime > 1_600_000_000
+
     # Let ASDF traverse the default tree in a fresh image. Include a
     # symlink cycle and a literal wildcard character in a directory name.
     system = work / "common-lisp" / "probe[1]" / "src"

@@ -18,3 +18,8 @@
 (write-to-string (make-pathname :name "a" :type "txt") :readably t)
 (write-to-string (make-pathname :directory '(:absolute "tmp") :name "a") :readably t)
 (write-to-string (make-pathname :name "a" :type "b") :readably t :escape nil)
+(pathname-directory "/a/b/../c.txt")
+(let* ((p (pathname "/alpha/beta/a.lisp")) (q (make-pathname :defaults p :type "fasl")))
+  (list (namestring p) (namestring q) (pathname-directory p) (pathname-directory q)))
+(let* ((p (make-pathname :directory '(:absolute "dir[1]") :name "a*?" :type "txt")) (q (pathname (namestring p))))
+  (list (wild-pathname-p q) (pathname-directory q) (pathname-name q) (pathname-type q)))

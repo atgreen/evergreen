@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory() as directory:
     special = subdir / "λ*?[\\end.txt"
     special.write_text("literal wildcard characters")
     (subdir / "special").symlink_to(special.name)
-    actual.write_text("""
+    actual.write_text(f"""
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defun paths ()
     (list (and *compile-file-pathname* (namestring *compile-file-pathname*))
@@ -36,6 +36,11 @@ with tempfile.TemporaryDirectory() as directory:
         (setf (char copy 0) #\\X)
         (assert (not (string= copy (namestring plain))))
         (assert (probe-file plain))
+        (assert (= (file-write-date (namestring plain)) 3908988800))
+        (assert (= (file-write-date "{subdir}/alias") 3908988800))
+        (assert (= (file-write-date quoted) (file-write-date (namestring quoted))))
+        (assert (handler-case (file-write-date "{subdir}/*.lisp")
+                  (file-error () t)))
         (assert (not (wild-pathname-p quoted)))
         (assert (string= (namestring quoted) (namestring (truename (namestring quoted))))))
       (list (namestring *default-pathname-defaults*)
@@ -49,7 +54,16 @@ with tempfile.TemporaryDirectory() as directory:
 (defmacro compiled () (list 'quote (paths)))
 (defmacro compiled-paths () (list 'quote (resolved)))
 (defparameter *loaded* (with-standard-io-syntax (paths)))
-(defun main (n) (values (compiled) *loaded* (paths) n (compiled-paths) (resolved)))
+(defun main (n)
+  (let* ((s (copy-seq "/alpha/beta/a.lisp")) (p (pathname s))
+         (q (make-pathname :defaults p :type "fasl")) (d (pathname-directory q)))
+    (setf (char s 2) #\\X (second d) "changed")
+    (assert (equal (pathname-directory p) '(:absolute "alpha" "beta")))
+    (assert (equal (pathname-directory q) (pathname-directory p)))
+    (assert (string= (namestring q) "/alpha/beta/a.fasl")))
+  (assert (handler-case (file-write-date "{subdir}/missing")
+            (file-error (c) (pathnamep (file-error-pathname c)))))
+  (values (compiled) *loaded* (paths) n (compiled-paths) (resolved)))
 """)
     os.utime(actual, (1700000000, 1700000000))
     expected = (f'("{alias}" "{actual}" NIL NIL)\n'
