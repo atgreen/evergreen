@@ -2112,6 +2112,23 @@ unsafe fn parallel_poll_once(exec: &mut Execution, team: &Team, fp: usize, pc: u
             if team.installs_ready.load(Ordering::Acquire) && unsafe { team.install_entries(exec) } {
                 continue;
             }
+            // A fiber arms every poll to notice the end of its slice, so
+            // most of its polls need no service here. Skip the heap lock for
+            // them: four carriers took it millions of times a second, and
+            // waited on each other for most of that. The shared object
+            // budget is seen at this execution's next locked poll or buffer
+            // refill, and a thread that exhausts it arms its own poll.
+            let forced = unsafe { exec.context.cast::<PollContext>().as_ref() }
+                .is_some_and(|ctx| ctx.force);
+            if !exec.fiber.is_null()
+                && !forced
+                && !exec.requested_gc
+                && exec.cons_next < exec.cons_end
+                && !unsafe { exec.local_objects.cast::<crate::heap::objects::LocalObjects>().as_ref() }
+                    .is_some_and(|l| l.due())
+            {
+                break;
+            }
             let needed = {
                 let _heap = team.lock_heap();
                 let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
