@@ -24,8 +24,7 @@ CHECKS = r"""
      (format t "~:[FAIL~;ok~] ~S~%" (funcall ,test value) ',form)
      (unless (funcall ,test value) (format t "  got ~S~%" value))))
 
-;; Fresh jitter each run. MAKE-RANDOM-STATE T fails on Windows (eg2-vj6l).
-(defvar *random* #-windows (make-random-state t) #+windows (make-random-state))
+(defvar *random* (make-random-state t))
 (defun jitter (ms) (egcl-fiber:fiber-sleep (/ (random ms *random*) 1000.0)))
 (defun listener () (egcl-sockets:socket-listen "127.0.0.1" 0 :backlog 128))
 (defun port (l) (nth-value 1 (egcl-sockets:socket-local-name l)))
