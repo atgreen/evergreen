@@ -312,7 +312,7 @@
                         (dominant-profile-p (aref envelope 4) (aref envelope 5)))))
       (let* ((child (aref envelope 1))
              (nested (vectorp (aref child 0)))
-             (data (decode-metadata world (if nested (aref child 0) child)))
+             (data (decode-helper-input world (if nested (aref child 0) child)))
              (raw (unpack-fasl-body 'callee (vector nil (car data))))
              (definition (aref envelope 3)))
         (cond (generic
@@ -329,7 +329,7 @@
                (live-pair-candidate core site raw))
               ((null (second data))
                (let ((edge (when nested
-                             (let* ((fields (car (decode-metadata world (aref child 1))))
+                             (let* ((fields (car (decode-helper-input world (aref child 1))))
                                     (leaf (unpack-fasl-body 'leaf (vector nil fields))))
                                (vector nil (aref child 5) (aref child 4) (aref child 2)
                                        (aref child 3) leaf)))))
@@ -676,7 +676,7 @@
                         (return-from compile-helper-t2 nil)
                         (session-world (resident-session))))
              (live (vectorp (aref bytes 0)))
-             (input (decode-metadata world (if live (aref bytes 0) bytes)))
+             (input (decode-helper-input world (if live (aref bytes 0) bytes)))
              (fields (car input)) (readers (cddr input))
              (original (unpack-fasl-body 'helper (vector nil fields)))
              (generic (eq (second input) :generic))
