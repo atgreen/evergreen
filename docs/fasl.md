@@ -281,9 +281,8 @@ Every instruction still checks its own arity, frame bounds and operands.
 Preflight leaves a separate symbol slot empty. During execution the
 resident loader can reuse a keyword resolved by an earlier action in
 the same file while the registry still has its original keyword
-bindings. A package edit invalidates the shortcut. Ordinary interned
-names always resolve in their own action. Both slots expire with the
-file's load actions.
+bindings. A package edit invalidates the shortcut. Both slots expire
+with the file's load actions.
 Independent operands are checked in place. The shared operand decoder
 checks packet combinations and overlapping destinations in validation
 mode. A temporary argument list grows to the largest arity in one
@@ -440,7 +439,13 @@ decoded Latin-1 name. The node then holds the uninterned symbol
 directly. It is neither a dictionary entry nor an import key, and
 requires no package access. Wide names still use the symbol descriptor.
 Standalone structure sections have no dictionary and reject tag 18.
-Each load action resolves the spelling anew, even for a cached opcode.
+Each load action resolves names against the current package bindings.
+After preflight the resident loader can store an ordinary symbol in
+place of its dictionary spelling. Its name survives even if a later
+action detaches it. Reuse requires a nonempty home that is still the
+package registered for the original designator. Otherwise LOAD resolves
+the symbol name again, including imported and inherited names. NIL is
+a resolved symbol too.
 
 LOAD checks the envelope, checksum, graph edges, packed instruction
 boundaries, operand contracts and native objects before running the

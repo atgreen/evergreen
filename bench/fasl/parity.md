@@ -1087,3 +1087,117 @@ large total: 4.8973 [4.7467, 5.0641] regression
 cl-ppcre load: 0.9144 [0.9016, 0.9504] pass
 cl-ppcre total: 0.8633 [0.8518, 0.8963] pass
 ```
+
+## Resident dictionary symbols (eg2-jqj4)
+
+After preflight an ordinary symbol descriptor can keep the symbol
+itself and check its current home against the package registered for the
+original name. With N generated definitions, the loader encounters 4N+5
+ordinary symbol references. Each function repeats NIL and %ADD-ERROR
+and the last action repeats its name. The native phase timer includes
+both the identity checks and their fallbacks.
+
+[Default build pairs](rwf-jqj4-direct.csv) and
+[optimized release pairs](rwf-jqj4-pairs.csv) compare 3341ef54 with
+this change over 21 and 31 randomized pairs per fixture respectively
+on CPU 3. Times are medians in milliseconds. Ratios are paired medians
+with 95% bootstrap intervals (10,000 resamples, seed 2026).
+
+| Default build | LOAD | Ratio | Through first result | Ratio |
+|---|---:|---:|---:|---:|
+| 128 | 4.531 → 4.473 | 0.986 [0.982, 1.000] | 4.543 → 4.485 | 0.986 [0.980, 1.000] |
+| 4096 | 109.165 → 108.584 | 0.991 [0.988, 0.997] | 109.186 → 108.607 | 0.991 [0.988, 0.997] |
+
+| Optimized release | LOAD | Ratio | Through first result | Ratio |
+|---|---:|---:|---:|---:|
+| 1 | 0.503 → 0.501 | 0.974 [0.960, 1.024] | 0.511 → 0.510 | 0.973 [0.961, 1.024] |
+| 128 | 3.999 → 3.952 | 0.986 [0.966, 1.001] | 4.015 → 3.961 | 0.986 [0.966, 1.001] |
+| 4096 | 97.340 → 95.713 | 0.982 [0.975, 0.987] | 97.358 → 95.731 | 0.982 [0.975, 0.987] |
+| cl-ppcre | 135.614 → 135.169 | 0.997 [0.996, 1.002] | 135.740 → 135.278 | 0.997 [0.996, 1.002] |
+
+Release SHA-256 `a02fa125c20d113244212fb215ff6ed8174eebe8ae1f467926aacfa1f2d22c9d`.
+Default SHA-256 `caef6b7af891e3a5f67fac3d48846b19db93d0446ed72e115fd8d12de8dc2599`.
+
+## Resident dictionary symbols against SBCL, optimized release
+
+[Raw samples](rwf-jqj4-rel-gate.csv). Times in milliseconds. LOAD and total show median / p95 (nearest rank). Other columns show medians.
+
+| Workload | Engine | Bytes | LOAD | First call | Total | Startup | Traversal |
+|---|---|---:|---:|---:|---:|---:|---:|
+| tiny | SBCL | 1303 | 0.6284 / 0.6750 | 0.0095 | 0.6386 / 0.6854 | 19.3270 | 0.0125 |
+| tiny | EGCL | 2132 | 0.4970 / 0.5570 | 0.0090 | 0.5060 / 0.5660 | 229.3939 | 1.4460 |
+| medium | SBCL | 38784 | 1.1948 / 1.2442 | 0.0098 | 1.2050 / 1.2535 | 19.3172 | 0.0161 |
+| medium | EGCL | 103626 | 3.9410 / 4.1440 | 0.0100 | 3.9510 / 4.1550 | 229.8501 | 1.5500 |
+| large | SBCL | 1243902 | 19.0099 / 19.2993 | 0.0146 | 19.0258 / 19.3138 | 19.4321 | 0.3018 |
+| large | EGCL | 3302819 | 95.7180 / 96.3030 | 0.0180 | 95.7370 / 96.3210 | 229.8379 | 5.8500 |
+| cl-ppcre | SBCL | 851069 | 161.0585 / 162.2203 | 10.2327 | 171.3121 / 172.6114 | 20.7763 | 0.0729 |
+| cl-ppcre | EGCL | 3107608 | 136.1340 / 137.6540 | 0.1090 | 136.2430 / 137.8070 | 251.4865 | 2.3450 |
+
+Paired EGCL/SBCL median ratios and 95% bootstrap intervals
+
+```text
+tiny load: 0.7972 [0.7723, 0.8335] pass
+tiny total: 0.7993 [0.7741, 0.8336] pass
+medium load: 3.3235 [3.2782, 3.4077] regression
+medium total: 3.3032 [3.2601, 3.3831] regression
+large load: 5.0238 [4.9605, 5.0556] regression
+large total: 5.0207 [4.9579, 5.0522] regression
+cl-ppcre load: 0.8467 [0.8406, 0.8497] pass
+cl-ppcre total: 0.7966 [0.7907, 0.7993] pass
+```
+
+## Resident dictionary symbols against SBCL, default build
+
+[Raw samples](rwf-jqj4-default-gate.csv). Times in milliseconds. LOAD and total show median / p95 (nearest rank). Other columns show medians.
+
+| Workload | Engine | Bytes | LOAD | First call | Total | Startup | Traversal |
+|---|---|---:|---:|---:|---:|---:|---:|
+| tiny | SBCL | 1303 | 0.6421 / 0.7343 | 0.0098 | 0.6509 / 0.7449 | 19.3893 | 0.0134 |
+| tiny | EGCL | 2132 | 0.6070 / 0.6980 | 0.0110 | 0.6180 / 0.7100 | 242.0730 | 1.8440 |
+| medium | SBCL | 38784 | 1.2485 / 1.3147 | 0.0107 | 1.2591 / 1.3269 | 19.7272 | 0.0181 |
+| medium | EGCL | 103626 | 4.5800 / 4.7840 | 0.0130 | 4.5930 / 4.7980 | 243.8236 | 1.9720 |
+| large | SBCL | 1243902 | 19.2288 / 19.4211 | 0.0167 | 19.2447 / 19.4393 | 19.6143 | 0.3404 |
+| large | EGCL | 3302819 | 109.8500 / 113.0050 | 0.0240 | 109.8760 / 113.0310 | 242.2612 | 6.9820 |
+| cl-ppcre | SBCL | 851069 | 162.1534 / 163.4715 | 10.4221 | 172.4057 / 173.8619 | 21.0541 | 0.0758 |
+| cl-ppcre | EGCL | 3107608 | 165.8550 / 168.0510 | 0.1440 | 165.9990 / 168.2020 | 269.7072 | 2.8990 |
+
+Paired EGCL/SBCL median ratios and 95% bootstrap intervals
+
+```text
+tiny load: 0.9345 [0.9240, 0.9973] pass
+tiny total: 0.9358 [0.9270, 0.9999] pass
+medium load: 3.6616 [3.6107, 3.7796] regression
+medium total: 3.6424 [3.5874, 3.7567] regression
+large load: 5.6971 [5.6587, 5.7448] regression
+large total: 5.6940 [5.6549, 5.7416] regression
+cl-ppcre load: 1.0219 [1.0183, 1.0239] regression
+cl-ppcre total: 0.9612 [0.9578, 0.9624] pass
+```
+
+## Resident dictionary symbols with nonresident files on the shared host (diagnostic only)
+
+[Raw samples](rwf-jqj4-cold.csv). Times in milliseconds. LOAD and total show median / p95 (nearest rank). Other columns show medians.
+
+| Workload | Engine | Bytes | LOAD | First call | Total | Startup | Traversal |
+|---|---|---:|---:|---:|---:|---:|---:|
+| tiny | SBCL | 1303 | 0.6522 / 0.7380 | 0.0099 | 0.6627 / 0.7485 | 19.5177 | 0.0129 |
+| tiny | EGCL | 2132 | 0.6110 / 0.7070 | 0.0100 | 0.6200 / 0.7180 | 231.3393 | 1.5960 |
+| medium | SBCL | 38784 | 2.5553 / 2.9288 | 0.0102 | 2.5663 / 2.9387 | 19.6212 | 0.0164 |
+| medium | EGCL | 103626 | 5.2040 / 14.2340 | 0.0100 | 5.2140 / 14.2450 | 232.0515 | 1.7020 |
+| large | SBCL | 1243902 | 20.3855 / 29.5961 | 0.0146 | 20.3973 / 29.6101 | 19.5610 | 0.3069 |
+| large | EGCL | 3302819 | 98.5600 / 105.9790 | 0.0190 | 98.5790 / 105.9970 | 231.0690 | 5.8970 |
+| cl-ppcre | SBCL | 851069 | 170.8876 / 179.9678 | 10.1790 | 181.1848 / 190.1232 | 21.0221 | 0.0731 |
+| cl-ppcre | EGCL | 3107608 | 155.5320 / 163.0540 | 0.1060 | 155.6360 / 163.8030 | 251.9825 | 2.3690 |
+
+Paired EGCL/SBCL median ratios and 95% bootstrap intervals
+
+```text
+tiny load: 0.9312 [0.9138, 0.9728] pass
+tiny total: 0.9313 [0.9145, 0.9735] pass
+medium load: 2.6868 [2.0256, 4.8057] regression
+medium total: 2.6755 [2.0218, 4.7929] regression
+large load: 4.9010 [4.7374, 4.9695] regression
+large total: 4.8988 [4.7352, 4.9669] regression
+cl-ppcre load: 0.9053 [0.8935, 0.9302] pass
+cl-ppcre total: 0.8572 [0.8448, 0.8774] pass
+```

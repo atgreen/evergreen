@@ -254,8 +254,8 @@ fresh pairs and vectors. Otherwise CONSUME transfers the edge shells too."
     ;; Only the last kind carries unresolved edges. Octets keep their tag
     ;; for packed Core validation. The encoder still uses tagged records.
     ;; Integers are already final. Each pair or vector is its own shell
-    ;; with indices in its fields until the final pass. Never overwrite
-    ;; a symbol description shared with another action.
+    ;; with indices in its fields until the final pass. Shared symbol
+    ;; descriptions must remain resolvable after package edits.
     (dotimes (i (length objects))
       (let ((node (aref objects i)))
         (cond
@@ -282,7 +282,28 @@ fresh pairs and vectors. Otherwise CONSUME transfers the edge shells too."
                           (or (cdr b) (setf (cdr b) (materialize-keyword w a)))
                           (materialize-keyword w a))
                       #-egcl (materialize-keyword w a))
-                     (:symbol (if a (target-symbol w a b :literal) (make-symbol b)))
+                     (:symbol
+                      (cond
+                        ((null a) (make-symbol b))
+                        #+egcl
+                        ((symbolp b)
+                         ;; A resident action resolved this dictionary entry.
+                         ;; Reuse only while the symbol is still present by
+                         ;; virtue of its home in the very same package
+                         ;; TARGET-SYMBOL would search. An inherited symbol,
+                         ;; import or detached name requires full lookup.
+                         (let ((home (symbol-package b)))
+                           (if (and home (eq home (gethash a (world-packages w))))
+                               b
+                               (target-symbol w a (symbol-name b) :literal))))
+                        (t
+                         (let ((symbol (target-symbol w a b :literal)))
+                           #+egcl
+                           (when (and consume (world-resident w))
+                             ;; The symbol itself preserves the spelling,
+                             ;; including when the resolved symbol is NIL.
+                             (setf (third node) symbol))
+                           symbol))))
                      (:package (lookup-package w a))
                      (:cons (cons a b))
                      (:vector (if consume a (copy-seq a)))
