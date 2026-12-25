@@ -357,7 +357,7 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         }
         // Preserve the invoking CLI's argv during host macro expansion.
         program.extend_from_slice(b"(defparameter egcl.xc::*target-argv* '(");
-        for arg in env::args() {
+        for arg in arguments() {
             let escaped = arg.replace('\\', "\\\\").replace('"', "\\\"");
             writeln!(program, "\"{escaped}\"").unwrap();
         }
@@ -850,7 +850,7 @@ fn decode_arm64(words: &[String]) -> Result<Vec<String>, String> {
 }
 
 // The listing CL:DISASSEMBLE also prints (egcl_runtime::code::listing).
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", any(target_os = "linux", windows)))]
 fn disassemble(
     w: &Window,
     id: usize,
@@ -862,6 +862,18 @@ fn disassemble(
     let meta = w.metadata(id).ok_or("missing installed metadata")?;
     let text = egcl_runtime::code::listing::x86_64(bytes, meta, name, tier);
     output.write_all(text.as_bytes()).map_err(|e| e.to_string())
+}
+
+// Android has no x86-64 disassembler (iced-x86 is a Linux and Windows dependency).
+#[cfg(all(target_arch = "x86_64", not(any(target_os = "linux", windows))))]
+fn disassemble(
+    _w: &Window,
+    _id: usize,
+    _name: &str,
+    _tier: &str,
+    _output: impl std::io::Write,
+) -> Result<(), String> {
+    Err("--disassemble is not available on this target".into())
 }
 
 #[path = "application.rs"]
@@ -1612,6 +1624,11 @@ fn run_cold(w: &Window, result: &[usize], operands: &[String], trace: bool) -> R
 #[path = "repl.rs"]
 mod repl;
 
+/// The command line as strings, from the embedder when there is one.
+fn arguments() -> Vec<String> {
+    egcl_runtime::arguments().into_iter().map(|a| a.to_string_lossy().into_owned()).collect()
+}
+
 #[cfg(windows)]
 use egcl_runtime::code::process_cpu_ns;
 #[cfg(unix)]
@@ -1630,7 +1647,7 @@ fn process_cpu_ns() -> u64 {
 /// existing path, including --tier T1 --eval and the bootstrap binary.
 fn without_startup_options(bundled: bool) -> Result<Vec<String>, String> {
     let mut rest = Vec::new();
-    let mut args = env::args().skip(1);
+    let mut args = arguments().into_iter().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             // Application arguments follow -- unchanged.
@@ -1666,8 +1683,8 @@ pub(super) fn run() -> Completion {
     {
         return application::start(runtime, offset, true);
     }
-    let mut args = env::args().skip(1);
-    if env::args().nth(1).as_deref() == Some("--image") {
+    let mut args = arguments().into_iter().skip(1);
+    if arguments().get(1).map(String::as_str) == Some("--image") {
         let path = args.nth(1).ok_or("missing application image")?;
         return application::start(
             std::fs::File::open(path).map_err(|e| e.to_string())?,
