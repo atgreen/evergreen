@@ -3095,6 +3095,32 @@ slots. Assign each ID before following any edge, including backedges."
                    (error "Unknown seed callee ~S in ~S (operator ~S, argument ~S)"
                           (head (call-name s x)) (head (if (consp name) (second name) name))
                           (head x) (head (second x)))))
+               ;; File imports supply a guarded binary leaf. Evaluate the
+               ;; arguments once, before observing the current definition.
+               (when (and file-body helper-slot (session-inline-imports s) (= (length actuals) 2))
+                 (let* ((callee (call-name s x))
+                        (base (if (consp callee) (second callee) callee))
+                        (package (symbol-package base))
+                        (entry (and package
+                                    (not (member callee (environment-notinline env) :test #'equal))
+                                    (gethash (list (package-name package) (symbol-name base)
+                                                   (consp callee))
+                                             (session-inline-imports s)))))
+                   (when (member (first entry) '(:add :sub))
+                     (let* ((args (inputs actuals vars))
+                            (guard (funcall helper-slot (list* :inline callee entry)))
+                            (hit (gensym)) (done (gensym))
+                            (result next))
+                       (incf next)
+                       (emit :branch-eq (new :function (cdr slot)) (new :function guard) hit)
+                       (if save (apply #'emit :save-call nil (cdr slot) args)
+                           (apply #'emit :call result (cdr slot) args))
+                       (emit :jump done)
+                       (emit :label hit)
+                       (let ((value (apply #'checked-access (first entry) args)))
+                         (if save (emit :save-values value) (emit :copy result value)))
+                       (emit :label done)
+                       (return-from named-call result)))))
                ;; Resolve the four standard function designators without
                ;; constructing a host function or modifying the source form.
                (when (eq (call-name s x) (standard-name s "MAKE-HASH-TABLE"))

@@ -47,8 +47,9 @@ measure("checksum", "(= digest (fasl-checksum data))")
 measure("write_checksum", "(fasl-word header (fasl-checksum data))")
 measure("section", "(cons at end)")
 measure("decode", "(decode-metadata nil data (car metadata) (cdr metadata) high symbols)")
-measure("actions", "(apply-fasl-action s (materialize-literal w (car action) t) (cdr action) data)")
-measure("materialize", "(materialize-literal w (car action) t)")
+measure("actions", """(apply-fasl-action s (materialize-literal w (first action) t)
+                                  (second action) data (third action))""")
+measure("materialize", "(materialize-literal w (first action) t)")
 if "--literals" in sys.argv:
     # One timer per graph for the final pass. Only interned symbols
     # get individual timers during the initial construction pass.
@@ -201,7 +202,8 @@ if "--actions" in sys.argv[2:]:
     # Only time the final dispatch, after all native bodies are installed.
     # APPLY-FASL-ACTION's caller discards the result.
     kinds = ("package declaim select execute condition generic method constant "
-             "special function modify place macro compiler-macro type").split()
+             "special function modify place macro compiler-macro type layout "
+             "constant-init reader-method short-defsetf declaration long-defsetf inline-function").split()
     cases = []
     for kind in kinds:
         cases.append(f"(:{kind} {len(phases)})")
@@ -219,7 +221,7 @@ if "--actions" in sys.argv[2:]:
             f"(cond {' '.join(choices)} (t {default}))))")
     src_text = (lab / "compiler/bootstrap/fasl.lisp").read_text()
     start = src_text.index("(ecase kind", src_text.index("(defun apply-fasl-effect"))
-    dispatch = src_text[start:src_text.index("(defun load-native-file", start)].rstrip()[:-2]
+    dispatch = src_text[start:src_text.index("(defun fasl-name-key", start)].rstrip()[:-2]
     assert dispatch.count("(") == dispatch.count(")")
     change(lab / "compiler/bootstrap/fasl.lisp", dispatch,
            f"(progn (egcl-prim:install-code 0 (ecase kind {' '.join(cases)})) "

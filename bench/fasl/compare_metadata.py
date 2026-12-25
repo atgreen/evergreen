@@ -52,6 +52,8 @@ def actions(data):
             pos += 4 + unpack_from("<I", data, pos)[0]
         assert pos <= len(data)
         yield graph[:8] + b"".join(widen(*r, symbols) for r in records(graph)), data[start:pos]
+        if count and data[4] >= 5:
+            pos += 4
 
 
 def cache(root):

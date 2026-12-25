@@ -14,11 +14,12 @@ import zlib
 from babel import trial
 
 
-def expand_records(payload):
+def expand_records(payload, version=4):
     """Reconstruct a wide EGF payload, including every section length."""
     out = bytearray()
     pos = 0
     while pos < len(payload):
+        start = len(out)
         size, = unpack_from("<I", payload, pos)
         end = pos + 8 + size
         count, = unpack_from("<I", payload, end - 4)
@@ -48,6 +49,9 @@ def expand_records(payload):
                 obj = wide
             out.extend(pack("<I", len(obj)))
             out.extend(obj)
+        if count and version >= 5:
+            pos += 4
+            out.extend(pack("<I", zlib.adler32(out[start:])))
     return out
 
 
@@ -62,7 +66,7 @@ def build(binary, home, expand=False):
         # Each image carries its own compiler fingerprint at bytes 12..43.
         fingerprint = data[12:44].decode("ascii")
         key = str(path.relative_to(home)).replace(fingerprint, "<build>", 1)
-        files[key] = data[:12] + (expand_records(data[52:]) if expand else data[44:])
+        files[key] = data[:12] + (expand_records(data[52:], data[4]) if expand else data[44:])
     if len(files) != 51:
         raise ValueError(f"Expected 51 Babel files, got {len(files)}")
     return times, files
