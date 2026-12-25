@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 /// What `embed` needs from an ELF shared object.
+#[cfg(any(not(target_os = "macos"), test))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ElfDynamic {
     pub class: u8,
@@ -10,18 +11,27 @@ pub(crate) struct ElfDynamic {
     pub needed: Vec<String>,
 }
 
+#[cfg(any(not(target_os = "macos"), test))]
 const ET_DYN: u16 = 3;
+#[cfg(any(not(target_os = "macos"), test))]
 const PT_LOAD: u32 = 1;
+#[cfg(any(not(target_os = "macos"), test))]
 const PT_DYNAMIC: u32 = 2;
+#[cfg(any(not(target_os = "macos"), test))]
 const DT_NULL: u64 = 0;
+#[cfg(any(not(target_os = "macos"), test))]
 const DT_NEEDED: u64 = 1;
+#[cfg(any(not(target_os = "macos"), test))]
 const DT_STRTAB: u64 = 5;
+#[cfg(any(not(target_os = "macos"), test))]
 const DT_STRSZ: u64 = 10;
+#[cfg(any(not(target_os = "macos"), test))]
 const DT_SONAME: u64 = 14;
 
 /// Read the identity and dynamic dependencies of an ELF shared object, of
 /// either class and byte order. Everything is bounds-checked: the bytes come
 /// from an arbitrary file.
+#[cfg(any(not(target_os = "macos"), test))]
 pub(crate) fn parse_elf_dynamic(bytes: &[u8]) -> Result<ElfDynamic, String> {
     if bytes.len() < 52 || &bytes[..4] != b"\x7fELF" {
         return Err("not an ELF file".into());
@@ -166,25 +176,88 @@ pub(crate) fn parse_elf_dynamic(bytes: &[u8]) -> Result<ElfDynamic, String> {
     })
 }
 
+#[cfg(any(target_os = "macos", test))]
+const MH_MAGIC_64: u32 = 0xfeed_facf;
+#[cfg(any(target_os = "macos", test))]
+const CPU_TYPE_ARM64: u32 = 0x0100_000c;
+#[cfg(any(target_os = "macos", test))]
+const MH_DYLIB: u32 = 6;
+#[cfg(any(target_os = "macos", test))]
+const MH_BUNDLE: u32 = 8;
+#[cfg(any(target_os = "macos", test))]
+const LC_LOAD_DYLIB: u32 = 0xc;
+#[cfg(any(target_os = "macos", test))]
+const LC_ID_DYLIB: u32 = 0xd;
+#[cfg(any(target_os = "macos", test))]
+const LC_LOAD_WEAK_DYLIB: u32 = 0x8000_0018;
+#[cfg(any(target_os = "macos", test))]
+const LC_REEXPORT_DYLIB: u32 = 0x8000_001f;
+#[cfg(any(target_os = "macos", test))]
+const LC_LOAD_UPWARD_DYLIB: u32 = 0x8000_0023;
+
+/// The install name and dependencies of a thin little-endian 64-bit
+/// Mach-O dylib or bundle, and its CPU type.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn parse_macho_dylib(bytes: &[u8]) -> Result<(u32, Option<String>, Vec<String>), String> {
+    let at = |offset: usize| -> Result<u32, String> {
+        bytes
+            .get(offset..offset + 4)
+            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+            .ok_or_else(|| "truncated Mach-O file".to_owned())
+    };
+    match at(0)? {
+        MH_MAGIC_64 => {}
+        0xcafe_babe | 0xbeba_feca => {
+            return Err("universal Mach-O files are not supported; extract one with lipo -thin".into());
+        }
+        _ => return Err("not a Mach-O file".into()),
+    }
+    let (cpu, kind, count) = (at(4)?, at(12)?, at(16)? as usize);
+    if kind != MH_DYLIB && kind != MH_BUNDLE {
+        return Err("not a dynamic library (Mach-O type is not MH_DYLIB or MH_BUNDLE)".into());
+    }
+    let (mut id, mut needed, mut command) = (None, Vec::new(), 32usize);
+    for _ in 0..count {
+        let (kind, size) = (at(command)?, at(command + 4)? as usize);
+        let end = command.checked_add(size).filter(|&e| size >= 8 && e <= bytes.len());
+        let end = end.ok_or("Mach-O load command outside file")?;
+        if matches!(kind, LC_ID_DYLIB | LC_LOAD_DYLIB | LC_LOAD_WEAK_DYLIB | LC_REEXPORT_DYLIB | LC_LOAD_UPWARD_DYLIB) {
+            let start = command + at(command + 8)? as usize;
+            let field = bytes.get(start..end).ok_or("Mach-O dylib name outside its command")?;
+            let length = field.iter().position(|&b| b == 0).unwrap_or(field.len());
+            let name = String::from_utf8(field[..length].to_vec()).map_err(|_| "Mach-O name is not UTF-8")?;
+            if kind == LC_ID_DYLIB {
+                id = Some(name);
+            } else {
+                needed.push(name);
+            }
+        }
+        command = end;
+    }
+    Ok((cpu, id, needed))
+}
+
 use std::{
     cell::RefCell,
     collections::HashMap,
     ffi::{CStr, CString, c_char, c_void},
     fs::File,
     io::{Read, Seek, Write},
-    os::fd::{AsRawFd, FromRawFd},
     sync::atomic::{AtomicBool, Ordering},
 };
 
 unsafe extern "C" {
     #[cfg(not(target_os = "macos"))]
     fn memfd_create(name: *const c_char, flags: u32) -> i32;
+    #[cfg(not(target_os = "macos"))]
     fn fcntl(fd: i32, command: i32, ...) -> i32;
     fn dlopen(path: *const c_char, flags: i32) -> *mut c_void;
     fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
     fn dlerror() -> *const c_char;
     fn dlclose(handle: *mut c_void) -> i32;
 }
+const RTLD_NOW: i32 = libc::RTLD_NOW;
+const RTLD_NOLOAD: i32 = libc::RTLD_NOLOAD;
 pub(super) static STARTED: AtomicBool = AtomicBool::new(false);
 struct Library {
     file: File,
@@ -192,7 +265,23 @@ struct Library {
 }
 thread_local! {static LIBRARIES:RefCell<HashMap<String,Library>>=RefCell::default();}
 
-fn checked(bytes: &[u8]) -> Result<ElfDynamic, String> {
+/// A library's own name and the names it needs.
+struct Linkage {
+    soname: Option<String>,
+    needed: Vec<String>,
+}
+
+#[cfg(target_os = "macos")]
+fn checked(bytes: &[u8]) -> Result<Linkage, String> {
+    let (cpu, soname, needed) = parse_macho_dylib(bytes)?;
+    if cpu != CPU_TYPE_ARM64 {
+        return Err("Mach-O architecture does not match this runtime".into());
+    }
+    Ok(Linkage { soname, needed })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn checked(bytes: &[u8]) -> Result<Linkage, String> {
     let elf = parse_elf_dynamic(bytes)?;
     let machine = if cfg!(target_arch = "x86_64") {
         62
@@ -209,7 +298,10 @@ fn checked(bytes: &[u8]) -> Result<ElfDynamic, String> {
     {
         return Err("ELF architecture does not match this runtime".into());
     }
-    Ok(elf)
+    Ok(Linkage {
+        soname: elf.soname,
+        needed: elf.needed,
+    })
 }
 
 pub(super) fn describe(bytes: &[u8]) -> Result<String, String> {
@@ -229,15 +321,64 @@ fn error() -> String {
     }
 }
 
-/// Darwin has no memfd, and the libraries are ELF.
-#[cfg(target_os = "macos")]
-pub(super) fn load(_name: &str, _bytes: &[u8]) -> Result<(), String> {
-    Err("Embedded libraries are not supported on macOS".into())
+/// A file holding BYTES that dlopen can open by the returned path, and
+/// a path to remove once it has. Keep the file open for the lifetime of
+/// the library: glibc caches by /proc path, and a reload compares it.
+#[cfg(not(target_os = "macos"))]
+fn materialize(label: &CStr, bytes: &[u8]) -> Result<(File, CString, Option<std::path::PathBuf>), String> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    // MFD_CLOEXEC | MFD_ALLOW_SEALING.
+    let fd = unsafe { memfd_create(label.as_ptr(), 3) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    let mut file = unsafe { File::from_raw_fd(fd) };
+    file.write_all(bytes).map_err(|e| e.to_string())?;
+    // F_ADD_SEALS: seal, shrink, grow, write.
+    if unsafe { fcntl(file.as_raw_fd(), 1033, 15i32) } < 0 {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    Ok((file, CString::new(format!("/proc/self/fd/{fd}")).unwrap(), None))
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Darwin has no memfd. Write the library to a private directory, named
+/// by the last part of its name, and remove it once dyld has mapped it:
+/// a later library that needs it finds the loaded image by install name.
+#[cfg(target_os = "macos")]
+fn materialize(label: &CStr, bytes: &[u8]) -> Result<(File, CString, Option<std::path::PathBuf>), String> {
+    use std::os::unix::{
+        ffi::{OsStrExt, OsStringExt},
+        fs::OpenOptionsExt,
+    };
+    let base = std::env::var_os("TMPDIR").unwrap_or_else(|| "/tmp".into());
+    let mut template = std::path::Path::new(&base).join("egcl-library.XXXXXXXX").into_os_string().into_vec();
+    template.push(0);
+    if unsafe { libc::mkdtemp(template.as_mut_ptr().cast()) }.is_null() {
+        return Err(std::io::Error::last_os_error().to_string());
+    }
+    template.pop();
+    let directory = std::path::PathBuf::from(std::ffi::OsString::from_vec(template));
+    let leaf = label.to_bytes().rsplit(|&b| b == b'/').next().filter(|l| !l.is_empty() && *l != b"..");
+    let path = directory.join(std::ffi::OsStr::from_bytes(leaf.unwrap_or(b"library")));
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o700)
+        .open(&path)
+        .and_then(|mut f| f.write_all(bytes));
+    let file = written.and_then(|_| File::open(&path));
+    let c_path = CString::new(path.as_os_str().as_bytes()).unwrap();
+    match file {
+        Ok(file) => Ok((file, c_path, Some(directory))),
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&directory);
+            Err(e.to_string())
+        }
+    }
+}
+
 pub(super) fn load(name: &str, bytes: &[u8]) -> Result<(), String> {
-    let elf = checked(bytes)?;
+    let linkage = checked(bytes)?;
     let label = CString::new(name).map_err(|_| "NUL in library name")?;
     LIBRARIES.with_borrow_mut(|libs| {
         if let Some(lib) = libs.get_mut(name) {
@@ -252,11 +393,11 @@ pub(super) fn load(name: &str, bytes: &[u8]) -> Result<(), String> {
                 Err(format!("Different library already loaded as {name}"))
             };
         }
-        if let Some(soname) = elf.soname {
+        if let Some(soname) = linkage.soname {
             if name != soname {
                 return Err("Mismatched library SONAME".into());
             }
-            let existing = unsafe { dlopen(label.as_ptr(), 2 | 4) }; // RTLD_NOW | RTLD_NOLOAD
+            let existing = unsafe { dlopen(label.as_ptr(), RTLD_NOW | RTLD_NOLOAD) };
             if !existing.is_null() {
                 unsafe { dlclose(existing) };
                 return Err(format!(
@@ -264,23 +405,15 @@ pub(super) fn load(name: &str, bytes: &[u8]) -> Result<(), String> {
                 ));
             }
         }
-        // MFD_CLOEXEC | MFD_ALLOW_SEALING. Keep the file open for the
-        // lifetime of the library, as glibc also caches by /proc path.
-        let fd = unsafe { memfd_create(label.as_ptr(), 3) };
-        if fd < 0 {
-            return Err(std::io::Error::last_os_error().to_string());
-        }
-        let mut file = unsafe { File::from_raw_fd(fd) };
-        file.write_all(bytes).map_err(|e| e.to_string())?;
-        // F_ADD_SEALS: seal, shrink, grow, write.
-        if unsafe { fcntl(file.as_raw_fd(), 1033, 15i32) } < 0 {
-            return Err(std::io::Error::last_os_error().to_string());
-        }
-        let path = CString::new(format!("/proc/self/fd/{fd}")).unwrap();
+        let (file, path, scratch) = materialize(&label, bytes)?;
         STARTED.store(true, Ordering::Release);
-        let handle = unsafe { dlopen(path.as_ptr(), 2) };
-        if handle.is_null() {
-            return Err(error());
+        let handle = unsafe { dlopen(path.as_ptr(), RTLD_NOW) };
+        let failure = handle.is_null().then(error);
+        if let Some(directory) = scratch {
+            let _ = std::fs::remove_dir_all(directory);
+        }
+        if let Some(message) = failure {
+            return Err(message);
         }
         libs.insert(name.to_string(), Library { file, handle });
         Ok(())
@@ -295,4 +428,64 @@ pub(super) fn address(name: &str, symbol: &str) -> Option<usize> {
         let library = libs.get(name)?;
         Some(unsafe { dlsym(library.handle, key.as_ptr()) } as usize).filter(|&p| p != 0)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dylib_command(kind: u32, name: &str) -> Vec<u8> {
+        let mut text = name.as_bytes().to_vec();
+        text.push(0);
+        let size = (24 + text.len()).next_multiple_of(8);
+        let mut command = Vec::new();
+        for word in [kind, size as u32, 24, 0, 0, 0] {
+            command.extend(word.to_le_bytes());
+        }
+        command.extend(text);
+        command.resize(size, 0);
+        command
+    }
+
+    fn dylib(cpu: u32, kind: u32, commands: &[Vec<u8>]) -> Vec<u8> {
+        let size: usize = commands.iter().map(Vec::len).sum();
+        let mut bytes = Vec::new();
+        for word in [MH_MAGIC_64, cpu, 0, kind, commands.len() as u32, size as u32, 0, 0] {
+            bytes.extend(word.to_le_bytes());
+        }
+        commands.iter().for_each(|c| bytes.extend(c));
+        bytes
+    }
+
+    #[test]
+    fn macho_install_name_and_dependencies() {
+        let bytes = dylib(
+            CPU_TYPE_ARM64,
+            MH_DYLIB,
+            &[
+                dylib_command(LC_ID_DYLIB, "@rpath/libmain.1.dylib"),
+                dylib_command(LC_LOAD_DYLIB, "libdep.1.dylib"),
+                dylib_command(LC_LOAD_WEAK_DYLIB, "/usr/lib/libSystem.B.dylib"),
+            ],
+        );
+        assert_eq!(
+            parse_macho_dylib(&bytes).unwrap(),
+            (
+                CPU_TYPE_ARM64,
+                Some("@rpath/libmain.1.dylib".into()),
+                vec!["libdep.1.dylib".into(), "/usr/lib/libSystem.B.dylib".into()]
+            )
+        );
+    }
+
+    #[test]
+    fn macho_rejects_other_files() {
+        let executable = dylib(CPU_TYPE_ARM64, 2, &[]);
+        assert!(parse_macho_dylib(&executable).unwrap_err().contains("not a dynamic library"));
+        assert!(parse_macho_dylib(b"\x7fELF\x02\x01\x01\0").unwrap_err().contains("not a Mach-O"));
+        assert!(parse_macho_dylib(&0xcafe_babeu32.to_le_bytes()).unwrap_err().contains("universal"));
+        let mut truncated = dylib(CPU_TYPE_ARM64, MH_BUNDLE, &[dylib_command(LC_LOAD_DYLIB, "x")]);
+        truncated.truncate(40);
+        assert!(parse_macho_dylib(&truncated).is_err());
+    }
 }
