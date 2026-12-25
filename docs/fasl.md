@@ -314,10 +314,16 @@ references still select the same descriptors. A mismatch or unsupported
 record uses the full decoder. Each group still passes native object,
 target and binding checksum checks before any load action.
 
-Matching actions share only the index shells and file descriptors.
-Each gets fresh byte arrays, private symbols and a function name entry.
-Materialization fills fresh pairs and vectors from the shared indices
-and resolves names in action order. No pattern survives the load.
+When constructing the mask, record the symbol references in node
+order, the octet wrappers, the vector indices and the pair positions.
+The mask fixes all four lists for every matching action. This lets the
+loader visit just those positions during reconstruction. Each action
+gets its own node vector, byte arrays, private symbols and function
+name entry. Resolve names in the original order at execution time,
+including the usual checks for changed packages. Allocate all pairs
+and vectors before following any edges so cycles and shared tails
+survive without sharing mutable shells between actions. The plan
+expires with the load.
 
 After preflight the loader consumes each action's private node vector
 as its object table. Integers are already final. Conses and general

@@ -76,6 +76,31 @@ with tempfile.TemporaryDirectory() as tmp:
        (eq (aref v 5) (graph-home::shared-name))))
 """) == ["T", "*OLD*", "T", "T"]
 
+    # The same validated layout can contain cycles and repeated edges.
+    # Check that matched actions use the plan and keep separate objects.
+    cycles = work / "cycles.lisp"
+    cycles.write_text("".join(
+        f"(defun graph{i} () '#(#1=(#2=#:local . #1#) #1# #2# :shared))\n"
+        for i in range(8)))
+    run('(compile-file "cycles.lisp")')
+    cycles.unlink()
+    assert run("""
+(with-open-file (f "cycles.fasl" :element-type '(unsigned-byte 8))
+  (read-byte f)
+  (let ((actions (egcl.xc::read-native-file (egcl.xc::resident-session) f)))
+    (and (fourth (nth 6 actions))
+         (eq (fourth (nth 6 actions)) (fourth (nth 7 actions))))))
+(load "cycles.fasl")
+(defparameter *old-graph* (graph7))
+(load "cycles.fasl")
+(egcl-ext:gc :full t)
+(let* ((a (graph6)) (b (graph7)) (p (aref a 0)))
+  (and (eq p (cdr p)) (eq p (aref a 1)) (eq (car p) (aref a 2))
+       (eq (aref a 3) (aref b 3)) (null (symbol-package (car p)))
+       (not (eq a b)) (not (eq p (aref b 0)))
+       (not (eq (car p) (aref b 2))) (not (eq b *old-graph*))))
+""") == ["T", "T", "*OLD-GRAPH*", "T", "NIL", "T"]
+
     # A run of same-size definitions changes Latin-1 names, gensyms and
     # small immediates. Finish with a reference through the file dictionary.
     # Cross the 256-object preflight buffer, then check every function after GC.
