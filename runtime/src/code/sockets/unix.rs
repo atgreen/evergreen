@@ -31,15 +31,31 @@ unsafe extern "C" {
     fn poll(fds: *mut PollFd, count: std::ffi::c_ulong, timeout: i32) -> i32;
 }
 
-// Linux values, shared by every EGCL target architecture.
-pub(super) const AF_INET: u16 = 2;
-pub(super) const AF_INET6: u16 = 10;
-pub(super) const SOCK_STREAM: i32 = 1;
+pub(super) const AF_INET: u16 = libc::AF_INET as u16;
+pub(super) const AF_INET6: u16 = libc::AF_INET6 as u16;
+pub(super) const SOCK_STREAM: i32 = libc::SOCK_STREAM;
 pub(super) const SOCK_DGRAM: i32 = libc::SOCK_DGRAM;
-const SOCK_NONBLOCK: i32 = 0o4000;
-const SOCK_CLOEXEC: i32 = 0o2000000;
-const SHUT_RDWR: i32 = 2;
-const POLLIN: i16 = 1;
+const SHUT_RDWR: i32 = libc::SHUT_RDWR;
+const POLLIN: i16 = libc::POLLIN;
+
+/// Write a sockaddr's family field: BSD systems lead with the length.
+pub(super) fn put_family(raw: &mut [u8], family: u16, len: u8) {
+    #[cfg(target_os = "macos")]
+    {
+        raw[0] = len;
+        raw[1] = family as u8;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = len;
+        raw[..2].copy_from_slice(&family.to_ne_bytes());
+    }
+}
+
+/// The family of the sockaddr whose first two bytes are RAW.
+pub(super) fn family(raw: [u8; 2]) -> u16 {
+    if cfg!(target_os = "macos") { u16::from(raw[1]) } else { u16::from_ne_bytes(raw) }
+}
 
 pub(super) const EBADF: i32 = libc::EBADF;
 pub(super) const EAFNOSUPPORT: i32 = libc::EAFNOSUPPORT;
@@ -85,13 +101,37 @@ fn os_failure() -> usize {
 }
 
 /// A new socket, close-on-exec, nonblocking when asked.
+#[cfg(not(target_os = "macos"))]
 pub(super) fn new_socket(ipv6: bool, kind: i32, nonblocking: bool) -> Result<Handle, usize> {
     let domain = i32::from(if ipv6 { AF_INET6 } else { AF_INET });
-    let flags = SOCK_CLOEXEC | if nonblocking { SOCK_NONBLOCK } else { 0 };
+    let flags = libc::SOCK_CLOEXEC | if nonblocking { libc::SOCK_NONBLOCK } else { 0 };
     match unsafe { socket(domain, kind | flags, 0) } {
         fd if fd < 0 => Err(os_failure()),
         fd => Ok(fd),
     }
+}
+
+/// Darwin has no socket type flags, and signals a write to a closed peer
+/// unless the socket says not to.
+#[cfg(target_os = "macos")]
+pub(super) fn new_socket(ipv6: bool, kind: i32, nonblocking: bool) -> Result<Handle, usize> {
+    let domain = i32::from(if ipv6 { AF_INET6 } else { AF_INET });
+    let fd = unsafe { socket(domain, kind, 0) };
+    if fd < 0 {
+        return Err(os_failure());
+    }
+    let one = 1i32.to_ne_bytes();
+    let ok = unsafe {
+        libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) == 0
+            && (!nonblocking || libc::fcntl(fd, libc::F_SETFL, libc::fcntl(fd, libc::F_GETFL) | libc::O_NONBLOCK) == 0)
+            && setsockopt(fd, libc::SOL_SOCKET, libc::SO_NOSIGPIPE, one.as_ptr(), 4) == 0
+    };
+    if !ok {
+        let error = os_failure();
+        unsafe { libc::close(fd) };
+        return Err(error);
+    }
+    Ok(fd)
 }
 
 pub(super) fn bind_to(handle: Handle, raw: &[u8], len: u32) -> Result<(), usize> {

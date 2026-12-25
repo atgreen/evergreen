@@ -456,13 +456,13 @@ fn sockaddr(address: SocketAddr) -> ([u8; 28], u32) {
     let mut raw = [0u8; 28];
     let len = match address {
         SocketAddr::V4(a) => {
-            raw[..2].copy_from_slice(&AF_INET.to_ne_bytes());
+            sys::put_family(&mut raw, AF_INET, 16);
             raw[2..4].copy_from_slice(&a.port().to_be_bytes());
             raw[4..8].copy_from_slice(&a.ip().octets());
             16
         }
         SocketAddr::V6(a) => {
-            raw[..2].copy_from_slice(&AF_INET6.to_ne_bytes());
+            sys::put_family(&mut raw, AF_INET6, 28);
             raw[2..4].copy_from_slice(&a.port().to_be_bytes());
             raw[4..8].copy_from_slice(&a.flowinfo().to_ne_bytes());
             raw[8..24].copy_from_slice(&a.ip().octets());
@@ -479,7 +479,7 @@ unsafe fn socket_address(raw: *const u8) -> Option<SocketAddr> {
     let bytes = |at: usize, n: usize| unsafe { std::slice::from_raw_parts(raw.add(at), n) };
     let port = || u16::from_be_bytes([bytes(2, 2)[0], bytes(2, 2)[1]]);
     let word = |at| u32::from_ne_bytes(<[u8; 4]>::try_from(bytes(at, 4)).unwrap_or_default());
-    match u16::from_ne_bytes([bytes(0, 2)[0], bytes(0, 2)[1]]) {
+    match sys::family([bytes(0, 2)[0], bytes(0, 2)[1]]) {
         AF_INET => {
             let ip = <[u8; 4]>::try_from(bytes(4, 4)).ok()?;
             Some(SocketAddr::new(IpAddr::V4(Ipv4Addr::from(ip)), port()))

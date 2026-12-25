@@ -355,7 +355,9 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                     return None;
                 }
                 let name = CString::new(text(exec, name)?).ok()?;
-                // RTLD_DEFAULT is a null handle on glibc and musl.
+                // RTLD_DEFAULT is a null handle on glibc and musl, but not on macOS.
+                #[cfg(target_os = "macos")]
+                let handle = if handle == 0 { libc::RTLD_DEFAULT as usize } else { handle };
                 Some(unsafe { dlsym(handle as *mut c_void, name.as_ptr()) } as usize)
                     .filter(|&p| p != 0)
             })();
@@ -1131,6 +1133,7 @@ impl Call {
     /// aggregates up to 16 bytes take consecutive GPRs, and larger ones
     /// pass a pointer to a copy. A part that does not fit goes to the
     /// stack and closes its register file. X8 carries a result's address.
+    #[cfg(not(target_os = "macos"))]
     fn place(
         &self,
         frame: &mut Frame,
@@ -1182,6 +1185,75 @@ impl Call {
                 stack.push(raw);
             }
         }
+        Some(())
+    }
+
+    /// Apple's arm64 variant of AAPCS64: registers fill as on Linux, but
+    /// a scalar on the stack takes its own size and alignment rather than
+    /// an eight-byte slot, and every variadic argument goes to the stack
+    /// in an eight-byte slot, even while registers remain.
+    #[cfg(target_os = "macos")]
+    fn place(
+        &self,
+        frame: &mut Frame,
+        stack: &mut Vec<u64>,
+        copies: &mut Vec<Vec<u64>>,
+        hidden: Option<u64>,
+    ) -> Option<()> {
+        fn push(area: &mut Vec<u8>, bytes: &[u8], align: usize) {
+            area.resize(area.len().next_multiple_of(align), 0);
+            area.extend_from_slice(bytes);
+        }
+        let (mut gprs, mut fprs, mut area) = (0, 0, Vec::new());
+        frame.xr = hidden.unwrap_or(0);
+        for (position, value) in self.arguments.iter().enumerate() {
+            let variadic = self.variadic(position);
+            let (code, raw) = match value {
+                &Value::Scalar(code, raw) => promoted(self, position, code, raw),
+                Value::Aggregate(shape, bytes) => {
+                    if !variadic && let Some((code, n)) = shape.homogeneous(4) {
+                        if fprs + n <= 8 {
+                            for k in 0..n {
+                                frame.fpr[fprs] = member(bytes, (code & 15) as usize, k);
+                                fprs += 1;
+                            }
+                        } else {
+                            fprs = 8;
+                            push(&mut area, bytes, ((code & 15) as usize).max(8));
+                        }
+                        continue;
+                    }
+                    if shape.size > 16 {
+                        copies.push(words(bytes));
+                        (8, copies.last().unwrap().as_ptr() as u64)
+                    } else {
+                        let words = words(bytes);
+                        if !variadic && gprs + words.len() <= 8 {
+                            frame.gpr[gprs..gprs + words.len()].copy_from_slice(&words);
+                            gprs += words.len();
+                        } else {
+                            gprs = if variadic { gprs } else { 8 };
+                            let image: Vec<u8> = words.iter().flat_map(|w| w.to_ne_bytes()).collect();
+                            push(&mut area, &image, 8);
+                        }
+                        continue;
+                    }
+                }
+            };
+            if variadic {
+                push(&mut area, &raw.to_ne_bytes(), 8);
+            } else if code & FLOATING != 0 && fprs < 8 {
+                frame.fpr[fprs] = raw;
+                fprs += 1;
+            } else if code & FLOATING == 0 && gprs < 8 {
+                frame.gpr[gprs] = raw;
+                gprs += 1;
+            } else {
+                let width = ((code & 15) as usize).clamp(1, 8);
+                push(&mut area, &raw.to_ne_bytes()[..width], width);
+            }
+        }
+        stack.extend(words(&area));
         Some(())
     }
 

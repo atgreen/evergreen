@@ -5,9 +5,10 @@
 //! that touch the shared heap hold `Team::heap`. A collection stops every
 //! other thread at a poll, where it parks with copied tagged roots and no
 //! outstanding borrows of shared state.
-#[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
+#[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"), target_os = "macos"))]
 #[cfg_attr(windows, path = "team/windows.rs")]
-#[cfg_attr(not(target_arch = "x86_64"), path = "team/ucontext.rs")]
+#[cfg_attr(all(not(target_arch = "x86_64"), not(target_os = "macos")), path = "team/ucontext.rs")]
+#[cfg_attr(all(target_arch = "aarch64", target_os = "macos"), path = "team/arm64.rs")]
 mod stack;
 use crate::heap::objects::LocalObjects;
 use super::{
@@ -58,7 +59,7 @@ struct Record {
     exec: usize,
     // The mutex word is a moving Lisp cons, rooted along with its queue.
     mutex: Option<usize>,
-    #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
+    #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"), target_os = "macos"))]
     stack: Option<stack::Stack>,
     // A blocking native call deferred to this thread's next park, where
     // it runs with roots published, and its raw result.
@@ -347,7 +348,7 @@ impl Team {
             state.set(id, ThreadState::InLisp);
             return self.unpark(state, id);
         }
-        #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
+        #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"), target_os = "macos"))]
         if !exec.fiber.is_null() {
             state.set(id, ThreadState::Parked);
             if state.stop {
@@ -365,7 +366,7 @@ impl Team {
         loop {
             state = self.wake.wait_while(state, |s| s.stop).unwrap();
             let now = micros();
-            #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
+            #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"), target_os = "macos"))]
             {
                 let carrier = state.carriers.get_mut(&id).unwrap();
                 while let Some(&(at, next)) = carrier.timers.first() {
@@ -1421,6 +1422,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 foreign_errno: 0,
                 ..*exec
             });
+            #[cfg_attr(not(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"), target_os = "macos")), allow(unused_mut))]
             let mut record = Record {
                 carrier: fiber.then_some(carrier),
                 name,
@@ -1428,7 +1430,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 ..Record::default()
             };
             if fiber {
-                #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
+                #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"), target_os = "macos"))]
                 {
                     if args[3] & 1 != 0 {
                         return exec.nil;
@@ -1442,7 +1444,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                     owner.ready.push_back(id);
                     owner.wake.notify_one();
                 }
-                #[cfg(not(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"))))]
+                #[cfg(not(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"), target_os = "macos")))]
                 return exec.nil;
             } else {
                 // The adapter that installed this pointer waits for the scope
