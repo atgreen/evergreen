@@ -2655,6 +2655,15 @@ egcl-fiber:*pinned-blocking-action*
 """)
     seed = 305419896
     assert output == [f"({zlib.adler32(bytes([255]) * block, seed)} 4294967295)"], output
+    # Distinct bytes expose misplaced weights even when the byte sum
+    # matches. Chain complete and partial rows from an unaligned start.
+    output = run("""(let ((v (make-array 65558 :element-type '(unsigned-byte 8))))
+  (dotimes (i (length v)) (setf (aref v i) (mod (+ (* 37 i) (floor i 17)) 256)))
+  (egcl-prim:adler32-block v 65539 65558
+    (egcl-prim:adler32-block v 3 65539 305419896)))
+""")
+    varied = bytes((37 * i + i // 17) % 256 for i in range(3, 65558))
+    assert output == [str(zlib.adler32(varied, seed))], output
     rejected = ["v -1 1 1", "v 8 7 1", "v 65537 65538 1", "v 0 65537 1",
                 "v 0 1 -1", "v 0 1 4294967296", "v nil 1 1", "#(0) 0 1 1"]
     forms = [f"(egcl-prim:adler32-block {args})" for args in rejected]

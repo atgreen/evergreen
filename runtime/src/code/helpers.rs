@@ -2008,7 +2008,31 @@ fn adler_block(heap: &ConsSpace, args: &[usize]) -> Option<usize> {
     // Even with all octets set, A fits 24 bits and B fits 40.
     let mut a = (state >> 1) & 0xffff;
     let mut b = state >> 17;
-    for &byte in bytes {
+    let mut tail = bytes;
+    if bytes.len() >= 128 {
+        // Sum 16 independent columns so the inner loop can vectorize.
+        // The 64 KiB input limit bounds each column to 4096 octets,
+        // so even its prefix sum fits u32 (255 * 4096 * 4097 / 2).
+        let (rows, rest) = bytes.as_chunks::<16>();
+        let mut sums = [0u32; 16];
+        let mut prefixes = [0u32; 16];
+        for row in rows {
+            for i in 0..16 {
+                sums[i] += u32::from(row[i]);
+                prefixes[i] += sums[i];
+            }
+        }
+        // B includes the initial A once per byte. Within each row,
+        // column i contributes to 16 - i prefixes, then all 16 in
+        // every later row.
+        b += a * rows.len() * 16;
+        for i in 0..16 {
+            a += sums[i] as usize;
+            b += 16 * prefixes[i] as usize - i * sums[i] as usize;
+        }
+        tail = rest;
+    }
+    for &byte in tail {
         a += usize::from(byte);
         b += a;
     }
@@ -2119,6 +2143,34 @@ pub(super) unsafe fn install(
 mod tests {
     use super::*;
     use crate::verify::Target;
+
+    #[test]
+    fn adler_blocks_match_serial_prefix_sums() {
+        let mut heap = ConsSpace::new(16);
+        let v = heap.octets(65539, 255).unwrap();
+        for varied in [false, true] {
+            if varied {
+                let bytes = heap.objects.octet_slice_mut(v).unwrap();
+                for (i, x) in bytes.iter_mut().enumerate() {
+                    *x = (37 * i + i / 17) as u8;
+                }
+            }
+            let bytes = &heap.objects.octet_slice(v).unwrap()[3..];
+            for seed in [0usize, 1, 0x12345678, 0xffff_ffff] {
+                let (mut a, mut b) = (seed & 0xffff, seed >> 16);
+                for n in 0..=bytes.len() {
+                    if n > 0 {
+                        a = (a + usize::from(bytes[n - 1])) % 65521;
+                        b = (b + a) % 65521;
+                    }
+                    if n <= 160 || n >= 65520 || n.is_power_of_two() {
+                        let args = [v, 6, (3 + n) << 1, seed << 1];
+                        assert_eq!(adler_block(&heap, &args), Some((b << 17) | (a << 1)));
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn character_hashes_match_the_lisp_recurrence() {
