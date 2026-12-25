@@ -270,7 +270,7 @@ CHECKS = r"""
 
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
-    (work / "test.lisp").write_text(CHECKS + '\n(format t "done~%")\n')
+    (work / "test.lisp").write_text(CHECKS + '\n(format t "done~%")\n', encoding="utf-8")
     env = dict(PATH="/nonexistent", HOME=str(work))
     if "QEMU_LD_PREFIX" in os.environ:
         env["QEMU_LD_PREFIX"] = os.environ["QEMU_LD_PREFIX"]
@@ -278,7 +278,7 @@ with tempfile.TemporaryDirectory() as tmp:
         # Winsock does not start without it (WSAEPROVIDERFAILEDINIT).
         env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
     proc = subprocess.run([egcl, "--noinform", "--no-userinit"], input='(load "test.lisp")\n',
-                          text=True, cwd=work, env=env, capture_output=True, timeout=300)
+                          text=True, encoding="utf-8", cwd=work, env=env, capture_output=True, timeout=300)
     lines = proc.stdout.splitlines()
     failures = [line for line in lines if not line.startswith("ok ")]
     for line in failures[:-2]:
