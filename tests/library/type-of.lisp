@@ -7,7 +7,7 @@
   (list (typep s 'string-stream) (typep i 'string-stream) (typep s 'file-stream)
         (subtypep (type-of s) 'string-stream) (subtypep (type-of i) 'string-stream)
         (subtypep (class-of s) 'string-stream) (subtypep (class-of i) 'string-stream)))
-(with-open-file (f "/etc/hostname")
+(with-open-file (f "/etc/hosts")
   (list (typep f 'file-stream) (typep f 'string-stream) (subtypep (class-of f) 'file-stream)
         (subtypep (type-of f) 'file-stream)))
 (let* ((a (make-string-output-stream)) (b (make-broadcast-stream a)) (c (make-concatenated-stream))
