@@ -6,15 +6,15 @@ Provide the EGCL-FFI package before loading CFFI. Preserve source-level lambda l
 
 `lisp/ffi.lisp` defines the package in the bundled REPL. The runtime half
 is `runtime/src/code/ffi.rs`, reached through `EGCL-PRIM:FOREIGN-OPERATION`.
-Lisp converts every value to raw bits, so no Lisp object is live during a
-C call.
+Lisp passes scalar arguments as raw bits and keeps borrowed storage rooted
+for the duration of each call.
 
 | Area | State |
 |---|---|
 | Pointers, memory, type sizes | Done. `FOREIGN-ALLOC` blocks carry an identity that is never reused. Accesses through them are range-checked, and use after free or a double free signals `FFI-ERROR`. Pointers read from foreign memory keep only their address. `FOREIGN-FREE` still accepts one when it is the start of a live `FOREIGN-ALLOC` block. It refuses memory that C allocated, as Evergreen does. |
 | Libraries | Done. `dlopen` uses `RTLD_NOW` and `RTLD_GLOBAL`, so default lookups see loaded libraries. Embedded libraries are found first. Closing a handle invalidates its symbols and their derived pointers. Unloading a dynamic library also invalidates default lookups. Resolve these symbols again after close or image restore. Close rejects an active call through the handle or a potentially affected default lookup. Callers must coordinate raw addresses, data accesses and pointers retained by C with unloading. |
 | Scalar calls | Done for x86-64 System V, AAPCS64 (Linux and Android), ELFv2 and s390x. Each target has one fixed trampoline that loads registers from a frame and copies stack words, with no JIT. Variadic tails promote float to double. |
-| `WITH-POINTER-TO-VECTOR-DATA` | The body works on a foreign copy that is written back on every exit. Pinned storage is eg2-6i0.3. |
+| `WITH-POINTER-TO-VECTOR-DATA` | Borrows stable native storage directly. Other vectors use a temporary copy with write-back on every exit. |
 | `FOREIGN-CALL-BUFFERED`, aggregates | Done on all four targets. Lisp computes each descriptor's size, alignment and scalar leaves, as Evergreen does. The runtime reads each argument from its buffer and applies the target's rules: System V eightbyte classes; AAPCS64 HFAs, small aggregates in GPRs, larger ones by reference and the X8 result; ELFv2 homogeneous float aggregates and doubleword images; and s390x 1-, 2-, 4- and 8-byte aggregates in registers, others by reference and every aggregate result in memory. The call returns the result buffer, or NIL for void. |
 | errno | Done. The runtime saves errno as each `FOREIGN-CALL` or `FOREIGN-CALL-BUFFERED` returns, before the collector or runtime code can change it, and keeps it per thread. `FOREIGN-LAST-ERROR` returns it. `(SETF FOREIGN-LAST-ERROR)` sets it, and the next call starts with C's errno set to that value. |
 | C ABI widths | Done. `:LONG`, `:ULONG`, `:SIZE-T`, `:SSIZE-T`, `:INTPTR-T`, `:UINTPTR-T`, `:PTRDIFF-T` and `:WCHAR-T` take their size from the runtime, not an LP64 assumption. `FOREIGN-ABI-INFO` returns `(:LONG-SIZE n :WCHAR-T-SIZE n :SIZE-T-SIZE n :CHAR-SIGNED bool)`. `:CHAR` stays signed, as in CFFI, even where C's plain char is unsigned (AArch64, POWER, s390x). |
@@ -27,6 +27,24 @@ and `QEMU_LD_PREFIX` to run `tests/ffi/scalars.py` or
 `tests/ffi/aggregates.py` against a cross build.
 Fedora's cross compilers need `-nostdlib` in `CC`, since the fixture
 calls no C library functions and they cannot find libatomic.
+
+## Borrowing vector storage
+
+`MAKE-SHAREABLE-BYTE-VECTOR` returns a zero-filled simple octet vector
+whose data starts on a 16-byte boundary. With the default octet type,
+Lisp and C see each other's writes immediately, even across a callback
+that triggers GC. Use this constructor when immediate visibility matters.
+
+`WITH-POINTER-TO-VECTOR-DATA` can also borrow a nonmoving simple packed
+vector when the requested scalar type matches its native representation
+and range. Movable vectors, displaced views and conversions use a copy.
+The copy is written back on return or unwinding, so avoid modifying the
+original vector during the borrow. Synchronize other threads before use.
+
+The pointer and pointers derived with `INC-POINTER` expire when the body
+exits. Never free them or store their addresses for later use. Raw C
+addresses carry no bounds or lifetime checks. Obtain a fresh pointer
+after restoring an image.
 
 ## Required public surface
 

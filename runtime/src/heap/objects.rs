@@ -1111,6 +1111,10 @@ pub(crate) struct Objects {
     leaves: Eden,
     spare_leaves: Eden,
     fresh: Owners,
+    // Boxed, pointer-free vectors awaiting registration in old space.
+    // Parallel mutators read the old index without the heap lock, so
+    // only the stopped collector may grow it.
+    pinned: AddressMap<Object>,
     pub(super) survivors: AddressMap<Object>,
     pub(super) old: Owners,
     pub(super) sizes: LayoutSizes,
@@ -1649,6 +1653,7 @@ impl Objects {
         let Object::PackedVector(words) = self
             .old
             .get_mut(&value)
+            .or_else(|| self.pinned.get_mut(&value))
             .or_else(|| self.fresh.get_mut(&value))
             .or_else(|| self.survivors.get_mut(&value))?
         else {
@@ -1684,6 +1689,57 @@ impl Objects {
         Some(value)
     }
 
+    fn zeroed_packed(head: Block, size: usize) -> Option<Object> {
+        // A large output buffer can bypass eden. Keep allocation fallible
+        // and let the allocator supply zeroed pages directly.
+        let layout = std::alloc::Layout::array::<Block>(size).ok()?;
+        // SAFETY: size includes the header and is nonzero. Zero is valid
+        // for both words of Block. The Box owns the exact allocated layout.
+        let mut blocks = unsafe {
+            let ptr = std::alloc::alloc_zeroed(layout).cast::<Block>();
+            if ptr.is_null() {
+                return None;
+            }
+            Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, size))
+        };
+        blocks[0] = head;
+        Some(Object::PackedVector(blocks.into()))
+    }
+
+    pub(crate) fn shareable_octets(&mut self, len: usize) -> Option<usize> {
+        if self.refuse_over_limit() {
+            return None;
+        }
+        let count = u32::try_from(len.div_ceil(8)).ok()?.checked_add(2)?;
+        let head = Block([header(OCTET_VECTOR_LAYOUT, count).ok()? as usize, len << 1]);
+        let object = Self::zeroed_packed(head, (count as usize).div_ceil(2))?;
+        let key = object.tagged();
+        self.pinned.try_reserve(1).ok()?;
+        self.allocated = self.allocated.checked_add(object.bytes())?;
+        self.pinned.insert(key, object);
+        Some(key)
+    }
+
+    pub(super) fn adopt_pinned(&mut self) -> usize {
+        let mut bytes = 0;
+        for (key, object) in self.pinned.drain() {
+            bytes += object.bytes();
+            self.old.insert(key, object);
+        }
+        self.allocated -= bytes;
+        self.promoted += bytes;
+        bytes
+    }
+
+    /// Old packed leaves never move, including under Grove. Only the
+    /// owner descriptor moves when old space grows or is swept.
+    pub(crate) fn stable_packed_layout(&self, key: usize) -> Option<u32> {
+        let Object::PackedVector(words) = self.pinned.get(&key).or_else(|| self.old.get(&key))? else {
+            return None;
+        };
+        Some(words[0].0[0] as u32)
+    }
+
     pub(crate) fn packed_vector(
         &mut self,
         layout: u32,
@@ -1703,20 +1759,7 @@ impl Objects {
             }) {
                 return Some(value);
             }
-            // A large output buffer can bypass eden. Keep allocation fallible
-            // and let the allocator supply zeroed pages directly.
-            let layout = std::alloc::Layout::array::<Block>(size).ok()?;
-            // SAFETY: size includes the header and is nonzero. Zero is valid
-            // for both words of Block. The Box owns the exact allocated layout.
-            let mut blocks = unsafe {
-                let ptr = std::alloc::alloc_zeroed(layout).cast::<Block>();
-                if ptr.is_null() {
-                    return None;
-                }
-                Box::from_raw(std::ptr::slice_from_raw_parts_mut(ptr, size))
-            };
-            blocks[0] = head;
-            return self.insert(Object::PackedVector(blocks.into()));
+            return self.insert(Self::zeroed_packed(head, size)?);
         }
         let mut blocks = Vec::new();
         blocks.try_reserve_exact(size).ok()?;
@@ -1998,7 +2041,7 @@ impl Objects {
 
     // Independently owned objects only. Use view for all live objects.
     pub(super) fn get(&self, value: usize) -> Option<&Object> {
-        self.young(value).or_else(|| self.old.get(&value))
+        self.young(value).or_else(|| self.old.get(&value)).or_else(|| self.pinned.get(&value))
     }
 
     pub fn text(&self, mut value: usize) -> Option<String> {
@@ -2514,6 +2557,33 @@ impl super::Evacuation {
 #[cfg(test)]
 mod tests {
     use super::{super::ConsSpace, Object};
+
+    #[test]
+    fn pinned_octets_survive_in_place_until_unreachable() {
+        for first_major in [false, true] {
+            let mut heap = ConsSpace::new(16);
+            let v = heap.objects.shareable_octets(17).unwrap();
+            let total = heap.allocated_bytes();
+            assert_eq!(total, 48);
+            let bytes = heap.objects.octet_slice_mut(v).unwrap();
+            assert_eq!(bytes, &[0; 17]);
+            let address = bytes.as_ptr();
+            assert_eq!(address as usize % 16, 0);
+            bytes[16] = 92;
+            let mut roots = [v];
+            for major in [first_major, false, true] {
+                heap.collect(&mut roots, major).unwrap();
+                assert_eq!(roots, [v]);
+                assert_eq!(heap.allocated_bytes(), total);
+                assert_eq!(heap.objects.allocated, 0);
+                let bytes = heap.objects.octet_slice_mut(v).unwrap();
+                assert_eq!(bytes.as_ptr(), address);
+                assert_eq!(bytes[16], 92);
+            }
+            heap.collect(&mut [], true).unwrap();
+            assert!(!heap.objects.owns(v));
+        }
+    }
 
     #[test]
     #[ignore = "manual old-generation card coverage and pause measurement"]

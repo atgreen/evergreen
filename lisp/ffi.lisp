@@ -150,6 +150,11 @@ of long, wchar_t and size_t, and whether plain char is signed."
 
 ;;; Memory
 
+;; Keep the vector reachable even when the caller retains only an
+;; integer address. Derived pointers share both bounds and lifetime.
+(defstruct (vector-lease (:constructor %lease (vector base end)))
+  vector base end)
+
 (defun foreign-alloc (bytes)
   (unless (typep bytes '(integer 0 #.most-positive-fixnum))
     (error 'type-error :datum bytes :expected-type 'unsigned-byte))
@@ -160,7 +165,8 @@ of long, wchar_t and size_t, and whether plain char is signed."
 (defun foreign-free (pointer)
   (let ((address (pointer-address pointer))
         (owner (foreign-pointer-owner pointer)))
-    (cond ((zerop address) nil)
+    (cond ((vector-lease-p owner) (%ffi-error "Cannot free borrowed vector storage"))
+          ((zerop address) nil)
           (owner
            (let ((base (egcl-prim:foreign-operation 1 owner)))
              (unless base (%ffi-error "Foreign memory at #x~X is already freed" address))
@@ -177,7 +183,11 @@ of long, wchar_t and size_t, and whether plain char is signed."
   (unless (integerp offset) (error 'type-error :datum offset :expected-type 'integer))
   (let* ((owner (foreign-pointer-owner (%pointer pointer)))
          (address (+ (pointer-address pointer) offset)))
-    (cond (owner
+    (cond ((vector-lease-p owner)
+           (unless (and (<= (vector-lease-base owner) address)
+                        (<= (+ address bytes) (vector-lease-end owner)))
+             (%ffi-error "Access of ~D bytes at #x~X is outside the borrowed vector" bytes address)))
+          (owner
            (unless (egcl-prim:foreign-operation 3 owner address bytes)
              (%ffi-error "Access of ~D bytes at #x~X is outside a live foreign allocation"
                          bytes address)))
@@ -235,11 +245,20 @@ of long, wchar_t and size_t, and whether plain char is signed."
 ;;; Shareable vectors
 
 (defun make-shareable-byte-vector (size)
-  (make-array size :element-type '(unsigned-byte 8) :initial-element 0))
+  "Return a zero-filled simple octet vector with nonmoving storage."
+  (unless (and (integerp size) (<= 0 size) (< size array-dimension-limit))
+    (error 'type-error :datum size :expected-type `(integer 0 (,array-dimension-limit))))
+  (egcl-prim:foreign-operation 26 size))
 
-;;; Lisp storage can move and need not have C layout, so the body sees a
-;;; foreign copy, written back on every exit. The pointer is valid only
-;;; inside this scope.
+(defun %call-with-borrowed-vector (vector address bytes function)
+  (let ((owner (%lease vector address (+ address bytes)))
+        (life (make-lifetime)))
+    (unwind-protect
+         (funcall function (%make-pointer address owner life))
+      (setf (lifetime-live life) nil (vector-lease-vector owner) nil))))
+
+;; Keep the allocation private so the borrower cannot free it before
+;; copy-back. Invalidate derived pointers even on a nonlocal exit.
 (defun %call-with-vector-copy (vector type function)
   (let* ((size (foreign-type-size type))
          (n (length vector))
@@ -249,14 +268,24 @@ of long, wchar_t and size_t, and whether plain char is signed."
          (progn
            (dotimes (i n) (mem-set (aref vector i) pointer type (* i size)))
            (setf ready t)
-           (funcall function pointer))
+           (%call-with-borrowed-vector vector (pointer-address pointer) (* n size) function))
       (unwind-protect
            (when ready
              (dotimes (i n) (setf (aref vector i) (mem-ref pointer type (* i size)))))
         (foreign-free pointer)))))
 
+(defun %call-with-vector-data (vector type function)
+  (multiple-value-bind (code kind) (when (symbolp type) (%type-code type))
+    ;; Pointers share an integer width but require a different conversion.
+    (let ((address (and code (not (eq kind :pointer))
+                        (egcl-prim:foreign-operation 27 vector code))))
+      (if address
+          (%call-with-borrowed-vector vector address (* (length vector) (logand code 15)) function)
+          (%call-with-vector-copy vector type function)))))
+
 (defmacro with-pointer-to-vector-data ((pointer vector &optional (type :unsigned-char)) &body body)
-  `(%call-with-vector-copy ,vector ,type (lambda (,pointer) ,@body)))
+  "Borrow native storage or copy in and out. POINTER is valid only during BODY."
+  `(%call-with-vector-data ,vector ,type (lambda (,pointer) ,@body)))
 
 ;;; Libraries
 

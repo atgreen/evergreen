@@ -33,6 +33,26 @@ pub(super) unsafe fn kind(v: usize) -> Option<usize> {
     Some(unsafe { storage(v)?.add(2).read() } << 1)
 }
 
+/// The caller must keep V rooted until the foreign user returns.
+/// A wider storage lane than the declared range is not sufficient:
+/// foreign stores must also produce valid Lisp elements.
+pub(super) unsafe fn foreign_data(objects: &Objects, v: usize, code: usize) -> Option<usize> {
+    let layout = objects.stable_packed_layout(v)?;
+    let offset = match (layout, code) {
+        (OCTET_VECTOR_LAYOUT, 1) | (U16_VECTOR_LAYOUT, 2) | (I16_VECTOR_LAYOUT, 18)
+        | (DOUBLE_VECTOR_LAYOUT, 40) => 16,
+        (PACKED_VECTOR_LAYOUT, _) => {
+            let kind = unsafe { kind(v) }? >> 1;
+            match (kind, code) {
+                (I8, 17) | (U32, 4) | (I32, 20) | (U64, 8) | (I64, 24) | (F32, 36) => 24,
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    Some(v - HEAP_TAG as usize + offset)
+}
+
 unsafe fn encode(kind: usize, v: usize) -> Option<usize> {
     if kind == F32 {
         return (v as u32 == SINGLE_TAG).then_some(v >> 32);
