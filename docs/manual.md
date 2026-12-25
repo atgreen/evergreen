@@ -180,7 +180,7 @@ CL-USER> (half 84)
 
 Debugger invoked on SIMPLE-CONDITION: pause
 Thread main thread
-  0  (HALF 84)  [definition 1 +633]
+  0  (HALF 84)  [definition 1 +633] [T1]
 Restarts:
   0: [CONTINUE] Return from BREAK.
 Frame 0 | help, restart number or Enter for top level: 0
@@ -191,6 +191,7 @@ Frame 0 | help, restart number or Enter for top level: 0
 |---|---|
 | `bt` | Show the first 30 frames of the selected stack, innermost first |
 | `frame N`, `up`, `down` | Select a frame by number, move to its caller, or move to its callee |
+| `specials` | Show dynamic bindings made by the selected frame, innermost first |
 | `locals` | Show current lexical values for the selected `DEBUG 3` frame on the stopped stack |
 | `source` | Show the selected frame's current body form, or its definition location when available |
 | `step`, `next`, `out` | At a source stop, step into a call, step over it, or run to the next body form in a caller |
@@ -214,6 +215,26 @@ Concurrent stops take turns at the prompt. A running fiber displays
 its own stack and name alongside its carrier. Enter or `abort` signals
 an error in the stopped worker. Unhandled worker errors still follow
 the normal thread or fiber join protocol.
+
+The `[T1]` or `[T2]` label identifies the code executing in that physical
+frame. An inlined call has no separate frame. The label stays accurate
+if a newer version of the function has since been installed.
+
+Use `specials` on the stopped thread or fiber at any debug level. For
+example, enter these forms at the REPL.
+
+```lisp
+(defvar *stage* :global)
+(defun inner () (let ((*stage* :inner)) (break "pause") *stage*))
+(defun outer () (let ((*stage* :outer)) (list (inner) *stage*)))
+(outer)
+```
+
+Type `specials` to see `*STAGE* = :INNER`, then `up` and `specials` to
+see `*STAGE* = :OUTER`. Type `continue` to get `(:INNER :OUTER)`. The
+command lists bindings established in that frame, including shadowed
+values. An unbound `PROGV` entry reads `<unbound>`. Peer snapshots
+omit dynamic bindings.
 
 The thread and fiber numbers belong to this debugger session. Selecting
 a peer captures up to 200 frames. It can resume while you browse the

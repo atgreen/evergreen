@@ -74,7 +74,7 @@ fn lexical_tokens_are_disjoint_even_at_exhaustion() {
 
 enum Kind {
     Catch(usize),
-    Binding(Undo),
+    Binding(u32, Undo),
     Progv,
     Fresh { pair: [usize; 2], previous: usize },
     Lexical { token: usize, tags: usize },
@@ -391,7 +391,7 @@ impl<'a> Chain<'a> {
     unsafe fn bind_symbol(&mut self, exec: &mut Execution, symbol: usize, value: usize) -> Option<Kind> {
         if let Some(index) = self.index(symbol) {
             return match self.bind_pinned(index as u32, value) {
-                Ok(undo) => Some(Kind::Binding(undo)),
+                Ok(undo) => Some(Kind::Binding(index as u32, undo)),
                 Err(_) => {
                     exec.pending = exec.storage_error;
                     None
@@ -454,6 +454,57 @@ impl<'a> Chain<'a> {
         )
     }
 
+    /// Snapshot the current execution, newest binding first. Pinned
+    /// symbols use shallow binding. The innermost value is in the table
+    /// and each undo record holds the value of the next outer binding.
+    /// Movable symbols already keep their values directly in the records.
+    pub(super) fn debug_bindings(
+        &mut self,
+        frames: &std::collections::BTreeMap<usize, usize>,
+        nil: usize,
+        words: &mut Vec<usize>,
+    ) {
+        let mut shadowed = std::collections::BTreeMap::new();
+        for record in self.records.iter().rev() {
+            let (symbol, value) = match &record.kind {
+                Kind::Fresh { pair, .. } => (pair[0], pair[1]),
+                Kind::Binding(index, undo) => {
+                    let Some(symbol) = self.symbols.get(*index as usize) else {
+                        continue;
+                    };
+                    let value = shadowed
+                        .remove(index)
+                        .or_else(|| self.bindings.lookup(*index).copied());
+                    if let Undo::Direct {
+                        previous: Some(previous),
+                        ..
+                    }
+                    | Undo::Shadow { previous, .. } = undo
+                    {
+                        shadowed.insert(*index, *previous);
+                    }
+                    let Some(value) = value else { continue };
+                    (
+                        std::ptr::from_ref(symbol).expose_provenance() | HEAP_TAG as usize,
+                        value,
+                    )
+                }
+                _ => continue,
+            };
+            // Account for shadowing even by the interrupt itself, but
+            // publish neither its bindings nor any native stack address.
+            if let Some(&number) = frames.get(&record.owner) {
+                let bound = value != MARKER_TAG as usize;
+                words.extend([
+                    number << 1,
+                    symbol,
+                    (bound as usize) << 1,
+                    if bound { value } else { nil },
+                ]);
+            }
+        }
+    }
+
     pub(super) fn local_roots(&mut self) -> impl Iterator<Item = &mut usize> {
         self.invalidate_reads();
         Self::dynamic_roots(&mut self.records, &mut self.bindings)
@@ -467,11 +518,11 @@ impl<'a> Chain<'a> {
             .iter_mut()
             .flat_map(|record| match &mut record.kind {
                 Kind::Catch(tag) => std::slice::from_mut(tag),
-                Kind::Binding(Undo::Direct {
+                Kind::Binding(_, Undo::Direct {
                     previous: Some(previous),
                     ..
                 })
-                | Kind::Binding(Undo::Shadow { previous, .. }) => std::slice::from_mut(previous),
+                | Kind::Binding(_, Undo::Shadow { previous, .. }) => std::slice::from_mut(previous),
                 Kind::Fresh { pair, .. } => pair.as_mut_slice(),
                 _ => &mut [],
             })
@@ -524,7 +575,7 @@ impl<'a> Chain<'a> {
     fn unbind_pinned(&mut self, owner: usize) {
         let r = self.records.pop().unwrap();
         assert_eq!(r.owner, owner);
-        let Kind::Binding(undo) = r.kind else { unreachable!() };
+        let Kind::Binding(_, undo) = r.kind else { unreachable!() };
         self.bindings.restore(undo);
     }
 
@@ -538,7 +589,7 @@ impl<'a> Chain<'a> {
             let depth = r.depth;
             packets.unwind_to(depth, *pending == DELIVER);
             match r.kind {
-                Kind::Binding(_) => self.unbind_pinned(owner),
+                Kind::Binding(..) => self.unbind_pinned(owner),
                 Kind::Fresh { .. } => {
                     while self.pop_fresh(owner, Some(depth)) {}
                 }
@@ -1267,7 +1318,7 @@ unsafe fn dispatch(
                         break;
                     }
                 }
-                Kind::Binding(_) => chain.unbind_pinned(owner),
+                Kind::Binding(..) => chain.unbind_pinned(owner),
                 _ => unreachable!(),
             }
         },
@@ -1479,7 +1530,7 @@ unsafe fn control_slow(exec: &mut Execution, owner: usize, op: u32, landing: usi
                             exec.pending = exec.storage_error;
                             return 0;
                         };
-                        Kind::Binding(undo)
+                        Kind::Binding(index as u32, undo)
                     } else if heap.objects.symbol_value(symbol).is_some() {
                         // try_reserve above guarantees the push below succeeds.
                         chain.bind_fresh(symbol, value)
@@ -1513,7 +1564,7 @@ unsafe fn control_slow(exec: &mut Execution, owner: usize, op: u32, landing: usi
                     exec.pending = exec.storage_error;
                     return 0;
                 };
-                Kind::Binding(undo)
+                Kind::Binding(landing as u32, undo)
             } else {
                 exec.pending = exec.type_error;
                 return 0;
@@ -1616,7 +1667,7 @@ fn pinned_bindings_trace_only_live_and_shadowed_values() {
             owner: 1,
             depth: 0,
             landing: 0,
-            kind: Kind::Binding(undo),
+            kind: Kind::Binding(index, undo),
         });
     }
     let mut roots = Vec::new();
@@ -1627,7 +1678,7 @@ fn pinned_bindings_trace_only_live_and_shadowed_values() {
     roots.sort_unstable();
     assert_eq!(roots, [10, 20, 30, 40, 50]);
     while let Some(record) = chain.records.pop() {
-        let Kind::Binding(undo) = record.kind else {
+        let Kind::Binding(_, undo) = record.kind else {
             unreachable!()
         };
         chain.bindings.restore(undo);
@@ -1635,5 +1686,61 @@ fn pinned_bindings_trace_only_live_and_shadowed_values() {
             assert_eq!(chain.bindings.lookup(1).copied(), Some(110));
         }
     }
+    assert!(chain.bindings.empty());
+}
+
+#[test]
+fn debug_bindings_preserve_shadowed_values_and_unwind_order() {
+    // 1 and 9 share a direct slot, so both shadow mechanisms are used.
+    let symbols: Vec<_> = (0..10)
+        .map(|_| super::Symbol {
+            header: crate::verify::header(SYMBOL_LAYOUT, 2).unwrap(),
+            linkage: AtomicUsize::new(0),
+        })
+        .collect();
+    let mut chain = Chain {
+        symbols: &symbols,
+        ..Chain::default()
+    };
+    for (owner, index, value) in [
+        (100, 1, 10),
+        (100, 9, 20),
+        (200, 1, 30),
+        (200, 9, MARKER_TAG as usize),
+        (300, 1, 50), // interrupt frame, excluded
+    ] {
+        let undo = chain.bind_pinned(index, value).unwrap();
+        chain.records.push(Record {
+            owner,
+            depth: 0,
+            landing: 0,
+            kind: Kind::Binding(index, undo),
+        });
+    }
+    let mut words = Vec::new();
+    chain.debug_bindings(&[(200, 0), (100, 1)].into(), 42, &mut words);
+    let rows: Vec<_> = words
+        .chunks_exact(4)
+        .map(|row| {
+            (
+                row[0],
+                pinned_index(&symbols, row[1]).unwrap(),
+                row[2],
+                row[3],
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [(0, 9, 0, 42), (0, 1, 2, 30), (2, 9, 2, 20), (2, 1, 2, 10)]
+    );
+    assert_eq!(chain.bindings.lookup(1).copied(), Some(50));
+    chain.unbind_pinned(300);
+    chain.unbind_pinned(200);
+    chain.unbind_pinned(200);
+    assert_eq!(chain.bindings.lookup(1).copied(), Some(10));
+    assert_eq!(chain.bindings.lookup(9).copied(), Some(20));
+    chain.unbind_pinned(100);
+    chain.unbind_pinned(100);
     assert!(chain.bindings.empty());
 }

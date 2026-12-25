@@ -157,6 +157,7 @@
 
 (let ((frames (first (sb-outer 1 2 :c 3))))
   (check :frame-names (mapcar #'egcl-ext:frame-name (subseq frames 0 2)) '(sb-inner sb-outer))
+  (check :frame-tiers (mapcar #'egcl-ext:frame-tier (subseq frames 0 2)) '(1 1))
   (check :frame-functions (mapcar #'egcl-ext:frame-function (subseq frames 0 2))
          (list #'sb-inner #'sb-outer))
   (check :frame-arguments (mapcar #'egcl-ext:frame-arguments (subseq frames 0 2)) '((2) (1 2 3)))

@@ -65,16 +65,16 @@ pub(crate) unsafe fn suspend<'a>(
     outer: *const Boundary,
     registry: impl Iterator<Item = CodeRange<'a>> + Clone,
     lookup: impl Fn(usize) -> Option<CodeRange<'a>>,
-    frame: impl FnMut(usize),
+    mut frame: impl FnMut(usize),
 ) -> Result<Homes, ()> {
     let mut locations = Vec::new();
     let callers = unsafe {
-        frames(fp, pc, host_fp, outer, registry, lookup, frame, |l| locations.push(l))?
+        frames(fp, pc, host_fp, outer, registry, lookup, |_, pc| frame(pc), |l| locations.push(l))?
     };
     Ok(Homes { locations, callers })
 }
 
-/// Visit each frame's PC and root locations as [`suspend`] does, but
+/// Visit each frame pointer, PC and root locations as [`suspend`] does, but
 /// collect nothing. Returns the innermost segment's caller count. The
 /// statistical profiler walks this way, with no root sink, so taking a
 /// sample does not allocate.
@@ -89,7 +89,7 @@ pub(crate) unsafe fn frames<'a>(
     mut outer: *const Boundary,
     registry: impl Iterator<Item = CodeRange<'a>> + Clone,
     lookup: impl Fn(usize) -> Option<CodeRange<'a>>,
-    mut frame: impl FnMut(usize),
+    mut frame: impl FnMut(usize, usize),
     mut location: impl FnMut(*mut usize),
 ) -> Result<usize, ()> {
     let mut callers = 0;
@@ -128,7 +128,7 @@ pub(crate) unsafe fn frames<'a>(
             return Err(());
         }
         at_call = false;
-        frame(pc);
+        frame(fp, pc);
         // The installer verified tagged_end <= frame.size and the generated
         // prologue reserves exactly that frame before reaching a mapped PC.
         let base = std::ptr::with_exposed_provenance_mut::<usize>(fp);

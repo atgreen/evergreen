@@ -591,19 +591,37 @@ KIND, the first kind of definition found."
 
 (defvar *debugger-frames* nil)
 
-(defstruct (frame (:constructor make-frame (index text definition offset)) (:copier nil))
-  index text definition offset (arguments nil) (arguments-p nil) activation)
+(defstruct (frame (:constructor make-frame (index text definition offset tier)) (:copier nil))
+  index text definition offset tier (bindings :unavailable) (arguments nil) (arguments-p nil) activation)
 
 (defun parse-frame-line (line)
-  ;; "  I: NAME [definition D +OFFSET]"
+  ;; Preserve the physical index until binding records have been matched.
+  ;; The displayed indices exclude the debugger's own frames.
   (let ((colon (position #\: line)) (open (search " [definition " line :from-end t)))
-    (when (and colon open (> open colon))
-      (let* ((text (subseq line (+ colon 2) open))
+    (when (and colon open (>= open (+ colon 2)))
+      (let* ((index (parse-integer line :end colon :junk-allowed t))
+             (text (subseq line (+ colon 2) open))
              (plus (position #\+ line :start open))
-             (close (position #\] line :from-end t)))
-        (list text
-              (parse-integer line :start (+ open 13) :end (and plus (1- plus)) :junk-allowed t)
-              (and plus close (parse-integer line :start (1+ plus) :end close :junk-allowed t)))))))
+             (close (position #\] line :start open))
+             (tier (search " [T" line :start2 open)))
+        (when (and index plus close (< (+ open 13) plus close))
+          (make-frame index text
+                      (parse-integer line :start (+ open 13) :end (1- plus) :junk-allowed t)
+                      (parse-integer line :start (1+ plus) :end close :junk-allowed t)
+                      (and tier (parse-integer line :start (+ tier 3) :junk-allowed t))))))))
+
+(defun index-frame-bindings (words)
+  ;; Slot zero contains the backtrace text. Records follow in groups of
+  ;; four (physical index, symbol, bound flag, value), innermost first.
+  ;; Preserve repeated LET* and PROGV bindings, including unbound ones.
+  (when words
+    (let ((table (make-hash-table)))
+      (loop for i from (- (length words) 4) downto 1 by 4
+            for name = (svref words (1+ i))
+            unless (eq (symbol-package name) (find-package "EGCL-PORTS"))
+              do (push (list name (plusp (svref words (+ i 2))) (svref words (+ i 3)))
+                       (gethash (svref words i) table)))
+      table)))
 
 (defparameter *frame-boundaries*
   '("EGCL-PORTS::CAPTURE-FRAMES" "EGCL-PORTS::COMPUTE-BACKTRACE"
@@ -612,34 +630,38 @@ KIND, the first kind of definition found."
 (defun capture-frames (&optional (boundaries *frame-boundaries*) locals)
   ;; The frames below the innermost one named in BOUNDARIES, renumbered
   ;; from 0, with arguments matched by name to DEBUG 2 entries.
-  (let* ((text (with-output-to-string (out)
-                 (egcl-thread:print-thread-backtrace (egcl-thread:current-thread)
-                                                     :stream out :count 100000)))
+  (let* ((words nil)
+         (text (with-output-to-string (out)
+                 (setf words (egcl-thread:print-thread-backtrace
+                              (egcl-thread:current-thread) :stream out :count 100000
+                              :bindings locals))))
+         (bindings (index-frame-bindings words))
          (lines (with-input-from-string (in text)
                   (read-line in nil)
                   (loop for line = (read-line in nil) while line
                         for parsed = (parse-frame-line line) when parsed collect parsed)))
-         (cut (position-if (lambda (entry) (member (first entry) boundaries :test #'string=))
+         (cut (position-if (lambda (entry) (member (frame-text entry) boundaries :test #'string=))
                            lines))
          (entries *frame-arguments*))
     (when cut
       (setf lines (nthcdr (1+ cut) lines))
       ;; The boundary's callers inside this file, and the image's call
       ;; adapter (#:LAMBDAn) below them, are not the caller's frames.
-      (loop while (and lines (or (member (first (first lines)) boundaries :test #'string=)
-                                 (eql 0 (search "#:LAMBDA" (first (first lines))))))
+      (loop while (and lines (or (member (frame-text (first lines)) boundaries :test #'string=)
+                                 (eql 0 (search "#:LAMBDA" (frame-text (first lines))))))
             do (pop lines)))
-    (loop for (text definition offset) in lines
-          for index from 0
-          collect (let ((frame (make-frame index text definition offset))
-                        (name (frame-name-from-text text)))
-                    (let ((match (and name (member name entries :key #'car :test #'equal))))
-                      (when match
-                        (setf (frame-arguments frame) (copy-list (cdar match))
-                              (frame-activation frame) (and locals match)
-                              (frame-arguments-p frame) t
-                              entries (cdr match))))
-                    frame))))
+    (loop for frame in lines for index from 0
+          for name = (frame-name-from-text (frame-text frame))
+          for match = (and name (member name entries :key #'car :test #'equal))
+          do (when bindings
+               (setf (frame-bindings frame) (gethash (frame-index frame) bindings)))
+             (setf (frame-index frame) index)
+             (when match
+               (setf (frame-arguments frame) (copy-list (cdar match))
+                     (frame-activation frame) (and locals match)
+                     (frame-arguments-p frame) t
+                     entries (cdr match))))
+    lines))
 
 (defun frame-name-from-text (text)
   (let* ((setf-p (and (> (length text) 5) (string= "SETF-" text :end2 5)))
@@ -779,7 +801,8 @@ compiled with DEBUG 2 or more."
 (defun debugger-frame (frame out)
   (format out "~&  ~D  " (frame-index frame))
   (print-frame frame out)
-  (format out "  [definition ~D +~D]~%" (frame-definition frame) (frame-offset frame)))
+  (format out "  [definition ~D +~D]~@[ [T~D]~]~%"
+          (frame-definition frame) (frame-offset frame) (frame-tier frame)))
 
 (defun debugger-restarts (restarts out)
   (when restarts
@@ -825,11 +848,21 @@ compiled with DEBUG 2 or more."
           (unless shown (format out "No lexical variables.~%")))
         (format out "Locals unavailable. Use DEBUG 3 on the stopped stack.~%"))))
 
+(defun debugger-specials (frame out)
+  (let ((bindings (and frame (frame-bindings frame))))
+    (cond ((eq bindings :unavailable)
+           (format out "Dynamic bindings unavailable on this stack.~%"))
+          ((null bindings) (format out "No dynamic bindings in this frame.~%"))
+          (t (loop for (name bound value) in bindings do
+               (format out "~&  ~S = " name)
+               (if bound (format out "~S~%" value) (write-line "<unbound>" out)))))))
+
 (defun debugger-help (out)
   (format out "~&bt             show the stopped stack
 frame N        select a frame and show arguments
 up / down      move to caller / callee
 locals         inspect lexical values (DEBUG 3)
+specials       show dynamic bindings made by this frame, innermost first
 source         show the selected source location
 step / next    step into / over the current body form
 out            run to a caller's next body form
@@ -850,9 +883,10 @@ abort          ~A~%"
   ;; signalling thread's dynamic argument bindings with another stack.
   (with-input-from-string (input text)
     (write-line (read-line input nil "") out)
-    (loop for line = (read-line input nil) while line
-          for parsed = (parse-frame-line line) for i from 0
-          when parsed collect (apply #'make-frame i parsed))))
+    (loop with index = 0
+          for line = (read-line input nil) while line
+          for frame = (parse-frame-line line)
+          when frame collect (progn (setf (frame-index frame) index) (incf index) frame))))
 
 (defun debugger-command (line frames selected stopped threads fibers restarts out)
   (let* ((split (position-if (lambda (ch) (member ch '(#\Space #\Tab))) line))
@@ -863,6 +897,7 @@ abort          ~A~%"
     (cond ((or (string= line "help") (string= line "?"))
            (debugger-help out))
           ((string= line "bt") (debugger-trace frames out))
+          ((string= line "specials") (debugger-specials (nth selected frames) out))
           ((string= line "locals") (debugger-locals (nth selected frames) out))
           ((or (string= command "frame") (string= line "up") (string= line "down"))
            (let* ((n (cond ((string= line "up") (1+ selected))
@@ -959,6 +994,7 @@ abort          ~A~%"
 
 (defun terminal-debugger-loop (condition)
   (let* ((*in-terminal-debugger* t) (*print-circle* t) (*print-length* 10) (*print-level* 4)
+         (*print-base* 10) (*read-base* 10) (*print-radix* nil)
          (out *error-output*)
          (threads (egcl-thread:all-threads)) (fibers (egcl-fiber:list-all-fibers))
          (stopped (debugger-frames)) (frames stopped) (selected 0)
@@ -1028,10 +1064,10 @@ abort          ~A~%"
 (import '(terminate-thread) :egcl-thread)
 (export '(terminate-thread) :egcl-thread)
 (import '(compute-backtrace call-with-debugging-environment frame frame-p frame-index
-          frame-name frame-function frame-arguments frame-arguments-available-p print-frame)
+          frame-name frame-function frame-tier frame-arguments frame-arguments-available-p print-frame)
         :egcl-ext)
 (export '(compute-backtrace call-with-debugging-environment frame frame-p frame-index
-          frame-name frame-function frame-arguments frame-arguments-available-p print-frame)
+          frame-name frame-function frame-tier frame-arguments frame-arguments-available-p print-frame)
         :egcl-ext)
 
 (import '(function-lambda-list definition-source clear-definition-sources

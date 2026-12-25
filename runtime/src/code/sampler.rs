@@ -268,7 +268,7 @@ pub(super) unsafe fn take(exec: &mut Execution, fp: usize, pc: usize) {
             exec.boundary,
             registry,
             lookup,
-            |pc| {
+            |_, pc| {
                 if kept < limit {
                     frames[kept] = pc;
                     kept += 1;

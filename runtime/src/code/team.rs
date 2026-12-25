@@ -871,10 +871,52 @@ unsafe fn interrupt(exec: &mut Execution, id: usize, callable: usize) -> usize {
     exec.nil
 }
 
+fn format_frames(ctx: &PollContext<'_>, frames: &[usize], count: usize) -> String {
+    let mut out = String::new();
+    for (i, &pc) in frames.iter().take(count).enumerate() {
+        use std::fmt::Write;
+        let bodies = ctx
+            .registry
+            .iter()
+            .zip(ctx.bodies)
+            .map(|(r, b)| (r.start, b))
+            .chain(ctx.helpers.iter().flat_map(|a| {
+                a.code
+                    .bodies
+                    .iter()
+                    .map(|b| (a.code.base.as_ptr().addr() + b.start, b))
+            }))
+            .chain(ctx.live.iter().flat_map(|a| {
+                a.installed
+                    .iter()
+                    .map(|(b, _)| (a.base.as_ptr().addr() + b.start, b))
+            }));
+        if let Some((start, b)) = bodies
+            .into_iter()
+            .find(|(start, b)| pc >= *start && pc - *start < b.len)
+        {
+            let name = b.name.as_deref().unwrap_or("<lambda>");
+            let _ = writeln!(
+                out,
+                "  {i}: {name} [definition {} +{}] [T{}]",
+                b.metadata.definition,
+                pc - start,
+                if b.specialized || b.precompiled_t2 {
+                    2
+                } else {
+                    1
+                }
+            );
+        }
+    }
+    out
+}
+
 /// Inside an interrupt, record the code it interrupted: the PCs of the
 /// suspended Lisp frames, innermost first, for PRINT-THREAD-BACKTRACE.
-/// Walking only reads frames; no root is published. Returns the count.
-unsafe fn record_suspended_frames(exec: &mut Execution) -> usize {
+/// Return the count, or a Lisp vector of frame-local bindings when the
+/// terminal debugger requests them. The latter runs under the heap lock.
+unsafe fn record_suspended_frames(exec: &mut Execution, debug_count: Option<usize>) -> usize {
     let Some(boundary) = (unsafe { exec.boundary.as_ref() }) else {
         exec.pending = exec.type_error;
         return exec.nil;
@@ -895,21 +937,43 @@ unsafe fn record_suspended_frames(exec: &mut Execution) -> usize {
             .or_else(|| ctx.live.as_ref().and_then(|l| l.lookup(pc)))
     };
     let mut frames = Vec::new();
+    let mut owners = BTreeMap::new();
     // The suspended segments are below this boundary and stay put while
     // this thread runs the interrupt.
     let walked = unsafe {
-        crate::walk::suspend(
+        crate::walk::frames(
             boundary.fp,
             boundary.pc,
             boundary.host_fp,
             boundary.prev,
             registry,
             lookup,
-            |pc| frames.push(pc),
+            |fp, pc| {
+                if debug_count.is_some() {
+                    owners.insert(fp, frames.len());
+                }
+                frames.push(pc);
+            },
+            |_| {},
         )
     };
     if walked.is_err() {
         return exec.nil;
+    }
+    if let Some(count) = debug_count {
+        // Keep the text and values together. A concurrent request can
+        // replace the public backtrace cache as soon as we resume.
+        let text = format_frames(ctx, &frames, count);
+        // SAFETY: the current execution owns its control chain and holds
+        // the heap lock. Neither allocation polls or reenters Lisp.
+        let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
+        let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+        let result = heap.string(&text).and_then(|header| {
+            let mut words = vec![header];
+            chain.debug_bindings(&owners, exec.nil, &mut words);
+            heap.objects.vector(words.into_iter())
+        });
+        return super::allocation_result(exec, result, heap.objects.due());
     }
     let count = frames.len();
     let mut state = team.state.lock().unwrap();
@@ -997,7 +1061,10 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         return super::threads::set_callback_dispatcher(exec, callable);
     }
     if args == [66] {
-        return unsafe { record_suspended_frames(exec) };
+        return unsafe { record_suspended_frames(exec, None) };
+    }
+    if let &[74, count] = args {
+        return unsafe { record_suspended_frames(exec, Some(count >> 1)) };
     }
     let Some(team) = (unsafe { exec.team.cast::<Team>().as_ref() }) else {
         // An execution without a team, such as a synchronous worker,
@@ -1143,38 +1210,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 return exec.nil;
             }
             let ctx = unsafe { &*exec.context.cast::<PollContext>() };
-            let mut out = String::new();
-            for (i, &pc) in record.frames.iter().take(count >> 1).enumerate() {
-                use std::fmt::Write;
-                let bodies = ctx
-                    .registry
-                    .iter()
-                    .zip(ctx.bodies)
-                    .map(|(r, b)| (r.start, b))
-                    .chain(ctx.helpers.iter().flat_map(|a| {
-                        a.code
-                            .bodies
-                            .iter()
-                            .map(|b| (a.code.base.as_ptr().addr() + b.start, b))
-                    }))
-                    .chain(ctx.live.iter().flat_map(|a| {
-                        a.installed
-                            .iter()
-                            .map(|(b, _)| (a.base.as_ptr().addr() + b.start, b))
-                    }));
-                if let Some((start, b)) = bodies
-                    .into_iter()
-                    .find(|(start, b)| pc >= *start && pc - *start < b.len)
-                {
-                    let name = b.name.as_deref().unwrap_or("<lambda>");
-                    let _ = writeln!(
-                        out,
-                        "  {i}: {name} [definition {} +{}]",
-                        b.metadata.definition,
-                        pc - start
-                    );
-                }
-            }
+            let out = format_frames(ctx, &record.frames, count >> 1);
             let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
             super::allocation_result(exec, heap.string(&out), heap.objects.due())
         }
@@ -1751,8 +1787,8 @@ unsafe fn locked_access(exec: *mut Execution, mode: u32, args: *const usize, len
         return observed;
     }
     // Thread operations synchronize on the team mutex. Only spawning
-    // (2, 26) and the fiber list and backtrace (42, 44) allocate.
-    if mode == 33 && !matches!(first, Some(2 | 26 | 42 | 44)) {
+    // (2, 26), the fiber list, backtrace and bindings (42, 44, 74) allocate.
+    if mode == 33 && !matches!(first, Some(2 | 26 | 42 | 44 | 74)) {
         return unsafe { super::environment::access(exec, mode, args, len) };
     }
     let _heap = team.lock_heap_named(super::lockstat::Site::Access(mode, first.unwrap_or(0)));
