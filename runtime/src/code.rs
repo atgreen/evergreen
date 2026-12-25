@@ -95,7 +95,7 @@ mod arm64;
 #[cfg(target_arch = "aarch64")]
 core::arch::global_asm!(
     include_str!(concat!(env!("OUT_DIR"), "/abi.inc")),
-    include_str!("entry-aarch64.S")
+    include_str!(concat!(env!("OUT_DIR"), "/entry-aarch64.S"))
 );
 #[cfg(target_arch = "x86_64")]
 core::arch::global_asm!(
@@ -274,6 +274,9 @@ const NONE: i32 = 0;
 const RO: i32 = 1;
 const RW: i32 = 3;
 const RX: i32 = 5;
+#[cfg(unix)]
+const PRIVATE_ANONYMOUS: i32 = libc::MAP_PRIVATE | libc::MAP_ANON;
+#[cfg(windows)]
 const PRIVATE_ANONYMOUS: i32 = 0x22;
 
 unsafe extern "C" {

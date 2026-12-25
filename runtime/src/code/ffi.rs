@@ -569,6 +569,8 @@ fn errno_location() -> *mut i32 {
     return unsafe { libc::__errno_location() };
     #[cfg(target_os = "android")]
     return unsafe { libc::__errno() };
+    #[cfg(target_os = "macos")]
+    return unsafe { libc::__error() };
     #[cfg(windows)]
     {
         unsafe extern "C" {
@@ -1201,12 +1203,37 @@ impl Call {
     }
 }
 
+// The start and end of an assembly function that C calls by NAME. Mach-O
+// names C symbols with a leading underscore and has no .type or .size.
+#[cfg(all(target_arch = "aarch64", not(target_os = "macos")))]
+macro_rules! c_function {
+    ($name:literal) => {
+        concat!(".globl ", $name, "\n.type ", $name, ", %function\n", $name, ":")
+    };
+}
+#[cfg(all(target_arch = "aarch64", not(target_os = "macos")))]
+macro_rules! c_function_end {
+    ($name:literal) => {
+        concat!(".size ", $name, ", . - ", $name)
+    };
+}
+#[cfg(target_os = "macos")]
+macro_rules! c_function {
+    ($name:literal) => {
+        concat!(".globl _", $name, "\n_", $name, ":")
+    };
+}
+#[cfg(target_os = "macos")]
+macro_rules! c_function_end {
+    ($name:literal) => {
+        ""
+    };
+}
+
 #[cfg(target_arch = "aarch64")]
 std::arch::global_asm!(
     ".text",
-    ".globl egcl_ffi_call",
-    ".type egcl_ffi_call, %function",
-    "egcl_ffi_call:",
+    c_function!("egcl_ffi_call"),
     ".cfi_startproc",
     "stp x29, x30, [sp, #-32]!",
     ".cfi_def_cfa_offset 32",
@@ -1253,7 +1280,7 @@ std::arch::global_asm!(
     ".cfi_def_cfa sp, 0",
     "ret",
     ".cfi_endproc",
-    ".size egcl_ffi_call, . - egcl_ffi_call",
+    c_function_end!("egcl_ffi_call"),
 );
 
 #[cfg(target_arch = "powerpc64")]

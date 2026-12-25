@@ -4,7 +4,7 @@
 //! Single-mutator generational cons spans and variable-sized objects. Keep all managed references
 //! as tagged words and pass writable roots at every collection.
 mod grove;
-#[cfg(any(target_os = "linux", target_os = "android", all(windows, target_arch = "x86_64")))]
+#[cfg(any(target_os = "linux", target_os = "android", all(target_os = "macos", target_arch = "aarch64"), all(windows, target_arch = "x86_64")))]
 pub(crate) mod image;
 pub(crate) mod objects;
 pub(crate) mod storage;

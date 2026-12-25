@@ -184,6 +184,14 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             }
             // SAFETY: the caller chose the syscall ABI and owns every
             // foreign buffer until the call returns.
+            // Darwin's syscall(2) is deprecated and its numbers are not
+            // Linux's, so raw system calls are not offered there.
+            #[cfg(target_os = "macos")]
+            {
+                let _ = (number, w);
+                Some(-i64::from(libc::ENOSYS))
+            }
+            #[cfg(not(target_os = "macos"))]
             Some(blocking(exec, move || {
                 checked(unsafe { libc::syscall(number, w[0], w[1], w[2], w[3], w[4], w[5]) })
             }))

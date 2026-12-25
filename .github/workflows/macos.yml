@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+name: macOS arm64
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/macos-spike]
+
+permissions:
+  contents: read
+
+jobs:
+  spike:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The build scripts need bash 4 or later; macOS ships 3.2.
+      - name: Install SBCL and bash
+        run: |
+          brew install sbcl bash
+          uname -a
+          sw_vers
+          bash --version | head -1
+          sbcl --version
+          rustc --version
+
+      - name: Build egcl natively
+        run: |
+          cargo fetch --locked
+          bash compiler/bootstrap/build-cross.sh macos
+
+      # The image is appended after the linker's ad-hoc signature.
+      - name: Inspect the signature
+        if: always()
+        run: |
+          egcl=target/aarch64-apple-darwin/release/egcl
+          ls -l "$egcl" target/aarch64-apple-darwin/release/egcl-bootstrap || true
+          codesign -dv "$egcl" 2>&1 || true
+          codesign --verify --verbose "$egcl" 2>&1 || true
+
+      - name: Run egcl
+        run: |
+          egcl=target/aarch64-apple-darwin/release/egcl
+          echo '(list (+ 40 2) (machine-type) (software-type) (and (member :darwin *features*) t) (stringp (asdf:asdf-version)))' |
+            "$egcl" --no-userinit | tee result
+          grep -Fx '(42 "ARM64" "Darwin" T T)' result
+          echo '(progn (defun f (n) (if (< n 2) n (+ (f (- n 1)) (f (- n 2))))) (print (f 25)) (print (expt 2 100)) (terpri))' |
+            "$egcl" --no-userinit

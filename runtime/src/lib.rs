@@ -11,7 +11,7 @@ pub mod abi {
         target_arch = "s390x",
         target_arch = "powerpc64"
     ),
-    any(target_os = "linux", target_os = "android", all(windows, target_arch = "x86_64"))
+    any(target_os = "linux", target_os = "android", all(target_os = "macos", target_arch = "aarch64"), all(windows, target_arch = "x86_64"))
 ))]
 pub mod bignum;
 pub mod code;
@@ -34,7 +34,7 @@ mod android;
         target_arch = "s390x",
         target_arch = "powerpc64"
     ),
-    any(target_os = "linux", target_os = "android", all(windows, target_arch = "x86_64"))
+    any(target_os = "linux", target_os = "android", all(target_os = "macos", target_arch = "aarch64"), all(windows, target_arch = "x86_64"))
 ))]
 mod walk;
 
@@ -69,9 +69,9 @@ pub fn executable_file() -> std::io::Result<std::fs::File> {
     if let Some(path) = embedding(|e| e.executable.clone()) {
         return std::fs::File::open(path);
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     let path = std::env::current_exe()?;
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let path = "/proc/self/exe";
     std::fs::File::open(path)
 }

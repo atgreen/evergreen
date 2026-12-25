@@ -93,6 +93,36 @@ fn main() {
         )
         .unwrap();
     }
+    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("aarch64") {
+        println!("cargo::rerun-if-changed=src/entry-aarch64.S");
+        let source = include_str!("src/entry-aarch64.S");
+        // Mach-O has no .type, .size or GNU-stack note, C symbols carry
+        // a leading underscore, and local labels begin with L, not .L.
+        let macho = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos");
+        let lines = source
+            .lines()
+            .filter(|line| {
+                let line = line.trim_start();
+                !(macho
+                    && (line.starts_with(".type ")
+                        || line.starts_with(".size ")
+                        || line.starts_with(".section .note.GNU-stack")))
+            })
+            .map(|line| {
+                if macho {
+                    line.replace("egcl_enter", "_egcl_enter")
+                        .replace("egcl_closure_entry", "_egcl_closure_entry")
+                        .replace(".L", "L")
+                } else {
+                    line.to_string()
+                }
+            });
+        std::fs::write(
+            std::path::Path::new(&out_dir).join("entry-aarch64.S"),
+            lines.collect::<Vec<_>>().join("\n"),
+        )
+        .unwrap();
+    }
     if env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("powerpc64") {
         assemble_ppc64le(std::path::Path::new(&out_dir));
     }
