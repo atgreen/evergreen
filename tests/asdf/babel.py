@@ -30,7 +30,7 @@ with tempfile.TemporaryDirectory() as home:
                             env=dict(env, CL_SOURCE_REGISTRY="(:source-registry :ignore-inherited-configuration)"),
                             timeout=30)
     assert hidden.returncode == 0 and not hidden.stdout, hidden
-    assert "ASDF could not find component :BABEL" in hidden.stderr, hidden
+    assert hidden.stderr.strip() == "Component :BABEL not found", hidden
     for phase in ("cold", "warm"):
         start = time.monotonic()
         result = subprocess.run([root / "target/release/egcl"], cwd=home, env=env,

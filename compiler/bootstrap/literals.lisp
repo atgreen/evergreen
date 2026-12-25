@@ -258,6 +258,8 @@ vector and its private pairs and edge vectors to this function."
       (let ((node (aref objects i)))
         (cond
           ((integerp node))
+          ((symbolp node)
+           (unless consume (setf (aref objects i) (make-symbol (symbol-name node)))))
           ((not (consp node))
            (unless consume (setf (aref objects i) (copy-seq node))))
           ((integerp (car node))

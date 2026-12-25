@@ -393,9 +393,13 @@ Each file starts with an empty symbol dictionary as in format 2. Append
 each tag 1 or 17 record with a package in encounter order, starting at
 index zero. Tag 18 must reference an existing entry and never adds one.
 The writer keys entries by the exact package and symbol name pair.
-Uninterned symbols stay local to their graph. Standalone structure
-sections have no dictionary and reject tag 18. Each load action
-resolves the spelling anew, even for a cached opcode.
+Uninterned symbols stay local to their graph. In the native loader a
+tag 17 record without a package can take ownership of its freshly
+decoded Latin-1 name. The node then holds the uninterned symbol
+directly. It is neither a dictionary entry nor an import key, and
+requires no package access. Wide names still use the symbol descriptor.
+Standalone structure sections have no dictionary and reject tag 18.
+Each load action resolves the spelling anew, even for a cached opcode.
 
 LOAD checks the envelope, checksum, graph edges, packed instruction
 boundaries, operand contracts and native objects before running the

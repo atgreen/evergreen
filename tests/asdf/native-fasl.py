@@ -50,6 +50,32 @@ def group(data):
 
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
+    # Private names with the same spelling are distinct. Repeated edges
+    # and a back edge must survive preflight, full GC and a second load.
+    private = work / "private.lisp"
+    private.write_text("""
+(defpackage :graph-home (:use :cl))
+(in-package :graph-home)
+(defun graph ()
+  '#(#1=#:|café| #1# #:|café| #:|λ| #2=(#1# . #2#) shared))
+(defun shared-name () 'shared)
+""")
+    run('(compile-file "private.lisp")')
+    private.unlink()
+    assert run("""
+(load "private.fasl")
+(defparameter *old* (graph-home::graph))
+(load "private.fasl")
+(let* ((v (graph-home::graph)) (s (aref v 0)) (tail (aref v 4)))
+  (egcl-ext:gc :full t)
+  (and (null (symbol-package s)) (string= (symbol-name s) "café")
+       (typep (symbol-name s) 'simple-base-string)
+       (eq s (aref v 1)) (not (eq s (aref v 2)))
+       (not (eq s (aref *old* 0))) (string= (symbol-name (aref v 3)) "λ")
+       (eq tail (cdr tail)) (eq s (car tail))
+       (eq (aref v 5) (graph-home::shared-name))))
+""") == ["T", "*OLD*", "T", "T"]
+
     source = work / "provider.lisp"
     for name, op in (("plus", "+"), ("minus", "-")):
         source.write_text(f"""
