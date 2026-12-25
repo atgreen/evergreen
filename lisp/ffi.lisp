@@ -37,11 +37,6 @@
   (unless (lifetime-live lifetime)
     (%ffi-error "Foreign address is no longer live")))
 
-(defun %restore-foreign-state ()
-  (setf *abi* nil *process* (list nil) *namespace* (make-lifetime)))
-
-(defvar egcl-ext::*restore-foreign-state* #'%restore-foreign-state)
-
 (defun %abi ()
   (or *abi* (setf *abi* (egcl-prim:foreign-operation 15))))
 
@@ -473,9 +468,12 @@ starts with errno set to CODE."
 (defstruct (foreign-callback (:constructor %make-foreign-callback
                                  (function return-type argument-types))
                              (:copier nil))
-  function return-type argument-types (id nil))
+  function return-type argument-types (id nil) lifetime)
 
-(defvar *callbacks* (make-hash-table :test 'eql))
+;; Dispatch only reads the synchronized table. Serializing the native
+;; operations with publication and retirement also protects an ID from
+;; being freed between a live check and use. No lock spans user code.
+(defvar *callbacks* (make-hash-table :test 'eql :synchronized t))
 
 (defun %callback-codes (return-type argument-types)
   (flet ((scalar (type)
@@ -492,16 +490,20 @@ starts with errno set to CODE."
   (multiple-value-bind (result codes)
       (%callback-codes (foreign-callback-return-type callback)
                        (foreign-callback-argument-types callback))
-    (let ((id (egcl-prim:foreign-operation 16 result codes)))
-      (unless id (%ffi-error "Foreign callbacks are not supported on this target"))
-      (setf (foreign-callback-id callback) id
-            (gethash id *callbacks*) callback))))
+    (egcl-thread:with-mutex (*loader-lock*)
+      (let ((id (egcl-prim:foreign-operation 16 result codes)))
+        (unless id (%ffi-error "Foreign callbacks are not supported on this target"))
+        (setf (foreign-callback-id callback) id
+              (foreign-callback-lifetime callback) (make-lifetime)
+              (gethash id *callbacks*) callback)))))
 
-(push (lambda ()
-        (let ((saved (loop for callback being the hash-values of *callbacks* collect callback)))
-          (clrhash *callbacks*)
-          (mapc #'%register-callback saved)))
-      egcl-ext:*init-hooks*)
+(defun %restore-foreign-state ()
+  (setf *abi* nil *process* (list nil) *namespace* (make-lifetime))
+  (let ((saved (loop for callback being the hash-values of *callbacks* collect callback)))
+    (clrhash *callbacks*)
+    (mapc #'%register-callback saved)))
+
+(defvar egcl-ext::*restore-foreign-state* #'%restore-foreign-state)
 
 (defun make-callback (function return-type argument-types)
   (check-type function function)
@@ -516,20 +518,26 @@ starts with errno set to CODE."
   (or (foreign-callback-id callback) (%ffi-error "~S has been freed" callback)))
 
 (defun callback-pointer (callback)
-  (make-pointer (or (egcl-prim:foreign-operation 17 (%live-callback callback))
-                    (%ffi-error "~S has no C entry" callback))))
+  (egcl-thread:with-mutex (*loader-lock*)
+    (%make-pointer (or (egcl-prim:foreign-operation 17 (%live-callback callback))
+                       (%ffi-error "~S has no C entry" callback))
+                   nil (foreign-callback-lifetime callback))))
 
 (defun free-callback (callback)
-  (let* ((id (%live-callback callback))
-         (reply (egcl-prim:foreign-operation 18 id)))
-    (when (eql reply 0) (%ffi-error "Cannot free ~S while it runs" callback))
-    (remhash id *callbacks*)
-    (setf (foreign-callback-id callback) nil)
-    nil))
+  (egcl-thread:with-mutex (*loader-lock*)
+    (let ((id (%live-callback callback))
+          (life (foreign-callback-lifetime callback)))
+      (when (or (plusp (lifetime-active life))
+                (eql (egcl-prim:foreign-operation 18 id) 0))
+        (%ffi-error "Cannot free ~S while it runs" callback))
+      (remhash id *callbacks*)
+      (setf (lifetime-live life) nil (foreign-callback-id callback) nil)
+      nil)))
 
 (defun callback-error (callback)
   "Return and clear the text of CALLBACK's latest failure, or NIL."
-  (egcl-prim:foreign-operation 19 (%live-callback callback)))
+  (egcl-thread:with-mutex (*loader-lock*)
+    (egcl-prim:foreign-operation 19 (%live-callback callback))))
 
 (defun %condition-text (condition)
   (or (ignore-errors (princ-to-string condition))
