@@ -3,10 +3,13 @@
 
 """Run after make build with python3 bench/fasl/test_run.py."""
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from run import ROOT, prepare, run
+from compare import evaluate
+from run import ROOT, cold_files, prepare, run
 
 
 class FreshLoad(unittest.TestCase):
@@ -27,6 +30,57 @@ class FreshLoad(unittest.TestCase):
                 self.assertGreaterEqual(first, 0)
                 self.assertEqual(result, 7)
                 self.assertGreaterEqual(traversal, 0)
+
+    def test_cold_handshake(self):
+        for command in (["sbcl", "--script"],
+                        [str(ROOT / "target/release/egcl"), "--no-init", "--load"]):
+            with self.subTest(command=command), tempfile.TemporaryDirectory() as tmp:
+                directory = Path(tmp) / "tiny"
+                paths, script = prepare(command, directory, 1, None, cold=True)
+                # /tmp may be tmpfs. Test the rendezvous independently of
+                # whether the test host can evict file pages.
+                with patch("run.cold_files") as verify:
+                    lines, startup = run(command, directory, script, paths)
+                    verify.assert_called_once_with(paths)
+                self.assertGreater(startup, 0)
+                [row] = [line for line in lines if line.startswith("RESULT ")]
+                self.assertEqual(int(row.split()[3]), 7)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Linux file advice")
+    def test_cold_checks_every_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [Path(tmp) / name for name in ("a.fasl", "b.fasl")]
+            for path in paths:
+                path.write_bytes(b"data")
+            with patch("run.os.posix_fadvise") as advise, patch("run.subprocess.check_output") as count:
+                count.return_value = "0\n0\n"
+                cold_files(paths)
+                self.assertEqual(advise.call_count, 2)
+                self.assertEqual(count.call_args.args[0][-2:], paths)
+                for counts in ("0\n", "1\n0\n", "0\n3\n", "unknown"):
+                    count.return_value = counts
+                    with self.assertRaises(RuntimeError):
+                        cold_files(paths)
+                alias = Path(tmp) / "alias.fasl"
+                alias.hardlink_to(paths[0])
+                advise.reset_mock()
+                with self.assertRaises(ValueError):
+                    cold_files([alias])
+                advise.assert_not_called()
+
+    def test_cache_evidence(self):
+        warm = dict(workload="tiny", engine="sbcl", sample="0", load_ns="12",
+                    first_ns="1", total_ns="13", result="7")
+        cold = dict(warm, engine="eg2", cache="cold", resident_pages="0")
+        for rows in ([warm, cold], [cold, warm], [dict(cold, cache="unknown")],
+                     [{**warm, None: ["cold", "0"]}]):
+            with self.assertRaisesRegex(ValueError, "cache conditions"):
+                evaluate(rows)
+        for pages in ("1", "", None):
+            with self.assertRaisesRegex(ValueError, "unverified"):
+                evaluate([dict(cold, resident_pages=pages)])
+        with self.assertRaisesRegex(ValueError, "21 complete pairs"):
+            evaluate([dict(cold, engine="sbcl"), cold])
 
 
 if __name__ == "__main__":

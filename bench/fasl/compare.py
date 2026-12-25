@@ -10,7 +10,14 @@ import sys
 def evaluate(rows):
     samples = {}
     workloads = {"tiny": 7, "medium": 134, "large": 4102, "cl-ppcre": 3}
+    cache = None
     for row in rows:
+        mode = row.get("cache", "warm")
+        if None in row or mode not in ("warm", "cold") or (cache and cache != mode):
+            raise ValueError("inconsistent FASL cache conditions")
+        if mode == "cold" and row.get("resident_pages") != "0":
+            raise ValueError("unverified cold FASL pages")
+        cache = mode
         name, engine = row["workload"], row["engine"]
         if name not in workloads or engine not in ("eg2", "sbcl"):
             raise ValueError("unknown workload or engine")
