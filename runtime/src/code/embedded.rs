@@ -177,6 +177,7 @@ use std::{
 };
 
 unsafe extern "C" {
+    #[cfg(not(target_os = "macos"))]
     fn memfd_create(name: *const c_char, flags: u32) -> i32;
     fn fcntl(fd: i32, command: i32, ...) -> i32;
     fn dlopen(path: *const c_char, flags: i32) -> *mut c_void;
@@ -228,6 +229,13 @@ fn error() -> String {
     }
 }
 
+/// Darwin has no memfd, and the libraries are ELF.
+#[cfg(target_os = "macos")]
+pub(super) fn load(_name: &str, _bytes: &[u8]) -> Result<(), String> {
+    Err("Embedded libraries are not supported on macOS".into())
+}
+
+#[cfg(not(target_os = "macos"))]
 pub(super) fn load(name: &str, bytes: &[u8]) -> Result<(), String> {
     let elf = checked(bytes)?;
     let label = CString::new(name).map_err(|_| "NUL in library name")?;

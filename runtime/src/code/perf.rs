@@ -12,8 +12,15 @@ use std::{
 
 unsafe extern "C" {
     fn clock_gettime(clock: i32, time: *mut [i64; 2]) -> i32;
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     fn gettid() -> i32;
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn gettid() -> i32 {
+    let mut id = 0u64;
+    unsafe { libc::pthread_threadid_np(0, &mut id) };
+    id as i32
 }
 
 // glibc before 2.30 lacks the gettid wrapper. The jitdump field is
