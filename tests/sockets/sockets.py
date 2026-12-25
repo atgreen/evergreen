@@ -277,6 +277,9 @@ with tempfile.TemporaryDirectory() as tmp:
     if os.name == "nt":
         # Winsock does not start without it (WSAEPROVIDERFAILEDINIT).
         env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+        # The Windows homes, isolated as HOME is: ASDF's cache needs one.
+        for name in ("USERPROFILE", "LOCALAPPDATA", "APPDATA"):
+            env[name] = str(work)
     proc = subprocess.run([egcl, "--noinform", "--no-userinit"], input='(load "test.lisp")\n',
                           text=True, encoding="utf-8", cwd=work, env=env, capture_output=True, timeout=300)
     lines = proc.stdout.splitlines()
