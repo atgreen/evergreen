@@ -948,6 +948,7 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     Ok(Verified {
         target: Target::LinuxArm64,
         metadata: Metadata {
+            inline_polls: Vec::new(),
             osr_sources,
             osr_entries,
             checkpoints,

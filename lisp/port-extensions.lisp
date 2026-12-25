@@ -591,8 +591,9 @@ KIND, the first kind of definition found."
 
 (defvar *debugger-frames* nil)
 
-(defstruct (frame (:constructor make-frame (index text definition offset tier)) (:copier nil))
-  index text definition offset tier (bindings :unavailable) (arguments nil) (arguments-p nil) activation)
+(defstruct (frame (:constructor make-frame (index text definition offset tier inline-p operation origin)) (:copier nil))
+  index text definition offset tier inline-p operation origin
+  (bindings :unavailable) (arguments nil) (arguments-p nil) activation)
 
 (defun parse-frame-line (line)
   ;; Preserve the physical index until binding records have been matched.
@@ -603,12 +604,19 @@ KIND, the first kind of definition found."
              (text (subseq line (+ colon 2) open))
              (plus (position #\+ line :start open))
              (close (position #\] line :start open))
-             (tier (search " [T" line :start2 open)))
-        (when (and index plus close (< (+ open 13) plus close))
+             (tier (search " [T" line :start2 open))
+             (inline (search "[inline op " line :start2 open))
+             (op (search "op " line :start2 open))
+             (origin (and op (search " body " line :start2 op))))
+        (when (and index close (< (+ open 13) close)
+                   (if inline (and op origin) (and plus (< (+ open 13) plus close))))
           (make-frame index text
-                      (parse-integer line :start (+ open 13) :end (1- plus) :junk-allowed t)
-                      (parse-integer line :start (1+ plus) :end close :junk-allowed t)
-                      (and tier (parse-integer line :start (+ tier 3) :junk-allowed t))))))))
+                      (parse-integer line :start (+ open 13) :end (if inline close (1- plus)) :junk-allowed t)
+                      (and plus (parse-integer line :start (1+ plus) :end close :junk-allowed t))
+                      (and tier (parse-integer line :start (+ tier 3) :junk-allowed t))
+                      (and inline t)
+                      (and op (parse-integer line :start (+ op 3) :junk-allowed t))
+                      (and origin (parse-integer line :start (+ origin 6) :junk-allowed t))))))))
 
 (defun index-frame-bindings (words)
   ;; Slot zero contains the backtrace text. Records follow in groups of
@@ -652,8 +660,9 @@ KIND, the first kind of definition found."
             do (pop lines)))
     (loop for frame in lines for index from 0
           for name = (frame-name-from-text (frame-text frame))
-          for match = (and name (member name entries :key #'car :test #'equal))
-          do (when bindings
+          for physical = (not (frame-inline-p frame))
+          for match = (and physical name (member name entries :key #'car :test #'equal))
+          do (when (and physical bindings)
                (setf (frame-bindings frame) (gethash (frame-index frame) bindings)))
              (setf (frame-index frame) index)
              (when match
@@ -758,8 +767,8 @@ compiled with DEBUG 2 or more."
   (egcl-thread:with-mutex (*breakpoint-lock*) (setf *breakpoints* nil)))
 
 (defun print-debug-site (site out)
-  (destructuring-bind (number file line op) site
-    (when (and file line) (format out "~A:~D  " file line))
+  (destructuring-bind (number file line op &optional column) site
+    (when (and file line) (format out "~A:~D~@[:~D~]  " file line column))
     (format out "form ~D~@[  ~S~]~%" number op)))
 
 (defun %debug-point (site)
@@ -801,8 +810,39 @@ compiled with DEBUG 2 or more."
 (defun debugger-frame (frame out)
   (format out "~&  ~D  " (frame-index frame))
   (print-frame frame out)
-  (format out "  [definition ~D +~D]~@[ [T~D]~]~%"
-          (frame-definition frame) (frame-offset frame) (frame-tier frame)))
+  (if (frame-inline-p frame)
+      (format out "  [inlined] [T~D]" (frame-tier frame))
+      (format out "  [definition ~D +~D]~@[ [T~D]~]"
+              (frame-definition frame) (frame-offset frame) (frame-tier frame)))
+  (format out "~@[ [op ~D]~]~%" (frame-operation frame)))
+
+(defun frame-operation-source (frame)
+  "Return the source form for the mapped Core operation, its file, line
+and column, and whether the callable still matches the captured body.
+Unavailable fields are NIL. Coordinates are one-based."
+  (let ((op (frame-operation frame))
+        (fn (frame-function frame)))
+    (when (and op fn)
+      (multiple-value-bind (form line column same)
+          (funcall (find-symbol "RESIDENT-FRAME-SOURCE" "EGCL.XC")
+                   fn (frame-origin frame) op)
+        (let ((file (and line (definition-source fn))))
+          (values form file (and file line) (and file column) same))))))
+
+(defun debugger-source (frame out)
+  (let ((site (and frame (cdr (assoc (frame-activation frame) *frame-locations*)))))
+    (when site (return-from debugger-source (print-debug-site site out)))
+    (when (and frame (frame-operation frame))
+      (multiple-value-bind (form file line column same) (frame-operation-source frame)
+        (unless same
+          (return-from debugger-source (format out "Source unavailable for this version.~%")))
+        (when form
+          (when file (format out "~A:~D:~D  " file line column))
+          (return-from debugger-source (format out "~S~%" form)))))
+    (multiple-value-bind (file pos path) (and frame (definition-source (frame-function frame)))
+      (if file
+          (format out "Current definition in ~A at character ~D~@[ (form ~S)~].~%" file pos path)
+          (format out "No recorded definition source.~%")))))
 
 (defun debugger-restarts (restarts out)
   (when restarts
@@ -919,15 +959,7 @@ abort          ~A~%"
                  (format out "Retry unavailable for this frame.~%"))))
           ((string= line "breakpoints")
            (format out "~&Breakpoints: ~S~%" *breakpoints*))
-          ((string= line "source")
-           (let* ((frame (nth selected frames))
-                  (site (and frame (cdr (assoc (frame-activation frame) *frame-locations*)))))
-             (if site
-                 (print-debug-site site out)
-                 (multiple-value-bind (file pos path) (and frame (definition-source (frame-function frame)))
-                   (if file
-                       (format out "Current definition in ~A at character ~D~@[ (form ~S)~].~%" file pos path)
-                       (format out "No recorded definition source.~%"))))))
+          ((string= line "source") (debugger-source (nth selected frames) out))
           ((string= line "threads") (debugger-threads threads out))
           ((string= line "fibers") (debugger-fibers fibers out))
           ((string= command "thread")
@@ -1064,10 +1096,12 @@ abort          ~A~%"
 (import '(terminate-thread) :egcl-thread)
 (export '(terminate-thread) :egcl-thread)
 (import '(compute-backtrace call-with-debugging-environment frame frame-p frame-index
-          frame-name frame-function frame-tier frame-arguments frame-arguments-available-p print-frame)
+          frame-name frame-function frame-tier frame-inline-p frame-operation frame-operation-source
+          frame-arguments frame-arguments-available-p print-frame)
         :egcl-ext)
 (export '(compute-backtrace call-with-debugging-environment frame frame-p frame-index
-          frame-name frame-function frame-tier frame-arguments frame-arguments-available-p print-frame)
+          frame-name frame-function frame-tier frame-inline-p frame-operation frame-operation-source
+          frame-arguments frame-arguments-available-p print-frame)
         :egcl-ext)
 
 (import '(function-lambda-list definition-source clear-definition-sources

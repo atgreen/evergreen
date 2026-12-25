@@ -193,7 +193,7 @@ Frame 0 | help, restart number or Enter for top level: 0
 | `frame N`, `up`, `down` | Select a frame by number, move to its caller, or move to its callee |
 | `specials` | Show dynamic bindings made by the selected frame, innermost first |
 | `locals` | Show current lexical values for the selected `DEBUG 3` frame on the stopped stack |
-| `source` | Show the selected frame's current body form, or its definition location when available |
+| `source` | Show the selected source form and its position, or the definition location when available |
 | `step`, `next`, `out` | At a source stop, step into a call, step over it, or run to the next body form in a caller |
 | `continue` | Invoke the CONTINUE restart |
 | `retry` | Unwind to the selected frame and run its body again with the original arguments |
@@ -216,9 +216,27 @@ its own stack and name alongside its carrier. Enter or `abort` signals
 an error in the stopped worker. Unhandled worker errors still follow
 the normal thread or fiber join protocol.
 
-The `[T1]` or `[T2]` label identifies the code executing in that physical
-frame. An inlined call has no separate frame. The label stays accurate
-if a newer version of the function has since been installed.
+The `[T1]` or `[T2]` label identifies the code running at the stop, even
+after promotion or redefinition. At a mapped poll inside a named call
+inlined by x86-64 T2, the debugger also shows the logical callers.
+For example, one physical frame can appear as three entries.
+
+```text
+  0  (INNER ...)  [inlined] [T2] [op 5]
+  1  (MIDDLE ...)  [inlined] [T2] [op 3]
+  2  (OUTER ...)  [definition 1 +345] [T2] [op 7]
+```
+
+Select each with `frame N` or `up` and type `source`. The operation
+number identifies the loop in `INNER` and the call site in each caller.
+Forms compiled in this session can include the file, line and column
+(counting from 1). Redefining a function makes the old mapping
+unavailable. FASLs omit the operation-to-form table. A `DEBUG 3` FASL
+keeps its separate stepping locations.
+
+Inlined entries have no independent arguments, locals, dynamic bindings
+or retry target. Other optimizations and stops without a poll mapping
+continue to show just the physical frames.
 
 Use `specials` on the stopped thread or fiber at any debug level. For
 example, enter these forms at the REPL.
@@ -246,8 +264,8 @@ to set the same limit.
 
 `(declare (optimize (debug 2)))` retains a function's entry arguments
 on the stopped stack. The debugger prints `...` when arguments are
-unavailable, including on remote stacks. A source location can refer to
-a newer definition after redefinition.
+unavailable, including on remote stacks. When only the current definition
+is available, its location can refer to a newer definition.
 
 Use `DEBUG 3` when you need to see how a variable changed. For example,
 try this at the terminal.

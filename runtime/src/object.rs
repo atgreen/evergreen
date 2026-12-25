@@ -94,7 +94,17 @@ pub(crate) struct Checkpoint {
     pub landing: u32,
 }
 
+/// A logical activation at an exact poll return address. Equal PCs
+/// form a chain from the physical caller to the innermost callee.
+/// Diagnostic only: never used for root enumeration or control transfer.
+pub(crate) struct InlineSite {
+    pub pc: u32,
+    pub definition: u32,
+    pub operation: u32,
+}
+
 pub struct Metadata {
+    pub(crate) inline_polls: Vec<InlineSite>,
     pub osr_sources: Vec<crate::osr::Entry>,
     pub osr_entries: Vec<crate::osr::Entry>,
     pub(crate) checkpoints: Vec<Checkpoint>,
@@ -110,6 +120,44 @@ pub struct Metadata {
     pub poll_masks: Vec<u64>,
     pub polls: Vec<u32>,
     pub resumes: Vec<Resume>,
+}
+
+fn read_inline_polls(
+    r: &mut Reader<'_>,
+    rows: usize,
+    polls: &[u32],
+) -> Result<Vec<InlineSite>, LoadError> {
+    let mut chain = Vec::new();
+    let mut previous = None;
+    let mut depth = 0;
+    for _ in 0..rows {
+        let pc = r.word()?;
+        let definition = r.word()?;
+        let operation = r.word()?;
+        if previous != Some(pc) {
+            if depth == 1
+                || previous.is_some_and(|last| last > pc)
+                || polls.binary_search(&pc).is_err()
+            {
+                return Err(LoadError::Format);
+            }
+            previous = Some(pc);
+            depth = 0;
+        }
+        depth += 1;
+        if depth > 16 || definition == 0 || operation == 0 {
+            return Err(LoadError::Format);
+        }
+        chain.push(InlineSite {
+            pc,
+            definition,
+            operation,
+        });
+    }
+    if depth == 1 {
+        return Err(LoadError::Format);
+    }
+    Ok(chain)
 }
 
 pub struct Verified<'a> {
@@ -715,7 +763,9 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     if (wide && !sparse) || (sparse && (rest_start.is_some() || calls == 0)) {
         return Err(LoadError::Format);
     }
-    let states = r.word()?;
+    let state_header = r.word()?;
+    let states = state_header & 0x7fff_ffff;
+    let has_inline_polls = state_header != states;
     if definition == 0
         || revision == 0
         || homes > HOME_LIMIT
@@ -737,7 +787,8 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let required = stride * (u64::from(fixes) + u64::from(states))
         + map_bytes * u64::from(calls)
         + u64::from(len);
-    if required != r.0.len() as u64 {
+    let extra = (r.0.len() as u64).checked_sub(required).ok_or(LoadError::Bounds)?;
+    if has_inline_polls != (extra != 0) || extra % 12 != 0 || extra / 12 > 16 * u64::from(calls) {
         return Err(LoadError::Bounds);
     }
     let text = &bytes[bytes.len() - len as usize..];
@@ -1398,6 +1449,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         });
         prev = Some((operation, pc));
     }
+    let inline_polls = read_inline_polls(&mut r, (extra / 12) as usize, &polls)?;
     if !outlined.is_empty() || next_inline.is_some() {
         return Err(LoadError::Resume);
     }
@@ -1648,6 +1700,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     Ok(Verified {
         target: Target::X64,
         metadata: Metadata {
+            inline_polls,
             osr_sources,
             osr_entries,
             checkpoints,
@@ -1670,6 +1723,29 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
 #[cfg(test)]
 mod tests {
     use super::{Phase, ResumeKeys, count_guard, literal_load};
+
+    #[test]
+    fn inline_sites_require_exact_polls_and_bounded_chains() {
+        let read = |rows: &[[u32; 3]]| {
+            let bytes: Vec<_> = rows
+                .iter()
+                .flatten()
+                .flat_map(|w| w.to_le_bytes())
+                .collect();
+            super::read_inline_polls(&mut super::Reader(&bytes), rows.len(), &[24, 64])
+        };
+        let sites = read(&[[24, 1, 7], [24, 2, 3], [24, 3, 5], [64, 1, 9], [64, 4, 5]]).unwrap();
+        assert_eq!(sites.len(), 5);
+        assert_eq!(
+            (sites[2].pc, sites[2].definition, sites[2].operation),
+            (24, 3, 5)
+        );
+        assert!(read(&[[25, 1, 7], [25, 2, 3]]).is_err());
+        assert!(read(&[[24, 1, 7], [64, 1, 7], [64, 2, 3]]).is_err());
+        assert!(read(&[[64, 1, 7], [64, 2, 3], [24, 1, 7], [24, 2, 3]]).is_err());
+        assert!(read(&[[24, 1, 7], [24, 0, 3]]).is_err());
+        assert!(read(&[[24, 1, 7]; 17]).is_err());
+    }
 
     #[test]
     fn count_guards_require_complete_branches_and_nonnegative_short_counts() {

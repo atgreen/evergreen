@@ -327,6 +327,19 @@
         :heat)))
 
 #+egcl
+(defun resident-frame-source (fn definition operation)
+  (egcl-prim::library-helper "%OPERATION-SOURCE" fn definition operation))
+
+#+egcl
+(defun operation-positions (sources)
+  ;; Only retain positions of original reader forms. Do not retain the
+  ;; file text or attribute a macro's generated forms to arbitrary lines.
+  (when (and *debug-source* (fourth (car *definition-note*)))
+    (loop for (nil . form) in sources
+          for line = (debug-source-line form)
+          when line collect (list form line (debug-source-column form)))))
+
+#+egcl
 (defun install-cold-helper (s form env &optional collect-body closed-layouts published-name kind)
   ;; Every compile and install in the resident world comes through here.
   (with-world-lock
@@ -446,7 +459,8 @@
                          ;; Source forms for DISASSEMBLE, held weakly by FN.
                          (when (core-function-sources core)
                            (egcl-prim::library-helper "%RECORD-FUNCTION-SOURCES" fn
-                                                      (core-function-sources core)))
+                                                      (core-function-sources core)
+                                                      (operation-positions (core-function-sources core))))
                          (cond ((not fields))
                                (name (retain-loaded-core fn name (vector pools fields)))
                                (published-name

@@ -307,6 +307,18 @@
     ;; the original logical stack and the same guarded definition.
     (labels ((original (id)
                (or (and (cfg-origins cfg) (gethash id (cfg-origins cfg))) id))
+             (record-poll (id c)
+               ;; SERVICE-POLL just recorded the actual return PC. A
+               ;; rotated loop can emit several polls for one Core site.
+               (let ((chain (gethash (original id) sites)))
+                 (when (cdr chain)
+                   (let ((pc (first (egcl.abi::body-code-calls c))))
+                     (assert (logbitp 31 pc))
+                     (dolist (frame chain)
+                       (push (list (logand #x7fffffff pc)
+                                   (inline-frame-definition frame)
+                                   (inline-frame-site frame))
+                             (egcl.abi::body-code-inline-polls c)))))))
              (exit-at (id c load store)
                (let ((recipe (gethash (list definition 1 id :before) recipes))
                      (frames (gethash (original id) sites)))
@@ -365,7 +377,9 @@
       ;; Helper calls left on the error path can target the image
       ;; outside the near window. Reserve space for wide slot loads.
       (apply #'emit-assigned-for machine :inline-encoder #'encode
-             (when helper (list :helper-backoff t :inline-roots roots))))))
+             (append (when (eq :x64 (machine-function-target machine))
+                       (list :inline-poll #'record-poll))
+                     (when helper (list :helper-backoff t :inline-roots roots)))))))
 
 (defun compile-inline-path (path &key (bank (register-bank :x64)))
   (emit-inline-job (prepare-inline-job path :x64 bank)))
