@@ -1531,3 +1531,165 @@ end-to-end improvement. The probe still pays for eager code installation,
 symbol resolution and publication on every function.
 
 Probe SHA-256 `dce05a8bc2fc81b998c73d4333590de889f58600dae3cbccb04aeb87cae33c0d`.
+
+## Computing Adler-32 in parallel columns (eg2-nsek)
+
+The native helper computes both Adler-32 sums in 16 independent
+columns for blocks of 128 to 65,536 bytes. Short blocks and tails
+use the serial recurrence. On Linux x86-64, objdump shows packed
+32-bit additions for the column sums. The format, seed, poll interval
+and checks on both file and group bytes are unchanged.
+
+[Default build pairs](rwf-nsek-direct.csv) and
+[optimized release pairs](rwf-nsek-pairs.csv) compare dc2a7043 with
+this change over 21 randomized pairs per fixture on CPU 3.
+Traversal times are in the raw samples.
+Times are medians in milliseconds. Ratios are paired medians with
+95% bootstrap intervals (10,000 resamples, seed 2026).
+
+| Default build | LOAD | Ratio | Through first result | Ratio |
+|---|---:|---:|---:|---:|
+| 1 | 0.687 → 0.662 | 0.992 [0.917, 1.019] | 0.697 → 0.673 | 0.993 [0.919, 1.020] |
+| 128 | 4.105 → 3.937 | 0.953 [0.928, 0.983] | 4.119 → 3.950 | 0.953 [0.928, 0.983] |
+| 4096 | 84.995 → 82.687 | 0.967 [0.959, 0.976] | 85.018 → 82.707 | 0.967 [0.959, 0.976] |
+| cl-ppcre | 164.371 → 162.389 | 0.989 [0.979, 0.999] | 164.512 → 162.534 | 0.989 [0.979, 0.999] |
+
+| Optimized release | LOAD | Ratio | Through first result | Ratio |
+|---|---:|---:|---:|---:|
+| 1 | 0.524 → 0.517 | 0.992 [0.959, 1.047] | 0.533 → 0.525 | 0.993 [0.958, 1.046] |
+| 128 | 3.284 → 3.086 | 0.961 [0.927, 0.990] | 3.294 → 3.095 | 0.961 [0.926, 0.990] |
+| 4096 | 71.589 → 68.469 | 0.956 [0.947, 0.960] | 71.610 → 68.488 | 0.956 [0.947, 0.960] |
+| cl-ppcre | 134.326 → 131.445 | 0.981 [0.978, 0.995] | 134.433 → 131.559 | 0.981 [0.978, 0.995] |
+
+The medium and large release changes recover about 9% and 6% of the
+previous gaps using the warm SBCL medians below. CL-PPCRE improved
+in both builds. The change on tiny is inconclusive. In the separate
+warm release comparison tiny and CL-PPCRE pass both gates. Medium
+and large still exceed SBCL LOAD by 1.86 and 48.94 ms. Nonresident
+file results on this shared workstation are diagnostic only.
+
+Release control SHA-256 `0c87bdd913a344d6212ef6a9426d98a7b05b350d2c63e5529cdf2fec17e7e8a6`.
+Release SHA-256 `19dacc099b58b115c04af7c67d4ff6b28ea076ae9baf76e4cd49e934a265030d`.
+Default SHA-256 `eb3c25e3cadf42ff3a1bca5eea9bfa1a449a8557267169e2d148740d53340e25`.
+
+## Parallel Adler-32 columns against SBCL, optimized release
+
+[Raw samples](rwf-nsek-rel-gate.csv). Times in milliseconds. LOAD and total show median / p95 (nearest rank). Other columns show medians.
+
+| Workload | Engine | Bytes | LOAD | First call | Total | Startup | Traversal |
+|---|---|---:|---:|---:|---:|---:|---:|
+| tiny | SBCL | 1303 | 0.5901 / 0.6641 | 0.0056 | 0.5956 / 0.6696 | 18.8331 | 0.0124 |
+| tiny | EGCL | 2132 | 0.4970 / 0.5610 | 0.0080 | 0.5050 / 0.5690 | 227.1675 | 1.3880 |
+| medium | SBCL | 38784 | 1.1771 / 1.2219 | 0.0063 | 1.1829 / 1.2284 | 18.8706 | 0.0161 |
+| medium | EGCL | 103626 | 3.0410 / 3.1400 | 0.0090 | 3.0500 / 3.1490 | 227.0548 | 1.5060 |
+| large | SBCL | 1243902 | 18.8070 / 19.0351 | 0.0095 | 18.8175 / 19.0473 | 18.9749 | 0.2665 |
+| large | EGCL | 3302819 | 67.7420 / 68.9830 | 0.0180 | 67.7610 / 69.0000 | 226.9382 | 5.4840 |
+| cl-ppcre | SBCL | 851069 | 159.8300 / 160.9664 | 10.0608 | 169.9582 / 171.1790 | 20.3171 | 0.0694 |
+| cl-ppcre | EGCL | 3107608 | 130.5840 / 132.6090 | 0.1060 | 130.6890 / 132.7170 | 247.9566 | 2.3110 |
+
+Paired EGCL/SBCL median ratios and 95% bootstrap intervals
+
+```text
+tiny load: 0.8293 [0.8109, 0.8585] pass
+tiny total: 0.8337 [0.8150, 0.8650] pass
+medium load: 2.5698 [2.5373, 2.5936] regression
+medium total: 2.5634 [2.5311, 2.5882] regression
+large load: 3.6066 [3.5869, 3.6284] regression
+large total: 3.6059 [3.5860, 3.6277] regression
+cl-ppcre load: 0.8148 [0.8116, 0.8176] pass
+cl-ppcre total: 0.7674 [0.7639, 0.7701] pass
+```
+
+## Parallel Adler-32 columns against SBCL, default build
+
+[Raw samples](rwf-nsek-default-gate.csv). Times in milliseconds. LOAD and total show median / p95 (nearest rank). Other columns show medians.
+
+| Workload | Engine | Bytes | LOAD | First call | Total | Startup | Traversal |
+|---|---|---:|---:|---:|---:|---:|---:|
+| tiny | SBCL | 1303 | 0.6448 / 0.7115 | 0.0061 | 0.6508 / 0.7192 | 19.0186 | 0.0130 |
+| tiny | EGCL | 2132 | 0.6030 / 0.7120 | 0.0110 | 0.6130 / 0.7220 | 241.6318 | 1.8860 |
+| medium | SBCL | 38784 | 1.2451 / 1.2920 | 0.0072 | 1.2521 / 1.3081 | 19.3097 | 0.0166 |
+| medium | EGCL | 103626 | 3.7300 / 3.9390 | 0.0130 | 3.7430 / 3.9520 | 240.7121 | 1.9130 |
+| large | SBCL | 1243902 | 19.4929 / 20.0755 | 0.0148 | 19.5079 / 20.0915 | 19.5106 | 0.3537 |
+| large | EGCL | 3302819 | 83.0480 / 85.7450 | 0.0250 | 83.0760 / 85.7680 | 242.8536 | 7.0400 |
+| cl-ppcre | SBCL | 851069 | 164.2951 / 167.5713 | 10.5307 | 175.0610 / 178.4218 | 20.8498 | 0.0783 |
+| cl-ppcre | EGCL | 3107608 | 163.2260 / 173.3350 | 0.1430 | 163.3690 / 173.5110 | 271.1095 | 2.9070 |
+
+Paired EGCL/SBCL median ratios and 95% bootstrap intervals
+
+```text
+tiny load: 0.9329 [0.9040, 0.9612] pass
+tiny total: 0.9406 [0.9170, 0.9663] pass
+medium load: 3.0078 [2.9324, 3.0430] regression
+medium total: 2.9990 [2.9269, 3.0285] regression
+large load: 4.2741 [4.2168, 4.3157] regression
+large total: 4.2716 [4.2148, 4.3137] regression
+cl-ppcre load: 0.9954 [0.9887, 1.0093] inconclusive
+cl-ppcre total: 0.9346 [0.9299, 0.9486] pass
+```
+
+## Parallel Adler-32 columns against SBCL, nonresident files on the shared host (diagnostic only)
+
+[Raw samples](rwf-nsek-cold.csv). Times in milliseconds. LOAD and total show median / p95 (nearest rank). Other columns show medians.
+
+| Workload | Engine | Bytes | LOAD | First call | Total | Startup | Traversal |
+|---|---|---:|---:|---:|---:|---:|---:|
+| tiny | SBCL | 1303 | 0.6385 / 0.7478 | 0.0060 | 0.6448 / 0.7535 | 18.9725 | 0.0127 |
+| tiny | EGCL | 2132 | 0.5910 / 0.6410 | 0.0090 | 0.5990 / 0.6490 | 228.2792 | 1.5200 |
+| medium | SBCL | 38784 | 2.3493 / 2.8152 | 0.0066 | 2.3548 / 2.8230 | 19.0722 | 0.0163 |
+| medium | EGCL | 103626 | 4.2880 / 13.2420 | 0.0100 | 4.2970 / 13.2520 | 228.9529 | 1.6450 |
+| large | SBCL | 1243902 | 20.1779 / 29.5106 | 0.0097 | 20.1858 / 29.5202 | 19.2470 | 0.2811 |
+| large | EGCL | 3302819 | 71.2660 / 79.4880 | 0.0180 | 71.2850 / 79.5060 | 228.6042 | 5.4510 |
+| cl-ppcre | SBCL | 851069 | 171.7758 / 175.6166 | 10.2196 | 181.9534 / 185.9405 | 20.8502 | 0.0734 |
+| cl-ppcre | EGCL | 3107608 | 154.3230 / 160.0170 | 0.1080 | 154.4350 / 160.1310 | 251.2701 | 2.4060 |
+
+Paired EGCL/SBCL median ratios and 95% bootstrap intervals
+
+```text
+tiny load: 0.9112 [0.8635, 0.9881] pass
+tiny total: 0.9176 [0.8674, 0.9923] pass
+medium load: 2.4805 [1.7023, 4.8129] regression
+medium total: 2.4760 [1.7011, 4.8025] regression
+large load: 3.5452 [3.3412, 3.6042] regression
+large total: 3.5444 [3.3399, 3.6034] regression
+cl-ppcre load: 0.8981 [0.8802, 0.9183] pass
+cl-ppcre total: 0.8490 [0.8314, 0.8676] pass
+```
+
+## Exclusive native LOAD times with parallel Adler-32 columns (eg2-nsek)
+
+[Raw diagnostic samples](rwf-nsek-phases.csv) use the eg2-341t protocol
+above with this optimized release and a new instrumented build. Each
+row summarizes 21 pairs on CPU 3. The probe overhead varies by phase.
+
+| Workload | Control LOAD (ms) | Instrumented LOAD (ms) | Paired probe/control ratio [95% interval] |
+|---|---:|---:|---:|
+| tiny | 0.550 | 0.566 | 1.009 [0.996, 1.036] |
+| medium | 3.116 | 3.738 | 1.210 [1.180, 1.228] |
+| large | 69.157 | 85.980 | 1.246 [1.239, 1.251] |
+| cl-ppcre | 137.781 | 142.544 | 1.031 [1.028, 1.038] |
+
+| Exclusive time (ms) | Tiny | Medium | Large | CL-PPCRE |
+|---|---:|---:|---:|---:|
+| File read and checksum | 0.007 | 0.036 | 0.902 | 1.100 |
+| Native object verification | 0.012 | 0.343 | 4.584 | 6.565 |
+| Decode and pattern match | 0.056 | 0.339 | 6.945 | 10.902 |
+| Other preflight | 0.110 | 0.314 | 7.568 | 12.174 |
+| Symbol resolution | 0.013 | 0.448 | 12.023 | 4.038 |
+| Other literal reconstruction | 0.039 | 0.311 | 8.360 | 4.621 |
+| Link resolution | 0.008 | 0.062 | 1.752 | 2.054 |
+| Worker input | 0.062 | 0.372 | 7.489 | 42.717 |
+| Code installation | 0.033 | 0.511 | 17.269 | 15.126 |
+| Core retention | 0.002 | 0.182 | 2.245 | 0.647 |
+| Publication | 0.009 | 0.373 | 10.195 | 1.023 |
+| Remaining actions | 0.069 | 0.261 | 5.915 | 36.884 |
+| Seed emission | 0.000 | 0.000 | 0.000 | 1.346 |
+| Other native time | 0.004 | 0.019 | 0.589 | 0.243 |
+
+The instrumented large file read and checksum fell from 2.355 to
+0.902 ms compared with the eg2-2ogs probe. Group checksums contribute
+to other preflight time, which fell from 8.799 to 7.568 ms. These
+separate profiles help locate the savings. The direct pairs above
+measure the change without timer overhead.
+
+Probe SHA-256 `4004494a582fccebcbee001e8922f7ac276d61657a067bbc8ee3940d48974990`.
