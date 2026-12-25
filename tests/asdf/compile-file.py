@@ -319,6 +319,41 @@ with tempfile.TemporaryDirectory() as tmp:
 (check-budget)
 """, work) == ["T", "CHECK-BUDGET", "42"]
 
+    # Alexandria's conditions combine SIMPLE-ERROR with a more specific
+    # condition class. Exercise both parents across two source-free loads.
+    base = work / "condition-base.lisp"
+    base.write_text("""(defpackage :condition-base (:use :cl) (:export :bad-input))
+(in-package :condition-base)
+(define-condition bad-input (simple-error reader-error) ()
+  (:default-initargs :format-control "bad ~A" :format-arguments (list (+ 40 2))))
+""")
+    assert run('(progn (compile-file "condition-base.lisp") :compiled)\n', work) == [":COMPILED"]
+    base.unlink()
+    child = work / "condition-child.lisp"
+    child.write_text("""(define-condition bad-token (condition-base:bad-input)
+  ((token :initarg :token :reader bad-token-name))
+  (:default-initargs :token (string-downcase "EOF"))
+  (:report (lambda (c out)
+             (format out "~A: " (bad-token-name c))
+             (apply #'format out (simple-condition-format-control c)
+                                 (simple-condition-format-arguments c)))))
+(defun fail-token (stream) (error 'bad-token :stream stream))
+""")
+    assert run("""(load "condition-base.fasl")
+(progn (compile-file "condition-child.lisp") :compiled)
+""", work) == ["T", ":COMPILED"]
+    child.unlink()
+    result = run("""(load "condition-base.fasl")
+(load "condition-child.fasl")
+(handler-case (fail-token *standard-input*)
+  (condition-base:bad-input (c)
+    (list (typep c 'simple-error) (typep c 'reader-error)
+          (eq (stream-error-stream c) *standard-input*) (princ-to-string c))))
+(handler-case (error 'bad-token :token "x" :format-arguments '(7))
+  (reader-error (c) (princ-to-string c)))
+""", work)
+    assert result == ["T", "T", '(T T T "eof: bad 42")', '"x: bad 7"'], result
+
     (work / "restarts.lisp").write_text("""(define-condition wildcard () ())
 (defun try-match ()
   (restart-case (signal 'wildcard) (resume (answer) answer)))
