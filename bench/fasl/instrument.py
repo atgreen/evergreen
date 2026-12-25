@@ -49,7 +49,7 @@ measure("section", "(cons at end)")
 measure("decode", "(decode-metadata nil data p (cdr metadata) high symbols locations)")
 measure("match", "(match-fasl-pattern pattern data p n symbols)")
 measure("actions", """(apply-fasl-action s (materialize-literal w (first action) t (fourth action))
-                                  (second action) data (third action))""")
+                                  (second action) data (third action) (and (fourth action) cache))""")
 measure("materialize", "(materialize-literal w (first action) t (fourth action))")
 if "--literals" in sys.argv:
     # One timer per graph for the final pass. Only interned symbols

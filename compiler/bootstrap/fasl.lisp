@@ -1329,7 +1329,7 @@
         (prog1 (emit-core-t1 core 1 1)
           (setf (aref pools 0) (coerce links 'simple-vector)))))))
 
-(defun fop-load-code (s name body span data installed i localp)
+(defun fop-load-code (s name body span data installed i localp &optional cache)
   (let* ((pools (aref body 0)) (links (aref pools 0)))
     (let ((symbols (aref pools 1)))
       (dotimes (j (length symbols))
@@ -1344,7 +1344,7 @@
     (dotimes (j (length links))
       (setf (aref links j) (fasl-link s (aref links j) installed)))
     (let* ((bytes (when (= (length body) 3) (relocate-fasl-structures s name body)))
-           (input (live-helper-pools pools (aref body 1) localp))
+           (input (live-helper-pools pools (aref body 1) localp nil nil cache))
            (fn (if bytes (egcl-prim:install-code bytes input 0 (length bytes))
                    (egcl-prim:install-code data input (car span) (cdr span)))))
       (when installed (setf (aref installed i) fn))
@@ -1352,7 +1352,7 @@
           (retain-loaded-core fn name body))
       fn)))
 
-(defun apply-fasl-action (s root objects data digest)
+(defun apply-fasl-action (s root objects data digest &optional cache)
   ;; Preflight bounds the stack to six literal operands. LOAD-CODE
   ;; saves each callable by ordinal for later :LOCAL links.
   (let* ((code (aref root 1)) (bodies (aref root 2))
@@ -1366,7 +1366,7 @@
       (let ((name (aref root 3)))
         (return-from apply-fasl-action
           (publish-loaded-function s name
-            (fop-load-code s name (aref bodies 0) (aref objects 0) data nil 0 nil)))))
+            (fop-load-code s name (aref bodies 0) (aref objects 0) data nil 0 nil cache)))))
     (dotimes (pc (length code))
       (let ((op (aref code pc)))
         (cond ((< op 16) (push (aref root (+ 3 op)) stack))
@@ -1680,12 +1680,14 @@
 
 (defun load-native-file (s file)
   (multiple-value-bind (actions data) (read-native-file s file)
-    (let* ((w (session-world s)) (previous (world-current w)) (*active-compile-session* s))
+    (let* ((w (session-world s)) (previous (world-current w)) (*active-compile-session* s)
+           ;; One worker dictionary per load, only for repeated graph shapes.
+           (cache (cons nil nil)))
       (unwind-protect
            (progn
              (setf (world-current w) *package*)
              (dolist (action actions)
                (apply-fasl-action s (materialize-literal w (first action) t (fourth action))
-                                  (second action) data (third action))))
+                                  (second action) data (third action) (and (fourth action) cache))))
         (setf (world-current w) previous))))
   t)

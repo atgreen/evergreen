@@ -323,6 +323,12 @@ arity, home count and dictionary length. Each Latin-1 spelling has a
 seven-bit length with the high bit set for a keyword and clear for a
 private symbol. The remaining bytes are the packed instructions.
 Dictionary indices preserve repeated references to each private label.
+For repeated single-body graphs a load keeps one private dictionary
+prefix of at most 4096 bytes. Reuse requires matching arity, home count
+and dictionary size, identical keyword symbols and unchanged keyword
+bindings. Each message still gets its own bytes. The loader validates
+and rewrites each private spelling and copies the current instructions.
+A changed dictionary falls back to ordinary encoding.
 Other inputs, including local and generic bodies, use EMG1. This
 transient message never changes the file format or retained Core.
 
