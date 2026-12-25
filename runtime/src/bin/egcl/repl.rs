@@ -136,7 +136,7 @@ pub(super) fn run(
         Err(e) => return Err(e.to_string()),
     }
     // The same banner as the bundled REPL, for terminals only.
-    if tty && !std::env::args().any(|a| a == "--noinform") {
+    if tty && !super::arguments().iter().any(|a| a == "--noinform") {
         let os = std::env::consts::OS;
         println!(
             "Evergreen Common Lisp {} ({}, {}{})",

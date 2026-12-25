@@ -17,6 +17,11 @@ path = "src/bin/egcl/main.rs"
 [target.'cfg(all(target_arch = "x86_64", any(target_os = "linux", windows)))'.dependencies]
 iced-x86 = { version = "1.21.0", default-features = false, features = ["decoder", "nasm", "std"] }
 
+[features]
+# The Android NativeActivity library, built with
+# cargo rustc --lib --crate-type cdylib --features android-app.
+android-app = []
+
 # EGCL-POSIX (src/code/posix.rs) on every Unix target.
 [dependencies]
 libc = "0.2.178"

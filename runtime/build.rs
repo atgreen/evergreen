@@ -4,6 +4,25 @@
 use std::{env, process::Command};
 
 fn main() {
+    // The Android app library compiles its bundled image in, named by an ID
+    // so the app extracts it once per build, and loads by a fixed SONAME.
+    if env::var_os("CARGO_FEATURE_ANDROID_APP").is_some()
+        && env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android")
+    {
+        use std::hash::{DefaultHasher, Hasher};
+        println!("cargo::rerun-if-env-changed=EGCL_ANDROID_IMAGE");
+        let image = env::var("EGCL_ANDROID_IMAGE")
+            .expect("set EGCL_ANDROID_IMAGE to the bundled egcl executable for the app library");
+        println!("cargo::rerun-if-changed={image}");
+        let mut hash = DefaultHasher::new();
+        hash.write(&std::fs::read(&image).expect("EGCL_ANDROID_IMAGE"));
+        println!("cargo::rustc-env=EGCL_ANDROID_IMAGE_ID={:016x}", hash.finish());
+        println!("cargo::rustc-cdylib-link-arg=-Wl,-soname,libegcl_android.so");
+        // Android 15 devices may use 16 KiB pages, which LOAD segments and
+        // the end of RELRO must respect.
+        println!("cargo::rustc-cdylib-link-arg=-Wl,-z,max-page-size=16384");
+        println!("cargo::rustc-cdylib-link-arg=-Wl,-z,common-page-size=16384");
+    }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
         for symbol in ["__jit_debug_descriptor", "__jit_debug_register_code"] {
             println!("cargo::rustc-link-arg-bin=egcl-bootstrap=-Wl,--export-dynamic-symbol={symbol}");

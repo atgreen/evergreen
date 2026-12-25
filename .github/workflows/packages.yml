@@ -277,20 +277,21 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       # The runner image provides the NDK in ANDROID_NDK_LATEST_HOME.
-      - name: Install QEMU and the Android Rust target
+      - name: Install QEMU and the Android Rust targets
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends sbcl rpm qemu-user-static binfmt-support
           sudo update-binfmts --enable qemu-aarch64 || true
           test -e /proc/sys/fs/binfmt_misc/qemu-aarch64
           test -x "$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang"
-          rustup target add aarch64-linux-android
+          rustup target add aarch64-linux-android x86_64-linux-android
 
-      # A static bionic executable runs under QEMU without a sysroot.
+      # A static bionic executable runs under QEMU without a sysroot. The
+      # x86-64 release executable is the image of the x86_64 app runtime.
       - name: Cross-build Android egcl and package it
         run: |
           cargo fetch --locked
-          make android packages-android
+          make release android packages-android
           (cd target/packages && sha256sum -- *.tar.gz *.deb *.rpm >SHA256SUMS)
 
       - name: Run the static Android egcl under QEMU
@@ -301,6 +302,17 @@ jobs:
           echo '(list (+ 40 2) (machine-type) (and (member :android *features*) t) (stringp (asdf:asdf-version)))' |
             env PATH=/nonexistent target/android-check/egcl-aarch64-android/egcl --no-userinit >result
           grep -Fx '(42 "ARM64" T T)' result
+
+      - name: Check the app runtime package holds both ABIs
+        run: |
+          dpkg-deb -c target/packages/egcl-target-android_*_all.deb > deb-files
+          rpm -qpl target/packages/egcl-target-android-*.noarch.rpm > rpm-files
+          for host in aarch64-linux-android x86_64-linux-android; do
+            grep -F "/usr/libexec/egcl/android/$host/libegcl_android.so" deb-files
+            grep -Fx "/usr/libexec/egcl/android/$host/libegcl_android.so" rpm-files
+          done
+          python3 -c 'import json, sys; m = json.load(open(sys.argv[1])); assert m["api"] == 4 and sorted(m["hosts"]) == ["aarch64-linux-android", "x86_64-linux-android"], m' \
+            build/android-runtime/runtime.json
 
       - name: Install the x86-64 target package and run egcl-aarch64-android
         run: |
