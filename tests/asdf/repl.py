@@ -343,14 +343,16 @@ egcl-ext:*loop-final-index*
 (defparameter *doc-param* 2 "param")
 (defconstant +doc-constant+ 3 "constant")
 (defun doc-file-function () "file" 42)
+(defmacro doc-file-macro (x &rest args) "macro" (declare (ignore args)) x)
 """)
     assert run("""(progn (compile-file "docs.lisp" :verbose nil)
                           (documentation '*doc-var* 'variable))
 (documentation 'doc-file-function 'function)
 (load "docs.fasl")
 (mapcar (lambda (s) (documentation s 'variable)) '(*doc-var* *doc-param* +doc-constant+))
-(list (documentation 'doc-file-function 'function) (documentation #'doc-file-function t))
-""") == ["NIL", "NIL", "T", '("var" "param" "constant")', '("file" "file")']
+(list (documentation 'doc-file-function 'function) (documentation #'doc-file-function t)
+      (documentation 'doc-file-macro 'function) (doc-file-macro 42))
+""") == ["NIL", "NIL", "T", '("var" "param" "constant")', '("file" "file" "macro" 42)']
 
     (work / "methods.lisp").write_text("""
 (defclass file-method (standard-method) ((tag :reader file-tag :initform 7)))
