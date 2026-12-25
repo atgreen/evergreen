@@ -2199,6 +2199,7 @@ pub(super) unsafe fn defer_native<T: Send + 'static>(
 /// The caller registers the descriptor only after this returns. An event
 /// that arrives before the caller has parked clears the deadline, so it
 /// is runnable again at once and no wakeup is lost.
+#[cfg(unix)]
 pub(super) unsafe fn io_park(exec: &mut Execution, delay: Option<u64>) -> Option<(usize, usize)> {
     let team = unsafe { exec.team.cast::<Team>().as_ref() }?;
     let busy = team.busy();
@@ -2221,6 +2222,7 @@ pub(super) unsafe fn io_park(exec: &mut Execution, delay: Option<u64>) -> Option
 
 /// Undo `io_park` when the descriptor could not be registered: the park
 /// that follows returns at once.
+#[cfg(unix)]
 pub(super) unsafe fn io_unpark(exec: &Execution) {
     if let Some(team) = unsafe { exec.team.cast::<Team>().as_ref() } {
         let mut state = team.state.lock().unwrap();
@@ -2233,6 +2235,7 @@ pub(super) unsafe fn io_unpark(exec: &Execution) {
 /// Wake fiber ID of TEAM, a pointer from `io_park`, from the poller
 /// thread. The poller still holds the registration, which the fiber
 /// removes before it can finish, so the team is alive.
+#[cfg(unix)]
 pub(super) unsafe fn io_wake(team: usize, id: usize) {
     let team = unsafe { &*(team as *const Team) };
     team.state.lock().unwrap().wake(id);
