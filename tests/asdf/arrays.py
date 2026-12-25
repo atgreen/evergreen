@@ -53,3 +53,21 @@ with tempfile.TemporaryDirectory() as tmp:
                "((SIGNED-BYTE 16) #2A((-32768 32767)))",
                '(0 #0A"zero")',
                "((2 0) #2A(() ()))"]
+
+    # The backing vector can move between reads or change when adjusted.
+    (work / "bytes").write_bytes(bytes(range(256)) * 65)
+    assert run("""(let* ((a (make-array '(130 128) :element-type '(unsigned-byte 8)
+                                      :adjustable t :initial-element 42))
+       (v (make-array 16638 :element-type '(unsigned-byte 8)
+                            :displaced-to a :displaced-index-offset 1)))
+  (with-open-file (s "bytes" :element-type '(unsigned-byte 8))
+    (egcl-ext:gc)
+    (assert (= (read-sequence v s :end 8193) 8193))
+    (adjust-array a '(131 128))
+    (egcl-ext:gc :full t)
+    (assert (= (read-sequence v s :start 8193) 16638))
+    (egcl-ext:gc :full t)
+    (list (row-major-aref a 0) (row-major-aref a 8193)
+          (row-major-aref a 8194) (row-major-aref a 16638)
+          (row-major-aref a 16639) (read-byte s))))
+""", work) == ["(42 0 1 253 42 254)"]

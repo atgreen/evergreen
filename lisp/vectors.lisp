@@ -68,6 +68,19 @@
   ;; Displaced views need their offset, even when the storage is simple.
   (if (and (%vector-p v) (null (%vector-offset v))) (%vector-storage v) v))
 
+(defun %octet-window (v end)
+  ;; END was checked against the sequence length. Each parent contributes
+  ;; its full capacity, even when its own fill pointer is smaller.
+  (let ((offset 0))
+    (loop while (%vector-p v) do
+      (when (> (+ offset end) (%vector-capacity v))
+        (return-from %octet-window nil))
+      (setf offset (+ offset (or (%vector-offset v) 0))
+            v (%vector-storage v)))
+    (when (and (typep v '(simple-array (unsigned-byte 8) (*)))
+               (<= (+ offset end) (length v)))
+      (values v offset))))
+
 ;; Private to the metadata encoder. The builder owns its packed storage
 ;; and the literal graph has already rejected displaced octet sources.
 (defun %copy-packed-octets (out at source n)

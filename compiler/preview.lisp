@@ -237,6 +237,7 @@
     ;; Arrays of rank other than one belong to the vector library.
     (import (list (intern "%ARRAY-P" library) (intern "%MD-TYPEP" library)) mop)
     (import (intern "%ARRAY-P" library) packages)
+    (import (intern "%OCTET-WINDOW" library) inputs)
     (import (list (intern "%ARRAY-P" library) (intern "%MD-SAME-SHAPE" library)
                   (intern "%MD-STORAGE" library))
             sequences)

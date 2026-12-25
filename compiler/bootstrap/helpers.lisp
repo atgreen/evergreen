@@ -1405,6 +1405,7 @@
         (let ((vector (world-vector-package w)))
           (import (list (intern "%ARRAY-P" vector) (intern "%MD-TYPEP" vector)) (world-mop-package w))
           (import (intern "%ARRAY-P" vector) pkg)
+          (import (intern "%OCTET-WINDOW" vector) (world-input-package w))
           (import (list (intern "%ARRAY-P" vector) (intern "%MD-SAME-SHAPE" vector)
                         (intern "%MD-STORAGE" vector))
                   (world-sequence-package w)))
