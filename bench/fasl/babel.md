@@ -3700,3 +3700,49 @@ cached timings.
 
 All six sorted pairs matched. The source improvement survived the order
 control. The cached interval includes 1, so no cached win is established.
+
+## Native FASL planning and stamp paths (eg2-wnoi)
+
+Compared f1336896 and the pathname changes on Linux x86-64, Core
+Ultra 7 255H, CPU 3, default `make build`, pinned Babel ports, shared
+host. The [15 pairs](babel-stamp-pairs.csv) use the uninstrumented
+`babel.trial` driver, fresh ASDF-ready processes and separate homes.
+Each binary built its own 51-file cache once. File timestamps stayed
+fixed through the randomized trials (seed 2026). Median warm load
+was 619.35 and 618.80 ms, UTF-8 check 10.18 and 10.35 ms, and the sum
+629.99 and 626.76 ms. For the sum, the median paired ratio was
+0.9949 with a 95% bootstrap interval of
+[0.9908, 1.0044] (10,000 resamples, seed 2026). This does not establish
+an end-to-end speedup.
+
+Separate diagnostic images counted calls and read CPU microseconds
+with CLOCK 1 around the named forms. Each column gives the median
+of five cached requests in milliseconds. Timers include nested work,
+so rows overlap. In particular the general method-selection timer
+covers the %CACHED-APPLICABLE call in %DISPATCH throughout the
+request, including cache hits and argument checks. It excludes
+specialized routes that bypass that call. Clock overhead matters for
+short operations.
+
+| Operation | Calls | Before | After |
+|---|---:|---:|---:|
+| Load ASD | 3 | 20.000 | 20.050 |
+| NEEDED-IN-IMAGE-P | 441 | 16.909 | 15.992 |
+| Output query within NEEDED-IN-IMAGE-P | 441 | 16.252 | 15.299 |
+| Output query during status computation | 327 | 2.349 | 2.391 |
+| SAFE-FILE-WRITE-DATE | 108 | 1.121 | 0.943 |
+| Render stamp key | 237 | 0.343 | 0.458 |
+| Resolve stamp path including absolutization | 237 | 14.084 | 10.289 |
+| Make stamp path absolute | 237 | 0.956 | 0.916 |
+| Load compiled files | 51 | 477.461 | 475.125 |
+| Select applicable methods from %DISPATCH | 20,499 | 40.182 | 38.527 |
+
+A separate perf sample of the baseline cached request found 112
+of 4,136 stacks in %CACHED-APPLICABLE, 51 in %MAKE-PATHNAME and 33
+in %WRITE-PART (inclusive user cycles, period 250,003, frame pointers).
+ASDF physicalizes the stamp key before querying FILE-WRITE-DATE.
+Ordinary absolute names now skip logical-host lookup and repeated
+component scans. Canonical paths use the private string from the
+filesystem. Each query still resolves symlinks and reads timestamps
+according to the existing ASDF session policy. Total allocation in
+the diagnostic load fell from 59,895,632 to 59,473,040 bytes.

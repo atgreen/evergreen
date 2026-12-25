@@ -46,38 +46,61 @@
         (and (or (null field) (eq field :type)) (%wild-part-p (%path-type p)))
         (and (or (null field) (eq field :version)) (eq (%path-version p) :wild)))))
 
-(defun %parse-part (text start end directoryp)
+(defun %plain-filename-p (text)
+  (dotimes (i (length text) t)
+    (let ((ch (char text i)))
+      (when (or (eql ch #\\) (eql ch #\*) (eql ch #\?) (eql ch #\[))
+        (return nil)))))
+
+(defun %parse-part (text start end directoryp plain)
   (let ((part (subseq text start end)))
-    (cond ((equal part "*") :wild)
+    (cond ((and directoryp (= (- end start) 2) (equal part "..")) :up)
+          (plain part)
+          ((equal part "*") :wild)
           ((and directoryp (equal part "**")) :wild-inferiors)
-          ((and directoryp (equal part "..")) :up)
           (t (%parse-pattern part)))))
 
 #+windows
 (defun %drive-prefix-p (text)
   (and (>= (length text) 2) (alpha-char-p (char text 0)) (eql #\: (char text 1))))
 
+(defun %parse-physical-path (text plain)
+  ;; TEXT is private. A canonical filename with no syntax characters
+  ;; needs neither another copy nor a wildcard scan of every component.
+  (let ((n (length text)) (split 0) (dot nil) (parts nil) (root nil))
+    (dotimes (i n)
+      (let ((ch (char text i)))
+        (cond ((eql ch #\/)
+               (unless root
+                 (setf root (if (or (zerop i)
+                                    #+windows (and (= i 2) (%drive-prefix-p text)))
+                                :absolute :relative)))
+               (when (< split i)
+                 (push (%parse-part text split i t plain) parts))
+               (setf split (1+ i) dot nil))
+              ((and (eql ch #\.) (< split i)) (setf dot i)))))
+    (%new-path text split (when root (cons root (nreverse parts)))
+               (when (< split n)
+                 (%parse-part text split (or dot n) nil plain))
+               (when dot
+                 (%parse-part text (1+ dot) n nil plain))
+               (when (< split n) :newest))))
+
 (defun %pathname (designator)
   (cond ((%pathnamep designator) designator)
+        ;; ASDF normalizes stamp keys to absolute namestrings. A leading
+        ;; slash rules out a logical host. Scan for quoting once per path.
+        #-windows
+        ((and (stringp designator) (plusp (length designator))
+              (eql (char designator 0) #\/))
+         (let ((text (copy-seq designator)))
+           (%parse-physical-path text (%plain-filename-p text))))
         ((and (stringp designator) (%logical-prefix designator))
          (%parse-logical (%logical-prefix designator) designator
                          (1+ (position #\: designator))))
         ((stringp designator)
-         (let* ((text #+windows (substitute #\/ #\\ designator) #-windows (copy-seq designator)) (n (length text))
-                (split 0) (dot nil) (parts nil) (root nil))
-           (dotimes (i n)
-             (let ((ch (char text i)))
-               (cond ((eql ch #\/)
-                      (unless root (setf root (if (or (zerop i)
-                                               #+windows (and (= i 2) (%drive-prefix-p text)))
-                                           :absolute :relative)))
-                      (when (< split i) (push (%parse-part text split i t) parts))
-                      (setf split (1+ i) dot nil))
-                     ((and (eql ch #\.) (< split i)) (setf dot i)))))
-           (%new-path text split (when root (cons root (nreverse parts)))
-                      (when (< split n) (%parse-part text split (or dot n) nil))
-                      (when dot (%parse-part text (1+ dot) n nil))
-                      (when (< split n) :newest))))
+         (%parse-physical-path #+windows (substitute #\/ #\\ designator)
+                               #-windows (copy-seq designator) nil))
         ;; A file stream designates the pathname it was opened with.
         ((let ((f (find-symbol "FILE-STREAM-PATHNAME" "EGCL")))
            (and f (fboundp f) (funcall f designator))))
@@ -152,14 +175,19 @@
                    (push (%convert-part part common) parts))))
            (cons (car directory) (nreverse parts))))))
 
+(defun %escaped-filename (text)
+  (if (%plain-filename-p text) text
+      (with-output-to-string (out)
+        (dotimes (i (length text))
+          (let ((ch (char text i)))
+            (when (member ch '(#\\ #\* #\? #\[)) (write-char #\\ out))
+            (write-char ch out))))))
+
 (defun %write-part (part stream)
   (if (stringp part)
       (progn
         (%require (null (position #\/ part)))
-        (dotimes (i (length part))
-          (let ((ch (char part i)))
-            (when (member ch '(#\\ #\* #\? #\[)) (write-char #\\ stream))
-            (write-char ch stream))))
+        (write-string (%escaped-filename part) stream))
       (write-string (case part
                       (:wild "*") (:wild-inferiors "**") ((:up :back) "..")
                       (otherwise (%require (%pattern-p part)) (%pattern-text part)))
@@ -181,7 +209,8 @@
   (%require (and (member host '(nil :unspecific)) (member device '(nil :unspecific))))
   (let* ((base (when defaults (%pathname defaults)))
          (common (eq case :common))
-         (dir (if (and base (not dirp)) (%directory-parts (%path-directory base))
+         ;; Physical path components are private. Accessors copy them.
+         (dir (if (and base (not dirp)) (%path-directory base)
                   (%directory-parts directory common)))
          (stem (if (and base (not namep)) (%copy-part (%path-name base))
                    (%convert-part name common)))
@@ -539,19 +568,6 @@
       (error 'file-error :pathname merged))
     (values merged from (%truename merged))))
 
-(defun %escaped-filename (text)
-  ;; Canonical paths and directory entries usually need no quoting.
-  ;; Their consumers copy the result when constructing a pathname.
-  (dotimes (i (length text) text)
-    (let ((ch (char text i)))
-      (when (or (eql ch #\\) (eql ch #\*) (eql ch #\?) (eql ch #\[))
-        (return-from %escaped-filename
-          (with-output-to-string (out)
-            (dotimes (j (length text))
-              (let ((c (char text j)))
-                (when (member c '(#\\ #\* #\? #\[)) (write-char #\\ out))
-                (write-char c out)))))))))
-
 (defun %resolve-file (designator operation)
   (let ((path (%pathname designator)))
     (let* ((file (%physical-filename path))
@@ -559,7 +575,8 @@
            (resolved (unless entry (if (eq operation :date) (%modified-seconds file) (%canonical-path file)))))
       (when entry (return-from %resolve-file (if (eq operation :date) (third entry) path)))
       (cond ((stringp resolved)
-             (%pathname (%escaped-filename resolved)))
+             (let ((text (%escaped-filename resolved)))
+               (%parse-physical-path text (eq text resolved))))
             ((and (eq operation :probe) (eql resolved -1)) nil)
             ;; Universal time counts from 1900, Unix time from 1970.
             ((and (eq operation :date) resolved) (+ resolved 2208988800))
