@@ -262,6 +262,11 @@ The debugger stops waiting after two seconds if a thread cannot reach
 a poll. In Lisp, use `(egcl-thread:print-thread-backtrace thread :timeout 2)`
 to set the same limit.
 
+Calling `egcl-ext:compute-backtrace` or printing the current thread's
+backtrace inside an interrupt handler or an FFI callback starts at
+the suspended Lisp caller. The handler can inspect that stack before
+returning. Queued interrupts still run in order after it returns.
+
 `(declare (optimize (debug 2)))` retains a function's entry arguments
 on the stopped stack. The debugger prints `...` when arguments are
 unavailable, including on remote stacks. When only the current definition

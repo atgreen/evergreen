@@ -39,3 +39,21 @@
 (defun self-b () (with-output-to-string (s) (egcl-thread:print-thread-backtrace (egcl-thread:current-thread) :stream s)))
 (defun self-a () (self-b))
 (check "self" (frame-names (self-a) '("SELF-B" "SELF-A")))
+
+;; A second interrupt cannot run until the first returns. Walk the
+;; interrupted execution directly, including the original T1 callers.
+(check "interrupt"
+       (let* ((result nil)
+              (worker (egcl-thread:make-thread
+                       (lambda () (let ((*done* nil)) (outer-fn))))))
+         (sleep 0.05)
+         (egcl-thread:interrupt-thread
+          worker
+          (lambda ()
+            (unwind-protect
+                 (let ((text (with-output-to-string (out)
+                               (egcl-thread:print-thread-backtrace
+                                (egcl-thread:current-thread) :stream out :timeout 1))))
+                   (setf result (frame-names text '("INNER-SPIN" "MIDDLE-FN" "OUTER-FN"))))
+              (setf *done* t))))
+         (list (egcl-thread:join-thread worker :default :failed) result)))

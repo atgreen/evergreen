@@ -78,26 +78,30 @@
   ;; control, and its suspended frames are not the fiber's frames.
   (when (and bindings (not (eq thread (%current-thread))))
     (error "Binding capture requires the current execution"))
-  (let* ((snapshot nil)
-         (fiber (and (eq thread (%current-thread)) (%current-fiber)))
+  (let* ((fiber (and (eq thread (%current-thread)) (%current-fiber)))
          (key (if fiber (%fiber-id fiber) (%registered-key thread)))
          (limit (min count most-positive-fixnum))
-         (done nil) (start (%timeout-start timeout)))
+         ;; A thread interrupt or FFI callback cannot wait for another
+         ;; interrupt on this execution. Its caller is already suspended.
+         (nested (%thread-op 38 key))
+         (snapshot (and nested (%thread-op 37 limit)))
+         (done nested) (start (%timeout-start timeout)))
     ;; Avoid capturing an unrelated stack if the request is still queued
     ;; when the debugger stops waiting for a foreign call to return.
-    (when (eql (%thread-op 32 key
-                           (lambda ()
-                             (unless done
-                               (if bindings (setf snapshot (%thread-op 37 limit)) (%thread-op 33))
-                               (setf done t)))) 0)
-      (error "Thread ~A has finished" (%thread-name thread)))
+    (unless nested
+      (when (eql (%thread-op 32 key
+                             (lambda ()
+                               (unless done
+                                 (if bindings (setf snapshot (%thread-op 37 limit)) (%thread-op 33))
+                                 (setf done t)))) 0)
+        (error "Thread ~A has finished" (%thread-name thread))))
     (loop until (or done (not (%thread-alive-p thread))) do
       (when (and start (%expired start timeout))
         (setf done t)
         (error "Thread did not reach a safepoint within ~A seconds" timeout))
       (%thread-yield))
     (format stream "Thread ~A~%" (or (%thread-name thread) "<unnamed>"))
-    (let ((frames (if bindings (and snapshot (svref snapshot 0))
+    (let ((frames (if (or nested bindings) (and snapshot (svref snapshot 0))
                       (and done (%thread-op 22 key limit)))))
       (when frames (write-string frames stream)))
     (if bindings snapshot (values))))
