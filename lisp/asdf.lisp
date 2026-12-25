@@ -7307,7 +7307,7 @@ or whether it's already taken care of by the implementation's underlying run-pro
       #+cormanlisp (win32:system %command)
       ;; Redirections apply inside the shell. :INTERACTIVE streams are
       ;; inherited; anything else not redirected is discarded.
-      #+egcl (values (egcl-ext:run-program (list "/bin/sh" "-c" %command)
+      #+egcl (values (egcl-ext:run-program %command
                                            :input input :output output
                                            :error-output error-output))
       #+gcl (system:system %command)

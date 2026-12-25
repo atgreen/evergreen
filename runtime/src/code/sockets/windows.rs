@@ -151,9 +151,22 @@ pub(super) trait Raw {
     fn handle(&self) -> Handle;
 }
 
-impl<T: AsRawSocket> Raw for T {
+macro_rules! raw_socket {
+    ($($t:ty),*) => {$(
+        impl Raw for $t {
+            fn handle(&self) -> Handle {
+                self.as_raw_socket() as Handle
+            }
+        }
+    )*};
+}
+raw_socket!(std::net::TcpListener, std::net::TcpStream, std::net::UdpSocket);
+
+/// A pipe to a child process (process.rs): its HANDLE.
+impl Raw for std::fs::File {
     fn handle(&self) -> Handle {
-        self.as_raw_socket() as Handle
+        use std::os::windows::io::AsRawHandle;
+        self.as_raw_handle() as Handle
     }
 }
 
@@ -328,6 +341,46 @@ pub(super) fn receive_from(
     sender
         .map(|s| (count, s))
         .ok_or_else(|| std::io::ErrorKind::InvalidData.into())
+}
+
+/// Whether the pipe HANDLE has data to read, or has reached end of file,
+/// within TIMEOUT milliseconds (negative for none). WSAPoll and AFD take
+/// only sockets, so poll the pipe with PeekNamedPipe.
+pub(super) fn pipe_ready(handle: Handle, timeout: i32) -> Result<bool, usize> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn PeekNamedPipe(
+            pipe: *mut std::ffi::c_void,
+            buffer: *mut u8,
+            size: u32,
+            read: *mut u32,
+            available: *mut u32,
+            left: *mut u32,
+        ) -> i32;
+    }
+    let start = std::time::Instant::now();
+    loop {
+        let mut available = 0;
+        let peeked = unsafe {
+            PeekNamedPipe(
+                handle as *mut _,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                &mut available,
+                std::ptr::null_mut(),
+            )
+        };
+        // A closed write end (ERROR_BROKEN_PIPE) reads as end of file.
+        if peeked == 0 || available > 0 {
+            return Ok(true);
+        }
+        let spent = start.elapsed().as_millis();
+        if timeout >= 0 && spent >= timeout as u128 {
+            return Ok(false);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
 }
 
 /// The failure code for a getaddrinfo or getnameinfo result.

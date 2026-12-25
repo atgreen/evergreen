@@ -121,8 +121,10 @@
              (apply #'format stream (simple-condition-format-control condition)
                     (simple-condition-format-arguments condition)))))
 
-;;; CODE is NIL while the process may run, else the exit code, or 256
-;;; plus the signal that ended it.
+;;; CODE is NIL while the process may run, else the exit code, or
+;;; +SIGNALED+ plus the signal that ended it. Windows exit codes use all
+;;; 32 bits, so the signals start above them.
+(defconstant +signaled+ (expt 2 32))
 (defstruct (process (:constructor %make-process (pid input output error-output))
                     (:copier nil))
   pid input output error-output code)
@@ -152,7 +154,7 @@
 
 (defun launch-program (command &key input output error-output environment directory wait)
   "Start COMMAND, a list of a program and its arguments or a string for
-/bin/sh -c, and return a PROCESS without waiting for it unless WAIT is
+the shell (/bin/sh -c, or cmd.exe /c on Windows), and return a PROCESS without waiting for it unless WAIT is
 true. INPUT, OUTPUT and ERROR-OUTPUT are each NIL for the null device,
 T or :INHERIT for this process's own descriptor, :STREAM for a pipe
 that PROCESS-INPUT, PROCESS-OUTPUT or PROCESS-ERROR-OUTPUT returns as a
@@ -161,7 +163,8 @@ otherwise. ERROR-OUTPUT may be :OUTPUT to share OUTPUT. ENVIRONMENT is a
 list of \"NAME=VALUE\" strings that replaces the inherited one, and
 DIRECTORY the child's working directory. A program name without a slash
 is searched for in PATH."
-  (let* ((argv (%strings (if (stringp command) (list "/bin/sh" "-c" command) command) :command))
+  (let* ((argv (if (stringp command) command (%strings command :command)))
+         (program (if (stringp command) #+windows "cmd.exe" #-windows "/bin/sh" (svref argv 0)))
          (codes (list (%stdio input :input) (%stdio output :output)
                       (%stdio error-output :error-output)))
          (env (and environment (%strings environment :environment)))
@@ -172,9 +175,9 @@ is searched for in PATH."
     (let ((result (egcl-prim:foreign-operation 24 0 argv (first codes) (second codes)
                                                (third codes) env dir)))
       (when (integerp result)
-        (error 'launch-error :pathname (svref argv 0)
+        (error 'launch-error :pathname program
                :format-control "Cannot run ~A: ~A"
-               :format-arguments (list (svref argv 0) (egcl-prim:socket-operation 10 (- result)))))
+               :format-arguments (list program (egcl-prim:socket-operation 10 (- result)))))
       (flet ((open-stream (handle)
                (and handle (egcl-sockets::open-socket-stream handle 'process-stream))))
         (let ((process (%make-process (svref result 0) (open-stream (svref result 1))
@@ -213,7 +216,7 @@ is searched for in PATH."
         (setf (process-code process) status))))
 
 (defun %exit-values (status)
-  (if (< status 256) status (values (+ 128 (- status 256)) (- status 256))))
+  (if (< status +signaled+) status (values (+ 128 (- status +signaled+)) (- status +signaled+))))
 
 (defun process-wait (process)
   "Wait for PROCESS to end. Return its exit code, or 128 plus the signal
@@ -229,8 +232,8 @@ that ended it and that signal as a second value."
   "One of :RUNNING, :EXITED with the exit code, or :SIGNALED with the signal."
   (let ((status (%status process nil)))
     (cond ((null status) :running)
-          ((< status 256) (values :exited status))
-          (t (values :signaled (- status 256))))))
+          ((< status +signaled+) (values :exited status))
+          (t (values :signaled (- status +signaled+))))))
 
 (defun process-alive-p (process)
   (eq (process-status process) :running))

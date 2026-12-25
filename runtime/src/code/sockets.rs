@@ -165,8 +165,9 @@ enum Socket {
     /// A UDP socket, and whether it is IPv6.
     Datagram(UdpSocket, bool),
     /// One end of a pipe to a child process (process.rs). Reads, writes,
-    /// waits, close and the descriptor work as for a connection.
-    #[cfg(unix)]
+    /// waits, close and the descriptor work as for a connection. On
+    /// Windows a pipe has no readiness the poller can wait for, so fibers
+    /// wait on one as threads do.
     Pipe(std::fs::File),
 }
 
@@ -176,7 +177,6 @@ impl Socket {
             Self::Listener(l) => l.handle(),
             Self::Connection(c) => c.handle(),
             Self::Datagram(d, _) => d.handle(),
-            #[cfg(unix)]
             Self::Pipe(p) => p.handle(),
         }
     }
@@ -184,7 +184,6 @@ impl Socket {
 
 /// Register the parent's end of a pipe, as a handle operations 3, 4, 5,
 /// 7 and 11 accept.
-#[cfg(unix)]
 pub(super) fn register_pipe(pipe: std::fs::File) -> usize {
     register(Socket::Pipe(pipe))
 }
@@ -327,7 +326,7 @@ fn register(socket: Socket) -> usize {
 }
 
 /// Remove a pipe from the table and return it, for tests.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(super) fn take_pipe(handle: usize) -> Option<std::fs::File> {
     let socket = table().open.remove(&(handle >> 1))?;
     match Arc::try_unwrap(socket) {
@@ -801,7 +800,6 @@ pub(super) unsafe fn operation(
                 Socket::Connection(stream) => transfer(handle, stream, write, bytes, |write| {
                     if write { stream.write_timeout() } else { stream.read_timeout() }.ok().flatten()
                 }),
-                #[cfg(unix)]
                 Socket::Pipe(pipe) => transfer(handle, pipe, write, bytes, |_| None),
                 Socket::Listener(_) | Socket::Datagram(..) => return CLOSED,
             };
@@ -867,6 +865,7 @@ pub(super) unsafe fn operation(
             };
             let timeout = i32::try_from(timeout.max(-1)).unwrap_or(i32::MAX);
             let fd = socket.handle();
+            let pipe = matches!(*socket, Socket::Pipe(_));
             drop(socket);
             // Poll returns the ready count or a failure code. Wait in
             // short slices so INTERRUPT-THREAD can wake the thread: a
@@ -886,7 +885,8 @@ pub(super) unsafe fn operation(
                         (timeout - spent.min(timeout)).min(INTERRUPT_SLICE_MS)
                     };
                     // A close counts as ready: the operation then fails.
-                    match sys::ready(fd, false, remaining) {
+                    let ready = if pipe { sys::pipe_ready(fd, remaining) } else { sys::ready(fd, false, remaining) };
+                    match ready {
                         Ok(true) => break Ok(true),
                         Ok(false) if !is_open(handle) => break Ok(true),
                         Ok(false) if timeout >= 0 && remaining < INTERRUPT_SLICE_MS => break Ok(false),
@@ -934,6 +934,10 @@ pub(super) unsafe fn operation(
                 exec.pending = exec.type_error;
                 return 0;
             };
+            #[cfg(windows)]
+            if matches!(*socket, Socket::Pipe(_)) {
+                return (CANNOT_PARK as usize) << 1;
+            }
             let fd = socket.handle();
             let Some((team, id)) = (unsafe { super::team::io_park(exec, delay) }) else {
                 return (CANNOT_PARK as usize) << 1;
@@ -996,6 +1000,8 @@ pub(super) unsafe fn operation(
                     Socket::Connection(stream) => sys::transfer_now(stream.handle(), bytes, write),
                     #[cfg(unix)]
                     Socket::Pipe(pipe) => sys::pipe_transfer(pipe.handle(), bytes, write),
+                    #[cfg(windows)]
+                    Socket::Pipe(_) => return (CANNOT_PARK as usize) << 1,
                     Socket::Listener(_) | Socket::Datagram(..) => return CLOSED,
                 };
                 match result {
@@ -1107,6 +1113,10 @@ pub(super) unsafe fn operation(
             let Some((team, id)) = (unsafe { super::team::io_waiter(exec) }) else {
                 return (CANNOT_PARK as usize) << 1;
             };
+            #[cfg(windows)]
+            if matches!(*socket, Socket::Pipe(_)) {
+                return (CANNOT_PARK as usize) << 1;
+            }
             let fd = socket.handle();
             match super::netpoll::register(direction, fd, team, id, socket) {
                 Ok(()) => {

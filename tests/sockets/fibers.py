@@ -110,7 +110,7 @@ CHECKS = r"""
 (check (with-heartbeat (lambda () (egcl-sockets:udp-receive *u* (make-array 10 :element-type '(unsigned-byte 8)))))
        (lambda (v) (and (eql (first v) 3) (> (second v) 25))))
 (egcl-sockets:socket-close *u*)
-;; Windows has no RUN-PROGRAM (docs/processes.md), so no pipes.
+;; Pipes and process waits do not park on Windows yet (eg2-6zj.8.3).
 #-windows
 (progn
 (defvar *p* (egcl-process:launch-program '("/bin/sh" "-c" "@SLEEP@ 0.5; echo hello") :output :stream))
