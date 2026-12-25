@@ -45,6 +45,7 @@ completion time `ns` on a monotonic clock,
 |---|---|---|
 | install | Native object bytes | Successful resident code installation, excluding Lisp compilation |
 | gc-moved | Moved objects reported by the collector | Collection callback including root updates, excluding the outer stack walk |
+| foreign | Argument count | One EGCL-FFI call into C, including a Java or Python bridge request |
 | promotion | Candidate body index | Publication point |
 | osr | Target body index | Successful loop entry |
 | transition | Operation ID | Explicit recovery transition |

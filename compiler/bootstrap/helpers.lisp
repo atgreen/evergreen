@@ -1077,7 +1077,6 @@
         (extension 'egcl-ext:getcwd #'egcl-ext:getcwd)
         (extension 'egcl-ext:chdir #'egcl-ext:chdir)
         (extension 'egcl-ext:delete-directory #'egcl-ext:delete-directory)
-        (extension 'egcl-ext:bridge-request #'egcl-ext:bridge-request)
         (extension 'egcl-ext:embed-file #'egcl-ext:embed-file)
         (extension 'egcl-ext:embedded-file-p #'egcl-ext:embedded-file-p)
         (extension 'egcl-ext:embedded-files #'egcl-ext:embedded-files)

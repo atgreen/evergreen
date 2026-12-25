@@ -126,6 +126,11 @@ impl Window {
         self.network = true;
     }
 
+    /// Permit describing embedded foreign libraries in this window.
+    pub fn enable_native_libraries(&mut self) {
+        self.native_libraries = true;
+    }
+
     /// Allow Lisp code to mutate the process environment.
     ///
     /// # Safety
@@ -589,20 +594,10 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
         let result = super::events::control(&command);
         return allocation_result(exec, heap.string(&result), heap.objects.due());
     }
-    if let (27, &[backend, request]) = (mode, args) {
-        let result = text(backend)
-            .filter(|_| exec.bridges)
-            .zip(text(request))
-            .and_then(|(name, request)| super::bridge::call(&name, &request));
-        return allocation_result(
-            exec,
-            heap.string(
-                result
-                    .as_deref()
-                    .unwrap_or("EBridge disabled or unavailable"),
-            ),
-            heap.objects.due(),
-        );
+    // Mode 27 was the CLI's text bridge. The Java and Python bridges now
+    // use EGCL-FFI; the number stays reserved so later modes keep theirs.
+    if mode == 27 {
+        return exec.nil;
     }
     if let (26, &[path]) = (mode, args) {
         let Some(name) = text(path) else {

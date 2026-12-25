@@ -49,15 +49,23 @@
               (ash (aref buffer (+ at 2)) 16) (ash (aref buffer (+ at 3)) 24))
       (logior (aref buffer (+ at 3)) (ash (aref buffer (+ at 2)) 8)
               (ash (aref buffer (+ at 1)) 16) (ash (aref buffer at) 24))))
+(defun put-words (buffer at low high)
+  (if *little-endian*
+      (put-u32 buffer (put-u32 buffer at low) high)
+      (put-u32 buffer (put-u32 buffer at high) low)))
+(defun get-words (buffer at)
+  "Return the low and high 32-bit halves of the 64-bit value at AT."
+  (let ((first (get-u32 buffer at)) (second (get-u32 buffer (+ at 4))))
+    (if *little-endian* (values first second) (values second first))))
 (defun put-i64 (buffer at value)
-  (let ((low (ldb (byte 32 0) value)) (high (ldb (byte 32 32) value)))
-    (if *little-endian*
-        (put-u32 buffer (put-u32 buffer at low) high)
-        (put-u32 buffer (put-u32 buffer at high) low))))
+  (put-words buffer at (ldb (byte 32 0) value) (ldb (byte 32 32) value)))
 (defun get-i64 (buffer at)
-  (let* ((first (get-u32 buffer at)) (second (get-u32 buffer (+ at 4)))
-         (low (if *little-endian* first second)) (high (if *little-endian* second first)))
+  (multiple-value-bind (low high) (get-words buffer at)
     (+ (ash (if (logbitp 31 high) (- high (ash 1 32)) high) 32) low)))
+(defun put-f64 (buffer at x)
+  (put-words buffer at (egcl-prim:double-low x) (egcl-prim:double-high x)))
+(defun get-f64 (buffer at)
+  (multiple-value-bind (low high) (get-words buffer at) (egcl-prim:words-double low high)))
 
 ;;; Strings are written as UTF-8 straight into the buffer, without a copy.
 (defun utf-8-size (string)
@@ -81,34 +89,29 @@
       (:none 1)
       (t (+ 5 (if (stringp payload) (utf-8-size payload) (length payload)))))))
 
-(defun pack (buffer at item doubles)
-  "Write ITEM at AT, returning the next offset and the pending doubles."
+(defun pack (buffer at item)
+  "Write ITEM at AT and return the next offset."
   (destructuring-bind (tag . payload) item
     (setf (aref buffer at) (char-code tag))
     (incf at)
     (case (tag-class tag)
-      (:nested
-       (multiple-value-setq (at doubles) (pack buffer at (car payload) doubles))
-       (pack buffer at (cdr payload) doubles))
+      (:nested (pack buffer (pack buffer at (car payload)) (cdr payload)))
       (:i64
        (unless (typep payload '(signed-byte 64)) (%fail "Integer ~S does not fit 64 bits" payload))
-       (values (put-i64 buffer at payload) doubles))
-      (:f64
-       ;; Floats need the FFI to reach their bits; write them once borrowed.
-       (values (+ at 8) (acons at (coerce payload 'double-float) doubles)))
-      (:none (values at doubles))
+       (put-i64 buffer at payload))
+      (:f64 (put-f64 buffer at (coerce payload 'double-float)))
+      (:none at)
       (t
        (if (stringp payload)
            (let ((end (put-utf-8 buffer (+ at 4) payload)))
              (put-u32 buffer at (- end at 4))
-             (values end doubles))
+             end)
            (progn
              (put-u32 buffer at (length payload))
              (replace buffer payload :start1 (+ at 4))
-             (values (+ at 4 (length payload)) doubles)))))))
+             (+ at 4 (length payload))))))))
 
-;;; Readers decode a reply while its buffer is still borrowed.
-(defstruct (reader (:constructor make-reader (buffer pointer at end))) buffer pointer at end)
+(defstruct (reader (:constructor make-reader (buffer at end))) buffer at end)
 (defun need (reader n)
   (when (> (+ (reader-at reader) n) (reader-end reader)) (%fail "Truncated bridge reply")))
 (defun read-u32 (reader)
@@ -132,16 +135,13 @@
   (let ((tag (code-char (aref (reader-buffer reader) (reader-at reader)))))
     (incf (reader-at reader))
     (case (tag-class tag)
-      (:i64
-           (need reader 8)
-           (let ((n (get-i64 (reader-buffer reader) (reader-at reader))))
-             (incf (reader-at reader) 8)
-             (values tag n)))
-      (:f64
-           (need reader 8)
-           (let ((x (egcl-ffi:mem-ref (reader-pointer reader) :double (reader-at reader))))
-             (incf (reader-at reader) 8)
-             (values tag (if (char= tag #\F) (coerce x 'single-float) x))))
+      ((:i64 :f64)
+       (need reader 8)
+       (let ((at (reader-at reader)))
+         (incf (reader-at reader) 8)
+         (values tag (cond ((char= tag #\D) (get-f64 (reader-buffer reader) at))
+                           ((char= tag #\F) (coerce (get-f64 (reader-buffer reader) at) 'single-float))
+                           (t (get-i64 (reader-buffer reader) at))))))
       (:none (values tag nil))
       (t (values tag (read-octets reader))))))
 
@@ -164,31 +164,25 @@ The buffer starts with its capacity as a u32, followed by the request, so
 SEND and TAKE receive only a pointer: each foreign argument costs about a
 microsecond. SEND returns the reply length, or minus the length of a reply
 that did not fit, which TAKE then copies into a larger buffer. Either may
-return the reply's offset as a second value; it defaults to 0. DECODE
-receives a reader that is valid only during the call. Only EXCHANGE may call
-SEND: the guest trusts the capacity header, and each reply overwrites it."
+return the reply's offset as a second value; it defaults to 0. Only EXCHANGE
+may call SEND: the guest trusts the capacity header, and each reply
+overwrites it."
   (let* ((size (reduce #'+ items :key #'item-size :initial-value 9))
          (buffer (acquire size))
          (at (put-u32 buffer (progn (put-u32 buffer 0 (length buffer))
                                     (setf (aref buffer 4) operation)
                                     5)
-                      (length items)))
-         (doubles nil))
-    (dolist (item items) (multiple-value-setq (at doubles) (pack buffer at item doubles)))
+                      (length items))))
+    (dolist (item items) (setf at (pack buffer at item)))
     (unwind-protect
-         (let ((reply
-                 (egcl-ffi:with-pointer-to-vector-data (pointer buffer)
-                   (loop for (offset . x) in doubles do (setf (egcl-ffi:mem-ref pointer :double offset) x))
-                   (multiple-value-bind (n start) (funcall send pointer)
-                     (cond ((plusp n) (return-from exchange
-                                        (funcall decode (make-reader buffer pointer (or start 0)
-                                                                     (+ (or start 0) n)))))
-                           ((zerop n) (%fail "Bridge reply allocation failed"))
-                           (t (- n)))))))
-           (let ((large (egcl-ffi:make-shareable-byte-vector (max reply 4))))
-             (put-u32 large 0 (length large))
-             (egcl-ffi:with-pointer-to-vector-data (pointer large)
-               (multiple-value-bind (n start) (funcall take pointer)
-                 (unless (plusp n) (%fail "Bridge reply was lost"))
-                 (funcall decode (make-reader large pointer (or start 0) (+ (or start 0) n)))))))
+         (multiple-value-bind (n start)
+             (egcl-ffi:with-pointer-to-vector-data (pointer buffer) (funcall send pointer))
+           (cond ((plusp n) (funcall decode (make-reader buffer (or start 0) (+ (or start 0) n))))
+                 ((zerop n) (%fail "Bridge reply allocation failed"))
+                 (t (let ((large (egcl-ffi:make-shareable-byte-vector (max (- n) 4))))
+                      (put-u32 large 0 (length large))
+                      (multiple-value-bind (n start)
+                          (egcl-ffi:with-pointer-to-vector-data (pointer large) (funcall take pointer))
+                        (unless (plusp n) (%fail "Bridge reply was lost"))
+                        (funcall decode (make-reader large (or start 0) (+ (or start 0) n))))))))
       (recycle buffer))))

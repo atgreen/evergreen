@@ -27,7 +27,6 @@ mod windows;
 use windows::{embedded, mmap, mprotect, munmap, perf};
 #[cfg(windows)]
 pub use windows::process_cpu_ns;
-mod bridge;
 mod clock;
 mod complex;
 mod control;
@@ -380,7 +379,6 @@ struct Execution {
     poll_requested: bool,
     compiler_id: u64,
     inputs: *mut std::ffi::c_void,
-    bridges: bool,
     native_libraries: bool,
     network: bool,
     team: *const (),
@@ -2094,7 +2092,6 @@ pub struct Window {
     file_output: bool,
     file_management: bool,
     subprocesses: bool,
-    bridges: bool,
     native_libraries: bool,
     network: bool,
     compiler_id: u64,
@@ -2256,7 +2253,6 @@ impl Window {
             file_output: false,
             file_management: false,
             subprocesses: false,
-            bridges: false,
             native_libraries: false,
             network: false,
             compiler_id: 0,
@@ -3574,7 +3570,6 @@ impl Window {
             file_output: self.file_output,
             file_management: self.file_management,
             subprocesses: self.subprocesses,
-            bridges: self.bridges,
             native_libraries: self.native_libraries,
             network: self.network,
             compiler_id: self.compiler_id,

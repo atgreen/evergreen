@@ -83,6 +83,13 @@ public final class Api {
         if (Arrays.equals(x, y)) return b.getDeclaringClass().isAssignableFrom(a.getDeclaringClass());
         return true;
     }
+    private static boolean hasNonBridge(Class<?> owner, Method bridge) {
+        for (Method m : owner.getMethods())
+            if (!m.isBridge() && m.getName().equals(bridge.getName())
+                && Arrays.equals(m.getParameterTypes(), bridge.getParameterTypes()))
+                return true;
+        return false;
+    }
     private static Executable select(int op, Class<?> owner, String name, String signature, Object[] args) throws ReflectiveOperationException {
         List<Object> key = new ArrayList<>(Arrays.asList(op, owner, name, signature));
         for (Object arg : args) key.add(source(arg));
@@ -94,7 +101,10 @@ public final class Api {
         for (Executable e : op == 8 ? owner.getConstructors() : owner.getMethods()) {
             if (e instanceof Method) {
                 Method m = (Method)e;
-                if (!m.getName().equals(name) || Modifier.isStatic(m.getModifiers()) != (op == 10) || m.isBridge()) continue;
+                if (!m.getName().equals(name) || Modifier.isStatic(m.getModifiers()) != (op == 10)) continue;
+                // Skip covariant-return bridges, but keep the visibility bridges javac
+                // emits for public methods inherited from a package-private class.
+                if (m.isBridge() && hasNonBridge(owner, m)) continue;
                 if (exact != null && !signature.endsWith(")") && exact.returnType() != m.getReturnType()) continue;
             }
             if (exact != null && !Arrays.equals(exact.parameterArray(), e.getParameterTypes())) continue;
@@ -197,6 +207,15 @@ public final class Api {
             if (!accepts(source(args[0]), field.getType(), true)) throw new IllegalArgumentException("Incompatible field value");
             field.set(receiver, Bridge.convert(field.getType(), value(args[0])));
             return VOID;
+        }
+        // A DEFINE-CALL instance call: args[0] names the declared class, and the
+        // receiver must be one. Checking here saves Lisp three requests per call.
+        if (op == 24) {
+            Class<?> declared = type(value(args[0]));
+            if (!declared.isInstance(target))
+                throw new IllegalArgumentException("Receiver is not an instance of " + declared.getName());
+            op = 9;
+            args = Arrays.copyOfRange(args, 1, args.length);
         }
         if (op < 8 || op > 10) throw new IllegalArgumentException("Unknown API operation");
         Class<?> owner = op == 9 ? target.getClass() : type(target);

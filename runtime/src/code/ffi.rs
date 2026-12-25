@@ -393,11 +393,14 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             // The decoded call owns raw words only. While other threads
             // run, make it at the next park so collections need not wait.
             let mut errno = exec.foreign_errno;
+            let arguments = call.arguments.len();
             let job = Box::new(move || {
+                let started = super::events::begin();
                 let result = match unsafe { call.invoke_saving_errno(function as usize, &mut errno) } {
                     Some(Output::Bits(raw)) => Some((code, raw)),
                     _ => None,
                 };
+                super::events::finish("foreign", arguments, started);
                 Called(result, errno)
             });
             match unsafe { super::team::defer_native(exec, job) } {
@@ -460,8 +463,12 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             // after a collection has moved managed objects.
             let output = output as usize;
             let mut errno = exec.foreign_errno;
+            let arguments = call.arguments.len();
             let job = Box::new(move || {
-                let Some(result) = (unsafe { call.invoke_saving_errno(function as usize, &mut errno) }) else {
+                let started = super::events::begin();
+                let result = unsafe { call.invoke_saving_errno(function as usize, &mut errno) };
+                super::events::finish("foreign", arguments, started);
+                let Some(result) = result else {
                     return Called(None, errno);
                 };
                 let p = output as *mut u8;

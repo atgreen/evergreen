@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Foreign calls take about 40% less time per integer argument, so
+  `egcl-ffi:foreign-call` with a pointer and two integers costs 1.9 us
+  rather than 3.4 us on x86-64. `egcl-ext:bridge-request` and the CLI's
+  `EGCL_JVM_BRIDGE` and `EGCL_PYTHON_BRIDGE` variables are gone; the
+  Java and Python bridges use EGCL-FFI. `(py:call "math.sqrt" x)` no
+  longer searches for a module named `math.sqrt` on every call, which
+  made it about four times slower than other calls. `java:define-call`
+  checks its receiver inside the call instead of three extra requests,
+  and `java:call` finds public methods a class inherits from a
+  package-private class, such as `StringBuilder.length`. The event
+  recorder logs each foreign call as a `foreign` event with its duration.
+
 - The Java and Python bridges load through EGCL-FFI and make one foreign
   call per request, so `EGCL_JVM_BRIDGE` and `EGCL_PYTHON_BRIDGE` are no
   longer needed. As with any foreign library, Lisp can no longer set

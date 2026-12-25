@@ -307,7 +307,6 @@
   (%check-cv cv)
   (%thread-op 12 cv nil))
 
-(defun %bridge-request (backend request) (%native-request backend request))
 (defun %getenv (name) (%env-read name))
 
 (defun %setenv (name value &optional (overwrite t))
