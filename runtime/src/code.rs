@@ -67,6 +67,7 @@ mod packets;
 mod perf;
 mod publication;
 mod team;
+mod packed;
 mod text;
 mod threads;
 pub use publication::Compilation;
@@ -396,6 +397,7 @@ struct Execution {
     cons_start: usize,
     exclude_char: lisp_entry!(fn(*mut Execution, usize, usize) -> usize),
     string_copy: lisp_entry!(fn(*mut Execution, usize, usize, usize, u32) -> usize),
+    packed: lisp_entry!(fn(*mut Execution, usize, usize, usize) -> usize),
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     fp_region: lisp_entry!(fn(*const Execution) -> *const ()),
     // Enabled FP traps: invalid 1, division by zero 4, overflow 8 and
@@ -438,6 +440,7 @@ const _: () = {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     assert!(offset_of!(Execution, fp_region) == EXEC_FP_REGION as usize);
     assert!(offset_of!(Execution, exclude_char) == EXEC_EXCLUDE_CHAR as usize);
+    assert!(offset_of!(Execution, packed) == EXEC_PACKED as usize);
     assert!(offset_of!(Execution, string_copy) == EXEC_STRING_COPY as usize);
     assert!(offset_of!(Execution, controls) == EXEC_CONTROLS as usize);
     assert!(offset_of!(Execution, peek_primary) == EXEC_PEEK_PRIMARY as usize);
@@ -1045,6 +1048,8 @@ unsafe extern "C" fn allocate_vector_slow(
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
     let objects = unsafe { &mut (*exec.heap.cast::<ConsSpace>()).objects };
     let result = match (mode, args) {
+        (9, &[size, code, initial]) => unsafe { packed::make(objects, size, code, initial) },
+        (10, &[v]) => return unsafe { packed::kind(v) }.unwrap_or(exec.nil),
         (0, values) => objects.vector(values.iter().copied()),
         (1, &[size, initial]) => objects.vector(std::iter::repeat_n(initial, size >> 1)),
         (2, &[size, initial]) if size & 1 == 0 && initial & 1 == 0 && initial <= 510 => {
@@ -3455,6 +3460,7 @@ impl Window {
             instance,
             store_slot,
             vector: allocate_vector,
+            packed: packed::access,
             key: key_operation,
             undefined_function: 9,
             symbol_cell: control::symbol_cell,

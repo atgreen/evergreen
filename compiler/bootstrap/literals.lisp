@@ -43,8 +43,20 @@
 ;;; types, by position, and their elements in row-major order. In egcl
 ;;; they live in the vector library, which compiler code reaches through
 ;;; its helpers.
+;; Codes 1..12 are also the native numeric vector kinds.
+(defparameter *numeric-element-types*
+  '(nil (signed-byte 8) (unsigned-byte 32) (signed-byte 32)
+    (unsigned-byte 64) (signed-byte 64) single-float fixnum (unsigned-byte 62)
+    (unsigned-byte 7) (unsigned-byte 15) (unsigned-byte 31) (unsigned-byte 63)))
+
+(defun numeric-literal-code (x)
+  #+egcl (egcl-prim:packed-vector-kind x)
+  #-egcl (and (vectorp x) (position (array-element-type x) *numeric-element-types*
+                                   :test #'equal :start 1)))
+
 (defparameter *md-literal-element-types*
-  '(t character bit double-float (unsigned-byte 8) (unsigned-byte 16) (signed-byte 16)))
+  (append '(t character bit double-float (unsigned-byte 8) (unsigned-byte 16) (signed-byte 16))
+          (cdr *numeric-element-types*)))
 
 (defun md-array-literal-p (x)
   (and (arrayp x) (not (vectorp x))))
@@ -144,6 +156,10 @@ Edges are indices. Assign an index before traversing any children."
                     (error "Unsupported 16-bit vector layout"))
                   (list (if (typep x '(vector (signed-byte 16))) :i16s :u16s)
                         (if (eq metadata :fasl) x (copy-seq x))))
+                 ((satisfies numeric-literal-code)
+                  (when (or (adjustable-array-p x) (array-has-fill-pointer-p x) (array-displacement x))
+                    (error "Unsupported packed vector layout"))
+                  (list :numeric (if (eq metadata :fasl) x (copy-seq x)) (numeric-literal-code x)))
                  (hash-table
                   #+sbcl (unless metadata (error "Host hash table in target source"))
                   ;; Assign graph IDs only after sorting, including IDs of
@@ -264,7 +280,7 @@ vector and its private pairs and edge vectors to this function."
                      (:string (map 'string #'code-char a))
                      (:text (if consume a (copy-seq a)))
                      (:bits (if consume a (copy-seq a)))
-                     ((:octets :u16s :i16s) (if consume a (copy-seq a)))
+                     ((:octets :u16s :i16s :numeric) (if consume a (copy-seq a)))
                      (:table (push (cons i b) tables)
                              (make-hash-table :test (nth a '(eq eql equal equalp))
                                               :size (ash (length b) -1)))

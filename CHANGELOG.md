@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- LOOP accepts a standard atomic type name such as `single-float`,
+  `double-float`, `integer` or `string` after a variable without
+  `of-type`, as SBCL does. For example, `(loop for x single-float = ...)`
+  no longer fails with "Unsupported LOOP driver".
+  ([#1774](https://github.com/atgreen/evergreen/pull/1774))
+
 - `EXP` and `EXPT` return the rounded zero, including its sign, when a
   nonzero result is too small to represent, as SBCL does by default.
   Add the new `:underflow` trap to `egcl-ext:set-float-traps` to make

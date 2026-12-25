@@ -2390,3 +2390,14 @@ with tempfile.TemporaryDirectory() as directory:
                                   "(list (egcl-ext:function-tier 'cold) (cold 41))\n",
                             check=True, timeout=15)
     assert failed.stdout.splitlines() == ["COLD", "NIL", "(1 42)"] and not failed.stderr, failed
+
+    # A promoted library entry shares its baseline callable. It must not
+    # shift the saved helper ordinals when the image starts again at T1.
+    subprocess.run([binary, "--no-init", "--eval", "(defun answer () (print (ash 21 1)))",
+                    "--eval", '(egcl-ext:save-lisp-and-die "app" :executable t '
+                    ":application t :toplevel (function answer))"],
+                   cwd=work, env=dict(HOME=directory, EGCL_FORCE_T2="EGCL-NUMBERS::%ASH"),
+                   capture_output=True, check=True, timeout=60)
+    app = subprocess.run([work / "app"], cwd=work, text=True, capture_output=True,
+                         check=True, timeout=15)
+    assert app.stdout.strip() == "42" and not app.stderr, app

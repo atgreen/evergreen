@@ -309,6 +309,13 @@ Tags 24 and 26 store unsigned and signed 16-bit vectors, respectively.
 A u32 element count precedes the packed little-endian values. Tag 26
 uses two's complement, so the bit pattern `0xffff` represents −1.
 
+Tag 27 stores a numeric vector. A one-byte kind and u32 count precede
+the packed little-endian elements. Kinds 1 through 8 denote signed 8,
+unsigned 32, signed 32, unsigned 64, signed 64, IEEE binary32, fixnum
+(signed 64 within the target fixnum range) and unsigned 62 (stored in
+64 bits), respectively. Kinds 9 through 12 hold unsigned 7, 15, 31
+and 63-bit integers in 1, 2, 4 and 8 bytes.
+
 Tag 20 embeds unsigned values directly. A table with even one wider
 key, non-immediate value or self-reference uses the general encoding.
 The table itself still owns a node ID and may have multiple incoming

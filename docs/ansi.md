@@ -206,7 +206,7 @@ check another target.
 | `array-dimension-limit`, `array-total-size-limit` | 4294967294 |
 | `call-arguments-limit`, `lambda-parameters-limit`, `multiple-values-limit` | 1073741824 |
 | `internal-time-units-per-second` | 1000000 |
-| Specialized arrays | `bit`, `base-char`, `character`, `(unsigned-byte 8)`, `(unsigned-byte 16)`, `(signed-byte 16)` and `double-float`. EGCL also supports vectors of element type `nil`. Every other element type, including `fixnum`, `single-float` and `(unsigned-byte 32)`, upgrades to `T`. EGCL checks initial elements and also checks subsequent stores for non-vector arrays of these numeric types |
+| Specialized arrays | EGCL packs signed and unsigned integers of 8, 16, 32 and 64 bits, fixnums, single and double floats, bits and characters. It also supports vectors of element type `nil`. Numeric stores check the upgraded element type, including through displaced arrays. |
 | `upgraded-complex-part-type` | `rational`, `single-float` or `double-float` |
 | Float traps | Overflow, invalid and division by zero are enabled in each thread. `(/ 1.0 0.0)` signals `DIVISION-BY-ZERO`. See EGCL-EXT:FLOAT-TRAPS |
 | Pathnames | Unix namestrings. Host is `:UNSPECIFIC`, device is `NIL` |
