@@ -13,7 +13,7 @@
 (defun read-character-token (text suppress)
   (let ((egcl.xc::*suppress* suppress))
     (with-input-from-string (s text)
-      (list (egcl.xc::character-token s) (peek-char nil s nil nil)))))
+      (list (egcl.xc::character-token (egcl.xc::%world) s) (peek-char nil s nil nil)))))
 
 (defmacro folded-name ()
   (list 'quote (list (char-code (char-upcase #\λ)) (string-equal "É" "é"))))
