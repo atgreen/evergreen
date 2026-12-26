@@ -65,16 +65,31 @@ def inspect(enabled):
                 child.kill()
 
 
-if sys.platform.startswith("linux"):
+def address(pid):
+    """Where egcl PID listens: an abstract name on Linux, a file in the
+    user's private temporary directory on macOS."""
+    name = f"egcl.{os.geteuid()}.{pid}"
+    if sys.platform == "darwin":
+        tmp = subprocess.check_output(["/usr/bin/getconf", "DARWIN_USER_TEMP_DIR"], text=True)
+        return os.path.join(tmp.strip(), name)
+    return "\0" + name
+
+
+if sys.platform.startswith("linux") or sys.platform == "darwin":
     inspect(False)
     inspect(True)
     # A same-user imposter can bind a name, but cannot forge its kernel PID.
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as fake:
         pid = 10000000 + os.getpid()
-        fake.bind(f"\0egcl.{os.geteuid()}.{pid}")
-        fake.listen()
-        result = subprocess.run([ctl, str(pid)], capture_output=True, timeout=4)
-        assert b"unexpected EGCL peer" in result.stderr, result
+        path = address(pid)
+        fake.bind(path)
+        try:
+            fake.listen()
+            result = subprocess.run([ctl, str(pid)], capture_output=True, timeout=4)
+            assert b"unexpected EGCL peer" in result.stderr, result
+        finally:
+            if not path.startswith("\0"):
+                os.unlink(path)
 
 program = f"""(restart-case
     (write-line (egcl-ext:diagnostic-report

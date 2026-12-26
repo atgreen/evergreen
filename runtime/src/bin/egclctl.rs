@@ -1,15 +1,15 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn main() -> std::process::ExitCode {
-    eprintln!("egclctl requires Linux");
+    eprintln!("egclctl requires Linux or macOS");
     std::process::ExitCode::FAILURE
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn main() -> std::process::ExitCode {
-    match linux::run() {
+    match client::run() {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => std::process::ExitCode::SUCCESS,
         Err(e) => {
@@ -19,12 +19,11 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-#[cfg(target_os = "linux")]
-mod linux {
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod client {
     use egcl_runtime::diagnostic_protocol::{self as wire, COUNTERS, Query, Sample};
     use std::{
         io::{self, Read, Write},
-        os::unix::net::UnixStream,
         time::Duration,
     };
 
@@ -49,14 +48,14 @@ The default report and flight recording are JSON. Recording needs EGCL_FLIGHT=1.
 
     fn fetch(pid: u32, query: Query) -> io::Result<(Sample, String)> {
         let uid = unsafe { libc::geteuid() };
-        let mut stream = UnixStream::connect_addr(&wire::address(uid, pid)?).map_err(|e| {
+        let mut stream = wire::connect(uid, pid).map_err(|e| {
             io::Error::new(
                 e.kind(),
                 format!("cannot connect to {pid}: {e}. Start egcl with EGCL_DIAGNOSTICS=1"),
             )
         })?;
         let peer = wire::peer(&stream)?;
-        if peer.uid != uid || peer.pid as u32 != pid {
+        if peer.uid != uid || peer.pid != pid {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "unexpected EGCL peer identity",

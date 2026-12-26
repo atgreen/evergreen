@@ -4,10 +4,11 @@
 //! One read-only selector per connection. The response begins with a fixed
 //! sample, so rate queries never have to parse or evaluate report text.
 use std::io::{self, Read, Write};
+#[cfg(target_os = "linux")]
+use std::os::linux::net::SocketAddrExt;
 use std::os::{
     fd::AsRawFd,
-    linux::net::SocketAddrExt,
-    unix::net::{SocketAddr, UnixStream},
+    unix::net::{UnixListener, UnixStream},
 };
 
 pub const VERSION: u8 = 1;
@@ -49,33 +50,91 @@ impl Query {
     }
 }
 
-pub fn address(uid: u32, pid: u32) -> io::Result<SocketAddr> {
-    SocketAddr::from_abstract_name(format!("egcl.{uid}.{pid}").as_bytes())
+/// Linux names the socket in the abstract namespace, which leaves no file
+/// and vanishes with the process.
+#[cfg(target_os = "linux")]
+fn address(uid: u32, pid: u32) -> io::Result<std::os::unix::net::SocketAddr> {
+    std::os::unix::net::SocketAddr::from_abstract_name(format!("egcl.{uid}.{pid}").as_bytes())
 }
 
-pub fn peer(stream: &UnixStream) -> io::Result<libc::ucred> {
-    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
-    let mut len = size_of::<libc::ucred>() as libc::socklen_t;
-    // SAFETY: CRED and LEN are writable for the exact size supplied.
-    if unsafe {
-        libc::getsockopt(
-            stream.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_PEERCRED,
-            std::ptr::from_mut(&mut cred).cast(),
-            &mut len,
-        )
-    } != 0
-    {
+/// macOS has no abstract namespace, so the socket is a file in the
+/// user's private temporary directory. It comes from confstr, not
+/// TMPDIR, so a client with another environment finds it.
+#[cfg(target_os = "macos")]
+pub fn path(uid: u32, pid: u32) -> io::Result<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let mut buf = vec![0u8; 1024];
+    let n = unsafe { libc::confstr(libc::_CS_DARWIN_USER_TEMP_DIR, buf.as_mut_ptr().cast(), buf.len()) };
+    if n == 0 || n > buf.len() {
         return Err(io::Error::last_os_error());
     }
-    if len as usize != size_of::<libc::ucred>() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "missing peer credentials",
-        ));
+    buf.truncate(n - 1);
+    let dir = std::path::PathBuf::from(std::ffi::OsString::from_vec(buf));
+    Ok(dir.join(format!("egcl.{uid}.{pid}")))
+}
+
+/// Listen for clients of this process, PID, run by UID.
+pub fn listen(uid: u32, pid: u32) -> io::Result<UnixListener> {
+    #[cfg(target_os = "linux")]
+    return UnixListener::bind_addr(&address(uid, pid)?);
+    #[cfg(target_os = "macos")]
+    {
+        // A file left by an earlier process with this PID.
+        let path = path(uid, pid)?;
+        if std::fs::symlink_metadata(&path)
+            .is_ok_and(|m| std::os::unix::fs::FileTypeExt::is_socket(&m.file_type()))
+        {
+            std::fs::remove_file(&path)?;
+        }
+        UnixListener::bind(&path)
     }
-    Ok(cred)
+}
+
+/// Connect to the EGCL process PID run by UID.
+pub fn connect(uid: u32, pid: u32) -> io::Result<UnixStream> {
+    #[cfg(target_os = "linux")]
+    return UnixStream::connect_addr(&address(uid, pid)?);
+    #[cfg(target_os = "macos")]
+    return UnixStream::connect(path(uid, pid)?);
+}
+
+/// The user and process at the other end of STREAM.
+pub struct Peer {
+    pub uid: u32,
+    pub pid: u32,
+}
+
+#[cfg(target_os = "linux")]
+pub fn peer(stream: &UnixStream) -> io::Result<Peer> {
+    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+    option(stream, libc::SOL_SOCKET, libc::SO_PEERCRED, &mut cred)?;
+    Ok(Peer { uid: cred.uid, pid: cred.pid as u32 })
+}
+
+#[cfg(target_os = "macos")]
+pub fn peer(stream: &UnixStream) -> io::Result<Peer> {
+    let mut cred: libc::xucred = unsafe { std::mem::zeroed() };
+    option(stream, libc::SOL_LOCAL, libc::LOCAL_PEERCRED, &mut cred)?;
+    if cred.cr_version != libc::XUCRED_VERSION {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "unknown peer credentials"));
+    }
+    let mut pid: libc::pid_t = 0;
+    option(stream, libc::SOL_LOCAL, libc::LOCAL_PEERPID, &mut pid)?;
+    Ok(Peer { uid: cred.cr_uid, pid: pid as u32 })
+}
+
+/// Read the socket option LEVEL, NAME of STREAM into VALUE, which it
+/// must fill exactly.
+fn option<T>(stream: &UnixStream, level: libc::c_int, name: libc::c_int, value: &mut T) -> io::Result<()> {
+    let mut len = size_of::<T>() as libc::socklen_t;
+    // SAFETY: VALUE and LEN are writable for the exact size supplied.
+    if unsafe { libc::getsockopt(stream.as_raw_fd(), level, name, std::ptr::from_mut(value).cast(), &mut len) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if len as usize != size_of::<T>() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "missing peer credentials"));
+    }
+    Ok(())
 }
 
 #[derive(Debug, PartialEq, Eq)]

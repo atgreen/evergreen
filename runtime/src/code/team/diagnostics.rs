@@ -622,7 +622,7 @@ pub fn start_diagnostics() -> std::io::Result<()> {
     use std::io::{Read, Write};
     use std::os::fd::{AsFd, IntoRawFd};
     use std::os::unix::net::UnixStream;
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     report::start()?;
     let timeout = flight::configure();
     let signal = std::env::var_os("EGCL_SIGQUIT").as_deref() == Some("1".as_ref());
