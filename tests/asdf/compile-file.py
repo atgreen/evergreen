@@ -24,7 +24,7 @@ def run(forms, work, *, quiet=True):
 
 
 with tempfile.TemporaryDirectory() as tmp:
-    work = Path(tmp)
+    work = Path(tmp).resolve()  # macOS: /var is a symlink; COMPILE-FILE reports truenames
     (work / "progress.lisp").write_text("(defun progress () 42)")
     progress = run("""(progn (compile-file "progress.lisp") :done)
 (let ((*compile-verbose* nil)) (compile-file "progress.lisp" :verbose t) :done)
@@ -438,7 +438,7 @@ with tempfile.TemporaryDirectory() as tmp:
 # FASL references use global identities, even when the loading package
 # gives both the library's full name and its short name other meanings.
 with tempfile.TemporaryDirectory() as tmp:
-    work = Path(tmp)
+    work = Path(tmp).resolve()  # macOS: /var is a symlink; COMPILE-FILE reports truenames
     (work / "local.lisp").write_text("""(defpackage :ln-lib (:use) (:export :item))
 (defpackage :ln-client (:use :cl) (:local-nicknames (:n :ln-lib)))
 (in-package :ln-client)

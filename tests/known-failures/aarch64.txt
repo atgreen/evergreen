@@ -33,10 +33,13 @@ tests/library/types.lisp
 # fails the same way on AArch64 Linux.
 tests/selfhost/cold.sh
 
-# A wrong-arity call ends the process instead of signalling PROGRAM-ERROR.
+# A wrong-arity call ends the process instead of signalling PROGRAM-ERROR,
+# and an exhausted heap instead of signalling STORAGE-CONDITION.
 tests/asdf/repl.py
+tests/asdf/heap-limit.py
 
 # Stack exhaustion needs the stack guard, and profiling the sampler.
+tests/asdf/stdin-debugger.py
 tests/threads/call-on-worker.lisp
 tests/threads/stack-exhaustion.lisp
 tests/threads/profiler.lisp
