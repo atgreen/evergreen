@@ -42,11 +42,19 @@ impl Tokens {
     fn refill(&mut self, global: &AtomicUsize) -> Option<()> {
         const LIMIT: usize = usize::MAX - 1;
         let end = |n: usize| n.saturating_add(2 * 1024).min(LIMIT);
-        self.next = global
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                (n < LIMIT).then(|| end(n))
-            })
-            .ok()?;
+        // A compare-exchange loop rather than fetch_update, which newer
+        // toolchains deprecate under another name that older ones lack.
+        let mut n = global.load(Ordering::Relaxed);
+        loop {
+            if n >= LIMIT {
+                return None;
+            }
+            match global.compare_exchange_weak(n, end(n), Ordering::Relaxed, Ordering::Relaxed) {
+                Ok(_) => break,
+                Err(current) => n = current,
+            }
+        }
+        self.next = n;
         self.end = end(self.next);
         Some(())
     }
