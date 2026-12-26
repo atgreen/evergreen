@@ -19,8 +19,14 @@ root = Path(__file__).resolve().parents[2]
 egcl = os.environ.get("EGCL", str(root / "target/release/egcl"))
 
 CHECKS = r"""
+(defun cause (e)
+  "What failed inside the fiber that E, a FIBER-ERROR, reports."
+  (when (typep e 'egcl-fiber:fiber-error)
+    (let ((c (ignore-errors (slot-value e :cause))))
+      (if (typep c 'condition) (list (type-of c) (princ-to-string c)) c))))
+
 (defmacro check (form test)
-  `(let ((value (handler-case ,form (error (e) (list :error (type-of e) (princ-to-string e))))))
+  `(let ((value (handler-case ,form (error (e) (list :error (type-of e) (princ-to-string e) (cause e))))))
      (format t "~:[FAIL~;ok~] ~S~%" (funcall ,test value) ',form)
      (unless (funcall ,test value) (format t "  got ~S~%" value))))
 
