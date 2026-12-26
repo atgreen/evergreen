@@ -4,12 +4,19 @@
 
 # Run each thread case and compare its output with CASE.expected.
 set -uo pipefail
-cd "$(dirname "$0")/../.."
+cd "$(dirname "$0")/../.." || exit 1
 egcl=${EGCL:-target/release/egcl}
 status=0
-for file in tests/threads/*.lisp; do
-    actual=$(timeout 600 "$egcl" --no-init --load "$file" --eval '(uiop:quit)' 2>&1)
-    if [[ "$actual" == "$(cat "${file%.lisp}.expected")" ]]; then
+cases=("$@")
+if (( ! $# )); then cases=(tests/threads/*.lisp); fi
+for file in "${cases[@]}"; do
+    actual=$(timeout "${EGCL_TEST_TIMEOUT:-600}" "$egcl" --no-init --load "$file" --eval '(uiop:quit)' 2>&1)
+    result=$?
+    if (( result != 0 )); then
+        echo "FAIL $file (EGCL exit $result)"
+        tail -20 <<<"$actual"
+        status=1
+    elif [[ "$actual" == "$(cat "${file%.lisp}.expected")" ]]; then
         echo "PASS $file"
     else
         echo "FAIL $file"
@@ -17,6 +24,7 @@ for file in tests/threads/*.lisp; do
         status=1
     fi
 done
+if (( $# )); then exit "$status"; fi
 
 # While threads run, these need no heap lock (eg2-ynwn.21, .23): fixnum
 # division, whose result goes in the thread's buffer; single-float
@@ -58,7 +66,8 @@ trace=$(EGCL_LOCK_TRACE=1 timeout 300 "$egcl" --no-init --eval '(let ((v (vector
   (unless (= (svref v 0) 1200000) (error "Incomplete lock probe"))
   (write-line "LOCK-PROBE-DONE")
   (uiop:quit))' 2>&1)
-if ! grep -qx LOCK-PROBE-DONE <<<"$trace"; then
+trace_status=$?
+if (( trace_status != 0 )) || ! grep -qx LOCK-PROBE-DONE <<<"$trace"; then
     echo "FAIL lock probe did not finish"
     tail -20 <<<"$trace"
     status=1
@@ -85,10 +94,14 @@ alloc_program='(progn
   (uiop:quit))'
 alloc_dir=$(mktemp -d "${TMPDIR:-target}/egcl-alloc.XXXXXX")
 for round in 1 2 3; do
+    workers=()
     for j in 1 2 3 4 5 6; do
         timeout 300 "$egcl" --no-init --eval "$alloc_program" >"$alloc_dir/$round-$j" 2>&1 &
+        workers+=("$!")
     done
-    wait
+    for pid in "${workers[@]}"; do
+        wait "$pid" || { echo "FAIL allocation worker (exit $?)"; status=1; }
+    done
 done
 alloc_good=$(grep -l "^(19999900000 19999900000 19999900000 19999900000)" "$alloc_dir"/* | wc -l)
 rm -rf "$alloc_dir"
