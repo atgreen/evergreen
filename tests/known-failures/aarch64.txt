@@ -1,0 +1,42 @@
+# Tests that fail on AArch64 for reasons shared by every AArch64 target,
+# not by one OS: the T1-only port's gaps (eg2-9pd5), and features that
+# exist only on x86-64 Linux, such as the stack guard and the sampler.
+# tests/expected-failures.py fails CI when a test here starts passing.
+
+# Library cases that also fail on AArch64 Linux.
+tests/library/apply-join.lisp
+tests/library/arity-errors.lisp
+tests/library/array-keywords.lisp
+tests/library/base-strings.lisp
+tests/library/clos-redefinition.lisp
+tests/library/disassemble.lisp
+tests/library/dotted-values.lisp
+tests/library/elt-vectors.lisp
+tests/library/flet-captures.lisp
+tests/library/format-justify.lisp
+tests/library/format.lisp
+tests/library/inline-type-errors.lisp
+tests/library/integers.lisp
+tests/library/intrinsic-macros.lisp
+tests/library/issues-p0.lisp
+tests/library/print-limits.lisp
+tests/library/restart-values.lisp
+tests/library/sequence-scans.lisp
+tests/library/some-every.lisp
+tests/library/spread-calls.lisp
+tests/library/stack-exhaustion.lisp
+tests/library/stream-operations.lisp
+tests/library/system.lisp
+tests/library/types.lisp
+
+# The cold image checks stop at tests/selfhost/base-strings.lisp, which
+# fails the same way on AArch64 Linux.
+tests/selfhost/cold.sh
+
+# A wrong-arity call ends the process instead of signalling PROGRAM-ERROR.
+tests/asdf/repl.py
+
+# Stack exhaustion needs the stack guard, and profiling the sampler.
+tests/threads/call-on-worker.lisp
+tests/threads/stack-exhaustion.lisp
+tests/threads/profiler.lisp

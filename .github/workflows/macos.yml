@@ -77,10 +77,13 @@ jobs:
             target/release/egcl --no-userinit | tee result
           grep -Fx '(42 "ARM64" "Darwin" T T)' result
 
+      # AArch64 gaps shared with AArch64 Linux are listed in
+      # tests/known-failures/aarch64.txt (eg2-9pd5); any other failure,
+      # or a listed test that passes, fails the job.
       - name: make test-library
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 30
-        run: make test-library
+        run: python3 tests/expected-failures.py tests/known-failures/aarch64.txt -- tests/library/run.sh
 
       - name: make test-bootstrap
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -90,13 +93,17 @@ jobs:
       - name: make test-cold
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 30
-        # Traced, so a failure names its command.
-        run: bash -x tests/selfhost/cold.sh
+        run: python3 tests/expected-failures.py tests/known-failures/aarch64.txt --id tests/selfhost/cold.sh -- bash -x tests/selfhost/cold.sh
 
       - name: make test-asdf
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 30
-        run: make test-asdf
+        run: |
+          status=0
+          for test in $(make -n test-asdf | awk '$1 == "python3" { print $2 }'); do
+            python3 tests/expected-failures.py tests/known-failures/aarch64.txt --id "$test" -- python3 "$test" || status=1
+          done
+          exit $status
 
       - name: make test-ffi
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -111,7 +118,7 @@ jobs:
       - name: make test-threads
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 30
-        run: make test-threads
+        run: python3 tests/expected-failures.py tests/known-failures/aarch64.txt -- tests/threads/run.sh
 
       - name: make test-ports
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
