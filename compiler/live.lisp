@@ -573,7 +573,7 @@
                    (setf (machine-op-opcode op) :add
                          (machine-op-inputs op) (list (car proof))
                          (machine-op-immediate op) (cdr proof)
-                         (machine-op-tie op) 0
+                         (machine-op-tie op) (two-address-tie (machine-function-target machine))
                          (machine-op-clobbers op) '(:flags)
                          (machine-op-fixnum-mask op) 0
                          (machine-op-no-overflow op) :induction

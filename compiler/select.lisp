@@ -160,6 +160,12 @@ a first attempt. A failed guess is logged, and the retry guesses nowhere.")
               ((:s390x :aarch64) (typep value '(signed-byte 31))))
         (ash value 1)))))
 
+(defun two-address-tie (target)
+  ;; x86-64 and s390x ALU instructions overwrite their left input, so the
+  ;; result prefers that input's register. AArch64 encodes a separate
+  ;; destination; tying it there would only cost a move.
+  (when (member target '(:x64 :s390x)) 0))
+
 (defun guarded-operation-p (op)
   (member (machine-op-opcode op) '(:guard-add :guard-sub :guard-aref :guard-octet-store :guard-u16-store
                                   :guard-vector-store :guard-word :guard-product :guard-field)))
@@ -321,8 +327,7 @@ instead of a second input. Bound for helper compilations.")
          (make-machine-op :source inst :opcode op
                           :inputs (if imm (list (first inputs)) inputs)
                           :outputs outputs :immediate imm
-                          ;; Both are two-operand machines with a condition register.
-                          :tie (when (member target '(:x64 :s390x :aarch64)) 0)
+                          :tie (two-address-tie target)
                           :clobbers (when (member target '(:x64 :s390x :aarch64)) '(:flags)))))
       ((and (eq op :store) (eq target :x64) (instruction-before inst)
             (eql (instruction-layout-hint inst) egcl.abi::+simple-vector-layout+))
