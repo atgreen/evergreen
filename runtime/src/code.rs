@@ -1528,8 +1528,9 @@ struct PollContext<'a> {
     profile_base: *mut u8,
 }
 
-// Each Linux entry adapter saves the suspended frame and its poll PC.
-const INTERRUPTS_SUPPORTED: bool = cfg!(any(target_arch = "x86_64", target_os = "linux"));
+// Each entry adapter saves the suspended frame and its poll PC: x86-64,
+// and AArch64 on Linux and macOS, which share it.
+const INTERRUPTS_SUPPORTED: bool = cfg!(any(target_arch = "x86_64", target_os = "linux", target_os = "macos"));
 
 /// Run the queued callable on this thread, nested below the poll at
 /// (FP, PC), then resume. The suspended segment stays walkable through a
