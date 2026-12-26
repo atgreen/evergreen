@@ -366,3 +366,7 @@
                     "(labels ((f (x) x)) (declare (notinline f)) (f n))"
                     "(labels ((f (x) x)) (f (function f)))"))
       (assert (not (converted text))))))
+
+;; A fresh line depends on the destination even with a constant control.
+(assert (equal (parse-format-plan "~&~D~&") '(:fresh :d :fresh)))
+(assert (not (nth-value 1 (parse-format-plan "~2&~D"))))

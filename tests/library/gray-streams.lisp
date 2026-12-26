@@ -41,3 +41,5 @@
 (let ((s (make-instance 'decline-tab))) (format s "ab~5Tcd~5,4T!") (column s))
 (progn (defmethod stream-line-column ((s decline-tab)) nil) t)
 (let ((s (make-instance 'decline-tab))) (format s "ab~5Tcd~3,4@T!") (column s))
+;; Fresh-line plans must preserve the directive interpreter's Gray callbacks.
+(let ((a (make-instance 'trace-out)) (b (make-instance 'trace-out))) (setf (column a) 2 (column b) 2) (format a "~&~D" 17) (format b (copy-seq "~&~D") 17) #+egcl (assert (equal (events a) (events b))) (column a))

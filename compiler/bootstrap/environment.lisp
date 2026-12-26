@@ -1199,7 +1199,7 @@
               (when (= (incf i) (length control)) (return-from parse-format-plan nil))
               (push (case (char control i)
                       ((#\a #\A) :a) ((#\s #\S) :s) ((#\d #\D) :d) ((#\f #\F) :f)
-                      (#\~ "~") (#\% (string #\Newline))
+                      (#\~ "~") (#\% (string #\Newline)) (#\& :fresh)
                       (#\@ (unless (and (< (incf i) (length control))
                                          (char= #\[ (char control i)))
                              (return-from parse-format-plan nil))
@@ -1233,7 +1233,16 @@
          (control (second args)))
     (when (stringp control)
       (multiple-value-bind (plan valid) (parse-format-plan control)
-        (when valid (return-from transform-format (list* *format-plan* plan (first args) (cddr args))))))
+        (when valid
+          ;; Keep the control for streams that need directive callbacks.
+          (when (member :fresh plan)
+            (let ((out (world-stream-package (session-world s))))
+              (return-from transform-format
+                (if out
+                    (list* (intern "%RUN-FRESH-PLAN" out) (first args) control
+                           (list 'quote plan) (cddr args))
+                    form))))
+          (return-from transform-format (list* *format-plan* plan (first args) (cddr args))))))
     form))
 
 (defparameter *sequence-scans*

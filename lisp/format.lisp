@@ -728,6 +728,20 @@
       (when suffix (%copy-into-buffer result end suffix 0 (length suffix)))
       (%send destination result))))
 
+(defun %run-fresh-plan (destination control plan &rest args)
+  ;; Pretty streams are also %OUTPUTs. Only a private buffer can
+  ;; decide line breaks without involving another stream or its layout.
+  (cond ((and destination
+              (not (and (%output-p destination) (null (%output-target destination)))))
+         (%format-control destination control args))
+        ;; Fold a leading fresh line into the single conversion's prefix.
+        ;; Both pieces are still sent together after successful printing.
+        ((and args (eq (car plan) :fresh) (member (second plan) '(:a :s :d :f))
+              (null (cddr plan)))
+         (%format-one destination (car args) (second plan)
+                      (when (%mid-line destination) (string #\Newline)) nil))
+        (t (%render-plan destination plan args control))))
+
 (defun %run-plan (destination plan &rest args)
   ;; A single conversion already supplies fresh text. Resolve the
   ;; destination before printing, as in the multi-operation renderer.
