@@ -11,7 +11,11 @@ import signal
 import subprocess
 import time
 
-resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+# When core_pattern pipes to a helper (apport, systemd-coredump), Linux
+# ignores a limit of 0 and still hands the helper every core; only a
+# limit of 1 skips it. On a CI runner the helper can hold a SIGQUIT
+# child past this test's timeouts.
+resource.setrlimit(resource.RLIMIT_CORE, (1, 1))
 egcl = os.environ.get("EGCL", "target/release/egcl")
 worker = '(defun waiting-worker () (sleep 0.8) 42)'
 start = """(let ((w (egcl-thread:make-thread #'waiting-worker :name "sleeping worker")))
