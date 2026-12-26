@@ -69,6 +69,10 @@
   `LOGAND` with a suitable constant use AArch64 immediate operands
   instead of loading the constant into a register.
   ([#1834](https://github.com/atgreen/evergreen/pull/1834))
+- T2 compilation no longer fails with a distribution SBCL whose default
+  heap is small, such as Ubuntu 24.04's 1GB build. EGCL now asks the
+  cross-compiler's SBCL for an 8GB heap, which only reserves address
+  space. ([#1839](https://github.com/atgreen/evergreen/pull/1839))
 
 ## 0.2.0 (2026-12-25)
 
