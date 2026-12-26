@@ -13,6 +13,13 @@ fn mapped_runtime_preserves_the_bytewise_cache_key() {
     let mapped = Window::executable_bytes().unwrap();
     assert!(bytes == mapped.as_ref());
     let mut hash = DefaultHasher::new();
+    // macOS hashes the runtime as it was before signing.
+    #[cfg(target_os = "macos")]
+    let bytes = {
+        let mut bytes = bytes;
+        let _ = crate::macho::unsigned_base(&mut bytes);
+        bytes
+    };
     hash.write(&bytes);
     assert_eq!(
         Window::build_fingerprint(42),

@@ -38,8 +38,7 @@ tests/selfhost/cold.sh
 tests/asdf/repl.py
 tests/asdf/heap-limit.py
 
-# Stack exhaustion needs the stack guard, and profiling the sampler.
+# Stack exhaustion needs the stack guard.
 tests/asdf/stdin-debugger.py
 tests/threads/call-on-worker.lisp
 tests/threads/stack-exhaustion.lisp
-tests/threads/profiler.lisp

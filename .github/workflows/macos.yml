@@ -28,6 +28,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # Diagnostic: does MSG_DONTWAIT keep a send from blocking?
+      - name: Send probe
+        run: |
+          clang -O1 -o send-probe tests/macos/send-probe.c
+          ./send-probe
+
       # The build scripts need bash 4 or later; macOS ships 3.2. The test
       # scripts use GNU timeout, so put coreutils' unprefixed tools first.
       - name: Install SBCL, bash and GNU coreutils
