@@ -53,6 +53,12 @@
   can define methods on them. Before, `DEFMETHOD` on one signalled an
   error.
 
+- `egcl-thread:barrier` is SBCL's `sb-thread:barrier`: `(barrier (:write))`,
+  `(:read)`, `(:memory)`, `(:compiler)` or `(:data-dependency)`, then any
+  forms, whose values it returns. Libraries that publish data to other
+  threads without a lock, such as fset, need it. See
+  [concurrency](docs/concurrency.md#atomics).
+
 - The REPL colours its prompt, warnings, errors and debugger on a
   terminal. `NO_COLOR`, `--no-color` and `TERM=dumb` turn colour off,
   `FORCE_COLOR` turns it on elsewhere, and `egcl-ext:*repl-color*` sets

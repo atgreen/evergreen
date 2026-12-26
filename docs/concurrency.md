@@ -342,6 +342,16 @@ redefinition that moves an instance's slots while a swap runs can lose
 that swap. Compiled code calls the runtime; an inline LOCK CMPXCHG
 is planned.
 
+EGCL-THREAD:BARRIER is SB-THREAD:BARRIER: `(barrier (kind) form*)`
+runs a memory barrier of KIND, then the forms, and returns their values.
+`:read` orders earlier loads before later loads and stores (an acquire
+fence), `:write` orders earlier loads and stores before later stores (a
+release fence), and `:memory` orders everything (a sequentially
+consistent fence). `:compiler` and `:data-dependency` issue no hardware
+fence. Every kind is a runtime operation, so the compiler moves no load
+or store across it. While threads run it takes no heap lock. A barrier
+costs a call into the runtime; an inline fence instruction is planned.
+
 ### EGCL-CONCURRENCY
 
 `lisp/concurrency.lisp` builds SB-THREAD's semaphores and
