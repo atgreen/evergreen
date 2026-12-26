@@ -91,7 +91,11 @@
 //! woken. Both answer [`CANNOT_PARK`] for a thread running alone or a
 //! target without a poller; the caller then uses the blocking operations
 //! 2, 4, 5 and 7. On a pipe, operation 23 tests readiness first and writes
-//! at most PIPE_BUF octets, so it cannot block either.
+//! at most PIPE_BUF octets, so it cannot block either. On Windows a pipe
+//! has no readiness to poll: operation 23 runs the transfer on the
+//! blocking pool and answers [`PARKED`] while it runs (sockets/pipes.rs),
+//! and operation 21 on a child process handle (process.rs call 3) waits
+//! for the child through the thread pool.
 //!
 //! Operation 1 takes an optional fifth argument, IPV6_V6ONLY for the
 //! listener. Operation 2 takes an optional second argument: NIL accepts
@@ -133,6 +137,9 @@ use std::time::{Duration, Instant};
 #[cfg_attr(unix, path = "sockets/unix.rs")]
 #[cfg_attr(windows, path = "sockets/windows.rs")]
 mod sys;
+#[cfg(windows)]
+#[path = "sockets/pipes.rs"]
+mod pipes;
 pub(super) use sys::Handle;
 use sys::{AF_INET, AF_INET6, OPTIONS, Raw, SOCK_DGRAM, SOCK_STREAM};
 
@@ -169,6 +176,10 @@ enum Socket {
     /// Windows a pipe has no readiness the poller can wait for, so fibers
     /// wait on one as threads do.
     Pipe(std::fs::File),
+    /// A child process to wait for (process.rs, call 3). Windows signals
+    /// a process handle when the child ends; operation 21 waits for that.
+    #[cfg(windows)]
+    Process(std::os::windows::io::OwnedHandle),
 }
 
 impl Socket {
@@ -178,6 +189,8 @@ impl Socket {
             Self::Connection(c) => c.handle(),
             Self::Datagram(d, _) => d.handle(),
             Self::Pipe(p) => p.handle(),
+            #[cfg(windows)]
+            Self::Process(h) => std::os::windows::io::AsRawHandle::as_raw_handle(h) as Handle,
         }
     }
 }
@@ -186,6 +199,12 @@ impl Socket {
 /// 7 and 11 accept.
 pub(super) fn register_pipe(pipe: std::fs::File) -> usize {
     register(Socket::Pipe(pipe))
+}
+
+/// Register a handle to a child process, which operation 21 can wait for.
+#[cfg(windows)]
+pub(super) fn register_process(process: std::os::windows::io::OwnedHandle) -> usize {
+    register(Socket::Process(process))
 }
 
 #[derive(Default)]
@@ -778,6 +797,8 @@ pub(super) unsafe fn operation(
             // Wake fibers parked on it where shutting down does not
             // (Windows), while this reference keeps its handle unreused.
             super::netpoll::closing(socket.handle());
+            #[cfg(windows)]
+            pipes::forget(handle);
             2
         }
         (Some(op @ (4 | 5)), &[handle, octets, start, end]) => {
@@ -800,8 +821,11 @@ pub(super) unsafe fn operation(
                 Socket::Connection(stream) => transfer(handle, stream, write, bytes, |write| {
                     if write { stream.write_timeout() } else { stream.read_timeout() }.ok().flatten()
                 }),
+                #[cfg(unix)]
                 Socket::Pipe(pipe) => transfer(handle, pipe, write, bytes, |_| None),
-                Socket::Listener(_) | Socket::Datagram(..) => return CLOSED,
+                #[cfg(windows)]
+                Socket::Pipe(_) => pipes::transfer_waiting(handle, &socket, bytes, write),
+                _ => return CLOSED,
             };
             match result {
                 Ok(n) => (start as usize + n) << 1,
@@ -885,7 +909,18 @@ pub(super) unsafe fn operation(
                         (timeout - spent.min(timeout)).min(INTERRUPT_SLICE_MS)
                     };
                     // A close counts as ready: the operation then fails.
-                    let ready = if pipe { sys::pipe_ready(fd, remaining) } else { sys::ready(fd, false, remaining) };
+                    // On Windows a read on the pool may already have the octets.
+                    #[cfg(windows)]
+                    let pooled = pipe && pipes::ready(handle);
+                    #[cfg(unix)]
+                    let pooled = false;
+                    let ready = if pooled {
+                        Ok(true)
+                    } else if pipe {
+                        sys::pipe_ready(fd, remaining)
+                    } else {
+                        sys::ready(fd, false, remaining)
+                    };
                     match ready {
                         Ok(true) => break Ok(true),
                         Ok(false) if !is_open(handle) => break Ok(true),
@@ -938,11 +973,21 @@ pub(super) unsafe fn operation(
             if matches!(*socket, Socket::Pipe(_)) {
                 return (CANNOT_PARK as usize) << 1;
             }
+            // A child process: wait for its handle, not for socket readiness.
+            #[cfg(windows)]
+            let waitable = matches!(*socket, Socket::Process(_));
+            #[cfg(unix)]
+            let waitable = false;
             let fd = socket.handle();
             let Some((team, id)) = (unsafe { super::team::io_park(exec, delay) }) else {
                 return (CANNOT_PARK as usize) << 1;
             };
-            match super::netpoll::register(direction, fd, team, id, socket) {
+            let registered = if waitable {
+                super::netpoll::register_wait(fd, team, id, socket)
+            } else {
+                super::netpoll::register(direction, fd, team, id, socket)
+            };
+            match registered {
                 Ok(()) => {
                     // Closed while registering: operation 3 may have looked
                     // for waiters before this one arrived.
@@ -1001,8 +1046,14 @@ pub(super) unsafe fn operation(
                     #[cfg(unix)]
                     Socket::Pipe(pipe) => sys::pipe_transfer(pipe.handle(), bytes, write),
                     #[cfg(windows)]
-                    Socket::Pipe(_) => return (CANNOT_PARK as usize) << 1,
-                    Socket::Listener(_) | Socket::Datagram(..) => return CLOSED,
+                    Socket::Pipe(_) => {
+                        if !unsafe { super::team::can_park(exec) } {
+                            return (CANNOT_PARK as usize) << 1;
+                        }
+                        let socket = Arc::clone(&socket);
+                        return unsafe { pipes::transfer(exec, handle, socket, bytes, start as usize, write) };
+                    }
+                    _ => return CLOSED,
                 };
                 match result {
                     Ok(n) => break (start as usize + n) << 1,
@@ -1114,7 +1165,7 @@ pub(super) unsafe fn operation(
                 return (CANNOT_PARK as usize) << 1;
             };
             #[cfg(windows)]
-            if matches!(*socket, Socket::Pipe(_)) {
+            if matches!(*socket, Socket::Pipe(_) | Socket::Process(_)) {
                 return (CANNOT_PARK as usize) << 1;
             }
             let fd = socket.handle();

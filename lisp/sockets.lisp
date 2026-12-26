@@ -148,6 +148,11 @@ caller must continue blocking."
     (loop
       (let ((result (egcl-prim:socket-operation 23 handle octets start end writep)))
         (cond ((eql result +cannot-park+) (return (values :blocking start)))
+              ;; A pipe transfer on the blocking pool (Windows): the caller
+              ;; is armed to park until it finishes, then repeats it.
+              ((eql result +parked+)
+               (egcl-thread:thread-yield)
+               (egcl-fiber:check-fiber-cancellation))
               ((eql result +would-block+)
                (when (eq deadline :unset)
                  (setf deadline (%io-deadline handle (if writep 5 4))))

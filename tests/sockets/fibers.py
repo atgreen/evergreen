@@ -19,10 +19,17 @@ root = Path(__file__).resolve().parents[2]
 egcl = os.environ.get("EGCL", str(root / "target/release/egcl"))
 
 CHECKS = r"""
+(defun cause (e)
+  "What failed inside the fiber that E, a FIBER-ERROR, reports."
+  (when (typep e 'egcl-fiber:fiber-error)
+    (let ((c (ignore-errors (slot-value e :cause))))
+      (if (typep c 'condition) (list (type-of c) (princ-to-string c)) c))))
+
 (defmacro check (form test)
-  `(let ((value (handler-case ,form (error (e) (list :error (type-of e) (princ-to-string e))))))
+  `(let ((value (handler-case ,form (error (e) (list :error (type-of e) (princ-to-string e) (cause e))))))
      (format t "~:[FAIL~;ok~] ~S~%" (funcall ,test value) ',form)
-     (unless (funcall ,test value) (format t "  got ~S~%" value))))
+     (unless (funcall ,test value) (format t "  got ~S~%" value))
+     (finish-output)))
 
 (defun now () (/ (get-internal-real-time) (float internal-time-units-per-second 1d0)))
 (defun listener () (egcl-sockets:socket-listen "127.0.0.1" 0 :backlog 128))
@@ -110,7 +117,49 @@ CHECKS = r"""
 (check (with-heartbeat (lambda () (egcl-sockets:udp-receive *u* (make-array 10 :element-type '(unsigned-byte 8)))))
        (lambda (v) (and (eql (first v) 3) (> (second v) 25))))
 (egcl-sockets:socket-close *u*)
-;; Pipes and process waits do not park on Windows yet (eg2-6zj.8.3).
+;; The same on Windows with cmd.exe, whose children cannot sleep without
+;; a console, so the delays come from this side: a thread writes the line
+;; the child waits for, or starts draining its output, after 0.5 s.
+#+windows
+(progn
+(defun cr-trimmed (line) (string-right-trim '(#\Return) line))
+(defvar *wp* (egcl-process:launch-program "set /p x=& call echo %x%" :input :stream :output :stream))
+(later 0.5 (lambda ()
+             (write-line "hello" (egcl-process:process-input *wp*))
+             (finish-output (egcl-process:process-input *wp*))))
+(check (with-heartbeat (lambda () (cr-trimmed (read-line (egcl-process:process-output *wp*)))))
+       (lambda (v) (and (equal (first v) "hello") (> (second v) 25))))
+(egcl-process:process-wait *wp*)
+(egcl-process:process-close *wp*)
+;; PROCESS-WAIT parks on the child's handle, and a write to a child's
+;; input pipe parks while the child, blocked on its full output, reads none.
+(defvar *wq* (egcl-process:launch-program "set /p x=& exit /b 3" :input :stream))
+(later 0.5 (lambda ()
+             (write-line "go" (egcl-process:process-input *wq*))
+             (finish-output (egcl-process:process-input *wq*))))
+(check (with-heartbeat (lambda () (egcl-process:process-wait *wq*)))
+       (lambda (v) (and (eql (first v) 3) (> (second v) 25))))
+(egcl-process:process-close *wq*)
+(check (with-heartbeat
+        (lambda ()
+          ;; The child is this Lisp, echoing each line as it arrives.
+          (let* ((p (egcl-process:launch-program
+                     (list (first (egcl-ext:raw-command-line-arguments)) "--noinform" "--no-userinit" "--eval"
+                           "(loop (let ((line (read-line *standard-input* nil))) (unless line (egcl::%exit 0)) (write-line line) (finish-output)))")
+                     :input :stream :output :stream))
+                 (in (egcl-process:process-input p))
+                 (out (egcl-process:process-output p))
+                 (drain (later 0.5 (lambda () (loop while (read-line out nil) count t))))
+                 (line (make-array 100 :element-type '(unsigned-byte 8) :initial-element 120)))
+            (setf (aref line 99) 10)
+            (dotimes (i 2000) (write-sequence line in))
+            (close in)
+            (prog1 (egcl-thread:join-thread drain)
+              (egcl-process:process-wait p)
+              (egcl-process:process-close p)))))
+       (lambda (v) (and (eql (first v) 2000) (> (second v) 25)))))
+
+;; The checks above with /bin/sh.
 #-windows
 (progn
 (defvar *p* (egcl-process:launch-program '("/bin/sh" "-c" "@SLEEP@ 0.5; echo hello") :output :stream))

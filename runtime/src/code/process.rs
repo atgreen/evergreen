@@ -41,8 +41,9 @@
 //! handle, not the ID, is what can be waited for or ended. Call 2 ends
 //! the child with TerminateProcess whatever SIGNAL is (0 only asks
 //! whether it runs), and its status then reports that signal, as a
-//! signalled Unix child's does. Call 3 fails there until fibers can park
-//! on a process handle (eg2-6zj.8.3).
+//! signalled Unix child's does. Call 3 answers a handle to the child
+//! process instead of a pidfd; socket operation 21 waits for it through
+//! the thread pool (netpoll/windows.rs).
 use super::{ConsSpace, Execution, PackedString, allocation_result};
 use std::fs::{File, OpenOptions};
 #[cfg(unix)]
@@ -67,8 +68,6 @@ const ENOSYS: i64 = libc::ENOSYS as i64;
 const EPERM: i64 = 5; // ERROR_ACCESS_DENIED
 #[cfg(windows)]
 const EIO: i64 = 1117; // ERROR_IO_DEVICE
-#[cfg(windows)]
-const ENOSYS: i64 = 50; // ERROR_NOT_SUPPORTED
 #[cfg(windows)]
 const ECHILD: i64 = 128; // ERROR_WAIT_NO_CHILDREN
 
@@ -226,7 +225,22 @@ fn pidfd(pid: i32) -> usize {
     super::sockets::register_pipe(file)
 }
 
-#[cfg(not(target_os = "linux"))]
+/// A socket-table handle to the child PID, which operation 21 waits on
+/// until the child ends (call 3).
+#[cfg(windows)]
+fn pidfd(pid: i32) -> usize {
+    use std::os::windows::io::AsHandle;
+    let handle = match children().get(&(pid as u32)) {
+        Some(c) => c.child.as_handle().try_clone_to_owned(),
+        None => return ((-ECHILD) as isize as usize) << 1,
+    };
+    match handle {
+        Ok(handle) => super::sockets::register_process(handle),
+        Err(e) => (errno(&e) as isize as usize) << 1,
+    }
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn pidfd(_pid: i32) -> usize {
     ((-ENOSYS) as isize as usize) << 1
 }

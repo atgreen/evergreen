@@ -221,6 +221,8 @@ impl Entry {
 #[derive(Default)]
 struct Registry {
     sockets: HashMap<Handle, Entry>,
+    /// Thread-pool waits on waitable handles (child processes), by handle.
+    waits: HashMap<Handle, Vec<Wait>>,
     /// Polls submitted and not yet completed, including cancelled ones
     /// whose entry is gone.
     outstanding: usize,
@@ -230,6 +232,82 @@ struct Poller {
     port: usize,
     afd: usize,
     registry: Mutex<Registry>,
+}
+
+/// A waiter on a waitable handle, through RegisterWaitForSingleObject:
+/// the thread pool calls `signalled` once the handle is signalled.
+struct Wait {
+    team: usize,
+    id: usize,
+    /// The wait object, for UnregisterWaitEx.
+    object: usize,
+    /// What `signalled` gets, freed once the wait is unregistered.
+    context: *mut (Handle, usize),
+    _socket: Arc<dyn Send + Sync>,
+}
+// The context is only touched under the registry lock or after
+// UnregisterWaitEx has waited out the callback.
+unsafe impl Send for Wait {}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn RegisterWaitForSingleObject(
+        object: *mut usize,
+        handle: usize,
+        callback: unsafe extern "system" fn(*mut std::ffi::c_void, u8),
+        context: *mut std::ffi::c_void,
+        milliseconds: u32,
+        flags: u32,
+    ) -> i32;
+    fn UnregisterWaitEx(object: usize, completion: usize) -> i32;
+    fn GetLastError() -> u32;
+}
+const WT_EXECUTEONLYONCE: u32 = 0x8;
+
+/// The thread pool's callback: the handle is signalled. Wake the waiter
+/// if it is still registered, as an event would.
+unsafe extern "system" fn signalled(context: *mut std::ffi::c_void, _timed_out: u8) {
+    let (fd, id) = unsafe { *context.cast::<(Handle, usize)>() };
+    let Some(poller) = poller() else {
+        return;
+    };
+    let registry = poller.registry.lock().unwrap();
+    if let Some(wait) = registry.waits.get(&fd).and_then(|list| list.iter().find(|w| w.id == id)) {
+        unsafe { super::super::team::io_wake(wait.team, wait.id) };
+        fired().insert(wait.id);
+    }
+}
+
+/// Unregister WAIT, waiting for a callback in progress, and free its
+/// context. Call it without the registry lock, which the callback takes.
+fn unregister(wait: Wait) {
+    unsafe { UnregisterWaitEx(wait.object, INVALID_HANDLE_VALUE) };
+    drop(unsafe { Box::from_raw(wait.context) });
+}
+
+/// Park ID on FD, a waitable handle such as a child process's, until it
+/// is signalled. The thread pool waits for it, so no thread of ours does.
+pub(in super::super) fn register_wait(
+    fd: Handle,
+    team: usize,
+    id: usize,
+    socket: Arc<dyn Send + Sync>,
+) -> Result<(), i32> {
+    let Some(poller) = poller() else {
+        return Err(38);
+    };
+    let context = Box::into_raw(Box::new((fd, id)));
+    // Hold the lock while registering, so the callback, which takes it,
+    // finds this wait however soon the handle is signalled.
+    let mut registry = poller.registry.lock().unwrap();
+    let mut object = 0;
+    let ok = unsafe { RegisterWaitForSingleObject(&mut object, fd, signalled, context.cast(), INFINITE, WT_EXECUTEONLYONCE) };
+    if ok == 0 {
+        drop(unsafe { Box::from_raw(context) });
+        return Err(unsafe { GetLastError() } as i32);
+    }
+    registry.waits.entry(fd).or_default().push(Wait { team, id, object, context, _socket: socket });
+    Ok(())
 }
 
 /// Waiters an event reached, until they arm or deregister.
@@ -528,7 +606,8 @@ pub(in super::super) fn registered() -> usize {
             .values()
             .map(|e| e.waiters.iter().map(Vec::len).sum::<usize>())
             .sum();
-        waiting + registry.outstanding
+        let waits: usize = registry.waits.values().map(Vec::len).sum();
+        waiting + waits + registry.outstanding
     });
     held + fired().len()
 }
@@ -542,6 +621,10 @@ pub(in super::super) fn closing(fd: Handle) {
         return;
     };
     let mut registry = poller.registry.lock().unwrap();
+    for wait in registry.waits.get(&fd).into_iter().flatten() {
+        unsafe { super::super::team::io_wake(wait.team, wait.id) };
+        fired().insert(wait.id);
+    }
     let Some(entry) = registry.sockets.get_mut(&fd) else {
         return;
     };
@@ -565,6 +648,18 @@ pub(in super::super) fn deregister(direction: usize, fd: Handle, id: usize) {
     };
     let mut registry = poller.registry.lock().unwrap();
     fired().remove(&id);
+    // A wait on a waitable handle: unregister it once the lock is free.
+    if let Some(list) = registry.waits.get_mut(&fd)
+        && let Some(at) = list.iter().position(|w| w.id == id)
+    {
+        let wait = list.swap_remove(at);
+        if list.is_empty() {
+            registry.waits.remove(&fd);
+        }
+        drop(registry);
+        unregister(wait);
+        return;
+    }
     let Some(entry) = registry.sockets.get_mut(&fd) else {
         return;
     };
