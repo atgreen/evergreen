@@ -95,14 +95,14 @@ def parked_version():
   (format t "RESULT ~S ~S~%" (egcl-fiber:finish-fibers group) (parked-probe gate)))
 )"""
     env = dict(os.environ, EGCL_WATCHDOG_MS="300", EGCL_COOLDOWN_MS="1")
-    if sys.platform.startswith("linux"):
+    if sys.platform.startswith("linux") or sys.platform == "darwin":
         env["EGCL_DIAGNOSTICS"] = "1"
     args = [egcl, "--no-init", "--eval", program, "--eval", "(egcl-ext:exit)"]
     with subprocess.Popen(args, env=env, stdin=-1, stdout=-1, stderr=-1) as child:
         try:
             assert select.select([child.stdout], [], [], 12)[0]
             assert child.stdout.readline().strip() == b"READY"
-            if sys.platform.startswith("linux"):
+            if sys.platform.startswith("linux") or sys.platform == "darwin":
                 ctl = os.environ.get("EGCLCTL", os.path.join(os.path.dirname(egcl), "egclctl"))
                 report = subprocess.check_output([ctl, str(child.pid)], timeout=4)
                 assert b"probe fiber" not in report and b"PARKED-PROBE" not in report

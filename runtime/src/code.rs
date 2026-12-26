@@ -1973,7 +1973,7 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
                 for (root, moved) in chain.roots().zip(rewritten) {
                     *root = *moved;
                 }
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "macos"))]
                 team::diagnostics::report::collected(heap);
                 events::finish("gc-moved", context.moved, started);
             } else {

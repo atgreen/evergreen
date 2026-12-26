@@ -23,6 +23,9 @@ jobs:
   arm64:
     runs-on: macos-15
     timeout-minutes: 180
+    # Tests about to time out save a thread and fiber dump here.
+    env:
+      EGCL_CI_DIAGNOSTICS: ${{ github.workspace }}/build/ci-diagnostics
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -145,3 +148,12 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 30
         run: make test-preview
+
+      - name: Save runtime diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: egcl-diagnostics-macos
+          path: build/ci-diagnostics/
+          if-no-files-found: ignore
+          retention-days: 7

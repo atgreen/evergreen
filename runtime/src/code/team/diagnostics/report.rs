@@ -5,9 +5,9 @@
 //! printed object, thread name, function name, argument or environment.
 use super::*;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::diagnostic_protocol::{self as wire, LIMIT, Query, Sample};
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 const LIMIT: usize = 64 * 1024;
 static STARTS: AtomicU64 = AtomicU64::new(0);
 static DISPATCHES: AtomicU64 = AtomicU64::new(0);
@@ -41,11 +41,16 @@ pub(super) fn json(
         COLLECTIONS.load(Ordering::Relaxed),
         PROMOTIONS.load(Ordering::Relaxed)
     );
+    // Reading the directory opens one more descriptor.
     #[cfg(target_os = "linux")]
-    if let Ok(fds) = std::fs::read_dir("/proc/self/fd") {
+    let fds = std::fs::read_dir("/proc/self/fd");
+    #[cfg(target_os = "macos")]
+    let fds = std::fs::read_dir("/dev/fd");
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if let Ok(fds) = fds {
         let _ = write!(s, ",\"open_fds\":{}", fds.count().saturating_sub(1));
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     if let Some([_, _, _, live, _, majors, _]) = *LAST_GC.lock().unwrap() {
         if majors > 0 {
             let _ = write!(
@@ -134,26 +139,29 @@ pub(super) fn json(
     s
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn allowed(uid: libc::uid_t, expected: libc::uid_t) -> bool {
     uid == expected
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 static LAST_GC: Mutex<Option<[usize; 7]>> = Mutex::new(None);
 
 // Only the collector reads the heap. The socket thread copies these
 // numbers, even if the application is blocked in foreign code.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(in crate::code) fn collected(heap: &ConsSpace) {
     if ENABLED.load(Ordering::Relaxed) {
         *LAST_GC.lock().unwrap() = Some(heap.memory_summary());
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn memory() -> String {
     let mut text = String::new();
+    #[cfg(target_os = "macos")]
+    process_sizes(&mut text);
+    #[cfg(target_os = "linux")]
     if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
         for line in status.lines() {
             if matches!(
@@ -184,7 +192,26 @@ fn memory() -> String {
     text
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+/// The process sizes, in the form of Linux's /proc/self/status lines.
+#[cfg(target_os = "macos")]
+fn process_sizes(text: &mut String) {
+    let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+    let size = size_of::<libc::proc_taskinfo>() as libc::c_int;
+    let pid = std::process::id() as libc::c_int;
+    // SAFETY: INFO is writable for SIZE bytes.
+    if unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTASKINFO, 0, std::ptr::from_mut(&mut info).cast(), size) } == size {
+        let _ = writeln!(text, "VmSize:\t{} kB", info.pti_virtual_size / 1024);
+        let _ = writeln!(text, "VmRSS:\t{} kB", info.pti_resident_size / 1024);
+    }
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    // SAFETY: USAGE is writable. macOS reports ru_maxrss in bytes.
+    if unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) } == 0 {
+        let _ = writeln!(text, "VmHWM:\t{} kB", usage.ru_maxrss / 1024);
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn serve(mut stream: std::os::unix::net::UnixStream, uid: u32) -> std::io::Result<()> {
     use std::io::Write;
     if !allowed(wire::peer(&stream)?.uid, uid) || unsafe { libc::geteuid() } != uid {
@@ -224,14 +251,32 @@ fn serve(mut stream: std::os::unix::net::UnixStream, uid: u32) -> std::io::Resul
     stream.write_all(data.as_bytes())
 }
 
-#[cfg(target_os = "linux")]
+/// Remove the socket file PATH when the process exits normally.
+#[cfg(target_os = "macos")]
+fn remove_at_exit(path: std::path::PathBuf) {
+    use std::os::unix::ffi::OsStrExt;
+    static PATH: std::sync::OnceLock<std::ffi::CString> = std::sync::OnceLock::new();
+    extern "C" fn remove() {
+        if let Some(path) = PATH.get() {
+            unsafe { libc::unlink(path.as_ptr()) };
+        }
+    }
+    if let Ok(path) = std::ffi::CString::new(path.as_os_str().as_bytes())
+        && PATH.set(path).is_ok()
+    {
+        unsafe { libc::atexit(remove) };
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) fn start() -> std::io::Result<()> {
-    use std::os::unix::net::UnixListener;
     if std::env::var("EGCL_DIAGNOSTICS").as_deref() != Ok("1") {
         return Ok(());
     }
     let uid = unsafe { libc::geteuid() };
-    let listener = UnixListener::bind_addr(&wire::address(uid, std::process::id())?)?;
+    let listener = wire::listen(uid, std::process::id())?;
+    #[cfg(target_os = "macos")]
+    remove_at_exit(wire::path(uid, std::process::id())?);
     crate::code::flight::enable_counters();
     ENABLED.store(true, Ordering::Release);
     thread::Builder::new()
@@ -248,7 +293,7 @@ pub(super) fn start() -> std::io::Result<()> {
 mod tests {
     use super::*;
     #[test]
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn deny_other_users() {
         assert!(!allowed(1001, 1000));
         assert!(allowed(1000, 1000));
