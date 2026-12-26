@@ -316,7 +316,7 @@ fn start_connect(address: SocketAddr) -> Result<TcpStream, usize> {
 }
 
 /// T once STREAM's connect has completed, after making it blocking again
-/// (on Unix), false while it is in progress, or the connect's failure.
+/// where sockets block, false while it is in progress, or the connect's failure.
 fn finish_connect(stream: &TcpStream) -> Result<bool, usize> {
     if !sys::ready(stream.handle(), true, 0)? {
         return Ok(false);
@@ -397,9 +397,9 @@ fn wait(id: usize, handle: Handle, write: bool, timeout: Option<Duration>) -> Re
 }
 
 /// Make ATTEMPT, a call on the socket ID, until it neither is interrupted
-/// nor would block. A blocking socket (Unix) would block only once its
+/// nor would block. A blocking socket (Linux) would block only once its
 /// timeout expires, which fails with [`TIMED_OUT`]. A nonblocking one
-/// (Windows) waits for readiness first, for at most the socket's TIMEOUT.
+/// (Windows, macOS) waits for readiness first, for at most the socket's TIMEOUT.
 fn blocking<T>(
     id: usize,
     handle: Handle,
@@ -584,7 +584,7 @@ fn accept(id: usize, l: &TcpListener, wait: bool) -> Result<Option<TcpStream>, u
 
 /// An unbound UDP socket.
 fn datagram(ipv6: bool) -> Result<UdpSocket, usize> {
-    let handle = sys::new_socket(ipv6, SOCK_DGRAM, false)?;
+    let handle = sys::new_socket(ipv6, SOCK_DGRAM, sys::NONBLOCKING)?;
     Ok(unsafe { sys::adopt(handle) })
 }
 

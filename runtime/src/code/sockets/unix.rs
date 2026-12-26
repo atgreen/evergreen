@@ -1,9 +1,12 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-//! The system calls under sockets.rs on Unix targets. Sockets block, and
-//! a nonblocking transfer passes MSG_DONTWAIT; only listeners and
-//! connecting sockets are nonblocking.
+//! The system calls under sockets.rs on Unix targets. On Linux sockets
+//! block, and a nonblocking transfer passes MSG_DONTWAIT; only listeners
+//! and connecting sockets are nonblocking. macOS honours MSG_DONTWAIT on
+//! recv but not on send to a blocking socket, which then holds a fiber's
+//! carrier until the peer reads, so there every socket is nonblocking and
+//! a blocking operation waits for readiness first, as on Windows.
 use super::failure;
 use std::io::ErrorKind;
 use std::net::SocketAddr;
@@ -12,8 +15,9 @@ use std::os::fd::{AsRawFd, FromRawFd};
 /// A descriptor.
 pub(in super::super) type Handle = i32;
 
-/// Sockets block, so a blocking operation simply makes its call.
-pub(super) const NONBLOCKING: bool = false;
+/// Whether sockets are nonblocking. Where they block, a blocking
+/// operation simply makes its call.
+pub(super) const NONBLOCKING: bool = cfg!(target_os = "macos");
 
 #[repr(C)]
 struct PollFd {
