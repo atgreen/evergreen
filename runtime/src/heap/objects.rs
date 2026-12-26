@@ -87,6 +87,9 @@ pub struct LocalObjects {
     /// This thread's allocation buffer: the [next, end) addresses of a
     /// slice of eden granted under the heap lock, then bumped without it.
     tlab: (usize, usize),
+    /// Blocks in the last buffer granted, zero before the first. Each
+    /// refill doubles it, from FIRST_TLAB_BLOCKS up to TLAB_BLOCKS.
+    granted: usize,
     /// Instance sizes this thread has seen validated under the heap lock.
     /// The shared table changes under that lock, so it is not read here.
     sizes: LayoutSizes,
@@ -793,6 +796,11 @@ const EDEN_OBJECT_BLOCKS: usize = 8 * 1024 / size_of::<Block>();
 
 /// A thread's allocation buffer, like a HotSpot TLAB: 64 KiB.
 const TLAB_BLOCKS: usize = 64 * 1024 / size_of::<Block>();
+/// A thread's first buffer. A parked fiber keeps its buffer until the
+/// next collection, so thousands of fibers that allocate a few objects
+/// each would strand most of eden at the full size. It must still hold
+/// the largest eden object with room to spare, or every one refills.
+const FIRST_TLAB_BLOCKS: usize = 2 * EDEN_OBJECT_BLOCKS;
 
 /// Turn the unused [start, end) tail of a buffer into a filler object,
 /// a packed vector the collector never traces.
@@ -1009,15 +1017,15 @@ impl Eden {
         }
     }
 
-    /// Reserve a thread's allocation buffer: up to TLAB_BLOCKS, at least
+    /// Reserve a thread's allocation buffer: up to WANTED blocks, at least
     /// enough for the largest eden object. Returns [start, end) addresses.
-    fn grant(&mut self, capacity: usize) -> Option<(usize, usize)> {
+    fn grant(&mut self, capacity: usize, wanted: usize) -> Option<(usize, usize)> {
         self.ensure(capacity);
         let available = self.space.len() - self.next;
         if available < EDEN_OBJECT_BLOCKS {
             return None;
         }
-        let blocks = available.min(TLAB_BLOCKS);
+        let blocks = available.min(wanted);
         let start = self.base() + self.next * size_of::<Block>();
         self.next += blocks;
         Some((start, start + blocks * size_of::<Block>()))
@@ -1297,8 +1305,12 @@ impl Objects {
         }
         local.retire();
         let capacity = self.eden_capacity();
-        match self.eden.grant(capacity) {
-            Some(range) => local.tlab = range,
+        let wanted = (local.granted * 2).clamp(FIRST_TLAB_BLOCKS, TLAB_BLOCKS);
+        match self.eden.grant(capacity, wanted) {
+            Some(range) => {
+                local.tlab = range;
+                local.granted = wanted;
+            }
             None => local.exhausted = true,
         }
     }

@@ -97,6 +97,12 @@ struct Record {
     kind: Kind,
 }
 
+/// Empty storage a finished chain left behind (Chain::take_spare).
+pub(super) struct Spare {
+    bindings: Table,
+    records: Vec<Record>,
+}
+
 #[derive(Default)]
 pub(super) struct Local {
     tokens: Tokens,
@@ -194,6 +200,27 @@ impl<'a> Chain<'a> {
 
     // Only one native stack owns the shared chain at a time. Leave the
     // globals and property lists in place when switching execution.
+    /// The binding table and record list of a chain whose execution has
+    /// finished, for a later chain to reuse. None unless both are empty:
+    /// every binding unwound and every record popped. Tokens are never
+    /// reused, since a closure may still hold one of a finished chain.
+    pub(super) fn take_spare(&mut self) -> Option<Spare> {
+        if !self.records.is_empty() || !self.bindings.is_empty() {
+            return None;
+        }
+        Some(Spare {
+            bindings: std::mem::take(&mut self.bindings),
+            records: std::mem::take(&mut self.records),
+        })
+    }
+
+    /// Install storage from `take_spare` in this new, empty chain.
+    pub(super) fn reuse(&mut self, spare: Spare) {
+        debug_assert!(self.records.is_empty() && self.bindings.is_empty());
+        self.bindings = spare.bindings;
+        self.records = spare.records;
+    }
+
     pub(super) fn swap_local(&mut self, local: &mut Local) {
         self.invalidate_reads();
         std::mem::swap(&mut self.tokens, &mut local.tokens);
