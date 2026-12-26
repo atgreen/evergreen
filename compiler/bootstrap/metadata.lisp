@@ -63,17 +63,21 @@
                                    (typep (cdr node) '(unsigned-byte 16))))
                    (progn (octet 19) (short-word (car node)) (short-word (cdr node)))
                    (progn (octet 2) (uint (car node)) (uint (cdr node)))))
-              (t (destructuring-bind (kind a &optional b) node
+              (t (destructuring-bind (kind a &optional b object) node
                    (ecase kind
                      (:symbol
-                      ;; Number interned spellings in wire order. Never share
-                      ;; uninterned symbols, even when their names coincide.
-                      (let ((id (and symbols a (gethash (cdr node) symbols))))
+                      ;; Number interned spellings and uninterned symbols in
+                      ;; wire order, one file dictionary for every action. An
+                      ;; uninterned symbol is keyed by the object, so two with
+                      ;; the same name stay distinct and one stays one symbol
+                      ;; across top-level forms (CLHS 3.2.4.4).
+                      (let* ((key (if a (cdr node) object))
+                             (id (and symbols key (gethash key symbols))))
                         (if id
                             (progn (octet 18) (uint id))
                             (let ((small (and (or (null a) (latin1-p a)) (latin1-p b))))
-                              (when (and symbols a)
-                                (setf (gethash (cdr node) symbols) (hash-table-count symbols)))
+                              (when (and symbols key)
+                                (setf (gethash key symbols) (hash-table-count symbols)))
                               (octet (if small 17 1))
                               (if a (text a small) (uint #xffffffff))
                               (text b small)))))
@@ -206,7 +210,7 @@
                                      ;; and LOAD resolves the symbol at its first use.
                                      (list :keyword name (cons nil nil)))
                                     (t (list :symbol home name)))))
-                   (when (and symbols home) (vector-push-extend node symbols))
+                   (when symbols (vector-push-extend node symbols))
                    node)))
              (edge ()
                (let ((i (uint)))
