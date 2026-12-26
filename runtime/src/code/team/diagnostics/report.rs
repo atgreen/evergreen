@@ -44,6 +44,15 @@ pub(super) fn json(
     if let Ok(fds) = std::fs::read_dir("/proc/self/fd") {
         let _ = write!(s, ",\"open_fds\":{}", fds.count().saturating_sub(1));
     }
+    #[cfg(target_os = "linux")]
+    if let Some([_, _, _, live, _, majors, _]) = *LAST_GC.lock().unwrap() {
+        if majors > 0 {
+            let _ = write!(
+                s,
+                ",\"major_collections\":{majors},\"live_at_last_major_bytes\":{live}"
+            );
+        }
+    }
     fn identifier(name: &str) -> String {
         name.chars()
             .take(64)

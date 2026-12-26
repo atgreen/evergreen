@@ -49,6 +49,9 @@ for snapshot in 1 2; do
 done
 grep -Fq '"rates_per_second"' "$work"/reports/*/report.json
 grep -Fq 'VmRSS:' "$work"/reports/*/memory.log
+if [[ ${EGCL_CI_FLIGHT:-} == 1 ]]; then
+    grep -Fq '"trigger":"explicit"' "$work"/reports/*/flight.json
+fi
 # Even if every query fails, retain a late exit from the real child.
 if EGCLCTL=/nonexistent tests/ci/run.sh 2 failed-probe sh -c 'sleep 1.1; exit 17' 3>"$work/probe"; then
     exit 1

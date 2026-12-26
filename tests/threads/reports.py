@@ -15,6 +15,7 @@ secret = "PRIVATE-DO-NOT-PRINT"
 def inspect(enabled):
     program = f"""(let ((worker (egcl-thread:make-thread
                                  (lambda () (sleep 3)) :name "{secret}")))
+       (egcl-ext:gc :full t)
        (sleep 0.05)
        (write-line "READY") (finish-output)
        (read-char)
@@ -34,6 +35,7 @@ def inspect(enabled):
                 data = json.loads(result.stdout)
                 assert data["version"] == 1 and data["threads"] == 2, data
                 assert data["rates_per_second"] and data["open_fds"] > 0
+                assert data["major_collections"] > 0 and data["live_at_last_major_bytes"] > 0, data
                 assert any(row["frames"] for row in data["executions"]), data
                 assert secret.encode() not in result.stdout
                 def query(*options):

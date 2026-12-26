@@ -632,6 +632,31 @@ output, and save the files as CI artifacts. If the test started with
 EGCL_FLIGHT=1, also capture `egclctl "$pid" recording` under a short
 timeout while the process is alive.
 
+### Inspect a long-running CI worker
+
+The ASDF loop worker saves JSON reports after existing test phases.
+Each worker attempt gets a separate directory. The harness captures the
+live worker before shutdown or before killing it on a failed assertion.
+If the worker has already exited, earlier samples remain available.
+Only the manual workflow input `flight_recording` enables event history
+for these tests. Reproduce that run from the repository root on Linux
+with the following commands.
+
+~~~sh
+compiler/bootstrap/build-cold.sh --bundle --profile --preload tests/asdf/loop-worker.lisp
+export EGCL_CI_DIAGNOSTICS="$PWD/build/ci-diagnostics"
+EGCL_CI_FLIGHT=1 python3 tests/asdf/loop-worker.py
+python3 tests/asdf/worker_diagnostics.py
+~~~
+
+The job summary flags probable wait cycles and three consecutive
+increases in open descriptors, thread or fiber counts, or live bytes.
+For live bytes it uses `live_at_last_major_bytes` only when
+`major_collections` changes. The two fields appear after the first
+major collection. Sampling never requests another collection.
+Growth is advisory. The compiler may retain new definitions across
+test phases, so compare equivalent phases before diagnosing a leak.
+
 ## Find a retaining path
 
 Start a development image with EGCL_RETAINING_PATHS=1. Use a quiescent

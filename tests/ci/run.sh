@@ -21,7 +21,10 @@ fi
 delay=$2
 label=$3
 shift 3
-ctl=${EGCLCTL:-$(dirname "$1")/egclctl}
+ctl=egclctl
+if [[ $1 == */* ]]; then ctl=${1%/*}/egclctl; fi
+ctl=${EGCLCTL:-$ctl}
+if [[ ${EGCL_CI_FLIGHT:-} == 1 ]]; then export EGCL_FLIGHT=1; fi
 EGCL_DIAGNOSTICS=1 "$@" <&0 3>&- &
 pid=$!
 # Stay alive for timeout's KILL escalation if the child ignores TERM.
