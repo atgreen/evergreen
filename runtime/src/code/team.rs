@@ -63,6 +63,8 @@ struct Record {
     // The mutex word is a moving Lisp cons, rooted along with its queue.
     mutex: Option<usize>,
     wait: Option<diagnostics::Wait>,
+    // The execution this one is parked joining, keyed in JOIN_WAITERS.
+    joining: Option<usize>,
     #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"), target_os = "macos"))]
     stack: Option<stack::Stack>,
     // A blocking native call deferred to this thread's next park, where
@@ -96,7 +98,13 @@ struct Carrier {
     ready: VecDeque<usize>,
     timers: BTreeSet<(u64, usize)>,
     live: usize,
-    wake: Arc<super::precise::Wake>,
+        wake: Arc<super::precise::Wake>,
+    // Blocked on WAKE. Notifying a running carrier costs a futex call
+    // for nothing; it rechecks its queues before it blocks again.
+    waiting: bool,
+    // The mounted fiber and when its slice began, for the monitor.
+    running: Option<(usize, u64)>,
+    buffers: Buffers,
     stopping: bool,
     idle_hook: bool,
 }
@@ -116,6 +124,9 @@ struct State {
     code_sizes: diagnostics::CodeSizes,
     carriers: BTreeMap<usize, Carrier>,
     event_waiters: BTreeSet<usize>,
+    // Target execution -> executions parked until it exits. Go keeps a
+    // wait queue on each channel; an exit wakes only its own joiners.
+    join_waiters: BTreeMap<usize, Vec<usize>>,
     mutex_waiters: BTreeMap<usize, MutexQueue>,
     queue_serial: usize,
     // Descriptor -> creation order, including fibers not yet submitted.
@@ -127,6 +138,27 @@ struct State {
     closing: bool,
     threads: BTreeMap<usize, Record>,
     stop: bool,
+    // The slice monitor runs while fibers may.
+    monitor: bool,
+}
+
+/// The allocation buffers a carrier's fibers share, as Go's mcache
+/// belongs to a P rather than to a goroutine. The mounted fiber borrows
+/// them and gives them back when it parks or finishes, under the state
+/// lock, so a parked fiber holds no nursery or eden space.
+#[derive(Default)]
+struct Buffers {
+    // Cursor, end and start of a cons grant, and the EPOCH it belongs to.
+    cons: Option<(usize, usize, usize, u64)>,
+    objects: Box<crate::heap::objects::LocalObjects>,
+}
+
+impl Carrier {
+    fn notify(&self) {
+        if self.waiting {
+            self.wake.notify_one();
+        }
+    }
 }
 
 // The collector reads roots, then visits them again in the same order
@@ -176,10 +208,10 @@ impl State {
             let carrier = self.carriers.get_mut(&owner).unwrap();
             if carrier.timers.remove(&(deadline, id)) {
                 carrier.ready.push_back(id);
-                carrier.wake.notify_one();
+                carrier.notify();
             }
         } else if let Some(carrier) = self.carriers.get(&id) {
-            carrier.wake.notify_one();
+            carrier.notify();
         }
     }
 
@@ -189,6 +221,40 @@ impl State {
         EVENTS.fetch_add(1, Ordering::AcqRel);
         for id in std::mem::take(&mut self.event_waiters) {
             self.wake(id);
+        }
+    }
+
+    /// Lend carrier `owner`'s buffers to the fiber `exec` about to run on
+    /// it. False if its cons grant is gone, from before a collection: the
+    /// caller must refill, under the heap lock, after releasing this one.
+    fn lend(&mut self, owner: usize, exec: &mut Execution) -> bool {
+        let buffers = &mut self.carriers.entry(owner).or_default().buffers;
+        exec.local_objects = std::ptr::from_mut(&mut *buffers.objects).cast();
+        match buffers.cons.take() {
+            Some((next, end, start, epoch)) if epoch == EPOCH.load(Ordering::Acquire) => {
+                (exec.cons_next, exec.cons_end, exec.cons_start) = (next, end, start);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Return the buffers the fiber `exec` borrowed from carrier `owner`.
+    /// The fiber is still InLisp, so no collection can intervene.
+    fn give_back(&mut self, owner: usize, exec: &mut Execution) {
+        let buffers = &mut self.carriers.entry(owner).or_default().buffers;
+        let epoch = EPOCH.load(Ordering::Acquire);
+        buffers.cons = Some((exec.cons_next, exec.cons_end, exec.cons_start, epoch));
+        exec.local_objects = std::ptr::null_mut();
+    }
+
+    /// Wake the executions parked joining `id`, which has exited.
+    fn wake_joiners(&mut self, id: usize) {
+        for waiter in self.join_waiters.remove(&id).unwrap_or_default() {
+            if let Some(record) = self.threads.get_mut(&waiter) {
+                record.joining = None;
+            }
+            self.wake(waiter);
         }
     }
 
@@ -206,6 +272,15 @@ impl State {
 
     fn cancel_wait(&mut self, id: usize) {
         self.event_waiters.remove(&id);
+        let record = self.threads.get_mut(&id).unwrap();
+        if let Some(target) = record.joining.take()
+            && let Some(queue) = self.join_waiters.get_mut(&target)
+        {
+            queue.retain(|&waiter| waiter != id);
+            if queue.is_empty() {
+                self.join_waiters.remove(&target);
+            }
+        }
         let record = self.threads.get_mut(&id).unwrap();
         // Timeout, cancellation or interrupt before the owner released.
         if let Some(word) = record.mutex.take() {
@@ -260,6 +335,11 @@ static EPOCH: AtomicU64 = AtomicU64::new(0);
 /// Cons cells reserved at a time by each parallel thread.
 const CONS_GRANT: usize = 1024;
 const WORKER_STACK: usize = 8 << 20;
+/// A fiber's first grant. Each refill doubles it up to CONS_GRANT, as
+/// HotSpot sizes TLABs: a parked fiber keeps its grant, and thousands of
+/// fibers that cons a few cells each would otherwise fill the nursery
+/// with reserved space.
+const FIBER_GRANT: usize = 64;
 
 #[derive(Default)]
 pub(super) struct Team {
@@ -345,7 +425,9 @@ impl Team {
     /// carrier, which resumes it only between collections.
     /// A native thread first runs its own runnable fibers, then resumes
     /// once it is due and no collection is in progress.
-    fn park(&self, exec: &Execution, roots: Vec<usize>, frames: Vec<usize>) -> (Vec<usize>, bool) {
+    /// For a fiber, the third value says whether it resumed with a valid
+    /// cons grant from its carrier; native threads keep their own.
+    fn park(&self, exec: &mut Execution, roots: Vec<usize>, frames: Vec<usize>) -> (Vec<usize>, bool, Option<bool>) {
         let id = exec.thread_id;
         let started = super::flight::active().then(Instant::now);
         let mut state = self.state.lock().unwrap();
@@ -383,10 +465,13 @@ impl Team {
             state.set(id, ThreadState::Parked);
             state = self.wake.wait_while(state, |s| s.stop).unwrap();
             state.set(id, ThreadState::InLisp);
-            return self.unpark(state, id);
+            let (roots, closing) = self.unpark(state, id);
+            return (roots, closing, None);
         }
         #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"), target_os = "macos"))]
         if !exec.fiber.is_null() {
+            let owner = state.threads[&id].carrier.unwrap();
+            state.give_back(owner, exec);
             state.set(id, ThreadState::Parked);
             if state.stop {
                 self.wake.notify_all();
@@ -402,7 +487,12 @@ impl Team {
                     super::flight::emit(kind, 0, started);
                 }
             }
-            return self.unpark(self.state.lock().unwrap(), id);
+            let mut state = self.state.lock().unwrap();
+            // The carrier that resumed this stack lends its buffers.
+            let owner = state.threads[&id].carrier.unwrap();
+            let fresh = state.lend(owner, exec);
+            let (roots, closing) = self.unpark(state, id);
+            return (roots, closing, Some(fresh));
         }
         state.set(id, ThreadState::Parked);
         if state.stop {
@@ -424,6 +514,7 @@ impl Team {
                     carrier.ready.push_back(next);
                 }
                 if let Some(next) = carrier.ready.pop_front() {
+                    carrier.running = Some((next, micros()));
                     let stack = state.resume(next).stack.take().unwrap();
                     drop(state);
                     if observe {
@@ -435,6 +526,7 @@ impl Team {
                         super::flight::mount(id, 0);
                     }
                     state = self.state.lock().unwrap();
+                    state.carriers.get_mut(&id).unwrap().running = None;
                     // A joiner can consume the result before the final
                     // switch back. Only this carrier can retire the stack.
                     if let Some(r) = state.threads.get_mut(&next).filter(|r| r.result.is_none()) {
@@ -471,12 +563,15 @@ impl Team {
             let deadline = state.carriers[&id].timers.first()
                 .map_or(record.wake_at, |&(at, _)| at.min(record.wake_at));
             let timeout = (deadline != u64::MAX).then(|| std::time::Duration::from_micros(deadline - now));
+            state.carriers.get_mut(&id).unwrap().waiting = true;
             state = wake.wait(state, &self.state, timeout);
+            state.carriers.get_mut(&id).unwrap().waiting = false;
         }
         state.carriers.get_mut(&id).unwrap().idle_hook = false;
         super::flight::emit(wait_kind.unwrap_or("park"), 0, started);
         state.resume(id);
-        self.unpark(state, id)
+        let (roots, closing) = self.unpark(state, id);
+        (roots, closing, None)
     }
 
     fn unpark(&self, mut state: MutexGuard<'_, State>, id: usize) -> (Vec<usize>, bool) {
@@ -536,9 +631,14 @@ impl Team {
     /// Index the private objects of every registered thread. Only while
     /// every other thread is stopped.
     fn adopt_local_objects(&self, heap: &mut ConsSpace) {
-        let state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
+        // Fibers allocate in their carriers' buffers. Visiting those, not
+        // every fiber record, keeps this independent of parked fibers.
+        for carrier in state.carriers.values_mut() {
+            heap.objects.adopt(&mut carrier.buffers.objects);
+        }
         for record in state.threads.values() {
-            if record.exec == 0 {
+            if record.exec == 0 || record.carrier.is_some() {
                 continue;
             }
             let exec = record.exec as *mut Execution;
@@ -645,7 +745,7 @@ unsafe fn switch(exec: &mut Execution, slots: &mut [usize], frames: Vec<usize>) 
         }
     }
     let epoch = team.epoch();
-    let (roots, closing) = team.park(exec, roots, frames);
+    let (roots, closing, lent) = team.park(exec, roots, frames);
     let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
     chain.swap_local(&mut local);
     let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
@@ -655,7 +755,8 @@ unsafe fn switch(exec: &mut Execution, slots: &mut [usize], frames: Vec<usize>) 
         *slot = *value;
     }
     // A collection resets the nursery, including every granted buffer.
-    if team.epoch() != epoch {
+    // A fiber resumed with its carrier's grant, unless that one expired.
+    if lent.map_or(team.epoch() != epoch, |fresh| !fresh) {
         let _heap = team.lock_heap();
         unsafe { refill(exec) };
     }
@@ -669,8 +770,14 @@ unsafe fn switch(exec: &mut Execution, slots: &mut [usize], frames: Vec<usize>) 
 pub(super) unsafe fn refill(exec: &mut Execution) {
     let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
     let parallel = unsafe { exec.team.cast::<Team>().as_ref() }.is_some_and(Team::busy);
+    let cells = if exec.fiber.is_null() {
+        CONS_GRANT
+    } else {
+        let last = (exec.cons_end - exec.cons_start) / size_of::<[usize; 2]>();
+        (last * 2).clamp(FIBER_GRANT, CONS_GRANT)
+    };
     (exec.cons_next, exec.cons_end) = if parallel {
-        heap.grant(CONS_GRANT).unwrap_or_else(|| {
+        heap.grant(cells).unwrap_or_else(|| {
             let (next, _) = heap.allocation_range();
             (next, next)
         })
@@ -703,6 +810,67 @@ thread_local! {
     static PARK_FRAMES: std::cell::Cell<Vec<usize>> = const { std::cell::Cell::new(Vec::new()) };
 }
 
+/// Storage a finished fiber leaves on its carrier for the next one, as
+/// Go's gFree list keeps dead goroutines' descriptors: each fiber would
+/// otherwise allocate and grow these from empty.
+struct Kit {
+    inline_data: Vec<usize>,
+    spare: Option<super::control::Spare>,
+}
+
+/// Kits kept per carrier thread. Fibers on one carrier run one at a time.
+const KEPT_KITS: usize = 64;
+
+thread_local! {
+    static KITS: std::cell::RefCell<Vec<Kit>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A fiber runs this long before the monitor asks it to yield.
+const SLICE_MICROS: u64 = 500;
+
+impl Team {
+    /// Preempt fibers that overran their slice, as Go's sysmon does, so
+    /// that a running fiber need not check the clock at its polls. Runs
+    /// on its own thread while any worker exists. Cost is per carrier.
+    fn monitor(&self) {
+        loop {
+            thread::sleep(std::time::Duration::from_micros(SLICE_MICROS));
+            let mut state = self.state.lock().unwrap();
+            if self.workers.load(Ordering::Relaxed) == 0 {
+                state.monitor = false;
+                return;
+            }
+            let now = micros();
+            let due: Vec<usize> = state
+                .carriers
+                .values_mut()
+                .filter_map(|carrier| {
+                    let (id, since) = carrier.running?;
+                    // One request per slice. The fiber yields at its next poll.
+                    (now.saturating_sub(since) >= SLICE_MICROS).then(|| {
+                        carrier.running = Some((id, now));
+                        id
+                    })
+                })
+                .collect();
+            for id in due {
+                let Some(record) = state.threads.get(&id) else { continue };
+                if record.exec == 0 || record.state != ThreadState::InLisp {
+                    continue;
+                }
+                // As arm_others: the mounted fiber's execution stays valid
+                // while the state lock keeps it from finishing.
+                let exec = record.exec as *mut Execution;
+                unsafe {
+                    std::ptr::write_volatile(&raw mut (*exec).yield_now, true);
+                    std::ptr::write_volatile(&raw mut (*exec).poll, Some(super::poll));
+                    std::ptr::write_volatile(&raw mut (*exec).poll_requested, true);
+                }
+            }
+        }
+    }
+}
+
 #[inline(never)]
 unsafe extern "C" fn schedule_busy(
     exec: &mut Execution,
@@ -714,15 +882,11 @@ unsafe extern "C" fn schedule_busy(
     // other fibers on the same carrier make progress. Park when asked to
     // yield or sleep, and for any pending collection.
     let fiber = !exec.fiber.is_null();
-    if fiber {
-        // Fibers always poll for slice expiry. Only native threads
-        // disarm the poll and need to synchronize with interrupt senders.
-        exec.poll = Some(super::poll);
-        exec.poll_requested = true;
-    } else {
+    {
         // A sender may enqueue after POLL drained the last callback.
         // Serialize disarming with enqueue so that either we see the
-        // pending work or the sender arms the next poll after us.
+        // pending work or the sender arms the next poll after us. A
+        // fiber's slice ends when the monitor arms its poll.
         let state = team.state.lock().unwrap();
         let pending = state
             .threads
@@ -732,11 +896,7 @@ unsafe extern "C" fn schedule_busy(
         exec.poll = Some(super::poll);
         exec.poll_requested = pending;
     }
-    let now = micros();
-    if fiber && exec.slice_end == 0 {
-        exec.slice_end = now + 500;
-    }
-    if !(exec.yield_now || team.stopping() || (fiber && now >= exec.slice_end)) {
+    if !(exec.yield_now || team.stopping()) {
         // The owner cleared its flag above. Re-arm if a collector stored
         // its request between that clear and this check.
         if team.stopping() {
@@ -800,7 +960,7 @@ impl Worker {
             super::flight::mount(id, 0);
         }
         super::flight::emit("start", 0, None);
-        let (callable, closing) = {
+        let (callable, closing, fresh) = {
             let mut state = team.state.lock().unwrap();
             // A carrier marked its fiber InLisp when resuming it. A native
             // thread starts running Lisp only between collections.
@@ -816,7 +976,11 @@ impl Worker {
                 exec.poll = Some(super::poll);
                 exec.poll_requested = true;
             }
-            (record.start.take().unwrap(), state.closing)
+            let callable = record.start.take().unwrap();
+            let carrier = record.carrier;
+            // A fiber allocates in its carrier's buffers.
+            let fresh = carrier.is_some_and(|owner| state.lend(owner, exec));
+            (callable, state.closing, fresh)
         };
         let mut packets = Packets::default();
         exec.packets = std::ptr::from_mut(&mut packets).cast();
@@ -824,14 +988,29 @@ impl Worker {
         // Private dynamic bindings and control records. Only the global
         // values and property lists stay shared with the parent's chain.
         let mut chain = unsafe { &mut *exec.chain.cast::<Chain>() }.child();
-        exec.chain = std::ptr::from_mut(&mut chain).cast();
         // Inline deoptimization stages at most HOME_LIMIT words per exit.
-        let mut inline_data = vec![0usize; crate::abi::HOME_LIMIT as usize];
+        let kit = if fiber { KITS.with(|k| k.borrow_mut().pop()) } else { None };
+        let mut inline_data = match kit {
+            Some(Kit { mut inline_data, spare }) => {
+                if let Some(spare) = spare {
+                    chain.reuse(spare);
+                }
+                inline_data.fill(0);
+                inline_data
+            }
+            None => vec![0usize; crate::abi::HOME_LIMIT as usize],
+        };
+        exec.chain = std::ptr::from_mut(&mut chain).cast();
         exec.inline_data = inline_data.as_mut_ptr();
         let mut local = crate::heap::objects::LocalObjects::default();
-        exec.local_objects = std::ptr::from_mut(&mut local).cast();
-        {
+        if !fiber {
+            exec.local_objects = std::ptr::from_mut(&mut local).cast();
+        }
+        if !fresh {
             let _heap = team.lock_heap();
+            // The cursor fields came from the spawner: start from an empty
+            // grant so a carrier's first one is FIBER_GRANT.
+            exec.cons_start = exec.cons_end;
             unsafe { refill(exec) };
         }
         let mut prefix = [0; 4];
@@ -850,16 +1029,31 @@ impl Worker {
                 }
             }
         }
-        {
+        if !fiber {
             let _heap = team.lock_heap();
             let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
             heap.retire(exec.cons_next, exec.cons_end);
             heap.objects.adopt(&mut local);
+            exec.local_objects = std::ptr::null_mut();
         }
-        exec.local_objects = std::ptr::null_mut();
-        drop(inline_data);
+        if fiber {
+            let spare = chain.take_spare();
+            KITS.with(|k| {
+                let mut kits = k.borrow_mut();
+                if kits.len() < KEPT_KITS {
+                    kits.push(Kit { inline_data, spare });
+                }
+            });
+        } else {
+            drop(inline_data);
+        }
         super::flight::emit("exit", 0, None);
         let mut state = team.state.lock().unwrap();
+        if fiber {
+            // The next fiber on this carrier allocates where this one stopped.
+            let owner = state.threads[&id].carrier.unwrap();
+            state.give_back(owner, exec);
+        }
         state.cancel_wait(id);
         let record = state.threads.get_mut(&id).unwrap();
         record.exec = 0;
@@ -870,6 +1064,7 @@ impl Worker {
         } else {
             Ok(if prefix[0] == 0 { exec.nil } else { prefix[1] })
         });
+        state.wake_joiners(id);
         if state.stop {
             team.wake.notify_all();
         }
@@ -877,11 +1072,23 @@ impl Worker {
             // The carrier counts the worker out once the stack is free.
             return;
         }
-        state.carriers.remove(&id);
+        let carrier = state.carriers.remove(&id);
         state.signal();
         if team.workers.fetch_sub(1, Ordering::Relaxed) == 1 {
             // Let the survivors leave parallel mode at their next poll.
             state.arm_others(id);
+        }
+        drop(state);
+        // Its fibers have finished: return the buffers they shared.
+        if let Some(mut carrier) = carrier {
+            let _heap = team.lock_heap();
+            let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+            if let Some((next, end, _, epoch)) = carrier.buffers.cons.take()
+                && epoch == EPOCH.load(Ordering::Acquire)
+            {
+                heap.retire(next, end);
+            }
+            heap.objects.adopt(&mut carrier.buffers.objects);
         }
     }
 }
@@ -1534,7 +1741,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                     let owner = state.carriers.entry(carrier).or_default();
                     owner.live += 1;
                     owner.ready.push_back(id);
-                    owner.wake.notify_one();
+                    owner.notify();
                 }
                 #[cfg(not(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"), target_os = "macos")))]
                 return exec.nil;
@@ -1549,6 +1756,16 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 {
                     return exec.nil;
                 }
+            }
+            // Fibers rely on the monitor to end their slices. It leaves
+            // once no worker remains, so the scope can finish.
+            if fiber && !state.monitor {
+                let scope = unsafe { &*exec.scope.cast::<Scope<'_, '_>>() };
+                let team = std::ptr::from_ref(team).addr();
+                state.monitor = thread::Builder::new()
+                    .name("egcl-fiber-monitor".into())
+                    .spawn_scoped(scope, move || unsafe { &*std::ptr::with_exposed_provenance::<Team>(team) }.monitor())
+                    .is_ok();
             }
             state.threads.insert(id, record);
             team.workers.fetch_add(1, Ordering::Relaxed);
@@ -1592,6 +1809,22 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                     });
                 }
                 record.wake_at = micros() + 50_000;
+                exec.yield_now = true;
+                super::request_poll(exec);
+            }
+            exec.nil
+        }
+        // Park until execution `id` exits. Registration and the exit
+        // check share the state lock, so the exit cannot be missed. With
+        // a Lisp timeout, recheck it at least every 50 ms.
+        &[92, id, timeout] => {
+            if !team.busy() {
+                thread::yield_now();
+            } else if state.threads.get(&id).is_some_and(|r| r.result.is_none()) {
+                state.join_waiters.entry(id).or_default().push(exec.thread_id);
+                let record = state.threads.get_mut(&exec.thread_id).unwrap();
+                record.joining = Some(id);
+                record.wake_at = if timeout == exec.nil { u64::MAX } else { micros() + 50_000 };
                 exec.yield_now = true;
                 super::request_poll(exec);
             }
@@ -2171,6 +2404,12 @@ unsafe fn leave_parallel(exec: &mut Execution) {
         unsafe { &mut *exec.heap.cast::<ConsSpace>() }.objects.adopt(&mut local);
     }
     if let Some(team) = unsafe { exec.team.cast::<Team>().as_ref() } {
+        // Fibers that ran on this thread left objects in its buffers.
+        let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
+        for carrier in team.state.lock().unwrap().carriers.values_mut() {
+            carrier.buffers.cons = None;
+            heap.objects.adopt(&mut carrier.buffers.objects);
+        }
         // The last worker has gone: install what it left queued.
         if !exec.context.is_null() {
             unsafe { team.install_now(exec) };
