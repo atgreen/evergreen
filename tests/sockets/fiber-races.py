@@ -22,7 +22,8 @@ CHECKS = r"""
 (defmacro check (form test)
   `(let ((value (handler-case ,form (error (e) (list :error (type-of e) (princ-to-string e))))))
      (format t "~:[FAIL~;ok~] ~S~%" (funcall ,test value) ',form)
-     (unless (funcall ,test value) (format t "  got ~S~%" value))))
+     (unless (funcall ,test value) (format t "  got ~S~%" value))
+     (finish-output)))
 
 (defvar *random* (make-random-state t))
 (defun jitter (ms) (egcl-fiber:fiber-sleep (/ (random ms *random*) 1000.0)))

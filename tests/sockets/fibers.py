@@ -28,7 +28,8 @@ CHECKS = r"""
 (defmacro check (form test)
   `(let ((value (handler-case ,form (error (e) (list :error (type-of e) (princ-to-string e) (cause e))))))
      (format t "~:[FAIL~;ok~] ~S~%" (funcall ,test value) ',form)
-     (unless (funcall ,test value) (format t "  got ~S~%" value))))
+     (unless (funcall ,test value) (format t "  got ~S~%" value))
+     (finish-output)))
 
 (defun now () (/ (get-internal-real-time) (float internal-time-units-per-second 1d0)))
 (defun listener () (egcl-sockets:socket-listen "127.0.0.1" 0 :backlog 128))

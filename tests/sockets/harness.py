@@ -21,6 +21,11 @@ def run(egcl, work: Path, source: str, timeout=300):
         # The Windows homes, isolated as HOME is: ASDF's cache needs one.
         for name in ("USERPROFILE", "LOCALAPPDATA", "APPDATA"):
             env[name] = str(work)
-    return subprocess.run([egcl, "--noinform", "--no-userinit"], input='(load "test.lisp")\n',
-                          text=True, encoding="utf-8", cwd=work, env=env,
-                          capture_output=True, timeout=timeout)
+    try:
+        return subprocess.run([egcl, "--noinform", "--no-userinit"], input='(load "test.lisp")\n',
+                              text=True, encoding="utf-8", cwd=work, env=env,
+                              capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        # Show how far it got: the checks print and flush as they finish.
+        print((e.stdout or b"").decode("utf-8", "replace") if isinstance(e.stdout, bytes) else (e.stdout or ""))
+        raise
