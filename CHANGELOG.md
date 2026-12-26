@@ -2,41 +2,164 @@
 
 ## Unreleased
 
-- Foreign calls take about 40% less time per integer argument, so
-  `egcl-ffi:foreign-call` with a pointer and two integers costs 1.9 us
-  rather than 3.4 us on x86-64. `egcl-ext:bridge-request` and the CLI's
-  `EGCL_JVM_BRIDGE` and `EGCL_PYTHON_BRIDGE` variables are gone; the
-  Java and Python bridges use EGCL-FFI. `(py:call "math.sqrt" x)` no
-  longer searches for a module named `math.sqrt` on every call, which
-  made it about four times slower than other calls. `java:define-call`
-  checks its receiver inside the call instead of three extra requests,
-  and `java:call` finds public methods a class inherits from a
-  package-private class, such as `StringBuilder.length`. The event
-  recorder logs each foreign call as a `foreign` event with its duration.
+## 0.2.0 (2026-12-25)
 
-- The Java and Python bridges load through EGCL-FFI and make one foreign
-  call per request, so `EGCL_JVM_BRIDGE` and `EGCL_PYTHON_BRIDGE` are no
-  longer needed. As with any foreign library, Lisp can no longer set
-  environment variables once a bridge has loaded its library. Java calls with doubles or overloaded methods take about
-  half as long. `egcl-python` loads again: `py:call-method` no longer
-  collides with `cl:call-method`. It finds libpython and the virtual
-  environment's `sys.path` from `python3` or `EGCL_PYTHON`, needs no
-  Python headers, and its shim is optional. `py:call` and
-  `py:call-method` take Python keyword arguments, and integers of any
-  size and `bytes` pass by value. Very cheap Python calls are slower
-  than before.
+### Fibers for network servers
 
+- A fiber that waits on a socket now gives its carrier back, so the
+  other fibers on that carrier keep running. Accept, read, write,
+  connect, name lookups, UDP, `WAIT-FOR-INPUT`, reads and writes of a
+  child's pipes and `PROCESS-WAIT` all park. The design follows
+  OpenJDK's virtual threads: an epoll poller on Linux, and a pool of up
+  to 16 workers for calls such as `getaddrinfo` that have no
+  nonblocking form. `CANCEL-FIBER`, `INTERRUPT-THREAD`, timeouts and
+  closing the socket each wake a waiting fiber, and a race test checks
+  that none of them loses a wakeup or a byte.
+- Plain threads park the same way while other threads run. Before, a
+  thread blocked in a socket call held a lock that every other thread
+  needed, which serialized all socket I/O and could hang a
+  thread-per-connection server.
+- `%SOCKET-WAIT-FOR-ANY` waits for any of a list of sockets with one
+  park. A fiber waiting on 200 idle sockets noticed the one that became
+  ready in 2–3 ms, so a library such as usocket can wait for several
+  sockets at once instead of polling each in turn.
+- The fiber scheduler keeps a run queue and a deadline queue per
+  carrier instead of scanning every fiber. With 1,000 fibers on four
+  carriers, yielding took 0.52 s instead of 6.18 s, and contended mutex
+  increments 0.65 s instead of 54.6 s.
+- A loopback echo benchmark (64-byte messages, 1,000 connections) went
+  from 1.75k to 9.0k round trips per second with threads and runs at
+  14.9k with fibers on four carriers.
+
+### Windows
+
+- `EGCL-SOCKETS`, and usocket on top of it, work on Windows. Before,
+  Windows had no sockets at all. Error kinds are the same as on Linux;
+  the errno numbers are Winsock's.
+- Fibers park on Windows sockets too. The poller follows OpenJDK's
+  Windows poller and the wepoll library: readiness polls through the
+  AFD driver and a completion port. Unlike OpenJDK, a writer wakes as
+  soon as the socket can take more data, instead of retrying after a
+  sleep.
+- `EGCL-EXT:LAUNCH-PROGRAM`, the `PROCESS-*` functions,
+  `EGCL-EXT:RUN-PROGRAM` and UIOP's `LAUNCH-PROGRAM` and `RUN-PROGRAM`
+  work on Windows. A string command runs through `cmd.exe` exactly as
+  typed. `PROCESS-KILL` ends the process, and its status then reports
+  the signal, as on Unix. A fiber that reads or writes a child's pipe,
+  or waits for a child to end, still blocks its carrier on Windows.
+- `(make-random-state t)` and `EGCL-EXT:OS-RANDOM-BYTES` work on
+  Windows. They read `/dev/urandom`, which Windows does not have; the
+  runtime now asks the operating system directly on every platform.
+- A process that a signal ends now has status 2^32 plus the signal,
+  instead of 256 plus the signal, because Windows exit codes use all
+  32 bits. `PROCESS-WAIT` and `PROCESS-STATUS` answer as before.
+
+### Android
+
+- EGCL runs inside Android apps again. The new `egcl-target-android`
+  package (.deb and .rpm) holds the NativeActivity runtime for arm64-v8a
+  and x86_64, with the same runtime API 4 that `egcl-apk`, its
+  templates and existing apps already use. On the Android 14 x86_64
+  emulator an example app draws, takes touches and survives leaving and
+  returning. The arm64-v8a runtime has not yet run on a device.
+
+### Debugging
+
+- An error at the interactive REPL now stops in a debugger before the
+  stack unwinds. You can list and select frames on any thread or parked
+  fiber, see their arguments and their lexical and dynamic bindings,
+  and see which tier (T1 or T2) each frame runs in.
+- In code compiled with `(debug 3)` you can set breakpoints on source
+  lines, step into, over and out of calls, and retry a selected frame.
+  Source lines survive `COMPILE-FILE`.
+- With `EGCL_GDB_JIT=1`, GDB sees compiled Lisp functions with their
+  names, source lines, variables and stack frames on Linux.
+
+### Language and libraries
+
+- `DEFPACKAGE` accepts `:LOCAL-NICKNAMES`, and EGCL-EXT has the usual
+  functions to query and change package-local nicknames. They work in
+  source, compiled files and saved images, and UIOP uses them.
+- Arrays of signed and unsigned integers, fixnums and single floats are
+  stored packed, as `(signed-byte 16)` arrays already were.
 - LOOP accepts a standard atomic type name such as `single-float`,
   `double-float`, `integer` or `string` after a variable without
   `of-type`, as SBCL does. For example, `(loop for x single-float = ...)`
   no longer fails with "Unsupported LOOP driver".
   ([#1774](https://github.com/atgreen/evergreen/pull/1774))
-
 - `EXP` and `EXPT` return the rounded zero, including its sign, when a
   nonzero result is too small to represent, as SBCL does by default.
   Add the new `:underflow` trap to `egcl-ext:set-float-traps` to make
   them signal `floating-point-underflow` instead.
   ([#1775](https://github.com/atgreen/evergreen/pull/1775))
+- A `LABELS` function that calls itself in tail position after `=` or
+  `/=` no longer runs out of stack after a few million calls.
+- Two threads making the first call to the same generic function at
+  once could fail inside CLOS. This is fixed.
+- A backtrace requested from an interrupt handler or a foreign callback
+  no longer hangs.
+
+### Foreign calls, Java and Python
+
+- Foreign calls take about 40% less time per integer argument, so
+  `egcl-ffi:foreign-call` with a pointer and two integers costs 1.9 us
+  rather than 3.4 us on x86-64. Packed vectors are passed to C without
+  copying when their storage cannot move, also across callbacks.
+- The Java and Python bridges load through EGCL-FFI and make one foreign
+  call per request. `egcl-ext:bridge-request` and the CLI's
+  `EGCL_JVM_BRIDGE` and `EGCL_PYTHON_BRIDGE` variables are gone. As
+  with any foreign library, Lisp can no longer set environment
+  variables once a bridge has loaded its library.
+- Java calls with doubles or overloaded methods take about half as
+  long. `java:define-call` checks its receiver inside the call, and
+  `java:call` finds public methods a class inherits from a
+  package-private class, such as `StringBuilder.length`.
+- `egcl-python` loads again: `py:call-method` no longer collides with
+  `cl:call-method`. It finds libpython and the virtual environment's
+  `sys.path` from `python3` or `EGCL_PYTHON`, needs no Python headers,
+  and its shim is optional. `py:call` and `py:call-method` take Python
+  keyword arguments, and integers of any size and `bytes` pass by
+  value. `(py:call "math.sqrt" x)` no longer searches for a module named
+  `math.sqrt` on every call. Very cheap Python calls are slower than
+  before.
+- The event recorder logs each foreign call as a `foreign` event with
+  its duration.
+
+### Faster code
+
+- Long-running loops in scripts run with `--load` or `--eval` switch to
+  the optimizing T2 compiler while they run, on Linux x86-64.
+- Floating-point code is much faster on Linux x86-64. Square roots use
+  the hardware instruction (a 20-million-iteration loop: 14.8 s to
+  1.0 s). Double-float arithmetic avoids the general numeric path
+  (0.97 s to 0.37 s). Short-lived double floats no longer force a
+  collection every 64 KiB (294 collections to 5 in one script).
+  Squares, truncation, comparisons and `INTEGER-LENGTH` are faster too.
+- Bit-vector access, `READ`, reading decimal floats and `MAKE-INSTANCE`
+  are faster. A 20-million-element sieve takes 0.32 s instead of
+  0.68 s.
+
+### Faster loading and file I/O
+
+- Compiled files load several times faster. On Linux x86-64 a file of
+  4,096 small functions loads in about 68 ms, against about 350 ms
+  before.
+- Writing an octet slice or another sequence to a file makes one write
+  call instead of one per element: 64 KiB took 32 us instead of 131 ms.
+  `READ-SEQUENCE` into an adjustable or displaced octet vector reads in
+  bulk: 256 KiB took 12 us instead of 51 ms.
+
+### Other Linux targets
+
+- On s390x, ppc64le and AArch64 Linux, native execution is fixed and
+  fibers work. Foreign callbacks and recovery from stack exhaustion are
+  still x86-64 only.
+
+### Upgrading
+
+- EGCL 0.2.0 cannot load compiled files or images made by 0.1.1.
+  Compile your code again; ASDF does this for its cache. Saved
+  executables carry their own runtime and still run.
 
 ## 0.1.1 (2026-12-24)
 

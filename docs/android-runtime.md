@@ -108,10 +108,10 @@ export EGCL_APK_RUNTIME=$PWD/build/android-runtime
 `make packages-android` also packages that directory as
 `egcl-target-android`, an architecture-independent .deb and .rpm that
 install `/usr/libexec/egcl/android/` with no dependency on an `egcl`
-version, so they sit beside EGCL 0.1.x and `egcl-target-aarch64-android`.
+version, so they sit beside any EGCL release and `egcl-target-aarch64-android`.
 
 Then follow [egcl-apk-asdf](../lib/egcl-apk/README.md) with
-`:apk-hosts ("x86_64-linux-android")` and `:apk-runtime-version "0.1.1"`.
+`:apk-hosts ("x86_64-linux-android")` and `:apk-runtime-version "0.2.0"`.
 On the emulator the `android-egl` example draws its raymarched scene,
 receives touches, survives Home and return, and starts a second session
 in the same process after Back and relaunch. A window receives input
