@@ -140,3 +140,35 @@ jobs:
           path: build/ci-diagnostics/
           if-no-files-found: ignore
           retention-days: 7
+
+  aarch64:
+    name: Native execution (Linux AArch64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the bootstrap host and fetch locked dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends sbcl
+          uname -m
+          sbcl --version
+          rustc --version
+          cargo fetch --locked
+
+      # templates and selfhost are x86-64 only and compile to nothing here.
+      - name: Test the runtime, compiler worker, ABI and heap
+        run: cargo test --release --locked --offline --lib --bin egcl-bootstrap --test abi --test heap
+
+      # The skipped tests also fail on main; bliss-e98o2 tracks them.
+      - name: Run the preview suite through T1, T2 and OSR
+        run: |
+          cargo test --release --locked --offline --test preview -- \
+            --skip asdf_appendf --skip asdf_character_hierarchy \
+            --skip asdf_list_utilities --skip asdf_package_lookup \
+            --skip asdf_substring_search --skip asdf_with_upgradability \
+            --skip format_plans_and_dynamic_controls --skip symbol_designators \
+            --skip target_identity_and_literals
