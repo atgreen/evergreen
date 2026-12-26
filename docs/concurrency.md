@@ -392,8 +392,27 @@ allocation helpers issue a release fence, so an object's fields are
 visible before any store that publishes it. Synchronized tables read
 optimistically only on x86-64; elsewhere readers take the lock. These
 barriers have been checked only under QEMU, which does not reorder
-like hardware. Code installed while threads run still needs
-instruction-cache synchronization on other cores.
+like hardware.
+
+Code can be installed while other threads run. On Linux AArch64 and
+ppc64le the installer cleans the data cache and invalidates the
+instruction cache for the new text, and other cores need no further
+synchronization because installation keeps three rules:
+
+- New text is written only while its pages are not executable. Cache
+  maintenance runs before the pages become executable and before any
+  entry that reaches them is published.
+- Executable text is never changed in place. Polls and revocation
+  change data words instead.
+- Text addresses are never reused.
+
+A change that breaks one of these rules, such as patching a call site
+that another thread may be executing, must also synchronize the other
+cores, with `membarrier(MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE)` or a
+stopped world. On macOS the code window is a `MAP_JIT` mapping, and
+`sys_icache_invalidate` does the maintenance.
+`tests/threads/code-install.lisp` calls functions on other threads as
+soon as they are compiled, and runs natively on AArch64 Linux in CI.
 
 ## One stack for both languages
 

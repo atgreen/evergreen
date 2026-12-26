@@ -172,3 +172,8 @@ jobs:
             --skip asdf_substring_search --skip asdf_with_upgradability \
             --skip format_plans_and_dynamic_controls --skip symbol_designators \
             --skip target_identity_and_literals
+
+      - name: Build the T1 image and call code installed on other threads
+        run: |
+          compiler/bootstrap/build-cold.sh --bundle
+          tests/threads/run.sh tests/threads/code-install.lisp
