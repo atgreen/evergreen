@@ -240,8 +240,24 @@ mod imp {
         waiting + fired().len()
     }
 
-    /// FD is closing. Its shutdown already wakes waiters as a hangup.
-    pub(in super::super) fn closing(_fd: i32) {}
+    /// FD is closing. On Linux its shutdown already wakes epoll waiters as
+    /// a hangup. kqueue reports nothing when a listener shuts down, so on
+    /// macOS wake FD's waiters here, as the poller would.
+    pub(in super::super) fn closing(fd: i32) {
+        #[cfg(target_os = "macos")]
+        for poller in pollers().into_iter().flatten() {
+            let mut waiters = poller.waiters.lock().unwrap();
+            if let Some(list) = waiters.remove(&fd) {
+                sys::remove(poller.queue, poller.direction, fd);
+                for waiter in list {
+                    unsafe { super::super::team::io_wake(waiter.team, waiter.id) };
+                    fired().insert(waiter.id);
+                }
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = fd;
+    }
 
     pub(in super::super) fn deregister(direction: usize, fd: i32, id: usize) {
         let Some(poller) = pollers().and_then(|p| p.get(direction)) else {
