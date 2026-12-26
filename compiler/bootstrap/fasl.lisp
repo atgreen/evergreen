@@ -1611,6 +1611,11 @@
                         (if (symbolp x)
                             (egcl-prim::library-helper "%NEW-SYMBOL" name nil)
                             (list :symbol (second x) name)))))))
+        ;; Extend the file dictionary as DECODE-METADATA would, in node
+        ;; order: each new uninterned symbol, then the last spelling.
+        (dotimes (i (1- (length nodes)))
+          (when (and (symbolp (aref source i)) (not (eq (aref source i) (aref nodes i))))
+            (vector-push-extend (aref nodes i) symbols)))
         (vector-push-extend (aref nodes (1- (length nodes))) symbols)
         nodes))))
 

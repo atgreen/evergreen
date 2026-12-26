@@ -537,6 +537,14 @@ impl<'a> Chain<'a> {
             .chain(bindings.roots())
     }
 
+    pub(super) fn inspection_roots(&mut self) -> impl Iterator<Item = (&'static str, usize, usize)> + '_ {
+        self.invalidate_reads();
+        Self::dynamic_roots(&mut self.records, &mut self.bindings).enumerate()
+            .map(|(i, v)| ("dynamic", i, *v))
+            .chain(self.globals.iter().enumerate().map(|(i,v)| ("global", i, v.load(Ordering::Relaxed))))
+            .chain(self.plists.iter().enumerate().map(|(i,&v)| ("plist", i, v)))
+    }
+
     pub fn roots(&mut self) -> impl Iterator<Item = &mut usize> {
         self.invalidate_reads();
         Self::dynamic_roots(&mut self.records, &mut self.bindings)

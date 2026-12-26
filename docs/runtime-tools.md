@@ -469,3 +469,226 @@ signature. Embedded libraries stay loaded for the life of the process.
 
 Run `python3 tests/ffi/embedded.py` for a two-library build, image save,
 input removal and two independent launches.
+
+## Compare memory use
+
+~~~lisp
+(room nil)                     ; allocation and last major GC
+(room)                         ; also arenas, code, metadata and stacks
+(room t)                       ; also walk old-generation object owners
+(defparameter *before* (egcl-ext:memory-snapshot :histogram t))
+;; Run the workload here.
+(egcl-ext:memory-diff *before*)
+~~~
+
+A snapshot is a numeric property list. Pass two snapshots to
+EGCL-EXT:MEMORY-DIFF for the second minus the first on shared keys.
+The one-argument form takes a matching new snapshot. Reading statistics
+allocates the result normally and never requests a collection.
+
+* Allocated bytes count cumulative mutator allocation on this heap,
+  excluding GC copies. Worker grants can include unused cells. Private
+  object allocations appear when adopted. Live bytes are the last major
+  sweep measurement, zero before the first sweep. Collections, major
+  sweeps and cumulative pause microseconds accompany these numbers.
+* Arena commitment counts the logical prefixes used in cons and variable
+  object arenas, including free-list cells. Reservation covers those
+  arenas at capacity including spare space. Separate boxed allocations
+  are outside these counters. Neither counter measures resident pages.
+* Code bytes sum body lengths including older versions. The JIT metadata
+  estimate covers body and callable records, names, and primary metadata
+  arrays. It excludes allocator overhead, nested buffers and compiler
+  working storage. The first query accounts existing bodies. Subsequent
+  queries in that entry account only appended bodies.
+* Stack bytes are requested capacities for live native workers and
+  scheduled fibers. They exclude guard pages and the host main stack.
+* Histogram keys count old generation bytes by physical storage type.
+  This avoids scanning private allocation buffers in use by workers.
+  To compare retained objects, explicitly run a full GC before each
+  snapshot. The histogram can include garbage between collections.
+
+These measurements overlap and cannot be summed into process size.
+
+## Process-wide flight recording
+
+The standalone Unix CLI accepts EGCL_FLIGHT=1. This is separate from
+the thread-local EVENTS-START API. The recorder merges events into one
+timeline as they arrive. It records worker starts and exits, scheduling,
+suspensions, waits, native calls and carrier pins, safepoint synchronization,
+GC and code installation or tier changes. Durations of parks can include
+time spent running other fibers on the carrier.
+
+~~~lisp
+(egcl-ext:flight-json nil)     ; return current history as a JSON string
+(egcl-ext:flight-json t t)     ; print last triggered snapshot
+(egcl-ext:watchdog-kick)       ; signal application progress
+~~~
+
+Times and durations use monotonic microseconds. Thread and fiber IDs
+match thread dumps, with fiber zero for native execution. Only static
+event kinds and scalar measurements enter the ring. A snapshot holds
+up to 4,096 events. One more ring holds the most recent trigger. The
+dropped count includes overwrites and events lost to producer contention.
+A reader copies the history before encoding it.
+
+| Environment variable | Behavior |
+| --- | --- |
+| EGCL_SLOW_MS | Freeze history when a completed event takes at least this long. |
+| EGCL_WATCHDOG_MS | Freeze history and request a thread dump after this much time without a kick. Starts at process initialization. |
+| EGCL_WATCHDOG_REPEAT=1 | Repeat dumps while overdue. Otherwise a kick rearms the watchdog. |
+| EGCL_COOLDOWN_MS | Minimum time between triggers, shared by both sources. Default 10000. |
+
+Either threshold enables recording. Use integer milliseconds from 1
+through 86400000. A watchdog dump goes to original stderr. As with
+SIGQUIT, a full output pipe may drop reports. Choose a deadline that
+covers startup and intentional idle time. Have the application kick
+from its progress loop. An independent timer kicking unconditionally
+would hide a stall.
+
+The design borrows the recent-history snapshot from
+[Go FlightRecorder](https://go.dev/blog/flight-recorder), the bounded
+recording model from [JFR](https://docs.oracle.com/en/java/javase/25/docs/api/jdk.jfr/jdk/jfr/Recording.html),
+duration thresholds from [BEAM system monitoring](https://www.erlang.org/doc/apps/erts/erlang.html#system_monitor/2),
+and the option of repeated timeout dumps from
+[Python faulthandler](https://docs.python.org/3/library/faulthandler.html#faulthandler.dump_traceback_later).
+
+## Read a live support report
+
+On Linux, start a standalone process with EGCL_DIAGNOSTICS=1. Then use
+the packaged Rust client as the same effective user. Source builds put
+it in target/release/egclctl alongside egcl.
+
+~~~sh
+egclctl "$pid" threads
+egclctl "$pid" memory
+egclctl "$pid" counters --watch 1
+egclctl "$pid" recording
+egclctl "$pid" report --json
+egclctl "$pid" --rates 1
+~~~
+
+Each connection selects one read-only operation. The server accepts a
+protocol version and a single selector byte. There is no evaluator.
+Threads shows redacted stacks. Memory shows process sizes and the last
+available heap measurements taken during GC. Counters prints totals
+or periodic rates with --watch. Recording returns a bounded JSON flight
+snapshot (up to 1 MiB) if EGCL_FLIGHT=1 was enabled at startup.
+The default report is JSON. Use --rates SECONDS to include sampled rates.
+
+The Linux abstract socket disappears on process exit.
+Both endpoints check [SO_PEERCRED](https://man7.org/linux/man-pages/man7/unix.7.html).
+The client also checks the server PID. Processes sharing a UID share
+this access. Do not opt in if those processes are untrusted.
+
+The report includes scheduler queues, active threads and fibers, wait
+reasons, open descriptor count, and cumulative execution starts, fiber
+dispatches, collections and promotions. Rates are differences between
+two samples divided by the interval. Each numeric stack frame is a
+definition ID and tier. An empty array means the stack was unavailable.
+The roster includes at most eight fiber examples. The JSON report limit is
+64 KiB. Check the truncated and unavailable flags before interpreting a
+partial report. A process with multiple windows reports the first active
+team and process-wide counters.
+
+An application can also call (egcl-ext:diagnostic-report) for JSON.
+The process-wide event counters run only when live diagnostics or flight
+recording is enabled at startup. Otherwise the report sets
+`counters_enabled` to false and returns zeroes for these counters.
+On-demand stacks, wait chains and heap snapshots remain available.
+Passing a condition adds its type and relevant restart names. This
+explicit Lisp call can run restart tests via COMPUTE-RESTARTS. Pass a
+second argument with an already computed restart list or NIL to avoid
+that step. Identifier lengths and character sets are restricted.
+The remote client never runs Lisp, sees condition messages, binding
+values, argument values or environment variables, or receives user
+supplied thread or function names. There is no automatic upload.
+
+### Collect evidence before a test times out
+
+The Linux bootstrap CI job enables this for the thread and library
+runners. To reproduce locally, use Bash 5.1 or newer and GNU timeout.
+
+~~~sh
+EGCL_CI_DIAGNOSTICS="$PWD/build/ci-diagnostics" tests/threads/run.sh
+~~~
+
+Each case gets a directory only if it reaches the collection window.
+CI groups the dumps in the log and uploads the files for seven days.
+A missing client or an unavailable snapshot leaves the test result intact.
+
+For other runners, start the test with EGCL_DIAGNOSTICS=1. Keep the PID of the actual
+EGCL process. A runner can invoke this example 30 seconds before its
+hard deadline with a fresh directory for each test. Keep the deadline
+independent of the collector and retain the test's original exit status.
+
+~~~sh
+timeout 3 egclctl "$pid" threads >"$dir/threads-1.log" || :
+timeout 4 egclctl "$pid" --rates 1 >"$dir/report.json" || :
+timeout 3 egclctl "$pid" threads >"$dir/threads-2.log" || :
+timeout 3 egclctl "$pid" memory >"$dir/memory.log" || :
+~~~
+
+The rates request samples a second of activity between the two dumps.
+A repeated wait cycle with increasing wait times is evidence of a
+possible deadlock. A quiet counter alone can also mean an idle worker.
+Print the wait summary from the runner outside the test's captured
+output, and save the files as CI artifacts. If the test started with
+EGCL_FLIGHT=1, also capture `egclctl "$pid" recording` under a short
+timeout while the process is alive.
+
+### Inspect a long-running CI worker
+
+The ASDF loop worker saves JSON reports after existing test phases.
+Each worker attempt gets a separate directory. The harness captures the
+live worker before shutdown or before killing it on a failed assertion.
+If the worker has already exited, earlier samples remain available.
+Only the manual workflow input `flight_recording` enables event history
+for these tests. Reproduce that run from the repository root on Linux
+with the following commands.
+
+~~~sh
+compiler/bootstrap/build-cold.sh --bundle --profile --preload tests/asdf/loop-worker.lisp
+export EGCL_CI_DIAGNOSTICS="$PWD/build/ci-diagnostics"
+EGCL_CI_FLIGHT=1 python3 tests/asdf/loop-worker.py
+python3 tests/asdf/worker_diagnostics.py
+~~~
+
+The job summary flags probable wait cycles and three consecutive
+increases in open descriptors, thread or fiber counts, or live bytes.
+For live bytes it uses `live_at_last_major_bytes` only when
+`major_collections` changes. The two fields appear after the first
+major collection. Sampling never requests another collection.
+Growth is advisory. The compiler may retain new definitions across
+test phases, so compare equivalent phases before diagnosing a leak.
+
+## Find a retaining path
+
+Start a development image with EGCL_RETAINING_PATHS=1. Use a quiescent
+window with no active workers. The inspector refuses parallel execution
+and nested callbacks. It neither runs a GC nor installs a handle.
+
+~~~lisp
+(defparameter *cache* (vector (list (cons 4 5))))
+(egcl-ext:retaining-path (car (svref *cache* 0)) :from '*cache*)
+;; *CACHE* Strong path -> special[0] -> vector[0] -> car[0] ...
+(egcl-ext:retaining-path (car (svref *cache* 0)) :limit 100000)
+~~~
+
+With FROM, traversal starts at the current value of that bound special.
+This also works with a package or closure held in a special. Without
+FROM, a breadth-first search starts at dynamic and global bindings,
+property lists, installed closures, literal tables, helper caches and
+external image roots. The report gives zero-based table or traced-field
+indices. A closure edge follows only its environment. The search skips
+the inspector's stack and transient argument and result packets so
+passing the object does not explain its own retention. Weak hash-table
+handles never contribute strong edges. A path through another strong
+reference still counts.
+
+The limit counts root entries and outgoing edges, including repeats.
+The maximum is 250,000 with a 50 ms time budget checked every 128
+entries. Very long paths show the root and the last 63 edges. Each
+result reports work, distinct objects and search time in microseconds.
+The time budget is cooperative. Scheduling and allocation can extend
+the pause. Reaching a limit or finding no path among the inspected
+roots cannot establish that an object is collectible.

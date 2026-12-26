@@ -73,13 +73,16 @@
   (egcl.abi::a64-tst-imm c reg 1)
   (egcl.abi::a64-branch c :ne failure))
 
-(defun aarch64-arithmetic-immediate (c op r imm)
-  ;; R op= IMM. ADD and SUB take a 12-bit immediate; the rest use X16.
-  (let ((n (if (eq op :sub) (- imm) imm)))
-    (if (and (member op '(:add :sub)) (< (abs n) 4096))
-        (egcl.abi::a64-add-imm c r r n)
-        (progn (egcl.abi::a64-load-constant c 16 (ldb (byte 64 0) imm))
-               (egcl.abi::a64-arithmetic c op r r 16)))))
+(defun aarch64-arithmetic-immediate (c op r n imm)
+  ;; R = N op IMM. ADD and SUB take a 12-bit immediate, optionally shifted
+  ;; by 12, and AND takes a logical immediate. Other values use X16.
+  (let ((addend (if (eq op :sub) (- imm) imm)))
+    (cond ((and (member op '(:add :sub)) (egcl.abi::a64-add-immediate-p addend))
+           (egcl.abi::a64-add-imm c r n addend))
+          ((and (eq op :logand) (egcl.abi::a64-logical-immediate imm))
+           (egcl.abi::a64-and-bits c r n imm))
+          (t (egcl.abi::a64-load-constant c 16 (ldb (byte 64 0) imm))
+             (egcl.abi::a64-arithmetic c op r n 16)))))
 
 (defun encode-assigned-operation-aarch64 (machine op c load store)
   (let* ((plan (machine-function-assignment machine))
@@ -90,11 +93,9 @@
                        collect (assigned-location plan name point)))
          (lhs (first inputs)) (rhs (second inputs))
          (code (machine-op-opcode op)) (imm (machine-op-immediate op))
-         ;; A tied operation can reuse the dying RHS register only after
-         ;; its value has been consumed. Use X0 in that case.
-         (result (if (and (aarch64-assigned-register dst)
-                          (or (not (equal dst rhs)) (equal lhs rhs)))
-                     dst '(:reg 0)))
+         ;; Three-operand forms read both inputs before writing the result,
+         ;; so the result may share a register with either dying input.
+         (result (if (aarch64-assigned-register dst) dst '(:reg 0)))
          (r (aarch64-assigned-register result)))
     (flet ((move (to from) (encode-assigned-move-aarch64 c homes load store to from)))
       (when (eq (first dst) :immediate)
@@ -112,15 +113,14 @@
         (return-from encode-assigned-operation-aarch64 (move dst lhs)))
       (if (eq code :literal)
           (egcl.abi::a64-load-tagged c r imm)
-          (progn
-            (assert (eql 0 (machine-op-tie op)))
-            (move result lhs)
-            (cond (imm (aarch64-arithmetic-immediate c code r imm))
+          (let ((left (or (aarch64-assigned-register lhs) (progn (move '(:reg 0) lhs) 0))))
+            (assert (null (machine-op-tie op)))
+            (cond (imm (aarch64-arithmetic-immediate c code r left imm))
                   ((aarch64-assigned-register rhs)
-                   (egcl.abi::a64-arithmetic c code r r (aarch64-assigned-register rhs)))
+                   (egcl.abi::a64-arithmetic c code r left (aarch64-assigned-register rhs)))
                   (t
                    (funcall load 16 (aarch64-assigned-slot rhs homes))
-                   (egcl.abi::a64-arithmetic c code r r 16)))))
+                   (egcl.abi::a64-arithmetic c code r left 16)))))
       (move dst result))))
 
 (defun resize-assigned-frame-aarch64 (c homes minimum)
@@ -185,18 +185,22 @@
                   (move (list :reg b) rhs)
                   (unless (logbitp 0 (machine-op-fixnum-mask op)) (aarch64-test-fixnum c a fail))
                   (unless (logbitp 1 (machine-op-fixnum-mask op)) (aarch64-test-fixnum c b fail))
-                  ;; ADD can commute when the right input dies into DST.
-                  (when (eq undo :right) (rotatef a b))
-                  (move result (list :reg a))
+                  ;; ADDS and SUBS read both inputs before writing OUT,
+                  ;; which may be either input's register.
                   (if (eq kind :guard-add)
-                      (egcl.abi::a64-adds c out out b)
-                      (egcl.abi::a64-subs c out out b))
+                      (egcl.abi::a64-adds c out a b)
+                      (egcl.abi::a64-subs c out a b))
                   (egcl.abi::a64-branch c :vc commit)
-                  (when undo
-                    ;; Invert the wrapped operation modulo 2^64.
-                    (if (eq kind :guard-add)
-                        (egcl.abi::a64-sub c out out b)
-                        (egcl.abi::a64-add c out out b))))))))
+                  ;; On overflow, invert the wrapped operation modulo 2^64
+                  ;; to restore the input that OUT overwrote.
+                  (ecase undo
+                    ((nil))
+                    (:left (if (eq kind :guard-add)
+                               (egcl.abi::a64-sub c out out b)    ; a = out - b
+                               (egcl.abi::a64-add c out out b)))  ; a = out + b
+                    (:right (if (eq kind :guard-add)
+                                (egcl.abi::a64-sub c out out a)   ; b = out - a
+                                (egcl.abi::a64-sub c out a out))))))))) ; b = a - out
       (egcl.abi::mark-label c fail)
       (let* ((origins (cfg-origins (machine-function-cfg machine)))
              (id (third key)) (source (and origins (gethash id origins))))

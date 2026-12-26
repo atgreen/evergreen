@@ -49,13 +49,15 @@ if [[ $target == android ]]; then
     tar --owner=0 --group=0 -czf "$tarball" -C "$tmp/tarball" "egcl-$name"
     native=("$tarball")
 else
-    # Require the newest glibc symbol the executable imports.
-    glibc=$(readelf --version-info "$bin" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
+    # Require the newest glibc symbol imported by either executable.
+    ctl=$(dirname "$bin")/egclctl
+    glibc=$(readelf --version-info "$bin" "$ctl" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
     [[ $glibc ]]
 
     # Debian package. Without dpkg-deb, assemble the same ar archive.
     deb=$tmp/deb
     install -Dm755 "$bin" "$deb/usr/bin/egcl"
+    install -Dm755 "$ctl" "$deb/usr/bin/egclctl"
     install -Dm644 -t "$deb/usr/share/common-lisp/source/egcl-embed" \
         lib/egcl-embed/{egcl-embed-asdf.asd,asdf-integration.lisp}
     install -Dm644 LICENSE "$deb/usr/share/doc/egcl/copyright"
@@ -71,7 +73,7 @@ Maintainer: Anthony Green <green@moxielogic.com>
 Homepage: https://github.com/atgreen/evergreen
 Depends: libc6 (>= ${glibc#GLIBC_}), libgcc-s1
 Description: Evergreen Common Lisp
- Native Common Lisp compiler and REPL with ASDF and UIOP bundled.
+ Native Common Lisp compiler and REPL with ASDF, UIOP and the egclctl diagnostic client.
  This build is intended for use with trusted code.
 EOF
     debfile=$out/egcl_${version}-1_${deb_arch}.deb
@@ -87,7 +89,7 @@ EOF
 
     # Binary RPM from the prebuilt executable.
     mkdir -p "$tmp/rpm/SOURCES"
-    cp "$bin" LICENSE LICENSE.classpath-exception "$tmp/rpm/SOURCES/"
+    cp -f "$bin" "$ctl" LICENSE LICENSE.classpath-exception "$tmp/rpm/SOURCES/"
     cp lib/egcl-embed/{egcl-embed-asdf.asd,asdf-integration.lisp} "$tmp/rpm/SOURCES/"
     sed -e "s/@VERSION@/$version/" -e "s/@ARCH@/$rpm_arch/" \
         packaging/linux/egcl-prebuilt.spec >"$tmp/rpm/egcl.spec"

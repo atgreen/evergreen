@@ -60,7 +60,9 @@ mkdir -p "$(dirname "$image")"
 # Same filesystem for atomic replacement of live private mappings.
 out=$(mktemp -d "$(dirname "$image")/.egcl-build.XXXXXXXX")
 trap 'rm -rf -- "$out"' EXIT
-cargo build --release --locked --offline --bin egcl-bootstrap
+bins=(--bin egcl-bootstrap)
+if (( !windows )) && [[ $(uname -s) == Linux ]]; then bins+=(--bin egclctl); fi
+cargo build --release --locked --offline "${bins[@]}"
 sbcl --noinform --no-sysinit --no-userinit --script abi/generate.lisp "$out"
 if (( windows )); then
     export EGCL_COLD_OS=windows

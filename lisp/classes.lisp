@@ -371,6 +371,8 @@
         ((and (%meta-p object) (%meta-fields object))
          (let ((shared (%meta-shared (%meta-metaclass object))))
            (or (and shared (fourth (assoc name shared))) (%meta-fields object))))
+        ;; A class whose metaclass adds no slots holds none.
+        ((%meta-p object) #())
         (t #+egcl (%condition-fields object)
            #-egcl (error "Expected a target instance"))))
 
@@ -389,8 +391,9 @@
   #+egcl
   (when (functionp object) (setq object (%instance-storage object)))
   #+egcl
-  (unless (or (%instance-p object) (%condition-p object)
-              (and (%meta-p object) (%meta-fields object)))
+  (when (%class-state-slot object name) (return-from %slot-exists-p t))
+  #+egcl
+  (unless (or (%instance-p object) (%condition-p object) (%meta-p object))
     (return-from %slot-exists-p (not (null (%structure-slot object name nil)))))
   (not (null (%slot-offset (%slot-fields object name) name))))
 
@@ -442,6 +445,9 @@
   (%raw-slot-boundp object name))
 
 (defun %raw-slot-boundp (object name)
+  #+egcl
+  (let ((row (%class-state-slot object name)))
+    (when row (return-from %raw-slot-boundp (nth-value 1 (%class-state-value object row)))))
   #+egcl
   (unless (or (%instance-p object) (%condition-p object) (functionp object))
     (when (%structure-slot object name t) (return-from %raw-slot-boundp t)))
@@ -515,6 +521,12 @@
 
 (defun %raw-slot-value (object name)
   #+egcl
+  (let ((row (%class-state-slot object name)))
+    (when row
+      (multiple-value-bind (value boundp) (%class-state-value object row)
+        (return-from %raw-slot-value
+          (if boundp value (values (slot-unbound (class-of object) object name)))))))
+  #+egcl
   (unless (or (%instance-p object) (%condition-p object) (functionp object))
     (let ((slot (%structure-slot object name t)))
       (when slot (return-from %raw-slot-value (funcall (second slot) object)))))
@@ -545,6 +557,8 @@
 
 (defun %raw-write-slot (object name value)
   #+egcl
+  (when (%class-state-slot object name) (%class-state-error object name))
+  #+egcl
   (unless (or (%instance-p object) (%condition-p object) (functionp object))
     (let ((slot (%structure-slot object name t)))
       (when slot
@@ -566,6 +580,8 @@
   (%raw-slot-makunbound object name))
 
 (defun %raw-slot-makunbound (object name)
+  #+egcl
+  (when (%class-state-slot object name) (%class-state-error object name))
   #+egcl
   (unless (or (%instance-p object) (%condition-p object) (functionp object))
     (when (%structure-slot object name t) (error "Cannot unbind structure slot ~S" name)))

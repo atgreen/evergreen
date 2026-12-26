@@ -8,6 +8,7 @@ import fcntl
 import os
 from pathlib import Path
 import pty
+import resource
 import select
 import signal
 import struct
@@ -127,4 +128,10 @@ assert left_raw(f"(progn {enter})") == (0, False)
 # So does a fatal signal, which still kills the process.
 assert left_raw(f"(progn {enter} (sleep 60))", signal.SIGTERM) == (-signal.SIGTERM, False)
 assert left_raw(f"(progn {enter} (sleep 60))", signal.SIGHUP) == (-signal.SIGHUP, False)
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+os.environ.pop("EGCL_SIGQUIT", None)
+signal.signal(signal.SIGQUIT, signal.SIG_DFL)
+assert left_raw(f"(progn {enter} (sleep 60))", signal.SIGQUIT) == (-signal.SIGQUIT, False)
+os.environ["EGCL_SIGQUIT"] = "1"
+assert left_raw(f"(progn {enter} (sleep 0.5))", signal.SIGQUIT) == (0, False)
 print("terminal checks passed")

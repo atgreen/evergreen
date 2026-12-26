@@ -29,11 +29,46 @@
   its libraries gave two reports, both real faults. See
   [compiler diagnostics](docs/diagnostics.md).
 
+- An uninterned symbol is now one symbol across the top-level forms of a
+  compiled file, as CLHS 3.2.4.4 requires. Before, a `DEFUN` of a
+  `GENSYM` name loaded from a FASL defined a different symbol from the
+  one a later form quoted, so the quoted one stayed undefined. This
+  stopped misc-extensions' `GMAP`, and so fset, from loading (GitHub
+  #1832). Loading the source was not affected.
+
+- `CLASS-SLOTS` of a metaclass such as `STANDARD-CLASS` now lists the
+  metaclass's own slots, and `SLOT-VALUE` on a class reads them, as in
+  SBCL. Before, it returned `NIL`, so an inspector showed nothing for a
+  class object. There is one slot for each AMOP class reader (name,
+  superclasses, subclasses, precedence list, slots, default initargs,
+  finalized-p and documentation), computed from the class. They cannot
+  be written with `SLOT-VALUE`. A user metaclass's own slots follow them.
+  `SLOT-VALUE` of a missing slot on a class now calls `SLOT-MISSING`, as
+  for other objects, instead of signalling a `TYPE-ERROR`.
+
+- `COMPUTE-CLASS-PRECEDENCE-LIST`, `CLASS-PROTOTYPE`,
+  `CLASS-DEFAULT-INITARGS`, `CLASS-DIRECT-DEFAULT-INITARGS`,
+  `SLOT-DEFINITION-INITFUNCTION` and `SLOT-DEFINITION-LOCATION` in
+  `EGCL-MOP` are now generic functions, as AMOP makes them, so a library
+  can define methods on them. Before, `DEFMETHOD` on one signalled an
+  error.
+
+- `egcl-thread:barrier` is SBCL's `sb-thread:barrier`: `(barrier (:write))`,
+  `(:read)`, `(:memory)`, `(:compiler)` or `(:data-dependency)`, then any
+  forms, whose values it returns. Libraries that publish data to other
+  threads without a lock, such as fset, need it. See
+  [concurrency](docs/concurrency.md#atomics).
+
 - The REPL colours its prompt, warnings, errors and debugger on a
   terminal. `NO_COLOR`, `--no-color` and `TERM=dumb` turn colour off,
   `FORCE_COLOR` turns it on elsewhere, and `egcl-ext:*repl-color*` sets
   it from Lisp. Only the 16 standard colours are used, so a light or
   dark terminal theme decides how they look.
+- Native AArch64 T2 code is smaller. Arithmetic writes its result
+  directly instead of copying an input first, and `+`, `-` and
+  `LOGAND` with a suitable constant use AArch64 immediate operands
+  instead of loading the constant into a register.
+  ([#1834](https://github.com/atgreen/evergreen/pull/1834))
 
 ## 0.2.0 (2026-12-25)
 

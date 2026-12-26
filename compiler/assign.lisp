@@ -22,7 +22,8 @@ lets the overflow edge invert an in-place operation modulo word size."
         ((equal dst lhs) (values (second dst) :left))
         ((equal dst rhs)
          ;; Two-operand SUB cannot reuse its right input as the result.
-         (if (and (member target '(:x64 :s390x :aarch64)) (eq kind :guard-sub)) 0
+         ;; AArch64 SUBS has a separate destination.
+         (if (and (member target '(:x64 :s390x)) (eq kind :guard-sub)) 0
              (values (second dst) :right)))
         ((find dst (frame-recipe-sources recipe) :key #'second :test #'equal) 0)
         (t (second dst))))

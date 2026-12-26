@@ -4,6 +4,7 @@
 //! Single-mutator generational cons spans and variable-sized objects. Keep all managed references
 //! as tagged words and pass writable roots at every collection.
 mod grove;
+mod retention;
 #[cfg(any(target_os = "linux", target_os = "android", all(target_os = "macos", target_arch = "aarch64"), all(windows, target_arch = "x86_64")))]
 pub(crate) mod image;
 pub(crate) mod objects;
@@ -167,6 +168,7 @@ pub struct ConsSpace {
     // Neither the Lisp token nor its referent keeps the other alive.
     weak: objects::AddressMap<usize>,
     completed_bytes: usize,
+    pub(crate) collections: usize,
     pub(crate) gc_pause: std::time::Duration,
 }
 
@@ -212,8 +214,28 @@ impl ConsSpace {
             young_hashes: Vec::new(),
             weak: Default::default(),
             completed_bytes: 0,
+            collections: 0,
             gc_pause: std::time::Duration::ZERO,
         }
+    }
+
+    // Logical arena commitment is the prefix handed to the allocator,
+    // including free-list cells. It is neither RSS nor the sum of all
+    // separately boxed allocations.
+    pub(crate) fn memory_summary(&self) -> [usize; 7] {
+        let (used, capacity) = self.objects.arena_bytes();
+        let old = self.mapped.len() + self.old.len();
+        let reserved = self.mapped.len() + self.old.capacity() + self.young.len() + self.spare.len();
+        [self.allocated_bytes(), used + (old + self.next) * STRIDE,
+         capacity + reserved * STRIDE, self.objects.live_after_major,
+         self.collections, self.objects.majors, self.gc_pause.as_micros() as usize]
+    }
+
+    pub(crate) fn old_histogram(&self) -> [usize; 8] {
+        let mut bytes = [0; 8];
+        bytes[0] = (self.occupied.len() - self.free.len()) * STRIDE;
+        bytes[1..].copy_from_slice(&self.objects.old_histogram());
+        bytes
     }
 
     pub fn old_capacity_bytes(&self) -> usize {
@@ -886,6 +908,7 @@ impl ConsSpace {
         self.next = self.survivors;
         evacuation.stats.string_moves = self.objects.string_moves - previous_moves;
         self.after_minor(roots, cycle, &mut evacuation.stats);
+        self.collections += 1;
         self.gc_pause += start.elapsed();
         if trace {
             eprintln!("gc pause_us={}", start.elapsed().as_micros());

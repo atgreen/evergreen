@@ -9,6 +9,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      flight_recording:
+        description: Record recent events in thread, library and loop-worker tests
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -55,6 +60,9 @@ jobs:
     name: Bootstrap and native execution (Linux x86-64)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      EGCL_CI_DIAGNOSTICS: ${{ github.workspace }}/build/ci-diagnostics
+      EGCL_CI_FLIGHT: ${{ inputs.flight_recording && '1' || '0' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,7 +84,7 @@ jobs:
           sbcl --noinform --script tests/float.lisp
 
       - name: Test the runtime, compiler worker and native templates
-        run: cargo test --release --locked --offline --lib --bin egcl-bootstrap --test templates
+        run: cargo test --release --locked --offline --lib --bin egcl-bootstrap --bin egclctl --test templates
 
       - name: Compare the SBCL cross-build with two host-free EGCL rebuilds
         run: tests/selfhost/rebuild.sh
@@ -84,6 +92,7 @@ jobs:
       - name: Exercise the standalone REPL, ASDF and profiling metadata
         run: |
           compiler/bootstrap/build-cold.sh --bundle
+          tests/ci/timeout.sh
           tests/library/run.sh tests/library/float-powers.lisp
           python3 tests/asdf/repl.py
           python3 tests/asdf/arrays.py
@@ -113,7 +122,21 @@ jobs:
           compiler/bootstrap/build-cold.sh --bundle --profile --preload tests/asdf/loop-worker.lisp
           python3 tests/asdf/live-entry.py
           python3 tests/asdf/live-osr.py
+          python3 tests/asdf/check-worker-diagnostics.py
           python3 tests/asdf/loop-worker.py
 
       - name: Assign and verify every saved x86-64 function
         run: python3 tests/asdf/ssa.py --assign
+
+      - name: Summarize worker growth and probable wait cycles
+        if: always()
+        run: python3 tests/asdf/worker_diagnostics.py
+
+      - name: Save runtime diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: egcl-diagnostics
+          path: build/ci-diagnostics/
+          if-no-files-found: ignore
+          retention-days: 7

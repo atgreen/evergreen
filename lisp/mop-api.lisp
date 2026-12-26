@@ -85,7 +85,7 @@
     (error "~S has a forward-referenced superclass" (%meta-name class)))
   (values))
 
-(defun %class-prototype (class)
+(defun %standard-class-prototype (class)
   (%mop-class class)
   (let ((memory (%class-memory class)))
     (or (svref memory 2)
@@ -93,11 +93,11 @@
 
 ;;; Default initargs as AMOP canonicalizes them: (INITARG FORM FUNCTION).
 ;;; The form is not kept; the function computes the value.
-(defun %class-direct-default-initargs (class)
+(defun %standard-class-direct-default-initargs (class)
   (mapcar (lambda (row) (list (car row) nil (cdr row)))
           (%meta-defaults (%mop-class class))))
 
-(defun %class-default-initargs (class)
+(defun %standard-class-default-initargs (class)
   (let ((out nil))
     (dolist (c (%class-precedence-list class) (nreverse out))
       (dolist (row (and (%meta-p c) (%meta-defaults c)))
@@ -134,12 +134,12 @@
 (defun %slot-definition-name (slot) (%slot-definition-field slot 'name))
 (defun %slot-definition-initargs (slot) (%slot-definition-field slot 'initargs))
 (defun %slot-definition-initform (slot) (%slot-definition-field slot 'initform))
-(defun %slot-definition-initfunction (slot) (%slot-definition-field slot 'initfunction))
+(defun %standard-slot-definition-initfunction (slot) (%slot-definition-field slot 'initfunction))
 (defun %slot-definition-type (slot) (%slot-definition-field slot 'type))
 (defun %slot-definition-allocation (slot) (%slot-definition-field slot 'allocation))
 (defun %slot-definition-readers (slot) (%slot-definition-field slot 'readers))
 (defun %slot-definition-writers (slot) (%slot-definition-field slot 'writers))
-(defun %slot-definition-location (slot) (%slot-definition-field slot 'location))
+(defun %standard-slot-definition-location (slot) (%slot-definition-field slot 'location))
 
 ;;; The objects for CLASS's current direct or effective slots, made once
 ;;; per slot list: a redefined class has a new list and gets new objects.
@@ -155,8 +155,11 @@
 (defun %class-direct-slots (class)
   (%mop-class class)
   (let ((slots (%meta-direct-slots class)))
-    (copy-list
-     (%cached-slots class 0 slots
+    (append
+     (and (eq (%meta-name class) 'class) (eq (find-class 'class) class)
+          (%class-state-definitions nil))
+     (copy-list
+      (%cached-slots class 0 slots
                     (lambda ()
                       (mapcar (lambda (slot)
                                 (%slot-definition 'egcl-mop:standard-direct-slot-definition
@@ -164,21 +167,81 @@
                                                   (or (fifth slot)
                                                       (list :allocation (if (fourth slot) :class :instance)))
                                                   nil class))
-                              slots))))))
+                              slots)))))))
 
 (defun %class-slots (class)
   (%mop-class class)
   (when (%meta-pending class)
     (error "~S is not finalized" (%meta-name class)))
   (let ((slots (%meta-slots class)))
-    (copy-list
-     (%cached-slots class 1 slots
+    (append
+     (and (%metaclass-p class) (%class-state-definitions t))
+     (copy-list
+      (%cached-slots class 1 slots
                     (lambda ()
                       ;; A user metaclass computes them (AMOP COMPUTE-SLOTS).
                       (if (and (%user-metaclass-p (%meta-metaclass class))
                                (fboundp 'egcl-mop:compute-slots))
                           (funcall 'egcl-mop:compute-slots class)
-                          (%standard-compute-slots class t)))))))
+                          (%standard-compute-slots class t))))))))
+
+;;; A class metaobject's state, seen as slots of CLASS (AMOP 5.3.1 lists
+;;; what each reader answers). A class keeps that state in its %META, so
+;;; these slots are computed: SLOT-VALUE on a class answers the reader's
+;;; value, the slots that need a finalized class are unbound until then,
+;;; and they cannot be written. Every metaclass inherits them, so
+;;; CLASS-SLOTS of STANDARD-CLASS lists them as SBCL lists its own.
+;;; They take no instance storage: a user metaclass's own slots keep
+;;; their places, and COMPUTE-SLOTS does not see these.
+(defparameter *%class-state-slots*
+  ;; (NAME READER FINALIZED-ONLY)
+  (list (list 'name (lambda (c) (%meta-name c)) nil)
+        (list 'direct-superclasses #'%class-direct-superclasses nil)
+        (list 'direct-subclasses #'%class-direct-subclasses nil)
+        (list 'class-precedence-list #'%class-precedence-list t)
+        (list 'direct-slots #'%class-direct-slots nil)
+        (list 'slots #'%class-slots t)
+        (list 'direct-default-initargs #'%standard-class-direct-default-initargs nil)
+        (list 'default-initargs #'%standard-class-default-initargs t)
+        (list 'finalized-p #'%class-finalized-p nil)
+        (list 'documentation (lambda (c) (documentation c t)) nil)))
+
+(defvar *%class-state-definitions* nil)
+
+;;; The state slot row for NAME when OBJECT is a class, or NIL.
+(defun %class-state-slot (object name)
+  (and (%meta-p object) (assoc name *%class-state-slots*)))
+
+;;; The value of OBJECT's state slot ROW, and whether it is bound.
+(defun %class-state-value (object row)
+  (if (and (third row) (%meta-pending object))
+      (values nil nil)
+      (values (funcall (second row) object) t)))
+
+(defun %class-state-error (object name)
+  (error "The ~S slot of ~S is computed from the class; it cannot be changed with SLOT-VALUE"
+         name object))
+
+;;; The direct (CLASS-DIRECT-SLOTS of CLASS) and effective definitions of
+;;; the state slots, made once.
+(defun %class-state-definitions (effective)
+  (let ((pair (or *%class-state-definitions*
+                  (setf *%class-state-definitions*
+                        (cons (mapcar (lambda (row)
+                                        (%slot-definition 'egcl-mop:standard-direct-slot-definition
+                                                          (first row) nil nil nil nil))
+                                      *%class-state-slots*)
+                              (mapcar (lambda (row)
+                                        (%slot-definition 'egcl-mop:standard-effective-slot-definition
+                                                          (first row) nil nil nil nil))
+                                      *%class-state-slots*))))))
+    (copy-list (if effective (cdr pair) (car pair)))))
+
+;;; Whether CLASS is a metaclass: CLASS is among its superclasses.
+(defun %metaclass-p (class)
+  (and (not (%meta-pending class))
+       (member (find-class 'class) (%class-precedence-list class))
+       t))
 
 ;;; The standard effective slot definitions, in layout order. With
 ;;; DIRECT, each is the standard one; otherwise each comes from
@@ -490,7 +553,7 @@
 
 ;;; COMPUTE-CLASS-PRECEDENCE-LIST (CLHS 4.3.5, AMOP 5.5): computed afresh
 ;;; from the direct superclasses.
-(defun %compute-class-precedence-list (class)
+(defun %standard-compute-class-precedence-list (class)
   (%compute-precedence (%mop-class class)))
 
 ;;; ENSURE-CLASS (AMOP 5.5): define or redefine the class NAME from
@@ -538,7 +601,7 @@
 ;;; COMPUTE-DEFAULT-INITARGS's standard method, and MAKE-INSTANCE's use of
 ;;; it for a class with a user metaclass: (INITARG FORM FUNCTION) rows.
 (defun %standard-compute-default-initargs (class)
-  (%class-default-initargs class))
+  (%standard-class-default-initargs class))
 
 (defun %protocol-default-initargs (class args)
   (let ((missing nil))

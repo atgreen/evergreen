@@ -29,7 +29,13 @@ runs it under QEMU user-mode emulation (`qemu-user` or
 All jobs run in parallel: the x86-64 .deb, the x86-64 RPM rebuilt from
 its SRPM, and both s390x packages.
 
-Both provide `/usr/bin/egcl`. The package name is also used by legacy
+Each native Linux package installs /usr/bin/egcl and /usr/bin/egclctl.
+The Rust client needs no Python installation. Set EGCL_DIAGNOSTICS=1 when
+starting egcl and run egclctl PID threads as the same user. See the
+[runtime tools guide](../../docs/runtime-tools.md#read-a-live-support-report).
+The x86-64 QEMU launcher add-ons do not install a second copy of egclctl.
+
+The package name is also used by legacy
 Evergreen. Use a clean environment to keep both versions available.
 Run `egcl --version` and `echo '(asdf:asdf-version)' | egcl`.
 No SBCL installation is needed to run the packaged REPL.

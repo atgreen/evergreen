@@ -1130,7 +1130,8 @@ pub(crate) struct Objects {
     pub(super) promoted: usize,
     pub string_moves: usize,
     // Bytes live after the last major collection (conses and objects).
-    live_after_major: usize,
+    pub(super) live_after_major: usize,
+    pub(super) majors: usize,
     // That collection left more than the heap limit live: refuse the next
     // allocation once, so it signals STORAGE-CONDITION (#471).
     over_limit: bool,
@@ -1953,6 +1954,37 @@ impl Objects {
         }
     }
 
+    pub(super) fn arena_bytes(&self) -> (usize, usize) {
+        let mut used = 0;
+        let mut reserved = 0;
+        for arena in [&self.eden, &self.leaves, &self.spare_leaves] {
+            used += arena.next * size_of::<Block>();
+            reserved += arena.space.len() * size_of::<Block>();
+        }
+        (used, reserved)
+    }
+
+    // The old owner table is complete under the heap lock. Never walk
+    // partially initialized thread-local allocations in eden.
+    pub(super) fn old_histogram(&self) -> [usize; 7] {
+        let mut bytes = [0; 7];
+        for object in &self.old.owners {
+            let bucket = match object {
+                Object::String(_) => 0,
+                Object::Double(_) => 1,
+                Object::PackedVector(_) => 2,
+                Object::Slots(slots) => match slots[0].0[0] as u32 {
+                    SIMPLE_VECTOR_LAYOUT => 3,
+                    CALLABLE_LAYOUT => 4,
+                    layout if layout >= FIRST_INSTANCE_LAYOUT => 5,
+                    _ => 6,
+                },
+            };
+            bytes[bucket] += object.bytes();
+        }
+        bytes
+    }
+
     pub(super) fn string_bytes(&self) -> usize {
         self.eden.string_bytes() + self.leaves.string_bytes() + self.fresh
             .owners
@@ -2369,6 +2401,7 @@ impl Objects {
         self.promoted = 0;
         let limit = heap_limit();
         self.live_after_major = live;
+        self.majors += 1;
         // The resident REPL runs user code on the compiler's heap: limit it too.
         self.over_limit = limit != 0 && live > limit;
         self.limit_grace = false;

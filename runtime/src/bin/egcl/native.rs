@@ -1676,6 +1676,8 @@ fn without_startup_options(bundled: bool) -> Result<Vec<String>, String> {
 }
 
 pub(super) fn run() -> Completion {
+    #[cfg(unix)]
+    egcl_runtime::code::start_diagnostics().map_err(|e| format!("diagnostics: {e}"))?;
     let mut runtime = egcl_runtime::executable_file().map_err(|e| e.to_string())?;
     let image = Window::application_footer(&mut runtime).map_err(|e| e.to_string())?;
     if let Some((offset, false)) = image {

@@ -65,6 +65,7 @@ pub(super) struct LiveTicket {
 }
 
 pub(super) struct Live<'a> {
+    pub dump_symbols: &'a team::diagnostics::Symbols,
     pub worker: &'a mut dyn LiveWorker,
     pub base: NonNull<u8>,
     pub start: usize,
@@ -260,6 +261,8 @@ impl Live<'_> {
                 guards,
             },
         ));
+        self.dump_symbols
+            .publish(self.base.as_ptr().addr(), &self.installed.last().unwrap().0);
         // Perf derives the PC range from the slice, so pass the sealed
         // mapping, never the temporary relocation buffer.
         // SAFETY: dest contains text.len() initialized, readable RX bytes.

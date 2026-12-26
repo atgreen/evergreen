@@ -33,6 +33,15 @@ for distro in "${distros[@]}"; do
             rpm -V egcl
         fi
         egcl --version
+        env PATH=/nonexistent /usr/bin/egclctl --version
+        EGCL_DIAGNOSTICS=1 egcl --no-init --eval "(progn (sleep 3) (egcl-ext:exit))" &
+        pid=$!
+        for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            if egclctl "$pid" report --json > /tmp/egcl-report; then break; fi
+            sleep 0.1
+        done
+        grep -Fq "\"pid\":$pid," /tmp/egcl-report
+        wait "$pid"
         egcl --no-init --eval "(asdf:load-system \"egcl-embed-asdf\")"
         answer=$(echo "(list (+ 40 2) (stringp (asdf:asdf-version)))" | env PATH=/nonexistent /usr/bin/egcl)
         test "$answer" = "(42 T)"

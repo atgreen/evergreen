@@ -342,6 +342,16 @@ redefinition that moves an instance's slots while a swap runs can lose
 that swap. Compiled code calls the runtime; an inline LOCK CMPXCHG
 is planned.
 
+EGCL-THREAD:BARRIER is SB-THREAD:BARRIER: `(barrier (kind) form*)`
+runs a memory barrier of KIND, then the forms, and returns their values.
+`:read` orders earlier loads before later loads and stores (an acquire
+fence), `:write` orders earlier loads and stores before later stores (a
+release fence), and `:memory` orders everything (a sequentially
+consistent fence). `:compiler` and `:data-dependency` issue no hardware
+fence. Every kind is a runtime operation, so the compiler moves no load
+or store across it. While threads run it takes no heap lock. A barrier
+costs a call into the runtime; an inline fence instruction is planned.
+
 ### EGCL-CONCURRENCY
 
 `lisp/concurrency.lisp` builds SB-THREAD's semaphores and
@@ -590,3 +600,44 @@ parallel and sequential initialization, nested cleanup, assignment and
 restoration after THROW, GO and RETURN-FROM. The native test also forces
 collection with separate conses reachable only through the active binding,
 the saved value and the shared default.
+
+## Thread and fiber dumps
+
+Call `(egcl-ext:dump-threads)` to write to the error stream. Pass another
+stream or NIL to return a string. For a standalone Unix process, start
+with `EGCL_SIGQUIT=1` and use `kill -QUIT PID` (usually Ctrl-\\ at a
+terminal) to request a dump on the original stderr. The opt-in leaves
+inherited ignored signals and existing handlers alone. Without it,
+SIGQUIT retains its usual behavior, including raw terminal restoration.
+
+A native coordinator takes the roster and gives running executions one
+shared 150 ms window to answer at a mapped poll. Current stacks are
+cooperative samples taken after the roster. Saved stacks describe the
+last park or entry into a native call. A worker blocked in a helper may
+have no stack available. The report includes up to 16 physical Lisp
+frames per stack, with tier, and up to eight examples of scheduled
+fibers alongside counts by carrier and state. IDs identify executions
+within this runtime session. Names are creation names. Avoid putting
+secrets in thread, fiber or function names.
+
+Parking saves raw return addresses. A dump copies those addresses while
+holding the same lock the scheduler uses to resume the execution, then
+looks up the frames after releasing it. With a native reporter enabled,
+each code window indexes its code ranges and keeps names, definition IDs
+and tiers for the lifetime of any outstanding dump. A suspended call can
+therefore report its original code version even after redefinition or GC.
+No Lisp worker has to resume to identify the parked frames.
+
+A busy team can yield a partial report. Bursts can coalesce and reports
+can be dropped if the output pipe fills. The signal handler only writes
+a byte to a nonblocking socket. A separate writer handles backpressure
+without holding a Lisp, team or stderr lock.
+
+Wait details include the elapsed time, timeout status and the target
+of a join or last observed mutex owner. A queue ID lasts for one
+continuous period of contention and follows the mutex through GC.
+Release invalidates the owner observation until another waiter verifies
+ownership. An unknown owner ends a chain. All links used for a probable
+cycle must be parked in the same roster, with no timeout or pending
+interrupt. A condition wait has no owner edge. Interrupts, cancellation
+and shutdown can still break a probable cycle.

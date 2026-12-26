@@ -1130,7 +1130,7 @@ impl Window {
                 environment: 0,
                 version: (u64::from(definition) << 32) | u64::from(revision),
             });
-            self.bodies.push(Body {
+            self.push_body(Body {
                 name: None,
                 counter: None,
                 start: start + offset,
