@@ -608,6 +608,11 @@
       (finish-output *error-output*)
       (egcl::%exit 1))))
 
+(defun repl-paint (style text)
+  ;; Colour, when the bundle's EGCL-EXT::%REPL-PAINT exists and allows it.
+  (let ((paint (find-symbol "%REPL-PAINT" "EGCL-EXT")))
+    (if (and paint (fboundp paint)) (funcall paint style text) text)))
+
 (defun resident-repl (interactive reporter step)
   ;; Every step is a new invocation; register the arity signaller in each.
   (egcl-prim::library-helper "%INSTALL-ARITY-SIGNALLER")
@@ -648,11 +653,12 @@
         (return-from resident-repl 1)))
     (loop
       (when interactive
-        (write-string (if pending "... "
-                          (concatenate 'string
-                            (reduce (lambda (a b) (if (< (length b) (length a)) b a))
-                                    (package-nicknames *package*) :initial-value (package-name *package*))
-                            "> ")) *error-output*)
+        (write-string (if pending (repl-paint :dim "... ")
+                          (repl-paint :prompt
+                                      (concatenate 'string
+                                        (reduce (lambda (a b) (if (< (length b) (length a)) b a))
+                                                (package-nicknames *package*) :initial-value (package-name *package*))
+                                        "> "))) *error-output*)
         (finish-output *error-output*))
       (let ((line (read-line *standard-input* nil)))
         (unless line
@@ -669,7 +675,7 @@
                           ((eq kind :discard)
                            (setf discard-depth item)
                            (when condition
-                             (write-line (condition-text condition reporter) *error-output*)))
+                             (write-line (repl-paint :error (condition-text condition reporter)) *error-output*)))
                           ((eq item end) (setf pending nil) (return))
                           ((eq item :quit) (return-from resident-repl nil))
                           (t (let ((debugger (and interactive (find-package "EGCL-PORTS")
@@ -681,7 +687,7 @@
                                       (resident-eval s item)))))))))))
           (error (c)
             (setf pending nil discard-depth nil)
-            (write-line (condition-text c reporter) *error-output*)))
+            (write-line (repl-paint :error (condition-text c reporter)) *error-output*)))
         ;; Never split a reader operation or discard a partially read form.
         ;; Returning to the owner closes the scoped worker stacks.
         ;; Defer promotion until there are no live workers to cancel.

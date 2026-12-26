@@ -16,7 +16,7 @@ Examples write `egcl` for `target/release/egcl` or an installed copy.
 ## Running EGCL
 
 ```
-egcl [--noinform] [--no-init] [--no-sysinit] [--no-userinit] [--sysinit FILE] [--userinit FILE]
+egcl [--noinform] [--no-color] [--no-init] [--no-sysinit] [--no-userinit] [--sysinit FILE] [--userinit FILE]
 egcl [--no-init] {--load FILE | --eval FORM | -e FORM} ...
 egcl --image APPLICATION [-- ARGUMENT ...]
 egcl --version
@@ -47,6 +47,13 @@ echo '(+ 40 2)' | egcl
 ```
 
 An error at the prompt prints its message. The session goes on.
+
+On a terminal the REPL colours its prompt, warnings, errors and
+debugger, using the 16 standard colours so they follow your terminal's
+theme. Printed values stay plain. Set `NO_COLOR` (any non-empty value),
+pass `--no-color`, or use `TERM=dumb` to turn colour off. `FORCE_COLOR`
+or `CLICOLOR_FORCE` turns it on even when output is not a terminal. In
+Lisp, `egcl-ext:*repl-color*` is `:auto`, `t` or `nil`.
 
 ### Running a file
 

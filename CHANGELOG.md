@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The REPL colours its prompt, warnings, errors and debugger on a
+  terminal. `NO_COLOR`, `--no-color` and `TERM=dumb` turn colour off,
+  `FORCE_COLOR` turns it on elsewhere, and `egcl-ext:*repl-color*` sets
+  it from Lisp. Only the 16 standard colours are used, so a light or
+  dark terminal theme decides how they look.
+
 ## 0.2.0 (2026-12-25)
 
 ### Fibers for network servers

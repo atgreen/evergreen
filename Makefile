@@ -62,6 +62,7 @@ test-asdf: $(EGCL) ## Check the ASDF REPL over a pipe and a terminal
 	python3 tests/asdf/heap-limit.py
 	python3 tests/asdf/stdin-debugger.py
 	python3 tests/asdf/terminal.py
+	python3 tests/asdf/color.py
 
 test-ffi: $(EGCL) ## Call C fixtures through EGCL-FFI, including embedded libraries
 	python3 tests/ffi/scalars.py
