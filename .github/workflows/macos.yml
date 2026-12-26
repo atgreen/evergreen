@@ -95,6 +95,11 @@ jobs:
         timeout-minutes: 30
         run: python3 tests/expected-failures.py tests/known-failures/aarch64.txt --id tests/selfhost/cold.sh -- bash -x tests/selfhost/cold.sh
 
+      - name: make test-selfhost
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        run: make test-selfhost
+
       - name: make test-asdf
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 30

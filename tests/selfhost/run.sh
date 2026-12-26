@@ -70,6 +70,8 @@ cat "$out/abi.lisp" tests/selfhost/strings.lisp >"$out/strings.lisp"
     sed '/^(defparameter \*composed-accessors\*/,$d' compiler/bootstrap/world.lisp
     sed '/^(defstruct (environment /,$d' compiler/bootstrap/expand.lisp
     sed -n '/^(defun symbol-home /,/^$/p' compiler/bootstrap/literals.lisp
+    # FRONT.LISP's literal pool asks whether the session is live.
+    sed -n '/^(defun live-literal-session-p /,/^$/p' compiler/bootstrap/environment.lisp
     sed '/^(defun standard-function-name-p /,$d' compiler/front.lisp
     cat tests/selfhost/words.lisp
 } >"$out/words.lisp"
@@ -100,10 +102,13 @@ for width in 32 64; do
     cat "$out/codecs.lisp" "tests/selfhost/binary$width.lisp" >"$out/binary$width.lisp"
 done
 cargo build --release --locked --offline --bin egcl-bootstrap
+# AArch64 has T1 only, so it has no allocated T2 to compare.
+tiers=(T1 allocated)
+case $(uname -m) in aarch64|arm64) tiers=(T1) ;; esac
 for module in core emitter destructure library output strings input-stream integer reader expander words typecase binary32 binary64 complex bits ratios literals progv maphash getf do rotation link cold-library; do
     "${host[@]}" --non-interactive --load "$out/$module.lisp" \
         --eval '(let ((*print-pretty* nil)) (format t "~{~S~%~}" (multiple-value-list (egcl.abi::main))))' >"$out/reference"
-    for tier in T1 allocated; do
+    for tier in "${tiers[@]}"; do
         target/release/egcl-bootstrap --tier "$tier" --script "$out/$module.lisp" >"$out/actual"
         diff -u "$out/reference" "$out/actual"
         if [[ $module == bits ]]; then
@@ -117,10 +122,10 @@ for module in core emitter destructure library output strings input-stream integ
                 case "$(uname -m):$entry" in
                     x86_64:bad-store) expected='egcl: unhandled TYPE-ERROR: The value 2 is not of type BIT' ;;
                     x86_64:bad-index) expected='egcl: unhandled TYPE-ERROR: The value 65 is not of type (INTEGER 0 (65))' ;;
-                    x86_64:bad-sbit) expected='egcl: unhandled TYPE-ERROR: The value #*0 is not of type SIMPLE-BIT-VECTOR' ;;
-                    x86_64:bad-bit) expected='egcl: unhandled TYPE-ERROR: The value #(1) is not of type BIT-VECTOR' ;;
-                    *:bad-sbit|*:bad-fill|*:bad-bit) match=-Eqx; expected='egcl: (type error|unhandled SIMPLE-TYPE-ERROR: Requirement .* failed)' ;;
-                    *) expected='egcl: type error' ;;
+                    x86_64:bad-sbit) expected='egcl: unhandled TYPE-ERROR: The value #*0 is not of type (SIMPLE-ARRAY BIT)' ;;
+                    x86_64:bad-bit) expected='egcl: unhandled TYPE-ERROR: The value #(1) is not of type (ARRAY BIT)' ;;
+                    *:bad-sbit|*:bad-fill|*:bad-bit) match=-Eqx; expected='egcl: (type error|unhandled SIMPLE-TYPE-ERROR: Requirement .* failed|unhandled TYPE-ERROR: .*)' ;;
+                    *) match=-Eqx; expected='egcl: (type error|unhandled TYPE-ERROR: .*)' ;;
                 esac
                 grep "$match" "$expected" "$out/error" || { cat "$out/error" >&2; exit 1; }
             done
@@ -143,7 +148,8 @@ for module in core emitter destructure library output strings input-stream integ
                     echo "Accepted $entry in $tier" >&2
                     exit 1
                 fi
-                grep -q 'type error' "$out/error" || { cat "$out/error" >&2; exit 1; }
+                # An inline check reports the code; a library one signals TYPE-ERROR.
+                grep -Eq 'type error|TYPE-ERROR' "$out/error" || { cat "$out/error" >&2; exit 1; }
             done
         fi
         if [[ $module == typecase ]]; then
@@ -157,5 +163,5 @@ for module in core emitter destructure library output strings input-stream integ
         emitter) detail=" ($(head -1 "$out/reference") bytes)" ;;
         *) detail="" ;;
     esac
-    echo "$module matched SBCL in T1 and allocated T2$detail."
+    echo "$module matched SBCL in ${tiers[*]}$detail."
 done
