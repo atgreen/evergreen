@@ -477,8 +477,20 @@
 (defun %inspect (object) (%describe object))
 
 (defun %room (&optional (verbosity :default))
-  (declare (ignore verbosity))
-  (%format t "~&Heap statistics are not available.~%")
+  (let ((data (egcl-ext:memory-snapshot :histogram (eq verbosity t))))
+    (%format t "~&Allocated ~D bytes, live at last major GC ~D bytes.~%"
+             (getf data :allocated-bytes) (getf data :live-at-last-major-bytes))
+    (when verbosity
+      (%format t "Heap arenas ~D committed, ~D reserved bytes.~%"
+               (getf data :arena-committed-bytes) (getf data :arena-reserved-bytes))
+      (%format t "Native code ~D bytes, JIT metadata ~D bytes.~%"
+               (getf data :native-code-bytes) (getf data :jit-metadata-bytes))
+      (%format t "Worker stacks ~D bytes, fiber stacks ~D bytes.~%"
+               (getf data :worker-stack-bytes) (getf data :fiber-stack-bytes)))
+    (when (eq verbosity t)
+      (%format t "Old generation by storage type (bytes)~%")
+      (loop for (key bytes) on (member :old-cons-bytes data) by #'cddr
+            do (%format t "  ~A  ~D~%" key bytes))))
   (values))
 
 (defun %dribble (&optional pathname)

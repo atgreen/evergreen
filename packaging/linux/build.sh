@@ -19,11 +19,13 @@ trap 'rm -rf -- "$tmp"' EXIT
 
 if [[ $part != srpm ]]; then
     compiler/bootstrap/check-release.sh "$bin"
-    # Require the newest glibc symbol actually imported by the executable.
-    glibc=$(readelf --version-info "$bin" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
+    # Require the newest glibc symbol imported by either executable.
+    ctl=$(dirname "$bin")/egclctl
+    glibc=$(readelf --version-info "$bin" "$ctl" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
     [[ $glibc ]]
     mkdir -p "$tmp/deb/DEBIAN"
     install -Dm755 "$bin" "$tmp/deb/usr/bin/egcl"
+    install -Dm755 "$ctl" "$tmp/deb/usr/bin/egclctl"
     install -Dm644 -t "$tmp/deb/usr/share/common-lisp/source/egcl-embed" \
         lib/egcl-embed/{egcl-embed-asdf.asd,asdf-integration.lisp}
     install -Dm644 LICENSE "$tmp/deb/usr/share/doc/egcl/copyright"
@@ -38,7 +40,7 @@ Maintainer: Anthony Green <green@moxielogic.com>
 Homepage: https://github.com/atgreen/evergreen
 Depends: libc6 (>= ${glibc#GLIBC_}), libgcc-s1
 Description: Evergreen Common Lisp
- Native Common Lisp compiler and REPL with ASDF and UIOP bundled.
+ Native Common Lisp compiler and REPL with ASDF, UIOP and the egclctl diagnostic client.
  This build is intended for use with trusted code.
 EOF
     dpkg-deb --root-owner-group --build "$tmp/deb" "$tmp/egcl_${version}-1_amd64.deb"

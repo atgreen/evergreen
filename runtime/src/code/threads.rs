@@ -299,7 +299,7 @@ pub(super) unsafe fn dispatch(
         deopts: 0,
         boundary: std::ptr::null(),
         interrupted: false.into(),
-        sample: 0.into(),
+        stack_request: Default::default(),
         foreign_errno: 0,
         ..*exec
     };

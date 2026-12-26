@@ -47,6 +47,7 @@ mod sockets;
 mod crypto;
 mod environment;
 mod events;
+mod flight;
 mod files;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod float;
@@ -68,6 +69,8 @@ mod packets;
 mod perf;
 mod publication;
 mod team;
+#[cfg(unix)]
+pub use team::diagnostics::start_diagnostics;
 mod packed;
 mod text;
 mod threads;
@@ -420,9 +423,7 @@ struct Execution {
     // Another thread queued an interrupt for this one. Set by that thread
     // with the poll armed; cleared here before the queue is drained.
     interrupted: AtomicBool,
-    // The statistical profiler asked for a sample at this thread's next
-    // poll: the tick of the request, or zero (see sampler.rs).
-    sample: AtomicUsize,
+    stack_request: StackRequest,
     // errno as the last EGCL-FFI call on this thread left it, captured
     // as the call returned (EGCL-FFI:FOREIGN-LAST-ERROR).
     foreign_errno: i32,
@@ -430,6 +431,49 @@ struct Execution {
     // progress, as egcl_access_shim saw it on entry. A foreign call reads
     // it to nest callbacks at that body's caller (callback.rs).
     helper_fp: usize,
+}
+
+// Samples and dumps both need this execution's next mapped poll. Share
+// the profiler's existing test so idle polls never read a global dump
+// flag. Bit zero requests a dump, the remaining bits hold a sample tick.
+#[repr(transparent)]
+#[derive(Default)]
+struct StackRequest(AtomicUsize);
+
+impl StackRequest {
+    fn dump(&self) {
+        self.0.fetch_or(1, Ordering::Release);
+    }
+
+    fn sample(&self, tick: usize) -> bool {
+        self.0.fetch_update(Ordering::AcqRel, Ordering::Acquire, |old| {
+            (old <= 1).then_some(old | (tick << 1))
+        }).is_ok()
+    }
+
+    fn pending(&self) -> bool {
+        self.0.load(Ordering::Acquire) != 0
+    }
+
+    fn take(&self) -> (bool, usize) {
+        let word = self.0.swap(0, Ordering::AcqRel);
+        (word & 1 != 0, word >> 1)
+    }
+}
+
+#[test]
+fn dump_and_sample_share_one_poll() {
+    let request = StackRequest::default();
+    assert!(!request.pending());
+    request.dump();
+    assert!(request.sample(42));
+    assert!(!request.sample(43));
+    assert_eq!(request.take(), (true, 42));
+    assert!(request.sample(7));
+    request.dump();
+    request.dump();
+    assert_eq!(request.take(), (true, 7));
+    assert!(!request.pending());
 }
 
 
@@ -1656,8 +1700,14 @@ unsafe fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     let exec = unsafe { &mut *exec };
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     stack_guard::rearm();
-    if exec.sample.load(Ordering::Acquire) != 0 {
-        unsafe { sampler::take(exec, fp, pc) };
+    if exec.stack_request.pending() {
+        let (dump, tick) = exec.stack_request.take();
+        if tick != 0 {
+            unsafe { sampler::take(exec, fp, pc, tick) };
+        }
+        if dump {
+            unsafe { team::diagnostics::answer(exec, fp, pc) };
+        }
     }
     if exec.boundary.is_null() {
         if let Some(callable) = unsafe { exec.context.cast::<PollContext>().as_mut() }
@@ -1887,6 +1937,8 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
                 for (root, moved) in chain.roots().zip(rewritten) {
                     *root = *moved;
                 }
+                #[cfg(target_os = "linux")]
+                team::diagnostics::report::collected(heap);
                 events::finish("gc-moved", context.moved, started);
             } else {
                 failure = exec.storage_error;
@@ -2083,6 +2135,7 @@ pub struct Window {
     fp_traps: u32,
     before_env_write: Option<Box<EnvironmentGuard>>,
     team: team::Team,
+    dump_symbols: team::diagnostics::Symbols,
     packets: Packets,
     inline_data: Vec<usize>,
     environment_writable: bool,
@@ -2241,6 +2294,7 @@ impl Window {
             last_deopts: 0,
             fp_traps: 0x0d,
             team: team::Team::default(),
+            dump_symbols: Default::default(),
             packets: Packets::default(),
             inline_data: Vec::new(),
             protection_batch: None,
@@ -3255,7 +3309,7 @@ impl Window {
             .map(|offset| unsafe {
                 NonNull::new_unchecked(self.base.as_ptr().add(*offset).cast())
             });
-        self.bodies.push(Body {
+        self.push_body(Body {
             #[cfg(windows)]
             _unwind: unwind,
             name,
@@ -3280,6 +3334,11 @@ impl Window {
         Ok(id)
     }
 
+    fn push_body(&mut self, body: Body) {
+        self.dump_symbols.publish(self.base.as_ptr().addr(), &body);
+        self.bodies.push(body);
+    }
+
     pub fn name_body(&mut self, id: usize, name: &str, precompiled_t2: bool) {
         let Some(body) = self.bodies.get_mut(id) else {
             return;
@@ -3287,6 +3346,7 @@ impl Window {
         if body.name.is_none() {
             body.name = Some(name.to_owned());
             body.precompiled_t2 = precompiled_t2;
+            self.dump_symbols.publish(self.base.as_ptr().addr(), body);
             let tier = if body.specialized || precompiled_t2 {
                 "T2"
             } else {
@@ -3492,6 +3552,7 @@ impl Window {
         }
         let nil = self.conses.nil();
         let (cons_next, cons_end) = self.conses.allocation_range();
+        self.prepare_dump_symbols();
         let mut context = external.map(|external| PollContext {
             before_env_write: self.before_env_write.as_deref(),
             handoff: None,
@@ -3499,6 +3560,7 @@ impl Window {
             arity_signaller: None,
             callback_dispatcher: None,
             live: worker.map(|worker| live::Live {
+                dump_symbols: &self.dump_symbols,
                 worker,
                 base: self.base,
                 start: self.next,
@@ -3587,7 +3649,7 @@ impl Window {
             local_objects: std::ptr::null_mut(),
             boundary: std::ptr::null(),
             interrupted: AtomicBool::new(false),
-            sample: AtomicUsize::new(0),
+            stack_request: Default::default(),
             foreign_errno: 0,
             helper_fp: 0,
             runtime_error,
@@ -3669,6 +3731,7 @@ impl Window {
         let status = unsafe {
             team::enter(
                 &mut self.team,
+                &self.dump_symbols,
                 &mut exec,
                 callable,
                 args.len(),

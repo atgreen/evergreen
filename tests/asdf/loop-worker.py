@@ -11,6 +11,8 @@ import subprocess
 import tempfile
 import time
 
+from worker_diagnostics import Diagnostics
+
 binary = Path(__file__).resolve().parents[2] / "target/release/egcl"
 name = "LOOP-WORKER::ACCUMULATE-STEP"
 
@@ -100,6 +102,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     directory = str(work)
     env = dict(PATH="/nonexistent", HOME=directory, EGCL_AUTO_T2="background",
                EGCL_PERF_JITDUMP="profile.dump")
+    diagnostics = Diagnostics(binary, "overflow" if work.name == "overflow" else "loop", env)
     with subprocess.Popen([binary], cwd=work, env=env, stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
         def call(form):
@@ -348,6 +351,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_character_copy(call)
             check_unary_precedence(call)
             check_primary_chain(call)
+            diagnostics.checkpoint(proc, "01-primary")
             check_float_format(call)
             check_rassoc(call)
             check_indirect_order(call, work)
@@ -364,23 +368,33 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_order(call)
             check_closure_code(call, work)
             check_inline_closures(call, work)
+            diagnostics.checkpoint(proc, "02-closures")
             check_inline_globals(call, work)
+            diagnostics.checkpoint(proc, "03-globals")
             check_inline_values(call, work)
+            diagnostics.checkpoint(proc, "04-values")
             check_inline_wrappers(call, work)
             check_forward_values(call, work)
             check_packet_type_assertion(call, work)
             check_declared_leaf(call, work)
             check_argument_guards(call, work)
+            diagnostics.checkpoint(proc, "05-arguments")
             check_repeated_sum(call, work)
             check_repeated_vector(call, work)
+            diagnostics.checkpoint(proc, "06-vector")
             check_discarded_results(call, work)
             check_store_results(call)
+            diagnostics.checkpoint(proc, "07-stores")
             check_strided_reads(call, work)
             check_image_link(call, target)
+            diagnostics.capture(proc, "shutdown")
             _, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0
             assert sum(row.startswith("T2-backoff\t") and name in row
                        for row in err.splitlines()) == 1, err[:500]
+        except BaseException:
+            diagnostics.capture(proc, "failure")
+            raise
         finally:
             if proc.poll() is None:
                 proc.kill()
@@ -4345,6 +4359,7 @@ def check_fasl_recovery(call):
 def check_linked_reader(work):
     env = dict(PATH="/nonexistent", HOME=str(work), EGCL_AUTO_T2="background",
                EGCL_PERF_JITDUMP="reader.dump")
+    diagnostics = Diagnostics(binary, "reader", env)
     (work / "reader.dump").unlink(missing_ok=True)
     with subprocess.Popen([binary], cwd=work, env=env, stdin=-1, stdout=-1,
                           stderr=-1, text=True) as proc:
@@ -4367,6 +4382,7 @@ def check_linked_reader(work):
 
         try:
             check_fasl_recovery(call)
+            diagnostics.checkpoint(proc, "01-recovery")
             check_errors("1")
             warm_linked_reader(call, work)
             check_errors("2")
@@ -4375,16 +4391,22 @@ def check_linked_reader(work):
             check_reader_root(call, work)
             check_imported_readers(call, work)
             check_dynamic_readers(call, work)
+            diagnostics.checkpoint(proc, "02-readers")
             check_optional_readers(call, work)
             check_linked_optionals(call)
+            diagnostics.checkpoint(proc, "03-optionals")
             check_forwarders(call, work)
             check_immediate_shifts(call, work)
             check_immediate_mask(call, work)
             check_power_mod(call, work)
             check_masked_index(call, work)
             check_call_prefix(call, work)
+            diagnostics.capture(proc, "shutdown")
             out, err = proc.communicate(":quit\n", timeout=15)
             assert proc.returncode == 0, (out, err[-300:])
+        except BaseException:
+            diagnostics.capture(proc, "failure")
+            raise
         finally:
             if proc.poll() is None:
                 proc.kill()

@@ -25,3 +25,7 @@ android-app = []
 # EGCL-POSIX (src/code/posix.rs) on every Unix target.
 [dependencies]
 libc = "0.2.178"
+
+[[bin]]
+name = "egclctl"
+path = "src/bin/egclctl.rs"

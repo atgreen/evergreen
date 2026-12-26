@@ -24,6 +24,60 @@
   (let ((text (%event-control "json")))
     (if stream (progn (write-line text stream) nil) text)))
 
+;;; The runtime produces fixnums only. Keep names and formatting in Lisp.
+(defun %memory-snapshot (&key histogram)
+  (let ((v (%thread-op 42 histogram)))
+    (loop for key in '(:allocated-bytes :arena-committed-bytes :arena-reserved-bytes
+                       :live-at-last-major-bytes :collections :major-collections :gc-pause-us
+                       :native-code-bytes :jit-metadata-bytes :code-bodies
+                       :worker-stack-bytes :fiber-stack-bytes :workers :fibers
+                       :old-cons-bytes :old-string-bytes :old-double-bytes
+                       :old-packed-vector-bytes :old-vector-bytes :old-closure-bytes
+                       :old-instance-bytes :old-other-bytes)
+          for i from 0 below (length v)
+          append (list key (svref v i)))))
+
+(defun %memory-diff (baseline &optional (current (%memory-snapshot :histogram
+                                                (getf baseline :old-cons-bytes))))
+  (loop for (key value) on baseline by #'cddr
+        for new = (getf current key)
+        when new append (list key (- new value))))
+
+(defun %watchdog-kick () (%event-control "kick") nil)
+(defun %flight-json (&optional (stream *trace-output*) triggered)
+  (let ((text (%event-control (if triggered "triggered" "flight"))))
+    (if stream (progn (write-line text stream) nil) text)))
+
+(defun %retaining-path (object &key (limit 250000) (from nil fromp))
+  (unless (typep limit '(integer 1 250000))
+    (error 'type-error :datum limit :expected-type '(integer 1 250000)))
+  (if fromp
+      (concatenate 'string (symbol-name from) " "
+                   (%thread-op 44 object limit (symbol-value from)))
+      (%thread-op 44 object limit)))
+
+(defun %diagnostic-report (&optional condition (restarts (when condition (compute-restarts condition))))
+  ;; Only the caller's explicit Lisp request can consult restart tests.
+  (let* ((type (and condition (type-of condition)))
+         (kind (and type (symbolp type) (symbol-name type)))
+         (names (loop for r in restarts repeat 16
+                      when (restart-name r) collect (symbol-name (restart-name r)))))
+    (%diagnostic-snapshot t kind names)))
+
+(defun %diagnostic-snapshot (json kind names)
+  ;; Return to a poll between checks so we can answer our own request,
+  ;; run other fibers and cooperate with a pending collection.
+  (unwind-protect
+       (progn
+         (%thread-op 40)
+         (loop for text = (if json (%thread-op 43 kind names) (%thread-op 41))
+               when text return text do (sleep 0.001)))
+    (%thread-op 45)))
+
+(defun %dump-threads (&optional (stream *error-output*))
+  (let ((text (%diagnostic-snapshot nil nil nil)))
+    (if stream (progn (write-string text stream) nil) text)))
+
 ;;; EGCL-THREAD lifecycle. Handles are opaque runtime identities. A status
 ;;; of zero is live, one is a normal return and two is a failed worker.
 (defstruct (%thread (:constructor %new-thread (key)) (:predicate %thread-handle-p) (:copier nil)) key)
@@ -135,7 +189,7 @@
 (defun %timeout-start (timeout)
   (unless (or (null timeout) (and (realp timeout) (not (minusp timeout))))
     (error 'type-error :datum timeout :expected-type '(or null (real 0))))
-  (and timeout (%thread-op 7)))
+  (%thread-op 7))
 
 (defun %expired (start timeout)
   (and timeout (>= (/ (- (%thread-op 7) start) 1000000) timeout)))
@@ -162,7 +216,7 @@
                (if defaultp (return (values default nil)) (error "Native thread failed")))
               ((%expired start timeout)
                (return (values nil nil)))
-              (t (%thread-wait seen)))))))
+              (t (%thread-op 25 seen thread timeout start)))))))
 
 ;;; Keep durable metadata on the Lisp heap. Ownership and wait queues
 ;;; live only for this execution, so restored locks start unlocked.
@@ -252,7 +306,7 @@
            (setf (%mutex-depth mutex) 1)
            (return t))
          (when (%expired start timeout) (return nil))
-         (%thread-op 25 word timeout))
+         (%thread-op 25 word timeout start))
     (%adjust-waiters word -1)
     ;; An interrupt can unwind the selected waiter before it retries.
     (when (and (null (car word)) (> (cdr word) 0)) (%thread-op 28 word))))
@@ -292,7 +346,7 @@
              (let* ((seen (%thread-events))
                     (status (%thread-op 11 (%expired start timeout))))
                (when status (return (eq status 1)))
-               (%thread-wait seen)))
+               (%thread-op 25 seen nil timeout start)))
         (%thread-op 11 t)
         (%grab-mutex mutex)
         (setf (%mutex-depth mutex) depth)))))

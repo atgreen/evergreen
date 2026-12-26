@@ -23,7 +23,7 @@ BuildRequires: diffutils
 BuildRequires: /usr/bin/bash
 
 %description
-Native Common Lisp compiler and REPL with ASDF and UIOP bundled.
+Native Common Lisp compiler and REPL with ASDF, UIOP and the egclctl diagnostic client.
 This build is intended for use with trusted code.
 
 %prep
@@ -44,12 +44,15 @@ export RUSTFLAGS="${RUSTFLAGS:-} -Cdebuginfo=0 -Cstrip=debuginfo"
 compiler/bootstrap/build-cold.sh --bundle --release
 
 %install
+install -Dm755 target/release/egclctl %{buildroot}%{_bindir}/egclctl
 install -Dm755 target/release/egcl %{buildroot}%{_bindir}/egcl
 install -Dm644 -t %{buildroot}%{_datadir}/common-lisp/source/egcl-embed lib/egcl-embed/egcl-embed-asdf.asd lib/egcl-embed/asdf-integration.lisp
 install -Dm644 LICENSE %{buildroot}%{_datadir}/licenses/egcl/LICENSE
 install -Dm644 LICENSE.classpath-exception %{buildroot}%{_datadir}/licenses/egcl/LICENSE.classpath-exception
 
 %check
+cmp target/release/egclctl %{buildroot}%{_bindir}/egclctl
+env PATH=/nonexistent %{buildroot}%{_bindir}/egclctl --version
 cmp target/release/egcl %{buildroot}%{_bindir}/egcl
 readelf -SW %{buildroot}%{_bindir}/egcl > sections
 if grep -E '[.](z?debug_info|z?debug_line)[[:space:]]' sections; then
@@ -60,6 +63,7 @@ echo '(list (+ 40 2) (stringp (asdf:asdf-version)))' | env PATH=/nonexistent %{b
 grep -Fx '(42 T)' result
 
 %files
+%{_bindir}/egclctl
 %{_bindir}/egcl
 %{_datadir}/common-lisp/source/egcl-embed
 %license %{_datadir}/licenses/egcl

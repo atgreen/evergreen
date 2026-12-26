@@ -748,6 +748,7 @@ impl Window {
             // slots. Leave the rest of the prefix inaccessible until used.
             let mut code = Window::reserve(protection_granule() / size_of::<AtomicUsize>())?;
             code.next = POOL_BYTES;
+            code.dump_symbols = self.dump_symbols.clone();
             self.helpers = Some(Box::new(Arena {
                 preflight: Preflight::default(),
                 live_inputs: Default::default(),

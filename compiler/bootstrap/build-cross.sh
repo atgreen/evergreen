@@ -106,8 +106,10 @@ else
 fi
 export QEMU_LD_PREFIX=$qroot
 
+bins=(--bin egcl-bootstrap)
+if [[ $os == linux ]]; then bins+=(--bin egclctl); fi
 env "CARGO_TARGET_${upper}_LINKER=$linker" RUSTFLAGS="$rustflags" \
-    cargo build --release --locked --offline --target "$triple" --bin egcl-bootstrap
+    cargo build --release --locked --offline --target "$triple" "${bins[@]}"
 bin=$root/target/$triple/release/egcl-bootstrap
 "$bin" --version >/dev/null
 
