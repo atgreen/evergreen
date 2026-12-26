@@ -801,6 +801,20 @@
         (when t-list (setf text (cdr text)))))
     t))
 
+(defun %search-simple-strings (pattern start text low high width backwards)
+  ;; LOW and HIGH are inclusive candidate starts. Only default EQL
+  ;; permits skipping candidates or changing the comparison order.
+  (let ((first (schar pattern start))
+        (index (if backwards high low))
+        (step (if backwards -1 1)))
+    (dotimes (i (1+ (- high low)))
+      (when (and (eq first (schar text index))
+                 (loop for k from 1 below width
+                       always (eq (schar pattern (+ start k))
+                                  (schar text (+ index k)))))
+        (return-from %search-simple-strings index))
+      (incf index step))))
+
 (defun %search (pattern text &key key (test #'eql supplied) (test-not nil negate)
                               (start1 0) end1 (start2 0) end2 from-end)
   (%require (not (and supplied negate)))
@@ -814,6 +828,10 @@
     (when (eq width 0) (return-from %search (if from-end end-t start2)))
     (when (typep (- width available) '(integer 1 4294967293))
       (return-from %search nil))
+    (when (and (not supplied) (not negate) (not key)
+               (simple-string-p pattern) (simple-string-p text))
+      (return-from %search
+        (%search-simple-strings pattern start1 text start2 (- end-t width) width from-end)))
     (when (listp pattern) (setf pattern (nthcdr start1 pattern)))
     (when cells (setf text (nthcdr start2 text)))
     (dotimes (offset (+ 1 (- available width)))
