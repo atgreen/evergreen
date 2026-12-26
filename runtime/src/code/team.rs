@@ -111,6 +111,7 @@ struct MutexQueue {
 
 #[derive(Default)]
 struct State {
+    symbols: diagnostics::Symbols,
     code_sizes: diagnostics::CodeSizes,
     carriers: BTreeMap<usize, Carrier>,
     event_waiters: BTreeSet<usize>,
@@ -345,11 +346,10 @@ impl Team {
     /// once it is due and no collection is in progress.
     fn park(&self, exec: &Execution, roots: Vec<usize>, frames: Vec<usize>) -> (Vec<usize>, bool) {
         let id = exec.thread_id;
-        let saved = diagnostics::saved(exec, &frames);
         let started = super::flight::active().then(Instant::now);
         let mut state = self.state.lock().unwrap();
         let record = state.threads.get_mut(&id).unwrap();
-        let wait_kind = record.wait.map(|w| {
+        let wait_kind = started.and(record.wait).map(|w| {
             if record.mutex.is_some() {
                 "mutex-wait"
             } else if w.join.is_some() {
@@ -359,12 +359,14 @@ impl Team {
             }
         });
         record.parked = roots;
-        record.dump.saved = saved;
-        if record.carrier.is_none() {
-            record.dump.parked = frames;
+        // Keep the last published fiber backtrace available even while
+        // running. The overwritten buffer is private until the next park.
+        let published = if record.carrier.is_none() {
+            &mut record.dump.parked
         } else {
-            record.frames = frames;
-        }
+            &mut record.frames
+        };
+        PARK_FRAMES.set(std::mem::replace(published, frames));
         if let Some(job) = record.native.take() {
             // In native code: counted out, roots published, no locks held.
             // A fiber stays mounted on its carrier, as Loom pins a virtual
@@ -389,11 +391,15 @@ impl Team {
                 self.wake.notify_all();
             }
             drop(state);
-            super::flight::emit("suspend", 0, None);
+            if started.is_some() {
+                super::flight::emit("suspend", 0, None);
+            }
             unsafe { stack::suspend(exec.fiber) };
-            super::flight::emit("resume", 0, started);
-            if let Some(kind) = wait_kind {
-                super::flight::emit(kind, 0, started);
+            if started.is_some() {
+                super::flight::emit("resume", 0, started);
+                if let Some(kind) = wait_kind {
+                    super::flight::emit(kind, 0, started);
+                }
             }
             return self.unpark(self.state.lock().unwrap(), id);
         }
@@ -401,6 +407,7 @@ impl Team {
         if state.stop {
             self.wake.notify_all();
         }
+        let observe = super::flight::observing();
         let wake = state.carriers.entry(id).or_default().wake.clone();
         loop {
             state = self.wake.wait_while(state, |s| s.stop).unwrap();
@@ -418,10 +425,14 @@ impl Team {
                 if let Some(next) = carrier.ready.pop_front() {
                     let stack = state.resume(next).stack.take().unwrap();
                     drop(state);
-                    super::flight::mount(id, next);
-                    super::flight::emit("dispatch", 0, None);
+                    if observe {
+                        super::flight::mount(id, next);
+                        super::flight::emit("dispatch", 0, None);
+                    }
                     unsafe { stack.resume() };
-                    super::flight::mount(id, 0);
+                    if observe {
+                        super::flight::mount(id, 0);
+                    }
                     state = self.state.lock().unwrap();
                     // A joiner can consume the result before the final
                     // switch back. Only this carrier can retire the stack.
@@ -546,6 +557,7 @@ impl Team {
 
 pub(super) unsafe fn enter(
     session: &mut Team,
+    symbols: &diagnostics::Symbols,
     exec: &mut Execution,
     callable: usize,
     count: usize,
@@ -564,6 +576,7 @@ pub(super) unsafe fn enter(
         exec.scope = std::ptr::from_ref(scope).cast();
         {
             let mut state = team.state.lock().unwrap();
+            state.symbols = symbols.clone();
             state.code_sizes = Default::default();
             let main = state.threads.entry(0).or_insert_with(|| Record {
                 name: exec.nil,
@@ -685,6 +698,13 @@ pub(super) unsafe fn schedule(exec: &mut Execution, fp: usize, pc: usize) -> usi
     unsafe { schedule_busy(exec, fp, pc, team) }
 }
 
+// One spare PC buffer per native thread, shared by all its fibers.
+// Return the displaced vector before switching stacks. No TLS borrow
+// survives the switch, and no reader can still see the spare.
+thread_local! {
+    static PARK_FRAMES: std::cell::Cell<Vec<usize>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
 #[inline(never)]
 unsafe extern "C" fn schedule_busy(
     exec: &mut Execution,
@@ -709,8 +729,8 @@ unsafe extern "C" fn schedule_busy(
         let pending = state
             .threads
             .get(&exec.thread_id)
-            .is_some_and(|r| !r.interrupts.is_empty() || r.dump.pending())
-            || exec.sample.load(Ordering::Acquire) != 0;
+            .is_some_and(|r| !r.interrupts.is_empty())
+            || exec.stack_request.pending();
         exec.poll = Some(super::poll);
         exec.poll_requested = pending;
     }
@@ -729,7 +749,8 @@ unsafe extern "C" fn schedule_busy(
     exec.yield_now = false;
     // Walk this stack without holding up the other carriers. Publish
     // the validated PCs with the roots when the execution parks.
-    let mut frames = Vec::new();
+    let mut frames = PARK_FRAMES.take();
+    frames.clear();
     let homes = {
         let ctx = unsafe { &*exec.context.cast::<PollContext>() };
         let registry = ctx
@@ -1177,9 +1198,7 @@ pub(super) unsafe fn request_samples(
         let target = record.exec as *mut Execution;
         // A thread that has not answered keeps its earlier request; arm
         // its poll again in case a scheduler cleared it meanwhile.
-        let fresh = unsafe { &(*target).sample }
-            .compare_exchange(0, tick, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok();
+        let fresh = unsafe { &(*target).stack_request }.sample(tick);
         #[cfg(unix)]
         if let (true, Some(signal), true) = (fresh, signal, record.pthread != 0) {
             // SAFETY: the record's thread runs Lisp and cannot exit
@@ -1489,7 +1508,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 // A new stack has no suspended segments.
                 boundary: std::ptr::null(),
                 interrupted: AtomicBool::new(false),
-                sample: std::sync::atomic::AtomicUsize::new(0),
+                stack_request: Default::default(),
                 foreign_errno: 0,
                 ..*exec
             });

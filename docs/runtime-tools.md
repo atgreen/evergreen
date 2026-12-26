@@ -591,6 +591,10 @@ partial report. A process with multiple windows reports the first active
 team and process-wide counters.
 
 An application can also call (egcl-ext:diagnostic-report) for JSON.
+The process-wide event counters run only when live diagnostics or flight
+recording is enabled at startup. Otherwise the report sets
+`counters_enabled` to false and returns zeroes for these counters.
+On-demand stacks, wait chains and heap snapshots remain available.
 Passing a condition adds its type and relevant restart names. This
 explicit Lisp call can run restart tests via COMPUTE-RESTARTS. Pass a
 second argument with an already computed restart list or NIL to avoid

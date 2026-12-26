@@ -230,8 +230,7 @@ pub(super) fn body_at<'a>(ctx: &'a PollContext<'_>, pc: usize) -> Option<(usize,
 /// Answer a sample request at the poll at (FP, PC): walk this thread's
 /// Lisp frames and record them. Allocates nothing; drops the sample when
 /// a reserved table is full.
-pub(super) unsafe fn take(exec: &mut Execution, fp: usize, pc: usize) {
-    let tick = exec.sample.swap(0, Ordering::AcqRel);
+pub(super) unsafe fn take(exec: &mut Execution, fp: usize, pc: usize, tick: usize) {
     let signalled = SIGNALLED.try_with(|s| s.replace((0, 0))).unwrap_or((0, 0));
     if tick == 0 || !ACTIVE.load(Ordering::Acquire) {
         return;

@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 
 def run(program, **settings):
     env = {k:v for k,v in os.environ.items() if not k.startswith("EGCL_")}
@@ -35,8 +36,27 @@ kinds = {e["kind"] for e in events}
 assert {"start", "dispatch", "resume", "gc-moved", "safepoint"} <= kinds, kinds
 assert any(e["thread"] and e["fiber"] for e in events)
 assert any(e["kind"] == "carrier-pin" and e["duration_us"] > 10000 for e in events), kinds
-(disabled,), _ = run("(egcl-ext:flight-json t)")
-assert disabled["trigger"] == "disabled"
+# The same process can still request a stack report when continuous
+# diagnostics are off. No event should update a process-wide counter.
+probe = """(progn
+    (egcl-fiber:finish-fibers
+      (egcl-fiber:start-fibers
+        (list (egcl-fiber:make-fiber (lambda () (egcl-fiber:fiber-yield))))
+        :carrier-count 1))
+    (egcl-ext:gc :full t)
+    (egcl-ext:flight-json t)
+    (write-line (egcl-ext:diagnostic-report)))"""
+(disabled, report), _ = run(probe)
+assert disabled["trigger"] == "disabled" and not disabled["events"]
+assert not report["counters_enabled"] and not any(report["counters"].values()), report
+assert report["executions"], report
+for settings in ({"EGCL_FLIGHT": "1"}, {"EGCL_DIAGNOSTICS": "1"}):
+    if "EGCL_DIAGNOSTICS" in settings and not sys.platform.startswith("linux"):
+        continue
+    (recording, report), _ = run(probe, **settings)
+    assert report["counters_enabled"], report
+    assert report["counters"]["dispatches"] >= 2 and report["counters"]["collections"], report
+    assert bool(recording["events"]) == ("EGCL_FLIGHT" in settings), recording
 (watch,), output = run("""(progn (egcl-ext:watchdog-kick) (sleep 0.8)
                           (egcl-ext:flight-json t t))""",
                       EGCL_WATCHDOG_MS="100", EGCL_COOLDOWN_MS="200",

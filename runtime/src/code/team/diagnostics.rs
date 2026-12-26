@@ -5,6 +5,7 @@
 //! execution can publish its own stack at a mapped poll. Only owned Rust
 //! data crosses to the reporter, never Lisp objects or borrowed code.
 pub(in crate::code) mod report;
+use super::super::{Body, Window};
 use super::*;
 use std::fmt::Write;
 use std::sync::{OnceLock, Weak};
@@ -14,7 +15,6 @@ pub(super) const DEPTH: usize = 16;
 const FIBERS: usize = 8;
 const DEADLINE: Duration = Duration::from_millis(150);
 static ENABLED: AtomicBool = AtomicBool::new(false);
-static ACTIVE: AtomicUsize = AtomicUsize::new(0);
 static TEAMS: Mutex<Vec<Weak<Mutex<State>>>> = Mutex::new(Vec::new());
 
 pub(super) fn register(team: &Arc<Mutex<State>>) {
@@ -34,7 +34,8 @@ fn label(text: &str) -> String {
         .collect()
 }
 
-pub(super) struct Frame {
+#[derive(Clone)]
+struct Frame {
     name: String,
     tier: u8,
     definition: u32,
@@ -45,7 +46,6 @@ type Reply = OnceLock<Stack>;
 #[derive(Default)]
 pub(super) struct Slot {
     name: Option<Arc<str>>,
-    pub(super) saved: Option<Stack>,
     pub(super) parked: Vec<usize>,
     reply: Weak<Reply>,
     request: Option<Box<Snapshot>>,
@@ -75,44 +75,86 @@ impl Slot {
             ..Self::default()
         }
     }
+}
 
-    pub(super) fn pending(&self) -> bool {
-        self.reply.strong_count() != 0
+impl Frame {
+    fn from_body(body: &Body) -> Self {
+        Self {
+            name: label(body.name.as_deref().unwrap_or("<lambda>")),
+            tier: if body.specialized || body.precompiled_t2 {
+                2
+            } else {
+                1
+            },
+            definition: body.metadata.definition,
+        }
     }
 }
 
 fn symbolize(ctx: &PollContext<'_>, pcs: &[usize]) -> Stack {
-    let mut out = Vec::new();
-    for &pc in pcs.iter().take(DEPTH) {
-        if let Some((_, body)) = super::super::sampler::body_at(ctx, pc) {
-            let tier = if body.specialized || body.precompiled_t2 {
-                2
-            } else {
-                1
-            };
-            let name = label(body.name.as_deref().unwrap_or("<lambda>"));
-            out.push(Frame {
-                name,
-                tier,
-                definition: body.metadata.definition,
-            });
+    pcs.iter()
+        .take(DEPTH)
+        .filter_map(|&pc| super::super::sampler::body_at(ctx, pc))
+        .map(|(_, body)| Frame::from_body(body))
+        .collect()
+}
+
+// Code allocations are append-only within a window, including revoked
+// versions. Index by address, never by the reusable definition ID. A dump
+// may outlive the window, so retain only owned labels and scalar bounds.
+// No reporter reads a PollContext, executable memory or moving Lisp data.
+type Ranges = BTreeMap<usize, (usize, Frame)>;
+
+#[derive(Clone, Default)]
+pub(in crate::code) struct Symbols(Option<Arc<Mutex<Ranges>>>);
+
+impl Symbols {
+    pub(in crate::code) fn publish(&self, base: usize, body: &Body) {
+        if let Some(index) = &self.0 {
+            index
+                .lock()
+                .unwrap()
+                .insert(base + body.start, (body.len, Frame::from_body(body)));
         }
     }
-    out.into()
-}
 
-// Pay for resolving parked PCs eagerly only if a native reporter can
-// request them while *all* Lisp threads are blocked.
-pub(super) fn saved(exec: &Execution, pcs: &[usize]) -> Option<Stack> {
-    if !ENABLED.load(Ordering::Relaxed) || pcs.is_empty() {
-        return None;
+    fn resolve(&self, pcs: &[usize]) -> Option<Stack> {
+        let ranges = self.0.as_ref()?.lock().unwrap();
+        Some(
+            pcs.iter()
+                .filter_map(|&pc| {
+                    let (&start, (len, frame)) = ranges.range(..=pc).next_back()?;
+                    // Return PCs can point one byte beyond the last instruction.
+                    (pc - start <= *len).then(|| frame.clone())
+                })
+                .collect(),
+        )
     }
-    let ctx = unsafe { exec.context.cast::<PollContext>().as_ref() }?;
-    Some(symbolize(ctx, pcs))
 }
 
-pub(in crate::code) fn requested() -> bool {
-    ACTIVE.load(Ordering::Acquire) != 0
+impl Window {
+    // Build once, when a native reporter is enabled. Helpers and live
+    // promotions add new ranges before publishing their callables.
+    pub(in crate::code) fn prepare_dump_symbols(&mut self) {
+        if self.dump_symbols.0.is_some() || !ENABLED.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut ranges = Ranges::new();
+        let mut add = |window: &Window| {
+            let base = window.base.as_ptr().addr();
+            for body in &window.bodies {
+                ranges.insert(base + body.start, (body.len, Frame::from_body(body)));
+            }
+        };
+        add(self);
+        if let Some(arena) = &self.helpers {
+            add(&arena.code);
+        }
+        self.dump_symbols = Symbols(Some(Arc::new(Mutex::new(ranges))));
+        if let Some(arena) = &mut self.helpers {
+            arena.code.dump_symbols = self.dump_symbols.clone();
+        }
+    }
 }
 
 pub(in crate::code) unsafe fn answer(exec: &Execution, fp: usize, pc: usize) {
@@ -186,20 +228,23 @@ struct Row {
     name: Option<Arc<str>>,
     state: ThreadState,
     wait: &'static str,
-    saved: Option<Stack>,
     pcs: Vec<usize>,
     current: Option<Arc<Reply>>,
 }
 
 impl Row {
-    fn stack(&self, ctx: Option<&PollContext<'_>>) -> (&'static str, Option<Stack>) {
+    fn stack(
+        &self,
+        ctx: Option<&PollContext<'_>>,
+        symbols: &Symbols,
+    ) -> (&'static str, Option<Stack>) {
         if let Some(reply) = &self.current {
             ("current", reply.get().cloned())
         } else {
             (
                 "saved",
-                self.saved
-                    .clone()
+                symbols
+                    .resolve(&self.pcs)
                     .or_else(|| ctx.map(|ctx| symbolize(ctx, &self.pcs))),
             )
         }
@@ -207,6 +252,7 @@ impl Row {
 }
 
 struct Snapshot {
+    symbols: Symbols,
     scheduler: [usize; 4],
     deadline: Instant,
     rows: Vec<Row>,
@@ -215,16 +261,10 @@ struct Snapshot {
     groups: BTreeMap<(usize, &'static str), usize>,
 }
 
-impl Drop for Snapshot {
-    fn drop(&mut self) {
-        ACTIVE.fetch_sub(1, Ordering::Release);
-    }
-}
-
 impl Snapshot {
     fn begin(state: &mut State, deadline: Instant) -> Self {
-        ACTIVE.fetch_add(1, Ordering::Release);
         let mut snapshot = Self {
+            symbols: state.symbols.clone(),
             deadline,
             rows: Vec::new(),
             scheduler: [
@@ -300,7 +340,6 @@ impl Snapshot {
                 name: r.dump.name.clone(),
                 state: r.state,
                 wait,
-                saved: None,
                 pcs: Vec::new(),
                 current: None,
             };
@@ -309,22 +348,22 @@ impl Snapshot {
                 r.dump.reply = Arc::downgrade(&reply);
                 row.current = Some(reply);
                 // As in State::arm_others, the state lock pins EXEC until
-                // both stores complete. Never follow it after unlocking.
+                // the request is armed. Never follow it after unlocking.
                 let target = r.exec as *mut Execution;
                 unsafe {
+                    (*target).stack_request.dump();
                     std::ptr::write_volatile(&raw mut (*target).poll, Some(super::super::poll));
                     std::ptr::write_volatile(&raw mut (*target).poll_requested, true);
                 }
             } else if matches!(r.state, ThreadState::Native | ThreadState::Parked) {
-                row.saved = r.dump.saved.clone();
-                if row.saved.is_none() {
-                    let frames = if r.carrier.is_some() {
-                        &r.frames
-                    } else {
-                        &r.dump.parked
-                    };
-                    row.pcs.extend(frames.iter().take(DEPTH));
-                }
+                // Resumption takes this same lock. Detach only the PCs
+                // we will report, then resolve them after releasing it.
+                let frames = if r.carrier.is_some() {
+                    &r.frames
+                } else {
+                    &r.dump.parked
+                };
+                row.pcs.extend(frames.iter().take(DEPTH));
             }
             snapshot.rows.push(row);
         }
@@ -441,7 +480,7 @@ impl Snapshot {
             if let Some(carrier) = row.carrier {
                 let _ = write!(out, " carrier=#{}", carrier >> 1);
             }
-            let (source, frames) = row.stack(ctx);
+            let (source, frames) = row.stack(ctx, &self.symbols);
             if let Some(stack) = frames.filter(|s| !s.is_empty()) {
                 let _ = writeln!(out, " {source}");
                 for f in stack.iter() {
@@ -788,4 +827,56 @@ pub(super) fn retention(team: &Team, exec: &mut Execution, args: &[usize]) -> us
         }
     };
     super::super::allocation_result(exec, heap.string(&result), heap.objects.due())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parked_pcs_survive_resumption_and_window_teardown() {
+        let mut state = State::default();
+        let record = Record {
+            state: ThreadState::Parked,
+            carrier: Some(0),
+            frames: vec![0x108, 0x110, 0x111],
+            ..Record::default()
+        };
+        state.threads.insert(2, record);
+        let mut ranges = Ranges::new();
+        ranges.insert(
+            0x100,
+            (
+                16,
+                Frame {
+                    name: "old".into(),
+                    definition: 7,
+                    tier: 1,
+                },
+            ),
+        );
+        // A new version of the same definition at a different address.
+        ranges.insert(
+            0x200,
+            (
+                16,
+                Frame {
+                    name: "new".into(),
+                    definition: 7,
+                    tier: 2,
+                },
+            ),
+        );
+        state.symbols = Symbols(Some(Arc::new(Mutex::new(ranges))));
+
+        let snapshot = Snapshot::begin(&mut state, Instant::now());
+        state.resume(2).frames = vec![0x208];
+        drop(state);
+        let text = snapshot.render(None, false);
+        assert_eq!(text.matches("[T1] old").count(), 2, "{text}");
+        assert!(!text.contains("[T2]"));
+        let redacted = snapshot.render(None, true);
+        assert_eq!(redacted.matches("[T1] definition #7").count(), 2);
+        assert!(!redacted.contains("old"));
+    }
 }

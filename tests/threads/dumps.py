@@ -2,7 +2,9 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Signal only our own, core-disabled subprocesses."""
+import json
 import os
+import sys
 import resource
 import select
 import signal
@@ -68,7 +70,65 @@ def check(text):
     assert b"0x" not in text
 
 
+def parked_version():
+    # The live reporter has no Lisp context. Keep the old definition
+    # suspended through rebinding and GC, then let the same fiber resume.
+    program = """(progn
+(defun parked-probe (lock)
+  (egcl-thread:with-mutex (lock) (egcl-fiber:fiber-yield) :resumed))
+(let ((gate (egcl-thread:make-mutex)) group)
+  (egcl-thread:with-mutex (gate)
+    (setf group
+          (egcl-fiber:start-fibers
+            (list (egcl-fiber:make-fiber
+                    (lambda () (parked-probe gate)) :name "probe fiber"))
+            :carrier-count 1))
+    (loop repeat 100
+          when (search "wait=mutex" (egcl-ext:dump-threads nil)) return t
+          do (sleep 0.005)
+          finally (error "Probe did not park"))
+    (setf (symbol-function 'parked-probe) (lambda (lock) (declare (ignore lock)) :new))
+    (egcl-ext:gc :full t)
+    (egcl-ext:watchdog-kick)
+    (write-line "READY") (finish-output)
+    (read-char))
+  (format t "RESULT ~S ~S~%" (egcl-fiber:finish-fibers group) (parked-probe gate)))
+)"""
+    env = dict(os.environ, EGCL_WATCHDOG_MS="300", EGCL_COOLDOWN_MS="1")
+    if sys.platform.startswith("linux"):
+        env["EGCL_DIAGNOSTICS"] = "1"
+    args = [egcl, "--no-init", "--eval", program, "--eval", "(egcl-ext:exit)"]
+    with subprocess.Popen(args, env=env, stdin=-1, stdout=-1, stderr=-1) as child:
+        try:
+            assert select.select([child.stdout], [], [], 12)[0]
+            assert child.stdout.readline().strip() == b"READY"
+            if sys.platform.startswith("linux"):
+                ctl = os.environ.get("EGCLCTL", os.path.join(os.path.dirname(egcl), "egclctl"))
+                report = subprocess.check_output([ctl, str(child.pid)], timeout=4)
+                assert b"probe fiber" not in report and b"PARKED-PROBE" not in report
+                [fiber] = [row for row in json.loads(report)["executions"] if "carrier" in row]
+                assert fiber["wait"] == "mutex" and fiber["source"] == "saved", fiber
+                assert fiber["frames"], fiber
+            # Read while the worker is still blocked, so even a successful
+            # stack walk after the gate opens cannot make this test pass.
+            dump = b""
+            deadline = time.monotonic() + 5
+            while b"PARKED-PROBE" not in dump:
+                remaining = deadline - time.monotonic()
+                assert remaining > 0 and select.select([child.stderr], [], [], remaining)[0], dump
+                chunk = os.read(child.stderr.fileno(), 8192)
+                assert chunk, dump
+                dump += chunk
+            assert b"EGCL watchdog expired" in dump and b"probe fiber Parked wait=mutex" in dump, dump
+            out, err = child.communicate(b"x\n", timeout=8)
+            assert child.returncode == 0 and b"RESULT (:RESUMED) :NEW" in out, (out, err)
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
 if __name__ == "__main__":
+    parked_version()
     check(run("(read-char)"))
     check(run("(write-string (egcl-ext:dump-threads nil))", enabled=False, burst=0))
     check(run("(egcl-ext:gc :full t)", burst=12))

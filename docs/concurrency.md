@@ -610,6 +610,14 @@ fibers alongside counts by carrier and state. IDs identify executions
 within this runtime session. Names are creation names. Avoid putting
 secrets in thread, fiber or function names.
 
+Parking saves raw return addresses. A dump copies those addresses while
+holding the same lock the scheduler uses to resume the execution, then
+looks up the frames after releasing it. With a native reporter enabled,
+each code window indexes its code ranges and keeps names, definition IDs
+and tiers for the lifetime of any outstanding dump. A suspended call can
+therefore report its original code version even after redefinition or GC.
+No Lisp worker has to resume to identify the parked frames.
+
 A busy team can yield a partial report. Bursts can coalesce and reports
 can be dropped if the output pipe fills. The signal handler only writes
 a byte to a nonblocking socket. A separate writer handles backpressure

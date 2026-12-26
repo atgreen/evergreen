@@ -9,12 +9,14 @@ use std::{
     fmt::Write,
     sync::{
         Mutex, OnceLock,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
 
 const CAP: usize = 4096;
+// Fixed at startup. A live client needs counters without recording.
+static OBSERVE: AtomicBool = AtomicBool::new(false);
 static RECORDER: OnceLock<Recorder> = OnceLock::new();
 thread_local! { static IDS: Cell<(usize,usize)> = const { Cell::new((0,0)) }; }
 
@@ -89,6 +91,15 @@ fn setting(key: &str) -> Option<Duration> {
         .then(|| Duration::from_millis(ms))
 }
 
+pub(super) fn enable_counters() {
+    OBSERVE.store(true, Ordering::Release);
+}
+
+#[inline]
+pub(super) fn observing() -> bool {
+    OBSERVE.load(Ordering::Relaxed)
+}
+
 pub(super) fn configure() -> Option<Duration> {
     let watchdog = setting("EGCL_WATCHDOG_MS");
     let threshold = setting("EGCL_SLOW_MS");
@@ -121,6 +132,7 @@ pub(super) fn configure() -> Option<Duration> {
             fired: false,
         }),
     });
+    enable_counters();
     watchdog
 }
 
@@ -144,7 +156,14 @@ impl Recorder {
     }
 }
 
+#[inline]
 pub(super) fn emit(kind: &'static str, value: usize, start: Option<Instant>) {
+    if observing() {
+        record(kind, value, start);
+    }
+}
+
+fn record(kind: &'static str, value: usize, start: Option<Instant>) {
     super::team::diagnostics::report::count(kind);
     let Some(rec) = RECORDER.get() else { return };
     let Ok(mut s) = rec.state.try_lock() else {

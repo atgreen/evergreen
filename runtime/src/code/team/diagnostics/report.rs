@@ -32,9 +32,10 @@ pub(super) fn json(
     restarts: &[String],
 ) -> String {
     let mut s = format!(
-        "{{\"version\":1,\"pid\":{},\"uptime_us\":{},\"counters\":{{\"starts\":{},\"dispatches\":{},\"collections\":{},\"promotions\":{}}}",
+        "{{\"version\":1,\"pid\":{},\"uptime_us\":{},\"counters_enabled\":{},\"counters\":{{\"starts\":{},\"dispatches\":{},\"collections\":{},\"promotions\":{}}}",
         std::process::id(),
         micros(),
+        crate::code::flight::observing(),
         STARTS.load(Ordering::Relaxed),
         DISPATCHES.load(Ordering::Relaxed),
         COLLECTIONS.load(Ordering::Relaxed),
@@ -116,7 +117,7 @@ pub(super) fn json(
                 let _ = write!(s, ",\"target\":{}", target >> 1);
             }
         }
-        let (source, stack) = row.stack(ctx);
+        let (source, stack) = row.stack(ctx, &snapshot.symbols);
         let _ = write!(s, ",\"source\":\"{}\",\"frames\":[", source);
         if let Some(stack) = stack {
             for (i, f) in stack.iter().enumerate() {
@@ -231,6 +232,7 @@ pub(super) fn start() -> std::io::Result<()> {
     }
     let uid = unsafe { libc::geteuid() };
     let listener = UnixListener::bind_addr(&wire::address(uid, std::process::id())?)?;
+    crate::code::flight::enable_counters();
     ENABLED.store(true, Ordering::Release);
     thread::Builder::new()
         .name("egcl-report".into())
