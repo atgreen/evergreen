@@ -7,6 +7,11 @@
   `FORCE_COLOR` turns it on elsewhere, and `egcl-ext:*repl-color*` sets
   it from Lisp. Only the 16 standard colours are used, so a light or
   dark terminal theme decides how they look.
+- Native AArch64 T2 code is smaller. Arithmetic writes its result
+  directly instead of copying an input first, and `+`, `-` and
+  `LOGAND` with a suitable constant use AArch64 immediate operands
+  instead of loading the constant into a register.
+  ([#1834](https://github.com/atgreen/evergreen/pull/1834))
 
 ## 0.2.0 (2026-12-25)
 
