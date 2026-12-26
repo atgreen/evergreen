@@ -1,0 +1,23 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+;;; The readers AMOP 5.5 makes generic take methods (eg2-cdga), and a
+;;; metaclass's own slots are listed and readable (eg2-8hyo). Compared
+;;; with SB-MOP; its metaclass slot names differ from EGCL's, so the
+;;; checks look at values, not names.
+#+sbcl (progn (defpackage :egcl-mop (:use) (:import-from :sb-mop #:validate-superclass #:direct-slot-definition-class #:effective-slot-definition-class #:standard-direct-slot-definition #:standard-effective-slot-definition #:class-direct-slots #:class-slots #:slot-definition-name #:finalize-inheritance #:compute-class-precedence-list #:class-prototype #:class-default-initargs #:class-direct-default-initargs #:slot-definition-initfunction #:slot-definition-location) (:export #:validate-superclass #:direct-slot-definition-class #:effective-slot-definition-class #:standard-direct-slot-definition #:standard-effective-slot-definition #:class-direct-slots #:class-slots #:slot-definition-name #:finalize-inheritance #:compute-class-precedence-list #:class-prototype #:class-default-initargs #:class-direct-default-initargs #:slot-definition-initfunction #:slot-definition-location)) t)
+#-sbcl t
+(progn (defclass mr-class (standard-class) ((note :initform :none :accessor mr-note))) t)
+(progn (defmethod egcl-mop:validate-superclass ((c mr-class) (s standard-class)) t) t)
+(progn (defclass mr-direct (egcl-mop:standard-direct-slot-definition) ()) (defclass mr-effective (egcl-mop:standard-effective-slot-definition) ()) t)
+(progn (defmethod egcl-mop:direct-slot-definition-class ((c mr-class) &rest initargs) (declare (ignore initargs)) (find-class 'mr-direct)) (defmethod egcl-mop:effective-slot-definition-class ((c mr-class) &rest initargs) (declare (ignore initargs)) (find-class 'mr-effective)) t)
+(progn (defclass mr-base () ()) (defclass mr-thing (mr-base) ((w :initform (+ 1 2) :initarg :w)) (:metaclass mr-class) (:default-initargs :w 5)) (egcl-mop:finalize-inheritance (find-class 'mr-thing)) (slot-value (make-instance 'mr-thing) 'w))
+(defvar *mr-seen* nil)
+(progn (defmethod egcl-mop:compute-class-precedence-list :before ((c mr-class)) (pushnew :cpl *mr-seen*)) (defmethod egcl-mop:class-prototype :before ((c mr-class)) (pushnew :prototype *mr-seen*)) (defmethod egcl-mop:class-default-initargs :before ((c mr-class)) (pushnew :defaults *mr-seen*)) (defmethod egcl-mop:class-direct-default-initargs :before ((c mr-class)) (pushnew :direct-defaults *mr-seen*)) t)
+(progn (defmethod egcl-mop:slot-definition-initfunction :around ((s mr-direct)) (let ((f (call-next-method))) (and f (lambda () (list :wrapped (funcall f)))))) (defmethod egcl-mop:slot-definition-location :around ((s mr-effective)) (pushnew :location *mr-seen*) (call-next-method)) t)
+(let ((c (find-class 'mr-thing))) (setf *mr-seen* nil) (list (remove-if-not (lambda (n) (member n '(mr-thing mr-base standard-object t))) (mapcar #'class-name (egcl-mop:compute-class-precedence-list c))) (class-name (class-of (egcl-mop:class-prototype c))) (mapcar #'first (egcl-mop:class-default-initargs c)) (mapcar #'first (egcl-mop:class-direct-default-initargs c)) (funcall (egcl-mop:slot-definition-initfunction (first (egcl-mop:class-direct-slots c)))) (integerp (egcl-mop:slot-definition-location (first (egcl-mop:class-slots c)))) (sort (copy-list *mr-seen*) #'string<)))
+(progn (defmethod egcl-mop:class-prototype ((c symbol)) (egcl-mop:class-prototype (find-class c))) (class-name (class-of (egcl-mop:class-prototype 'mr-thing))))
+(let ((slots (egcl-mop:class-slots (find-class 'standard-class)))) (list (not (null slots)) (every (lambda (s) (typep s 'egcl-mop:standard-effective-slot-definition)) slots)))
+(let ((c (find-class 'mr-thing))) (list (and (some (lambda (s) (and (slot-exists-p c (egcl-mop:slot-definition-name s)) (slot-boundp c (egcl-mop:slot-definition-name s)) (eq 'mr-thing (slot-value c (egcl-mop:slot-definition-name s))))) (egcl-mop:class-slots (class-of c))) t) (mr-note c) (and (find 'note (egcl-mop:class-slots (class-of c)) :key #'egcl-mop:slot-definition-name) t)))
+(let ((c (find-class 'standard-class))) (and (some (lambda (s) (eq 'standard-class (slot-value c (egcl-mop:slot-definition-name s)))) (egcl-mop:class-slots (class-of c))) t))
+(list (progn (egcl-mop:finalize-inheritance (find-class 'mr-base)) (null (egcl-mop:class-slots (find-class 'mr-base)))) (slot-exists-p (find-class 'mr-base) 'no-such-slot))
+(handler-case (slot-value (find-class 'standard-class) 'no-such-slot) (error () :missing))

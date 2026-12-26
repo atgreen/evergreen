@@ -72,3 +72,30 @@
 (defgeneric egcl-mop:compute-default-initargs (class))
 (defmethod egcl-mop:compute-default-initargs ((class standard-class))
   (egcl-mop::standard-compute-default-initargs class))
+
+;;; Readers AMOP 5.5 makes generic, so a metaclass or slot-definition
+;;; class can specialize them. Their standard methods are the MOP
+;;; library's.
+(defgeneric egcl-mop:compute-class-precedence-list (class))
+(defmethod egcl-mop:compute-class-precedence-list ((class class))
+  (egcl-mop::standard-compute-class-precedence-list class))
+
+(defgeneric egcl-mop:class-prototype (class))
+(defmethod egcl-mop:class-prototype ((class class))
+  (egcl-mop::standard-class-prototype class))
+
+(defgeneric egcl-mop:class-default-initargs (class))
+(defmethod egcl-mop:class-default-initargs ((class class))
+  (egcl-mop::standard-class-default-initargs class))
+
+(defgeneric egcl-mop:class-direct-default-initargs (class))
+(defmethod egcl-mop:class-direct-default-initargs ((class class))
+  (egcl-mop::standard-class-direct-default-initargs class))
+
+(defgeneric egcl-mop:slot-definition-initfunction (slot))
+(defmethod egcl-mop:slot-definition-initfunction ((slot egcl-mop:slot-definition))
+  (egcl-mop::standard-slot-definition-initfunction slot))
+
+(defgeneric egcl-mop:slot-definition-location (slot))
+(defmethod egcl-mop:slot-definition-location ((slot egcl-mop:slot-definition))
+  (egcl-mop::standard-slot-definition-location slot))

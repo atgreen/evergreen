@@ -36,6 +36,23 @@
   stopped misc-extensions' `GMAP`, and so fset, from loading (GitHub
   #1832). Loading the source was not affected.
 
+- `CLASS-SLOTS` of a metaclass such as `STANDARD-CLASS` now lists the
+  metaclass's own slots, and `SLOT-VALUE` on a class reads them, as in
+  SBCL. Before, it returned `NIL`, so an inspector showed nothing for a
+  class object. There is one slot for each AMOP class reader (name,
+  superclasses, subclasses, precedence list, slots, default initargs,
+  finalized-p and documentation), computed from the class. They cannot
+  be written with `SLOT-VALUE`. A user metaclass's own slots follow them.
+  `SLOT-VALUE` of a missing slot on a class now calls `SLOT-MISSING`, as
+  for other objects, instead of signalling a `TYPE-ERROR`.
+
+- `COMPUTE-CLASS-PRECEDENCE-LIST`, `CLASS-PROTOTYPE`,
+  `CLASS-DEFAULT-INITARGS`, `CLASS-DIRECT-DEFAULT-INITARGS`,
+  `SLOT-DEFINITION-INITFUNCTION` and `SLOT-DEFINITION-LOCATION` in
+  `EGCL-MOP` are now generic functions, as AMOP makes them, so a library
+  can define methods on them. Before, `DEFMETHOD` on one signalled an
+  error.
+
 - The REPL colours its prompt, warnings, errors and debugger on a
   terminal. `NO_COLOR`, `--no-color` and `TERM=dumb` turn colour off,
   `FORCE_COLOR` turns it on elsewhere, and `egcl-ext:*repl-color*` sets
