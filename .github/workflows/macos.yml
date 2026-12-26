@@ -28,6 +28,12 @@ jobs:
         with:
           persist-credentials: false
 
+      # Diagnostic for eg2-vfq3.6: lateness of 10 ms timed waits.
+      - name: Timer probe
+        run: |
+          clang -O1 -o timer-probe tests/macos/timer-probe.c
+          ./timer-probe
+
       # The build scripts need bash 4 or later; macOS ships 3.2. The test
       # scripts use GNU timeout, so put coreutils' unprefixed tools first.
       - name: Install SBCL, bash and GNU coreutils
