@@ -105,11 +105,11 @@ CHECKS = r"""
 
 ;; OS failures carry their errno.
 ;; Winsock numbers its errors from 10000.
-(check (errno-of (lambda () (egcl::%socket-listen "127.0.0.1" *port* 5 nil))) #+windows 10048 #-windows 98)
+(check (errno-of (lambda () (egcl::%socket-listen "127.0.0.1" *port* 5 nil))) #+windows 10048 #+darwin 48 #-(or windows darwin) 98)
 (egcl::%socket-close *listener*)
 (check (egcl::%socket-local-port *listener*) nil)
 (check (egcl::%socket-listener-local-name *listener*) nil)
-(check (errno-of (lambda () (egcl::%socket-connect "127.0.0.1" *port*))) #+windows 10061 #-windows 111)
+(check (errno-of (lambda () (egcl::%socket-connect "127.0.0.1" *port*))) #+windows 10061 #+darwin 61 #-(or windows darwin) 111)
 (check (errno-of (lambda () (egcl::%socket-accept *listener*))) #+windows 10009 #-windows 9)
 (check (let ((e (handler-case (egcl::%socket-connect "127.0.0.1" *port*) (error (e) e))))
          (list (typep e 'file-error) (and (search "refused" (princ-to-string e)) t)))

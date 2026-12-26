@@ -7,6 +7,7 @@ use std::ops::{Deref, DerefMut};
 #[cfg(any(
     target_os = "linux",
     target_os = "android",
+    all(target_os = "macos", target_arch = "aarch64"),
     all(windows, target_arch = "x86_64")
 ))]
 use std::sync::Arc;
@@ -24,6 +25,7 @@ enum Backing<T> {
     #[cfg(any(
         target_os = "linux",
         target_os = "android",
+        all(target_os = "macos", target_arch = "aarch64"),
         all(windows, target_arch = "x86_64")
     ))]
     Mapped {
@@ -63,6 +65,7 @@ impl<T> Deref for Storage<T> {
             #[cfg(any(
                 target_os = "linux",
                 target_os = "android",
+                all(target_os = "macos", target_arch = "aarch64"),
                 all(windows, target_arch = "x86_64")
             ))]
             Backing::Mapped {
@@ -83,6 +86,7 @@ impl<T> DerefMut for Storage<T> {
             #[cfg(any(
                 target_os = "linux",
                 target_os = "android",
+                all(target_os = "macos", target_arch = "aarch64"),
                 all(windows, target_arch = "x86_64")
             ))]
             Backing::Mapped {
@@ -99,6 +103,7 @@ impl<T> DerefMut for Storage<T> {
 #[cfg(any(
     target_os = "linux",
     target_os = "android",
+    all(target_os = "macos", target_arch = "aarch64"),
     all(windows, target_arch = "x86_64")
 ))]
 pub(crate) struct Mapping {
@@ -109,6 +114,7 @@ pub(crate) struct Mapping {
 #[cfg(any(
     target_os = "linux",
     target_os = "android",
+    all(target_os = "macos", target_arch = "aarch64"),
     all(windows, target_arch = "x86_64")
 ))]
 impl Mapping {
@@ -127,7 +133,7 @@ impl Mapping {
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     pub(super) fn region(len: usize) -> Option<Arc<Self>> {
         // MAP_PRIVATE | MAP_ANONYMOUS, read/write, never executable.
-        Self::map_fd(-1, len, 3, 0x22).ok()
+        Self::map_fd(-1, len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON).ok()
     }
 
     #[cfg(unix)]
@@ -228,6 +234,7 @@ impl Mapping {
 #[cfg(any(
     target_os = "linux",
     target_os = "android",
+    all(target_os = "macos", target_arch = "aarch64"),
     all(windows, target_arch = "x86_64")
 ))]
 pub(crate) struct Executable(Arc<Mapping>);
@@ -235,6 +242,7 @@ pub(crate) struct Executable(Arc<Mapping>);
 #[cfg(any(
     target_os = "linux",
     target_os = "android",
+    all(target_os = "macos", target_arch = "aarch64"),
     all(windows, target_arch = "x86_64")
 ))]
 impl Executable {
@@ -247,6 +255,7 @@ impl Executable {
 #[cfg(any(
     target_os = "linux",
     target_os = "android",
+    all(target_os = "macos", target_arch = "aarch64"),
     all(windows, target_arch = "x86_64")
 ))]
 impl AsRef<[u8]> for Executable {
@@ -259,6 +268,7 @@ impl AsRef<[u8]> for Executable {
 #[cfg(any(
     target_os = "linux",
     target_os = "android",
+    all(target_os = "macos", target_arch = "aarch64"),
     all(windows, target_arch = "x86_64")
 ))]
 impl Drop for Mapping {
@@ -287,6 +297,7 @@ impl<T> Storage<T> {
             #[cfg(any(
                 target_os = "linux",
                 target_os = "android",
+                all(target_os = "macos", target_arch = "aarch64"),
                 all(windows, target_arch = "x86_64")
             ))]
             Backing::Mapped { owner, .. } if owner.region => Some(owner.base),

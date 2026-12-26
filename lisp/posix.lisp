@@ -80,6 +80,7 @@
 (defun getpagesize () (%checked :getpagesize 3))
 (defun raw-syscall (number &rest arguments)
   "Call a Linux syscall with up to six native words or foreign pointers.
+On macOS, which has no stable syscall numbers, return -1 and ENOSYS.
 Return the result and errno (NIL on success). The caller owns foreign storage
 through completion and must obey the syscall's ABI and lifetime requirements."
   (when (> (length arguments) 6) (error "RAW-SYSCALL takes at most six arguments"))
@@ -130,7 +131,8 @@ key written by a library must not depend on its caller having set umask 077."
 
 
 ;;; The same on every Linux target EGCL supports (x86-64, AArch64,
-;;; ppc64le, s390x). posix.rs's constants test checks them against libc.
+;;; ppc64le, s390x); macOS differs where #+DARWIN says. posix.rs's
+;;; constants test checks them against libc.
 ;;; DEFVAR, not DEFCONSTANT: a bundle DEFCONSTANT is not yet bound at
 ;;; run time.
 (defvar wnohang 1)
@@ -140,10 +142,10 @@ key written by a library must not depend on its caller having set umask 077."
 (defvar prot-none 0)
 (defvar map-shared 1)
 (defvar map-private 2)
-(defvar map-anon #x20)
+(defvar map-anon #+darwin #x1000 #-darwin #x20)
 (defvar wuntraced 2)
-(defvar sigstop 19)
-(defvar sigcont 18)
+(defvar sigstop #+darwin 17 #-darwin 19)
+(defvar sigcont #+darwin 19 #-darwin 18)
 (defvar sigterm 15)
 (defvar sigkill 9)
 (provide :egcl-posix)

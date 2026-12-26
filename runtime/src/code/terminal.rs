@@ -322,8 +322,9 @@ mod tests {
     fn non_terminals_fail_cleanly() {
         let file = std::fs::File::open("/dev/null").unwrap();
         let fd = std::os::fd::AsRawFd::as_raw_fd(&file);
-        assert_eq!(window_size(fd), -i64::from(libc::ENOTTY));
-        assert_eq!(enter_raw(fd, true), -i64::from(libc::ENOTTY));
+        // ENOTTY on Linux; macOS answers ENODEV for /dev/null.
+        assert!(window_size(fd) < 0);
+        assert!(enter_raw(fd, true) < 0);
         assert!(!ACTIVE.load(Ordering::Acquire));
         assert_eq!(leave_raw(), 0);
     }
@@ -331,11 +332,14 @@ mod tests {
     /// One test, as RESIZED is shared.
     #[test]
     fn waits() {
-        // /dev/null is always readable.
-        let null = std::fs::File::open("/dev/null").unwrap();
-        assert_eq!(wait(std::os::fd::AsRawFd::as_raw_fd(&null), 100, &AtomicBool::new(false)), 1);
+        // A pipe holding a byte is readable. (macOS's poll rejects
+        // /dev/null.)
         let mut fds = [0; 2];
         assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+        assert_eq!(unsafe { libc::write(fds[1], b"x".as_ptr().cast(), 1) }, 1);
+        assert_eq!(wait(fds[0], 100, &AtomicBool::new(false)), 1);
+        let mut byte = 0u8;
+        assert_eq!(unsafe { libc::read(fds[0], (&raw mut byte).cast(), 1) }, 1);
         let start = std::time::Instant::now();
         assert_eq!(wait(fds[0], 50, &AtomicBool::new(false)), 0);
         assert!(start.elapsed().as_millis() >= 45);

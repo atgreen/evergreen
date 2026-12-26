@@ -5,9 +5,10 @@
 //! that touch the shared heap hold `Team::heap`. A collection stops every
 //! other thread at a poll, where it parks with copied tagged roots and no
 //! outstanding borrows of shared state.
-#[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
+#[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"), target_os = "macos"))]
 #[cfg_attr(windows, path = "team/windows.rs")]
-#[cfg_attr(not(target_arch = "x86_64"), path = "team/ucontext.rs")]
+#[cfg_attr(all(not(target_arch = "x86_64"), not(target_os = "macos")), path = "team/ucontext.rs")]
+#[cfg_attr(all(target_arch = "aarch64", target_os = "macos"), path = "team/arm64.rs")]
 mod stack;
 pub(super) mod diagnostics;
 use crate::heap::objects::LocalObjects;
@@ -62,7 +63,7 @@ struct Record {
     // The mutex word is a moving Lisp cons, rooted along with its queue.
     mutex: Option<usize>,
     wait: Option<diagnostics::Wait>,
-    #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
+    #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"), target_os = "macos"))]
     stack: Option<stack::Stack>,
     // A blocking native call deferred to this thread's next park, where
     // it runs with roots published, and its raw result.
@@ -95,7 +96,7 @@ struct Carrier {
     ready: VecDeque<usize>,
     timers: BTreeSet<(u64, usize)>,
     live: usize,
-    wake: Arc<Condvar>,
+    wake: Arc<super::precise::Wake>,
     stopping: bool,
     idle_hook: bool,
 }
@@ -384,7 +385,7 @@ impl Team {
             state.set(id, ThreadState::InLisp);
             return self.unpark(state, id);
         }
-        #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
+        #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"), target_os = "macos"))]
         if !exec.fiber.is_null() {
             state.set(id, ThreadState::Parked);
             if state.stop {
@@ -412,7 +413,7 @@ impl Team {
         loop {
             state = self.wake.wait_while(state, |s| s.stop).unwrap();
             let now = micros();
-            #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
+            #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"), target_os = "macos"))]
             {
                 let carrier = state.carriers.get_mut(&id).unwrap();
                 while let Some(&(at, next)) = carrier.timers.first() {
@@ -469,11 +470,8 @@ impl Team {
             }
             let deadline = state.carriers[&id].timers.first()
                 .map_or(record.wake_at, |&(at, _)| at.min(record.wake_at));
-            state = if deadline == u64::MAX {
-                wake.wait(state).unwrap()
-            } else {
-                wake.wait_timeout(state, std::time::Duration::from_micros(deadline - now)).unwrap().0
-            };
+            let timeout = (deadline != u64::MAX).then(|| std::time::Duration::from_micros(deadline - now));
+            state = wake.wait(state, &self.state, timeout);
         }
         state.carriers.get_mut(&id).unwrap().idle_hook = false;
         super::flight::emit(wait_kind.unwrap_or("park"), 0, started);
@@ -1363,7 +1361,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             } else {
                 drop(state);
                 let start = super::flight::active().then(Instant::now);
-                thread::sleep(std::time::Duration::from_micros((delay >> 1) as u64));
+                super::precise::sleep(std::time::Duration::from_micros((delay >> 1) as u64));
                 super::flight::emit("sleep", 0,start);
                 return exec.nil;
             }
@@ -1512,6 +1510,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 foreign_errno: 0,
                 ..*exec
             });
+            #[cfg_attr(not(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"), target_os = "macos")), allow(unused_mut))]
             let mut record = Record {
                 stack_bytes: if fiber { args[3] >> 1 } else { WORKER_STACK },
                 dump: diagnostics::Slot::new(exec, if fiber {
@@ -1523,7 +1522,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 ..Record::default()
             };
             if fiber {
-                #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu")))]
+                #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"), target_os = "macos"))]
                 {
                     if args[3] & 1 != 0 {
                         return exec.nil;
@@ -1537,7 +1536,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                     owner.ready.push_back(id);
                     owner.wake.notify_one();
                 }
-                #[cfg(not(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"))))]
+                #[cfg(not(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"), target_os = "macos")))]
                 return exec.nil;
             } else {
                 // The adapter that installed this pointer waits for the scope

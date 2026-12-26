@@ -1,0 +1,147 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+name: macOS arm64
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/macos.yml
+      - tests/**
+      - runtime/**
+      - compiler/**
+      - abi/**
+      - lisp/**
+      - Cargo.*
+
+permissions:
+  contents: read
+
+jobs:
+  arm64:
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The build scripts need bash 4 or later; macOS ships 3.2. The test
+      # scripts use GNU timeout, so put coreutils' unprefixed tools first.
+      - name: Install SBCL, bash and GNU coreutils
+        run: |
+          brew install sbcl bash coreutils
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >>"$GITHUB_PATH"
+          uname -a
+          sw_vers
+          bash --version | head -1
+          sbcl --version
+          rustc --version
+
+      - name: Build egcl natively
+        id: build
+        run: |
+          cargo fetch --locked
+          make build
+
+      # The image sits inside the signature, so strict validation passes,
+      # the hardened runtime is on, and the file can be signed again, as a
+      # release would with a Developer ID before notarizing.
+      - name: Check the signature
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          codesign --verify --strict --verbose=2 target/release/egcl
+          codesign -dv target/release/egcl 2>&1 | tee signature
+          grep -E 'flags=0x[0-9a-f]+\([a-z,-]*runtime' signature
+          codesign -d --entitlements - target/release/egcl | tee entitlements
+          grep -F com.apple.security.cs.allow-jit entitlements
+          cp target/release/egcl resigned
+          codesign --force --sign - --options runtime --entitlements tests/macos/entitlements.plist resigned
+          codesign --verify --strict resigned
+          echo '(+ 40 2)' | ./resigned --no-userinit | grep -Fx 42
+
+      - name: JIT probe under the hardened runtime
+        if: ${{ !cancelled() }}
+        run: |
+          clang -O1 -o probe tests/macos/jit-probe.c
+          codesign --force --sign - --options runtime --entitlements tests/macos/entitlements.plist probe
+          ./probe | tee probe.out
+          grep -Fx '0 failure(s)' probe.out
+
+      - name: Runtime unit tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        run: cargo test --release -p egcl-runtime --lib
+
+      # Short sleeps must wake on time (eg2-vfq3.6).
+      - name: Timers
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 5
+        run: target/release/egcl --no-init --load tests/macos/timers.lisp
+
+      - name: Smoke test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          echo '(list (+ 40 2) (machine-type) (software-type) (and (member :darwin *features*) t) (stringp (asdf:asdf-version)))' |
+            target/release/egcl --no-userinit | tee result
+          grep -Fx '(42 "ARM64" "Darwin" T T)' result
+
+      # AArch64 gaps shared with AArch64 Linux are listed in
+      # tests/known-failures/aarch64.txt (eg2-9pd5); any other failure,
+      # or a listed test that passes, fails the job.
+      - name: make test-library
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        run: python3 tests/expected-failures.py tests/known-failures/aarch64.txt -- tests/library/run.sh
+
+      - name: make test-bootstrap
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        run: make test-bootstrap
+
+      - name: make test-cold
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        run: python3 tests/expected-failures.py tests/known-failures/aarch64.txt --id tests/selfhost/cold.sh -- bash -x tests/selfhost/cold.sh
+
+      - name: make test-selfhost
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        run: make test-selfhost
+
+      - name: make test-asdf
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        run: |
+          status=0
+          for test in $(make -n test-asdf | awk '$1 == "python3" { print $2 }'); do
+            python3 tests/expected-failures.py tests/known-failures/aarch64.txt --id "$test" -- python3 "$test" || status=1
+          done
+          exit $status
+
+      - name: make test-ffi
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        run: make test-ffi
+
+      - name: make test-sockets
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        run: make test-sockets
+
+      - name: make test-threads
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        run: python3 tests/expected-failures.py tests/known-failures/aarch64.txt -- tests/threads/run.sh
+
+      - name: make test-ports
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        run: make test-ports
+
+      - name: make test-preview
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        run: make test-preview

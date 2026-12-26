@@ -714,8 +714,10 @@
          (cltl2 (find-package "EGCL-CLTL2")) (mop (find-package "EGCL-MOP")))
     (setf (world-features world)
           (append '(:egcl :common-lisp :package-local-nicknames)
-                  (if (eq egcl.abi::*target-os* :windows)
-                      '(:windows :win32) '(:unix :linux))
+                  (case egcl.abi::*target-os*
+                    (:windows '(:windows :win32))
+                    (:darwin '(:unix :darwin :bsd))
+                    (t '(:unix :linux)))
                   (when (eq egcl.abi::*target-os* :android) '(:android))
                   (case egcl.abi::*target-architecture*
                     (:s390x '(:s390x :64-bit :big-endian))

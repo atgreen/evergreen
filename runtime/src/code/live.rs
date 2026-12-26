@@ -195,6 +195,17 @@ impl Live<'_> {
         // window. No other primary-window installation can run in enter.
         let page = unsafe { self.base.as_ptr().add(self.start) };
         let dest = unsafe { self.base.as_ptr().add(start) };
+        // macOS: the pages become RWX once, and only this thread's JIT
+        // write protection opens for the copy.
+        #[cfg(target_os = "macos")]
+        unsafe {
+            if mprotect(page.cast(), size, RX) != 0 {
+                return Err(LoadError::Memory);
+            }
+            super::jit_writes(|| dest.copy_from_nonoverlapping(text.as_ptr(), text.len()));
+            super::arm64::sync_text(dest, dest.add(text.len()));
+        }
+        #[cfg(not(target_os = "macos"))]
         unsafe {
             if mprotect(page.cast(), size, RW) != 0 {
                 return Err(LoadError::Memory);

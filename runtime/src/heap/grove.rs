@@ -395,7 +395,7 @@ impl Capture {
 }
 
 impl Snapshot {
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
     fn capture(h: &ConsSpace, roots: &[usize], incoming: Option<&mut Incoming>) -> Option<Self> {
         let mut c = Capture::begin(h, roots)?;
         assert!(c.step(h, incoming, usize::MAX)?);

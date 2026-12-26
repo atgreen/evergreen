@@ -184,6 +184,14 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             }
             // SAFETY: the caller chose the syscall ABI and owns every
             // foreign buffer until the call returns.
+            // Darwin's syscall(2) is deprecated and its numbers are not
+            // Linux's, so raw system calls are not offered there.
+            #[cfg(target_os = "macos")]
+            {
+                let _ = (number, w);
+                Some(-i64::from(libc::ENOSYS))
+            }
+            #[cfg(not(target_os = "macos"))]
             Some(blocking(exec, move || {
                 checked(unsafe { libc::syscall(number, w[0], w[1], w[2], w[3], w[4], w[5]) })
             }))
@@ -227,7 +235,7 @@ mod tests {
         assert_eq!(stat(&missing, words.as_mut_ptr() as usize), -i64::from(libc::ENOENT));
         let root = CString::new("/").unwrap();
         assert_eq!(stat(&root, words.as_mut_ptr() as usize), 0);
-        assert_eq!(words[2] as u32 & libc::S_IFMT, libc::S_IFDIR);
+        assert_eq!(words[2] as libc::mode_t & libc::S_IFMT, libc::S_IFDIR);
         assert!(strerror(libc::ENOENT).contains("No such file"));
         assert_eq!(wait_status(0, 0), Some(1));
     }
@@ -244,8 +252,13 @@ mod tests {
             ("wuntraced", libc::WUNTRACED), ("sigstop", libc::SIGSTOP),
             ("sigcont", libc::SIGCONT), ("sigterm", libc::SIGTERM), ("sigkill", libc::SIGKILL),
         ] {
-            let spelled = if value == 0x20 { "#x20".to_string() } else { value.to_string() };
-            assert!(lisp.contains(&format!("(defvar {name} {spelled})")), "{name} = {value}");
+            let spelled = if matches!(value, 0x20 | 0x1000) { format!("#x{value:x}") } else { value.to_string() };
+            let line = lisp.lines().find(|l| l.starts_with(&format!("(defvar {name} "))).unwrap();
+            let branch = if cfg!(target_os = "macos") { "#+darwin" } else { "#-darwin" };
+            assert!(
+                line == format!("(defvar {name} {spelled})") || line.contains(&format!("{branch} {spelled}")),
+                "{name} = {value}: {line}"
+            );
         }
     }
 }

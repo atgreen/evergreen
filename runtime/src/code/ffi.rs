@@ -355,7 +355,9 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                     return None;
                 }
                 let name = CString::new(text(exec, name)?).ok()?;
-                // RTLD_DEFAULT is a null handle on glibc and musl.
+                // RTLD_DEFAULT is a null handle on glibc and musl, but not on macOS.
+                #[cfg(target_os = "macos")]
+                let handle = if handle == 0 { libc::RTLD_DEFAULT as usize } else { handle };
                 Some(unsafe { dlsym(handle as *mut c_void, name.as_ptr()) } as usize)
                     .filter(|&p| p != 0)
             })();
@@ -569,6 +571,8 @@ fn errno_location() -> *mut i32 {
     return unsafe { libc::__errno_location() };
     #[cfg(target_os = "android")]
     return unsafe { libc::__errno() };
+    #[cfg(target_os = "macos")]
+    return unsafe { libc::__error() };
     #[cfg(windows)]
     {
         unsafe extern "C" {
@@ -1129,6 +1133,7 @@ impl Call {
     /// aggregates up to 16 bytes take consecutive GPRs, and larger ones
     /// pass a pointer to a copy. A part that does not fit goes to the
     /// stack and closes its register file. X8 carries a result's address.
+    #[cfg(not(target_os = "macos"))]
     fn place(
         &self,
         frame: &mut Frame,
@@ -1183,6 +1188,75 @@ impl Call {
         Some(())
     }
 
+    /// Apple's arm64 variant of AAPCS64: registers fill as on Linux, but
+    /// a scalar on the stack takes its own size and alignment rather than
+    /// an eight-byte slot, and every variadic argument goes to the stack
+    /// in an eight-byte slot, even while registers remain.
+    #[cfg(target_os = "macos")]
+    fn place(
+        &self,
+        frame: &mut Frame,
+        stack: &mut Vec<u64>,
+        copies: &mut Vec<Vec<u64>>,
+        hidden: Option<u64>,
+    ) -> Option<()> {
+        fn push(area: &mut Vec<u8>, bytes: &[u8], align: usize) {
+            area.resize(area.len().next_multiple_of(align), 0);
+            area.extend_from_slice(bytes);
+        }
+        let (mut gprs, mut fprs, mut area) = (0, 0, Vec::new());
+        frame.xr = hidden.unwrap_or(0);
+        for (position, value) in self.arguments.iter().enumerate() {
+            let variadic = self.variadic(position);
+            let (code, raw) = match value {
+                &Value::Scalar(code, raw) => promoted(self, position, code, raw),
+                Value::Aggregate(shape, bytes) => {
+                    if !variadic && let Some((code, n)) = shape.homogeneous(4) {
+                        if fprs + n <= 8 {
+                            for k in 0..n {
+                                frame.fpr[fprs] = member(bytes, (code & 15) as usize, k);
+                                fprs += 1;
+                            }
+                        } else {
+                            fprs = 8;
+                            push(&mut area, bytes, ((code & 15) as usize).max(8));
+                        }
+                        continue;
+                    }
+                    if shape.size > 16 {
+                        copies.push(words(bytes));
+                        (8, copies.last().unwrap().as_ptr() as u64)
+                    } else {
+                        let words = words(bytes);
+                        if !variadic && gprs + words.len() <= 8 {
+                            frame.gpr[gprs..gprs + words.len()].copy_from_slice(&words);
+                            gprs += words.len();
+                        } else {
+                            gprs = if variadic { gprs } else { 8 };
+                            let image: Vec<u8> = words.iter().flat_map(|w| w.to_ne_bytes()).collect();
+                            push(&mut area, &image, 8);
+                        }
+                        continue;
+                    }
+                }
+            };
+            if variadic {
+                push(&mut area, &raw.to_ne_bytes(), 8);
+            } else if code & FLOATING != 0 && fprs < 8 {
+                frame.fpr[fprs] = raw;
+                fprs += 1;
+            } else if code & FLOATING == 0 && gprs < 8 {
+                frame.gpr[gprs] = raw;
+                gprs += 1;
+            } else {
+                let width = ((code & 15) as usize).clamp(1, 8);
+                push(&mut area, &raw.to_ne_bytes()[..width], width);
+            }
+        }
+        stack.extend(words(&area));
+        Some(())
+    }
+
     /// An HFA comes back in v0-v3, other small aggregates in x0 and x1.
     fn aggregate_result(shape: &Shape, frame: &Frame) -> Vec<u8> {
         let mut bytes = match shape.homogeneous(4) {
@@ -1201,12 +1275,37 @@ impl Call {
     }
 }
 
+// The start and end of an assembly function that C calls by NAME. Mach-O
+// names C symbols with a leading underscore and has no .type or .size.
+#[cfg(all(target_arch = "aarch64", not(target_os = "macos")))]
+macro_rules! c_function {
+    ($name:literal) => {
+        concat!(".globl ", $name, "\n.type ", $name, ", %function\n", $name, ":")
+    };
+}
+#[cfg(all(target_arch = "aarch64", not(target_os = "macos")))]
+macro_rules! c_function_end {
+    ($name:literal) => {
+        concat!(".size ", $name, ", . - ", $name)
+    };
+}
+#[cfg(target_os = "macos")]
+macro_rules! c_function {
+    ($name:literal) => {
+        concat!(".globl _", $name, "\n_", $name, ":")
+    };
+}
+#[cfg(target_os = "macos")]
+macro_rules! c_function_end {
+    ($name:literal) => {
+        ""
+    };
+}
+
 #[cfg(target_arch = "aarch64")]
 std::arch::global_asm!(
     ".text",
-    ".globl egcl_ffi_call",
-    ".type egcl_ffi_call, %function",
-    "egcl_ffi_call:",
+    c_function!("egcl_ffi_call"),
     ".cfi_startproc",
     "stp x29, x30, [sp, #-32]!",
     ".cfi_def_cfa_offset 32",
@@ -1253,7 +1352,7 @@ std::arch::global_asm!(
     ".cfi_def_cfa sp, 0",
     "ret",
     ".cfi_endproc",
-    ".size egcl_ffi_call, . - egcl_ffi_call",
+    c_function_end!("egcl_ffi_call"),
 );
 
 #[cfg(target_arch = "powerpc64")]

@@ -70,7 +70,10 @@
   (multiple-value-bind (file offset form-path) (egcl-ext:definition-source name kind)
     (when file
       (let ((text (source-for prefix)))
-        (list (equal file (path (format nil "~(~A~).lisp" prefix)))
+        ;; Compare truenames: macOS's temporary directory is behind a
+        ;; symlink, and COMPILE-FILE records the source's truename.
+        (list (equal (namestring (truename file))
+                     (namestring (truename (path (format nil "~(~A~).lisp" prefix)))))
               (subseq text offset (min (length text) (+ offset 12)))
               form-path)))))
 

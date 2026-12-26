@@ -607,6 +607,8 @@ extern "C" fn notify(_: libc::c_int) {
         let errno = libc::__errno_location();
         #[cfg(target_os = "android")]
         let errno = libc::__errno();
+        #[cfg(target_os = "macos")]
+        let errno = libc::__error();
         let saved = *errno;
         libc::write(NOTIFY.load(Ordering::Relaxed), b"D".as_ptr().cast(), 1);
         *errno = saved;

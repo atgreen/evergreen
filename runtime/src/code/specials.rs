@@ -101,10 +101,10 @@ impl Table {
     }
 
     pub fn lookup(&mut self, index: u32) -> Option<&mut usize> {
-        if let Some((key, value)) = &mut self.direct[index as usize % DIRECT] {
-            if *key == index {
-                return Some(value);
-            }
+        if let Some((key, value)) = &mut self.direct[index as usize % DIRECT]
+            && *key == index
+        {
+            return Some(value);
         }
         let mut id = self.root?;
         if shift(index) > self.pages[id].shift {

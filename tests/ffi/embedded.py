@@ -4,19 +4,36 @@
 """Build and save a linked pair, then execute after deleting the inputs."""
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
 
+    darwin = sys.platform == "darwin"
+
     def shared(name, code, *deps):
-        subprocess.run(["cc", "-shared", "-fPIC", "-Werror", "-x", "c", "-",
-                        "-o", name, "-Wl,-soname," + name + ".1", *deps],
+        # The library's own name is NAME.1: an ELF SONAME or a Mach-O
+        # install name.
+        own = ["-dynamiclib", "-install_name", name + ".1"] if darwin else ["-shared", "-Wl,-soname," + name + ".1"]
+        subprocess.run(["cc", *own, "-fPIC", "-Werror", "-x", "c", "-", "-o", name, *deps],
                        cwd=work, text=True, input=code, check=True)
 
     shared("libegcldep.so", "int dep(void) { return 40; }")
+    # Linux loads from a sealed memfd; macOS from a private copy that is
+    # removed once dyld has mapped it.
     shared("libegclmain.so", """
+#include <dlfcn.h>
+#include <string.h>
+extern int dep(void);
+int answer(void) {
+    Dl_info info;
+    if (!dladdr(answer, &info) || !strstr(info.dli_fname, "/egcl-library."))
+        return -1;
+    return dep() + 2;
+}
+""", "-L.", "-legcldep") if darwin else shared("libegclmain.so", """
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -93,4 +110,6 @@ int answer(void) {
         (work / name).unlink()
     for _ in range(2):
         assert run(work / "app") == "42\n"
-    print("Saved ELF pair returned 42 through sealed memfd, SONAME, filename and alias")
+    print("Saved " + ("Mach-O pair returned 42 through a private copy, install name"
+                      if darwin else "ELF pair returned 42 through sealed memfd, SONAME")
+          + ", filename and alias")

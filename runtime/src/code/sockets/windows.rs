@@ -178,6 +178,16 @@ pub(super) unsafe fn adopt<T: Adopt>(handle: Handle) -> T {
     unsafe { T::from_raw_socket(handle as u64) }
 }
 
+/// Write a sockaddr's family field.
+pub(super) fn put_family(raw: &mut [u8], family: u16, _len: u8) {
+    raw[..2].copy_from_slice(&family.to_ne_bytes());
+}
+
+/// The family of the sockaddr whose first two bytes are RAW.
+pub(super) fn family(raw: [u8; 2]) -> u16 {
+    u16::from_ne_bytes(raw)
+}
+
 /// A new socket that no child process inherits. It is always nonblocking
 /// (see the module comment), and an IPv6 socket also takes IPv4-mapped
 /// addresses, as on Linux.
