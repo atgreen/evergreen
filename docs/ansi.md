@@ -186,7 +186,8 @@ style warning, EGCL suppresses the message and returns `T` for
 A handler inside the compiled source can muffle the warning before
 the compiler sees it. Both flags then stay false in EGCL.
 See the [saved REPL checks](../tests/asdf/repl.py) and
-[library comparisons](../tests/library/compile-warnings.lisp).
+[library comparisons](../tests/library/compile-warnings.lisp). The
+warnings themselves are described in [compiler diagnostics](diagnostics.md).
 
 ## Implementation-defined values
 

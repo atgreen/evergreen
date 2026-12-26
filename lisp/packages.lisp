@@ -851,22 +851,183 @@
           (t (format t "; ~S is expanded inside the compiler and has no code of its own.~%" fn)))
     nil))
 
+;;; Compiler diagnostics (compiler/bootstrap/diagnostics.lisp). The
+;;; compiler describes each problem as data: the condition class, the
+;;; variable or function concerned, where it is (CONTEXT, a plist of
+;;; :DEFINITION :FILE :LINE :COLUMN :TEXT :FORM :NOTES) and a message.
+;;; %COMPILER-DIAGNOSTIC signals it as WARN does, so handlers, ASDF and
+;;; COMPILE-FILE's values see it, and prints it with its place when no
+;;; handler muffles it. The message is formatted at once, so names print
+;;; as they would in the package being compiled.
+(defun egcl-ext:compiler-diagnostic-name (condition)
+  "The variable or function that the compiler diagnostic CONDITION concerns."
+  (slot-value condition :name))
+
+(defun egcl-ext:compiler-diagnostic-context (condition)
+  "Where the compiler diagnostic CONDITION was found: a plist with :DEFINITION,
+:FILE, :LINE, :COLUMN, :TEXT (the source line), :FORM and :NOTES when known."
+  (slot-value condition :context))
+
+(defun %known-lambda-list (name)
+  ;; The lambda list of the global function NAME, for the compiler's
+  ;; argument count check, or NIL for a macro, a special operator or an
+  ;; undefined or unknown function.
+  ;; The compiler asks only for names it does not know as macros.
+  (when (and (symbolp name) (fboundp name))
+    ;; Defined in the REPL's libraries, after this file.
+    (let ((query (find-symbol "FUNCTION-LAMBDA-LIST" "EGCL-EXT")))
+      (when (and query (fboundp query))
+        (multiple-value-bind (list known) (ignore-errors (funcall query (fdefinition name)))
+          (and known (listp list) list))))))
+
+(defun %diagnostic-output ()
+  (let ((out (find-symbol "*ERROR-OUTPUT*" "COMMON-LISP")))
+    (and out (boundp out) (symbol-value out))))
+
+(defun %diagnostic-paint (style text)
+  ;; Coloured as the REPL colours warnings (EGCL-EXT::%REPL-PAINT, which
+  ;; the bundle defines later), or TEXT itself.
+  (let ((paint (find-symbol "%REPL-PAINT" "EGCL-EXT")))
+    (if (and paint (fboundp paint)) (funcall paint style text) text)))
+
+(defun %print-compiler-diagnostic (condition kind stream)
+  ;; ; in DEFUN FOO, bad.lisp line 4, column 22:
+  ;; ;   4 | (defun foo () (cons 1 2 3))
+  ;; ;     |               ^
+  ;; ; caught WARNING:
+  ;; ;   CONS is called with 3 arguments, but it takes exactly 2 arguments.
+  (let* ((context (egcl-ext:compiler-diagnostic-context condition))
+         (definition (getf context :definition))
+         (file (getf context :file))
+         (line (getf context :line))
+         (column (getf context :column))
+         (text (getf context :text))
+         (form (getf context :form)))
+    (fresh-line stream)
+    (when (or definition file)
+      (format stream "; ~@[in ~A~]~:[~;, ~]~@[~A~]~@[ line ~D~]~@[, column ~D~]:~%"
+              definition (and definition file)
+              (and file (ignore-errors (enough-namestring file))) line column))
+    (cond ((and text line column)
+           (let ((gutter (princ-to-string line))
+                 (shown (substitute #\Space #\Tab text)))
+             (format stream ";   ~A | ~A~%" gutter shown)
+             (format stream ";   ~A | ~A~A~%" (make-string (length gutter) :initial-element #\Space)
+                     (make-string (max 0 (1- column)) :initial-element #\Space)
+                     (%diagnostic-paint :alarm "^"))))
+          (form (format stream ";   ~A~%" form)))
+    (format stream "; caught ~A~%;   ~A~%" (%diagnostic-paint :warning (format nil "~A:" kind))
+            (princ-to-string condition))
+    (dolist (note (getf context :notes))
+      (format stream ";   note: ~A~%" note))))
+
+(defun %compiler-diagnostic (class name context control arguments &optional unit)
+  (let* ((text (apply #'format nil control arguments))
+         (condition (make-condition class :name name :context context
+                                          :format-control "~A" :format-arguments (list text)))
+         (style (typep condition 'style-warning)))
+    (restart-case (signal condition)
+      (muffle-warning () :report "Skip this warning." (return-from %compiler-diagnostic nil)))
+    (let ((stream (%diagnostic-output)))
+      (when stream
+        (%print-compiler-diagnostic condition (if style "STYLE-WARNING" "WARNING") stream)))
+    ;; Count it for the summary at the end of the unit: the current one,
+    ;; or UNIT when it is ending and no longer current.
+    (let* ((var (find-symbol "*COMPILATION-UNIT*" "EGCL"))
+           (unit (or unit (and var (boundp var) (symbol-value var))))
+           (stats (and (consp unit) (cdddr unit) (fourth unit))))
+      (when (consp stats)
+        (if style (incf (second stats)) (incf (first stats)))))
+    nil))
+
+(defun %edit-distance (a b)
+  (let ((row (make-array (1+ (length b)))))
+    (dotimes (j (length row)) (setf (aref row j) j))
+    (dotimes (i (length a) (aref row (length b)))
+      (let ((prev (aref row 0)))
+        (setf (aref row 0) (1+ i))
+        (dotimes (j (length b))
+          (let ((here (aref row (1+ j))))
+            (setf (aref row (1+ j))
+                  (min (1+ here) (1+ (aref row j))
+                       (+ prev (if (char-equal (char a i) (char b j)) 0 1))))
+            (setf prev here)))))))
+
+(defun %similar-function (name)
+  ;; A defined function in NAME's package whose name is one edit away, or
+  ;; two for a name of more than five letters, as a hint for a misspelling.
+  (when (and (symbolp name) (symbol-package name) (> (length (symbol-name name)) 3))
+    ;; One edit for a short name, two for a longer one.
+    (let* ((target (symbol-name name)) (best nil) (distance (if (> (length target) 5) 3 2)))
+      (do-symbols (s (symbol-package name))
+        (when (and (not (eq s name)) (fboundp s)
+                   ;; A function, not a macro.
+                   (not (and (%registry-macro-query *registry*)
+                             (funcall (%registry-macro-query *registry*) s)))
+                   (<= (abs (- (length (symbol-name s)) (length target))) 2))
+          (let ((d (%edit-distance target (symbol-name s))))
+            (when (< d distance) (setf best s distance d)))))
+      best)))
+
 ;;; The end of an outermost compilation unit (WITH-COMPILATION-UNIT,
-;;; COMPILE or COMPILE-FILE). As in SBCL, the undefined-variable
-;;; warnings deferred to UNIT, one per top-level form that used the
-;;; variable, are signaled here, grouped by variable in first-use order.
+;;; COMPILE, COMPILE-FILE or LOAD of a source file). As in SBCL, the
+;;; warnings deferred to UNIT are signaled here: undefined variables, one
+;;; per top-level form that used each, grouped by variable in first-use
+;;; order; then each function called but defined neither in the unit nor
+;;; in the image, once, at its first call. A summary follows when any
+;;; warning was printed.
 (defun %finish-compilation-unit (unit)
-  (let ((names nil) (rest (car unit)))
+  (let ((names (reverse (car unit)))
+        (places (reverse (and (cddddr unit) (fifth unit))))
+        (calls (reverse (and (cdr unit) (second unit))))
+        (defined (and (cddr unit) (third unit)))
+        (undefined-variables nil) (undefined-functions nil))
     (setf (car unit) nil)
-    (loop while rest do (setf names (cons (car rest) names) rest (cdr rest)))
     (loop while names do
       (let ((name (car names)) (kept nil))
+        (pushnew name undefined-variables)
         (loop while names do
           (if (eq (car names) name)
-              (warn "undefined variable: ~S" name)
+              (let ((place (assoc name places)))
+                (when place (setf places (remove place places :count 1)))
+                (%compiler-diagnostic 'egcl-ext:undefined-variable-warning name
+                                      (append (cdr place)
+                                              (list :notes (list "DEFVAR or DEFPARAMETER defines a global variable.")))
+                                      "undefined variable: ~A" (list (prin1-to-string name)) unit))
               (setf kept (cons (car names) kept)))
           (setf names (cdr names)))
-        (loop while kept do (setf names (cons (car kept) names) kept (cdr kept))))))
+        (loop while kept do (setf names (cons (car kept) names) kept (cdr kept)))))
+    (let ((seen nil))
+      (dolist (call calls)
+        (destructuring-bind (name context printed) call
+          (unless (or (member name seen :test #'equal)
+                      (assoc name defined :test #'equal)
+                      (and (or (symbolp name) (consp name)) (fboundp name)))
+            (push name seen)
+            (push printed undefined-functions)
+            (let* ((more (count name calls :key #'car :test #'equal))
+                   (similar (%similar-function name))
+                   (notes (append (when similar
+                                    (list (format nil "A function with a similar name exists: ~A."
+                                                  (prin1-to-string similar))))
+                                  (when (> more 1)
+                                    (list (format nil "It is called in ~D places." more))))))
+              (%compiler-diagnostic 'egcl-ext:undefined-function-warning name
+                                    (append context (when notes (list :notes notes)))
+                                    "undefined function: ~A" (list printed) unit))))))
+    (let ((stats (and (cdddr unit) (fourth unit))) (stream (%diagnostic-output)))
+      (when (and stream (consp stats) (plusp (+ (first stats) (second stats))))
+        (format stream "~&; compilation unit finished~%")
+        (when undefined-functions
+          (format stream ";   undefined function~P: ~{~A~^, ~}~%"
+                  (length undefined-functions) (reverse undefined-functions)))
+        (when undefined-variables
+          (format stream ";   undefined variable~P: ~{~S~^, ~}~%"
+                  (length undefined-variables) (reverse undefined-variables)))
+        (when (plusp (first stats))
+          (format stream ";   caught ~D WARNING condition~:P~%" (first stats)))
+        (when (plusp (second stats))
+          (format stream ";   caught ~D STYLE-WARNING condition~:P~%" (second stats))))))
   nil)
 
 ;;; Threads may define the same function at once, for example by loading

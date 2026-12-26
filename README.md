@@ -215,7 +215,7 @@ command and a small Lisp program with the expected and actual results.
 | [Compiler tiers](docs/tiering.md) and [register allocation](docs/register-allocation.md) | Promotion, inlining, deoptimization and on-stack replacement |
 | [Object representation](docs/representation.md) and [Lisp ABI](docs/abi.md) | Tags, native calls and multiple values |
 | [Runtime design](docs/concurrency.md) and [FASLs](docs/fasl.md) | Moving GC, threads, fibers and native files |
-| [Conditions](docs/conditions.md) and [tooling](docs/tooling.md) | Error handling, debugging and native listings |
+| [Conditions](docs/conditions.md), [compiler diagnostics](docs/diagnostics.md) and [tooling](docs/tooling.md) | Error handling, compiler warnings, debugging and native listings |
 
 ## Authorship & governance
 

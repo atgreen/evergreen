@@ -480,7 +480,23 @@
       ;; Redefining or assigning a COMMON-LISP symbol (CLHS 11.1.2.1.2).
       (register-condition s
         (list nil (intern "PACKAGE-LOCKED-ERROR" pkg)
-              (list (standard-name s "PACKAGE-ERROR") (standard-name s "SIMPLE-CONDITION")) nil) t)))
+              (list (standard-name s "PACKAGE-ERROR") (standard-name s "SIMPLE-CONDITION")) nil) t)
+      ;; Compiler diagnostics (diagnostics.lisp): NAME is the variable or
+      ;; function concerned, CONTEXT a plist of where (:DEFINITION :FILE
+      ;; :LINE :COLUMN :TEXT :FORM).
+      (let ((slots '((:name :initarg :name :initform nil) (:context :initarg :context :initform nil))))
+        (register-condition s
+          (list nil (intern "COMPILER-WARNING" pkg) (list (standard-name s "SIMPLE-WARNING")) slots) t)
+        (register-condition s
+          (list nil (intern "COMPILER-STYLE-WARNING" pkg)
+                (list (standard-name s "SIMPLE-CONDITION") (standard-name s "STYLE-WARNING")) slots) t))
+      (dolist (spec '(("UNDEFINED-VARIABLE-WARNING" "COMPILER-WARNING")
+                      ("ARGUMENT-COUNT-WARNING" "COMPILER-WARNING")
+                      ("UNDEFINED-FUNCTION-WARNING" "COMPILER-STYLE-WARNING")
+                      ("UNUSED-VARIABLE-WARNING" "COMPILER-STYLE-WARNING")
+                      ("IGNORED-VARIABLE-WARNING" "COMPILER-STYLE-WARNING")))
+        (register-condition s
+          (list nil (intern (first spec) pkg) (list (intern (second spec) pkg)) nil) t))))
   (let ((pkg (lookup-package (session-world s) "EGCL-FIBER")))
     (when pkg
       (register-condition s

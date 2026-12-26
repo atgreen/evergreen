@@ -1,0 +1,15 @@
+;;; Each form makes one mistake EGCL reports. check.lisp knows the lines.
+(defpackage :diagnostics-bad (:use :cl))
+(in-package :diagnostics-bad)
+
+(defun uses-free (x) (+ x free-y))
+(defun calls-missing (x) (no-such-function x))
+(defun unused-arg (a b) a)
+(defun too-many () (cons 1 2 3))
+(defun too-few () (gethash 1))
+(defun wrong-own-arity () (uses-free 1 2))
+(defun ignored-but-used (x) (declare (ignore x)) x)
+(defun unused-let () (let ((u 1)) 2))
+(defun assigned-only () (let ((w 1)) (setq w 2) nil))
+(defun unused-mvb () (multiple-value-bind (q r) (floor 7 2) q))
+(defun misspelled () (lisst 1 2))

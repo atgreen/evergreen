@@ -114,7 +114,8 @@ def check_primary_inlining(work, call, promoted, during_input=False):
     assert call("(list (optional-fast 3) (optional-fast 3 7))") == "(8 10)"
     call("(egcl-ext:gc :full t)")
     assert call('(optional-fast "a" 6)') == '("a" 6)'
-    assert call("(handler-case (optional-fast 1 2 3) (error () :arity))") == ":ARITY"
+    # Through FUNCALL: the compiler warns about a direct call it can see.
+    assert call("(handler-case (funcall 'optional-fast 1 2 3) (error () :arity))") == ":ARITY"
     call("(defmethod optional-fast ((x integer) &optional (arg 4)) (- x arg))")
     assert call("(list (optional-fast 3) (optional-fast 3 7))") == "(-1 -4)"
     call("(defmethod optional-fast ((x (eql 3)) &optional arg) (list x arg))")

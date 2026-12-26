@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- EGCL now reports the mistakes its compiler can see, as SBCL does. Before,
+  it reported only undefined variables, and without saying where. It
+  reports a call with the wrong number of arguments and an undefined
+  variable (`WARNING`), and a call to an undefined function, a variable that
+  is never used or only assigned, and a variable declared `IGNORE` that is
+  used (`STYLE-WARNING`). Each report names its definition and, for a file,
+  shows the line with a caret under the mistake:
+
+  ```text
+  ; in DEFUN TOO-MANY, bad.lisp line 8, column 20:
+  ;   8 | (defun too-many () (cons 1 2 3))
+  ;     |                    ^
+  ; caught WARNING:
+  ;   CONS is called with 3 arguments, but it takes exactly 2 arguments.
+  ```
+
+  Undefined functions are reported at the end of the compilation unit, so
+  a function defined later in the file or ASDF system is fine. Only code
+  you wrote is reported, not what macros expand into, and a `DOTIMES`,
+  `DOLIST` or `LOOP` variable the body ignores is not reported, as in
+  SBCL. Handlers see each report as a condition of a new `EGCL-EXT` class,
+  such as `egcl-ext:unused-variable-warning`, and can muffle it. Code with
+  these mistakes now makes `COMPILE` and `COMPILE-FILE` return true for
+  *warnings-p*. Compiling takes about 8% longer. Compiling Hunchentoot and
+  its libraries gave two reports, both real faults. See
+  [compiler diagnostics](docs/diagnostics.md).
+
 - The REPL colours its prompt, warnings, errors and debugger on a
   terminal. `NO_COLOR`, `--no-color` and `TERM=dumb` turn colour off,
   `FORCE_COLOR` turns it on elsewhere, and `egcl-ext:*repl-color*` sets

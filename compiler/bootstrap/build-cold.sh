@@ -59,13 +59,13 @@ cat "$out/abi.lisp" compiler/{core,template}.lisp \
     compiler/front.lisp >"$out/base.lisp"
 optimizer=(compiler/{facts,cfg,pruned,loops,ranges,select,regalloc,live,assign,assigned-x64,osr,inline}.lisp)
 cat "$out/base.lisp" "${optimizer[@]}" \
-    compiler/bootstrap/{helpers,resident,fasl}.lisp >"$out/resident.lisp"
+    compiler/bootstrap/{helpers,diagnostics,resident,fasl}.lisp >"$out/resident.lisp"
 sbcl --noinform --no-sysinit --no-userinit --script compiler/bootstrap/embed.lisp \
     "$out/resident.lisp" >"$out/libraries.lisp"
 # The T1 image builder only needs control-flow and liveness analysis.
 if (( !release )); then optimizer=(compiler/cfg.lisp); fi
 cat "$out/base.lisp" "${optimizer[@]}" "$out/libraries.lisp" compiler/repl.lisp \
-    compiler/bootstrap/{helpers,cold,resident,fasl}.lisp >"$out/unit.lisp"
+    compiler/bootstrap/{helpers,diagnostics,cold,resident,fasl}.lisp >"$out/unit.lisp"
 # Preserve the exact expanded input for host-free rebuilds on request.
 if [[ -n ${2:-} ]]; then
     (set -C; cat "$out/unit.lisp" >"$2")

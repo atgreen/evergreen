@@ -360,7 +360,7 @@
                 ((equal arg "%INSTANCE-LAYOUT")
                  (list (intern arg (world-mop-package w))))
                 ((member arg '("%NEW-SYMBOL" "%DOCUMENTATION-TABLE" "%READ-FUNCTION" "%RESERVE-FUNCTION" "%NATIVE-BODY" "%INSTALL-MACRO-QUERY" "%LIVE-TEAM-P" "%INSTALL-ARITY-SIGNALLER"
-                               "%FINISH-COMPILATION-UNIT" "%ORIGINAL-KEYWORDS-P" "%STORE-DOCUMENTATION"
+                               "%FINISH-COMPILATION-UNIT" "%COMPILER-DIAGNOSTIC" "%KNOWN-LAMBDA-LIST" "%ORIGINAL-KEYWORDS-P" "%STORE-DOCUMENTATION"
                                "%GLOBAL-PACKAGE" "%LOCAL-PACKAGE"
                                "%PACKAGE-SYMBOLS" "%ITERATOR-ENTRIES" "%RECORD-FUNCTION-SOURCES" "%OPERATION-SOURCE") :test #'equal)
                  (cons (intern arg (world-package-library w)) (cddr form)))
