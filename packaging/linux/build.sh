@@ -26,6 +26,8 @@ if [[ $part != srpm ]]; then
     mkdir -p "$tmp/deb/DEBIAN"
     install -Dm755 "$bin" "$tmp/deb/usr/bin/egcl"
     install -Dm755 "$ctl" "$tmp/deb/usr/bin/egclctl"
+    install -Dm644 packaging/linux/egclctl.1 "$tmp/deb/usr/share/man/man1/egclctl.1"
+    gzip -9n "$tmp/deb/usr/share/man/man1/egclctl.1"
     install -Dm644 -t "$tmp/deb/usr/share/common-lisp/source/egcl-embed" \
         lib/egcl-embed/{egcl-embed-asdf.asd,asdf-integration.lisp}
     install -Dm644 LICENSE "$tmp/deb/usr/share/doc/egcl/copyright"

@@ -1,0 +1,128 @@
+.\" SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+.\" SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+.TH EGCLCTL 1 "2026-12-26" "Evergreen Common Lisp" "User Commands"
+.SH NAME
+egclctl \- inspect a running Evergreen Common Lisp process
+.SH SYNOPSIS
+.B egclctl
+.I PID
+.RB [ report
+.RB [ \-\-json ]]
+.br
+.B egclctl
+.I PID
+.B \-\-rates
+.I SECONDS
+.br
+.B egclctl
+.I PID
+.B threads
+.br
+.B egclctl
+.I PID
+.B memory
+.br
+.B egclctl
+.I PID
+.B counters
+.RB [ \-\-watch
+.RI [ SECONDS ]]
+.br
+.B egclctl
+.I PID
+.B recording
+.br
+.B egclctl
+.BR \-h " | " \-\-help " | " \-\-version
+.SH DESCRIPTION
+.B egclctl
+reads diagnostics from a local EGCL process on Linux.
+Start the target with
+.B EGCL_DIAGNOSTICS=1
+and run the client as the same effective user.
+Use the process ID of EGCL itself, even if you started it through a wrapper.
+The client writes results to standard output and errors to standard error.
+.SH COMMANDS
+.TP
+.BR report " [" \-\-json ]
+Print a JSON report with thread and fiber counts, scheduler queues,
+waits, stack frames and cumulative counters.
+This is the default when only
+.I PID
+is given.
+Check the
+.B unavailable
+and
+.B truncated
+flags before interpreting a partial report.
+.TP
+.BI \-\-rates " SECONDS"
+Take an initial counter sample, wait for the interval, then print one
+JSON report with a
+.B rates_per_second
+object.
+.TP
+.B threads
+Print a text dump of threads and a sample of fibers.
+Look for wait targets and probable wait cycles.
+Running threads answer at a poll point.
+Saved stacks describe the last suspension or entry into native code.
+A busy thread may have no stack available.
+.TP
+.B memory
+Print process memory sizes and heap statistics from the last garbage
+collection.
+Heap statistics may be unavailable before the first collection.
+.TP
+.B counters
+Print cumulative execution starts, fiber dispatches, garbage collections
+and code promotions.
+.TP
+.BR "counters \-\-watch" " [" \fISECONDS\fP ]
+Print the rate per second for each counter at the given interval
+(default one second) until interrupted.
+.TP
+.B recording
+Print the recent flight recorder history as JSON.
+Set
+.B EGCL_FLIGHT=1
+when starting EGCL to record events.
+A configured watchdog or slow event threshold also enables recording.
+If recording is disabled, the result has a disabled trigger and no events.
+.PP
+Both interval options accept fractional seconds from 0.01 through 3600.
+.SH OPTIONS
+.TP
+.BR \-h ", " \-\-help
+Print usage and exit.
+.TP
+.B \-\-version
+Print the client version and exit.
+.SH EXAMPLES
+Start a REPL with live diagnostics and recording enabled.
+.PP
+.EX
+EGCL_DIAGNOSTICS=1 EGCL_FLIGHT=1 egcl \-\-no\-init
+.EE
+.PP
+Evaluate
+.B (egcl\-posix:getpid)
+in the REPL.
+If it returns 12345, run the following in another terminal.
+.PP
+.EX
+egclctl 12345 threads
+egclctl 12345 \-\-rates 1 > report.json
+egclctl 12345 recording > events.json
+egclctl 12345 counters \-\-watch 0.5
+.EE
+.SH SECURITY
+The client and server check peer credentials on a local Unix socket.
+Any process running under the same user ID can request diagnostics.
+Enable access only if you trust those processes.
+The interface is read-only.
+Remote stacks identify functions by definition number and compilation
+tier and omit user-supplied names and argument values.
+.SH EXIT STATUS
+The client exits with status 0 on success or a broken output pipe,
+and 1 on invalid arguments, connection failures or other errors.
