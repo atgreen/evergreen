@@ -5,12 +5,15 @@
 # Run each thread case and compare its output with CASE.expected.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
+# Keep runner diagnostics out of the combined stdout/stderr comparison.
+exec 3>&2
+runner=$PWD/tests/ci/run.sh
 egcl=${EGCL:-target/release/egcl}
 status=0
 cases=("$@")
 if (( ! $# )); then cases=(tests/threads/*.lisp); fi
 for file in "${cases[@]}"; do
-    actual=$(timeout "${EGCL_TEST_TIMEOUT:-600}" "$egcl" --no-init --load "$file" --eval '(uiop:quit)' 2>&1)
+    actual=$("$runner" "${EGCL_TEST_TIMEOUT:-600}" "threads-${file##*/}" "$egcl" --no-init --load "$file" --eval '(uiop:quit)' 2>&1)
     result=$?
     if (( result != 0 )); then
         echo "FAIL $file (EGCL exit $result)"
@@ -35,7 +38,7 @@ if (( $# )); then exit "$status"; fi
 # (symbol-9, READ-FUNCTION), bignum kernels and printed digits (locked_key),
 # character hashing, comparison and copying (locked_install), and x86-64
 # short PROGV lists (locked_control). EGCL_LOCK_TRACE counts fallbacks.
-trace=$(EGCL_LOCK_TRACE=1 timeout 300 "$egcl" --no-init --eval '(let ((v (vector 0)))
+trace=$(EGCL_LOCK_TRACE=1 "$runner" 300 lock-probe "$egcl" --no-init --eval '(let ((v (vector 0)))
   (egcl-ext:gc :full t)
   (mapc (function egcl-thread:join-thread)
         (loop repeat 4 collect
@@ -96,7 +99,7 @@ alloc_dir=$(mktemp -d "${TMPDIR:-target}/egcl-alloc.XXXXXX")
 for round in 1 2 3; do
     workers=()
     for j in 1 2 3 4 5 6; do
-        timeout 300 "$egcl" --no-init --eval "$alloc_program" >"$alloc_dir/$round-$j" 2>&1 &
+        "$runner" 300 "alloc-$round-$j" "$egcl" --no-init --eval "$alloc_program" >"$alloc_dir/$round-$j" 2>&1 &
         workers+=("$!")
     done
     for pid in "${workers[@]}"; do

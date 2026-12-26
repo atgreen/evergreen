@@ -601,7 +601,18 @@ supplied thread or function names. There is no automatic upload.
 
 ### Collect evidence before a test times out
 
-Start the test with EGCL_DIAGNOSTICS=1. Keep the PID of the actual
+The Linux bootstrap CI job enables this for the thread and library
+runners. To reproduce locally, use Bash 5.1 or newer and GNU timeout.
+
+~~~sh
+EGCL_CI_DIAGNOSTICS="$PWD/build/ci-diagnostics" tests/threads/run.sh
+~~~
+
+Each case gets a directory only if it reaches the collection window.
+CI groups the dumps in the log and uploads the files for seven days.
+A missing client or an unavailable snapshot leaves the test result intact.
+
+For other runners, start the test with EGCL_DIAGNOSTICS=1. Keep the PID of the actual
 EGCL process. A runner can invoke this example 30 seconds before its
 hard deadline with a fresh directory for each test. Keep the deadline
 independent of the collector and retain the test's original exit status.

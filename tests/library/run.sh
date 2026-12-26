@@ -8,6 +8,9 @@
 # Usage: tests/library/run.sh [CASE.lisp ...]   (default: all cases)
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
+# Keep runner diagnostics out of the combined stdout/stderr comparison.
+exec 3>&2
+runner=$PWD/tests/ci/run.sh
 egcl=${EGCL:-target/release/egcl}
 if [[ $egcl == */* && $egcl != /* ]]; then egcl="$PWD/$egcl"; fi
 work=$(mktemp -d) || exit 1
@@ -37,7 +40,7 @@ for file in "${cases[@]}"; do
     }
     # SBCL's compiler diagnostics go to the discarded standard error, so
     # drop EGCL's (lisp/packages.lisp, %PRINT-COMPILER-DIAGNOSTIC) too.
-    actual=$(cd "$work" && timeout "${EGCL_TEST_TIMEOUT:-300}" "$egcl" --no-sysinit --no-userinit <"$source" 2>&1 |
+    actual=$(cd "$work" && "$runner" "${EGCL_TEST_TIMEOUT:-300}" "library-${file##*/}" "$egcl" --no-sysinit --no-userinit <"$source" 2>&1 |
         sed -E '/^; (in .*:|caught [A-Z-]+:|compilation unit finished)$/d; /^;   /d' | sed 's/^egcl: .*/ERROR/')
     result=$?
     if (( result != 0 )); then
