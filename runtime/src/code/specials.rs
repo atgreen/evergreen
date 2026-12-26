@@ -35,6 +35,13 @@ pub(super) struct Table {
     pages: Vec<Page>,
 }
 
+impl Table {
+    /// No binding is in effect: every one has been unwound.
+    pub(super) fn is_empty(&self) -> bool {
+        self.root.is_none() && self.pages.is_empty() && self.direct.iter().all(Option::is_none)
+    }
+}
+
 // A bind owns a direct slot or adds a sparse path. In either case
 // only a shadowed value in the undo record is a GC root.
 pub(super) enum Undo {

@@ -101,23 +101,28 @@
     (error 'type-error :datum name :expected-type '(or null string)))
   (unless (or (null stack-size) (and (integerp stack-size) (<= 524288 stack-size 1073741824)))
     (error 'type-error :datum stack-size :expected-type '(or null (integer 524288 1073741824))))
-  (let* ((bindings (append
-                    (list (cons '*package* *package*)
-                          (cons '*standard-input* *standard-input*)
-                          (cons '*standard-output* *standard-output*)
-                          (cons '*error-output* *error-output*)
-                          (cons '*trace-output* *trace-output*)
-                          (cons '*debug-io* *debug-io*)
-                          (cons '*query-io* *query-io*)
-                          (cons '*terminal-io* *terminal-io*))
-                    initial-bindings))
-         (registry *registry*)
+  ;; Save the creator's streams and package in one vector rather than an
+  ;; alist: every fiber's data survives until it finishes, so each
+  ;; collection copies it, and a closure pays for each captured variable.
+  ;; PROGV only for caller-supplied bindings.
+  (let* ((saved (vector function arguments initial-bindings *registry*
+                        *package* *standard-input* *standard-output* *error-output*
+                        *trace-output* *debug-io* *query-io* *terminal-io*))
          (entry (lambda ()
-                  (let ((*registry* registry))
+                  (let ((*registry* (svref saved 3))
+                        (*package* (svref saved 4)) (*standard-input* (svref saved 5))
+                        (*standard-output* (svref saved 6)) (*error-output* (svref saved 7))
+                        (*trace-output* (svref saved 8)) (*debug-io* (svref saved 9))
+                        (*query-io* (svref saved 10)) (*terminal-io* (svref saved 11)))
                     (handler-case
                         (cons t (multiple-value-list
-                                  (progv (mapcar #'car bindings) (mapcar #'cdr bindings)
-                                    (apply function arguments))))
+                                  (let ((function (svref saved 0))
+                                        (arguments (svref saved 1))
+                                        (bindings (svref saved 2)))
+                                    (if bindings
+                                        (progv (mapcar #'car bindings) (mapcar #'cdr bindings)
+                                          (apply function arguments))
+                                        (apply function arguments)))))
                       (error (condition) (cons nil condition)))))))
     (%thread-op 20 (%new-fiber name entry (or stack-size 524288) (%make-mutex) (%thread-handle 0)))))
 
@@ -145,17 +150,21 @@
     ;; A join before submission must leave the fiber lock available to
     ;; the submitter. Only the first join consumes the native result.
     (loop
-     (let ((seen (%thread-events)))
+     (let ((seen (%thread-events))
+           (id (%fiber-id fiber)))
       (when interruptible (%check-fiber-cancellation))
       (egcl-thread:with-mutex ((%fiber-lock fiber) :waitp nil)
         (when (%fiber-packet fiber) (return (%fiber-packet fiber)))
-        (let ((id (%fiber-id fiber)))
-          (when (and id (not (eq (%thread-op 2 id) 0)))
-            (let ((packet (%join-execution id nil)))
-              (setf (%fiber-packet fiber) packet)
-              (return packet)))))
+        (when (and id (not (eq (%thread-op 2 id) 0)))
+          (let ((packet (%join-execution id nil)))
+            (setf (%fiber-packet fiber) packet)
+            (return packet))))
       (when (%expired start timeout) (return nil))
-      (%thread-wait seen)))))
+      ;; A submitted fiber has a wait queue of its own. Park on it so
+      ;; unrelated exits do not wake this joiner.
+      (if id
+          (%thread-op 46 id timeout)
+          (%thread-wait seen))))))
 
 (defun %fiber-join (fiber &key timeout)
   (when (%fiber-alive-p fiber) (%check-pinned-wait))
@@ -170,9 +179,8 @@
 (defun %fiber-error-p (fiber)
   (let ((packet (%await-fiber fiber 0))) (and packet (not (car packet)))))
 
-(defun %dispatch-fiber ()
-  (let* ((fiber (%current-fiber))
-         (entry (egcl-thread:with-mutex ((%fiber-lock fiber))
+(defun %dispatch-fiber (fiber)
+  (let* ((entry (egcl-thread:with-mutex ((%fiber-lock fiber))
                   (prog1 (%fiber-entry fiber)
                     (setf (%fiber-entry fiber) nil)))))
     (funcall entry)))
@@ -187,7 +195,9 @@
       (when (%fiber-group fiber) (error "Fiber is already scheduled"))
       (let* ((queue (or (%scheduler-group-queue group) (%scheduler-group-carrier-list group)))
              (carrier (car queue))
-             (id (%thread-op 13 #'%dispatch-fiber fiber (%fiber-size fiber) (%registered-key carrier)
+             ;; Pass a closure: the runtime checks its layout in constant time,
+             ;; but must scan every installed body to accept a global function.
+             (id (%thread-op 13 (lambda () (%dispatch-fiber fiber)) fiber (%fiber-size fiber) (%registered-key carrier)
                              (%fiber-name fiber))))
         (unless id (error "Cannot allocate fiber stack"))
         (setf (%fiber-group fiber) group)

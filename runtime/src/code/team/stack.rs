@@ -27,12 +27,33 @@ pub(super) struct Stack {
 // is owned by that carrier's dispatch frame, never by the shared queue.
 unsafe impl Send for Stack {}
 
+/// Mappings of finished stacks, kept for reuse as Go's stackpool keeps
+/// them, so a short-lived fiber does not cost mmap, mprotect and munmap.
+/// Each holds its guard page and a writable body of the recorded size.
+static CACHE: std::sync::Mutex<Vec<(usize, usize)>> = std::sync::Mutex::new(Vec::new());
+const CACHED_STACKS: usize = 1024;
+/// From this size up, stack_guard.rs moves a protected trip page through
+/// the body, so a finished stack may hold one. Unmap those.
+const CACHED_BYTES: usize = 2 * 1024 * 1024;
+
 impl Drop for Stack {
     fn drop(&mut self) {
+        let mut cache = CACHE.lock().unwrap();
+        if self.bytes - PAGE < CACHED_BYTES && cache.len() < CACHED_STACKS {
+            cache.push((self.base.addr(), self.bytes));
+            return;
+        }
+        drop(cache);
         unsafe {
             munmap(self.base, self.bytes);
         }
     }
+}
+
+fn cached(bytes: usize) -> Option<*mut u8> {
+    let mut cache = CACHE.lock().unwrap();
+    let index = cache.iter().rposition(|&(_, b)| b == bytes)?;
+    Some(std::ptr::with_exposed_provenance_mut(cache.swap_remove(index).0))
 }
 
 impl Stack {
@@ -42,8 +63,16 @@ impl Stack {
         }
         let size = requested.next_multiple_of(PAGE);
         let bytes = size + PAGE;
-        let base = unsafe { mmap(std::ptr::null_mut(), bytes, NONE, PRIVATE_ANONYMOUS, -1, 0) };
+        let reused = if size < CACHED_BYTES { cached(bytes) } else { None };
+        let base = match reused {
+            Some(base) => base,
+            None => unsafe { mmap(std::ptr::null_mut(), bytes, NONE, PRIVATE_ANONYMOUS, -1, 0) },
+        };
         if base.addr() == usize::MAX {
+            return None;
+        }
+        if reused.is_none() && unsafe { mprotect(base.add(PAGE), size, RW) } != 0 {
+            unsafe { munmap(base, bytes) };
             return None;
         }
         let stack = Self {
@@ -60,14 +89,15 @@ impl Stack {
                 base.addr() + bytes,
             )),
         };
-        if unsafe { mprotect(base.add(PAGE), size, RW) } != 0 {
-            return None;
-        }
         // Leave the low page inaccessible. At first RET, RSP is 8 mod 16.
-        // Anonymous pages supply six zeroed register slots. Inherit the
+        // Six zeroed register slots: fresh anonymous pages supply them,
+        // a reused stack must clear them. Inherit the
         // creating carrier's floating point control state.
         unsafe {
             let sp = base.add(bytes - 80);
+            if reused.is_some() {
+                std::ptr::write_bytes(sp, 0, 80);
+            }
             core::arch::asm!("stmxcsr [{0}]", "fnstcw [{0}+4]",in(reg)sp,options(nostack));
             sp.add(64)
                 .cast::<usize>()
