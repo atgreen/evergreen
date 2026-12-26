@@ -610,7 +610,23 @@
                          (,(standard-name s "UNWIND-PROTECT")
                           (progn ,@body)
                           (,(intern "RELEASE-MUTEX" pkg) ,lock))
-                         nil))))))))
+                         nil))))))
+      ;; (BARRIER (KIND) FORM*), as SB-THREAD:BARRIER: a memory barrier of
+      ;; KIND, then FORMs. KIND is :COMPILER, :READ, :WRITE, :MEMORY or
+      ;; :DATA-DEPENDENCY. The runtime operation orders compiled code too.
+      (setf (gethash (intern "BARRIER" pkg) (session-macros s))
+            (lambda (form env)
+              (declare (ignore env))
+              (destructuring-bind (op (kind) &body forms) form
+                (declare (ignore op))
+                (let ((order (position (and (symbolp kind) (symbol-name kind))
+                                       '("COMPILER" "READ" "WRITE" "MEMORY" "DATA-DEPENDENCY")
+                                       :test #'equal)))
+                  (unless (and order (keywordp kind))
+                    (error "Unknown barrier kind ~S: use :COMPILER, :READ, :WRITE, :MEMORY or :DATA-DEPENDENCY"
+                           kind))
+                  `(progn (,(target-symbol (session-world s) "EGCL-PRIM" "ATOMIC-OPERATION") 3 ,order)
+                          ,@forms)))))))
   (dolist (name '("WITH-ACCESSORS" "WITH-SLOTS"))
     (setf (gethash (standard-name s name) (session-macros s))
           (lambda (form env) (declare (ignore env)) (expand-instance-bindings s form))))

@@ -1940,7 +1940,8 @@ lisp_entry! {
 unsafe fn locked_access(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
     let team = unsafe { &*(*exec).team.cast::<Team>() };
     let first = (len > 0).then(|| unsafe { *args });
-    if mode == 43 && matches!(first, Some(0 | 2)) {
+    // Compare-and-swap on a cons, and a memory barrier, need no team lock.
+    if mode == 43 && matches!(first, Some(0 | 2 | 6)) {
         return unsafe { super::environment::access(exec, mode, args, len) };
     }    // A compare-and-swap on a vector element or instance slot that needs
     // no barrier: [4 object index expected new].

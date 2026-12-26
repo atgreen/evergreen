@@ -256,6 +256,23 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
     if mode == 35 {
         return unsafe { super::ffi::operation(exec, args) };
     }
+    // Memory barrier, kind 3 (EGCL-THREAD:BARRIER): [3 order], with ORDER
+    // 0 compiler, 1 read, 2 write, 3 memory, 4 data dependency. The call is
+    // a runtime operation, so the compiler keeps loads and stores on their
+    // own side of it; only READ, WRITE and MEMORY need a hardware fence.
+    if mode == 43
+        && let [6, order] = *args
+    {
+        use std::sync::atomic::{Ordering, fence};
+        match order {
+            0 | 8 => {}
+            2 => fence(Ordering::Acquire),
+            4 => fence(Ordering::Release),
+            6 => fence(Ordering::SeqCst),
+            _ => exec.pending = exec.type_error,
+        }
+        return exec.nil;
+    }
     // Compare-and-swap: kind 0 car, 1 cdr, 2 vector element. Returns the
     // value observed, which equals EXPECTED exactly when the swap happened.
     if mode == 43 {
