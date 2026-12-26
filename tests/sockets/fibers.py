@@ -290,11 +290,14 @@ CHECKS = r"""
                         (write-line text s) (finish-output s)
                         (equal (read-line s) text)))
       (close s))))
+;; Clients finish on four carriers at once, and INCF on a special is
+;; not atomic: a lost increment left the garbage fiber looping forever.
 (defvar *clients-done* 0)
+(defvar *clients-done-lock* (egcl-thread:make-mutex))
 (check (let* ((servers (loop repeat *n* collect (egcl-fiber:make-fiber #'server)))
               (clients (loop for i below *n*
                              collect (let ((i i)) (egcl-fiber:make-fiber
-                                                   (lambda () (prog1 (client i) (incf *clients-done*)))))))
+                                                   (lambda () (prog1 (client i) (egcl-thread:with-mutex (*clients-done-lock*) (incf *clients-done*))))))))
               (garbage (egcl-fiber:make-fiber
                         (lambda () (loop while (< *clients-done* *n*)
                                          do (make-list 20000) (egcl-fiber:fiber-sleep 0.005))

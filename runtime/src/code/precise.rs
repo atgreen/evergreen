@@ -52,7 +52,8 @@ impl Wake {
     }
 
     /// Release `guard`, wait for a notify or `timeout`, and relock
-    /// `mutex`, which `guard` must lock.
+    /// `mutex`, which `guard` must lock. The wait can end early, so
+    /// the caller must check its condition and deadline again.
     pub(super) fn wait<'a, T>(
         &self,
         guard: MutexGuard<'a, T>,
@@ -192,13 +193,17 @@ mod tests {
         waker.join().unwrap();
     }
 
+    // A timed wait may also end early: a condition variable may wake
+    // spuriously, and on Windows a 5 ms wait has returned after less
+    // than 4 ms. Callers check their deadline again, so this test only
+    // checks that the wait ends without a notify.
     #[test]
     fn a_timed_wait_times_out() {
         let mutex = Mutex::new(());
         let wake = Wake::default();
         let start = Instant::now();
         drop(wake.wait(mutex.lock().unwrap(), &mutex, Some(Duration::from_millis(5))));
-        assert!(start.elapsed() >= Duration::from_millis(4));
+        assert!(start.elapsed() < Duration::from_secs(1));
     }
 
     // Twenty 10 ms waits took about 700 ms on a GitHub macOS runner
