@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 /// What `embed` needs from an ELF shared object.
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(not(target_os = "macos"))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ElfDynamic {
     pub class: u8,
@@ -11,27 +11,27 @@ pub(crate) struct ElfDynamic {
     pub needed: Vec<String>,
 }
 
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(not(target_os = "macos"))]
 const ET_DYN: u16 = 3;
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(not(target_os = "macos"))]
 const PT_LOAD: u32 = 1;
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(not(target_os = "macos"))]
 const PT_DYNAMIC: u32 = 2;
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(not(target_os = "macos"))]
 const DT_NULL: u64 = 0;
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(not(target_os = "macos"))]
 const DT_NEEDED: u64 = 1;
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(not(target_os = "macos"))]
 const DT_STRTAB: u64 = 5;
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(not(target_os = "macos"))]
 const DT_STRSZ: u64 = 10;
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(not(target_os = "macos"))]
 const DT_SONAME: u64 = 14;
 
 /// Read the identity and dynamic dependencies of an ELF shared object, of
 /// either class and byte order. Everything is bounds-checked: the bytes come
 /// from an arbitrary file.
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(not(target_os = "macos"))]
 pub(crate) fn parse_elf_dynamic(bytes: &[u8]) -> Result<ElfDynamic, String> {
     if bytes.len() < 52 || &bytes[..4] != b"\x7fELF" {
         return Err("not an ELF file".into());

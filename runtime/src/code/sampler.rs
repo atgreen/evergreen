@@ -487,7 +487,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 return 2;
             }
             let sleep = move || {
-                std::thread::sleep(std::time::Duration::from_micros(micros as u64));
+                super::precise::sleep(std::time::Duration::from_micros(micros as u64));
                 Slept
             };
             match unsafe { super::team::defer_native(exec, Box::new(sleep)) } {

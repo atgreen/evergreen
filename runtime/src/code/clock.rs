@@ -109,7 +109,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         },
         (Some(3), &[us]) => match fixnum(us).and_then(|n| u64::try_from(n).ok()) {
             Some(us) => {
-                std::thread::sleep(Duration::from_micros(us));
+                super::precise::sleep(Duration::from_micros(us));
                 exec.nil
             }
             None => {

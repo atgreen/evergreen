@@ -28,12 +28,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # Diagnostic for eg2-vfq3.6: lateness of 10 ms timed waits.
-      - name: Timer probe
-        run: |
-          clang -O1 -o timer-probe tests/macos/timer-probe.c
-          ./timer-probe
-
       # The build scripts need bash 4 or later; macOS ships 3.2. The test
       # scripts use GNU timeout, so put coreutils' unprefixed tools first.
       - name: Install SBCL, bash and GNU coreutils
@@ -75,6 +69,17 @@ jobs:
           codesign --force --sign - --options runtime --entitlements tests/macos/entitlements.plist probe
           ./probe | tee probe.out
           grep -Fx '0 failure(s)' probe.out
+
+      - name: Runtime unit tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 30
+        run: cargo test --release -p egcl-runtime --lib
+
+      # Short sleeps must wake on time (eg2-vfq3.6).
+      - name: Timers
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 5
+        run: target/release/egcl --no-init --load tests/macos/timers.lisp
 
       - name: Smoke test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

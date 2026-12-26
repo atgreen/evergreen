@@ -235,7 +235,7 @@ mod tests {
         assert_eq!(stat(&missing, words.as_mut_ptr() as usize), -i64::from(libc::ENOENT));
         let root = CString::new("/").unwrap();
         assert_eq!(stat(&root, words.as_mut_ptr() as usize), 0);
-        assert_eq!(words[2] as u32 & libc::S_IFMT, libc::S_IFDIR);
+        assert_eq!(words[2] as libc::mode_t & libc::S_IFMT, libc::S_IFDIR);
         assert!(strerror(libc::ENOENT).contains("No such file"));
         assert_eq!(wait_status(0, 0), Some(1));
     }

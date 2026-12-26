@@ -92,7 +92,7 @@ struct Carrier {
     ready: VecDeque<usize>,
     timers: BTreeSet<(u64, usize)>,
     live: usize,
-    wake: Arc<Condvar>,
+    wake: Arc<super::precise::Wake>,
     stopping: bool,
     idle_hook: bool,
 }
@@ -416,11 +416,8 @@ impl Team {
             }
             let deadline = state.carriers[&id].timers.first()
                 .map_or(record.wake_at, |&(at, _)| at.min(record.wake_at));
-            state = if deadline == u64::MAX {
-                wake.wait(state).unwrap()
-            } else {
-                wake.wait_timeout(state, std::time::Duration::from_micros(deadline - now)).unwrap().0
-            };
+            let timeout = (deadline != u64::MAX).then(|| std::time::Duration::from_micros(deadline - now));
+            state = wake.wait(state, &self.state, timeout);
         }
         state.carriers.get_mut(&id).unwrap().idle_hook = false;
         state.resume(id);
@@ -1277,7 +1274,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 record.wake_at = micros().saturating_add((delay >> 1) as u64);
             } else {
                 drop(state);
-                thread::sleep(std::time::Duration::from_micros((delay >> 1) as u64));
+                super::precise::sleep(std::time::Duration::from_micros((delay >> 1) as u64));
                 return exec.nil;
             }
             exec.yield_now = true;

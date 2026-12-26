@@ -43,6 +43,7 @@ mod unicode;
 mod lockstat;
 mod blocking;
 mod netpoll;
+mod precise;
 mod sockets;
 mod crypto;
 mod environment;
