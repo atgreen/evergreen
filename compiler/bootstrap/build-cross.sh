@@ -128,11 +128,11 @@ cat "$out/abi.lisp" compiler/{core,template}.lisp "${files[@]}" \
     compiler/front.lisp >"$out/base.lisp"
 files=()
 for f in facts cfg pruned loops ranges "${resident[@]}"; do files+=("compiler/$f.lisp"); done
-cat "$out/base.lisp" "${files[@]}" compiler/bootstrap/{helpers,resident,fasl}.lisp >"$out/resident.lisp"
+cat "$out/base.lisp" "${files[@]}" compiler/bootstrap/{helpers,diagnostics,resident,fasl}.lisp >"$out/resident.lisp"
 sbcl --noinform --no-sysinit --no-userinit --script compiler/bootstrap/embed.lisp \
     "$out/resident.lisp" >"$out/libraries.lisp"
 cat "$out/base.lisp" "$out/libraries.lisp" compiler/repl.lisp \
-    compiler/bootstrap/{helpers,cold,resident,fasl}.lisp >"$out/unit.lisp"
+    compiler/bootstrap/{helpers,diagnostics,cold,resident,fasl}.lisp >"$out/unit.lisp"
 "$bin" --build-cold "$out/unit.lisp" "$out/image"
 env -i PATH=/nonexistent QEMU_LD_PREFIX="$qroot" "$bin" --dump-core "$out/image" "$out/core"
 mv -f -- "$out/image" "$image"

@@ -148,12 +148,30 @@ with tempfile.TemporaryDirectory() as directory:
     assert packets.stdout.splitlines() == ["(1 2 3 4 5)", "(42)", "NIL", "(1 2 3 4)"], packets
     assert not packets.stderr, packets
 
+    def diagnostics(stderr):
+        # A compiler diagnostic (docs/diagnostics.md) as "KIND: message";
+        # its place, source line, notes and the unit's summary dropped.
+        lines, out, i = stderr.splitlines(), [], 0
+        while i < len(lines):
+            line = lines[i]
+            caught = re.fullmatch(r"; caught ([A-Z-]+):", line)
+            if caught and i + 1 < len(lines):
+                out.append(f"{caught.group(1)}: {lines[i + 1][4:]}")
+                i += 2
+            elif (line.startswith(("; in ", ";   ", "; compilation unit finished"))
+                  or re.fullmatch(r"; .* line \d+, column \d+:", line)):
+                i += 1
+            else:
+                out.append(line)
+                i += 1
+        return out
+
     def run(forms, *, quiet=True, warnings=()):
         if quiet:
             forms = "(progn (setf *compile-verbose* nil) (values))\n" + forms
         p = subprocess.run([binary], cwd=work, env=env, text=True, input=forms,
                            capture_output=True, timeout=90)
-        assert p.returncode == 0 and p.stderr.splitlines() == list(warnings), p
+        assert p.returncode == 0 and diagnostics(p.stderr) == list(warnings), p
         return p.stdout.splitlines()
 
     # The compiler sees a condition before a caller can muffle it. The
@@ -196,7 +214,7 @@ with tempfile.TemporaryDirectory() as directory:
 (let ((f (compile nil '(lambda () (car nil nil)))))
   (handler-case (funcall f) (program-error () :bad-arity)))
 (list (find-class '%invalid-a nil) (find-class '%invalid-b nil) (find-class '%invalid-c nil))
-""") == ["MALFORMED-CLASS", ":BAD-DEFINITION", ":BAD-DEFINITION", ":BAD-DEFINITION",
+""", warnings=["WARNING: CAR is called with 2 arguments, but it takes exactly 1 argument."]) == ["MALFORMED-CLASS", ":BAD-DEFINITION", ":BAD-DEFINITION", ":BAD-DEFINITION",
          ":BAD-ARITY", "(NIL NIL NIL)"]
 
     # LOOP chooses the bound check at macroexpansion, including the
@@ -611,7 +629,8 @@ egcl-ext:*loop-final-index*
         (handler-case (funcall (lambda () (setq n 11))) (type-error () n))
         (let ((n :ok)) (setq n :shadow))))
 (handler-case (let ((x 1d0)) (declare (fixnum x)) x) (type-error () :fixnum))
-""")
+""", warnings=["STYLE-WARNING: The variable N is defined but never used.",
+              "STYLE-WARNING: The variable N is assigned but never read."])
     assert intervals == ["UNCHECKED", "101", ":EARLY", ":FINAL",
                          ":CAPTURED", "(2 2 :SHADOW)", ":FIXNUM"], intervals
 
@@ -1102,14 +1121,15 @@ egcl-ext:*loop-final-index*
 ((lambda (x &aux (y (1+ x)) (x (1+ y)) (x (+ x y))) (list x y)) 1)
 (defun aux-flag (&optional (x 0 p) &aux (p (if p (+ x 1) :absent))) p)
 (list (aux-flag) (aux-flag 41))
-""") == ["NIL", "(5 2)", "AUX-FLAG", "(:ABSENT 42)"]
+""", warnings=["STYLE-WARNING: The variable X is defined but never used."]) == [
+        "NIL", "(5 2)", "AUX-FLAG", "(:ABSENT 42)"]
 
     # Empty rest lists must not consume an outer values packet. Cover
     # both register and stack argument prefixes, and a separate key drain.
     assert run("""
 (defun tails (&rest xs) xs)
 (list (tails) (tails nil) (tails 1 2 3 4 5 6 7 8 9 10))
-(defun more (a b c d e f g &rest xs) (values g xs))
+(defun more (a b c d e f g &rest xs) (declare (ignore a b c d e f)) (values g xs))
 (list (multiple-value-list (more 1 2 3 4 5 6 7)) (multiple-value-list (more 1 2 3 4 5 6 7 8 9)))
 (defun empty-tail (&optional (x nil xp) &rest ys) (list xp x ys))
 (list (empty-tail) (empty-tail nil) (empty-tail 1 2 3))
@@ -1660,9 +1680,9 @@ egcl-fiber:*pinned-blocking-action*
     # The resident REPL catches ERROR. Explicit debugger entry bypasses
     # handlers and lets the hook select a restart before unwinding.
     session = subprocess.run([binary], cwd=work, env=env, text=True, input="""
-(let ((*debugger-hook* (lambda (c h) (error "unexpected hook")))) (error "caught"))
+(let ((*debugger-hook* (lambda (c h) (declare (ignore c h)) (error "unexpected hook")))) (error "caught"))
 (restart-case
-    (let ((*debugger-hook* (lambda (c h) (invoke-restart 'resume))))
+    (let ((*debugger-hook* (lambda (c h) (declare (ignore c h)) (invoke-restart 'resume))))
       (invoke-debugger (make-condition 'simple-error :format-control "stop")))
   (resume () 42))
 *debugger-hook*
@@ -2357,7 +2377,7 @@ egcl-fiber:*pinned-blocking-action*
 (let ((v 42)) (defmacro capture () v))
 (capture)
 """) == ["NIL", "T", "42", "3", "CAPTURE", "42"]
-    assert run("""(defmacro a-default (x) 17)
+    assert run("""(defmacro a-default (x) (declare (ignore x)) 17)
 (load "conditional.fasl")
 (a-default 1)
 """) == ["A-DEFAULT", "T", "17"]

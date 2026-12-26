@@ -206,8 +206,9 @@ with tempfile.TemporaryDirectory() as tmp:
 (defclass future-right (future-base) ((side :initform 5 :reader side)))
 (defclass future-base () ((base :initform 7 :reader base)))
 """)
-    for source in ("child.lisp", "parents.lisp"):
-        run(f'(compile-file "{source}")\n', work)
+    # One compilation unit, as ASDF compiles a system: the child's calls to
+    # the parents' readers are not undefined by its end.
+    run('(with-compilation-unit () (compile-file "child.lisp") (compile-file "parents.lisp"))\n', work)
     assert run("""(load "child.fasl")
 (handler-case (make-instance 'future-child) (error () :pending))
 (load "parents.fasl")

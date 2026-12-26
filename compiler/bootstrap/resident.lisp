@@ -276,13 +276,14 @@
                   (funcall fn))))
     (values warnings-p failure-p value)))
 
-(defun call-in-compilation-unit (fn)
+(defun call-in-compilation-unit (fn &optional implicit)
   ;; COMPILE and COMPILE-FILE are compilation units. Nested in another,
-  ;; they leave its deferred warnings to it.
+  ;; they leave its deferred warnings to it, unless it is the REPL's
+  ;; IMPLICIT unit around one form (NEW-COMPILATION-UNIT).
   (let ((var (find-symbol "*COMPILATION-UNIT*" "EGCL")))
-    (if (and (boundp var) (consp (symbol-value var)))
+    (if (and (boundp var) (consp (symbol-value var)) (not (nth 5 (symbol-value var))))
         (funcall fn)
-        (let ((unit (list nil)))
+        (let ((unit (new-compilation-unit implicit)))
           (multiple-value-prog1 (progv (list var) (list unit) (funcall fn))
             (egcl-prim::library-helper "%FINISH-COMPILATION-UNIT" unit))))))
 
@@ -319,7 +320,7 @@
   ;; *SOURCE-POSITION* give, as when Swank compiles an editor region.
   (let ((s (resident-session)))
     (call-with-eval-source
-     (lambda () (call-with-source-reader s (lambda () (process-top-level s form t nil)))))))
+     (lambda () (call-with-source-reader s (lambda () (process-read-form s form t nil)))))))
 
 ;;; What a top-level form returns, for LOAD :PRINT: a defining form
 ;;; returns what the standard says its macro does (cf. EVALUATE-DEFINITION).
@@ -351,7 +352,7 @@
                until (eq form end) do
                  (let ((values (let ((*top-level-offset* (car start))
                                      (*form-path* (list number)))
-                                 (multiple-value-list (process-top-level s form t nil)))))
+                                 (multiple-value-list (process-read-form s form t nil)))))
                    ;; :PRINT T (*LOAD-PRINT*) shows each top-level form's values.
                    (when *load-print*
                      (dolist (value (definition-values s form values))
@@ -498,7 +499,10 @@
 (declaim (special * ** *** + ++ +++ - / // ///))
 (defun resident-eval (s form)
   (setf - form)
-  (let ((results (multiple-value-list (process-top-level s form t nil))))
+  ;; Each REPL form is a compilation unit, so its diagnostics, such as a
+  ;; call to an undefined function, are reported when it is entered.
+  (let ((results (multiple-value-list
+                  (call-in-compilation-unit (lambda () (process-read-form s form t nil)) t))))
     (when (consp form)
       (case (car form)
         ((defun defmacro deftype defparameter defvar defconstant) (setf results (list (second form))))

@@ -28,10 +28,13 @@ profile: ## Build target/release/egcl with T1 profiling for automatic T2 promoti
 repl: $(EGCL) ## Build if needed, then start the REPL
 	$(EGCL)
 
-test: test-library test-bootstrap test-cold ## Quick checks to run before a pull request
+test: test-library test-diagnostics test-bootstrap test-cold ## Quick checks to run before a pull request
 
 test-library: $(EGCL) ## Compare the Lisp library with SBCL
 	tests/library/run.sh
+
+test-diagnostics: $(EGCL) ## Check the compiler's warnings (docs/diagnostics.md)
+	$(EGCL) --noinform --no-userinit --load tests/diagnostics/check.lisp --eval '(egcl::%exit 0)' | tee /dev/stderr | grep -q '^DIAGNOSTICS-PASS$$'
 
 test-ansi: $(EGCL) ## Run ANSI chapters from a local ansi-test checkout (see docs/ansi.md)
 	python3 tests/ansi.py --egcl "$(EGCL)" $(ANSI_CHAPTERS)

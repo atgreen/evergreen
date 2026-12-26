@@ -149,7 +149,12 @@
               (destructuring-bind (name args &rest forms) binding
                 (setf (environment-local-functions next)
                       (remove name (environment-local-functions next) :key #'car))
-                (push (cons name (build-expander s args forms nil env name))
+                (push (cons name (let ((memo *expander-memo*))
+                                   (multiple-value-bind (known found) (if memo (gethash binding memo) (values nil nil))
+                                     (cond (found known)
+                                           (memo (setf (gethash binding memo)
+                                                       (build-expander s args forms nil env name)))
+                                           (t (build-expander s args forms nil env name))))))
                       (environment-macros next)))
               (destructuring-bind (name expansion) binding
                 (when (or (globally-special-p s name)
@@ -214,6 +219,13 @@
                 (not (assoc name (environment-macros env)))
                 (consp (cdr form)) (consp (cddr form)))
            (values `(if ,(second form) t (or ,@(cddr form))) t name))
+          ;; A global macro's expansion of FORM is shared with an earlier
+          ;; expansion of it for the same form as read (*EXPANSION-MEMO*).
+          ((and macro *expansion-memo* (not (assoc name (environment-macros env))))
+           (multiple-value-bind (known found) (gethash form *expansion-memo*)
+             (if found
+                 (values known t name)
+                 (values (setf (gethash form *expansion-memo*) (invoke-expander macro form env)) t name))))
           (macro (values (invoke-expander macro form env) t name))
           (compiler
            (let ((next (invoke-expander compiler form env)))

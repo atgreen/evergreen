@@ -338,7 +338,9 @@ with tempfile.TemporaryDirectory() as tmp:
       (macro-function 'expand-once))
 """) == [":COMPILED", "(NIL NIL NIL NIL)"]
     assert run("""
-(progn (compile-file "consumer.lisp" :output-file "plain.fasl") :compiled)
+(progn (handler-bind ((style-warning #'muffle-warning)) ; MERGE-TWO is not defined yet
+         (compile-file "consumer.lisp" :output-file "plain.fasl"))
+       :compiled)
 (load "plus.fasl")
 (load "plain.fasl")
 (list (fast 30 12) (egcl-ext:function-invoke-count #'merge-two))

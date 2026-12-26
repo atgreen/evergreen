@@ -9,7 +9,7 @@
 (multiple-value-bind (f w e) (compile nil '(lambda () (macrolet ((m () (handler-bind ((warning #'muffle-warning)) (warn "local")) 1)) (m)))) (list (funcall f) w e))
 (let ((*error-output* (make-broadcast-stream))) (multiple-value-bind (f w e) (compile nil '(lambda () (setq %cw-undefined 1))) (list (functionp f) w e)))
 (let ((*error-output* (make-broadcast-stream))) (multiple-value-bind (f w e) (compile nil '(lambda () %cw-undefined-2)) (list (functionp f) w e)))
-(handler-case (compile nil '(lambda () %cw-undefined-3)) (warning (w) (type-of w)))
+(handler-case (compile nil '(lambda () %cw-undefined-3)) (warning (w) (list (typep w 'simple-warning) (typep w 'style-warning))))
 (let ((seen nil)) (handler-bind ((warning (lambda (c) (setf seen t) (muffle-warning c)))) (list (functionp (compile nil '(lambda () %cw-undefined-4))) seen)))
 (defvar *cw-defined* 1)
 (multiple-value-bind (f w e) (compile nil '(lambda () (list *cw-defined* *print-base* *load-pathname* *readtable* *random-state* *gensym-counter* *break-on-signals* *debugger-hook* *read-default-float-format* *trace-output* *query-io* *compile-file-pathname* most-positive-fixnum pi))) (list (functionp f) w e))

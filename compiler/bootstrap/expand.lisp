@@ -1287,7 +1287,43 @@
             (when (eq (gethash (string item) owners) :intern)
               (invalid-package-option option))))))))
 
+(defun new-compilation-unit (&optional implicit)
+  ;; EGCL::*COMPILATION-UNIT*: (VARIABLES CALLS DEFINED STATS PLACES
+  ;; IMPLICIT). See CHECK-UNIT in diagnostics.lisp. An IMPLICIT unit is
+  ;; the REPL's around one form: units inside it are outermost, so their
+  ;; warnings are reported where the user's handlers can see them.
+  (list nil nil nil (list 0 0) nil implicit))
+
+(defvar *check-original* nil)
+;;; Form -> its expansion by a global macro, for one form as read. The
+;;; diagnostics walk (diagnostics.lisp) expands each macro call before the
+;;; compiler does; the compiler reuses that expansion, so a macro runs
+;;; once per compilation as it would without the walk.
+(defvar *expansion-memo* nil)
+;;; MACROLET definition -> its expander, for one form as read, shared the
+;;; same way: building one compiles its body.
+(defvar *expander-memo* nil)
+
+(defun process-read-form (s input &rest args)
+  ;; INPUT comes from a reader, EVAL or the REPL: it is user code of its
+  ;; own, even inside a form being loaded that runs COMPILE-FILE.
+  (let* ((*check-original* nil)
+         (user #+egcl (user-code-p s) #-egcl nil)
+         (*expansion-memo* (and user (make-hash-table :test #'eq)))
+         (*expander-memo* (and user (make-hash-table :test #'eq))))
+    (apply #'process-top-level s input args)))
+
 (defun process-top-level (s input &optional mode (loadp t) (env (session-root s)))
+  ;; The outermost call gets a form as read. Remember its conses, the
+  ;; user's code, for diagnostics.lisp; the top-level forms the compiler
+  ;; makes from it (a DEFSTRUCT's definitions, a macro's PROGN) are
+  ;; processed inside and are not the user's.
+  #+egcl
+  (when (and (null *check-original*) (user-code-p s))
+    (return-from process-top-level
+      (let ((*check-original* (make-hash-table :test #'eq)))
+        (note-original input)
+        (process-top-level s input mode loadp env))))
   (let ((*definition-note* (list nil)))
     (multiple-value-prog1 (process-top-level-form s input mode loadp env)
       (let ((note (car *definition-note*)))
@@ -1313,6 +1349,11 @@
          (form (debug-arguments-definition s expanded env))
          (*retain-definition-core* (and *retain-definition-core* (eq form expanded)))
          (op (and (consp form) (car form))) (w (session-world s)))
+    ;; Report the user's mistakes before compiling (diagnostics.lisp):
+    ;; only inside a compilation unit (COMPILE, COMPILE-FILE, LOAD,
+    ;; WITH-COMPILATION-UNIT or a REPL form), so building an image from
+    ;; the libraries reports nothing.
+    #+egcl (when (and (user-code-p s) (check-unit)) (check-top-level-form s input expanded env))
     ;; A macro that expands to a definition records it here too.
     (setf (car *definition-note*)
           (or (definition-note s form env) (and (not (eq form input)) (definition-note s input env))))
@@ -1538,5 +1579,5 @@
         until (eq form end) do
           (when print-forms (report-source-form form))
           (let ((*top-level-offset* (car start)) (*form-path* (list number)))
-            (process-top-level s form)))
+            (process-read-form s form)))
   s)

@@ -31,7 +31,10 @@ for file in "${cases[@]}"; do
                     (handler-case (dolist (v (multiple-value-list (eval form)))
                                     (prin1 v) (terpri))
                       (error () (write-line "ERROR")))))' 2>/dev/null)
-    actual=$(cd "$work" && timeout 300 "$egcl" --no-sysinit --no-userinit <"$source" 2>&1 | sed 's/^egcl: .*/ERROR/')
+    # SBCL's compiler diagnostics go to the discarded standard error, so
+    # drop EGCL's (lisp/packages.lisp, %PRINT-COMPILER-DIAGNOSTIC) too.
+    actual=$(cd "$work" && timeout 300 "$egcl" --no-sysinit --no-userinit <"$source" 2>&1 |
+        sed -E '/^; (in .*:|caught [A-Z-]+:|compilation unit finished)$/d; /^;   /d' | sed 's/^egcl: .*/ERROR/')
     if [[ "$expected" == "$actual" ]]; then
         echo "PASS $file"
     else

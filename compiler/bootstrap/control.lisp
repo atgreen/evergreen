@@ -541,9 +541,12 @@
             (finish (let ((pkg (world-package-library (session-world s))))
                       (and pkg (intern "%FINISH-COMPILATION-UNIT" pkg)))))
         `(let ,(nreverse bindings)
-           (let ((,fresh (if (and (not ,override) (,(standard-name s "BOUNDP") ',unit))
+           (let ((,fresh (if (and (not ,override) (,(standard-name s "BOUNDP") ',unit)
+                                  ;; The REPL's implicit unit does not count.
+                                  (not (,(standard-name s "NTH") 5 (,(standard-name s "SYMBOL-VALUE") ',unit))))
                              nil
-                             (list nil))))
+                             ;; As NEW-COMPILATION-UNIT makes it.
+                             (list nil nil nil (list 0 0) nil nil))))
              (,(standard-name s "PROGV") '(,unit)
               (list (or ,fresh (,(standard-name s "SYMBOL-VALUE") ',unit)))
               ,(if finish
