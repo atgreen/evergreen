@@ -884,6 +884,12 @@
   (let ((out (find-symbol "*ERROR-OUTPUT*" "COMMON-LISP")))
     (and out (boundp out) (symbol-value out))))
 
+(defun %diagnostic-paint (style text)
+  ;; Coloured as the REPL colours warnings (EGCL-EXT::%REPL-PAINT, which
+  ;; the bundle defines later), or TEXT itself.
+  (let ((paint (find-symbol "%REPL-PAINT" "EGCL-EXT")))
+    (if (and paint (fboundp paint)) (funcall paint style text) text)))
+
 (defun %print-compiler-diagnostic (condition kind stream)
   ;; ; in DEFUN FOO, bad.lisp line 4, column 22:
   ;; ;   4 | (defun foo () (cons 1 2 3))
@@ -906,10 +912,12 @@
            (let ((gutter (princ-to-string line))
                  (shown (substitute #\Space #\Tab text)))
              (format stream ";   ~A | ~A~%" gutter shown)
-             (format stream ";   ~A | ~A^~%" (make-string (length gutter) :initial-element #\Space)
-                     (make-string (max 0 (1- column)) :initial-element #\Space))))
+             (format stream ";   ~A | ~A~A~%" (make-string (length gutter) :initial-element #\Space)
+                     (make-string (max 0 (1- column)) :initial-element #\Space)
+                     (%diagnostic-paint :alarm "^"))))
           (form (format stream ";   ~A~%" form)))
-    (format stream "; caught ~A:~%;   ~A~%" kind (princ-to-string condition))
+    (format stream "; caught ~A~%;   ~A~%" (%diagnostic-paint :warning (format nil "~A:" kind))
+            (princ-to-string condition))
     (dolist (note (getf context :notes))
       (format stream ";   note: ~A~%" note))))
 
