@@ -154,11 +154,11 @@
            (cons (ash (car value) (if (minusp (car value)) (cdr count) (car count)))
                  (ash (cdr value) (if (minusp (cdr value)) (car count) (cdr count)))))))
       ;; The guard exits to T1 before the original call on any miss.
-      ;; A product has a signed overflow check. For a conditional
+      ;; Sums and products check signed overflow. For a conditional
       ;; subtraction the bounded operands already prove a fixnum.
       (:word-inline (ecase (first (second imm))
                       (:logand (cons 0 (third (second imm))))
-                      (:rational-product (fix-range))
+                      ((:add :rational-product) (fix-range))
                       (:conditional-sub
                        ;; The inline plan checks one nonnegative argument.
                        ;; Below LIMIT the sum is unchanged, otherwise one

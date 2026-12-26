@@ -23,6 +23,7 @@ mod policy;
 use policy::{Origin, Policy};
 use std::time::{Duration, Instant};
 
+const LOOP_DELAY: Duration = Duration::from_millis(20);
 const MAGIC: &[u8; 8] = b"EGUNIT02";
 
 // Diagnostic only. Compile from the restored unit while the window owner
@@ -692,6 +693,15 @@ impl AutomaticHelpers {
             *first = (calls, Instant::now());
             return None;
         }
+        // OSR must preserve the active frame and cannot specialize its
+        // calls. Give a recurring helper the normal entry compilation
+        // window even with a warm worker. Long calls can still use OSR.
+        if self.input.is_some() && first.1.elapsed() < LOOP_DELAY
+            && let Some(id) = request.definition.checked_sub(egcl_runtime::abi::HELPER_DEFINITION_BIT)
+            && self.policy.recurring_loop(id, request.revision, Instant::now())
+        {
+            return None;
+        }
         self.exchange(request, (request.definition, Origin::Helper), job)
     }
 
@@ -712,7 +722,7 @@ impl AutomaticHelpers {
             // Restoring the compiler costs more than many complete runs.
             // Require sustained backedges in this input before starting it.
             if is_loop && self.loop_starts.get(&request.definition)?.1.elapsed()
-                < std::time::Duration::from_millis(20)
+                < LOOP_DELAY
             {
                 return None;
             }

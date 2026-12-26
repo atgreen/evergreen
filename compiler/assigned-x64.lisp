@@ -1664,7 +1664,10 @@ before that constant, which then reloads the literal itself.")
 (defun integer-return-expression (core &optional inline-p)
   (let* ((ops (core-function-operations core)) (arity (core-function-arity core))
          (masked (find :logand ops :key #'second)))
-    (unless (and (<= 1 arity 6) (or masked (and inline-p (find :rational-product ops :key #'second)))
+    (unless (and (<= 1 arity 6)
+                 (or masked (and inline-p
+                                 (or (find :rational-product ops :key #'second)
+                                     (and (= arity 2) (find :add ops :key #'second)))))
                  (<= (length ops) 80))
       (return-from integer-return-expression nil))
     (when (and inline-p masked (= arity 1) (find :branch-real-ge ops :key #'second))
@@ -1710,9 +1713,10 @@ before that constant, which then reloads the literal itself.")
         ;; Only inspect instructions through the first return. A
         ;; resident DEFUN can have an unreachable BLOCK landing.
         (unless (or masked
-                    (and (= 1 (count :rational-product ops :key #'second))
+                    (and (= 1 (+ (count :rational-product ops :key #'second)
+                                 (count :add ops :key #'second)))
                          (loop for (nil op) in ops until (eq op :return)
-                               always (member op '(:copy :constant :rational-product)))))
+                               always (member op '(:copy :constant :rational-product :add)))))
           (reject))
         (when (and inline-p masked (find :branch-nil ops :key #'second))
           (loop while (eq :constant (second (first ops))) do
@@ -1750,7 +1754,11 @@ before that constant, which then reloads the literal itself.")
           (unless (= (length ret) 3) (reject))
           (setf result (read-value (third ret))))
         (unless masked
-          (unless (and (consp result) (eq (first result) :rational-product)) (reject))
+          (unless (or (and (consp result) (eq (first result) :rational-product))
+                      (and (= arity 2)
+                           (or (equal result '(:add (:arg 0) (:arg 1)))
+                               (equal result '(:add (:arg 1) (:arg 0))))))
+            (reject))
           (return-from integer-return-expression (values result bounds)))
         (unless (and (consp result) (eq (first result) :logand)
                      (typep (third result) '(unsigned-byte 62))
@@ -1860,9 +1868,9 @@ before that constant, which then reloads the literal itself.")
             (x64-arithmetic-immediate c :sub 0 (* 2 limit))
             (egcl.abi::octets c #x49 #x0f #x42 #xc3))
           (compute expression))
-      ;; Both IMUL forms leave a tagged product in RAX. Check OF
-      ;; before moving it over any argument in the recovery recipe.
-      (when (eq (first expression) :rational-product)
+      ;; ADD and both IMUL forms leave a tagged result in RAX. Check
+      ;; OF before moving it over any argument in the recovery recipe.
+      (when (member (first expression) '(:add :rational-product))
         (funcall branch #x80 miss)))))
 
 (defun bounded-octet-scan (core sites)

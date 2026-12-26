@@ -323,6 +323,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_arithmetic_phases(call)
             check_access_increment(call, work)
             check_counted_limit(call, work)
+            check_inline_sum(call, work)
             check_inline_product(call, work)
             check_inline_retry(call, work)
             check_scale_retry(call, work)
@@ -3567,6 +3568,42 @@ def check_counted_limit(call, work):
     assert not any(op.startswith("call") for op in hot), hot
     [mul] = [i for i, op in enumerate(hot) if op.startswith("imul") and "$0x5," in op]
     assert hot[mul + 1].startswith("jo "), hot
+
+
+def check_inline_sum(call, work):
+    # An AREF in the caller prevents full flattening. The checked sum
+    # must keep its original arguments live until the overflow branch.
+    call("(defun add-item (x y) (+ x y))")
+    call("(defparameter *items* (make-array 8 :initial-element 3))")
+    for fn, decl in (("sum-items", ""), ("opaque-items", "(declare (notinline add-item))")):
+        call(f"(defun {fn} (n xs) {decl} (let ((s 0)) (dotimes (i n s) "
+             "(setq s (add-item s (aref xs (logand i 7)))))))")
+        deadline = time.monotonic() + 30
+        while call(f"(egcl-ext:function-tier '{fn})") != "2":
+            assert time.monotonic() < deadline, fn
+            assert call(f"({fn} 200000 *items*)") == "600000"
+            time.sleep(.02)
+        [body] = installed((work / "profile.dump").read_bytes(), "COMMON-LISP-USER::" + fn.upper())
+        rows = decode(body, work)
+        if decl:
+            # The poll's runtime call does not count as a named call.
+            assert any(op.startswith("call") and "*0x5(" in op for _, op in rows), rows
+        else:
+            hot = hot_iteration(rows)
+            assert any(a.startswith("add ") and b.startswith("jo ")
+                       for a, b in zip(hot, hot[1:])), hot
+    assert call("(sum-items 0 nil)") == "0"
+    assert call("(setf (aref *items* 1) -4)") == "-4"
+    assert call("(sum-items 3 *items*)") == "2"
+    for x, y, result in ((2**62 - 1, 1, 2**62 + 3), (-2**62, -1, -2**62 + 2),
+                         ("1/2", 2, "11/2"), ("1.25d0", 3, "7.25d0")):
+        assert call(f"(sum-items 3 #({x} {y} 3 0 0 0 0 0))") == str(result)
+    assert call("(handler-case (sum-items 2 #(3 :bad 0 0 0 0 0 0)) "
+                "(type-error (c) (type-error-datum c)))") == ":BAD"
+    call("(defvar *add-count* 0)")
+    call("(defun add-item (x y) (incf *add-count*) (- x y))")
+    assert call("(sum-items 3 *items*)") == "-2"
+    assert call("*add-count*") == "3"
 
 
 def check_inline_product(call, work):

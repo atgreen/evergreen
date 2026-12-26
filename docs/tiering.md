@@ -855,7 +855,12 @@ REPL, by LOAD or in a FASL can transfer to T2 in the middle of one call.
 The owner requires repeated loop samples with the same entry count.
 If the worker has not started, the samples must span at least 20 ms in
 the current input. This avoids restoring an entire compiler for a short
-loop. The worker receives copied Core and compiles an alternate entry
+loop. A helper that already reached 16,384 backedges at a recent
+input boundary uses the same delay even with a warm worker. This gives
+entry compilation a chance to use the call and operand profiles across
+short invocations. A single sustained invocation still qualifies for OSR.
+
+The worker receives copied Core and compiles an alternate entry
 for each natural loop. The owner checks the current body generation,
 frame extent, home layout and operation, and resolves imports through
 the original helper slots. A declined import leaves ordinary entry
@@ -2844,7 +2849,7 @@ bytes. The loop no longer emitted `mov %rsi,%rdx` followed by
 `mov %rdx,-0x40(%rbp)`. Its type and overflow checks remained.
 This is a code-size observation only.
 
-### Checked product calls on x86-64
+### Checked arithmetic calls on x86-64
 
 A dominant named call can inline a single multiplication that returns
 one value. The leaf may use arguments, constants, copies and supported
@@ -2852,6 +2857,13 @@ integer declarations. T1 also samples a direct call inside an array
 loop even if the whole caller cannot be flattened. The worker replaces
 only that call with a private `:word-inline` operation and retains the
 other operand samples at their original sites. NOTINLINE still applies.
+
+For callers that cannot be flattened, the same path can inline a
+two-argument helper that returns the sum of its arguments. The binding
+guard and fixnum checks precede a tagged ADD in a scratch register.
+Overflow resumes the original call with both inputs intact, including
+any value already read from a mutable array. Flattenable callers keep
+their existing inlining and double-float specialization choices.
 
 When setup or error handling introduces other calls, T1 can sample a
 unary call that supplies an array index inside the loop. A bounded
