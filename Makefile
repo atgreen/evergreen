@@ -17,13 +17,13 @@ SOURCES := $(shell find abi compiler lisp runtime/src -type f \( -name "*.lisp" 
 $(EGCL): $(SOURCES)
 	compiler/bootstrap/build-cold.sh --bundle
 
-ifeq ($(shell uname -s),Linux)
+ifneq ($(filter Linux Darwin,$(shell uname -s)),)
 EGCLCTL := target/release/egclctl
 $(EGCLCTL): | $(EGCL)
 	cargo build --release --locked --offline --bin egclctl
 endif
 
-build: $(EGCL) $(EGCLCTL) ## Build egcl with ASDF and UIOP, plus egclctl on Linux
+build: $(EGCL) $(EGCLCTL) ## Build egcl with ASDF and UIOP, plus egclctl on Linux and macOS
 
 release: ## Compile the bundled x86-64 REPL and all linked Lisp definitions with T2
 	compiler/bootstrap/build-cold.sh --bundle --release

@@ -16,7 +16,7 @@ pub mod abi {
 pub mod bignum;
 pub mod code;
 pub mod data;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod diagnostic_protocol;
 pub mod heap;
 #[cfg(any(target_os = "macos", test))]

@@ -554,7 +554,7 @@ and the option of repeated timeout dumps from
 
 ## Read a live support report
 
-On Linux, start a standalone process with EGCL_DIAGNOSTICS=1. Then use
+On Linux or macOS, start a standalone process with EGCL_DIAGNOSTICS=1. Then use
 the packaged Rust client as the same effective user. Source builds put
 it in target/release/egclctl alongside egcl.
 
@@ -575,8 +575,13 @@ or periodic rates with --watch. Recording returns a bounded JSON flight
 snapshot (up to 1 MiB) if EGCL_FLIGHT=1 was enabled at startup.
 The default report is JSON. Use --rates SECONDS to include sampled rates.
 
-The Linux abstract socket disappears on process exit.
-Both endpoints check [SO_PEERCRED](https://man7.org/linux/man-pages/man7/unix.7.html).
+On Linux the socket is an abstract name, which disappears on process
+exit. Both endpoints check [SO_PEERCRED](https://man7.org/linux/man-pages/man7/unix.7.html).
+macOS has no abstract names, so the socket is a file named
+egcl.UID.PID in the user's private temporary directory
+(`getconf DARWIN_USER_TEMP_DIR`), removed at a normal exit and replaced
+by a later process with the same PID. There both endpoints check
+LOCAL_PEERCRED and the client checks LOCAL_PEERPID.
 The client also checks the server PID. Processes sharing a UID share
 this access. Do not opt in if those processes are untrusted.
 
@@ -605,7 +610,7 @@ supplied thread or function names. There is no automatic upload.
 
 ### Collect evidence before a test times out
 
-The Linux bootstrap CI job enables this for the thread and library
+The Linux bootstrap and macOS CI jobs enable this for the thread and library
 runners. To reproduce locally, use Bash 5.1 or newer and GNU timeout.
 
 ~~~sh
@@ -615,6 +620,11 @@ EGCL_CI_DIAGNOSTICS="$PWD/build/ci-diagnostics" tests/threads/run.sh
 Each case gets a directory only if it reaches the collection window.
 CI groups the dumps in the log and uploads the files for seven days.
 A missing client or an unavailable snapshot leaves the test result intact.
+
+The socket tests' harness (tests/sockets/harness.py) instead starts the
+test with EGCL_SIGQUIT=1 and sends SIGQUIT before its timeout, then
+prints the dump and saves it under EGCL_CI_DIAGNOSTICS. The macOS job
+sets EGCL_CI_DIAGNOSTICS and uploads those files.
 
 For other runners, start the test with EGCL_DIAGNOSTICS=1. Keep the PID of the actual
 EGCL process. A runner can invoke this example 30 seconds before its
