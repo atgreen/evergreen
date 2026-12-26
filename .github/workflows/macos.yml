@@ -126,6 +126,23 @@ jobs:
         timeout-minutes: 30
         run: make test-ffi
 
+      # Diagnostic: the fibers.py echo check hangs on macOS. Run it alone
+      # and, if it is still running after 60 s, print every thread's stack.
+      - name: Echo diagnostic
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          target/release/egcl --no-init --load tests/macos/echo.lisp > echo.out 2>&1 &
+          pid=$!
+          for i in $(seq 60); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+          if kill -0 $pid 2>/dev/null; then
+            tail -20 echo.out
+            sudo lldb -p $pid --batch -o "thread backtrace all" | grep -E "^\* thread|^  thread|frame #[0-9]+:" | sed -E 's/ at \/Users.*//' | head -400
+            kill -9 $pid
+          else
+            tail -5 echo.out
+          fi
+
       - name: make test-sockets
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 30
