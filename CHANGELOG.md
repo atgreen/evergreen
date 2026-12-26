@@ -29,6 +29,13 @@
   its libraries gave two reports, both real faults. See
   [compiler diagnostics](docs/diagnostics.md).
 
+- An uninterned symbol is now one symbol across the top-level forms of a
+  compiled file, as CLHS 3.2.4.4 requires. Before, a `DEFUN` of a
+  `GENSYM` name loaded from a FASL defined a different symbol from the
+  one a later form quoted, so the quoted one stayed undefined. This
+  stopped misc-extensions' `GMAP`, and so fset, from loading (GitHub
+  #1832). Loading the source was not affected.
+
 - The REPL colours its prompt, warnings, errors and debugger on a
   terminal. `NO_COLOR`, `--no-color` and `TERM=dumb` turn colour off,
   `FORCE_COLOR` turns it on elsewhere, and `egcl-ext:*repl-color*` sets

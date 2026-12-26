@@ -121,7 +121,13 @@ Edges are indices. Assign an index before traversing any children."
                (when (md-array-literal-p x)
                  (return-from describe-node (md-literal-node x #'visit)))
                (typecase x
-                 (symbol (list :symbol (symbol-home w x) (symbol-name x)))
+                 (symbol
+                  (let ((home (symbol-home w x)))
+                    ;; A FASL numbers each uninterned symbol once per file,
+                    ;; so its identity spans top-level forms (CLHS 3.2.4.4).
+                    (if (and (null home) (eq metadata :fasl))
+                        (list :symbol nil (symbol-name x) x)
+                        (list :symbol home (symbol-name x)))))
                  (package (list :package (or (gethash x (world-names w))
                                              (error "Unknown target package literal"))))
                  (integer (if metadata x (list :integer x)))
@@ -259,7 +265,12 @@ Edges are indices. Assign an index before traversing any children."
        #-egcl (materialize-keyword w a))
       (:symbol
        (cond
-         ((null a) (make-symbol b))
+         ((null a)
+          ;; An uninterned dictionary entry is one symbol for the whole
+          ;; file. A copying materialization still makes a fresh one.
+          (cond ((symbolp b) (if consume b (make-symbol (symbol-name b))))
+                (consume (setf (third node) (make-symbol b)))
+                (t (make-symbol b))))
          #+egcl
          ((symbolp b)
           ;; A resident action resolved this dictionary entry.
@@ -284,7 +295,9 @@ Edges are indices. Assign an index before traversing any children."
   ;; FASL-PATTERN classified every record while building the mask.
   ;; Only symbol references need package effects. Preserve their order.
   (dolist (i (aref plan 0))
-    (setf (aref objects i) (materialize-symbol w (aref objects i) t)))
+    ;; A reference to an uninterned dictionary entry is that symbol.
+    (unless (symbolp (aref objects i))
+      (setf (aref objects i) (materialize-symbol w (aref objects i) t))))
   (dolist (i (aref plan 1))
     (setf (aref objects i) (second (aref objects i))))
   ;; Allocate every shell before resolving edges, including back edges.
