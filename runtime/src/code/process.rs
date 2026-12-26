@@ -62,7 +62,7 @@ const SIGNALED: i64 = 1 << 32;
 const EPERM: i64 = libc::EPERM as i64;
 #[cfg(unix)]
 const EIO: i64 = libc::EIO as i64;
-#[cfg(all(unix, not(target_os = "linux")))]
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
 const ENOSYS: i64 = libc::ENOSYS as i64;
 #[cfg(windows)]
 const EPERM: i64 = 5; // ERROR_ACCESS_DENIED
@@ -240,7 +240,43 @@ fn pidfd(pid: i32) -> usize {
     }
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+/// macOS has no pidfd. A kqueue watching PID's exit (EVFILT_PROC, which
+/// does not reap it) is readable once PID ends, so the poller can wait on
+/// it as on a pidfd. A PID that has already ended gives a pipe already at
+/// end of file instead.
+#[cfg(target_os = "macos")]
+fn pidfd(pid: i32) -> usize {
+    use std::os::fd::FromRawFd;
+    let queue = unsafe { libc::kqueue() };
+    if queue < 0 {
+        return (errno(&std::io::Error::last_os_error()) as isize as usize) << 1;
+    }
+    unsafe { libc::fcntl(queue, libc::F_SETFD, libc::FD_CLOEXEC) };
+    let event = libc::kevent {
+        ident: pid as usize,
+        filter: libc::EVFILT_PROC,
+        flags: libc::EV_ADD | libc::EV_ENABLE,
+        fflags: libc::NOTE_EXIT,
+        data: 0,
+        udata: std::ptr::null_mut(),
+    };
+    let watched = unsafe { libc::kevent(queue, &event, 1, std::ptr::null_mut(), 0, std::ptr::null()) } == 0;
+    // SAFETY: a fresh descriptor this file now owns.
+    let file = unsafe { std::fs::File::from_raw_fd(queue) };
+    if watched {
+        return super::sockets::register_pipe(file);
+    }
+    drop(file);
+    match std::io::pipe() {
+        Ok((read, write)) => {
+            drop(write);
+            super::sockets::register_pipe(std::fs::File::from(std::os::fd::OwnedFd::from(read)))
+        }
+        Err(e) => (errno(&e) as isize as usize) << 1,
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn pidfd(_pid: i32) -> usize {
     ((-ENOSYS) as isize as usize) << 1
 }
