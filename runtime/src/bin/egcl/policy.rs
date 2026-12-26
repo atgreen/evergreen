@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+const HOT_LOOP: u32 = 16384;
 const STALE: Duration = Duration::from_millis(250);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -29,7 +30,7 @@ impl Counts {
         if self.calls >= 1024 * scale {
             return Some(("entry", self.calls));
         }
-        if self.edges >= 16384 * scale {
+        if self.edges >= HOT_LOOP * scale {
             return Some(("backedge", self.edges));
         }
         let total = self.calls.saturating_add(self.edges);
@@ -44,6 +45,7 @@ impl Counts {
 }
 
 struct History {
+    hot_loop: bool,
     work: u64,
     last: Instant,
     rate: f64,
@@ -70,6 +72,14 @@ impl Policy {
             history: BTreeMap::new(),
             scale: 1,
         }
+    }
+
+    // A hot loop seen at an earlier input boundary is eligible for
+    // entry compilation with operand and call-target profiles.
+    pub(super) fn recurring_loop(&self, definition: u32, revision: u32, now: Instant) -> bool {
+        self.history
+            .get(&(Origin::Helper, definition, revision))
+            .is_some_and(|h| h.hot_loop && now.duration_since(h.last) < STALE)
     }
 
     // An environment change discards an accepted job and joins its worker.
@@ -119,10 +129,12 @@ impl Policy {
             }
             let work = counts.work();
             let h = self.history.entry(key).or_insert(History {
+                hot_loop: false,
                 work: 0,
                 last: now,
                 rate: 0.0,
             });
+            h.hot_loop = counts.edges >= HOT_LOOP;
             if work != h.work {
                 let delta = work.checked_sub(h.work).unwrap_or(work);
                 h.rate = delta as f64 / elapsed;
@@ -196,6 +208,19 @@ mod tests {
             count,
             "same",
         )
+    }
+
+    #[test]
+    fn only_recent_hot_helper_loops_prefer_entry_compilation() {
+        let t = Instant::now();
+        let mut p = Policy::new(t);
+        for (origin, heat) in [(Saved, HOT_LOOP), (Helper, HOT_LOOP - 1), (Helper, HOT_LOOP)] {
+            let rows = [row(origin, 1, heat)];
+            p.choose(t, true, rows.into_iter(), |_| true);
+            assert_eq!(p.recurring_loop(1, 1, t), origin == Helper && heat == HOT_LOOP);
+        }
+        assert!(!p.recurring_loop(1, 2, t));
+        assert!(!p.recurring_loop(1, 1, t + STALE));
     }
 
     #[test]

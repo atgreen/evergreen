@@ -254,7 +254,11 @@
                (eq egcl.abi::*machine-target* :x64)
                (null (core-function-minimum raw)) (not (core-function-rest-p raw))
                (= (length (cddddr call)) (core-function-arity raw))
-               (funcall 'integer-return-expression raw t))
+               (let ((expr (funcall 'integer-return-expression raw t)))
+                 ;; Prefer full inlining (including double recurrences)
+                 ;; for sums when the caller can already be flattened.
+                 (and expr (or (not (eq (car expr) :add))
+                               (not (named-inline-core core nil outer))))))
       (return-from named-inline-path
         (list (first call) definition (packed-core-fields raw) :word)))
     (unless (named-inline-core core nil outer) (return-from named-inline-path nil))
