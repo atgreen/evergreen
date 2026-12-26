@@ -4,8 +4,8 @@
 //! Readiness waits for fibers, after OpenJDK's sun.nio.ch.Poller in its
 //! SYSTEM_THREADS mode. A fiber whose socket operation would block
 //! registers the descriptor here and parks. A poller thread waits in
-//! epoll_wait and wakes each registered fiber through its carrier's
-//! queue, so the carrier runs other fibers meanwhile.
+//! epoll_wait (kevent on macOS) and wakes each registered fiber through
+//! its carrier's queue, so the carrier runs other fibers meanwhile.
 //!
 //! Reads and writes have separate epoll instances and threads, as in the
 //! JDK, so one fiber can wait to read a socket while another waits to
@@ -34,8 +34,104 @@ pub(super) const READ: usize = 0;
 /// Wait until the descriptor is writable.
 pub(super) const WRITE: usize = 1;
 
+/// The poll system calls: epoll on Linux, kqueue on macOS.
 #[cfg(target_os = "linux")]
+mod sys {
+    pub(super) fn create() -> i32 {
+        unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) }
+    }
+
+    /// Wait for events and put the ready descriptors in FDS. False on an
+    /// error other than an interrupted wait.
+    pub(super) fn wait(queue: i32, fds: &mut Vec<i32>) -> bool {
+        let mut events = [libc::epoll_event { events: 0, u64: 0 }; 64];
+        let n = unsafe { libc::epoll_wait(queue, events.as_mut_ptr(), 64, -1) };
+        if n < 0 {
+            return std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted;
+        }
+        fds.extend(events[..n as usize].iter().map(|e| { e.u64 } as i32));
+        true
+    }
+
+    /// Arm (or rearm) the one-shot registration of FD.
+    pub(super) fn arm(queue: i32, direction: usize, fd: i32) -> Result<(), i32> {
+        let wanted = if direction == super::READ { libc::EPOLLIN } else { libc::EPOLLOUT };
+        let mut event = libc::epoll_event {
+            events: (wanted | libc::EPOLLONESHOT) as u32,
+            u64: fd as u64,
+        };
+        if unsafe { libc::epoll_ctl(queue, libc::EPOLL_CTL_MOD, fd, &mut event) } == 0 {
+            return Ok(());
+        }
+        let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EINVAL);
+        if errno != libc::ENOENT {
+            return Err(errno);
+        }
+        if unsafe { libc::epoll_ctl(queue, libc::EPOLL_CTL_ADD, fd, &mut event) } == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EINVAL))
+        }
+    }
+
+    pub(super) fn remove(queue: i32, _direction: usize, fd: i32) {
+        unsafe { libc::epoll_ctl(queue, libc::EPOLL_CTL_DEL, fd, std::ptr::null_mut()) };
+    }
+}
+
+/// kqueue filters are per direction, so each poller watches one. A
+/// shutdown reports EV_EOF on the read filter, as epoll reports a hangup.
+#[cfg(target_os = "macos")]
+mod sys {
+    fn change(fd: i32, direction: usize, flags: u16) -> libc::kevent {
+        libc::kevent {
+            ident: fd as usize,
+            filter: if direction == super::READ { libc::EVFILT_READ } else { libc::EVFILT_WRITE },
+            flags,
+            fflags: 0,
+            data: 0,
+            udata: std::ptr::null_mut(),
+        }
+    }
+
+    pub(super) fn create() -> i32 {
+        let queue = unsafe { libc::kqueue() };
+        if queue >= 0 {
+            unsafe { libc::fcntl(queue, libc::F_SETFD, libc::FD_CLOEXEC) };
+        }
+        queue
+    }
+
+    pub(super) fn wait(queue: i32, fds: &mut Vec<i32>) -> bool {
+        let mut events = [change(0, super::READ, 0); 64];
+        let n = unsafe {
+            libc::kevent(queue, std::ptr::null(), 0, events.as_mut_ptr(), 64, std::ptr::null())
+        };
+        if n < 0 {
+            return std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted;
+        }
+        fds.extend(events[..n as usize].iter().map(|e| e.ident as i32));
+        true
+    }
+
+    pub(super) fn arm(queue: i32, direction: usize, fd: i32) -> Result<(), i32> {
+        let event = change(fd, direction, libc::EV_ADD | libc::EV_ENABLE | libc::EV_ONESHOT);
+        if unsafe { libc::kevent(queue, &event, 1, std::ptr::null_mut(), 0, std::ptr::null()) } == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EINVAL))
+        }
+    }
+
+    pub(super) fn remove(queue: i32, direction: usize, fd: i32) {
+        let event = change(fd, direction, libc::EV_DELETE);
+        unsafe { libc::kevent(queue, &event, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod imp {
+    use super::sys;
     use std::collections::{HashMap, HashSet};
     use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
@@ -58,8 +154,8 @@ mod imp {
     }
 
     struct Poller {
-        epfd: i32,
-        events: u32,
+        queue: i32,
+        direction: usize,
         waiters: Mutex<HashMap<i32, Vec<Waiter>>>,
     }
 
@@ -67,15 +163,15 @@ mod imp {
         static POLLERS: OnceLock<Option<[Poller; 2]>> = OnceLock::new();
         POLLERS
             .get_or_init(|| {
-                let make = |events: u32| {
-                    let epfd = unsafe { libc::epoll_create1(libc::EPOLL_CLOEXEC) };
-                    (epfd >= 0).then(|| Poller {
-                        epfd,
-                        events,
+                let make = |direction: usize| {
+                    let queue = sys::create();
+                    (queue >= 0).then(|| Poller {
+                        queue,
+                        direction,
                         waiters: Mutex::new(HashMap::new()),
                     })
                 };
-                let pollers = [make(libc::EPOLLIN as u32)?, make(libc::EPOLLOUT as u32)?];
+                let pollers = [make(super::READ)?, make(super::WRITE)?];
                 Some(pollers)
             })
             .as_ref()
@@ -95,44 +191,21 @@ mod imp {
 
     impl Poller {
         fn run(&self) {
-            let mut events = [libc::epoll_event { events: 0, u64: 0 }; 64];
+            let mut fds = Vec::with_capacity(64);
             loop {
-                let n = unsafe { libc::epoll_wait(self.epfd, events.as_mut_ptr(), 64, -1) };
-                if n < 0 {
-                    if std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted {
-                        // Leave waiters to their deadlines rather than spin.
-                        std::thread::sleep(std::time::Duration::from_millis(10));
-                    }
+                fds.clear();
+                if !sys::wait(self.queue, &mut fds) {
+                    // Leave waiters to their deadlines rather than spin.
+                    std::thread::sleep(std::time::Duration::from_millis(10));
                     continue;
                 }
                 let mut waiters = self.waiters.lock().unwrap();
-                for event in &events[..n as usize] {
-                    let fd = { event.u64 } as i32;
+                for &fd in &fds {
                     for waiter in waiters.remove(&fd).unwrap_or_default() {
                         unsafe { super::super::team::io_wake(waiter.team, waiter.id) };
                         fired().insert(waiter.id);
                     }
                 }
-            }
-        }
-
-        /// Arm (or rearm) the one-shot registration of FD.
-        fn arm(&self, fd: i32) -> Result<(), i32> {
-            let mut event = libc::epoll_event {
-                events: self.events | libc::EPOLLONESHOT as u32,
-                u64: fd as u64,
-            };
-            if unsafe { libc::epoll_ctl(self.epfd, libc::EPOLL_CTL_MOD, fd, &mut event) } == 0 {
-                return Ok(());
-            }
-            let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EINVAL);
-            if errno != libc::ENOENT {
-                return Err(errno);
-            }
-            if unsafe { libc::epoll_ctl(self.epfd, libc::EPOLL_CTL_ADD, fd, &mut event) } == 0 {
-                Ok(())
-            } else {
-                Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EINVAL))
             }
         }
     }
@@ -151,7 +224,7 @@ mod imp {
         let list = waiters.entry(fd).or_default();
         list.retain(|w| w.id != id);
         list.push(Waiter { team, id, _socket: socket });
-        poller.arm(fd).inspect_err(|_| {
+        sys::arm(poller.queue, poller.direction, fd).inspect_err(|_| {
             let list = waiters.get_mut(&fd).unwrap();
             list.retain(|w| w.id != id);
             if list.is_empty() {
@@ -167,7 +240,7 @@ mod imp {
         waiting + fired().len()
     }
 
-    /// FD is closing. Its shutdown already wakes epoll waiters as a hangup.
+    /// FD is closing. Its shutdown already wakes waiters as a hangup.
     pub(in super::super) fn closing(_fd: i32) {}
 
     pub(in super::super) fn deregister(direction: usize, fd: i32, id: usize) {
@@ -187,7 +260,7 @@ mod imp {
             // Still registered: this fiber woke for another reason. Remove
             // the interest before the socket reference can close the fd.
             if !mine.is_empty() {
-                unsafe { libc::epoll_ctl(poller.epfd, libc::EPOLL_CTL_DEL, fd, std::ptr::null_mut()) };
+                sys::remove(poller.queue, poller.direction, fd);
             }
         }
         drop(waiters);
@@ -199,7 +272,7 @@ mod imp {
 #[path = "netpoll/windows.rs"]
 mod imp;
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod imp {
     use std::sync::Arc;
 
