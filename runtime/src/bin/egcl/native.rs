@@ -391,8 +391,10 @@ fn spawn_compiler(
     program: &[u8],
 ) -> Result<Spawned, String> {
     let Some(host) = env::var_os("EGCL_HOST_LISP") else {
+        // Distribution SBCLs often default to a 1GB heap, which large T2
+        // compiles exhaust. This reserves address space; it commits none.
         let mut child = Command::new("sbcl")
-            .args(["--script", "/dev/stdin"])
+            .args(["--dynamic-space-size", "8GB", "--script", "/dev/stdin"])
             .args(args)
             .args(providers)
             .stdin(Stdio::piped())
