@@ -110,12 +110,6 @@ jobs:
         timeout-minutes: 30
         run: make test-ffi
 
-      # Diagnostic for fibers.py: heartbeat ticks beside a parked read.
-      - name: Fiber timing
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        timeout-minutes: 5
-        run: echo '(load "tests/macos/fiber-timing.lisp")' | target/release/egcl --noinform --no-userinit
-
       - name: make test-sockets
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         timeout-minutes: 30

@@ -43,6 +43,13 @@ CHECKS = r"""
          (b (egcl-fiber:make-fiber (lambda () (loop until done do (incf ticks) (egcl-fiber:fiber-sleep 0.01))))))
     (list (first (egcl-fiber:run-fibers (list w b) :carrier-count 1)) ticks)))
 
+;;; Ticks per second of the heartbeat beside a plain fiber sleep: about
+;;; 100, but a host that coalesces short timers, as a macOS CI runner does,
+;;; gives fewer. A check expects N ticks at 100 per second; scale that to
+;;; this host, keeping 60%. A blocked carrier still sees almost none.
+(defvar *rate* (/ (second (with-heartbeat (lambda () (egcl-fiber:fiber-sleep 0.3)))) 0.3))
+(defun ticks (n) (max 2 (floor (* n *rate* 0.6) 100)))
+
 (defun later (seconds function)
   (egcl-thread:make-thread (lambda () (sleep seconds) (funcall function))))
 
@@ -50,14 +57,14 @@ CHECKS = r"""
 (defvar *l* (listener))
 (later 0.5 (lambda () (close (egcl-sockets:socket-connect "127.0.0.1" (port *l*)))))
 (check (with-heartbeat (lambda () (let ((s (egcl-sockets:socket-accept *l*))) (close s) :accepted)))
-       (lambda (v) (and (eq (first v) :accepted) (> (second v) 25))))
+       (lambda (v) (and (eq (first v) :accepted) (> (second v) (ticks 25)))))
 
 ;; Read: the peer sends one byte after 0.5 s.
 (defvar *c* (egcl-sockets:socket-connect "127.0.0.1" (port *l*)))
 (defvar *s* (egcl-sockets:socket-accept *l*))
 (later 0.5 (lambda () (write-byte 7 *s*) (finish-output *s*)))
 (check (with-heartbeat (lambda () (read-byte *c*)))
-       (lambda (v) (and (eql (first v) 7) (> (second v) 25))))
+       (lambda (v) (and (eql (first v) 7) (> (second v) (ticks 25)))))
 
 ;; Write: 8 MB fills the socket buffers; the peer starts reading after 0.5 s.
 (defvar *big* (let ((v (make-array (* 8 1024 1024) :element-type '(unsigned-byte 8))))
@@ -68,7 +75,7 @@ CHECKS = r"""
                (read-sequence v *s*)
                (setf *sum* (equalp v *big*)))))
 (check (with-heartbeat (lambda () (write-sequence *big* *c*) (finish-output *c*) :written))
-       (lambda (v) (and (eq (first v) :written) (> (second v) 25))))
+       (lambda (v) (and (eq (first v) :written) (> (second v) (ticks 25)))))
 (loop repeat 500 until *sum* do (sleep 0.01))
 (check *sum* (lambda (v) (eq v t)))
 
@@ -78,7 +85,7 @@ CHECKS = r"""
                          (let ((start (now)))
                            (handler-case (read-byte *c*)
                              (egcl-ext:io-timeout () (- (now) start))))))
-       (lambda (v) (and (realp (first v)) (< 0.25 (first v) 1.0) (> (second v) 15))))
+       (lambda (v) (and (realp (first v)) (< 0.25 (first v) 1.0) (> (second v) (ticks 15)))))
 (egcl::%socket-read-timeout *c* nil)
 
 ;; Cancellation wakes a fiber blocked in a read, which signals
@@ -100,7 +107,7 @@ CHECKS = r"""
 (later 0.3 (lambda () (egcl-sockets:socket-close *l2*)))
 (check (with-heartbeat (lambda () (handler-case (egcl-sockets:socket-accept *l2*)
                                     (error () :closed))))
-       (lambda (v) (and (eq (first v) :closed) (> (second v) 10))))
+       (lambda (v) (and (eq (first v) :closed) (> (second v) (ticks 10)))))
 
 ;; Peer close: a waiting read sees end of file.
 (later 0.3 (lambda () (close *s*)))
@@ -115,7 +122,7 @@ CHECKS = r"""
                                     (make-array 3 :element-type '(unsigned-byte 8) :initial-contents '(1 2 3))
                                     :host "127.0.0.1" :port (nth-value 1 (egcl-sockets:socket-local-name *u*)))))
 (check (with-heartbeat (lambda () (egcl-sockets:udp-receive *u* (make-array 10 :element-type '(unsigned-byte 8)))))
-       (lambda (v) (and (eql (first v) 3) (> (second v) 25))))
+       (lambda (v) (and (eql (first v) 3) (> (second v) (ticks 25)))))
 (egcl-sockets:socket-close *u*)
 ;; The same on Windows with cmd.exe, whose children cannot sleep without
 ;; a console, so the delays come from this side: a thread writes the line
@@ -128,7 +135,7 @@ CHECKS = r"""
              (write-line "hello" (egcl-process:process-input *wp*))
              (finish-output (egcl-process:process-input *wp*))))
 (check (with-heartbeat (lambda () (cr-trimmed (read-line (egcl-process:process-output *wp*)))))
-       (lambda (v) (and (equal (first v) "hello") (> (second v) 25))))
+       (lambda (v) (and (equal (first v) "hello") (> (second v) (ticks 25)))))
 (egcl-process:process-wait *wp*)
 (egcl-process:process-close *wp*)
 ;; PROCESS-WAIT parks on the child's handle, and a write to a child's
@@ -138,7 +145,7 @@ CHECKS = r"""
              (write-line "go" (egcl-process:process-input *wq*))
              (finish-output (egcl-process:process-input *wq*))))
 (check (with-heartbeat (lambda () (egcl-process:process-wait *wq*)))
-       (lambda (v) (and (eql (first v) 3) (> (second v) 25))))
+       (lambda (v) (and (eql (first v) 3) (> (second v) (ticks 25)))))
 (egcl-process:process-close *wq*)
 (check (with-heartbeat
         (lambda ()
@@ -157,14 +164,14 @@ CHECKS = r"""
             (prog1 (egcl-thread:join-thread drain)
               (egcl-process:process-wait p)
               (egcl-process:process-close p)))))
-       (lambda (v) (and (eql (first v) 2000) (> (second v) 25)))))
+       (lambda (v) (and (eql (first v) 2000) (> (second v) (ticks 25))))))
 
 ;; The checks above with /bin/sh.
 #-windows
 (progn
 (defvar *p* (egcl-process:launch-program '("/bin/sh" "-c" "@SLEEP@ 0.5; echo hello") :output :stream))
 (check (with-heartbeat (lambda () (read-line (egcl-process:process-output *p*))))
-       (lambda (v) (and (equal (first v) "hello") (> (second v) 25))))
+       (lambda (v) (and (equal (first v) "hello") (> (second v) (ticks 25)))))
 (egcl-process:process-wait *p*)
 (egcl-process:process-close *p*)
 
@@ -173,7 +180,7 @@ CHECKS = r"""
 (check (with-heartbeat (lambda ()
                          (egcl-process:process-wait
                           (egcl-process:launch-program '("/bin/sh" "-c" "@SLEEP@ 0.5; exit 3")))))
-       (lambda (v) (and (eql (first v) 3) (> (second v) 25))))
+       (lambda (v) (and (eql (first v) 3) (> (second v) (ticks 25)))))
 (check (with-heartbeat
         (lambda ()
           (let* ((p (egcl-process:launch-program '("/bin/sh" "-c" "@SLEEP@ 0.5; @WC@ -c")
@@ -184,7 +191,7 @@ CHECKS = r"""
             (prog1 (string-trim " " (read-line (egcl-process:process-output p)))
               (egcl-process:process-wait p)
               (egcl-process:process-close p)))))
-       (lambda (v) (and (equal (first v) "200000") (> (second v) 25)))))
+       (lambda (v) (and (equal (first v) "200000") (> (second v) (ticks 25))))))
 
 ;; A connect to a listener whose accept queue is full waits for its
 ;; timeout: Linux drops the SYN. The carrier keeps running meanwhile, and
@@ -197,7 +204,7 @@ CHECKS = r"""
 (check (with-heartbeat (lambda ()
                          (handler-case (egcl-sockets:socket-connect "127.0.0.1" (port *full*) :timeout 0.5)
                            (egcl-sockets:socket-os-error (e) (egcl-sockets:socket-os-error-kind e)))))
-       (lambda (v) (and (eq (first v) :timeout) (> (second v) 25))))
+       (lambda (v) (and (eq (first v) :timeout) (> (second v) (ticks 25)))))
 (mapc (lambda (s) (when s (close s))) *held*)
 (egcl-sockets:socket-close *full*))
 
@@ -257,7 +264,7 @@ CHECKS = r"""
                          (let ((ready (egcl::%socket-wait-for-any (mapcar #'first *many*) 5000)))
                            (list (length ready) (eq (first ready) (first (nth 37 *many*)))
                                  (< (- (now) *sent-at*) 0.1)))))
-       (lambda (v) (and (equal (first v) '(1 t t)) (> (second v) 15))))
+       (lambda (v) (and (equal (first v) '(1 t t)) (> (second v) (ticks 15)))))
 (check (egcl::%socket-wait-for-any (mapcar #'first *many*) 0) (lambda (v) (eql (length v) 1)))
 (dolist (p *many*) (mapc #'close p))
 (egcl-sockets:socket-close *many-listener*)
