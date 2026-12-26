@@ -76,7 +76,7 @@ jobs:
           sbcl --noinform --script tests/float.lisp
 
       - name: Test the runtime, compiler worker and native templates
-        run: cargo test --release --locked --offline --lib --bin egcl-bootstrap --test templates
+        run: cargo test --release --locked --offline --lib --bin egcl-bootstrap --bin egclctl --test templates
 
       - name: Compare the SBCL cross-build with two host-free EGCL rebuilds
         run: tests/selfhost/rebuild.sh

@@ -1,0 +1,41 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(defun memory-target () 1)
+(defparameter *before-memory* (egcl-ext:memory-snapshot))
+(defun memory-target () 2)
+(let* ((after (egcl-ext:memory-snapshot))
+       (change (egcl-ext:memory-diff *before-memory* after)))
+  (assert (= (memory-target) 2))
+  (assert (plusp (getf change :native-code-bytes)))
+  (assert (plusp (getf change :jit-metadata-bytes)))
+  (assert (<= (getf after :arena-committed-bytes) (getf after :arena-reserved-bytes)))
+  (assert (not (getf after :old-cons-bytes))))
+
+(let* ((before (egcl-ext:memory-snapshot :histogram t))
+       (keep (make-list 50000 :initial-element 123)))
+  (egcl-ext:gc :full t)
+  (egcl-ext:gc :full t)
+  (let* ((after (egcl-ext:memory-snapshot :histogram t))
+         (delta (egcl-ext:memory-diff before after)))
+    (assert (>= (getf delta :allocated-bytes) 800000))
+    (assert (plusp (getf delta :major-collections)))
+    (assert (>= (getf after :live-at-last-major-bytes) 800000))
+    (assert (>= (getf after :old-cons-bytes) 800000))
+    (assert (= (length keep) 50000))
+    (assert (= 0 (getf (egcl-ext:memory-diff after after) :old-cons-bytes)))))
+
+(let* ((group (egcl-fiber:start-fibers
+               (list (egcl-fiber:make-fiber (lambda () (sleep 0.3)))) :carrier-count 1)))
+  (sleep 0.03)
+  (let ((data (egcl-ext:memory-snapshot)))
+    (assert (plusp (getf data :worker-stack-bytes)))
+    (assert (plusp (getf data :fiber-stack-bytes))))
+  (egcl-fiber:finish-fibers group))
+
+(let ((before (egcl-ext:memory-snapshot)))
+  (assert (search "Allocated" (with-output-to-string (*standard-output*) (room nil))))
+  (assert (search "Native code" (with-output-to-string (*standard-output*) (room))))
+  (assert (search "Old generation" (with-output-to-string (*standard-output*) (room t))))
+  (assert (zerop (getf (egcl-ext:memory-diff before) :major-collections))))
+(write-line "memory snapshots passed")

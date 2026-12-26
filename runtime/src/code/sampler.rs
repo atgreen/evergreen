@@ -188,7 +188,7 @@ impl Recorder {
 }
 
 /// The body whose code contains PC, with its start address.
-fn body_at<'a>(ctx: &'a PollContext<'_>, pc: usize) -> Option<(usize, &'a Body)> {
+pub(super) fn body_at<'a>(ctx: &'a PollContext<'_>, pc: usize) -> Option<(usize, &'a Body)> {
     let registry = &ctx.registry;
     let within = |start: usize, len: usize| pc >= start && pc - start <= len;
     if let Some(i) = registry.partition_point(|r| r.start <= pc).checked_sub(1)

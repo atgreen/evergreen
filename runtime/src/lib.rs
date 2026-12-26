@@ -16,6 +16,8 @@ pub mod abi {
 pub mod bignum;
 pub mod code;
 pub mod data;
+#[cfg(target_os = "linux")]
+pub mod diagnostic_protocol;
 pub mod heap;
 pub mod object;
 pub mod osr;

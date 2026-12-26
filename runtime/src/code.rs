@@ -47,6 +47,7 @@ mod sockets;
 mod crypto;
 mod environment;
 mod events;
+mod flight;
 mod files;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod float;
@@ -68,6 +69,8 @@ mod packets;
 mod perf;
 mod publication;
 mod team;
+#[cfg(unix)]
+pub use team::diagnostics::start_diagnostics;
 mod packed;
 mod text;
 mod threads;
@@ -1656,6 +1659,9 @@ unsafe fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     let exec = unsafe { &mut *exec };
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     stack_guard::rearm();
+    if team::diagnostics::requested() {
+        unsafe { team::diagnostics::answer(exec, fp, pc) };
+    }
     if exec.sample.load(Ordering::Acquire) != 0 {
         unsafe { sampler::take(exec, fp, pc) };
     }
@@ -1887,6 +1893,8 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
                 for (root, moved) in chain.roots().zip(rewritten) {
                     *root = *moved;
                 }
+                #[cfg(target_os = "linux")]
+                team::diagnostics::report::collected(heap);
                 events::finish("gc-moved", context.moved, started);
             } else {
                 failure = exec.storage_error;

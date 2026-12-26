@@ -28,7 +28,7 @@ struct Recorder {
 thread_local! {static LOG: RefCell<Recorder> = RefCell::default();}
 
 pub(super) fn begin() -> Option<Instant> {
-    LOG.with_borrow(|r| r.active.then(Instant::now))
+    LOG.with_borrow(|r| (r.active || super::flight::active()).then(Instant::now))
 }
 
 pub(super) fn record(kind: &'static str, value: usize) {
@@ -36,6 +36,7 @@ pub(super) fn record(kind: &'static str, value: usize) {
 }
 
 pub(super) fn finish(kind: &'static str, value: usize, start: Option<Instant>) {
+    super::flight::emit(kind, value, start);
     LOG.with_borrow_mut(|r| {
         if !r.active {
             return;
@@ -63,6 +64,9 @@ pub(super) fn control(command: &str) -> String {
     LOG.with_borrow_mut(|r| {
         let mut out = String::new();
         match command {
+            "flight" => return super::flight::snapshot(false),
+            "triggered" => return super::flight::snapshot(true),
+            "kick" => super::flight::kick(),
             "start" => {
                 r.origin.get_or_insert_with(Instant::now);
                 r.events.reserve(LIMIT - r.events.len());

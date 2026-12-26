@@ -17,7 +17,13 @@ SOURCES := $(shell find abi compiler lisp runtime/src -type f \( -name "*.lisp" 
 $(EGCL): $(SOURCES)
 	compiler/bootstrap/build-cold.sh --bundle
 
-build: $(EGCL) ## Build target/release/egcl with ASDF and UIOP (the default)
+ifeq ($(shell uname -s),Linux)
+EGCLCTL := target/release/egclctl
+$(EGCLCTL): | $(EGCL)
+	cargo build --release --locked --offline --bin egclctl
+endif
+
+build: $(EGCL) $(EGCLCTL) ## Build egcl with ASDF and UIOP, plus egclctl on Linux
 
 release: ## Compile the bundled x86-64 REPL and all linked Lisp definitions with T2
 	compiler/bootstrap/build-cold.sh --bundle --release
@@ -78,7 +84,7 @@ test-sockets: $(EGCL) ## Connect, listen and transfer over loopback sockets
 	python3 tests/sockets/fibers.py
 	python3 tests/sockets/fiber-races.py
 
-test-threads: $(EGCL) ## Run Lisp threads in parallel: GC, specials, locks, waits
+test-threads: $(EGCL) $(EGCLCTL) ## Run Lisp threads in parallel: GC, specials, locks, waits
 	tests/threads/run.sh
 
 test-ports: $(EGCL) ## Check interfaces ports rely on: EGCL-POSIX, MACROEXPAND-ALL, CL::*TYPE-EXPANDERS*, macro blocks, long DEFSETF

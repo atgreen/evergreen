@@ -98,4 +98,8 @@ else
     echo "FAIL concurrent allocation: $alloc_good of 18 processes succeeded"
     status=1
 fi
+EGCL="$egcl" python3 tests/threads/dumps.py || status=1
+EGCL="$egcl" python3 tests/threads/flight.py || status=1
+EGCL="$egcl" python3 tests/threads/reports.py || status=1
+EGCL="$egcl" python3 tests/threads/retention.py || status=1
 exit $status
