@@ -386,6 +386,39 @@
 ;;; SB-EXT:*INVOKE-DEBUGGER-HOOK*. Swank installs its debugger here.
 (defvar egcl-ext:*invoke-debugger-hook* nil)
 
+;;; REPL colour. :AUTO colours when *ERROR-OUTPUT*'s descriptor is a
+;;; terminal, unless --no-color is given, NO_COLOR is set and non-empty
+;;; (no-color.org) or TERM is dumb or unset; FORCE_COLOR or CLICOLOR_FORCE
+;;; colours off a terminal too. Only the 16 ANSI colours and bold, which
+;;; the terminal's theme maps, so they suit light and dark backgrounds.
+(defvar egcl-ext::*repl-color* :auto
+  "Colour the REPL's prompts, errors, warnings and debugger: T, NIL or :AUTO.")
+(export 'egcl-ext::*repl-color* :egcl-ext)
+
+(defun egcl-ext::%repl-color-p ()
+  (flet ((set-p (name)
+           (let ((value (egcl-ext:getenv name)))
+             (and value (plusp (length value)) (string/= value "0")))))
+    (case egcl-ext::*repl-color*
+      ((nil) nil)
+      (:auto
+       (let ((args (cdr (egcl-ext:raw-command-line-arguments))))
+         (cond ((member "--no-color" (ldiff args (member "--" args :test #'equal)) :test #'equal) nil)
+               ((let ((no (egcl-ext:getenv "NO_COLOR"))) (and no (plusp (length no)))) nil)
+               ((or (set-p "FORCE_COLOR") (set-p "CLICOLOR_FORCE")) t)
+               ((member (egcl-ext:getenv "TERM") '(nil "" "dumb") :test #'equal) nil)
+               (t (ignore-errors (egcl-terminal:terminal-p 2))))))
+      (t t))))
+
+(defun egcl-ext::%repl-paint (style text)
+  "TEXT in STYLE when the REPL colours, else TEXT itself."
+  (let ((code (case style
+                (:prompt "1;32") (:error "31") (:alarm "1;31") (:warning "33")
+                (:heading "1") (:number "36") (:dim "2"))))
+    (if (and code (egcl-ext::%repl-color-p))
+        (format nil "~C[~Am~A~C[0m" (code-char 27) code text (code-char 27))
+        text)))
+
 (in-package :egcl-ports)
 
 (defvar *loop-final-index* :exhausted
@@ -829,9 +862,10 @@ Unavailable fields are NIL. Coordinates are one-based."
 
 (defun debugger-restarts (restarts out)
   (when restarts
-    (format out "~&Restarts:~%")
+    (format out "~&~A~%" (egcl-ext::%repl-paint :heading "Restarts:"))
     (loop for r in restarts for i from 0
-          do (format out "  ~D: [~A] ~A~%" i (restart-name r) r))))
+          do (format out "  ~A [~A] ~A~%" (egcl-ext::%repl-paint :number (format nil "~D:" i))
+                     (restart-name r) r))))
 
 (defun debugger-threads (threads out)
   (loop for thread in threads for i from 0 do
@@ -1014,8 +1048,9 @@ abort          ~A~%"
          (threads (egcl-thread:all-threads)) (fibers (egcl-fiber:list-all-fibers))
          (stopped (debugger-frames)) (frames stopped) (selected 0)
          (restarts (compute-restarts condition)))
-    (format out "~&Debugger invoked on ~A: ~A~%Thread ~A~@[  fiber ~A~]~%"
-            (type-of condition) condition
+    (format out "~&~A ~A~%Thread ~A~@[  fiber ~A~]~%"
+            (egcl-ext::%repl-paint :alarm (format nil "Debugger invoked on ~A:" (type-of condition)))
+            condition
             (or (egcl-thread:thread-name (egcl-thread:current-thread)) "<unnamed>")
             (let ((fiber (egcl-fiber:current-fiber)))
               (and fiber (or (egcl-fiber:fiber-name fiber) "<unnamed>"))))
@@ -1023,8 +1058,10 @@ abort          ~A~%"
     (when *at-debug-point* (print-debug-site (cdar *frame-locations*) out))
     (debugger-restarts restarts out)
     (loop
-      (format out "Frame ~D | help, restart number or Enter ~A: " selected
-              (if *debugger-exit* "for top level" "to abort worker"))
+      (write-string (egcl-ext::%repl-paint
+                     :prompt (format nil "Frame ~D | help, restart number or Enter ~A: " selected
+                                     (if *debugger-exit* "for top level" "to abort worker")))
+                    out)
       (finish-output out)
       (let* ((line (string-downcase (string-trim '(#\Space #\Tab #\Return)
                                                  (read-line *standard-input* nil ""))))

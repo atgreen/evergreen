@@ -326,13 +326,18 @@
               (if control
                   (apply #'format nil control (%simple-condition-format-arguments condition))))))))
 
+(defun %warning-label ()
+  ;; Yellow when the REPL colours; the painter loads later, with the bundle.
+  (let ((paint (find-symbol "%REPL-PAINT" "EGCL-EXT")))
+    (if (and paint (fboundp paint)) (funcall paint :warning "WARNING:") "WARNING:")))
+
 (defun %warn (datum &rest args)
   (let ((c (%coerce-condition datum args 'simple-warning)))
     (unless (%match c 'warning)
       (error 'type-error :datum c :expected-type 'warning))
     (restart-case (signal c)
       (muffle-warning () :report "Skip this warning." (return-from %warn nil)))
-    (let ((text (format nil "WARNING: ~A~%" (or (%report c) (car (%condition-classes c)))))
+    (let ((text (format nil "~A ~A~%" (%warning-label) (or (%report c) (car (%condition-classes c)))))
           ;; *ERROR-OUTPUT* when the streams library is present (CLHS WARN);
           ;; found at run time, so units without it still link.
           (out (find-symbol "*ERROR-OUTPUT*" "COMMON-LISP"))

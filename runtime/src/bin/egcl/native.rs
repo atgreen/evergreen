@@ -85,7 +85,7 @@ const PREVIEW: &str = concat!(
     include_str!("../../../../compiler/preview.lisp")
 );
 const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler
-Usage: egcl [--repl [IMAGE [CORE]]] [--noinform] [--no-init] [--no-sysinit] [--no-userinit]
+Usage: egcl [--repl [IMAGE [CORE]]] [--noinform] [--no-color] [--no-init] [--no-sysinit] [--no-userinit]
             [--sysinit FILE] [--userinit FILE]
        egcl [--no-init] {--load FILE | --eval FORM} ...
        egcl --dump-core IMAGE CORE
@@ -100,6 +100,8 @@ Usage: egcl [--repl [IMAGE [CORE]]] [--noinform] [--no-init] [--no-sysinit] [--n
 Use -- after script or cold-file operands to supply application arguments.
 The REPL loads /etc/egclrc and then ~/.egclrc unless told otherwise, as SBCL
 loads its sysinit and userinit files. --noinform suppresses the banner.
+On a terminal the REPL colours prompts, errors and warnings; --no-color or
+NO_COLOR turns that off, and FORCE_COLOR turns it on elsewhere.
 --no-init skips both init files. Bundled --load FILE and --eval FORM (or -e)
 run in order in one ASDF session, skip init files and exit without prompting.
 The default Linux x86-64 REPL starts named functions in T1 and promotes
@@ -1657,7 +1659,7 @@ fn without_startup_options(bundled: bool) -> Result<Vec<String>, String> {
                 rest.push(arg);
                 rest.extend(args.by_ref());
             }
-            "--noinform" | "--no-init" | "--no-sysinit" | "--no-userinit" => {}
+            "--noinform" | "--no-init" | "--no-sysinit" | "--no-userinit" | "--no-color" => {}
             "--eval" | "-e" if bundled && rest.is_empty() => {
                 args.next().ok_or(format!("missing form after {arg}"))?;
             }

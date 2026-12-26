@@ -13,6 +13,8 @@ import tempfile
 import time
 
 binary = Path(__file__).resolve().parents[1].parent / "target/release/egcl"
+# These checks read the debugger's text; tests/asdf/color.py checks colour.
+os.environ["NO_COLOR"] = "1"
 flags = ["--no-sysinit", "--no-userinit"]
 
 
