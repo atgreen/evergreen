@@ -141,7 +141,11 @@ CHECKS = r"""
 (egcl-process:process-close *wq*)
 (check (with-heartbeat
         (lambda ()
-          (let* ((p (egcl-process:launch-program "findstr x" :input :stream :output :stream))
+          ;; The child is this Lisp, echoing each line as it arrives.
+          (let* ((p (egcl-process:launch-program
+                     (list (first (egcl-ext:raw-command-line-arguments)) "--noinform" "--no-userinit" "--eval"
+                           "(loop (let ((line (read-line *standard-input* nil))) (unless line (egcl::%exit 0)) (write-line line) (finish-output)))")
+                     :input :stream :output :stream))
                  (in (egcl-process:process-input p))
                  (out (egcl-process:process-output p))
                  (drain (later 0.5 (lambda () (loop while (read-line out nil) count t))))
