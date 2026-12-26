@@ -17,8 +17,22 @@ pub(super) unsafe fn sync_text(begin: *mut u8, end: *mut u8) {
     unsafe { std::arch::asm!("isb") };
 }
 
-// Single mutator on Linux. Clean writes to the point of unification,
-// then invalidate each instruction line and synchronize this thread.
+// Clean writes to the point of unification, then invalidate each
+// instruction line and synchronize this thread.
+//
+// Other threads may be running Lisp on other cores. They need no ISB of
+// their own, because code installation keeps three rules:
+// - Text is written only while its pages are not executable, and this
+//   runs before they become executable and before any entry that
+//   reaches them is published. No core can have fetched the old bytes.
+// - Executable text is never changed in place. Polls and revocation
+//   change data words instead.
+// - Text addresses are never reused. The code window only grows.
+// DC CVAU and IC IVAU apply to every core in the Inner Shareable domain.
+// Code that breaks a rule, for example by patching a call site that
+// another thread may be executing, must also synchronize every other
+// core: membarrier(MEMBARRIER_CMD_PRIVATE_EXPEDITED_SYNC_CORE), or a
+// stopped world whose threads resume through the kernel.
 #[cfg(not(target_os = "macos"))]
 pub(super) unsafe fn sync_text(begin: *mut u8, end: *mut u8) {
     use std::arch::asm;
@@ -1096,7 +1110,7 @@ impl Window {
                     .write(self.callable(id)?);
             }
         }
-        // One mutator. No entry can be observed until after cache maintenance.
+        // No entry can be observed until after cache maintenance (see sync_text).
         unsafe {
             entry
                 .cast::<u32>()
