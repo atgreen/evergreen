@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Linux packages now include the read-only `egclctl` client and its
+  `egclctl(1)` manual page. Start EGCL with `EGCL_DIAGNOSTICS=1`, then
+  run `egclctl PID threads` as the same user to inspect threads, fibers
+  and waits. See the [quick start](README.md#inspect-a-running-process-on-linux)
+  and [runtime tools guide](docs/runtime-tools.md#read-a-live-support-report)
+  for memory reports, counters and flight recordings.
+
 - EGCL now reports the mistakes its compiler can see, as SBCL does. Before,
   it reported only undefined variables, and without saying where. It
   reports a call with the wrong number of arguments and an undefined

@@ -26,13 +26,15 @@ for distro in "${distros[@]}"; do
     "${CONTAINER_ENGINE:-docker}" run --network=none --rm \
         -v "$PWD/target/packages:/packages:ro,Z" "$distro" sh -ec '
         if command -v dpkg >/dev/null; then
-            dpkg -i /packages/*.deb
+            # The minimal Ubuntu image excludes manual pages by default.
+            dpkg --path-include="/usr/share/man/*" -i /packages/*.deb
             echo "$1  /usr/bin/egcl" | sha256sum -c -
         else
             rpm -i /packages/*.x86_64.rpm
             rpm -V egcl
         fi
         egcl --version
+        test -s /usr/share/man/man1/egclctl.1.gz
         env PATH=/nonexistent /usr/bin/egclctl --version
         EGCL_DIAGNOSTICS=1 egcl --no-init --eval "(progn (sleep 3) (egcl-ext:exit))" &
         pid=$!

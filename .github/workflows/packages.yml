@@ -148,6 +148,8 @@ jobs:
           rpm -qpl target/packages/egcl-*.s390x.rpm | grep -Fx /usr/bin/egclctl
           mkdir -p target/s390x-check
           dpkg-deb -x target/packages/egcl_*_s390x.deb target/s390x-check
+          rpm -qpl target/packages/egcl-*.s390x.rpm | grep -Fx /usr/share/man/man1/egclctl.1.gz
+          gzip -dc target/s390x-check/usr/share/man/man1/egclctl.1.gz | cmp - packaging/linux/egclctl.1
           env QEMU_LD_PREFIX=/usr/s390x-linux-gnu PATH=/nonexistent target/s390x-check/usr/bin/egclctl --version
           echo '(list (+ 40 2) (machine-type) (stringp (asdf:asdf-version)))' |
             env QEMU_LD_PREFIX=/usr/s390x-linux-gnu PATH=/nonexistent \
@@ -202,6 +204,8 @@ jobs:
           rpm -qpl target/packages/egcl-*.aarch64.rpm | grep -Fx /usr/bin/egclctl
           mkdir -p target/aarch64-check
           dpkg-deb -x target/packages/egcl_*_arm64.deb target/aarch64-check
+          rpm -qpl target/packages/egcl-*.aarch64.rpm | grep -Fx /usr/share/man/man1/egclctl.1.gz
+          gzip -dc target/aarch64-check/usr/share/man/man1/egclctl.1.gz | cmp - packaging/linux/egclctl.1
           env QEMU_LD_PREFIX=/usr/aarch64-linux-gnu PATH=/nonexistent target/aarch64-check/usr/bin/egclctl --version
           echo '(list (+ 40 2) (machine-type) (stringp (asdf:asdf-version)))' |
             env QEMU_LD_PREFIX=/usr/aarch64-linux-gnu PATH=/nonexistent \
@@ -256,6 +260,8 @@ jobs:
           rpm -qpl target/packages/egcl-*.ppc64le.rpm | grep -Fx /usr/bin/egclctl
           mkdir -p target/ppc64le-check
           dpkg-deb -x target/packages/egcl_*_ppc64el.deb target/ppc64le-check
+          rpm -qpl target/packages/egcl-*.ppc64le.rpm | grep -Fx /usr/share/man/man1/egclctl.1.gz
+          gzip -dc target/ppc64le-check/usr/share/man/man1/egclctl.1.gz | cmp - packaging/linux/egclctl.1
           env QEMU_LD_PREFIX=/usr/powerpc64le-linux-gnu PATH=/nonexistent target/ppc64le-check/usr/bin/egclctl --version
           echo '(list (+ 40 2) (machine-type) (stringp (asdf:asdf-version)))' |
             env QEMU_LD_PREFIX=/usr/powerpc64le-linux-gnu PATH=/nonexistent \

@@ -30,6 +30,7 @@ All jobs run in parallel: the x86-64 .deb, the x86-64 RPM rebuilt from
 its SRPM, and both s390x packages.
 
 Each native Linux package installs /usr/bin/egcl and /usr/bin/egclctl.
+Run `man egclctl` for the command reference and examples.
 The Rust client needs no Python installation. Set EGCL_DIAGNOSTICS=1 when
 starting egcl and run egclctl PID threads as the same user. See the
 [runtime tools guide](../../docs/runtime-tools.md#read-a-live-support-report).

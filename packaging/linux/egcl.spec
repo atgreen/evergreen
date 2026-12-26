@@ -19,6 +19,7 @@ BuildRequires: rust >= 1.85
 BuildRequires: gcc
 BuildRequires: binutils
 BuildRequires: sbcl
+BuildRequires: gzip
 BuildRequires: diffutils
 BuildRequires: /usr/bin/bash
 
@@ -46,6 +47,8 @@ compiler/bootstrap/build-cold.sh --bundle --release
 %install
 install -Dm755 target/release/egclctl %{buildroot}%{_bindir}/egclctl
 install -Dm755 target/release/egcl %{buildroot}%{_bindir}/egcl
+install -Dm644 packaging/linux/egclctl.1 %{buildroot}%{_mandir}/man1/egclctl.1
+gzip -9n %{buildroot}%{_mandir}/man1/egclctl.1
 install -Dm644 -t %{buildroot}%{_datadir}/common-lisp/source/egcl-embed lib/egcl-embed/egcl-embed-asdf.asd lib/egcl-embed/asdf-integration.lisp
 install -Dm644 LICENSE %{buildroot}%{_datadir}/licenses/egcl/LICENSE
 install -Dm644 LICENSE.classpath-exception %{buildroot}%{_datadir}/licenses/egcl/LICENSE.classpath-exception
@@ -64,6 +67,7 @@ grep -Fx '(42 T)' result
 
 %files
 %{_bindir}/egclctl
+%{_mandir}/man1/egclctl.1.gz
 %{_bindir}/egcl
 %{_datadir}/common-lisp/source/egcl-embed
 %license %{_datadir}/licenses/egcl

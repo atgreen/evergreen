@@ -115,6 +115,35 @@ Declare files and directory trees in your ASDF system with
 `egcl-ext:embed-file` and `egcl-ffi:embed-foreign-library` directly. See
 [Delivering programs](docs/manual.md#delivering-programs).
 
+### Inspect a running process on Linux
+
+Linux packages include `egclctl`. A Linux source build puts it beside
+`egcl` in `target/release/`. Start a REPL with live diagnostics enabled
+and ask it for its process ID.
+
+```sh
+EGCL_DIAGNOSTICS=1 egcl --no-init
+```
+
+```lisp
+CL-USER> (egcl-posix:getpid)
+12345
+```
+
+In another terminal, run these commands as the same user, replacing
+`12345` with the ID the REPL printed.
+
+```sh
+egclctl 12345 threads
+egclctl 12345 memory
+egclctl 12345 --rates 1
+```
+
+Any process running as that user can request a report while diagnostics
+are enabled. See `man egclctl` or the
+[runtime tools guide](docs/runtime-tools.md#read-a-live-support-report)
+for JSON reports, live counters and flight recordings.
+
 ## Beyond ANSI
 
 The [manual](docs/manual.md) shows how to use the extensions, and
