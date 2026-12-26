@@ -30,7 +30,7 @@ Exception. It is built with AI assistance, and comes with no warranty.
 [Getting EGCL](#getting-egcl) · [Using EGCL](#using-egcl) ·
 [Manual](docs/manual.md) · [Changelog](CHANGELOG.md) · [Report a bug](https://github.com/atgreen/evergreen/issues)
 
-The `main` branch develops EGCL 0.1.1. The previous implementation is on
+The `main` branch develops EGCL 0.2.0. The previous implementation is on
 [`legacy`](https://github.com/atgreen/evergreen/tree/legacy), and its last
 release is [Evergreen 0.0.11](https://github.com/atgreen/evergreen/releases/tag/v0.0.11).
 The [`egcl` branch](https://github.com/atgreen/evergreen/tree/egcl) holds

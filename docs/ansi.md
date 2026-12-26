@@ -195,7 +195,7 @@ check another target.
 
 | Item | EGCL value |
 |---|---|
-| `lisp-implementation-type`, `-version` | `"Evergreen Common Lisp"`, `"0.1.1"` |
+| `lisp-implementation-type`, `-version` | `"Evergreen Common Lisp"`, `"0.2.0"` |
 | Distinctive `*features*` | `:EGCL :64-BIT :X86-64 :LINUX :UNIX :LITTLE-ENDIAN :NON-BASE-CHARS-EXIST-P`, plus ASDF's |
 | Fixnums | 62 bits plus sign: `most-positive-fixnum` is 2^62−1 |
 | Floats | `short-float` = `single-float` (IEEE binary32); `long-float` = `double-float` (binary64). `*read-default-float-format*` is `single-float` |
