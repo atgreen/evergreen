@@ -499,6 +499,67 @@
       (publish 8 :j)
       (egcl.abi::mark-label c scalar))))
 
+(defun emit-aarch64-octet-scan (c scan load)
+  ;; After the prologue the original arguments are still in their homes.
+  ;; No writes or calls before a miss. The proof caps this at 512 bytes.
+  (destructuring-bind (vec x y end mask limit) scan
+    (let ((miss (gensym)) (step (gensym)) (done (gensym)))
+      (egcl.abi::a64-ldrb c 16 egcl.abi::+a64-exec+ egcl.abi::+exec-poll-requested+)
+      (egcl.abi::a64-cbnz c 16 miss)
+      (funcall load 0 vec)
+      (egcl.abi::a64-check-tag c egcl.abi::+heap-tag+ miss)
+      (egcl.abi::a64-layout c 0 egcl.abi::+heap-tag+)
+      (egcl.abi::a64-cmp-w-imm c 9 egcl.abi::+octet-vector-layout+)
+      (egcl.abi::a64-branch c :ne miss)
+      (egcl.abi::a64-ldr c 9 0 (- 8 egcl.abi::+heap-tag+))
+      (egcl.abi::a64-load-constant c 16 (* 2 (1+ mask)))
+      (egcl.abi::a64-cmp c 9 16)
+      (egcl.abi::a64-branch c :lo miss)
+      (flet ((index (r home bound)
+               (funcall load r home)
+               (aarch64-test-fixnum c r miss)
+               (egcl.abi::a64-load-constant c 16 (* 2 bound))
+               (egcl.abi::a64-cmp c r 16)
+               (egcl.abi::a64-branch c :hi miss)
+               (egcl.abi::a64-lsr c r r 1)))
+        (index 6 end mask)
+        ;; Neither index may wrap, including the scalar read at LIMIT.
+        (let ((bound (- mask (* 16 (ceiling limit 16)))))
+          (index 7 x bound)
+          (index 8 y bound)))
+      ;; A stop behind X cannot be reached before LIMIT without wrap.
+      (egcl.abi::a64-sub c 6 6 7)
+      (egcl.abi::a64-movz c 16 limit)
+      (egcl.abi::a64-cmp c 6 16)
+      (egcl.abi::a64 c #x9a9090c6) ; CSEL X6,X6,X16,LS
+      (egcl.abi::a64-add-imm c 0 0 (- 16 egcl.abi::+heap-tag+))
+      (egcl.abi::a64-add c 7 0 7)
+      (egcl.abi::a64-add c 8 0 8)
+      (egcl.abi::a64-movz c 9 0)
+      (egcl.abi::mark-label c step)
+      (egcl.abi::a64 c #x3cc104e0) ; LDR Q0,[X7],#16
+      (egcl.abi::a64 c #x3cc10501) ; LDR Q1,[X8],#16
+      (egcl.abi::a64 c #x6e211c00) ; EOR V0.16B,V0.16B,V1.16B
+      (egcl.abi::a64 c #x4e208c00) ; CMTST V0.16B,V0.16B,V0.16B
+      ;; Pack four bits per mismatch in little-endian address order.
+      (egcl.abi::a64 c #x0f0c8400) ; SHRN V0.8B,V0.8H,#4
+      (egcl.abi::a64 c #x9e660010) ; FMOV X16,D0
+      (egcl.abi::a64 c #xdac00210) ; RBIT X16,X16
+      (egcl.abi::a64 c #xdac01210) ; CLZ X16,X16
+      (egcl.abi::a64-lsr c 16 16 2)
+      (egcl.abi::a64-add c 9 9 16)
+      (egcl.abi::a64-cmp-imm c 16 16)
+      (egcl.abi::a64-branch c :ne done)
+      (egcl.abi::a64-cmp c 9 6)
+      (egcl.abi::a64-branch c :lo step)
+      (egcl.abi::mark-label c done)
+      (egcl.abi::a64-cmp c 9 6)
+      (egcl.abi::a64 c #x9a869120) ; CSEL X0,X9,X6,LS
+      (egcl.abi::a64-lsl c 0 0 1)
+      (egcl.abi::a64-count c 1)
+      (egcl.abi::a64-epilogue c egcl.abi::+status-normal+)
+      (egcl.abi::mark-label c miss))))
+
 (defun emit-assigned-aarch64 (machine &key force-exit inline-encoder osr-entries helper)
   (assert (eq :aarch64 (machine-function-target machine)))
   (assert (<= (count-if #'identity (list force-exit inline-encoder)) 1))
@@ -512,9 +573,11 @@
                                              :site words :operation :frame-limit))
                         words))
          (schedule (schedule-assignment machine)) (numeric-stubs nil)
-         (widen (when (and helper (not (or osr-entries force-exit inline-encoder
-                                           (machine-function-osr-headers machine)
-                                           (cfg-origins cfg) egcl.abi::*profile-t1*)))
+         (scan-p (and helper (not (or osr-entries force-exit inline-encoder
+                                      (machine-function-osr-headers machine)
+                                      (cfg-origins cfg) egcl.abi::*profile-t1*))))
+         (octets (when scan-p (bounded-octet-scan core (machine-function-sites machine))))
+         (widen (when (and scan-p (not octets))
                   (loop for region in (machine-function-regions machine)
                         thereis (aarch64-widen-loop machine schedule region))))
          (field-checks (when helper (aarch64-field-checks machine)))
@@ -588,7 +651,9 @@
                                  (list (fixed-transfer-result fixed))))
                       t)))
                  (:landing nil)
-                 (:entry (unless checks (moves (move-schedule-entry schedule))))
+                 (:entry
+                  (when octets (emit-aarch64-octet-scan c octets load))
+                  (unless checks (moves (move-schedule-entry schedule))))
                  (:before
                   (when (and checks (= id (caar ops)))
                     (aarch64-entry-checks c core checks load id inline-encoder)

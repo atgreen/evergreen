@@ -1567,14 +1567,26 @@ def check_byte_scan(call, dump, promoted):
         assert call(f"(loop repeat 12000 sum ({name} *scan* 3 100 2))") == "636000"
         promoted(name)
         code = installed_body(dump, name.upper())
-        # PCMPEQB and PMOVMSKB are valid only for adjacent octets.
-        assert (bytes.fromhex("66 0f 74 c1 66 0f d7 d0") in code) == (name == "scan-bytes")
+        # Only adjacent octets permit packed comparisons. Look for
+        # CMTST/SHRN on ARM or PCMPEQB/PMOVMSKB on x86.
+        marker = ("00 8c 20 4e 00 84 0c 0f" if platform.machine() == "aarch64"
+                  else "66 0f 74 c1 66 0f d7 d0")
+        assert (bytes.fromhex(marker) in code) == (name == "scan-bytes")
+    call("(egcl-ext:gc :full t)")
     # Check every position in the packed chunks and the partial tail.
     assert call("""(loop for i from 0 to 55 always
                     (progn (setf (aref *scan* (+ 200 i)) 1)
                            (prog1 (and (= (min i 53) (scan-bytes *scan* 200 6 7))
                                        (= (min i 53) (scan-bytes *scan* 200 (+ 8 i) 8)))
                              (setf (aref *scan* (+ 200 i)) 0))))""") == "T"
+    # At the last eligible start, stop before a high-bit mismatch,
+    # then find it in either operand. The next start takes the fallback.
+    assert call("""(progn (setf (aref *scan* 1010) 128)
+                     (prog1 (list (scan-bytes *scan* 0 1008 959)
+                                  (scan-bytes *scan* 0 1012 959)
+                                  (scan-bytes *scan* 959 100 0)
+                                  (scan-bytes *scan* 0 1012 960))
+                       (setf (aref *scan* 1010) 0)))""") == "(49 51 51 50)"
     # Wrap, short arrays and non-octets must use the original loop.
     assert call("""(list (scan-bytes *scan* 1023 10 1022)
                         (scan-bytes #(0 0 1) 1 2 0)
@@ -2328,6 +2340,7 @@ def check(work, disabled, dump=None, *, during_input=False):
                         check_box_writes(call, dump)
                         check_slot_writer(call, dump)
                         check_scan_interior(call, dump, promoted)
+                        check_byte_scan(call, dump, promoted)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return
