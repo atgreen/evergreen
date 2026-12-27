@@ -1660,6 +1660,78 @@
                                 (min pos 62)))
               (list (standard-name s "LDB") field (second args)))))))
 
+;; The general calls name these variables, so they stay calls.
+(defvar *left-bits* (make-symbol "LEFT-BITS"))
+(defvar *right-bits* (make-symbol "RIGHT-BITS"))
+
+(defun constant-byte-mask (s env spec)
+  ;; The mask of a literal BYTE that leaves the sign of a fixnum alone,
+  ;; and its position.
+  (when (and (consp spec) (eq (car spec) (standard-name s "BYTE")) (= (length spec) 3)
+             (not (member (car spec) (environment-notinline env)))
+             (not (member (car spec) (environment-shadowed env)))
+             (not (assoc (car spec) (environment-macros env)))
+             (typep (second spec) '(integer 1 61)) (typep (third spec) '(integer 0 60))
+             (<= (+ (second spec) (third spec)) 61))
+    (values (1- (ash 1 (second spec))) (third spec))))
+
+(defun transform-bit-idiom (form env)
+  ;; Build these from the inline fixnum operations. Bind each operand
+  ;; once. Any operand that is not a fixnum reaches the function.
+  (let* ((s (environment-session env)) (name (call-name s form)) (text (symbol-name name))
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (a *left-bits*) (b *right-bits*)
+         (names (mapcar (lambda (x) (standard-name s x)) '("LOGAND" "LOGIOR" "LOGXOR" "ASH"))))
+    (labels ((op (index &rest operands) (cons (nth index names) operands))
+             (inverse (x) (op 2 x -1))
+             (guarded (values fast &optional (general values))
+               `(let ,(mapcar #'list values args)
+                  (if ,(reduce (lambda (value rest)
+                                 (let ((test (list *fixnum-test* value -4611686018427387904 4611686018427387903)))
+                                   (if rest (list 'if test rest nil) test)))
+                               values :from-end t :initial-value nil)
+                      ,fast
+                      (,name ,@general)))))
+      (cond ((or (null (world-number-package (session-world s)))
+                 (intersection args (list a b))
+                 (some (lambda (op) (or (member op (environment-shadowed env))
+                                        (member op (environment-notinline env))
+                                        (assoc op (environment-macros env))))
+                       names))
+             form)
+            ((and (equal text "LOGNOT") (= (length args) 1)) (guarded (list a) (inverse a)))
+            ((and (equal text "SIGNUM") (= (length args) 1))
+             `(let ((,a ,(first args)))
+                (if (,*fixnum-test* ,a 1 4611686018427387903) 1
+                    (if (,*fixnum-test* ,a 0 0) 0
+                        (if (,*fixnum-test* ,a -4611686018427387904 -1) -1
+                            (,name ,a))))))
+            ((equal text "EXPT")
+             (if (and (= (length args) 2) (eql (first args) 2))
+                 `(let ((,a ,(second args)))
+                    (if (,*fixnum-test* ,a 0 61) ,(op 3 1 a) (,name 2 ,a)))
+                 form))
+            ((equal text "DPB")
+             (multiple-value-bind (mask position)
+                 (when (= (length args) 3) (constant-byte-mask s env (second args)))
+               (if mask
+                   (let ((spec (second args)))
+                     (setf args (list (first args) (third args)))
+                     (guarded (list a b)
+                              (op 1 (op 0 b (lognot (ash mask position)))
+                                  (op 3 (op 0 a mask) position))
+                              (list a spec b)))
+                   form)))
+            ((and (= (length args) 2) (not (member text '("LOGNOT" "SIGNUM") :test #'equal)))
+             (guarded (list a b)
+                      (cond ((equal text "LOGANDC1") (op 0 (inverse a) b))
+                            ((equal text "LOGANDC2") (op 0 a (inverse b)))
+                            ((equal text "LOGORC1") (op 1 (inverse a) b))
+                            ((equal text "LOGORC2") (op 1 a (inverse b)))
+                            ((equal text "LOGNAND") (inverse (op 0 a b)))
+                            (t (inverse (op 1 a b)))))) ; LOGNOR
+            (t form)))))
+
 (defvar *binary-logior* (make-symbol "BINARY-LOGIOR"))
 
 (defvar *binary-logxor* (make-symbol "BINARY-LOGXOR"))
@@ -2127,6 +2199,9 @@
   (setf (gethash (standard-name s "MOD") (session-compiler-macros s)) #'transform-mod)
   (dolist (name '("STRING=" "EQUAL"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-literal-comparison))
+  (dolist (name '("LOGNOT" "LOGANDC1" "LOGANDC2" "LOGORC1" "LOGORC2" "LOGNAND" "LOGNOR"
+                  "SIGNUM" "EXPT" "DPB"))
+    (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-bit-idiom))
   (dolist (name '("LOGCOUNT" "INTEGER-LENGTH"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-bit-measure))
   (setf (gethash (standard-name s "LOGBITP") (session-compiler-macros s)) #'transform-logbitp)

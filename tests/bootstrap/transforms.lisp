@@ -396,6 +396,25 @@
                           (list (standard-name s "EQUAL") 'x (string (code-char 955)))))
         (assert (eq form (expansion-step form env t))))
       (setf (world-sequence-package w) package))
+    ;; Bit idioms use the inline fixnum operations. The general call has
+    ;; private operands, so it is not transformed again.
+    (loop for (text . general) in `(("(lognot x)" "LOGNOT" ,*left-bits*) ("(signum x)" "SIGNUM" ,*left-bits*)
+                                    ("(expt 2 x)" "EXPT" 2 ,*left-bits*)
+                                    ("(funcall #'logandc2 x y)" "LOGANDC2" ,*left-bits* ,*right-bits*)
+                                    ("(lognor x 3)" "LOGNOR" ,*left-bits* ,*right-bits*))
+          for form = (parse text) for fast = (expansion-step form env t)
+          for name = (standard-name s (first general)) for call = (cons name (rest general)) do
+            (assert (eq 'let (first fast)))
+            (assert (labels ((inside (x) (or (equal x call) (and (consp x) (or (inside (car x)) (inside (cdr x)))))))
+                      (inside fast)))
+            (assert (eq call (expansion-step call env t)))
+            (dolist (op (list name (standard-name s "LOGAND")))
+              (assert (eq form (expansion-step form (environment s :notinline (list op)) t)))
+              (assert (eq form (expansion-step form (environment s :shadowed (list op)) t)))))
+    (assert (eq 'let (first (expansion-step (parse "(dpb x (byte 8 4) y)") env t))))
+    (dolist (text '("(expt 3 x)" "(expt x 2)" "(expt 2 x y)" "(lognot)" "(logandc2 x)" "(dpb x y z)"
+                    "(dpb x (byte 0 1) y)" "(dpb x (byte 8 54) y)" "(dpb x (byte n 0) y)"))
+      (let ((form (parse text))) (assert (eq form (expansion-step form env t)))))
     ;; Only x86-64 has a template for division by a constant.
     (loop for (text name . kinds) in '(("(mod x 3)" "MOD" :mod) ("(rem x 8)" "REM" :rem)
                                        ("(funcall #'floor x 7)" "FLOOR" :floor :mod)
