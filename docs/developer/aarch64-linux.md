@@ -223,3 +223,28 @@ On cfarm31 the SSA verifier visited 468,694 blocks, including functions
 with up to 1,013 homes. Range analysis found 7,591 loops and 1,939
 safe arithmetic sites. Both hosts produced the same operand samples
 and passed forced T2 compilation on cold and warm ASDF loads.
+
+## Helper promotion and recovery
+
+On Linux at `e5ebe55d` with the frame-limit check under test, fresh
+ordinary bundles on both hosts passed
+`python3 tests/asdf/default-promotion.py --guards`. The test exercises
+worker restart, arithmetic and array specialization, and recovery after
+a type or layout change. Seven misses keep the optimized version active.
+The eighth retires it. Reheating the function with a different array
+layout tests whether the worker can specialize it again. The full
+`default-promotion.py` probe passed on x86-64. On cfarm31 it reached
+`check_primary_inlining` and failed because calls to `live-primary`
+still incremented the selected method's invocation count.
+
+The same fresh builds passed heap exhaustion recovery, eight library
+cases covering structures, inline errors, class redefinition and
+sequence scans, and the following runtime checks.
+
+| Check | cfarm31 AArch64 | Linux x86-64 |
+|---|---|---|
+| Rust library, bootstrap, ABI and heap | 229 passed, 3 ignored | 258 passed, 3 ignored |
+| Threads | 34 passed, including 18-process allocation stress | 6 selected tests passed |
+
+The six common thread cases were allocation, atomic places, worker
+calls, code installation, fiber roots and stack exhaustion.
