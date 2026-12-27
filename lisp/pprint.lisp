@@ -689,13 +689,16 @@
 
 ;;; Print OBJECT with its pprint dispatch function into OUT, FORMAT's
 ;;; buffer or a pretty stream. True when it did; false for no function.
-(defun %pp-dispatch-into (out object escape column)
+;;; Only a pretty printer rendering into a string needs the starting
+;;; column. Computing it for every ordinary ~A would rescan the entire
+;;; current line on each PRINC. Padded output uses a separate buffer.
+(defun %pp-dispatch-into (out object escape column-source)
   (let ((function (and *print-pretty* (%pp-dispatch-function object))))
     (when function
       ;; ~A prints as PRINC does: no escapes, and not readably.
       (let ((*print-escape* escape) (*print-readably* (and escape *print-readably*)))
         (if (stringp out)
-            (let ((s (make-string-output-stream)) (*%pp-start-column* column))
+            (let ((s (make-string-output-stream)) (*%pp-start-column* (%fmt-column column-source)))
               (funcall function s object)
               (let ((text (get-output-stream-string s)))
                 (dotimes (i (length text)) (vector-push-extend (char text i) out))))

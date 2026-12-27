@@ -623,11 +623,11 @@
               (text (cond ((and (null arg) (%fd-colon fd) (not (eql c #\W))) "()")
                           ;; Pretty printing: straight into OUT when nothing pads it.
                           ((and (or plain (null (%fd-params fd)))
-                                (%pp-dispatch-into out arg escape (%fmt-column out)))
+                                (%pp-dispatch-into out arg escape out))
                            nil)
                           ((and *print-pretty* (%pp-dispatch-function arg))
                            (let ((buffer (%fmt-buffer)))
-                             (%pp-dispatch-into buffer arg escape (%fmt-column out))
+                             (%pp-dispatch-into buffer arg escape out)
                              (coerce buffer 'simple-string)))
                           (t (%object-text arg escape *print-base* control *print-radix*)))))
          (cond ((null text))
