@@ -14,7 +14,11 @@ ansi=1
 [[ ${1:-} == --no-ansi ]] && ansi=0
 logs=build/native-gates
 rm -rf "$logs"
-mkdir -p "$logs"
+mkdir -p "$logs/tmp"
+# Several suites leave files in the temporary directory. Give them one
+# that goes away, with the copied executable, on a shared machine.
+export TMPDIR=$PWD/$logs/tmp
+trap 'rm -rf -- "$logs/tmp" "$logs/egcl"' EXIT
 failed=0
 check() {
     local name=$1 log=$logs/${1//\//-}.log
@@ -33,11 +37,13 @@ check ports tests/ports/run.sh
 for t in scalars aggregates embedded callbacks; do check "ffi/$t" python3 "tests/ffi/$t.py"; done
 for t in sockets fibers fiber-races; do check "sockets/$t" python3 "tests/sockets/$t.py"; done
 # Suites that need an SBCL cross-compiler (script-osr) are left out.
-for t in repl arrays compile-file native-fasl embed definitions close-abort \
+for t in repl double-chunks arrays compile-file native-fasl embed definitions close-abort \
          heap-limit stdin-debugger terminal color; do
     check "asdf/$t" python3 "tests/asdf/$t.py"
 done
 if (( ansi )); then
+    # Each run keeps its logs. Only the latest are of interest.
+    rm -rf build/ansi-*
     # The suite may be rebuilt over during a long run. Test a copy.
     cp -f target/release/egcl "$logs/egcl"
     jobs=$(( $(nproc) > 2 ? $(nproc) - 2 : 1 ))

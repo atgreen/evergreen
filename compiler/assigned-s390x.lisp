@@ -273,8 +273,10 @@
           (:tag-test (egcl.abi::s390-tag-test c (fourth args) (lambda () (input 2 (second inputs)))))
           (:fixnum-test (egcl.abi::s390-fixnum-test c (fourth args) (fifth args)
                                                     (lambda () (input 2 (second inputs)))))
-          (:char-code (egcl.abi::s390-char-code c bad-list))
-          (:code-char (egcl.abi::s390-code-char c bad-list))
+          (:char-code (egcl.abi::s390-char-code
+                       c (egcl.abi::unary-failure-label c 2 (third args) bad-list)))
+          (:code-char (egcl.abi::s390-code-char
+                       c (egcl.abi::unary-failure-label c 2 (third args) bad-list)))
           ((:single-bits :bits-single) (egcl.abi::s390-single-cast c op bad-list))
           ((:logand :ash-right)
            (input 8 (second inputs))

@@ -81,6 +81,9 @@ fn rre(op: u16) -> Option<(&'static str, bool, bool)> {
         0xb30a => ("aebr", true, true),
         0xb30b => ("sebr", true, true),
         0xb317 => ("meebr", true, true),
+        0xb31a => ("adbr", true, true),
+        0xb31b => ("sdbr", true, true),
+        0xb31c => ("mdbr", true, true),
         0xb3c1 => ("ldgr", true, false),
         0xb3cd => ("lgdr", false, true),
         _ => return None,
@@ -287,6 +290,10 @@ pub fn decode(code: &[u8], offset: usize) -> Option<Insn> {
                 let m = if b[0] == 0x91 { "tm" } else { "cli" };
                 let disp = (i32::from(b[2] & 0xf) << 8) | i32::from(b[3]);
                 format!("{m} {},{}", address(disp, 0, b[2] >> 4), b[1])
+            } else if matches!(b[0], 0x60 | 0x68) {
+                let m = if b[0] == 0x60 { "std" } else { "ld" };
+                let disp = (i32::from(b[2] & 0xf) << 8) | i32::from(b[3]);
+                format!("{m} {},{}", f(r1), address(disp, r2, b[2] >> 4))
             } else if let Some(m) = rx(b[0]) {
                 let disp = (i32::from(b[2] & 0xf) << 8) | i32::from(b[3]);
                 format!("{m} {},{}", r(r1), address(disp, r2, b[2] >> 4))
@@ -343,6 +350,11 @@ pub fn decode(code: &[u8], offset: usize) -> Option<Insn> {
                 let disp = (i32::from(b[2] & 0xf) << 8) | i32::from(b[3]);
                 let imm = i16::from_be_bytes([b[4], b[5]]);
                 format!("{m} {},{imm}", address(disp, 0, b[2] >> 4))
+            } else if b[0] == 0xed && matches!(b[5], 0x10 | 0x11) {
+                // The operand address is the mask of data classes.
+                let m = if b[5] == 0x10 { "tceb" } else { "tcdb" };
+                let classes = (u16::from(b[2] & 0xf) << 8) | u16::from(b[3]);
+                format!("{m} {},0x{classes:x}", f(r1))
             } else if b[0] == 0xec && b[5] == 0x55 {
                 format!("risbg {},{},{},{},{}", r(r1), r(r2), b[2], b[3], b[4])
             } else {
@@ -404,6 +416,10 @@ mod tests {
         assert_eq!(text(&[0xb3, 0xc1, 0x00, 0x02]), "ldgr %f0,%r2");
         assert_eq!(text(&[0xb3, 0xcd, 0x00, 0x20]), "lgdr %r2,%f0");
         assert_eq!(text(&[0xb3, 0x0a, 0x00, 0x02]), "aebr %f0,%f2");
+        assert_eq!(text(&[0xb3, 0x1c, 0x00, 0x24]), "mdbr %f2,%f4");
+        assert_eq!(text(&[0x68, 0x28, 0x30, 0x09]), "ld %f2,9(%r8,%r3)");
+        assert_eq!(text(&[0x60, 0x18, 0x50, 0x09]), "std %f1,9(%r8,%r5)");
+        assert_eq!(text(&[0xed, 0x10, 0x00, 0x3f, 0x00, 0x11]), "tcdb %f1,0x3f");
         assert_eq!(
             text(&[0xec, 0x08, 61, 0x80 | 63, 0, 0x55]),
             "risbg %r0,%r8,61,191,0"

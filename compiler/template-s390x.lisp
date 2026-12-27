@@ -1304,6 +1304,102 @@
       (s390-rre c #xb902 2 2)                            ; LTGR
       (s390-branch c 7 transfer))))
 
+;;; One bounded chunk of a double-vector loop the front end recognized
+;;; (LOWER-DOUBLE-REDUCTION, LOWER-DOUBLE-MAP), between two polls. The
+;;; original loop follows as the fallback. It resumes at the first
+;;; uncommitted element, which R6 holds as a tagged index throughout.
+;;; F0 is the last committed sum. No raw value or address survives the
+;;; poll. FPC traps are masked, so an exceptional operation shows as an
+;;; infinity or NaN: leave that element to Lisp, which applies the
+;;; configured traps. Element addresses are 9(R8,BASE) with R8 = 8 * I.
+(defun s390-double-chunk (c operands load store map-p)
+  (destructuring-bind (operation (flag next &optional low high) &rest inputs) operands
+    (let* ((kind (if (consp operation) (first operation) operation))
+           (out (and map-p (first inputs)))
+           (a (if map-p (second inputs) (first inputs)))
+           (b (if map-p (third inputs) (sixth inputs)))
+           (i (if map-p (fourth inputs) (second inputs)))
+           (limit (if map-p (fifth inputs) (third inputs)))
+           (scale (and map-p (sixth inputs)))
+           (data (- 16 +heap-tag+))
+           (slow (gensym)) (step (gensym)) (bounded (gensym)) (save (gensym)))
+      (assert (member kind '(:add :sub)))
+      (labels ((object (home layout)
+                 ;; R2 = the object, or the original loop.
+                 (funcall load 2 home)
+                 (s390-check-tag c +heap-tag+ slow)
+                 (s390-layout c 2 +heap-tag+)
+                 (s390-ril c #xc2f 8 layout)               ; CLFI
+                 (s390-branch c 7 slow))
+               (base (reg home)
+                 (object home +double-vector-layout+)
+                 (s390-rxy c #xe321 7 (- 8 +heap-tag+) 2)  ; CLG R7,length
+                 (s390-branch c 2 slow)
+                 (s390-lgr c reg 2))
+               (fp-storage (op fpr disp index base)
+                 (octets c op (logior (ash fpr 4) index) (logior (ash base 4) (ldb (byte 4 8) disp))
+                         (ldb (byte 8 0) disp))))
+        (funcall load 6 i)
+        (unless map-p
+          ;; The sum arrives and leaves as two tagged 32-bit halves.
+          (funcall load 1 (fourth inputs))
+          (funcall load 2 (fifth inputs))
+          (octets c #xeb #x11 0 1 0 #x0c)                  ; SRLG R1,R1,1
+          (octets c #xeb #x22 0 31 0 #x0d)                 ; SLLG R2,R2,31
+          (s390-rre c #xb981 1 2)                          ; OGR
+          (s390-rre c #xb3c1 0 1))                         ; LDGR F0,R1
+        (funcall load 7 limit)
+        (s390-ri c #xa71 7 +fixnum-mask+)                  ; TMLL
+        (s390-branch c 7 slow)
+        (s390-rre c #xb920 6 7)                            ; CGR
+        (s390-branch c 10 slow)
+        (base 3 a)
+        (when b (base 4 b))
+        (when out (base 5 out))
+        (when scale
+          (object scale +double-layout+)
+          (fp-storage #x68 4 (- 8 +heap-tag+) 0 2))        ; LD F4
+        ;; At most 256 elements before the next poll.
+        (s390-lgr c 1 6)
+        (s390-aghi c 1 512)
+        (s390-rre c #xb921 1 7)                            ; CLGR
+        (s390-branch c 10 bounded)
+        (s390-lgr c 7 1)
+        (mark-label c bounded)
+        (mark-label c step)
+        (octets c #xeb #x86 0 2 0 #x0d)                    ; SLLG R8,R6,2
+        (fp-storage #x68 2 data 8 3)                       ; LD F2,A[I]
+        (when b (fp-storage #x68 6 data 8 4))              ; LD F6,B[I]
+        ;; Round the product before the separate add or subtract.
+        (cond (scale (s390-rre c #xb31c 2 4))              ; MDBR F2,F4
+              ((and b (not map-p)) (s390-rre c #xb31c 2 6)))
+        ;; F1 = A op B for a map, or SUM op term for a reduction.
+        (s390-rr c #x28 1 (if map-p 2 0))                  ; LDR F1
+        (s390-rre c (ecase kind (:add #xb31a) (:sub #xb31b)) 1 (if map-p 6 2)) ; ADBR/SDBR
+        (octets c #xed #x10 0 #x3f 0 #x11)                 ; TCDB F1: infinity or NaN
+        (s390-branch c 4 slow)
+        (if map-p
+            (fp-storage #x60 1 data 8 5)                   ; STD F1,OUT[I]
+            (s390-rr c #x28 0 1))                          ; LDR F0,F1
+        (s390-aghi c 6 2)
+        (s390-rre c #xb921 6 7)                            ; CLGR
+        (s390-branch c 4 step)
+        (s390-lghi c 2 0)                                  ; success is not NIL
+        (s390-branch c 15 save)
+        (mark-label c slow)
+        (s390-lg c 2 +exec-nil+ 13)
+        (mark-label c save)
+        (funcall store flag 2)
+        (funcall store next 6)
+        (unless map-p
+          (s390-rre c #xb3cd 1 0)                          ; LGDR R1,F0
+          (s390-rre c #xb916 2 1)                          ; LLGFR R2,R1
+          (octets c #xeb #x22 0 1 0 #x0d)                  ; SLLG R2,R2,1
+          (octets c #xeb #x11 0 32 0 #x0c)                 ; SRLG R1,R1,32
+          (octets c #xeb #x11 0 1 0 #x0d)                  ; SLLG R1,R1,1
+          (funcall store low 2)
+          (funcall store high 1))))))
+
 (defun emit-baseline-s390x (definition revision arity homes operations
                             &optional minimum rest-p selected encoder layout shuffle leaves)
   "Return an installable s390x object for the supported T1 subset."
@@ -1673,9 +1769,8 @@
              (store-home dst 2)))
           (:char-code
            (destructuring-bind (dst value &optional failure) operands
-             (declare (ignore failure))
              (load-home 2 value)
-             (s390-char-code c bad-list)
+             (s390-char-code c (unary-failure-label c 2 failure bad-list))
              (store-home dst 2)))
           (:cons-ref
            ;; Only materialize a derived address inside the final load.
@@ -2010,6 +2105,9 @@
                (s390-branch c 7 (numeric-miss c transfer slot lhs rhs
                                               (if (eq op :real-compare) +exec-type-error+ +exec-number-error+)))
                (store-home dst 2))))
+          ((:double-map :double-reduce)
+           (assert (not shuffle))
+           (s390-double-chunk c operands #'load-home #'store-home (eq op :double-map)))
           ((:words-double :make-complex)
            (destructuring-bind (dst a b) operands
              (s390-buffer-call c +exec-instance+
@@ -2039,9 +2137,8 @@
              (store-home dst 2)))
           (:code-char
            (destructuring-bind (dst value &optional failure) operands
-             (declare (ignore failure))
              (load-home 2 value)
-             (s390-code-char c bad-list)
+             (s390-code-char c (unary-failure-label c 2 failure bad-list))
              (store-home dst 2)))
           (:cell-store (s390-buffer-call c +exec-store-slot+ 0 operands homes transfer))
           (:closure
