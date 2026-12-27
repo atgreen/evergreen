@@ -130,7 +130,7 @@ impl Mapping {
         Self::map_fd(file.as_raw_fd(), len, prot, 2)
     }
 
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
     pub(super) fn region(len: usize) -> Option<Arc<Self>> {
         // MAP_PRIVATE | MAP_ANONYMOUS, read/write, never executable.
         Self::map_fd(-1, len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON).ok()

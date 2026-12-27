@@ -181,6 +181,9 @@ jobs:
       - name: Call AArch64 code installed on other threads
         run: tests/threads/run.sh tests/threads/code-install.lisp
 
+      - name: Verify Grove marking and evacuation on AArch64
+        run: python3 tests/asdf/grove.py
+
       - name: Check AArch64 library condition handling
         run: |
           tests/library/run.sh tests/library/{arity-errors,base-strings,apply-join,array-keywords}.lisp \
