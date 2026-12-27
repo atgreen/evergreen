@@ -15,7 +15,7 @@ import time
 parser = argparse.ArgumentParser(description=__doc__)
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--saved", "--streams", action="store_true",
-                  help="run saved dispatch, stream, arithmetic, symbol binding and alist checks")
+                  help="run saved dispatch, stream, arithmetic, symbol binding, alist, radix sort and string layout checks")
 mode.add_argument("--bindings", action="store_true", help="run live call and binding guard checks")
 mode.add_argument("--primary", action="store_true", help="run primary method inlining and forwarding checks")
 mode.add_argument("--guards", action="store_true",
@@ -626,7 +626,12 @@ def check_string_layout(call, dump, promoted):
     call("(dotimes (i 12000) (last-item *flat-string* 1 *seen-string*))")
     promoted("last-item")
     # High half of the miss site identifies the full-width string guard.
-    assert bytes.fromhex("05 00 00 00 41 ff 57 78") in installed_body(dump, "LAST-ITEM")
+    code = installed_body(dump, "LAST-ITEM")
+    if platform.machine() == "aarch64":
+        # MOVK X3,#5,LSL #32 followed by the call to INSTALL_HELPER_MISS.
+        assert bytes.fromhex("a3 00 c0 f2 90 a3 40 f9 00 02 3f d6") in code
+    else:
+        assert bytes.fromhex("05 00 00 00 41 ff 57 78") in code
     call("(egcl-ext:gc :full t)")
     assert call("(char-code (last-item *flat-string* 2 *seen-string*))") == "128512"
     call("(setf (svref *seen-string* 0) 0)")
@@ -2177,11 +2182,13 @@ def check(work, disabled, dump=None, *, during_input=False):
                 check_initializer(work, call, dump, disabled)
                 check_saved_cells(work, call, dump, disabled, promoted)
                 check_saved_list_scan(call, dump, disabled)
+                check_saved_radix_sort(call, dump, disabled)
                 if options.saved:
+                    if not disabled:
+                        check_string_layout(call, dump, promoted)
                     out, err = proc.communicate(timeout=15)
                     assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                     return
-                check_saved_radix_sort(call, dump, disabled)
                 check_live_application(work, call, disabled, dump)
                 if not disabled:
                     check_string_layout(call, dump, promoted)
@@ -2507,7 +2514,7 @@ with tempfile.TemporaryDirectory() as directory:
     if options.saved:
         for disabled in (False, True):
             check(work, disabled, work / ("disabled.dump" if disabled else "automatic.dump"))
-        print("Saved dispatch, streams, arithmetic, bindings and alists passed with promotion enabled and disabled.")
+        print("Saved dispatch, streams, arithmetic, bindings, alists and radix sort passed with promotion enabled and disabled.")
         raise SystemExit(0)
     if options.primary:
         check(work, False)
