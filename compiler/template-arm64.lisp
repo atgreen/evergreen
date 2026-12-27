@@ -86,9 +86,10 @@
     (a64-load-halves c rd (list (ldb (byte 16 0) low) (ldb (byte 16 16) low)
                                 (ldb (byte 16 0) high) (ldb (byte 16 16) high)))))
 
-(defun a64-add-imm (c rd rn imm)
+(defun a64-add-imm (c rd rn imm &optional flags)
   ;; ADD or SUB with a 12-bit immediate, optionally shifted by 12.
-  (let* ((n (abs imm)) (op (if (minusp imm) #xd1000000 #x91000000)))
+  (let* ((n (abs imm)) (op (logior (if (minusp imm) #xd1000000 #x91000000)
+                                  (if flags #x20000000 0))))
     (cond ((< n 4096) (a64 c (logior op (ash n 10) (ash rn 5) rd)))
           ((and (zerop (logand n 4095)) (< n (ash 1 24)))
            (a64 c (logior op #x400000 (ash (ash n -12) 10) (ash rn 5) rd)))
