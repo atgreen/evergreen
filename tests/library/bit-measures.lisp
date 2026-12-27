@@ -1,0 +1,32 @@
+;;; LOGCOUNT, INTEGER-LENGTH, LOGBITP and ABS have inline fixnum paths.
+;;; Compare compiled calls with NOTINLINE ones at every power of two and
+;;; at both ends of the fixnum range, then beyond it.
+(defparameter *integers* (let ((r (list 0 1 -1 (expt 10 30) (- (expt 10 30)) (1- (expt 2 200)) (- (expt 2 200))))) (dotimes (i 66 r) (dolist (e '(-1 0 1)) (push (+ (expt 2 i) e) r) (push (- e (expt 2 i)) r)) (push (floor (* 7 (expt 2 i)) 5) r) (push (- (floor (* 11 (expt 2 i)) 7)) r))))
+(defun inline-measures (x) (list (logcount x) (integer-length x) (abs x)))
+(defun called-measures (x) (declare (notinline logcount integer-length abs)) (list (logcount x) (integer-length x) (abs x)))
+(defun mismatches () (loop for x in *integers* unless (equal (inline-measures x) (called-measures x)) collect x))
+(mismatches)
+(defun inline-bits (i x) (list (logbitp i x) (logbitp 0 x) (logbitp 61 x) (logbitp 62 x) (logbitp 63 x) (if (logbitp i x) :yes :no)))
+(defun called-bits (i x) (declare (notinline logbitp)) (list (logbitp i x) (logbitp 0 x) (logbitp 61 x) (logbitp 62 x) (logbitp 63 x) (if (logbitp i x) :yes :no)))
+(defun bit-mismatches () (loop for x in *integers* append (loop for i in '(0 1 2 31 32 60 61 62 63 64 199 200 201) unless (equal (inline-bits i x) (called-bits i x)) collect (list i x))))
+(bit-mismatches)
+;;; Hot loops: signed, unsigned, spilled and live inputs.
+(defun signed-bits (n) (let ((s 0)) (loop for i from (- n) to n do (setq s (+ s (logcount i) (* 3 (integer-length i)) (abs i) (if (logbitp 3 i) 1 0)))) s))
+(defun unsigned-bits (n) (let ((s 0)) (dotimes (i n s) (setq s (+ s (logcount i) (* 3 (integer-length i)) (abs i) (if (logbitp 3 i) 1 0))))))
+(defun wide-bits (x n) (let ((s 0)) (dotimes (i n s) (setq s (logxor s (+ (logcount (- x i)) (integer-length (- i x)))) x (- x 1)))))
+(defun many-bits (a b c d e f g h) (list (logcount a) (integer-length b) (logcount c) (integer-length d) (logcount e) (integer-length f) (abs g) (abs h) a b c d e f g h))
+(defun warm-bits () (let ((last nil)) (dotimes (i 200 last) (setq last (list (signed-bits 400) (unsigned-bits 800) (wide-bits 4611686018427387903 400) (wide-bits -4611686018427380000 400) (many-bits i (- i) (- i) i (* i i) (- (* i i)) i (- i)))))))
+(warm-bits)
+(sleep 1)
+(warm-bits)
+(sleep 1)
+(warm-bits)
+(mismatches)
+(bit-mismatches)
+(many-bits (expt 2 70) (expt 2 70) (- (expt 2 70)) (- (expt 2 70)) -1 -1 most-negative-fixnum -7/2)
+;;; Other number types, argument order and errors.
+(list (abs -2.5) (abs -2.5d0) (abs -0.0) (abs -1/3) (abs #c(3.0 4.0)))
+(let ((log nil)) (list (logbitp (progn (push 1 log) 2) (progn (push 2 log) 4)) log))
+(let ((n 0)) (list (abs (decf n)) (logcount (decf n)) (integer-length (decf n)) n))
+(mapcar (lambda (f) (handler-case (funcall f) (type-error (c) (type-error-datum c)))) (list (lambda () (logcount 'a)) (lambda () (integer-length 1.5)) (lambda () (abs "x")) (lambda () (logbitp -1 5)) (lambda () (logbitp 1 'b))))
+(list (mapcar #'logcount '(1 2 3 255)) (mapcar 'integer-length '(1 2 3 255)) (funcall #'logbitp 1 2) (funcall #'abs -3))

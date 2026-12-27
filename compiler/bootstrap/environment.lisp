@@ -1459,6 +1459,59 @@
 (defvar *fixnum-mod* (make-symbol "FIXNUM-MOD"))
 (defvar *divide-immediate* (make-symbol "DIVIDE-IMMEDIATE"))
 
+(defvar *bit-measure* (make-symbol "BIT-MEASURE"))
+;; The general calls below name this variable, so they stay calls.
+(defvar *measured* (make-symbol "MEASURED"))
+
+(defun transform-bit-measure (form env)
+  (let* ((s (environment-session env)) (name (call-name s form)) (value *measured*)
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
+    (if (and (x64-target-p) (world-number-package (session-world s)) (= (length args) 1)
+             (not (eq (first args) value)))
+        `(let ((,value ,(first args)))
+           (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
+               (,*bit-measure* ,(if (eq name (standard-name s "LOGCOUNT")) :logcount :integer-length) ,value)
+               (,name ,value)))
+        form)))
+
+(defun transform-logbitp (form env)
+  ;; A shift by up to 62 leaves the requested bit, or the sign, in the
+  ;; low position. Test the index first, as it is evaluated first.
+  (let* ((s (environment-session env)) (name (call-name s form))
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (and-op (standard-name s "LOGAND")) (index (gensym)) (value *measured*))
+    (if (and (world-number-package (session-world s)) (= (length args) 2)
+             (not (eq (second args) value))
+             (notany (lambda (op) (or (member op (environment-shadowed env))
+                                      (member op (environment-notinline env))
+                                      (assoc op (environment-macros env))))
+                     (list and-op 'eq)))
+        `(let* ((,index ,(first args)) (,value ,(second args)))
+           (if (if (,*fixnum-test* ,index 0 62)
+                   (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
+                   nil)
+               (if (eq (,and-op (,*ash-right* ,value ,index) 1) 0) nil t)
+               (,name ,index ,value)))
+        form)))
+
+(defun transform-abs (form env)
+  ;; The most negative fixnum has no fixnum negation. Leave it, and every
+  ;; other number type, to the function.
+  (let* ((s (environment-session env)) (name (call-name s form)) (value *measured*)
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
+    (if (and (world-number-package (session-world s)) (= (length args) 1)
+             (not (eq (first args) value))
+             (not (member '- (environment-shadowed env)))
+             (not (member '- (environment-notinline env)))
+             (not (assoc '- (environment-macros env))))
+        `(let ((,value ,(first args)))
+           (if (,*fixnum-test* ,value 0 4611686018427387903)
+               ,value
+               (if (,*fixnum-test* ,value -4611686018427387903 -1)
+                   (- 0 ,value)
+                   (,name ,value))))
+        form)))
+
 (defun transform-constant-division (form env)
   ;; TRUNCATE, REM, FLOOR and MOD of a fixnum by a small constant.
   ;; Each result is a separate pure operation, so a caller that wants
@@ -2021,6 +2074,10 @@
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-sequence-result))
   (setf (gethash (standard-name s "ASH") (session-compiler-macros s)) #'transform-ash)
   (setf (gethash (standard-name s "MOD") (session-compiler-macros s)) #'transform-mod)
+  (dolist (name '("LOGCOUNT" "INTEGER-LENGTH"))
+    (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-bit-measure))
+  (setf (gethash (standard-name s "LOGBITP") (session-compiler-macros s)) #'transform-logbitp)
+  (setf (gethash (standard-name s "ABS") (session-compiler-macros s)) #'transform-abs)
   (dolist (name '("TRUNCATE" "REM" "FLOOR"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-constant-division))
   (setf (gethash (standard-name s "LDB") (session-compiler-macros s)) #'transform-ldb)
