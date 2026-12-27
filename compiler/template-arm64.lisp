@@ -1969,6 +1969,50 @@ rotated run of ones; all-zero and all-one words are not encodable."
     (mark-label c miss)
     hit))
 
+(defvar *a64-capture* nil)
+
+(defun a64-inline-capture (c definition operation)
+  ;; X7 is the actual callable. A pinned descriptor has no environment.
+  ;; Leave X0 intact until success so ordinary INVOKE can retry the call.
+  (let ((miss (gensym)) (hit (gensym)))
+    (a64-and-imm c 9 7 15)
+    (a64-cmp-imm c 9 +callable-tag+)
+    (a64-branch c :ne miss)
+    (a64-ldr-w c 9 7 (- 4 +callable-tag+))
+    (a64-cmp-w-imm c 9 5)
+    (a64-branch c :ne miss)
+    (a64-ldr-w c 9 7 (- (+ +callable-version-offset+ 4) +callable-tag+))
+    (a64-cmp-w-imm c 9 definition)
+    (a64-branch c :ne miss)
+    ;; Closures sharing this definition may have different mutable cells.
+    (a64-ldr c 9 7 (- +environment-offset+ +callable-tag+))
+    (dotimes (i 2)
+      (a64-and-imm c 16 9 15)
+      (a64-cmp-imm c 16 +list-tag+)
+      (a64-branch c :ne miss)
+      (a64-ldr c 9 9 (- +car-offset+ +list-tag+)))
+    (if (eq operation :read)
+        (a64-mov c 0 9)
+        (progn
+          (a64-orr c 16 0 9)
+          (a64-tst-imm c 16 1)
+          (a64-branch c :ne miss)
+          (if (eq operation :rational-product)
+              (progn
+                (a64-asr c 9 9 1)
+                (a64-checked-product c 9 miss))
+              (progn
+                (ecase operation
+                  (:add (a64-adds c 16 9 0))
+                  (:sub (a64-subs c 16 9 0))
+                  (:argument-minus-capture (a64-subs c 16 0 9)))
+                (a64-branch c :vs miss)
+                (a64-mov c 0 16)))))
+    (a64-count c 1)
+    (a64-branch c :al hit)
+    (mark-label c miss)
+    hit))
+
 (defvar *a64-primary* nil)
 (defvar *a64-stack-rest-site* nil)
 
@@ -2539,9 +2583,12 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (a64-count c (length inputs))
                (let ((cleanup (and tail frame)))
                  (if (member op '(:invoke :save-invoke))
-                     (let ((hit (when (and (eq op :save-invoke) (eql id (first *a64-primary*)))
-                                  (load-home 7 slot)
-                                  (a64-inline-primary c (second *a64-primary*) (third *a64-primary*)))))
+                     (let ((hit (cond ((and (eq op :save-invoke) (eql id (first *a64-primary*)))
+                                       (load-home 7 slot)
+                                       (a64-inline-primary c (second *a64-primary*) (third *a64-primary*)))
+                                      ((and (eq op :invoke) (eql id (first *a64-capture*)))
+                                       (load-home 7 slot)
+                                       (a64-inline-capture c (second *a64-capture*) (third *a64-capture*))))))
                        (invoke slot cleanup (and (consp *profile-t1*) (member id *profile-t1*) id))
                        (when hit (mark-label c hit)))
                      (let ((hit (cond ((eql id (first *a64-named*))

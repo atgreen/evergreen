@@ -704,3 +704,21 @@ The ARM median fell 6.6% in this shared-host run, with a remaining
 4.2-fold difference between machines. No counters were collected.
 The native test checks register reuse across the subtraction and
 addition, overflow at each step, and recovery of the original argument.
+
+### Calling a closure with a captured offset
+
+Run `taskset -c 0 target/release/egcl --no-init <bench/walk-offset.lisp`
+on the same native release bundles. Each timed batch makes 125,000
+eight-step walks after Tier 2 and two warmup batches. All returned
+10,500,000. Elapsed microseconds follow.
+
+| Machine | Seven batches | Median |
+| --- | --- | ---: |
+| cfarm31 before | 25729 25714 25732 25702 25735 25699 29747 | 25729 |
+| cfarm31 with guarded capture | 23718 23705 23701 23699 23700 23693 27750 | 23701 |
+| Core Ultra 7 255H | 4634 4649 4663 4649 4661 4644 4628 | 4649 |
+
+This single shared-host comparison suggests an 8% reduction on ARM.
+The last ARM sample in each run was slower than the other six. The
+remaining gap between machines was about fivefold. No counters were
+collected. The closure and mutable cell are read on every hit.

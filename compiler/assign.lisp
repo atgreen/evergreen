@@ -2368,3 +2368,55 @@ live ranges are disjoint, so both can share a register.")
             (unless (eq (result) :diff) (reject)))
           (values (list :conditional-sub (second sum) (third sum) limit)
                   (vector (cdr (first checks)))))))))
+
+(defun captured-value-reader-p (core)
+  ;; The first CAR reads the environment, the second the lexical cell.
+  ;; Only the captured value can leave the frame.
+  (when (fixed-core-p core 0)
+    (let ((ops (core-function-operations core)))
+      (when (= 4 (length ops))
+        (destructuring-bind (env cell value ret) ops
+          (and (equal (cdr env) '(:environment 0))
+               (eq (second cell) :car) (equal (cdddr cell) '(0))
+               (eq (second value) :car) (equal (cdddr value) (list (third cell)))
+               (equal (cdr ret) (list :return (third value)))))))))
+
+(defun capture-operation (core count product-import)
+  ;; Only single-result leaves. A miss can replay the whole call because
+  ;; no operation in this prefix has a visible effect.
+  (cond ((and (zerop count) (captured-value-reader-p core)) :read)
+        ;; The checked primitive has a failure slot and a separate return.
+        ;; The original invoke handles non-fixnums and overflow on a miss.
+        ((and (= count 1) (fixed-core-p core 1)
+              (= 6 (length (core-function-operations core)))
+              (null (core-function-notinline core))
+              (member (mapcar #'cdr (core-function-operations core))
+                      '(((:environment 1) (:car 3 1) (:copy 2 0) (:car 4 3)
+                         (:rational-product 5 2 4 0) (:return 5))
+                        ((:environment 1) (:car 2 1) (:car 3 2) (:copy 4 3)
+                         (:rational-product 5 4 0 0) (:return 5)))
+                      :test #'equal))
+         :rational-product)
+        ((and (= count 1) (fixed-core-p core 1)
+              (= 5 (length (core-function-operations core))))
+         ;; The fixed * helper is a tail call. Its first argument is
+         ;; copied before the second is evaluated in either order.
+         (when (and product-import (null (core-function-notinline core))
+                    (member (mapcar #'cdr (core-function-operations core))
+                            '(((:environment 1) (:car 3 1) (:copy 2 0) (:car 4 3)
+                               (:forward-call nil 0 2 4))
+                              ((:environment 1) (:car 2 1) (:car 3 2) (:copy 4 3)
+                               (:forward-call nil 0 4 0)))
+                            :test #'equal))
+           (return-from capture-operation :rational-product))
+         (destructuring-bind (env cell value op ret) (core-function-operations core)
+           (when (and (equal (cdr env) '(:environment 1))
+                      (equal (cdr cell) '(:car 2 1))
+                      (equal (cdr value) '(:car 3 2))
+                      (member (second op) '(:add :sub))
+                      (eql 4 (third op))
+                      (equal (cdr ret) '(:return 4))
+                      (not (member (first op) (core-function-notinline core))))
+             (cond ((and (eql 3 (fourth op)) (eql 0 (fifth op))) (second op))
+                   ((and (eql 0 (fourth op)) (eql 3 (fifth op)))
+                    (if (eq :add (second op)) :add :argument-minus-capture))))))))
