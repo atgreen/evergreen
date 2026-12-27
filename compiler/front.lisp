@@ -1245,7 +1245,9 @@ The second value lists variables that must hold simple vectors."
                      ((symbolp x) (variable-p x))
                      ((consp x)
                       (let* ((name (car x))
-                             (cost (and name (symbolp name) (eq (symbol-package name) cl)
+                             (cost (and name (symbolp name)
+                                        ;; A host may spell + with its own symbol.
+                                        (eq name (find-symbol (symbol-name name) cl))
                                         (not (member name (environment-notinline env)))
                                         (not (member name (environment-shadowed env)))
                                         (gethash (symbol-name name) *pure-functions*))))
