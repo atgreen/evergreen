@@ -89,31 +89,7 @@ pub fn x86_64(bytes: &[u8], meta: &Metadata, name: &str, tier: &str) -> String {
 
 /// The same listing from the z/Architecture decoder in listing_s390x.rs.
 pub fn s390x(bytes: &[u8], meta: &Metadata, name: &str, tier: &str) -> String {
-    let mut notes = BTreeMap::<u32, Vec<String>>::new();
-    for (index, &pc) in meta.polls.iter().enumerate() {
-        let note = match meta.poll_masks.get(index) {
-            Some(mask) => format!("poll roots={mask:#x}"),
-            None => "poll".into(),
-        };
-        notes.entry(pc).or_default().push(note);
-    }
-    for (index, &pc) in meta.returns.iter().enumerate() {
-        let note = match meta.return_masks.get(index) {
-            Some(mask) => format!("return roots={mask:#x}"),
-            None => "return".into(),
-        };
-        notes.entry(pc).or_default().push(note);
-    }
-    for point in &meta.resumes {
-        let row = notes.entry(point.pc).or_default();
-        row.push(format!("resume {:?} {}", point.phase, point.operation));
-        if let Some(reg) = point.primary_register {
-            row.push(format!("primary=%r{reg}"));
-        }
-    }
-    for point in &meta.osr_entries {
-        notes.entry(point.pc).or_default().push(format!("OSR {}", point.operation));
-    }
+    let mut notes = annotations(meta, "%r");
     let mut output = String::new();
     let _ = writeln!(output, "; {name} {tier} s390x ({} bytes)", bytes.len());
     let mut offset = 0;
@@ -139,6 +115,54 @@ pub fn s390x(bytes: &[u8], meta: &Metadata, name: &str, tier: &str) -> String {
         }
         output.push('\n');
         offset += insn.len;
+    }
+    output
+}
+
+fn annotations(meta: &Metadata, register: &str) -> BTreeMap<u32, Vec<String>> {
+    let mut notes = BTreeMap::<u32, Vec<String>>::new();
+    for (index, &pc) in meta.polls.iter().enumerate() {
+        let note = match meta.poll_masks.get(index) {
+            Some(mask) => format!("poll roots={mask:#x}"),
+            None => "poll".into(),
+        };
+        notes.entry(pc).or_default().push(note);
+    }
+    for (index, &pc) in meta.returns.iter().enumerate() {
+        let note = match meta.return_masks.get(index) {
+            Some(mask) => format!("return roots={mask:#x}"),
+            None => "return".into(),
+        };
+        notes.entry(pc).or_default().push(note);
+    }
+    for point in &meta.resumes {
+        let row = notes.entry(point.pc).or_default();
+        row.push(format!("resume {:?} {}", point.phase, point.operation));
+        if let Some(reg) = point.primary_register {
+            row.push(format!("primary={register}{reg}"));
+        }
+    }
+    for point in &meta.osr_entries {
+        notes.entry(point.pc).or_default().push(format!("OSR {}", point.operation));
+    }
+    notes
+}
+
+/// The package library decodes each .inst with the CLI's Lisp decoder.
+/// Copy the installed words before returning to Lisp so no code pointer
+/// escapes the window. Keep unknown encodings printable as raw words.
+#[cfg(target_arch = "aarch64")]
+pub fn aarch64(bytes: &[u8], meta: &Metadata, name: &str, tier: &str) -> String {
+    let mut notes = annotations(meta, "x");
+    let mut output = format!("; {name} {tier} arm64 ({} bytes)\n", bytes.len());
+    for (index, chunk) in bytes.chunks_exact(4).enumerate() {
+        let offset = 4 * index;
+        let word = u32::from_le_bytes(chunk.try_into().unwrap());
+        let _ = write!(output, "  +{offset:04x}:  .inst 0x{word:08x}");
+        if let Some(tags) = notes.remove(&(offset as u32)) {
+            let _ = write!(output, "    ; {}", tags.join(", "));
+        }
+        output.push('\n');
     }
     output
 }
