@@ -2147,7 +2147,9 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
           (:aref
            (destructuring-bind (dst array index &optional slot) operands
              (load-home 0 array)
-             (when (eq t *profile-t1*) (a64-profile c +profile-layout+ id))
+             (when (or (eq t *profile-t1*)
+                       (and (consp *profile-t1*) (member id *profile-t1*)))
+               (a64-profile c +profile-layout+ id))
              (a64-vector-access c :aref (lambda () (load-home 9 index))
                                 (indexed-miss c bad-list slot array index) :strings t
                                 :transfer transfer)

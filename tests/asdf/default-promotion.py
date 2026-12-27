@@ -12,8 +12,8 @@ import tempfile
 import time
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--arithmetic", action="store_true",
-                    help="run the portable entry, worker restart and arithmetic retry checks")
+parser.add_argument("--guards", action="store_true",
+                    help="run the portable worker, arithmetic and array guard checks")
 options = parser.parse_args()
 binary = Path(__file__).resolve().parents[2] / "target/release/egcl"
 
@@ -2187,10 +2187,6 @@ def check(work, disabled, dump=None):
                 promoted("live-sum")
                 assert call("(dotimes (i 32) (live-sum #(1 2.5 3)))") == "NIL"
                 assert call("(egcl-ext:function-tier 'live-sum)") == "2"
-                if options.arithmetic:
-                    out, err = proc.communicate(timeout=15)
-                    assert (proc.returncode, out, err) == (0, "", ""), (out, err)
-                    return
                 # A copied predicate guards the same integer under both
                 # its local parameter name and its outer name.
                 assert call("(defun bounded (x) (flet ((step-up (y) "
@@ -2376,6 +2372,10 @@ def check(work, disabled, dump=None):
                         assert call(f'(handler-case (join-range "abc" {bounds}) '
                                     '(type-error () :bad))') == ":BAD"
                 check_branch_tests(work, call, promoted)
+                if options.guards:
+                    out, err = proc.communicate(timeout=15)
+                    assert (proc.returncode, out, err) == (0, "", ""), (out, err)
+                    return
                 check_primary_inlining(work, call, promoted)
                 assert call("(defun probe (x) (- x 1))") == "PROBE"
                 assert call("(probe 41)") == "40"
@@ -2394,10 +2394,10 @@ with tempfile.TemporaryDirectory() as directory:
                                     "(dotimes (i n s) (incf (svref visits 0)) (incf s (aref v i)))))\n")
     for disabled in (False, True):
         check(work, disabled)
-        if not options.arithmetic:
+        if not options.guards:
             check(work, disabled, work / ("disabled.dump" if disabled else "automatic.dump"))
-    if options.arithmetic:
-        print("Worker restart, arithmetic retirement after eight misses and retry passed.")
+    if options.guards:
+        print("Worker restart, arithmetic and array guard retries passed.")
         raise SystemExit(0)
     # Worker creation can fail. Keep calling T1 without losing state.
     failed = subprocess.run([binary], cwd=work, text=True, capture_output=True,
