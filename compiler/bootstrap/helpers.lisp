@@ -556,7 +556,7 @@
                                          body-links)))
                         (egcl.abi::*profile-t1*
                           (or (and (eq kind :generic) *sample-helper-operands*
-                                   (eq egcl.abi::*machine-target* :x64)
+                                   (member egcl.abi::*machine-target* '(:x64 :aarch64))
                                    (loop for op in (core-function-operations core)
                                          when (eq :save-invoke (second op))
                                            collect (first op)))

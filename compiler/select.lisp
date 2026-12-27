@@ -12,6 +12,50 @@
 (defun dominant-profile-p (hits samples &optional (minimum +minimum-profile-samples+))
   (and (>= samples minimum) (>= (* 100 hits) (* 95 samples))))
 
+(defun primary-leaf-values (body count)
+  ;; The continuation in home zero is private. Track only argument
+  ;; projections and immediate values through the short return prefix.
+  (let ((ret (cdar (last body))) (locals nil))
+    (unless (and (eq :return (first ret)) (<= (length (rest ret)) 3)
+                 (<= (length body) 3))
+      (return-from primary-leaf-values nil))
+    (flet ((source (home)
+             (or (cdr (assoc home locals))
+                 (and (<= 1 home) (< home count) (list :argument home))
+                 (return-from primary-leaf-values nil))))
+      (dolist (inst (butlast body))
+        (let ((dst (third inst)) (arg (fourth inst)))
+          (unless (and (integerp dst) (>= dst count))
+            (return-from primary-leaf-values nil))
+          (push (cons dst
+                      (case (second inst)
+                        (:copy (source arg))
+                        (:nil '(:nil))
+                        (:constant
+                         (unless (typep arg 'fixnum) (return-from primary-leaf-values nil))
+                         (list :constant arg))
+                        (otherwise (return-from primary-leaf-values nil))))
+                locals)))
+      (cons :values (mapcar #'source (rest ret))))))
+
+(defun primary-leaf-operation (core count)
+  ;; The leading argument is the next-method continuation. Only accept
+  ;; entire effect-free leaves, including the dead BLOCK exit suffix.
+  (when (and (member count '(2 3)) (fixed-core-p core count)
+             (null (core-function-notinline core)))
+    (let* ((ops (core-function-operations core))
+           (body (butlast ops 2)) (first (cdar body))
+           (ret (cdr (car (last body)))) (op (cdadr body)))
+      (when (and (eq :label (second (car (last ops 2))))
+                 (equal (cdr (car (last ops))) '(:return-saved)))
+        (if (and (= count 3) (= 3 (length body))
+                 (eq :constant (first first)) (typep (third first) 'fixnum)
+                 (>= (second first) count) (member (first op) '(:add :sub))
+                 (equal ret (list :return (second op)))
+                 (eql 2 (third op)) (eql (second first) (fourth op)))
+            (list (first op) (third first))
+            (primary-leaf-values body count))))))
+
 (defconstant +helper-sample-width+ 6)
 
 (defun helper-retry-p (observations)

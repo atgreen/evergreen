@@ -554,7 +554,7 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         // slot load. A sampled call needs its whole relocation chain.
         let expected = required_patch.take();
         if expected.is_some_and(|pair| pair != (pos, kind))
-            || (matches!(kind, 6 | PROFILE_CALL | PROFILE_SAMPLE) && expected.is_none())
+            || (matches!(kind, 6 | PROFILE_CALL | PROFILE_INVOKE | PROFILE_SAMPLE) && expected.is_none())
         {
             return Err(LoadError::Fixup);
         }
@@ -603,11 +603,19 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                         || home_access(&code[at - 4..at - 2], homes, true, 7)
                             .is_some_and(|(_, n)| n == 2))
                     && code[at - 2..at]
-                        == [0x92400ce9, 0xf100001f | (CALLABLE_TAG << 10) | (9 << 5)]
-                    && code.get(at + 1..at + 3) == Some(&CALL)
-                    && result_start(at + 3).is_some() =>
+                        == [0x92400ce9, 0xf100001f | (CALLABLE_TAG << 10) | (9 << 5)] =>
             {
-                sites.push((pos + 12, Site::Return));
+                // A resolved symbol rejoins before the optional sample.
+                // Require its relocation and map the actual BLR return.
+                let mut call = at + 1;
+                if code.get(call) == Some(&0x90000010) {
+                    required_patch = Some((pos + 4, PROFILE_INVOKE));
+                    call += PROFILE_SITE;
+                }
+                if code.get(call..call + 2) != Some(&CALL) || result_start(call + 2).is_none() {
+                    return Err(LoadError::Fixup);
+                }
+                sites.push((4 * (call + 2) as u32, Site::Return));
                 symbol_calls.push((value, pos + 4));
                 Destination::Local(value)
             }
@@ -641,7 +649,7 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 Destination::Slot(value)
             }
             PROFILE_ENTRY | PROFILE_BACKEDGE | PROFILE_CALL | PROFILE_BRANCH | PROFILE_TAGS
-            | PROFILE_LAYOUT | PROFILE_TRIPS
+            | PROFILE_LAYOUT | PROFILE_TRIPS | PROFILE_INVOKE
                 if insn == 0x90000010 =>
             {
                 let sampled = !matches!(kind, PROFILE_ENTRY | PROFILE_BACKEDGE);
@@ -1131,6 +1139,22 @@ mod tests {
             ))
             .is_err()
         );
+    }
+
+    #[test]
+    fn invoke_samples_require_a_checked_callable() {
+        // A complete sampled counter is valid for operand tags. Sampling
+        // X7 as a callable also requires an immediately preceding guard.
+        let mut text = body()[..6].to_vec();
+        text.extend([
+            0x90000010, 0x91000210, 0xb9400211, 0x3100063f, 0x540000e0, 0x11000631,
+            0xb9000211, 0xb9400609, 0x6b09023f, 0x54000043, 0x94000000, 0xd65f03c0,
+        ]);
+        let mut fixes = [[20, 0, 68], [24, PROFILE_TAGS, 1], [64, PROFILE_SAMPLE, 68]];
+        let states = [[1, 0, 24]];
+        verify(&object(&text, &fixes, &states)).unwrap();
+        fixes[1][1] = PROFILE_INVOKE;
+        assert!(matches!(verify(&object(&text, &fixes, &states)), Err(LoadError::Fixup)));
     }
 
     /// A checkpoint for operation 1 whose transfer and skip reach the

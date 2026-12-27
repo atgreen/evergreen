@@ -6431,50 +6431,6 @@ before that constant, which then reloads the literal itself.")
       (assert (<= (- (egcl.abi::pc c) start) 128))
       hit)))
 
-(defun x64-primary-values (body count)
-  ;; The continuation in home zero is private. Track only argument
-  ;; projections and immediate values through the short return prefix.
-  (let ((ret (cdar (last body))) (locals nil))
-    (unless (and (eq :return (first ret)) (<= (length (rest ret)) 3)
-                 (<= (length body) 3))
-      (return-from x64-primary-values nil))
-    (flet ((source (home)
-             (or (cdr (assoc home locals))
-                 (and (<= 1 home) (< home count) (list :argument home))
-                 (return-from x64-primary-values nil))))
-      (dolist (inst (butlast body))
-        (let ((dst (third inst)) (arg (fourth inst)))
-          (unless (and (integerp dst) (>= dst count))
-            (return-from x64-primary-values nil))
-          (push (cons dst
-                      (case (second inst)
-                        (:copy (source arg))
-                        (:nil '(:nil))
-                        (:constant
-                         (unless (typep arg 'fixnum) (return-from x64-primary-values nil))
-                         (list :constant arg))
-                        (otherwise (return-from x64-primary-values nil))))
-                locals)))
-      (cons :values (mapcar #'source (rest ret))))))
-
-(defun x64-primary-operation (core count)
-  ;; The leading argument is the next-method continuation. Only accept
-  ;; entire effect-free leaves, including the dead BLOCK exit suffix.
-  (when (and (member count '(2 3)) (fixed-core-p core count)
-             (null (core-function-notinline core)))
-    (let* ((ops (core-function-operations core))
-           (body (butlast ops 2)) (first (cdar body))
-           (ret (cdr (car (last body)))) (op (cdadr body)))
-      (when (and (eq :label (second (car (last ops 2))))
-                 (equal (cdr (car (last ops))) '(:return-saved)))
-        (if (and (= count 3) (= 3 (length body))
-                 (eq :constant (first first)) (typep (third first) 'fixnum)
-                 (>= (second first) count) (member (first op) '(:add :sub))
-                 (equal ret (list :return (second op)))
-                 (eql 2 (third op)) (eql (second first) (fourth op)))
-            (list (first op) (third first))
-            (x64-primary-values body count))))))
-
 (defun x64-inline-primary (c slot definition operation load-argument)
   ;; The dispatcher has already selected a line using the exact receiver
   ;; class and live method list. Guard the callable it actually selected.
@@ -6531,7 +6487,7 @@ before that constant, which then reloads the literal itself.")
                (load-argument
                 (when (and (eql id (first indirect)) (eq :primary (fourth indirect)))
                   (let* ((core (unpack-core-fields 'callee (third indirect)))
-                         (op (x64-primary-operation core count)))
+                         (op (primary-leaf-operation core count)))
                     (when op (x64-inline-primary c slot (second indirect) op load-argument)))))
                ((eql id (first indirect))
                 (unless (eq :primary (fourth indirect))

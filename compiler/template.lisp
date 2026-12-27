@@ -194,6 +194,12 @@
        (or (= kind +profile-tags+) (= kind +profile-layout+)
            (= kind +profile-call+) (= kind +profile-invoke+))))
 
+(defun sampled-dispatcher-p (operations)
+  (and (consp *profile-t1*)
+       (loop for op in operations
+             thereis (and (eq (second op) :save-invoke)
+                          (member (first op) *profile-t1*)))))
+
 (defun invoke-sample-site (id)
   (and (or (eq t *profile-t1*) (and (consp *profile-t1*) (member id *profile-t1*))) id))
 
@@ -3843,12 +3849,7 @@ false.")
           ;; calls let the owner exchange a job without walking the stack.
           ;; R11 points at the counter. Mark it odd to distinguish it from
           ;; an aligned frame pointer at a collecting checkpoint.
-          (unless (or selected shuffle
-                      (and rest-p
-                           (not (and (consp *profile-t1*)
-                                     (loop for op in operations
-                                           thereis (and (eq (second op) :save-invoke)
-                                                        (member (first op) *profile-t1*)))))))
+          (unless (or selected shuffle (and rest-p (not (sampled-dispatcher-p operations))))
             (let ((done (fresh-label)))
               (emit #xf7 #xc3) (little c #x3fff 4)
               (branch #x85 done)

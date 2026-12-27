@@ -506,11 +506,18 @@
           (coerce (emit-assigned-aarch64 machine) 'simple-vector))))))
 
 #+egcl
-(defun compile-helper-aarch64 (core observations)
+(defun compile-helper-aarch64 (core observations indirect)
   ;; Helper rows have six fields, unlike linked profiles. Do not infer
   ;; fixnums at unobserved sites or retry a previously failed guess.
   (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core 1 1)
-    (let* ((*speculate-unsampled* nil)
+    (let* ((egcl.abi::*a64-primary*
+             (when (eq (fourth indirect) :primary)
+               (let* ((call (assoc (first indirect) (core-function-operations core)))
+                      (leaf (unpack-core-fields 'callee (third indirect)))
+                      (operation (and (eq (second call) :save-invoke)
+                                      (primary-leaf-operation leaf (length (cddddr call))))))
+                 (when operation (list (first indirect) (second indirect) operation)))))
+           (*speculate-unsampled* nil)
            (sites (apply-operand-observations cfg observations (constantly t)))
            (machine (select-machine-function cfg regions analysis :aarch64
                                              (and sites :profile))))
