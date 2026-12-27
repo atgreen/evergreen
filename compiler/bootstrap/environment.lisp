@@ -1392,13 +1392,14 @@
 (defvar *ash-count* (make-symbol "ASH-COUNT"))
 (defvar *powers-of-two* (coerce (loop for i from 0 to 61 collect (ash 1 i)) 'simple-vector))
 
-(defun x64-target-p ()
+(defun configured-machine-target ()
   ;; Standalone host expanders can run before the ABI package exists.
-  ;; Only select x64-specific expansions with a configured backend.
-  #+egcl (eq egcl.abi::*machine-target* :x64)
+  #+egcl egcl.abi::*machine-target*
   #-egcl (let* ((abi (find-package "EGCL.ABI"))
                 (target (and abi (find-symbol "*MACHINE-TARGET*" abi))))
-           (and target (boundp target) (eq (symbol-value target) :x64))))
+           (and target (boundp target) (symbol-value target))))
+
+(defun x64-target-p () (eq (configured-machine-target) :x64))
 
 (defun transform-ash (form env)
   ;; The checked Core operation takes a positive magnitude. Decline
@@ -1423,7 +1424,7 @@
                   (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
                       (,(intern "%PRODUCT" numbers) ,value ,(ash 1 count))
                       (,(standard-name s "ASH") ,value ',count)))))
-            ;; A computed count. The x64 probe returns NIL if either
+            ;; A computed count. The shift probe returns NIL if either
             ;; operand or the exact result needs the general operation.
             ;; The general call names *ASH-COUNT* so it stays a call.
             ((and numbers (or (symbolp count) (and (consp count) (not (eq (car count) 'quote))))
@@ -1431,7 +1432,7 @@
              (let* ((value (gensym "VALUE"))
                     (fallback `(,(standard-name s "ASH") ,value ,*ash-count*)))
                `(let ((,value ,(first args)) (,*ash-count* ,count))
-                  ,(if (x64-target-p)
+                  ,(if (member (configured-machine-target) '(:x64 :aarch64))
                        (let ((result (gensym "SHIFT")))
                          `(let ((,result (,*try-ash* ,value ,*ash-count*)))
                             (if ,result ,result ,fallback)))

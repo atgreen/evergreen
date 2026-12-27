@@ -546,6 +546,44 @@ rotated run of ones; all-zero and all-one words are not encodable."
   (a64-tst-imm c 9 1)
   (a64-branch c :ne failure))
 
+(defun a64-try-ash (c &optional proof)
+  ;; X0 and X9 are tagged operands. A NIL result asks Lisp to handle
+  ;; arbitrary precision or signal a type error using the original inputs.
+  (flet ((right ()
+           (a64-sub c 9 +a64-zr+ 9)
+           (a64-lsr c 9 9 1)
+           (a64-asrv c 0 0 9)
+           (a64-and-imm c 0 0 :not-1)))
+    (cond ((eq proof :left)
+           (a64-lsr c 9 9 1)
+           (a64-lslv c 0 0 9))
+          ((equal proof '(:right 0)) (right))
+          (t
+           (let ((negative (gensym)) (miss (gensym)) (done (gensym)))
+             (a64-orr c 16 0 9)
+             (a64-tst-imm c 16 1)
+             (a64-branch c :ne miss)
+             ;; Exclude counts outside [-62,62] before the hardware
+             ;; masks the shift distance. Round-trip to detect overflow.
+             (a64-add-imm c 16 9 124)
+             (a64-cmp-imm c 16 248)
+             (a64-branch c :hi miss)
+             (a64-cmp-imm c 9 0)
+             (a64-branch c :lt negative)
+             (a64-lsr c 9 9 1)
+             (a64-lslv c 16 0 9)
+             (a64-asrv c 17 16 9)
+             (a64-cmp c 17 0)
+             (a64-branch c :ne miss)
+             (a64-mov c 0 16)
+             (a64-branch c :al done)
+             (mark-label c negative)
+             (right)
+             (a64-branch c :al done)
+             (mark-label c miss)
+             (a64-load-nil c 0)
+             (mark-label c done))))))
+
 (defun a64-fixnum-guard (c low high miss)
   ;; X0 carries the operand. After the tag check an unsigned range
   ;; test of the offset value also rejects values below LOW.
@@ -2292,6 +2330,12 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (a64-pending c (or miss transfer))
                (mark-label c done)
                (store-home dst 0))))
+          (:try-ash
+           (destructuring-bind (dst value count) operands
+             (load-home 0 value)
+             (load-home 9 count)
+             (a64-try-ash c)
+             (store-home dst 0)))
           (:ash-right
            (destructuring-bind (dst value count) operands
              (let ((slow (gensym)) (done (gensym)))

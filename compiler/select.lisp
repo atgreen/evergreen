@@ -332,6 +332,7 @@ instead of a second input. Bound for helper compilations.")
                    :logand :ash-right))
       (and (member target '(:s390x :aarch64 :ppc64le))
            (member op '(:require-cons :character :string :literal :fixnum-test)))
+      (and (eq target :aarch64) (eq op :try-ash))
       (and (eq target :x64)
            (member op '(:require-cons :character :string :literal :fixnum-test
                         :array-size :svref :char :schar :try-ash :divide-immediate :bit-measure :fixnum-divide :literal-test)))))
@@ -612,7 +613,7 @@ instead of a second input. Bound for helper compilations.")
                                   (:try-ash
                                    ;; The largest safe count for every value in
                                    ;; this interval. Wider shifts still probe.
-                                   (when (eq target :x64)
+                                   (when (member target '(:x64 :aarch64))
                                      (let ((limit (- 62 (integer-length (cdr known))))
                                            (count (second (gethash inst (range-analysis-inputs analysis)))))
                                        (or (bounded-shift-proof known count)

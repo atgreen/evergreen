@@ -446,3 +446,16 @@ partial updates and setter redefinition. Five structure library cases,
 three thread cases and heap exhaustion recovery passed on cfarm31.
 Full promotion passed on x86-64 and reached the variable right shift
 in `CONSUME-STATE` on ARM64.
+
+### Variable shifts
+
+After `137ca3a2` both Linux bundles passed 70 variable shift cases
+before and after promotion, invalid inputs, and instruction checks for
+bounded shifts in `CONSUME-STATE` and `PACK-OCTETS`. ARM64 checks
+unproven counts before the hardware masks them and checks a left
+shift for overflow by shifting its result back. An unsuccessful probe
+returns to the general Lisp operation with both original arguments.
+
+The cfarm31 run passed three integer library tests, saved promotion,
+three thread cases and heap recovery. Full promotion passed on x86-64
+and reached the x86 instruction check for `STORE-SUM` on cfarm31.
