@@ -48,7 +48,7 @@ for policy in ("background", "adaptive"):
 
 # Between-form promotion must not cancel active workers. After a
 # quiescent boundary the same main handle and cached results survive.
-if platform.machine() == "x86_64":
+if platform.machine() in ("x86_64", "aarch64"):
     out, log = run("""
 (defparameter *main-worker* (egcl-thread:current-thread))
 (defparameter *gate* (list nil))
@@ -80,7 +80,7 @@ def drive(n):
     return s
 
 
-if platform.machine() == "x86_64":
+if platform.machine() in ("x86_64", "aarch64"):
     leaf = "'loop-worker::parallel-leaf"
     out, log = run(f"""(egcl-ext:function-tier {leaf})
 (defun chunks () (loop repeat 2000 do (loop-worker::parallel-drive 100000) until (= 2 (egcl-ext:function-tier {leaf}))) (egcl-ext:function-tier {leaf}))

@@ -1930,7 +1930,11 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                    (miss (numeric-miss c nil slot lhs rhs +exec-number-error+)))
                (load-home 0 lhs)
                (load-home 1 rhs)
-               (when (eq t *profile-t1*) (a64-profile c +profile-tags+ id))
+               ;; A guarded T2 exit resumes here. The owner uses the
+               ;; advancing T1 counter to identify which body to demote.
+               (when (or (member *profile-t1* '(t :arithmetic))
+                         (and (consp *profile-t1*) (member id *profile-t1*)))
+                 (a64-profile c +profile-tags+ id))
                ;; Both tags clear in the low bit means two fixnums.
                (a64-fixnum-pair c slow)
                (if (eq op :rational-product)
