@@ -82,20 +82,33 @@
 (defun compile-helper-osr (bytes definition)
   ;; The caller is already running. Preserve the exact packed home
   ;; assignment, with no entry-only guards or alternate lowerings.
-  ;; Live OSR targets exist for x86-64 only; elsewhere decline.
-  (unless (eq egcl.abi::*machine-target* :x64)
+  ;; Live OSR targets exist for x86-64 and s390x; elsewhere decline.
+  (unless (member egcl.abi::*machine-target* '(:x64 :s390x))
     (return-from compile-helper-osr nil))
   (handler-case
-      (let* ((input (decode-helper-input (session-world (resident-session)) bytes))
+      (let* ((target egcl.abi::*machine-target*)
+             (input (decode-helper-input (session-world (resident-session)) bytes))
              (core (unpack-fasl-body 'helper (vector nil (car input))))
-             (machine (build-osr-machine core definition 1 :x64 (register-bank :x64))))
-        (coerce (emit-osr-target machine (osr-edges machine)) 'simple-vector))
+             (machine (build-osr-machine core definition 1 target (register-bank target))))
+        (coerce (if (eq target :s390x)
+                    (funcall 'emit-osr-target-s390x machine (osr-edges machine))
+                    (emit-osr-target machine (osr-edges machine)))
+                'simple-vector))
     (error () nil)))
 
 #+egcl
 (defun compile-linked-osr (definition revision)
-  (unless (eq egcl.abi::*machine-target* :x64)
+  (unless (member egcl.abi::*machine-target* '(:x64 :s390x))
     (return-from compile-linked-osr nil))
+  (when (eq egcl.abi::*machine-target* :s390x)
+    ;; No guarded graph readers on s390x yet.
+    (return-from compile-linked-osr
+      (let ((core (linked-core definition revision)))
+        (when core
+          (handler-case
+              (let ((machine (build-osr-machine core definition revision :s390x (register-bank :s390x))))
+                (coerce (funcall 'emit-osr-target-s390x machine (osr-edges machine)) 'simple-vector))
+            (error () nil))))))
   (let ((core (linked-core definition revision)))
     (when core
       (when (= revision 1)

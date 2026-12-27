@@ -23,6 +23,20 @@
       (:spill (funcall load 2 home) (funcall store (+ homes dest) 2))))
   (egcl.abi::s390-branch c 15 (osr-edge-label edge)))
 
+(defun emit-osr-target-s390x (machine edges)
+  ;; A live OSR target, compiled after T1 has started: the assigned body
+  ;; with one entry stub per loop header, as EMIT-OSR-TARGET on x86-64.
+  ;; Use the original Core home count even when the body needs spills.
+  (let* ((core (cfg-core (machine-function-cfg machine)))
+         (homes (core-function-homes core))
+         (minimum (core-function-minimum core))
+         (spills (assignment-spill-count (machine-function-assignment machine))))
+    (emit-assigned-s390x machine
+                         :osr-entries
+                         (lambda (c load store)
+                           (dolist (edge edges)
+                             (emit-osr-entry-s390x c load store edge homes spills minimum))))))
+
 (defun compile-osr-pair-s390x (core definition revision &key (bank (register-bank :s390x)))
   (let* ((machine (build-osr-machine core definition revision :s390x bank))
          (homes (core-function-homes core))
