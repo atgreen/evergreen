@@ -680,7 +680,7 @@ and the arguments:
 
 EGCL checks accesses to memory from `foreign-alloc`. A use after free
 signals `EGCL-FFI:FFI-ERROR`. It cannot check memory that C allocated.
-On Linux and Windows x86-64 and Linux s390x,
+On Linux and Windows x86-64 and Linux s390x and ppc64le,
 `egcl-ffi:make-callback` gives C a pointer to a Lisp function. If the callback
 fails during a foreign call, EGCL reports `EGCL-FFI:FFI-ERROR` after C returns.
 A pinned CFFI fork loads on EGCL, but its full test suite has not yet completed.

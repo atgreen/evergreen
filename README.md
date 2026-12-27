@@ -167,7 +167,7 @@ built in:
 - `EGCL-GRAY-STREAMS`: Gray streams.
 - `EGCL-FFI`: [calls into C](docs/user/ffi.md), foreign memory and shared
   libraries. A pinned CFFI fork loads on it. Foreign callbacks are
-  supported on Linux and Windows x86-64 and Linux s390x.
+  supported on Linux and Windows x86-64 and Linux s390x and ppc64le.
 - `EGCL-SOCKETS`: [TCP, UDP and name lookup](docs/user/sockets.md).
 - `EGCL-TERMINAL`: [raw mode, keys and window size](docs/user/terminal.md).
 - `EGCL-POSIX`, `EGCL-CLTL2`, `EGCL-MACROEXPAND-ALL`: system calls,
@@ -196,7 +196,7 @@ natively and matches the SBCL-built image byte for byte. AArch64, s390x
 and ppc64le have their own backends. The cross-builds use QEMU. Native
 Linux tests cover FFI calls, sockets, saved images and thread interrupts,
 including kernels with 64 KiB pages on Arm and Power. AArch64 and ppc64le
-have T1 only. Foreign callbacks need x86-64 or s390x. See the
+have T1 only. Foreign callbacks need x86-64, s390x or ppc64le. See the
 [target guide](docs/developer/targets.md).
 
 ## Building
