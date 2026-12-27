@@ -24,6 +24,32 @@ options = parser.parse_args()
 binary = Path(__file__).resolve().parents[2] / "target/release/egcl"
 
 
+def check_arm_primary(code, name):
+    # The ARM dispatcher stages all three arguments before the guard.
+    # A hit must skip general invocation. All misses reload the callable
+    # with the original arguments still in X0-X2.
+    tag = bytes.fromhex("e9 0c 40 92 3f 0d 00 f1")  # AND X9,X7,#15 and CMP #3
+    version = code.index(bytes.fromhex("e9 90 41 b8"))  # LDUR W9,[X7,#25]
+    assert code[version-12:version-4] == tag, name
+
+    def target(pos, condition):
+        word = int.from_bytes(code[pos:pos+4], "little")
+        assert word & 0xff00001f == 0x54000000 | condition, name
+        return pos + 4 * ((word >> 5) & 0x7ffff)
+
+    miss = target(version - 4, 1)  # B.NE on tag
+    test = code.index(bytes.fromhex("5f 00 40 f2"), version, miss)  # TST X2,#1
+    assert target(test - 4, 1) == miss, name  # wrong definition
+    assert target(test + 4, 1) == miss, name  # non-fixnum
+    assert code[test+8:test+16] == bytes.fromhex("49 00 80 d2 49 00 09 ab"), name
+    assert target(test + 16, 6) == miss, name  # overflow
+    assert code[test+20:test+28] == bytes.fromhex("e0 03 09 aa 26 00 80 d2"), name
+    jump = int.from_bytes(code[test+28:test+32], "little")
+    assert jump >> 26 == 5 and test + 28 + 4 * (jump & 0x3ffffff) > miss, name
+    assert code[miss:miss+4] == code[version-16:version-12], name
+    assert code.startswith(tag, miss + 4), name
+
+
 def check_primary_inlining(work, call, promoted, during_input=False):
     count = "(egcl-ext:function-invoke-count *method*)"
 
@@ -2595,6 +2621,9 @@ def check(work, disabled, dump=None, *, during_input=False):
                     check_primary_inlining(work, call, promoted, during_input=True)
                     for name in ("LIVE-PRIMARY", "FILE-PRIMARY"):
                         code = installed_body(dump, name)
+                        if platform.machine() == "aarch64":
+                            check_arm_primary(code, name)
+                            continue
                         # Check the profile and both cache lines. The non-NIL
                         # line already proved the layout for SVREF 1.
                         hit = code.index(bytes.fromhex("48 89 39 e9"))  # store hit count
