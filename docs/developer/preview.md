@@ -1,9 +1,9 @@
 # EGCL native compiler preview
 
 EGCL has two native execution tiers. **T1** quickly emits machine code
-from templates. **T2** optimizes hot functions. In the ordinary Linux
-x86-64 REPL, the background compiler can promote a function from T1
-to T2. Use `(egcl-ext:function-tier 'my-function)` to see which tier
+from templates. **T2** optimizes hot functions. In the ordinary Linux REPL
+on x86-64 and AArch64, the background compiler can promote a function
+from T1 to T2. Use `(egcl-ext:function-tier 'my-function)` to see which tier
 handles new calls.
 
 “Preview” refers to the host-driven compiler interface in this guide.

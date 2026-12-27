@@ -133,7 +133,7 @@
 (defun a64-mask-field (mask)
   (ecase mask
     (1 #x400000) (2 #x7f0000) (7 #x400800) (15 #x400c00)
-    (:not-1 #x7ff800) (:not-15 #x7cec00)))
+    (#x3fff #x403400) (:not-1 #x7ff800) (:not-15 #x7cec00)))
 (defun a64-and-imm (c rd rn mask) (a64 c (logior #x92000000 (a64-mask-field mask) (ash rn 5) rd)))
 
 (defun a64-logical-immediate (value)
@@ -1636,7 +1636,22 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
             (a64-incoming c arity #'store-home)
             (loop for i from arity below homes
                   unless (eql i environment) do (store-home i +a64-zr+))))
-      (when *profile-t1* (a64-profile c +profile-entry+ 0))
+      (when *profile-t1*
+        (a64-profile c +profile-entry+ 0)
+        ;; X16 points at the entry counter and W17 holds its new heat.
+        ;; Every 16K calls exchange a background job without a stack
+        ;; walk. All arguments must already be in their canonical homes.
+        (unless (or selected shuffle rest-p)
+          (let ((done (gensym)))
+            (a64-tst-imm c 17 #x3fff)
+            (a64-branch c :ne done)
+            (a64-ldr c 17 +a64-exec+ +exec-checkpoint+)
+            (a64-cbz c 17 done)
+            (a64-mov c 0 +a64-exec+)
+            (a64-add-imm c 1 16 1)                       ; tagged counter address
+            (a64-load-constant c 2 definition)
+            (a64 c #xd63f0220)                           ; BLR X17
+            (mark-label c done))))
       (when shuffle (funcall shuffle :entry nil c #'load-home #'store-home))
       (loop for (id op . operands) in operations
             for contract = (core-contract op)
