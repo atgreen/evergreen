@@ -1231,9 +1231,9 @@ slots. Assign each ID before following any edge, including backedges."
           do (dolist (name names) (setf (gethash name table) cost)))
     table))
 
-(defun reusable-value-p (s form vars env)
-  "Whether FORM is pure and costs more than the test that would reuse it.
-The second value lists variables that must hold simple vectors."
+(defun pure-value-cost (s form vars env)
+  "The rough cost of FORM when it is pure, else NIL. The second value lists
+variables that must hold simple vectors."
   (let ((cl (world-cl-package (session-world s))) (total 0) (simple nil))
     (labels ((variable-p (x)
                ;; An inherited variable is a thunk. Its reads are checked
@@ -1267,8 +1267,8 @@ The second value lists variables that must hold simple vectors."
                                (loop for tail = (cdr x) then (cdr tail)
                                      while (consp tail) always (walk (car tail))
                                      finally (return (null tail))))))))))
-      (when (and (consp form) (walk form) (>= total 3))
-        (values t simple)))))
+      (when (and (consp form) (walk form))
+        (values total simple)))))
 
 (defun core-labels (op)
   ;; Every label that OP can transfer to, in any operand position.
@@ -1281,17 +1281,23 @@ The second value lists variables that must hold simple vectors."
 
 (defun reuse-loop-values (ops homes arity spans fresh truth)
   "Return new operations and the home count. Each span is
-(FIRST LAST RESULT . SIMPLE): the operation IDs of one expression, the
-home of its value and the homes that must hold simple vectors. FRESH
-makes an operation ID and TRUTH an operation that loads T into a home."
+(FIRST LAST COST RESULTS . SIMPLE): the operation IDs of one pure
+expression, its cost, the homes of its values and the homes that must hold
+simple vectors. FRESH makes an operation ID and TRUTH an operation that
+loads T into a home."
   (let* ((code (coerce ops 'simple-vector)) (n (length code))
          (reads (make-array n)) (writes (make-array n)) (targets (make-hash-table))
-         (positions (make-hash-table)) (places (make-hash-table)) (loops nil) (chosen nil))
+         (positions (make-hash-table)) (places (make-hash-table)) (loops nil) (chosen nil)
+         (readers (make-array homes :initial-element nil))
+         (writers (make-array homes :initial-element nil))
+         (known (make-hash-table)))
     (dotimes (i n)
       (let ((op (aref code i)))
         (multiple-value-bind (in dst out)
             (egcl.abi::decode-operands (egcl.abi::core-contract (second op)) (cddr op) homes)
           (setf (aref reads i) in (aref writes i) (if dst (cons dst out) out)))
+        (dolist (home (aref reads i)) (push i (svref readers home)))
+        (dolist (home (aref writes i)) (push i (svref writers home)))
         (setf (gethash (first op) positions) i)
         (if (eq (second op) :label) (setf (gethash (third op) places) i)
             (dolist (label (core-labels op)) (push i (gethash label targets))))))
@@ -1303,7 +1309,7 @@ makes an operation ID and TRUTH an operation that loads T into a home."
                                 (loop for from in (gethash (third op) targets)
                                       always (or (<= start from end)
                                                  (and header (= i start) (> from end)))))))
-             (pure-p (op start end sized)
+             (pure-p (op start end sized several)
                ;; List what may appear. A variable that some closure sets
                ;; is read from memory by :CAR, which is not here.
                (and (or (member (second op)
@@ -1317,6 +1323,8 @@ makes an operation ID and TRUTH an operation that loads T into a home."
                                   :make-complex :complex-real :complex-imag
                                   :label :jump :branch-nil :branch-eq :branch-real-ge :exit-ge :exit-lt
                                   :call :numeric-failure))
+                        ;; The packet of a call for several values.
+                        (and several (member (second op) '(:save-call :save-values :bind-values)))
                         ;; LENGTH walks a list, but only a vector's is kept.
                         (and sized (or (member (second op) '(:array-size :cdr :poll))
                                        (and (eq (second op) :vector-call)
@@ -1333,57 +1341,113 @@ makes an operation ID and TRUTH an operation that loads T into a home."
                       (eq (second (aref code (1+ end))) :branch-real-ge)
                       (loop for i downfrom (1- start) to (max 0 (- start 2))
                             thereis (eq (second (aref code i)) :poll)))))
-             (region-for (start end inputs)
-               (find-if (lambda (region)
-                          (and (<= (car region) start) (<= end (cdr region))
-                               (loop for i from (car region) to (cdr region)
-                                     never (intersection (aref writes i) inputs))))
-                        loops)))
+             (terminal-p (op)
+               (member (second op) '(:jump :return :return-saved :forward-call :numeric-failure
+                                     :throw :return-from :go)))
+             (always-passes-p (region by use)
+               ;; Every path from the loop header to USE runs BY first.
+               (let ((seen (make-array n :element-type 'bit :initial-element 0))
+                     (work (list (car region))))
+                 (loop while work
+                       for i = (pop work)
+                       do (when (and (<= (car region) i (cdr region)) (zerop (aref seen i)))
+                            (setf (aref seen i) 1)
+                            (when (= i use) (return nil))
+                            (unless (= i by)
+                              (let ((op (aref code i)))
+                                (dolist (label (core-labels op))
+                                  (let ((at (gethash label places))) (when at (push at work))))
+                                (unless (terminal-p op) (push (1+ i) work)))))
+                       finally (return t))))
+             (same-each-time-p (home region use)
+               ;; HOME has one value whenever this loop reaches USE. Either
+               ;; the loop never writes it, or one pure operation or
+               ;; expression of such values does, on every path to USE.
+               ;; That writer comes first, so this recursion ends. The
+               ;; second value lists homes that must hold simple vectors.
+               (let ((at (loop for i in (svref writers home)
+                               when (<= (car region) i (cdr region)) collect i)))
+                 (if (null at) (values t nil)
+                     (let ((value (gethash home known)))
+                       (destructuring-bind (start end inputs simple)
+                           (cond (value (list (first value) (second value) (fourth value) (fifth value)))
+                                 ((and (null (cdr at))
+                                       (not (member (second (aref code (car at)))
+                                                    '(:call :numeric-failure :label)))
+                                       (pure-p (aref code (car at)) (car at) (car at) nil nil))
+                                  (list (car at) (car at) (aref reads (car at)) nil))
+                                 (t '(nil nil nil nil)))
+                         (when (and start (<= (car region) start) (<= end (cdr region))
+                                    (always-passes-p region start use))
+                           (multiple-value-bind (same more) (same-inputs-p inputs region start)
+                             (when same (values t (union simple more))))))))))
+             (same-inputs-p (inputs region use)
+               (let ((simple nil))
+                 (dolist (home inputs (values t simple))
+                   (multiple-value-bind (same more) (same-each-time-p home region use)
+                     (unless same (return nil))
+                     (setf simple (union more simple))))))
+             (inside-loop-p (start end)
+               (some (lambda (region) (and (<= (car region) start) (<= end (cdr region)))) loops))
+             (only-within-p (positions start end)
+               (every (lambda (i) (<= start i end)) positions)))
       (loop for i below n for op = (aref code i)
             for sources = (when (eq (second op) :label) (gethash (third op) targets))
             when (and sources (plusp i) (every (lambda (from) (> from i)) sources)
-                      (not (member (second (aref code (1- i)))
-                                   '(:jump :return :return-saved :forward-call :numeric-failure
-                                     :throw :return-from :go)))
+                      (not (terminal-p (aref code (1- i))))
                       (entered-within-p i (reduce #'max sources) t))
               do (push (cons i (reduce #'max sources)) loops))
       ;; Outer loops start first, and the longest wait is the best.
       (setf loops (nreverse loops))
       (when loops
-        (loop for (first last result . simple) in spans
+        ;; Find the expressions that depend only on their inputs.
+        (loop for (first last cost results . simple) in spans
               for start = (gethash first positions) for end = (gethash last positions)
-              when (and start end (<= start end) (< (length chosen) 16)
+              when (and start end (<= start end)
                         ;; Most spans are in no loop.
-                        (region-for start end nil)
-                        (notany (lambda (c) (<= (second c) start (third c))) chosen)
+                        (inside-loop-p start end)
                         (loop for i from start to end
-                              always (pure-p (aref code i) start end simple))
-                        (entered-within-p start end)
-                        (not (and simple (leading-length-p start end))))
-                do (let* ((inside (loop for i from start to end append (aref writes i)))
-                          (inputs (loop for i from start to end
-                                        append (set-difference (aref reads i) inside)))
-                          (temps (remove result inside)))
-                     (when (and (member result inside) (null (intersection simple inside))
+                              always (pure-p (aref code i) start end simple t))
+                        (entered-within-p start end))
+                do (let* ((inside (remove-duplicates
+                                   (loop for i from start to end append (aref writes i))))
+                          (inputs (remove-duplicates
+                                   (loop for i from start to end
+                                         append (set-difference (aref reads i) inside)))))
+                     (when (and (subsetp results inside) (null (intersection simple inside))
                                 ;; Nothing else sees the temporaries or
                                 ;; writes any home of the expression.
-                                (loop for i below n
-                                      never (and (not (<= start i end))
-                                                 (or (intersection (aref writes i) inside)
-                                                     (intersection (aref reads i) temps)))))
-                       (let ((region (region-for start end inputs)))
-                         (when region
-                           (push (list (car region) start end result simple) chosen))))))))
+                                (loop for home in inside
+                                      always (and (only-within-p (svref writers home) start end)
+                                                  (or (member home results)
+                                                      (only-within-p (svref readers home) start end)))))
+                       (dolist (home results)
+                         (setf (gethash home known) (list start end cost inputs simple))))))
+        (loop for (first nil cost results) in spans
+              for value = (gethash (car results) known)
+              when (and value (>= cost 3) (eql (first value) (gethash first positions))
+                        (< (length chosen) 16)
+                        (notany (lambda (c) (<= (second c) (first value) (third c))) chosen))
+                do (destructuring-bind (start end cost inputs simple) value
+                     (declare (ignore cost))
+                     (unless (and simple (leading-length-p start end))
+                       (dolist (region loops)
+                         (when (and (<= (car region) start) (<= end (cdr region)))
+                           (multiple-value-bind (same more) (same-inputs-p inputs region start)
+                             (when same
+                               (push (list (car region) start end results (union simple more)) chosen)
+                               (return))))))))))
     (if (null chosen) (values ops homes)
         (let ((before (make-hash-table)) (after (make-hash-table)))
-          (loop for (head start end result simple) in (reverse chosen)
+          (loop for (head start end results simple) in (reverse chosen)
                 for pending = homes for done = (gensym "REUSE") do
                   (incf homes)
                   (flet ((new (&rest op) (cons (funcall fresh) op)))
                     ;; An initial fixnum keeps the merged value's type.
                     (setf (gethash head before)
                           (append (gethash head before)
-                                  (list (new :constant result 0) (new :constant pending 1)))
+                                  (loop for home in results collect (new :constant home 0))
+                                  (list (new :constant pending 1)))
                           (gethash start before) (list (new :branch-nil pending done))
                           (gethash end after)
                           (append (when simple
@@ -2031,15 +2095,21 @@ makes an operation ID and TRUTH an operation that loads T into a home."
                (let* ((fresh (loop for nil in names collect (gensym)))
                       (arms (and names (assigned-arms fresh (expand-source producer env)))))
                  (when arms
-                   (return-from value-binding
-                     (in-context `((let ,fresh ,arms (let ,(mapcar #'list names fresh) ,@body)))
-                                 vars context))))
+                   (let* ((start (1+ id)) (homes (loop for nil in fresh collect (new :nil)))
+                          (inner (append (mapcar #'cons fresh homes) vars)))
+                     (for-effect arms inner)
+                     (record-span producer vars start homes)
+                     (return-from value-binding
+                       (in-context `((let ,(mapcar #'list names fresh) ,@body)) inner context)))))
                ;; The producer sees the outer environment. Consume its packet
                ;; before installing even the first special binding.
-               (save-expanded (expand-source producer env) vars)
-               (let ((homes (loop repeat (length names) collect (prog1 next (incf next))))
-                     (cleanup (and (eq context :return) (binding-specials body names))))
+               (let* ((start (1+ id))
+                      (homes (progn
+                               (save-expanded (expand-source producer env) vars)
+                               (loop repeat (length names) collect (prog1 next (incf next)))))
+                      (cleanup (and (eq context :return) (binding-specials body names))))
                  (bind-fresh-results homes)
+                 (when names (record-span producer vars start homes))
                  (prog1 (in-scope env (lambda ()
                                         (binding-body (list* 'let names body) vars
                                                       (if cleanup :save context) homes)))
@@ -2417,17 +2487,18 @@ makes an operation ID and TRUTH an operation that loads T into a home."
                  (error "Unsupported LOOP syntax ~S" x))
                (counted i count (second return) (list action) vars context
                         (not (or (integerp count) (simple-fixnum-p count vars))))))
-           (expr (source vars)
-             (multiple-value-bind (reusable simple)
-                 (and *reuse-loop-values* (consp source) (reusable-value-p s source vars env))
-               (let* ((start (1+ id))
-                      (home (expanded-expr (expand-source source env) vars)))
-                 ;; Enclosing expressions finish last and come first.
-                 (when (and reusable (<= start id))
-                   (push (list* start id home
+           (record-span (source vars start homes)
+             ;; Enclosing expressions finish last and come first.
+             (when (and *reuse-loop-values* (consp source) (<= start id))
+               (multiple-value-bind (cost simple) (pure-value-cost s source vars env)
+                 (when cost
+                   (push (list* start id cost homes
                                 (loop for x in simple collect (resolve (cdr (assoc x vars)))))
-                         spans))
-                 home)))
+                         spans)))))
+           (expr (source vars)
+             (let* ((start (1+ id)) (home (expanded-expr (expand-source source env) vars)))
+               (record-span source vars start (list home))
+               home))
            (standard-function-form-p (source)
              (and (consp source) (symbolp (car source))
                   (eq (symbol-package (car source)) (world-cl-package (session-world s)))
@@ -3973,7 +4044,8 @@ makes an operation ID and TRUTH an operation that loads T into a home."
                 (when (>= (car fact) (1- arity)) (incf (car fact))))
               (incf arity))
             (setf ops rewritten next size rest-site site)))
-        (when spans
+        ;; Kept values need homes. Do not push a wide frame past T2's limit.
+        (when (and spans (< next (- egcl.abi::+home-limit+ 64)))
           (multiple-value-setq (ops next)
             (reuse-loop-values ops next arity spans (lambda () (incf id))
                                (lambda (home) (list (incf id) :symbol home (symbol-index s t))))))
