@@ -591,7 +591,7 @@ impl<'a> Chain<'a> {
 
     /// Whether the frame OWNER has dynamic records that a transfer
     /// leaving it would have to undo.
-    #[cfg_attr(not(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x", target_arch = "powerpc64"))), allow(dead_code))]
+    #[cfg_attr(not(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x", target_arch = "powerpc64", target_arch = "aarch64"))), allow(dead_code))]
     pub(super) fn owns_records(&self, owner: usize) -> bool {
         self.records.last().is_some_and(|r| r.owner == owner)
     }
@@ -1238,7 +1238,7 @@ unsafe fn dispatch(
     // Below the trip page the stack is exhausted: refuse new dynamic
     // records as if storage for them had run out, so the frame transfers
     // out instead of recursing further into the emergency area.
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x", target_arch = "powerpc64")))]
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x", target_arch = "powerpc64", target_arch = "aarch64")))]
     if matches!(
         op,
         CTRL_BIND_CURRENT | CTRL_BIND_SYMBOLS | CTRL_TRY_REBIND | CTRL_PROGV | CTRL_PROGV_LISTS

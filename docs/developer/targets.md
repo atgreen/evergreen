@@ -202,8 +202,12 @@ The fiber test forces collections while other stacks hold live objects.
 This is a subset of the release checks. The callback suite reports a
 skip outside Linux x86-64, s390x and ppc64le. The full
 `tests/threads/run.sh` also tests stack exhaustion in
-`call-on-worker.lisp` and `stack-exhaustion.lisp`. On AArch64 those
-cases can terminate the process before a Lisp handler runs.
+`call-on-worker.lisp` and `stack-exhaustion.lisp`. On Linux AArch64
+a fault at the frame-saving STP returns through X30. A fault in a
+linked frame without dynamic records uses the saved X29 and X30.
+Both paths set X8 to transfer status so the caller can unwind and
+signal STORAGE-CONDITION. A fiber carries its own stack guard state
+when it yields and resumes.
 
 ## Distribution matrix
 
