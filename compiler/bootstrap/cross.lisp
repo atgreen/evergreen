@@ -1,14 +1,19 @@
 ;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-;;; SBCL adapter for the shared T1 file compiler.
+;;; Host adapter for the shared T1 file compiler: SBCL, or an earlier
+;;; EGCL where SBCL has no port (legacy-host.lisp).
 (in-package #:egcl.xc)
 
 (defun cross-unit (path)
   (let* ((w (make-world :features
-                        (if (eq egcl.abi::*target-os* :windows)
-                            '(:egcl :common-lisp :package-local-nicknames :windows :win32 :x86-64 :64-bit :little-endian)
-                            '(:egcl :common-lisp :package-local-nicknames :unix :linux :x86-64 :64-bit :little-endian))))
+                        (append '(:egcl :common-lisp :package-local-nicknames)
+                                (if (eq egcl.abi::*target-os* :windows) '(:windows :win32) '(:unix :linux))
+                                (case egcl.abi::*target-architecture*
+                                  (:s390x '(:s390x :64-bit :big-endian))
+                                  (:aarch64 '(:arm64 :64-bit :little-endian))
+                                  (:ppc64le '(:ppc64 :ppc64le :64-bit :little-endian))
+                                  (t '(:x86-64 :64-bit :little-endian))))))
          (s (new-session w)))
     (install-conditionals s)
     (with-open-file (in path :external-format :utf-8)
@@ -23,14 +28,15 @@
     (loop for field across fields do
       (etypecase field
         (integer (word field))
-        (string (blob (sb-ext:string-to-octets field :external-format :utf-8)))
+        (string (blob (host-utf-8-octets field)))
         (vector (blob (coerce field '(simple-array (unsigned-byte 8) (*)))))))))
 
 (let ((*standard-output* *error-output*)
-      (out (sb-sys:make-fd-stream 1 :output t :element-type '(unsigned-byte 8))))
+      (out (host-binary-output)))
   (handler-case
-      (progn (write-cross-unit (cross-unit (third sb-ext:*posix-argv*)) out)
-             (finish-output out))
+      (progn (write-cross-unit (cross-unit (third (host-argv))) out)
+             (finish-output out)
+             (host-close-binary-output out))
     (error (e)
       (format *error-output* "egcl: ~A~%" e)
-      (sb-ext:exit :code 1))))
+      (host-exit 1))))
