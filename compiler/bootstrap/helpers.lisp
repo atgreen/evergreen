@@ -415,7 +415,7 @@
                (or filep *sample-helper-operands*) (find :jump ops :key #'second))
       (let* ((index (or (array-index-call-site ops) (array-loop-call-site ops)))
              (sites (loop for op in ops
-                          when (or (member (second op) '(:add :sub :aref :store))
+                          when (or (member (second op) '(:add :sub :rational-product :aref :store))
                                    (and (eql index (first op)) (= (length op) 5)
                                         (not (member index (core-function-notinline core)))))
                             collect (first op))))

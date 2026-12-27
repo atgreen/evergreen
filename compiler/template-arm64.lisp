@@ -546,6 +546,15 @@ rotated run of ones; all-zero and all-one words are not encodable."
   (a64-tst-imm c 9 1)
   (a64-branch c :ne failure))
 
+(defun a64-checked-product (c rhs overflow)
+  ;; Exactly one operand carries the fixnum tag factor. The full
+  ;; product fits if the high word sign-extends the low word.
+  (a64 c (logior #x9b007c10 (ash rhs 16))) ; MUL X16,X0,RHS
+  (a64 c (logior #x9b407c11 (ash rhs 16))) ; SMULH X17,X0,RHS
+  (a64 c #xeb90fe3f)                      ; CMP X17,X16,ASR #63
+  (a64-branch c :ne overflow)
+  (a64-mov c 0 16))
+
 (defun a64-try-ash (c &optional proof)
   ;; X0 and X9 are tagged operands. A NIL result asks Lisp to handle
   ;; arbitrary precision or signal a type error using the original inputs.
@@ -2170,7 +2179,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
            (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
           (:selected
            ;; The assigned encoder emits the operation and any guards.
-           (assert (and (not *profile-t1*) (member op '(:add :sub :logand :aref :store :copy :constant :field-inline))))
+           (assert (and (not *profile-t1*) (member op '(:add :sub :rational-product :logand :aref :store :copy :constant :field-inline))))
            (funcall encoder replacement c #'load-home #'store-home))
           (:label
            (destructuring-bind (name) operands
@@ -2433,11 +2442,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                      ;; Remove one tag factor. The tagged product is
                      ;; representable when SMULH is the sign of MUL.
                      (a64-asr c 0 0 1)
-                     (a64 c #x9b017c10)                     ; MUL X16,X0,X1
-                     (a64 c #x9b417c11)                     ; SMULH X17,X0,X1
-                     (a64 c #xeb90fe3f)                     ; CMP X17,X16,ASR #63
-                     (a64-branch c :ne overflow)
-                     (a64-mov c 0 16))
+                     (a64-checked-product c 1 overflow))
                    (progn
                      (if (eq op :add) (a64-adds c 0 0 1) (a64-subs c 0 0 1))
                      (a64-branch c :vs overflow)))
