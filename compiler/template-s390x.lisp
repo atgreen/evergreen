@@ -263,12 +263,13 @@
 ;;; bignum limit is beyond every fixnum, so its sign decides. Anything
 ;;; else is not an integer, as with EMIT-LIMIT-STUBS on x86-64.
 (defun s390-limit-stubs (c)
-  (loop for (label op done resume bad-number bad-type) in (reverse (body-code-limit-stubs c)) do
+  ;; REG holds the limit. Only R2 and R8 are free in assigned code.
+  (loop for (label op done resume bad-number bad-type reg) in (reverse (body-code-limit-stubs c)) do
     (let ((negative (gensym)) (other (gensym)))
       (mark-label c label)
-      (s390-ri c #xa71 3 +fixnum-mask+)                  ; TMLL R3
+      (s390-ri c #xa71 reg +fixnum-mask+)                ; TMLL
       (s390-branch c 8 bad-number)
-      (s390-lgr c 2 3)
+      (unless (= reg 2) (s390-lgr c 2 reg))
       (s390-check-tag c +heap-tag+ other)
       (s390-layout c 2 +heap-tag+)
       (s390-ril c #xc2f 8 +bignum-layout+)               ; CLFI
@@ -1767,10 +1768,13 @@
              (decision 10 done id)))
           ((:exit-ge :exit-lt)
            (destructuring-bind (a b done) operands
-             (let ((limit nil))
-               (unless (and shuffle
-                            (funcall shuffle :compare id c #'load-home #'store-home bad-number))
-                 (setf limit (gensym))
+             ;; Assigned code reports the register holding the limit, or T
+             ;; when it is proven or literal.
+             (let* ((limit (gensym))
+                    (reg (and shuffle (funcall shuffle :compare id c #'load-home #'store-home
+                                               (cons bad-number limit)))))
+               (unless reg
+                 (setf reg 3)
                  (load-home 2 a)
                  (load-home 3 b)
                  (s390-fixnum-pair c limit)
@@ -1778,10 +1782,10 @@
                (decision (if (eq op :exit-ge) 10 4) done id)
                ;; A limit that is not a fixnum goes to an out-of-line stub
                ;; (CLHS DOTIMES: a negative count runs no iterations).
-               (when limit
+               (when (integerp reg)
                  (let ((resume (gensym)))
                    (mark-label c resume)
-                   (push (list limit op done resume bad-number bad-list)
+                   (push (list limit op done resume bad-number bad-list reg)
                          (body-code-limit-stubs c)))))))
           ((:logand :logior :logxor)
            (destructuring-bind (dst a b &optional slot) operands

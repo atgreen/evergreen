@@ -20,6 +20,9 @@ DEFINITIONS = """
 (defun elements (v n) (let ((s 0)) (dotimes (i n s) (setq s (+ s (svref v 0) (* (svref v 1) 8))))))
 (defun clamp (a b) (max 3 (min a b)))
 (defun order (a b) (list (< a b) (<= a b) (> a b) (>= a b) (max a b) (min a b)))
+(defun literals (x) (list (try-add x) (- x 1073741823) (- x 1073741824) (+ x 1073741823) (- x -1073741824) (ash x (- (logand 100 127))) (< x 1073741823) (<= x -1073741824) (> x 5) (logxor x 1073741823) (logior x -1073741824)))
+(defun try-add (x) (let ((s x)) (dotimes (i 3 s) (setq s (+ s 1)) (when (< s 7) (setq s (- s 5))))))
+(defun parity (n) (let ((s 0)) (dotimes (i n s) (when (evenp i) (setq s (+ s 1))))))
 (defun try (f &rest args) (handler-case (apply f args) (type-error (e) (list :type-error (type-error-datum e) (type-error-expected-type e))) (error (e) (type-of e))))
 (defvar *v* (list 0 1 -1 7 -9 1023 (expt 2 31) (- (expt 2 31)) (expt 2 58) (- (expt 2 59)) (1- (expt 2 59)) most-positive-fixnum most-negative-fixnum (expt 2 62) (- (expt 3 60)) 1/3 -7/2 1.5 2.5d0 -0.0 :a "x"))
 """
@@ -27,11 +30,14 @@ WARM = {
     "products": "(products 9 3)",
     "counters": "(counters 9 3)",
     "elements": "(elements (vector 1 2) 3)",
+    "try-add": "(try-add 9)",
+    "literals": "(literals 9)",
+    "parity": "(parity 9)",
     "clamp": "(clamp 7 100)",
     "order": "(order 7 100)",
 }
 CHECKS = """
-(dolist (a *v*) (format t "~&R ~S ~S~%" a (list (try 'products a 3) (try 'counters a 100) (try 'elements (vector 1 a) 3) (try 'elements (vector a 1) 3))))
+(dolist (a *v*) (format t "~&R ~S ~S~%" a (list (try 'products a 3) (try 'counters a 100) (try 'elements (vector 1 a) 3) (try 'elements (vector a 1) 3) (try 'try-add a) (try 'literals a) (unless (and (integerp a) (> a 100000)) (try 'parity a)))))
 (dolist (a *v*) (format t "~&R ~S ~S~%" a (mapcar (lambda (b) (list (try 'clamp a b) (try 'order a b))) *v*)))
 """
 

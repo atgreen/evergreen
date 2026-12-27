@@ -586,7 +586,7 @@
 (defun plain-loop-entry-p (machine)
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg)))
     (and (machine-function-regions machine)
-         (eq (machine-function-target machine) :x64)
+         (member (machine-function-target machine) '(:x64 :s390x))
          (not (or (cfg-origins cfg) (machine-function-osr-headers machine)
                   (machine-function-entry-checks machine)
                   (core-function-minimum core) (core-function-rest-p core)))
@@ -621,8 +621,10 @@
       (unless (machine-function-entry-checks machine)
         (return-from guard-loop-arguments (guard-entry-limits machine)))
       ;; Extend a guarded loop entry with one sampled array layout.
-      ;; No length or index is implied by this check.
-      (loop for ops across (machine-function-blocks machine) do
+      ;; No length or index is implied by this check. The s390x entry
+      ;; encoder has no sampled layouts.
+      (loop for ops across (if (eq (machine-function-target machine) :x64) (machine-function-blocks machine) #())
+            do
         (dolist (op ops)
           (when (or (eq (machine-op-opcode op) :guard-octet-store)
                     (and (eq (machine-op-opcode op) :guard-aref)
