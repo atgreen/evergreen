@@ -174,7 +174,12 @@
           (setf (%condition-report condition) "A value had the wrong type")
           (error condition)))
     (19 (error 'storage-condition))
-    (20 (error 'arithmetic-error))
+    ;; s390x inline float operations record the IEEE fault first.
+    (20 #+s390x (case (egcl-prim:float-control 2)
+                  (1 (error 'floating-point-invalid-operation))
+                  (4 (error 'division-by-zero))
+                  (8 (error 'floating-point-overflow)))
+        (error 'arithmetic-error))
     (21 (error 'control-error))
     (23 (error 'unbound-variable :name nil))
     (25 (error 'undefined-function :name nil))
