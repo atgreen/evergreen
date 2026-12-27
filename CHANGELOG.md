@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Performance
+
+- On x86-64, `FLOOR`, `TRUNCATE`, `MOD` and `REM` of a fixnum by a
+  literal divisor from 2 to 2^30-1 compile to a multiply or a shift.
+  `FLOOR` by 7 in a hot loop takes 1.2 ns instead of 37 ns.
+- T1 code on x86-64 loads small constants with 2 to 7 bytes instead of
+  10.
+
 ### s390x Linux
 
 - Foreign callbacks work on s390x. `MAKE-CALLBACK` entries follow the

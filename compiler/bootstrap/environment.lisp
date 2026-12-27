@@ -1457,6 +1457,29 @@
              ,(funcall fallback value))))))
 
 (defvar *fixnum-mod* (make-symbol "FIXNUM-MOD"))
+(defvar *divide-immediate* (make-symbol "DIVIDE-IMMEDIATE"))
+
+(defun transform-constant-division (form env)
+  ;; TRUNCATE, REM, FLOOR and MOD of a fixnum by a small constant.
+  ;; Each result is a separate pure operation, so a caller that wants
+  ;; only the quotient does not pay for the remainder. Quote the divisor
+  ;; in the generic call to prevent re-expansion.
+  (let* ((s (environment-session env))
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (divisor (second args)))
+    (if (and (x64-target-p) (world-number-package (session-world s)) (= (length args) 2)
+             (typep divisor '(integer 2 #x3fffffff)))
+        (let* ((name (call-name s form)) (value (gensym))
+               (kinds (cond ((eq name (standard-name s "TRUNCATE")) '(:truncate :rem))
+                            ((eq name (standard-name s "FLOOR")) '(:floor :mod))
+                            ((eq name (standard-name s "REM")) '(:rem))
+                            (t '(:mod))))
+               (results (mapcar (lambda (kind) (list *divide-immediate* kind divisor value)) kinds)))
+          `(let ((,value ,(first args)))
+             (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
+                 ,(if (cdr results) (cons (standard-name s "VALUES") results) (first results))
+                 (,name ,value ',divisor))))
+        form)))
 
 (defun transform-mod (form env)
   (let* ((s (environment-session env))
@@ -1469,6 +1492,10 @@
                (typep divisor '(signed-byte 63)) (not (zerop divisor))
                (or (and (plusp divisor) (zerop (logand divisor (1- divisor)))
                         (mask-fixnum env (first args) (1- divisor) #'fallback))
+                   (let ((inline (transform-constant-division form env)))
+                     ;; A declined mask means LOGAND must not be inlined.
+                     (unless (or (eq inline form) (zerop (logand divisor (1- divisor))))
+                       inline))
                    (when (world-hash-package (session-world s))
                      (let ((value (gensym)))
                        `(let ((,value ,(first args)))
@@ -1994,6 +2021,8 @@
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-sequence-result))
   (setf (gethash (standard-name s "ASH") (session-compiler-macros s)) #'transform-ash)
   (setf (gethash (standard-name s "MOD") (session-compiler-macros s)) #'transform-mod)
+  (dolist (name '("TRUNCATE" "REM" "FLOOR"))
+    (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-constant-division))
   (setf (gethash (standard-name s "LDB") (session-compiler-macros s)) #'transform-ldb)
   (dolist (name '("*" "MIN" "MAX"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-fixed-arithmetic))
