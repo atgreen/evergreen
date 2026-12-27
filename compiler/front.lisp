@@ -1200,6 +1200,204 @@ slots. Assign each ID before following any edge, including backedges."
             ,@body))
         body)))
 
+;;; Reusing pure expressions in loops. (TRUNCATE A B) in a loop that
+;;; writes neither A nor B has one value, but computing it before the loop
+;;; could signal an error that the program does not. Compute it where it
+;;; stands, the first time only, and keep the value. Both tiers share this
+;;; Core, so recovery needs no special case.
+
+(defvar *reuse-loop-values* t "Compute costly invariant expressions once per loop.")
+
+;; Standard functions whose value depends only on their arguments, when
+;; those are numbers or characters, with a rough cost. Results are
+;; numbers, characters or booleans, so a kept value has no identity. Only
+;; the length and total size of a simple array are fixed. (:SHAPE . COST)
+;; functions take a variable, and their values are kept only while it
+;; holds a simple vector.
+(defparameter *pure-functions*
+  (let ((table (make-hash-table :test 'equal)))
+    (loop for (cost . names) in
+          '((4 "/" "TRUNCATE" "FLOOR" "CEILING" "ROUND" "MOD" "REM" "GCD" "LCM" "ISQRT"
+             "FTRUNCATE" "FFLOOR" "FCEILING" "FROUND" "EXPT" "SQRT" "EXP" "LOG" "SIN" "COS" "TAN"
+             "ASIN" "ACOS" "ATAN" "SINH" "COSH" "TANH" "ASINH" "ACOSH" "ATANH" "CIS" "PHASE"
+             "RATIONAL" "RATIONALIZE" "NUMERATOR" "DENOMINATOR" "COMPLEX" "CONJUGATE" "SIGNUM"
+             "FLOAT" "SCALE-FLOAT" "FLOAT-SIGN" "CHAR-UPCASE" "CHAR-DOWNCASE" "DIGIT-CHAR-P"
+             "DIGIT-CHAR" "ALPHA-CHAR-P" "ALPHANUMERICP" "UPPER-CASE-P" "LOWER-CASE-P" "BOTH-CASE-P")
+            (3 "*" "ASH" "LOGCOUNT" "INTEGER-LENGTH" "REALPART" "IMAGPART")
+            (1 "+" "-" "1+" "1-" "ABS" "MIN" "MAX" "LOGAND" "LOGIOR" "LOGXOR" "LOGNOT" "LOGEQV"
+             "LOGNAND" "LOGNOR" "LOGANDC1" "LOGANDC2" "LOGORC1" "LOGORC2" "LOGTEST" "LOGBITP"
+             "CHAR-CODE" "CODE-CHAR" "=" "/=" "<" ">" "<=" ">=" "ZEROP" "PLUSP" "MINUSP" "EVENP" "ODDP")
+            ((:shape . 4) "LENGTH" "ARRAY-TOTAL-SIZE"))
+          do (dolist (name names) (setf (gethash name table) cost)))
+    table))
+
+(defun reusable-value-p (s form vars env)
+  "Whether FORM is pure and costs more than the test that would reuse it.
+The second value lists variables that must hold simple vectors."
+  (let ((cl (world-cl-package (session-world s))) (total 0) (simple nil))
+    (labels ((variable-p (x)
+               ;; An inherited variable is a thunk. Its reads are checked
+               ;; in the final operations.
+               (and x (symbolp x)
+                    (let ((place (cdr (assoc x vars)))) (or (integerp place) (functionp place)))))
+             (walk (x)
+               (cond ((or (numberp x) (characterp x)) t)
+                     ((symbolp x) (variable-p x))
+                     ((consp x)
+                      (let* ((name (car x))
+                             (cost (and name (symbolp name)
+                                        ;; A host may spell + with its own symbol.
+                                        (eq name (find-symbol (symbol-name name) cl))
+                                        (not (member name (environment-notinline env)))
+                                        (not (member name (environment-shadowed env)))
+                                        (gethash (symbol-name name) *pure-functions*))))
+                        (cond ((null cost) nil)
+                              ((consp cost)
+                               (when (and (consp (cdr x)) (null (cddr x)) (variable-p (second x)))
+                                 (incf total (cdr cost))
+                                 (pushnew (second x) simple)
+                                 t))
+                              ((consp (cdr x))
+                               (incf total cost)
+                               ;; A product by a literal is a shift or two.
+                               (when (and (eql cost 3) (notevery #'consp (cdr x))
+                                          (< (count-if-not #'numberp (cdr x)) 2)
+                                          (string= (symbol-name name) "*"))
+                                 (decf total 2))
+                               (loop for tail = (cdr x) then (cdr tail)
+                                     while (consp tail) always (walk (car tail))
+                                     finally (return (null tail))))))))))
+      (when (and (consp form) (walk form) (>= total 3))
+        (values t simple)))))
+
+(defun core-labels (op)
+  ;; Every label that OP can transfer to, in any operand position.
+  (let ((labels nil))
+    (labels ((walk (x)
+               (cond ((consp x) (walk (car x)) (walk (cdr x)))
+                     ((and x (symbolp x) (not (keywordp x))) (push x labels)))))
+      (unless (member (second op) '(:label :literal :symbol :constant)) (walk (cddr op))))
+    labels))
+
+(defun reuse-loop-values (ops homes arity spans fresh truth)
+  "Return new operations and the home count. Each span is
+(FIRST LAST RESULT . SIMPLE): the operation IDs of one expression, the
+home of its value and the homes that must hold simple vectors. FRESH
+makes an operation ID and TRUTH an operation that loads T into a home."
+  (let* ((code (coerce ops 'simple-vector)) (n (length code))
+         (reads (make-array n)) (writes (make-array n)) (targets (make-hash-table))
+         (positions (make-hash-table)) (places (make-hash-table)) (loops nil) (chosen nil))
+    (dotimes (i n)
+      (let ((op (aref code i)))
+        (multiple-value-bind (in dst out)
+            (egcl.abi::decode-operands (egcl.abi::core-contract (second op)) (cddr op) homes)
+          (setf (aref reads i) in (aref writes i) (if dst (cons dst out) out)))
+        (setf (gethash (first op) positions) i)
+        (if (eq (second op) :label) (setf (gethash (third op) places) i)
+            (dolist (label (core-labels op)) (push i (gethash label targets))))))
+    (labels ((entered-within-p (start end &optional header)
+               ;; No transfer from outside reaches a label inside. A loop
+               ;; is entered only by falling through its header.
+               (loop for i from start to end for op = (aref code i)
+                     always (or (not (eq (second op) :label))
+                                (loop for from in (gethash (third op) targets)
+                                      always (or (<= start from end)
+                                                 (and header (= i start) (> from end)))))))
+             (pure-p (op start end sized)
+               ;; List what may appear. A variable that some closure sets
+               ;; is read from memory by :CAR, which is not here.
+               (and (or (member (second op)
+                                '(:copy :constant :nil :symbol :literal :character
+                                  :fixnum-test :tag-test :char-code :code-char
+                                  :add :sub :logand :logior :logxor :ash-right :try-ash
+                                  :divide-immediate :bit-measure :fixnum-divide :real-compare
+                                  :rational-product :integer-product :rational-divide
+                                  :rational-numerator :rational-denominator
+                                  :single-bits :bits-single :double-low :double-high :words-double
+                                  :make-complex :complex-real :complex-imag
+                                  :label :jump :branch-nil :branch-eq :branch-real-ge :exit-ge :exit-lt
+                                  :call :numeric-failure))
+                        ;; LENGTH walks a list, but only a vector's is kept.
+                        (and sized (or (member (second op) '(:array-size :cdr :poll))
+                                       (and (eq (second op) :vector-call)
+                                            (egcl.abi::vector-length-mode-p (fourth op))))))
+                    (loop for label in (core-labels op)
+                          for at = (gethash label places)
+                          always (and at (<= start at end)))))
+             (leading-length-p (start end)
+               ;; T2 hoists a leading test against an argument's length by
+               ;; itself on x86-64, and proves the bounds with it.
+               (let ((first (aref code start)))
+                 (and (eq egcl.abi::*machine-target* :x64) (eq (second first) :copy)
+                      (< (fourth first) arity) (< (1+ end) n)
+                      (eq (second (aref code (1+ end))) :branch-real-ge)
+                      (loop for i downfrom (1- start) to (max 0 (- start 2))
+                            thereis (eq (second (aref code i)) :poll)))))
+             (region-for (start end inputs)
+               (find-if (lambda (region)
+                          (and (<= (car region) start) (<= end (cdr region))
+                               (loop for i from (car region) to (cdr region)
+                                     never (intersection (aref writes i) inputs))))
+                        loops)))
+      (loop for i below n for op = (aref code i)
+            for sources = (when (eq (second op) :label) (gethash (third op) targets))
+            when (and sources (plusp i) (every (lambda (from) (> from i)) sources)
+                      (not (member (second (aref code (1- i)))
+                                   '(:jump :return :return-saved :forward-call :numeric-failure
+                                     :throw :return-from :go)))
+                      (entered-within-p i (reduce #'max sources) t))
+              do (push (cons i (reduce #'max sources)) loops))
+      ;; Outer loops start first, and the longest wait is the best.
+      (setf loops (nreverse loops))
+      (when loops
+        (loop for (first last result . simple) in spans
+              for start = (gethash first positions) for end = (gethash last positions)
+              when (and start end (<= start end) (< (length chosen) 16)
+                        ;; Most spans are in no loop.
+                        (region-for start end nil)
+                        (notany (lambda (c) (<= (second c) start (third c))) chosen)
+                        (loop for i from start to end
+                              always (pure-p (aref code i) start end simple))
+                        (entered-within-p start end)
+                        (not (and simple (leading-length-p start end))))
+                do (let* ((inside (loop for i from start to end append (aref writes i)))
+                          (inputs (loop for i from start to end
+                                        append (set-difference (aref reads i) inside)))
+                          (temps (remove result inside)))
+                     (when (and (member result inside) (null (intersection simple inside))
+                                ;; Nothing else sees the temporaries or
+                                ;; writes any home of the expression.
+                                (loop for i below n
+                                      never (and (not (<= start i end))
+                                                 (or (intersection (aref writes i) inside)
+                                                     (intersection (aref reads i) temps)))))
+                       (let ((region (region-for start end inputs)))
+                         (when region
+                           (push (list (car region) start end result simple) chosen))))))))
+    (if (null chosen) (values ops homes)
+        (let ((before (make-hash-table)) (after (make-hash-table)))
+          (loop for (head start end result simple) in (reverse chosen)
+                for pending = homes for done = (gensym "REUSE") do
+                  (incf homes)
+                  (flet ((new (&rest op) (cons (funcall fresh) op)))
+                    ;; An initial fixnum keeps the merged value's type.
+                    (setf (gethash head before)
+                          (append (gethash head before)
+                                  (list (new :constant result 0) (new :constant pending 1)))
+                          (gethash start before) (list (new :branch-nil pending done))
+                          (gethash end after)
+                          (append (when simple
+                                    (let ((true homes) (test (1+ homes)))
+                                      (incf homes 2)
+                                      (cons (funcall truth true)
+                                            (loop for home in simple
+                                                  collect (new :tag-test test home true :heap)
+                                                  collect (new :branch-nil test done)))))
+                                  (list (new :nil pending) (new :label done))))))
+          (values (loop for i below n
+                        append (gethash i before) collect (aref code i) append (gethash i after))
+                  homes)))))
+
 (defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot resolve-symbols defer-pack local-links
                                       outer-vars outer-blocks outer-tags local-name file-body generic-entry)
   "SLOTS is an alist or an interning function returning a (name . index) pair."
@@ -1277,7 +1475,7 @@ slots. Assign each ID before following any edge, including backedges."
            (vector-functions (operator-groups-vector-functions groups))
            (array-operators (operator-groups-array-operators groups))
            (control-operators (operator-groups-control-operators groups))
-           (double-arrays nil) (notinline nil) (tail-calls nil)
+           (double-arrays nil) (notinline nil) (tail-calls nil) (spans nil)
            ;; Not for COMPILE-FILE: FASLs do not keep source forms.
            (source-conses (or *core-source-conses*
                               (when (and (world-resident (session-world s)) (not file-body))
@@ -2220,7 +2418,16 @@ slots. Assign each ID before following any edge, including backedges."
                (counted i count (second return) (list action) vars context
                         (not (or (integerp count) (simple-fixnum-p count vars))))))
            (expr (source vars)
-             (expanded-expr (expand-source source env) vars))
+             (multiple-value-bind (reusable simple)
+                 (and *reuse-loop-values* (consp source) (reusable-value-p s source vars env))
+               (let* ((start (1+ id))
+                      (home (expanded-expr (expand-source source env) vars)))
+                 ;; Enclosing expressions finish last and come first.
+                 (when (and reusable (<= start id))
+                   (push (list* start id home
+                                (loop for x in simple collect (resolve (cdr (assoc x vars)))))
+                         spans))
+                 home)))
            (standard-function-form-p (source)
              (and (consp source) (symbolp (car source))
                   (eq (symbol-package (car source)) (world-cl-package (session-world s)))
@@ -3766,6 +3973,10 @@ slots. Assign each ID before following any edge, including backedges."
                 (when (>= (car fact) (1- arity)) (incf (car fact))))
               (incf arity))
             (setf ops rewritten next size rest-site site)))
+        (when spans
+          (multiple-value-setq (ops next)
+            (reuse-loop-values ops next arity spans (lambda () (incf id))
+                               (lambda (home) (list (incf id) :symbol home (symbol-index s t))))))
         (let ((core (make-core-function :name name :arity arity :minimum minimum
                                         :rest-p (not (null (or keys rest-tail))) :homes next
                                         :operations ops :stack-rest-site rest-site

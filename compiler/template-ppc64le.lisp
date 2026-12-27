@@ -1087,6 +1087,7 @@
                (ppc-branch c :al miss))
         (:character (ppc-check-tag c +character-tag+ miss))
         (:function (ppc-check-tag c +callable-tag+ miss))
+        (:heap (ppc-check-tag c +heap-tag+ miss))
         (:single-float (ppc-cmpl-w-imm c 3 +single-tag+)
                        (ppc-branch c :ne miss))
         (:octet-vector (ppc-check-octet-vector c miss))

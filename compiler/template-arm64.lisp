@@ -1415,6 +1415,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
                (a64-branch c :al miss))
         (:character (a64-check-tag c +character-tag+ miss))
         (:function (a64-check-tag c +callable-tag+ miss))
+        (:heap (a64-check-tag c +heap-tag+ miss))
         (:single-float (a64-cmp-w-imm c 0 +single-tag+)
                        (a64-branch c :ne miss))
         (:octet-vector (a64-check-octet-vector c miss))

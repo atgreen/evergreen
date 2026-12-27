@@ -38,6 +38,12 @@
 (k d08-svsum (n) (let ((s 0)) (dotimes (i (floor n 1000) s) (setq s (h-sum *v*)))))
 (k d24-sum (n) (let ((s 0)) (dotimes (i n s) (setq s (+ s i)))))
 (k h-uns (v flag) (let ((s 0)) (dotimes (i (length v) s) (if flag (setq s (+ s (svref v i))) (setq s (- s (svref v i)))))))
+;; Day 13: the operands never change. The variables hide their values.
+(defvar *a* 1071)
+(defvar *b* 13)
+(k d13-truncate (n) (let ((s 0) (a *a*) (b *b*)) (dotimes (i n s) (setq s (logxor s (+ i (truncate a b)))))))
+(k d13-product (n) (let ((s 0) (a *a*) (b *b*)) (dotimes (i n s) (setq s (logxor s (+ i (* a b)))))))
+(k d13-isqrt (n) (let ((s 0) (a *a*)) (dotimes (i n s) (setq s (logxor s (+ i (isqrt a)))))))
 (k d12-unswitch (n) (let ((s 0)) (dotimes (i (floor n 1000) s) (setq s (h-uns *v* t)))))
 (k h-minmax (a b) (max 3 (min a b)))
 (k d20-minmax (n) (let ((s 0)) (dotimes (i n s) (setq s (+ s (h-minmax i 100))))))

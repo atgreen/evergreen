@@ -28,6 +28,13 @@
   instead of failing after about 60,000 calls, and 2.5 times faster.
   Such a caller no longer appears in backtraces. Compile it with
   `(debug 2)` to keep it.
+- A pure expression whose variables do not change in a loop is computed
+  once per loop, at its first use, so its value and the time of any error
+  stay the same. This covers arithmetic, numeric functions, character
+  functions and the `LENGTH` of simple vectors and strings, in any
+  combination and on every target. In a hot x86-64 loop a repeated
+  `TRUNCATE` takes 1.3 ns instead of 3.4 ns, `ISQRT` 1.3 ns instead of
+  93 ns and `LENGTH` of a string 1.1 ns instead of 5 ns.
 - T1 code on x86-64 loads small constants with 2 to 7 bytes instead of
   10.
 
