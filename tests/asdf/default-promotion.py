@@ -2060,11 +2060,21 @@ def check_live_chain(work, call, dump, promoted):
               (error "wrong difference"))
             (when (= 2 (egcl-ext:function-tier '{name})) (return)))
           (list before (egcl-ext:function-tier '{name})))""") == "(1 2)"
-        hot = installed_body(dump, name.upper()).split(bytes.fromhex("5dc3"), 1)[0]
+        code = installed_body(dump, name.upper())
         # Each incoming fixnum tag is checked once. Both overflow exits remain.
-        assert hot.count(bytes.fromhex("40f6c701")) == 1, hot.hex()
-        assert hot.count(bytes.fromhex("40f6c601")) == 1, hot.hex()
-        assert hot.count(bytes.fromhex("0f80")) == 2, hot.hex()
+        if platform.machine() == "aarch64":
+            hot = code[:code.index(bytes.fromhex("c0 03 5f d6"))]
+            words = [int.from_bytes(hot[i:i+4], "little") for i in range(0, len(hot), 4)]
+            # TST Xn,#1. The second operation reuses both tag facts.
+            assert sum(w & 0xfffffc1f == 0xf240001f for w in words) == 2, hot.hex()
+            # ADDS and SUBS each branch to commit on VC.
+            assert [w & 0xffe0fc00 for w, branch in zip(words, words[1:])
+                    if branch & 0xff00001f == 0x54000007] == [0xab000000, 0xeb000000], hot.hex()
+        else:
+            hot = code.split(bytes.fromhex("5dc3"), 1)[0]
+            assert hot.count(bytes.fromhex("40f6c701")) == 1, hot.hex()
+            assert hot.count(bytes.fromhex("40f6c601")) == 1, hot.hex()
+            assert hot.count(bytes.fromhex("0f80")) == 2, hot.hex()
         assert call(f"({name} most-positive-fixnum 1)") == str(2**62 - 1)
         assert call(f"({name} most-negative-fixnum -1)") == str(-(2**62))
         assert call(f"({name} 13 5)") == "13"
@@ -2076,8 +2086,8 @@ def check_live_chain(work, call, dump, promoted):
         assert call(f"(egcl-ext:function-tier '{name})") == "2"
 
     # An unrelated third argument still needs its own check. The first
-    # promotion guesses fixnum at the unsampled subtraction. Repeated
-    # misses there demote it, and the retry keeps the returning numeric
+    # promotion uses a sample on ARM and guesses fixnum on x86-64.
+    # Repeated misses demote it, and the retry keeps the returning numeric
     # helper, so floats no longer leave T2.
     call("(defun independent-sub (x y z) (- (+ x y) z))")
     assert call("(dotimes (i 20000) (independent-sub 5 7 3))") == "NIL"
@@ -2449,6 +2459,7 @@ def check(work, disabled, dump=None, *, during_input=False):
                         check_index_loop(call, dump, promoted)
                         check_variable_shift(call, dump, promoted)
                         check_product_retry(call, dump)
+                        check_live_chain(work, call, dump, promoted)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return

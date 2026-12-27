@@ -409,8 +409,14 @@
       (let ((call (find-if #'named-inline-call-p ops)))
         (when (and (member (second call) '(:call :forward-call)) (<= 5 (length call) 6))
           (return-from helper-profile-mode (list (first call))))))
-    ;; AArch64 can guard sampled arithmetic and array accesses. Leave
-    ;; straight-line helpers on the ordinary entry counter.
+    ;; Sample both links in a short arithmetic chain. ARM only guards
+    ;; observed sites, so an independent operand still gets its own test.
+    (when (and name (eq egcl.abi::*machine-target* :aarch64)
+               (or filep *sample-helper-operands*) (<= (length ops) 16)
+               (arithmetic-chain-site ops))
+      (return-from helper-profile-mode
+        (loop for op in ops when (member (second op) '(:add :sub)) collect (first op))))
+    ;; Also sample arithmetic and array accesses in loops.
     (when (and (eq egcl.abi::*machine-target* :aarch64)
                (or filep *sample-helper-operands*) (find :jump ops :key #'second))
       (let* ((index (or (array-index-call-site ops) (array-loop-call-site ops)))
