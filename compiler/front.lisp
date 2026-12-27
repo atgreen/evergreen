@@ -2429,7 +2429,7 @@ slots. Assign each ID before following any edge, including backedges."
                 (unless (and (= (length x) 5) (member (second x) '(:slice :uppercase :lowercase)))
                   (error "Invalid string slice"))
                 (let ((args (inputs (cddr x) vars)))
-                  (if (eq egcl.abi::*machine-target* :x64)
+                  (if (member egcl.abi::*machine-target* '(:x64 :aarch64))
                       (progn (emit :poll) (apply #'new :vector-call (second x) args))
                       (constant nil))))
                ((and buffer-op (eq (car x) buffer-op))

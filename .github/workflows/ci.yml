@@ -188,7 +188,7 @@ jobs:
             tests/library/{format-justify,format,integers,inline-type-errors,intrinsic-macros,issues-p0}.lisp \
             tests/library/{format-column,pprint-format}.lisp \
             tests/library/{print-limits,restart-values,sequence-scans,some-every}.lisp \
-            tests/library/{spread-calls,stream-operations,system,types}.lisp
+            tests/library/{short-string-operations,spread-calls,stream-operations,system,types}.lisp
 
       - name: Verify AArch64 resident compilation and source-free loading
         run: |
@@ -211,6 +211,7 @@ jobs:
         run: |
           python3 tests/asdf/default-promotion.py --guards
           python3 tests/asdf/default-promotion.py --primary
+          python3 tests/asdf/default-promotion.py --streams
           python3 tests/asdf/disassemble.py
           python3 tests/asdf/batch-promotion.py
 

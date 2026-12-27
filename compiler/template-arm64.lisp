@@ -1003,6 +1003,15 @@ rotated run of ones; all-zero and all-one words are not encodable."
   (flet ((load-input (reg h) (a64-home c t reg h homes))
          (reported (kind) (if (body-code-runtime-ok c) (runtime-failure-label c kind) failure)))
     (ecase mode
+      ((:slice :uppercase :lowercase)
+       ;; Reload after the poll. A miss returns NIL to the Lisp fallback.
+       (destructuring-bind (source start end) inputs
+         (load-input 1 source)
+         (load-input 2 start)
+         (load-input 3 end)
+         (a64-movz c 4 (ecase mode (:slice 7) (:uppercase 8) (:lowercase 9)))
+         (a64-mov c 0 +a64-exec+)
+         (a64-call-helper c +exec-string-copy+)))
       (:length
        (load-input 0 (first inputs))
        (a64-vector-access c :array-size nil (reported +runtime-sequence-error+) :logical t))

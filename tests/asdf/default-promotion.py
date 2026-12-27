@@ -5,6 +5,7 @@
 from pathlib import Path
 import argparse
 import mmap
+import platform
 import re
 import select
 import subprocess
@@ -13,6 +14,7 @@ import time
 
 parser = argparse.ArgumentParser(description=__doc__)
 mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--streams", action="store_true", help="run saved stream promotion checks")
 mode.add_argument("--primary", action="store_true", help="run primary method inlining and forwarding checks")
 mode.add_argument("--guards", action="store_true",
                   help="run the portable worker, arithmetic and array guard checks")
@@ -217,7 +219,15 @@ def check_frame(dump, marker):
     with dump.open("rb") as records, mmap.mmap(records.fileno(), 0, access=mmap.ACCESS_READ) as data:
         start = data.find(marker)
         assert start >= 0, marker
-        entry = data[start + len(marker):start + len(marker) + 11]
+        entry = data[start + len(marker):start + len(marker) + 16]
+    if platform.machine() == "aarch64":
+        # STP FP,LR; MOV FP,SP; MOVZ X16,#units; SUB SP,SP,X16,UXTX #4
+        assert entry.startswith(bytes.fromhex("fd 7b bf a9 fd 03 00 91")), entry.hex()
+        units = int.from_bytes(entry[8:12], "little")
+        assert units & 0xffe0001f == 0xd2800010 and entry[12:] == bytes.fromhex("ff 73 30 cb"), entry.hex()
+        size = ((units >> 5) & 0xffff) * 16
+        assert size <= 320, (marker, size)
+        return
     assert entry.startswith(bytes.fromhex("55 48 89 e5 48")), entry.hex()
     if entry[5:7] == bytes.fromhex("81 ec"):
         size = int.from_bytes(entry[7:11], "little")
@@ -256,7 +266,12 @@ def check_saved_streams(call, dump, disabled):
         check_frame(dump, marker.replace(b"T2:", b"T1:"))
         if not disabled:
             check_frame(dump, marker)
-    if not disabled:
+    if platform.machine() == "aarch64":
+        # MOVZ X4,#7 (slice), MOV X0,X28, LDR X16,[X28,#648], BLR X16.
+        for tier in (["T1"] if disabled else ["T1", "T2"]):
+            code = installed_body(dump, "%GET-OUTPUT-STREAM-STRING", "EGCL-STREAMS", tier)
+            assert code.count(bytes.fromhex("e4 00 80 d2 e0 03 1c aa 90 47 41 f9 00 02 3f d6")) == 1
+    elif not disabled:
         # The buffer probe checks the layout independently. On a miss
         # the predicate and linked writer each check it once. The reads
         # reuse the predicate. Keep the writer barrier.
@@ -2079,6 +2094,10 @@ def check(work, disabled, dump=None, *, during_input=False):
                     promoted("interrupted-add")
                 check_saved_hash(call, dump, disabled)
                 check_saved_streams(call, dump, disabled)
+                if options.streams:
+                    out, err = proc.communicate(timeout=15)
+                    assert (proc.returncode, out, err) == (0, "", ""), (out, err)
+                    return
                 check_saved_input(call, dump, disabled)
                 check_saved_numbers(call, dump, disabled)
                 check_saved_arithmetic(call, dump, disabled)
@@ -2403,6 +2422,11 @@ with tempfile.TemporaryDirectory() as directory:
                                     "(defun file-elt (v i) (elt v i))\n"
                                     "(defun file-sum (v n visits) (let ((s 0)) "
                                     "(dotimes (i n s) (incf (svref visits 0)) (incf s (aref v i)))))\n")
+    if options.streams:
+        for disabled in (False, True):
+            check(work, disabled, work / ("disabled.dump" if disabled else "automatic.dump"))
+        print("Saved stream promotion and disabled-mode checks passed.")
+        raise SystemExit(0)
     if options.primary:
         check(work, False)
         check(work, False, during_input=True)
