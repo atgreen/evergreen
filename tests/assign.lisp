@@ -2258,6 +2258,22 @@
                   (test-core 2 2 '((1 :save-invoke nil 0 1 1 1 1 1 1 1)
                                    (2 :return-saved))) 989 1)))
 
+;; The same forwarding through a global function's cell. The marked call
+;; jumps when all of its arguments fit in registers.
+(loop for (name core) in
+      (let ((ops '((1 :forward-call nil 0 1))))
+        `(("FIXED" ,(test-core 2 2 ops))
+          ("RANGED" ,(make-core-function :arity 4 :minimum 2 :homes 4 :operations ops))
+          ("STACK" ,(test-core 7 7 ops))
+          ("WIDE" ,(test-core 2 2 '((1 :forward-call nil 0 1 1 1 1 1 1 1))))
+          ("PLAIN" ,(test-core 2 2 ops))))
+      do (unless (equal name "PLAIN") (setf (core-function-tail-calls core) '(1)))
+         (with-open-file (out (merge-pathnames (format nil "NAMED-TAIL-~A-T1" name)
+                                               (pathname (second sb-ext:*posix-argv*)))
+                              :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
+           (write-sequence (emit-core-t1 core 989 1) out))
+         (save-assigned (format nil "NAMED-TAIL-~A-T2" name) (build-assigned-machine core 989 1)))
+
 ;; Select a chain through the same definition and use a high register.
 ;; The second subtraction needs the old right operand until it commits.
 (let* ((ops '((1 :constant 2 127) (2 :logand 0 0 2) (3 :logand 1 1 2)

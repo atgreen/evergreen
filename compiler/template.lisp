@@ -1105,11 +1105,13 @@ symbol-miss stub, the frame size that stack arguments restore, and a
 function that emits a verified self call and returns true, or returns
 false.")
 
-(defun emit-named-dispatch (c slot transfer &optional frame site selected)
+(defun emit-named-dispatch (c slot transfer &optional frame site selected tail)
   (octets c #x48 #x8b #x05)
   (reference c (if site +profile-slot+ 1) slot)
   (when site (emit-profile c +profile-call+ site))
   (when selected (mark-label c selected))
+  ;; Keep the CALL after a tail jump. T2 recovery enters it directly.
+  (when tail (emit-tail-invoke c (eq tail :ranged)))
   (emit-callable-dispatch c transfer frame))
 
 (defun emit-svref-failures (c transfer return-roots)
@@ -3043,6 +3045,10 @@ false.")
 (defvar *reuse-entry-test* t "Reuse the entry comparison on the framed fixnum path.")
 (defvar *defer-entry-literal* t "Materialize a dead comparison literal only on a tag miss.")
 
+;; A tail call has two root maps: its own and that of its poll. Files
+;; the second under a key that no operation uses.
+(defun tail-poll-key (id) (- -1 id))
+
 (defun record-core-map (c contract operands prior-maps op id return-roots)
   (let ((maps (body-code-calls c)) (point (core-safepoint contract operands)))
     (unless (eq point
@@ -3610,7 +3616,7 @@ false.")
                       &optional minimum rest-p selected encoder layout shuffle leaves early-return
                         self-dispatch return-roots result-registers borrow-aggregate stack-rest-site recovery outline-polls inverted-tests
                         (forward-joins (not (or shuffle selected))) wide-named-loads reader-guard
-                        unused-store-results packed-loop-encoder)
+                        unused-store-results packed-loop-encoder tail-calls)
   "Return an installable object. Each operation starts with its stable ID."
   (when *baseline-emitter*
     (return-from emit-baseline
@@ -3730,11 +3736,11 @@ false.")
                    (octets-5 c #x49 #x83 #x7f +exec-poll+ 0))
                (branch #x84 disabled)
                (service-poll id restored))
-             (request-poll (id)
+             (request-poll (id &optional (outline outline-polls))
                (let ((resume (fresh-label)))
                  ;; Keep the Before PC on the request test. A site with
                  ;; pre-poll shuffles keeps its original inline sequence.
-                 (if (and outline-polls (= (pc c) (third (first (body-code-resumes c)))))
+                 (if (and outline (= (pc c) (third (first (body-code-resumes c)))))
                      (let ((slow (fresh-label)))
                        (request-test)
                        (branch #x85 slow)
@@ -3866,7 +3872,8 @@ false.")
               for replacement = (and selected (gethash id selected))
               for direct = (and direct-tests (gethash id direct-tests))
               for prior-maps = (body-code-calls c)
-              for forward = nil for tail-invoke = nil for early-guard = nil do
+              for forward = nil for tail-invoke = nil for early-guard = nil
+              for tail-call = (and tail-calls (eq op :forward-call) (member id tail-calls)) do
           (check-type id (unsigned-byte 32))
           (assert (not (gethash id seen)))
           (setf (gethash id seen) t)
@@ -4343,6 +4350,13 @@ false.")
                    (request-poll id)
                    (setf prior-maps (body-code-calls c)))
                  (unless register-bind (prepare 0)))
+               (when tail-call
+                 ;; A cycle of jumps needs a poll, as for an indirect one.
+                 (request-poll id (or outline-polls shuffle))
+                 (unless (eq prior-maps (body-code-calls c))
+                   (record-core-map c (core-contract :poll) nil prior-maps :poll
+                                    (tail-poll-key id) return-roots))
+                 (setf prior-maps (body-code-calls c)))
                (check-type slot (unsigned-byte 32))
                ;; SAVE-INVOKE arguments have canonical homes at the poll.
                ;; A small primary can read just its operand there and skip
@@ -4408,7 +4422,8 @@ false.")
                         ;; A projected callable joins just before CALL, so
                         ;; both paths use one return PC and one root map.
                         (emit-named-dispatch c slot transfer cleanup (invoke-sample-site id)
-                                             (and (not writer) (/= 1 (length inputs)) guard))))
+                                             (and (not writer) (/= 1 (length inputs)) guard)
+                                             (and tail-call (if minimum :ranged :fixed)))))
                  (when (and guard (or writer (member op '(:invoke :save-invoke)) (= 1 (length inputs)))
                             (not delayed))
                    (mark-label c guard)))
@@ -4569,7 +4584,7 @@ false.")
                  (emit-saved-results c))
              (setf register-bind nil)
              (epilogue #xf8)))
-          (when (and (record-site-p tail-invoke minimum id cold-polls)
+          (when (and (or tail-call (record-site-p tail-invoke minimum id cold-polls))
                      (record-core-map c contract operands prior-maps op id return-roots))
             (let ((reg (and result-registers (gethash id result-registers))))
               (resume id (cond (reg (+ 16 reg))
@@ -4654,7 +4669,8 @@ false.")
             for prior = (body-code-calls c) do
         (mark-label c slow)
         (service-poll id nil)
-        (record-core-map c (core-contract :poll) nil prior :poll id return-roots)
+        (record-core-map c (core-contract :poll) nil prior :poll
+                         (if (member id tail-calls) (tail-poll-key id) id) return-roots)
         (branch nil resume))
       ;; A client resuming before a branch supplies the boolean in
       ;; its home. Neither original input is live at that point.

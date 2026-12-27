@@ -13,7 +13,8 @@
     (let ((copy (copy-core-function core)))
       (setf (core-function-operations copy) (copy-tree (core-function-operations core))
             (core-function-types copy) (copy-tree (core-function-types core))
-            (core-function-notinline copy) (copy-list (core-function-notinline core)))
+            (core-function-notinline copy) (copy-list (core-function-notinline core))
+            (core-function-tail-calls copy) (copy-list (core-function-tail-calls core)))
       (make-inline-export :world (session-world s) :origin origin :slot slot
                           :revision revision :body copy))))
 

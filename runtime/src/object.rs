@@ -637,6 +637,30 @@ pub(crate) fn x64_prefix(text: &[u8]) -> Result<(&[u8], usize), LoadError> {
     Ok((body, prefix))
 }
 
+/// LEA RSP,[RBP]; POP RBP; JMP [RAX+5]: the callee replaces this frame.
+const TAIL_JUMP: [u8; 8] = [
+    0x48,
+    0x8d,
+    0x65,
+    0,
+    0x5d,
+    0xff,
+    0x60,
+    (ENTRY_OFFSET - CALLABLE_TAG) as u8,
+];
+/// CMP QWORD [RSP],6; JA past the jump. Extra incoming words would lie
+/// between the callee and the surviving frame.
+const TAIL_GUARD: [u8; 7] = [0x48, 0x83, 0x3c, 0x24, 6, 0x77, TAIL_JUMP.len() as u8];
+
+/// The length of a named tail jump at the start of CODE, or zero.
+pub(crate) fn tail_jump(code: &[u8], ranged: bool) -> usize {
+    let guard: &[u8] = if ranged { &TAIL_GUARD } else { &[] };
+    match code.strip_prefix(guard) {
+        Some(rest) if rest.starts_with(&TAIL_JUMP) => guard.len() + TAIL_JUMP.len(),
+        _ => 0,
+    }
+}
+
 /// Accept exactly the no-frame single-value path. No memory operand
 /// except RET, no stack adjustment and no argument mutation on a miss.
 fn frameless_prefix(text: &[u8]) -> Result<usize, LoadError> {
@@ -861,6 +885,16 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             .starts_with(&[0x0f, 0x82])
             .then_some(pc + cleanup + 6)
     };
+    // An optional tail jump between a slot load and its CALL. The count
+    // of register arguments is set just before the load.
+    let named_tail = |pc: usize, before: &[u8]| -> usize {
+        let load = before.strip_suffix(&[0x48, 0x8b, 0x05]).unwrap_or(&[]);
+        let load = load.strip_suffix(&[0x0f, 0x1f, 0]).unwrap_or(load);
+        if incoming_words != 0 || !matches!(load, [.., 0xb9, 0..=6, 0, 0, 0]) {
+            return 0;
+        }
+        text.get(pc..).map_or(0, |code| tail_jump(code, ranged))
+    };
     let mut checkpoints = Vec::new();
     // The record widths already account for the input bytes. Bound eager
     // reservations so an invalid large header can still fail on record one.
@@ -916,6 +950,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 let call = end
                     .checked_add(if bounded { 21 } else { 32 })
                     .ok_or(LoadError::Fixup)?;
+                let call = call + named_tail(call as usize, before) as u32;
                 let pc = call.checked_add(3).ok_or(LoadError::Fixup)?;
                 if text.get(call as usize..pc as usize)
                     != Some(&[0xff, 0x50, (ENTRY_OFFSET - CALLABLE_TAG) as u8])
@@ -1041,6 +1076,21 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 && result_start(end as usize + 3).is_some() =>
             {
                 sites.push((end + 3, Site::Return));
+                Destination::Slot(value)
+            }
+            1 if before.ends_with(&[0x48, 0x8b, 0x05])
+                && named_tail(end as usize, before) != 0 =>
+            {
+                let call = end + named_tail(end as usize, before) as u32;
+                let pc = call + 3;
+                if text.get(call as usize..pc as usize)
+                    != Some(&[0xff, 0x50, (ENTRY_OFFSET - CALLABLE_TAG) as u8])
+                    || result_start(pc as usize).is_none()
+                {
+                    return Err(LoadError::Fixup);
+                }
+                sampled_calls.push((pc, end));
+                sites.push((pc, Site::Return));
                 Destination::Slot(value)
             }
             FUNCTION_SLOT
@@ -1654,7 +1704,8 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             }
         } else if index == 0
             || resumes[index - 1].operation != operation
-            || resumes[index - 1].phase != Phase::Before
+            // A tail call polls between its first PC and the dispatch.
+            || !matches!(resumes[index - 1].phase, Phase::Before | Phase::AfterPoll)
         {
             return Err(LoadError::Resume);
         }

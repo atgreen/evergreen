@@ -118,6 +118,7 @@ fn native_pipeline() {
     check_apply(&files);
     check_rest(&files);
     check_tail_invokes(&files);
+    check_tail_calls(&files);
     check_stack_arguments(&files);
     check_argument_ranges(&files);
     check_structure_guard(&files);
@@ -4123,6 +4124,57 @@ fn check_tail_invokes(files: &HashMap<String, Vec<u8>>) {
         };
         assert_eq!(object[guard - 29], 0xb9);
         reject(guard - 28, 7); // outgoing count exceeds register bank
+    }
+}
+
+/// A named tail call loads its cell, tears down the frame and jumps. The
+/// ordinary CALL stays behind the jump for frames recovered from T2.
+fn check_tail_calls(files: &HashMap<String, Vec<u8>>) {
+    let jump = [0x48, 0x8d, 0x65, 0, 0x5d, 0xff, 0x60, 5];
+    for tier in ["T1", "T2"] {
+        for kind in ["FIXED", "RANGED", "STACK", "WIDE", "PLAIN"] {
+            let name = format!("NAMED-TAIL-{kind}-{tier}");
+            let object = &files[&name];
+            verify(object).unwrap();
+            let site = object.windows(jump.len()).position(|w| w == jump);
+            if !matches!(kind, "FIXED" | "RANGED") {
+                assert!(site.is_none(), "{name}");
+                continue;
+            }
+            // Only the poll's root map keeps this argument alive.
+            let mut w = Window::reserve(1).unwrap();
+            let identity = w.install(verify(&files["TAIL-ID"]).unwrap()).unwrap();
+            w.bind(0, identity).unwrap();
+            let relay = w.install(verify(object).unwrap()).unwrap();
+            let old = w.conses.cons(2, 4).unwrap();
+            let [count, moved, _, _] =
+                unsafe { w.invoke_with_gc(relay, &[0, old], Some(&mut [])) }.unwrap();
+            assert_eq!(count, 1);
+            assert_ne!(old, moved, "{name}");
+            assert_eq!(w.conses.fields(moved), Some((2, 4)));
+
+            let pc = site.unwrap();
+            let reject = |at: usize, byte| {
+                let mut bad = object.clone();
+                assert_ne!(bad[at], byte, "{name}");
+                bad[at] = byte;
+                assert!(matches!(verify(&bad), Err(LoadError::Fixup)), "{name} {at}");
+            };
+            reject(pc + 3, 8); // wrong frame teardown
+            reject(pc + 4, 0x90); // caller's frame pointer not restored
+            reject(pc + 7, 6); // wrong entry offset
+            reject(pc + 8, 0x90); // missing CALL behind the jump
+            let load = if kind == "RANGED" {
+                reject(pc - 1, 7); // fallback branch into the jump
+                reject(pc - 3, 7); // allow a stack argument
+                pc - 7
+            } else {
+                pc
+            } - 7;
+            let count = if object[load - 3..load] == [0x0f, 0x1f, 0] { load - 8 } else { load - 5 };
+            assert_eq!(object[count], 0xb9, "{name}");
+            reject(count + 1, 7); // outgoing count exceeds the registers
+        }
     }
 }
 

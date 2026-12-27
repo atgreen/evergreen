@@ -23,6 +23,11 @@
   `LOGNOR`, `SIGNUM`, `DPB` with a literal byte and `(EXPT 2 N)` are
   inline for fixnums. `EXPT` of 2 takes 1.2 ns instead of 210 ns in a
   hot loop, and `DPB` 0.9 ns instead of 149 ns.
+- On x86-64, a tail call to a global function reuses the caller's stack
+  frame. Functions that call each other run in constant stack space
+  instead of failing after about 60,000 calls, and 2.5 times faster.
+  Such a caller no longer appears in backtraces. Compile it with
+  `(debug 2)` to keep it.
 - T1 code on x86-64 loads small constants with 2 to 7 bytes instead of
   10.
 

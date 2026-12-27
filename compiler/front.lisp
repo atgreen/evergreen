@@ -7,6 +7,8 @@
 (defvar *elide-snapshots* t)
 
 (defstruct core-function name arity minimum rest-p stack-rest-site homes operations types notinline trip-tests (recovery :all)
+  ;; Operations whose callee may replace this frame in tail position.
+  tail-calls
   ;; (OPERATION . FORM) in ascending order: each operation from OPERATION
   ;; on came from source FORM. Only resident compilations record these,
   ;; for DISASSEMBLE. FASLs do not keep them.
@@ -44,11 +46,42 @@
                      (decline-name c) (decline-operation c) (decline-site c)))))
 
 (defun fasl-core (core)
-  (vector (core-function-arity core) (core-function-minimum core)
+  (concatenate 'simple-vector
+   (vector (core-function-arity core) (core-function-minimum core)
           (core-function-rest-p core) (core-function-homes core)
           (core-function-operations core) (core-function-types core)
           (core-function-notinline core) (core-function-trip-tests core)
-          (core-function-recovery core)))
+          (core-function-recovery core))
+   ;; Most functions keep the shorter vector. PACK-LINKED-CORE fills in
+   ;; the empty field.
+   (when (core-function-tail-calls core)
+     (vector nil (core-function-tail-calls core)))))
+
+(defun replaceable-callee-p (name policy)
+  ;; Keep the caller of a standard or internal function on the stack:
+  ;; ERROR and BREAK should show it, and a finite chain of library calls
+  ;; cannot exhaust the stack. DEBUG 2 keeps every frame.
+  (let* ((base (if (consp name) (second name) name))
+         (package (and (symbolp base) (symbol-package base)))
+         (text (and package (package-name package))))
+    (and text (< (or (second (assoc 'debug policy)) 1) 2)
+         (not (or (string= text "CL") (string= text "COMMON-LISP")
+                  (and (>= (length text) 4) (string= text "EGCL" :end1 4)))))))
+
+(defun frame-replacing-calls (core ops)
+  ;; Tail calls that can jump. The callee must not find a dynamic or
+  ;; control record owned by the frame it replaces, and no incoming
+  ;; stack argument may lie between the callee and the caller's frame.
+  (when (and (core-function-tail-calls core)
+             (<= (or (core-function-minimum core) (core-function-arity core)) 6)
+             (loop for op in ops
+                   never (member (second op)
+                                 '(:bind-special :bind-symbol :bind-symbols :bind-current :try-rebind
+                                   :bind-lists :bind-progv :push-block :push-tags :push-catch :push-cleanup))))
+    (loop for op in ops
+          when (and (eq (second op) :forward-call) (<= (length (cddddr op)) 6)
+                    (member (first op) (core-function-tail-calls core)))
+            collect (first op))))
 
 (defun packed-core-fields (body)
   ;; Flatten operation spines. Keep immediate objects in the unit graph
@@ -65,8 +98,11 @@
   ;; A tenth field, when present, is the stack rest site. Live T2 uses it
   ;; only for code that never exits to T1.
   (let ((fields (packed-core-fields body)) (site (core-function-stack-rest-site body)))
-    (cons (core-function-name body)
-          (if site (concatenate 'simple-vector fields (vector site)) fields))))
+    (when site
+      (if (> (length fields) 9)
+          (setf (aref fields 9) site)
+          (setf fields (concatenate 'simple-vector fields (vector site)))))
+    (cons (core-function-name body) fields)))
 
 (defun symbol-index (s symbol)
   ;; Validate interned symbols against this world. Pool by identity even
@@ -1241,7 +1277,7 @@ slots. Assign each ID before following any edge, including backedges."
            (vector-functions (operator-groups-vector-functions groups))
            (array-operators (operator-groups-array-operators groups))
            (control-operators (operator-groups-control-operators groups))
-           (double-arrays nil) (notinline nil)
+           (double-arrays nil) (notinline nil) (tail-calls nil)
            ;; Not for COMPILE-FILE: FASLs do not keep source forms.
            (source-conses (or *core-source-conses*
                               (when (and (world-resident (session-world s)) (not file-body))
@@ -3236,6 +3272,9 @@ slots. Assign each ID before following any edge, including backedges."
                              (unless save (new :bind-values)))
                             (save (apply #'emit :save-call nil (cdr slot) (inputs actuals vars)))
                             (t (apply #'new :call (cdr slot) (inputs actuals vars))))
+                 (when (and save (eq (second (car ops)) :save-call)
+                            (replaceable-callee-p (call-name s x) (environment-policy env)))
+                   (push id tail-calls))
                  (when (member (call-name s x) (environment-notinline env) :test #'equal)
                    (push id notinline)))))
            (spread-call-p (form)
@@ -3731,7 +3770,7 @@ slots. Assign each ID before following any edge, including backedges."
                                         :rest-p (not (null (or keys rest-tail))) :homes next
                                         :operations ops :stack-rest-site rest-site
                                         :trip-tests trip-tests :types types
-                                        :notinline notinline :recovery nil
+                                        :notinline notinline :recovery nil :tail-calls tail-calls
                                         :debug-locals (unless (or cells captures pairs vectors rest-home)
                                                         debug-locals)
                                         :sources (nreverse source-marks))))
@@ -4472,7 +4511,10 @@ slots. Assign each ID before following any edge, including backedges."
                             (core-function-minimum core) (core-function-rest-p core)
                             nil nil nil nil nil nil nil roots nil nil
                             (and local-rest (core-function-stack-rest-site core))
-                            nil nil nil t nil (image-accessor-guard core) nil packed-loop-encoder)))
+                            nil nil nil t nil (image-accessor-guard core) nil packed-loop-encoder
+                            (when (and (eq egcl.abi::*machine-target* :x64) (not roots)
+                                       (not (and local-rest (core-function-stack-rest-site core))))
+                              (frame-replacing-calls core (core-function-operations core))))))
 
 (defun forward-block-copies (core)
   ;; A lexical read can snapshot a value before evaluating later

@@ -222,9 +222,17 @@ check another target.
   bindings of Common Lisp names. `MACROLET` can still bind such names
   (eg2-zt7e.95). `TRACE` can wrap Common Lisp functions and `PROGV`
   can bind Common Lisp symbols.
-- Self tail calls can reuse the frame for required and `&optional`
-  parameters. Functions with `&key` or `&rest`, and mutual recursion
-  between global functions, can still grow the stack.
+- On x86-64, a tail call to a global function reuses the caller's stack
+  frame, so mutual recursion runs in constant stack space. The caller
+  then does not appear in a backtrace. These calls still use the stack:
+  - calls in code compiled with `(debug 2)` or higher
+  - calls to functions in the `COMMON-LISP` and `EGCL` packages
+  - calls that pass more than six arguments, or that come from a
+    function that received more than six
+  - calls from a function that binds a special variable or contains a
+    `CATCH`, `UNWIND-PROTECT`, handler or non-local exit
+- On other targets, only self tail calls of functions with required and
+  `&optional` parameters are sure to reuse the frame.
 - The Latin-1 repertoire of `base-char` describes in-memory storage.
   Character files use UTF-8. `OPEN` with `:external-format :latin-1`
   signals a `file-error`.

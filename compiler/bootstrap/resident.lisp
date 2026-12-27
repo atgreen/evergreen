@@ -24,7 +24,8 @@
      :rest-p (aref fields 2) :homes (aref fields 3) :operations (nreverse ops)
      :types (copy-tree (aref fields 5)) :notinline (copy-list (aref fields 6))
      :trip-tests (copy-list (aref fields 7)) :recovery (copy-tree (aref fields 8))
-     :stack-rest-site (and (> (length fields) 9) (aref fields 9)))))
+     :stack-rest-site (and (> (length fields) 9) (aref fields 9))
+     :tail-calls (and (> (length fields) 10) (copy-list (aref fields 10))))))
 
 (defun linked-core (definition revision &optional first-op)
   ;; Definition numbers are one-based and local to the original unit.

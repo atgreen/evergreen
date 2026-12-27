@@ -61,6 +61,22 @@ map. Keep ordinary calls for dynamic bindings and control records,
 borrowed stack storage, recovery barriers, and OSR entries. T1 retains
 the original after-call continuation for recovery.
 
+### Named tail calls on x86-64
+
+Both tiers use the same jump for a FORWARD-CALL through a global
+function's cell. Lowering records the eligible operation IDs in the
+Core function's tail-calls field: the callee is not a standard or
+internal function, and the DEBUG quality is below 2. FRAME-REPLACING-CALLS
+then applies the rules above to the whole function.
+
+The jump sits between the cell load and the CALL. T2 recovery enters T1
+at the CALL, so keep the CALL and its return map even where the jump
+always runs. The verifier accepts exactly this sequence, after a load
+whose count is at most six. The poll precedes argument moves and has its
+own root map. In a frame with sparse maps, T2 jumps only when each
+argument is in a mapped slot, a saved register or an immediate at that
+poll. An FASL stores the field only for functions that have such calls.
+
 ### Named linkage
 
 Each global reference has a stable, traced binding slot in a nearby writable linkage page. Put the raw entry directly at byte 8 of the callable, tagged 0011. Publish a replacement callable on redefinition. Promotion atomically updates the entry in the same callable. Preserve older callable identities. On x86-64 the hot sequence is

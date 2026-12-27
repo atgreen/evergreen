@@ -37,7 +37,8 @@
                    ;; The heading and one frame, wherever the thread was.
                    (count #\Newline text))))
 (defun self-b () (with-output-to-string (s) (egcl-thread:print-thread-backtrace (egcl-thread:current-thread) :stream s)))
-(defun self-a () (self-b))
+;; By default a tail call to a global function replaces its caller.
+(defun self-a () (declare (optimize (debug 2))) (self-b))
 (check "self" (frame-names (self-a) '("SELF-B" "SELF-A")))
 
 ;; A second interrupt cannot run until the first returns. Walk the
