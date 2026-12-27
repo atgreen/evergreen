@@ -23,6 +23,11 @@
 ;; Fresh objects must survive a collection at the poll before a jump.
 (defun mt-cons (n x) (if (= n 0) x (mt-cons2 (- n 1) (list (car x) n))))
 (defun mt-cons2 (n x) (if (= n 0) x (mt-cons (- n 1) (cons (+ 1 (car x)) (cdr x)))))
+;; No arguments at all.
+(defvar *mt-left* 0)
+(defun mt-none () (if (= 0 (decf *mt-left*)) :none (mt-none2)))
+(defun mt-none2 () (if (= 0 (decf *mt-left*)) :none2 (mt-none)))
+(defun mt-start (n) (setf *mt-left* n) (mt-none))
 ;; Multiple values, and none, pass through.
 (defun mt-values (n) (if (= n 0) (values 1 2 3 4 5) (mt-values2 (- n 1))))
 (defun mt-values2 (n) (if (= n 0) (values) (mt-values (- n 1))))
@@ -32,14 +37,14 @@
         (mt-a (mt-n 300000) 1) (mt-a (mt-n 300001) 1) (mt-a (mt-n 300002) 1)
         (mt-swap (mt-n 300000) 1 2 3 4 5) (mt-swap (mt-n 300001) 1 2 3 4 5)
         (mt-opt (mt-n 300000) :x) (mt-opt (mt-n 300001)) (mt-opt (mt-n 300002) 1 2)
-        (mt-key-self (mt-n 300001))
+        (mt-key-self (mt-n 300001)) (mt-start (mt-n 300002))
         (mt-cons (mt-n 300000) (list 0 1))
         (multiple-value-list (mt-values (mt-n 300000))) (multiple-value-list (mt-values (mt-n 300001)))))
 (mt-all)
 (defun mt-heat ()
   (mt-warm 'mt-even 3001) (mt-warm 'mt-a 3000 1) (mt-warm 'mt-swap 3000 1 2 3 4 5)
   (mt-warm 'mt-opt 3000) (mt-warm 'mt-key-self 3000) (mt-warm 'mt-cons 3000 (list 0 1))
-  (mt-warm 'mt-values 3001) (sleep 1/10))
+  (mt-warm 'mt-values 3001) (mt-warm 'mt-start 3001) (sleep 1/10))
 ;; The compiler installs optimized code between these inputs.
 (mt-heat)
 (mt-heat)
