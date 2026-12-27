@@ -522,7 +522,7 @@ invalid delimiters, radix bounds and circular inputs.
 
 ## Running the compiler sources on EGCL
 
-Run [tests/selfhost/run.sh](../../tests/selfhost/run.sh) on Linux x86-64.
+Run [tests/selfhost/run.sh](../../tests/selfhost/run.sh) on Linux x86-64 or AArch64.
 It combines the generated ABI declarations and the complete, unchanged
 [Core module](../../compiler/core.lisp) with a probe. SBCL generates sorted
 operand inputs from the contract roles. EGCL constructs its own contract
