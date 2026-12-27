@@ -2,7 +2,7 @@
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 ;;;; Terminal building blocks: raw mode, the window size, keys and display
-;;;; widths, for line editors and full-screen programs (docs/terminal.md).
+;;;; widths, for line editors and full-screen programs (docs/developer/terminal.md).
 ;;;; The runtime half is EGCL-PRIM:FOREIGN-OPERATION 22
 ;;;; (runtime/src/code/terminal.rs). The width tables are generated into
 ;;;; lisp/width-table.lisp, which the bundle loads after this file and

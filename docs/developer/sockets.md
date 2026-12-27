@@ -124,7 +124,7 @@ down does not reliably do there. Differences from Linux:
 - A datagram longer than the buffer fills it and the rest is dropped, and
   a connected datagram socket that learns of an ICMP port unreachable
   fails with kind `:connection-refused`, both as on Linux.
-- A pipe to a child process ([processes.md](processes.md)) has no
+- A pipe to a child process ([processes](../user/processes.md)) has no
   readiness the poller can wait for and no overlapped I/O. A fiber's read
   or write of one runs on the blocking pool, in a buffer of the pool's
   own, while the fiber parks, as OpenJDK runs such a call under a

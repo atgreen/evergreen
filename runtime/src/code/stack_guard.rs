@@ -12,7 +12,7 @@
 //! stack overflow. When the faulting instruction is Lisp code at a point
 //! where nothing needs undoing, the handler makes the innermost Lisp frame
 //! transfer out with the storage error pending, exactly as if a callee had
-//! failed (docs/abi.md, "CF set means transfer"):
+//! failed (docs/developer/abi.md, "CF set means transfer"):
 //!
 //! * a Lisp CALL whose return address could not be pushed resumes after
 //!   the call with carry set, so the caller unwinds its own records;
@@ -47,7 +47,7 @@
 //! decoding the faulting instruction for that target's Lisp prologue,
 //! call and epilogue, and the register names of the execution, FP, SP and
 //! PC in its ucontext; the target's transfer flag in place of CF
-//! (docs/abi.md); and `signal_runtime_error` enabled there.
+//! (docs/developer/abi.md); and `signal_runtime_error` enabled there.
 use super::{Execution, PAGE, WINDOW, control::Chain};
 #[cfg(target_arch = "x86_64")]
 use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind, Register};

@@ -7,7 +7,7 @@
 ;;; SB-THREAD does. Every object guards its state with one mutex and
 ;;; waits on one condition variable; the queue is therefore not lock-free
 ;;; as SB-CONCURRENCY's is, but has the same results. See
-;;; docs/concurrency.md.
+;;; docs/developer/concurrency.md.
 
 (defpackage :egcl-concurrency
   (:use :common-lisp)

@@ -10,7 +10,7 @@
 ;;; operation codes are documented in runtime/src/code/sockets.rs.
 ;;; Those primitives are adapter interfaces, not a portable sockets API.
 ;;;
-;;; EGCL-SOCKETS adds what usocket needs beyond them (docs/sockets.md):
+;;; EGCL-SOCKETS adds what usocket needs beyond them (docs/developer/sockets.md):
 ;;; character and bivalent streams, non-blocking accept, socket options,
 ;;; UDP, name lookups and SOCKET-OS-ERROR-KIND.
 

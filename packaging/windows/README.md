@@ -20,7 +20,7 @@ the preview, then tests T1 and T2, DLLs and callbacks, threads, fibers,
 GC, ASDF, Unicode file names, FASLs and standalone application delivery.
 It uploads the installer and SHA256SUMS as a CI artifact only after
 the tests and uninstall succeed. A release also requires the native
-validation in [the target requirements](../../docs/targets.md).
+validation in [the target requirements](../../docs/developer/targets.md).
 
 ## Building
 

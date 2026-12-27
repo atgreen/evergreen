@@ -68,8 +68,8 @@ over XOR. That lets it process eight bytes with independent table lookups
 instead of waiting on the result of every preceding byte. It uses 8 KiB
 of stack storage and retains no table between chunks. A table that fails
 the check runs the original loop. No package names, function names or
-polynomials enter the decision. See [T2](../../docs/tiering.md) and
-[primitive version 84](../../docs/abi.md).
+polynomials enter the decision. See [T2](../../docs/developer/tiering.md) and
+[primitive version 84](../../docs/developer/abi.md).
 
 ## Paired measurements
 

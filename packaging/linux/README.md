@@ -33,7 +33,7 @@ Each native Linux package installs /usr/bin/egcl and /usr/bin/egclctl.
 Run `man egclctl` for the command reference and examples.
 The Rust client needs no Python installation. Set EGCL_DIAGNOSTICS=1 when
 starting egcl and run egclctl PID threads as the same user. See the
-[runtime tools guide](../../docs/runtime-tools.md#read-a-live-support-report).
+[runtime tools guide](../../docs/user/runtime-tools.md#read-a-live-support-report).
 The x86-64 QEMU launcher add-ons do not install a second copy of egclctl.
 
 The package name is also used by legacy
@@ -94,7 +94,7 @@ The x86-64 `egcl-target-aarch64-android` DEB and RPM provide the
 `egcl-apk-asdf` builder and EGL example. The device tarball contains the
 CLI and licenses. To build APKs, also install `egcl-target-android`,
 the API 4 NativeActivity runtime built by `make packages-android`; see
-[Running EGCL inside Android apps](../../docs/android-runtime.md). Copy the tools to a writable directory for the ASDF example.
+[Running EGCL inside Android apps](../../docs/developer/android-runtime.md). Copy the tools to a writable directory for the ASDF example.
 
 ```sh
 mkdir egcl-android-example && cd egcl-android-example

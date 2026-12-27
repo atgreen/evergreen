@@ -260,12 +260,12 @@ Metadata decoding took 400 ms, materialization 182 ms, import resolution
 and installation took about 16 and 29 ms. Instrumentation affects elapsed
 times. The most promising change is to validate and retain compact Core
 bytes, delaying list construction until T2 or introspection needs them,
-as specified in [the FASL design](../../docs/fasl.md). Simply removing
+as specified in [the FASL design](../../docs/developer/fasl.md). Simply removing
 the Core retention table would save only about 2 ms of insertion time.
 
 ## Packed Core and in-place linking
 
-[Core schema 2](../../docs/fasl.md#resident-bootstrap-format) shares
+[Core schema 2](../../docs/developer/fasl.md#resident-bootstrap-format) shares
 instruction packing with the saved image. The loader checks operands
 in preflight using raw edges and a reusable argument list. It resolves
 private vectors in place after allocating shells. T2 reconstructs
@@ -474,7 +474,7 @@ On the pinned Linux x86-64 workload, 272,705 integer records fit in
 16 unsigned bits. Of the 921,631 references in vectors and tables,
 921,561 belonged to graphs with at most 65,536 nodes. All 28,644
 symbol records could use Latin-1 for both names. See the [record
-definitions](../../docs/fasl.md) for the wide alternatives.
+definitions](../../docs/developer/fasl.md) for the wide alternatives.
 
 Compared with b01d4db, the cache shrank from 19,349,047 to 15,033,219
 bytes. Core-only records fell from 4,539,626 to 2,113,550 bytes.
@@ -2268,7 +2268,7 @@ taskset -c 3 python3 bench/fasl/babel.py --samples 1 sbcl
 ## Direct lexical exits
 
 Compare the default release at 42ea82d9e with the same build using
-[local jumps](../../docs/compiler.md#local-go-and-return-from). The
+[local jumps](../../docs/developer/compiler.md#local-go-and-return-from). The
 [raw timings](babel-local-exits.csv) cover five randomized blocks on
 Linux x86-64, Core Ultra 7 255H, CPU 3. Each block runs the two EGCL
 binaries and SBCL 2.6.10 in the order selected by Python Random(690)
@@ -2459,7 +2459,7 @@ Including the UTF-8 check gave 0.9557 (0.9531–0.9676).
 
 ### Bind adjacent x86-64 T1 call results directly
 
-Compare 967caf40c with [direct binding](../../docs/abi.md#adjacent-result-binding-on-linux-x86-64).
+Compare 967caf40c with [direct binding](../../docs/developer/abi.md#adjacent-result-binding-on-linux-x86-64).
 The compiler still emits a packet consumer for recovery after a T2 call.
 The normal T1 call skips the packet helpers, reads the registers and
 uses scratch only for additional values.

@@ -149,7 +149,7 @@ The typed SBCL control took 0.9380 CPU ns. T2/T2 divided by SBCL was
 0.9548 [0.9401, 0.9637] on this synthetic one-value case. The T2/T1
 ratio against T2/T2 was 1.2939 [1.2731, 1.3062]. Both the work inside
 the callee and its code placement can differ. The 1.05 ABI budget in
-[validation](../../docs/validation.md) applies only to identical bodies.
+[validation](../../docs/developer/validation.md) applies only to identical bodies.
 This experiment does not establish an isolated transition cost or
 predict application performance.
 

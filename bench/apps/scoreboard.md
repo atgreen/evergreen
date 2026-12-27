@@ -108,7 +108,7 @@ allocation measures, with different accounting granularity. They exclude
 process resident memory. Startup has no in-Lisp interval for these probes.
 
 For EGCL, a deliberate guard failure must produce eight exits and a stable
-control must produce zero. Read the [event log](../../docs/runtime-tools.md)
+control must produce zero. Read the [event log](../../docs/user/runtime-tools.md)
 after each invocation returns. Setup, warmup and measurement are separate.
 Count exits on the recording thread. Older builds with lost events leave
 the count unknown. Newer builds preserve an independent sum across ring

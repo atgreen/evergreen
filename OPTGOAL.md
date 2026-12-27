@@ -13,13 +13,13 @@ while T2 code-quality work is active.
 
 STARTING POINT
 
-Read AGENTS.md, GOAL.md, docs/register-allocation.md,
-docs/tiering.md, docs/representation.md, compiler/assign.lisp,
+Read AGENTS.md, GOAL.md, docs/developer/register-allocation.md,
+docs/developer/tiering.md, docs/developer/representation.md, compiler/assign.lisp,
 compiler/live.lisp, compiler/regalloc.lisp,
 compiler/assigned-x64.lisp and compiler/template.lisp
 (CLEAR-LOCAL-HOMES). Also read the open Beads issues bliss-88cpt
 (reload forwarding) and bliss-95113 (spill-home order). Read the
-"Further decisions to test" section of docs/register-allocation.md
+"Further decisions to test" section of docs/developer/register-allocation.md
 (operand constraints and allocation quality). The eg2-* IDs that
 section names are not in the current Beads database.
 
@@ -72,7 +72,7 @@ Measured from that listing. Offsets are into the %SORT object.
 CONSTRAINTS
 
 - Keep the managed caller-saved ABI and the register conventions
-  for arguments and results (docs/abi.md, docs/register-allocation.md).
+  for arguments and results (docs/developer/abi.md, docs/developer/register-allocation.md).
   This was reviewed on 2026-12-20. HotSpot compiled Java code, SBCL,
   V8 and OCaml all treat managed registers as caller-saved. HotSpot's
   call-site OopMaps hold only stack slots, as EGCL's do. Their code
@@ -83,7 +83,7 @@ CONSTRAINTS
   show reload traffic across calls in hot loops. Even then, ask the
   user first.
 - Keep deoptimization, OSR, GC root and debugger reconstruction
-  exact. The GC and reconstruction contracts in docs/tiering.md
+  exact. The GC and reconstruction contracts in docs/developer/tiering.md
   must stay distinct. A value may live in a register at a safepoint
   only if a side table recovers it.
 - Keep VERIFY-ASSIGNMENT's independent symbolic replay. Extend it
@@ -190,6 +190,6 @@ DEFINITION OF DONE
 The goal is complete when milestones 1 to 4 are met on x86-64 Linux,
 with reproducible evidence in bench/ and the issues. The AArch64 and
 s390x emitters must either share the improvements or have filed,
-scoped issues. docs/register-allocation.md must describe the new
+scoped issues. docs/developer/register-allocation.md must describe the new
 spill, join and frame policies. Report unmet criteria honestly.
 ```

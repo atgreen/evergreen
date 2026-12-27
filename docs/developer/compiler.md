@@ -55,7 +55,7 @@ The [bootstrap contract](bootstrap.md) defines the reader, host symbol facade, d
 
 ## Executable Core contract
 
-[core.lisp](../compiler/core.lisp) defines the current operation vocabulary
+[core.lisp](../../compiler/core.lisp) defines the current operation vocabulary
 in Lisp. Each row declares home and immediate positions, effect ordering,
 result shape, normal control flow, saved packet use, mapped calls and
 lowering support. Descriptor arguments are opaque to the graph builder.
@@ -95,7 +95,7 @@ and lexical BLOCK and TAGBODY targets through
 preview T2 declines both categories.
 The preview checks the entire forced T2 unit before writing any output.
 A known unsupported site signals T2-DECLINE with function, ID and opcode.
-An unknown opcode is a compiler error. See the [contract checks](../tests/core.lisp).
+An unknown opcode is a compiler error. See the [contract checks](../../tests/core.lisp).
 
 ## Local GO and RETURN-FROM
 
@@ -199,7 +199,7 @@ whole group on an unrecognized form. It never invokes an expander to
 discover references. Optional arguments, declarations, special parameters,
 explicit returns from implicit function blocks, escaping functions and
 non-tail calls keep the ordinary closure path. See the
-[local recursion study](../bench/arithmetic/README.md#local-tail-calls).
+[local recursion study](../../bench/arithmetic/README.md#local-tail-calls).
 
 These rewrites precede both tiers' frame construction. GC, unwinding,
 deoptimization and OSR see ordinary tagged values. The INFERRED test in
@@ -603,8 +603,8 @@ For shutdown and image save, close submission, cancel queued jobs, stop active w
 ## Running the first generated code
 
 Run `cargo test --offline --test templates` on Linux x86-64 with SBCL
-and Clang. [The fixtures](../runtime/tests/fixtures.lisp) pass numbered
-core operations directly to [the emitter](../compiler/template.lisp).
+and Clang. [The fixtures](../../runtime/tests/fixtures.lisp) pass numbered
+core operations directly to [the emitter](../../compiler/template.lisp).
 Inputs occupy the first homes. Every remaining home starts as tagged zero.
 There are up to six register inputs, 1024 tagged homes and three return
 registers. Overflow uses up to 250 individual stack words or one vector
@@ -667,10 +667,10 @@ transport is internal to the bootstrap tests. Persistent modules follow
 
 ## First source path
 
-[The seed front end](../compiler/front.lisp) accepts a closed subset of
+[The seed front end](../../compiler/front.lisp) accepts a closed subset of
 single-valued functions. The driver lowers each definition while its
 compile-time environment is current, including inside a top-level PROGN.
-The [seed fixture](../tests/bootstrap/seed.lisp) builds a helper and macro
+The [seed fixture](../../tests/bootstrap/seed.lisp) builds a helper and macro
 for both SBCL-hosted expansion and native execution. Rust invokes the
 generated expander with a whole form and environment argument. The native
 fixture uses opaque operator words to check identity and checks the

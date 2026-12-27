@@ -2,7 +2,7 @@
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 ;;; Child processes: EGCL-EXT:LAUNCH-PROGRAM and the PROCESS-* functions,
-;;; which UIOP's LAUNCH-PROGRAM and WAIT-PROCESS use (docs/extensions.md).
+;;; which UIOP's LAUNCH-PROGRAM and WAIT-PROCESS use (docs/developer/extensions.md).
 ;;; The runtime starts the child and owns its pipes
 ;;; (runtime/src/code/process.rs, EGCL-PRIM:FOREIGN-OPERATION 24). A pipe
 ;;; is a handle in the socket table, so a process stream is a socket

@@ -3,7 +3,7 @@
 Compiler heaps now collect the old generation according to promotions
 since the last full trace. They also track the subset of young keys
 with an identity hash. This avoids probing the identity table for
-every discarded cell. The [heap notes](../../docs/concurrency.md)
+every discarded cell. The [heap notes](../../docs/developer/concurrency.md)
 describe the thresholds and relocation rules.
 
 ## Attribution

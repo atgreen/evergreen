@@ -2,7 +2,7 @@
 
 ## Performance thesis and early decision
 
-A profile-guided compiler should beat SBCL when unannotated code repeatedly uses a stable type or callable that static compilation cannot assume. Losing this bet is possible. Test it before completing the full runtime. The typed NOTINLINE control isolates linkage. Use [the separate unannotated workloads](../bench/thesis.lisp) to test the hypothesis.
+A profile-guided compiler should beat SBCL when unannotated code repeatedly uses a stable type or callable that static compilation cannot assume. Losing this bet is possible. Test it before completing the full runtime. The typed NOTINLINE control isolates linkage. Use [the separate unannotated workloads](../../bench/thesis.lisp) to test the hypothesis.
 
 | Workload | Candidate advantage or risk | SBCL median ns/element |
 |---|---|---:|
@@ -13,11 +13,11 @@ A profile-guided compiler should beat SBCL when unannotated code repeatedly uses
 | COUNT-IF with captured predicate | Inline a stable closure into traversal | 2.626 |
 | Conses escaping into an old vector | Exercise nursery, card stores and promotion | 4.247 |
 
-[Raw samples](../bench/sbcl-thesis.txt) are five fresh SBCL 2.6.10 processes pinned to CPU 0. Each row gives workload, operations, sum of checksums, elapsed nanoseconds and ticks per second. Each case warms once and accumulates whole batches of 8,388,608 elements until at least 200 ms on CLOCK_MONOTONIC. Compare elapsed time per element because batch counts vary. Check the resolution of the eg2 adapter independently. The early kernels read 8,192 runtime-generated mutable increments cyclically. After timing, replace one increment with a ratio and verify both checksums, then replace the global addition function with subtraction. Require the actual data loads and backedge in generated code. The typed kernel is a separate control. Short fixed-count millisecond-quantized results are superseded.
+[Raw samples](../../bench/sbcl-thesis.txt) are five fresh SBCL 2.6.10 processes pinned to CPU 0. Each row gives workload, operations, sum of checksums, elapsed nanoseconds and ticks per second. Each case warms once and accumulates whole batches of 8,388,608 elements until at least 200 ms on CLOCK_MONOTONIC. Compare elapsed time per element because batch counts vary. Check the resolution of the eg2 adapter independently. The early kernels read 8,192 runtime-generated mutable increments cyclically. After timing, replace one increment with a ratio and verify both checksums, then replace the global addition function with subtraction. Require the actual data loads and backedge in generated code. The typed kernel is a separate control. Short fixed-count millisecond-quantized results are superseded.
 
 **Early decision, eg2-y5o.** Use the same named and arithmetic kernels in both systems, same inputs and safety, no extra declarations or hand-specialized machine loop. Run template-only, SSA without speculation, speculative SSA and SBCL. Verify actual guard, inline and deopt paths by disassembly and separate forced misses after a side effect. Record compile plus execution and time to break even. Require the upper 95% paired interval for eg2/SBCL wall time below 1.0 on both kernels to advance the thesis. If either fails, attribute costs and revise before broad implementation. If an interval straddles 1.0, report inconclusive. Do not infer general superiority from two wins.
 
-**First measurement.** The [x86-64 paired experiment](../bench/early.md) passed the two early thresholds at revision `62251a6`. This covers manually selected SPEC bodies and the documented seed subset. BASE is an internal reference for promotion costs. General SBCL comparisons require equivalent numeric overflow, array and condition semantics.
+**First measurement.** The [x86-64 paired experiment](../../bench/early.md) passed the two early thresholds at revision `62251a6`. This covers manually selected SPEC bodies and the documented seed subset. BASE is an internal reference for promotion costs. General SBCL comparisons require equivalent numeric overflow, array and condition semantics.
 
 ### Preview T2 retirement
 
@@ -44,13 +44,13 @@ and mixed-call gates still apply.
   AUTO versus SBCL win criterion and include speed-3 and typed SBCL
   controls. Missing or inconclusive results keep the gate closed.
 
-The [first complete run](../bench/arithmetic/README.md#first-complete-automatic-promotion-comparison)
+The [first complete run](../../bench/arithmetic/README.md#first-complete-automatic-promotion-comparison)
 passes the default SBCL threshold for both kernels at every offset.
 Only NAMED at offset 16 passes both preview thresholds. Keep SPEC runnable.
-The [Core Ultra 7 255H run](../bench/arithmetic/README.md#automatic-promotion-on-the-core-ultra-7-255h)
+The [Core Ultra 7 255H run](../../bench/arithmetic/README.md#automatic-promotion-on-the-core-ultra-7-255h)
 passes seven of eight comparisons. ARITHMETIC at offset 16 remains
 inconclusive for both wall and CPU time.
-The [binding guard reuse run](../bench/arithmetic/README.md#automatic-promotion-after-binding-guard-reuse)
+The [binding guard reuse run](../../bench/arithmetic/README.md#automatic-promotion-after-binding-guard-reuse)
 passes NAMED at all four offsets and ARITHMETIC at offset 16. The other
 three arithmetic placements remain inconclusive. Keep each run intact
 when evaluating the gate.
@@ -88,11 +88,11 @@ sbcl --noinform --non-interactive --load bench/named.lisp \
   --eval "(disassemble 'eg2-chain)" --eval "(disassemble 'eg2-step)"
 ```
 
-SBCL 2.6.10-1.fc44 on Intel Core Ultra 7 255H, Linux x86-64. See [captured disassembly](../bench/sbcl-x86-64.txt). Five exploratory fresh processes after one million warmup iterations returned 16445585 at 50 million iterations. CPU ns/iteration were 0.944, 1.090, 1.076, 1.115, 1.069 (median 1.076). COMPILE-FILE of the semantic oracle intentionally exercises a mixed &OPTIONAL and &KEY lambda list, which SBCL flags with a style warning. First process also requested disassembly after timing. Unpinned, no frequency controls. This includes loop, linkage, an increment and mask. It is a typed single-result control, neither a universal target nor an isolated CALL latency. Keep a separate undeclared-result cohort.
+SBCL 2.6.10-1.fc44 on Intel Core Ultra 7 255H, Linux x86-64. See [captured disassembly](../../bench/sbcl-x86-64.txt). Five exploratory fresh processes after one million warmup iterations returned 16445585 at 50 million iterations. CPU ns/iteration were 0.944, 1.090, 1.076, 1.115, 1.069 (median 1.076). COMPILE-FILE of the semantic oracle intentionally exercises a mixed &OPTIONAL and &KEY lambda list, which SBCL flags with a style warning. First process also requested disassembly after timing. Unpinned, no frequency controls. This includes loop, linkage, an increment and mask. It is a typed single-result control, neither a universal target nor an isolated CALL latency. Keep a separate undeclared-result cohort.
 
 ## Progressive release matrix
 
-See the [Linux x86-64 baseline call matrix](../bench/calls/README.md) for synthetic measurements. Before the optimizer exists use T (template) and P (independently assembled probe) in TT, TP, PT, PP and alternating chains. Repeat with O (optimized) replacing P before enabling automatic promotion. Pin each function body independently. Disable inlining, constant folding across calls, tail elimination and promotion for comparisons. Confirm emitted call instructions and count selected edges in a separate validation build. Fail on missing edges. Then measure normal policy separately.
+See the [Linux x86-64 baseline call matrix](../../bench/calls/README.md) for synthetic measurements. Before the optimizer exists use T (template) and P (independently assembled probe) in TT, TP, PT, PP and alternating chains. Repeat with O (optimized) replacing P before enabling automatic promotion. Pin each function body independently. Disable inlining, constant folding across calls, tail elimination and promotion for comparisons. Confirm emitted call instructions and count selected edges in a separate validation build. Fail on missing edges. Then measure normal policy separately.
 
 * Cross direct lexical, named, captured closure, FUNCALL, APPLY, generic hit/miss, builtin and host callback with arities 0, 1, 3, 6, 7, 8, 20 and boundary errors. Include omitted versus explicit NIL, unknown and duplicate keys, argument side effects and rejected arity while collecting.
 * Cross 0, 1, 2, 3, 4, 8, 20 and boundary-count probes for maximum legal results with primary, discard, forwarding, bind, concatenation and preservation across allocation and unwinding. Poison unused homes. Check identity as well as equality. Validate limit rejection using internal probes.
@@ -108,7 +108,7 @@ Provisional budgets, open to revision with recorded data:
 1. Zero host dispatches, managed activation allocations, argument heap copies and dynamic record pushes per warmed ordinary fixed call without dynamic constructs. Zero body conversions. Inspect machine code as well as counters.
 2. With identical probe bodies compare mixed versus homogeneous edges for the same caller and callee work. Target upper confidence bound at most 1.05 for CPU time. Investigate intervals crossing the threshold, including code alignment and indirect prediction. Compare real TT/TO/OT/OO separately since bodies differ. Report absolute named-control cost versus SBCL separately. This control cannot establish a speculative win.
 3. Compare carry versus explicit status, three versus four register results, caller-saved spills versus an experimental preserved-register build, and heat enabled versus disabled. Change one variable per build. Include zero-cost leaf, live-across-call pressure, many-value and rare-transfer workloads. Reject faster variants that break map composition, ordinary unwind or debugger entry.
-4. Time reader, expansion, core lowering, emission, fixups, map validation, installation and first execution separately. Use 10,000 distinct 32-operation functions, large branchy forms, closures, cleanup-heavy code and a real macro-rich source load. See the [warm 32-operation corpus](../bench/templates/README.md) for the initial measurement. Start with a target of 1M core operations/s per core for warm template emission including fixups and maps, excluding RX installation. Report p50/p95/p99 per function, throughput, peak RSS, text and metadata bytes per operation, cold startup and full load. Compare against a simple spill-everything emitter and against SBCL end to end. Track compile plus execute at 1, 10 and 10,000 invocations.
+4. Time reader, expansion, core lowering, emission, fixups, map validation, installation and first execution separately. Use 10,000 distinct 32-operation functions, large branchy forms, closures, cleanup-heavy code and a real macro-rich source load. See the [warm 32-operation corpus](../../bench/templates/README.md) for the initial measurement. Start with a target of 1M core operations/s per core for warm template emission including fixups and maps, excluding RX installation. Report p50/p95/p99 per function, throughput, peak RSS, text and metadata bytes per operation, cold startup and full load. Compare against a simple spill-everything emitter and against SBCL end to end. Track compile plus execute at 1, 10 and 10,000 invocations.
 5. Preserve raw rows keyed by revision, workload, seed, caller, callee, sample and policy. Require correct answers before including timing. Use a dedicated machine for numerical gates and deterministic path assertions in ordinary CI.
 
 ## Live tiering acceptance
@@ -166,9 +166,9 @@ Cold rows append `cache=cold` and `resident_pages=0` to the usual
 columns. A failed check stops the run. Discard any partial output.
 The comparison rejects mixed cache modes and missing cold evidence.
 
-[Native FASL comparison](../bench/fasl/parity.md) includes paired samples, clock checks, and remaining gaps.
+[Native FASL comparison](../../bench/fasl/parity.md) includes paired samples, clock checks, and remaining gaps.
 
-[Reference samples](../bench/fasl/sbcl.csv) on Linux x86-64, CPU 0, SBCL 2.6.10-1.fc44, Intel Core Ultra 7 255H. Medians in milliseconds are calculated independently. These historical warm-cache controls predate the paired run.
+[Reference samples](../../bench/fasl/sbcl.csv) on Linux x86-64, CPU 0, SBCL 2.6.10-1.fc44, Intel Core Ultra 7 255H. Medians in milliseconds are calculated independently. These historical warm-cache controls predate the paired run.
 
 | Fixture | FASL bytes | LOAD | First call | Through first result |
 |---|---:|---:|---:|---:|

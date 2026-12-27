@@ -12,7 +12,7 @@ the code that users run.
 
 ## Evidence from EGCL
 
-The [prebuilt ASDF experiment](../bench/fasl/prebuilt.md) found that
+The [prebuilt ASDF experiment](../../bench/fasl/prebuilt.md) found that
 stack T2 changed only 179 of 5,700 objects. An experimental allocator
 with register assignment changed bodies accounting for 97% of recorded
 backedges in a separate hot image. That still produced no clear
@@ -26,8 +26,8 @@ also dominated those samples. These observations motivated a separate
 experiment. They do not assign a percentage of the entire build to
 fragment lookup.
 
-[Live analysis](../compiler/live.lisp) already orders half-open segments
-per SSA name. [Assignment](../compiler/assign.lisp) splits segments
+[Live analysis](../../compiler/live.lisp) already orders half-open segments
+per SSA name. [Assignment](../../compiler/assign.lisp) splits segments
 around barriers. Originally FRAGMENT-AT restarted a list traversal even
 when the previous call already found the right fragment. A name with F pieces
 and Q queries can require O(F × Q) tests. Queries come from multiple
@@ -37,7 +37,7 @@ can visit an earlier point when following a backedge.
 
 ### Lookup replay
 
-The [probe](../bench/fragment-lookups.lisp) intercepts successful
+The [probe](../../bench/fragment-lookups.lisp) intercepts successful
 FRAGMENT-AT calls in BUILD-ASSIGNED-MACHINE, through verification and
 before emission. It checks ordering, compares the binary result with
 the original fragment by EQ, and tries a cached fragment and its right
@@ -59,7 +59,7 @@ The synthetic chain keeps an argument alive across calls. Quadrupling
 128 calls to 512 increases linear work 15.6×. The hybrid inspects 106×
 fewer candidates at 512 calls, but only 1.8× fewer on the small kernels.
 This is a count reduction, not a timing prediction. The AArch64 allocation
-model produced the same chain counts. See [both targets](../bench/fragment-lookups.csv).
+model produced the same chain counts. See [both targets](../../bench/fragment-lookups.csv).
 All runs were SBCL-hosted on Linux x86-64. No target instructions were run.
 
 Reproduce from the repository root with SBCL. The measured compiler
@@ -139,7 +139,7 @@ compilation latency on these inputs only.
 The production lookup passed `tests/asdf/ssa.py --assign` over all
 7,261 definitions of the profiled loop-worker image in 198.54 seconds
 (766 wide frames, 243,050 register fragments and 19,931,120 verified
-object bytes). In the separate [prebuild experiment](../bench/fasl/prebuilt.md),
+object bytes). In the separate [prebuild experiment](../../bench/fasl/prebuilt.md),
 building the 7,250-definition ASDF executable with T2 took 191.58
 seconds versus 17.30 for T1 after bootstrap. The loop-worker fixtures
 are absent from those two executables.
@@ -151,7 +151,7 @@ Values that live in a register between calls are stored back to that
 home on CFG edges, so a loop used to store each loop-carried value on
 every iteration even when the slot already held it.
 
-[Assignment](../compiler/assign.lisp) now tracks *home facts*: the one
+[Assignment](../../compiler/assign.lisp) now tracks *home facts*: the one
 SSA name whose value each frame location holds. Facts cross an edge by
 renaming each argument to its parameter. Entries are the meet over
 predecessors, computed by optimistic forward iteration. OSR headers
@@ -270,7 +270,7 @@ direct displacement.
 
 If the innermost loop containing the store also has an operation that
 clobbers every register, `demote-barrier-loop-stores` selects the
-template store. This applies to the [SORT merge loop](../bench/sort/README.md),
+template store. This applies to the [SORT merge loop](../../bench/sort/README.md),
 where the predicate call clobbers all registers. Keeping extra values
 in registers until that call can add spills and reloads on every trip.
 
@@ -284,9 +284,9 @@ edge identity. Include definitions and implicit uses separately. Keep an
 independent lookup for verifier queries and OSR. Measure extra allocation
 because the existing live-use record lacks an operand ordinal.
 
-**Generated code, eg2-0qai.** [Selection](../compiler/select.lisp)
+**Generated code, eg2-0qai.** [Selection](../../compiler/select.lisp)
 defaults many operations to templates with an all-register clobber.
-[Splitting](../compiler/assign.lisp) reserves their input through output
+[Splitting](../../compiler/assign.lisp) reserves their input through output
 window. Even an ideal spill heuristic must respect that constraint.
 Count dynamic spills, reloads, fixed shuffles and edge copies separately.
 Identify the hottest avoidable barrier and expose its actual reads,

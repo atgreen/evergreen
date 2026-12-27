@@ -28,7 +28,7 @@ Exception. It is built with AI assistance, and comes with no warranty.
 > [Authorship & governance](#authorship--governance).
 
 [Getting EGCL](#getting-egcl) · [Using EGCL](#using-egcl) ·
-[Manual](docs/manual.md) · [Changelog](CHANGELOG.md) · [Report a bug](https://github.com/atgreen/evergreen/issues)
+[Manual](docs/user/manual.md) · [Changelog](CHANGELOG.md) · [Report a bug](https://github.com/atgreen/evergreen/issues)
 
 The `main` branch develops EGCL 0.3.0. The previous implementation is on
 [`legacy`](https://github.com/atgreen/evergreen/tree/legacy), and its last
@@ -83,9 +83,9 @@ With no arguments, `egcl` runs the REPL. It loads `/etc/egclrc` and then
 
 `--load` and `--eval` run in order in one session, skip the init files
 and then exit. An unhandled error prints its message and exits with
-status `1`. See [Running EGCL](docs/manual.md#running-egcl) for details.
+status `1`. See [Running EGCL](docs/user/manual.md#running-egcl) for details.
 The other options in `egcl --help` are for compiler development. The
-[compiler preview](docs/preview.md) describes them.
+[compiler preview](docs/developer/preview.md) describes them.
 
 ```lisp
 CL-USER> (defun bump (x) (+ x 1))
@@ -113,7 +113,7 @@ source, SBCL or EGCL installation:
 Declare files and directory trees in your ASDF system with
 [egcl-embed-asdf](lib/egcl-embed/README.md). You can also call
 `egcl-ext:embed-file` and `egcl-ffi:embed-foreign-library` directly. See
-[Delivering programs](docs/manual.md#delivering-programs).
+[Delivering programs](docs/user/manual.md#delivering-programs).
 
 ### Inspect a running process on Linux
 
@@ -141,13 +141,13 @@ egclctl 12345 --rates 1
 
 Any process running as that user can request a report while diagnostics
 are enabled. See `man egclctl` or the
-[runtime tools guide](docs/runtime-tools.md#read-a-live-support-report)
+[runtime tools guide](docs/user/runtime-tools.md#read-a-live-support-report)
 for JSON reports, live counters and flight recordings.
 
 ## Beyond ANSI
 
-The [manual](docs/manual.md) shows how to use the extensions, and
-[ANSI conformance](docs/ansi.md) lists the known gaps. These packages are
+The [manual](docs/user/manual.md) shows how to use the extensions, and
+[ANSI conformance](docs/user/ansi.md) lists the known gaps. These packages are
 built in:
 
 - `EGCL-EXT`: saving images and executables, embedded files; the
@@ -160,16 +160,16 @@ built in:
 - `EGCL-CONCURRENCY`: mailboxes, queues, gates and semaphores, like
   `SB-CONCURRENCY`.
 - `EGCL-FIBER`: fibers and scheduler groups.
-- `EGCL-PROFILE`: a [statistical profiler](docs/runtime-tools.md#sample-lisp-call-stacks)
+- `EGCL-PROFILE`: a [statistical profiler](docs/user/runtime-tools.md#sample-lisp-call-stacks)
   with flat and graph reports and Speedscope output. Lisp functions
-  also show up in [Linux perf](docs/runtime-tools.md#linux-perf).
+  also show up in [Linux perf](docs/user/runtime-tools.md#linux-perf).
 - `EGCL-MOP`: the metaobject protocol, as closer-mop expects it.
 - `EGCL-GRAY-STREAMS`: Gray streams.
-- `EGCL-FFI`: [calls into C](docs/ffi.md), foreign memory and shared
-  libraries. A pinned CFFI fork loads on it. Callbacks are not
-  supported yet.
-- `EGCL-SOCKETS`: [TCP, UDP and name lookup](docs/sockets.md).
-- `EGCL-TERMINAL`: [raw mode, keys and window size](docs/terminal.md).
+- `EGCL-FFI`: [calls into C](docs/user/ffi.md), foreign memory and shared
+  libraries. A pinned CFFI fork loads on it. Foreign callbacks are
+  supported on Linux and Windows x86-64 and Linux s390x.
+- `EGCL-SOCKETS`: [TCP, UDP and name lookup](docs/user/sockets.md).
+- `EGCL-TERMINAL`: [raw mode, keys and window size](docs/user/terminal.md).
 - `EGCL-POSIX`, `EGCL-CLTL2`, `EGCL-MACROEXPAND-ALL`: system calls,
   CLtL2 environments and code walking for library ports.
 - ASDF 3.3.7 and UIOP. Many libraries install with
@@ -179,7 +179,7 @@ built in:
 **Timber** is the default collector. It is generational and pauses Lisp
 while it works. **Grove** (`EGCL_GC=grove`) is an experimental collector
 that marks older objects on a background thread. Both move objects and
-read the same images and FASLs. See [Timber and Grove](docs/concurrent-gc.md).
+read the same images and FASLs. See [Timber and Grove](docs/developer/concurrent-gc.md).
 
 The Ironclad port uses EGCL-EXT block operations for AES, GHASH, SHA-2
 and Keccak. Its AES uses secret-dependent table lookups. Do not use it
@@ -196,7 +196,7 @@ and ppc64le have their own backends. The cross-builds use QEMU. Native
 Linux tests cover FFI calls, sockets, saved images and thread interrupts,
 including kernels with 64 KiB pages on Arm and Power. AArch64 and ppc64le
 have T1 only. Foreign callbacks need x86-64 or s390x. See the
-[target guide](docs/targets.md).
+[target guide](docs/developer/targets.md).
 
 ## Building
 
@@ -216,7 +216,7 @@ version in [Cargo.toml](Cargo.toml) gives both `egcl --version` and
 `(lisp-implementation-version)`.
 
 The compiler is in `compiler/`, the Lisp library in `lisp/` and the
-runtime in `runtime/`. [Bootstrap](docs/bootstrap.md) explains how EGCL
+runtime in `runtime/`. [Bootstrap](docs/developer/bootstrap.md) explains how EGCL
 compiles and rebuilds itself without SBCL.
 
 ## Testing
@@ -227,7 +227,7 @@ compiles and rebuilds itself without SBCL.
 `test-selfhost`. `tests/selfhost/rebuild.sh` checks that EGCL rebuilds
 its T1 compiler byte for byte.
 
-Run the [ANSI test suite](docs/ansi.md#how-conformance-is-checked) from
+Run the [ANSI test suite](docs/user/ansi.md#how-conformance-is-checked) from
 a local checkout with `make test-ansi`.
 
 When you report a bug, include the version, OS, architecture, build
@@ -235,16 +235,14 @@ command and a small Lisp program with the expected and actual results.
 
 ## Documentation
 
-| Start here | What it covers |
-| --- | --- |
-| [EGCL manual](docs/manual.md) | Running, developing, tuning and delivering programs |
-| [ANSI conformance](docs/ansi.md) | Implementation choices, known gaps and extensions |
-| [Compiler preview](docs/preview.md) | Compiler modes, examples and current limits |
-| [Runtime tools](docs/runtime-tools.md) | Diagnostics, profiling, embedded files and bridges |
-| [Compiler tiers](docs/tiering.md) and [register allocation](docs/register-allocation.md) | Promotion, inlining, deoptimization and on-stack replacement |
-| [Object representation](docs/representation.md) and [Lisp ABI](docs/abi.md) | Tags, native calls and multiple values |
-| [Runtime design](docs/concurrency.md) and [FASLs](docs/fasl.md) | Moving GC, threads, fibers and native files |
-| [Conditions](docs/conditions.md), [compiler diagnostics](docs/diagnostics.md) and [tooling](docs/tooling.md) | Error handling, compiler warnings, debugging and native listings |
+| Audience | Start here | Covers |
+| --- | --- | --- |
+| End users | [End-user documentation](docs/user/README.md) | Installing and using EGCL, writing programs, supported behavior, and runtime facilities |
+| EGCL developers | [Developer documentation](docs/developer/README.md) | Compiler and runtime internals, implementation contracts, and validation |
+
+The [documentation index](docs/README.md) explains how the sections are
+organized. Application programmers should use the end-user section; compiler
+and runtime contributors should use the developer section.
 
 ## Authorship & governance
 

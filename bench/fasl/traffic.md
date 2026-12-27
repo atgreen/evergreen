@@ -99,7 +99,7 @@ run after the change.
 The [EGCL pairs](hash-readers.csv) measure the same 1,048,576 lookups
 per batch. In a [separate comparison](hash-readers-sbcl.csv) optimized
 SBCL 2.6.10-1.fc44 took 5.74 and 6.22 ms versus EGCL at 33.75 and
-35.89 ms. The [generated reader guard](../../docs/tiering.md#guarded-structure-reads-in-linked-x86-64-t2-eg2-hv72)
+35.89 ms. The [generated reader guard](../../docs/developer/tiering.md#guarded-structure-reads-in-linked-x86-64-t2-eg2-hv72)
 still uses the call site's normal register assignment and argument
 moves. A small four-pair Babel check gave mixed results, with paired
 median ratios of 0.962 cold and 1.036 cached. Both builds passed the

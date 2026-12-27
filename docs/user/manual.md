@@ -23,7 +23,7 @@ egcl --version
 ```
 
 `egcl --help` lists every option. The others are for compiler
-development. They are described in the [compiler preview](preview.md).
+development. They are described in the [compiler preview](../developer/preview.md).
 
 ### The REPL
 
@@ -151,7 +151,7 @@ CL-USER> (alexandria:iota 3)
 
 Many libraries need small ports for EGCL. The pinned ports that the
 tests use are listed in `tests/asdf/ports/ocicl.csv`. See
-[ASDF compatibility](../tests/asdf/README.md) for how to install them.
+[ASDF compatibility](../../tests/asdf/README.md) for how to install them.
 
 ### Compiling files
 
@@ -493,7 +493,7 @@ CL-USER> (egcl-ext:explain-optimization 'bump)
 | `:BASELINE-INSTALLED` | Calls still run T1 code. |
 | `:ENTRY-COUNTER-DISABLED` | This build does not count calls. |
 
-`egcl-ext:function-invoke-count` returns the T1 call count. The [tiering guide](tiering.md) describes the rules in detail.
+`egcl-ext:function-invoke-count` returns the T1 call count. The [tiering guide](../developer/tiering.md) describes the rules in detail.
 
 ### Reading the machine code
 
@@ -607,7 +607,7 @@ server thread that answers one line in upper case:
 
 Port 0 asks the system for a free port. A character stream uses UTF-8.
 Call `finish-output` to send buffered output. The
-[sockets reference](sockets.md) lists the options, timeouts and error kinds.
+[sockets guide](sockets.md) shows TCP and UDP usage and explains timeouts and errors.
 
 ### Processes
 
@@ -679,11 +679,12 @@ and the arguments:
 
 EGCL checks accesses to memory from `foreign-alloc`. A use after free
 signals `EGCL-FFI:FFI-ERROR`. It cannot check memory that C allocated.
-On Linux x86-64, `egcl-ffi:make-callback` gives C a pointer to a Lisp
-function. An error in the callback gives C a zero result; the foreign
-call then signals `EGCL-FFI:FFI-ERROR`. A pinned CFFI fork loads on
-EGCL, and `cffi:defcallback` works. See the [foreign interface](ffi.md)
-for structures by value and the CFFI status.
+On Linux and Windows x86-64 and Linux s390x,
+`egcl-ffi:make-callback` gives C a pointer to a Lisp function. If the callback
+fails during a foreign call, EGCL reports `EGCL-FFI:FFI-ERROR` after C returns.
+A pinned CFFI fork loads on EGCL, but its full test suite has not yet completed.
+See the [foreign function guide](ffi.md) for target support and lifetime rules,
+and the [developer FFI notes](../developer/ffi.md) for CFFI validation status.
 
 ## Delivering programs
 
@@ -736,7 +737,7 @@ before you save. Threads do not survive the save.
 ### Carrying files
 
 Add `"egcl-embed-asdf"` to your system's `:defsystem-depends-on` to
-declare assets alongside Lisp sources. The [extension guide](../lib/egcl-embed/README.md)
+declare assets alongside Lisp sources. The [extension guide](../../lib/egcl-embed/README.md)
 shows how to use `:embedded-file` and how to select parts of an
 `:embedded-tree` with `:only`. Load the system before saving the application.
 
@@ -763,5 +764,5 @@ carries shared libraries the same way. See
 ### Packages for Linux distributions
 
 `make packages` builds a `.deb` for Ubuntu and a source RPM for Fedora.
-The [packaging guide](../packaging/linux/README.md) lists what it needs
+The [packaging guide](../../packaging/linux/README.md) lists what it needs
 and how to check the result.

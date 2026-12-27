@@ -167,7 +167,7 @@ and reports an ordinary-collection p99 without them. Snapshot time is
 cumulative across slices. The combined `remark_sweep_us` includes verification when enabled. The separate
 `sweep_us` excludes `reindex_us` and includes destruction of dead storage.
 
-The [pressure probe](../bench/g1.py) rotates 8,000 self-referencing vectors
+The [pressure probe](../../bench/g1.py) rotates 8,000 self-referencing vectors
 through 1,024 live slots, checks the final cycle and payload, and requires
 actual evacuation. It uses GNU time for process peak RSS, runs verification
 once, then alternates the collectors and reports medians of four runs.

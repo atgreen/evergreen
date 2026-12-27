@@ -215,7 +215,7 @@ because host load varies.
 ## Repeated reads of movable symbols
 
 At 0d2456f4 both x86-64 tiers check the [active control
-chain](../../docs/abi.md#reading-special-variables-on-linux-x86-64)
+chain](../../docs/developer/abi.md#reading-special-variables-on-linux-x86-64)
 before building the argument buffer for `%READ-CELL`. The extra 512
 bytes per chain hold 32 symbol and value pairs. A global hit still
 reads the symbol's atomic word. A local hit selects the current

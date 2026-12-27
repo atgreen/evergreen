@@ -94,7 +94,7 @@ x86-64 release images with a 304-byte frame. The 3 KB goal remains open.
 
 This comparison measures eg2-xl8b and eg2-zyrl together after the
 rebase. Both builds include the [vector store selection and colored
-spill slots](../../docs/register-allocation.md) from #1611 and #1613.
+spill slots](../../docs/developer/register-allocation.md) from #1611 and #1613.
 
 With both runs active, no key, a fixnum winner and SATB logging
 inactive, both builds execute seven frame stores and sixteen loads

@@ -135,12 +135,12 @@ isolated release builds. The 51 Babel and dependency files shrank
 from 11,460,239 to 11,446,869 bytes. Native text remained 5,328,968
 bytes. Run loader_pair.py --babel on CPU 3 with the pinned ports,
 fresh processes, unchanged timestamps and both UTF-8 conversions.
-[21 pairs](../bench/fasl/babel-fop-pairs.csv) gave cached medians
+[21 pairs](../../bench/fasl/babel-fop-pairs.csv) gave cached medians
 of 286.78 and 289.16 ms. The paired median ratio was 1.0104 with
 a bootstrap 95% interval of 0.9999–1.0178. Through first use the
 ratio was 1.0105 (0.9994–1.0182). This establishes no speedup.
 
-In a [separate CPU 3 run](../bench/fasl/babel-fop-cpu3.csv) using
+In a [separate CPU 3 run](../../bench/fasl/babel-fop-cpu3.csv) using
 babel.py, cached medians were 277.85 ms for EGCL and 152.67 ms for
 SBCL. Single clean requests including dependencies took 7.34 and
 1.48 seconds. These runs exclude the separate T1 label index changes.
@@ -418,11 +418,11 @@ compiler fingerprint.
 On Linux x86-64 this reduced Babel's cache from 11,446,869 to
 11,211,668 bytes relative to e532052. CPU 3 release runs with
 loader_pair.py --babel on the pinned ports gave 291.83 to 289.54 ms
-in [21 pairs](../bench/fasl/babel-table16-pairs.csv) and 287.44 to
-285.27 ms in [21 more](../bench/fasl/babel-table16-repeat.csv).
+in [21 pairs](../../bench/fasl/babel-table16-pairs.csv) and 287.44 to
+285.27 ms in [21 more](../../bench/fasl/babel-table16-repeat.csv).
 The paired median ratios and bootstrap 95% intervals were 0.9922
 (0.9884–0.9993) and 0.9889 (0.9807–0.9998). Through first use the
-ratios were 0.9925 and 0.9894. A [separate comparison](../bench/fasl/babel-table16-cpu3.csv)
+ratios were 0.9925 and 0.9894. A [separate comparison](../../bench/fasl/babel-table16-cpu3.csv)
 gave cached medians of 280.91 ms for EGCL and 153.49 ms for SBCL,
 with single clean requests of 7.29 and 1.53 seconds. These runs
 exclude the separate T1 label index experiment.
@@ -530,7 +530,7 @@ with the current named slot. A different definition uses the ordinary
 call path with its full multiple-value protocol. A stale or missing
 provider at installation permanently takes the ordinary path for that
 consumer. NOTINLINE and unsupported bodies emit ordinary calls.
-[Fresh-process tests](../tests/asdf/native-fasl.py) exercise both paths,
+[Fresh-process tests](../../tests/asdf/native-fasl.py) exercise both paths,
 a replaced provider, source removal, ordered effects, moving GC,
 registry lookup and SSA recovery and OSR fixtures.
 
@@ -557,7 +557,7 @@ the destination registry and compares the results with the saved Core.
 Equal descriptors use the saved native text. If the IDs differ, T1 emits
 that body again from relocated Core and retains the corrected Core for T2.
 No source reading or macro expansion is needed. The
-[resident regression](../tests/asdf/structures.py) loads two independently
+[resident regression](../../tests/asdf/structures.py) loads two independently
 compiled libraries in both orders with their sources removed.
 
 A resident `:include` records the parent's slot signature in the layout
@@ -574,7 +574,7 @@ before emission and needs no fallback.
 
 ### Structure interfaces
 
-The [bootstrap metadata codec](../compiler/bootstrap/metadata.lisp) writes
+The [bootstrap metadata codec](../../compiler/bootstrap/metadata.lisp) writes
 a structure section independently of native text. The outer FASL must
 supply integrity, ABI checks and package dependencies. The bootstrap
 test uses trusted sections in a fresh target world. The preview CLI
