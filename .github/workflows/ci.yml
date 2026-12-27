@@ -160,7 +160,6 @@ jobs:
           uname -m
           sbcl --version
           rustc --version
-          rustup target add aarch64-unknown-linux-musl
           cargo fetch --locked
 
       # templates and selfhost are x86-64 only and compile to nothing here.

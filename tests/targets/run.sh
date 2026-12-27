@@ -136,7 +136,14 @@ if (( ! ${#direct[@]} )); then
     }
     for unit in "$out"/unit*.s; do check_unit "$unit"; done
 fi
+# A direct run on Linux AArch64 can link against the same libc as the
+# installed runtime. Keep the standalone static binary for SSH and QEMU.
 target=aarch64-unknown-linux-musl
+link_options=(-C linker=rust-lld)
+if (( ${#direct[@]} )) && [[ $host == aarch64-unknown-linux-gnu && -z ${EGCL_ARM_SSH:-} ]]; then
+    target=$host
+    link_options=()
+fi
 cargo build --offline --locked --release --lib --target "$target" --target-dir "$out/target"
 runtime_rlib="$out/target/$target/release/libegcl_runtime.rlib"
 if [[ ! -f $runtime_rlib ]]; then
@@ -144,7 +151,7 @@ if [[ ! -f $runtime_rlib ]]; then
         -name 'libegcl_runtime-*.rlib' -print -quit)
 fi
 [[ -n $runtime_rlib && -f $runtime_rlib ]]
-rustc --edition 2024 --target "$target" -O -C linker=rust-lld \
+rustc --edition 2024 --target "$target" -O "${link_options[@]}" \
     -L dependency="$out/target/$target/release/deps" --extern egcl_runtime="$runtime_rlib" moving.rs -o "$out/moving"
 # SSH uses stdin for the archive. Local and emulated runs can pipe a fixture.
 if [[ -z ${EGCL_ARM_SSH:-} ]]; then
