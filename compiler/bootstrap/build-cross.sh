@@ -40,8 +40,7 @@ case "$target" in
     aarch64|android)
         loader=ld-linux-aarch64.so.1
         template=(template-arm64)
-        # AArch64 has T1 only, so the image carries no optimizing tier.
-        resident=(select regalloc live assign)
+        resident=(select select-aarch64 regalloc live assign assigned-aarch64)
         ;;
     ppc64le)
         loader=ld64.so.2
