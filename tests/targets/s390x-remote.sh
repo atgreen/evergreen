@@ -63,6 +63,7 @@ for attempt in 1 2; do
         --script "$work/unit.lisp" MAIN "$tier" </dev/null >"$work/answer"
     # Keep a partial upload from being replayed.
     remote "cat >$dir/replay/$key.part && mv $dir/replay/$key.part $dir/replay/$key.bin" <"$work/answer"
-    # Each answer is about 33 MB. Keep the newest four.
-    remote "cd $dir/replay && ls -t ./*.bin | tail -n +5 | xargs -r rm -f"
+    # Each answer is about 33 MB. Keep two: one default build and one
+    # release build. The saved request has served its purpose.
+    remote "cd $dir/replay && rm -f request* && ls -t ./*.bin | tail -n +3 | xargs -r rm -f"
 done

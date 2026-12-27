@@ -32,6 +32,11 @@
 - Hot REPL, FASL and library code moves to T2 automatically on s390x,
   including a loop that is already running. T2 specializes array reads
   on the array type it has seen.
+- Declared double-float vector loops on s390x keep sums and products
+  unboxed: a 4,097-element dot product allocates 16 bytes instead of
+  about 262,000. Other float arithmetic is about 2.6 times faster.
+- Type errors from `CHAR-CODE` and `CODE-CHAR` on s390x name the
+  offending value.
 
 ### ppc64le Linux
 

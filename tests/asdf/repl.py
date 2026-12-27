@@ -169,6 +169,10 @@ with tempfile.TemporaryDirectory() as directory:
     def run(forms, *, quiet=True, warnings=()):
         if quiet:
             forms = "(progn (setf *compile-verbose* nil) (values))\n" + forms
+        if os.uname().machine == "s390x":
+            # Checks that emit a body themselves name the x86-64 emitters.
+            forms = re.sub(r"egcl\.xc::emit-(selected-stack|assigned)(-x64)?(?=[ )])",
+                           r"egcl.xc::emit-\1-s390x", forms)
         p = subprocess.run([binary], cwd=work, env=env, text=True, input=forms,
                            capture_output=True, timeout=90)
         assert p.returncode == 0 and diagnostics(p.stderr) == list(warnings), p
@@ -1405,7 +1409,7 @@ egcl-ext:*loop-final-index*
 
     # Exercise rejoining, carrier identity, protecting a shared cell across yields,
     # returning failures after draining the group, and explicit bindings.
-    checked_fp = os.uname().machine == "x86_64" or (os.uname().sysname, os.uname().machine) == ("Linux", "aarch64")
+    checked_fp = os.uname().machine == "x86_64" or (os.uname().sysname, os.uname().machine) in (("Linux", "aarch64"), ("Linux", "s390x"))
     if checked_fp:
         assert run("""
 (defun fp-add (x y) (+ x y))
