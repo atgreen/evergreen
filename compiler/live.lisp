@@ -679,7 +679,7 @@
             (setf (machine-op-fixnum-mask op) 1))
           ;; A real comparison needs the returning numeric helper unless
           ;; both original operands are proven fixnums on every path.
-          (when (and (eq (machine-function-target machine) :x64)
+          (when (and (member (machine-function-target machine) '(:x64 :s390x))
                      (eq (machine-op-opcode op) :template)
                      (eq (instruction-op (machine-op-source op)) :branch-real-ge)
                      (zerop (machine-op-fixnum-mask op))
@@ -698,7 +698,7 @@
           ;; Otherwise compare fixnums inline and reach the noncollecting
           ;; numeric helper from a cold stub that saves live registers,
           ;; as GENERIC-ARITHMETIC does, instead of clobbering everything.
-          (when (and (eq (machine-function-target machine) :x64)
+          (when (and (member (machine-function-target machine) '(:x64 :s390x))
                      (eq (machine-op-opcode op) :template)
                      (eq (instruction-op (machine-op-source op)) :branch-real-ge)
                      (member :all (machine-op-clobbers op))
@@ -707,9 +707,10 @@
                      (fourth (instruction-args (machine-op-source op)))
                      ;; The stack-only SSA preview has no assigned emitter
                      ;; or cold stub. Keep the template's full clobber set.
-                     (fboundp 'x64-entry-test-id)
-                     (not (eql (instruction-id (machine-op-source op))
-                               (x64-entry-test-id (cfg-core (machine-function-cfg machine))))))
+                     (or (eq (machine-function-target machine) :s390x)
+                         (and (fboundp 'x64-entry-test-id)
+                              (not (eql (instruction-id (machine-op-source op))
+                                        (x64-entry-test-id (cfg-core (machine-function-cfg machine))))))))
             (setf (machine-op-clobbers op) '(:slow-arithmetic :flags)
                   (machine-op-fixnum-mask op)
                   (loop for arg in (machine-op-inputs op) for bit from 0
@@ -961,7 +962,7 @@
                             thereis (or (plusp (machine-op-fixnum-mask op))
                                         (checked-index-p op)
                                         (signed-loop-comparison-p op)
-                                        (and (eq (machine-function-target machine) :x64)
+                                        (and (member (machine-function-target machine) '(:x64 :s390x))
                                              (eq (instruction-op (machine-op-source op)) :branch-real-ge))
                                         (member (machine-op-opcode op) '(:guard-add :guard-sub :guard-product :generic-arithmetic)))))
     (when (discharge-fixnum-guards machine helper)

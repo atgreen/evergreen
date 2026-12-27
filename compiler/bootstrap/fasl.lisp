@@ -738,7 +738,7 @@
                                 (specialize-field-calls original readers observations))
                            original)
                        observations indirect imports readers))))
-        (let* ((*prefer-ties* (eq egcl.abi::*machine-target* :x64))
+        (let* ((*prefer-ties* (member egcl.abi::*machine-target* '(:x64 :s390x)))
                (guess (symbol-value '*speculate-unsampled*))
                ;; Profile rows name sites of the original Core. A lowered or
                ;; inlined body can neither match them as evidence nor resume
@@ -823,7 +823,7 @@
                                 core)
                             (and (or word-site (eq core original)) observations)))))
             (coerce (cond ((eq egcl.abi::*target-architecture* :s390x)
-                           (funcall 'emit-assigned-s390x machine))
+                           (funcall 'emit-assigned-s390x machine :helper-backoff t))
                           ((or imports readers indirect)
                            (funcall 'emit-reader-t2 machine (or imports #()) readers
                                     (and (eq core original) indirect) nil retry))

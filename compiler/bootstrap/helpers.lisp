@@ -370,6 +370,30 @@
            (return call)))))))
 
 #+egcl
+(defun sampled-arithmetic-site (read next after)
+  "The arithmetic site to sample at three consecutive operations, or NIL."
+  (cond
+    ;; Sample a literal scale at the multiply, where T1
+    ;; sees both operands. SSA rechecks the reaching
+    ;; definition before selecting an immediate.
+    ((or (and (eq (second read) :constant)
+              (member (second next) '(:rational-product :integer-product))
+              (eql (third read) (fifth next))
+              (typep (fourth read) '(signed-byte 32)))
+         (and (member (second read) '(:svref :aref))
+              (member (second next) '(:add :sub))
+              (member (third read) (cdddr next))))
+     (first next))
+    ;; INCF and DECF can save the delta in a temporary
+    ;; before reading the place. Follow that single copy.
+    ((and (member (second read) '(:svref :aref))
+          (eq (second next) :copy)
+          (eql (third read) (fourth next))
+          (member (second after) '(:add :sub))
+          (or (eql (third next) (fourth after))
+              (eql (third next) (fifth after))))
+     (first after))))
+
 (defun helper-profile-mode (core name filep)
   ;; Files can be loaded by a worker-enabled session even when built
   ;; without one. In a live session only the worker consumes samples.
@@ -395,12 +419,14 @@
                                         (not (member index (core-function-notinline core)))))
                             collect (first op))))
         (when sites (return-from helper-profile-mode sites))))
-    ;; s390x T2 specializes array reads by layout and nothing else yet.
-    ;; Sample the reads of bodies with a loop. Other bodies count entries.
+    ;; s390x samples array layouts and the arithmetic x86-64 samples in
+    ;; bodies with a loop. Other bodies count entries.
     (when (eq egcl.abi::*machine-target* :s390x)
       (let ((sites (and (or filep *sample-helper-operands*)
                         (find :jump ops :key #'second)
-                        (loop for op in ops when (eq (second op) :aref) collect (first op)))))
+                        (loop for (read next after) on ops
+                              when (eq (second read) :aref) collect (first read)
+                              when (sampled-arithmetic-site read next after) collect it))))
         (when sites (return-from helper-profile-mode sites))))
     ;; Select a single binding or operand profile for short helpers.
     (when (and name (eq egcl.abi::*machine-target* :x64)
@@ -444,26 +470,7 @@
                                      (and (eq (second read) :invoke) (null (nthcdr 5 read))))
                                  (not (member (first read) (core-function-notinline core)))))
                      collect (first read)
-                   ;; Sample a literal scale at the multiply, where T1
-                   ;; sees both operands. SSA rechecks the reaching
-                   ;; definition before selecting an immediate.
-                   when (or (and (eq (second read) :constant)
-                                 (member (second next) '(:rational-product :integer-product))
-                                 (eql (third read) (fifth next))
-                                 (typep (fourth read) '(signed-byte 32)))
-                            (and (member (second read) '(:svref :aref))
-                                 (member (second next) '(:add :sub))
-                                 (member (third read) (cdddr next))))
-                     collect (first next)
-                   ;; INCF and DECF can save the delta in a temporary
-                   ;; before reading the place. Follow that single copy.
-                   when (and (member (second read) '(:svref :aref))
-                             (eq (second next) :copy)
-                             (eql (third read) (fourth next))
-                             (member (second after) '(:add :sub))
-                             (or (eql (third next) (fourth after))
-                                 (eql (third next) (fifth after))))
-                     collect (first after)))
+                   when (sampled-arithmetic-site read next after) collect it))
         :heat)))
 
 #+egcl

@@ -1416,6 +1416,8 @@
         (bad-list (gensym)) (exhausted (gensym)) (landings nil)
         ;; (LOOP-LABEL . PAST-CHECKPOINT) for each live OSR header.
         (fast-headers nil)
+        ;; Branch ID to the target of its folded jump, and jump ID to :GONE.
+        (inverted (make-hash-table))
         (seen (make-hash-table))
         (args (vector +s390x-args-0+ +s390x-args-1+ +s390x-args-2+
                       +s390x-args-3+ +s390x-args-4+ +s390x-args-5+)))
@@ -1548,6 +1550,18 @@
             (s390-aghi c +s390-sp+ 160)
             (mark-label c done))))
       (when shuffle (funcall shuffle :entry nil c #'load-home #'store-home))
+      ;; In assigned code, BRANCH L1; JUMP L2; L1: is one inverted branch
+      ;; to L2. Only T1 bodies are resumed, so the jump may vanish. No
+      ;; move may depend on which of the three edges was taken.
+      (when shuffle
+        (loop for (test jump label) on operations
+              when (and label (member (second test) '(:branch-eq :branch-nil))
+                        (eq (second jump) :jump) (eq (second label) :label)
+                        (eq (car (last test)) (third label))
+                        (not (member (third label) landings))
+                        (funcall shuffle :unmoved (list (first test) (first jump) (first label)) c nil nil))
+                do (setf (gethash (first test) inverted) (third jump)
+                         (gethash (first jump) inverted) :gone)))
       (loop for (id op . operands) in operations
             for contract = (core-contract op)
             for replacement = (and selected (gethash id selected))
@@ -1564,17 +1578,22 @@
         (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
         (case (cond (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
           (:leaf
-           (if (member op '(:add :sub))
-               (funcall shuffle :numeric id c #'load-home #'store-home (list op bad-number transfer))
+           (if (member op '(:add :sub :rational-product :logand :logior :logxor :ash-right))
+               (funcall shuffle :numeric id c #'load-home #'store-home
+                        (list op bad-number transfer
+                              (numeric-error-label c (fourth operands)
+                                                   (if (member op '(:add :sub :rational-product))
+                                                       +exec-number-error+ +exec-type-error+))))
                (funcall shuffle :leaf id c #'load-home #'store-home
-                        (list op operands bad-list bad-arity bad-number))))
+                        (list op operands bad-list bad-arity bad-number (gethash id inverted)))))
           (:inline-keep (assert shuffle))
           (:inline-guard
            (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
           (:selected
            ;; Instruction selection proved these operations need no
            ;; guard. The encoder reads and writes the same homes.
-           (assert (and (not *profile-t1*) (member op '(:add :sub :logand :aref :copy :constant))))
+           (assert (and (not *profile-t1*) (member op '(:add :sub :rational-product :logand :logior :logxor :aref :svref
+                                                          :copy :constant))))
            (funcall encoder replacement c #'load-home #'store-home))
           (:label
            (destructuring-bind (name) operands
@@ -1591,7 +1610,7 @@
                  (when fast
                    (s390-ri c #xa71 9 #x3fff)             ; TMLL R9,X'3FFF'
                    (s390-branch c 7 fast))))
-             (s390-branch c 15 name)))
+             (unless (gethash id inverted) (s390-branch c 15 name))))
           (:constant
            (destructuring-bind (dst number) operands
              (check-type number (signed-byte 63))
@@ -1667,12 +1686,14 @@
                (load-home 2 a)
                (load-home 3 b)
                (s390-rre c #xb920 2 3))                   ; CGR
-             (decision 8 target id)))
+             (let ((past (gethash id inverted)))
+               (if past (s390-branch c 7 past) (decision 8 target id)))))
           (:branch-nil
            (destructuring-bind (src target) operands
              (load-home 2 src)
              (s390-compare-nil c 2)
-             (decision 8 target id)))
+             (let ((past (gethash id inverted)))
+               (if past (s390-branch c 7 past) (decision 8 target id)))))
           (:check-end
            (destructuring-bind (src) operands
              (load-home 2 src)
@@ -1722,14 +1743,26 @@
              (s390-branch c (if (eq op :short-group) 4 10) target)))
           (:branch-real-ge
            (destructuring-bind (a b done &optional slot) operands
-             (load-home 3 a)
-             (load-home 4 b)
-             (s390-lgr c 2 13)
-             (s390-lghi c 5 6)
-             (s390-call-helper c +exec-arithmetic+)
-             (s390-sil c #xe558 +exec-pending+ 13 0)
-             (s390-branch c 7 (numeric-miss c transfer slot a b +exec-type-error+))
-             (s390-rre c #xb902 2 2)
+             (unless (and shuffle
+                          (funcall shuffle :real-compare id c #'load-home #'store-home
+                                   (list op nil transfer
+                                         (numeric-error-label c slot +exec-type-error+))))
+               (let ((slow (gensym)) (decide (gensym)))
+                 (load-home 2 a)
+                 (load-home 3 b)
+                 (s390-fixnum-pair c slow)
+                 (s390-rre c #xb920 2 3)                      ; CGR
+                 (s390-branch c 15 decide)
+                 (mark-label c slow)
+                 (s390-lgr c 4 3)
+                 (s390-lgr c 3 2)
+                 (s390-lgr c 2 13)
+                 (s390-lghi c 5 6)
+                 (s390-call-helper c +exec-arithmetic+)
+                 (s390-sil c #xe558 +exec-pending+ 13 0)
+                 (s390-branch c 7 (numeric-miss c transfer slot a b +exec-type-error+))
+                 (s390-rre c #xb902 2 2)                      ; LTGR
+                 (mark-label c decide)))
              (decision 10 done id)))
           ((:exit-ge :exit-lt)
            (destructuring-bind (a b done) operands
@@ -1825,10 +1858,11 @@
           ((:add :sub :rational-product)
            (destructuring-bind (dst lhs rhs &optional slot) operands
              (let ((slow (gensym)) (done (gensym)) (overflow (gensym))
-                   (miss (numeric-miss c transfer (and (not shuffle) slot) lhs rhs +exec-number-error+)))
+                   (miss (numeric-miss c transfer slot lhs rhs +exec-number-error+)))
                (load-home 2 lhs)
                (load-home 3 rhs)
-               (when (eq t *profile-t1*) (s390-profile c +profile-tags+ id))
+               (when (or (eq t *profile-t1*) (and (consp *profile-t1*) (member id *profile-t1*)))
+                 (s390-profile c +profile-tags+ id))
                ;; Both tags clear in the low bit means two fixnums.
                (s390-lgr c 8 2)
                (s390-rre c #xb981 8 3)                  ; OGR
