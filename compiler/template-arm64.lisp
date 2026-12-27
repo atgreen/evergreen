@@ -1549,7 +1549,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
         (bad-arity (gensym)) (transfer (gensym)) (bad-number (gensym))
         (bad-call (gensym)) (unbound-call (gensym)) (symbol-calls nil)
         (bad-list (gensym)) (exhausted (gensym)) (landings nil)
-        (seen (make-hash-table))
+        (seen (make-hash-table)) (fast-headers nil)
         (args (vector +arm64-args-0+ +arm64-args-1+ +arm64-args-2+
                       +arm64-args-3+ +arm64-args-4+ +arm64-args-5+)))
     (labels ((load-home (reg index) (a64-home c t reg index homes))
@@ -1660,6 +1660,11 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
         (check-type id (unsigned-byte 32))
         (assert (not (gethash id seen)))
         (setf (gethash id seen) t)
+        ;; Only scheduled backedges enter the mapped checkpoint. Keep
+        ;; the Before PC and OSR source together after the bypass.
+        (when (and (eq op :osr-header) (third operands))
+          (push (cons (first operands) (third operands)) fast-headers)
+          (a64-branch c :al (third operands)))
         (resume id 0)
         (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
         (case (cond (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
@@ -1688,7 +1693,11 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
           (:jump
            (destructuring-bind (name) operands
              (when (and *profile-t1* (gethash name (body-code-labels c)))
-               (a64-profile c +profile-backedge+ id))
+               (a64-profile c +profile-backedge+ id)
+               (let ((fast (cdr (assoc name fast-headers))))
+                 (when fast
+                   (a64-tst-imm c 17 #x3fff)
+                   (a64-branch c :ne fast))))
              (a64-branch c :al name)))
           (:constant
            (destructuring-bind (dst number) operands
@@ -1733,7 +1742,8 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (mark-label c done)
              (when (eq op :osr-header)
                (check-type (second operands) (unsigned-byte 16))
-               (a64-movz c 9 (second operands)))))        ; MOVZ X9,depth
+               (a64-movz c 9 (second operands))           ; MOVZ X9,depth
+               (when (third operands) (mark-label c (third operands))))))
           (:numeric-failure (a64-branch c :al bad-number))
           (:poll
            (let ((resume (gensym)))

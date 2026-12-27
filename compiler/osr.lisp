@@ -84,17 +84,17 @@
 (defun compile-helper-osr (bytes definition &optional observations)
   ;; The caller is already running. Preserve the exact packed home
   ;; assignment, with no entry-only guards or alternate lowerings.
-  ;; Live OSR targets exist for x86-64 and s390x; elsewhere decline.
-  (unless (member egcl.abi::*machine-target* '(:x64 :s390x))
+  (unless (member egcl.abi::*machine-target* '(:x64 :s390x :aarch64))
     (return-from compile-helper-osr nil))
   (handler-case
       (let* ((target egcl.abi::*machine-target*)
              (input (decode-helper-input (session-world (resident-session)) bytes))
              (core (unpack-fasl-body 'helper (vector nil (car input))))
              (machine (build-osr-machine core definition 1 target (register-bank target) observations)))
-        (coerce (if (eq target :s390x)
-                    (funcall 'emit-osr-target-s390x machine (osr-edges machine))
-                    (emit-osr-target machine (osr-edges machine)))
+        (coerce (ecase target
+                  (:s390x (funcall 'emit-osr-target-s390x machine (osr-edges machine)))
+                  (:aarch64 (funcall 'emit-osr-target-aarch64 machine (osr-edges machine)))
+                  (:x64 (emit-osr-target machine (osr-edges machine))))
                 'simple-vector))
     (error () nil)))
 

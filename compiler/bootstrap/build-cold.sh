@@ -103,7 +103,7 @@ cat "$out/abi.lisp" compiler/{core,template}.lisp "${templates[@]}" \
     compiler/front.lisp >"$out/base.lisp"
 optimizer=(compiler/{facts,cfg,pruned,loops,ranges,select,regalloc,live,assign,assigned-x64,osr,inline}.lisp)
 # Keep the ARM64 stack and register emitters available for retained Core.
-if (( arm64 )); then optimizer=(compiler/{facts,cfg,pruned,loops,ranges,select,select-aarch64,regalloc,live,assign,assigned-aarch64}.lisp); fi
+if (( arm64 )); then optimizer=(compiler/{facts,cfg,pruned,loops,ranges,select,select-aarch64,regalloc,live,assign,assigned-aarch64,osr,osr-aarch64}.lisp); fi
 if (( s390x )); then
     optimizer=(compiler/{facts,cfg,pruned,loops,ranges,select,select-s390x,regalloc,live,assign,assigned-s390x,osr,osr-s390x}.lisp)
 fi

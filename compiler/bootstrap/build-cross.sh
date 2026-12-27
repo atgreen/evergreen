@@ -40,7 +40,7 @@ case "$target" in
     aarch64|android)
         loader=ld-linux-aarch64.so.1
         template=(template-arm64)
-        resident=(select select-aarch64 regalloc live assign assigned-aarch64)
+        resident=(select select-aarch64 regalloc live assign assigned-aarch64 osr osr-aarch64)
         ;;
     ppc64le)
         loader=ld64.so.2

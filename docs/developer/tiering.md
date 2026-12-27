@@ -293,6 +293,16 @@ and speculative inlining. Use `EGCL_AUTO_T2=0` for a T1 control.
 `tests/asdf/batch-promotion.py` checks the tier during loading and
 calls the function again after a full collection.
 
+A fixed-arity AArch64 function with no local saved packets can also
+switch tiers during a long loop. Every 16,384 backedges the T1 loop
+checks for a compiled body. The checkpoint returns 24 bytes past the
+header, immediately after `BLR X16`. The T2 entry imports the live
+values from T1 frame slots and jumps into the loop. The same entry
+stub serves forced OSR and the background worker.
+`tests/asdf/helper-osr.py` checks that caller-owned multiple values
+survive a full GC after the switch. `tests/asdf/script-osr.py` checks
+a loop called by MAIN and the two ways of forcing T1.
+
 On Linux x86-64, plain `make` starts the saved image in T1. Named
 functions defined in the REPL or loaded from FASLs have
 entry and backedge counters. With `EGCL_AUTO_T2` unset, the owner

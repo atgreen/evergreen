@@ -1817,7 +1817,7 @@ pub(super) fn run() -> Completion {
                 if listing && (profile || !argv.is_empty()) {
                     return Err("--disassemble takes no runtime arguments or profile".into());
                 }
-                if cfg!(all(target_os = "linux", target_arch = "x86_64"))
+                if cfg!(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))
                     && image.is_some()
                     && flag == "--script"
                     && !explicit_tier
