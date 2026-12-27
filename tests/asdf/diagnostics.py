@@ -202,11 +202,16 @@ with tempfile.TemporaryDirectory() as tmp:
     assert lines[-5:] == ["((PEAR 2 0 0 32))", "NIL", "NIL", "NIL", "((PEAR 4 0 0 32))"], lines
     dump = (cwd / f"jit-{p.pid}.dump").read_bytes()
     magic, version, header, arch, _, pid, stamp, flags = struct.unpack_from("<6I2Q", dump)
-    assert (magic, version, header, arch, pid, flags) == (0x4A695444, 1, 40, 62, p.pid, 0)
+    assert (magic, version, header, pid, flags) == (0x4A695444, 1, 40, p.pid, 0)
     start = header
     sizes = []
     # The original linked unit is published before any dynamic helpers.
     with binary.open("rb") as f:
+        # The jitdump machine must match e_machine in the running Linux ELF.
+        elf = f.read(20)
+        assert elf[:6] == b"\x7fELF\x02\x01"
+        machine, = struct.unpack_from("<H", elf, 18)
+        assert arch == machine, (arch, machine)
         f.seek(-16, 2)
         offset, footer = struct.unpack("<Q8s", f.read(16))
         assert footer == b"EGCLREP1"
