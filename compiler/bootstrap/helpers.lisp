@@ -394,6 +394,7 @@
               (eql (third next) (fifth after))))
      (first after))))
 
+#+egcl
 (defun helper-profile-mode (core name filep)
   ;; Files can be loaded by a worker-enabled session even when built
   ;; without one. In a live session only the worker consumes samples.
