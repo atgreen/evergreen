@@ -134,3 +134,38 @@ to **21,954 passed and zero failed**. SSH disconnected during the retest.
 The original process continued on cfarm31. Its combined log recorded
 `ANSI-COUNT 21954`, no failures or unexpected successes, and
 `ANSI-RESULT 21954 0`. The wrapper exit status was unavailable.
+
+## Startup with a warm filesystem cache
+
+Use the regular bundled build from the ANSI retest above. For a matching
+source tree, check out `55c24f63` and apply the compiler portion of
+`b8feaff1` before running `make build`. Use stock settings for the
+compiler, heap and GC. On cfarm31 the command was equivalent to
+
+```sh
+python3 bench/startup/lisp.py 8 target/release/egcl "$(command -v sbcl)"
+```
+
+The probe pins each child to one CPU, runs one unrecorded warmup per
+Lisp and then alternates launch order over 16 measured pairs. Each
+process evaluates `(+ 3 4)` with init files disabled. EGCL prints
+the value of the command-line expression. SBCL uses FORMAT to print
+the result explicitly. The probe checks stdout, stderr and exit status.
+Elapsed time includes startup, evaluation, printing and process exit.
+The two implementations load different images, and the EGCL binary
+includes ASDF. These are end-to-end command timings.
+The table gives medians and full ranges in milliseconds.
+
+| Host and CPU | EGCL | SBCL | Median minor faults, EGCL / SBCL |
+|---|---:|---:|---:|
+| [cfarm31 CPU 8](../../bench/startup/linux-arm64-lisp.csv) | 376.17 (363.98–386.23) | 12.67 (9.78–17.44) | 18,869 / 1,048.5 |
+| [cfarm31 CPU 8 during ANSI](../../bench/startup/linux-arm64-lisp-concurrent.csv) | 367.28 (353.35–385.39) | 10.87 (9.40–13.48) | 18,989 / 1,047.5 |
+| [Intel Core Ultra 7 255H CPU 2](../../bench/startup/linux-x86-64-lisp.csv) | 255.99 (252.42–258.24) | 8.67 (7.55–9.54) | 25,776 / 851 |
+
+The median of the 16 within-pair EGCL/SBCL elapsed time ratios was
+29.74 on cfarm31 after ANSI exited and 29.54 on the Intel host.
+Both hosts show a large startup gap. The measurements include the cost
+of loading different Lisp environments and cannot isolate the cost of
+the backend. The concurrent ARM run overlapped the combined ANSI test.
+Neither host was reserved for these measurements. The ranges describe
+variation across processes in a single session on each host.
