@@ -459,3 +459,16 @@ returns to the general Lisp operation with both original arguments.
 The cfarm31 run passed three integer library tests, saved promotion,
 three thread cases and heap recovery. Full promotion passed on x86-64
 and reached the x86 instruction check for `STORE-SUM` on cfarm31.
+
+### Structure writes with a mapped fallback
+
+After `c51b033a`, writers without a proven field interval retain the
+ordinary mapped setter for pointer transitions. The guarded path
+requires fixnums on both sides of the store. On both hosts the
+`--bindings` suite passed through `STORE-SUM` and `UPDATE-BOX`,
+including collection between pointer and integer updates, overflow,
+fractional results, invalid receivers and a replacement setter.
+The cfarm31 bundle also passed five structure library cases, three
+thread tests and heap exhaustion recovery. Full promotion passed on
+x86-64. On cfarm31 it finished all structure writer checks and
+stopped at the CLOS slot store instruction check for `(SETF PIGMENT)`.

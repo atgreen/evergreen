@@ -721,7 +721,7 @@
                            (and readers (not (helper-retry-p observations))
                                 (specialize-field-calls original readers observations))
                            original)
-                       observations indirect imports))))
+                       observations indirect imports readers))))
         (let* ((*prefer-ties* (eq egcl.abi::*machine-target* :x64))
                (guess (symbol-value '*speculate-unsampled*))
                ;; Profile rows name sites of the original Core. A lowered or

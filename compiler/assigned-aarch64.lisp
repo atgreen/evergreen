@@ -188,7 +188,9 @@
       (egcl.abi::a64-guard-binding c slot 0 fail)
       (when writer
         (funcall move '(:reg 0) lhs)
-        (egcl.abi::a64-fixnum-guard c (first bounds) (second bounds) fail))
+        (if bounds
+            (egcl.abi::a64-fixnum-guard c (first bounds) (second bounds) fail)
+            (aarch64-test-fixnum c 0 fail)))
       (funcall move '(:reg 0) (if writer rhs lhs))
       (unless (eq check :checked)
         (egcl.abi::a64-check-tag c egcl.abi::+instance-tag+ fail)
@@ -649,11 +651,32 @@
     sites))
 
 #+egcl
-(defun compile-helper-aarch64 (core observations indirect imports)
+(defun aarch64-inline-writer (c slot desc)
+  ;; Preserve both arguments on a miss. General fields can alternate
+  ;; between pointers and fixnums, so keep the mapped barrier call live.
+  (let ((miss (gensym)) (hit (gensym)))
+    (egcl.abi::a64-mov c 7 0)
+    (aarch64-guard-field c (list slot desc) 7 1
+                         (lambda (dst src) (egcl.abi::a64-mov c (second dst) src))
+                         miss nil)
+    (egcl.abi::a64-branch c :al hit)
+    (egcl.abi::mark-label c miss)
+    (egcl.abi::a64-mov c 0 7)
+    hit))
+
+#+egcl
+(defun compile-helper-aarch64 (core observations indirect imports readers)
   ;; Helper rows have six fields, unlike linked profiles. Do not infer
   ;; fixnums at unobserved sites or retry a previously failed guess.
   (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core 1 1)
-    (let* ((egcl.abi::*a64-buffers* (aarch64-buffer-sites core imports))
+    (let* ((egcl.abi::*a64-writer*
+             (when readers
+               (lambda (c id slot)
+                 (let ((desc (cdr (assoc slot readers))))
+                   (when (and (eq (first desc) :write)
+                              (not (member id (core-function-notinline core))))
+                     (aarch64-inline-writer c slot desc))))))
+           (egcl.abi::*a64-buffers* (aarch64-buffer-sites core imports))
            (egcl.abi::*a64-named*
              (when (eq (fourth indirect) :named) (aarch64-named-path core indirect)))
            (egcl.abi::*a64-primary*

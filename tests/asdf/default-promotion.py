@@ -1577,8 +1577,10 @@ def check_slot_writer(call, dump):
 def check_arm_field_store(code, offset):
     # LDUR X9,[X0,#offset], TST X9,#1, B.NE before STUR at the same field.
     words = [int.from_bytes(code[i:i+4], "little") for i in range(0, len(code), 4)]
-    load = words.index(0xf8400009 | (offset << 12))
-    assert words[load+1] == 0xf240013f and words[load+2] & 0xff00001f == 0x54000001
+    # An unrelated array read can have the same displacement.
+    load = next(i for i in range(len(words) - 2)
+                if words[i] == (0xf8400009 | (offset << 12)) and words[i+1] == 0xf240013f)
+    assert words[load+2] & 0xff00001f == 0x54000001
     assert (0xf8000009 | (offset << 12)) in words[load+3:]
 
 
@@ -1823,7 +1825,10 @@ def check_structure_writers(call, dump):
     check_shared_writers(call, dump)
     check_field_shifts(call, dump)
     check_field_recovery(call, dump)
+    check_box_writes(call, dump)
 
+
+def check_box_writes(call, dump):
     call("(defstruct write-box (n 0 :type (unsigned-byte 8)) item)")
     call("(defparameter *box* (make-write-box))")
     # The array loop samples the operands of the addition.
@@ -1838,7 +1843,10 @@ def check_structure_writers(call, dump):
         call("(dotimes (i 12000) (store-sum *box* #(1 2 3)))")
         time.sleep(.03)
     assert binding_guard_count(dump, "STORE-SUM", arithmetic=False) == 2
-    assert bytes.fromhex("41 f6 43") in installed_body(dump, "STORE-SUM")
+    if platform.machine() == "aarch64":
+        check_arm_field_store(installed_body(dump, "STORE-SUM"), 11)
+    else:
+        assert bytes.fromhex("41 f6 43") in installed_body(dump, "STORE-SUM")
     call("(setf (write-box-n *box*) 1)")
     call("(setf (write-box-item *box*) (list :old))")
     call("(egcl-ext:gc :full t)")
@@ -1864,6 +1872,10 @@ def check_structure_writers(call, dump):
         assert call(f"(update-box *box* 128 {value})") == "128"
         call("(egcl-ext:gc)")
         assert call("(write-box-item *box*)") == expected
+    if platform.machine() == "aarch64":
+        code = installed_body(dump, "UPDATE-BOX")
+        check_arm_field_store(code, 3)
+        check_arm_field_store(code, 11)
     call("(update-box *box* 255 (list 1 2))")
     call("(egcl-ext:gc)")
     assert call("""(list (handler-case (update-box *box* 256 nil) (type-error () :range))
@@ -2269,6 +2281,7 @@ def check(work, disabled, dump=None, *, during_input=False):
                         check_field_recovery(call, dump)
                         check_shared_writers(call, dump)
                         check_field_shifts(call, dump)
+                        check_box_writes(call, dump)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return
