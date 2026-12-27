@@ -274,9 +274,10 @@ backtrace inside an interrupt handler or an FFI callback starts at
 the suspended Lisp caller. The handler can inspect that stack before
 returning. Queued interrupts still run in order after it returns.
 
-`(declare (optimize (debug 2)))` retains a function's entry arguments
-on the stopped stack. The debugger prints `...` when arguments are
-unavailable, including on remote stacks. When only the current definition
+`(declare (optimize (debug 2)))` keeps a function's frame when it
+makes a tail call, and retains its entry arguments on the stopped stack.
+The debugger prints `...` when arguments are unavailable, including on
+remote stacks. When only the current definition
 is available, its location can refer to a newer definition.
 
 Use `DEBUG 3` when you need to see how a variable changed. For example,

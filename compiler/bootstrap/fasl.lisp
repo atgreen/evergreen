@@ -1257,7 +1257,9 @@
           (let* ((body (fields (aref bodies i) nil))
                  (core (progn
                          (unless (member (length body) '(2 3)) (error "Invalid FASL body"))
-                         (fields (aref body 1) 9)))
+                         ;; Two more fields follow in a body with tail calls.
+                         (fields (aref body 1)
+                                 (if (= 11 (length (fields (aref body 1) nil))) 11 9))))
                  (homes (aref nodes (aref core 3)))
                  (record (aref nodes (aref core 4))) (at 0))
             (let* ((packed (and (consp record) (integerp (car record))))

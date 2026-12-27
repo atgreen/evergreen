@@ -2417,6 +2417,38 @@ before that constant, which then reloads the literal itself.")
                          ops))
         roots))))
 
+;; A tail call polls before it drops the frame. Return (ID . MASK) for
+;; each call that can jump, with the slots that hold roots at its poll.
+(defun x64-tail-call-polls (machine schedule ops)
+  (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
+         (plan (machine-function-assignment machine))
+         (homes (core-function-homes core)))
+    (loop for id in (frame-replacing-calls core ops)
+          for before = (loop for block across (machine-function-blocks machine)
+                             thereis (loop for op in block
+                                           for inst = (machine-op-source op)
+                                           when (eql id (instruction-id inst))
+                                             return (instruction-before inst)))
+          for recipe = (and before (gethash (resume-state-key before) (assignment-recipes plan)))
+          for fixed = (gethash id (assignment-fixed plan))
+          for saves = (gethash id (move-schedule-poll-saves schedule))
+          for mask = 0
+          when (and recipe fixed (null (fixed-transfer-tail fixed))
+                    (progn
+                      (loop for (home src) in (frame-recipe-sources recipe)
+                            for slot = (if (eq :reg (first src)) home (x64-assigned-slot src homes))
+                            when slot do (setf mask (logior mask (ash 1 slot))))
+                      ;; The poll keeps only what the snapshot names. Every
+                      ;; argument must still be there when the call reads it.
+                      (loop for (nil src) in (fixed-transfer-prefix fixed)
+                            always (case (first src)
+                                     (:reg (find src saves :key #'second :test #'equal))
+                                     (:immediate t)
+                                     (t (let ((slot (x64-assigned-slot src homes)))
+                                          (and slot (logbitp slot mask)))))))
+                    (< mask (ash 1 64)))
+            collect (cons id mask))))
+
 ;; These fast paths require the Linux SIGFPE recovery record. The
 ;; Windows compiler keeps the ordinary checked arithmetic operations.
 (defun x64-enter-fp-region (c slow)
@@ -3773,10 +3805,10 @@ before that constant, which then reloads the literal itself.")
 (defvar *direct-plain-calls* t
   "Encode plain named calls in the optimizing tier, not the shared template.")
 
-(defun plain-call-sites (machine excluded)
+(defun plain-call-sites (machine excluded tail-calls)
   ;; Sites plus named calls (including self calls) and INVOKEs, with stack
   ;; arguments. Reader guards, borrowed aggregates and resident reads keep the
-  ;; template's call paths, as do saved-packet calls.
+  ;; template's call paths, as do saved-packet calls and tail jumps.
   (let ((sites (machine-function-sites machine)))
     (if (or excluded (not *direct-plain-calls*) egcl.abi::*profile-t1*)
         sites
@@ -3787,6 +3819,7 @@ before that constant, which then reloads the literal itself.")
               (let ((inst (machine-op-source op)))
                 (when (and (eq (machine-op-opcode op) :call)
                            (member (instruction-op inst) '(:call :invoke :forward-call))
+                           (not (member (instruction-id inst) tail-calls))
                            (<= (length (transfer-inputs (instruction-op inst) (machine-op-inputs op)))
                                egcl.abi::+stack-argument-limit+))
                   (setf (gethash (instruction-id inst) copy) op)))))
@@ -3887,6 +3920,10 @@ before that constant, which then reloads the literal itself.")
          (return-roots (or inline-roots
                            (when normal-calls
                              (x64-return-roots machine ops (+ homes (assignment-spill-count plan)) forwards))))
+         (tail-polls (unless (or force-exit return-barriers inline-encoder osr-entries recovery
+                                 (cfg-origins cfg) stack-rest-site borrow-aggregate)
+                       (x64-tail-call-polls machine schedule ops)))
+         (tail-calls (mapcar #'car tail-polls))
          (prefixes (and return-roots (x64-call-prefixes machine schedule ops return-roots self-sites)))
          ;; A rest list only changes the root map. Handing the primary
          ;; result to its register still needs every recovery home intact.
@@ -4694,6 +4731,9 @@ before that constant, which then reloads the literal itself.")
                     (moves pairs)
                     (egcl.abi::octets c #xe9)
                     (egcl.abi::reference c 0 target)))))))
+      (when return-roots
+        (loop for (id . mask) in tail-polls
+              do (setf (gethash (egcl.abi::tail-poll-key id) return-roots) mask)))
       (multiple-value-bind (early covered)
           (unless (or force-exit return-barriers inline-encoder osr-entries
                       (core-function-minimum core) egcl.abi::*profile-t1*)
@@ -4762,7 +4802,8 @@ before that constant, which then reloads the literal itself.")
          frame-words
          placed
          (core-function-minimum core) (core-function-rest-p core)
-         (plain-call-sites machine (or reader-guard borrow-aggregate egcl.abi::*resident-read-slot*))
+         (plain-call-sites machine (or reader-guard borrow-aggregate egcl.abi::*resident-read-slot*)
+                           tail-calls)
          #'encode layout #'shuffle (move-schedule-leaves schedule)
          early
          (when direct #'self-dispatch) return-roots result-registers borrow-aggregate stack-rest-site recovery
@@ -4771,7 +4812,8 @@ before that constant, which then reloads the literal itself.")
                      (cfg-origins cfg))
            (if (or return-roots stack-rest-site borrow-aggregate)
                t (x64-forwarding-mode core placed)))
-         helper-backoff reader-guard (machine-function-unused-store-results machine))))))))
+         helper-backoff reader-guard (machine-function-unused-store-results machine) nil
+         tail-calls)))))))
 
 ;; The guard pins the exact callable analyzed here. Accept only leaf
 ;; projections of the borrowed argument. A poll requires a fixed pair

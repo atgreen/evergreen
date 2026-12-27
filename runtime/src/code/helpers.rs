@@ -692,11 +692,13 @@ impl Window {
                     && p >= 11
                     && obj.text[p - 11] == 0xb9
                     && obj.text[..p].ends_with(&[0x0f, 0x1f, 0x00, 0x48, 0x8b, 0x05])
-                    && obj.text[p + 4..].starts_with(&[
+                    && (obj.text[p + 4..].starts_with(&[
                         0xff,
                         0x50,
                         (ENTRY_OFFSET - CALLABLE_TAG) as u8,
-                    ])
+                    ]) || [false, true]
+                        .iter()
+                        .any(|&ranged| crate::object::tail_jump(&obj.text[p + 4..], ranged) != 0))
                     && let Some(cell) = self.primary_import(pools, *index)
                 {
                     let text = linked.get_or_insert_with(|| obj.text.to_vec());
