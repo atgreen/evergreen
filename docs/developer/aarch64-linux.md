@@ -328,3 +328,19 @@ cases, three thread tests, heap exhaustion recovery, source-free FASL
 and primary dispatch. The basic thread and code installation tests
 also passed on cfarm31. The full promotion suite passed on x86-64
 and timed out awaiting T2 for `%RASSOC-EQ` on cfarm31.
+
+## Association list searches
+
+At `c9e9ccb3` the full promotion probe timed out waiting for
+`%RASSOC-EQ`. With the bounded AArch64 search enabled, the saved
+function now reaches T2. Fresh builds on both Linux hosts passed
+`python3 tests/asdf/default-promotion.py --saved`, seven list, string
+and sequence library cases, allocation, atomic places, fiber roots
+and heap exhaustion recovery. The search checks include matches at
+positions 64 and 65, dotted tails, pair identity and mutation across
+GC. Diagnostics on cfarm31 matched 11,960 code records.
+
+The full probe passed on x86-64. On cfarm31 it passed the radix sort
+checks with promotion enabled, then failed the binding guard count for
+`live-wrapper`. The counter looks for x86 instructions. The corresponding
+AArch64 inlining and redefinition behavior still needs verification.

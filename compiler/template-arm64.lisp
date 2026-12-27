@@ -999,10 +999,49 @@ rotated run of ones; all-zero and all-one words are not encodable."
                 (a64-array-payload c +simple-vector-layout+))))
       (mark-label c done))))
 
+(defun a64-alist-probe (c mode)
+  ;; X1 walks the spine, X2 is the key. Return a matching pair in X0
+  ;; or fixnum zero on exhaustion. NIL retries the polling Lisp scan
+  ;; from the original arguments for long lists and unusual entries.
+  (let ((step (gensym)) (absent (gensym)) (miss (gensym)) (done (gensym)))
+    (a64-movz c 3 64)
+    (a64-load-nil c 4)
+    (mark-label c step)
+    (a64-cmp c 1 4)
+    (a64-branch c :eq absent)
+    (a64-and-imm c 9 1 +tag-mask+)
+    (a64-cmp-imm c 9 +list-tag+)
+    (a64-branch c :ne miss)
+    (a64-ldr c 0 1 (- +car-offset+ +list-tag+))
+    (a64-ldr c 1 1 (- +cdr-offset+ +list-tag+))
+    (a64-cmp c 0 4)
+    (a64-branch c :eq miss)
+    (a64-check-tag c +list-tag+ miss)
+    (a64-ldr c 9 0 (- (if (eq mode :try-assoc) +car-offset+ +cdr-offset+) +list-tag+))
+    (a64-cmp c 9 2)
+    (a64-branch c :eq done)
+    (a64-add-imm c 3 3 -1)
+    (a64-cbnz c 3 step)
+    (mark-label c miss)
+    (a64-mov c 0 4)
+    (a64-branch c :al done)
+    (mark-label c absent)
+    (a64-movz c 0 0)
+    (mark-label c done)))
+
 (defun a64-vector-call (c mode inputs homes failure transfer)
   (flet ((load-input (reg h) (a64-home c t reg h homes))
          (reported (kind) (if (body-code-runtime-ok c) (runtime-failure-label c kind) failure)))
     (ecase mode
+      (:exclude-char
+       (load-input 1 (first inputs))
+       (load-input 2 (second inputs))
+       (a64-mov c 0 +a64-exec+)
+       (a64-call-helper c +exec-exclude-char+))
+      ((:try-assoc :try-rassoc)
+       (load-input 2 (first inputs))
+       (load-input 1 (second inputs))
+       (a64-alist-probe c mode))
       ((:slice :uppercase :lowercase)
        ;; Reload after the poll. A miss returns NIL to the Lisp fallback.
        (destructuring-bind (source start end) inputs
