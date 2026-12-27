@@ -1492,22 +1492,33 @@ def check_bounded_slice(call, dump, promoted):
 
 
 def check_scan_interior(call, dump, promoted):
-    call("""(defun widen-bytes (v end out j)
-              (let ((i 0))
-                (loop (when (>= i end) (return j))
-                      (let ((x (aref v i)))
-                        (setf (schar out j) (code-char (if (< x 128) x (+ x 256))))
-                        (incf j)
-                        (incf i)))))""")
+    def define(name, expr):
+        call(f"""(defun {name} (v end out j)
+                  (let ((i 0))
+                    (loop (when (>= i end) (return j))
+                          (let ((x (aref v i)))
+                            (setf (schar out j) (code-char {expr}))
+                            (incf j)
+                            (incf i)))))""")
+        call(f"(dotimes (i 3000) ({name} *lanes* 96 *wide* 2))")
+        promoted(name)
+        return installed_body(dump, name.upper())
+
     call("""(defparameter *lanes* (make-array 96 :element-type '(unsigned-byte 8)))""")
     call("""(dotimes (i 96) (setf (aref *lanes* i) (mod (* i 31) 256)))""")
     call("""(defparameter *wide* (make-string 100))""")
-    call("(dotimes (i 3000) (widen-bytes *lanes* 96 *wide* 2))")
-    promoted("widen-bytes")
-    code = installed_body(dump, "WIDEN-BYTES")
-    assert bytes.fromhex("49 83 eb 10") in code, code[:100].hex()
+    code = define("widen-bytes", "(if (< x 128) x (+ x 256))")
+    # NEON widens eight lanes and stores two full vectors. x86 counts
+    # down its unrolled interior in groups of sixteen.
+    marker = ("01 a4 10 6f 00 a4 10 2f c0 04 81 ac"
+              if platform.machine() == "aarch64" else "49 83 eb 10")
+    assert bytes.fromhex(marker) in code, code[:100].hex()
+    call("(egcl-ext:gc :full t)")
     assert call("""(loop for n from 0 to 96 always
-                      (and (= (widen-bytes *lanes* n *wide* 2) (+ n 2))
+                      (and (fill *wide* (code-char 1024))
+                           (= (widen-bytes *lanes* n *wide* 2) (+ n 2))
+                           (= 1024 (char-code (schar *wide* 1)))
+                           (= 1024 (char-code (schar *wide* (+ n 2))))
                            (loop for i below n for x = (aref *lanes* i)
                                  always (= (char-code (schar *wide* (+ i 2)))
                                            (if (< x 128) x (+ x 256))))))""") == "T"
@@ -1517,6 +1528,29 @@ def check_scan_interior(call, dump, promoted):
                            (string= out (subseq *wide* 2 43))
                            (widen-bytes #(65 66) 2 out 0) (subseq out 0 2)))""") == (
         '(:SHORT T 2 "AB")')
+
+    # Overlong input commits only the valid prefix. A negative output
+    # index must fail before the first store, even with a long input.
+    assert call(r"""(let ((out (make-string 100 :initial-element #\!)))
+                     (list (handler-case (widen-bytes *lanes* 96 out -1)
+                               (error () :negative))
+                           (char-code (schar out 0))
+                           (handler-case (widen-bytes *lanes* 97 out 1)
+                               (error () :long))
+                           (string= out *wide* :start1 1 :end1 97
+                                               :start2 2 :end2 98)
+                           (char-code (schar out 97))))""") == "(:NEGATIVE 33 :LONG T 33)"
+
+    if platform.machine() == "aarch64":
+        for bias in (0, 1, 32768, 257):
+            name = f"widen-{bias}"
+            expr = f"(if (< x 128) x (+ x {bias}))" if bias else "x"
+            assert (bytes.fromhex(marker) in define(name, expr)) == (bias != 257)
+            assert call(f"""(progn (fill *wide* (code-char 1024))
+                              ({name} *lanes* 96 *wide* 1)
+                              (loop for i below 96 for x = (aref *lanes* i)
+                                    always (= (char-code (schar *wide* (1+ i)))
+                                              {expr})))""") == "T"
 
 
 def check_byte_scan(call, dump, promoted):
@@ -2293,6 +2327,7 @@ def check(work, disabled, dump=None, *, during_input=False):
                         check_field_shifts(call, dump)
                         check_box_writes(call, dump)
                         check_slot_writer(call, dump)
+                        check_scan_interior(call, dump, promoted)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return
