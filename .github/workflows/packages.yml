@@ -248,7 +248,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            gcc-aarch64-linux-gnu libc6-dev-arm64-cross libgcc-s1-arm64-cross \
+            sbcl gcc-aarch64-linux-gnu libc6-dev-arm64-cross libgcc-s1-arm64-cross \
             qemu-user-static binfmt-support
           sudo update-binfmts --enable qemu-aarch64 || true
           test -e /proc/sys/fs/binfmt_misc/qemu-aarch64
