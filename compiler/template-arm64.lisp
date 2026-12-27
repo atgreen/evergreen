@@ -549,15 +549,20 @@ rotated run of ones; all-zero and all-one words are not encodable."
 (defun a64-try-ash (c &optional proof)
   ;; X0 and X9 are tagged operands. A NIL result asks Lisp to handle
   ;; arbitrary precision or signal a type error using the original inputs.
-  (flet ((right ()
+  (flet ((right (&optional (bias 0))
            (a64-sub c 9 +a64-zr+ 9)
+           ;; BOUNDED-SHIFT-PROOF guarantees an exact left shift
+           ;; and a final distance BIAS - COUNT in [0,63].
+           (unless (zerop bias)
+             (a64-lsl c 0 0 bias)
+             (a64-add-imm c 9 9 (* 2 bias)))
            (a64-lsr c 9 9 1)
            (a64-asrv c 0 0 9)
            (a64-and-imm c 0 0 :not-1)))
     (cond ((eq proof :left)
            (a64-lsr c 9 9 1)
            (a64-lslv c 0 0 9))
-          ((equal proof '(:right 0)) (right))
+          ((and (consp proof) (eq (first proof) :right)) (right (second proof)))
           (t
            (let ((negative (gensym)) (miss (gensym)) (done (gensym)))
              (a64-orr c 16 0 9)

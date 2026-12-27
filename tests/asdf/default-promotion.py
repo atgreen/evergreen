@@ -1232,8 +1232,13 @@ def check_variable_shift(call, dump, promoted):
     call("(dotimes (i 12000) (bit-window -12345 3 2))")
     promoted("bit-window")
     code = installed_body(dump, "BIT-WINDOW")
-    assert bytes.fromhex("48 c1 e0 07") in code and bytes.fromhex("48 d3 f8") in code
-    assert bytes.fromhex("49 d3 e3 49 d3 fb") not in code
+    if platform.machine() == "aarch64":
+        # LSL #7, add the tagged bias, untag the distance and ASRV.
+        assert bytes.fromhex("00 e0 79 d3 29 39 00 91 29 fd 41 d3 00 28 c9 9a") in code
+        assert bytes.fromhex("10 20 c9 9a 11 2a c9 9a") not in code
+    else:
+        assert bytes.fromhex("48 c1 e0 07") in code and bytes.fromhex("48 d3 f8") in code
+        assert bytes.fromhex("49 d3 e3 49 d3 fb") not in code
     for word in (-2**32, -55, -1, 0, 123, 2**32 - 1):
         for offset, index in ((0, 4), (7, 4), (7, 1), (0, 0), (7, 0)):
             n = offset - 8 * index
@@ -1242,13 +1247,36 @@ def check_variable_shift(call, dump, promoted):
     for args in ("1 -1 0", "1 8 0", "1 1 5", "4294967296 7 0"):
         assert call(f"(handler-case (bit-window {args}) (type-error () :invalid))") == ":INVALID"
 
+    # The final right shift may reach 63. One more would wrap to zero.
+    # One more input bit can also overflow the intermediate left shift.
+    for name, width, low in (("window-edge", 56, -56),
+                             ("window-wrap", 56, -57),
+                             ("window-wide", 57, -56)):
+        call(f"""(defun {name} (x n)
+                   (declare (type (signed-byte {width}) x) (type (integer {low} 7) n))
+                   (ash x n))""")
+        call(f"(dotimes (i 12000) ({name} i 1))")
+        promoted(name)
+        code = installed_body(dump, name.upper())
+        bias = "00 e0 79 d3 29 39 00 91" if platform.machine() == "aarch64" else "48 c1 e0 07"
+        assert (bytes.fromhex(bias) in code) == (name == "window-edge"), name
+        bound = 1 << (width - 1)
+        for x in (-bound, -1, 0, bound - 1):
+            for n in (low, -1, 0, 7):
+                expected = x << n if n >= 0 else x >> -n
+                assert call(f"({name} {x} {n})") == str(expected), (name, x, n)
+
     call("(defun shift-by (x n) (ash x n))")
     for tier in ("T1", "T2"):
         if tier == "T2":
             call("(dotimes (i 10000) (shift-by i 3))")
             promoted("shift-by")
         code = installed_body(dump, "SHIFT-BY", tier=tier)
-        assert b"\x48\xd3\xe0" in code and b"\x48\xd3\xf8" in code
+        if platform.machine() == "aarch64":
+            assert bytes.fromhex("10 20 c9 9a 11 2a c9 9a") in code
+            assert bytes.fromhex("00 28 c9 9a") in code
+        else:
+            assert b"\x48\xd3\xe0" in code and b"\x48\xd3\xf8" in code
         for x in (-2**62, -9, -1, 0, 1, 7, 2**62 - 1, 2**75):
             for n in (-2**62, -64, -62, -3, 0, 1, 60, 61, 62, 63, 64):
                 expected = x << n if n >= 0 else x >> -n
@@ -2415,6 +2443,7 @@ def check(work, disabled, dump=None, *, during_input=False):
                         check_word_loop(call, dump, promoted)
                         check_xor_loop(call, dump, promoted)
                         check_index_loop(call, dump, promoted)
+                        check_variable_shift(call, dump, promoted)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return
