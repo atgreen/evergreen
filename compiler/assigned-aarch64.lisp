@@ -154,7 +154,32 @@
   (restore-tagged-homes-aarch64 c core recipe load store)
   (emit-frame-exit-aarch64 c (core-function-homes core) (core-function-minimum core) id phase))
 
-(defun aarch64-guard-field (c descriptor lhs rhs move fail)
+(defun aarch64-field-checks (machine)
+  ;; A straight-line group of stores may check the receiver once. Follow
+  ;; SSA copies only. Each store still needs its own binding, value and
+  ;; old-tag guards, and its own Before exit for a partially updated object.
+  ;; Checked calls end their own basic blocks. Follow Core order and
+  ;; discard the proof at every label, branch or intervening effect.
+  (let ((checks (make-hash-table)) (sites (machine-function-sites machine))
+        head receiver layout)
+    (dolist (form (core-function-operations (cfg-core (machine-function-cfg machine))))
+      (let ((op (gethash (first form) sites)))
+        (cond ((eq (second form) :copy))
+              ((and op (eq (machine-op-opcode op) :guard-field))
+               (let* ((desc (second (machine-op-immediate op)))
+                      (owner (and (eq :write (first desc))
+                                  (copy-source (second (machine-op-inputs op)))))
+                      (id (caar (third desc))) (size (+ 2 (second desc))))
+                 (cond ((null owner) (setf head nil))
+                       ((and head (eq owner receiver) (eql layout id))
+                        (setf (gethash head checks) (max size (gethash head checks))
+                              (gethash op checks) :checked))
+                       (t (setf head op receiver owner layout id
+                                (gethash op checks) size)))))
+              (t (setf head nil)))))
+    checks))
+
+(defun aarch64-guard-field (c descriptor lhs rhs move fail check)
   ;; Only scratch registers change until every guard has passed. The
   ;; original CALL must still be able to run with its exact T1 inputs.
   (destructuring-bind (slot (kind index ((layout bounds)))) descriptor
@@ -165,13 +190,14 @@
         (funcall move '(:reg 0) lhs)
         (egcl.abi::a64-fixnum-guard c (first bounds) (second bounds) fail))
       (funcall move '(:reg 0) (if writer rhs lhs))
-      (egcl.abi::a64-check-tag c egcl.abi::+instance-tag+ fail)
-      (egcl.abi::a64-layout c 0 egcl.abi::+instance-tag+)
-      (egcl.abi::a64-cmp-w-imm c 9 layout)
-      (egcl.abi::a64-branch c :ne fail)
-      (egcl.abi::a64-ldr-w c 9 0 (- 4 egcl.abi::+instance-tag+))
-      (egcl.abi::a64-cmp-w-imm c 9 (+ 2 index))
-      (egcl.abi::a64-branch c :lt fail)
+      (unless (eq check :checked)
+        (egcl.abi::a64-check-tag c egcl.abi::+instance-tag+ fail)
+        (egcl.abi::a64-layout c 0 egcl.abi::+instance-tag+)
+        (egcl.abi::a64-cmp-w-imm c 9 layout)
+        (egcl.abi::a64-branch c :ne fail)
+        (egcl.abi::a64-ldr-w c 9 0 (- 4 egcl.abi::+instance-tag+))
+        (egcl.abi::a64-cmp-w-imm c 9 (or check (+ 2 index)))
+        (egcl.abi::a64-branch c :lt fail))
       (if writer
           (progn
             ;; A raw store is safe only between two immediate values.
@@ -187,7 +213,7 @@
               (assert (zerop (first bounds)))
               (egcl.abi::a64-fixnum-guard c 0 (second bounds) fail)))))))
 
-(defun encode-guarded-operation-aarch64 (machine op c load store inline-encoder exits helper)
+(defun encode-guarded-operation-aarch64 (machine op c load store inline-encoder exits helper field-checks)
   (let* ((plan (machine-function-assignment machine))
          (core (cfg-core (machine-function-cfg machine)))
          (key (resume-state-key (instruction-before (machine-op-source op))))
@@ -204,7 +230,8 @@
                (kind (machine-op-opcode op)))
           (case kind
             (:guard-field
-             (aarch64-guard-field c (machine-op-immediate op) lhs rhs #'move fail)
+             (aarch64-guard-field c (machine-op-immediate op) lhs rhs #'move fail
+                                   (and field-checks (gethash op field-checks)))
              (egcl.abi::a64-branch c :al commit))
             (:guard-aref
               (let ((layout (machine-op-immediate op)))
@@ -379,6 +406,7 @@
                                              :site words :operation :frame-limit))
                         words))
          (schedule (schedule-assignment machine)) (numeric-stubs nil)
+         (field-checks (when helper (aarch64-field-checks machine)))
          (checks (machine-function-entry-checks machine))
          (exits (make-hash-table))
          (recipe (when force-exit
@@ -401,7 +429,7 @@
       (error "Pre-commit exit needs selected arithmetic"))
     (flet ((encode (op c load store)
              (if (guarded-operation-p op)
-                 (encode-guarded-operation-aarch64 machine op c load store inline-encoder exits helper)
+                 (encode-guarded-operation-aarch64 machine op c load store inline-encoder exits helper field-checks)
                  (encode-assigned-operation-aarch64 machine op c load store)))
            (shuffle (phase id c load store &optional bad-number)
              (flet ((moves (pairs)

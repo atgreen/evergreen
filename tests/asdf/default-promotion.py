@@ -1689,8 +1689,7 @@ def check_field_recovery(call, dump):
     assert call("(cursor-pos *cursor*)") == "12"
 
 
-def check_structure_writers(call, dump):
-    check_cursor_fields(call, dump)
+def check_shared_writers(call, dump):
     # Copies of the same argument share its signed minimum word count.
     # Each field still has a separate writer binding and value check.
     call("""(defstruct refill (bits 0 :type (unsigned-byte 32))
@@ -1704,17 +1703,45 @@ def check_structure_writers(call, dump):
         call("(dotimes (i 12000) (save-refill *refill* i 16 3))")
         time.sleep(.03)
     code = installed_body(dump, "SAVE-REFILL")
-    assert bytes.fromhex("83 7f ff 04 0f 8c") in code
-    assert bytes.fromhex("41 81 7b ff") not in code
+    if platform.machine() == "aarch64":
+        # One layout load, one signed minimum size guard for four words.
+        words = [int.from_bytes(code[i:i+4], "little") for i in range(0, len(code), 4)]
+        assert words.count(0xb85fb009) == 1  # LDUR W9,[X0,#-5]
+        assert words.count(0xb85ff009) == 1  # LDUR W9,[X0,#-1]
+        size = words.index(0x7100113f)  # CMP W9,#4
+        assert words[size+1] & 0xff00001f == 0x5400000b  # B.LT
+        for offset in (3, 11, 19):
+            check_arm_field_store(code, offset)
+    else:
+        assert bytes.fromhex("83 7f ff 04 0f 8c") in code
+        assert bytes.fromhex("41 81 7b ff") not in code
     assert binding_guard_count(dump, "SAVE-REFILL", arithmetic=False) == 3
     call("(egcl-ext:gc :full t)")
     assert call("(save-refill *refill* 100 31 44)") == "44"
     assert call("""(handler-case (save-refill *refill* 200 33 55)
                      (type-error () :range))""") == ":RANGE"
     assert call("(list (refill-bits *refill*) (refill-n *refill*) (refill-pos *refill*))") == "(200 31 44)"
+    # A second argument may have the same layout but a different identity.
+    # Guard it independently before touching any of its fields.
+    call("(defparameter *other-refill* (make-refill))")
+    call("""(defun split-refill (a b)
+              (setf (refill-bits a) 7 (refill-n b) 8 (refill-pos b) 9))""")
+    deadline = time.monotonic() + 20
+    while call("(egcl-ext:function-tier 'split-refill)") != "2":
+        assert time.monotonic() < deadline
+        call("(dotimes (i 12000) (split-refill *refill* *other-refill*))")
+        time.sleep(.03)
+    assert binding_guard_count(dump, "SPLIT-REFILL", arithmetic=False) == 3
+    assert call("(list (refill-n *refill*) (refill-pos *other-refill*))") == "(31 9)"
+    assert call("(handler-case (split-refill *refill* nil) (type-error () :layout))") == ":LAYOUT"
     call("(defun (setf refill-pos) (p c) (declare (ignore c)) (+ p 7))")
     assert call("(save-refill *refill* 1 2 10)") == "17"
     assert call("(refill-pos *refill*)") == "44"
+
+
+def check_structure_writers(call, dump):
+    check_cursor_fields(call, dump)
+    check_shared_writers(call, dump)
 
     call("(defstruct shift-state (bits 0 :type (unsigned-byte 32)))")
     call("(defparameter *shift-state* (make-shift-state))")
@@ -2216,6 +2243,7 @@ def check(work, disabled, dump=None, *, during_input=False):
                         check_literal_callers(call, dump)
                         check_cursor_fields(call, dump)
                         check_field_recovery(call, dump)
+                        check_shared_writers(call, dump)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return

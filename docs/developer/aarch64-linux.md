@@ -434,3 +434,15 @@ descendant layout retry, full GC and an out-of-range second write that
 must leave the first increment committed exactly once. Full promotion
 passed on x86-64 and reached the shared size check for `SAVE-REFILL`
 on cfarm31.
+
+### Consecutive structure writes
+
+After `22410cb9` the cfarm31 code for `SAVE-REFILL` went from three
+layout loads and three size comparisons to one of each, retaining
+three binding checks and three old-value checks. This is an instruction
+count observation, with no timing claim. Both Linux hosts passed
+`default-promotion.py --bindings`, including two different receivers,
+partial updates and setter redefinition. Five structure library cases,
+three thread cases and heap exhaustion recovery passed on cfarm31.
+Full promotion passed on x86-64 and reached the variable right shift
+in `CONSUME-STATE` on ARM64.
