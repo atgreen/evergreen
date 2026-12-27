@@ -3362,7 +3362,11 @@ loads T into a home."
                           (not (member name require-ops)) (not (member name key-ops))
                           (not (member name '(%allocate-structure %structure-p %copy-structure
                                               %structure-ref %structure-set)))
-                          (not (member name (list *tag-test* *fixnum-test* *format-plan* *structure-test* *structure-reader* *instance-field*))))
+                          ;; Private operators must reach EXPR even in tail or
+                          ;; multiple-value position. They have no call slot.
+                          (not (member name (list *tag-test* *fixnum-test* *literal-test* *bit-measure*
+                                                  *divide-immediate* *fixnum-divide* *division-remainder*
+                                                  *format-plan* *structure-test* *structure-reader* *instance-field*))))
                  (or (if (functionp slots) (funcall slots name)
                          (assoc name slots :test #'equal))
                      (and primitive-slot (eq (car x) (standard-name s "FUNCALL"))

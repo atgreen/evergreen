@@ -103,7 +103,7 @@ jobs:
         run: |
           compiler/bootstrap/build-cold.sh --bundle
           tests/ci/timeout.sh
-          tests/library/run.sh tests/library/float-powers.lisp
+          tests/library/run.sh tests/library/{float-powers,bit-measures,division-constants,short-string-operations}.lisp
           python3 tests/asdf/repl.py
           python3 tests/asdf/double-chunks.py
           python3 tests/asdf/code-window.py
