@@ -2240,7 +2240,7 @@ def check_live_pairs(work, call, dump):
                          (list (eq a b) (car a) (cdr b)))""") == "(T (:X) (:Y))"
 
 
-def check_live_closures(work, call, dump):
+def check_live_closures(work, call, dump, *, direct_only=False):
     for source in ("repl", "file"):
         factory = source + "-offset"
         walk = source + "-walk"
@@ -2300,6 +2300,8 @@ def check_live_closures(work, call, dump):
             time.sleep(.02)
         assert call(f"(multiple-value-list ({choose} most-positive-fixnum (list 5) t))") == (
             f"({2**62 + 9} (5))")
+        if direct_only:
+            continue
         call(f"(defparameter *pair* (multiple-value-list ({factory} 7)))")
         call("(defparameter *offset* (first *pair*))")
         assert call(f"""(let ((before (egcl-ext:function-tier '{walk})))
@@ -2527,6 +2529,7 @@ def check(work, disabled, dump=None, *, during_input=False):
                         check_live_chain(work, call, dump, promoted)
                         check_live_arithmetic(call, dump)
                         check_live_pairs(work, call, dump)
+                        check_live_closures(work, call, dump, direct_only=True)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return

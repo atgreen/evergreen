@@ -1331,7 +1331,7 @@ slots. Assign each ID before following any edge, including backedges."
              (unless lift (error "This compilation unit cannot register nested functions"))
              (let* ((*source-environment* env)
                     (bindings (loop for (var . place) in vars collect (cons var (inherit place))))
-                    (defer (and flet-p helper-slot (eq egcl.abi::*machine-target* :x64)))
+                    (defer (and flet-p helper-slot (member egcl.abi::*machine-target* '(:x64 :aarch64))))
                     (slot nil) (sources nil) (child nil) (internal nil) (install nil) (link nil))
                (multiple-value-setq (slot install link)
                      (funcall lift
@@ -1348,7 +1348,7 @@ slots. Assign each ID before following any edge, including backedges."
                ;; Only the compiler initializes these private function homes.
                ;; Publish after lowering, so forward and recursive references
                ;; still use cells. A closure must keep its own environment.
-               (when (and binding link (null sources) helper-slot (eq egcl.abi::*machine-target* :x64))
+               (when (and binding link (null sources) helper-slot (member egcl.abi::*machine-target* '(:x64 :aarch64)))
                  (push (cons binding link) local-links))
                (let ((prior ops) (fn (new :function slot)))
                  (if sources
