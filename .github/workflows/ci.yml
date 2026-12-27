@@ -166,20 +166,11 @@ jobs:
       - name: Test the runtime, compiler worker, ABI and heap
         run: cargo test --release --locked --offline --lib --bin egcl-bootstrap --test abi --test heap
 
-      # The skipped tests also fail on main; bliss-e98o2 tracks them.
-      - name: Run the preview suite through T1, T2 and OSR
-        run: |
-          cargo test --release --locked --offline --test preview -- \
-            --skip asdf_appendf --skip asdf_character_hierarchy \
-            --skip asdf_list_utilities --skip asdf_package_lookup \
-            --skip asdf_substring_search --skip asdf_with_upgradability \
-            --skip format_plans_and_dynamic_controls --skip symbol_designators \
-            --skip target_identity_and_literals
+      - name: Build and test the AArch64 cold image
+        run: make test-cold
 
-      - name: Build the T1 image and call code installed on other threads
-        run: |
-          compiler/bootstrap/build-cold.sh --bundle
-          tests/threads/run.sh tests/threads/code-install.lisp
+      - name: Call AArch64 code installed on other threads
+        run: tests/threads/run.sh tests/threads/code-install.lisp
 
       - name: Check AArch64 library condition handling
         run: |
@@ -203,3 +194,13 @@ jobs:
 
       - name: Exercise native AArch64 assigned code and moving runtime
         run: tests/targets/run.sh --arm-direct
+
+      # The skipped tests also fail on main; bliss-e98o2 tracks them.
+      - name: Run the preview suite through T1, T2 and OSR
+        run: |
+          cargo test --release --locked --offline --test preview -- \
+            --skip asdf_appendf --skip asdf_character_hierarchy \
+            --skip asdf_list_utilities --skip asdf_package_lookup \
+            --skip asdf_substring_search --skip asdf_with_upgradability \
+            --skip format_plans_and_dynamic_controls --skip symbol_designators \
+            --skip target_identity_and_literals
