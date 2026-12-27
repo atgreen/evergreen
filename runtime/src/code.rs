@@ -1308,7 +1308,8 @@ unsafe fn arithmetic(
     // EGCL_ENTER installs masked nearest-even arithmetic. Keep finite
     // float operations out of the general rational and complex decoder.
     // Nonfinite results still go through the checked trap service.
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    // On s390x that service classifies the exception itself.
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x")))]
     if matches!(operation, 0..=2 | 5 | 6) && (l | r) & 1 != 0 {
         // An exactly representable fixnum can share its peer's format
         // even for comparison. Leave larger integers to the exact path.
@@ -1364,7 +1365,7 @@ unsafe fn arithmetic(
 }
 
 // Keep the larger stack frame for exact arithmetic off the float path.
-#[cfg_attr(all(target_os = "linux", target_arch = "x86_64"), inline(never))]
+#[cfg_attr(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x")), inline(never))]
 unsafe fn general_arithmetic(exec: *mut Execution, l: usize, r: usize, operation: usize) -> usize {
     let ctx = unsafe { &mut *exec };
     let objects = unsafe { &mut (*ctx.heap.cast::<ConsSpace>()).objects };
