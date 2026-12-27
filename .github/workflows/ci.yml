@@ -97,6 +97,7 @@ jobs:
           tests/ci/timeout.sh
           tests/library/run.sh tests/library/float-powers.lisp
           python3 tests/asdf/repl.py
+          python3 tests/asdf/double-chunks.py
           python3 tests/asdf/arrays.py
           python3 tests/asdf/compile-file.py
           python3 tests/asdf/native-fasl.py
@@ -179,6 +180,9 @@ jobs:
             tests/library/{format-justify,format,integers,inline-type-errors,intrinsic-macros,issues-p0}.lisp \
             tests/library/{print-limits,restart-values,sequence-scans,some-every}.lisp \
             tests/library/{spread-calls,stream-operations,system,types}.lisp
+
+      - name: Check AArch64 double-vector allocation and arithmetic recovery
+        run: python3 tests/asdf/double-chunks.py
 
       - name: Check AArch64 disassembly and source annotations
         run: python3 tests/asdf/disassemble.py

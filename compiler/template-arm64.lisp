@@ -748,6 +748,99 @@ rotated run of ones; all-zero and all-one words are not encodable."
   (a64-cmp-w-imm c 16 +double-layout+)
   (a64-branch c :ne failure))
 
+(defun a64-double-chunk (c operands load store map-p)
+  ;; The original loop remains the fallback. X2 is always the tagged
+  ;; first uncommitted index. D0 holds the last committed sum. No raw
+  ;; pointer or floating register has to survive the next poll.
+  (destructuring-bind (operation (flag next &optional low high) &rest inputs) operands
+    (let* ((kind (if (consp operation) (first operation) operation))
+           (out (and map-p (first inputs)))
+           (a (if map-p (second inputs) (first inputs)))
+           (b (if map-p (third inputs) (sixth inputs)))
+           (i (if map-p (fourth inputs) (second inputs)))
+           (limit (if map-p (fifth inputs) (third inputs)))
+           (scale (and map-p (sixth inputs)))
+           (slow (gensym)) (step (gensym)) (fault (gensym)) (save (gensym)))
+      (flet ((base (reg home)
+               (funcall load 0 home)
+               (a64-check-tag c +heap-tag+ slow)
+               (a64-layout c 0 +heap-tag+)
+               (a64-cmp-w-imm c 9 +double-vector-layout+)
+               (a64-branch c :ne slow)
+               (a64-ldr c 9 0 (- 8 +heap-tag+))
+               (a64-cmp c 9 1)
+               (a64-branch c :lo slow)
+               (a64-add-imm c reg 0 (- 16 +heap-tag+))))
+        (funcall load 2 i)
+        (unless map-p
+          (funcall load 6 (fourth inputs))
+          (funcall load 7 (fifth inputs))
+          (a64-lsr c 6 6 1)
+          (a64-lsl c 7 7 31)
+          (a64-orr c 6 6 7)
+          (a64 c #x9e6700c0))                           ; FMOV D0,X6
+        (funcall load 1 limit)
+        (a64-tst-imm c 1 +fixnum-mask+)
+        (a64-branch c :ne slow)
+        (a64-cmp c 2 1)
+        (a64-branch c :ge slow)
+        (base 3 a)
+        (when b (base 4 b))
+        (when out (base 5 out))
+        (when scale
+          (funcall load 7 scale)
+          (a64-check-double c 7 slow)
+          (a64-ldr c 7 7 (- 8 +heap-tag+))
+          (a64 c #x9e6700e3))                           ; FMOV D3,X7
+        ;; FPCR masks traps on Lisp entry. Check FPSR before committing
+        ;; each element, then replay any exceptional operation in Lisp
+        ;; under the current trap policy. Keep the incoming sticky flags.
+        (a64 c #xd53b442a)                              ; MRS X10,FPSR
+        (a64 c #xd51b443f)                              ; MSR FPSR,XZR
+        (a64-add-imm c 8 2 512)                         ; at most 256 elements
+        (mark-label c step)
+        (a64-lsr c 9 2 1)
+        (a64 c #xfc697861)                              ; LDR D1,[X3,X9,LSL #3]
+        (when b (a64 c #xfc697882))                     ; LDR D2,[X4,X9,LSL #3]
+        (cond (scale
+               (a64 c (ecase (second operation)
+                        (:left #x1e610861)               ; FMUL D1,D3,D1
+                        (:right #x1e630821))))           ; FMUL D1,D1,D3
+              ((and b (not map-p)) (a64 c #x1e620821))) ; FMUL D1,D1,D2
+        ;; Keep separate rounding of the product and the add/subtract.
+        (a64 c (if map-p
+                   (ecase kind (:add #x1e622824) (:sub #x1e623824)) ; D4 = D1 +/- D2
+                   (ecase kind (:add #x1e612804) (:sub #x1e613804)))) ; D4 = D0 +/- D1
+        (a64 c #xd53b442b)                              ; MRS X11,FPSR
+        (a64-tst-imm c 11 15)                           ; IOC, DZC, OFC, UFC
+        (a64-branch c :ne fault)
+        (a64 c (if map-p #xfc2978a4 #x1e604080))        ; STR D4,[X5,X9,LSL #3] or FMOV D0,D4
+        (a64-add-imm c 2 2 2)
+        (a64-cmp c 2 1)
+        (a64-branch c :eq save)
+        (a64-cmp c 2 8)
+        (a64-branch c :lo step)
+        (mark-label c save)
+        (a64 c #xd51b442a)                              ; MSR FPSR,X10
+        (a64-movz c 0 0)                                ; non-NIL success
+        (let ((ready (gensym)))
+          (a64-branch c :al ready)
+          (mark-label c fault)
+          (a64 c #xd51b442a)
+          (mark-label c slow)
+          (a64-load-nil c 0)
+          (mark-label c ready))
+        (funcall store flag 0)
+        (funcall store next 2)
+        (unless map-p
+          (a64 c #x9e660006)                            ; FMOV X6,D0
+          (a64-lsr c 7 6 32)
+          (a64-and-bits c 6 6 #xffffffff)
+          (a64-lsl c 6 6 1)
+          (a64-lsl c 7 7 1)
+          (funcall store low 6)
+          (funcall store high 7))))))
+
 (defun a64-vector-access (c op load-index failure
                           &key strings store-word store-character load-byte logical svref-slot
                             transfer)
@@ -1561,6 +1654,9 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                         (list op bad-number transfer (numeric-error-label c (fourth operands))))
                (funcall shuffle :leaf id c #'load-home #'store-home
                         (list op operands bad-list bad-arity bad-number))))
+          ((:double-map :double-reduce)
+           (assert (not shuffle))
+           (a64-double-chunk c operands #'load-home #'store-home (eq op :double-map)))
           (:inline-keep (assert shuffle))
           (:inline-guard
            (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))

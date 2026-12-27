@@ -217,6 +217,15 @@
                        (a64-reg rn t t) (a64-reg rm (logbitp 0 option))
                        (cond ((= option 3) (if scaled (format nil ", lsl #~d" size) ""))
                              (t (format nil ", ~a~:[~; #~d~]" (a64-extend-name option) scaled size))))))))
+        ;; Double-vector chunks preserve FPSR and round each operation.
+        ((is #xffffffe0 #xd53b4420) (format nil "mrs ~a, fpsr" (a64-reg rd t)))
+        ((is #xffffffe0 #xd51b4420) (format nil "msr fpsr, ~a" (a64-reg rd t)))
+        ((is #xfffffc00 #x9e670000) (format nil "fmov d~d, ~a" rd (a64-reg rn t)))
+        ((is #xfffffc00 #x9e660000) (format nil "fmov ~a, d~d" (a64-reg rd t) rn))
+        ((is #xfffffc00 #x1e604000) (format nil "fmov d~d, d~d" rd rn))
+        ((is #xffe0fc00 #x1e602800) (format nil "fadd d~d, d~d, d~d" rd rn rm))
+        ((is #xffe0fc00 #x1e603800) (format nil "fsub d~d, d~d, d~d" rd rn rm))
+        ((is #xffe0fc00 #x1e600800) (format nil "fmul d~d, d~d, d~d" rd rn rm))
         ;; Single-precision moves, arithmetic and comparison.
         ((is #xfffffc00 #x1e270000) (format nil "fmov s~d, ~a" rd (a64-reg rn nil)))
         ((is #xfffffc00 #x1e260000) (format nil "fmov ~a, s~d" (a64-reg rd nil) rn))
