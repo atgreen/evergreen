@@ -528,3 +528,32 @@ The two cfarm31 builds used CPU 0 (MIDR 0x410fd811), Rust 1.99.1
 and SBCL 2.6.4. The roughly 191-fold median improvement is specific to
 this loop. These are single runs on shared machines without hardware
 counters. The x86-64 sample overlapped the promotion suite.
+
+### Bounded octet comparisons
+
+At `b4e85871` the cfarm31 promotion suite reached the packed byte
+comparison check. Both workers now require the same proof of adjacent
+octet reads, unit increments and a bounded count. ARM compares sixteen
+lanes, packs mismatch bits in address order and caps the result at
+the earlier of the stop and the count limit. Entry guards leave all
+argument homes intact for the scalar fallback, including wrapping scans.
+
+Run `taskset -c 0 target/release/egcl --no-init < bench/scan-bytes.lisp`
+with the same machines and bundle settings as above. A 12,000-call
+warmup and two batches precede seven timed batches of 50,000 calls.
+Each returned 2,650,000. Times in microseconds include call overhead.
+
+| CPU 0 | Seven batches | Median |
+| --- | --- | ---: |
+| cfarm31 scalar | 59102 59145 59120 59148 59130 59107 59155 | 59130 |
+| cfarm31 NEON, late promotion | 120713 2620 2614 2611 2620 2616 2610 | 2616 |
+| cfarm31 NEON, repeat | 1853 1797 1805 1796 1800 1797 1801 | 1800 |
+| x86-64 | 483 468 485 469 569 468 474 | 474 |
+
+The first NEON run still reported Tier 1 after warmup and overlapped
+another regression test. The repeat, baseline and x86-64 run reached
+Tier 2 during warmup. A third ARM run with one extra warmup batch
+reported Tier 2 before timing and measured 1834 1796 5829 1796 4976
+1817 1797. Shared-host noise and asynchronous promotion limit precision.
+The ARM repeat median was about 33 times faster than its scalar
+baseline and still about 3.8 times the x86-64 elapsed time.
