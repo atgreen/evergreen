@@ -333,6 +333,24 @@ egcl_access_shim:
     .cfi_endproc
 .size egcl_access_shim,.-egcl_access_shim
 
+// egcl_touch_stack(addr): make the main thread's stack mapping reach
+// ADDR, a doubleword far below SP. Power kernels before 5.9 refuse to
+// grow a stack for an access more than 2048 bytes below r1 unless it is
+// a store with update of r1, so store r1 at ADDR with STDUX, which moves
+// r1 there, and restore r1 at once. Leaf, no frame.
+.global egcl_touch_stack
+.type egcl_touch_stack,@function
+.p2align 4
+egcl_touch_stack:
+    .cfi_startproc
+    subf 4,1,3
+    mr 5,1
+    stdux 5,1,4
+    mr 1,5
+    blr
+    .cfi_endproc
+.size egcl_touch_stack,.-egcl_touch_stack
+
 // The common callback entry, reached from a stub (callback.rs) with the
 // identity in r11 and this address in r12. Save r3-r10 and f1-f13,
 // pass them and the caller's parameter save area to

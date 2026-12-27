@@ -306,7 +306,17 @@ fn locate() -> Option<Zone> {
         // The main thread's stack grows on demand. Touch the trip page so
         // the stack mapping covers it before protecting it.
         // SAFETY: the address lies within this thread's stack limit.
+        #[cfg(not(target_arch = "powerpc64"))]
         unsafe { std::ptr::read_volatile(trip as *const u8) };
+        // Older Power kernels grow a stack only for a store with update
+        // of r1 that far below it (entry-ppc64le.S).
+        #[cfg(target_arch = "powerpc64")]
+        unsafe {
+            unsafe extern "C" {
+                fn egcl_touch_stack(addr: usize);
+            }
+            egcl_touch_stack(trip)
+        };
         zone.home = trip;
     }
     Some(zone)
