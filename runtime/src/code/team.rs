@@ -614,9 +614,13 @@ impl Team {
         true
     }
 
-    pub(super) fn end_collection(&self) {
+    /// Expire every allocation buffer granted before a collection. Call
+    /// with the heap lock that covered the collection still held. An
+    /// exiting carrier is no longer stopped for collections, and returns
+    /// its buffer under that lock if the epoch still matches. Were the
+    /// lock released first, it could match a cursor into the old nursery.
+    fn expire_grants(&self) {
         EPOCH.fetch_add(1, Ordering::AcqRel);
-        self.end_stop();
     }
 
     /// Restart the other threads after a stop that moved no object, so
@@ -2529,9 +2533,11 @@ unsafe fn parallel_poll_once(exec: &mut Execution, team: &Team, fp: usize, pc: u
                     let _heap = team.lock_heap();
                     // Every thread is stopped. Index their private objects.
                     team.adopt_local_objects(unsafe { &mut *exec.heap.cast::<ConsSpace>() });
-                    unsafe { super::collect_at_poll(exec, fp, pc, false) }
+                    let status = unsafe { super::collect_at_poll(exec, fp, pc, false) };
+                    team.expire_grants();
+                    status
                 };
-                team.end_collection();
+                team.end_stop();
                 if status != 0 {
                     return status;
                 }
