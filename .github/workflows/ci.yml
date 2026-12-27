@@ -241,3 +241,6 @@ jobs:
 
       - name: Compare AArch64 T1 and allocated T2 modules with SBCL
         run: make test-selfhost
+
+      - name: Compare AArch64 stage zero with two host-free compiler rebuilds
+        run: tests/selfhost/rebuild.sh

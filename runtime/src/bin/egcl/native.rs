@@ -163,6 +163,8 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         program.push(b'\n');
         program.extend_from_slice(include_bytes!("../../../../compiler/aarch64.lisp"));
         program.push(b'\n');
+        // Read the same #+arm64 and #-x86-64 forms as the native rebuild.
+        program.extend_from_slice(b"(setf egcl.abi::*target-architecture* :aarch64)\n");
     }
     if cfg!(target_arch = "powerpc64") {
         // Replaces the x86-64 T1 templates, object target and specializer.

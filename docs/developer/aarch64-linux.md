@@ -80,3 +80,16 @@ for both functions, including all three 4097-element repetitions.
 
 The 4097-element results stayed at 1536.375d0 and 3.25d0. The regression
 test measured 48 bytes combined. This measurement makes no elapsed-time claim.
+
+## Rebuilding without a host Lisp
+
+Run `tests/selfhost/rebuild.sh` on Linux AArch64. On cfarm31, before
+setting the target architecture in the stage-zero compiler, the initial
+image contained 5706 definitions and the first rebuild contained 5707.
+The initial reader skipped `%DECODE-ARM64-LINE` under `#+arm64`. The
+two Evergreen builds agreed with each other, so comparing only those
+two would have missed the problem.
+
+With the stage-zero fix, the SBCL build and both host-free rebuilds
+matched byte for byte. The rebuilt compiler compiled fresh source,
+and adding a definition changed the build fingerprint.
