@@ -163,6 +163,9 @@
   are rounded once: `(EXPT 2 3D0)` is `8.0D0`, not `7.999999999999998D0`.
   A float power that is too large always signals
   `FLOATING-POINT-OVERFLOW` when that trap is enabled.
+- A negative base with an integral float power gives an exact complex
+  result: `(EXPT -2D0 3D0)` is `#C(-8.0D0 0.0D0)`. An integer power
+  still gives a real.
 - An uninterned symbol is now one symbol across the top-level forms of a
   compiled file, as CLHS 3.2.4.4 requires. Before, a `DEFUN` of a
   `GENSYM` name loaded from a FASL defined a different symbol from the
