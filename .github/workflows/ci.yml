@@ -178,8 +178,11 @@ jobs:
       - name: Build and test the AArch64 cold image
         run: make test-cold
 
-      - name: Call AArch64 code installed on other threads
-        run: tests/threads/run.sh tests/threads/code-install.lisp
+      - name: Check AArch64 thread synchronization, code installation and GC
+        run: make test-threads
+
+      - name: Check AArch64 sockets, fiber races and port interfaces
+        run: make test-sockets test-ports
 
       - name: Verify Grove marking and evacuation on AArch64
         run: python3 tests/asdf/grove.py
@@ -199,8 +202,7 @@ jobs:
           python3 tests/asdf/diagnostics.py
           python3 tests/asdf/decimal-output.py
           python3 tests/asdf/range-limits.py
-          python3 tests/asdf/native-fasl.py
-          python3 tests/asdf/repl.py
+          make test-asdf
 
       - name: Check AArch64 foreign calls, callbacks and image restoration
         run: |
@@ -225,14 +227,8 @@ jobs:
           python3 tests/asdf/helper-osr.py
           python3 tests/asdf/script-osr.py
 
-      - name: Recover from AArch64 stack exhaustion on threads and fibers
-        run: |
-          tests/library/run.sh tests/library/stack-exhaustion.lisp
-          tests/threads/run.sh tests/threads/{stack-exhaustion,call-on-worker}.lisp
-          python3 tests/asdf/stdin-debugger.py
-
-      - name: Recover from AArch64 heap exhaustion
-        run: python3 tests/asdf/heap-limit.py
+      - name: Recover from AArch64 stack exhaustion
+        run: tests/library/run.sh tests/library/stack-exhaustion.lisp
 
       - name: Exercise native AArch64 assigned code and moving runtime
         run: tests/targets/run.sh --arm-direct
