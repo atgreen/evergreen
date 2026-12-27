@@ -276,3 +276,19 @@ code records on ARM64 and 12,344 on x86-64.
 The full promotion suite passed on x86-64. The next failure on cfarm31
 was a timeout waiting for a T2 record for
 `EGCL-STREAMS::%GET-OUTPUT-STREAM-STRING` in `check_saved_streams`.
+
+## Short strings and stream promotion
+
+The front end previously replaced short string copies with NIL on
+AArch64. Without the slice operation the bootstrap omitted the stream
+extraction helper from its saved promotion candidates. With the shared
+runtime copy helper enabled, `python3 tests/asdf/default-promotion.py
+--streams` passed on both Linux hosts. On cfarm31 the test verifies
+the copy call in T1 and T2, bounds both frames, and checks the results
+across collections and with automatic optimization disabled. All 12
+distinct library cases matching `*string*`, `*stream*` and `sequence-*`
+passed on each host. Heap exhaustion recovery passed on cfarm31.
+
+The full promotion probe on cfarm31 advanced through input streams and
+shifts to the allocation bound for `(apply #'+ i l)` in
+`check_saved_arithmetic`.
