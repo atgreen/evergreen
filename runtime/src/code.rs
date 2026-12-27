@@ -52,7 +52,7 @@ mod flight;
 mod files;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod float;
-#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x", target_arch = "powerpc64")))]
+#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x", target_arch = "powerpc64", target_arch = "aarch64")))]
 mod stack_guard;
 mod helpers;
 #[cfg(target_os = "linux")]
@@ -368,7 +368,7 @@ unsafe fn egcl_enter(
     args: *const usize,
     prefix: *mut usize,
 ) -> usize {
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x", target_arch = "powerpc64")))]
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x", target_arch = "powerpc64", target_arch = "aarch64")))]
     stack_guard::prepare(exec);
     unsafe { egcl_enter_asm(exec, callable, count, args, prefix) }
 }
@@ -1791,7 +1791,7 @@ unsafe fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     // The compiler arms this callback even when only a future inline
     // allocation might need service.
     let exec = unsafe { &mut *exec };
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x", target_arch = "powerpc64")))]
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x", target_arch = "powerpc64", target_arch = "aarch64")))]
     stack_guard::rearm();
     if exec.stack_request.pending() {
         let (dump, tick) = exec.stack_request.take();
@@ -2333,7 +2333,7 @@ impl Window {
             unsafe { munmap(p, WINDOW) };
             return Err(LoadError::Memory);
         };
-        #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x", target_arch = "powerpc64")))]
+        #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x", target_arch = "powerpc64", target_arch = "aarch64")))]
         stack_guard::register_window(base.as_ptr().addr());
         // Layout of the writable part is slots, symbols, strings, moving roots.
         let first = slots + symbols + strings.len().max(pool_capacity);
@@ -3876,7 +3876,7 @@ impl Drop for Window {
         // Exclusive ownership and synchronous invocation exclude active PCs.
         #[cfg(target_os = "linux")]
         drop(std::mem::take(&mut self.jit));
-        #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x", target_arch = "powerpc64")))]
+        #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x", target_arch = "powerpc64", target_arch = "aarch64")))]
         stack_guard::unregister_window(self.base.as_ptr().addr());
         // Deregister all function tables before releasing their unwind data.
         #[cfg(windows)]

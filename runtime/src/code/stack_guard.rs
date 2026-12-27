@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 //! Stack exhaustion in Lisp code signals STORAGE-CONDITION instead of
-//! aborting the process (Linux x86-64, s390x and ppc64le).
+//! aborting the process (Linux x86-64, AArch64, s390x and ppc64le).
 //!
 //! Each thread that enters Lisp protects one trip page some distance above
 //! the low end of its stack, leaving an emergency area below it. Fiber
@@ -48,12 +48,9 @@
 //! with R15 restored; the second leaves the frame as its epilogue would.
 //! R9 = 1 is the transfer status, R13 the execution.
 //!
-//! TODO(eg2-zt7e.75): AArch64 still ends the process. A port needs: the
-//! trip page and zones as here (they are portable); `recover` decoding
-//! the faulting instruction for that target's Lisp prologue, call and
-//! epilogue, and the register names of the execution, FP, SP and PC in
-//! its ucontext; the target's transfer flag in place of CF
-//! (docs/developer/abi.md); and `signal_runtime_error` enabled there.
+//! AArch64 BL and BLR keep the return PC in X30. A fault saving the
+//! frame record leaves SP unchanged. Later faults use the linked record
+//! at X29. In both cases X8 carries transfer status back to the caller.
 use super::{Execution, WINDOW, control::Chain};
 #[cfg(target_arch = "x86_64")]
 use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind, Register};
@@ -507,6 +504,54 @@ unsafe fn recover(ctx: &mut libc::ucontext_t) -> bool {
     m.gregs[15] = new_sp as u64;
     m.gregs[11] = new_fp as u64;
     m.gregs[9] = 1; // a transfer
+    true
+}
+
+/// Resume as if the interrupted Lisp invocation returned a transfer.
+#[cfg(target_arch = "aarch64")]
+unsafe fn recover(ctx: &mut libc::ucontext_t) -> bool {
+    const SAVE_FRAME: u32 = 0xa9bf7bfd; // stp x29, x30, [sp, #-16]!
+    let m = &mut ctx.uc_mcontext;
+    let pc = m.pc as usize;
+    let sp = m.sp as usize;
+    let fp = m.regs[29] as usize;
+    let exec = m.regs[28] as usize as *mut Execution;
+    if !lisp_code(pc) || !pc.is_multiple_of(4) || !sp.is_multiple_of(16)
+        || exec.is_null() || EXEC.try_with(Cell::get).ok() != Some(exec.addr())
+    {
+        return false;
+    }
+    // SAFETY: PC is the aligned faulting instruction in readable Lisp text.
+    let (resume, new_sp, new_fp) = if unsafe { *(pc as *const u32) } == SAVE_FRAME {
+        // Faulting pre-indexed STP has not written back SP or linked X29.
+        (m.regs[30] as usize, sp, fp)
+    } else {
+        let Ok(Some(zone)) = ZONE.try_with(Cell::get) else {
+            return false;
+        };
+        if fp < sp || !fp.is_multiple_of(16) || fp < zone.low || fp > zone.top.saturating_sub(16) {
+            return false;
+        }
+        // SAFETY: X28 is the active execution. Lisp code cannot be
+        // interrupted partway through a runtime update of the chain.
+        let chain = unsafe { &*(*exec).chain.cast::<Chain>() };
+        if chain.owns_records(fp) {
+            return false;
+        }
+        // SAFETY: the aligned frame record lies in the current stack.
+        unsafe { (*((fp + 8) as *const usize), fp + 16, *(fp as *const usize)) }
+    };
+    if !resume.is_multiple_of(4) || !return_site(resume) {
+        return false;
+    }
+    // SAFETY: the interrupted invocation owns the execution until return.
+    unsafe { (*exec).pending = (*exec).storage_error };
+    let _ = REPORTED.try_with(|r| r.set(true));
+    m.pc = resume as u64;
+    m.sp = new_sp as u64;
+    m.regs[29] = new_fp as u64;
+    m.regs[30] = resume as u64;
+    m.regs[8] = 1; // STATUS_TRANSFER
     true
 }
 

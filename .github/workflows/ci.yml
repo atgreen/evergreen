@@ -192,6 +192,12 @@ jobs:
       - name: Check AArch64 disassembly and source annotations
         run: python3 tests/asdf/disassemble.py
 
+      - name: Recover from AArch64 stack exhaustion on threads and fibers
+        run: |
+          tests/library/run.sh tests/library/stack-exhaustion.lisp
+          tests/threads/run.sh tests/threads/{stack-exhaustion,call-on-worker}.lisp
+          python3 tests/asdf/stdin-debugger.py
+
       - name: Recover from AArch64 heap exhaustion
         run: python3 tests/asdf/heap-limit.py
 
