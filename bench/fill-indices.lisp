@@ -1,0 +1,25 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+;; Feed to the REPL to exercise profiled named calls.
+(defun slot-index (z)
+  (declare (type (integer 0 63) z))
+  (let ((i (+ (ash z -3) (logand 7 z))))
+    (if (< i 7) i (- i 7))))
+(defparameter *tokens* (vector 0 1 2 3 4 5 6 7))
+(defparameter *target* (make-array 64))
+(defun fill-indices (src dst n)
+  (dotimes (i n dst)
+    (let ((j (slot-index i)))
+      (setf (aref dst i) (aref src j)))))
+(defun index-batch ()
+  (let ((start (get-internal-real-time)))
+    (dotimes (k 10000) (fill-indices *tokens* *target* 64))
+    (list (- (get-internal-real-time) start) (aref *target* 63)
+          (egcl-ext:function-tier 'fill-indices))))
+(dotimes (i 6000) (fill-indices *tokens* *target* 64))
+(loop repeat 200 until (= (egcl-ext:function-tier 'fill-indices) 2)
+      do (dotimes (i 1000) (fill-indices *tokens* *target* 64)) (sleep 0.02))
+(assert (= (egcl-ext:function-tier 'fill-indices) 2))
+(list internal-time-units-per-second (index-batch) (index-batch))
+(loop repeat 7 collect (index-batch))

@@ -1923,16 +1923,31 @@ rotated run of ones; all-zero and all-one words are not encodable."
 (defun a64-inline-named (c slots steps)
   (let ((miss (gensym)) (hit (gensym)))
     (dolist (slot slots) (a64-guard-binding c slot 0 miss))
-    (a64-tst-imm c 0 1)
-    (a64-branch c :ne miss)
-    (a64-mov c 9 0)
-    (loop for (op constant reverse) in steps do
-      (a64-load-tagged c 16 constant)
-      (cond ((eq op :add) (a64-adds c 9 9 16))
-            (reverse (a64-subs c 9 16 9))
-            (t (a64-subs c 9 9 16)))
-      (a64-branch c :vs miss))
-    (a64-mov c 0 9)
+    (if (eq (first steps) :conditional-sub)
+        (destructuring-bind (kind shift mask limit high) steps
+          (declare (ignore kind))
+          ;; LOW is zero, so a failed range guard preserves the argument.
+          ;; Shift away the fixnum tag and restore it after truncation.
+          (a64-fixnum-guard c 0 high miss)
+          (a64-lsr c 9 0 (1+ shift))
+          (a64-lsl c 9 9 1)
+          (a64-load-tagged c 16 mask)
+          (a64-and c 16 0 16)
+          (a64-add c 9 9 16)
+          (a64-load-tagged c 16 limit)
+          (a64-subs c 16 9 16)
+          (a64 c #x9a903120)) ; CSEL X0,X9,X16,LO
+        (progn
+          (a64-tst-imm c 0 1)
+          (a64-branch c :ne miss)
+          (a64-mov c 9 0)
+          (loop for (op constant reverse) in steps do
+            (a64-load-tagged c 16 constant)
+            (cond ((eq op :add) (a64-adds c 9 9 16))
+                  (reverse (a64-subs c 9 16 9))
+                  (t (a64-subs c 9 9 16)))
+            (a64-branch c :vs miss))
+          (a64-mov c 0 9)))
     (a64-count c 1)
     (a64-branch c :al hit)
     (mark-label c miss)

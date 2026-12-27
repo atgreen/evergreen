@@ -1485,7 +1485,9 @@ def check_index_loop(call, dump, promoted):
     assert call("(dotimes (i 6000) (fill-indices *tokens* *target* 64))") == "NIL"
     promoted("fill-indices")
     code = installed_body(dump, "FILL-INDICES")
-    assert bytes.fromhex("49 0f 42 c3") in code
+    # Select the original sum on unsigned borrow.
+    marker = "30 01 10 eb 20 31 90 9a" if platform.machine() == "aarch64" else "49 0f 42 c3"
+    assert bytes.fromhex(marker) in code
     assert call("""(loop for x across (fill-indices *tokens* *target* 64)
                     for i from 0 for y = (+ (ash i -3) (logand i 7))
                     always (= x (if (< y 7) y (- y 7))))""") == "T"
@@ -2412,6 +2414,7 @@ def check(work, disabled, dump=None, *, during_input=False):
                         check_scaled_words(call, dump, promoted)
                         check_word_loop(call, dump, promoted)
                         check_xor_loop(call, dump, promoted)
+                        check_index_loop(call, dump, promoted)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return

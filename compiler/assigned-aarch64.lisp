@@ -1015,12 +1015,18 @@
 (defun aarch64-named-path (core candidate)
   ;; Restrict speculation to pure arithmetic so every miss can restart
   ;; at the original call with all staged arguments intact. The whole
-  ;; leaf must compute from X0 and a literal. Extra arguments can only
+  ;; leaf must compute from X0 and literals. Extra arguments can only
   ;; be ignored when there are no entry checks to perform.
   (let* ((site (first candidate)) (call (assoc site (core-function-operations core)))
          (child (unpack-core-fields 'callee (third candidate)))
          (ops (core-function-operations child))
          (nested (fifth candidate)))
+    (when (and (not nested) (= (length call) 5) (eq (second call) :call)
+               (fixed-core-p child 1) (not (member site (core-function-notinline core))))
+      (multiple-value-bind (expr bounds) (adjusted-integer-expression child)
+        (when expr
+          (return-from aarch64-named-path
+            (list site (list (fourth call)) (append expr (list (second (aref bounds 0)))))))))
     (when (and (<= 5 (length call) 6) (fixed-core-p child (- (length call) 4))
                (null (core-function-types child))
                (member (second call) '(:call :forward-call))

@@ -1599,63 +1599,6 @@ before that constant, which then reloads the literal itself.")
                        ;; Tag test, bias, unsigned comparison and branches.
                        (t 7))))))
 
-(defun adjusted-integer-expression (core)
-  ;; A terminal comparison may return a bounded sum, or that sum
-  ;; reduced by a constant. Interpret copies and reused homes in order.
-  ;; Both the right shift and low mask are bounded by 31 bits, so their
-  ;; sum fits a fixnum. The unsigned comparison also proves the
-  ;; subtraction cannot underflow on the path that returns it.
-  (multiple-value-bind (ops checks) (integer-entry-checks core)
-    (unless (and (= (core-function-arity core) 1) (= (length checks) 1)
-                 (eql 0 (second (first checks))) (typep (third (first checks)) '(unsigned-byte 31)))
-      (return-from adjusted-integer-expression nil))
-    (let ((values (make-array (core-function-homes core) :initial-element nil)))
-      (labels ((reject () (return-from adjusted-integer-expression nil))
-               (read-home (i) (or (aref values i) (reject)))
-               (take (kind)
-                 (unless (and ops (eq (second (car ops)) kind)) (reject))
-                 (pop ops))
-               (result ()
-                 (let ((ret (take :return)))
-                   (unless (= (length ret) 3) (reject))
-                   (read-home (third ret)))))
-        (setf (aref values 0) :arg)
-        (loop until (eq (second (car ops)) :branch-real-ge) do
-          (let* ((op (pop ops)) (dst (third op)) (x (fourth op)) (y (fifth op)))
-            (unless (and op (member (second op) '(:constant :copy :ash-right :logand :add))) (reject))
-            (setf (aref values dst)
-                  (case (second op)
-                    (:constant (unless (typep x '(unsigned-byte 30)) (reject)) x)
-                    (:copy (read-home x))
-                    (:ash-right
-                     (unless (and (eq (read-home x) :arg) (typep (read-home y) '(integer 0 62)))
-                       (reject))
-                     (list :ash-right (read-home y)))
-                    (:logand
-                     (let ((a (read-home x)) (b (read-home y)))
-                       (when (integerp a) (rotatef a b))
-                       (unless (and (eq a :arg) (integerp b)) (reject))
-                       (list :logand b)))
-                    (:add
-                     (let ((a (read-home x)) (b (read-home y)))
-                       (unless (and (consp a) (consp b)) (reject))
-                       (when (eq (first a) :logand) (rotatef a b))
-                       (unless (and (eq (first a) :ash-right) (eq (first b) :logand)) (reject))
-                       (list :add (second a) (second b))))))))
-        (let* ((cmp (take :branch-real-ge)) (sum (read-home (third cmp)))
-               (limit (read-home (fourth cmp))))
-          (unless (and (consp sum) (eq (first sum) :add) (typep limit '(integer 1 #x3fffffff))
-                       (eq (result) sum) (eq (fifth cmp) (third (take :label)))) (reject))
-          (let ((literal (take :constant)) (sub (take :sub)))
-            (setf (aref values (third literal)) (fourth literal))
-            (unless (and (eq (read-home (fourth sub)) sum) (eql (read-home (fifth sub)) limit))
-              (reject))
-            (setf (aref values (third sub)) :diff)
-            (unless (eq (result) :diff) (reject)))
-          (values (list :conditional-sub (second sum) (third sum) limit)
-                  (vector (cdr (first checks)))))))))
-
-
 ;; A terminal nonnegative mask observes only low bits. Track the
 ;; current value of each reused Core home and accept a single arithmetic
 ;; chain over arguments and literals. No raw intermediate ever reaches a
