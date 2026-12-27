@@ -30,3 +30,10 @@
 (let ((n 0)) (list (abs (decf n)) (logcount (decf n)) (integer-length (decf n)) n))
 (mapcar (lambda (f) (handler-case (funcall f) (type-error (c) (type-error-datum c)))) (list (lambda () (logcount 'a)) (lambda () (integer-length 1.5)) (lambda () (abs "x")) (lambda () (logbitp -1 5)) (lambda () (logbitp 1 'b))))
 (list (mapcar #'logcount '(1 2 3 255)) (mapcar 'integer-length '(1 2 3 255)) (funcall #'logbitp 1 2) (funcall #'abs -3))
+;; Preserve all values when the compiler macro occupies the result position.
+(multiple-value-list (integer-length 42))
+(funcall (compile nil '(lambda (x) (logcount x))) -42)
+(multiple-value-list (funcall (compile nil '(lambda (x) (floor x 7))) -42))
+(multiple-value-list (funcall (compile nil '(lambda (x y) (truncate x y))) 42 5))
+(funcall (compile nil '(lambda (x) (rem x 7))) -20)
+(funcall (compile nil '(lambda (x y) (mod x y))) -20 7)
