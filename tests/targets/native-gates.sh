@@ -7,7 +7,7 @@
 #   tests/targets/native-gates.sh [--no-ansi]
 # Prints one line per suite and exits nonzero when any fails. Record the
 # output in the pull request. ANSI_TEST names the ansi-test checkout.
-# Took about 6 minutes on an eight-CPU z16, of which ANSI is two.
+# Took about 6 minutes on an eight-CPU z17, of which ANSI is two.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 ansi=1
@@ -38,7 +38,7 @@ for t in scalars aggregates embedded callbacks; do check "ffi/$t" python3 "tests
 for t in sockets fibers fiber-races; do check "sockets/$t" python3 "tests/sockets/$t.py"; done
 # Suites that need an SBCL cross-compiler (script-osr) are left out.
 for t in repl double-chunks arrays compile-file native-fasl embed definitions close-abort \
-         heap-limit stdin-debugger terminal color; do
+         heap-limit stdin-debugger terminal color speculation; do
     check "asdf/$t" python3 "tests/asdf/$t.py"
 done
 if (( ansi )); then
