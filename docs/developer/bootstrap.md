@@ -212,6 +212,27 @@ Use the same manifest and a fresh, phase-restricted compile environment at every
 
 Run `tests/bootstrap/miser.sh` with the sibling checkout or MISER_SOURCE. On this Linux host Miser's three stage images matched byte for byte. Its isolated expander, fresh-process macro corpus, ABI, tiering and float reference checks also passed. This demonstrates feasibility. eg2-fpc still requires the actual cross-compiler to produce the same target artifacts under both hosts. eg2-8ie compares against the eg2 self-build.
 
+## Native s390x builds
+
+SBCL has no s390x port. On Linux s390x, `build-cold.sh` runs its
+stage-zero scripts in the Lisp named by `EGCL_HOST_LISP`, and
+`egcl-bootstrap --build-cold` sends its cross-compiler program to the
+same host. That host is called as `HOST FILE -- ARGS`, after the
+`legacy-host.lisp` prelude, which marks it `:EGCL-HOST`. EGCL 0.0.10
+can host every step. The cross-compiler step takes it more than 25
+minutes.
+
+The cross-compiler program and its output do not depend on the
+machine that runs them. Its input is a complete program file and the
+expanded unit. You can also run the program under SBCL on x86-64 and
+return its output as the host's standard output. Either way the program
+names the s390x target before it reads the unit, so `#+x86-64` and
+`#+big-endian` branches in the library select the s390x code.
+
+On cfarm191, `tests/selfhost/rebuild.sh` passes on s390x. The image
+SBCL built on x86-64 and two successive EGCL rebuilds on s390x were
+byte-identical.
+
 ## Running the bootstrap reader
 
 Run `tests/bootstrap/run.sh`. The reader test creates two isolated worlds,

@@ -15,8 +15,8 @@ compiler that specializes on the types and calls it sees at run time. A
 failed guard drops back to T1 with the same Lisp values. Both tiers use
 one calling convention, so there is no bytecode interpreter between
 them. Lisp threads run in parallel on one heap, and the default
-collector is generational and moving. On x86-64 Linux, EGCL rebuilds its
-own T1 compiler without SBCL.
+collector is generational and moving. On x86-64 and s390x Linux, EGCL
+rebuilds its own T1 compiler without SBCL.
 
 EGCL is distributed under the GPL, version 3 or later, with the Classpath
 Exception. It is built with AI assistance, and comes with no warranty.
@@ -191,7 +191,8 @@ and the separate NativeActivity runtime.
 
 ## Platforms
 
-Linux x86-64 is the development and self-hosting target. AArch64, s390x
+Linux x86-64 is the development target. s390x also rebuilds itself
+natively and matches the SBCL-built image byte for byte. AArch64, s390x
 and ppc64le have their own backends. The cross-builds use QEMU. Native
 Linux tests cover FFI calls, sockets, saved images and thread interrupts,
 including kernels with 64 KiB pages on Arm and Power. AArch64 and ppc64le
