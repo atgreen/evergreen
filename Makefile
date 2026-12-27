@@ -25,7 +25,7 @@ endif
 
 build: $(EGCL) $(EGCLCTL) ## Build egcl with ASDF and UIOP, plus egclctl on Linux and macOS
 
-release: ## Compile the bundled x86-64 or s390x REPL and all linked Lisp definitions with T2
+release: ## Compile the bundled x86-64, AArch64 or s390x REPL and all linked Lisp definitions with T2
 	compiler/bootstrap/build-cold.sh --bundle --release
 
 profile: ## Build target/release/egcl with T1 profiling for automatic T2 promotion

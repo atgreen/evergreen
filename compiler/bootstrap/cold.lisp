@@ -78,6 +78,14 @@
   ;; and every body with a rest area, which always uses dense maps.
   (when (or (> (core-function-homes core) 63) (core-function-rest-p core))
     (pack-local-homes core))
+  (when (eq egcl.abi::*machine-target* :aarch64)
+    (return-from emit-release-body
+      (let* ((machine (build-assigned-machine core id 1))
+             (spills (assignment-spill-count (machine-function-assignment machine))))
+        (if (> (+ (core-function-homes core) spills) egcl.abi::+home-limit+)
+            (progn (fit-home-limit core)
+                   (emit-core-t1 core id 1 (not egcl.abi::*profile-t1*)))
+            (emit-assigned-aarch64 machine)))))
   ;; s390x has no reductions, readers or image accessor guards yet.
   ;; Compile its assigned body, and keep T1 for one it cannot compile.
   (when (eq egcl.abi::*machine-target* :s390x)

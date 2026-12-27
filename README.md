@@ -41,7 +41,7 @@ the history that led to the change.
 For binary RPMs, DEBs, source RPMs and checksums, see
 [Linux packages](packaging/linux/README.md). The
 [Windows x64 preview](packaging/windows/README.md) uses a per-user installer.
-To build from source on x86-64 Linux, follow the steps below.
+To build from source on x86-64 or AArch64 Linux, follow the steps below.
 
 Install Git, GNU Make, Bash, a C compiler and linker, Rust 2024 with
 Cargo, and SBCL for the first bootstrap. The build runs Cargo offline,
@@ -167,7 +167,7 @@ built in:
 - `EGCL-GRAY-STREAMS`: Gray streams.
 - `EGCL-FFI`: [calls into C](docs/user/ffi.md), foreign memory and shared
   libraries. A pinned CFFI fork loads on it. Foreign callbacks are
-  supported on Linux and Windows x86-64 and Linux s390x and ppc64le.
+  supported on Linux x86-64, AArch64, s390x and ppc64le and on Windows x86-64.
 - `EGCL-SOCKETS`: [TCP, UDP and name lookup](docs/user/sockets.md).
 - `EGCL-TERMINAL`: [raw mode, keys and window size](docs/user/terminal.md).
 - `EGCL-POSIX`, `EGCL-CLTL2`, `EGCL-MACROEXPAND-ALL`: system calls,
@@ -195,8 +195,9 @@ Linux x86-64 is the development target. AArch64 and s390x also rebuild
 natively and match the SBCL-built image byte for byte. AArch64, s390x
 and ppc64le have their own backends. The cross-builds use QEMU. Native
 Linux tests cover FFI calls, sockets, saved images and thread interrupts,
-including kernels with 64 KiB pages on Arm and Power. AArch64 and ppc64le
-have T1 only. Foreign callbacks need x86-64, s390x or ppc64le. See the
+including kernels with 64 KiB pages on Arm and Power. On Linux AArch64,
+`make release` builds the bundled compiler and libraries using the
+register-allocated T2 backend. See the
 [target guide](docs/developer/targets.md).
 
 ## Building
