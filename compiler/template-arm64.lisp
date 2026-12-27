@@ -2150,7 +2150,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
            (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
           (:selected
            ;; The assigned encoder emits the operation and any guards.
-           (assert (and (not *profile-t1*) (member op '(:add :sub :logand :aref :copy :constant :field-inline))))
+           (assert (and (not *profile-t1*) (member op '(:add :sub :logand :aref :store :copy :constant :field-inline))))
            (funcall encoder replacement c #'load-home #'store-home))
           (:label
            (destructuring-bind (name) operands
@@ -2643,6 +2643,9 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (store-home dst 0)))
           ((:store :svstore :char-store :schar-store)
            (destructuring-bind (dst owner index value &optional slot) operands
+             (when (and (eq op :store) (consp *profile-t1*) (member id *profile-t1*))
+               (load-home 0 owner)
+               (a64-profile c +profile-layout+ id))
              (a64-vector-call c op (list owner index value) homes
                               (indexed-miss c bad-list slot owner index value) transfer)
              (store-home dst 0)))

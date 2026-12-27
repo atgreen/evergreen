@@ -384,11 +384,11 @@
       (let ((call (find-if #'named-inline-call-p ops)))
         (when (and (member (second call) '(:call :forward-call)) (<= 5 (length call) 6))
           (return-from helper-profile-mode (list (first call))))))
-    ;; AArch64 can guard sampled arithmetic and array reads. Leave
+    ;; AArch64 can guard sampled arithmetic and array accesses. Leave
     ;; straight-line helpers on the ordinary entry counter.
     (when (and (eq egcl.abi::*machine-target* :aarch64)
                (or filep *sample-helper-operands*) (find :jump ops :key #'second))
-      (let ((sites (loop for op in ops when (member (second op) '(:add :sub :aref))
+      (let ((sites (loop for op in ops when (member (second op) '(:add :sub :aref :store))
                          collect (first op))))
         (when sites (return-from helper-profile-mode sites))))
     ;; s390x T2 specializes array reads by layout and nothing else yet.

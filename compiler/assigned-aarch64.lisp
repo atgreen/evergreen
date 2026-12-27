@@ -226,7 +226,7 @@
          (result '(:reg 0)) (fail (gensym)) (commit (gensym)))
     (flet ((move (dst src)
              (encode-assigned-move-aarch64 c (core-function-homes core) load store dst src)))
-      (destructuring-bind (left &optional right) (machine-op-inputs op)
+      (destructuring-bind (left &optional right value) (machine-op-inputs op)
         (let* ((lhs (assigned-location plan left at))
                (rhs (and right (assigned-location plan right at)))
                (kind (machine-op-opcode op)))
@@ -235,16 +235,32 @@
              (aarch64-guard-field c (machine-op-immediate op) lhs rhs #'move fail
                                    (and field-checks (gethash op field-checks)))
              (egcl.abi::a64-branch c :al commit))
-            (:guard-aref
-              (let ((layout (machine-op-immediate op)))
+            ((:guard-aref :guard-octet-store :guard-u16-store)
+              (let ((layout (machine-op-immediate op)) (wide (eq kind :guard-u16-store)))
+                ;; Preserve all assigned inputs until the final check.
+                ;; A miss replays the original store, including its errors.
+                (when value
+                  (move '(:reg 0) (assigned-location plan value at))
+                  (egcl.abi::a64-fixnum-guard c 0 (if wide 65535 255) fail)
+                  (egcl.abi::a64-mov c 6 0))
                 (move '(:reg 0) lhs)
                 (egcl.abi::a64-check-tag c egcl.abi::+heap-tag+ fail)
                 (egcl.abi::a64-layout c 0 egcl.abi::+heap-tag+)
                 (egcl.abi::a64-cmp-w-imm c 9 layout)
                 (egcl.abi::a64-branch c :ne fail)
                 (egcl.abi::a64-check-array-index c (lambda () (move '(:reg 9) rhs)) fail)
-                (egcl.abi::a64-array-payload c layout)
-                (egcl.abi::a64-array-tag c layout)
+                (if value
+                    (progn
+                      ;; Packed lanes contain no GC edges. A tagged index
+                      ;; is already a byte displacement for a halfword.
+                      (unless wide (egcl.abi::a64-lsr c 9 9 1))
+                      (egcl.abi::a64-add-imm c 0 0 (- 16 egcl.abi::+heap-tag+))
+                      (egcl.abi::a64-lsr c 16 6 1)
+                      (egcl.abi::a64-store-indexed c (if wide 1 0) 16 0 9)
+                      (egcl.abi::a64-mov c 0 6))
+                    (progn
+                      (egcl.abi::a64-array-payload c layout)
+                      (egcl.abi::a64-array-tag c layout)))
                 (egcl.abi::a64-branch c :al commit)))
             (otherwise
               (multiple-value-bind (out undo) (guard-result-register :aarch64 kind dst lhs rhs recipe)
@@ -292,7 +308,8 @@
                  (egcl.abi::a64 c #x10000002) ; ADR X2, .
                  ;; INSTALL_HELPER_MISS filters the failed layout alone
                  ;; on retry. The high word identifies the assumption.
-                 (let* ((layout (and (eq (machine-op-opcode op) :guard-aref)
+                 (let* ((layout (and (member (machine-op-opcode op)
+                                             '(:guard-aref :guard-octet-store :guard-u16-store))
                                      (machine-op-immediate op)))
                         (assumption (cond ((eq (machine-op-opcode op) :guard-field) 3)
                                           ((eql layout egcl.abi::+simple-vector-layout+) 2)
