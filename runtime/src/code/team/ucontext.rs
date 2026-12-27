@@ -25,7 +25,7 @@ pub(super) struct Stack {
     bytes: usize,
     link: Box<UnsafeCell<Link>>,
     /// Stack exhaustion state, swapped in while this stack runs.
-    #[cfg(all(target_os = "linux", target_arch = "s390x"))]
+    #[cfg(all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64")))]
     guard: UnsafeCell<super::super::stack_guard::StackState>,
 }
 
@@ -61,7 +61,7 @@ impl Stack {
                 fiber: unsafe { std::mem::zeroed() },
                 start: Some(worker),
             })),
-            #[cfg(all(target_os = "linux", target_arch = "s390x"))]
+            #[cfg(all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64")))]
             guard: UnsafeCell::new(super::super::stack_guard::fiber_state(
                 base.addr() + guard,
                 base.addr() + bytes,
@@ -91,10 +91,10 @@ impl Stack {
                 START.set(p);
             }
             // SAFETY: only the carrier running this stack touches its guard.
-            #[cfg(all(target_os = "linux", target_arch = "s390x"))]
+            #[cfg(all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64")))]
             super::super::stack_guard::switch(&mut *self.guard.get());
             switch(&raw mut (*p).carrier, &raw const (*p).fiber);
-            #[cfg(all(target_os = "linux", target_arch = "s390x"))]
+            #[cfg(all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64")))]
             super::super::stack_guard::switch(&mut *self.guard.get());
         }
     }

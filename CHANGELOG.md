@@ -17,6 +17,17 @@
 - s390x Linux builds `egcl` natively with `make` when SBCL is installed
   or `EGCL_HOST_LISP` names another bootstrap Lisp.
 
+### ppc64le Linux
+
+- On ppc64le Linux, running out of stack signals `STORAGE-CONDITION`,
+  on threads and fibers too, instead of ending the process. A wrong
+  argument count, a type error from a runtime helper and an exhausted
+  stack now reach Lisp handlers as conditions there, as on x86-64.
+  Before, `handler-case` could not catch them, and EGCL stopped with
+  "wrong argument count" or "storage exhausted". Foreign callbacks
+  (`egcl-ffi:make-callback`, `cffi:defcallback`) now work on ppc64le
+  too.
+
 ## 0.3.0 (2026-12-27)
 
 ### macOS on Apple silicon

@@ -52,7 +52,7 @@ mod flight;
 mod files;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod float;
-#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x")))]
+#[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x", target_arch = "powerpc64")))]
 mod stack_guard;
 mod helpers;
 #[cfg(target_os = "linux")]
@@ -365,7 +365,7 @@ unsafe fn egcl_enter(
     args: *const usize,
     prefix: *mut usize,
 ) -> usize {
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x")))]
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x", target_arch = "powerpc64")))]
     stack_guard::prepare(exec);
     unsafe { egcl_enter_asm(exec, callable, count, args, prefix) }
 }
@@ -530,6 +530,9 @@ fn dump_and_sample_share_one_poll() {
 
 type EnvironmentGuard = dyn Fn() -> bool + Send + Sync;
 
+// entry-ppc64le.S stores the helper's caller FP here (EXEC_HELPER_FP).
+#[cfg(target_arch = "powerpc64")]
+const _: () = assert!(std::mem::offset_of!(Execution, helper_fp) == 736);
 const _: () = {
     use std::mem::offset_of;
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -1654,8 +1657,15 @@ unsafe fn run_handshake(
 /// RETURN-FROM or GO can leave it, since C frames lie between it and the
 /// suspended Lisp. Returns the dispatcher's primary value, or None when
 /// there is no dispatcher or the entry ended in a transfer or error.
-// Only FFI callback entries, which exist on x86-64 Linux and Windows, call back.
-#[cfg_attr(not(all(any(target_os = "linux", windows), target_arch = "x86_64")), allow(dead_code))]
+// Only FFI callback entries, which exist on x86-64 Linux and Windows and
+// s390x and ppc64le Linux, call back.
+#[cfg_attr(
+    not(any(
+        all(any(target_os = "linux", windows), target_arch = "x86_64"),
+        all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64"))
+    )),
+    allow(dead_code)
+)]
 unsafe fn run_callback(exec: &mut Execution, fp: usize, pc: usize, arguments: &[usize]) -> Option<usize> {
     let callable = unsafe { exec.context.cast::<PollContext>().as_ref() }?.callback_dispatcher?;
     let boundary = crate::walk::Boundary {
@@ -1735,7 +1745,7 @@ unsafe fn signal_runtime_error(
 ) -> bool {
     exec.pending = code;
     let signaller = unsafe { exec.context.cast::<PollContext>().as_ref() }.and_then(|c| c.arity_signaller);
-    let Some(callable) = signaller.filter(|_| cfg!(any(target_arch = "x86_64", target_arch = "s390x"))) else {
+    let Some(callable) = signaller.filter(|_| cfg!(any(target_arch = "x86_64", target_arch = "s390x", target_arch = "powerpc64"))) else {
         return false;
     };
     exec.pending = 0;
@@ -1752,7 +1762,7 @@ unsafe fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
     // The compiler arms this callback even when only a future inline
     // allocation might need service.
     let exec = unsafe { &mut *exec };
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x")))]
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x", target_arch = "powerpc64")))]
     stack_guard::rearm();
     if exec.stack_request.pending() {
         let (dump, tick) = exec.stack_request.take();
@@ -2294,7 +2304,7 @@ impl Window {
             unsafe { munmap(p, WINDOW) };
             return Err(LoadError::Memory);
         };
-        #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x")))]
+        #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x", target_arch = "powerpc64")))]
         stack_guard::register_window(base.as_ptr().addr());
         // Layout of the writable part is slots, symbols, strings, moving roots.
         let first = slots + symbols + strings.len().max(pool_capacity);
@@ -3837,7 +3847,7 @@ impl Drop for Window {
         // Exclusive ownership and synchronous invocation exclude active PCs.
         #[cfg(target_os = "linux")]
         drop(std::mem::take(&mut self.jit));
-        #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x")))]
+        #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x", target_arch = "powerpc64")))]
         stack_guard::unregister_window(self.base.as_ptr().addr());
         // Deregister all function tables before releasing their unwind data.
         #[cfg(windows)]

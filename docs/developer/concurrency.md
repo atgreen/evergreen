@@ -159,7 +159,7 @@ The native pipeline forces evacuation while two fibers suspend and
 checks their separate special bindings and carrier. Migration is
 still a design goal.
 
-On Linux x86-64 and s390x, running out of stack signals STORAGE-CONDITION in
+On Linux x86-64, s390x and ppc64le, running out of stack signals STORAGE-CONDITION in
 native threads and fibers as in the main thread
 (`runtime/src/code/stack_guard.rs`). Each fiber stack has its own trip
 page and guard state, which the carrier swaps in while the fiber runs.

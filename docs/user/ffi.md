@@ -58,7 +58,7 @@ may use a temporary copy, which is copied back when the body exits.
 ## Callbacks and aggregates
 
 `MAKE-CALLBACK` creates a C-callable pointer for a Lisp function on Linux and
-Windows x86-64 and Linux s390x. Keep the callback alive while C may call it,
+Windows x86-64 and Linux s390x and ppc64le. Keep the callback alive while C may call it,
 and call `FREE-CALLBACK` only after C has stopped using the pointer. If the
 Lisp callback fails during a foreign call, EGCL reports `FFI-ERROR` after C
 returns.

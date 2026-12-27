@@ -21,14 +21,16 @@
 //! C; its diagnostic text goes to CALLBACK-ERROR and to the enclosing
 //! foreign call, which then signals FFI-ERROR.
 //!
-//! Supported on Linux and Windows x86-64 and Linux s390x with scalar
+//! Supported on Linux and Windows x86-64 and Linux s390x and ppc64le
+//! with scalar
 //! arguments and results. Elsewhere
 //! operation 16 answers NIL. Callbacks entered on a thread with no foreign
 //! call in progress (a thread C created, or a call deferred while other
 //! Lisp threads run) fail the same way, without entering Lisp.
-// Entry stubs exist on x86-64 Linux and Windows and s390x Linux. Elsewhere the
+// Entry stubs exist on x86-64 Linux and Windows and s390x and ppc64le
+// Linux. Elsewhere the
 // table, dispatcher and stub pages are never used.
-#![cfg_attr(not(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", target_arch = "s390x"))), allow(dead_code))]
+#![cfg_attr(not(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64")))), allow(dead_code))]
 use super::Execution;
 use std::cell::{Cell, RefCell};
 use std::sync::Mutex;
@@ -107,7 +109,7 @@ pub(super) fn take_failure() -> Option<String> {
 /// Operation 16: a new callback with the given result and argument type
 /// codes. None when this target has no callback entries.
 pub(super) fn create(result: u8, arguments: &[u8]) -> Option<usize> {
-    if !cfg!(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", target_arch = "s390x"))) {
+    if !cfg!(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64")))) {
         return None;
     }
     let mut table = table();
@@ -228,7 +230,27 @@ unsafe fn enter(id: usize, regs: *const u64, stack: *const u64) -> Returned {
             }
         };
     }
-    #[cfg(not(windows))]
+    // ELFv2: argument K has doubleword K of the parameter save area, the
+    // first eight in r3-r10. A float takes the next of f1-f13 instead, as
+    // a double, and leaves its doubleword unused.
+    #[cfg(target_arch = "powerpc64")]
+    {
+        let mut fprs = 0;
+        for (k, (word, &code)) in words[1..].iter_mut().zip(&arguments).enumerate() {
+            *word = unsafe {
+                if code & FLOATING != 0 && fprs < 13 {
+                    fprs += 1;
+                    let bits = *regs.add(7 + fprs);
+                    if code & 15 == 4 { u64::from((f64::from_bits(bits) as f32).to_bits()) } else { bits }
+                } else if k < 8 {
+                    *regs.add(k)
+                } else {
+                    *stack.add(k)
+                }
+            };
+        }
+    }
+    #[cfg(not(any(windows, target_arch = "powerpc64")))]
     {
         let (mut gprs, mut fprs, mut spilled) = (0, 0, 0);
         for (word, &code) in words[1..].iter_mut().zip(&arguments) {
@@ -268,7 +290,12 @@ unsafe fn enter(id: usize, regs: *const u64, stack: *const u64) -> Returned {
         return if result & FLOATING != 0 { Returned { int: 0, float: raw } } else { Returned { int, float: 0 } };
     }
     if result & FLOATING != 0 {
-        let float = if result & 15 == 4 { raw & 0xffff_ffff } else { raw };
+        // f1 holds a float result in double format on ppc64le.
+        let float = match result & 15 {
+            4 if cfg!(target_arch = "powerpc64") => f64::from(f32::from_bits(raw as u32)).to_bits(),
+            4 => raw & 0xffff_ffff,
+            _ => raw,
+        };
         Returned { int: 0, float }
     } else {
         Returned { int: super::ffi::extend(result, raw), float: 0 }
@@ -277,10 +304,10 @@ unsafe fn enter(id: usize, regs: *const u64, stack: *const u64) -> Returned {
 
 /// C argument registers saved by the common entry, integer bank first.
 #[cfg(not(target_arch = "s390x"))]
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(any(windows, target_arch = "powerpc64"), allow(dead_code))]
 const INTEGER_REGISTERS: usize = 6;
 #[cfg(not(target_arch = "s390x"))]
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(any(windows, target_arch = "powerpc64"), allow(dead_code))]
 const FLOAT_REGISTERS: usize = 8;
 /// s390x ELF: r2-r6, then f0, f2, f4 and f6.
 #[cfg(target_arch = "s390x")]
@@ -294,7 +321,7 @@ const FLOAT_REGISTERS: usize = 4;
 /// doubleword, so move a narrow one to the front. A single float is in
 /// the high half of its FPR but the low half of a stack doubleword.
 #[cfg_attr(target_endian = "little", allow(unused_variables))]
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg_attr(any(windows, target_arch = "powerpc64"), allow(dead_code))]
 fn big_endian_argument(code: u8, raw: u64, stacked: bool) -> u64 {
     if cfg!(target_endian = "little") {
         return raw;
@@ -316,7 +343,7 @@ static PAGES: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 /// The entry stub of callback ID, mapping a new page of stubs when needed.
 /// Pages are written, then made executable, and never unmapped: C may
 /// keep an entry after it is freed, and a reused identity reuses its stub.
-#[cfg(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", target_arch = "s390x")))]
+#[cfg(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64"))))]
 fn stub(id: usize) -> Option<usize> {
     let mut pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
     while pages.len() <= id / STUBS_PER_PAGE {
@@ -328,13 +355,16 @@ fn stub(id: usize) -> Option<usize> {
             return None;
         }
         let bytes = unsafe { std::slice::from_raw_parts_mut(page.cast::<u8>(), PAGE) };
-        // INT3 on x86-64; on s390x a zero halfword is an illegal operation.
+        // INT3 on x86-64; on s390x a zero halfword and on ppc64le a zero
+        // word are illegal instructions.
         bytes.fill(if cfg!(target_arch = "x86_64") { 0xcc } else { 0 });
         let common = egcl_callback_entry as *const () as u64;
         for k in 0..STUBS_PER_PAGE {
             let identity = u32::try_from(first + k).ok()?;
             write_stub(&mut bytes[k * STUB_BYTES..], identity, common);
         }
+        #[cfg(target_arch = "powerpc64")]
+        unsafe { super::egcl_sync_text(page.cast(), page.cast::<u8>().add(PAGE)) };
         if unsafe { super::mprotect(page, PAGE, super::RX) } != 0 {
             unsafe { super::munmap(page, PAGE) };
             return None;
@@ -367,14 +397,43 @@ fn write_stub(at: &mut [u8], identity: u32, common: u64) {
     at[24..26].copy_from_slice(&[0x07, 0xf1]);
 }
 
-#[cfg(not(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", target_arch = "s390x"))))]
+/// Entered through r12 as its own global entry, the stub loads the
+/// identity into r11 and the common entry from the literal after it into
+/// r12, which the common entry's global entry requires: lis r11,id@h;
+/// ori r11,r11,id@l; ld r12,24(r12); mtctr r12; bctr; nop; .quad common.
+#[cfg(target_arch = "powerpc64")]
+fn write_stub(at: &mut [u8], identity: u32, common: u64) {
+    let words = [
+        0x3d60_0000 | identity >> 16,
+        0x616b_0000 | identity & 0xffff,
+        0xe98c_0018,
+        0x7d89_03a6,
+        0x4e80_0420,
+        0x6000_0000,
+    ];
+    for (i, word) in words.iter().enumerate() {
+        at[i * 4..i * 4 + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    at[24..32].copy_from_slice(&common.to_le_bytes());
+}
+
+#[cfg(not(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64")))))]
 fn stub(_id: usize) -> Option<usize> {
     None
 }
 
-#[cfg(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", target_arch = "s390x")))]
+#[cfg(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64"))))]
 unsafe extern "C" {
     fn egcl_callback_entry();
+}
+
+/// entry-ppc64le.S calls this with r11, the identity, in r3, the eight
+/// argument GPRs then f1-f13 at REGS, and the caller's parameter save
+/// area at STACK. The pair comes back in r3 and r4.
+#[cfg(all(target_os = "linux", target_arch = "powerpc64"))]
+#[unsafe(no_mangle)]
+extern "C" fn egcl_callback_dispatch(id: u32, regs: *const u64, stack: *const u64) -> Returned {
+    dispatch(id, regs, stack)
 }
 
 // R11D holds the callback identity. Save RDI..R9 and XMM0..XMM7 below

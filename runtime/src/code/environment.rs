@@ -189,11 +189,12 @@ impl Window {
     }
 }
 
-/// The PROCESS-ENV helper compiled code calls. On x86-64 and s390x a shim
-/// first records the calling body's frame in the execution, so a foreign
-/// call made through it can nest callbacks at that body's caller.
+/// The PROCESS-ENV helper compiled code calls. On x86-64, s390x and
+/// ppc64le a shim first records the calling body's frame in the
+/// execution, so a foreign call made through it can nest callbacks at
+/// that body's caller.
 pub(super) fn entry() -> lisp_entry!(fn(*mut Execution, u32, *const usize, usize) -> usize) {
-    #[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64"))]
+    #[cfg(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", target_arch = "powerpc64")))]
     {
         #[cfg(windows)]
         unsafe extern "sysv64" {
@@ -213,7 +214,7 @@ pub(super) fn entry() -> lisp_entry!(fn(*mut Execution, u32, *const usize, usize
         egcl_access_shim
     }
     #[cfg(not(any(all(any(target_os = "linux", windows), target_arch = "x86_64"),
-                  all(target_os = "linux", target_arch = "s390x"))))]
+                  all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64")))))]
     {
         access
     }
@@ -247,6 +248,8 @@ std::arch::global_asm!(
 // As with FORMAT, the caller spills live words and passes a borrowed
 // argument slice. No Lisp call or collection can occur inside the helper.
 lisp_entry! {
+// entry-ppc64le.S's shim continues here.
+#[cfg_attr(all(target_os = "linux", target_arch = "powerpc64"), unsafe(export_name = "egcl_process_env_access"))]
 pub(super) unsafe fn access(
     exec: *mut Execution,
     mode: u32,

@@ -4,14 +4,14 @@
 """Call Lisp from C through EGCL-FFI callbacks: register and stack
 arguments, narrow and float results, nesting, collections inside a
 callback, failures and attempts to leave by a transfer, and a thread C
-created. Linux x86-64 and s390x only; see fixture.py for running it."""
+created. Linux x86-64, s390x and ppc64le only; see fixture.py for running it."""
 import platform
 import sys
 
 from fixture import run
 
-if sys.platform != "linux" or platform.machine() not in ("x86_64", "s390x"):
-    print("EGCL-FFI callbacks: skipped, Linux x86-64 and s390x only")
+if sys.platform != "linux" or platform.machine() not in ("x86_64", "s390x", "ppc64le"):
+    print("EGCL-FFI callbacks: skipped, Linux x86-64, s390x and ppc64le only")
     raise SystemExit(0)
 
 FIXTURE = r"""

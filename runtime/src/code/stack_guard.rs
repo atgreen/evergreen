@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 //! Stack exhaustion in Lisp code signals STORAGE-CONDITION instead of
-//! aborting the process (Linux x86-64 and s390x).
+//! aborting the process (Linux x86-64, s390x and ppc64le).
 //!
 //! Each thread that enters Lisp protects one trip page some distance above
 //! the low end of its stack, leaving an emergency area below it. Fiber
@@ -19,6 +19,12 @@
 //! * PUSH RBP at entry returns to the caller with carry set;
 //! * any other stack access in a frame that owns no dynamic records leaves
 //!   that frame as its LEA RSP,[RBP]; POP RBP; RET epilogue would.
+//!
+//! On ppc64le no call writes the stack, so only the two link stores of a
+//! prologue (`std r31,-16(r1)` and `std r0,-8(r1)` after `mflr r0`) and
+//! accesses within a linked frame can trip. A link store returns to LR
+//! with r11 = 1 (the transfer status); any other access leaves the frame
+//! as its epilogue would. Pages are the kernel's, often 64 KiB.
 //!
 //! The pending storage error reaches the nearest frame with handlers,
 //! which signals STORAGE-CONDITION there, far above the trip page.
@@ -42,13 +48,13 @@
 //! with R15 restored; the second leaves the frame as its epilogue would.
 //! R9 = 1 is the transfer status, R13 the execution.
 //!
-//! TODO(eg2-zt7e.75): AArch64 and ppc64le still end the process. A port
-//! needs: the trip page and zones as here (they are portable); `recover`
-//! decoding the faulting instruction for that target's Lisp prologue,
-//! call and epilogue, and the register names of the execution, FP, SP and
-//! PC in its ucontext; the target's transfer flag in place of CF
+//! TODO(eg2-zt7e.75): AArch64 still ends the process. A port needs: the
+//! trip page and zones as here (they are portable); `recover` decoding
+//! the faulting instruction for that target's Lisp prologue, call and
+//! epilogue, and the register names of the execution, FP, SP and PC in
+//! its ucontext; the target's transfer flag in place of CF
 //! (docs/developer/abi.md); and `signal_runtime_error` enabled there.
-use super::{Execution, PAGE, WINDOW, control::Chain};
+use super::{Execution, WINDOW, control::Chain};
 #[cfg(target_arch = "x86_64")]
 use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind, Register};
 use std::cell::Cell;
@@ -66,6 +72,27 @@ const REARM_MARGIN: usize = 64 * 1024;
 /// How far the trip page moves down after a trip outside Lisp code.
 const STEP: usize = 64 * 1024;
 
+/// The protection granule: 4 KiB on x86-64, the kernel's page size,
+/// often 64 KiB, on Power.
+fn page() -> usize {
+    #[cfg(target_arch = "x86_64")]
+    {
+        super::PAGE
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        static SIZE: AtomicUsize = AtomicUsize::new(0);
+        match SIZE.load(Ordering::Relaxed) {
+            0 => {
+                let size = super::protection_granule();
+                SIZE.store(size, Ordering::Relaxed);
+                size
+            }
+            size => size,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Zone {
     /// The lowest usable stack address.
@@ -78,9 +105,9 @@ struct Zone {
     trip: usize,
 }
 
-fn protect(page: usize, prot: i32) -> bool {
+fn protect(at: usize, prot: i32) -> bool {
     // SAFETY: the page lies in this thread's stack mapping, below SP.
-    unsafe { libc::mprotect(page as *mut _, PAGE, prot) == 0 }
+    unsafe { libc::mprotect(at as *mut _, page(), prot) == 0 }
 }
 
 thread_local! {
@@ -143,7 +170,9 @@ fn lisp_code(pc: usize) -> bool {
 /// entry trampoline, which consumes transfer status.
 fn return_site(pc: usize) -> bool {
     let enter = super::egcl_enter_asm as *const () as usize;
-    lisp_code(pc) || (enter..enter + 512).contains(&pc)
+    // The ppc64le entry saves every host register before its call.
+    let length = if cfg!(target_arch = "powerpc64") { 1024 } else { 512 };
+    lisp_code(pc) || (enter..enter + length).contains(&pc)
 }
 
 static PREVIOUS: OnceLock<libc::sigaction> = OnceLock::new();
@@ -189,7 +218,7 @@ pub(super) fn rearm() {
     });
     if zone.home != 0
         && (zone.trip != zone.home || REPORTED.with(Cell::get))
-        && (zone.home + PAGE + REARM_MARGIN..zone.top).contains(&current_sp())
+        && (zone.home + page() + REARM_MARGIN..zone.top).contains(&current_sp())
     {
         REPORTED.with(|r| r.set(false));
         if zone.trip == zone.home {
@@ -211,7 +240,7 @@ pub(super) fn exhausted() -> bool {
         .try_with(Cell::get)
         .ok()
         .flatten()
-        .is_some_and(|zone| zone.home != 0 && (zone.low..zone.home + PAGE).contains(&current_sp()));
+        .is_some_and(|zone| zone.home != 0 && (zone.low..zone.home + page()).contains(&current_sp()));
     below && !REPORTED.with(|r| r.replace(true))
 }
 
@@ -229,8 +258,8 @@ pub(super) struct StackState {
 /// trip page is protected at the fiber's first entry into Lisp.
 pub(super) fn fiber_state(low: usize, top: usize) -> StackState {
     install();
-    let home = (low + EMERGENCY).next_multiple_of(PAGE);
-    let tripped = top - low >= SMALLEST_TRIPPED_STACK && home + PAGE + REARM_MARGIN < top;
+    let home = (low + EMERGENCY).next_multiple_of(page());
+    let tripped = top - low >= SMALLEST_TRIPPED_STACK && home + page() + REARM_MARGIN < top;
     StackState {
         zone: Some(Zone { low, top, home: if tripped { home } else { 0 }, trip: 0 }),
         reported: false,
@@ -272,12 +301,22 @@ fn locate() -> Option<Zone> {
         home: 0,
         trip: 0,
     };
-    let trip = (low + EMERGENCY).next_multiple_of(PAGE);
-    if size >= SMALLEST_TRIPPED_STACK && trip + PAGE + REARM_MARGIN < sp {
+    let trip = (low + EMERGENCY).next_multiple_of(page());
+    if size >= SMALLEST_TRIPPED_STACK && trip + page() + REARM_MARGIN < sp {
         // The main thread's stack grows on demand. Touch the trip page so
         // the stack mapping covers it before protecting it.
         // SAFETY: the address lies within this thread's stack limit.
+        #[cfg(not(target_arch = "powerpc64"))]
         unsafe { std::ptr::read_volatile(trip as *const u8) };
+        // Older Power kernels grow a stack only for a store with update
+        // of r1 that far below it (entry-ppc64le.S).
+        #[cfg(target_arch = "powerpc64")]
+        unsafe {
+            unsafe extern "C" {
+                fn egcl_touch_stack(addr: usize);
+            }
+            egcl_touch_stack(trip)
+        };
         zone.home = trip;
     }
     Some(zone)
@@ -290,7 +329,7 @@ extern "C" fn on_fault(sig: i32, info: *mut libc::siginfo_t, ctx: *mut libc::c_v
         && zone.low != 0
     {
         let ctx = unsafe { &mut *ctx.cast::<libc::ucontext_t>() };
-        if zone.trip != 0 && (zone.trip..zone.trip + PAGE).contains(&addr) {
+        if zone.trip != 0 && (zone.trip..zone.trip + page()).contains(&addr) {
             // Unprotect first: unwinding may run the runtime below here.
             protect(zone.trip, libc::PROT_READ | libc::PROT_WRITE);
             let mut trip = 0;
@@ -321,7 +360,7 @@ extern "C" fn on_fault(sig: i32, info: *mut libc::siginfo_t, ctx: *mut libc::c_v
             let _ = ZONE.try_with(|z| z.set(Some(Zone { trip, ..zone })));
             return;
         }
-        if (zone.low.saturating_sub(BELOW_STACK)..zone.low + PAGE).contains(&addr)
+        if (zone.low.saturating_sub(BELOW_STACK)..zone.low + page()).contains(&addr)
             && unsafe { recover(ctx) }
         {
             return;
@@ -468,5 +507,64 @@ unsafe fn recover(ctx: &mut libc::ucontext_t) -> bool {
     m.gregs[15] = new_sp as u64;
     m.gregs[11] = new_fp as u64;
     m.gregs[9] = 1; // a transfer
+    true
+}
+
+/// Make the faulting Lisp frame transfer with the storage error pending.
+#[cfg(target_arch = "powerpc64")]
+unsafe fn recover(ctx: &mut libc::ucontext_t) -> bool {
+    // ELFv2 gp_regs: r0-r31, then NIP at 32 and LR at 36.
+    const NIP: usize = 32;
+    const LINK: usize = 36;
+    /// mflr r0; std r31,-16(r1); std r0,-8(r1): the start of every
+    /// Lisp prologue (template-ppc64le.lisp).
+    const MFLR_R0: u32 = 0x7c0802a6;
+    const SAVE_FP: u32 = 0xfbe1fff0;
+    const SAVE_LR: u32 = 0xf801fff8;
+    let gregs = &mut ctx.uc_mcontext.gp_regs;
+    let pc = gregs[NIP] as usize;
+    let sp = gregs[1] as usize;
+    let fp = gregs[31] as usize;
+    let exec = gregs[30] as usize as *mut Execution;
+    if !lisp_code(pc) || !pc.is_multiple_of(4) || exec.is_null() || !exec.addr().is_multiple_of(8) {
+        return false;
+    }
+    // SAFETY: published Lisp code is readable, and every window starts
+    // well before its first prologue.
+    let word = |at: usize| unsafe { *(at as *const u32) };
+    let linking = match word(pc) {
+        SAVE_FP => word(pc - 4) == MFLR_R0,
+        SAVE_LR => word(pc - 4) == SAVE_FP && word(pc - 8) == MFLR_R0,
+        _ => false,
+    };
+    let (resume, new_sp, new_fp) = if linking {
+        // Nothing is linked yet: return to the caller from LR.
+        (gregs[LINK] as usize, sp, fp)
+    } else {
+        // The frame must be this function's own, at or above SP (a frame
+        // whose homes are not yet reserved has SP at FP+16), and own no
+        // dynamic records that would need undoing.
+        if sp > fp + 16 || !fp.is_multiple_of(8) || fp.saturating_sub(sp) > 1 << 20 {
+            return false;
+        }
+        // SAFETY: r30 is the execution in Lisp code, and the fault
+        // interrupted Lisp code, not a chain update.
+        let chain = unsafe { &*(*exec).chain.cast::<Chain>() };
+        if chain.owns_records(fp) {
+            return false;
+        }
+        // SAFETY: the frame holds the saved FP and the return PC.
+        unsafe { (*((fp + 8) as *const usize), fp + 16, *(fp as *const usize)) }
+    };
+    if !return_site(resume) {
+        return false;
+    }
+    // SAFETY: as above.
+    unsafe { (*exec).pending = (*exec).storage_error };
+    let _ = REPORTED.try_with(|r| r.set(true));
+    gregs[NIP] = resume as u64;
+    gregs[1] = new_sp as u64;
+    gregs[31] = new_fp as u64;
+    gregs[11] = 1; // r11 = 1: a transfer
     true
 }

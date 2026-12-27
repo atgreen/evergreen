@@ -315,4 +315,94 @@ egcl_ffi_call:
     blr
     .cfi_endproc
 .size egcl_ffi_call,.-egcl_ffi_call
+// The PROCESS-ENV helper. Record the calling body's FP (Execution
+// helper_fp, asserted in code.rs) so a foreign call made through it can
+// nest callbacks at that body's caller, then continue at the Rust
+// helper's global entry. Compiled code enters helpers through r12.
+.set EXEC_HELPER_FP, 736
+.global egcl_access_shim
+.type egcl_access_shim,@function
+.p2align 4
+egcl_access_shim:
+0:  .cfi_startproc
+    std 31,EXEC_HELPER_FP(3)
+    addis 12,12,(egcl_process_env_access-0b)@ha
+    addi 12,12,(egcl_process_env_access-0b)@l
+    mtctr 12
+    bctr
+    .cfi_endproc
+.size egcl_access_shim,.-egcl_access_shim
+
+// egcl_touch_stack(addr): make the main thread's stack mapping reach
+// ADDR, a doubleword far below SP. Power kernels before 5.9 refuse to
+// grow a stack for an access more than 2048 bytes below r1 unless it is
+// a store with update of r1, so store r1 at ADDR with STDUX, which moves
+// r1 there, and restore r1 at once. Leaf, no frame.
+.global egcl_touch_stack
+.type egcl_touch_stack,@function
+.p2align 4
+egcl_touch_stack:
+    .cfi_startproc
+    subf 4,1,3
+    mr 5,1
+    stdux 5,1,4
+    mr 1,5
+    blr
+    .cfi_endproc
+.size egcl_touch_stack,.-egcl_touch_stack
+
+// The common callback entry, reached from a stub (callback.rs) with the
+// identity in r11 and this address in r12. Save r3-r10 and f1-f13,
+// pass them and the caller's parameter save area to
+// egcl_callback_dispatch, and return its pair as r3 and f1.
+.set CALLBACK_FRAME, 208
+.global egcl_callback_entry
+.type egcl_callback_entry,@function
+.p2align 4
+egcl_callback_entry:
+0:  .cfi_startproc
+    mflr 0
+    std 0,16(1)
+    std 2,24(1)
+    stdu 1,-CALLBACK_FRAME(1)
+    .cfi_def_cfa_offset CALLBACK_FRAME
+    .cfi_offset lr,16
+    std 3,32(1)
+    std 4,40(1)
+    std 5,48(1)
+    std 6,56(1)
+    std 7,64(1)
+    std 8,72(1)
+    std 9,80(1)
+    std 10,88(1)
+    stfd 1,96(1)
+    stfd 2,104(1)
+    stfd 3,112(1)
+    stfd 4,120(1)
+    stfd 5,128(1)
+    stfd 6,136(1)
+    stfd 7,144(1)
+    stfd 8,152(1)
+    stfd 9,160(1)
+    stfd 10,168(1)
+    stfd 11,176(1)
+    stfd 12,184(1)
+    stfd 13,192(1)
+    clrldi 3,11,32
+    addi 4,1,32
+    addi 5,1,CALLBACK_FRAME+32
+    addis 12,12,(egcl_callback_dispatch-0b)@ha
+    addi 12,12,(egcl_callback_dispatch-0b)@l
+    mtctr 12
+    bctrl
+    std 4,200(1)
+    lfd 1,200(1)
+    addi 1,1,CALLBACK_FRAME
+    .cfi_def_cfa_offset 0
+    ld 0,16(1)
+    ld 2,24(1)
+    mtlr 0
+    blr
+    .cfi_endproc
+.size egcl_callback_entry,.-egcl_callback_entry
 .section .note.GNU-stack,"",@progbits

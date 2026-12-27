@@ -17,3 +17,4 @@ __pycache__/
 
 # Output from tests/library/file-stream-columns.lisp
 /cols.txt
+qemu_*.core

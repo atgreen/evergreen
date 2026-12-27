@@ -353,6 +353,7 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut patches = Vec::new();
     let mut sites = Vec::new();
     let mut symbol_calls = Vec::new();
+    let mut signals = Vec::new();
     let mut end = 0;
     for _ in 0..fixes {
         let pos = r.word()?;
@@ -420,6 +421,19 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 sites.push((value, Site::Poll));
                 Destination::Local(value)
             }
+            // runtime_error(exec, fp, pc, kind, datum) at a poll-shaped
+            // site, which returns nonzero when a handler transfers.
+            3 if insn == d_form(14, 5, 5, 0)
+                && value == pos + 12
+                && at >= 5
+                && code[at - 5..at] == [ld(12, 30, EXEC_RUNTIME_ERROR), mr(3, 30), mr(4, 31), BCL_NEXT, 0x7ca802a6]
+                && code.get(at + 1..at + 6)
+                    == Some(&[MTCTR_R12, BCTRL, cmpdi(3, 0), UNLESS_NE, B]) =>
+            {
+                sites.push((value, Site::Poll));
+                signals.push(value);
+                Destination::Local(value)
+            }
             _ => return Err(LoadError::Fixup),
         };
         patches.push((pos, destination));
@@ -438,6 +452,7 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     for &(pc, site) in &sites {
         let at = pc as usize / 4;
         let needed = match site {
+            Site::Poll if signals.contains(&pc) => [at + 2, at + 2],
             Site::Poll => [at - 8, at + 2],
             Site::Return => {
                 let s = result_start(at).ok_or(LoadError::Fixup)?;

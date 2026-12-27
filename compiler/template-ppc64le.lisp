@@ -1199,6 +1199,37 @@
   (ppc-and. c 0 15 0)
   (ppc-branch c :lt overflow))
 
+;;; At the transfer label of a frame with handlers or bindings, an error
+;;; code still pending from a failed check, helper or callee becomes its
+;;; Lisp condition in this frame's dynamic context (EMIT-PENDING-CONVERSION
+;;; in template.lisp). runtime_error(exec, fp, pc, kind, datum) runs the
+;;; signaller nested at a poll-shaped site whose map covers every home,
+;;; all of which are tagged in T1. A handler's transfer comes back to
+;;; TRANSFER with its token pending; otherwise the code stays pending.
+(defun ppc-pending-conversion (c transfer)
+  (let ((skip (gensym)) (return (gensym)))
+    (ppc-ld c 6 +ppc-exec+ +exec-pending+)
+    (ppc-cbz c 6 skip)
+    (ppc-cmpl-imm c 6 9)                                 ; the largest error code
+    (ppc-branch c :hi skip)
+    (ppc-cmpl-imm c 6 6)                                 ; DELIVER is a transfer
+    (ppc-branch c :eq skip)
+    (ppc-sldi c 6 6 1)
+    (ppc-addi c 6 6 32)                                  ; fixnum 16+code
+    (ppc-load-nil c 7)                                   ; no datum
+    (ppc-ld c 12 +ppc-exec+ +exec-runtime-error+)
+    (ppc-mr c 3 +ppc-exec+)
+    (ppc-mr c 4 +ppc-fp+)
+    (ppc-bcl-next c)
+    (ppc-mflr c 5)
+    (ppc-reference c 3 return (ppc-d-form 14 5 5 0))     ; ADDI r5,r5,return
+    (ppc-mtctr c 12)
+    (ppc-bctrl c)
+    (mark-label c return)
+    (push (logior #x80000000 (pc c)) (body-code-calls c))
+    (ppc-cbnz c 3 transfer)
+    (mark-label c skip)))
+
 (defun emit-baseline-ppc64le (definition revision arity homes operations
                               &optional minimum rest-p selected encoder layout shuffle leaves)
   "Return an installable ppc64le object for the T1 templates."
@@ -1861,6 +1892,7 @@
       ;; state and packet before it returns a landing number.
       (when (or landings (find :bind-special operations :key #'second)
                 (find :bind-progv operations :key #'second))
+        (ppc-pending-conversion c transfer)
         (control +ctrl-unwind+)
         (loop for target in (reverse landings) for i from 1
               do (ppc-cmp-imm c 3 i)

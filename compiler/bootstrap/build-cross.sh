@@ -19,6 +19,8 @@
 #     libgcc-s1-ppc64el-cross for ppc64le).
 # EGCL_<TARGET>_SYSROOT overrides the Fedora sysroot, for example
 # EGCL_S390X_SYSROOT, EGCL_AARCH64_SYSROOT or EGCL_PPC64LE_SYSROOT.
+# Without binfmt, set EGCL_CROSS_RUNNER to the absolute path of the QEMU
+# user emulator, such as /usr/bin/qemu-ppc64le-static.
 #
 # android builds a static bionic AArch64 egcl for API 28 and later, as
 # target/aarch64-linux-android/release/egcl. It needs the rustup target
@@ -105,13 +107,14 @@ else
     rustflags="-C link-arg=--sysroot=$sysroot -L $libgcc"
 fi
 export QEMU_LD_PREFIX=$qroot
+run=(${EGCL_CROSS_RUNNER:+"$EGCL_CROSS_RUNNER"})
 
 bins=(--bin egcl-bootstrap)
 if [[ $os == linux ]]; then bins+=(--bin egclctl); fi
 env "CARGO_TARGET_${upper}_LINKER=$linker" RUSTFLAGS="$rustflags" \
     cargo build --release --locked --offline --target "$triple" "${bins[@]}"
 bin=$root/target/$triple/release/egcl-bootstrap
-"$bin" --version >/dev/null
+"${run[@]}" "$bin" --version >/dev/null
 
 # The same unit as build-cold.sh, with the target's T1 templates and
 # resident tiers, and the target named before the compiler loads.
@@ -135,8 +138,8 @@ sbcl --noinform --no-sysinit --no-userinit --script compiler/bootstrap/embed.lis
     "$out/resident.lisp" >"$out/libraries.lisp"
 cat "$out/base.lisp" "$out/libraries.lisp" compiler/repl.lisp \
     compiler/bootstrap/{helpers,diagnostics,cold,resident,fasl}.lisp >"$out/unit.lisp"
-"$bin" --build-cold "$out/unit.lisp" "$out/image"
-env -i PATH=/nonexistent QEMU_LD_PREFIX="$qroot" "$bin" --dump-core "$out/image" "$out/core"
+"${run[@]}" "$bin" --build-cold "$out/unit.lisp" "$out/image"
+env -i PATH=/nonexistent QEMU_LD_PREFIX="$qroot" "${run[@]}" "$bin" --dump-core "$out/image" "$out/core"
 mv -f -- "$out/image" "$image"
 mv -f -- "$out/core" "$image.core"
 
@@ -147,7 +150,7 @@ cat lisp/asdf.lisp lisp/gray-streams.lisp lisp/ffi.lisp lisp/posix.lisp lisp/soc
 (
     cd "$work"
     env -i PATH=/nonexistent HOME="$work" QEMU_LD_PREFIX="$qroot" EGCL_T1_HEAT=0 \
-        "$bin" --cold-file "$image" repl.lisp
+        "${run[@]}" "$bin" --cold-file "$image" repl.lisp
     [[ $(tail -c 8 egcl-asdf) == EGCLAPP1 ]]
     printf EGCLREP1 | dd of=egcl-asdf bs=1 seek="$(($(stat -c %s egcl-asdf) - 8))" \
         conv=notrunc,fsync status=none
