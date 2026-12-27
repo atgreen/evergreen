@@ -86,14 +86,18 @@ with tempfile.TemporaryDirectory() as build, tempfile.TemporaryDirectory() as fr
     damaged[damaged.index(b"EGC1")] ^= 1
     damaged[48:52] = zlib.adler32(damaged[52:]).to_bytes(4, "little")
     (consumer / "object").write_bytes(damaged)
-    # Reject malformed compact records before DEFPACKAGE can take effect.
+    # Reject malformed code records before DEFPACKAGE can take effect.
     base = original.index(b"EGC1")
     fixes = int.from_bytes(original[base + 48:base + 52], "little")
-    assert fixes & 0x80000000 and fixes & 0x7fffffff
+    compact = bool(fixes & 0x80000000)
+    fixup_count = fixes & 0x7fffffff
+    assert fixup_count
     calls = int.from_bytes(original[base + 52:base + 56], "little")
-    state = base + 60 + 5 * (fixes & 0x7fffffff) + 4 * calls
-    for name, offset, mask in (("width", base + 51, 128), ("fix-kind", base + 62, 255),
-                               ("state-kind", state + 2, 255)):
+    state = base + 60 + (5 if compact else 12) * fixup_count + 4 * (calls & 0x3fffffff)
+    fix_kind = base + 62 if compact else base + 64
+    state_kind = state + 2 if compact else state + 4
+    for name, offset, mask in (("width", base + 51, 128), ("fix-kind", fix_kind, 255),
+                               ("state-kind", state_kind, 255)):
         damaged = bytearray(original)
         damaged[offset] ^= mask
         damaged[48:52] = zlib.adler32(damaged[52:]).to_bytes(4, "little")
