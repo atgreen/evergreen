@@ -536,6 +536,13 @@
                                 (svref line 4))
                        (append slots (list nil (svref line 4))))))))
         (when probe
+          ;; ARM64's generic fallback uses ordinary Lisp dispatch. Keep
+          ;; the entry hint separate from the operations in that body.
+          (when (and (eq egcl.abi::*machine-target* :aarch64)
+                     (null (third probe)) (member (fourth probe) '(0 1)))
+            (return-from mark-accessor-entry
+              (list :slot-writer (first probe) (second probe) (fourth probe)
+                    (egcl-prim::library-helper "%INSTANCE-LAYOUT"))))
           (dolist (op (core-function-operations core))
             (when (and (eq (second op) :structure) (eq (car (fourth op)) :primary-line))
               (setf (fourth op) (list :primary-line probe (third (fourth op)))))))))))
@@ -558,10 +565,11 @@
       (if samples
           (handler-case
               (let ((core (unpack-fasl-body name (cdr record))))
-                (mark-accessor-entry core (cdr record))
                 (multiple-value-bind (readers pins)
                     (case egcl.abi::*machine-target*
                       ((:x64 :aarch64) (helper-reader-imports core (aref (cdr record) 0))))
+                  (let ((entry (mark-accessor-entry core (cdr record))))
+                    (when entry (push entry readers)))
                   (let* ((call (and callee
                                     (> definition egcl.abi::+helper-definition-bit+)
                                     (not (member site (core-function-notinline core)))
@@ -712,7 +720,8 @@
         (when arm64
           ;; Only an immutable resident import has the exact (slot :READ)
           ;; descriptor. Structure readers have additional layout fields.
-          (let ((egcl.abi::*resident-read-slot*
+          (let ((egcl.abi::*a64-slot-writer* (cdr (assoc :slot-writer readers)))
+                (egcl.abi::*resident-read-slot*
                   (loop for entry in readers
                         when (and (consp entry) (equal (cdr entry) '(:read))) return (car entry))))
             (return-from compile-helper-t2

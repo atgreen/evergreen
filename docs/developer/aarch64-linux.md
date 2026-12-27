@@ -472,3 +472,21 @@ The cfarm31 bundle also passed five structure library cases, three
 thread tests and heap exhaustion recovery. Full promotion passed on
 x86-64. On cfarm31 it finished all structure writer checks and
 stopped at the CLOS slot store instruction check for `(SETF PIGMENT)`.
+
+### Promoted CLOS slot writers
+
+Starting at `7f11ce49`, the native promotion run stopped at the
+`(SETF PIGMENT)` slot store. The worker now receives literal indices,
+a counter index and the image instance layout. Generated ARM64 code
+loads one immutable writer line with acquire ordering and checks the
+live methods, signature, class, obsolescence token and slot bounds
+before changing either counter or the slot.
+
+Clean Linux bundles on cfarm31 and x86-64 passed
+`default-promotion.py --bindings` (including class migration after full
+GC), `--primary`, 15 selected library cases, three thread cases and
+heap exhaustion recovery. A cfarm31 probe with the integer bucket
+second reported 24,000 integers and one cons after two 12,000-write
+loops. A wrong-arity call left the slot intact. These tests used Timber.
+Full promotion passed on x86-64 and reached the interior scan code
+check on cfarm31.

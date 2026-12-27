@@ -1558,7 +1558,11 @@ def check_slot_writer(call, dump):
         call("(dotimes (i 12000) (setf (pigment *ink*) i))")
         time.sleep(.03)
     code = installed_body(dump, "PIGMENT", "SETF-COMMON-LISP-USER")
-    assert bytes.fromhex("4a 89 7c 98 09 48 89 f8") in code  # slot store and return value
+    if platform.machine() == "aarch64":
+        # STR X0,[X13,X14], MOV X6,#1, MOV X8,#0. X0 still holds the value.
+        assert bytes.fromhex("a0 69 2e f8 26 00 80 d2 08 00 80 d2") in code
+    else:
+        assert bytes.fromhex("4a 89 7c 98 09 48 89 f8") in code  # slot store and return value
     call("(egcl-ext:gc :full t)")
     # Both the heap value fallback and the direct fixnum store count once.
     count = "(egcl-ext:generic-receiver-profile-count '(setf pigment))"
@@ -1570,6 +1574,12 @@ def check_slot_writer(call, dump):
     assert int(call(count)) == before + 2
     assert call("(egcl-ext:generic-receiver-profile '(setf pigment))") == (
         f"((INTEGER {before + 1}) (CONS 1))")
+    # A new slot changes the offset in the same live class. Invalidate
+    # the old line before migrating the receiver, even after a full GC.
+    call("(defclass ink () ((pad :initform 17) (x :accessor pigment)))")
+    call("(egcl-ext:gc :full t)")
+    assert call("(list (setf (pigment *ink*) 23) (slot-value *ink* 'pad) "
+                "(pigment *ink*))") == "(23 17 23)"
     call("(defmethod (setf pigment) (v (obj ink)) (setf (slot-value obj 'x) (1+ v)))")
     assert call("(list (setf (pigment *ink*) 41) (pigment *ink*))") == "(42 42)"
 
@@ -2282,6 +2292,7 @@ def check(work, disabled, dump=None, *, during_input=False):
                         check_shared_writers(call, dump)
                         check_field_shifts(call, dump)
                         check_box_writes(call, dump)
+                        check_slot_writer(call, dump)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return
