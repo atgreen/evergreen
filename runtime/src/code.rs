@@ -1486,12 +1486,12 @@ unsafe fn general_arithmetic(exec: *mut Execution, l: usize, r: usize, operation
 // Keep intermediate components unboxed when composing complex results.
 #[inline]
 fn real_arithmetic(x: &Real, y: &Real, operation: usize, traps: u32) -> Result<Real, u32> {
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64"), target_arch = "s390x", target_arch = "powerpc64")))]
+    #[cfg(not(any(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")), target_arch = "s390x", target_arch = "powerpc64")))]
     let _ = traps;
     macro_rules! calculate {
         ($a:expr, $b:expr) => {{
             let (a, b) = ($a, $b);
-            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
             {
                 // EGCL_ENTER already installed masked nearest-even arithmetic.
                 // Invalid, overflow and division by zero all give nonfinite
@@ -1502,7 +1502,11 @@ fn real_arithmetic(x: &Real, y: &Real, operation: usize, traps: u32) -> Result<R
                     u64::from(result.to_bits())
                 } else {
                     let double = size_of_val(&a) == 8;
-                    float::calculate(
+                    #[cfg(target_arch = "aarch64")]
+                    use arm64::calculate;
+                    #[cfg(target_arch = "x86_64")]
+                    use float::calculate;
+                    calculate(
                         traps,
                         operation,
                         u64::from(a.to_bits()),
@@ -1535,7 +1539,7 @@ fn real_arithmetic(x: &Real, y: &Real, operation: usize, traps: u32) -> Result<R
                 }
                 u64::from(result.to_bits())
             }
-            #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64"), target_arch = "s390x", target_arch = "powerpc64")))]
+            #[cfg(not(any(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")), target_arch = "s390x", target_arch = "powerpc64")))]
             {
                 if operation == 2 && b == 0.0 {
                     return Err(4);

@@ -7,6 +7,47 @@ use super::*;
 use crate::verify::{Frame, Location, Map, Site, Target, maps};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Replay a nonfinite operation with fresh sticky flags. EGCL_ENTER
+/// masks hardware exceptions. FPSR distinguishes invalid arithmetic
+/// from quiet NaN propagation and overflow from an infinite input.
+#[cfg(target_os = "linux")]
+pub(super) fn calculate(mask: u32, op: usize, a: u64, b: u64, double: bool) -> Result<u64, u32> {
+    macro_rules! binary {
+        ($instruction:literal, $width:literal) => {{
+            let result: u64;
+            let flags: u64;
+            // SAFETY: no call or poll can intervene between clearing FPSR
+            // and restoring it. FPCR and the host signal handlers are untouched.
+            unsafe {
+                std::arch::asm!(
+                    "mrs {saved}, fpsr",
+                    "msr fpsr, xzr",
+                    concat!($instruction, " {x:", $width, "}, {x:", $width, "}, {y:", $width, "}"),
+                    "mrs {flags}, fpsr",
+                    "msr fpsr, {saved}",
+                    saved = out(reg) _, flags = out(reg) flags,
+                    x = inout(vreg) a => result, y = in(vreg) b,
+                    options(nostack, preserves_flags),
+                );
+            }
+            // Map IOC, DZC, OFC to the Lisp mask bits 1, 4, 8.
+            let fault = ((flags & 1) | ((flags & 6) << 1)) as u32 & mask;
+            if fault == 0 { Ok(result) } else { Err(fault) }
+        }};
+    }
+    match (op, double) {
+        (0, true) => binary!("fadd", "d"),
+        (1, true) => binary!("fsub", "d"),
+        (2, true) => binary!("fdiv", "d"),
+        (5, true) => binary!("fmul", "d"),
+        (0, false) => binary!("fadd", "s"),
+        (1, false) => binary!("fsub", "s"),
+        (2, false) => binary!("fdiv", "s"),
+        (5, false) => binary!("fmul", "s"),
+        _ => unreachable!(),
+    }
+}
+
 // macOS traps reads of CTR_EL0, so the system cleans and invalidates.
 #[cfg(target_os = "macos")]
 pub(super) unsafe fn sync_text(begin: *mut u8, end: *mut u8) {
