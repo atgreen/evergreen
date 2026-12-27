@@ -25,6 +25,10 @@ cat "$out/abi.lisp" "${templates[@]}" tests/selfhost/helper-roots.lisp >"$out/ro
 # Do not rely on provider files, repo paths, host init files or a Lisp
 # executable on PATH. The expression is supplied after the build.
 tests/selfhost/readtable.sh "$out/image"
+if [[ $(uname -sm) == "Linux aarch64" ]]; then
+    (ulimit -S -s 8192
+     "$bin" --no-init --load tests/selfhost/deep-reader.lisp </dev/null | grep -Fx DEEP-READER-OK)
+fi
 "$bin" --no-init --load tests/selfhost/base-strings.lisp </dev/null | grep -Fx BASE-STRINGS-OK
 "$bin" --no-init --load tests/selfhost/base-literals.lisp </dev/null | grep -Fx BASE-LITERALS-OK
 printf '%s\n' 42 T >"$out/condition-helpers.expected"
