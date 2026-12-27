@@ -64,8 +64,15 @@
 - The optimizing tiers run on ppc64le: `egcl --tier ssa`, `--tier
   allocated` and `--tier T2` compile through register-assigned and
   specialized T2 bodies that leave for the pinned T1 body on a failed
-  guard, as on AArch64. Profiling, on-stack replacement and `--tier
-  auto` are not available there yet.
+  guard, as on AArch64.
+- `--profile`, `--tier osr` and `--tier auto` work on ppc64le with an
+  installed SBCL. T1 counts entries, loops, branches, calls and operand
+  types, and a running loop can enter optimized code and return to T1 when a guard
+  fails. The REPL, `--load` and scripts still run in T1 there.
+- On ppc64le, a type error from `CHAR-CODE`, `CODE-CHAR` or `LENGTH`
+  carries its datum and expected type, and optimized comparisons,
+  divisions and bit operations report theirs too. Before, handlers saw
+  `NIL` or an `ARITHMETIC-ERROR`.
 - `egcl-ext:set-float-traps` works on ppc64le. With a trap disabled,
   overflow, invalid operations and division by zero give infinities and
   NaNs instead of signalling, in T1 and in T2, as on x86-64.
