@@ -303,13 +303,16 @@
   pools)
 
 #+egcl
-(defun arithmetic-chain-site (ops)
+(defun arithmetic-chain-site (ops &optional constants)
   ;; A successful fixnum guard proves both inputs and the result on
   ;; the normal edge. Sample one producer in short arithmetic leaves.
   ;; This scan only chooses a profile site. SSA verifies actual reuse.
   (let (site results candidate)
     (dolist (op ops)
       (case (second op)
+        (:constant
+         (unless constants (return nil))
+         (setf results (remove (third op) results)))
         (:copy
          (when site
            (let ((alias (member (fourth op) results)))
@@ -413,7 +416,7 @@
     ;; observed sites, so an independent operand still gets its own test.
     (when (and name (eq egcl.abi::*machine-target* :aarch64)
                (or filep *sample-helper-operands*) (<= (length ops) 16)
-               (arithmetic-chain-site ops))
+               (arithmetic-chain-site ops t))
       (return-from helper-profile-mode
         (loop for op in ops when (member (second op) '(:add :sub)) collect (first op))))
     ;; Also sample arithmetic and array accesses in loops.

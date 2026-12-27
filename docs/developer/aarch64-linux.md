@@ -686,3 +686,21 @@ The ARM median fell 13% for this mix of positive and negative counts.
 The loop includes call and accumulation costs. These are single runs
 on shared machines without hardware counters. The x86-64 median was
 about 4.5 times faster.
+
+### Guarded arithmetic with literals
+
+Run `taskset -c 0 target/release/egcl --no-init <bench/live-seven.lisp`
+with the same release settings. After Tier 2 and two warmup batches,
+each million-call batch returned −499,985,500,000. Times in microseconds
+include the loop and accumulator.
+
+| Machine | Seven batches | Median |
+| --- | --- | ---: |
+| cfarm31 before | 15591 15030 14974 14968 14969 14965 14972 | 14972 |
+| cfarm31 with immediate addition | 14389 13972 13978 13996 13978 13970 13966 | 13978 |
+| Core Ultra 7 255H | 3324 3100 3211 3168 3489 3394 3553 | 3324 |
+
+The ARM median fell 6.6% in this shared-host run, with a remaining
+4.2-fold difference between machines. No counters were collected.
+The native test checks register reuse across the subtraction and
+addition, overflow at each step, and recovery of the original argument.

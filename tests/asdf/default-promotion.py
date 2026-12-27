@@ -2115,14 +2115,28 @@ def check_live_arithmetic(call, dump):
                          (live-seven (+ most-negative-fixnum 8))
                          (= (live-seven 0.5) 13.5) (live-seven 4))""") == (
         f"({2**62 + 14} {2**62 + 6} T 10)")
-    hot = installed_body(dump, "LIVE-SEVEN").split(bytes.fromhex("5dc3"), 1)[0]
-    # SUB and ADD share a non-RAX accumulator. The tagged literal 14
-    # belongs in the ADD instruction, including when overflow is possible.
-    assert any(hot[i] in (0x48, 0x49) and hot[i + 1] == 0x29
-               and hot[i + 2] >= 0xc0 and (hot[i] & 1 or hot[i + 2] & 7)
-               and hot[i + 3:i + 5] == bytes.fromhex("0f80")
-               and bytes((hot[i], 0x83, 0xc0 | (hot[i + 2] & 7), 14, 0x0f, 0x80)) in hot[i + 9:]
-               for i in range(len(hot) - 4)), hot.hex()
+    def arm_arithmetic(name):
+        code = installed_body(dump, name)
+        hot = code[:code.index(bytes.fromhex("c0 03 5f d6"))]
+        words = [int.from_bytes(hot[i:i+4], "little") for i in range(0, len(hot), 4)]
+        return hot, [w for w, branch in zip(words, words[1:]) if branch & 0xff00001f == 0x54000007]
+
+    if platform.machine() == "aarch64":
+        hot, ops = arm_arithmetic("LIVE-SEVEN")
+        assert len(ops) == 2 and ops[0] & 0xffe0fc00 == 0xeb000000, hot.hex()
+        # SUBS followed by ADDS of tagged 7.
+        assert ops[1] & 0xfffffc00 == 0xb1003800, hot.hex()
+        acc = ops[0] & 31
+        assert acc != 0 and acc == (ops[1] >> 5) & 31 == ops[1] & 31, hot.hex()
+    else:
+        hot = installed_body(dump, "LIVE-SEVEN").split(bytes.fromhex("5dc3"), 1)[0]
+        # SUB and ADD share a non-RAX accumulator. The tagged literal 14
+        # belongs in the ADD instruction, including when overflow is possible.
+        assert any(hot[i] in (0x48, 0x49) and hot[i + 1] == 0x29
+                   and hot[i + 2] >= 0xc0 and (hot[i] & 1 or hot[i + 2] & 7)
+                   and hot[i + 3:i + 5] == bytes.fromhex("0f80")
+                   and bytes((hot[i], 0x83, 0xc0 | (hot[i + 2] & 7), 14, 0x0f, 0x80)) in hot[i + 9:]
+                   for i in range(len(hot) - 4)), hot.hex()
 
     # These subtracts reach the signed limits of imm8 and imm32 after
     # tagging. Negating the latter to undo SUB would overflow imm32.
@@ -2137,11 +2151,33 @@ def check_live_arithmetic(call, dump):
             (live-sub (- most-positive-fixnum 64))))""") == (
         f"(2 {2**62 - 1 + 64 + 2**30} {2**62 - 1 + 2**30})")
     assert call("(handler-case (live-sub 'bad) (type-error () :caught))") == ":CAUGHT"
-    hot = installed_body(dump, "LIVE-SUB").split(bytes.fromhex("5dc3"), 1)[0]
-    # Both subtract their tagged literal as an immediate, in any register,
-    # including -2**31, whose negation would not fit imm32.
-    assert re.search(rb"\x83[\xe8-\xef]\x80\x0f\x80", hot), hot.hex()
-    assert re.search(rb"\x81[\xe8-\xef]\x00\x00\x00\x80\x0f\x80", hot), hot.hex()
+    if platform.machine() == "aarch64":
+        hot, ops = arm_arithmetic("LIVE-SUB")
+        # Subtracting a negative literal becomes adding its magnitude.
+        # Tagged 128 fits an immediate. 2**31 takes a register.
+        assert len(ops) == 2 and ops[0] & 0xfffffc00 == 0xb1020000, hot.hex()
+        assert ops[1] & 0xffe0fc00 == 0xab000000, hot.hex()
+        assert bytes.fromhex("09 00 b0 d2") in hot, hot.hex()  # MOVZ X9,#0x8000,LSL #16
+
+        # Exercise both signs of the shifted immediate and a constant
+        # outside the signed 32-bit tagged range.
+        for name, expr, delta in (("imm-edge", "(- (- x 2048) 1073741824)", -1073743872),
+                                  ("imm-negative", "(+ (+ x -1073741824) -2048)", -1073743872),
+                                  ("imm-large", "(+ (+ x 1073741824) 2048)", 1073743872)):
+            call(f"(defun {name} (x) {expr})")
+            deadline = time.monotonic() + 20
+            while call(f"(egcl-ext:function-tier '{name})") != "2":
+                assert time.monotonic() < deadline, name
+                call(f"(dotimes (i 12000) ({name} i))")
+                time.sleep(.03)
+            for value in (-2**62, -2**62 + 2048, 2**62 - 1, 2**62 - 2049, -5, 0, 7, "1/3", 2**70):
+                assert call(f"(= ({name} {value}) (+ {value} {delta}))") == "T", (name, value)
+    else:
+        hot = installed_body(dump, "LIVE-SUB").split(bytes.fromhex("5dc3"), 1)[0]
+        # Both subtract their tagged literal as an immediate, in any register,
+        # including -2**31, whose negation would not fit imm32.
+        assert re.search(rb"\x83[\xe8-\xef]\x80\x0f\x80", hot), hot.hex()
+        assert re.search(rb"\x81[\xe8-\xef]\x00\x00\x00\x80\x0f\x80", hot), hot.hex()
 
 
 def check_live_pairs(work, call, dump):
@@ -2460,6 +2496,7 @@ def check(work, disabled, dump=None, *, during_input=False):
                         check_variable_shift(call, dump, promoted)
                         check_product_retry(call, dump)
                         check_live_chain(work, call, dump, promoted)
+                        check_live_arithmetic(call, dump)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return

@@ -514,7 +514,7 @@ instead of a second input. Bound for helper compilations.")
        (let* ((usable (lambda (step) (and (integerp step) (typep (ash step 1) '(signed-byte 32))
                                           ;; AGFI subtracts, and repairs an overflow, by negation.
                                           (or (not (eq target :s390x)) (> step (- (ash 1 30)))))))
-              (pair (and *guard-immediates* (member target '(:x64 :s390x)) (= 2 (length inputs))
+              (pair (and *guard-immediates* (member target '(:x64 :aarch64 :s390x)) (= 2 (length inputs))
                          (not (eq (first inputs) (second inputs)))))
               (right (and pair (literal-step (second inputs))))
               ;; Addition commutes: a literal left operand serves too.

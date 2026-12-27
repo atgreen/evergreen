@@ -272,30 +272,36 @@
                       (egcl.abi::a64-array-tag c layout)))
                 (egcl.abi::a64-branch c :al commit)))
             (otherwise
-              (multiple-value-bind (out undo) (guard-result-register :aarch64 kind dst lhs rhs recipe)
-                (let ((a (or (and *direct-operands* (aarch64-assigned-register lhs)) 0))
-                      (b (or (and *direct-operands* (aarch64-assigned-register rhs)) 9)))
-                  (setf result (list :reg out))
-                  (move (list :reg a) lhs)
-                  (move (list :reg b) rhs)
-                  (unless (logbitp 0 (machine-op-fixnum-mask op)) (aarch64-test-fixnum c a fail))
-                  (unless (logbitp 1 (machine-op-fixnum-mask op)) (aarch64-test-fixnum c b fail))
-                  ;; ADDS and SUBS read both inputs before writing OUT,
-                  ;; which may be either input's register.
-                  (if (eq kind :guard-add)
-                      (egcl.abi::a64-adds c out a b)
-                      (egcl.abi::a64-subs c out a b))
-                  (egcl.abi::a64-branch c :vc commit)
-                  ;; On overflow, invert the wrapped operation modulo 2^64
-                  ;; to restore the input that OUT overwrote.
-                  (ecase undo
-                    ((nil))
-                    (:left (if (eq kind :guard-add)
-                               (egcl.abi::a64-sub c out out b)    ; a = out - b
-                               (egcl.abi::a64-add c out out b)))  ; a = out + b
-                    (:right (if (eq kind :guard-add)
-                                (egcl.abi::a64-sub c out out a)   ; b = out - a
-                                (egcl.abi::a64-sub c out a out)))))))))) ; b = a - out
+              (let* ((imm (machine-op-immediate op))
+                     (delta (and imm (* imm (if (eq kind :guard-add) 2 -2)))))
+                (multiple-value-bind (out undo) (guard-result-register :aarch64 kind dst lhs rhs recipe)
+                  (let ((a (or (and *direct-operands* (aarch64-assigned-register lhs)) 0))
+                        (b (or (and *direct-operands* (aarch64-assigned-register rhs)) 9)))
+                    (setf result (list :reg out))
+                    (move (list :reg a) lhs)
+                    (unless (logbitp 0 (machine-op-fixnum-mask op)) (aarch64-test-fixnum c a fail))
+                    (cond ((and delta (egcl.abi::a64-add-immediate-p delta))
+                           (egcl.abi::a64-add-imm c out a delta t))
+                          (delta
+                           (egcl.abi::a64-load-constant c b delta)
+                           (egcl.abi::a64-adds c out a b))
+                          (t
+                           (move (list :reg b) rhs)
+                           (unless (logbitp 1 (machine-op-fixnum-mask op)) (aarch64-test-fixnum c b fail))
+                           (if (eq kind :guard-add)
+                               (egcl.abi::a64-adds c out a b)
+                               (egcl.abi::a64-subs c out a b))))
+                    (egcl.abi::a64-branch c :vc commit)
+                    ;; On overflow, restore any input overwritten by OUT.
+                    (ecase undo
+                      ((nil))
+                      (:left
+                       (cond (delta (aarch64-arithmetic-immediate c :sub out out delta))
+                             ((eq kind :guard-add) (egcl.abi::a64-sub c out out b))
+                             (t (egcl.abi::a64-add c out out b))))
+                      (:right (if (eq kind :guard-add)
+                                  (egcl.abi::a64-sub c out out a)
+                                  (egcl.abi::a64-sub c out a out)))))))))))
       (egcl.abi::mark-label c fail)
       (let* ((origins (cfg-origins (machine-function-cfg machine)))
              (id (third key)) (source (and origins (gethash id origins))))
@@ -1106,6 +1112,7 @@
                                       (primary-leaf-operation leaf (length (cddddr call))))))
                  (when operation (list (first indirect) (second indirect) operation)))))
            (*speculate-unsampled* nil)
+           (*guard-immediates* (null regions))
            (sites (apply-operand-observations cfg observations (constantly t)))
            (ranges (if (find :try-ash (core-function-operations core) :key #'second)
                        (progn (guard-numeric-field-reads cfg regions)
