@@ -42,8 +42,42 @@
           (when (eq egcl.abi::*target-os* :android) (list :android))
           (list egcl.abi::*target-feature* :64-bit egcl.abi::*target-byte-order*)))
 
+(defun install-preview-nicknames (s)
+  ;; UIOP calls the public nickname API during macro expansion. Use
+  ;; the same target registry as DEFPACKAGE and the source reader.
+  (let* ((w (session-world s)) (locals (world-locals w)))
+    (flet ((helper (name fn)
+             (setf (gethash (target-symbol w "EGCL-EXT" name t) (session-helpers s)) fn)))
+      (helper "PACKAGE-LOCAL-NICKNAMES"
+              (lambda (owner)
+                (loop for (key . pkg) in (gethash (required-target-package w owner) locals)
+                      collect (cons (copy-seq key) pkg))))
+      (helper "PACKAGE-LOCALLY-NICKNAMED-BY-LIST"
+              (lambda (target)
+                (let ((pkg (required-target-package w target)))
+                  (loop for owner being the hash-keys of locals
+                        when (rassoc pkg (gethash owner locals)) collect owner))))
+      (helper "ADD-PACKAGE-LOCAL-NICKNAME"
+              (lambda (nickname target &optional (owner (world-current w)))
+                (let* ((pkg (required-target-package w owner))
+                       (name (public-package-name w (required-target-package w target)))
+                       (options (list (list :local-nicknames (list nickname name)))))
+                  (install-local-nicknames
+                   w pkg (local-nickname-bindings w (public-package-name w pkg) pkg
+                                                  (target-nicknames w pkg) options))
+                  pkg)))
+      (helper "REMOVE-PACKAGE-LOCAL-NICKNAME"
+              (lambda (nickname &optional (owner (world-current w)))
+                (let* ((pkg (required-target-package w owner))
+                       (bindings (gethash pkg locals))
+                       (pair (assoc (string nickname) bindings :test #'equal)))
+                  (when pair
+                    (setf (gethash pkg locals) (remove pair bindings))
+                    t)))))))
+
 (defun install-preview-helpers (s)
   (install-package-helpers s)
+  (install-preview-nicknames s)
   (install-library-helper s)
   (setf (gethash (target-symbol (session-world s) "EGCL-EXT" "RAW-COMMAND-LINE-ARGUMENTS" t)
                  (session-helpers s))

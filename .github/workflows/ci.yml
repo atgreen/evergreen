@@ -210,13 +210,10 @@ jobs:
       - name: Exercise native AArch64 assigned code and moving runtime
         run: tests/targets/run.sh --arm-direct
 
-      # The skipped tests also fail on main; bliss-e98o2 tracks them.
+      # The remaining FORMAT preview exclusion is tracked in bliss-e98o2.
       - name: Run the preview suite through T1, T2 and OSR
         run: |
           cargo test --release --locked --offline --test preview -- \
-            --skip asdf_appendf --skip asdf_character_hierarchy \
-            --skip asdf_list_utilities --skip asdf_package_lookup \
-            --skip asdf_substring_search --skip asdf_with_upgradability \
             --skip format_plans_and_dynamic_controls
 
   aarch64-selfhost:
