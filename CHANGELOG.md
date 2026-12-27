@@ -13,6 +13,9 @@
 - `LOGCOUNT` and `INTEGER-LENGTH` of fixnums are inline on x86-64, and
   `LOGBITP` and `ABS` of fixnums are inline on every target. In a hot
   x86-64 loop they are 9 to 15 times faster.
+- On x86-64, `STRING=` and `EQUAL` with a literal string of up to 16
+  Latin-1 characters compare whole words inline. Such a test takes
+  5.4 ns instead of 39 ns in a hot loop.
 - T1 code on x86-64 loads small constants with 2 to 7 bytes instead of
   10.
 

@@ -1512,6 +1512,29 @@
                    (,name ,value))))
         form)))
 
+(defvar *literal-test* (make-symbol "LITERAL-TEST"))
+
+(defun transform-literal-comparison (form env)
+  ;; STRING= or EQUAL of a value and a short Latin-1 literal. The probe
+  ;; answers for simple strings. Symbols, displaced strings and other
+  ;; objects still reach the function, with its conditions.
+  (let* ((s (environment-session env)) (name (call-name s form)) (value *measured*)
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (literal (find-if #'stringp args)) (result (gensym)))
+    (if (and (x64-target-p) (world-sequence-package (session-world s)) (= (length args) 2)
+             (= 1 (count-if #'stringp args)) (not (member value args))
+             (<= (length literal) 16)
+             (every (lambda (char) (< (char-code char) 256)) literal)
+             (not (member 'eq (environment-shadowed env)))
+             (not (member 'eq (environment-notinline env)))
+             (not (assoc 'eq (environment-macros env))))
+        `(let* ((,value ,(find-if-not #'stringp args))
+                (,result (,*literal-test* ',(map 'list #'char-code literal) ,value)))
+           (if (eq ,result 1) t
+               (if (eq ,result 0) nil
+                   ,(cons name (mapcar (lambda (arg) (if (eq arg literal) arg value)) args)))))
+        form)))
+
 (defvar *fixnum-divide* (make-symbol "FIXNUM-DIVIDE"))
 (defvar *division-remainder* (make-symbol "DIVISION-REMAINDER"))
 ;; The general call names this variable, so it stays a call.
@@ -2102,6 +2125,8 @@
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-sequence-result))
   (setf (gethash (standard-name s "ASH") (session-compiler-macros s)) #'transform-ash)
   (setf (gethash (standard-name s "MOD") (session-compiler-macros s)) #'transform-mod)
+  (dolist (name '("STRING=" "EQUAL"))
+    (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-literal-comparison))
   (dolist (name '("LOGCOUNT" "INTEGER-LENGTH"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-bit-measure))
   (setf (gethash (standard-name s "LOGBITP") (session-compiler-macros s)) #'transform-logbitp)
