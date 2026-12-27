@@ -484,6 +484,20 @@
   (when (find :cons (core-function-operations core) :key #'second)
     (let ((body (without-block-landing core)))
       (when body
+        ;; The ARM hit returns directly at CONS. Only allow a final
+        ;; unary call consuming that exact fresh cell, with no intervening
+        ;; operations. The ordinary path still allocates on a guard miss.
+        (when (eq egcl.abi::*machine-target* :aarch64)
+          (return-from helper-pair-site
+            (let* ((ops (core-function-operations body))
+                   (tail (member :cons ops :key #'second))
+                   (allocation (first tail)) (call (second tail)))
+              (when (and (= (length tail) 2) (eq (second call) :forward-call)
+                         (equal (cddddr call) (list (third allocation)))
+                         (not (member (first call) (core-function-notinline body)))
+                         (loop for op in ops until (eq op allocation)
+                               always (eq (second op) :copy)))
+                (values call allocation)))))
         (multiple-value-bind (allocation call shape actuals) (funcall 'aggregate-call-site body nil)
           (declare (ignore shape))
           (when (and (eq (second allocation) :cons) (eq (second call) :forward-call))
@@ -518,8 +532,11 @@
              (results (and reader (not (member (first call) (core-function-notinline core)))
                            (pair-result-homes reader (aref (aref (cdr record) 0) 1)
                                               (cdddr allocation) count actuals))))
-        (when (and reader (or results (funcall 'shared-pair-reader-p
-                                               (without-block-landing reader) count actuals)))
+        (when (and reader
+                   (if (eq egcl.abi::*machine-target* :aarch64)
+                       (and results (every #'integerp results))
+                       (or results (funcall 'shared-pair-reader-p
+                                            (without-block-landing reader) count actuals))))
           (values (list (first call) slot results :pair) (cons slot fn)))))))
 
 #+egcl
@@ -614,8 +631,9 @@
                                        (>= hits 16) (>= (* hits 100) (* samples 95)))
                                   (let ((fields (primary-inline-fields fn name callee)))
                                     (when fields (list site definition fields :primary))))
-                                 ((eq egcl.abi::*machine-target* :x64)
-                                  (or (linked-double-candidate core (aref (cdr record) 0))
+                                 ((member egcl.abi::*machine-target* '(:x64 :aarch64))
+                                  (or (and (eq egcl.abi::*machine-target* :x64)
+                                           (linked-double-candidate core (aref (cdr record) 0)))
                                       (multiple-value-bind (pair pin)
                                           (helper-pair-candidate core (aref (cdr record) 0))
                                         (when (third pair)
@@ -704,7 +722,7 @@
              (indirect (cond ((and arm64 (not generic))
                               (let ((candidate (if live (live-inline-candidate world original bytes nil)
                                                    (second input))))
-                                (and (consp candidate) (member (fourth candidate) '(:primary :named))
+                                (and (consp candidate) (member (fourth candidate) '(:primary :named :pair))
                                      candidate)))
                              (generic (or (and live (live-inline-candidate world original bytes t))
                                           (return-from compile-helper-t2 nil)))

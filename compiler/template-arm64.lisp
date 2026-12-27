@@ -1912,6 +1912,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
       (a64-cbnz c 0 transfer))))
 
 (defvar *a64-named* nil)
+(defvar *a64-pair* nil)
 
 (defvar *a64-buffers* nil)
 (defvar *a64-writer* nil)
@@ -2286,6 +2287,17 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                     (store-home dst 0)))))
           (:cons
            (destructuring-bind (dst car cdr) operands
+             (when (eql id (first *a64-pair*))
+               ;; The CONS inputs are already in mapped homes. On a
+               ;; miss keep them there for the allocating path below.
+               (let ((miss (gensym)) (results (third *a64-pair*)))
+                 (a64-guard-binding c (second *a64-pair*) 0 miss)
+                 (loop for src in results
+                       for reg in (list +arm64-results-0+ +arm64-results-1+ +arm64-results-2+)
+                       do (load-home reg src))
+                 (a64-count c (length results))
+                 (a64-epilogue c +status-normal+)
+                 (mark-label c miss)))
              (let ((done (gensym)))
                (when (eql id *a64-stack-rest-site*)
                  (a64-rest-cons c car cdr #'load-home (1- arity) done))

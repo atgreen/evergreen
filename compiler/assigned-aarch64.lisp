@@ -1102,6 +1102,15 @@
                               (not (member id (core-function-notinline core))))
                      (aarch64-inline-writer c slot desc))))))
            (egcl.abi::*a64-buffers* (aarch64-buffer-sites core imports))
+           (egcl.abi::*a64-pair*
+             (when (eq (fourth indirect) :pair)
+               (multiple-value-bind (call allocation) (helper-pair-site core)
+                 (let ((results (third indirect)))
+                   (when (and call (eql (first call) (first indirect))
+                              (eql (fourth call) (second indirect))
+                              (<= 1 (length results) 3)
+                              (every (lambda (home) (member home (cdddr allocation))) results))
+                     (list (first allocation) (fourth call) results))))))
            (egcl.abi::*a64-named*
              (when (eq (fourth indirect) :named) (aarch64-named-path core indirect)))
            (egcl.abi::*a64-primary*

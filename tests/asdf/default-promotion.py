@@ -2201,14 +2201,43 @@ def check_live_pairs(work, call, dump):
         assert binding_guard_count(dump, caller.upper()) == 1, caller
         # The hit returns two values directly, without dispatching the reader.
         code = installed_body(dump, caller.upper())
-        # Keep RDI and RSI across the guard. Either order of the two
-        # independent moves into RAX and RDX is valid.
-        assert any(bytes.fromhex(moves + " b902000000 f8") in code
-                   for moves in ("4889f8 4889f2", "4889f2 4889f8")), caller
+        if platform.machine() == "aarch64":
+            allocated = int(call(f"""(let ((start (egcl-prim:clock 5)))
+              (dotimes (i 10000) ({caller} i 42)) (- (egcl-prim:clock 5) start))"""))
+            assert allocated < 10000, (caller, allocated)
+            # The binding hit returns two values before the allocation.
+            guard = code.index(bytes.fromhex("3f 01 10 eb"))
+            assert code[guard+16:guard+36] == bytes.fromhex(
+                "46 00 80 d2 08 00 80 d2 bf 03 00 91 fd 7b c1 a8 c0 03 5f d6"), caller
+        else:
+            # Keep RDI and RSI across the guard. Either order of the two
+            # independent moves into RAX and RDX is valid.
+            assert any(bytes.fromhex(moves + " b902000000 f8") in code
+                       for moves in ("4889f8 4889f2", "4889f2 4889f8")), caller
         call(f"(defun {reader} (p) (egcl-ext:gc :full t) (values p p))")
         assert call(f"""(let ((i 0))
           (multiple-value-bind (a b) ({caller} (incf i) (incf i))
             (list i (eq a b) (car a) (cdr b))))""") == "(2 T 1 2)"
+
+    if platform.machine() == "aarch64":
+        call("(defun swap-fields (p) (values (cdr p) (car p) (cdr p)))")
+        call("(defun escape-fields (p) (values p p))")
+        call("(defun swap-pair (x y) (swap-fields (cons x y)))")
+        call("(defun escape-pair (x y) (escape-fields (cons x y)))")
+        call("(defun keep-pair (x y) (declare (notinline swap-fields)) (swap-fields (cons x y)))")
+        for name in ("swap-pair", "escape-pair", "keep-pair"):
+            deadline = time.monotonic() + 20
+            while call(f"(egcl-ext:function-tier '{name})") != "2":
+                assert time.monotonic() < deadline, name
+                call(f"(dotimes (i 15000) ({name} i 42))")
+                time.sleep(.03)
+            assert binding_guard_count(dump, name.upper()) == int(name == "swap-pair"), name
+        call("(egcl-ext:gc :full t)")
+        for name in ("swap-pair", "keep-pair"):
+            assert call(f"(multiple-value-list ({name} :x :y))") == "(:Y :X :Y)"
+        assert call("""(multiple-value-bind (a b) (escape-pair (list :x) (list :y))
+                         (egcl-ext:gc :full t)
+                         (list (eq a b) (car a) (cdr b)))""") == "(T (:X) (:Y))"
 
 
 def check_live_closures(work, call, dump):
@@ -2497,6 +2526,7 @@ def check(work, disabled, dump=None, *, during_input=False):
                         check_product_retry(call, dump)
                         check_live_chain(work, call, dump, promoted)
                         check_live_arithmetic(call, dump)
+                        check_live_pairs(work, call, dump)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return
