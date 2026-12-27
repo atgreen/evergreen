@@ -9,3 +9,5 @@
 (format nil "ab~%cd~6Tx")
 (format nil "~10Tx")
 (with-output-to-string (s) (write-string "abc" s) (format s "~A~10Tx" "de"))
+(with-output-to-string (s) (dotimes (i 1024) (princ #\a s)) (format s "~A~1028T!" #\b))
+(let ((*print-pretty* t) (*print-right-margin* 10) (*print-miser-width* nil)) (with-output-to-string (s) (write-string "prefix" s) (princ '(1 2 3) s)))

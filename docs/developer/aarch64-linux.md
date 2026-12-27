@@ -169,3 +169,38 @@ of loading different Lisp environments and cannot isolate the cost of
 the backend. The concurrent ARM run overlapped the combined ANSI test.
 Neither host was reserved for these measurements. The ranges describe
 variation across processes in a single session on each host.
+
+## Character output in a profiled image
+
+The 17,000-character UIOP quoting case in `tests/asdf/auto.py` exceeded
+its 30-second limit on cfarm31. Each PRINC looked up the column by
+scanning the existing line before checking for a pretty printer. With
+background compilation enabled, 8,192 characters took 8.75605 seconds
+and 16,383 took 34.80239 seconds on that host. Computing the column only
+when a pretty printer needs it removed the repeated scans.
+
+| Host | Background, 17,000 characters before | After, median of three |
+|---|---:|---:|
+| cfarm31 AArch64 | timed out at 35 seconds | 0.19179 s |
+| Linux x86-64 | 18.66608 s | 0.14006 s |
+
+The [raw runs](../../bench/characters/princ-linux.csv) are diagnostic
+wall times on the hosts above. The AArch64 baseline used `4016eeb7`.
+The x86-64 baseline used the earlier profiled build with the `03e7d5cd`
+compiler changes. The revised runs used the printing fix on `4016eeb7`.
+The earlier x86-64 build predates the parallel worker timeout fix.
+This test uses one Lisp application thread. CPU affinity was unrestricted
+within each account, with default heap and GC settings and no hardware
+counters. A single baseline run and shared machines limit precision.
+
+```sh
+compiler/bootstrap/build-cold.sh --bundle --profile --preload tests/asdf/loop-worker.lisp
+python3 bench/characters/princ.py target/release/egcl --repeat 3
+python3 tests/asdf/auto.py
+```
+
+Each mode starts a fresh process per repetition. The zero-length warmup
+includes startup. The remaining inputs run in increasing size order
+and share profile history. Each timed request ends when the REPL returns
+the input length plus two quotes. Mode `0` disables promotion. A timeout
+ends that process and leaves later sizes unmeasured.

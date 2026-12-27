@@ -186,6 +186,7 @@ jobs:
           tests/library/run.sh tests/library/{arity-errors,base-strings,apply-join,array-keywords}.lisp \
             tests/library/{clos-redefinition,disassemble,dotted-values,elt-vectors,flet-captures}.lisp \
             tests/library/{format-justify,format,integers,inline-type-errors,intrinsic-macros,issues-p0}.lisp \
+            tests/library/{format-column,pprint-format}.lisp \
             tests/library/{print-limits,restart-values,sequence-scans,some-every}.lisp \
             tests/library/{spread-calls,stream-operations,system,types}.lisp
 
@@ -230,6 +231,7 @@ jobs:
           compiler/bootstrap/build-cold.sh --bundle --profile --preload tests/asdf/loop-worker.lisp
           python3 tests/asdf/live-entry.py
           python3 tests/asdf/live-osr.py --heap-pair
+          python3 tests/asdf/auto.py
 
       - name: Run the preview suite through T1, T2 and OSR
         run: cargo test --release --locked --offline --test preview
