@@ -382,7 +382,7 @@
                (null (core-function-notinline core))
                (named-inline-core core nil t))
       (let ((call (find-if #'named-inline-call-p ops)))
-        (when (and (member (second call) '(:call :forward-call)) (= (length call) 5))
+        (when (and (member (second call) '(:call :forward-call)) (<= 5 (length call) 6))
           (return-from helper-profile-mode (list (first call))))))
     ;; AArch64 can guard sampled arithmetic and array reads. Leave
     ;; straight-line helpers on the ordinary entry counter.

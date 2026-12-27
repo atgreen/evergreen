@@ -536,12 +536,15 @@
 #+egcl
 (defun aarch64-named-path (core candidate)
   ;; Restrict speculation to pure arithmetic so every miss can restart
-  ;; at the original call with the argument still in X0.
+  ;; at the original call with all staged arguments intact. The whole
+  ;; leaf must compute from X0 and a literal. Extra arguments can only
+  ;; be ignored when there are no entry checks to perform.
   (let* ((site (first candidate)) (call (assoc site (core-function-operations core)))
          (child (unpack-core-fields 'callee (third candidate)))
          (ops (core-function-operations child))
          (nested (fifth candidate)))
-    (when (and (fixed-core-p child 1) (= (length call) 5)
+    (when (and (<= 5 (length call) 6) (fixed-core-p child (- (length call) 4))
+               (null (core-function-types child))
                (member (second call) '(:call :forward-call))
                (not (member site (core-function-notinline core))))
       (if nested
@@ -549,7 +552,7 @@
                  (edge (assoc (first nested) ops))
                  (first-step (aarch64-unary-step (core-function-operations leaf) 0))
                  (second-step (aarch64-unary-step (remove edge ops) (third edge))))
-            (when (and (fixed-core-p leaf 1) first-step second-step
+            (when (and (fixed-core-p leaf 1) (null (core-function-types leaf)) first-step second-step
                        (eq (second edge) :call) (equal (cddddr edge) '(0))
                        (or (eq edge (first ops))
                            (and (eq edge (second ops)) (not (eql 0 (third (first ops)))))))

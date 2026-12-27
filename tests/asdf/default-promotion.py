@@ -1185,6 +1185,8 @@ def check_literal_callers(call, dump):
             (when (= 2 (egcl-ext:function-tier '{name})) (return)))
           (egcl-ext:function-tier '{name}))""") == "2"
         assert binding_guard_count(dump, name.upper(), arithmetic=False) == 1, name
+    assert call("(send-tag 1/2)") == "3/2"
+    assert call("(send-tag most-positive-fixnum)") == str(2**62)
     call("(defun inc-leaf (x) (- x 1))")
     call("(defun pick-leaf (x tag) (list tag x))")
     call("(egcl-ext:gc :full t)")
@@ -2181,12 +2183,14 @@ def check(work, disabled, dump=None, *, during_input=False):
                     call("(defun reverse-wrapper (x) (reverse-step x))")
                     assert call("(dotimes (i 12000) (reverse-wrapper i))") == "NIL"
                     if not disabled:
-                        check_stream_calls(call, dump)
                         promoted("reverse-wrapper")
                         assert binding_guard_count(dump, "REVERSE-WRAPPER") == 1
                     assert call("(reverse-wrapper 58)") == "42"
                     call("(defun reverse-step (x) (values x :changed))")
                     assert call("(multiple-value-list (reverse-wrapper 58))") == "(58 :CHANGED)"
+                    if not disabled:
+                        check_stream_calls(call, dump)
+                        check_literal_callers(call, dump)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return
