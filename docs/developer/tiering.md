@@ -930,12 +930,21 @@ Build the profiled loop-worker bundle above and run
 immediately after its second sample, then demands OSR in another
 function within the same input. It checks partial T1 heat,
 one entry side effect, inherited values, float deoptimization and
-a moving GC during the imported loop. The default test requires the
-x86-64 stack-pair optimization. With `--heap-pair`, the caller also
+a moving GC during the imported loop. The default test requires zero heap bytes for the
+borrowed pair on both Linux targets. With `--heap-pair`, the caller also
 stores the pair in a global variable. This case requires one 16-byte
 allocation and checks that both arguments and the global still refer
-to the same pair after GC. AArch64 runs this case in CI. Its default
-dynamic-extent case still allocates the pair.
+to the same pair after GC. AArch64 runs both cases in CI.
+
+On AArch64 the owner checks a fixed-arity wrapper that constructs one
+pair from arguments or NIL and forwards it to a reader in two to six
+register arguments. It checks every borrowed argument for escape with
+the same analysis as x86-64. The emitted entry guard pins the call to
+the checked binding. On a hit the aligned fields occupy two mapped
+stack slots and every alias receives the same tagged address. On a miss
+the original wrapper allocates on the heap. Run
+`python3 tests/asdf/shared_pair.py` with the same bundle to check
+callbacks, full GC, nonlocal exits, publication and redefinition.
 
 `python3 bench/arithmetic/osr.py`
 times a single long call per process after worker startup where enabled.

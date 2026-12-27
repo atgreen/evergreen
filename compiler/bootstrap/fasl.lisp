@@ -480,11 +480,39 @@
            (if needs-t (subst (list :symbol index) :true results) results))))
 
 #+egcl
+(defun arm-pair-lender (core)
+  ;; Reconstruct a pure wrapper from its original argument homes. The
+  ;; guard runs at entry, so neither path may repeat any side effects.
+  ;; Only lend to a real call with register arguments. The owner
+  ;; verifies the reader against every alias before pinning its binding.
+  (when (and (null (core-function-minimum core)) (not (core-function-rest-p core))
+             (<= (core-function-arity core) 6))
+    (let ((homes (make-array (core-function-homes core) :initial-element nil))
+          allocation fields)
+      (dotimes (i (core-function-arity core)) (setf (aref homes i) i))
+      (loop for (op . more) on (core-function-operations core)
+            for dst = (third op) do
+        (case (second op)
+          (:copy (setf (aref homes dst) (aref homes (fourth op))))
+          (:nil (setf (aref homes dst) :nil))
+          (:cons
+           (when allocation (return nil))
+           (setf fields (mapcar (lambda (h) (aref homes h)) (cdddr op)))
+           (unless (and (= (length fields) 2) (not (member nil fields))) (return nil))
+           (setf (aref homes dst) :pair allocation op))
+          (:forward-call
+           (let ((args (mapcar (lambda (h) (aref homes h)) (cddddr op))))
+             (when (and (null more) allocation (<= 2 (length args) 6)
+                        (not (member nil args)) (member :pair args))
+               (return (values op allocation args (list (fourth op) fields args))))))
+          (otherwise (return nil)))))))
+
+#+egcl
 (defun helper-pair-site (core)
   (when (find :cons (core-function-operations core) :key #'second)
     (let ((body (without-block-landing core)))
       (when body
-        ;; The ARM hit returns directly at CONS. Only allow a final
+        ;; The ARM scalar hit returns directly at CONS. Only allow a final
         ;; unary call consuming that exact fresh cell, with no intervening
         ;; operations. The ordinary path still allocates on a guard miss.
         (when (eq egcl.abi::*machine-target* :aarch64)
@@ -492,12 +520,13 @@
             (let* ((ops (core-function-operations body))
                    (tail (member :cons ops :key #'second))
                    (allocation (first tail)) (call (second tail)))
-              (when (and (= (length tail) 2) (eq (second call) :forward-call)
-                         (equal (cddddr call) (list (third allocation)))
-                         (not (member (first call) (core-function-notinline body)))
-                         (loop for op in ops until (eq op allocation)
-                               always (eq (second op) :copy)))
-                (values call allocation)))))
+              (if (and (= (length tail) 2) (eq (second call) :forward-call)
+                       (equal (cddddr call) (list (third allocation)))
+                       (not (member (first call) (core-function-notinline body)))
+                       (loop for op in ops until (eq op allocation)
+                             always (eq (second op) :copy)))
+                  (values call allocation)
+                  (arm-pair-lender body)))))
         (multiple-value-bind (allocation call shape actuals) (funcall 'aggregate-call-site body nil)
           (declare (ignore shape))
           (when (and (eq (second allocation) :cons) (eq (second call) :forward-call))
@@ -507,8 +536,8 @@
 (defun live-pair-candidate (core site reader)
   ;; Live jobs have no symbol pools. Decline paths that need a symbol
   ;; and leave stack borrowing to the owner at an input boundary.
-  (multiple-value-bind (call allocation actuals) (helper-pair-site core)
-    (when (eql site (first call))
+  (multiple-value-bind (call allocation actuals lender) (helper-pair-site core)
+    (when (and (null lender) (eql site (first call)))
       (let ((results (pair-result-homes reader nil (cdddr allocation)
                                         (length (cddddr call)) actuals)))
         (when results
@@ -518,7 +547,7 @@
 (defun helper-pair-candidate (core pools)
   ;; Keep reader pools on the owner. Export the slot and any proven
   ;; result homes. The ticket pins the callable until publication.
-  (multiple-value-bind (call allocation actuals) (helper-pair-site core)
+  (multiple-value-bind (call allocation actuals lender) (helper-pair-site core)
     (when call
       (let* ((slot (fourth call)) (link (aref (aref pools 0) slot))
              (fn (and (vectorp link) (null (aref link 1))
@@ -529,11 +558,12 @@
              ;; return. Stack borrowing still checks the whole body.
              (reader (and record (unpack-fasl-body (car record) (cdr record))))
              (count (length (cddddr call)))
-             (results (and reader (not (member (first call) (core-function-notinline core)))
+             (results (and reader (not lender)
+                           (not (member (first call) (core-function-notinline core)))
                            (pair-result-homes reader (aref (aref (cdr record) 0) 1)
                                               (cdddr allocation) count actuals))))
         (when (and reader
-                   (if (eq egcl.abi::*machine-target* :aarch64)
+                   (if (and (eq egcl.abi::*machine-target* :aarch64) (not lender))
                        (and results (every #'integerp results))
                        (or results (funcall 'shared-pair-reader-p
                                             (without-block-landing reader) count actuals))))

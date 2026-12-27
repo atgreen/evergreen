@@ -1913,6 +1913,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
 
 (defvar *a64-named* nil)
 (defvar *a64-pair* nil)
+(defvar *a64-lender* nil)
 
 (defvar *a64-buffers* nil)
 (defvar *a64-writer* nil)
@@ -2080,6 +2081,12 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
   (check-type revision (integer 1 #xffffffff))
   (assert (<= 0 arity +home-limit+))
   (assert (<= arity homes +home-limit+))
+  ;; Keep the guarded callable in a mapped home above the aligned
+  ;; fields at SP and SP+8. All three homes start out zeroed.
+  (when *a64-lender*
+    (assert (and shuffle (not minimum) (not rest-p)))
+    (incf homes (+ 3 (mod (1+ homes) 2)))
+    (assert (<= homes +home-limit+)))
   (when *a64-stack-rest-site*
     (assert (and rest-p minimum shuffle))
     (incf homes (+ (mod homes 2) (* 2 +stack-rest-limit+))))
@@ -2194,6 +2201,25 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
             (a64-load-constant c 2 definition)
             (a64 c #xd63f0220)                           ; BLR X17
             (mark-label c done))))
+      (when *a64-lender*
+        (destructuring-bind (slot fields actuals) *a64-lender*
+          (let ((miss (gensym)))
+            ;; Use the guarded callable itself. A concurrent redefinition
+            ;; must never receive a stack address through a second lookup.
+            (a64-guard-binding c slot 0 miss)
+            (store-home (- homes 3) 9)
+            (loop for home in fields for offset in '(0 8) do
+              (if (eq home :nil) (a64-load-nil c 9) (load-home 9 home))
+              (a64-str c 9 +a64-sp+ offset))
+            (loop for arg in actuals for reg across args do
+              (case arg
+                (:pair (a64-add-imm c reg +a64-sp+ +list-tag+))
+                (:nil (a64-load-nil c reg))
+                (t (load-home reg arg))))
+            (a64-count c (length actuals))
+            (invoke (- homes 3) nil)
+            (a64-epilogue c +status-normal+)
+            (mark-label c miss))))
       (when shuffle (funcall shuffle :entry nil c #'load-home #'store-home))
       (loop for (id op . operands) in operations
             for contract = (core-contract op)
