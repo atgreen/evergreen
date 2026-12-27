@@ -7,7 +7,7 @@
 #   tests/targets/native-gates.sh [--no-ansi]
 # Prints one line per suite and exits nonzero when any fails. Record the
 # output in the pull request. ANSI_TEST names the ansi-test checkout.
-# Expect about 45 minutes with ANSI on eight CPUs, 10 without.
+# Took about 6 minutes on an eight-CPU z16, of which ANSI is two.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 ansi=1

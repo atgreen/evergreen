@@ -491,6 +491,12 @@ instead of a second input. Bound for helper compilations.")
                           :interval-proof (and (integer-fact-p value)
                                                (<= 0 (car value) (cdr value) (if wide 65535 255)) :range)
                           :outputs outputs)))
+      ;; SVREF accepts only simple vectors, so its guard needs no samples.
+      ;; A miss is an error, which T1 reports from the Before state.
+      ((and (eq op :svref) (eq target :s390x) *select-leaves* (instruction-before inst)
+            (= 2 (length inputs)) (= 1 (length outputs)))
+       (make-machine-op :source inst :opcode :guard-aref :inputs inputs :outputs outputs
+                        :immediate egcl.abi::+simple-vector-layout+ :clobbers '(:flags)))
       ((and (eq op :aref) (member (instruction-layout-hint inst) (array-layouts)))
        (assert (instruction-before inst))
        (make-machine-op :source inst :opcode :guard-aref :inputs inputs :outputs outputs

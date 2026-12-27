@@ -1592,7 +1592,7 @@
           (:selected
            ;; Instruction selection proved these operations need no
            ;; guard. The encoder reads and writes the same homes.
-           (assert (and (not *profile-t1*) (member op '(:add :sub :logand :aref :copy :constant))))
+           (assert (and (not *profile-t1*) (member op '(:add :sub :logand :aref :svref :copy :constant))))
            (funcall encoder replacement c #'load-home #'store-home))
           (:label
            (destructuring-bind (name) operands
