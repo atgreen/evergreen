@@ -744,11 +744,14 @@
       (mark-label c done))))
 
 (defun ppc-vector-call (c mode inputs homes failure transfer)
-  (flet ((load-input (reg h) (ppc-home c t reg h homes)))
+  ;; A dense T1 frame reports a bad sequence or size with the object in
+  ;; r3 through the runtime-error stubs, as template.lisp does.
+  (flet ((load-input (reg h) (ppc-home c t reg h homes))
+         (reported (kind) (if (body-code-runtime-ok c) (runtime-failure-label c kind) failure)))
     (ecase mode
       (:length
        (load-input 3 (first inputs))
-       (ppc-vector-access c :array-size nil failure :logical t))
+       (ppc-vector-access c :array-size nil (reported +runtime-sequence-error+) :logical t))
       (:require
        (load-input 3 (first inputs))
        (ppc-compare-nil c 3)
@@ -759,7 +762,7 @@
       ((:fill :octets :u16s :i16s :bits :string :base-string :doubles)
        (assert (= 2 (length inputs)))
        (load-input 3 (first inputs))
-       (ppc-fixnum-guard c 0 (- #xffffffff 2) failure)
+       (ppc-fixnum-guard c 0 (- #xffffffff 2) (reported +runtime-size-error+))
        (when (eq mode :doubles)
          (load-input 4 (second inputs))
          (ppc-check-double c 4 failure))
@@ -1223,6 +1226,58 @@
   (ppc-and. c 0 15 0)
   (ppc-branch c :lt overflow))
 
+;;; r3 holds the counter and r4 the limit of a counted loop that failed
+;;; the fixnum test. A fixnum limit means the counter overflowed. A
+;;; bignum limit is beyond every fixnum, so its sign decides. Anything
+;;; else is not an integer, as with EMIT-LIMIT-STUBS on x86-64.
+(defun ppc-limit-stubs (c)
+  (loop for (label op done resume bad-number bad-type) in (reverse (body-code-limit-stubs c)) do
+    (let ((negative (gensym)) (other (gensym)))
+      (mark-label c label)
+      (ppc-test-bits c 4 +fixnum-mask+)
+      (ppc-branch c :eq bad-number)
+      (ppc-mr c 3 4)
+      (ppc-check-tag c +heap-tag+ other)
+      (ppc-layout c 3 +heap-tag+)
+      (ppc-cmpl-w-imm c 12 +bignum-layout+)
+      (ppc-branch c :ne other)
+      ;; The tagged signed limb count.
+      (ppc-ld c 12 3 (- 8 +heap-tag+))
+      (ppc-cmp-imm c 12 0)
+      (ppc-branch c :lt negative)
+      (ppc-branch c :al (if (eq op :exit-ge) resume done))
+      (mark-label c negative)
+      (ppc-branch c :al (if (eq op :exit-ge) done resume))
+      (mark-label c other)
+      (ppc-branch c :al (if (body-code-runtime-ok c)
+                            (runtime-failure-label c +runtime-integer-error+)
+                            bad-type)))))
+
+;;; r3 failed a type check. Run the Lisp signaller nested at this frame
+;;; through runtime_error(exec, fp, pc, kind, datum), a poll-shaped site
+;;; whose map covers every home: only dense T1 frames use it. A handler's
+;;; transfer leaves its token pending, otherwise the type error code
+;;; does, as with EMIT-RUNTIME-FAILURE-STUBS on x86-64.
+(defun ppc-runtime-failure-stubs (c transfer)
+  (loop for (kind . label) in (reverse (body-code-runtime-failures c)) do
+    (let ((return (gensym)))
+      (mark-label c label)
+      (ppc-mr c 7 3)
+      (ppc-li c 6 (* 2 kind))
+      (ppc-ld c 12 +ppc-exec+ +exec-runtime-error+)
+      (ppc-mr c 3 +ppc-exec+)
+      (ppc-mr c 4 +ppc-fp+)
+      (ppc-bcl-next c)
+      (ppc-mflr c 5)
+      (ppc-reference c 3 return (ppc-d-form 14 5 5 0))   ; ADDI r5,r5,return
+      (ppc-mtctr c 12)
+      (ppc-bctrl c)
+      (mark-label c return)
+      (push (logior #x80000000 (pc c)) (body-code-calls c))
+      ;; The loader expects the poll status test after every such site.
+      (ppc-cbnz c 3 transfer)
+      (ppc-branch c :al transfer))))
+
 ;;; At the transfer label of a frame with handlers or bindings, an error
 ;;; code still pending from a failed check, helper or callee becomes its
 ;;; Lisp condition in this frame's dynamic context (EMIT-PENDING-CONVERSION
@@ -1267,7 +1322,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
     (error "The ppc64le T1 emitter does not support profiles yet"))
   ;; Heat counters only feed promotion, which ppc64le does not have yet.
   (let ((*profile-t1* nil)
-        (c (make-body-code))
+        (c (make-body-code :runtime-ok (not shuffle)))
         (frame (ppc-frame-size homes minimum))
         (environment (environment-home operations arity))
         (bad-arity (gensym)) (transfer (gensym)) (bad-number (gensym))
@@ -1477,27 +1532,34 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (ppc-branch c (if (eq op :short-group) :lo :hs) target)))
           (:branch-real-ge
            (destructuring-bind (a b done &optional slot) operands
-             (declare (ignore slot))
              (load-home 4 a)
              (load-home 5 b)
              (ppc-mr c 3 +ppc-exec+)
              (ppc-li c 6 6)
              (ppc-call-helper c +exec-arithmetic+)
-             (ppc-pending c transfer)
+             (ppc-pending c (numeric-miss c transfer (and (not shuffle) slot) a b +exec-type-error+))
              (ppc-cmp-imm c 3 0)
              (ppc-branch c :ge done)))
           ((:exit-ge :exit-lt)
            (destructuring-bind (a b done) operands
-             (unless (and shuffle
-                          (funcall shuffle :compare id c #'load-home #'store-home bad-number))
-               (load-home 3 a)
-               (load-home 4 b)
-               (ppc-fixnum-pair c bad-number)
-               (ppc-cmpd c 3 4))
-             (ppc-branch c (if (eq op :exit-ge) :ge :lt) done)))
+             (let ((limit nil))
+               (unless (and shuffle
+                            (funcall shuffle :compare id c #'load-home #'store-home bad-number))
+                 (setf limit (gensym))
+                 (load-home 3 a)
+                 (load-home 4 b)
+                 (ppc-fixnum-pair c limit)
+                 (ppc-cmpd c 3 4))
+               (ppc-branch c (if (eq op :exit-ge) :ge :lt) done)
+               ;; A limit that is not a fixnum goes to an out-of-line stub
+               ;; (CLHS DOTIMES: a negative count runs no iterations).
+               (when limit
+                 (let ((resume (gensym)))
+                   (mark-label c resume)
+                   (push (list limit op done resume bad-number bad-list)
+                         (body-code-limit-stubs c)))))))
           ((:logand :logior :logxor)
            (destructuring-bind (dst a b &optional slot) operands
-             (declare (ignore slot))
              (let ((slow (gensym)) (done (gensym)))
                (load-home 3 a)
                (load-home 4 b)
@@ -1508,7 +1570,8 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                  (:logxor (ppc-xor c 3 3 4)))
                (ppc-branch c :al done)
                (mark-label c slow)
-               (ppc-integer-helper c (bit-operation-code op) transfer)
+               (ppc-integer-helper c (bit-operation-code op)
+                                   (numeric-miss c transfer (and (not shuffle) slot) a b +exec-type-error+))
                (mark-label c done)
                (store-home dst 3))))
           (:character
@@ -1781,17 +1844,18 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                                  :strings t :transfer transfer)
              (store-home dst 3)))
           ((:char :schar)
+           ;; A linked failure slot reports the owner and index.
            (destructuring-bind (dst owner index &optional failure) operands
-             (declare (ignore failure))
-             (load-home 3 owner)
-             (when (eq op :schar) (ppc-check-simple-string c bad-list))
-             (ppc-string-ref c (lambda () (load-home 12 index)) bad-list)
-             (store-home dst 3)))
+             (let ((miss (indexed-miss c bad-list failure owner index)))
+               (load-home 3 owner)
+               (when (eq op :schar) (ppc-check-simple-string c miss))
+               (ppc-string-ref c (lambda () (load-home 12 index)) miss)
+               (store-home dst 3))))
           ((:array-size :svref)
            (destructuring-bind (dst owner &optional index failure) operands
-             (declare (ignore failure))
              (load-home 3 owner)
-             (ppc-vector-access c op (lambda () (load-home 12 index)) bad-list)
+             (ppc-vector-access c op (lambda () (load-home 12 index))
+                                (if (eq op :svref) (indexed-miss c bad-list failure owner index) bad-list))
              (store-home dst 3)))
           ((:store :svstore :char-store :schar-store)
            (destructuring-bind (dst owner index value &optional failure) operands
@@ -1816,19 +1880,22 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (store-home dst 3)))
           (:environment (assert (eql id (caar operations))))
           ((:real-compare :rational-divide :rational-numerator :rational-denominator)
-           (destructuring-bind (dst lhs &optional rhs slot) operands
-             (declare (ignore slot))
-             ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
-             (load-home 4 lhs)
-             (if (member op '(:real-compare :rational-divide))
-                 (load-home 5 rhs)
-                 (ppc-li c 5 0))
-             (ppc-mr c 3 +ppc-exec+)
-             (ppc-li c 6 (ecase op (:real-compare 6) (:rational-divide 2)
-                           (:rational-numerator 3) (:rational-denominator 4)))
-             (ppc-call-helper c +exec-arithmetic+)
-             (ppc-pending c transfer)
-             (store-home dst 3)))
+           (destructuring-bind (dst lhs &optional third fourth) operands
+             ;; Binary operations carry RHS then the error slot, unary
+             ;; ones only the slot. A linked slot reports the operands.
+             (let* ((binary (member op '(:real-compare :rational-divide)))
+                    (rhs (and binary third))
+                    (slot (if binary fourth third)))
+               ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
+               (load-home 4 lhs)
+               (if rhs (load-home 5 rhs) (ppc-li c 5 0))
+               (ppc-mr c 3 +ppc-exec+)
+               (ppc-li c 6 (ecase op (:real-compare 6) (:rational-divide 2)
+                             (:rational-numerator 3) (:rational-denominator 4)))
+               (ppc-call-helper c +exec-arithmetic+)
+               (ppc-pending c (numeric-miss c transfer (and (not shuffle) slot) lhs rhs
+                                            (if (eq op :real-compare) +exec-type-error+ +exec-number-error+)))
+               (store-home dst 3))))
           ((:words-double :make-complex)
            (destructuring-bind (dst a b) operands
              (ppc-buffer-call c +exec-instance+
@@ -1892,7 +1959,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
       (loop for (label lhs rhs target) in (body-code-numeric-inputs c) do
         (mark-label c label)
         (load-home 3 lhs)
-        (load-home 4 rhs)
+        (when rhs (load-home 4 rhs))
         (ppc-branch c :al target))
       (loop for (slot label sentinel count) in (body-code-numeric-errors c) do
         (mark-label c label)
@@ -1942,6 +2009,8 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
         (ppc-count c (if value 3 2))
         (ppc-named-dispatch c slot transfer nil)
         (ppc-epilogue c +status-normal+))
+      (ppc-limit-stubs c)
+      (ppc-runtime-failure-stubs c transfer)
       (loop for label in (list bad-number bad-list exhausted bad-arity)
             for offset in (list +exec-number-error+ +exec-type-error+
                                 +exec-storage-error+ +exec-arity-error+)
