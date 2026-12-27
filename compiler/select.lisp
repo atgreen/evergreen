@@ -831,8 +831,7 @@ All incoming values of a phi must qualify, including every backedge."
       (funcall store-home (ssa-name-variable (first (machine-op-outputs selected))) 0)
       (return-from encode-stack-operation))
     (if (eq op :literal)
-        (progn (egcl.abi::octets c #x48 #xb8)
-               (egcl.abi::little-tagged-difference c imm))
+        (egcl.abi::emit-fixnum-constant c imm)
         (progn
           (funcall load-home 0 (ssa-name-variable (first inputs)))
           (if imm

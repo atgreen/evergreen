@@ -130,6 +130,21 @@
     (little code (+ lo lo) 4)
     (little code hi 4)))
 
+(defun emit-fixnum-constant (c value)
+  ;; Load tagged VALUE into RAX with the shortest encoding. XOR also
+  ;; breaks the dependency on the old register, but it changes the
+  ;; flags, so call this only between Core operations.
+  (cond ((eql value 0) (octets-2 c #x31 #xc0))             ; xor eax,eax
+        ((typep value '(integer 1 #x7fffffff))
+         ;; Writing a 32-bit register clears its high half.
+         (octets c #xb8)
+         (little c (+ value value) 4))
+        ((typep value '(integer #x-40000000 -1))
+         (octets-3 c #x48 #xc7 #xc0)                       ; mov rax, simm32
+         (little c (+ value value) 4))
+        (t (octets-2 c #x48 #xb8)                          ; movabs rax
+           (little-tagged-difference c value))))
+
 (defun fresh-label ()
   ;; The label table compares identity. A printed serial number would
   ;; only spend time formatting and advance the user's GENSYM counter.
@@ -956,7 +971,7 @@
             (ecase (first loaded)
               (:nil (octets c #x49 #x8b #x47 +exec-nil+))
               (:symbol (octets c #x48 #x8b #x05) (reference c 2 (second loaded)))
-              (:constant (octets c #x48 #xb8) (little-tagged-difference c (second loaded)))))
+              (:constant (emit-fixnum-constant c (second loaded)))))
           ;; A relocated symbol loaded into RAX must publish its home
           ;; with the full-width store recognized by the loader.
           (if (eq (first loaded) :symbol)
@@ -3908,8 +3923,7 @@ false.")
             (:constant
              (destructuring-bind (dst number) operands
                (check-type number (signed-byte 63))
-               (emit #x48 #xb8)
-               (little-tagged-difference c number)
+               (emit-fixnum-constant c number)
                (store-home dst 0)))
             ((:single-add :single-mul)
              (unless (and shuffle (funcall shuffle :single id c #'load-home #'store-home bad-number))
