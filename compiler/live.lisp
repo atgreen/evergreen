@@ -228,7 +228,7 @@
   (let ((inst (machine-op-source op)))
     (and (member (machine-op-opcode op) '(:leaf :template))
          (case (instruction-op inst)
-           ((:array-size :divide-immediate :bit-measure) t)
+           ((:array-size :divide-immediate :bit-measure :fixnum-divide) t)
            ((:rational-product :integer-product :ash-right) (eq (machine-op-opcode op) :leaf))
            (:key-call (key-hash-instruction-p inst))
            (:vector-call (egcl.abi::vector-length-mode-p (instruction-immediate inst)))))))

@@ -1512,6 +1512,34 @@
                    (,name ,value))))
         form)))
 
+(defvar *fixnum-divide* (make-symbol "FIXNUM-DIVIDE"))
+(defvar *division-remainder* (make-symbol "DIVISION-REMAINDER"))
+;; The general call names this variable, so it stays a call.
+(defvar *divisor* (make-symbol "DIVISOR"))
+
+(defun transform-division (form env)
+  ;; Any other divisor. Inline a positive fixnum, the common case, and
+  ;; leave the sign, zero and overflow cases to the function.
+  (let* ((s (environment-session env)) (name (call-name s form))
+         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (value (gensym)) (quotient (gensym)))
+    (if (and (x64-target-p) (world-number-package (session-world s)) (= (length args) 2)
+             (not (eq (second args) *divisor*))
+             (or (symbolp (second args))
+                 (and (consp (second args)) (not (eq (car (second args)) 'quote)))))
+        `(let* ((,value ,(first args)) (,*divisor* ,(second args)))
+           (if (if (,*fixnum-test* ,*divisor* 1 4611686018427387903)
+                   (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
+                   nil)
+               ,(flet ((divide (kind) (list *fixnum-divide* kind value *divisor*)))
+                  (cond ((eq name (standard-name s "REM")) (divide :rem))
+                        ((eq name (standard-name s "MOD")) (divide :mod))
+                        (t `(let ((,quotient ,(divide (if (eq name (standard-name s "FLOOR")) :floor :truncate))))
+                              (,(standard-name s "VALUES") ,quotient
+                               (,*division-remainder* ,value ,quotient ,*divisor*))))))
+               (,name ,value ,*divisor*)))
+        form)))
+
 (defun transform-constant-division (form env)
   ;; TRUNCATE, REM, FLOOR and MOD of a fixnum by a small constant.
   ;; Each result is a separate pure operation, so a caller that wants
@@ -1532,7 +1560,7 @@
              (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
                  ,(if (cdr results) (cons (standard-name s "VALUES") results) (first results))
                  (,name ,value ',divisor))))
-        form)))
+        (transform-division form env))))
 
 (defun transform-mod (form env)
   (let* ((s (environment-session env))
@@ -1555,7 +1583,7 @@
                           (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
                               (,*fixnum-mod* ,value ,divisor)
                               ,(fallback value)))))))
-          form))))
+          (transform-division form env)))))
 
 (defvar *low-bit-masks*
   (coerce (loop for width from 0 to 62 collect (ash 4611686018427387903 (- width 62)))

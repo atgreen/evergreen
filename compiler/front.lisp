@@ -2522,13 +2522,15 @@ slots. Assign each ID before following any edge, including backedges."
                   (bind-fresh-results (list home))
                   home))
                ((eq (car x) (standard-name s "VALUES"))
-                ;; Only the primary is wanted. Division by a constant has no
-                ;; effects, so do not compute an unused remainder.
+                ;; Only the primary is wanted. These inline divisions have
+                ;; no effects, so do not compute an unused remainder.
                 (let ((hs (inputs (if (cdr x)
                                       (cons (second x)
                                             (remove-if (lambda (form)
-                                                         (and (consp form) (eq (car form) *divide-immediate*)
-                                                              (symbolp (fourth form))))
+                                                         (and (consp form)
+                                                              (or (eq (car form) *division-remainder*)
+                                                                  (and (eq (car form) *divide-immediate*)
+                                                                       (symbolp (fourth form))))))
                                                        (cddr x))))
                                   vars)))
                   (or (first hs) (constant nil))))
@@ -2883,6 +2885,14 @@ slots. Assign each ID before following any edge, including backedges."
                                             (member (cdr (assoc (second form) vars)) double-arrays)))
                                      (cdr x)))))
                 (apply #'checked-access :rational-product (inputs (cdr x) vars)))
+               ((eq (car x) *fixnum-divide*)
+                (destructuring-bind (kind value divisor) (cdr x)
+                  (destructuring-bind (a b) (inputs (list value divisor) vars)
+                    (new :fixnum-divide a b kind))))
+               ((eq (car x) *division-remainder*)
+                ;; X - Q*D is exact and stays between zero and D.
+                (destructuring-bind (x q d) (inputs (cdr x) vars)
+                  (checked-access :sub x (checked-access :integer-product q d))))
                ((eq (car x) *bit-measure*)
                 (destructuring-bind (kind value) (cdr x)
                   (new :bit-measure (expr value vars) kind)))

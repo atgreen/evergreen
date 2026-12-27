@@ -338,9 +338,19 @@
           (let ((names (list (standard-name s op))))
             (assert (eq form (expand-for-core form (environment s :notinline names))))
             (assert (eq form (expand-for-core form (environment s :shadowed names))))))))
-    (dolist (text '("(mod x y)" "(mod x 0)" "(mod x -8)" "(mod x 1 2)" "(floor x)" "(floor x y)"
+    (dolist (text '("(mod x 0)" "(mod x -8)" "(mod x 1 2)" "(floor x)" "(rem x '3)"
                     "(floor x 0)" "(truncate x 1)" "(rem x -3)" "(floor x 1073741824)" "(truncate x 2.0)"))
       (let ((form (parse text))) (assert (eq form (expansion-step form env t)))))
+    ;; A variable divisor binds a sentinel, so the general call stays one.
+    (dolist (text '("(mod x y)" "(rem x (f y))" "(funcall #'floor x y)" "(truncate x y)"))
+      (let* ((form (parse text)) (fast (expansion-step form env t)) (name (call-name s form)))
+        (if (x64-target-p)
+            (let ((general (fourth (third fast))))
+              (assert (eq 'let* (first fast)))
+              (assert (equal general (list name (caaadr fast) *divisor*)))
+              (assert (eq general (expansion-step general env t))))
+            (assert (eq form fast)))
+        (assert (eq form (expand-for-core form (environment s :notinline (list name)))))))
     ;; The general call keeps the sentinel, so it is not transformed again.
     (dolist (text '("(abs x)" "(logbitp i x)" "(logcount x)" "(funcall #'integer-length x)"))
       (let* ((form (parse text)) (fast (expansion-step form env t))

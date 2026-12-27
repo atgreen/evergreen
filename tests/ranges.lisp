@@ -536,3 +536,12 @@
   (assert (equal '(0 . 8) (range :logcount 0 255)))
   (assert (equal '(0 . 9) (range :integer-length -257 255)))
   (assert (equal '(0 . 62) (range :logcount nil nil))))
+
+(flet ((range (kind value divisor)
+         (instruction-range (make-instruction :op :fixnum-divide :immediate kind) (list value divisor) nil)))
+  (assert (equal '(0 . 100) (range :truncate '(5 . 100) '(1 . 9))))
+  (assert (equal '(-7 . 0) (range :floor '(-7 . -2) '(1 . 9))))
+  (assert (equal '(-7 . 8) (range :rem '(-7 . 100) '(1 . 9))))
+  (assert (equal '(0 . 8) (range :mod '(-7 . 3) '(1 . 9))))
+  (assert (equal '(0 . 3) (range :mod '(0 . 3) nil)))
+  (assert (equal (fix-range +fix-low+ +fix-high+) (range :floor nil nil))))
