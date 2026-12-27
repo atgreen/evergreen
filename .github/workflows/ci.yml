@@ -192,6 +192,8 @@ jobs:
 
       - name: Verify AArch64 resident compilation and source-free loading
         run: |
+          python3 tests/asdf/diagnostics.py
+          python3 tests/asdf/decimal-output.py
           python3 tests/asdf/range-limits.py
           python3 tests/asdf/native-fasl.py
           python3 tests/asdf/repl.py
