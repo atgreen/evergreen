@@ -12,7 +12,15 @@ bin=$PWD/target/release/egcl
 # exhaust the 64 MiB semispace even on large hosts.
 # A newly allocated literal must be rewritten in the installed body.
 sbcl --noinform --no-sysinit --no-userinit --script abi/generate.lisp "$out"
-cat "$out/abi.lisp" compiler/{core,template}.lisp tests/selfhost/helper-roots.lisp >"$out/roots.lisp"
+# The fixture installs and executes the code it emits. Select the host
+# backend just as build-cold.sh does for the bundled compiler.
+templates=(compiler/{core,template}.lisp)
+case $(uname -m) in
+    aarch64|arm64) templates+=(compiler/template-arm64.lisp) ;;
+    s390x) templates+=(compiler/template-s390x.lisp) ;;
+    ppc64le) templates+=(compiler/template-ppc64le.lisp) ;;
+esac
+cat "$out/abi.lisp" "${templates[@]}" tests/selfhost/helper-roots.lisp >"$out/roots.lisp"
 "$bin" --build-cold "$out/roots.lisp" "$out/roots"
 # Do not rely on provider files, repo paths, host init files or a Lisp
 # executable on PATH. The expression is supplied after the build.
@@ -356,7 +364,8 @@ bad_file '(defun main () (missing))' 'Undefined function MISSING'
 bad_file "(defun main () (symbol-value 'missing-binding))" "Unbound variable MISSING-BINDING"
 echo '(defun main () 1) (defun main () 2)' >redefined-entry.lisp
 file redefined-entry.lisp | diff -u <(echo 2) -
-env -i PATH=/nonexistent EGCL_HEAP_MAX=4G "$bin" --trace --cold roots fixture >actual 2>trace
+env -i PATH=/nonexistent EGCL_HEAP_MAX=4G "$bin" --trace --cold roots fixture >actual 2>trace ||
+    { cat trace >&2; exit 1; }
 diff -u <(echo 42) actual
 grep -Eq 'helpers=1 .*helper-root-moves=[1-9]' trace || { cat trace >&2; exit 1; }
 cold() {
