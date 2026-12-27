@@ -43,9 +43,7 @@ elif [[ $heat == 1 && $# != 0 ]]; then
     exit 2
 fi
 image=${1:-build/compiler.cold}
-# An ARM64 host, an Apple silicon Mac or AArch64 Linux, builds its own
-# T1-only image natively: the target's templates and resident tiers, as
-# build-cross.sh does under QEMU.
+# Choose the native templates and resident tiers for the build host.
 host=$(uname -sm)
 arm64=0
 s390x=0
@@ -55,7 +53,7 @@ case $host in
     # s390x Linux builds natively with its own templates and T2.
     "Linux s390x") s390x=1 ;;
 esac
-if (( arm64 && (release || windows) )); then
+if (( arm64 && windows )) || [[ $host == "Darwin arm64" && $release == 1 ]]; then
     echo "$host builds T1 images only." >&2
     exit 2
 fi
@@ -114,7 +112,7 @@ cat "$out/base.lisp" "${optimizer[@]}" \
 host_script compiler/bootstrap/embed.lisp "$out/resident.lisp" >"$out/libraries.lisp"
 # The T1 image builder only needs control-flow and liveness analysis.
 if (( !release )); then optimizer=(compiler/cfg.lisp); fi
-if (( arm64 || (s390x && !release) )); then optimizer=(); fi
+if (( (arm64 || s390x) && !release )); then optimizer=(); fi
 cat "$out/base.lisp" ${optimizer[@]+"${optimizer[@]}"} "$out/libraries.lisp" compiler/repl.lisp \
     compiler/bootstrap/{helpers,diagnostics,cold,resident,fasl}.lisp >"$out/unit.lisp"
 # Preserve the exact expanded input for host-free rebuilds on request.

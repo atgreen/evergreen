@@ -240,3 +240,31 @@ jobs:
 
       - name: Compare AArch64 stage zero with two host-free compiler rebuilds
         run: tests/selfhost/rebuild.sh
+
+  aarch64-release:
+    name: Release image (Linux AArch64)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the bootstrap host and fetch locked dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends sbcl
+          uname -m
+          sbcl --version
+          rustc --version
+          cargo fetch --locked
+
+      - name: Compile and restore the AArch64 T2 release image
+        run: make release
+
+      - name: Check callbacks and saved images with the release compiler
+        run: |
+          python3 tests/ffi/callbacks.py
+          tests/image/run.sh
+          python3 tests/asdf/repl.py

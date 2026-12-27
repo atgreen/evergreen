@@ -212,6 +212,18 @@ Use the same manifest and a fresh, phase-restricted compile environment at every
 
 Run `tests/bootstrap/miser.sh` with the sibling checkout or MISER_SOURCE. On this Linux host Miser's three stage images matched byte for byte. Its isolated expander, fresh-process macro corpus, ABI, tiering and float reference checks also passed. This demonstrates feasibility. eg2-fpc still requires the actual cross-compiler to produce the same target artifacts under both hosts. eg2-8ie compares against the eg2 self-build.
 
+## Native AArch64 Linux builds
+
+Run `make release` with SBCL installed. Stage zero includes the ARM64
+selector, register allocator and assigned emitter in the cold compiler.
+Evergreen uses them to compile the linked Lisp definitions. A frame
+that would exceed the home limit with spill slots stays in T1.
+
+Before installing the executable, `compiler/bootstrap/check-release.sh`
+starts it without tools on PATH. It checks that LOWER-SEED, ASDF-VERSION
+and CAR report tier 2 and that a fresh definition runs in tier 1. It
+also checks that a type error in LENGTH preserves the offending object.
+
 ## Native s390x builds
 
 SBCL has no s390x port. On Linux s390x, `build-cold.sh` runs its

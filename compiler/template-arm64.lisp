@@ -2124,7 +2124,13 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (store-home dst 0)))
           (:vector-call
            (destructuring-bind (dst mode &rest inputs) operands
-             (a64-vector-call c mode inputs homes bad-list transfer)
+             ;; Dense T1 reports through its runtime stub. Assigned frames
+             ;; pass the offending X0 to the linked sequence error handler.
+             (a64-vector-call c (if (consp mode) (car mode) mode) inputs homes
+                              (if (and (consp mode) (not (body-code-runtime-ok c)))
+                                  (unary-failure-label c 0 (cdr mode) bad-list)
+                                  bad-list)
+                              transfer)
              (store-home dst 0)))
           (:structure
            (destructuring-bind (dst descriptor &rest inputs) operands
