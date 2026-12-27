@@ -419,20 +419,21 @@ impl Object {
 // Small pointer-free objects share a page on promotion. Each live
 // allocation holds its own mapping reference. Stop at a page boundary
 // so a single live word cannot pin several pages after a sparse sweep.
+// The owner index uses fixed 4 KiB buckets even on larger kernel pages.
 const LEAF_PAGE: usize = 4096;
 const LEAF_SLOTS: usize = LEAF_PAGE / size_of::<Block>();
 const VACANT: usize = usize::MAX;
 
 #[derive(Default)]
 struct LeafArena {
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
     page: Option<std::sync::Arc<super::storage::Mapping>>,
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
     cursor: usize,
 }
 
 impl LeafArena {
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
     fn copy(&mut self, obj: &Object) -> Option<Object> {
         let bytes = match obj {
             Object::String(text) => size_of_val(&*text.0),
@@ -443,8 +444,20 @@ impl LeafArena {
         if bytes > 128 {
             return None;
         }
-        if self.page.is_none() || self.cursor + bytes > LEAF_PAGE {
-            self.page = Some(super::storage::Mapping::region(LEAF_PAGE)?);
+        #[cfg(target_arch = "aarch64")]
+        let capacity = {
+            // Map one physical page even on 16 and 64 KiB kernels.
+            static PAGE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+            *PAGE.get_or_init(|| {
+                // SAFETY: sysconf takes a constant selector and no pointers.
+                let size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+                usize::try_from(size).unwrap_or(LEAF_PAGE).max(LEAF_PAGE)
+            })
+        };
+        #[cfg(target_arch = "x86_64")]
+        let capacity = LEAF_PAGE;
+        if self.page.is_none() || self.cursor + bytes > capacity {
+            self.page = Some(super::storage::Mapping::region(capacity)?);
             self.cursor = 0;
         }
         let start = self.cursor;
@@ -468,7 +481,7 @@ impl LeafArena {
         }
     }
 
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(not(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))))]
     fn copy(&mut self, _: &Object) -> Option<Object> {
         None
     }
@@ -2727,7 +2740,32 @@ mod tests {
         assert_eq!(dirty, [(0, 1), (0, 2), (1, 8)]);
     }
 
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[test]
+    fn grouped_doubles_preserve_payloads_across_index_buckets() {
+        let mut heap = ConsSpace::new(32);
+        let mut roots = (0..1024)
+            .map(|i| heap.objects.double(0x7ff8_0000_0000_0000 | i).unwrap())
+            .collect::<Vec<_>>();
+        for _ in 0..2 {
+            heap.collect(&mut roots, false).unwrap();
+        }
+        assert_eq!(heap.objects.old.index.grouped, roots.len());
+        assert!(heap.objects.old.index.pages.len() >= 4);
+        let dead = roots[1];
+        roots[1] = 0;
+        heap.collect(&mut roots, true).unwrap();
+        assert!(!heap.objects.owns(dead));
+        for (i, root) in roots.into_iter().enumerate().filter(|(i, _)| *i != 1) {
+            assert!(heap.objects.owns(root));
+            assert_eq!(
+                unsafe { crate::data::double_bits(root) },
+                Some(0x7ff8_0000_0000_0000 | i as u64)
+            );
+        }
+    }
+
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
     #[test]
     fn grouped_strings_keep_identity_through_dense_and_sparse_sweeps() {
         let mut heap = ConsSpace::new(32);
