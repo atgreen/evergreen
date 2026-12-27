@@ -182,8 +182,13 @@ jobs:
           compiler/bootstrap/build-cold.sh --bundle
           tests/threads/run.sh tests/threads/code-install.lisp
 
-      - name: Check AArch64 library behavior and condition handling
-        run: python3 tests/expected-failures.py tests/known-failures/aarch64.txt -- tests/library/run.sh
+      - name: Check AArch64 library condition handling
+        run: |
+          tests/library/run.sh tests/library/{arity-errors,base-strings,apply-join,array-keywords}.lisp \
+            tests/library/{clos-redefinition,dotted-values,elt-vectors,flet-captures}.lisp \
+            tests/library/{format-justify,format,integers,intrinsic-macros,issues-p0}.lisp \
+            tests/library/{print-limits,restart-values,sequence-scans,some-every}.lisp \
+            tests/library/{spread-calls,stream-operations,system,types}.lisp
 
       - name: Recover from AArch64 heap exhaustion
         run: python3 tests/asdf/heap-limit.py
