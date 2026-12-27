@@ -258,6 +258,59 @@
   (s390-call-helper c +exec-key+)
   (s390-aghi c +s390-sp+ 16))
 
+;;; R2 holds the counter and R3 the limit of a counted loop that failed
+;;; the fixnum test. A fixnum limit means the counter overflowed. A
+;;; bignum limit is beyond every fixnum, so its sign decides. Anything
+;;; else is not an integer, as with EMIT-LIMIT-STUBS on x86-64.
+(defun s390-limit-stubs (c)
+  (loop for (label op done resume bad-number bad-type) in (reverse (body-code-limit-stubs c)) do
+    (let ((negative (gensym)) (other (gensym)))
+      (mark-label c label)
+      (s390-ri c #xa71 3 +fixnum-mask+)                  ; TMLL R3
+      (s390-branch c 8 bad-number)
+      (s390-lgr c 2 3)
+      (s390-check-tag c +heap-tag+ other)
+      (s390-layout c 2 +heap-tag+)
+      (s390-ril c #xc2f 8 +bignum-layout+)               ; CLFI
+      (s390-branch c 7 other)
+      ;; The tagged signed limb count.
+      (s390-lg c 8 (- 8 +heap-tag+) 2)
+      (s390-rre c #xb902 8 8)                            ; LTGR
+      (s390-branch c 4 negative)
+      (s390-branch c 15 (if (eq op :exit-ge) resume done))
+      (mark-label c negative)
+      (s390-branch c 15 (if (eq op :exit-ge) done resume))
+      (mark-label c other)
+      (s390-branch c 15 (if (body-code-runtime-ok c)
+                            (runtime-failure-label c +runtime-integer-error+)
+                            bad-type)))))
+
+;;; R2 failed a type check. Run the Lisp signaller nested at this frame
+;;; through runtime_error(exec, fp, pc, kind, datum), a poll-shaped site
+;;; whose map covers every home: only dense T1 frames use it. A handler's
+;;; transfer leaves its token pending, otherwise the type error code
+;;; does, as with EMIT-RUNTIME-FAILURE-STUBS on x86-64.
+(defun s390-runtime-failure-stubs (c transfer)
+  (loop for (kind . label) in (reverse (body-code-runtime-failures c)) do
+    (let ((return (gensym)))
+      (mark-label c label)
+      (s390-lgr c 6 2)
+      (s390-lghi c 5 (* 2 kind))
+      (s390-lg c 1 +exec-runtime-error+ 13)
+      (s390-lgr c 2 13)
+      (s390-lgr c 3 +s390-fp+)
+      (octets c #xc0 (logior (ash 4 4) 0))               ; LARL R4
+      (reference c 3 return)
+      (s390-aghi c +s390-sp+ -160)
+      (s390-rr c #x0d +s390-link+ 1)                     ; BASR R14,R1
+      (mark-label c return)
+      (push (logior #x80000000 (pc c)) (body-code-calls c))
+      (s390-aghi c +s390-sp+ 160)
+      ;; The loader expects the poll status test after every such site.
+      (s390-rre c #xb902 2 2)                            ; LTGR
+      (s390-branch c 7 transfer)
+      (s390-branch c 15 transfer))))
+
 ;;; At the transfer label of a frame with handlers or bindings: an error
 ;;; code still pending from a failed check or helper becomes its Lisp
 ;;; condition here, in this frame's dynamic context, through a
@@ -735,11 +788,14 @@
       (mark-label c done))))
 
 (defun s390-vector-call (c mode inputs homes failure transfer)
-  (flet ((load-input (reg h) (s390-lg c reg (s390-home-disp h homes) +s390-fp+)))
+  ;; A dense T1 frame reports a bad sequence or size with the object in
+  ;; R2 through the runtime-error stubs, as template.lisp does.
+  (flet ((load-input (reg h) (s390-lg c reg (s390-home-disp h homes) +s390-fp+))
+         (reported (kind) (if (body-code-runtime-ok c) (runtime-failure-label c kind) failure)))
     (ecase mode
       (:length
        (load-input 2 (first inputs))
-       (s390-vector-access c :array-size nil failure :logical t))
+       (s390-vector-access c :array-size nil (reported +runtime-sequence-error+) :logical t))
       (:require
        (load-input 2 (first inputs))
        (s390-compare-nil c 2)
@@ -750,7 +806,7 @@
       ((:fill :octets :u16s :i16s :bits :string :base-string :doubles)
        (assert (= 2 (length inputs)))
        (load-input 2 (first inputs))
-       (s390-fixnum-guard c 0 (- #xffffffff 2) failure)
+       (s390-fixnum-guard c 0 (- #xffffffff 2) (reported +runtime-size-error+))
        (when (eq mode :doubles)
          (load-input 3 (second inputs))
          (s390-check-double c 3 failure))
@@ -1217,7 +1273,7 @@
   (check-type revision (integer 1 #xffffffff))
   (assert (<= 0 arity +home-limit+))
   (assert (<= arity homes +home-limit+))
-  (let ((c (make-body-code))
+  (let ((c (make-body-code :runtime-ok (not shuffle)))
         (frame (entry-frame-size homes minimum))
         (environment (environment-home operations arity))
         (bad-arity (gensym)) (transfer (gensym)) (bad-number (gensym))
@@ -1486,28 +1542,35 @@
              (s390-branch c (if (eq op :short-group) 4 10) target)))
           (:branch-real-ge
            (destructuring-bind (a b done &optional slot) operands
-             (declare (ignore slot))
              (load-home 3 a)
              (load-home 4 b)
              (s390-lgr c 2 13)
              (s390-lghi c 5 6)
              (s390-call-helper c +exec-arithmetic+)
              (s390-sil c #xe558 +exec-pending+ 13 0)
-             (s390-branch c 7 transfer)
+             (s390-branch c 7 (numeric-miss c transfer (and (not shuffle) slot) a b +exec-type-error+))
              (s390-rre c #xb902 2 2)
              (decision 10 done id)))
           ((:exit-ge :exit-lt)
            (destructuring-bind (a b done) operands
-             (unless (and shuffle
-                          (funcall shuffle :compare id c #'load-home #'store-home bad-number))
-               (load-home 2 a)
-               (load-home 3 b)
-               (s390-fixnum-pair c bad-number)
-               (s390-rre c #xb920 2 3))                   ; CGR
-             (decision (if (eq op :exit-ge) 10 4) done id)))
+             (let ((limit nil))
+               (unless (and shuffle
+                            (funcall shuffle :compare id c #'load-home #'store-home bad-number))
+                 (setf limit (gensym))
+                 (load-home 2 a)
+                 (load-home 3 b)
+                 (s390-fixnum-pair c limit)
+                 (s390-rre c #xb920 2 3))                 ; CGR
+               (decision (if (eq op :exit-ge) 10 4) done id)
+               ;; A limit that is not a fixnum goes to an out-of-line stub
+               ;; (CLHS DOTIMES: a negative count runs no iterations).
+               (when limit
+                 (let ((resume (gensym)))
+                   (mark-label c resume)
+                   (push (list limit op done resume bad-number bad-list)
+                         (body-code-limit-stubs c)))))))
           ((:logand :logior :logxor)
            (destructuring-bind (dst a b &optional slot) operands
-             (declare (ignore slot))
              (let ((slow (gensym)) (done (gensym)))
                (load-home 2 a)
                (load-home 3 b)
@@ -1515,7 +1578,8 @@
                (s390-rre c (ecase op (:logand #xb980) (:logior #xb981) (:logxor #xb982)) 2 3) ; NGR / OGR / XGR
                (s390-branch c 15 done)
                (mark-label c slow)
-               (s390-integer-helper c (bit-operation-code op) transfer)
+               (s390-integer-helper c (bit-operation-code op)
+                                    (numeric-miss c transfer (and (not shuffle) slot) a b +exec-type-error+))
                (mark-label c done)
                (store-home dst 2))))
           (:character
@@ -1799,17 +1863,18 @@
                                  :strings t :transfer transfer)
              (store-home dst 2)))
           ((:char :schar)
+           ;; A linked failure slot reports the owner and index.
            (destructuring-bind (dst owner index &optional failure) operands
-             (declare (ignore failure))
-             (load-home 2 owner)
-             (when (eq op :schar) (s390-check-simple-string c bad-list))
-             (s390-string-ref c (lambda () (load-home 8 index)) bad-list)
-             (store-home dst 2)))
+             (let ((miss (indexed-miss c bad-list failure owner index)))
+               (load-home 2 owner)
+               (when (eq op :schar) (s390-check-simple-string c miss))
+               (s390-string-ref c (lambda () (load-home 8 index)) miss)
+               (store-home dst 2))))
           ((:array-size :svref)
            (destructuring-bind (dst owner &optional index failure) operands
-             (declare (ignore failure))
              (load-home 2 owner)
-             (s390-vector-access c op (lambda () (load-home 8 index)) bad-list)
+             (s390-vector-access c op (lambda () (load-home 8 index))
+                                 (if (eq op :svref) (indexed-miss c bad-list failure owner index) bad-list))
              (store-home dst 2)))
           ((:store :svstore :char-store :schar-store)
            (destructuring-bind (dst owner index value &optional failure) operands
@@ -1834,19 +1899,23 @@
              (store-home dst 2)))
           (:environment (assert (eql id (caar operations))))
           ((:real-compare :rational-divide :rational-numerator :rational-denominator)
-           (destructuring-bind (dst lhs &optional rhs slot) operands
-             (declare (ignore slot))
-             ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
-             (load-home 3 lhs)
-             (if (member op '(:real-compare :rational-divide))
-                 (load-home 4 rhs) (s390-lghi c 4 0))
-             (s390-lgr c 2 13)
-             (s390-lghi c 5 (ecase op (:real-compare 6) (:rational-divide 2) (:rational-numerator 3)
-                              (:rational-denominator 4)))
-             (s390-call-helper c +exec-arithmetic+)
-             (s390-sil c #xe558 +exec-pending+ 13 0)    ; CGHSI
-             (s390-branch c 7 transfer)
-             (store-home dst 2)))
+           (destructuring-bind (dst lhs &optional third fourth) operands
+             ;; Binary operations carry RHS then the error slot, unary
+             ;; ones only the slot. A linked slot reports the operands.
+             (let* ((binary (member op '(:real-compare :rational-divide)))
+                    (rhs (and binary third))
+                    (slot (if binary fourth third)))
+               ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
+               (load-home 3 lhs)
+               (if rhs (load-home 4 rhs) (s390-lghi c 4 0))
+               (s390-lgr c 2 13)
+               (s390-lghi c 5 (ecase op (:real-compare 6) (:rational-divide 2) (:rational-numerator 3)
+                                (:rational-denominator 4)))
+               (s390-call-helper c +exec-arithmetic+)
+               (s390-sil c #xe558 +exec-pending+ 13 0)    ; CGHSI
+               (s390-branch c 7 (numeric-miss c transfer (and (not shuffle) slot) lhs rhs
+                                              (if (eq op :real-compare) +exec-type-error+ +exec-number-error+)))
+               (store-home dst 2))))
           ((:words-double :make-complex)
            (destructuring-bind (dst a b) operands
              (s390-buffer-call c +exec-instance+
@@ -1910,7 +1979,7 @@
       (loop for (label lhs rhs target) in (body-code-numeric-inputs c) do
         (mark-label c label)
         (load-home 2 lhs)
-        (load-home 3 rhs)
+        (when rhs (load-home 3 rhs))
         (s390-branch c 15 target))
       (loop for (slot label sentinel count) in (body-code-numeric-errors c) do
         (mark-label c label)
@@ -1962,6 +2031,8 @@
         (s390-count c (if value 3 2))
         (s390-named-dispatch c slot transfer nil)
         (s390-epilogue c +status-normal+))
+      (s390-limit-stubs c)
+      (s390-runtime-failure-stubs c transfer)
       (when (find bad-arity (body-code-fixups c) :key #'third)
         ;; This frame's homes are not initialized, so leave it by the
         ;; plain epilogue: the signal ran nested at the caller.
