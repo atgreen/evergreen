@@ -320,6 +320,50 @@
   (ppc-ld c +ppc-fp+ +ppc-fp+ 0)
   (ppc c #x4e800020))                                    ; BLR
 
+;;; Execution fields the inline float checks read. Asserted in code.rs.
+(defconstant +ppc64le-exec-fp-traps+ 664)
+(defconstant +ppc64le-exec-fp-fault+ 668)
+
+(defun ppc-abs-single (c rd rs shift)
+  ;; RLDICL RD,RS,SHIFT,33: the single-float bits of RS without the sign.
+  ;; SHIFT 32 takes them from the high word of a tagged single.
+  (ppc c (ppc-md-form rs rd shift 33 0)))
+
+;;; r14 holds the bits of a single-float sum or product. Power runs with
+;;; FPSCR traps disabled, so derive the IEEE exception as x86-64 hardware
+;;; would raise it. Without its sign, a single's bits exceed #x7f800000
+;;; for a NaN and equal it for an infinity. A NaN from non-NaN operands
+;;; is invalid (1) and an infinity from finite operands is overflow (8).
+;;; When that trap is enabled, record the fault for %SIGNAL-RUNTIME-ERROR
+;;; and branch to FAILURE. Otherwise keep the IEEE result. ABS-A and
+;;; ABS-B leave an operand's unsigned bits in r0. r15 is scratch.
+(defun ppc-single-fault-check (c abs-a abs-b failure)
+  (let ((done (gensym)) (nan (gensym)))
+    (flet ((skip (operand condition)
+             (funcall operand)
+             (ppc-cmplw c 0 15)
+             (ppc-branch c condition done))
+           (trap (code)
+             (ppc-lwz c 0 +ppc-exec+ +ppc64le-exec-fp-traps+)
+             (ppc-andi. c 0 0 code)
+             (ppc-branch c :eq done)
+             (ppc-li c 0 code)
+             (ppc-stw c 0 +ppc-exec+ +ppc64le-exec-fp-fault+)
+             (ppc-branch c :al failure)))
+      (ppc-lis c 15 #x7f80)
+      (ppc-abs-single c 0 14 0)
+      (ppc-cmplw c 0 15)
+      (ppc-branch c :lo done)
+      (ppc-branch c :hi nan)
+      (skip abs-a :hs)
+      (skip abs-b :hs)
+      (trap 8)
+      (mark-label c nan)
+      (skip abs-a :hi)
+      (skip abs-b :hi)
+      (trap 1))
+    (mark-label c done)))
+
 (defun ppc-check-tag (c tag failure)
   ;; r12 = r3 & tag mask. Branch to FAILURE unless it equals TAG.
   (ppc-andi. c 12 3 15)
@@ -1635,6 +1679,9 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                             #xec000072))                   ; FMULS f0,f0,f1
                  (ppc c (ppc-d-form 52 0 +ppc-sp+ (ppc-s16 -8)))   ; STFS f0,-8(r1)
                  (ppc-lwz c 14 +ppc-sp+ -8)
+                 ;; r3 and r4 still hold the tagged operands.
+                 (ppc-single-fault-check c (lambda () (ppc-abs-single c 0 3 32))
+                                         (lambda () (ppc-abs-single c 0 4 32)) bad-number)
                  (ppc c #xfc000000)                        ; FCMPU cr0,f0,f0
                  (ppc-branch c :nu number)
                  (ppc-lis c 14 #x7fc0)                     ; canonical NaN
