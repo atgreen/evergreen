@@ -1776,7 +1776,7 @@
                                          (second (car sorted)))
                        nil methods)))))
 
-(defun %primitive-primary (profile methods a)
+(defun %primitive-primary-entry (profile methods a)
   ;; Dispatch directly by primitive type. Method replacement invalidates
   ;; the table. EQL hits and unknown types still require full selection.
   (let ((history (svref profile 14)))
@@ -1795,7 +1795,7 @@
                       (incf (svref profile (+ 4 key)))
                       (%observe-class profile class)))
                 (%observe-receiver profile methods a)))
-          (svref entry 0))))))
+          entry)))))
 
 (defun %dispatch (name state args profile)
   (when (consp (fourth (car (cdr state))))
@@ -1889,9 +1889,14 @@
   (let ((methods (car state)) (signature (cadr state)))
     (when (and (plusp (first signature)) (null (fourth signature))
                (cddr state) (null (cdddr state)))
-      (let ((fn (%primitive-primary profile methods a)))
-        (when fn
-          (return-from %dispatch-optional (funcall fn nil a b))))))
+      (let ((entry (%primitive-primary-entry profile methods a)))
+        (when entry
+          ;; SUPPLIED-PRIMARY-FORWARDER proved that with B supplied the
+          ;; entire method forwards A and B unchanged. Resolve the symbol
+          ;; on every hit so redefinition and FMAKUNBOUND take effect.
+          (let ((target (and (eq signature (svref entry 3)) (svref entry 4))))
+            (return-from %dispatch-optional
+              (if target (funcall target a b) (funcall (svref entry 0) nil a b))))))))
   (%dispatch name state (list a b) profile))
 
 (defun %receiver-class (object)
@@ -1972,9 +1977,9 @@
       (when index (%cache-primary profile methods a index))
       (when (> (svref profile 2) 2) (%remember-reader profile (car methods) a)))
     (return-from %select-unary (funcall (second (car methods)) nil a)))
-  (let ((fn (%primitive-primary profile methods a)))
-    (when fn
-      (return-from %select-unary (funcall fn nil a))))
+  (let ((entry (%primitive-primary-entry profile methods a)))
+    (when entry
+      (return-from %select-unary (funcall (svref entry 0) nil a))))
   (%dispatch name state (list a) profile))
 
 ;; Older callers omit CLASS. A supplied NIL is a known non-instance.
