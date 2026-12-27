@@ -102,9 +102,9 @@ for width in 32 64; do
     cat "$out/codecs.lisp" "tests/selfhost/binary$width.lisp" >"$out/binary$width.lisp"
 done
 cargo build --release --locked --offline --bin egcl-bootstrap
-# AArch64 has T1 only, so it has no allocated T2 to compare.
+# Exercise both tiers on Linux AArch64. Keep the macOS probe at T1.
 tiers=(T1 allocated)
-case $(uname -m) in aarch64|arm64) tiers=(T1) ;; esac
+case $(uname -sm) in "Darwin arm64") tiers=(T1) ;; esac
 for module in core emitter destructure library output strings input-stream integer reader expander words typecase binary32 binary64 complex bits ratios literals progv maphash getf do rotation link cold-library; do
     "${host[@]}" --non-interactive --load "$out/$module.lisp" \
         --eval '(let ((*print-pretty* nil)) (format t "~{~S~%~}" (multiple-value-list (egcl.abi::main))))' >"$out/reference"
