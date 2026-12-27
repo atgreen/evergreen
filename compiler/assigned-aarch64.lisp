@@ -1102,6 +1102,14 @@
                               (not (member id (core-function-notinline core))))
                      (aarch64-inline-writer c slot desc))))))
            (egcl.abi::*a64-buffers* (aarch64-buffer-sites core imports))
+           (egcl.abi::*a64-capture*
+             (when (eq (fourth indirect) :capture)
+               (let* ((site (first indirect)) (call (assoc site (core-function-operations core)))
+                      (leaf (unpack-core-fields 'callee (third indirect)))
+                      (operation (and (eq (second call) :invoke)
+                                      (not (member site (core-function-notinline core)))
+                                      (capture-operation leaf (length (cddddr call)) (fifth indirect)))))
+                 (when operation (list site (second indirect) operation)))))
            (egcl.abi::*a64-pair*
              (when (eq (fourth indirect) :pair)
                (multiple-value-bind (call allocation) (helper-pair-site core)

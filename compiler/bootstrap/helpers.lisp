@@ -429,6 +429,8 @@
       (let* ((index (or (array-index-call-site ops) (array-loop-call-site ops)))
              (sites (loop for op in ops
                           when (or (member (second op) '(:add :sub :rational-product :aref :store))
+                                   (and (eq (second op) :invoke) (<= (length op) 5)
+                                        (not (member (first op) (core-function-notinline core))))
                                    (and (eql index (first op)) (= (length op) 5)
                                         (not (member index (core-function-notinline core)))))
                             collect (first op))))

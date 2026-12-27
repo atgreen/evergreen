@@ -333,7 +333,7 @@
                ;; The capture template checks the callable version and
                ;; reads the actual environment on each hit.
                (when (and (eq (second data) :local)
-                          (funcall 'x64-capture-operation raw (length (cddddr call)) (third data)))
+                          (funcall 'capture-operation raw (length (cddddr call)) (third data)))
                  (list site definition (packed-core-fields raw) :capture (third data))))
               ((and (null (second data)) (eq (second call) :forward-call)
                     (find :cons (core-function-operations core) :key #'second))
@@ -722,7 +722,7 @@
              (indirect (cond ((and arm64 (not generic))
                               (let ((candidate (if live (live-inline-candidate world original bytes nil)
                                                    (second input))))
-                                (and (consp candidate) (member (fourth candidate) '(:primary :named :pair))
+                                (and (consp candidate) (member (fourth candidate) '(:primary :named :pair :capture))
                                      candidate)))
                              (generic (or (and live (live-inline-candidate world original bytes t))
                                           (return-from compile-helper-t2 nil)))

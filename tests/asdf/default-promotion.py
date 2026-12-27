@@ -2240,7 +2240,13 @@ def check_live_pairs(work, call, dump):
                          (list (eq a b) (car a) (cdr b)))""") == "(T (:X) (:Y))"
 
 
-def check_live_closures(work, call, dump, *, direct_only=False):
+def arm_capture_guard(code):
+    # Check the five-word descriptor before reading the definition.
+    return (bytes.fromhex("e9 10 40 b8 3f 15 00 71") in code
+            and bytes.fromhex("e9 90 41 b8") in code)
+
+
+def check_live_closures(work, call, dump):
     for source in ("repl", "file"):
         factory = source + "-offset"
         walk = source + "-walk"
@@ -2300,8 +2306,6 @@ def check_live_closures(work, call, dump, *, direct_only=False):
             time.sleep(.02)
         assert call(f"(multiple-value-list ({choose} most-positive-fixnum (list 5) t))") == (
             f"({2**62 + 9} (5))")
-        if direct_only:
-            continue
         call(f"(defparameter *pair* (multiple-value-list ({factory} 7)))")
         call("(defparameter *offset* (first *pair*))")
         assert call(f"""(let ((before (egcl-ext:function-tier '{walk})))
@@ -2311,7 +2315,10 @@ def check_live_closures(work, call, dump, *, direct_only=False):
             (when (= 2 (egcl-ext:function-tier '{walk})) (return)))
           (list before (egcl-ext:function-tier '{walk})))""") == "(1 2)"
         code = installed_body(dump, walk.upper())
-        assert bytes.fromhex("83780105") in code and bytes.fromhex("817819") in code, walk
+        if platform.machine() == "aarch64":
+            assert arm_capture_guard(code) and bytes.fromhex("30 01 00 ab") in code, walk
+        else:
+            assert bytes.fromhex("83780105") in code and bytes.fromhex("817819") in code, walk
         assert call(f"({walk} ({factory} 10) 3)") == "33"
         assert call("(funcall (second *pair*) 42)") == "42"
         call("(egcl-ext:gc :full t)")
@@ -2356,7 +2363,12 @@ def check_capture_arithmetic(work, call, dump, promoted):
                 (when (= 2 (egcl-ext:function-tier '{walk})) (return)))
               (egcl-ext:function-tier '{walk}))""") == "2", name
         code = installed_body(dump, walk.upper())
-        assert (bytes.fromhex("83 78 01 05") in code) == bool(opcode), name
+        if platform.machine() == "aarch64":
+            assert arm_capture_guard(code) == bool(opcode), name
+            if opcode:
+                opcode = "10 00 09 eb" if name == "minus" else "10 7c 09 9b 11 7c 49 9b"
+        else:
+            assert (bytes.fromhex("83 78 01 05") in code) == bool(opcode), name
         if opcode:
             assert bytes.fromhex(opcode) in code, name
             call("(funcall (second *pair*) -3)")
@@ -2529,7 +2541,8 @@ def check(work, disabled, dump=None, *, during_input=False):
                         check_live_chain(work, call, dump, promoted)
                         check_live_arithmetic(call, dump)
                         check_live_pairs(work, call, dump)
-                        check_live_closures(work, call, dump, direct_only=True)
+                        check_live_closures(work, call, dump)
+                        check_capture_arithmetic(work, call, dump, promoted)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return
