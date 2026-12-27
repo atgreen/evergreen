@@ -220,7 +220,15 @@
                  (egcl.abi::a64-mov c 0 egcl.abi::+a64-exec+)
                  (egcl.abi::a64-movz c 1 egcl.abi::+install-helper-miss+)
                  (egcl.abi::a64 c #x10000002) ; ADR X2, .
-                 (egcl.abi::a64-load-constant c 3 id)
+                 ;; INSTALL_HELPER_MISS filters the failed layout alone
+                 ;; on retry. The high word identifies the assumption.
+                 (let* ((layout (and (eq (machine-op-opcode op) :guard-aref)
+                                     (machine-op-immediate op)))
+                        (assumption (cond ((eql layout egcl.abi::+simple-vector-layout+) 2)
+                                          ((eql layout egcl.abi::+u16-vector-layout+) 4)
+                                          ((eql layout egcl.abi::+string-layout+) 5)
+                                          (t 0))))
+                   (egcl.abi::a64-load-constant c 3 (logior id (ash assumption 32))))
                  (egcl.abi::a64-call-helper c egcl.abi::+exec-install-code+))
                (emit-frame-exit-aarch64 c (core-function-homes core) (core-function-minimum core)
                                         id :before))))
@@ -497,7 +505,7 @@
   ;; fixnums at unobserved sites or retry a previously failed guess.
   (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core 1 1)
     (let* ((*speculate-unsampled* nil)
-           (sites (apply-operand-observations cfg observations (constantly nil)))
+           (sites (apply-operand-observations cfg observations (constantly t)))
            (machine (select-machine-function cfg regions analysis :aarch64
                                              (and sites :profile))))
       (declare (special *speculate-unsampled*))
