@@ -21,13 +21,14 @@
 //! C; its diagnostic text goes to CALLBACK-ERROR and to the enclosing
 //! foreign call, which then signals FFI-ERROR.
 //!
-//! Supported on Linux and Windows x86-64 with scalar arguments and results. Elsewhere
+//! Supported on Linux and Windows x86-64 and Linux s390x with scalar
+//! arguments and results. Elsewhere
 //! operation 16 answers NIL. Callbacks entered on a thread with no foreign
 //! call in progress (a thread C created, or a call deferred while other
 //! Lisp threads run) fail the same way, without entering Lisp.
-// Entry stubs exist on x86-64 Linux and Windows only. Elsewhere the
+// Entry stubs exist on x86-64 Linux and Windows and s390x Linux. Elsewhere the
 // table, dispatcher and stub pages are never used.
-#![cfg_attr(not(all(any(target_os = "linux", windows), target_arch = "x86_64")), allow(dead_code))]
+#![cfg_attr(not(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", target_arch = "s390x"))), allow(dead_code))]
 use super::Execution;
 use std::cell::{Cell, RefCell};
 use std::sync::Mutex;
@@ -106,7 +107,7 @@ pub(super) fn take_failure() -> Option<String> {
 /// Operation 16: a new callback with the given result and argument type
 /// codes. None when this target has no callback entries.
 pub(super) fn create(result: u8, arguments: &[u8]) -> Option<usize> {
-    if !cfg!(all(any(target_os = "linux", windows), target_arch = "x86_64")) {
+    if !cfg!(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", target_arch = "s390x"))) {
         return None;
     }
     let mut table = table();
@@ -184,6 +185,14 @@ extern "C" fn dispatch(id: u32, regs: *const u64, stack: *const u64) -> Returned
     std::panic::catch_unwind(run).unwrap_or_else(|_| std::process::abort())
 }
 
+/// The s390x ELF ABI returns a 16-byte struct through a hidden pointer,
+/// so the entry passes that pointer explicitly.
+#[cfg(target_arch = "s390x")]
+extern "C" fn dispatch_into(out: *mut Returned, id: u32, regs: *const u64, stack: *const u64) {
+    let returned = dispatch(id, regs, stack);
+    unsafe { out.write(returned) };
+}
+
 unsafe fn enter(id: usize, regs: *const u64, stack: *const u64) -> Returned {
     let zero = Returned { int: 0, float: 0 };
     let Some((result, arguments)) = ({
@@ -224,15 +233,15 @@ unsafe fn enter(id: usize, regs: *const u64, stack: *const u64) -> Returned {
         let (mut gprs, mut fprs, mut spilled) = (0, 0, 0);
         for (word, &code) in words[1..].iter_mut().zip(&arguments) {
             *word = unsafe {
-                if code & FLOATING != 0 && fprs < 8 {
+                if code & FLOATING != 0 && fprs < FLOAT_REGISTERS {
                     fprs += 1;
-                    *regs.add(5 + fprs)
-                } else if code & FLOATING == 0 && gprs < 6 {
+                    *regs.add(INTEGER_REGISTERS + fprs - 1)
+                } else if code & FLOATING == 0 && gprs < INTEGER_REGISTERS {
                     gprs += 1;
-                    *regs.add(gprs - 1)
+                    big_endian_argument(code, *regs.add(gprs - 1), false)
                 } else {
                     spilled += 1;
-                    *stack.add(spilled - 1)
+                    big_endian_argument(code, *stack.add(spilled - 1), true)
                 }
             };
         }
@@ -248,11 +257,53 @@ unsafe fn enter(id: usize, regs: *const u64, stack: *const u64) -> Returned {
     }
     leave();
     let raw = words[0];
+    if cfg!(target_endian = "big") {
+        // MEM-SET stored the result in the first bytes of word 0, where a
+        // single float already sits in the high half its FPR expects.
+        let width = 8 * u32::from(result & 15);
+        let int = match width {
+            8..=56 if result & FLOATING == 0 => super::ffi::extend(result, raw >> (64 - width)),
+            _ => raw,
+        };
+        return if result & FLOATING != 0 { Returned { int: 0, float: raw } } else { Returned { int, float: 0 } };
+    }
     if result & FLOATING != 0 {
         let float = if result & 15 == 4 { raw & 0xffff_ffff } else { raw };
         Returned { int: 0, float }
     } else {
         Returned { int: super::ffi::extend(result, raw), float: 0 }
+    }
+}
+
+/// C argument registers saved by the common entry, integer bank first.
+#[cfg(not(target_arch = "s390x"))]
+#[cfg_attr(windows, allow(dead_code))]
+const INTEGER_REGISTERS: usize = 6;
+#[cfg(not(target_arch = "s390x"))]
+#[cfg_attr(windows, allow(dead_code))]
+const FLOAT_REGISTERS: usize = 8;
+/// s390x ELF: r2-r6, then f0, f2, f4 and f6.
+#[cfg(target_arch = "s390x")]
+const INTEGER_REGISTERS: usize = 5;
+#[cfg(target_arch = "s390x")]
+const FLOAT_REGISTERS: usize = 4;
+
+/// The argument word the dispatcher's MEM-REF reads, which starts at the
+/// word's first byte. Little-endian words already hold the value there.
+/// On big-endian targets C passes integers extended to the whole
+/// doubleword, so move a narrow one to the front. A single float is in
+/// the high half of its FPR but the low half of a stack doubleword.
+#[cfg_attr(target_endian = "little", allow(unused_variables))]
+#[cfg_attr(windows, allow(dead_code))]
+fn big_endian_argument(code: u8, raw: u64, stacked: bool) -> u64 {
+    if cfg!(target_endian = "little") {
+        return raw;
+    }
+    let width = 8 * u32::from(code & 15);
+    match width {
+        32 if code & FLOATING != 0 && stacked => raw << 32,
+        8..=56 if code & FLOATING == 0 => raw << (64 - width),
+        _ => raw,
     }
 }
 
@@ -265,7 +316,7 @@ static PAGES: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 /// The entry stub of callback ID, mapping a new page of stubs when needed.
 /// Pages are written, then made executable, and never unmapped: C may
 /// keep an entry after it is freed, and a reused identity reuses its stub.
-#[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64"))]
+#[cfg(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", target_arch = "s390x")))]
 fn stub(id: usize) -> Option<usize> {
     let mut pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
     while pages.len() <= id / STUBS_PER_PAGE {
@@ -277,17 +328,12 @@ fn stub(id: usize) -> Option<usize> {
             return None;
         }
         let bytes = unsafe { std::slice::from_raw_parts_mut(page.cast::<u8>(), PAGE) };
-        bytes.fill(0xcc);
+        // INT3 on x86-64; on s390x a zero halfword is an illegal operation.
+        bytes.fill(if cfg!(target_arch = "x86_64") { 0xcc } else { 0 });
         let common = egcl_callback_entry as *const () as u64;
         for k in 0..STUBS_PER_PAGE {
             let identity = u32::try_from(first + k).ok()?;
-            let at = &mut bytes[k * STUB_BYTES..];
-            // mov r11d,identity; movabs r10,common; jmp r10
-            at[..2].copy_from_slice(&[0x41, 0xbb]);
-            at[2..6].copy_from_slice(&identity.to_le_bytes());
-            at[6..8].copy_from_slice(&[0x49, 0xba]);
-            at[8..16].copy_from_slice(&common.to_le_bytes());
-            at[16..19].copy_from_slice(&[0x41, 0xff, 0xe2]);
+            write_stub(&mut bytes[k * STUB_BYTES..], identity, common);
         }
         if unsafe { super::mprotect(page, PAGE, super::RX) } != 0 {
             unsafe { super::munmap(page, PAGE) };
@@ -298,12 +344,35 @@ fn stub(id: usize) -> Option<usize> {
     Some(pages[id / STUBS_PER_PAGE] + id % STUBS_PER_PAGE * STUB_BYTES)
 }
 
-#[cfg(not(all(any(target_os = "linux", windows), target_arch = "x86_64")))]
+/// mov r11d,identity; movabs r10,common; jmp r10
+#[cfg(target_arch = "x86_64")]
+fn write_stub(at: &mut [u8], identity: u32, common: u64) {
+    at[..2].copy_from_slice(&[0x41, 0xbb]);
+    at[2..6].copy_from_slice(&identity.to_le_bytes());
+    at[6..8].copy_from_slice(&[0x49, 0xba]);
+    at[8..16].copy_from_slice(&common.to_le_bytes());
+    at[16..19].copy_from_slice(&[0x41, 0xff, 0xe2]);
+}
+
+/// lgfi %r0,identity; bras %r1,1f; .quad common; 1: lg %r1,0(%r1); br %r1.
+/// R0 and R1 are volatile and carry no C arguments.
+#[cfg(target_arch = "s390x")]
+fn write_stub(at: &mut [u8], identity: u32, common: u64) {
+    at[..2].copy_from_slice(&[0xc0, 0x01]);
+    at[2..6].copy_from_slice(&identity.to_be_bytes());
+    // BRAS's offset counts halfwords from itself: 4 + 8 bytes.
+    at[6..10].copy_from_slice(&[0xa7, 0x15, 0x00, 0x06]);
+    at[10..18].copy_from_slice(&common.to_be_bytes());
+    at[18..24].copy_from_slice(&[0xe3, 0x10, 0x10, 0x00, 0x00, 0x04]);
+    at[24..26].copy_from_slice(&[0x07, 0xf1]);
+}
+
+#[cfg(not(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", target_arch = "s390x"))))]
 fn stub(_id: usize) -> Option<usize> {
     None
 }
 
-#[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64"))]
+#[cfg(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", target_arch = "s390x")))]
 unsafe extern "C" {
     fn egcl_callback_entry();
 }
@@ -345,6 +414,63 @@ std::arch::global_asm!(
     "ret",
     ".size egcl_callback_entry, . - egcl_callback_entry",
     dispatch = sym dispatch,
+);
+
+// R0 holds the callback identity. Save r6-r15 in the caller's register
+// save area, then r2-r6 and f0, f2, f4, f6 in this frame, above its own
+// 160-byte save area and the 16-byte Returned. Stack arguments start 160
+// bytes above the caller's r15. Return the pair as r2 and f0.
+#[cfg(all(target_os = "linux", target_arch = "s390x"))]
+std::arch::global_asm!(
+    ".text",
+    ".globl egcl_callback_entry",
+    ".type egcl_callback_entry, @function",
+    ".p2align 3",
+    "egcl_callback_entry:",
+    ".cfi_startproc",
+    "stmg %r6, %r15, 48(%r15)",
+    ".cfi_offset %r6, -112",
+    ".cfi_offset %r7, -104",
+    ".cfi_offset %r8, -96",
+    ".cfi_offset %r9, -88",
+    ".cfi_offset %r10, -80",
+    ".cfi_offset %r11, -72",
+    ".cfi_offset %r12, -64",
+    ".cfi_offset %r13, -56",
+    ".cfi_offset %r14, -48",
+    ".cfi_offset %r15, -40",
+    "lgr %r1, %r15",
+    "aghi %r15, -248",
+    ".cfi_adjust_cfa_offset 248",
+    "stg %r1, 0(%r15)",
+    "stmg %r2, %r6, 176(%r15)",
+    "std %f0, 216(%r15)",
+    "std %f2, 224(%r15)",
+    "std %f4, 232(%r15)",
+    "std %f6, 240(%r15)",
+    "la %r2, 160(%r15)",
+    "llgfr %r3, %r0",
+    "la %r4, 176(%r15)",
+    "la %r5, 160(%r1)",
+    "brasl %r14, {dispatch}",
+    "lg %r2, 160(%r15)",
+    "ld %f0, 168(%r15)",
+    "lmg %r6, %r15, 296(%r15)",
+    ".cfi_restore %r6",
+    ".cfi_restore %r7",
+    ".cfi_restore %r8",
+    ".cfi_restore %r9",
+    ".cfi_restore %r10",
+    ".cfi_restore %r11",
+    ".cfi_restore %r12",
+    ".cfi_restore %r13",
+    ".cfi_restore %r14",
+    ".cfi_restore %r15",
+    ".cfi_def_cfa_offset 160",
+    "br %r14",
+    ".cfi_endproc",
+    ".size egcl_callback_entry, . - egcl_callback_entry",
+    dispatch = sym dispatch_into,
 );
 
 // The Windows ABI returns Returned indirectly in caller-owned memory.

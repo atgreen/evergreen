@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### s390x Linux
+
+- Foreign callbacks work on s390x. `MAKE-CALLBACK` entries follow the
+  zSeries ELF ABI, including singles and narrow integers passed on the
+  stack.
+- Running out of stack on s390x signals `STORAGE-CONDITION` in the main
+  thread, native threads and fibers, as on x86-64, instead of ending
+  the process.
+- A call with the wrong number of arguments, and an error code still
+  pending when a frame with handlers is left, become Lisp conditions on
+  s390x. Handlers catch them in the caller's dynamic context.
+- `DISASSEMBLE` lists s390x code with the same annotations as on x86-64.
+- s390x Linux builds `egcl` natively with `make` when SBCL is installed
+  or `EGCL_HOST_LISP` names another bootstrap Lisp.
+
 ## 0.3.0 (2026-12-27)
 
 ### macOS on Apple silicon

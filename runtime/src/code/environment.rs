@@ -189,7 +189,7 @@ impl Window {
     }
 }
 
-/// The PROCESS-ENV helper compiled code calls. On x86-64 a shim
+/// The PROCESS-ENV helper compiled code calls. On x86-64 and s390x a shim
 /// first records the calling body's frame in the execution, so a foreign
 /// call made through it can nest callbacks at that body's caller.
 pub(super) fn entry() -> lisp_entry!(fn(*mut Execution, u32, *const usize, usize) -> usize) {
@@ -205,11 +205,32 @@ pub(super) fn entry() -> lisp_entry!(fn(*mut Execution, u32, *const usize, usize
         }
         egcl_access_shim
     }
-    #[cfg(not(all(any(target_os = "linux", windows), target_arch = "x86_64")))]
+    #[cfg(all(target_os = "linux", target_arch = "s390x"))]
+    {
+        unsafe extern "C" {
+            fn egcl_access_shim(exec: *mut Execution, mode: u32, ptr: *const usize, len: usize) -> usize;
+        }
+        egcl_access_shim
+    }
+    #[cfg(not(any(all(any(target_os = "linux", windows), target_arch = "x86_64"),
+                  all(target_os = "linux", target_arch = "s390x"))))]
     {
         access
     }
 }
+
+// R11 is the calling body's frame and R2 the execution.
+#[cfg(all(target_os = "linux", target_arch = "s390x"))]
+std::arch::global_asm!(
+    ".text",
+    ".globl egcl_access_shim",
+    ".p2align 3",
+    "egcl_access_shim:",
+    "stg %r11, {offset}(%r2)",
+    "jg {access}",
+    offset = const std::mem::offset_of!(Execution, helper_fp),
+    access = sym access,
+);
 
 #[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64"))]
 std::arch::global_asm!(
@@ -1073,7 +1094,17 @@ fn listing_text(
     Some(super::listing::x86_64(bytes, meta, name, tier))
 }
 
-#[cfg(not(all(any(target_os = "linux", windows), target_arch = "x86_64")))]
+#[cfg(target_arch = "s390x")]
+fn listing_text(
+    bytes: &[u8],
+    meta: &crate::object::Metadata,
+    name: &str,
+    tier: &str,
+) -> Option<String> {
+    Some(super::listing::s390x(bytes, meta, name, tier))
+}
+
+#[cfg(not(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), target_arch = "s390x")))]
 fn listing_text(_: &[u8], _: &crate::object::Metadata, _: &str, _: &str) -> Option<String> {
     None
 }

@@ -15,6 +15,7 @@ const COMMENT_COLUMN: usize = 44;
 
 /// The installed bytes of `name` at their run-time address, annotated
 /// with polls, returns, resumes and OSR entries from `meta`.
+#[cfg(target_arch = "x86_64")]
 pub fn x86_64(bytes: &[u8], meta: &Metadata, name: &str, tier: &str) -> String {
     use iced_x86::{Decoder, DecoderOptions, Formatter, NasmFormatter, OpKind};
     let base = bytes.as_ptr() as u64;
@@ -82,6 +83,62 @@ pub fn x86_64(bytes: &[u8], meta: &Metadata, name: &str, tier: &str) -> String {
             let _ = write!(output, "{:pad$}; {}", "", tags.join(", "));
         }
         output.push('\n');
+    }
+    output
+}
+
+/// The same listing from the z/Architecture decoder in listing_s390x.rs.
+pub fn s390x(bytes: &[u8], meta: &Metadata, name: &str, tier: &str) -> String {
+    let mut notes = BTreeMap::<u32, Vec<String>>::new();
+    for (index, &pc) in meta.polls.iter().enumerate() {
+        let note = match meta.poll_masks.get(index) {
+            Some(mask) => format!("poll roots={mask:#x}"),
+            None => "poll".into(),
+        };
+        notes.entry(pc).or_default().push(note);
+    }
+    for (index, &pc) in meta.returns.iter().enumerate() {
+        let note = match meta.return_masks.get(index) {
+            Some(mask) => format!("return roots={mask:#x}"),
+            None => "return".into(),
+        };
+        notes.entry(pc).or_default().push(note);
+    }
+    for point in &meta.resumes {
+        let row = notes.entry(point.pc).or_default();
+        row.push(format!("resume {:?} {}", point.phase, point.operation));
+        if let Some(reg) = point.primary_register {
+            row.push(format!("primary=%r{reg}"));
+        }
+    }
+    for point in &meta.osr_entries {
+        notes.entry(point.pc).or_default().push(format!("OSR {}", point.operation));
+    }
+    let mut output = String::new();
+    let _ = writeln!(output, "; {name} {tier} s390x ({} bytes)", bytes.len());
+    let mut offset = 0;
+    while offset < bytes.len() {
+        let mut tags = notes.remove(&(offset as u32)).unwrap_or_default();
+        let Some(insn) = super::listing_s390x::decode(bytes, offset) else {
+            for byte in &bytes[offset..] {
+                let _ = writeln!(output, "  .byte 0x{byte:02x}");
+            }
+            break;
+        };
+        if let Some(target) = insn.target
+            && (0..bytes.len() as i64).contains(&target)
+        {
+            tags.push(format!("-> +{target:04x}"));
+        }
+        let start = output.len();
+        let _ = write!(output, "  +{offset:04x}:  {}", insn.text);
+        if !tags.is_empty() {
+            let width = output.len() - start;
+            let pad = COMMENT_COLUMN.saturating_sub(width).max(2);
+            let _ = write!(output, "{:pad$}; {}", "", tags.join(", "));
+        }
+        output.push('\n');
+        offset += insn.len;
     }
     output
 }

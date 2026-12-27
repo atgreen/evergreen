@@ -195,7 +195,7 @@ Linux x86-64 is the development and self-hosting target. AArch64, s390x
 and ppc64le have their own backends. The cross-builds use QEMU. Native
 Linux tests cover FFI calls, sockets, saved images and thread interrupts,
 including kernels with 64 KiB pages on Arm and Power. AArch64 and ppc64le
-have T1 only. Foreign callbacks still require x86-64. See the
+have T1 only. Foreign callbacks need x86-64 or s390x. See the
 [target guide](docs/targets.md).
 
 ## Building
