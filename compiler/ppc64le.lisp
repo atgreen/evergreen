@@ -352,7 +352,11 @@
              (move-one dst '(:reg 3)))
             ((:vector-call :store :svstore :char-store :schar-store)
              (assert (every (lambda (loc) (eq :slot (car loc))) args))
-             (egcl.abi::ppc-vector-call c (if (eq op :vector-call) imm op) (mapcar #'second args)
+             ;; T1 reports a bad sequence, so drop the mode's error slot.
+             (egcl.abi::ppc-vector-call c (cond ((not (eq op :vector-call)) op)
+                                                ((consp imm) (car imm))
+                                                (t imm))
+                                        (mapcar #'second args)
                                         homes (guard-target p) transfer)
              (move-one dst '(:reg 3)))
             (:structure

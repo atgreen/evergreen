@@ -172,6 +172,7 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         program.push(b'\n');
         program.extend_from_slice(include_bytes!("../../../../compiler/ppc64le.lisp"));
         program.push(b'\n');
+        program.extend_from_slice(b"(setf egcl.abi::*target-architecture* :ppc64le)\n");
     }
     if cfg!(windows) || (save && env::var("EGCL_COLD_OS").as_deref() == Ok("windows")) {
         program.extend_from_slice(
