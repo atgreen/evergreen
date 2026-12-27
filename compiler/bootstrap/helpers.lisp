@@ -374,6 +374,13 @@
   ;; Files can be loaded by a worker-enabled session even when built
   ;; without one. In a live session only the worker consumes samples.
   (let ((ops (core-function-operations core)))
+    ;; AArch64 can guard sampled additions and subtractions. Leave
+    ;; straight-line helpers on the ordinary entry counter.
+    (when (and (eq egcl.abi::*machine-target* :aarch64)
+               (or filep *sample-helper-operands*) (find :jump ops :key #'second))
+      (let ((sites (loop for op in ops when (member (second op) '(:add :sub))
+                         collect (first op))))
+        (when sites (return-from helper-profile-mode sites))))
     ;; s390x T2 specializes array reads by layout and nothing else yet.
     ;; Sample the reads of bodies with a loop. Other bodies count entries.
     (when (eq egcl.abi::*machine-target* :s390x)
