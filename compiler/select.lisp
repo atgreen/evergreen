@@ -157,7 +157,8 @@ a first attempt. A failed guess is logged, and the retry guesses nowhere.")
               (:x64 (typep value '(signed-byte 31)))
               (:arm64 (and (member op '(:add :sub))
                            (typep value '(unsigned-byte 11))))
-              ((:s390x :aarch64) (typep value '(signed-byte 31))))
+              ((:s390x :aarch64) (typep value '(signed-byte 31)))
+              (:ppc64le (typep value '(signed-byte 31))))
         (ash value 1)))))
 
 (defun two-address-tie (target)
@@ -190,7 +191,7 @@ instead of a second input. Bound for helper compilations.")
                    :complex-real :complex-imag :double-low :double-high
                    :bits-single :single-bits :char-code :code-char :tag-test
                    :logand :ash-right))
-      (and (member target '(:s390x :aarch64))
+      (and (member target '(:s390x :aarch64 :ppc64le))
            (member op '(:require-cons :character :string :literal :fixnum-test)))
       (and (eq target :x64)
            (member op '(:require-cons :character :string :literal :fixnum-test
@@ -253,13 +254,14 @@ instead of a second input. Bound for helper compilations.")
        (make-machine-op :source inst :opcode :template :inputs inputs))
       ;; The guard compares through the reserved scratch (R11 or R8). Only its exit
       ;; consumes the frame recipe, so live values can span the hit.
-      ((and (member target '(:x64 :s390x :aarch64)) (eq op :inline-guard))
+      ((and (member target '(:x64 :s390x :aarch64 :ppc64le)) (eq op :inline-guard))
        (make-machine-op :source inst :opcode :template :inputs inputs
                         :interval-proof (and analysis (eq target :x64)
                                              (gethash inst (range-analysis-inputs analysis)))
                         :clobbers (ecase target
                                     (:s390x '(:flags :r8))
                                     (:aarch64 '(:flags :x9))
+                                    (:ppc64le '(:flags :r12))
                                     (:x64 '(:flags :r11)))))
       ((and analysis (member op '(:single-add :single-mul)))
        (make-machine-op :source inst :opcode :template :inputs inputs :outputs outputs
@@ -328,7 +330,7 @@ instead of a second input. Bound for helper compilations.")
                           :inputs (if imm (list (first inputs)) inputs)
                           :outputs outputs :immediate imm
                           :tie (two-address-tie target)
-                          :clobbers (when (member target '(:x64 :s390x :aarch64)) '(:flags)))))
+                          :clobbers (when (member target '(:x64 :s390x :aarch64 :ppc64le)) '(:flags)))))
       ((and (eq op :store) (eq target :x64) (instruction-before inst)
             (eql (instruction-layout-hint inst) egcl.abi::+simple-vector-layout+))
        (make-machine-op :source inst :opcode :guard-vector-store :inputs inputs :outputs outputs
@@ -480,7 +482,8 @@ instead of a second input. Bound for helper compilations.")
                                       (:s390x '(:r2 :r8 :flags))
                                       (:x64 (if (member op '(:ash-right :try-ash)) '(:rax :rcx :r11 :flags)
                                               '(:rax :r11 :flags)))
-                                      ((:arm64 :aarch64) '(:x0 :x9 :flags))))))
+                                      ((:arm64 :aarch64) '(:x0 :x9 :flags))
+                                      (:ppc64le '(:r3 :r12 :flags))))))
       ((and (member op '(:logand :logior :logxor)) (eq target :x64) *select-leaves* *split-arithmetic* analysis
             (instruction-before inst))
        ;; Preserve a returning slow path unless both input tags are known.
@@ -683,7 +686,7 @@ instead of a second input. Bound for helper compilations.")
                          (select-operation (machine-op-source op) target analysis guard-fixnums)))))))
 
 (defun select-machine-function (cfg regions analysis target &optional guard-fixnums low-sites)
-  (check-type target (member :x64 :arm64 :s390x :aarch64))
+  (check-type target (member :x64 :arm64 :s390x :aarch64 :ppc64le))
   (let* ((sites (make-hash-table)) singles scalar-edges
          (blocks (make-array (length (cfg-blocks cfg)))))
     (dolist (block (cfg-blocks cfg))

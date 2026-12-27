@@ -21,7 +21,11 @@
                 ;; The EGC1 AArch64 templates follow s390x: X0 is the
                 ;; working register and primary result, X9 the scratch.
                 (:aarch64 (logandc2 egcl.abi::+arm64-root-mask+
-                                    (ash 1 egcl.abi::+arm64-results-0+))))))
+                                    (ash 1 egcl.abi::+arm64-results-0+)))
+                ;; ppc64le follows AArch64: r3 is the working register
+                ;; and primary result, r12 the scratch.
+                (:ppc64le (logandc2 egcl.abi::+ppc64le-root-mask+
+                                    (ash 1 egcl.abi::+ppc64le-results-0+))))))
     (loop for i from 1 below 32 when (logbitp i mask) collect i)))
 
 (defun parallel-moves (pairs)
@@ -64,7 +68,9 @@
     ((:arm64 :aarch64) (list egcl.abi::+arm64-args-0+ egcl.abi::+arm64-args-1+ egcl.abi::+arm64-args-2+
                   egcl.abi::+arm64-args-3+ egcl.abi::+arm64-args-4+ egcl.abi::+arm64-args-5+))
     (:s390x (list egcl.abi::+s390x-args-0+ egcl.abi::+s390x-args-1+ egcl.abi::+s390x-args-2+
-                  egcl.abi::+s390x-args-3+ egcl.abi::+s390x-args-4+ egcl.abi::+s390x-args-5+))))
+                  egcl.abi::+s390x-args-3+ egcl.abi::+s390x-args-4+ egcl.abi::+s390x-args-5+))
+    (:ppc64le (list egcl.abi::+ppc64le-args-0+ egcl.abi::+ppc64le-args-1+ egcl.abi::+ppc64le-args-2+
+                    egcl.abi::+ppc64le-args-3+ egcl.abi::+ppc64le-args-4+ egcl.abi::+ppc64le-args-5+))))
 
 (defun entry-locations (core target bank mask)
   ;; The prologue also initializes canonical homes for baseline recovery.
@@ -218,7 +224,7 @@ INLINE-SITES names validated call IDs that have no machine call on success."
             (t
              (setf inputs
                    (loop for h in sources for k from 0 for loc = (aref places h)
-                         collect (if (and (member target '(:x64 :s390x :aarch64)) (= k 1)
+                         collect (if (and (member target '(:x64 :s390x :aarch64 :ppc64le)) (= k 1)
                                           (member op '(:add :sub :logand))
                                           (eq (car loc) :imm)
                                           (typep (second loc) '(signed-byte 31)))

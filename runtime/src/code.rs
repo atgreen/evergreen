@@ -178,7 +178,7 @@ const PAGE: usize = 4096;
 /// receives the low twelve bits. ppc64le fills the zero field of the
 /// word at FIELD relative to the word itself for B, or for ADDIS and
 /// ADDI relative to the MFLR before them, which reads the address a BCL
-/// 20,31 left. The LD after an ADDIS receives the low sixteen bits.
+/// 20,31 left. The LD or ADDI after an ADDIS receives the low sixteen bits.
 fn relative_field(field: usize, target: usize, bytes: &mut [u8]) -> Result<(), LoadError> {
     if cfg!(target_arch = "s390x") {
         let delta = target as i64 - (field as i64 - 2);
@@ -207,13 +207,16 @@ fn relative_field(field: usize, target: usize, bytes: &mut [u8]) -> Result<(), L
                     }
                     insn | (delta as u32 & 0xffff)
                 } else {
-                    // LD takes a signed DS field, so ADDIS rounds.
+                    // The following LD or ADDI takes a signed low half,
+                    // so ADDIS rounds. LD's DS field also needs a
+                    // multiple of four; ADDI, for a far branch, does not.
                     let low = (delta as i16) as i64;
                     let high = (delta - low) >> 16;
                     let next = word(bytes.get(..8).ok_or(LoadError::Fixup)?, 4);
-                    if low % 4 != 0
+                    let add = next >> 26 == 14;
+                    if (!add && low % 4 != 0)
                         || !(-(1 << 15)..1 << 15).contains(&high)
-                        || next >> 26 != 58
+                        || !(add || next >> 26 == 58)
                         || next & 0xffff != 0
                     {
                         return Err(LoadError::Fixup);

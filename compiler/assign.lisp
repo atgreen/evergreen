@@ -86,7 +86,8 @@ lets the overflow edge invert an in-place operation modulo word size."
 (defstruct single-placement op inputs loads result)
 
 (defun single-register-count (target)
-  (ecase target (:x64 16) ((:arm64 :aarch64) 32) (:s390x 16)))
+  (ecase target (:x64 16) ((:arm64 :aarch64) 32) (:s390x 16)
+    (:ppc64le 32)))
 
 (defun single-register-bank (target)
   ;; Reserve registers 0 and 1 for checked inputs. Each scalar occupies
@@ -568,7 +569,9 @@ live ranges are disjoint, so both can share a register.")
   (ecase target
     (:x64 (list egcl.abi::+x64-results-0+ egcl.abi::+x64-results-1+ egcl.abi::+x64-results-2+))
     ((:arm64 :aarch64) (list egcl.abi::+arm64-results-0+ egcl.abi::+arm64-results-1+ egcl.abi::+arm64-results-2+))
-    (:s390x (list egcl.abi::+s390x-results-0+ egcl.abi::+s390x-results-1+ egcl.abi::+s390x-results-2+))))
+    (:s390x (list egcl.abi::+s390x-results-0+ egcl.abi::+s390x-results-1+ egcl.abi::+s390x-results-2+))
+    (:ppc64le (list egcl.abi::+ppc64le-results-0+ egcl.abi::+ppc64le-results-1+
+                    egcl.abi::+ppc64le-results-2+))))
 
 (defun higher-priority-p (a b)
   ;; Compare weight per live position without allocating ratios.
@@ -818,7 +821,8 @@ live ranges are disjoint, so both can share a register.")
 
 (defun count-register (target)
   (ecase target (:x64 egcl.abi::+x64-count+) ((:arm64 :aarch64) egcl.abi::+arm64-count+)
-    (:s390x egcl.abi::+s390x-count+)))
+    (:s390x egcl.abi::+s390x-count+)
+    (:ppc64le egcl.abi::+ppc64le-count+)))
 
 (defstruct fixed-transfer prefix tail count-register count result)
 
