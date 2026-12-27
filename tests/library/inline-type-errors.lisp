@@ -19,7 +19,9 @@
 (handler-case (funcall (lambda (&key a) a) :b 1) (program-error () :program-error))
 (handler-case (funcall (lambda (&key a) a) :a) (program-error () :program-error))
 (handler-case (eval '(car)) (program-error () :program-error))
-(handler-case (destructuring-bind (a b) (list 1) (list a b)) (program-error () :program-error))
+;; SBCL 2.2.9's argument count error predates its PROGRAM-ERROR superclass.
+(handler-case (destructuring-bind (a b) (list 1) (list a b))
+  (#+sbcl sb-kernel::arg-count-error #-sbcl program-error () :program-error))
 ;; A collection inside the handler must update the suspended frame's homes:
 ;; the handler's transfer resumes this same frame.
 (let ((keep (list 1 2 3)) (v (vector 'a 'b)))

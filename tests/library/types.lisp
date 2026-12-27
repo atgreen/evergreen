@@ -27,7 +27,9 @@
 (list internal-time-units-per-second (integerp (get-internal-real-time)) (integerp (get-internal-run-time))
       (< 3900000000 (get-universal-time) 5000000000) (length (multiple-value-list (get-decoded-time))))
 (let ((start (get-internal-real-time)))
-  (list (sleep 0.05) (sleep 1/50) (<= (+ start 70000) (get-internal-real-time))))
+  ;; Allow for clock granularity at both ends of the 70 ms interval.
+  (list (sleep 0.05) (sleep 1/50)
+        (>= (- (get-internal-real-time) start) (* 3/50 internal-time-units-per-second))))
 (loop for time in '(0 3000000000 3965000000 3980000000)
       collect (multiple-value-list (decode-universal-time time)))
 (list (encode-universal-time 0 0 12 1 7 2026) (encode-universal-time 0 0 12 1 1 2026)
