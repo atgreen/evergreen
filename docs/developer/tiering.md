@@ -1981,9 +1981,9 @@ graph and all recovery states against the job budget.
 REUSE-LOOP-VALUES in `compiler/front.lisp` runs on Core, before either
 tier. Lowering records the operation span of each expression built only
 from numbers, characters, lexical variables and the functions in
-`*PURE-FUNCTIONS*`, when its total cost there exceeds that of the reuse
-test. The pass finds the outermost loop that writes none of the span's
-input homes and guards the span with a pending flag:
+`*PURE-FUNCTIONS*`, with its total cost there. When the cost exceeds that
+of the reuse test, the pass finds the outermost loop that does not change
+the span's inputs and guards the span with a pending flag:
 
 ```text
   constant result 0
@@ -2012,6 +2012,21 @@ A span qualifies only when it holds no operation outside the list in
 PURE-P, no other operation reads its temporaries or writes any of its
 homes, and no transfer enters it from outside. In particular, a :CAR in
 a span reads a variable that a closure can set.
+
+A loop does not change an input when it never writes that home, or when
+one pure operation or one recorded span of unchanged inputs is its only
+writer in the loop, and every path from the header to the use runs that
+writer first. The path rule matters: after `(when (> i 1) (setq x a))`,
+X still holds an older value on the first passes. Copies made by LET,
+expressions split over several variables and literals in variables all
+qualify through this rule, so the pass needs no copy propagation before
+it.
+
+The values of a MULTIPLE-VALUE-BIND are one span with several results. It
+covers both the inline division and the call for other operands.
+
+A function within 64 homes of the frame limit is left alone, since more
+homes could keep it out of T2.
 
 Structure slots and special variables are not reused. A loop may wait
 for another thread or an interrupt to change one.

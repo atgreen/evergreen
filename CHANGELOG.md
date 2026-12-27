@@ -35,6 +35,9 @@
   combination and on every target. In a hot x86-64 loop a repeated
   `TRUNCATE` takes 1.3 ns instead of 3.4 ns, `ISQRT` 1.3 ns instead of
   93 ns and `LENGTH` of a string 1.1 ns instead of 5 ns.
+  This also works through variables that the loop binds to copies or to
+  other unchanged expressions, and for `MULTIPLE-VALUE-BIND`: a repeated
+  `TRUNCATE` with two results takes 1.9 ns instead of 4.9 ns.
 - T1 code on x86-64 loads small constants with 2 to 7 bytes instead of
   10.
 
