@@ -689,9 +689,9 @@
          (state-index (position state roots)) (profile-index (position profile roots)))
     (assert (and name-index state-index profile-index))
     (list code name-index state-index profile-index
-          (when (eq egcl.abi::*machine-target* :x64)
+          (when (member egcl.abi::*machine-target* '(:x64 :aarch64))
             (cond ((and writer (= arity 2)) (list profile-index state-index))
-                  ((= arity 1)
+                  ((and (= arity 1) (eq egcl.abi::*machine-target* :x64))
                    (let ((unbound (position (egcl-prim::library-helper "%UNBOUND") (aref pools 1))))
                      (when unbound (list profile-index state-index unbound)))))))))
 
