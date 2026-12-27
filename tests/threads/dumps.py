@@ -37,7 +37,9 @@ def run(action, enabled=True, burst=1, ignored=False, blocked=False):
                 os.write(writer, b"x" * 4096)
         except BlockingIOError:
             os.set_blocking(writer, True)
-    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    # Unbuffered: communicate() reads the pipe itself, and would lose
+    # output that a buffered readline() had already taken past READY.
+    with subprocess.Popen(args, bufsize=0, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=writer if blocked else subprocess.PIPE, env=env,
                           preexec_fn=lambda: signal.signal(signal.SIGQUIT,
                               signal.SIG_IGN if ignored else signal.SIG_DFL)) as child:
@@ -102,7 +104,7 @@ def parked_version():
     if sys.platform.startswith("linux") or sys.platform == "darwin":
         env["EGCL_DIAGNOSTICS"] = "1"
     args = [egcl, "--no-init", "--eval", program, "--eval", "(egcl-ext:exit)"]
-    with subprocess.Popen(args, env=env, stdin=-1, stdout=-1, stderr=-1) as child:
+    with subprocess.Popen(args, bufsize=0, env=env, stdin=-1, stdout=-1, stderr=-1) as child:
         try:
             assert select.select([child.stdout], [], [], 12)[0]
             assert child.stdout.readline().strip() == b"READY"
