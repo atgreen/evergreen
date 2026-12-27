@@ -1572,7 +1572,7 @@
              (s390-lghi c 5 6)
              (s390-call-helper c +exec-arithmetic+)
              (s390-sil c #xe558 +exec-pending+ 13 0)
-             (s390-branch c 7 (numeric-miss c transfer (and (not shuffle) slot) a b +exec-type-error+))
+             (s390-branch c 7 (numeric-miss c transfer slot a b +exec-type-error+))
              (s390-rre c #xb902 2 2)
              (decision 10 done id)))
           ((:exit-ge :exit-lt)
@@ -1603,7 +1603,7 @@
                (s390-branch c 15 done)
                (mark-label c slow)
                (s390-integer-helper c (bit-operation-code op)
-                                    (numeric-miss c transfer (and (not shuffle) slot) a b +exec-type-error+))
+                                    (numeric-miss c transfer slot a b +exec-type-error+))
                (mark-label c done)
                (store-home dst 2))))
           (:character
@@ -1906,8 +1906,14 @@
                               (indexed-miss c bad-list failure owner index value) transfer)
              (store-home dst 2)))
           (:vector-call
+           ;; (:LENGTH . SLOT) links the sequence error. A dense T1 frame
+           ;; reports through its runtime stub; others call SLOT with R2.
            (destructuring-bind (dst mode &rest inputs) operands
-             (s390-vector-call c mode inputs homes bad-list transfer)
+             (s390-vector-call c (if (consp mode) (car mode) mode) inputs homes
+                               (if (and (consp mode) (not (body-code-runtime-ok c)))
+                                   (unary-failure-label c 2 (cdr mode) bad-list)
+                                   bad-list)
+                               transfer)
              (store-home dst 2)))
           (:structure
            (destructuring-bind (dst descriptor &rest inputs) operands
@@ -1937,7 +1943,7 @@
                                 (:rational-denominator 4)))
                (s390-call-helper c +exec-arithmetic+)
                (s390-sil c #xe558 +exec-pending+ 13 0)    ; CGHSI
-               (s390-branch c 7 (numeric-miss c transfer (and (not shuffle) slot) lhs rhs
+               (s390-branch c 7 (numeric-miss c transfer slot lhs rhs
                                               (if (eq op :real-compare) +exec-type-error+ +exec-number-error+)))
                (store-home dst 2))))
           ((:words-double :make-complex)
