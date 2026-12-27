@@ -68,7 +68,31 @@ printf '%s\n' 1 1 4 10 20 5 NIL 7 NIL T 2 10 >"$out/shared-slots.expected"
 "$bin" --script tests/selfhost/shared-slots.lisp | diff -u "$out/shared-slots.expected" -
 env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/shared-slots.lisp |
     diff -u "$out/shared-slots.expected" -
-for probe in initialize generic-keys format-case fresh-line substitute-if trim clear-cache unbind-helper unbind-runtime redefine putf instance-bindings change-class class-types compile-path stable-sort wild-paths funcall-entry expt-radix bit-flags numeric-helpers list-helpers predicate-functions format-lists; do
+# SBCL 2.2.9 accepts :AMOUNT from a non-applicable method and uses
+# a later :ALLOW-OTHER-KEYS instead of the leftmost one. Check all
+# results directly in both modes (CLHS 7.6.5 and 3.4.1.4).
+cat >"$out/generic-keys.expected" <<'RESULT'
+(T (:FAST (:VERBOSE T :MODE :FAST :MODE :SLOW)))
+(NIL (:CHANGED (:MODE :CHANGED)))
+:INVALID
+(NIL (NIL (:ANYTHING T)))
+(NIL (NIL (:EXTRA 2 :ALLOW-OTHER-KEYS T)))
+:INVALID
+(7 NIL)
+(NIL T)
+(1 2 3)
+:OK
+:INVALID
+:DEFAULT
+:OK
+:INVALID
+(:STREAM 42)
+(:PATH :NAME 43)
+RESULT
+"$bin" --script tests/selfhost/generic-keys.lisp | diff -u "$out/generic-keys.expected" -
+env -i PATH=/nonexistent "$bin" --cold-file "$out/image" tests/selfhost/generic-keys.lisp |
+    diff -u "$out/generic-keys.expected" -
+for probe in initialize format-case fresh-line substitute-if trim clear-cache unbind-helper unbind-runtime redefine putf instance-bindings change-class class-types compile-path stable-sort wild-paths funcall-entry expt-radix bit-flags numeric-helpers list-helpers predicate-functions format-lists; do
     source="tests/selfhost/$probe.lisp"
     sbcl --noinform --no-sysinit --no-userinit --non-interactive --load "$source" \
         --eval '(dolist (x (multiple-value-list (main))) (write x :pretty nil) (terpri))' >"$out/$probe.expected"
