@@ -2005,9 +2005,8 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
           (:inline-guard
            (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
           (:selected
-           ;; Instruction selection proved these operations need no
-           ;; guard. The encoder reads and writes the same homes.
-           (assert (and (not *profile-t1*) (member op '(:add :sub :logand :aref :copy :constant))))
+           ;; The assigned encoder emits the operation and any guards.
+           (assert (and (not *profile-t1*) (member op '(:add :sub :logand :aref :copy :constant :field-inline))))
            (funcall encoder replacement c #'load-home #'store-home))
           (:label
            (destructuring-bind (name) operands

@@ -1574,7 +1574,15 @@ def check_slot_writer(call, dump):
     assert call("(list (setf (pigment *ink*) 41) (pigment *ink*))") == "(42 42)"
 
 
-def check_structure_writers(call, dump):
+def check_arm_field_store(code, offset):
+    # LDUR X9,[X0,#offset], TST X9,#1, B.NE before STUR at the same field.
+    words = [int.from_bytes(code[i:i+4], "little") for i in range(0, len(code), 4)]
+    load = words.index(0xf8400009 | (offset << 12))
+    assert words[load+1] == 0xf240013f and words[load+2] & 0xff00001f == 0x54000001
+    assert (0xf8000009 | (offset << 12)) in words[load+3:]
+
+
+def check_cursor_fields(call, dump):
     call("(defstruct byte-cursor (index 0 :type (and fixnum (integer 0 *))))")
     call("(defparameter *cursor-data* (make-array 8 :element-type '(unsigned-byte 8) :initial-element 3))")
     call("(defparameter *byte-cursor* (make-byte-cursor))")
@@ -1613,12 +1621,76 @@ def check_structure_writers(call, dump):
         call("(dotimes (i 12000) (advance-wide *wide* 0))")
         time.sleep(.03)
     code = installed_body(dump, "ADVANCE-WIDE")
-    assert bytes.fromhex("41 f6 83 83 00 00 00 01") in code
+    if platform.machine() == "aarch64":
+        assert binding_guard_count(dump, "ADVANCE-WIDE", arithmetic=False) == 2
+        check_arm_field_store(code, 131)
+    else:
+        assert bytes.fromhex("41 f6 83 83 00 00 00 01") in code
     assert call("(advance-wide *wide* 65535)") == "65535"
     assert call("(handler-case (advance-wide *wide* 1) (type-error () :range))") == ":RANGE"
     assert call("(list (wide-cursor-pad0 *wide*) (wide-cursor-pad15 *wide*) "
                 "(wide-cursor-pos *wide*))") == "(:FIRST :LAST 65535)"
 
+
+def check_field_recovery(call, dump):
+    call("(defstruct cursor (pos 0 :type (unsigned-byte 16)) (step 1 :type (integer 1 16)))")
+    call("(defparameter *cursor* (make-cursor))")
+    call("(defstruct (extended-cursor (:include cursor)) extra)")
+    call("(defparameter *extended* (make-extended-cursor :pos 11 :step 2))")
+    call("(defun next-pos (c) (+ (cursor-pos c) (cursor-step c)))")
+    deadline = time.monotonic() + 20
+    while call("(egcl-ext:function-tier 'next-pos)") != "2":
+        assert time.monotonic() < deadline
+        call("(dotimes (i 12000) (next-pos *cursor*))")
+        time.sleep(.03)
+    assert binding_guard_count(dump, "NEXT-POS", arithmetic=False) == 2
+    # A descendant uses the fallback accessor. Recompilation must
+    # abandon the shared exact-layout check and stay in T2.
+    assert call("(loop repeat 8 sum (next-pos *extended*))") == "104"
+    assert call("(egcl-ext:function-tier 'next-pos)") == "1"
+    deadline = time.monotonic() + 20
+    while call("(egcl-ext:function-tier 'next-pos)") != "2":
+        assert time.monotonic() < deadline
+        call("(dotimes (i 12000) (next-pos *extended*))")
+        time.sleep(.03)
+    assert call("(loop repeat 64 sum (next-pos *extended*))") == "832"
+    assert call("(egcl-ext:function-tier 'next-pos)") == "2"
+    call("""(defun move-cursor (c n)
+             (let ((old (cursor-pos c)))
+               (setf (cursor-pos c) (+ old (cursor-step c)))
+               (list old (setf (cursor-step c) n))))""")
+    deadline = time.monotonic() + 20
+    while call("(egcl-ext:function-tier 'move-cursor)") != "2":
+        assert time.monotonic() < deadline
+        call("(setf (cursor-pos *cursor*) 0)")
+        call("(dotimes (i 12000) (move-cursor *cursor* 1))")
+        time.sleep(.03)
+    assert binding_guard_count(dump, "MOVE-CURSOR", arithmetic=False) == 4
+    # No fall-through call dispatch on a field hit. The final writer's
+    # range check uses a nonzero lower bound and must return the input.
+    code = installed_body(dump, "MOVE-CURSOR")
+    if platform.machine() == "aarch64":
+        check_arm_field_store(code, 3)
+        check_arm_field_store(code, 11)
+    else:
+        # TEST byte [receiver+disp8],1 followed by JNE. The receiver
+        # can stay in its assigned register, including R12 with a SIB.
+        guards = re.findall(rb"[\x40\x41]\xf6(?:[\x40-\x43\x45-\x47]|\x44\x24)(.)\x01\x0f\x85", code, re.S)
+        assert {b"\x03", b"\x0b"} <= set(guards), guards
+    call("(egcl-ext:gc :full t)")
+    call("(setf (cursor-pos *cursor*) 5)")
+    assert call("(move-cursor *cursor* 3)") == "(5 3)"
+    assert call("(list (cursor-pos *cursor*) (cursor-step *cursor*))") == "(6 3)"
+    # Resume before the second write. The increment must happen once.
+    assert call("(handler-case (move-cursor *cursor* 17) (type-error () :range))") == ":RANGE"
+    assert call("(list (cursor-pos *cursor*) (cursor-step *cursor*))") == "(9 3)"
+    call("(defun (setf cursor-step) (n c) (egcl-ext:gc :full t) (list n (eq c *cursor*)))")
+    assert call("(move-cursor *cursor* 4)") == "(9 (4 T))"
+    assert call("(cursor-pos *cursor*)") == "12"
+
+
+def check_structure_writers(call, dump):
+    check_cursor_fields(call, dump)
     # Copies of the same argument share its signed minimum word count.
     # Each field still has a separate writer binding and value check.
     call("""(defstruct refill (bits 0 :type (unsigned-byte 32))
@@ -1699,56 +1771,7 @@ def check_structure_writers(call, dump):
     call("(defun bit-cursor-offset (c) (declare (ignore c)) -1)")
     assert call("(pack-octets *bits* 1 10)") == "5"
 
-    call("(defstruct cursor (pos 0 :type (unsigned-byte 16)) (step 1 :type (integer 1 16)))")
-    call("(defparameter *cursor* (make-cursor))")
-    call("(defstruct (extended-cursor (:include cursor)) extra)")
-    call("(defparameter *extended* (make-extended-cursor :pos 11 :step 2))")
-    call("(defun next-pos (c) (+ (cursor-pos c) (cursor-step c)))")
-    deadline = time.monotonic() + 20
-    while call("(egcl-ext:function-tier 'next-pos)") != "2":
-        assert time.monotonic() < deadline
-        call("(dotimes (i 12000) (next-pos *cursor*))")
-        time.sleep(.03)
-    assert binding_guard_count(dump, "NEXT-POS", arithmetic=False) == 2
-    # A descendant uses the fallback accessor. Recompilation must
-    # abandon the shared exact-layout check and stay in T2.
-    assert call("(loop repeat 8 sum (next-pos *extended*))") == "104"
-    assert call("(egcl-ext:function-tier 'next-pos)") == "1"
-    deadline = time.monotonic() + 20
-    while call("(egcl-ext:function-tier 'next-pos)") != "2":
-        assert time.monotonic() < deadline
-        call("(dotimes (i 12000) (next-pos *extended*))")
-        time.sleep(.03)
-    assert call("(loop repeat 64 sum (next-pos *extended*))") == "832"
-    assert call("(egcl-ext:function-tier 'next-pos)") == "2"
-    call("""(defun move-cursor (c n)
-             (let ((old (cursor-pos c)))
-               (setf (cursor-pos c) (+ old (cursor-step c)))
-               (list old (setf (cursor-step c) n))))""")
-    deadline = time.monotonic() + 20
-    while call("(egcl-ext:function-tier 'move-cursor)") != "2":
-        assert time.monotonic() < deadline
-        call("(setf (cursor-pos *cursor*) 0)")
-        call("(dotimes (i 12000) (move-cursor *cursor* 1))")
-        time.sleep(.03)
-    assert binding_guard_count(dump, "MOVE-CURSOR", arithmetic=False) == 4
-    # No fall-through call dispatch on a field hit. The final writer's
-    # range check uses a nonzero lower bound and must return the input.
-    code = installed_body(dump, "MOVE-CURSOR")
-    # TEST byte [receiver+disp8],1 followed by JNE. The receiver
-    # can stay in its assigned register, including R12 with a SIB.
-    guards = re.findall(rb"[\x40\x41]\xf6(?:[\x40-\x43\x45-\x47]|\x44\x24)(.)\x01\x0f\x85", code, re.S)
-    assert {b"\x03", b"\x0b"} <= set(guards), guards
-    call("(egcl-ext:gc :full t)")
-    call("(setf (cursor-pos *cursor*) 5)")
-    assert call("(move-cursor *cursor* 3)") == "(5 3)"
-    assert call("(list (cursor-pos *cursor*) (cursor-step *cursor*))") == "(6 3)"
-    # Resume before the second write. The increment must happen once.
-    assert call("(handler-case (move-cursor *cursor* 17) (type-error () :range))") == ":RANGE"
-    assert call("(list (cursor-pos *cursor*) (cursor-step *cursor*))") == "(9 3)"
-    call("(defun (setf cursor-step) (n c) (egcl-ext:gc :full t) (list n (eq c *cursor*)))")
-    assert call("(move-cursor *cursor* 4)") == "(9 (4 T))"
-    assert call("(cursor-pos *cursor*)") == "12"
+    check_field_recovery(call, dump)
 
     call("(defstruct write-box (n 0 :type (unsigned-byte 8)) item)")
     call("(defparameter *box* (make-write-box))")
@@ -2191,6 +2214,8 @@ def check(work, disabled, dump=None, *, during_input=False):
                     if not disabled:
                         check_stream_calls(call, dump)
                         check_literal_callers(call, dump)
+                        check_cursor_fields(call, dump)
+                        check_field_recovery(call, dump)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return

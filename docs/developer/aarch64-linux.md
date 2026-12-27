@@ -418,3 +418,19 @@ and custom stream handling still use the ordinary Lisp path.
 The full promotion run passed on x86-64. On cfarm31 it passed the
 stream checks and the large function, then found a missing guard for
 `SEND-TAG`, whose callee ignores the second argument.
+
+### Live calls and structure fields
+
+The two-argument wrapper in `SEND-TAG` now supplies a target sample.
+Its arithmetic guard preserves the ignored argument on redefinition.
+After `bc0df016`, the ARM64 compiler also uses the owner's pinned
+accessors to specialize repeated reads and fixnum writes. A structure
+miss restores the original call's inputs before returning to T1.
+
+Fresh cfarm31 and x86-64 Linux bundles passed
+`python3 tests/asdf/default-promotion.py --bindings`. This includes
+ratios, overflow, redefinition, a wide field at displacement 131,
+descendant layout retry, full GC and an out-of-range second write that
+must leave the first increment committed exactly once. Full promotion
+passed on x86-64 and reached the shared size check for `SAVE-REFILL`
+on cfarm31.

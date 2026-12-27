@@ -362,7 +362,7 @@ instead of a second input. Bound for helper compilations.")
                        (and (integer-fact-p rhs) (= (car rhs) (cdr rhs))
                             (<= 0 (car rhs) 62) (car rhs))))))
     (cond
-      ((and (eq target :x64) (eq op :field-inline))
+      ((and (member target '(:x64 :aarch64)) (eq op :field-inline))
        (assert (instruction-before inst))
        (let* ((imm (instruction-immediate inst)) (bounds (field-write-bounds imm))
               (value (and bounds analysis (first (gethash inst (range-analysis-inputs analysis))))))
