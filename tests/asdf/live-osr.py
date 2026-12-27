@@ -108,6 +108,32 @@ with tempfile.TemporaryDirectory() as home:
             assert call("(funcall *saved-loop* 2000000 0)") == "2000000"
             assert call("(list (egcl-ext:function-tier 'loop-worker::signal-loop) "
                         "(egcl-ext:function-tier *saved-loop*))") == "(NIL 1)"
+            # Train on fixnums, then overflow the guarded addition with
+            # an optional argument. T1 must resume after evaluating its
+            # default exactly once and preserve both return values.
+            optional = "loop-worker::optional-step"
+            assert call(f"(dotimes (i 12000) ({optional} i 1))") == "NIL"
+            deadline = time.monotonic() + 30
+            while call(f"(egcl-ext:function-tier '{optional})") != "2":
+                assert time.monotonic() < deadline
+                time.sleep(.01)
+            assert call(f"(multiple-value-list ({optional} 41 1))") == "(42 T)"
+            assert call(f"(multiple-value-bind (value supplied) ({optional} most-positive-fixnum) "
+                        "(list (= value (1+ most-positive-fixnum)) supplied "
+                        "loop-worker::*optional-defaults*))") == "(T NIL 1)"
+            assert call(f"(egcl-ext:function-tier '{optional})") == "1"
+            # With mixed operands a float call must stay in T2.
+            mixed = "loop-worker::sum-row"
+            call("(defparameter *rows* (vector "
+                 "(loop-worker::make-reader-record :pad 1 :item 2) "
+                 "(loop-worker::make-reader-record :pad 1 :item 2.5)))")
+            assert call(f"(dotimes (i 12000) ({mixed} (aref *rows* (mod i 2))))") == "NIL"
+            deadline = time.monotonic() + 30
+            while call(f"(egcl-ext:function-tier '{mixed})") != "2":
+                assert time.monotonic() < deadline
+                time.sleep(.01)
+            assert call(f"(list ({mixed} (aref *rows* 0)) ({mixed} (aref *rows* 1)))") == "(3 3.5)"
+            assert call(f"(egcl-ext:function-tier '{mixed})") == "2"
             p.communicate(":quit\n", timeout=30)
             assert p.returncode == 0
         finally:

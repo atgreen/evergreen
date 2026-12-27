@@ -467,14 +467,17 @@
        (core-function-minimum core) (core-function-rest-p core)
        (machine-function-sites machine) #'encode nil #'shuffle (move-schedule-leaves schedule)))))
 
-;;; Compile a retained image definition on explicit request. The supplied
-;;; samples are hints only. Use static selection and keep the existing
-;;; checks whenever the range analysis cannot prove an operation safe.
+;;; Install guards only at sites with a dominant fixnum pair. Samples
+;;; describe the original Core and never prove a tag or an arithmetic
+;;; result. A failed check resumes at that operation in T1.
 #+egcl
 (defun compile-linked-t2 (definition revision observations)
-  (declare (ignore observations))
   (let ((core (linked-core definition revision)))
     (when core
-      (coerce (emit-assigned-aarch64
-               (build-assigned-machine core definition revision))
-              'simple-vector))))
+      (multiple-value-bind (cfg regions analysis)
+          (build-analyzed-ssa core definition revision)
+        (let* ((sites (apply-operand-observations cfg observations))
+               (machine (select-machine-function cfg regions analysis :aarch64
+                                                 (and sites :profile))))
+          (attach-assignment (attach-liveness machine) (register-bank :aarch64))
+          (coerce (emit-assigned-aarch64 machine) 'simple-vector))))))
