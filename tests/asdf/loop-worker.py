@@ -17,6 +17,10 @@ binary = Path(__file__).resolve().parents[2] / "target/release/egcl"
 name = "LOOP-WORKER::ACCUMULATE-STEP"
 
 
+# LEA RSP,[RBP]; POP RBP; JMP [RAX+5]
+TAIL_JUMP = bytes.fromhex("488d65005dff6005")
+
+
 def installed(dump, target, tier="T2", *, addresses=False):
     pos = 40
     while pos < len(dump):
@@ -611,7 +615,8 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
         if tier == "T1":
             # The bounded sample runs between the binding load and CALL.
             [load] = [i for i, _ in decode(body, work) if body[i:i+3] == b"\x48\x8b\x05"]
-            assert body[load+28:load+31] == b"\xff\x50\x05"
+            # Each caller ends in this call, so its tail jump comes first.
+            assert body[load+28:load+39] == TAIL_JUMP + b"\xff\x50\x05"
             return pc + load + 7 + struct.unpack_from("<i", body, load + 3)[0]
         # Inlined T2 guards load the live cell by absolute address.
         [load] = [i for i, _ in decode(body, work) if body[i:i+2] == b"\x48\xa1"]
@@ -626,7 +631,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
               if saved[i:i+3] == b"\x48\x8b\x05" and saved[i+7:i+10] == b"\xff\x50\x05"]
     cell = pc + load + 7 + struct.unpack_from("<i", saved, load + 3)[0]
     [live] = installed(dump, "COMMON-LISP-USER::IMAGE-LINK")
-    assert b"\x48\xa1" + struct.pack("<Q", cell) + b"\xff\x50\x05" in live
+    assert b"\x48\xa1" + struct.pack("<Q", cell) + TAIL_JUMP + b"\xff\x50\x05" in live
     [subtract] = installed(dump, "COMMON-LISP-USER::PAIR-SUBTRACT")
     assert sum("0x9(%" in op and ",4)" in op for _, op in decode(subtract, work)) == 2
     for suffix, expected in (("SUM", ["addsd"]), ("SUB", ["subsd"]), ("DOT", ["mulsd", "addsd"])):
