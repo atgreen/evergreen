@@ -539,14 +539,14 @@ instead of a second input. Bound for helper compilations.")
        (make-machine-op :source inst :opcode :leaf :inputs (list (first inputs))
                         :outputs outputs :immediate factor :interval-proof :multiply
                         :clobbers (if (eq target :s390x) '(:r2 :r8 :flags) '(:rax :flags))))
-      ;; The tagged product fits exactly when signed IMUL does not
-      ;; overflow. Keep the constant available in the T1 frame recipe.
+      ;; Check the tagged product for signed overflow.
+      ;; Keep the constant available in the T1 frame recipe.
       ((and (member op '(:rational-product :integer-product)) analysis
             (or (and (range-analysis-checked-arithmetic analysis)
                      (gethash inst (range-analysis-checked-arithmetic analysis)))
-                (and (member target '(:x64 :s390x)) *split-arithmetic* (eq guard-fixnums :profile)
+                (and (member target '(:x64 :aarch64 :s390x)) *split-arithmetic* (eq guard-fixnums :profile)
                      (profiled-product-factor inst))))
-       (assert (member target '(:x64 :s390x)))
+       (assert (member target '(:x64 :aarch64 :s390x)))
        (make-machine-op :source inst :opcode :guard-product :inputs (list (first inputs))
                         :outputs outputs :immediate (literal-step (second inputs)) :clobbers '(:flags)))
       ((and *split-arithmetic* analysis (instruction-before inst)

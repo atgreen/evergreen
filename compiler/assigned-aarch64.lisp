@@ -231,6 +231,15 @@
                (rhs (and right (assigned-location plan right at)))
                (kind (machine-op-opcode op)))
           (case kind
+            (:guard-product
+             ;; Leave every assigned input intact until both checks pass.
+             ;; A miss resumes before the multiply, after earlier stores.
+             (move '(:reg 0) lhs)
+             (unless (logbitp 0 (machine-op-fixnum-mask op))
+               (aarch64-test-fixnum c 0 fail))
+             (egcl.abi::a64-load-constant c 9 (machine-op-immediate op))
+             (egcl.abi::a64-checked-product c 9 fail)
+             (egcl.abi::a64-branch c :al commit))
             (:guard-field
              (aarch64-guard-field c (machine-op-immediate op) lhs rhs #'move fail
                                    (and field-checks (gethash op field-checks)))

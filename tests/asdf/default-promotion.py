@@ -1285,7 +1285,7 @@ def check_variable_shift(call, dump, promoted):
             assert call(f"(handler-case (shift-by {args}) (error () :invalid))") == ":INVALID"
 
 
-def check_product_retry(call):
+def check_product_retry(call, dump):
     # The first overflow must resume at the product, after the side effect.
     body = """(x counts)
                (dotimes (i 4 x)
@@ -1316,6 +1316,10 @@ def check_product_retry(call):
     for source, scale in (("(make-scaler)", 81), ("#'named-scale", 81), ("#'shift-scale", 16)):
         call(f"(progn (setf *scaler* {source}) nil)")
         heat()
+        if platform.machine() == "aarch64" and source.startswith("#'"):
+            code = installed_body(dump, source[2:].upper())
+            # The tagged product fits when SMULH sign-extends MUL.
+            assert bytes.fromhex("10 7c 09 9b 11 7c 49 9b 3f fe 90 eb") in code, source
         overflow(6)
         overflow(1, "most-negative-fixnum")
         assert call(tier) == "2"
@@ -2444,6 +2448,7 @@ def check(work, disabled, dump=None, *, during_input=False):
                         check_xor_loop(call, dump, promoted)
                         check_index_loop(call, dump, promoted)
                         check_variable_shift(call, dump, promoted)
+                        check_product_retry(call, dump)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return
@@ -2487,7 +2492,7 @@ def check(work, disabled, dump=None, *, during_input=False):
                     check_xor_loop(call, dump, promoted)
                     check_index_loop(call, dump, promoted)
                     check_variable_shift(call, dump, promoted)
-                    check_product_retry(call)
+                    check_product_retry(call, dump)
                     check_live_chain(work, call, dump, promoted)
                     check_live_arithmetic(call, dump)
                     check_live_pairs(work, call, dump)
