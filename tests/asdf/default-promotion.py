@@ -1387,7 +1387,11 @@ def check_xor_loop(call, dump, promoted):
         call(f"(dotimes (k 3000) ({name} 13 29 *input-bytes* 3 9))")
         promoted(name)
         code = installed_body(dump, name.upper())
-        assert (bytes.fromhex("be 08 00 00 00 48 89 e2 b9 07 00 00 00 41 ff 97") in code) == (shift == 8), name
+        # Only the eight-bit recurrence permits the checked block helper.
+        marker = ("01 01 80 d2 e2 03 00 91 e3 00 80 d2 90 a3 40 f9 00 02 3f d6"
+                  if platform.machine() == "aarch64"
+                  else "be 08 00 00 00 48 89 e2 b9 07 00 00 00 41 ff 97")
+        assert (bytes.fromhex(marker) in code) == (shift == 8), name
 
     def verify(n):
         value = (13 << 16) | 29
@@ -1397,8 +1401,16 @@ def check_xor_loop(call, dump, promoted):
         assert got == f"({value >> 16} {value & 65535})", (n, got, value)
 
     call("(egcl-ext:gc :full t)")
-    for n in (0, 1, 1023, 1024, 1027, 32768, 32769, 70003):
+    for n in (0, 1, 1023, 1024, 1025, 1027, 2047, 4095, 8191, 32767, 32768,
+              32769, 33791, 33792, 65535, 65536, 65537, 70003):
         verify(n)
+    # The final increment exceeds the declared index range even when
+    # every input byte exists. The original assertion must still run.
+    assert call("""(handler-case
+                     (fold-bytes 13 29 (make-array 100001 :element-type '(unsigned-byte 8)
+                                                          :initial-element 0)
+                                 98000 2001)
+                     (type-error () :range))""") == ":RANGE"
     # Mutate the first selected pair in place. The scalar loop must see it.
     index = 29 ^ 51
     table[index] ^= 1
@@ -2399,6 +2411,7 @@ def check(work, disabled, dump=None, *, during_input=False):
                         check_bounded_slice(call, dump, promoted)
                         check_scaled_words(call, dump, promoted)
                         check_word_loop(call, dump, promoted)
+                        check_xor_loop(call, dump, promoted)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return

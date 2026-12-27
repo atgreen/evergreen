@@ -620,3 +620,32 @@ difference is small relative to the gap with x86-64. A development
 build that failed to promote was excluded. Its emitter rejected the
 selected store opcode. The regression now requires both Tier 2 and the
 indexed store instruction.
+
+### Checked block folding
+
+At `291c485d` the full ARM promotion test reached the block helper
+check for `FOLD-BYTES`. Both backends now share the symbolic check of
+the two-word recurrence. The ARM caller verifies the endpoint before
+entering the helper, saves volatile registers and updates any live
+stack copies of changed registers. A rejected table, parallel execution
+or a pending poll falls through to the original loop. The helper
+examines the current table on each block and processes at most 32,768
+bytes per call.
+
+With the same CPU 0 setup, run
+`taskset -c 0 target/release/egcl --no-init < bench/fold-bytes.lisp`.
+After two 12,000-call warmups and two full batches, each timed batch
+folds 70,000 bytes 50 times. All batches returned 65,450 at Tier 2.
+Elapsed microseconds follow.
+
+| Machine | Seven batches | Median |
+| --- | --- | ---: |
+| cfarm31 scalar | 117536 117482 117476 117525 117481 117490 117490 | 117490 |
+| cfarm31 block helper | 2066 2046 2055 2045 2052 2045 2055 | 2052 |
+| Core Ultra 7 255H | 348 345 347 339 345 340 338 | 345 |
+
+These single shared-host runs suggest a 57-fold ARM speedup for this
+table. The ARM median remained about six times the x86-64 median.
+No counters were collected. A separate correctness run compared both
+return values to a scalar reference at 18 input lengths, tested a
+changed table and checked that the final index assertion still fired.
