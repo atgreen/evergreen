@@ -51,8 +51,12 @@
         (let ((a (input 0)) (b (input 1)))
           ;; Both operations commute after computed NaNs are canonicalized.
           (when (= r b) (rotatef a b))
+          ;; Keep an operand the result overwrites in F0, which holds no
+          ;; singles, for the fault check.
+          (when (= r a) (egcl.abi::s390-rr c #x28 0 a))                  ; LDR F0
           (unless (= r a) (egcl.abi::s390-rr c #x28 r a))                ; LDR
           (egcl.abi::s390-rre c (ecase op (:single-add #xb30a) (:single-mul #xb317)) r b)
+          (egcl.abi::s390-single-fault-check c r (if (= r a) 0 a) (if (= r b) 0 b) bad-number)
           ;; Only further ADD/MUL operations consume the raw register.
           ;; Canonicalize each tagged result, including recovery copies.
           (egcl.abi::s390-rre c #xb302 r r)                              ; LTEBR

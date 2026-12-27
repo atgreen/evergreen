@@ -305,6 +305,8 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
         return match args {
             [] => (exec.fp_traps as usize) << 1,
             [2] => (exec.fp_fault as usize) << 1,
+            // The fault, cleared so a later error cannot reuse it.
+            [4] => (std::mem::take(&mut exec.fp_fault) as usize) << 1,
             [0, mask] if mask & !0x3a == 0 => {
                 exec.fp_traps = (mask >> 1) as u32;
                 *mask
