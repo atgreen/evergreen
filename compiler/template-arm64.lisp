@@ -898,6 +898,17 @@ rotated run of ones; all-zero and all-one words are not encodable."
             (a64-and-imm c 6 1 15)
             (a64-cmp-imm c 6 +character-tag+)
             (a64-branch c :ne failure)
+            ;; Reject a non-Latin-1 character before the store helper.
+            ;; Its generic type-error transfer does not carry this site's
+            ;; condition landing on AArch64, while FAILURE does.
+            (let ((wide (gensym)))
+              (a64-layout c 0 +heap-tag+ 6)
+              (a64-cmp-w-imm c 6 +latin1-string-layout+)
+              (a64-branch c :ne wide)
+              (a64-lsr c 6 1 4)
+              (a64-cmp-w-imm c 6 #xff)
+              (a64-branch c :hi failure)
+              (mark-label c wide))
             (a64-buffer-call c +exec-store-slot+ 1 inputs homes transfer :owner-in-x0 t))
           :load-byte (lambda () (load-input 1 value))
           :store-word (lambda ()
