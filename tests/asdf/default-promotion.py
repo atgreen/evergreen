@@ -14,7 +14,8 @@ import time
 
 parser = argparse.ArgumentParser(description=__doc__)
 mode = parser.add_mutually_exclusive_group()
-mode.add_argument("--streams", action="store_true", help="run saved stream and arithmetic promotion checks")
+mode.add_argument("--saved", "--streams", action="store_true",
+                  help="run saved dispatch, stream, arithmetic and symbol binding checks")
 mode.add_argument("--primary", action="store_true", help="run primary method inlining and forwarding checks")
 mode.add_argument("--guards", action="store_true",
                   help="run the portable worker, arithmetic and array guard checks")
@@ -387,7 +388,7 @@ def check_saved_arithmetic(call, dump, disabled):
         allocated = int(call("(let ((l (list 1 2 3)) (start (egcl-prim:clock 5))) "
                              "(dotimes (i 10000) (apply #'+ i l)) (- (egcl-prim:clock 5) start))"))
         assert allocated < 16 * 10000, allocated
-        if options.streams:
+        if options.saved:
             print(f"10,000 four-argument APPLY calls allocated {allocated} bytes.")
     # Bignum sums allocate inside the fold, so collections move the
     # bignums the frame cells refer to. Cover register, packet and heap
@@ -650,7 +651,13 @@ def check_inline_cell(dump, name, tier="T2"):
     # A warm cache hit chooses the local or global word inline.
     # The mapped call still handles misses and unbinding.
     body = installed_body(dump, name, tier=tier)
-    assert bytes.fromhex("48 83 f8 0f 48 0f 44 47 19 48 83 f8 0d") in body, name
+    if platform.machine() == "aarch64":
+        # Acquire keyword adoption and the global cell. Check for an
+        # unbound marker after joining the local and global paths.
+        assert bytes.fromhex("10 fe df c8") in body, name
+        assert bytes.fromhex("10 64 00 91 09 fe df c8 3f 35 00 f1") in body, name
+    else:
+        assert bytes.fromhex("48 83 f8 0f 48 0f 44 47 19 48 83 f8 0d") in body, name
 
 
 def check_saved_cells(work, call, dump, disabled, promoted):
@@ -842,6 +849,18 @@ def check_saved_cells(work, call, dump, disabled, promoted):
                 '(symbol-value s) (set s 11) (symbol-value s)))) '
                 '(symbol-value s)))') == "(7 (8 8 10 8 11 11) 7)"
     assert call("(list (symbol-value nil) (symbol-value t) (symbol-value :key))") == "(NIL T :KEY)"
+
+    # A hot global cache entry must reload the shared word after a
+    # worker writes it. A worker-local binding must remain private.
+    assert call("""(list (read-sample) (saved-cell)
+                 (egcl-thread:join-thread
+                   (egcl-thread:make-thread
+                     (lambda ()
+                       (setq *sample-cell* (list 31))
+                       (let ((*sample-cell* 42))
+                         (list (read-sample) (saved-cell))))))
+                 (read-sample) (saved-cell)
+                 (progn (setq *sample-cell* 7) (read-sample)))""") == "(7 7 (42 42) (31) (31) 7)"
 
     # Exercise both promoted readers after detaching and importing the
     # bound symbol. The resident compiler protects the KEYWORD package,
@@ -2100,12 +2119,12 @@ def check(work, disabled, dump=None, *, during_input=False):
                 check_saved_input(call, dump, disabled)
                 check_saved_numbers(call, dump, disabled)
                 check_saved_arithmetic(call, dump, disabled)
-                if options.streams:
+                check_initializer(work, call, dump, disabled)
+                check_saved_cells(work, call, dump, disabled, promoted)
+                if options.saved:
                     out, err = proc.communicate(timeout=15)
                     assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                     return
-                check_initializer(work, call, dump, disabled)
-                check_saved_cells(work, call, dump, disabled, promoted)
                 check_saved_list_scan(call, dump, disabled)
                 check_saved_radix_sort(call, dump, disabled)
                 check_live_application(work, call, disabled, dump)
@@ -2425,10 +2444,10 @@ with tempfile.TemporaryDirectory() as directory:
                                     "(defun file-elt (v i) (elt v i))\n"
                                     "(defun file-sum (v n visits) (let ((s 0)) "
                                     "(dotimes (i n s) (incf (svref visits 0)) (incf s (aref v i)))))\n")
-    if options.streams:
+    if options.saved:
         for disabled in (False, True):
             check(work, disabled, work / ("disabled.dump" if disabled else "automatic.dump"))
-        print("Stream and arithmetic promotion and disabled-mode checks passed.")
+        print("Saved dispatch, streams, arithmetic and bindings passed with promotion enabled and disabled.")
         raise SystemExit(0)
     if options.primary:
         check(work, False)

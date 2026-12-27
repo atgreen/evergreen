@@ -309,3 +309,22 @@ integers) and three thread tests (allocation, worker calls and fiber
 roots). The full promotion probe reached the x86 instruction check in
 `check_inline_cell` for `LIVE-CELL`. AArch64 symbol access still needs
 independent verification.
+
+## Resident symbol reads
+
+On top of `fe304979`, the AArch64 emitter now probes the thread's
+movable symbol cache. Both the keyword adoption flag and the global
+value use acquire loads. On a miss or an unbound marker, the original
+mapped call handles the read. The worker receives the immutable reader
+slot for both live and boundary promotion.
+
+Fresh Linux bundles on cfarm31 and x86-64 passed
+`python3 tests/asdf/default-promotion.py --saved` with promotion enabled
+and disabled. This includes the earlier stream and arithmetic checks.
+It checks code for a live reader and a reloaded reader, local bindings
+across full GC and nonlocal exits, and visibility of a worker's global
+write after joining. Both hosts passed six symbol and binding library
+cases, three thread tests, heap exhaustion recovery, source-free FASL
+and primary dispatch. The basic thread and code installation tests
+also passed on cfarm31. The full promotion suite passed on x86-64
+and timed out awaiting T2 for `%RASSOC-EQ` on cfarm31.
