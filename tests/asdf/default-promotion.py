@@ -1333,11 +1333,16 @@ def check_scaled_words(call, dump, promoted):
     assert call("(dotimes (i 12000) (table-sum *pairs* 8))") == "NIL"
     promoted("table-sum")
     code = installed_body(dump, "TABLE-SUM")
-    # MOVZX r32,word [base + index*2 + disp8] for both lanes.
-    offsets = {code[i+4] for i in range(len(code)-4)
-               if code[i:i+2] == b"\x0f\xb7" and code[i+2] & 0xc7 == 0x44
-               and code[i+3] >> 6 == 1}
-    assert {9, 11} <= offsets, offsets
+    if platform.machine() == "aarch64":
+        # The tagged index already scales by two. Both guarded lanes
+        # must load directly with LDRH W0,[X16,X9] and retag the result.
+        assert code.count(bytes.fromhex("00 6a 69 78 00 f8 7f d3")) == 2
+    else:
+        # MOVZX r32,word [base + index*2 + disp8] for both lanes.
+        offsets = {code[i+4] for i in range(len(code)-4)
+                   if code[i:i+2] == b"\x0f\xb7" and code[i+2] & 0xc7 == 0x44
+                   and code[i+3] >> 6 == 1}
+        assert {9, 11} <= offsets, offsets
     call("(egcl-ext:gc :full t)")
     assert call("(table-sum *pairs* 8)") == str(2 * sum([0, 1, 10, 100, 255, 256, 32768, 65535]))
     # Guard misses must run the original loop, even for a short table
@@ -1413,7 +1418,11 @@ def check_word_loop(call, dump, promoted):
     assert call("(dotimes (i 12000) (bump-words *words* 8))") == "NIL"
     promoted("bump-words")
     code = installed_body(dump, "BUMP-WORDS")
-    assert b"\x0f\xb7" in code
+    if platform.machine() == "aarch64":
+        assert bytes.fromhex("00 6a 69 78") in code  # LDRH
+        assert bytes.fromhex("10 68 29 78") in code  # STRH
+    else:
+        assert b"\x0f\xb7" in code
     call("(egcl-ext:gc :full t)")
     assert call("(coerce (bump-words *words* 8) 'list)") == "(" + " ".join(["12000"] * 8) + ")"
     # Entry length and layout misses resume in T1. Each successful
@@ -1433,6 +1442,21 @@ def check_word_loop(call, dump, promoted):
         assert call(f"""(handler-case (set-words *words* {bad})
                          (type-error () :range))""") == ":RANGE"
         assert call("(aref *words* 0)") == "65535"
+
+    if platform.machine() == "aarch64":
+        call("""(defun set-octets (a x)
+                  (let ((last nil))
+                    (dotimes (i 8 last) (setq last (setf (aref a i) x)))))""")
+        call("""(defparameter *bytes* (make-array 8 :element-type '(unsigned-byte 8)))""")
+        call("(dotimes (i 12000) (set-octets *bytes* 255))")
+        promoted("set-octets")
+        assert bytes.fromhex("10 68 29 38") in installed_body(dump, "SET-OCTETS")
+        assert call("(set-octets *bytes* 254)") == "254"
+        assert call("(coerce *bytes* 'list)") == "(254 254 254 254 254 254 254 254)"
+        assert call("""(handler-case (set-octets *bytes* 256)
+                         (type-error () :range))""") == ":RANGE"
+        assert call("(aref *bytes* 0)") == "254"
+        assert call("(set-octets (make-array 8) :generic)") == ":GENERIC"
 
 
 def check_index_loop(call, dump, promoted):
@@ -2368,6 +2392,8 @@ def check(work, disabled, dump=None, *, during_input=False):
                         check_scan_interior(call, dump, promoted)
                         check_byte_scan(call, dump, promoted)
                         check_bounded_slice(call, dump, promoted)
+                        check_scaled_words(call, dump, promoted)
+                        check_word_loop(call, dump, promoted)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return

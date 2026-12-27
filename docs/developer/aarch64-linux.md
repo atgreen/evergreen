@@ -586,3 +586,30 @@ The first shared-guard run reached Tier 2 during the second timed
 batch. On repetition the median was 2,789 microseconds versus 43,420
 before. Timings include the caller, with asynchronous promotion and
 concurrent tests on shared hosts. No hardware counters were collected.
+
+### Profiled byte and halfword stores
+
+Starting from `e6ac3632`, inspecting the installed ARM table sum
+showed both indexed halfword loads. A tagged fixnum already gives the
+required byte displacement. The store case needed layout samples,
+selection and support in the assigned emitter. Every value, layout and
+index guard precedes the single packed write. The failure path resumes
+the original operation.
+
+Run `taskset -c 0 target/release/egcl --no-init < bench/bump-words.lisp`
+with the same CPU 0 bundle settings. After two 12,000-call warmups
+and two full batches, each timed batch performs 10,000 calls of 128
+updates. All seven batches reported Tier 2 and first-lane values
+45247 8639 37567 959 29887 58815 22207. Times in microseconds follow.
+
+| Machine | Seven batches | Median |
+| --- | --- | ---: |
+| cfarm31 before | 27662 22332 22347 22326 22323 22327 22319 | 22327 |
+| cfarm31 guarded stores | 26089 21249 21215 21204 21201 21197 21198 | 21204 |
+| Core Ultra 7 255H | 2051 1856 2684 1674 1646 1638 1635 | 1674 |
+
+These runs overlapped other tests on shared hosts. The observed ARM
+difference is small relative to the gap with x86-64. A development
+build that failed to promote was excluded. Its emitter rejected the
+selected store opcode. The regression now requires both Tier 2 and the
+indexed store instruction.
