@@ -18,8 +18,8 @@ T2 code.
 | `--tier ssa` | General T2 with fixed stack locations | `tier=T2 mode=stack` |
 
 Use `--tier allocated` to inspect the general optimizer directly.
-In a bundled Linux x86-64 executable, an ordinary `--script` starts in
-T1. The host supplies packed Core for eligible user loops to the
+On Linux x86-64 and AArch64, the bundled executable starts an ordinary
+`--script` in T1. The host supplies packed Core for eligible user loops to the
 resident compiler. A long-running call can enter T2 on a loop backedge,
 even if the loop is outside MAIN. Use `--trace` to see the entry function
 and any subsequent `osr-body` transfer. Unsupported loops stay in T1.

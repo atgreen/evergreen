@@ -3965,7 +3965,7 @@ slots. Assign each ID before following any edge, including backedges."
   ;; before CFG construction. Only a backward jump requests a checkpoint.
   (let ((ops (core-function-operations core)))
     (if (and (or *helper-osr* (eq egcl.abi::*profile-t1* :arithmetic))
-             (member egcl.abi::*machine-target* '(:x64 :s390x))
+             (member egcl.abi::*machine-target* '(:x64 :s390x :aarch64))
              (null (core-function-minimum core))
              (not (core-function-rest-p core))
              (some (lambda (op) (eq (second op) :jump)) ops)

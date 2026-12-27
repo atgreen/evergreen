@@ -24,13 +24,21 @@
       (:spill (funcall load 0 home) (funcall store (+ homes dest) 0))))
   (egcl.abi::a64-branch c :al (osr-edge-label edge)))
 
+(defun emit-osr-target-aarch64 (machine edges)
+  (let* ((core (cfg-core (machine-function-cfg machine)))
+         (homes (core-function-homes core))
+         (minimum (core-function-minimum core))
+         (spills (assignment-spill-count (machine-function-assignment machine))))
+    (emit-assigned-aarch64
+     machine :osr-entries
+     (lambda (c load store)
+       (dolist (edge edges)
+         (emit-osr-entry-aarch64 c load store edge homes spills minimum))))))
+
 (defun compile-osr-pair-aarch64 (core definition revision &key (bank (register-bank :aarch64)))
   (let* ((machine (build-osr-machine core definition revision :aarch64 bank))
          (homes (core-function-homes core))
-         (minimum (core-function-minimum core))
-         (spills (assignment-spill-count (machine-function-assignment machine)))
-         (edges (loop for loop-region in (machine-function-regions machine)
-                      collect (osr-entry-edge machine loop-region))))
+         (edges (osr-edges machine)))
     (values
      (egcl.abi::emit-baseline
       definition revision (core-function-arity core) homes
@@ -43,12 +51,8 @@
                               (list (first op) :osr-header (osr-edge-label edge)
                                     (osr-edge-depth edge))
                               op)))
-      minimum (core-function-rest-p core))
-     (emit-assigned-aarch64 machine
-                            :osr-entries
-                            (lambda (c load store)
-                              (dolist (edge edges)
-                                (emit-osr-entry-aarch64 c load store edge homes spills minimum))))
+      (core-function-minimum core) (core-function-rest-p core))
+     (emit-osr-target-aarch64 machine edges)
      edges)))
 
 (setf egcl.abi::*osr-compiler* #'compile-osr-pair-aarch64)

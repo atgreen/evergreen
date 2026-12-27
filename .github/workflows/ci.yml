@@ -208,6 +208,11 @@ jobs:
           python3 tests/asdf/disassemble.py
           python3 tests/asdf/batch-promotion.py
 
+      - name: Replace active AArch64 loops in REPL functions and scripts
+        run: |
+          python3 tests/asdf/helper-osr.py
+          python3 tests/asdf/script-osr.py
+
       - name: Recover from AArch64 stack exhaustion on threads and fibers
         run: |
           tests/library/run.sh tests/library/stack-exhaustion.lisp

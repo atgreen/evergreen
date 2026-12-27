@@ -429,11 +429,17 @@ pub(super) fn install_entry(ctx: &mut PollContext<'_>, candidate: EntryCandidate
     Some(())
 }
 
-// The verified checkpoint returns this far past the header: 31 bytes on
-// x86-64 and 36 on s390x (CHECKPOINT_RETURN in object/s390x.rs).
-// Only import frames with no local multiple-value packets.
-const CHECKPOINT_RETURN: usize = if cfg!(target_arch = "s390x") { 36 } else { 31 };
+// Distance from a loop header to the verified checkpoint return.
+// Keep in sync with CHECKPOINT_RETURN in the object verifiers.
+const CHECKPOINT_RETURN: usize = if cfg!(target_arch = "aarch64") {
+    24
+} else if cfg!(target_arch = "s390x") {
+    36
+} else {
+    31
+};
 
+// Only import frames with no local multiple-value packets.
 pub(super) fn loop_source(body: &Body, relative: usize) -> Option<&crate::osr::Entry> {
     body.metadata.osr_sources.iter()
         .find(|s| s.depth == 0 && body.start + s.pc as usize + CHECKPOINT_RETURN == relative)
