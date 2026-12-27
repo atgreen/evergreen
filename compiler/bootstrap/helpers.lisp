@@ -412,6 +412,10 @@
       (let ((call (find-if #'named-inline-call-p ops)))
         (when (and (member (second call) '(:call :forward-call)) (<= 5 (length call) 6))
           (return-from helper-profile-mode (list (first call))))))
+    (when (and name (eq egcl.abi::*machine-target* :aarch64)
+               (or filep *sample-helper-operands*))
+      (let ((call (helper-pair-site core)))
+        (when call (return-from helper-profile-mode (list (first call))))))
     ;; Sample both links in a short arithmetic chain. ARM only guards
     ;; observed sites, so an independent operand still gets its own test.
     (when (and name (eq egcl.abi::*machine-target* :aarch64)
