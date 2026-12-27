@@ -466,3 +466,15 @@
        (+ homes (assignment-spill-count plan)) ops
        (core-function-minimum core) (core-function-rest-p core)
        (machine-function-sites machine) #'encode nil #'shuffle (move-schedule-leaves schedule)))))
+
+;;; Compile a retained image definition on explicit request. The supplied
+;;; samples are hints only. Use static selection and keep the existing
+;;; checks whenever the range analysis cannot prove an operation safe.
+#+egcl
+(defun compile-linked-t2 (definition revision observations)
+  (declare (ignore observations))
+  (let ((core (linked-core definition revision)))
+    (when core
+      (coerce (emit-assigned-aarch64
+               (build-assigned-machine core definition revision))
+              'simple-vector))))

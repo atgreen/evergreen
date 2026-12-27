@@ -181,6 +181,12 @@ jobs:
             tests/library/{print-limits,restart-values,sequence-scans,some-every}.lisp \
             tests/library/{spread-calls,stream-operations,system,types}.lisp
 
+      - name: Verify AArch64 resident compilation and source-free loading
+        run: |
+          python3 tests/asdf/range-limits.py
+          python3 tests/asdf/native-fasl.py
+          python3 tests/asdf/repl.py
+
       - name: Check AArch64 double-vector allocation and arithmetic recovery
         run: python3 tests/asdf/double-chunks.py
 

@@ -2012,7 +2012,8 @@ egcl-fiber:*pinned-blocking-action*
   (setf (car (egcl.xc::core-function-operations old)) nil))
 (multiple-value-bind (core pools) (egcl.xc::loaded-core *first*)
   (let* ((machine (egcl.xc::build-selected-ssa core 1 1))
-         (bytes (coerce (egcl.xc::emit-selected-stack machine) 'simple-vector))
+         (bytes (coerce (#+arm64 egcl.xc::emit-selected-stack-aarch64
+                         #-arm64 egcl.xc::emit-selected-stack machine) 'simple-vector))
          (optimized (egcl-prim:install-code bytes pools)))
     (list (eq *first* #'retained)
           (eq (funcall *first* nil) (retained nil))
@@ -2031,7 +2032,8 @@ egcl-fiber:*pinned-blocking-action*
   (setf (car (egcl.xc::core-function-operations old)) nil))
 (multiple-value-bind (core pools) (egcl.xc::loaded-core *interactive-old*)
   (let* ((machine (egcl.xc::build-assigned-machine core 1 1))
-         (bytes (coerce (egcl.xc::emit-assigned-x64 machine) 'simple-vector))
+         (bytes (coerce (#+arm64 egcl.xc::emit-assigned-aarch64
+                         #-arm64 egcl.xc::emit-assigned-x64 machine) 'simple-vector))
          (optimized (egcl-prim:install-code bytes pools)))
     (list (egcl.xc::core-function-name core)
           (eq (funcall *interactive-old* nil) (interactive-old nil))

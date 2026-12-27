@@ -3,6 +3,7 @@
 
 """Compare resident T2 range proofs with unbounded integer arithmetic."""
 from pathlib import Path
+import platform
 import subprocess
 import tempfile
 
@@ -78,7 +79,8 @@ forms = """
                                   '(3 :add 0 0 1) '(4 :return 0))))
          (machine (egcl.xc::build-selected-ssa core 1 1))
          (sites (egcl.xc::machine-function-sites machine))
-         (bytes (coerce (egcl.xc::emit-selected-stack machine) 'simple-vector)))
+         (bytes (coerce (#+arm64 egcl.xc::emit-selected-stack-aarch64
+                         #-arm64 egcl.xc::emit-selected-stack machine) 'simple-vector)))
     (assert (eq (egcl.xc::machine-op-opcode (gethash 3 sites)) :literal))
     (funcall (egcl-prim:install-code bytes (vector #() #() #() #())))))
 """
@@ -97,3 +99,18 @@ for v in values:
     expected.append(f"({v} {x64} {arm64})")
 assert p.stdout.splitlines() == expected, (p.stdout, p.stderr[:500])
 print("Resident T2 literal execution and both immediate encodings passed.")
+
+# The Linux bundles retain Core for ASH. Check that the public binding
+# enters the assigned body before and after a collection.
+if platform.system() == "Linux" and platform.machine() in ("x86_64", "aarch64"):
+    with tempfile.TemporaryDirectory() as directory:
+        p = subprocess.run([binary, "--no-init"], cwd=directory,
+                           env=dict(PATH="/nonexistent", HOME=directory,
+                                    EGCL_FORCE_T2="EGCL-NUMBERS::%ASH"),
+                           input="""(egcl-ext:function-tier 'ash)
+(funcall (symbol-function 'ash) 21 1)
+(progn (egcl-ext:gc) (integer-length (funcall (symbol-function 'ash) 1 130)))
+(egcl-ext:function-tier 'ash)
+""", capture_output=True, text=True, timeout=60, check=True)
+    assert p.stdout.splitlines() == ["2", "42", "131", "2"], (p.stdout, p.stderr)
+    print("Forced ASH stayed in T2 across collection.")

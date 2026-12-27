@@ -104,8 +104,8 @@ cat "$out/abi.lisp" compiler/{core,template}.lisp "${templates[@]}" \
     compiler/bootstrap/{structures,control,loop,generics,conditions,packages,metadata}.lisp \
     compiler/front.lisp >"$out/base.lisp"
 optimizer=(compiler/{facts,cfg,pruned,loops,ranges,select,regalloc,live,assign,assigned-x64,osr,inline}.lisp)
-# AArch64 has T1 only, so the image carries no optimizing tier.
-if (( arm64 )); then optimizer=(compiler/{facts,cfg,pruned,loops,ranges,select,regalloc,live,assign}.lisp); fi
+# Keep the ARM64 stack and register emitters available for retained Core.
+if (( arm64 )); then optimizer=(compiler/{facts,cfg,pruned,loops,ranges,select,select-aarch64,regalloc,live,assign,assigned-aarch64}.lisp); fi
 if (( s390x )); then
     optimizer=(compiler/{facts,cfg,pruned,loops,ranges,select,select-s390x,regalloc,live,assign,assigned-s390x,osr,osr-s390x}.lisp)
 fi
@@ -146,7 +146,7 @@ if [[ $# == 0 || $bundle == 1 ]]; then
     image=$(realpath "$image")
     work=$(mktemp -d "$root/target/release/.asdf-repl.XXXXXXXX")
     trap 'rm -rf -- "$out" "$work"' EXIT
-    if (( !heat && !release )) && [[ $(uname -sm) == "Linux x86_64" || $(uname -sm) == "Linux s390x" ]]; then
+    if (( !heat && !release )) && [[ $host == "Linux x86_64" || $host == "Linux s390x" || $host == "Linux aarch64" ]]; then
         heat=sparse
     fi
     {
