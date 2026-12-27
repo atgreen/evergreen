@@ -1563,6 +1563,27 @@ rotated run of ones; all-zero and all-one words are not encodable."
       (a64-cbnz c 0 transfer))))
 
 (defvar *a64-primary* nil)
+(defvar *a64-stack-rest-site* nil)
+
+(defun a64-rest-cons (c car cdr load maximum done)
+  ;; The raw argument count at SP is immutable. Choose one storage
+  ;; class for the whole spine. The aligned pairs start above the count
+  ;; and padding, in zero-initialized homes scanned by the collector.
+  (let ((heap (gensym)) (ready (gensym)))
+    (a64-ldr c 0 +a64-sp+ 0)
+    (a64-cmp-imm c 0 (+ maximum +stack-rest-limit+))
+    (a64-branch c :hi heap)
+    (funcall load 1 cdr)
+    (a64-add-imm c 0 1 +alignment+)
+    (a64-compare-nil c 1)
+    (a64-branch c :ne ready)
+    (a64-add-imm c 0 +a64-sp+ (+ +alignment+ +list-tag+))
+    (mark-label c ready)
+    (a64-str c 1 0 (- +cdr-offset+ +list-tag+))
+    (funcall load 1 car)
+    (a64-str c 1 0 (- +car-offset+ +list-tag+))
+    (a64-branch c :al done)
+    (mark-label c heap)))
 
 (defun a64-inline-primary (c definition operation)
   ;; The dispatcher has checked the class and live method list. X7
@@ -1608,6 +1629,9 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
   (check-type revision (integer 1 #xffffffff))
   (assert (<= 0 arity +home-limit+))
   (assert (<= arity homes +home-limit+))
+  (when *a64-stack-rest-site*
+    (assert (and rest-p minimum shuffle))
+    (incf homes (+ (mod homes 2) (* 2 +stack-rest-limit+))))
   (let ((c (make-body-code :runtime-ok (not (or shuffle selected))))
         (frame (entry-frame-size homes minimum))
         (environment (environment-home operations arity))
@@ -1856,27 +1880,31 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                     (store-home dst 0)))))
           (:cons
            (destructuring-bind (dst car cdr) operands
-             ;; Bump a 16-byte cons span. The cursor and limit are aligned.
-             (let ((ready (gensym)))
-               (a64-ldr c 0 +a64-exec+ +exec-cons-next+)
-               (a64-ldr c 9 +a64-exec+ +exec-cons-end+)
-               (a64-cmp c 0 9)
-               (a64-branch c :ne ready)
-               (poll exhausted id)
-               ;; Reload the new semispace and all operands after collection.
-               (a64-ldr c 0 +a64-exec+ +exec-cons-next+)
-               (a64-ldr c 9 +a64-exec+ +exec-cons-end+)
-               (a64-cmp c 0 9)
-               (a64-branch c :eq exhausted)
-               (mark-label c ready))
-             (load-home 1 car)
-             (a64-str c 1 0 +car-offset+)
-             (load-home 1 cdr)
-             (a64-str c 1 0 +cdr-offset+)
-             (a64-store-barrier c)
-             (a64-add-imm c 9 0 +alignment+)
-             (a64-str c 9 +a64-exec+ +exec-cons-next+)
-             (a64-add-imm c 0 0 +list-tag+)
+             (let ((done (gensym)))
+               (when (eql id *a64-stack-rest-site*)
+                 (a64-rest-cons c car cdr #'load-home (1- arity) done))
+               ;; Bump a 16-byte cons span. The cursor and limit are aligned.
+               (let ((ready (gensym)))
+                 (a64-ldr c 0 +a64-exec+ +exec-cons-next+)
+                 (a64-ldr c 9 +a64-exec+ +exec-cons-end+)
+                 (a64-cmp c 0 9)
+                 (a64-branch c :ne ready)
+                 (poll exhausted id)
+                 ;; Reload the new semispace and all operands after collection.
+                 (a64-ldr c 0 +a64-exec+ +exec-cons-next+)
+                 (a64-ldr c 9 +a64-exec+ +exec-cons-end+)
+                 (a64-cmp c 0 9)
+                 (a64-branch c :eq exhausted)
+                 (mark-label c ready))
+               (load-home 1 car)
+               (a64-str c 1 0 +car-offset+)
+               (load-home 1 cdr)
+               (a64-str c 1 0 +cdr-offset+)
+               (a64-store-barrier c)
+               (a64-add-imm c 9 0 +alignment+)
+               (a64-str c 9 +a64-exec+ +exec-cons-next+)
+               (a64-add-imm c 0 0 +list-tag+)
+               (mark-label c done))
              (store-home dst 0)))
           ((:short-group :full-group)
            ;; The dominating signed test proved both tags and I < N.

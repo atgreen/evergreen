@@ -131,6 +131,7 @@
   (when minimum (egcl.abi::a64-str c 17 egcl.abi::+a64-sp+ 0)))
 
 (defun emit-frame-exit-aarch64 (c homes minimum id phase)
+  (incf *frame-exits*)
   (resize-assigned-frame-aarch64 c homes minimum)
   ;; Count the exit and name the exact tagged extent, even when
   ;; alignment hides a word, before resuming the pinned T1 body.
@@ -497,13 +498,26 @@
 (defun compile-linked-t2 (definition revision observations)
   (let ((core (linked-core definition revision)))
     (when core
-      (multiple-value-bind (cfg regions analysis)
-          (build-analyzed-ssa core definition revision)
-        (let* ((sites (apply-operand-observations cfg observations))
-               (machine (select-machine-function cfg regions analysis :aarch64
-                                                 (and sites :profile))))
-          (attach-assignment (attach-liveness machine) (register-bank :aarch64))
-          (coerce (emit-assigned-aarch64 machine) 'simple-vector))))))
+      (flet ((emit (body site)
+               (multiple-value-bind (cfg regions analysis)
+                   (build-analyzed-ssa body definition revision)
+                 (let* ((sites (apply-operand-observations cfg observations))
+                        (machine (select-machine-function cfg regions analysis :aarch64
+                                                          (and sites :profile))))
+                   (attach-assignment (attach-liveness machine) (register-bank :aarch64))
+                   (let* ((words (+ (core-function-homes body)
+                                    (assignment-spill-count (machine-function-assignment machine))))
+                          (egcl.abi::*a64-stack-rest-site*
+                            (and site (<= (+ words (mod words 2) (* 2 egcl.abi::+stack-rest-limit+))
+                                          egcl.abi::+home-limit+) site)))
+                     (coerce (emit-assigned-aarch64 machine) 'simple-vector))))))
+        ;; An exit shrinks the frame to T1's size. Never publish a body
+        ;; that might leave live pointers into the discarded rest area.
+        (let ((site (core-function-stack-rest-site core)))
+          (or (and site
+                   (let* ((*frame-exits* 0) (code (emit core site)))
+                     (and (zerop *frame-exits*) code)))
+              (emit (if site (linked-core definition revision) core) nil)))))))
 
 #+egcl
 (defun compile-helper-aarch64 (core observations indirect)
