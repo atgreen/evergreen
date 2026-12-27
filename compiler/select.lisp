@@ -12,6 +12,76 @@
 (defun dominant-profile-p (hits samples &optional (minimum +minimum-profile-samples+))
   (and (>= samples minimum) (>= (* 100 hits) (* 95 samples))))
 
+#+egcl
+(defun lower-octet-sum (core)
+  ;; Only the terminal counted reduction can discard its temporaries.
+  ;; Keep the prefix (including LENGTH) and the entire scalar loop.
+  (let* ((ops (core-function-operations core))
+         (suffix (member :aref ops :key #'second))
+         (tail suffix) (id 0) (chunk (gensym)))
+    (labels ((check (ok) (unless ok (return-from lower-octet-sum nil)))
+             (take (op)
+               (let ((row (pop tail))) (check (eq (second row) op)) row))
+             (new (op &rest args) (list* (incf id) op args)))
+      ;; The packed path checks layout, range and accumulator on every chunk.
+      (check suffix)
+      (let* ((n (- (length ops) (length suffix)))
+             (read (take :aref)) (flag (third read))
+             ;; A modifying place can save the delta before reading SUM.
+             (delta (and (eq (second (car tail)) :copy) (take :copy)))
+             (add (take :add)) (copy (take :copy))
+             ;; The packed guard proves that every partial sum fits a
+             ;; fixnum. Keep narrower assertions on the scalar path.
+             (assertion (and (eq (second (car tail)) :symbol) tail))
+             (write (cond (assertion
+                           (let ((test (second assertion)))
+                             (setf tail (integer-assertion-tail assertion))
+                             (check (and tail (eql (fourth test) (third copy))
+                                         (eql (sixth test) +fix-low+)
+                                         (eql (seventh test) +fix-high+))))
+                           (take :copy))
+                          ((eq (second (car tail)) :copy) (take :copy))
+                          (t copy)))
+             (one (take :constant)) (advance (take :add)) (jump (take :jump))
+             (end (take :label)) (ret (take :return))
+             (a (fourth read)) (i (fifth read)) (sum (third write)))
+        (check (>= n 3))
+        (let* ((loop-tail (nthcdr (- n 3) ops)) (head (first loop-tail))
+               (test (third loop-tail)) (limit (fourth test))
+               (live (list a i sum limit)))
+          (check (and (eq (second head) :label) (eq (second (second loop-tail)) :poll)
+                      (eq (second test) :exit-ge) (eql (third test) i)
+                      (eq (fifth test) (third end)) (eq (third jump) (third head))
+                      (eql (fourth add) sum) (eql (fifth add) (third (or delta read)))
+                      (or (not delta) (and (eql (fourth delta) flag)
+                                           (not (member (third delta) live))))
+                      (eql (fourth copy) (third add))
+                      (or (eq copy write) (eql (fourth write) (third copy)))
+                      (eql (fourth one) 1) (eql (third advance) i)
+                      (eql (fourth advance) i) (eql (fifth advance) (third one))
+                      (equal (cdr ret) (list :return sum))
+                      (= (length (remove-duplicates live)) 4)
+                      (or (eq copy write) (not (member (third copy) live)))
+                      (or (not assertion)
+                          (let ((protected (cons (third copy) live)))
+                            (and (not (member (third (first assertion)) protected))
+                                 (not (member (third (second assertion)) protected)))))
+                      (loop for row in (list read add one)
+                            never (member (third row) live))))
+          (dolist (op ops) (setf id (max id (first op))))
+          (let ((body (copy-core-function core)))
+            ;; A guard in the prefix can still resume T1. Keep its frame
+            ;; size and operation IDs. AREF overwrites FLAG before any use.
+            (setf (core-function-operations body)
+                  (append (ldiff ops loop-tail)
+                          (list (new :label chunk) (new :poll)
+                                (new :octet-sum (list flag i sum) a i limit sum)
+                                (new :branch-nil flag (third head))
+                                (new :branch-eq i limit (third end))
+                                (new :jump chunk))
+                          loop-tail))
+            body))))))
+
 (defun inline-frame-words (core)
   ;; Budget the complete T1 frame plus the real return PC and saved FP
   ;; of the next child. An exit may need only a prefix of this space.

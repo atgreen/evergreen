@@ -748,6 +748,66 @@ rotated run of ones; all-zero and all-one words are not encodable."
   (a64-cmp-w-imm c 16 +double-layout+)
   (a64-branch c :ne failure))
 
+(defun a64-octet-sum (c operands load store)
+  ;; X2 and X3 keep the original tagged index and sum until all checks
+  ;; pass. The scalar loop handles tails, other layouts and overflow.
+  (destructuring-bind ((flag out-i out-sum) array i limit sum) operands
+    (let ((slow (gensym)) (bounded (gensym)) (step (gensym)) (save (gensym)))
+      (funcall load 2 i)
+      (funcall load 3 sum)
+      (funcall load 1 limit)
+      (funcall load 0 array)
+      (a64-check-tag c +heap-tag+ slow)
+      (a64-layout c 0 +heap-tag+)
+      (a64-cmp-w-imm c 9 +octet-vector-layout+)
+      (a64-branch c :ne slow)
+      (a64-orr c 9 2 3)
+      (a64-orr c 9 9 1)
+      (a64-tst-imm c 9 +fixnum-mask+)
+      (a64-branch c :ne slow)
+      ;; Unsigned comparisons prove 0 <= i < limit <= length.
+      (a64-ldr c 9 0 (- +word+ +heap-tag+))
+      (a64-cmp c 9 1)
+      (a64-branch c :lo slow)
+      (a64-cmp c 2 1)
+      (a64-branch c :hs slow)
+      (a64-load-tagged c 9 (* 256 255))
+      (a64-adds c 9 3 9)
+      (a64-branch c :vs slow)
+      ;; Round the tagged chunk down to a multiple of 16 octets.
+      (a64-sub c 1 1 2)
+      (a64-cmp-imm c 1 512)
+      (a64-branch c :ls bounded)
+      (a64-movz c 1 512)
+      (mark-label c bounded)
+      (a64-lsr c 1 1 5)
+      (a64-cbz c 1 slow)
+      (a64-lsr c 9 2 1)
+      (a64-add c 0 0 9)
+      (a64-add-imm c 0 0 (- 16 +heap-tag+))
+      (a64-lsl c 9 1 5)
+      (a64-add c 2 2 9)
+      ;; At most 16 pairs per lane, so a halfword holds even 16*510.
+      ;; No interior pointer or vector value crosses a poll.
+      (a64 c #x4f008400)                                 ; MOVI V0.8H,#0
+      (mark-label c step)
+      (a64 c #x3cc10401)                                 ; LDR Q1,[X0],#16
+      (a64 c #x6e206820)                                 ; UADALP V0.8H,V1.16B
+      (a64-add-imm c 1 1 -1)
+      (a64-cbnz c 1 step)
+      (a64 c #x6e703800)                                 ; UADDLV S0,V0.8H
+      (a64 c #x1e260000)                                 ; FMOV W0,S0
+      (a64-add c 0 0 0)
+      (a64-add c 3 3 0)
+      (a64-movz c 0 0)
+      (a64-branch c :al save)
+      (mark-label c slow)
+      (a64-load-nil c 0)
+      (mark-label c save)
+      (funcall store flag 0)
+      (funcall store out-i 2)
+      (funcall store out-sum 3))))
+
 (defun a64-double-chunk (c operands load store map-p)
   ;; The original loop remains the fallback. X2 is always the tagged
   ;; first uncommitted index. D0 holds the last committed sum. No raw
@@ -1858,6 +1918,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                         (list op bad-number transfer (numeric-error-label c (fourth operands))))
                (funcall shuffle :leaf id c #'load-home #'store-home
                         (list op operands bad-list bad-arity bad-number))))
+          (:octet-sum (a64-octet-sum c operands #'load-home #'store-home))
           ((:double-map :double-reduce)
            (assert (not shuffle))
            (a64-double-chunk c operands #'load-home #'store-home (eq op :double-map)))

@@ -363,3 +363,44 @@ the worker call, fiber root and code installation tests also passed.
 
 Full promotion passed on x86-64. On cfarm31 the next failure was the
 x86 instruction check for `LAST-ITEM` in `check_string_layout`.
+
+## Short octet reductions
+
+At `287ed21da35fafcac183b98819adc00c95201596`, both Linux hosts passed
+the saved radix sort and full-width string recovery checks. The next
+failure on cfarm31 was the missing packed sum in T1. The NEON change
+shares the x86 loop recognizer. Both tiers now accumulate up to 256
+bytes between polls and fall back before a possible fixnum overflow.
+A narrower declaration retains all scalar interval checks.
+
+To reproduce the T1 measurement with the ordinary release bundle, use
+the same `bench/octet-sum.lisp` input at both revisions.
+
+```sh
+taskset -c 0 env -i HOME="$PWD" EGCL_AUTO_T2=0 target/release/egcl --no-init < bench/octet-sum.lisp
+```
+
+Each batch sums a hot 4,097-byte vector 1,024 times. The timer in
+the Lisp process excludes compilation, startup and printing. The first
+two batches are warmups. Every batch returned 1,069,729,792 and tier
+1. The table gives wall time in microseconds on CPU 0 of the hosts
+above, with default heap and GC settings.
+
+| Host and build | Warmup | Seven batches | Median |
+|---|---|---|---|
+| cfarm31 before | 68587, 68524 | 68710, 68689, 68691, 68683, 68697, 68712, 68686 | 68691 |
+| cfarm31 NEON | 396, 395 | 395, 395, 395, 395, 394, 394, 431 | 395 |
+| x86-64 before | 235, 213 | 205, 202, 200, 184, 188, 187, 188 | 188 |
+| x86-64 shared recognizer | 197, 174 | 175, 185, 180, 179, 179, 180, 195 | 180 |
+
+The cfarm31 median improved by about 174 times on this specific
+reduction. These are single-process samples on shared machines with
+other tests running during the baseline. No hardware counters were
+collected. The small x86 difference is inconclusive.
+
+Both hosts passed `default-promotion.py --saved` including code checks
+for T1 and T2, nonuniform bytes at 12 lengths, overflow and narrower
+declarations. Double-vector, operand guard and helper OSR checks passed
+on both. Four library cases, three thread tests and heap exhaustion
+recovery passed on cfarm31. Full promotion passed on x86-64. On
+cfarm31 it advanced to the missing binding guard in `EMIT-ONE`.
