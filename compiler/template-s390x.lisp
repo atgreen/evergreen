@@ -1378,7 +1378,31 @@
               (s390-lghi c 2 0)
               (loop for i from arity below homes
                     unless (eql i environment) do (store-home i 2)))))
-      (when *profile-t1* (s390-profile c +profile-entry+ 0))
+      (when *profile-t1*
+        (s390-profile c +profile-entry+ 0)
+        ;; Every 16K calls let the owner exchange a job without walking
+        ;; the stack: checkpoint(exec, counter | 1, definition), as on
+        ;; x86-64. R8 points at the counter and R9 holds its new value.
+        ;; Arguments and the ranged count are already in their homes.
+        (unless (or selected shuffle
+                    (and rest-p
+                         (not (and (consp *profile-t1*)
+                                   (loop for op in operations
+                                         thereis (and (eq (second op) :save-invoke)
+                                                      (member (first op) *profile-t1*)))))))
+          (let ((done (gensym)))
+            (s390-ri c #xa71 9 #x3fff)                    ; TMLL R9,X'3FFF'
+            (s390-branch c 7 done)
+            (s390-lg c 1 +exec-checkpoint+ 13)
+            (s390-rre c #xb902 1 1)                       ; LTGR
+            (s390-branch c 8 done)
+            (s390-lgr c 2 13)
+            (octets c #x41 #x38 #x00 #x01)                ; LA R3,1(R8)
+            (s390-load-constant c 4 definition)
+            (s390-aghi c +s390-sp+ -160)
+            (s390-rr c #x0d +s390-link+ 1)                ; BASR R14,R1
+            (s390-aghi c +s390-sp+ 160)
+            (mark-label c done))))
       (when shuffle (funcall shuffle :entry nil c #'load-home #'store-home))
       (loop for (id op . operands) in operations
             for contract = (core-contract op)

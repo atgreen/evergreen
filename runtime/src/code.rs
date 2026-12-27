@@ -128,6 +128,21 @@ unsafe extern "C" {
 }
 
 /// The shared speculation-miss logger, or 0 on targets without one.
+/// The instruction set of verified code this process can run.
+pub(crate) fn host_target() -> Option<Target> {
+    if cfg!(target_arch = "x86_64") {
+        Some(Target::X64)
+    } else if cfg!(target_arch = "s390x") {
+        Some(Target::LinuxS390x)
+    } else if cfg!(target_arch = "aarch64") {
+        Some(Target::LinuxArm64)
+    } else if cfg!(target_arch = "powerpc64") {
+        Some(Target::LinuxPpc64le)
+    } else {
+        None
+    }
+}
+
 fn shared_miss_stub() -> usize {
     #[cfg(target_arch = "x86_64")]
     {
@@ -2906,18 +2921,7 @@ impl Window {
         offset: usize,
     ) -> Result<usize, LoadError> {
         // Install only text verified for the host instruction set.
-        let host = if cfg!(target_arch = "x86_64") {
-            Some(Target::X64)
-        } else if cfg!(target_arch = "s390x") {
-            Some(Target::LinuxS390x)
-        } else if cfg!(target_arch = "aarch64") {
-            Some(Target::LinuxArm64)
-        } else if cfg!(target_arch = "powerpc64") {
-            Some(Target::LinuxPpc64le)
-        } else {
-            None
-        };
-        if host != Some(obj.target) {
+        if host_target() != Some(obj.target) {
             return Err(LoadError::Format);
         }
         if !obj.metadata.osr_entries.is_empty() && baseline.is_none() {

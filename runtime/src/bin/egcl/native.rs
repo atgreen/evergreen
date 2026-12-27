@@ -1081,7 +1081,8 @@ fn execute(
         if let Some(worker) = app.worker.take() {
             return worker.run(w, &names);
         }
-        if cfg!(all(any(target_os = "linux", windows), target_arch = "x86_64"))
+        if cfg!(any(all(any(target_os = "linux", windows), target_arch = "x86_64"),
+                    all(target_os = "linux", target_arch = "s390x")))
             && app.repl
             && mode.is_none()
             && !full_profile
