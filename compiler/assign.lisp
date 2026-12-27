@@ -1692,7 +1692,18 @@ live ranges are disjoint, so both can share a register.")
       (setf (machine-function-index-ranges machine) (range-analysis-inputs analysis)))
     (attach-assignment (attach-liveness machine t) (register-bank :x64))))
 
+(defun build-observed-s390x-machine (core observations)
+  ;; The ordinary s390x helper build, plus a layout guard at each array
+  ;; read whose samples agree.
+  (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core 1 1)
+    (apply-array-observations cfg observations)
+    (attach-assignment
+     (attach-liveness (select-machine-function cfg regions analysis :s390x nil) t)
+     (register-bank :s390x))))
+
 (defun build-helper-machine (core observations)
+  (when (and (eq :s390x egcl.abi::*machine-target*) observations (plusp (length observations)))
+    (return-from build-helper-machine (build-observed-s390x-machine core observations)))
   (unless (eq :x64 egcl.abi::*machine-target*)
     (return-from build-helper-machine (build-assigned-machine core 1 1 :guard-fixnums :helper)))
   (multiple-value-bind (cfg regions) (build-loop-ssa core 1 1)

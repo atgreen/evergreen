@@ -143,7 +143,7 @@ use egcl_runtime::code::{HelperRetry, LiveRequest, LiveWorker};
 
 enum Request {
     Osr(LiveRequest),
-    HelperOsr(Vec<u8>, u32),
+    HelperOsr(Vec<u8>, u32, Vec<usize>),
     Linked(u32, u32, Vec<usize>),
     Helper(Vec<u8>, Vec<usize>, Vec<usize>, Vec<LiveCallee>),
 }
@@ -252,13 +252,17 @@ impl Worker {
                 _ => None,
             };
             let result = match request {
-                Request::HelperOsr(bytes, definition) => helper_osr
+                Request::HelperOsr(bytes, definition, samples) => helper_osr
                     .ok_or_else(|| "missing helper OSR compiler".to_owned())
                     .and_then(|slot| {
                         let data = core_vector(w, bytes)?;
-                        // SAFETY: the worker owns the copied Core vector and
-                        // the trusted compiler roots its argument on entry.
-                        let result = unsafe { w.invoke_allocating(slot, &[data, (definition as usize) << 1]) }
+                        let mut args = vec![data, (definition as usize) << 1];
+                        if !samples.is_empty() {
+                            args.push(profile_vector(w, &samples)?);
+                        }
+                        // SAFETY: the worker owns the copied vectors and the
+                        // trusted compiler roots its arguments on entry.
+                        let result = unsafe { w.invoke_allocating(slot, &args) }
                             .map_err(|code| format!("helper OSR failed (transfer {code})"))?;
                         copy_object(w, &result, "helper OSR")
                     }),
@@ -649,13 +653,24 @@ impl LiveWorker for AutomaticHelpers {
         })
     }
 
-    fn check_helper_loop(&mut self, request: LiveRequest, core: &[u8], calls: u32) -> Option<Vec<u8>> {
-        self.loop_job(request, calls, || Request::HelperOsr(core.to_vec(), 1))
+    fn check_helper_loop(
+        &mut self,
+        request: LiveRequest,
+        core: &[u8],
+        calls: u32,
+        samples: &dyn Fn() -> Vec<usize>,
+    ) -> Option<Vec<u8>> {
+        self.loop_job(request, calls, || {
+            // Only the s390x OSR compiler uses operand samples. An x86-64
+            // body reached by OSR carries no speculative guards.
+            let samples = if cfg!(target_arch = "s390x") { samples() } else { Vec::new() };
+            Request::HelperOsr(core.to_vec(), 1, samples)
+        })
     }
 
     fn check_loop(&mut self, request: LiveRequest, _: &str, calls: u32) -> Option<Vec<u8>> {
         let core = self.script.get(&request.definition)?.clone();
-        self.loop_job(request, calls, || Request::HelperOsr(core.to_vec(), request.definition))
+        self.loop_job(request, calls, || Request::HelperOsr(core.to_vec(), request.definition, Vec::new()))
     }
 
     fn check_helper(

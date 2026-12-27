@@ -374,6 +374,13 @@
   ;; Files can be loaded by a worker-enabled session even when built
   ;; without one. In a live session only the worker consumes samples.
   (let ((ops (core-function-operations core)))
+    ;; s390x T2 specializes array reads by layout and nothing else yet.
+    ;; Sample the reads of bodies with a loop. Other bodies count entries.
+    (when (eq egcl.abi::*machine-target* :s390x)
+      (let ((sites (and (or filep *sample-helper-operands*)
+                        (find :jump ops :key #'second)
+                        (loop for op in ops when (eq (second op) :aref) collect (first op)))))
+        (when sites (return-from helper-profile-mode sites))))
     ;; Select a single binding or operand profile for short helpers.
     (when (and name (eq egcl.abi::*machine-target* :x64)
                (or filep *sample-helper-operands*) (<= (length ops) 16)

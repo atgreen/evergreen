@@ -1021,7 +1021,10 @@ impl Arena {
         // SAFETY: the sole owner is stopped at the mapped checkpoint.
         // Short calls can accumulate many backedges across invocations.
         let calls = unsafe { (*body.counter?.as_ptr()).heat };
-        let bytes = worker.check_helper_loop(request, &input.bytes, calls)?;
+        let local = u32::try_from(id + 1).ok()?;
+        let bytes = worker.check_helper_loop(request, &input.bytes, calls, &|| {
+            self.code.operand_rows(local, meta.revision, Some(&body.version))
+        })?;
         let mut obj = crate::object::verify(&bytes).ok()?;
         let m = &obj.metadata;
         if Some(obj.target) != super::host_target()

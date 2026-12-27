@@ -23,6 +23,11 @@
 
 (dolist (case *cases*)
   (destructuring-bind (name arg expected) case
-    (when (string= (egcl-ext:getenv "TIERS_WARM") "1") (warm name arg))
+    ;; The first call runs T1 with promotion's own costs: sampling, loop
+    ;; checkpoints and the wait for the compiler.
+    (let ((first (timed name arg expected)))
+      (when (string= (egcl-ext:getenv "TIERS_WARM") "1")
+        (format t "~(~A~)-first,0,~,1F~%" name first)
+        (warm name arg)))
     (let ((samples (sort (loop repeat 5 collect (timed name arg expected)) #'<)))
       (format t "~(~A~),~D,~,1F~%" name (or (egcl-ext:function-tier name) 0) (nth 2 samples)))))
