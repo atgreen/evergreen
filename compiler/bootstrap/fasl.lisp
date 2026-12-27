@@ -710,9 +710,7 @@
         (when arm64
           (return-from compile-helper-t2
             (unless generic
-              (coerce (funcall 'emit-assigned-aarch64
-                               (build-assigned-machine original 1 1))
-                      'simple-vector))))
+              (funcall 'compile-helper-aarch64 original observations))))
         (let* ((*prefer-ties* (eq egcl.abi::*machine-target* :x64))
                (guess (symbol-value '*speculate-unsampled*))
                ;; Profile rows name sites of the original Core. A lowered or

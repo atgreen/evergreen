@@ -153,7 +153,7 @@
   (restore-tagged-homes-aarch64 c core recipe load store)
   (emit-frame-exit-aarch64 c (core-function-homes core) (core-function-minimum core) id phase))
 
-(defun encode-guarded-operation-aarch64 (machine op c load store inline-encoder exits)
+(defun encode-guarded-operation-aarch64 (machine op c load store inline-encoder exits helper)
   (let* ((plan (machine-function-assignment machine))
          (core (cfg-core (machine-function-cfg machine)))
          (key (resume-state-key (instruction-before (machine-op-source op))))
@@ -213,6 +213,15 @@
               (t
                (restore-tagged-homes-aarch64 c core recipe load store)
                (when (gethash id exits) (egcl.abi::mark-label c (gethash id exits)))
+               ;; After restoring the canonical homes, report the failed
+               ;; assumption to the helper arena. INSTALL is noncollecting
+               ;; and uses the PC to identify this version of the body.
+               (when helper
+                 (egcl.abi::a64-mov c 0 egcl.abi::+a64-exec+)
+                 (egcl.abi::a64-movz c 1 egcl.abi::+install-helper-miss+)
+                 (egcl.abi::a64 c #x10000002) ; ADR X2, .
+                 (egcl.abi::a64-load-constant c 3 id)
+                 (egcl.abi::a64-call-helper c egcl.abi::+exec-install-code+))
                (emit-frame-exit-aarch64 c (core-function-homes core) (core-function-minimum core)
                                         id :before))))
       (egcl.abi::mark-label c commit)
@@ -307,7 +316,7 @@
                                              egcl.abi::+heap-tag+))))))
         (when dst (encode-assigned-move-aarch64 c homes load store dst '(:reg 0)))))))
 
-(defun emit-assigned-aarch64 (machine &key force-exit inline-encoder osr-entries)
+(defun emit-assigned-aarch64 (machine &key force-exit inline-encoder osr-entries helper)
   (assert (eq :aarch64 (machine-function-target machine)))
   (assert (<= (count-if #'identity (list force-exit inline-encoder)) 1))
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
@@ -336,7 +345,7 @@
       (error "Pre-commit exit needs selected arithmetic"))
     (flet ((encode (op c load store)
              (if (guarded-operation-p op)
-                 (encode-guarded-operation-aarch64 machine op c load store inline-encoder exits)
+                 (encode-guarded-operation-aarch64 machine op c load store inline-encoder exits helper)
                  (encode-assigned-operation-aarch64 machine op c load store)))
            (shuffle (phase id c load store &optional bad-number)
              (flet ((moves (pairs)
@@ -481,3 +490,16 @@
                                                  (and sites :profile))))
           (attach-assignment (attach-liveness machine) (register-bank :aarch64))
           (coerce (emit-assigned-aarch64 machine) 'simple-vector))))))
+
+#+egcl
+(defun compile-helper-aarch64 (core observations)
+  ;; Helper rows have six fields, unlike linked profiles. Do not infer
+  ;; fixnums at unobserved sites or retry a previously failed guess.
+  (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core 1 1)
+    (let* ((*speculate-unsampled* nil)
+           (sites (apply-operand-observations cfg observations (constantly nil)))
+           (machine (select-machine-function cfg regions analysis :aarch64
+                                             (and sites :profile))))
+      (declare (special *speculate-unsampled*))
+      (attach-assignment (attach-liveness machine) (register-bank :aarch64))
+      (coerce (emit-assigned-aarch64 machine :helper t) 'simple-vector))))

@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-"""Check the plain Linux x86-64 bundle with selective saved library promotion."""
+"""Check the plain Linux bundle with selective saved library promotion."""
 from pathlib import Path
+import argparse
 import mmap
 import re
 import select
@@ -10,6 +11,10 @@ import subprocess
 import tempfile
 import time
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--arithmetic", action="store_true",
+                    help="run the portable entry, worker restart and arithmetic retry checks")
+options = parser.parse_args()
 binary = Path(__file__).resolve().parents[2] / "target/release/egcl"
 
 
@@ -2173,13 +2178,19 @@ def check(work, disabled, dump=None):
                             "(dotimes (i (length v) s) (incf s (svref v i)))))") == "LIVE-SUM"
                 assert call("(dotimes (i 20000) (live-sum #(1 2 3)))") == "NIL"
                 promoted("live-sum")
-                for _ in range(8):
+                for _ in range(7):
                     assert call("(live-sum #(1 2.5 3))") == "6.5"
+                assert call("(egcl-ext:function-tier 'live-sum)") == "2"
+                assert call("(live-sum #(1 2.5 3))") == "6.5"
                 assert call("(egcl-ext:function-tier 'live-sum)") == "1"
                 assert call("(dotimes (i 20000) (live-sum #(1 2.5 3)))") == "NIL"
                 promoted("live-sum")
                 assert call("(dotimes (i 32) (live-sum #(1 2.5 3)))") == "NIL"
                 assert call("(egcl-ext:function-tier 'live-sum)") == "2"
+                if options.arithmetic:
+                    out, err = proc.communicate(timeout=15)
+                    assert (proc.returncode, out, err) == (0, "", ""), (out, err)
+                    return
                 # A copied predicate guards the same integer under both
                 # its local parameter name and its outer name.
                 assert call("(defun bounded (x) (flet ((step-up (y) "
@@ -2383,7 +2394,11 @@ with tempfile.TemporaryDirectory() as directory:
                                     "(dotimes (i n s) (incf (svref visits 0)) (incf s (aref v i)))))\n")
     for disabled in (False, True):
         check(work, disabled)
-        check(work, disabled, work / ("disabled.dump" if disabled else "automatic.dump"))
+        if not options.arithmetic:
+            check(work, disabled, work / ("disabled.dump" if disabled else "automatic.dump"))
+    if options.arithmetic:
+        print("Worker restart, arithmetic retirement after eight misses and retry passed.")
+        raise SystemExit(0)
     # Worker creation can fail. Keep calling T1 without losing state.
     failed = subprocess.run([binary], cwd=work, text=True, capture_output=True,
                             env=dict(HOME=directory, PATH="/nonexistent", EGCL_WORKER_START="invalid"),
