@@ -1794,6 +1794,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
 (defvar *a64-named* nil)
 
 (defvar *a64-buffers* nil)
+(defvar *a64-writer* nil)
 
 (defun a64-guard-binding (c slot expected miss)
   ;; The owner expands the five NOPs and both root loads into
@@ -2402,6 +2403,8 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                        (when hit (mark-label c hit)))
                      (let ((hit (cond ((eql id (first *a64-named*))
                                        (a64-inline-named c (second *a64-named*) (third *a64-named*)))
+                                      ((and *a64-writer* (eq op :call) (= (length inputs) 2)
+                                            (funcall *a64-writer* c id slot)))
                                       ((assoc id *a64-buffers*)
                                        (a64-inline-buffer c (cdr (assoc id *a64-buffers*))))
                                       ((and (eq op :call) (eql slot *resident-read-slot*)
