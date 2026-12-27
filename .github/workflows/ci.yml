@@ -182,8 +182,11 @@ jobs:
           compiler/bootstrap/build-cold.sh --bundle
           tests/threads/run.sh tests/threads/code-install.lisp
 
-      - name: Check AArch64 string store and argument count conditions
-        run: tests/library/run.sh tests/library/base-strings.lisp tests/library/arity-errors.lisp
+      - name: Check AArch64 library behavior and condition handling
+        run: python3 tests/expected-failures.py tests/known-failures/aarch64.txt -- tests/library/run.sh
+
+      - name: Recover from AArch64 heap exhaustion
+        run: python3 tests/asdf/heap-limit.py
 
       - name: Exercise native AArch64 assigned code and moving runtime
         run: tests/targets/run.sh --arm-direct

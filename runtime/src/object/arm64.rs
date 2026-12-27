@@ -611,7 +611,8 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 symbol_calls.push((value, pos + 4));
                 Destination::Local(value)
             }
-            // poll(exec, fp, pc) receives the exact mapped return address.
+            // poll and runtime_error receive the exact mapped return
+            // address. Both can enter nested Lisp and trigger collection.
             // Assigned T2 saves register roots after the CBZ and reloads
             // the helper directly before the arguments.
             3 if adr(insn, 2)
@@ -619,6 +620,7 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 && at >= 4
                 && code[at - 2..at] == POLL_ARGS
                 && (code[at - 3] == ldr(16, 28, EXEC_POLL)
+                    || code[at - 3] == ldr(16, 28, EXEC_RUNTIME_ERROR)
                     || (code[at - 4] == ldr(16, 28, EXEC_POLL) && poll_skip(code[at - 3])))
                 && code.get(at + 1) == Some(&BLR_X16)
                 && code.get(at + 2) == Some(&0xb5000000) =>

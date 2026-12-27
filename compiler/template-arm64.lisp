@@ -248,6 +248,31 @@ rotated run of ones; all-zero and all-one words are not encodable."
   (a64-ldr c 16 +a64-exec+ offset)
   (a64 c #xd63f0200))
 
+(defun a64-pending-conversion (c transfer)
+  ;; Turn runtime error codes into Lisp conditions while this frame's
+  ;; handlers are still active. DELIVER and unwind tokens pass through.
+  (let ((skip (gensym)) (return (gensym)))
+    (a64-ldr c 3 +a64-exec+ +exec-pending+)
+    (a64-cbz c 3 skip)
+    (a64-cmp-imm c 3 9)
+    (a64-branch c :hi skip)
+    (a64-cmp-imm c 3 6)
+    (a64-branch c :eq skip)
+    (a64-add-imm c 3 3 16)
+    (a64-lsl c 3 3 1)                                ; tagged 16 + code
+    (a64-ldr c 4 +a64-exec+ +exec-nil+)
+    ;; A nested handler can collect. Publish the return PC and all homes
+    ;; with the same map as a poll before calling runtime_error.
+    (a64-ldr c 16 +a64-exec+ +exec-runtime-error+)
+    (a64-mov c 0 +a64-exec+)
+    (a64-mov c 1 +a64-fp+)
+    (a64-reference c 3 return #x10000002)
+    (a64 c #xd63f0200)
+    (mark-label c return)
+    (push (logior #x80000000 (pc c)) (body-code-calls c))
+    (a64-cbnz c 0 transfer)
+    (mark-label c skip)))
+
 (defun a64-count-deopt (c)
   ;; LDR X16; ADD X16,X16,#1; STR X16 on the execution's exit count.
   (a64-ldr c 16 +a64-exec+ +exec-deopts+)
@@ -2106,6 +2131,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
       ;; state and packet before it returns a landing number.
       (when (or landings (find :bind-special operations :key #'second)
                 (find :bind-progv operations :key #'second))
+        (a64-pending-conversion c transfer)
         (control +ctrl-unwind+)
         (loop for target in (reverse landings) for i from 1
               do (a64-cmp-imm c 0 i)
