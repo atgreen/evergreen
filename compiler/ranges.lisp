@@ -153,6 +153,7 @@
          (when (bounded-shift-proof value count)
            (cons (ash (car value) (if (minusp (car value)) (cdr count) (car count)))
                  (ash (cdr value) (if (minusp (cdr value)) (car count) (cdr count)))))))
+      (:literal-test (cons 0 2))
       (:fixnum-divide
        ;; The divisor is at least one, so no quotient grows.
        (let* ((value (if (integer-fact-p (first inputs)) (first inputs) (fix-range)))

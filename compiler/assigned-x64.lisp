@@ -1338,11 +1338,13 @@ before that constant, which then reloads the literal itself.")
            (input 1 (second inputs))
            (egcl.abi::emit-fixnum-divide c (fourth args))
            (finish 0))
-          (:bit-measure
+          ((:bit-measure :literal-test)
            (let* ((home (x64-assigned-register src)) (a (if (member home '(nil 11)) 2 home)))
              (unless (eql a home) (emit #x52) (input 2 src)) ; push rdx
-             (egcl.abi::emit-bit-measure c (third args) a
-                                         (eq :nonnegative (assigned-leaf-interval-proof leaf)))
+             (if (eq op :literal-test)
+                 (egcl.abi::emit-literal-test c (third args) a)
+                 (egcl.abi::emit-bit-measure c (third args) a
+                                             (eq :nonnegative (assigned-leaf-interval-proof leaf))))
              (unless (eql a home) (emit #x5a))               ; pop rdx
              (finish 0)))
           (:divide-immediate

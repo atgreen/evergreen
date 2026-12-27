@@ -3180,6 +3180,91 @@ false.")
                     (t (octets-4 c (if (> dst 7) #x4c #x48) #x8d ; lea dst,[rax+rax]
                                  (+ 4 (* 8 (mod dst 8))) 0)))))))))
 
+;;; Compare a value with a short Latin-1 literal, given as octets.
+(defconstant +inline-literal-limit+ 16)
+(defconstant +inline-wide-limit+ 8)
+
+(defun emit-literal-test (c octets src)
+  ;; Leave tagged 1 in RAX when SRC is a simple string with these
+  ;; characters, 0 when it is one with others, and 2 when the library
+  ;; must decide. Write only RAX, RCX, R11 and the flags.
+  (assert (and (not (member src '(0 1 11))) (<= (length octets) +inline-literal-limit+)))
+  (let ((length (length octets)) (wide (fresh-label)) (equal (fresh-label))
+        (differ (fresh-label)) (undecided (fresh-label)) (done (fresh-label)))
+    (labels ((branch (cc label)
+               (if cc (octets-2 c #x0f cc) (octets c #xe9))
+               (reference c 0 label))
+             (memory (rex opcode offset)
+               ;; OPCODE rcx or eax or /7, [src - heap-tag + offset]
+               (let ((rex (+ rex (if (> src 7) 1 0))))
+                 (unless (= rex #x40) (octets c rex)))
+               (dolist (byte opcode) (octets c byte))
+               (setf (aref (body-code-bytes c) (1- (pc c)))
+                     (+ #x40 (car (last opcode)) (mod src 8)))
+               (when (= (mod src 8) 4) (octets c #x24))
+               (octets c (ldb (byte 8 0) (- offset +heap-tag+))))
+             (value (bytes start width)
+               (loop for i below width sum (ash (nth (+ start i) bytes) (* 8 i))))
+             (compare (bytes)
+               ;; Cover the payload with loads of one width. The last may
+               ;; overlap the one before it. XOR leaves zero for a match.
+               (let* ((size (length bytes))
+                      (width (find size '(8 4 2 1) :test #'>=))
+                      (starts (when width
+                                (append (loop for i from 0 below (- size width) by width collect i)
+                                        (list (- size width)))))
+                      (first t))
+                 (dolist (start starts)
+                   (let ((bits (value bytes start width)) (offset (+ 16 start)))
+                     (ecase width                             ; load into rcx
+                       (8 (memory #x48 '(#x8b 8) offset))
+                       (4 (memory #x40 '(#x8b 8) offset))
+                       (2 (memory #x40 '(#x0f #xb7 8) offset))
+                       (1 (memory #x40 '(#x0f #xb6 8) offset)))
+                     (cond ((= width 8)
+                            (octets-2 c #x49 #xbb)            ; movabs r11
+                            (little c (ldb (byte 32 0) bits) 4) (little c (ash bits -32) 4)
+                            (octets-3 c #x4c #x31 #xd9))      ; xor rcx,r11
+                           (t (octets-2 c #x81 #xf1) (little c bits 4)))) ; xor ecx,imm32
+                   (if first
+                       (octets-3 c #x48 #x89 #xc8)            ; mov rax,rcx
+                       (octets-3 c #x48 #x09 #xc8))           ; or rax,rcx
+                   (setf first nil))
+                 (when starts
+                   (octets-3 c #x48 #x85 #xc0)                ; test rax,rax
+                   (branch #x85 differ)))))
+      ;; Any simple string of another length differs.
+      (octets c (if (> src 7) #x45 #x44) #x8d (+ #x58 (mod src 8))) ; lea r11d,[src-tag]
+      (when (= (mod src 8) 4) (octets c #x24))
+      (octets c (- 256 +heap-tag+) #x41 #xf6 #xc3 +tag-mask+)       ; test r11b,mask
+      (branch #x85 undecided)
+      (memory #x40 '(#x8b 0) 0)                               ; mov eax,[layout]
+      (octets c #x8d #x48 (ldb (byte 8 0) (- +string-layout+))) ; lea ecx,[rax-layout]
+      (octets-3 c #x83 #xf9 (- +bmp-string-layout+ +string-layout+))
+      (branch #x87 undecided)
+      (memory #x48 '(#x83 #x38) 8) (octets c (* 2 length))    ; cmp qword [length],2n
+      (branch #x85 differ)
+      (when (plusp length)
+        (octets-3 c #x83 #xf8 +latin1-string-layout+)
+        (branch #x85 wide)
+        (compare octets)
+        (branch nil equal)
+        (mark-label c wide)
+        (octets-3 c #x83 #xf8 +string-layout+)
+        (branch #x85 undecided)
+        (if (<= length +inline-wide-limit+)
+            (compare (loop for octet in octets append (list octet 0 0 0)))
+            (branch nil undecided)))
+      (mark-label c equal)
+      (octets c #xb8) (little c 2 4)
+      (branch nil done)
+      (mark-label c differ)
+      (octets-2 c #x31 #xc0)
+      (branch nil done)
+      (mark-label c undecided)
+      (octets c #xb8) (little c 4 4)
+      (mark-label c done))))
+
 ;;; Fixnum division by a positive fixnum in a register. Dividing two
 ;;; tagged words gives an untagged quotient and a tagged remainder. A
 ;;; positive divisor cannot overflow the machine quotient.
@@ -4004,6 +4089,11 @@ false.")
                (load-home 0 value)
                (load-home 1 count)
                (emit-try-ash c)
+               (store-home dst 0)))
+            (:literal-test
+             (destructuring-bind (dst value octets) operands
+               (load-home 2 value)
+               (emit-literal-test c octets 2)
                (store-home dst 0)))
             (:fixnum-divide
              (destructuring-bind (dst value divisor kind) operands

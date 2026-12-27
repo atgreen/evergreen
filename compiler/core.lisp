@@ -37,6 +37,9 @@
       ;; The immediate is (kind divisor) or :LOGCOUNT or :INTEGER-LENGTH.
       ;; The source is a proven fixnum.
       (define '(:divide-immediate :bit-measure) '(:dst :src :imm) :pure :one :support :general)
+      ;; Any value and the octets of a Latin-1 literal. This reads mutable
+      ;; storage, so it is not pure.
+      (define '(:literal-test) '(:dst :src :imm) :checked :one :support :general)
       ;; A fixnum dividend and a positive fixnum divisor.
       (define '(:fixnum-divide) '(:dst :src :src :imm) :pure :one :support :general)
       (define '(:cons) '(:dst :src :src) :allocate :one :safepoint :poll)

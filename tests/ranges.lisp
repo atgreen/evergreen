@@ -537,6 +537,8 @@
   (assert (equal '(0 . 9) (range :integer-length -257 255)))
   (assert (equal '(0 . 62) (range :logcount nil nil))))
 
+(assert (equal '(0 . 2) (instruction-range (make-instruction :op :literal-test :immediate '(65)) '(nil) nil)))
+
 (flet ((range (kind value divisor)
          (instruction-range (make-instruction :op :fixnum-divide :immediate kind) (list value divisor) nil)))
   (assert (equal '(0 . 100) (range :truncate '(5 . 100) '(1 . 9))))
