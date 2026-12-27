@@ -11,3 +11,5 @@
 (with-output-to-string (s) (write-string "abc" s) (format s "~A~10Tx" "de"))
 (with-output-to-string (s) (dotimes (i 1024) (princ #\a s)) (format s "~A~1028T!" #\b))
 (let ((*print-pretty* t) (*print-right-margin* 10) (*print-miser-width* nil)) (with-output-to-string (s) (write-string "prefix" s) (princ '(1 2 3) s)))
+(let ((*print-pretty* t) (*print-right-margin* 10) (*print-miser-width* nil)) (with-output-to-string (s) (write-string "prefix" s) (format s "~A" '(1 2 3))))
+(let ((*print-pretty* t) (*print-right-margin* 10) (*print-miser-width* nil)) (with-output-to-string (s) (write-string "pre" s) (format s "fix~S!" '(1 2 3))))

@@ -692,8 +692,8 @@
 ;;; Only a pretty printer rendering into a string needs the starting
 ;;; column. Computing it for every ordinary ~A would rescan the entire
 ;;; current line on each PRINC. Padded output uses a separate buffer.
-(defun %pp-dispatch-into (out object escape column-source)
-  (let ((function (and *print-pretty* (%pp-dispatch-function object))))
+(defun %pp-dispatch-into (out object escape column-source &optional dispatch)
+  (let ((function (or dispatch (and *print-pretty* (%pp-dispatch-function object)))))
     (when function
       ;; ~A prints as PRINC does: no escapes, and not readably.
       (let ((*print-escape* escape) (*print-readably* (and escape *print-readably*)))

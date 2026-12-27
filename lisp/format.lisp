@@ -715,9 +715,20 @@
           (error 'stream-error :stream destination))
         (%mid-line destination))))
 
+(declaim (special *print-pretty* *%fmt-origin*))
 (defun %format-one (destination value op prefix suffix)
   ;; Resolve the destination before printing, as in %RENDER-PLAN.
+  ;; A constant control string can still select a dynamic pretty
+  ;; printer. Lay it out after both the destination and literal prefix.
   (%check-format-destination destination)
+  (when (and (member op '(:a :s)) *print-pretty*)
+    (let ((function (%pp-dispatch-function value)))
+      (when function
+        (let* ((out (%fmt-buffer)) (*%fmt-origin* (cons out destination)))
+          (when prefix (%fmt-write out prefix))
+          (%pp-dispatch-into out value (eq op :s) out function)
+          (when suffix (%fmt-write out suffix))
+          (return-from %format-one (%send destination (coerce out 'simple-string)))))))
   (let ((text (%plan-text op value nil)))
     (unless (or prefix suffix) (return-from %format-one (%send destination text)))
     (let* ((start (if prefix (length prefix) 0))
@@ -746,8 +757,7 @@
   ;; A single conversion already supplies fresh text. Resolve the
   ;; destination before printing, as in the multi-operation renderer.
   (if (and args plan (null (cdr plan)) (member (car plan) '(:d :f :a :s)))
-      (progn (%check-format-destination destination)
-             (%send destination (%plan-text (car plan) (car args) nil)))
+      (%format-one destination (car args) (car plan) nil nil)
       (%render-plan destination plan args nil)))
 
 (defun %format (destination control &rest args)
