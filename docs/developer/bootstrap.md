@@ -224,8 +224,10 @@ minutes.
 
 The cross-compiler program and its output do not depend on the
 machine that runs them. Its input is a complete program file and the
-expanded unit. You can also run the program under SBCL on x86-64 and
-return its output as the host's standard output. Either way the program
+expanded unit. `tests/targets/s390x-remote.sh` uses that: it copies the
+working tree to an s390x machine over ssh, runs only the cross-compiler
+step under SBCL on x86-64, and replays its output in the native build.
+That takes about 90 seconds. Either way the program
 names the s390x target before it reads the unit, so `#+x86-64` and
 `#+big-endian` branches in the library select the s390x code.
 

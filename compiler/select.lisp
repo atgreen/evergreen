@@ -138,6 +138,17 @@ a first attempt. A failed guess is logged, and the retry guesses nowhere.")
                        (list (list 0 egcl.abi::+single-tag+) (list egcl.abi::+single-tag+ 0)))))))))
       sites)))
 
+(defun apply-array-observations (cfg observations)
+  ;; Hint only array reads, for a target that specializes nothing else. A
+  ;; guard miss resumes T1 before the access.
+  (let ((*speculate-unsampled* nil))
+    (declare (special *speculate-unsampled*))
+    (apply-operand-observations cfg observations (constantly t)))
+  (dolist (block (cfg-blocks cfg))
+    (dolist (inst (bb-instructions block))
+      (unless (eq (instruction-op inst) :aref)
+        (setf (instruction-tag-hint inst) nil (instruction-layout-hint inst) nil)))))
+
 (defstruct machine-op source opcode inputs outputs immediate tie clobbers (fixnum-mask 0)
   no-overflow interval-proof in-bounds)
 (defstruct machine-function cfg target regions blocks sites single-runs liveness assignment entry-checks

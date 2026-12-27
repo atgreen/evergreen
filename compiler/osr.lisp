@@ -51,9 +51,11 @@
   (egcl.abi::octets c #xe9)
   (egcl.abi::reference c 0 (osr-edge-label edge)))
 
-(defun build-osr-machine (core definition revision target bank)
+(defun build-osr-machine (core definition revision target bank &optional observations)
   (multiple-value-bind (cfg regions) (build-loop-ssa core definition revision)
     (unless regions (error "OSR requires a natural loop in the selected entry"))
+    ;; Only s390x sends samples. Their guards resume T1 like any other.
+    (when observations (apply-array-observations cfg observations))
     (let* ((headers (mapcar #'natural-loop-header regions))
            (analysis (analyze-ranges cfg :unknown-entries headers))
            (machine (select-machine-function cfg regions analysis target t)))
@@ -79,7 +81,7 @@
         collect (osr-entry-edge machine region)))
 
 #+egcl
-(defun compile-helper-osr (bytes definition)
+(defun compile-helper-osr (bytes definition &optional observations)
   ;; The caller is already running. Preserve the exact packed home
   ;; assignment, with no entry-only guards or alternate lowerings.
   ;; Live OSR targets exist for x86-64 and s390x; elsewhere decline.
@@ -89,7 +91,7 @@
       (let* ((target egcl.abi::*machine-target*)
              (input (decode-helper-input (session-world (resident-session)) bytes))
              (core (unpack-fasl-body 'helper (vector nil (car input))))
-             (machine (build-osr-machine core definition 1 target (register-bank target))))
+             (machine (build-osr-machine core definition 1 target (register-bank target) observations)))
         (coerce (if (eq target :s390x)
                     (funcall 'emit-osr-target-s390x machine (osr-edges machine))
                     (emit-osr-target machine (osr-edges machine)))

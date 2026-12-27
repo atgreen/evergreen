@@ -28,7 +28,15 @@ pub trait LiveWorker {
     fn check_loop(&mut self, request: LiveRequest, name: &str, _calls: u32) -> Option<Vec<u8>> {
         self.check(request, name)
     }
-    fn check_helper_loop(&mut self, _request: LiveRequest, _core: &[u8], _calls: u32) -> Option<Vec<u8>> {
+    /// SAMPLES reads the operand profile of the running body, once, when
+    /// the worker takes the job.
+    fn check_helper_loop(
+        &mut self,
+        _request: LiveRequest,
+        _core: &[u8],
+        _calls: u32,
+        _samples: &dyn Fn() -> Vec<usize>,
+    ) -> Option<Vec<u8>> {
         None
     }
     fn check_helper(

@@ -16,6 +16,11 @@
 - `DISASSEMBLE` lists s390x code with the same annotations as on x86-64.
 - s390x Linux builds `egcl` natively with `make` when SBCL is installed
   or `EGCL_HOST_LISP` names another bootstrap Lisp.
+- Loops on s390x run two to four times faster. They called the runtime
+  on every iteration, in T1 and in T2.
+- Hot REPL, FASL and library code moves to T2 automatically on s390x,
+  including a loop that is already running. T2 specializes array reads
+  on the array type it has seen.
 
 ### ppc64le Linux
 

@@ -1318,6 +1318,8 @@
         (bad-arity (gensym)) (transfer (gensym)) (bad-number (gensym))
         (bad-call (gensym)) (unbound-call (gensym)) (symbol-calls nil)
         (bad-list (gensym)) (exhausted (gensym)) (landings nil)
+        ;; (LOOP-LABEL . PAST-CHECKPOINT) for each live OSR header.
+        (fast-headers nil)
         (seen (make-hash-table))
         (args (vector +s390x-args-0+ +s390x-args-1+ +s390x-args-2+
                       +s390x-args-3+ +s390x-args-4+ +s390x-args-5+)))
@@ -1370,11 +1372,18 @@
                  (s390-callable-dispatch c transfer cleanup)))
              (result-tail (sources)
                (s390-result-tail c sources #'prepare #'load-home))
-             (poll (disabled id)
+             (poll (disabled id &optional requested-only)
                ;; poll(exec, fp, pc) with the exact return address. The
                ;; map covers the homes, which are the only roots here.
+               ;; The callback can stay armed for inline allocation, so a
+               ;; loop tests only the request flag. Testing the callback
+               ;; there would call the runtime on every iteration.
                (let ((return (gensym)))
-                 (s390-sil c #xe558 +exec-poll+ 13 0)     ; CGHSI
+                 (if requested-only
+                     (octets c #x95 0                     ; CLI requested,0
+                             (logior #xd0 (ldb (byte 4 8) +exec-poll-requested+))
+                             (ldb (byte 8 0) +exec-poll-requested+))
+                     (s390-sil c #xe558 +exec-poll+ 13 0)) ; CGHSI
                  (s390-branch c 8 disabled)
                  ;; Assigned T2 publishes register roots only on this slow
                  ;; edge. R1 is allocatable on s390x, so save before the
@@ -1450,6 +1459,11 @@
         (check-type id (unsigned-byte 32))
         (assert (not (gethash id seen)))
         (setf (gethash id seen) t)
+        ;; Enter a loop past its checkpoint. Jump before the Before PC,
+        ;; which the header and its OSR source share.
+        (when (and (eq op :osr-header) (third operands))
+          (push (cons (first operands) (third operands)) fast-headers)
+          (s390-branch c 15 (third operands)))
         (resume id 0)
         (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
         (case (cond (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
@@ -1474,7 +1488,13 @@
           (:jump
            (destructuring-bind (name) operands
              (when (and *profile-t1* (gethash name (body-code-labels c)))
-               (s390-profile c +profile-backedge+ id))
+               (s390-profile c +profile-backedge+ id)
+               ;; R9 holds the updated heat. All but one trip in 16K
+               ;; bypass the mapped checkpoint and its Rust callback.
+               (let ((fast (cdr (assoc name fast-headers))))
+                 (when fast
+                   (s390-ri c #xa71 9 #x3fff)             ; TMLL R9,X'3FFF'
+                   (s390-branch c 7 fast))))
              (s390-branch c 15 name)))
           (:constant
            (destructuring-bind (dst number) operands
@@ -1525,11 +1545,12 @@
              (s390-rr c #x07 15 2)                        ; BR R2
              (mark-label c done)
              (when (eq op :osr-header)
-               (s390-ril c #xc01 8 (second operands)))))  ; LGFI R8,depth
+               (s390-ril c #xc01 8 (second operands))     ; LGFI R8,depth
+               (when (third operands) (mark-label c (third operands))))))
           (:numeric-failure (s390-branch c 15 bad-number))
           (:poll
            (let ((resume (gensym)))
-             (poll resume id)
+             (poll resume id t)
              (mark-label c resume)))
           (:fixnum-test
            (destructuring-bind (dst src truth low high) operands
@@ -1923,7 +1944,8 @@
           (:aref
            (destructuring-bind (dst array index &optional failure) operands
              (load-home 2 array)
-             (when (eq t *profile-t1*) (s390-profile c +profile-layout+ id))
+             (when (or (eq t *profile-t1*) (and (consp *profile-t1*) (member id *profile-t1*)))
+               (s390-profile c +profile-layout+ id))
              (s390-vector-access c :aref (lambda () (load-home 8 index))
                                  (indexed-miss c bad-list failure array index)
                                  :strings t :transfer transfer)
