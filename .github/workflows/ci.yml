@@ -182,8 +182,8 @@ jobs:
           compiler/bootstrap/build-cold.sh --bundle
           tests/threads/run.sh tests/threads/code-install.lisp
 
-      - name: Check AArch64 Latin-1 string store conditions
-        run: tests/library/run.sh tests/library/base-strings.lisp
+      - name: Check AArch64 string store and argument count conditions
+        run: tests/library/run.sh tests/library/base-strings.lisp tests/library/arity-errors.lisp
 
       - name: Exercise native AArch64 assigned code and moving runtime
         run: tests/targets/run.sh --arm-direct
