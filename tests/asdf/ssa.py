@@ -14,7 +14,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--ranges", action="store_true", help="run loop and range analysis")
 mode.add_argument("--select", action="store_true", help="select both targets and emit native code")
-mode.add_argument("--assign", action="store_true", help="assign and verify all x86-64 bodies")
+mode.add_argument("--assign", action="store_true", help="assign and verify all native bodies")
 args = parser.parse_args()
 here = Path(__file__).resolve().parent
 binary = here.parents[1] / "target/release/egcl"
@@ -32,20 +32,24 @@ with tempfile.TemporaryDirectory() as directory:
     p = subprocess.run([binary], cwd=directory, env=dict(PATH="/nonexistent", HOME=directory),
                        text=True, input=(here / source).read_text(),
                        capture_output=True, timeout=1800 if args.assign else 600, check=True)
-result = re.fullmatch(r"\((\d+) (\d+) (\d+) (\d+)\)\n", p.stdout)
+fields = 5 if args.assign else 4
+result = re.fullmatch(r"\(" + " ".join([r"(\d+)"] * fields) + r"\)\n", p.stdout)
 assert result, (p.stdout, p.stderr[:500])
-count, a, b, c = map(int, result.groups())
+count, a, b, c, *extra = map(int, result.groups())
 assert count == definitions and count > 0
 passes = ["COMPUTE-LIVENESS", "PLACE-PHIS", "RENAME-CFG", "VERIFY-CFG-SSA"]
 if args.ranges or args.select or args.assign:
     passes += ["BUILD-ANALYZED-SSA", "BUILD-LOOP-SSA", "DISCOVER-LOOPS", "ANALYZE-RANGES"]
+target = "aarch64" if platform.machine() in ("aarch64", "arm64") else "x64"
 if args.assign:
     wide, registers, size = a, b, c
     assert wide > 0 and registers > 0 and size > count
-    passes += ["COMPUTE-LIVE-PLAN", "ASSIGN-FRAGMENTS", "EMIT-ASSIGNED-X64"]
-    summary = f"{wide} wide frames, {registers} register fragments, {size} verified x64 object bytes"
+    passes += ["COMPUTE-LIVE-PLAN", "ASSIGN-FRAGMENTS", f"EMIT-ASSIGNED-{target.upper()}"]
+    declined, = extra
+    assert 0 <= declined < count
+    summary = (f"{count - declined} verified {target} bodies, {declined} frame-limit declines, "
+               f"{wide} wide frames, {registers} register fragments, {size} object bytes")
 elif args.select:
-    target = "aarch64" if platform.machine() in ("aarch64", "arm64") else "x64"
     x64, arm64, size = a, b, c
     assert x64 > 0 and arm64 > 0 and size > count
     passes.append("EMIT-SELECTED-STACK-AARCH64" if target == "aarch64" else "EMIT-SELECTED-STACK")
@@ -60,7 +64,7 @@ else:
     assert blocks >= count and wide > 0 and widest > 62
     passes += ["BUILD-PRUNED-SSA", "COMPUTE-DOMINANCE"]
     summary = f"{blocks} blocks, {wide} wide functions and up to {widest} homes"
-# assign.lisp also builds one oversized body, which declines in EMIT-ASSIGNED-X64.
+# assign.lisp also builds one oversized body, which the native emitter declines.
 entries = count + 1 if args.assign else count
 for name in passes:
     assert f'\tentry\t{entries}\t"EGCL.XC::{name}"\n' in p.stderr, name

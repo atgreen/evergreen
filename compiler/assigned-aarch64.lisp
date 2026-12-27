@@ -330,6 +330,12 @@
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
          (homes (core-function-homes core))
          (plan (verify-assignment machine (machine-function-assignment machine)))
+         ;; The T1 frame can fit even when T2 needs too many spills.
+         (frame-words (let ((words (+ homes (assignment-spill-count plan))))
+                        (when (> words egcl.abi::+home-limit+)
+                          (error 't2-decline :name (core-function-name core)
+                                             :site words :operation :frame-limit))
+                        words))
          (schedule (schedule-assignment machine)) (numeric-stubs nil)
          (checks (machine-function-entry-checks machine))
          (exits (make-hash-table))
@@ -480,7 +486,7 @@
                     (egcl.abi::a64-branch c :al target)))))))
       (egcl.abi::emit-baseline
        (cfg-definition cfg) (cfg-revision cfg) (core-function-arity core)
-       (+ homes (assignment-spill-count plan)) ops
+       frame-words ops
        (core-function-minimum core) (core-function-rest-p core)
        (machine-function-sites machine) #'encode nil #'shuffle (move-schedule-leaves schedule)))))
 
