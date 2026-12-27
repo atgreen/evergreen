@@ -475,7 +475,8 @@ If the tier is still 1, wait a moment and ask again. The compiler
 thread may still be working. Set `EGCL_AUTO_T2=0` to turn promotion off.
 
 `make release` builds an EGCL whose own library is compiled with T2
-ahead of time. Your code still starts in T1.
+ahead of time, on Linux x86-64 and s390x. Your code still starts in T1.
+On s390x a library function the T2 backend cannot compile stays in T1.
 
 ### Why a function stays in T1
 
