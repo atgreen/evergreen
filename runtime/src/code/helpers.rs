@@ -622,8 +622,8 @@ impl Window {
         mut obj: Verified<'_>,
     ) -> Result<(), LoadError> {
         let pools = unsafe { self.helper_input(input, &mut ticket, false) }?;
-        // Patch only verified, padded x64 calls on the owner. The worker
-        // never sees addresses. MOV RAX,moffs64 reads the current binding,
+        // Patch only verified, padded guards on the owner. The worker
+        // never sees addresses. Each guard reads the current binding,
         // including replacements and the unbound-function trampoline.
         let mut linked = None;
         let mut children = Vec::new();
@@ -636,8 +636,8 @@ impl Window {
             })
             .max()
             .unwrap_or(0);
-        if obj.target == Target::X64 {
-            // X64-GUARD-BINDING pads the verified load/compare pair for
+        if matches!(obj.target, Target::X64 | Target::LinuxArm64) {
+            // The emitter pads the verified load/compare pair for
             // helper code. Re-resolve the local import on the owner. Load
             // the current cell on every call, even after redefinition.
             let mut guards = std::collections::HashSet::new();
@@ -659,7 +659,7 @@ impl Window {
                     self.linked_import(pools, *index)
                 }
                 .ok_or(LoadError::Stale)?;
-                if original != *def || index != slot || load + 7 != *cmp {
+                if original != *def || index != slot {
                     return Err(LoadError::Stale);
                 }
                 if staging != 0 && *def == 0 {
@@ -679,7 +679,7 @@ impl Window {
                     children.push(id);
                 }
                 let text = linked.get_or_insert_with(|| obj.text.to_vec());
-                patch_guard(text, *cmp, cell, callable)?;
+                patch_guard(obj.target, text, *load, *cmp, cell, callable)?;
                 guards.extend([*load, *cmp]);
             }
             obj.patches.retain(|&(pos, ref dest)| {
@@ -687,7 +687,8 @@ impl Window {
                     return false;
                 }
                 let p = pos as usize;
-                if let Destination::Slot(index) = dest
+                if obj.target == Target::X64
+                    && let Destination::Slot(index) = dest
                     && p >= 11
                     && obj.text[p - 11] == 0xb9
                     && obj.text[..p].ends_with(&[0x0f, 0x1f, 0x00, 0x48, 0x8b, 0x05])
@@ -809,7 +810,40 @@ impl MissLog {
 
 }
 
-fn patch_guard(text: &mut [u8], cmp: u32, cell: usize, callable: usize) -> Result<(), LoadError> {
+fn patch_guard(
+    target: Target,
+    text: &mut [u8],
+    load: u32,
+    cmp: u32,
+    cell: usize,
+    callable: usize,
+) -> Result<(), LoadError> {
+    if target == Target::LinuxArm64 {
+        // Five NOPs and two verified ADRP/LDR pairs become two full
+        // addresses and an acquire load. Leave CMP and B.NE in place.
+        let start = (load as usize).checked_sub(20).ok_or(LoadError::Fixup)?;
+        if load.checked_add(8) != Some(cmp) || !load.is_multiple_of(4) {
+            return Err(LoadError::Fixup);
+        }
+        let code = text.get_mut(start..start + 36).ok_or(LoadError::Fixup)?;
+        if !code[..20].chunks_exact(4).all(|w| w == 0xd503201fu32.to_le_bytes()) {
+            return Err(LoadError::Fixup);
+        }
+        fn address(dst: &mut [u8], reg: u32, value: usize) {
+            for (i, word) in dst.chunks_exact_mut(4).enumerate() {
+                let op = if i == 0 { 0xd2800000 } else { 0xf2800000 };
+                let imm = (value >> (i * 16)) as u32 & 0xffff;
+                word.copy_from_slice(&(op | ((i as u32) << 21) | (imm << 5) | reg).to_le_bytes());
+            }
+        }
+        address(&mut code[..16], 9, cell);
+        code[16..20].copy_from_slice(&0xc8dffd29u32.to_le_bytes()); // LDAR X9,[X9]
+        address(&mut code[20..], 16, callable);
+        return Ok(());
+    }
+    if target != Target::X64 || load.checked_add(7) != Some(cmp) {
+        return Err(LoadError::Fixup);
+    }
     let end = cmp as usize + 4;
     let start = end.checked_sub(23).ok_or(LoadError::Fixup)?;
     let code = text.get_mut(start..end).ok_or(LoadError::Fixup)?;
@@ -1142,7 +1176,7 @@ impl Arena {
                 else {
                     continue;
                 };
-                if index != slot || load.checked_add(7)? != *cmp {
+                if index != slot {
                     return None;
                 }
                 let (cell, callable) = if *def == 0 {
@@ -1155,7 +1189,9 @@ impl Arena {
                     self.live_primary_import(input, primary, bindings, *def, *index)?
                 };
                 patch_guard(
+                    obj.target,
                     text.get_or_insert_with(|| obj.text.to_vec()),
+                    *load,
                     *cmp,
                     cell,
                     callable,
@@ -2147,6 +2183,28 @@ pub(super) unsafe fn install(
 mod tests {
     use super::*;
     use crate::verify::Target;
+
+    #[test]
+    fn arm64_helper_guard_preserves_the_verified_compare_and_branch() {
+        let mut code = 0xd503201fu32.to_le_bytes().repeat(5);
+        for word in [0x90000009u32, 0xf9400129, 0x90000010, 0xf9400210, 0xeb10013f, 0x54000001] {
+            code.extend(word.to_le_bytes());
+        }
+        let patch = |bytes: &mut [u8], cmp| {
+            patch_guard(Target::LinuxArm64, bytes, 20, cmp, 0xdef0_9abc_5678_1234, 3)
+        };
+        let mut bad = code.clone();
+        bad[16] ^= 1;
+        assert!(patch(&mut bad, 28).is_err());
+        assert!(patch(&mut code, 27).is_err());
+        assert!(patch(&mut code[..35], 28).is_err());
+        patch(&mut code, 28).unwrap();
+        let expected = [
+            0xd2824689u32, 0xf2aacf09, 0xf2d35789, 0xf2fbde09, 0xc8dffd29,
+            0xd2800070, 0xf2a00010, 0xf2c00010, 0xf2e00010, 0xeb10013f, 0x54000001,
+        ];
+        assert_eq!(code, expected.into_iter().flat_map(u32::to_le_bytes).collect::<Vec<_>>());
+    }
 
     #[test]
     fn adler_blocks_match_serial_prefix_sums() {
