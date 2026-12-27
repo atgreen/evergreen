@@ -64,6 +64,12 @@ with tempfile.TemporaryDirectory() as tmp:
 (handler-case (setf (parent-x *k*) 12)
   (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
 (parent-x *k*)
+(let ((bad (list :bad)))
+  (handler-case
+      (handler-bind ((type-error (lambda (c) (declare (ignore c)) (egcl-ext:gc :full t))))
+        (setf (parent-x *k*) bad))
+    (type-error (c)
+      (list (eq bad (type-error-datum c)) (type-error-expected-type c) (parent-x *k*)))))
 (handler-case (make-kid :x 8)
   (type-error (c) (list (type-error-datum c) (type-error-expected-type c))))
 (handler-case (parent-x 42)
@@ -74,7 +80,8 @@ with tempfile.TemporaryDirectory() as tmp:
   (type-error (c) (type-error-datum c)))
 (parent-x *l*)
 """, (["UNRELATED"] if prefix else []) +
-              ["T", "*K*", "(12 (INTEGER 2 7))", "2", "(8 (INTEGER 2 7))",
+              ["T", "*K*", "(12 (INTEGER 2 7))", "2",
+               "(T (INTEGER 2 7) 2)", "(8 (INTEGER 2 7))",
                "(42 PARENT)", "LOCKED", "*L*", "99", "3"])
 
     (work / "base.lisp").write_text("""(defstruct base x)
