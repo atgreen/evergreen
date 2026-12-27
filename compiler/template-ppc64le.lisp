@@ -286,6 +286,143 @@
   (ppc-ld c 14 +ppc-exec+ +exec-pending+)
   (ppc-cbnz c 14 transfer))
 
+;;; T1 profiling. r14 points into the body's non-executable profile page
+;;; and r15 holds the heat. Aligned load, add and store deliberately
+;;; permit lost increments but never wrap a saturated counter. Sampled
+;;; kinds call a private stub with BL when the heat reaches the next
+;;; threshold; the frame already holds LR. Stubs preserve r3-r10, so
+;;; operands, arguments, the count and the callable survive. The branch
+;;; key arrives in r11.
+
+(defun ppc-profile (c kind site)
+  (let ((sample (or (= kind +profile-call+) (= kind +profile-branch+) (= kind +profile-tags+)
+                    (= kind +profile-layout+) (= kind +profile-trips+))))
+    (ppc-bcl-next c)
+    (ppc-mflr c 14)
+    (ppc-reference c kind site (ppc-d-form 15 14 14 0))  ; ADDIS r14,r14,ha
+    (ppc c (ppc-d-form 14 14 14 0))                      ; ADDI r14,r14,lo
+    (ppc-lwz c 15 14 0)
+    (ppc c (ppc-d-form 11 0 15 #xffff))                  ; CMPWI r15,-1
+    (ppc c (if sample #x4182001c #x4182000c))            ; BEQ over the update
+    (ppc-addi c 15 15 1)
+    (ppc-stw c 15 14 0)
+    (when sample
+      (let ((stub (or (assoc kind (body-code-profile-stubs c))
+                      (first (push (cons kind (gensym)) (body-code-profile-stubs c))))))
+        (ppc-lwz c 0 14 4)
+        (ppc-cmplw c 15 0)
+        (ppc c #x41800008)                               ; BLT over the call
+        (ppc-reference c +profile-sample+ (cdr stub) #x48000001))))) ; BL stub
+
+(defun ppc-profile-stubs (c)
+  ;; Private, non-collecting leaf entries reached with BL. Keys go in
+  ;; r11. Each stub saves r3 and r4 in the protected zone below SP for
+  ;; scratch; no pointer escapes into the profile page.
+  (when (body-code-profile-stubs c)
+    (let ((record (gensym)) (histogram (gensym)) (done (gensym)) (hits nil))
+      (flet ((jump (condition label) (ppc-branch c condition label))
+             (advance (warm)
+               ;; The same 32-bit LCG and interval as x86-64.
+               (multiple-value-bind (shift minimum) (sample-spacing warm)
+                 (ppc-lwz c 12 14 +profile-seed+)
+                 (ppc-load-constant c 3 +sample-multiplier+)
+                 (ppc c (ppc-x-form 12 12 3 235))        ; MULLW r12,r12,r3
+                 (ppc-load-constant c 3 +sample-increment+)
+                 (ppc-add c 12 12 3)
+                 (ppc-stw c 12 14 +profile-seed+)
+                 ;; RLWINM r12,r12,32-SHIFT,SHIFT,31: a word shift right.
+                 (ppc c (logior (ppc-d-form 21 12 12 0) (ash (- 32 shift) 11)
+                                (ash shift 6) (ash 31 1)))
+                 (ppc-add c 12 12 15)
+                 (ppc-addi c 12 12 minimum)
+                 (ppc-stw c 12 14 4)))
+             (bump (offset)
+               (ppc-lwz c 12 14 offset)
+               (ppc-addi c 12 12 1)
+               (ppc-stw c 12 14 offset)))
+        (loop for (kind . label) in (body-code-profile-stubs c) do
+          (mark-label c label)
+          (ppc-std c 3 +ppc-sp+ -8)
+          (ppc-std c 4 +ppc-sp+ -16)
+          (cond
+            ((= kind +profile-call+)
+             ;; The callable is in r10 between its slot load and the call.
+             (ppc-ld c 11 10 (- +callable-version-offset+ +callable-tag+)))
+            ((= kind +profile-layout+)
+             ;; Token one denotes a non-heap operand. Read only the layout
+             ;; half of the header after checking the tag.
+             (ppc-li c 11 1)
+             (ppc-check-tag c +heap-tag+ record)
+             (ppc-layout c 3 +heap-tag+ 11)
+             (ppc-addi c 11 11 1))
+            ((= kind +profile-trips+)
+             ;; r3 is the tagged completed count at the taken exit. Keys
+             ;; are 1 (zero), 2 (1..3), 3 (4..15) and 4 (16 or more).
+             (ppc-li c 11 4)
+             (dolist (threshold (trip-thresholds))
+               (let ((reached (gensym)))
+                 (check-type threshold (unsigned-byte 15))
+                 (ppc-cmpl-imm c 3 (* 2 threshold))
+                 (jump :hs reached)
+                 (ppc-addi c 11 11 -1)
+                 (mark-label c reached))))
+            ((= kind +profile-tags+)
+             ;; Normalize every even low nibble to fixnum tag zero.
+             (flet ((nibble (reg from)
+                      (let ((odd (gensym)))
+                        (ppc-andi. c reg from 15)
+                        (ppc-test-bits c reg 1)
+                        (jump :ne odd)
+                        (ppc-li c reg 0)
+                        (mark-label c odd))))
+               (nibble 11 3)
+               (nibble 12 4)
+               (ppc-sldi c 11 11 4)
+               (ppc-or c 11 11 12)
+               (ppc-addi c 11 11 1)))
+            (t
+             (assert (= kind +profile-branch+))
+             ;; Only the branch sampler pays for the warmup test.
+             (ppc-load-constant c 3 +branch-warm-visits+)
+             (ppc-cmplw c 15 3)
+             (jump :hs record)
+             (advance t)
+             (jump :al histogram)))
+          (unless (= kind +profile-branch+) (jump :al record)))
+        (mark-label c record)
+        (advance nil)
+        (mark-label c histogram)
+        (dotimes (i 4)
+          (let ((hit (gensym)) (next (gensym)) (retry (gensym)) (claimed (gensym))
+                (key (+ +profile-keys+ (* i 8))))
+            (push (cons hit (+ +profile-counts+ (* i 4))) hits)
+            (ppc-ld c 12 14 key)
+            (ppc-cmpd c 12 11)
+            (jump :eq hit)
+            (ppc-cbnz c 12 next)
+            ;; Only a first observation competes to claim a zero key.
+            (ppc-addi c 3 14 key)
+            (mark-label c retry)
+            (ppc c (ppc-x-form 12 0 3 84))               ; LDARX r12,0,r3
+            (ppc-cbnz c 12 claimed)
+            (ppc c (ppc-x-form 11 0 3 214 1))            ; STDCX. r11,0,r3
+            (jump :ne retry)
+            (jump :al hit)
+            (mark-label c claimed)
+            (ppc-cmpd c 12 11)
+            (jump :eq hit)
+            (mark-label c next)))
+        (bump +profile-other+)
+        (jump :al done)
+        (loop for (label . count) in hits do
+          (mark-label c label)
+          (bump count)
+          (jump :al done))
+        (mark-label c done)
+        (ppc-ld c 3 +ppc-sp+ -8)
+        (ppc-ld c 4 +ppc-sp+ -16)
+        (ppc c #x4e800020)))))                           ; BLR
+
 (defun ppc-capture (c)
   ;; capture(exec, a, b, n, c) publishes the results in r3, r4 and r5
   ;; and the count in r9. Move them into C argument order first.
@@ -1060,8 +1197,10 @@
                (ppc-std c 3 +ppc-sp+ (* +word+ k)))
       t)))
 
-(defun ppc-named-dispatch (c slot transfer frame)
-  (ppc-root-load c 10 1 slot)
+(defun ppc-named-dispatch (c slot transfer frame &optional site)
+  ;; A sampled call profiles the callable between its load and the call.
+  (ppc-root-load c 10 (if site +profile-slot+ 1) slot)
+  (when site (ppc-profile c +profile-call+ site))
   (ppc-callable-dispatch c transfer frame))
 
 (defun ppc-callable-dispatch (c transfer frame)
@@ -1128,7 +1267,7 @@
            (mark-label c ready)
            (funcall store dst 4)))
 
-(defun ppc-combine-values (c groups slot transfer frame &optional invoke)
+(defun ppc-combine-values (c groups slot transfer frame &optional site invoke)
   (check-type groups (unsigned-byte 32))
   (check-type slot (or null (unsigned-byte 32)))
   ;; combine(exec, groups, call) returns the spread prefix COUNT,
@@ -1174,7 +1313,7 @@
           for offset from +word+ by +word+
           do (ppc-ld c reg 12 offset))
     (ppc-ld c 9 12 0)
-    (if invoke (funcall invoke) (ppc-named-dispatch c slot transfer frame))
+    (if invoke (funcall invoke) (ppc-named-dispatch c slot transfer frame site))
     (ppc-capture c)))
 
 ;; The count is checked before the first load. Beyond the stack argument
@@ -1362,17 +1501,13 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
   (check-type revision (integer 1 #xffffffff))
   (assert (<= 0 arity +home-limit+))
   (assert (<= arity homes +home-limit+))
-  (when (member *profile-t1* '(t :arithmetic))
-    (error "The ppc64le T1 emitter does not support profiles yet"))
-  ;; Heat counters only feed promotion, which ppc64le does not have yet.
-  (let ((*profile-t1* nil)
-        (c (make-body-code :runtime-ok (not shuffle)))
+  (let ((c (make-body-code :runtime-ok (not shuffle)))
         (frame (ppc-frame-size homes minimum))
         (environment (environment-home operations arity))
         (bad-arity (gensym)) (transfer (gensym)) (bad-number (gensym))
         (bad-call (gensym)) (unbound-call (gensym)) (symbol-calls nil)
         (bad-list (gensym)) (exhausted (gensym)) (landings nil)
-        (seen (make-hash-table))
+        (seen (make-hash-table)) (fast-headers nil)
         (args (vector +ppc64le-args-0+ +ppc64le-args-1+ +ppc64le-args-2+
                       +ppc64le-args-3+ +ppc64le-args-4+ +ppc64le-args-5+)))
     (assert (< frame 32768))
@@ -1385,6 +1520,24 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (ppc-control c action (if landing (length (push landing landings)) index)
                             (cond (key (lambda () (load-home 7 key)))
                                   ((plusp literal) (lambda () (ppc-load-constant c 7 literal))))))
+             (decision (condition target id)
+               (if (eq t *profile-t1*)
+                   (progn
+                     ;; Encode false/true as nonzero histogram keys 1/2 in
+                     ;; r11. LI leaves the condition field alone.
+                     (ppc-li c 11 1)
+                     (ppc c (ppc-skip condition))
+                     (ppc-li c 11 2)
+                     (ppc-profile c +profile-branch+ id)
+                     (ppc-cmp-imm c 11 2)
+                     (if (and *profile-trip-tests* (gethash id *profile-trip-tests*))
+                         (let ((body (gensym)))
+                           (ppc-branch c :ne body)
+                           (ppc-profile c +profile-trips+ id)
+                           (ppc-branch c :al target)
+                           (mark-label c body))
+                         (ppc-branch c :eq target)))
+                   (ppc-branch c condition target)))
              (control-status (condition)
                ;; Branch to the transfer exit on the helper's result.
                (if (eq condition :eq) (ppc-cbz c 3 transfer) (ppc-cbnz c 3 transfer)))
@@ -1447,6 +1600,23 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
             (ppc-li c 0 0)
             (loop for i from arity below homes
                   unless (eql i environment) do (store-home i 0))))
+      (when *profile-t1*
+        (ppc-profile c +profile-entry+ 0)
+        ;; r14 points at the entry counter and r15 holds its new heat.
+        ;; Every 16K calls exchange a background job without a stack
+        ;; walk. All arguments must already be in their canonical homes.
+        (unless (or selected shuffle rest-p)
+          (let ((done (gensym)))
+            (ppc-test-bits c 15 #x3fff)
+            (ppc-branch c :ne done)
+            (ppc-ld c 12 +ppc-exec+ +exec-checkpoint+)
+            (ppc-cbz c 12 done)
+            (ppc-mr c 3 +ppc-exec+)
+            (ppc-addi c 4 14 1)                          ; tagged counter address
+            (ppc-load-constant c 5 definition)
+            (ppc-mtctr c 12)
+            (ppc-bctrl c)
+            (mark-label c done))))
       (when shuffle (funcall shuffle :entry nil c #'load-home #'store-home))
       (loop for (id op . operands) in operations
             for contract = (core-contract op)
@@ -1455,6 +1625,11 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
         (check-type id (unsigned-byte 32))
         (assert (not (gethash id seen)))
         (setf (gethash id seen) t)
+        ;; Only scheduled backedges enter the mapped checkpoint. Keep
+        ;; the Before PC and OSR source together after the bypass.
+        (when (and (eq op :osr-header) (third operands))
+          (push (cons (first operands) (third operands)) fast-headers)
+          (ppc-branch c :al (third operands)))
         (resume id 0)
         (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
         (case (cond (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
@@ -1470,14 +1645,55 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
           (:selected
            ;; Instruction selection proved these operations need no
            ;; guard. The encoder reads and writes the same homes.
-           (assert (member op '(:add :sub :logand :aref :copy :constant)))
+           (assert (and (not *profile-t1*) (member op '(:add :sub :logand :aref :copy :constant))))
            (funcall encoder replacement c #'load-home #'store-home))
           (:label
            (destructuring-bind (name) operands
              (mark-label c name)
              (when (and shuffle (member name landings))
                (funcall shuffle :landing id c #'load-home #'store-home))))
-          (:jump (ppc-branch c :al (first operands)))
+          (:jump
+           (destructuring-bind (name) operands
+             (when (and *profile-t1* (gethash name (body-code-labels c)))
+               (ppc-profile c +profile-backedge+ id)
+               (let ((fast (cdr (assoc name fast-headers))))
+                 (when fast
+                   (ppc-test-bits c 15 #x3fff)
+                   (ppc-branch c :ne fast))))
+             (ppc-branch c :al name)))
+          ((:checkpoint :osr-header)
+           ;; A probe can request an in-frame transition at a canonical
+           ;; loop header or just after packet publication. No scratch
+           ;; values or register-only roots may cross this call.
+           (let ((phase (if (eq op :osr-header) :before (first operands)))
+                 (done (gensym)) (return (gensym)))
+             (when (eq op :osr-header)
+               (mark-label c (first operands))
+               (resume id 3))
+             (ppc-ld c 12 +ppc-exec+ +exec-checkpoint+)
+             (ppc-cbz c 12 done)
+             (ppc-mr c 3 +ppc-exec+)
+             (ppc-mr c 4 +ppc-fp+)
+             (ppc-bcl-next c)
+             (ppc-mflr c 5)
+             (ppc-reference c (ecase phase (:before 7) (:after-call 8)) return
+                            (ppc-d-form 14 5 5 0))       ; ADDI r5,r5,return
+             (ppc-mtctr c 12)
+             (ppc-bctrl c)
+             (mark-label c return)
+             (push (logior #x80000000 (pc c)) (body-code-calls c))
+             ;; Zero stays, one transfers, and anything else is the
+             ;; address of an entry stub.
+             (ppc-cmpl-imm c 3 1)
+             (ppc-branch c :eq transfer)
+             (ppc-branch c :lo done)
+             (ppc-mtctr c 3)
+             (ppc c #x4e800420)                          ; BCTR
+             (mark-label c done)
+             (when (eq op :osr-header)
+               (check-type (second operands) (unsigned-byte 15))
+               (ppc-li c 12 (second operands))           ; LI r12,depth
+               (when (third operands) (mark-label c (third operands))))))
           (:constant
            (destructuring-bind (dst number) operands
              (check-type number (signed-byte 63))
@@ -1517,12 +1733,12 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (load-home 3 a)
                (load-home 4 b)
                (ppc-cmpd c 3 4))
-             (ppc-branch c :eq target)))
+             (decision :eq target id)))
           (:branch-nil
            (destructuring-bind (src target) operands
              (load-home 3 src)
              (ppc-compare-nil c 3)
-             (ppc-branch c :eq target)))
+             (decision :eq target id)))
           (:check-end
            (destructuring-bind (src) operands
              (load-home 3 src)
@@ -1581,9 +1797,9 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (ppc-mr c 3 +ppc-exec+)
              (ppc-li c 6 6)
              (ppc-call-helper c +exec-arithmetic+)
-             (ppc-pending c (numeric-miss c transfer (and (not shuffle) slot) a b +exec-type-error+))
+             (ppc-pending c (numeric-miss c transfer slot a b +exec-type-error+))
              (ppc-cmp-imm c 3 0)
-             (ppc-branch c :ge done)))
+             (decision :ge done id)))
           ((:exit-ge :exit-lt)
            (destructuring-bind (a b done) operands
              (let ((limit nil))
@@ -1594,7 +1810,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                  (load-home 4 b)
                  (ppc-fixnum-pair c limit)
                  (ppc-cmpd c 3 4))
-               (ppc-branch c (if (eq op :exit-ge) :ge :lt) done)
+               (decision (if (eq op :exit-ge) :ge :lt) done id)
                ;; A limit that is not a fixnum goes to an out-of-line stub
                ;; (CLHS DOTIMES: a negative count runs no iterations).
                (when limit
@@ -1615,7 +1831,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (ppc-branch c :al done)
                (mark-label c slow)
                (ppc-integer-helper c (bit-operation-code op)
-                                   (numeric-miss c transfer (and (not shuffle) slot) a b +exec-type-error+))
+                                   (numeric-miss c transfer slot a b +exec-type-error+))
                (mark-label c done)
                (store-home dst 3))))
           (:character
@@ -1625,9 +1841,8 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (store-home dst 3)))
           (:char-code
            (destructuring-bind (dst value &optional failure) operands
-             (declare (ignore failure))
              (load-home 3 value)
-             (ppc-char-code c bad-list)
+             (ppc-char-code c (unary-failure-label c 3 failure bad-list))
              (store-home dst 3)))
           (:cons-ref
            ;; Only materialize a derived address inside the final load.
@@ -1695,6 +1910,11 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                    (miss (numeric-miss c transfer slot lhs rhs +exec-number-error+)))
                (load-home 3 lhs)
                (load-home 4 rhs)
+               ;; A guarded T2 exit resumes here. The owner uses the
+               ;; advancing T1 counter to identify which body to demote.
+               (when (or (member *profile-t1* '(t :arithmetic))
+                         (and (consp *profile-t1*) (member id *profile-t1*)))
+                 (ppc-profile c +profile-tags+ id))
                ;; Both tags clear in the low bit means two fixnums.
                (ppc-fixnum-pair c slow)
                (if (eq op :rational-product)
@@ -1784,7 +2004,8 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (let ((cleanup (and tail frame)))
                  (if (member op '(:invoke :save-invoke))
                      (invoke slot cleanup)
-                     (ppc-named-dispatch c slot transfer cleanup)))
+                     (ppc-named-dispatch c slot transfer cleanup
+                                         (and (eq t *profile-t1*) id))))
                (ecase op
                  (:forward-call (assert (null dst)) (ppc-epilogue c +status-normal+))
                  ((:save-call :save-invoke) (ppc-capture c))
@@ -1835,11 +2056,11 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (store-home dst 3)))
           (:invoke-packet
            (destructuring-bind (groups target) operands
-             (ppc-combine-values c groups nil transfer frame
+             (ppc-combine-values c groups nil transfer frame nil
                                  (lambda () (invoke target frame)))))
           (:combine-values
            (destructuring-bind (groups slot) operands
-             (ppc-combine-values c groups slot transfer frame)))
+             (ppc-combine-values c groups slot transfer frame (and (eq t *profile-t1*) id))))
           ((:bind-special :write-special :read-special)
            (destructuring-bind (home index) operands
              (ppc-special c op index (lambda () (load-home 7 home)) transfer)
@@ -1886,6 +2107,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
           (:aref
            (destructuring-bind (dst array index &optional failure) operands
              (load-home 3 array)
+             (when (eq t *profile-t1*) (ppc-profile c +profile-layout+ id))
              (ppc-vector-access c :aref (lambda () (load-home 12 index))
                                  (indexed-miss c bad-list failure array index)
                                  :strings t :transfer transfer)
@@ -1911,7 +2133,11 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (store-home dst 3)))
           (:vector-call
            (destructuring-bind (dst mode &rest inputs) operands
-             (ppc-vector-call c mode inputs homes bad-list transfer)
+             (ppc-vector-call c (if (consp mode) (car mode) mode) inputs homes
+                              (if (and (consp mode) (not (body-code-runtime-ok c)))
+                                  (unary-failure-label c 3 (cdr mode) bad-list)
+                                  bad-list)
+                              transfer)
              (store-home dst 3)))
           (:structure
            (destructuring-bind (dst descriptor &rest inputs) operands
@@ -1940,7 +2166,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (ppc-li c 6 (ecase op (:real-compare 6) (:rational-divide 2)
                              (:rational-numerator 3) (:rational-denominator 4)))
                (ppc-call-helper c +exec-arithmetic+)
-               (ppc-pending c (numeric-miss c transfer (and (not shuffle) slot) lhs rhs
+               (ppc-pending c (numeric-miss c transfer slot lhs rhs
                                             (if (eq op :real-compare) +exec-type-error+ +exec-number-error+)))
                (store-home dst 3))))
           ((:words-double :make-complex)
@@ -1972,9 +2198,8 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (store-home dst 3)))
           (:code-char
            (destructuring-bind (dst value &optional failure) operands
-             (declare (ignore failure))
              (load-home 3 value)
-             (ppc-code-char c bad-list)
+             (ppc-code-char c (unary-failure-label c 3 failure bad-list))
              (store-home dst 3)))
           (:cell-store (ppc-buffer-call c +exec-store-slot+ 0 operands homes transfer))
           (:closure
@@ -2056,6 +2281,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
         (ppc-count c (if value 3 2))
         (ppc-named-dispatch c slot transfer nil)
         (ppc-epilogue c +status-normal+))
+      (ppc-profile-stubs c)
       (ppc-limit-stubs c)
       (ppc-runtime-failure-stubs c transfer)
       (loop for label in (list bad-number bad-list exhausted bad-arity)

@@ -86,6 +86,7 @@
     (coerce (ecase target
               (:s390x (funcall 'emit-osr-target-s390x machine edges))
               (:aarch64 (funcall 'emit-osr-target-aarch64 machine edges))
+              (:ppc64le (funcall 'emit-osr-target-ppc64le machine edges))
               (:x64 (emit-osr-target machine edges)))
             'simple-vector)))
 
@@ -93,7 +94,7 @@
 (defun compile-helper-osr (bytes definition &optional observations)
   ;; The caller is already running. Preserve the exact packed home
   ;; assignment, with no entry-only guards or alternate lowerings.
-  (unless (member egcl.abi::*machine-target* '(:x64 :s390x :aarch64))
+  (unless (member egcl.abi::*machine-target* '(:x64 :s390x :aarch64 :ppc64le))
     (return-from compile-helper-osr nil))
   (handler-case
       (let* ((target egcl.abi::*machine-target*)
@@ -106,7 +107,7 @@
 #+egcl
 (defun compile-linked-osr (definition revision)
   (let ((target egcl.abi::*machine-target*))
-    (unless (member target '(:x64 :s390x :aarch64))
+    (unless (member target '(:x64 :s390x :aarch64 :ppc64le))
       (return-from compile-linked-osr nil))
     (unless (eq target :x64)
       ;; Guarded graph readers currently require the x86-64 emitter.

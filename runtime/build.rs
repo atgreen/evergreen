@@ -130,8 +130,8 @@ fn main() {
 
 /// Stable Rust has no PowerPC global_asm!, so the target's C compiler
 /// assembles the entry stubs after the generated ABI constants. The
-/// compiler is CC_<triple>, else the Cargo linker, else the GNU cross
-/// compiler. Its own ar packs the object for rustc.
+/// compiler is CC_<triple>, else the Cargo linker, else cc on a native
+/// host and the GNU cross compiler elsewhere. Its own ar packs the object for rustc.
 fn assemble_ppc64le(out: &std::path::Path) {
     println!("cargo::rerun-if-changed=src/entry-ppc64le.S");
     let triple = env::var("TARGET").unwrap();
@@ -141,7 +141,10 @@ fn assemble_ppc64le(out: &std::path::Path) {
     println!("cargo::rerun-if-env-changed={linker}");
     let cc = env::var(format!("CC_{key}"))
         .or_else(|_| env::var(&linker))
-        .unwrap_or_else(|_| "powerpc64le-linux-gnu-gcc".into());
+        .unwrap_or_else(|_| {
+            let native = env::var("HOST").as_ref() == Ok(&triple);
+            if native { "cc" } else { "powerpc64le-linux-gnu-gcc" }.into()
+        });
     // .S runs the C preprocessor, which removes the // comments GNU as
     // rejects on PowerPC.
     let source = out.join("entry-ppc64le.S");

@@ -172,6 +172,7 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         program.push(b'\n');
         program.extend_from_slice(include_bytes!("../../../../compiler/ppc64le.lisp"));
         program.push(b'\n');
+        program.extend_from_slice(b"(setf egcl.abi::*target-architecture* :ppc64le)\n");
     }
     if cfg!(windows) || (save && env::var("EGCL_COLD_OS").as_deref() == Ok("windows")) {
         program.extend_from_slice(
@@ -217,6 +218,9 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         } else if cfg!(target_arch = "aarch64") {
             program.push(b'\n');
             program.extend_from_slice(include_bytes!("../../../../compiler/osr-aarch64.lisp"));
+        } else if cfg!(target_arch = "powerpc64") {
+            program.push(b'\n');
+            program.extend_from_slice(include_bytes!("../../../../compiler/osr-ppc64le.lisp"));
         }
     }
     if profile || adaptive(tier) {
@@ -475,9 +479,6 @@ fn cross_compile(
     profile: bool,
     save: Option<&str>,
 ) -> Completion {
-    if cfg!(target_arch = "powerpc64") && (args[3] == "T2-osr" || profile || adaptive(args[3])) {
-        return Err("on-stack replacement and profiling are not available on ppc64le yet".into());
-    }
     let program = compiler_program(args[3], profile, save.is_some());
     let (mut child, mut input, _program_file, written) = spawn_compiler(args, providers, &program)?;
     // In profile mode the compiler closes its output after the unit and

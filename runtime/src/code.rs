@@ -192,7 +192,8 @@ fn relative_field(field: usize, target: usize, bytes: &mut [u8]) -> Result<(), L
             |bytes: &[u8], at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap());
         let insn = word(bytes, 0);
         let patched = match insn >> 26 {
-            18 if insn & 0x03ff_ffff == 0 => {
+            // B, or BL to a private profile stub in the same body.
+            18 if insn & 0x03ff_fffe == 0 => {
                 let delta = target as i64 - field as i64;
                 if delta % 4 != 0 || !(-(1 << 25)..1 << 25).contains(&delta) {
                     return Err(LoadError::Fixup);

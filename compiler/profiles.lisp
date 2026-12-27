@@ -291,7 +291,7 @@ An unobserved edge remains possible even when its sample count is zero."
 (defun grouping-policy (snapshot target)
   ;; Charge every extra Core operation, including the new test and label.
   ;; Keep these experimental budgets local to a single compilation.
-  (let ((budget (ecase target (:x64 50) (:arm64 38) ((:s390x :aarch64) 50))))
+  (let ((budget (ecase target (:x64 50) (:arm64 38) ((:s390x :aarch64 :ppc64le) 50))))
     (lambda (cfg test body cost)
       (let* ((site (site-for snapshot cfg (instruction-id test) egcl.abi::+profile-branch+))
              (samples (profile-samples site))
@@ -393,25 +393,25 @@ and recovery uses for precisely the arithmetic guards we actually emit."
     view))
 
 (defun profiled-inline-job (cfg snapshot resolve &key (target egcl.abi::*machine-target*))
-  ;; AArch64 does not verify inline exits yet. Hot code there uses
-  ;; assigned T2 without inlining.
-  (let ((path (unless (eq target :aarch64) (profiled-inline-path cfg snapshot resolve)))
+  ;; AArch64 and ppc64le do not verify inline exits yet. Hot code there
+  ;; uses assigned T2 without inlining.
+  (let ((path (unless (member target '(:aarch64 :ppc64le)) (profiled-inline-path cfg snapshot resolve)))
         (def (cfg-definition cfg)))
     (when path
       ;; Two-operand targets keep loop-carried values in place.
-      (let* ((*prefer-ties* (member target '(:x64 :s390x :aarch64)))
+      (let* ((*prefer-ties* (member target '(:x64 :s390x :aarch64 :ppc64le)))
              (job (prepare-inline-job
                    path target (register-bank target)
                    (lambda (core sites)
                      (build-profiled-machine core def 1 (inline-operand-snapshot snapshot def sites)
                                              :target target
-                                             :rotate (member target '(:x64 :s390x :aarch64))
-                                             :group (member target '(:x64 :s390x :aarch64))
-                                             :hoist (member target '(:x64 :s390x :aarch64))))))
+                                             :rotate (member target '(:x64 :s390x :aarch64 :ppc64le))
+                                             :group (member target '(:x64 :s390x :aarch64 :ppc64le))
+                                             :hoist (member target '(:x64 :s390x :aarch64 :ppc64le))))))
              (machine (inline-job-machine job))
              (homes (core-function-homes (cfg-core (machine-function-cfg machine))))
              (total (+ homes (assignment-spill-count (machine-function-assignment machine)))))
-        (when (<= total (ecase target (:arm64 32) ((:x64 :s390x :aarch64) egcl.abi::+home-limit+)))
+        (when (<= total (ecase target (:arm64 32) ((:x64 :s390x :aarch64 :ppc64le) egcl.abi::+home-limit+)))
           job)))))
 
 (defun compile-hot-entry (core definition revision batch resolve)
