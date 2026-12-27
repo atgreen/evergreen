@@ -224,6 +224,19 @@ with up to 1,013 homes. Range analysis found 7,591 loops and 1,939
 safe arithmetic sites. Both hosts produced the same operand samples
 and passed forced T2 compilation on cold and warm ASDF loads.
 
+On the same profiled images, `ssa.py --assign` allocated registers and
+preflighted each native object. Neither image had a frame-limit decline.
+
+| Host | Verified bodies | Wide frames | Register fragments | Native object bytes |
+|---|---:|---:|---:|---:|
+| cfarm31 AArch64 | 11,952 | 1,437 | 659,746 | 37,638,348 |
+| Linux x86-64 | 12,352 | 1,527 | 1,015,217 | 36,504,269 |
+
+A separate function with 1,000 live variables fits in T1 but exceeds
+the frame limit after spill allocation. Both emitters reported
+`:frame-limit` and the T1 body returned 500500 before the attempted
+compilation and 501500 for the next input afterward.
+
 ## Helper promotion and recovery
 
 On Linux at `e5ebe55d` with the frame-limit check under test, fresh

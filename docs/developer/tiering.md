@@ -171,7 +171,7 @@ python3 tests/asdf/ssa.py
 python3 tests/asdf/range-limits.py
 python3 tests/asdf/ssa.py --ranges
 python3 tests/asdf/ssa.py --select
-python3 tests/asdf/ssa.py --assign  # x86-64
+python3 tests/asdf/ssa.py --assign
 ```
 
 `target/release/egcl` counts entries and loop backedges in

@@ -247,6 +247,9 @@ jobs:
           python3 tests/asdf/ssa.py --ranges
           python3 tests/asdf/ssa.py --select
 
+      - name: Assign and verify every saved AArch64 function
+        run: python3 tests/asdf/ssa.py --assign
+
       - name: Run the preview suite through T1, T2 and OSR
         run: cargo test --release --locked --offline --test preview
 
