@@ -189,12 +189,12 @@ impl Window {
     }
 }
 
-/// The PROCESS-ENV helper compiled code calls. On x86-64, s390x and
+/// The PROCESS-ENV helper compiled code calls. On x86-64, AArch64, s390x and
 /// ppc64le a shim first records the calling body's frame in the
 /// execution, so a foreign call made through it can nest callbacks at
 /// that body's caller.
 pub(super) fn entry() -> lisp_entry!(fn(*mut Execution, u32, *const usize, usize) -> usize) {
-    #[cfg(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", target_arch = "powerpc64")))]
+    #[cfg(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", any(target_arch = "powerpc64", target_arch = "aarch64"))))]
     {
         #[cfg(windows)]
         unsafe extern "sysv64" {
@@ -214,11 +214,27 @@ pub(super) fn entry() -> lisp_entry!(fn(*mut Execution, u32, *const usize, usize
         egcl_access_shim
     }
     #[cfg(not(any(all(any(target_os = "linux", windows), target_arch = "x86_64"),
-                  all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64")))))]
+                  all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64", target_arch = "aarch64")))))]
     {
         access
     }
 }
+
+// Record the mapped caller before the C prologue can change X29.
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+std::arch::global_asm!(
+    ".text",
+    ".globl egcl_access_shim",
+    ".type egcl_access_shim, %function",
+    ".p2align 4",
+    "egcl_access_shim:",
+    "hint #34", // BTI c
+    "str x29, [x0, #{offset}]",
+    "b {access}",
+    ".size egcl_access_shim, . - egcl_access_shim",
+    offset = const std::mem::offset_of!(Execution, helper_fp),
+    access = sym access,
+);
 
 // R11 is the calling body's frame and R2 the execution.
 #[cfg(all(target_os = "linux", target_arch = "s390x"))]

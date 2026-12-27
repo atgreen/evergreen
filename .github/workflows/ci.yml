@@ -187,6 +187,11 @@ jobs:
           python3 tests/asdf/native-fasl.py
           python3 tests/asdf/repl.py
 
+      - name: Check AArch64 foreign calls, callbacks and image restoration
+        run: |
+          make test-ffi
+          tests/image/run.sh
+
       - name: Check AArch64 double-vector allocation and arithmetic recovery
         run: python3 tests/asdf/double-chunks.py
 
