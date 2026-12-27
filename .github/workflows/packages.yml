@@ -18,6 +18,8 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1'
 
 permissions:
   contents: read
@@ -116,6 +118,7 @@ jobs:
           retention-days: 30
 
   linux-s390x:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -172,6 +175,7 @@ jobs:
           retention-days: 30
 
   linux-aarch64:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -227,7 +231,40 @@ jobs:
           compression-level: 0
           retention-days: 30
 
+  # Keep pull request feedback short: cross-compile the native bootstrap
+  # executable and verify it starts under QEMU. The full image, core and
+  # package build above runs on main, nightly, and release workflows.
+  linux-aarch64-smoke:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Install the AArch64 cross toolchain and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            sbcl gcc-aarch64-linux-gnu libc6-dev-arm64-cross libgcc-s1-arm64-cross \
+            qemu-user-static binfmt-support
+          sudo update-binfmts --enable qemu-aarch64 || true
+          test -e /proc/sys/fs/binfmt_misc/qemu-aarch64
+          rustup target add aarch64-unknown-linux-gnu
+
+      - name: Cross-build and start the AArch64 bootstrap executable
+        run: |
+          cargo fetch --locked
+          env CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+            cargo build --release --locked --offline \
+              --target aarch64-unknown-linux-gnu --bin egcl-bootstrap
+          env QEMU_LD_PREFIX=/usr/aarch64-linux-gnu \
+            target/aarch64-unknown-linux-gnu/release/egcl-bootstrap --version
+
   linux-ppc64le:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -284,6 +321,7 @@ jobs:
           retention-days: 30
 
   android-aarch64:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
