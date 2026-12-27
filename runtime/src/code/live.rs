@@ -437,6 +437,8 @@ pub(super) fn install_entry(ctx: &mut PollContext<'_>, candidate: EntryCandidate
 // Keep in sync with CHECKPOINT_RETURN in the object verifiers.
 const CHECKPOINT_RETURN: usize = if cfg!(target_arch = "aarch64") {
     24
+} else if cfg!(target_arch = "powerpc64") {
+    44
 } else if cfg!(target_arch = "s390x") {
     36
 } else {
