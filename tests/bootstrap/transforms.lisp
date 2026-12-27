@@ -97,15 +97,24 @@
       (assert (= 1 (count :cons codes)))
       (assert (< (position :branch-nil codes) (position :cons codes)))
       (assert (not (member :car codes))))
-    ;; Known results bind directly into fresh homes. A cleanup or
-    ;; shared label still needs a packet at the merge.
+    ;; Known results bind directly into fresh homes, in each arm of a
+    ;; branch too. A cleanup or another shared label still needs a
+    ;; packet at the merge.
     (dolist (source '("(defun f () (car (tagbody start)))"
                       "(defun f (x) (multiple-value-bind (a b c) (values x x) (values b c a)))"
-                      "(defun f () (multiple-value-bind (a) (values) a))"))
+                      "(defun f () (multiple-value-bind (a) (values) a))"
+                      "(defun f (x) (multiple-value-bind (a) (if x (values x) (values)) a))"
+                      "(defun f (x) (multiple-value-bind (a b) (let ((y (car x))) (if y (if x (values y x) (values)))) (eq a b)))"))
       (assert (not (intersection (ops source) '(:save-values :bind-values)))))
-    (dolist (source '("(defun f (x) (multiple-value-bind (a) (if x (values x) (values)) a))"
+    (dolist (source '("(defun f (x) (multiple-value-bind (a) (block nil (if x (values x) (values))) a))"
+                      "(defun f (x) (declare (notinline values)) (multiple-value-bind (a) (if x (values x) (values)) a))"
                       "(defun f (x) (multiple-value-bind (a) (unwind-protect (values x) (car x)) a))"))
       (assert (member :bind-values (ops source))))
+    ;; An arm that calls uses the packet, and only that arm.
+    (let ((code (ops "(defun f (x) (multiple-value-bind (a b) (if x (values x 1) (g x)) (eq a b)))"
+                     (lambda (name) (when (equal (symbol-name name) "G") (cons name 0))))))
+      (assert (= 1 (count :bind-values code) (count :save-call code)))
+      (assert (not (member :save-values code))))
     (dolist (form '("(defun f (x) (tagbody a (if x (go b)) (go a) b))"
                     "(defun f (x) (block b (if x (return-from b (values x x x x))) nil))"
                     "(defun f (x) (return-from f x))"

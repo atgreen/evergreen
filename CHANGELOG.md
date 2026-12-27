@@ -16,6 +16,9 @@
 - On x86-64, `STRING=` and `EQUAL` with a literal string of up to 16
   Latin-1 characters compare whole words inline. Such a test takes
   5.4 ns instead of 39 ns in a hot loop.
+- `MULTIPLE-VALUE-BIND` of an `IF` whose arms end in `VALUES` assigns the
+  variables in each arm, without storing the values in memory. Taking
+  the quotient and remainder of a fixnum by 10 is 3 times faster.
 - T1 code on x86-64 loads small constants with 2 to 7 bytes instead of
   10.
 

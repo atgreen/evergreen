@@ -1763,11 +1763,43 @@ slots. Assign each ID before following any edge, including backedges."
                    (dolist (home homes)
                      (if sources (emit :copy home (pop sources)) (emit :nil home))))
                  (apply #'emit :bind-values homes)))
+           (assigned-arms (names producer)
+             ;; When an arm of PRODUCER ends in VALUES, return a form that
+             ;; assigns NAMES in every arm. Such values never need a packet.
+             ;; Inner forms are not expanded, since a LET can shadow names.
+             (let ((values (standard-name s "VALUES")) (split nil) (found nil))
+               (labels ((assign (temporaries)
+                          (cons 'setq (mapcan #'list names temporaries)))
+                        (walk (form)
+                          (cond ((and (consp form) (member (car form) '(let let*)) (= (length form) 3)
+                                      (not (and (consp (third form)) (eq (car (third form)) 'declare))))
+                                 (list (first form) (second form) (walk (third form))))
+                                ((and (consp form) (eq (car form) 'if) (<= 3 (length form) 4))
+                                 (setf split t)
+                                 (list 'if (second form) (walk (third form)) (walk (fourth form))))
+                                ((and (consp form) (eq (car form) values))
+                                 (setf found t)
+                                 ;; Evaluate every argument, bound or not.
+                                 (let ((all (loop for nil in (cdr form) collect (gensym))))
+                                   (list 'let (mapcar #'list all (cdr form))
+                                         (assign (loop for nil in names for rest = all then (cdr rest)
+                                                       collect (car rest))))))
+                                (t (let ((all (loop for nil in names collect (gensym))))
+                                     (list (standard-name s "MULTIPLE-VALUE-BIND") all form (assign all)))))))
+                 (unless (or (member values (environment-shadowed env))
+                             (member values (environment-notinline env)))
+                   (let ((form (walk producer))) (and split found form))))))
            (value-binding (form vars context)
              (destructuring-bind (names producer &rest body) (cdr form)
                (mapc #'check-var names)
                (unless (= (length names) (length (remove-duplicates names)))
                  (error "Duplicate MULTIPLE-VALUE-BIND variable"))
+               (let* ((fresh (loop for nil in names collect (gensym)))
+                      (arms (and names (assigned-arms fresh (expand-source producer env)))))
+                 (when arms
+                   (return-from value-binding
+                     (in-context `((let ,fresh ,arms (let ,(mapcar #'list names fresh) ,@body)))
+                                 vars context))))
                ;; The producer sees the outer environment. Consume its packet
                ;; before installing even the first special binding.
                (save-expanded (expand-source producer env) vars)
