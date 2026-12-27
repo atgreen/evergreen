@@ -3,12 +3,17 @@
 
 """Require a live transfer before the first invocation of a saved loop returns."""
 from pathlib import Path
+import argparse
 import json
 import select
 import subprocess
 import tempfile
 import time
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--heap-pair", action="store_true",
+                    help="retain a heap alias across GC instead of borrowing a stack pair")
+heap_pair = parser.parse_args().heap_pair
 binary = Path(__file__).resolve().parents[2] / "target/release/egcl"
 name = "LOOP-WORKER::ACCUMULATE-STEP"
 trips = 100_000_000
@@ -49,10 +54,17 @@ with tempfile.TemporaryDirectory() as home:
             assert call(f"(egcl-ext:function-tier '{name})") == "1"
             # Warm the lender without entering the saved loop. Both fields
             # must survive while the reader suspends across OSR and GC.
-            call("(defun osr-reader (p n q) (values (when n (loop-worker::allocate-loop n (car p))) "
-                 "(cdr q) (eq p q)))")
-            call("(defun osr-lend (x y n) (declare (notinline osr-reader)) "
-                 "(let ((p (cons x y))) (declare (dynamic-extent p)) (osr-reader p n p)))")
+            if heap_pair:
+                call("(defparameter *retained-pair* nil)")
+                call("(defun osr-reader (p n q) (values (when n (loop-worker::allocate-loop n (car p))) "
+                     "(cdr q) (and (eq p q) (eq p *retained-pair*))))")
+                call("(defun osr-lend (x y n) (declare (notinline osr-reader)) "
+                     "(let ((p (cons x y))) (setq *retained-pair* p) (osr-reader p n p)))")
+            else:
+                call("(defun osr-reader (p n q) (values (when n (loop-worker::allocate-loop n (car p))) "
+                     "(cdr q) (eq p q)))")
+                call("(defun osr-lend (x y n) (declare (notinline osr-reader)) "
+                     "(let ((p (cons x y))) (declare (dynamic-extent p)) (osr-reader p n p)))")
             deadline = time.monotonic() + 30
             while call("(egcl-ext:function-tier 'osr-lend)") != "2":
                 assert time.monotonic() < deadline
@@ -60,7 +72,10 @@ with tempfile.TemporaryDirectory() as home:
                 time.sleep(.02)
             allocated = call("(let ((n (egcl-prim:clock 5))) (osr-lend nil nil nil) "
                              "(- (egcl-prim:clock 5) n))")
-            assert allocated == "0", allocated
+            if heap_pair:
+                assert allocated == "16", allocated
+            else:
+                assert allocated == "0", allocated
             assert call("(egcl-ext:function-tier 'loop-worker::allocate-loop)") == "1"
             assert call("(egcl-ext:events-start)") == "T"
             result = call("(let ((x (list :kept)) (y (list :sibling))) "

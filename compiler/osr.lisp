@@ -81,6 +81,15 @@
         collect (osr-entry-edge machine region)))
 
 #+egcl
+(defun resident-osr-body (machine target)
+  (let ((edges (osr-edges machine)))
+    (coerce (ecase target
+              (:s390x (funcall 'emit-osr-target-s390x machine edges))
+              (:aarch64 (funcall 'emit-osr-target-aarch64 machine edges))
+              (:x64 (emit-osr-target machine edges)))
+            'simple-vector)))
+
+#+egcl
 (defun compile-helper-osr (bytes definition &optional observations)
   ;; The caller is already running. Preserve the exact packed home
   ;; assignment, with no entry-only guards or alternate lowerings.
@@ -91,26 +100,24 @@
              (input (decode-helper-input (session-world (resident-session)) bytes))
              (core (unpack-fasl-body 'helper (vector nil (car input))))
              (machine (build-osr-machine core definition 1 target (register-bank target) observations)))
-        (coerce (ecase target
-                  (:s390x (funcall 'emit-osr-target-s390x machine (osr-edges machine)))
-                  (:aarch64 (funcall 'emit-osr-target-aarch64 machine (osr-edges machine)))
-                  (:x64 (emit-osr-target machine (osr-edges machine))))
-                'simple-vector))
+        (resident-osr-body machine target))
     (error () nil)))
 
 #+egcl
 (defun compile-linked-osr (definition revision)
-  (unless (member egcl.abi::*machine-target* '(:x64 :s390x))
-    (return-from compile-linked-osr nil))
-  (when (eq egcl.abi::*machine-target* :s390x)
-    ;; No guarded graph readers on s390x yet.
-    (return-from compile-linked-osr
-      (let ((core (linked-core definition revision)))
-        (when core
-          (handler-case
-              (let ((machine (build-osr-machine core definition revision :s390x (register-bank :s390x))))
-                (coerce (funcall 'emit-osr-target-s390x machine (osr-edges machine)) 'simple-vector))
-            (error () nil))))))
+  (let ((target egcl.abi::*machine-target*))
+    (unless (member target '(:x64 :s390x :aarch64))
+      (return-from compile-linked-osr nil))
+    (unless (eq target :x64)
+      ;; Guarded graph readers currently require the x86-64 emitter.
+      (return-from compile-linked-osr
+        (let ((core (linked-core definition revision)))
+          (when core
+            (handler-case
+                (resident-osr-body
+                 (build-osr-machine core definition revision target (register-bank target))
+                 target)
+              (error () nil)))))))
   (let ((core (linked-core definition revision)))
     (when core
       (when (= revision 1)

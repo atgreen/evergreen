@@ -867,9 +867,9 @@ any safepoint. The resident loop-worker probe compares this result with
 the paired emitter, then verifies both the T1 and T2 objects. This checks
 code generation.
 
-### Live OSR on x86-64
+### Live OSR on Linux x86-64 and AArch64
 
-In the ordinary x86-64 bundle, retained named functions defined in the
+In the ordinary bundle, retained named functions defined in the
 REPL, by LOAD or in a FASL can transfer to T2 in the middle of one call.
 The owner requires repeated loop samples with the same entry count.
 If the worker has not started, the samples must span at least 20 ms in
@@ -911,14 +911,21 @@ returns a landing address and generated code jumps there after the
 Rust frame has returned. At the outer adapter return, append the body
 to the registry and promote future calls only if there was no deopt
 and the binding still matches. One live OSR admission is possible per
-adapter invocation. Dynamic helpers still use boundary promotion.
+adapter invocation. Dynamic helpers use the separate helper path above.
 
 Build the profiled loop-worker bundle above and run
 `python3 tests/asdf/live-osr.py`. The test stops calling an entry candidate
 immediately after its second sample, then demands OSR in another
 function within the same input. It checks partial T1 heat,
 one entry side effect, inherited values, float deoptimization and
-a moving GC during the imported loop. `python3 bench/arithmetic/osr.py`
+a moving GC during the imported loop. The default test requires the
+x86-64 stack-pair optimization. With `--heap-pair`, the caller also
+stores the pair in a global variable. This case requires one 16-byte
+allocation and checks that both arguments and the global still refer
+to the same pair after GC. AArch64 runs this case in CI. Its default
+dynamic-extent case still allocates the pair.
+
+`python3 bench/arithmetic/osr.py`
 times a single long call per process after worker startup where enabled.
 It runs all six orderings of profiled T1, fixed and adaptive modes.
 Check the OSR trace and T1 count, and measure elapsed time and per-thread
