@@ -21,16 +21,13 @@
 //! C; its diagnostic text goes to CALLBACK-ERROR and to the enclosing
 //! foreign call, which then signals FFI-ERROR.
 //!
-//! Supported on Linux and Windows x86-64 and Linux s390x and ppc64le
-//! with scalar
-//! arguments and results. Elsewhere
-//! operation 16 answers NIL. Callbacks entered on a thread with no foreign
+//! Supported on Linux and Windows x86-64 and Linux AArch64, s390x and ppc64le
+//! with scalar arguments and results. Elsewhere operation 16 answers NIL.
+//! Callbacks entered on a thread with no foreign
 //! call in progress (a thread C created, or a call deferred while other
 //! Lisp threads run) fail the same way, without entering Lisp.
-// Entry stubs exist on x86-64 Linux and Windows and s390x and ppc64le
-// Linux. Elsewhere the
-// table, dispatcher and stub pages are never used.
-#![cfg_attr(not(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64")))), allow(dead_code))]
+// Without entry stubs the table, dispatcher and stub pages are unused.
+#![cfg_attr(not(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", any(target_arch = "aarch64", target_arch = "s390x", target_arch = "powerpc64")))), allow(dead_code))]
 use super::Execution;
 use std::cell::{Cell, RefCell};
 use std::sync::Mutex;
@@ -109,7 +106,7 @@ pub(super) fn take_failure() -> Option<String> {
 /// Operation 16: a new callback with the given result and argument type
 /// codes. None when this target has no callback entries.
 pub(super) fn create(result: u8, arguments: &[u8]) -> Option<usize> {
-    if !cfg!(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64")))) {
+    if !cfg!(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", any(target_arch = "aarch64", target_arch = "s390x", target_arch = "powerpc64")))) {
         return None;
     }
     let mut table = table();
@@ -178,8 +175,8 @@ struct Returned {
     float: u64,
 }
 
-/// The common entry's Rust half: ID names the callback, REGS holds the six
-/// integer then eight vector argument registers and STACK the caller's
+/// The common entry's Rust half: ID names the callback, REGS holds the
+/// integer then floating-point argument registers and STACK the caller's
 /// stack arguments.
 extern "C" fn dispatch(id: u32, regs: *const u64, stack: *const u64) -> Returned {
     let run = std::panic::AssertUnwindSafe(|| unsafe { enter(id as usize, regs, stack) });
@@ -305,7 +302,7 @@ unsafe fn enter(id: usize, regs: *const u64, stack: *const u64) -> Returned {
 /// C argument registers saved by the common entry, integer bank first.
 #[cfg(not(target_arch = "s390x"))]
 #[cfg_attr(any(windows, target_arch = "powerpc64"), allow(dead_code))]
-const INTEGER_REGISTERS: usize = 6;
+const INTEGER_REGISTERS: usize = if cfg!(target_arch = "aarch64") { 8 } else { 6 };
 #[cfg(not(target_arch = "s390x"))]
 #[cfg_attr(any(windows, target_arch = "powerpc64"), allow(dead_code))]
 const FLOAT_REGISTERS: usize = 8;
@@ -343,7 +340,7 @@ static PAGES: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 /// The entry stub of callback ID, mapping a new page of stubs when needed.
 /// Pages are written, then made executable, and never unmapped: C may
 /// keep an entry after it is freed, and a reused identity reuses its stub.
-#[cfg(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64"))))]
+#[cfg(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", any(target_arch = "aarch64", target_arch = "s390x", target_arch = "powerpc64"))))]
 fn stub(id: usize) -> Option<usize> {
     let mut pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
     while pages.len() <= id / STUBS_PER_PAGE {
@@ -363,6 +360,8 @@ fn stub(id: usize) -> Option<usize> {
             let identity = u32::try_from(first + k).ok()?;
             write_stub(&mut bytes[k * STUB_BYTES..], identity, common);
         }
+        #[cfg(target_arch = "aarch64")]
+        unsafe { super::arm64::sync_text(page.cast(), page.cast::<u8>().add(PAGE)) };
         #[cfg(target_arch = "powerpc64")]
         unsafe { super::egcl_sync_text(page.cast(), page.cast::<u8>().add(PAGE)) };
         if unsafe { super::mprotect(page, PAGE, super::RX) } != 0 {
@@ -372,6 +371,23 @@ fn stub(id: usize) -> Option<usize> {
         pages.push(page as usize);
     }
     Some(pages[id / STUBS_PER_PAGE] + id % STUBS_PER_PAGE * STUB_BYTES)
+}
+
+/// AAPCS64 reserves X16 and X17 for linkage. Leave X0-X7, D0-D7 and
+/// the caller's return address untouched until the common entry.
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+fn write_stub(at: &mut [u8], identity: u32, common: u64) {
+    let words = [
+        0xd503_245f,                             // BTI c
+        0x5280_0011 | ((identity & 0xffff) << 5), // MOVZ W17,lo
+        0x72a0_0011 | ((identity >> 16) << 5),    // MOVK W17,hi,LSL #16
+        0x5800_0070,                             // LDR X16, .+12
+        0xd61f_0200,                             // BR X16
+    ];
+    for (slot, word) in at.chunks_exact_mut(4).zip(words) {
+        slot.copy_from_slice(&word.to_le_bytes());
+    }
+    at[24..32].copy_from_slice(&common.to_le_bytes());
 }
 
 /// mov r11d,identity; movabs r10,common; jmp r10
@@ -417,12 +433,12 @@ fn write_stub(at: &mut [u8], identity: u32, common: u64) {
     at[24..32].copy_from_slice(&common.to_le_bytes());
 }
 
-#[cfg(not(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64")))))]
+#[cfg(not(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", any(target_arch = "aarch64", target_arch = "s390x", target_arch = "powerpc64")))))]
 fn stub(_id: usize) -> Option<usize> {
     None
 }
 
-#[cfg(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64"))))]
+#[cfg(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", any(target_arch = "aarch64", target_arch = "s390x", target_arch = "powerpc64"))))]
 unsafe extern "C" {
     fn egcl_callback_entry();
 }
@@ -471,6 +487,46 @@ std::arch::global_asm!(
     "mov rsp, rbp",
     "pop rbp",
     "ret",
+    ".size egcl_callback_entry, . - egcl_callback_entry",
+    dispatch = sym dispatch,
+);
+
+// Keep the incoming stack arguments in place and give dispatch the
+// two register banks in the same order as enter reads them. Returned
+// is a pair of integer words in X0/X1. Copy the floating result to D0.
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+std::arch::global_asm!(
+    ".text",
+    ".globl egcl_callback_entry",
+    ".type egcl_callback_entry, %function",
+    ".p2align 4",
+    "egcl_callback_entry:",
+    ".cfi_startproc",
+    "hint #34", // BTI c
+    "stp x29, x30, [sp, #-144]!",
+    ".cfi_def_cfa_offset 144",
+    ".cfi_offset x29, -144",
+    ".cfi_offset x30, -136",
+    "mov x29, sp",
+    "stp x0, x1, [sp, #16]",
+    "stp x2, x3, [sp, #32]",
+    "stp x4, x5, [sp, #48]",
+    "stp x6, x7, [sp, #64]",
+    "stp d0, d1, [sp, #80]",
+    "stp d2, d3, [sp, #96]",
+    "stp d4, d5, [sp, #112]",
+    "stp d6, d7, [sp, #128]",
+    "mov w0, w17",
+    "add x1, sp, #16",
+    "add x2, sp, #144",
+    "bl {dispatch}",
+    "fmov d0, x1",
+    "ldp x29, x30, [sp], #144",
+    ".cfi_def_cfa_offset 0",
+    ".cfi_restore x29",
+    ".cfi_restore x30",
+    "ret",
+    ".cfi_endproc",
     ".size egcl_callback_entry, . - egcl_callback_entry",
     dispatch = sym dispatch,
 );

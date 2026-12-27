@@ -4,14 +4,14 @@
 """Call Lisp from C through EGCL-FFI callbacks: register and stack
 arguments, narrow and float results, nesting, collections inside a
 callback, failures and attempts to leave by a transfer, and a thread C
-created. Linux x86-64, s390x and ppc64le only; see fixture.py for running it."""
+created. Linux x86-64, AArch64, s390x and ppc64le only; see fixture.py for running it."""
 import platform
 import sys
 
 from fixture import run
 
-if sys.platform != "linux" or platform.machine() not in ("x86_64", "s390x", "ppc64le"):
-    print("EGCL-FFI callbacks: skipped, Linux x86-64, s390x and ppc64le only")
+if sys.platform != "linux" or platform.machine() not in ("x86_64", "aarch64", "s390x", "ppc64le"):
+    print("EGCL-FFI callbacks: skipped, Linux x86-64, AArch64, s390x and ppc64le only")
     raise SystemExit(0)
 
 FIXTURE = r"""
@@ -33,11 +33,11 @@ double mixed(double (*f)(int, double, float, long), int a, double b, float c, lo
     return f(a, b, c, d);
 }
 
-/* Eight integers and ten doubles: two of each arrive on the stack. */
-double many(double (*f)(long, long, long, long, long, long, long, long,
+/* Ten integers and ten doubles exhaust both argument banks on AArch64. */
+double many(double (*f)(long, long, long, long, long, long, long, long, long, long,
                         double, double, double, double, double, double, double, double,
                         double, double)) {
-    return f(1, 2, 3, 4, 5, 6, 7, 8, 0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5);
+    return f(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5);
 }
 
 /* Narrow integers and singles past the argument registers of every
@@ -113,10 +113,10 @@ CHECKS = r"""
        4321d0)
 (check (c "many" :double '(:pointer)
           (p (cb (lambda (&rest xs) (loop for x in xs for k from 1 sum (* k x)))
-                 :double '(:long :long :long :long :long :long :long :long
+                 :double '(:long :long :long :long :long :long :long :long :long :long
                            :double :double :double :double :double :double :double :double
                            :double :double))))
-       (+ (loop for k from 1 to 8 sum (* k k)) (loop for k from 9 to 18 sum (* k (- k 8.5d0)))))
+       (+ (loop for k from 1 to 10 sum (* k k)) (loop for k from 11 to 20 sum (* k (- k 10.5d0)))))
 (check (c "narrow" :double '(:pointer)
           (p (cb (lambda (&rest xs) (float (loop for x in xs for k from 1 sum (* k x)) 1d0))
                  :double '(:float :float :float :float :float :float :float :float :float :float

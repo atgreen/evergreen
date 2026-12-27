@@ -74,8 +74,8 @@ else
     exit 1
 fi
 
-# Native callbacks are currently available only on Linux x86-64.
-if [[ $("$egcl" --no-init --eval '(and (member :linux *features*) (member :x86-64 *features*) t)' --eval '(uiop:quit)') == T ]]; then
+# Check callback restoration on Linux x86-64 and AArch64.
+if [[ $("$egcl" --no-init --eval '(and (member :linux *features*) (or (member :x86-64 *features*) (member :arm64 *features*)) t)' --eval '(uiop:quit)') == T ]]; then
     cat > "$work/callback.lisp" <<'LISP'
 (defvar *callback* (egcl-ffi:make-callback #'1+ :int '(:int)))
 (defvar *old-pointer* (egcl-ffi:callback-pointer *callback*))

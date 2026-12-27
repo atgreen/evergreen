@@ -1687,11 +1687,11 @@ unsafe fn run_handshake(
 /// suspended Lisp. Returns the dispatcher's primary value, or None when
 /// there is no dispatcher or the entry ended in a transfer or error.
 // Only FFI callback entries, which exist on x86-64 Linux and Windows and
-// s390x and ppc64le Linux, call back.
+// AArch64, s390x and ppc64le Linux, call back.
 #[cfg_attr(
     not(any(
         all(any(target_os = "linux", windows), target_arch = "x86_64"),
-        all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64"))
+        all(target_os = "linux", any(target_arch = "aarch64", target_arch = "s390x", target_arch = "powerpc64"))
     )),
     allow(dead_code)
 )]
