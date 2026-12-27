@@ -517,3 +517,16 @@
          (analysis (analyze-ranges cfg))
          (add (range-site cfg 10)))
     (assert (eq (eq (first truth) :symbol) (gethash add (range-analysis-safe analysis))))))
+
+;; Constant division is monotone. A remainder keeps the dividend's sign
+;; for REM and is never negative for MOD, even at the fixnum limits.
+(flet ((range (kind divisor lo hi)
+         (instruction-range (make-instruction :op :divide-immediate :immediate (list kind divisor))
+                            (list (and lo (cons lo hi))) nil)))
+  (assert (equal '(-3 . 1) (range :truncate 7 -21 13)))
+  (assert (equal '(-4 . 1) (range :floor 7 -22 13)))
+  (assert (equal '(-6 . 6) (range :rem 7 -22 13)))
+  (assert (equal '(-2 . 3) (range :rem 7 -2 3)))
+  (assert (equal '(0 . 6) (range :mod 7 -1 3)))
+  (assert (equal '(0 . 3) (range :mod 7 0 3)))
+  (assert (equal (cons (floor +fix-low+ 10) (floor +fix-high+ 10)) (range :floor 10 nil nil))))

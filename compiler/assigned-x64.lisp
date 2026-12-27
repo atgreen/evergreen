@@ -1333,6 +1333,21 @@ before that constant, which then reloads the literal itself.")
                    (load-field a (- (if (eq op :car) egcl.abi::+car-offset+
                                         egcl.abi::+cdr-offset+) egcl.abi::+list-tag+))
                    (finish r)))))
+          (:divide-immediate
+           ;; Every source register survives, so a tied or shared input
+           ;; needs no copy. A spilled one goes through the saved RDX.
+           (destructuring-bind (kind divisor) (third args)
+             (let ((a (x64-assigned-register src))
+                   (nonnegative (eq :nonnegative (assigned-leaf-interval-proof leaf))))
+               (if (and a (/= a 11))
+                   (egcl.abi::emit-divide-immediate c kind divisor r a nonnegative)
+                   (progn
+                     (emit #x52)            ; push rdx
+                     (input 2 src)
+                     (egcl.abi::emit-divide-immediate c kind divisor 0 2 nonnegative)
+                     (emit #x5a)            ; pop rdx
+                     (setf r 0)))
+               (finish r))))
           (:try-ash
            (input 0 src)
            (input 1 (second inputs))

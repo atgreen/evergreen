@@ -3097,6 +3097,89 @@ false.")
       (octets c #x49 #x8b #x47 +exec-nil+)
       (mark-label c done))))
 
+;;; Fixnum division by a constant 2 <= D < 2^30 without a divide.
+;;; The dividend is the tagged word N = 2x, so the high half of a
+;;; product with N already carries one bit of the shift. Let L be the
+;;; length of D, which is not a power of two in the multiply cases.
+;;;
+;;; TRUNCATE multiplies by M = floor(2^(62+L)/D)+1 < 2^63. For |x| <=
+;;; 2^62 the excess is at most 2^-L < 1/D, so the arithmetic shift gives
+;;; floor(x/D) for x >= 0 and ceil(x/D)-1 for x < 0.
+;;;
+;;; FLOOR maps a negative x to -1-x by XOR with its sign, divides, and
+;;; maps back. The XOR also sets the tag bit, which adds 1/2 to the
+;;; operand. The unsigned M = floor(2^(63+L)/D)+1 < 2^64 leaves an
+;;; excess below 1/(2D), so the extra half cannot reach the next quotient.
+(defun divide-multiplier (kind divisor)
+  "Return the multiplier and the shift of the product's high word."
+  (let ((length (integer-length divisor)))
+    (ecase kind
+      ((:truncate :rem) (values (1+ (floor (ash 1 (+ 62 length)) divisor)) (1- length)))
+      ((:floor :mod) (values (1+ (floor (ash 1 (+ 63 length)) divisor)) length)))))
+
+(defun emit-divide-immediate (c kind divisor dst src &optional nonnegative)
+  ;; Write only RAX, RCX, R11, the flags and DST. The product needs RDX,
+  ;; so R11 holds it. SRC may be RDX and may equal DST, but cannot be
+  ;; one of the scratch registers. SRC must hold a tagged fixnum.
+  (assert (and (<= 2 divisor #x3fffffff) (not (member src '(0 1 11)))))
+  (let* ((power (zerop (logand divisor (1- divisor))))
+         (remainder (member kind '(:rem :mod)))
+         (doubled (+ divisor divisor)))
+    (when (and nonnegative (member kind '(:truncate :rem)))
+      ;; Rounding modes agree. Only the unsigned product avoids the
+      ;; sign correction.
+      (setf kind (if remainder :mod :floor)))
+    (labels ((rr (opcode to from)
+               (octets-3 c (+ #x48 (if (> from 7) 4 0) (if (> to 7) 1 0))
+                         opcode (+ #xc0 (* 8 (mod from 8)) (mod to 8))))
+             (subtract-from-source ()
+               ;; The remainder is N - RAX.
+               (rr #x89 1 src) (rr #x29 1 0) (rr #x89 dst 1)))
+      (if power
+          (let ((bits (1- (integer-length divisor))))
+            (cond
+              ((member kind '(:floor :mod))
+               (rr #x89 0 src)
+               (if remainder
+                   (progn (octets-2 c #x48 #x25) (little c (- doubled 2) 4)) ; and rax, mask
+                   (octets c #x48 #xc1 #xf8 bits #x48 #x83 #xe0 #xfe))       ; sar rax / and rax,-2
+               (rr #x89 dst 0))
+              (t
+               ;; Bias a negative dividend so that the shift rounds up.
+               (rr #x89 0 src)
+               (octets c #x48 #xc1 #xf8 63 #x48 #xc1 #xe8 (- 63 bits)) ; sar rax,63 / shr rax
+               (rr #x01 0 src)
+               (cond (remainder (octets-2 c #x48 #x25) (little c (- doubled) 4)
+                                (subtract-from-source))
+                     (t (octets c #x48 #xc1 #xf8 bits #x48 #x83 #xe0 #xfe)
+                        (rr #x89 dst 0))))))
+          (multiple-value-bind (multiplier shift) (divide-multiplier kind divisor)
+            (let* ((unsigned (member kind '(:floor :mod)))
+                   (flip (and unsigned (not nonnegative)))
+                   (factor (if flip 1 src)))
+              (flet ((sign ()                    ; rcx = N < 0 ? -1 : 0
+                       (rr #x89 1 src) (octets-4 c #x48 #xc1 #xf9 63)))
+                (when flip (sign) (rr #x31 1 src))
+                (rr #x89 11 2)                   ; mov r11,rdx
+                (octets-2 c #x48 #xb8)           ; movabs rax, multiplier
+                (little c (ldb (byte 32 0) multiplier) 4)
+                (little c (ash multiplier -32) 4)
+                (octets-3 c (if (> factor 7) #x49 #x48) #xf7
+                          (+ (if unsigned #xe0 #xe8) (mod factor 8))) ; mul / imul
+                (rr #x89 0 2)                    ; mov rax,rdx
+                (rr #x89 2 11)                   ; mov rdx,r11
+                (octets-4 c #x48 #xc1 (if unsigned #xe8 #xf8) shift)
+                (when (or flip (not unsigned))
+                  (sign)
+                  ;; Q ^ -1 undoes the map, Q - -1 rounds up toward zero.
+                  (rr (if unsigned #x31 #x29) 0 1)))
+              (cond (remainder
+                     (octets-3 c #x48 #x69 #xc0) ; imul rax,rax,2D
+                     (little c doubled 4)
+                     (subtract-from-source))
+                    (t (octets-4 c (if (> dst 7) #x4c #x48) #x8d ; lea dst,[rax+rax]
+                                 (+ 4 (* 8 (mod dst 8))) 0)))))))))
+
 (defun emit-integer-bits (c op operands transfer bad-number load-home store-home branch)
   (ecase op
     (:ash-right
@@ -3857,6 +3940,11 @@ false.")
                (load-home 0 value)
                (load-home 1 count)
                (emit-try-ash c)
+               (store-home dst 0)))
+            (:divide-immediate
+             (destructuring-bind (dst value (kind divisor)) operands
+               (load-home 2 value)
+               (emit-divide-immediate c kind divisor 0 2)
                (store-home dst 0)))
             ((:ash-right :logand :logior :logxor)
              (emit-integer-bits c op operands transfer bad-number #'load-home #'store-home #'branch))

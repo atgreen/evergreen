@@ -153,6 +153,17 @@
          (when (bounded-shift-proof value count)
            (cons (ash (car value) (if (minusp (car value)) (cdr count) (car count)))
                  (ash (cdr value) (if (minusp (cdr value)) (car count) (cdr count)))))))
+      (:divide-immediate
+       ;; Both quotients are monotone in the dividend, and only a guarded
+       ;; fixnum reaches this operation.
+       (destructuring-bind (kind divisor) imm
+         (let* ((value (if (integer-fact-p (first inputs)) (first inputs) (fix-range)))
+                (lo (car value)) (hi (cdr value)) (top (1- divisor)))
+           (ecase kind
+             (:truncate (cons (truncate lo divisor) (truncate hi divisor)))
+             (:floor (cons (floor lo divisor) (floor hi divisor)))
+             (:rem (cons (if (minusp lo) (max lo (- top)) 0) (if (plusp hi) (min hi top) 0)))
+             (:mod (cons 0 (if (minusp lo) top (min hi top))))))))
       ;; The guard exits to T1 before the original call on any miss.
       ;; Sums and products check signed overflow. For a conditional
       ;; subtraction the bounded operands already prove a fixnum.

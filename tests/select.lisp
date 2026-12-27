@@ -99,3 +99,15 @@
     (with-open-file (out (merge-pathnames "LOOP-PADDED" (pathname (second sb-ext:*posix-argv*)))
                          :element-type '(unsigned-byte 8) :direction :output :if-exists :supersede)
       (write-sequence (emit-selected-stack machine :layout (x64-loop-layout machine)) out))))
+
+;; A multiply replaces the divide in registers. A masked dividend has no
+;; sign to correct, an argument might have one.
+(loop for (operand proof) in '((2 :nonnegative) (0 nil))
+      for core = (test-core 1 4 `((1 :constant 1 255) (2 :logand 2 0 1)
+                                  (3 :divide-immediate 3 ,operand (:floor 7)) (4 :return 3)))
+      for machine = (build-selected-ssa core 940 1 :target :x64)
+      for op = (find 3 (reduce #'append (coerce (machine-function-blocks machine) 'list))
+                     :key (lambda (op) (instruction-id (machine-op-source op)))) do
+        (assert (eq :leaf (machine-op-opcode op)))
+        (assert (equal '(:rax :rcx :r11 :flags) (machine-op-clobbers op)))
+        (assert (eq proof (machine-op-interval-proof op))))
