@@ -217,8 +217,7 @@ jobs:
             --skip asdf_appendf --skip asdf_character_hierarchy \
             --skip asdf_list_utilities --skip asdf_package_lookup \
             --skip asdf_substring_search --skip asdf_with_upgradability \
-            --skip format_plans_and_dynamic_controls --skip symbol_designators \
-            --skip target_identity_and_literals
+            --skip format_plans_and_dynamic_controls
 
   aarch64-selfhost:
     name: Self-hosted compiler (Linux AArch64)
