@@ -1467,21 +1467,37 @@ def check_index_loop(call, dump, promoted):
 
 
 def check_bounded_slice(call, dump, promoted):
-    call("""(defun bounded-slice (v start n)
-              (declare (type (integer 0 63) start n))
-              (let ((j start) (s 0))
-                (declare (type (integer 0 63) j))
-                (dotimes (i n s)
-                  (incf s (aref v j))
-                  (incf j))))""")
+    def define(name, bound, step=1):
+        call(f"""(defun {name} (v start n)
+                  (declare (type (integer 0 {bound}) start n))
+                  (let ((j start) (s 0))
+                    (declare (type (integer 0 {bound}) j))
+                    (dotimes (i n s)
+                      (incf s (aref v j))
+                      (incf j {step}))))""")
+        assert call(f"(dotimes (i 12000) ({name} *slice* 1 8))") == "NIL"
+        promoted(name)
+        return installed_body(dump, name.upper())
+
     call("""(defparameter *slice* (make-array 80 :element-type '(unsigned-byte 8)
                                                 :initial-element 3))""")
-    assert call("(dotimes (i 12000) (bounded-slice *slice* 1 8))") == "NIL"
-    promoted("bounded-slice")
-    code = installed_body(dump, "BOUNDED-SLICE")
-    # The tagged endpoint in R11 must satisfy J's declared range
-    # as well as the physical length of the array.
-    assert bytes.fromhex("b8 7e 00 00 00 49 39 c3 0f 87") in code
+    code = define("bounded-slice", 63)
+    # The tagged endpoint must satisfy J's declared range as well
+    # as the physical length. Check both the ARM guard and UADALP.
+    if platform.machine() == "aarch64":
+        assert bytes.fromhex("d0 0f 80 d2 df 00 10 eb") in code
+        packed = bytes.fromhex("01 04 c1 3c 20 68 20 6e")
+        assert packed in code
+        assert packed in define("wide-slice", 512)
+        assert packed not in define("stride-slice", 63, 2)
+        assert call("""(wide-slice (make-array 512 :element-type '(unsigned-byte 8)
+                                               :initial-element 255) 0 512)""") == "130560"
+        assert call("""(handler-case (stride-slice *slice* 1 32)
+                         (type-error () :range))""") == ":RANGE"
+    else:
+        assert bytes.fromhex("b8 7e 00 00 00 49 39 c3 0f 87") in code
+    assert call("""(loop for n from 0 to 63 always
+                      (= (* 3 n) (bounded-slice *slice* (- 63 n) n)))""") == "T"
     assert call("(bounded-slice *slice* 55 8)") == "24"
     assert call("(bounded-slice *slice* 63 0)") == "0"
     # Every byte is in bounds. Only the last index update fails.
@@ -1489,6 +1505,16 @@ def check_bounded_slice(call, dump, promoted):
                        (type-error () :range))""") == ":RANGE"
     assert call("(bounded-slice #(1 2 3) 1 2)") == "5"
     assert call("(bounded-slice #() 62 0)") == "0"
+    call("(dotimes (i 80) (setf (aref *slice* i) i))")
+    call("(egcl-ext:gc :full t)")
+    assert call("""(loop for n from 0 to 63 always
+                      (= (bounded-slice *slice* (- 63 n) n)
+                         (/ (* n (- 125 n)) 2)))""") == "T"
+    assert call("""(handler-case (bounded-slice *slice* -1 1)
+                     (type-error () :range))""") == ":RANGE"
+    assert call("""(handler-case (bounded-slice
+                       (make-array 31 :element-type '(unsigned-byte 8)) 0 32)
+                     (error () :short))""") == ":SHORT"
 
 
 def check_scan_interior(call, dump, promoted):
@@ -2341,6 +2367,7 @@ def check(work, disabled, dump=None, *, during_input=False):
                         check_slot_writer(call, dump)
                         check_scan_interior(call, dump, promoted)
                         check_byte_scan(call, dump, promoted)
+                        check_bounded_slice(call, dump, promoted)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return
