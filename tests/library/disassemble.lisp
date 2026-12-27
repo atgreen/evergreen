@@ -1,7 +1,9 @@
 ;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 ;;; CL:DISASSEMBLE accepts every designator, prints a listing that ends in a return, and returns NIL.
-(defun disassemble-test-a (x) (* x 5))
+;; Returning X as well prevents SBCL on AArch64 from tail-branching to
+;; the generic multiplier, which would leave no RET in this function.
+(defun disassemble-test-a (x) (values (* x 5) x))
 (defun (setf disassemble-test-b) (v x) (setf (car x) v))
 (defmacro disassemble-test-m (x) x)
 (defun disassemble-listing (fn) (with-output-to-string (*standard-output*) (disassemble fn)))

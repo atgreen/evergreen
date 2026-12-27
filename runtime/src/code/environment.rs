@@ -1109,7 +1109,17 @@ fn listing_text(
     Some(super::listing::s390x(bytes, meta, name, tier))
 }
 
-#[cfg(not(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), target_arch = "s390x")))]
+#[cfg(target_arch = "aarch64")]
+fn listing_text(
+    bytes: &[u8],
+    meta: &crate::object::Metadata,
+    name: &str,
+    tier: &str,
+) -> Option<String> {
+    Some(super::listing::aarch64(bytes, meta, name, tier))
+}
+
+#[cfg(not(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), target_arch = "s390x", target_arch = "aarch64")))]
 fn listing_text(_: &[u8], _: &crate::object::Metadata, _: &str, _: &str) -> Option<String> {
     None
 }

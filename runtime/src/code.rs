@@ -57,7 +57,7 @@ mod stack_guard;
 mod helpers;
 #[cfg(target_os = "linux")]
 mod jit;
-#[cfg(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), target_arch = "s390x"))]
+#[cfg(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), target_arch = "s390x", target_arch = "aarch64"))]
 pub mod listing;
 // The z/Architecture decoder is plain Rust, so its tests run anywhere.
 #[cfg_attr(not(target_arch = "s390x"), allow(dead_code))]

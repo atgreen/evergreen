@@ -184,10 +184,13 @@ jobs:
       - name: Check AArch64 library condition handling
         run: |
           tests/library/run.sh tests/library/{arity-errors,base-strings,apply-join,array-keywords}.lisp \
-            tests/library/{clos-redefinition,dotted-values,elt-vectors,flet-captures}.lisp \
+            tests/library/{clos-redefinition,disassemble,dotted-values,elt-vectors,flet-captures}.lisp \
             tests/library/{format-justify,format,integers,inline-type-errors,intrinsic-macros,issues-p0}.lisp \
             tests/library/{print-limits,restart-values,sequence-scans,some-every}.lisp \
             tests/library/{spread-calls,stream-operations,system,types}.lisp
+
+      - name: Check AArch64 disassembly and source annotations
+        run: python3 tests/asdf/disassemble.py
 
       - name: Recover from AArch64 heap exhaustion
         run: python3 tests/asdf/heap-limit.py

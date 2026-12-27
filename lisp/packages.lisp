@@ -855,6 +855,21 @@
                 (prin1-to-string form))))
     (if (> (length text) 76) (concatenate 'string (subseq text 0 73) "...") text)))
 
+;;; The runtime supplies one little-endian word per line with map notes.
+;;; Preserve the header and any encoding the decoder does not recognize.
+#+arm64
+(defun %decode-arm64-line (line)
+  (let ((mark (and (eql 0 (search "  +" line)) (search ":  .inst 0x" line))))
+    (if mark
+        (let* ((end (+ mark 11 8))
+               (pc (parse-integer line :radix 16 :start 3 :end mark))
+               (word (parse-integer line :radix 16 :start (+ mark 11) :end end))
+               (instruction (a64-decode word pc)))
+          (if instruction
+              (concatenate 'string (subseq line 0 (+ mark 3)) instruction (subseq line end))
+              line))
+        line)))
+
 ;;; Write TEXT, putting each source form above the first instruction
 ;;; that resumes in it.
 (defun %write-annotated-listing (text sources)
@@ -869,7 +884,7 @@
           (write-string "; ")
           (write-string (%source-text form))
           (terpri))
-        (write-string line)
+        (write-string #+arm64 (%decode-arm64-line line) #-arm64 line)
         (terpri)
         (setf start (+ end 1))))))
 

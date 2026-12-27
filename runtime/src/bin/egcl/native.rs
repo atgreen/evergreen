@@ -339,6 +339,15 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         ),
         ("hash", include_str!("../../../../lisp/hash-tables.lisp")),
     ] {
+        #[cfg(target_arch = "aarch64")]
+        let package;
+        #[cfg(target_arch = "aarch64")]
+        let source = if name == "package" {
+            package = concat!(include_str!("../../../../lisp/disasm-arm64.lisp"), "\n").to_owned() + source;
+            &package
+        } else {
+            source
+        };
         let source = source.replace('\\', "\\\\").replace('"', "\\\"");
         if save {
             writeln!(
