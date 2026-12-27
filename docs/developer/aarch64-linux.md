@@ -93,3 +93,44 @@ two would have missed the problem.
 With the stage-zero fix, the SBCL build and both host-free rebuilds
 matched byte for byte. The rebuilt compiler compiled fresh source,
 and adding a definition changed the build fingerprint.
+
+## Native compiler and runtime checks after the baseline
+
+All of these runs used cfarm31. The preview counts combine runs at
+different revisions. The complete preview suite is now enabled in CI.
+
+| Check | Result |
+|---|---|
+| `tests/ffi/callbacks.py` and `tests/image/run.sh` | 38 scalar callback checks and all three saved image checks passed, including callback restoration. |
+| `tests/ports/run.sh` | All 23 passed after callback support. |
+| `make test-selfhost` | All 25 modules matched SBCL in both T1 and allocated T2. |
+| `make release` | The restored compiler, ASDF and CAR reported T2. Fresh code reported T1 and returned 42. LENGTH reported the original datum and SEQUENCE. The release image also passed callbacks, image restoration and `tests/asdf/repl.py`. |
+| `cargo test --release --locked --offline --test preview` | 98 passed with nine filtered in the baseline run. FORMAT, symbol designators and target identity passed in a separate run. Six ASDF tests failed on missing preview nickname helpers and all six passed after the fix in `2edc1c73`. |
+
+### ANSI tests
+
+On the regular build, use the ANSI checkout pinned in `tests/ansi.py`
+at `941290a6151b1c0e5ede819739fe5f46d4b3d6b6`. These commands use
+the CI settings for LOOP and underflow.
+
+```sh
+make build
+python3 tests/ansi.py -j 2 --expanded --loop-final-index last --trap-underflow
+python3 tests/ansi.py --compile --combined --loop-final-index last --trap-underflow
+```
+
+Before frame packing, isolated chapters passed 21,953 of 21,954 tests.
+MAKE-ARRAY.28 exhausted the default 8 MiB stack while reading 4,095
+nested lists. Constructing the array from an existing list succeeded.
+The reader also succeeded with a 16 MiB stack. Reusing temporary homes
+fixed the 8 MiB case while retaining dense root maps.
+
+The retest used `55c24f63a4273195e83cafd90f534ae2fa75e3a6` with
+the compiler changes merged in `b8feaff1`. All 24 isolated chapters
+completed with **21,954 passed and zero failed**.
+
+The combined run also went from 21,953 passes and the same single failure
+to **21,954 passed and zero failed**. SSH disconnected during the retest.
+The original process continued on cfarm31. Its combined log recorded
+`ANSI-COUNT 21954`, no failures or unexpected successes, and
+`ANSI-RESULT 21954 0`. The wrapper exit status was unavailable.

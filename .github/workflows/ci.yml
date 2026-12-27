@@ -26,9 +26,17 @@ concurrency:
 
 jobs:
   ansi:
-    name: ANSI suite (Linux x86-64, LOOP final index last, underflow trap enabled)
+    name: ANSI suite (Linux ${{ matrix.arch }}, LOOP final index last, underflow trap enabled)
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86-64
+            runner: ubuntu-24.04
+          - arch: AArch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,7 +61,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ansi-logs
+          name: ansi-logs-${{ matrix.arch }}
           path: build/ansi-*/*.log
           if-no-files-found: ignore
           retention-days: 7
