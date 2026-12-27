@@ -410,6 +410,14 @@ fn arm64_decoder() {
         0xeb90fe3f,     // cmp x17, x16, asr #63
         0xc8017c08,     // stxr w1, x8, [x0]
         0x1e212800,     // fadd s0, s0, s1
+        0xd53b442a,     // mrs x10, fpsr
+        0xd51b443f,     // msr fpsr, xzr
+        0x9e6700c0,     // fmov d0, x6
+        0x9e660006,     // fmov x6, d0
+        0x1e604080,     // fmov d0, d4
+        0x1e612804,     // fadd d4, d0, d1
+        0x1e623824,     // fsub d4, d1, d2
+        0x1e610861,     // fmul d1, d3, d1
         0x00000000,     // not an emitted form
     ]
     .iter()
@@ -430,6 +438,14 @@ fn arm64_decoder() {
             "cmp x17, x16, asr #63\t\n",
             "stxr w1, x8, [x0]\t\n",
             "fadd s0, s0, s1\t\n",
+            "mrs x10, fpsr\t\n",
+            "msr fpsr, xzr\t\n",
+            "fmov d0, x6\t\n",
+            "fmov x6, d0\t\n",
+            "fmov d0, d4\t\n",
+            "fadd d4, d0, d1\t\n",
+            "fsub d4, d1, d2\t\n",
+            "fmul d1, d3, d1\t\n",
             ".inst 0x00000000\t\n",
         )),
     );

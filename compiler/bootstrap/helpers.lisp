@@ -552,13 +552,14 @@
                                  ;; Preserve the original Core for promotion and FASLs.
                                  (let* ((ops (core-function-operations core))
                                         (x64 (eq egcl.abi::*machine-target* :x64))
-                                        (mapped (and x64 (>= (core-function-arity core) 2)
+                                        (doubles (or x64 (eq egcl.abi::*machine-target* :aarch64)))
+                                        (mapped (and doubles (>= (core-function-arity core) 2)
                                                      (find :store ops :key #'second)
                                                      (fboundp 'lower-double-map)
                                                      (funcall 'lower-double-map core)))
                                         ;; A double sum also matches the generic AREF/ADD
                                         ;; suffix. Prefer its proven accumulator over a byte probe.
-                                        (reduction (and x64 (not mapped)
+                                        (reduction (and doubles (not mapped)
                                                         (eq (second (fourth ops)) :words-double)
                                                         (fboundp 'lower-double-reduction)
                                                         (funcall 'lower-double-reduction core)))

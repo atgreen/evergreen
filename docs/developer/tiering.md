@@ -3205,6 +3205,29 @@ factors keep their source order. Every element read and operation in
 the body must feed the stored value. Otherwise the packed loop could
 skip a read or step that signals.
 
+### Double-vector loops on AArch64
+
+The resident T1 compiler shares the Core checks for double-vector maps
+and reductions with x86-64. AArch64 handles up to 256 elements between
+polls. Each chunk checks the tagged bound, vector layouts, lengths and
+optional double scale before accessing the data. Plain vectors can
+alias. Both loads precede each store. A displaced array takes the
+original scalar loop.
+
+The emitter keeps the running sum in D0, computes a tentative result
+in D4 and checks FPSR before updating D0 or writing the destination.
+Separate FMUL and FADD or FSUB instructions preserve rounding and
+operand order. The runtime masks hardware traps on Lisp entry. An
+invalid operation, division by zero, overflow or underflow returns to
+the original loop at the first uncommitted index, where Lisp applies
+its trap policy. The chunk restores the incoming FPSR. Only the tagged
+index and the two tagged halves of a reduction result need to survive
+a poll.
+
+Run `python3 tests/asdf/double-chunks.py` on the bundled executable.
+It checks allocation over 4,097 elements, overflow after crossing a
+chunk boundary, and aliased inputs and output.
+
 ### Summing octets with SSE2
 
 The resident x86-64 worker recognizes a counted loop that returns
