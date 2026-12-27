@@ -45,6 +45,9 @@
   specialized T2 bodies that leave for the pinned T1 body on a failed
   guard, as on AArch64. Profiling, on-stack replacement and `--tier
   auto` are not available there yet.
+- `egcl-ext:set-float-traps` works on ppc64le. With a trap disabled,
+  overflow, invalid operations and division by zero give infinities and
+  NaNs instead of signalling, in T1 and in T2, as on x86-64.
 
 ## 0.3.0 (2026-12-27)
 

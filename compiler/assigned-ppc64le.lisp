@@ -61,6 +61,10 @@
                                                           (egcl.abi::ppc-s16 -8))))
                  reg)))
         (let ((a (input 0)) (b (input 1)) (number (gensym)))
+          ;; Keep an operand the result overwrites in f0 or f1, which
+          ;; hold no singles, for the fault check. FMR f0/f1,operand.
+          (when (= r a) (egcl.abi::ppc c (logior #xfc000090 (ash a 11))))
+          (when (= r b) (egcl.abi::ppc c (logior #xfc200090 (ash b 11))))
           (egcl.abi::ppc c (ecase op
                              ;; FADDS r,a,b and FMULS r,a,b.
                              (:single-add (logior #xec00002a (ash r 21) (ash a 16) (ash b 11)))
@@ -70,6 +74,15 @@
           ;; STFS r,-8(r1); LWZ r14,-8(r1); FCMPU cr0,r,r.
           (egcl.abi::ppc c (egcl.abi::ppc-d-form 52 r egcl.abi::+ppc-sp+ (egcl.abi::ppc-s16 -8)))
           (egcl.abi::ppc-lwz c 14 egcl.abi::+ppc-sp+ -8)
+          (flet ((operand (reg)
+                   ;; STFS reg,-16(r1); LWZ r0,-16(r1); then drop the sign.
+                   (lambda ()
+                     (egcl.abi::ppc c (egcl.abi::ppc-d-form 52 reg egcl.abi::+ppc-sp+
+                                                            (egcl.abi::ppc-s16 -16)))
+                     (egcl.abi::ppc-lwz c 0 egcl.abi::+ppc-sp+ -16)
+                     (egcl.abi::ppc-abs-single c 0 0 0))))
+            (egcl.abi::ppc-single-fault-check c (operand (if (= r a) 0 a))
+                                              (operand (if (= r b) 1 b)) bad-number))
           (egcl.abi::ppc c (logior #xfc000000 (ash r 16) (ash r 11)))
           (egcl.abi::ppc-branch c :nu number)
           (egcl.abi::ppc-lis c 14 #x7fc0)                ; canonical NaN

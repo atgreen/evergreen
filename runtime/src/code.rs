@@ -540,8 +540,9 @@ const _: () = {
     use std::mem::offset_of;
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     assert!(offset_of!(Execution, fp_region) == EXEC_FP_REGION as usize);
-    // template-s390x.lisp (+S390X-EXEC-FP-TRAPS+, +S390X-EXEC-FP-FAULT+).
-    #[cfg(target_arch = "s390x")]
+    // template-s390x.lisp (+S390X-EXEC-FP-TRAPS+, +S390X-EXEC-FP-FAULT+)
+    // and template-ppc64le.lisp (+PPC64LE-EXEC-FP-TRAPS+, ...).
+    #[cfg(any(target_arch = "s390x", target_arch = "powerpc64"))]
     assert!(offset_of!(Execution, fp_traps) == 664 && offset_of!(Execution, fp_fault) == 668);
     assert!(offset_of!(Execution, exclude_char) == EXEC_EXCLUDE_CHAR as usize);
     assert!(offset_of!(Execution, packed) == EXEC_PACKED as usize);
@@ -1485,7 +1486,7 @@ unsafe fn general_arithmetic(exec: *mut Execution, l: usize, r: usize, operation
 // Keep intermediate components unboxed when composing complex results.
 #[inline]
 fn real_arithmetic(x: &Real, y: &Real, operation: usize, traps: u32) -> Result<Real, u32> {
-    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64"), target_arch = "s390x")))]
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64"), target_arch = "s390x", target_arch = "powerpc64")))]
     let _ = traps;
     macro_rules! calculate {
         ($a:expr, $b:expr) => {{
@@ -1510,9 +1511,10 @@ fn real_arithmetic(x: &Real, y: &Real, operation: usize, traps: u32) -> Result<R
                     )?
                 }
             }
-            #[cfg(target_arch = "s390x")]
+            #[cfg(any(target_arch = "s390x", target_arch = "powerpc64"))]
             {
-                // s390x runs with FPC traps masked. Derive the IEEE
+                // s390x runs with FPC traps masked, and Power with FPSCR
+                // traps disabled. Derive the IEEE
                 // exception from the operands and the result, as the
                 // x86-64 status flags would report it, and fail only
                 // when that trap is enabled.
@@ -1533,7 +1535,7 @@ fn real_arithmetic(x: &Real, y: &Real, operation: usize, traps: u32) -> Result<R
                 }
                 u64::from(result.to_bits())
             }
-            #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64"), target_arch = "s390x")))]
+            #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64"), target_arch = "s390x", target_arch = "powerpc64")))]
             {
                 if operation == 2 && b == 0.0 {
                     return Err(4);
