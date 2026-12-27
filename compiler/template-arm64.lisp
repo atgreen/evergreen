@@ -132,7 +132,7 @@
 ;;; Logical immediates used by the templates, as N:immr:imms fields.
 (defun a64-mask-field (mask)
   (ecase mask
-    (1 #x400000) (2 #x7f0000) (7 #x400800) (15 #x400c00)
+    (1 #x400000) (2 #x7f0000) (7 #x400800) (15 #x400c00) (31 #x401000)
     (#xff0 #x7c1c00) (#x3fff #x403400) (:not-1 #x7ff800) (:not-15 #x7cec00)))
 (defun a64-and-imm (c rd rn mask) (a64 c (logior #x92000000 (a64-mask-field mask) (ash rn 5) rd)))
 
@@ -786,11 +786,24 @@ rotated run of ones; all-zero and all-one words are not encodable."
   (a64-cmp-w-imm c 16 +double-layout+)
   (a64-branch c :ne failure))
 
+(defun a64-sum-octet-blocks (c count result)
+  ;; Advance X0 by 1..32 full vectors. Each halfword accumulates at
+  ;; most 32 pairs of octets. No interior pointer crosses a poll.
+  (let ((step (gensym)))
+    (a64 c #x4f008400)                                 ; MOVI V0.8H,#0
+    (mark-label c step)
+    (a64 c #x3cc10401)                                 ; LDR Q1,[X0],#16
+    (a64 c #x6e206820)                                 ; UADALP V0.8H,V1.16B
+    (a64-add-imm c count count -1)
+    (a64-cbnz c count step)
+    (a64 c #x6e703800)                                 ; UADDLV S0,V0.8H
+    (a64 c (logior #x1e260000 result))))                ; FMOV Wresult,S0
+
 (defun a64-octet-sum (c operands load store)
   ;; X2 and X3 keep the original tagged index and sum until all checks
   ;; pass. The scalar loop handles tails, other layouts and overflow.
   (destructuring-bind ((flag out-i out-sum) array i limit sum) operands
-    (let ((slow (gensym)) (bounded (gensym)) (step (gensym)) (save (gensym)))
+    (let ((slow (gensym)) (bounded (gensym)) (save (gensym)))
       (funcall load 2 i)
       (funcall load 3 sum)
       (funcall load 1 limit)
@@ -825,16 +838,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
       (a64-add-imm c 0 0 (- 16 +heap-tag+))
       (a64-lsl c 9 1 5)
       (a64-add c 2 2 9)
-      ;; At most 16 pairs per lane, so a halfword holds even 16*510.
-      ;; No interior pointer or vector value crosses a poll.
-      (a64 c #x4f008400)                                 ; MOVI V0.8H,#0
-      (mark-label c step)
-      (a64 c #x3cc10401)                                 ; LDR Q1,[X0],#16
-      (a64 c #x6e206820)                                 ; UADALP V0.8H,V1.16B
-      (a64-add-imm c 1 1 -1)
-      (a64-cbnz c 1 step)
-      (a64 c #x6e703800)                                 ; UADDLV S0,V0.8H
-      (a64 c #x1e260000)                                 ; FMOV W0,S0
+      (a64-sum-octet-blocks c 1 0)
       (a64-add c 0 0 0)
       (a64-add c 3 3 0)
       (a64-movz c 0 0)

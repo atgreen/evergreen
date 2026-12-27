@@ -557,3 +557,32 @@ reported Tier 2 before timing and measured 1834 1796 5829 1796 4976
 1817 1797. Shared-host noise and asynchronous promotion limit precision.
 The ARM repeat median was about 33 times faster than its scalar
 baseline and still about 3.8 times the x86-64 elapsed time.
+
+### Bounded slice sums
+
+From `708b1a2a`, ARM now uses the existing NEON reduction for terminal
+octet slices of up to 512 bytes. The guard checks both declared index
+ranges, including the last increment, and the physical vector length.
+The separate scalar tail reads at most 15 bytes. On cfarm31 a 512-byte
+all-255 input summed to 130,560. After full GC all 513 counts agreed
+with a scalar reference on varying data, and stride two retained its
+range error.
+
+With the same CPU 0 bundle setup, run
+`taskset -c 0 target/release/egcl --no-init < bench/bounded-slice.lisp`.
+After 12,000 short calls and two batches, each batch makes 50,000
+62-byte sums and returns 9,300,000. Elapsed microseconds follow.
+
+| Machine | Seven batches |
+| --- | --- |
+| cfarm31 scalar | 43476 43429 43433 43416 43420 43416 43416 |
+| cfarm31 NEON, first build | 2834 2819 2816 2819 2821 2819 2813 |
+| cfarm31 NEON, shared guards | 132623 64697 2786 2792 2786 2786 2787 |
+| cfarm31 shared guards, repeat | 2805 2785 2794 2789 2782 2789 2795 |
+| cfarm31 same process, seven more | 2786 2799 2788 2783 2789 2787 2784 |
+| x86-64 | 19821 3644 3510 3515 3547 3597 3584 |
+
+The first shared-guard run reached Tier 2 during the second timed
+batch. On repetition the median was 2,789 microseconds versus 43,420
+before. Timings include the caller, with asynchronous promotion and
+concurrent tests on shared hosts. No hardware counters were collected.
