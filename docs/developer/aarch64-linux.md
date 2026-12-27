@@ -734,3 +734,18 @@ both native Linux machines. This includes the REPL and compiled-file
 checks, saved executable, failed worker startup and retry without an
 input boundary. Native Linux ARM CI now runs the full test as well as
 the focused modes.
+
+### Borrowed pairs across live OSR
+
+With the profiled loop-worker bundle based on `9c1bd44b` and guarded
+stack borrowing, cfarm31 passed both modes of `tests/asdf/live-osr.py`.
+The default case allocated zero heap bytes for the pair and switched
+tiers after 278,528 of 100 million backedges. The globally retained
+pair allocated 16 bytes and switched after 344,064. Both checks include
+moving GC. The counts depend on scheduling.
+
+The shared reader tests in `tests/asdf/shared_pair.py` passed on cfarm31
+in background and adaptive modes and on native x86-64 in background
+mode. AArch64 needs an input boundary for the owner to check the reader
+and pin its binding. A separate single-input warmup stayed in Tier 1
+and allocated 16 bytes. Live jobs without that proof cannot lend.
