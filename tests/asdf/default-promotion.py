@@ -1739,9 +1739,20 @@ def check_shared_writers(call, dump):
     assert call("(refill-pos *refill*)") == "44"
 
 
-def check_structure_writers(call, dump):
-    check_cursor_fields(call, dump)
-    check_shared_writers(call, dump)
+def check_field_shifts(call, dump):
+    call("(defun variable-ash (x n) (ash x n))")
+    for phase in range(2):
+        if phase:
+            deadline = time.monotonic() + 20
+            while call("(egcl-ext:function-tier 'variable-ash)") != "2":
+                assert time.monotonic() < deadline
+                call("(dotimes (i 12000) (variable-ash i 2))")
+                time.sleep(.03)
+        for x in (0, -1, 3, -5, 2**62 - 1, -(2**62), 2**70):
+            for count in (-65, -63, -62, -1, 0, 1, 61, 62, 63, 65):
+                assert call(f"(variable-ash {x} {count})") == str(x << count if count >= 0 else x >> -count)
+        for args in ("1/2 3", "1 1/2"):
+            assert call(f"(handler-case (variable-ash {args}) (type-error () :type))") == ":TYPE"
 
     call("(defstruct shift-state (bits 0 :type (unsigned-byte 32)))")
     call("(defparameter *shift-state* (make-shift-state))")
@@ -1754,8 +1765,13 @@ def check_structure_writers(call, dump):
         call("(dotimes (i 12000) (consume-state *shift-state* 3))")
         time.sleep(.03)
     code = installed_body(dump, "CONSUME-STATE")
-    assert bytes.fromhex("48 f7 d9 48 d1 f9 48 d3 f8") in code
-    assert bytes.fromhex("49 d3 e3 49 d3 fb") not in code
+    if platform.machine() == "aarch64":
+        # NEG X9,X9, LSR X9,X9,#1, ASRV X0,X0,X9. No overflow probe.
+        assert bytes.fromhex("e9 03 09 cb 29 fd 41 d3 00 28 c9 9a") in code
+        assert bytes.fromhex("10 20 c9 9a 11 2a c9 9a") not in code
+    else:
+        assert bytes.fromhex("48 f7 d9 48 d1 f9 48 d3 f8") in code
+        assert bytes.fromhex("49 d3 e3 49 d3 fb") not in code
     call("(setf (shift-state-bits *shift-state*) #xffffffff)")
     assert call("(consume-state *shift-state* 0)") == "4294967295"
     assert call("(consume-state *shift-state* 8)") == "16777215"
@@ -1784,7 +1800,10 @@ def check_structure_writers(call, dump):
         time.sleep(.03)
     assert binding_guard_count(dump, "PACK-OCTETS", arithmetic=False) == 2
     code = installed_body(dump, "PACK-OCTETS")
-    assert bytes.fromhex("48 d1 f9 48 d3 e0") in code  # untag count, shift left
+    if platform.machine() == "aarch64":
+        assert bytes.fromhex("29 fd 41 d3 00 20 c9 9a") in code  # LSR then LSLV
+    else:
+        assert bytes.fromhex("48 d1 f9 48 d3 e0") in code  # untag count, shift left
     call("(egcl-ext:gc :full t)")
     assert call("(pack-octets *bits* 32 -1)") == str(0xffff0000)
     assert call("(pack-octets *bits* 32 1)") == "0"
@@ -1798,6 +1817,11 @@ def check_structure_writers(call, dump):
     call("(defun bit-cursor-offset (c) (declare (ignore c)) -1)")
     assert call("(pack-octets *bits* 1 10)") == "5"
 
+
+def check_structure_writers(call, dump):
+    check_cursor_fields(call, dump)
+    check_shared_writers(call, dump)
+    check_field_shifts(call, dump)
     check_field_recovery(call, dump)
 
     call("(defstruct write-box (n 0 :type (unsigned-byte 8)) item)")
@@ -2244,6 +2268,7 @@ def check(work, disabled, dump=None, *, during_input=False):
                         check_cursor_fields(call, dump)
                         check_field_recovery(call, dump)
                         check_shared_writers(call, dump)
+                        check_field_shifts(call, dump)
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return

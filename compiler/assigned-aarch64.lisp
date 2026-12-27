@@ -364,6 +364,9 @@
           (:code-char
            (egcl.abi::a64-code-char c (egcl.abi::unary-failure-label c 0 (third args) bad-list)))
           ((:single-bits :bits-single) (egcl.abi::a64-single-cast c op bad-list))
+          (:try-ash
+           (input 9 (second inputs))
+           (egcl.abi::a64-try-ash c (assigned-leaf-interval-proof leaf)))
           ((:logand :ash-right)
            (input 9 (second inputs))
            (aarch64-test-fixnum c 0 bad-number)
@@ -662,7 +665,11 @@
                  (when operation (list (first indirect) (second indirect) operation)))))
            (*speculate-unsampled* nil)
            (sites (apply-operand-observations cfg observations (constantly t)))
-           (machine (select-machine-function cfg regions analysis :aarch64
+           (ranges (if (find :try-ash (core-function-operations core) :key #'second)
+                       (progn (guard-numeric-field-reads cfg regions)
+                              (analyze-ranges cfg :regions regions :guard-counters t))
+                       analysis))
+           (machine (select-machine-function cfg regions ranges :aarch64
                                              (and sites :profile))))
       (declare (special *speculate-unsampled*))
       (attach-assignment (attach-liveness machine) (register-bank :aarch64))
