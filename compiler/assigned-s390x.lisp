@@ -253,7 +253,11 @@
           (:character
            (egcl.abi::s390-load-constant c 2 (logior (ash (second args) 4) egcl.abi::+character-tag+)))
           ((:car :cdr :require-cons)
-           (egcl.abi::s390-check-tag c egcl.abi::+list-tag+ bad-list)
+           ;; A linked failure slot reports the operand, which is in R2,
+           ;; through the body's unary failure stub, as T1 does.
+           (egcl.abi::s390-check-tag
+            c egcl.abi::+list-tag+
+            (egcl.abi::unary-failure-label c 2 (if (eq op :require-cons) (second args) (third args)) bad-list))
            (if (eq op :require-cons)
                (progn (egcl.abi::s390-compare-nil c 2) (egcl.abi::s390-branch c 8 bad-arity))
                (egcl.abi::s390-lg c 2 (- (if (eq op :car) egcl.abi::+car-offset+
@@ -436,3 +440,18 @@
        (+ homes (assignment-spill-count plan)) ops
        (core-function-minimum core) (core-function-rest-p core)
        (machine-function-sites machine) #'encode nil #'shuffle (move-schedule-leaves schedule)))))
+
+;;; The automatic tier's entry compiler (application.rs COMPILER-SLOT).
+;;; s390x has no linked readers, aggregate lowerings or operand-specialized
+;;; selection yet, so it compiles the assigned body as the helper tier
+;;; does on this target. A body it cannot compile stays in T1.
+#+egcl
+(defun compile-linked-t2 (definition revision observations)
+  (declare (ignore observations))
+  (let ((core (linked-core definition revision)))
+    (when core
+      (handler-case
+          (coerce (emit-assigned-s390x
+                   (build-assigned-machine core definition revision :guard-fixnums :helper))
+                  'simple-vector)
+        (error () nil)))))

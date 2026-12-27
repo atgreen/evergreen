@@ -82,6 +82,9 @@
 (defun compile-helper-osr (bytes definition)
   ;; The caller is already running. Preserve the exact packed home
   ;; assignment, with no entry-only guards or alternate lowerings.
+  ;; Live OSR targets exist for x86-64 only; elsewhere decline.
+  (unless (eq egcl.abi::*machine-target* :x64)
+    (return-from compile-helper-osr nil))
   (handler-case
       (let* ((input (decode-helper-input (session-world (resident-session)) bytes))
              (core (unpack-fasl-body 'helper (vector nil (car input))))
@@ -91,6 +94,8 @@
 
 #+egcl
 (defun compile-linked-osr (definition revision)
+  (unless (eq egcl.abi::*machine-target* :x64)
+    (return-from compile-linked-osr nil))
   (let ((core (linked-core definition revision)))
     (when core
       (when (= revision 1)

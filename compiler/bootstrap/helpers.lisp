@@ -271,7 +271,8 @@
   ;; installer only relocatable Core. A lifted leaf can be inlined at
   ;; its call site but cannot be entered without its environment.
   ;; Keep the ordinary four pools unchanged for boundary compilation.
-  (when (and *sample-helper-operands* (eq egcl.abi::*machine-target* :x64)
+  ;; s390x compiles these with its assigned T2 (COMPILE-HELPER-T2).
+  (when (and *sample-helper-operands* (member egcl.abi::*machine-target* '(:x64 :s390x))
              fields (or profile-index (not (aref fields 2))))
     (handler-case
         (let ((words (aref fields 4)))

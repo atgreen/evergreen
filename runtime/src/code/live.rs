@@ -394,7 +394,7 @@ pub(super) fn install_entry(ctx: &mut PollContext<'_>, candidate: EntryCandidate
     let live = ctx.live.as_mut()?;
     let result = crate::object::verify(&bytes).and_then(|obj| {
         let m = &obj.metadata;
-        if obj.target != Target::X64
+        if Some(obj.target) != super::host_target()
             || m.definition != meta.definition
             || m.revision != meta.revision
             || m.arity != meta.arity
@@ -476,7 +476,7 @@ pub(super) fn admit(ctx: &mut PollContext<'_>, fp: usize, pc: usize) -> Option<u
     }?;
     let obj = crate::object::verify(&bytes).ok()?;
     let m = &obj.metadata;
-    if obj.target != Target::X64
+    if Some(obj.target) != super::host_target()
         || m.definition != meta.definition
         || m.revision != meta.revision
         || m.arity != meta.arity
