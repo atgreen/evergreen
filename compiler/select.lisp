@@ -12,6 +12,20 @@
 (defun dominant-profile-p (hits samples &optional (minimum +minimum-profile-samples+))
   (and (>= samples minimum) (>= (* 100 hits) (* 95 samples))))
 
+(defun inline-frame-words (core)
+  ;; Budget the complete T1 frame plus the real return PC and saved FP
+  ;; of the next child. An exit may need only a prefix of this space.
+  (+ 2 (* 2 (ceiling (core-function-homes core) 2))))
+
+(defun inline-operation-p (op &optional keep-pools)
+  (or (member op '(:constant :nil :copy :add :sub :logand :aref :poll
+                   :label :jump :branch-nil :branch-eq :exit-ge :exit-lt
+                   :read-special :write-special :call :save-call
+                   :save-values :bind-values :return))
+      ;; Declaration checks and their error arms refer to the owner's
+      ;; truth symbol, expected type and function binding.
+      (and keep-pools (member op '(:symbol :literal :fixnum-test :tag-test :numeric-failure)))))
+
 (defun primary-leaf-values (body count)
   ;; The continuation in home zero is private. Track only argument
   ;; projections and immediate values through the short return prefix.

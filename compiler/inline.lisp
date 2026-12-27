@@ -27,20 +27,6 @@
                                  (frame-recipe-sources recipe)))))))
     (assert (= depth (frame-recipe-depth recipe)))))
 
-(defun inline-frame-words (core)
-  ;; Budget the complete T1 frame plus the real return PC and saved FP
-  ;; of the next child. An exit may need only a prefix of this space.
-  (+ 2 (* 2 (ceiling (core-function-homes core) 2))))
-
-(defun inline-operation-p (op &optional keep-pools)
-  (or (member op '(:constant :nil :copy :add :sub :logand :aref :poll
-                   :label :jump :branch-nil :branch-eq :exit-ge :exit-lt
-                   :read-special :write-special :call :save-call
-                   :save-values :bind-values :return))
-      ;; Declaration checks and their error arms refer to the owner's
-      ;; truth symbol, expected type and function binding.
-      (and keep-pools (member op '(:symbol :literal :fixnum-test :tag-test :numeric-failure)))))
-
 (defun flatten-inline-path (path &optional x64 checked-leaf)
   "Each entry supplies (definition Core call-site), ending with a NIL site."
   (let ((sites (make-hash-table)) (guards (make-hash-table))

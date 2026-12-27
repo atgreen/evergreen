@@ -344,3 +344,22 @@ The full probe passed on x86-64. On cfarm31 it passed the radix sort
 checks with promotion enabled, then failed the binding guard count for
 `live-wrapper`. The counter looks for x86 instructions. The corresponding
 AArch64 inlining and redefinition behavior still needs verification.
+
+## Named call guards
+
+The AArch64 guard installer in `9f5e59f4` passed 186 release library
+tests on cfarm31 and 215 on x86-64, with two ignored per host.
+The compiler uses the guard for short unary wrappers over fixnum
+addition and subtraction. It can check a second binding inside the
+first callee. Only effect-free arithmetic is eligible. A failed check
+or overflow takes the original call with the untouched argument.
+
+On both Linux hosts `python3 tests/asdf/default-promotion.py --bindings`
+checked one and two binding guards, no guards under NOTINLINE, active
+and REPL boundary promotion, overflow in either step, GC, unbinding,
+redefinition and multiple values. Both hosts passed the primary,
+operand guard and native FASL probes. On cfarm31 heap recovery and
+the worker call, fiber root and code installation tests also passed.
+
+Full promotion passed on x86-64. On cfarm31 the next failure was the
+x86 instruction check for `LAST-ITEM` in `check_string_layout`.

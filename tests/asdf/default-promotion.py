@@ -16,6 +16,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--saved", "--streams", action="store_true",
                   help="run saved dispatch, stream, arithmetic, symbol binding and alist checks")
+mode.add_argument("--bindings", action="store_true", help="run live call and binding guard checks")
 mode.add_argument("--primary", action="store_true", help="run primary method inlining and forwarding checks")
 mode.add_argument("--guards", action="store_true",
                   help="run the portable worker, arithmetic and array guard checks")
@@ -1061,6 +1062,16 @@ def binding_guard_count(dump, name, *, arithmetic=True):
     # actual T2 load record for the guard against the pinned identity.
     code = installed_body(dump, name)
     guards = 0
+    if platform.machine() == "aarch64":
+        # LDAR X9,[X9] followed by MOVZ/MOVK into X16, CMP X9,X16 and B.NE.
+        words = [int.from_bytes(code[i:i+4], "little") for i in range(0, len(code), 4)]
+        for i, word in enumerate(words):
+            if word == 0xc8dffd29:
+                assert [w & 0xffe0001f for w in words[i+1:i+5]] == [
+                    0xd2800010, 0xf2a00010, 0xf2c00010, 0xf2e00010], name
+                assert words[i+5] == 0xeb10013f and words[i+6] & 0xff00001f == 0x54000001, name
+                guards += 1
+        return guards
     for i in range(len(code) - 22):
         if (code[i:i + 2] == b"\x48\xa1" and code[i + 10:i + 12] == b"\x49\xbb"
                 and code[i + 20:i + 23] == b"\x4c\x39\xd8"):
@@ -2070,6 +2081,9 @@ def check_live_application(work, call, disabled, dump):
         if not disabled:
             assert binding_guard_count(dump, name.upper()) == guards, name
         assert call(f"({name} most-negative-fixnum)") == str(-(2**62) - 1 + extra)
+        # In the nested path the subtraction succeeds and the following
+        # addition overflows. The fallback needs the original argument.
+        assert call(f"({name} most-positive-fixnum)") == str(2**62 - 2 + extra)
         assert call(f"({name} 3.5)") == str(2.5 + extra)
     # A leaf miss must restore both callers. Count effects inside the
     # replacement and collect while the restored frames own the stack.
@@ -2083,6 +2097,10 @@ def check_live_application(work, call, disabled, dump):
             "((41 :NEW) 41)")
     call("(defun live-adjust (x) (incf *live-effects*) (+ 10 x))")
     assert call("(list (live-outer 41) *live-effects*)") == "(54 6)"
+    call("(fmakunbound 'live-step)")
+    assert call("(handler-case (live-wrapper 41) (undefined-function () :missing))") == ":MISSING"
+    call("(defun live-step (x) (- 42 x))")
+    assert call("(live-wrapper 41)") == "1"
 
 
 def check(work, disabled, dump=None, *, during_input=False):
@@ -2125,8 +2143,22 @@ def check(work, disabled, dump=None, *, during_input=False):
                 time.sleep(.02)
 
         try:
-            if options.primary:
-                check_primary_inlining(work, call, promoted, during_input)
+            if options.primary or options.bindings:
+                if options.primary:
+                    check_primary_inlining(work, call, promoted, during_input)
+                else:
+                    check_live_application(work, call, disabled, dump)
+                    # Below the active entry threshold. The owner must
+                    # resolve the same binding for a REPL boundary job.
+                    call("(defun reverse-step (x) (- 100 x))")
+                    call("(defun reverse-wrapper (x) (reverse-step x))")
+                    assert call("(dotimes (i 12000) (reverse-wrapper i))") == "NIL"
+                    if not disabled:
+                        promoted("reverse-wrapper")
+                        assert binding_guard_count(dump, "REVERSE-WRAPPER") == 1
+                    assert call("(reverse-wrapper 58)") == "42"
+                    call("(defun reverse-step (x) (values x :changed))")
+                    assert call("(multiple-value-list (reverse-wrapper 58))") == "(58 :CHANGED)"
                 out, err = proc.communicate(timeout=15)
                 assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                 return
@@ -2467,6 +2499,11 @@ with tempfile.TemporaryDirectory() as directory:
                                     "(defun file-elt (v i) (elt v i))\n"
                                     "(defun file-sum (v n visits) (let ((s 0)) "
                                     "(dotimes (i n s) (incf (svref visits 0)) (incf s (aref v i)))))\n")
+    if options.bindings:
+        for disabled in (False, True):
+            check(work, disabled, work / ("disabled.dump" if disabled else "automatic.dump"))
+        print("Live binding guards, nested calls and redefinition passed.")
+        raise SystemExit(0)
     if options.saved:
         for disabled in (False, True):
             check(work, disabled, work / ("disabled.dump" if disabled else "automatic.dump"))
