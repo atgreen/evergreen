@@ -320,7 +320,7 @@
              (raw (unpack-fasl-body 'callee (vector nil (car data))))
              (definition (aref envelope 3)))
         (cond (generic
-               (when (funcall 'x64-primary-operation raw (length (cddddr call)))
+               (when (funcall 'primary-leaf-operation raw (length (cddddr call)))
                  (list site definition (packed-core-fields raw) :primary)))
               ((eq (second call) :invoke)
                ;; The capture template checks the callable version and
@@ -686,7 +686,9 @@
              (generic (eq (second input) :generic))
              (word-site nil)
              (arm64 (eq egcl.abi::*machine-target* :aarch64))
-             (indirect (cond (arm64 nil)
+             (indirect (cond ((and arm64 (not generic))
+                              (let ((candidate (second input)))
+                                (and (consp candidate) (eq (fourth candidate) :primary) candidate)))
                              (generic (or (and live (live-inline-candidate world original bytes t))
                                           (return-from compile-helper-t2 nil)))
                              (live (live-inline-candidate world original bytes nil))
@@ -705,12 +707,9 @@
                                     (and (profiled-heap-pair-p site observations)
                                          (funcall 'lower-double-run original nil nil site))))))
                        original)))
-        ;; AArch64 can promote ordinary bodies without speculative
-        ;; imports. Generic dispatch still needs a guarded inline path.
         (when arm64
           (return-from compile-helper-t2
-            (unless generic
-              (funcall 'compile-helper-aarch64 original observations))))
+            (funcall 'compile-helper-aarch64 original observations indirect)))
         (let* ((*prefer-ties* (eq egcl.abi::*machine-target* :x64))
                (guess (symbol-value '*speculate-unsampled*))
                ;; Profile rows name sites of the original Core. A lowered or

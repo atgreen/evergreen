@@ -322,7 +322,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
 ;;; and the callable survive. The branch key arrives in X8.
 
 (defun a64-profile (c kind site)
-  (let ((sample (or (= kind +profile-call+) (= kind +profile-branch+) (= kind +profile-tags+)
+  (let ((sample (or (= kind +profile-call+) (= kind +profile-invoke+) (= kind +profile-branch+) (= kind +profile-tags+)
                     (= kind +profile-layout+) (= kind +profile-trips+))))
     (a64-reference c kind site #x90000010)               ; ADRP X16,site
     (a64 c #x91000210)                                   ; ADD X16,X16,#lo12
@@ -367,7 +367,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
           (mark-label c label)
           (a64 c #xa9bf07e0)                             ; STP X0,X1,[SP,#-16]!
           (cond
-            ((= kind +profile-call+)
+            ((or (= kind +profile-call+) (= kind +profile-invoke+))
              ;; The callable is in X7 between its slot load and the call.
              (a64-ldr c 8 7 (- +callable-version-offset+ +callable-tag+)))
             ((= kind +profile-layout+)
@@ -1553,6 +1553,43 @@ rotated run of ones; all-zero and all-one words are not encodable."
       (a64-sp-adjust c 48)
       (a64-cbnz c 0 transfer))))
 
+(defvar *a64-primary* nil)
+
+(defun a64-inline-primary (c definition operation)
+  ;; The dispatcher has checked the class and live method list. X7
+  ;; contains the selected callable. Keep X0-X6 intact on every miss.
+  (let ((miss (gensym)) (hit (gensym)))
+    (a64-and-imm c 9 7 15)
+    (a64-cmp-imm c 9 +callable-tag+)
+    (a64-branch c :ne miss)
+    (a64-ldr-w c 9 7 (- (+ +callable-version-offset+ 4) +callable-tag+))
+    (a64-cmp-w-imm c 9 definition)
+    (a64-branch c :ne miss)
+    (ecase (first operation)
+      (:values
+       ;; Stage projections before writing any result register. A
+       ;; permutation or repeated argument still reads its input value.
+       (let ((values (or (rest operation) '((:nil)))))
+         (loop for value in values for reg in '(9 16 17) do
+           (ecase (first value)
+             (:argument (a64-mov c reg (second value)))
+             (:constant (a64-load-tagged c reg (second value)))
+             (:nil (a64-load-nil c reg))))
+         (loop for value in values for reg in '(9 16 17) for dst from 0
+               do (a64-mov c dst reg)))
+       (a64-count c (length (rest operation))))
+      ((:add :sub)
+       (a64-tst-imm c 2 1)
+       (a64-branch c :ne miss)
+       (a64-load-tagged c 9 (second operation))
+       (if (eq (first operation) :add) (a64-adds c 9 2 9) (a64-subs c 9 2 9))
+       (a64-branch c :vs miss)
+       (a64-mov c 0 9)
+       (a64-count c 1)))
+    (a64-branch c :al hit)
+    (mark-label c miss)
+    hit))
+
 (defun emit-baseline-arm64 (definition revision arity homes operations
                             &optional minimum rest-p selected encoder layout shuffle leaves)
   "Return an installable AArch64 object for the T1 templates, or for
@@ -1601,7 +1638,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                ;; Branch to the transfer exit on the helper's result.
                (if (eq condition :eq) (a64-cbz c 0 transfer) (a64-cbnz c 0 transfer)))
              (prepare (tail) (a64-prepare c tail exhausted))
-             (invoke (target cleanup)
+             (invoke (target cleanup &optional site)
                ;; X7 is the callable register and X9 scratch, so X6 and
                ;; X0-X5 survive the guard and any symbol resolution.
                (let ((miss (gensym)) (entry (gensym)))
@@ -1611,6 +1648,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                  (a64-reference c +invoke-guard+ miss #x54000001) ; B.NE miss
                  (push (cons miss entry) symbol-calls)
                  (mark-label c entry)
+                 (when site (a64-profile c +profile-invoke+ site))
                  (a64-callable-dispatch c transfer cleanup)))
              (result-tail (sources)
                (a64-result-tail c sources #'prepare #'load-home))
@@ -1660,7 +1698,8 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
         ;; X16 points at the entry counter and W17 holds its new heat.
         ;; Every 16K calls exchange a background job without a stack
         ;; walk. All arguments must already be in their canonical homes.
-        (unless (or selected shuffle rest-p)
+        ;; Sampled dispatchers have also saved the ranged count and rest arguments.
+        (unless (or selected shuffle (and rest-p (not (sampled-dispatcher-p operations))))
           (let ((done (gensym)))
             (a64-tst-imm c 17 #x3fff)
             (a64-branch c :ne done)
@@ -2043,7 +2082,11 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (a64-count c (length inputs))
                (let ((cleanup (and tail frame)))
                  (if (member op '(:invoke :save-invoke))
-                     (invoke slot cleanup)
+                     (let ((hit (when (and (eq op :save-invoke) (eql id (first *a64-primary*)))
+                                  (load-home 7 slot)
+                                  (a64-inline-primary c (second *a64-primary*) (third *a64-primary*)))))
+                       (invoke slot cleanup (and (consp *profile-t1*) (member id *profile-t1*) id))
+                       (when hit (mark-label c hit)))
                      (a64-named-dispatch c slot transfer cleanup
                                          (and (eq t *profile-t1*) id))))
                (ecase op

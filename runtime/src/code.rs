@@ -3040,7 +3040,7 @@ impl Window {
         } else {
             obj.metadata.definition
         };
-        let callable_definition = if cfg!(target_arch = "x86_64") {
+        let callable_definition = if cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
             if profile_definition & HELPER_DEFINITION_BIT != 0 {
                 return Err(LoadError::Bounds);
             }

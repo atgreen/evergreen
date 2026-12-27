@@ -12,8 +12,10 @@ import tempfile
 import time
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--guards", action="store_true",
-                    help="run the portable worker, arithmetic and array guard checks")
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--primary", action="store_true", help="run fixed-arity primary method inlining checks")
+mode.add_argument("--guards", action="store_true",
+                  help="run the portable worker, arithmetic and array guard checks")
 options = parser.parse_args()
 binary = Path(__file__).resolve().parents[2] / "target/release/egcl"
 
@@ -73,58 +75,8 @@ def check_primary_inlining(work, call, promoted, during_input=False):
         assert call(f"(dotimes (i 40) ({name} *a* i))") == "NIL"
         assert call(f"(let ((n 0)) (list (multiple-value-list ({name} *a* (incf n))) n))") == "((3 :CHANGED) 1)"
 
-    if not during_input:
-        # A forwarding primary with a supplied argument can jump straight
-        # to the current target. Keep the numeric method cold so its entry
-        # counter records any visits, including an uncached fifth class.
-        call("(defun send-pair (x y) (values x y))")
-        (work / "forward-pair.lisp").write_text(
-            "(defmethod opt-route ((x t) &optional (y 77)) (send-pair x y))\n"
-            "(defmethod opt-route ((x number) &optional (y 77)) (send-pair x y))\n")
-        assert call('(load (compile-file "forward-pair.lisp" :verbose nil))') == "T"
-        assert call('(dotimes (i 10000) (opt-route "test" 3))') == "NIL"
-        promoted("opt-route")
-        assert call(r"""(dolist (x '(2 "s" sym #\c 3.5d0)) (opt-route x 1))""") == "NIL"
-        call("(egcl-ext:gc :full t)")
-        call("""(defparameter *numeric-body*
-                 (let* ((record (cdr (gethash #'opt-route egcl.xc::*loaded-core*)))
-                        (roots (aref (aref record 0) 3))
-                        (profile (aref roots (first (aref record 3)))))
-                   (svref (svref (third (svref profile 14)) 5) 0)))""")
-        assert call("(egcl-ext:function-tier *numeric-body*)") == "1"
-        counter = "(egcl-ext:function-invoke-count *numeric-body*)"
-        profile = "(egcl-ext:generic-receiver-profile-count 'opt-route)"
-        entries, calls = call(counter), int(call(profile))
-        assert call(r"""(dolist (x '(2 "s" sym #\c 3.5d0))
-                      (dotimes (i 100) (assert (equal (multiple-value-list (opt-route x i))
-                                                     (list x i)))))""") == "NIL"
-        assert int(call(profile)) == calls + 500
-        assert call(counter) == entries
-        assert call("(multiple-value-list (opt-route 3))") == "(3 77)"
-        call("(defun send-pair (x y) (values y x :new))")
-        assert call("(multiple-value-list (opt-route 3 2))") == "(2 3 :NEW)"
-        call("(fmakunbound 'send-pair)")
-        assert call("(handler-case (opt-route 3 2) (undefined-function () :missing))") == ":MISSING"
-        call("(defun send-pair (x y) (values :later x y))")
-        assert call("(multiple-value-list (opt-route 3 2))") == "(:LATER 3 2)"
-        call("(defmethod opt-route ((x (eql 3)) &optional y) (list :new x y))")
-        assert call("(opt-route 3 2)") == "(:NEW 3 2)"
-
-    # A live optional entry may dispatch directly to a primitive primary.
-    # Replacing the method or adding an EQL specializer invalidates it.
-    call("(defmethod optional-fast ((x integer) &optional (arg 5)) (+ x arg))")
-    call("(defmethod optional-fast ((x string) &optional (arg 4)) (list x arg))")
-    assert call("(dotimes (i 5000) (optional-fast i 3))") == "NIL"
-    promoted("optional-fast")
-    assert call("(list (optional-fast 3) (optional-fast 3 7))") == "(8 10)"
-    call("(egcl-ext:gc :full t)")
-    assert call('(optional-fast "a" 6)') == '("a" 6)'
-    # Through FUNCALL: the compiler warns about a direct call it can see.
-    assert call("(handler-case (funcall 'optional-fast 1 2 3) (error () :arity))") == ":ARITY"
-    call("(defmethod optional-fast ((x integer) &optional (arg 4)) (- x arg))")
-    assert call("(list (optional-fast 3) (optional-fast 3 7))") == "(-1 -4)"
-    call("(defmethod optional-fast ((x (eql 3)) &optional arg) (list x arg))")
-    assert call("(list (optional-fast 3 7) (optional-fast 4 7))") == "((3 7) -3)"
+    if not options.primary:
+        check_optional_primaries(work, call, promoted, during_input)
 
     # Inlined RETURN-SAVED must publish all result registers and their
     # count. A zero-value return also supplies NIL in primary position.
@@ -198,6 +150,61 @@ def check_primary_inlining(work, call, promoted, during_input=False):
         expected = -2147483647 if target == "wide-sub" else 2
         assert call(f"(loop repeat 50 sum ({target} *a* 1))") == str(50 * expected)
         assert int(call(count)) - before == entries, target
+
+
+def check_optional_primaries(work, call, promoted, during_input):
+    if not during_input:
+        # A forwarding primary with a supplied argument can jump straight
+        # to the current target. Keep the numeric method cold so its entry
+        # counter records any visits, including an uncached fifth class.
+        call("(defun send-pair (x y) (values x y))")
+        (work / "forward-pair.lisp").write_text(
+            "(defmethod opt-route ((x t) &optional (y 77)) (send-pair x y))\n"
+            "(defmethod opt-route ((x number) &optional (y 77)) (send-pair x y))\n")
+        assert call('(load (compile-file "forward-pair.lisp" :verbose nil))') == "T"
+        assert call('(dotimes (i 10000) (opt-route "test" 3))') == "NIL"
+        promoted("opt-route")
+        assert call(r"""(dolist (x '(2 "s" sym #\c 3.5d0)) (opt-route x 1))""") == "NIL"
+        call("(egcl-ext:gc :full t)")
+        call("""(defparameter *numeric-body*
+                 (let* ((record (cdr (gethash #'opt-route egcl.xc::*loaded-core*)))
+                        (roots (aref (aref record 0) 3))
+                        (profile (aref roots (first (aref record 3)))))
+                   (svref (svref (third (svref profile 14)) 5) 0)))""")
+        assert call("(egcl-ext:function-tier *numeric-body*)") == "1"
+        counter = "(egcl-ext:function-invoke-count *numeric-body*)"
+        profile = "(egcl-ext:generic-receiver-profile-count 'opt-route)"
+        entries, calls = call(counter), int(call(profile))
+        assert call(r"""(dolist (x '(2 "s" sym #\c 3.5d0))
+                      (dotimes (i 100) (assert (equal (multiple-value-list (opt-route x i))
+                                                     (list x i)))))""") == "NIL"
+        assert int(call(profile)) == calls + 500
+        assert call(counter) == entries
+        assert call("(multiple-value-list (opt-route 3))") == "(3 77)"
+        call("(defun send-pair (x y) (values y x :new))")
+        assert call("(multiple-value-list (opt-route 3 2))") == "(2 3 :NEW)"
+        call("(fmakunbound 'send-pair)")
+        assert call("(handler-case (opt-route 3 2) (undefined-function () :missing))") == ":MISSING"
+        call("(defun send-pair (x y) (values :later x y))")
+        assert call("(multiple-value-list (opt-route 3 2))") == "(:LATER 3 2)"
+        call("(defmethod opt-route ((x (eql 3)) &optional y) (list :new x y))")
+        assert call("(opt-route 3 2)") == "(:NEW 3 2)"
+
+    # A live optional entry may dispatch directly to a primitive primary.
+    # Replacing the method or adding an EQL specializer invalidates it.
+    call("(defmethod optional-fast ((x integer) &optional (arg 5)) (+ x arg))")
+    call("(defmethod optional-fast ((x string) &optional (arg 4)) (list x arg))")
+    assert call("(dotimes (i 5000) (optional-fast i 3))") == "NIL"
+    promoted("optional-fast")
+    assert call("(list (optional-fast 3) (optional-fast 3 7))") == "(8 10)"
+    call("(egcl-ext:gc :full t)")
+    assert call('(optional-fast "a" 6)') == '("a" 6)'
+    # Through FUNCALL: the compiler warns about a direct call it can see.
+    assert call("(handler-case (funcall 'optional-fast 1 2 3) (error () :arity))") == ":ARITY"
+    call("(defmethod optional-fast ((x integer) &optional (arg 4)) (- x arg))")
+    assert call("(list (optional-fast 3) (optional-fast 3 7))") == "(-1 -4)"
+    call("(defmethod optional-fast ((x (eql 3)) &optional arg) (list x arg))")
+    assert call("(list (optional-fast 3 7) (optional-fast 4 7))") == "((3 7) -3)"
 
 
 def installed(dump, marker):
@@ -2019,7 +2026,7 @@ def check_live_application(work, call, disabled, dump):
     assert call("(list (live-outer 41) *live-effects*)") == "(54 6)"
 
 
-def check(work, disabled, dump=None):
+def check(work, disabled, dump=None, *, during_input=False):
     env = dict(HOME=str(work), PATH="/nonexistent")
     if dump:
         env["EGCL_PERF_JITDUMP"] = str(dump)
@@ -2059,6 +2066,11 @@ def check(work, disabled, dump=None):
                 time.sleep(.02)
 
         try:
+            if options.primary:
+                check_primary_inlining(work, call, promoted, during_input)
+                out, err = proc.communicate(timeout=15)
+                assert (proc.returncode, out, err) == (0, "", ""), (out, err)
+                return
             if dump:
                 check_saved_dispatch(call, dump, disabled)
                 # Refresh the cancelled job after the long input. The
@@ -2392,6 +2404,11 @@ with tempfile.TemporaryDirectory() as directory:
                                     "(defun file-elt (v i) (elt v i))\n"
                                     "(defun file-sum (v n visits) (let ((s 0)) "
                                     "(dotimes (i n s) (incf (svref visits 0)) (incf s (aref v i)))))\n")
+    if options.primary:
+        check(work, False)
+        check(work, False, during_input=True)
+        print("Fixed-arity primary methods inlined between requests and during active input.")
+        raise SystemExit(0)
     for disabled in (False, True):
         check(work, disabled)
         if not options.guards:

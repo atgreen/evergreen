@@ -288,10 +288,22 @@ On Linux AArch64, the ordinary bundle promotes hot named functions
 at input boundaries and during long inputs such as `--load`. Every
 16,384 calls a profiled T1 entry with fixed or optional arguments
 can exchange a job with the worker. The worker compiles the original
-Core with the AArch64 register allocator. It skips generic dispatch
-and speculative inlining. Use `EGCL_AUTO_T2=0` for a T1 control.
+Core with the AArch64 register allocator. Sampled generic dispatchers
+also exchange jobs once they have saved the incoming count and rest
+arguments. Use `EGCL_AUTO_T2=0` for a T1 control.
 `tests/asdf/batch-promotion.py` checks the tier during loading and
 calls the function again after a full collection.
+
+For fixed-arity primary methods, the dispatcher samples the selected
+callable after the tag check. The worker considers a direct receiver
+line covering at least 95% of 256 or more calls and requires at least
+16 matching samples covering 95% of the invocation site. It can inline
+a short return of up to three values, or a fixnum addition or subtraction
+by a constant. A guard checks the selected callable's arena identity.
+A different method, a non-fixnum or arithmetic overflow takes the
+original call with its arguments intact. Run
+`python3 tests/asdf/default-promotion.py --primary` on the ordinary bundle
+to check invocation counts, collection, multiple values and redefinition.
 
 A fixed-arity AArch64 function with no local saved packets can also
 switch tiers during a long loop. Every 16,384 backedges the T1 loop
