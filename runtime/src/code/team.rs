@@ -1131,15 +1131,22 @@ impl Team {
         {
             return true;
         }
-        let first = *self.requests.lock().unwrap().entry(counter).or_insert_with(Instant::now);
-        if first.elapsed() > PROMOTION_WAIT {
-            return false;
-        }
         // Every thread shares the poll context. Its live state changes
         // only under the heap lock, or with the other threads stopped.
         let candidate = {
             let _heap = self.lock_heap();
             let ctx = unsafe { &mut *exec.context.cast::<PollContext>() };
+            // On a busy host the initial image restore alone can take
+            // longer than PROMOTION_WAIT. Keep sampling until the worker
+            // can accept the entry, then give it the usual compile window.
+            if ctx.live.as_ref().is_some_and(|live| live.worker.restoring()) {
+                self.requests.lock().unwrap().remove(&counter);
+            } else {
+                let first = *self.requests.lock().unwrap().entry(counter).or_insert_with(Instant::now);
+                if first.elapsed() > PROMOTION_WAIT {
+                    return false;
+                }
+            }
             super::live::entry_candidate(ctx, counter, definition)
         };
         if let Some(candidate) = candidate {

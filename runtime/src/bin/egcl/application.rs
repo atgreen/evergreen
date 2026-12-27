@@ -1010,6 +1010,7 @@ fn live_entry_waits_for_restore_and_releases_the_slot_across_phases() {
     let (sender, requests) = std::sync::mpsc::channel();
     let (wake, start) = std::sync::mpsc::sync_channel(1);
     let restored = Arc::new(AtomicBool::new(false));
+    let (finish, wait) = std::sync::mpsc::channel::<()>();
     let mut owner = ResidentTiering {
         compiler: 0,
         entries: None,
@@ -1021,7 +1022,9 @@ fn live_entry_waits_for_restore_and_releases_the_slot_across_phases() {
             restored: restored.clone(),
             sender: Some(sender),
             results: std::sync::mpsc::channel().1,
-            thread: Some(std::thread::spawn(|| {})),
+            thread: Some(std::thread::spawn(move || {
+                let _ = wait.recv();
+            })),
             pending: None,
             live: None,
             completed: Vec::new(),
@@ -1031,6 +1034,9 @@ fn live_entry_waits_for_restore_and_releases_the_slot_across_phases() {
         helper_input: None,
         attempted_helpers: Default::default(),
     };
+    // Drop the sender before joining the mock worker, even on panic.
+    let restore_complete = finish;
+    assert!(!owner.restoring());
     let request = LiveRequest {
         definition: 40,
         revision: 1,
@@ -1045,6 +1051,7 @@ fn live_entry_waits_for_restore_and_releases_the_slot_across_phases() {
             .is_none()
     );
     assert!(start.try_recv().is_ok());
+    assert!(owner.restoring());
     assert!(!owner.prepare_session());
     assert!(matches!(
         start.try_recv(),
@@ -1055,6 +1062,8 @@ fn live_entry_waits_for_restore_and_releases_the_slot_across_phases() {
         Err(std::sync::mpsc::TryRecvError::Empty)
     ));
     restored.store(true, Ordering::Release);
+    assert!(!owner.restoring());
+    drop(restore_complete);
     // The next caller frees the slot, but the larger job observed
     // during restore wins. Only its own checkpoint may take the reply.
     let tiny = LiveRequest {
@@ -1230,6 +1239,14 @@ impl ResidentTiering {
 }
 
 impl LiveWorker for ResidentTiering {
+    fn restoring(&self) -> bool {
+        self.background.as_ref().is_some_and(|bg| {
+            bg.wake.is_none()
+                && !bg.restored.load(Ordering::Acquire)
+                && bg.thread.as_ref().is_some_and(|thread| !thread.is_finished())
+        })
+    }
+
     fn check(&mut self, request: LiveRequest, name: &str) -> Option<Vec<u8>> {
         self.checkpoint(request, name, 0, 0)
     }
