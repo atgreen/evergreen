@@ -247,6 +247,13 @@
          (budget (max 16 (floor (length (core-function-operations core)) 4)))
          (size (length ops)) (leaf-body body)
          (extra nil) (pin nil))
+    ;; The ARM worker can replace one checked index call even when
+    ;; the surrounding array loop cannot be flattened.
+    (when (and outer (null nested) (eq egcl.abi::*machine-target* :aarch64)
+               (eq (second call) :call) (= (length call) 5)
+               (fixed-core-p raw 1) (funcall 'adjusted-integer-expression raw))
+      (return-from named-inline-path
+        (list (first call) definition (packed-core-fields raw) :named)))
     ;; A guarded integer expression replaces only this CALL. It does
     ;; not flatten the caller or interpret its other operations.
     (when (and outer (null nested) (eq (second call) :call)

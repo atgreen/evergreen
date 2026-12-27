@@ -649,3 +649,22 @@ table. The ARM median remained about six times the x86-64 median.
 No counters were collected. A separate correctness run compared both
 return values to a scalar reference at 18 input lengths, tested a
 changed table and checked that the final index assertion still fired.
+
+### Checked index calls
+
+Run `taskset -c 0 target/release/egcl --no-init <bench/fill-indices.lisp`
+on the same native release bundles with default Timber. The script waits
+for Tier 2 and discards two batches before timing seven batches of 10,000
+64-element fills. Each returned 7 at index 63. Times are microseconds.
+
+| Machine | Seven batches | Median |
+| --- | --- | ---: |
+| cfarm31 with ordinary call | 38246 31651 31630 31623 32019 32244 32246 | 32019 |
+| cfarm31 with guarded select | 31089 24595 24592 24599 24618 24590 24594 | 24595 |
+| Core Ultra 7 255H | 5016 3152 2177 2199 2179 2189 2175 | 2189 |
+
+The first ARM build recognized the callee but missed the call because
+the index passed through a copy. Sampling the unary call in the loop
+reduced median time by 23%. There is still an elevenfold gap between
+these machines. Early batches varied on both shared hosts and no
+counters were collected.

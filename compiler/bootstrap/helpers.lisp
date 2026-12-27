@@ -388,8 +388,12 @@
     ;; straight-line helpers on the ordinary entry counter.
     (when (and (eq egcl.abi::*machine-target* :aarch64)
                (or filep *sample-helper-operands*) (find :jump ops :key #'second))
-      (let ((sites (loop for op in ops when (member (second op) '(:add :sub :aref :store))
-                         collect (first op))))
+      (let* ((index (or (array-index-call-site ops) (array-loop-call-site ops)))
+             (sites (loop for op in ops
+                          when (or (member (second op) '(:add :sub :aref :store))
+                                   (and (eql index (first op)) (= (length op) 5)
+                                        (not (member index (core-function-notinline core)))))
+                            collect (first op))))
         (when sites (return-from helper-profile-mode sites))))
     ;; s390x T2 specializes array reads by layout and nothing else yet.
     ;; Sample the reads of bodies with a loop. Other bodies count entries.
