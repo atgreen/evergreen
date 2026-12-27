@@ -135,6 +135,13 @@ The original process continued on cfarm31. Its combined log recorded
 `ANSI-COUNT 21954`, no failures or unexpected successes, and
 `ANSI-RESULT 21954 0`. The wrapper exit status was unavailable.
 
+A fresh native cfarm31 bundle at `291c485d` repeated both commands
+above with the same pinned suite, SBCL 2.6.4 and Rust 1.99.1. All 24
+isolated chapters and the combined compiled run each passed 21,954
+tests with zero failures. Both runners exited successfully. This run
+includes Grove support (Timber active), shared leaf pages, NEON
+widening and bounded slices, and promoted byte and halfword stores.
+
 ## Startup with a warm filesystem cache
 
 Use the regular bundled build from the ANSI retest above. For a matching
