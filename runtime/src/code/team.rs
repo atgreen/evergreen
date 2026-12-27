@@ -376,7 +376,7 @@ impl Team {
     }
 
     pub fn busy(&self) -> bool {
-        self.workers.load(Ordering::Relaxed) != 0
+        self.workers.load(Ordering::Acquire) != 0
     }
 
     #[track_caller]
@@ -1076,16 +1076,15 @@ impl Worker {
             // The carrier counts the worker out once the stack is free.
             return;
         }
-        let carrier = state.carriers.remove(&id);
-        state.signal();
-        if team.workers.fetch_sub(1, Ordering::Relaxed) == 1 {
-            // Let the survivors leave parallel mode at their next poll.
-            state.arm_others(id);
-        }
         drop(state);
-        // Its fibers have finished: return the buffers they shared.
-        if let Some(mut carrier) = carrier {
-            let _heap = team.lock_heap();
+        // Its fibers have finished: return the buffers they shared while
+        // still counted as a worker. Once the count is zero, the last
+        // thread allocates and collects without the heap lock. Until then
+        // the carrier stays listed, so a collection indexes its objects.
+        // The collector takes these locks in the same order.
+        let _heap = team.lock_heap();
+        let mut state = team.state.lock().unwrap();
+        if let Some(mut carrier) = state.carriers.remove(&id) {
             let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
             if let Some((next, end, _, epoch)) = carrier.buffers.cons.take()
                 && epoch == EPOCH.load(Ordering::Acquire)
@@ -1093,6 +1092,13 @@ impl Worker {
                 heap.retire(next, end);
             }
             heap.objects.adopt(&mut carrier.buffers.objects);
+        }
+        state.signal();
+        // Pairs with BUSY, so a thread that sees no workers sees the heap
+        // as they left it.
+        if team.workers.fetch_sub(1, Ordering::Release) == 1 {
+            // Let the survivors leave parallel mode at their next poll.
+            state.arm_others(id);
         }
     }
 }
