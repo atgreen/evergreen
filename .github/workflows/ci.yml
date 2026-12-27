@@ -233,6 +233,16 @@ jobs:
           python3 tests/asdf/live-osr.py --heap-pair
           python3 tests/asdf/auto.py
 
+      - name: Verify AArch64 profiles, retained Core and native instruction selection
+        run: |
+          python3 tests/asdf/check-worker-diagnostics.py
+          python3 tests/asdf/profile.py
+          python3 tests/asdf/tags.py
+          python3 tests/asdf/linked-core.py
+          python3 tests/asdf/ssa.py
+          python3 tests/asdf/ssa.py --ranges
+          python3 tests/asdf/ssa.py --select
+
       - name: Run the preview suite through T1, T2 and OSR
         run: cargo test --release --locked --offline --test preview
 
