@@ -1,20 +1,20 @@
-# Tests that fail on AArch64 for reasons shared by every AArch64 target,
-# not by one OS: the T1-only port's gaps (eg2-9pd5), and features that
-# exist only on x86-64 Linux, such as the stack guard and the sampler.
-# tests/expected-failures.py fails CI when a test here starts passing.
+# Expected failures tracked by the macOS arm64 workflow (eg2-9pd5).
+# Linux AArch64 exercises these cases directly. See
+# docs/developer/aarch64-linux.md for the native results.
+# Keep entries until macOS CI verifies the corresponding fixes.
 
-# Library cases that also fail on AArch64 Linux.
+# Library comparisons.
 tests/library/disassemble.lisp
 tests/library/inline-type-errors.lisp
 tests/library/stack-exhaustion.lisp
 
-# The cold image checks still hit an AArch64 FASL metadata assertion.
+# Cold image and FASL metadata.
 tests/selfhost/cold.sh
 
 # Double-float DOT and AXPY must stay within the allocation budget.
 tests/asdf/repl.py
 
-# Stack exhaustion needs the stack guard.
+# Debugger and thread stack recovery.
 tests/asdf/stdin-debugger.py
 tests/threads/call-on-worker.lisp
 tests/threads/stack-exhaustion.lisp

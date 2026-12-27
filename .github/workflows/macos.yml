@@ -94,7 +94,7 @@ jobs:
             target/release/egcl --no-userinit | tee result
           grep -Fx '(42 "ARM64" "Darwin" T T)' result
 
-      # AArch64 gaps shared with AArch64 Linux are listed in
+      # Expected macOS arm64 failures are tracked in
       # tests/known-failures/aarch64.txt (eg2-9pd5); any other failure,
       # or a listed test that passes, fails the job.
       - name: make test-library
