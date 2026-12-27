@@ -1743,14 +1743,26 @@
              (s390-branch c (if (eq op :short-group) 4 10) target)))
           (:branch-real-ge
            (destructuring-bind (a b done &optional slot) operands
-             (load-home 3 a)
-             (load-home 4 b)
-             (s390-lgr c 2 13)
-             (s390-lghi c 5 6)
-             (s390-call-helper c +exec-arithmetic+)
-             (s390-sil c #xe558 +exec-pending+ 13 0)
-             (s390-branch c 7 (numeric-miss c transfer slot a b +exec-type-error+))
-             (s390-rre c #xb902 2 2)
+             (unless (and shuffle
+                          (funcall shuffle :real-compare id c #'load-home #'store-home
+                                   (list op nil transfer
+                                         (numeric-error-label c slot +exec-type-error+))))
+               (let ((slow (gensym)) (decide (gensym)))
+                 (load-home 2 a)
+                 (load-home 3 b)
+                 (s390-fixnum-pair c slow)
+                 (s390-rre c #xb920 2 3)                      ; CGR
+                 (s390-branch c 15 decide)
+                 (mark-label c slow)
+                 (s390-lgr c 4 3)
+                 (s390-lgr c 3 2)
+                 (s390-lgr c 2 13)
+                 (s390-lghi c 5 6)
+                 (s390-call-helper c +exec-arithmetic+)
+                 (s390-sil c #xe558 +exec-pending+ 13 0)
+                 (s390-branch c 7 (numeric-miss c transfer slot a b +exec-type-error+))
+                 (s390-rre c #xb902 2 2)                      ; LTGR
+                 (mark-label c decide)))
              (decision 10 done id)))
           ((:exit-ge :exit-lt)
            (destructuring-bind (a b done) operands

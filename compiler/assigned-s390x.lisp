@@ -509,6 +509,27 @@
                         (egcl.abi::mark-label c done)
                         (moves (list (list (assigned-leaf-output leaf) '(:reg 2))))
                         (push (list miss done id kind transfer undo failure count) numeric-stubs)))))
+                 (:real-compare
+                  ;; Set the condition code of A - B. The cold path leaves
+                  ;; the sign of the helper's order instead.
+                  (let ((test (gethash id (move-schedule-comparisons schedule))))
+                    (when test
+                      (let* ((left (assigned-comparison-left test))
+                             (right (assigned-comparison-right test))
+                             (mask (assigned-comparison-fixnum-mask test))
+                             (a (or (s390x-assigned-register left) 2))
+                             (b (or (s390x-assigned-register right) 8))
+                             (miss (gensym)) (done (gensym)))
+                        (moves (list (list (list :reg a) left) (list (list :reg b) right)))
+                        (unless (logbitp 0 mask) (s390x-test-fixnum c a miss))
+                        (unless (logbitp 1 mask) (s390x-test-fixnum c b miss))
+                        (egcl.abi::s390-rre c #xb920 a b)       ; CGR
+                        (egcl.abi::mark-label c done)
+                        (unless (= mask 3)
+                          (destructuring-bind (kind overflow transfer failure) bad-number
+                            (declare (ignore overflow))
+                            (push (list miss done id kind transfer nil failure nil a b) numeric-stubs))))
+                      t)))
                  (:single
                   (let ((choice (and (assignment-singles plan) (gethash id (assignment-singles plan)))))
                     (when choice
@@ -570,7 +591,7 @@
                  (:stubs
                   (dolist (stub (nreverse guard-stubs))
                     (emit-guard-exit-s390x stub machine c load store inline-encoder exits helper-backoff))
-                  (loop for (miss done site kind transfer undo failure count) in numeric-stubs
+                  (loop for (miss done site kind transfer undo failure count a b) in numeric-stubs
                         for saves = (gethash site (move-schedule-numeric-saves schedule)) do
                     ;; Invert the wrapped add/sub modulo 2^64. R8 still
                     ;; holds RHS, so the tag-miss path sees both originals.
@@ -580,6 +601,7 @@
                     (egcl.abi::mark-label c miss)
                     (when count (moves (list (list '(:reg 8) (list :immediate count)))))
                     (moves saves)
+                    (when a (moves `(((:reg 2) (:reg ,a)) ((:reg 8) (:reg ,b)))))
                     ;; Keep both operands for an error report. The helper
                     ;; cannot collect, so the stack need not be traced.
                     (when failure
@@ -590,6 +612,7 @@
                     (egcl.abi::s390-lgr c 3 2)
                     (egcl.abi::s390-lgr c 2 13)
                     (egcl.abi::s390-lghi c 5 (case kind (:add 0) (:sub 1) (:rational-product 5) (:ash-right 8)
+                                                        (:branch-real-ge 6)
                                                         (t (egcl.abi::bit-operation-code kind))))
                     (egcl.abi::s390-call-helper c egcl.abi::+exec-arithmetic+)
                     (if failure
@@ -605,6 +628,8 @@
                           (egcl.abi::s390-aghi c egcl.abi::+s390-sp+ 16))
                         (progn (egcl.abi::s390-sil c #xe558 egcl.abi::+exec-pending+ 13 0)
                                (egcl.abi::s390-branch c 7 transfer)))
+                    ;; The loads and the branch keep the condition code.
+                    (when a (egcl.abi::s390-rre c #xb902 2 2)) ; LTGR
                     (loop for (slot reg) in saves do (encode-assigned-move-s390x c homes load store reg slot))
                     (egcl.abi::s390-branch c 15 done))
                   (when inline-encoder (funcall inline-encoder :stubs nil c load store))
