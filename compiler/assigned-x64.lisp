@@ -1333,6 +1333,11 @@ before that constant, which then reloads the literal itself.")
                    (load-field a (- (if (eq op :car) egcl.abi::+car-offset+
                                         egcl.abi::+cdr-offset+) egcl.abi::+list-tag+))
                    (finish r)))))
+          (:fixnum-divide
+           (input 0 src)
+           (input 1 (second inputs))
+           (egcl.abi::emit-fixnum-divide c (fourth args))
+           (finish 0))
           (:bit-measure
            (let* ((home (x64-assigned-register src)) (a (if (member home '(nil 11)) 2 home)))
              (unless (eql a home) (emit #x52) (input 2 src)) ; push rdx

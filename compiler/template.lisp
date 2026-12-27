@@ -3180,6 +3180,34 @@ false.")
                     (t (octets-4 c (if (> dst 7) #x4c #x48) #x8d ; lea dst,[rax+rax]
                                  (+ 4 (* 8 (mod dst 8))) 0)))))))))
 
+;;; Fixnum division by a positive fixnum in a register. Dividing two
+;;; tagged words gives an untagged quotient and a tagged remainder. A
+;;; positive divisor cannot overflow the machine quotient.
+(defun emit-fixnum-divide (c kind)
+  ;; The dividend is in RAX and the divisor in RCX. Leave the tagged
+  ;; result in RAX. Write only RAX, RCX, R11 and the flags.
+  (let ((wide (fresh-label)) (done (fresh-label)))
+    (octets c #x49 #x89 #xc3 #x49 #x09 #xcb #x49 #xc1 #xeb 32 ; mov r11,rax / or r11,rcx / shr r11,32
+              #x49 #x89 #xd3)                                 ; mov r11,rdx keeps RDX and the flags
+    (octets c #x75) (reference-short c wide)                  ; jnz
+    ;; Two words below 2^32 take the shorter unsigned divide, which is
+    ;; several times faster on many processors.
+    (octets c #x31 #xd2 #xf7 #xf1)                            ; xor edx,edx / div ecx
+    (octets c #xeb) (reference-short c done)
+    (mark-label c wide)
+    (octets c #x48 #x99 #x48 #xf7 #xf9)                       ; cqo / idiv rcx
+    (ecase kind
+      ((:truncate :rem))
+      ;; A negative remainder means that rounding down needs one more.
+      (:floor (octets c #x48 #xc1 #xfa 63 #x48 #x01 #xd0))    ; sar rdx,63 / add rax,rdx
+      (:mod (octets c #x48 #x89 #xd0 #x48 #xc1 #xf8 63        ; mov rax,rdx / sar rax,63
+                      #x48 #x21 #xc8 #x48 #x01 #xc2)))        ; and rax,rcx / add rdx,rax
+    (mark-label c done)
+    (if (member kind '(:truncate :floor))
+        (octets-3 c #x48 #x01 #xc0)                           ; add rax,rax
+        (octets-3 c #x48 #x89 #xd0))                          ; mov rax,rdx
+    (octets-3 c #x4c #x89 #xda)))                             ; mov rdx,r11
+
 ;;; LOGCOUNT and INTEGER-LENGTH of the tagged fixnum N = 2x. Both are
 ;;; defined on Y = x for x >= 0 and Y = -1-x otherwise, and N XOR its
 ;;; sign is 2Y or 2Y+1.
@@ -3976,6 +4004,12 @@ false.")
                (load-home 0 value)
                (load-home 1 count)
                (emit-try-ash c)
+               (store-home dst 0)))
+            (:fixnum-divide
+             (destructuring-bind (dst value divisor kind) operands
+               (load-home 0 value)
+               (load-home 1 divisor)
+               (emit-fixnum-divide c kind)
                (store-home dst 0)))
             (:bit-measure
              (destructuring-bind (dst value kind) operands

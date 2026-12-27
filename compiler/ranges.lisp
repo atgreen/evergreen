@@ -153,6 +153,15 @@
          (when (bounded-shift-proof value count)
            (cons (ash (car value) (if (minusp (car value)) (cdr count) (car count)))
                  (ash (cdr value) (if (minusp (cdr value)) (car count) (cdr count)))))))
+      (:fixnum-divide
+       ;; The divisor is at least one, so no quotient grows.
+       (let* ((value (if (integer-fact-p (first inputs)) (first inputs) (fix-range)))
+              (divisor (if (integer-fact-p (second inputs)) (second inputs) (fix-range 1)))
+              (lo (car value)) (hi (cdr value)) (top (max 0 (1- (cdr divisor)))))
+         (ecase imm
+           ((:truncate :floor) (cons (min lo 0) (max hi 0)))
+           (:rem (cons (max (min lo 0) (- top)) (min (max hi 0) top)))
+           (:mod (cons 0 (if (minusp lo) top (min hi top)))))))
       (:bit-measure
        (let ((value (if (integer-fact-p (first inputs)) (first inputs) (fix-range))))
          (cons 0 (max (integer-length (car value)) (integer-length (cdr value))))))
