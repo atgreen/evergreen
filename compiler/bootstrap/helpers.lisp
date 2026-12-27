@@ -575,7 +575,6 @@
                                  (when descriptors (link-resident-structures unit core))
                                  ;; Preserve the original Core for promotion and FASLs.
                                  (let* ((ops (core-function-operations core))
-                                        (x64 (eq egcl.abi::*machine-target* :x64))
                                         (doubles (member egcl.abi::*machine-target* '(:x64 :aarch64 :s390x)))
                                         (mapped (and doubles (>= (core-function-arity core) 2)
                                                      (find :store ops :key #'second)
@@ -587,7 +586,8 @@
                                                         (eq (second (fourth ops)) :words-double)
                                                         (fboundp 'lower-double-reduction)
                                                         (funcall 'lower-double-reduction core)))
-                                        (summed (and x64 (not mapped) (not reduction)
+                                        (summed (and (member egcl.abi::*machine-target* '(:x64 :aarch64))
+                                                     (not mapped) (not reduction)
                                                      (find :aref ops :key #'second)
                                                      (fboundp 'lower-octet-sum)
                                                      (funcall 'lower-octet-sum core))))

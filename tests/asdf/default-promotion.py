@@ -664,9 +664,22 @@ def check_declared_sum(call, dump, promoted):
                 call(f"(dotimes (i 3000) ({name} *octets* 1 0))")
                 promoted(name)
             code = installed_body(dump, name.upper(), tier=tier)
-            assert (bytes.fromhex("660ff6d1660fd4c2") in code) == (spec == "fixnum"), (name, tier)
+            if platform.machine() == "aarch64":
+                # LDR Q1,[X0],#16 and UADALP V0.8H,V1.16B.
+                packed = bytes.fromhex("01 04 c1 3c 20 68 20 6e") in code
+            else:
+                packed = bytes.fromhex("660ff6d1660fd4c2") in code
+            assert packed == (spec == "fixnum"), (name, tier)
             if spec == "fixnum":
                 assert call("(sum-fix *octets* 513 -77)") == "130738"
+                # Distinct lanes expose a skipped or repeated vector.
+                # Cross both the 16-byte load and 256-byte poll boundaries.
+                limits = (0, 1, 15, 16, 17, 31, 255, 256, 257, 511, 512, 513)
+                expected = [sum((37 * i + 11) % 256 for i in range(n)) - 77 for n in limits]
+                assert call("(let ((v (make-array 513 :element-type '(unsigned-byte 8)))) "
+                            "(dotimes (i 513) (setf (aref v i) (mod (+ (* 37 i) 11) 256))) "
+                            f"(loop for n in '({' '.join(map(str, limits))}) collect (sum-fix v n -77)))") == (
+                    "(" + " ".join(map(str, expected)) + ")")
                 # The first chunk exactly fits. Its successor must report
                 # the first bad partial sum through the original scalar arm.
                 assert call("(handler-case (sum-fix *octets* 513 (- most-positive-fixnum 65280)) "
@@ -2186,6 +2199,7 @@ def check(work, disabled, dump=None, *, during_input=False):
                 if options.saved:
                     if not disabled:
                         check_string_layout(call, dump, promoted)
+                        check_declared_sum(call, dump, promoted)
                     out, err = proc.communicate(timeout=15)
                     assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                     return
