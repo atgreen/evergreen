@@ -694,17 +694,100 @@
       (when inexact (setf rm (logior (ash rm 2) 1) re (- re 2)))
       (let* ((length (integer-length rm))
              (high (if (plusp power) (+ re length) (- 1 re length)))
-             (double (%double-p base)))
-        (cond ((> high (if double 1025 129)) (%scale-float one 2000))
+             (double (%double-p base)) (limit (if double 1024 128)))
+        ;; The magnitude is from 2^(HIGH-1) up to 2^HIGH.
+        (cond ((> high limit) (%exp-overflow base one base power))
               ((< high (if double -1076 -151)) (%scale-float one -2000))
               (t (let ((magnitude
                          (if (plusp power)
                              (if (>= re 0) (ash rm re) (/ rm (ash 1 (- re))))
                              (if (>= re 0) (/ 1 (ash rm re)) (/ (ash 1 (- re)) rm)))))
-                   (* (%float magnitude base) one))))))))
+                   (if (< high limit)
+                       (* (%float magnitude base) one)
+                       ;; Rounding up can reach 2^LIMIT. Round half of it.
+                       (let ((half (%float (/ magnitude 2) base)))
+                         (if (= half (%scale-float (%float 1 base) (- limit 1)))
+                             (%exp-overflow base one base power)
+                             (* 2 half one)))))))))))
 
 ;;; Principal value exp(power * log(base)) for noninteger exponents.
 ;;; Keep the log and product in double precision even for rational inputs.
+;;; log(X) as an unevaluated sum of two doubles, about 2^-65 relative.
+;;; With S = (F-1)/(F+1), log F = 2S(1 + S^2/3 + S^4/5 + ...). Only the
+;;; terms from S^4 on are small enough to round to one double.
+(defun %log-pair (x)
+  (multiple-value-bind (mantissa exponent) (%float-parts x)
+    (let* ((e (+ exponent (integer-length mantissa) -1))
+           (f (%scale-float x (- e))))
+      (when (> f 1.4142135623730951d0) (setf f (* f 0.5d0) e (+ e 1)))
+      (let* ((n (- f 1d0)) (d (+ f 1d0)) (dl (- f (- d 1d0))) (s (/ n d)) (a (* 2d0 s)))
+        (multiple-value-bind (p pl) (%two-product s d)
+          (let ((sl (/ (- (- (- n p) pl) (* s dl)) d)))
+            (multiple-value-bind (z zl) (%two-product s s)
+              (let ((third (/ z 3d0)) (series 0d0))
+                (multiple-value-bind (p pl) (%two-product third 3d0)
+                  (loop for k in '(25d0 23d0 21d0 19d0 17d0 15d0 13d0 11d0 9d0 7d0 5d0)
+                        do (setf series (+ (/ 1d0 k) (* z series))))
+                  (setf series (* z z series))
+                  (let* ((u (+ third series))
+                         (ul (+ (- series (- u third))
+                                (/ (+ (- (- z p) pl) zl (* 2d0 s sl)) 3d0))))
+                    (multiple-value-bind (p pl) (%two-product a u)
+                      (let* ((h (+ a p))
+                             (l (+ (- p (- h a)) (+ pl (* a ul) (* 2d0 sl (+ 1d0 u)))))
+                             (scaled (* e (%ln2-hi))) (high (+ scaled h))
+                             (low (+ (- h (- high scaled)) (+ l (* e (%ln2-lo)))))
+                             ;; Move all but the rounding error into the high part.
+                             (sum (+ high low)))
+                        (values sum (- low (- sum high)))))))))))))))
+
+;;; exp(Y log X) for a product within the exponent range. A relative
+;;; error in the logarithm becomes an absolute error in the argument of
+;;; EXP, up to 700 times larger, so carry both parts to the end.
+(defun %exp-log-product (x y)
+  (multiple-value-bind (high low) (%log-pair x)
+    (multiple-value-bind (p pl) (%two-product y high)
+      (let* ((k (%float-truncate-integer (+ (* p 1.4426950408889634d0) (if (minusp p) -0.5d0 0.5d0))))
+             (reduced (- p (* k (%ln2-hi)))) (rest (* k (%ln2-lo)))
+             (r (- reduced rest)) (series 1d0)
+             (rl (+ (- (- reduced r) rest) (+ pl (* y low)))))
+        (loop for n in '(15d0 14d0 13d0 12d0 11d0 10d0 9d0 8d0 7d0 6d0 5d0 4d0 3d0)
+              do (setf series (+ 1d0 (/ (* r series) n))))
+        ;; RL can be 2^-44, so scale it by all of exp(R).
+        (let ((tail (* 0.5d0 r r series)))
+          (%scale-float (+ 1d0 (+ r (+ tail (* rl (+ 1d0 (+ r tail)))))) k))))))
+
+;;; X^Y rounded once when Y is an integer, or becomes one while X has an
+;;; exact square root, as in 4^1.5 = 2^3. No other power of a double is
+;;; exact or halfway between two doubles, so return NIL for the rest.
+(defun %exact-power (x y)
+  (flet ((odd-parts (x)
+           (multiple-value-bind (m e negative) (%float-parts x)
+             (let ((zeros (- (integer-length (logand m (- m))) 1)))
+               (values (ash m (- zeros)) (+ e zeros) negative)))))
+    (multiple-value-bind (m e) (odd-parts x)
+      (multiple-value-bind (n shift negative) (odd-parts y)
+        (when (and (eql m 1) (eql e 0)) (return-from %exact-power 1d0))
+        (loop while (< shift 0) do
+          (let ((root (if (and (evenp e) (eql (logand m 7) 1))
+                          (%float-truncate-integer (%sqrt-double (%float m 1d0)))
+                          0)))
+            (unless (eql (* root root) m) (return-from %exact-power nil))
+            (setf m root e (ash e -1) shift (+ shift 1))))
+        (%float-integer-power (%scale-float (%float m 1d0) e)
+                              (* (if negative -1 1) (ash n shift)))))))
+
+(defun %positive-power (proto x y base power)
+  (let ((estimate (* y (%log-double x))))
+    ;; Leave certain overflow and underflow to %EXPONENTIAL. Between
+    ;; these bounds a result can still round to infinity or zero.
+    (if (and (%finite-nonzero-float-p y) (< -746d0 estimate 709.8d0))
+        (let ((value (or (%exact-power x y) (%exp-log-product x y))))
+          (if (>= value (if (%double-p proto) (%bits-double #x7ff00000 0) 3.4028235677973366d38))
+              (%exp-overflow proto 1d0 base power)
+              (%check-power-underflow (%in-format proto value) base power)))
+        (%exponential proto estimate nil base power))))
+
 (defun %principal-power (base power)
   (let* ((a (realpart base)) (c (realpart power))
          (proto (if (or (%double-p a) (%double-p c)) 1d0 1.0))
@@ -719,8 +802,7 @@
            ;; Preserve contagion when POWER is the only double.
            (if (= power 1/2)
                (%in-format proto (%sqrt-double (%real-double a)))
-               (%exponential proto (* (%real-double power) (%log-double (%real-double a)))
-                             nil base power)))
+               (%positive-power proto (%real-double a) (%real-double power) base power)))
           (t
            (let* ((x (%real-double a))
                   ;; A negative real is on the upper lip of the cut.

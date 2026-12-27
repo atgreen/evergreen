@@ -158,6 +158,11 @@
 
 ### Language and libraries
 
+- `EXPT` with a float power is accurate to one unit in the last place.
+  Integral powers, and powers of exact squares such as `(EXPT 4D0 1.5D0)`,
+  are rounded once: `(EXPT 2 3D0)` is `8.0D0`, not `7.999999999999998D0`.
+  A float power that is too large always signals
+  `FLOATING-POINT-OVERFLOW` when that trap is enabled.
 - An uninterned symbol is now one symbol across the top-level forms of a
   compiled file, as CLHS 3.2.4.4 requires. Before, a `DEFUN` of a
   `GENSYM` name loaded from a FASL defined a different symbol from the
