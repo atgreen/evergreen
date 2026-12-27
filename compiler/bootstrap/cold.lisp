@@ -538,7 +538,10 @@
                    (cond (heat :arithmetic)
                          ((and archive (profile-library-helper-p world name core)) :heat)))
                  (saved (and sparse-heat (eq egcl.abi::*machine-target* :x64)))
-                 (plain (and saved (not egcl.abi::*profile-t1*)
+                 ;; s390x compacts frames the same way but keeps dense
+                 ;; root maps, which its T1 templates emit.
+                 (compact (and sparse-heat (member egcl.abi::*machine-target* '(:x64 :s390x))))
+                 (plain (and compact (not egcl.abi::*profile-t1*)
                              (not (core-function-stack-rest-site core)))))
             ;; Forward single-definition copies even in small frames.
             ;; Profiled helpers keep the original recovery layout.
@@ -547,14 +550,14 @@
             ;; agree on recovery homes. T2 can add a stack rest area
             ;; even to a small set of homes. Beyond 16 words frame
             ;; references also need a full displacement on x86-64.
-            (when (and (or (eq egcl.abi::*profile-t1* :heat) saved)
+            (when (and (or (eq egcl.abi::*profile-t1* :heat) compact)
                        (or (core-function-stack-rest-site core)
                            (> (core-function-homes core) 16)))
               (pack-local-homes core))
             (setf (aref objects i)
                   (coerce (if release
                               (emit-release-body core (1+ i))
-                              (emit-seed core (1+ i) 1 (and plain #'saved-t1-roots)))
+                              (emit-seed core (1+ i) 1 (and plain saved #'saved-t1-roots)))
                           'simple-vector))
             (when (and archive egcl.abi::*profile-t1*)
               (setf (aref (aref archive 1) i) (pack-linked-core core)))

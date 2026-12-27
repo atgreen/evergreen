@@ -523,7 +523,7 @@
                  ;; capture lifting, while the parent still owns the links.
                  (when (or (and name (eq kind :generic))
                            (and (or name published-name collect-body)
-                                (eq egcl.abi::*machine-target* :x64)
+                                (member egcl.abi::*machine-target* '(:x64 :s390x))
                                 (> (core-function-homes core) 16))
                            (and (core-function-rest-p core)
                                 (eq (second (first (core-function-operations core))) :environment)))
