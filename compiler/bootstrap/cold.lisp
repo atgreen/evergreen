@@ -546,9 +546,11 @@
                    (cond (heat :arithmetic)
                          ((and archive (profile-library-helper-p world name core)) :heat)))
                  (saved (and sparse-heat (eq egcl.abi::*machine-target* :x64)))
-                 ;; s390x and AArch64 compact frames but keep dense
-                 ;; root maps, which their T1 templates emit.
-                 (compact (and sparse-heat (member egcl.abi::*machine-target* '(:x64 :s390x :aarch64))))
+                 ;; The other ports compact frames but keep dense root
+                 ;; maps, which their T1 templates emit. ppc64le T1
+                 ;; cannot count heat yet, so its builds are not sparse.
+                 (compact (or (and sparse-heat (member egcl.abi::*machine-target* '(:x64 :s390x :aarch64)))
+                              (and (not heat) (eq egcl.abi::*machine-target* :ppc64le))))
                  (plain (and compact (not egcl.abi::*profile-t1*)
                              (not (core-function-stack-rest-site core)))))
             ;; Forward single-definition copies even in small frames.

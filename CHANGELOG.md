@@ -51,6 +51,9 @@
 - `egcl-ext:set-float-traps` works on ppc64le. With a trap disabled,
   overflow, invalid operations and division by zero give infinities and
   NaNs instead of signalling, in T1 and in T2, as on x86-64.
+- T1 frames on ppc64le are compacted as on x86-64, so deep recursion
+  needs less stack. READ handles about 12,300 nested lists in the
+  default stack, up from about 2,700.
 
 ## 0.3.0 (2026-12-27)
 
