@@ -17,6 +17,9 @@ with tempfile.TemporaryDirectory() as home:
     (dotimes (i 1000000) (setf n (advance n)))
     (when (= 2 (egcl-ext:function-tier 'advance)) (return)))
   (setf *count* n))
+(defparameter *loaded-tier* (egcl-ext:function-tier 'advance))
+(egcl-ext:gc :full t)
+(assert (= (advance 41) 42))
 """)
     for disabled in (False, True):
         env = dict(HOME=home, PATH="/nonexistent")
@@ -24,11 +27,11 @@ with tempfile.TemporaryDirectory() as home:
             env["EGCL_AUTO_T2"] = "0"
         result = subprocess.run(
             [binary, "--eval", "(defparameter *count* 0)", "--load", source,
-             "--eval", "(list *count* (egcl-ext:function-tier 'advance))"],
+             "--eval", "(list *count* *loaded-tier* (egcl-ext:function-tier 'advance))"],
             cwd=home, env=env, input='(error "unexpected REPL")\n',
             text=True, capture_output=True, timeout=60, check=True)
         first, last = result.stdout.splitlines()
         assert first == "*COUNT*" and not result.stderr, result
-        count, tier = map(int, last.strip("()").split())
-        assert tier == (1 if disabled else 2), result
+        count, loaded, tier = map(int, last.strip("()").split())
+        assert loaded == tier == (1 if disabled else 2), result
         assert count % 1000000 == 0 and 0 < count <= 500000000, result

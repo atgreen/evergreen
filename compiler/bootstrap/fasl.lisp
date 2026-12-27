@@ -674,9 +674,9 @@
 (defun compile-helper-t2 (bytes observations imports)
   ;; As in EMIT-SEED, helper object identities are local to one body.
   ;; The arena assigns distinct profile IDs independently.
-  ;; AArch64 and ppc64le have no optimizing tier yet.
+  ;; The resident ppc64le compiler has no helper emitter yet.
   (handler-case
-      (let* ((world (if (member egcl.abi::*target-architecture* '(:aarch64 :ppc64le))
+      (let* ((world (if (eq egcl.abi::*target-architecture* :ppc64le)
                         (return-from compile-helper-t2 nil)
                         (session-world (resident-session))))
              (live (vectorp (aref bytes 0)))
@@ -685,7 +685,9 @@
              (original (unpack-fasl-body 'helper (vector nil fields)))
              (generic (eq (second input) :generic))
              (word-site nil)
-             (indirect (cond (generic (or (and live (live-inline-candidate world original bytes t))
+             (arm64 (eq egcl.abi::*machine-target* :aarch64))
+             (indirect (cond (arm64 nil)
+                             (generic (or (and live (live-inline-candidate world original bytes t))
                                           (return-from compile-helper-t2 nil)))
                              (live (live-inline-candidate world original bytes nil))
                              (t (second input))))
@@ -703,6 +705,14 @@
                                     (and (profiled-heap-pair-p site observations)
                                          (funcall 'lower-double-run original nil nil site))))))
                        original)))
+        ;; AArch64 can promote ordinary bodies without speculative
+        ;; imports. Generic dispatch still needs a guarded inline path.
+        (when arm64
+          (return-from compile-helper-t2
+            (unless generic
+              (coerce (funcall 'emit-assigned-aarch64
+                               (build-assigned-machine original 1 1))
+                      'simple-vector))))
         (let* ((*prefer-ties* (eq egcl.abi::*machine-target* :x64))
                (guess (symbol-value '*speculate-unsampled*))
                ;; Profile rows name sites of the original Core. A lowered or

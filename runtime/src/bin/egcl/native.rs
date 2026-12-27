@@ -104,7 +104,7 @@ On a terminal the REPL colours prompts, errors and warnings; --no-color or
 NO_COLOR turns that off, and FORCE_COLOR turns it on elsewhere.
 --no-init skips both init files. Bundled --load FILE and --eval FORM (or -e)
 run in order in one ASDF session, skip init files and exit without prompting.
-The default Linux x86-64 REPL starts named functions in T1 and promotes
+On Linux x86-64 and AArch64 the REPL starts named functions in T1 and promotes
 hot functions to T2 in the background. Check (egcl-ext:function-tier 'foo)
 at a later prompt to see which version is installed.
 --profile collects a T1 sample batch on stderr.
@@ -1107,7 +1107,7 @@ fn execute(
             return worker.run(w, &names);
         }
         if cfg!(any(all(any(target_os = "linux", windows), target_arch = "x86_64"),
-                    all(target_os = "linux", target_arch = "s390x")))
+                    all(target_os = "linux", any(target_arch = "s390x", target_arch = "aarch64"))))
             && app.repl
             && mode.is_none()
             && !full_profile

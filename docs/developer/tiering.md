@@ -284,6 +284,15 @@ For a function that remains at 1, use
 `(egcl-ext:explain-optimization 'foo)`. The `--next` option controls
 separate calls in script mode.
 
+On Linux AArch64, the ordinary bundle promotes hot named functions
+at input boundaries and during long inputs such as `--load`. Every
+16,384 calls a profiled T1 entry with fixed or optional arguments
+can exchange a job with the worker. The worker compiles the original
+Core with the AArch64 register allocator. It skips generic dispatch
+and speculative inlining. Use `EGCL_AUTO_T2=0` for a T1 control.
+`tests/asdf/batch-promotion.py` checks the tier during loading and
+calls the function again after a full collection.
+
 On Linux x86-64, plain `make` starts the saved image in T1. Named
 functions defined in the REPL or loaded from FASLs have
 entry and backedge counters. With `EGCL_AUTO_T2` unset, the owner
