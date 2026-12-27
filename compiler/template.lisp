@@ -466,6 +466,8 @@
                (octets c #xe9) (reference c 0 miss))
         (:octet-vector (check-octet-vector c miss))
         (:function (check-rax-tag c +callable-tag+ miss))
+        ;; Any object with a heap header. For a vector: a simple one.
+        (:heap (check-rax-tag c +heap-tag+ miss))
         (:single-float (octets c #x83 #xf8 +single-tag+ #x0f #x85)
                        (reference c 0 miss))
         (:character (check-rax-tag c +character-tag+ miss))

@@ -1967,6 +1967,51 @@ keys. Until those states are representable, decline the inline. Re-run
 inference and dead-code elimination after cloning. Charge the resulting
 graph and all recovery states against the job budget.
 
+### Reusing pure values in loops
+
+REUSE-LOOP-VALUES in `compiler/front.lisp` runs on Core, before either
+tier. Lowering records the operation span of each expression built only
+from numbers, characters, lexical variables and the functions in
+`*PURE-FUNCTIONS*`, when its total cost there exceeds that of the reuse
+test. The pass finds the outermost loop that writes none of the span's
+input homes and guards the span with a pending flag:
+
+```text
+  constant result 0
+  constant pending 1
+head:
+  ...
+  branch-nil pending done
+  <span, which writes RESULT>
+  tag-test simple V true :heap    # once per LENGTH variable V
+  branch-nil simple done
+  nil pending
+done:
+```
+
+Nothing is speculated. A loop with no iterations computes nothing, and
+an error is signaled where the original span would signal it. A transfer
+out of the span leaves the flag set, so a later iteration tries again.
+Both tiers compile the same Core and need no recovery descriptors.
+
+The length of a simple vector never changes. That of a list or an
+adjustable vector can, so the tag test keeps the flag set for those and
+every pass reads the length again.
+
+A loop qualifies only when it is entered by falling through its header.
+A span qualifies only when it holds no operation outside the list in
+PURE-P, no other operation reads its temporaries or writes any of its
+homes, and no transfer enters it from outside. In particular, a :CAR in
+a span reads a variable that a closure can set.
+
+Structure slots and special variables are not reused. A loop may wait
+for another thread or an interrupt to change one.
+
+To cover another function, add it to `*PURE-FUNCTIONS*`. Its value must
+depend only on its arguments and must not have an identity: no fresh
+strings, lists or arrays. Bind `*REUSE-LOOP-VALUES*` to NIL to compile
+without the pass.
+
 ### Loop transforms and allocation
 
 Find natural loops from dominance backedges. Normalize preheaders, latches

@@ -993,6 +993,7 @@
                (s390-branch c 15 miss))
         (:character (s390-check-tag c +character-tag+ miss))
         (:function (s390-check-tag c +callable-tag+ miss))
+        (:heap (s390-check-tag c +heap-tag+ miss))
         (:single-float (s390-ril c #xc2f 2 +single-tag+) ; CLFI low word
                        (s390-branch c 7 miss))
         (:octet-vector (s390-check-octet-vector c miss))
