@@ -668,3 +668,21 @@ the index passed through a copy. Sampling the unary call in the loop
 reduced median time by 23%. There is still an elevenfold gap between
 these machines. Early batches varied on both shared hosts and no
 counters were collected.
+
+### Variable shifts across zero
+
+Run `taskset -c 0 target/release/egcl --no-init <bench/bit-window.lisp`
+with the same native release settings. After Tier 2 and two warmup
+batches, all batches of one million calls returned −26,440,250,000.
+Elapsed microseconds follow.
+
+| Machine | Seven batches | Median |
+| --- | --- | ---: |
+| cfarm31 general shift | 24601 24569 24563 24539 24599 24594 24594 | 24594 |
+| cfarm31 bounded shift | 21293 21281 21268 21272 21271 21298 21314 | 21281 |
+| Core Ultra 7 255H | 5311 4783 4787 4782 4768 4525 4354 | 4782 |
+
+The ARM median fell 13% for this mix of positive and negative counts.
+The loop includes call and accumulation costs. These are single runs
+on shared machines without hardware counters. The x86-64 median was
+about 4.5 times faster.
