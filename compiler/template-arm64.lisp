@@ -248,19 +248,9 @@ rotated run of ones; all-zero and all-one words are not encodable."
   (a64-ldr c 16 +a64-exec+ offset)
   (a64 c #xd63f0200))
 
-(defun a64-pending-conversion (c transfer)
-  ;; Turn runtime error codes into Lisp conditions while this frame's
-  ;; handlers are still active. DELIVER and unwind tokens pass through.
-  (let ((skip (gensym)) (return (gensym)))
-    (a64-ldr c 3 +a64-exec+ +exec-pending+)
-    (a64-cbz c 3 skip)
-    (a64-cmp-imm c 3 9)
-    (a64-branch c :hi skip)
-    (a64-cmp-imm c 3 6)
-    (a64-branch c :eq skip)
-    (a64-add-imm c 3 3 16)
-    (a64-lsl c 3 3 1)                                ; tagged 16 + code
-    (a64-ldr c 4 +a64-exec+ +exec-nil+)
+(defun a64-runtime-error (c transfer)
+  ;; X3 carries the tagged error kind and X4 the offending datum.
+  (let ((return (gensym)))
     ;; A nested handler can collect. Publish the return PC and all homes
     ;; with the same map as a poll before calling runtime_error.
     (a64-ldr c 16 +a64-exec+ +exec-runtime-error+)
@@ -270,7 +260,44 @@ rotated run of ones; all-zero and all-one words are not encodable."
     (a64 c #xd63f0200)
     (mark-label c return)
     (push (logior #x80000000 (pc c)) (body-code-calls c))
-    (a64-cbnz c 0 transfer)
+    (a64-cbnz c 0 transfer)))
+
+(defun a64-limit-stubs (c)
+  ;; In a counted loop the counter is a fixnum. A bignum limit is
+  ;; outside its range, so the signed limb count decides the comparison.
+  (loop for (label op done resume bad-number bad-type) in (reverse (body-code-limit-stubs c)) do
+    (let ((other (gensym)))
+      (mark-label c label)
+      (a64-tst-imm c 1 +fixnum-mask+)
+      (a64-branch c :eq bad-number)
+      (a64-mov c 0 1)
+      (a64-check-tag c +heap-tag+ other)
+      (a64-layout c 0 +heap-tag+)
+      (a64-cmp-w-imm c 9 +bignum-layout+)
+      (a64-branch c :ne other)
+      (a64-ldr c 9 0 (- +word+ +heap-tag+))
+      (a64-cmp-imm c 9 0)
+      (a64-branch c :lt (if (eq op :exit-ge) done resume))
+      (a64-branch c :al (if (eq op :exit-ge) resume done))
+      (mark-label c other)
+      (a64-branch c :al (if (body-code-runtime-ok c)
+                            (runtime-failure-label c +runtime-integer-error+)
+                            bad-type)))))
+
+(defun a64-pending-conversion (c transfer)
+  ;; Turn runtime error codes into Lisp conditions while this frame's
+  ;; handlers are still active. DELIVER and unwind tokens pass through.
+  (let ((skip (gensym)))
+    (a64-ldr c 3 +a64-exec+ +exec-pending+)
+    (a64-cbz c 3 skip)
+    (a64-cmp-imm c 3 9)
+    (a64-branch c :hi skip)
+    (a64-cmp-imm c 3 6)
+    (a64-branch c :eq skip)
+    (a64-add-imm c 3 3 16)
+    (a64-lsl c 3 3 1)                                ; tagged 16 + code
+    (a64-ldr c 4 +a64-exec+ +exec-nil+)
+    (a64-runtime-error c transfer)
     (mark-label c skip)))
 
 (defun a64-count-deopt (c)
@@ -880,11 +907,12 @@ rotated run of ones; all-zero and all-one words are not encodable."
       (mark-label c done))))
 
 (defun a64-vector-call (c mode inputs homes failure transfer)
-  (flet ((load-input (reg h) (a64-home c t reg h homes)))
+  (flet ((load-input (reg h) (a64-home c t reg h homes))
+         (reported (kind) (if (body-code-runtime-ok c) (runtime-failure-label c kind) failure)))
     (ecase mode
       (:length
        (load-input 0 (first inputs))
-       (a64-vector-access c :array-size nil failure :logical t))
+       (a64-vector-access c :array-size nil (reported +runtime-sequence-error+) :logical t))
       (:require
        (load-input 0 (first inputs))
        (a64-compare-nil c 0)
@@ -895,7 +923,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
       ((:fill :octets :u16s :i16s :bits :string :base-string :doubles)
        (assert (= 2 (length inputs)))
        (load-input 0 (first inputs))
-       (a64-fixnum-guard c 0 (- #xffffffff 2) failure)
+       (a64-fixnum-guard c 0 (- #xffffffff 2) (reported +runtime-size-error+))
        (when (eq mode :doubles)
          (load-input 1 (second inputs))
          (a64-check-double c 1 failure))
@@ -1422,7 +1450,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
   (check-type revision (integer 1 #xffffffff))
   (assert (<= 0 arity +home-limit+))
   (assert (<= arity homes +home-limit+))
-  (let ((c (make-body-code))
+  (let ((c (make-body-code :runtime-ok (not (or shuffle selected))))
         (frame (entry-frame-size homes minimum))
         (environment (environment-home operations arity))
         (bad-arity (gensym)) (transfer (gensym)) (bad-number (gensym))
@@ -1684,13 +1712,20 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (decision :ge done id)))
           ((:exit-ge :exit-lt)
            (destructuring-bind (a b done) operands
-             (unless (and shuffle
-                          (funcall shuffle :compare id c #'load-home #'store-home bad-number))
-               (load-home 0 a)
-               (load-home 1 b)
-               (a64-fixnum-pair c bad-number)
-               (a64-cmp c 0 1))
-             (decision (if (eq op :exit-ge) :ge :lt) done id)))
+             (let ((limit nil))
+               (unless (and shuffle
+                            (funcall shuffle :compare id c #'load-home #'store-home bad-number))
+                 (setf limit (gensym))
+                 (load-home 0 a)
+                 (load-home 1 b)
+                 (a64-fixnum-pair c limit)
+                 (a64-cmp c 0 1))
+               (decision (if (eq op :exit-ge) :ge :lt) done id)
+               (when limit
+                 (let ((resume (gensym)))
+                   (mark-label c resume)
+                   (push (list limit op done resume bad-number bad-list)
+                         (body-code-limit-stubs c)))))))
           ((:logand :logior :logxor)
            (destructuring-bind (dst a b &optional slot) operands
              (let ((slow (gensym)) (done (gensym)))
@@ -2106,6 +2141,13 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
         (mark-label c bad-call)
         (a64-frame-to-sp c frame)
         (a64-branch c :al bad-list))
+      (a64-limit-stubs c)
+      (loop for (kind . label) in (reverse (body-code-runtime-failures c)) do
+        (mark-label c label)
+        (a64-mov c 4 0)
+        (a64-movz c 3 (* 2 kind))
+        (a64-runtime-error c transfer)
+        (a64-branch c :al transfer))
       (when (find bad-arity (body-code-fixups c) :key #'third)
         ;; KEY mode 4 signals PROGRAM-ERROR at the caller's return map.
         ;; The frame record at X29 already holds its FP and return PC.
