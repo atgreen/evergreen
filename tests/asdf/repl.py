@@ -2766,7 +2766,7 @@ egcl-fiber:*pinned-blocking-action*
   (setf (item-head xs) 0)
   (setf (item-head xs) v))
 (defun sibling-links ()
-  (list (lambda (n) (abs (abs n)))
+  (list (lambda (n) (signum (signum n)))
         (lambda (n) (1+ (1+ n)))))
 """)
     assert run("""(load "writer.fasl")
@@ -2782,7 +2782,7 @@ egcl-fiber:*pinned-blocking-action*
 (defun (setf item-head) (v xs) (setf (car xs) (1+ v)))
 (let ((xs (list 1))) (list (write-head xs 7) (item-head xs)))
 """)
-    assert output[:6] == ["T", "T", "LINK-COUNT", "(1 (1 1))", "(4 -2)", "(7 7)"], output
+    assert output[:6] == ["T", "T", "LINK-COUNT", "(1 (1 1))", "(-1 -2)", "(7 7)"], output
     assert output[-1] == "(8 8)", output
     output = run("""(list -4/6 +8/2 0/7 #xA/B #2r-11/101)
 (let ((*read-base* 16)) (read-from-string "a/10"))
