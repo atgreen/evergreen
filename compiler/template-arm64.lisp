@@ -2081,14 +2081,25 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
         (mark-label c bad-call)
         (a64-frame-to-sp c frame)
         (a64-branch c :al bad-list))
-      (loop for label in (list bad-number bad-list exhausted bad-arity)
+      (when (find bad-arity (body-code-fixups c) :key #'third)
+        ;; KEY mode 4 signals PROGRAM-ERROR at the caller's return map.
+        ;; The frame record at X29 already holds its FP and return PC.
+        ;; Our homes can still be uninitialized, so bypass local unwind.
+        (mark-label c bad-arity)
+        (a64-mov c 0 +a64-exec+)
+        (a64-movz c 1 4)
+        (a64-mov c 2 +a64-fp+)
+        (a64-movz c 3 2)
+        (a64-call-helper c +exec-key+)
+        (a64-epilogue c +status-transfer+))
+      (loop for label in (list bad-number bad-list exhausted)
             for offset in (list +exec-number-error+ +exec-type-error+
-                                +exec-storage-error+ +exec-arity-error+)
+                                +exec-storage-error+)
             when (find label (body-code-fixups c) :key #'third)
               do (mark-label c label)
                  (a64-ldr c 0 +a64-exec+ offset)
                  (a64-str c 0 +a64-exec+ +exec-pending+)
-                 (unless (eq label bad-arity) (a64-branch c :al transfer)))
+                 (a64-branch c :al transfer))
       (mark-label c transfer)
       ;; Only frames with dynamic obligations pay for dispatch, and only
       ;; on transfer. The unwinder has installed the target's dynamic

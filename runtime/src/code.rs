@@ -1774,7 +1774,7 @@ unsafe fn signal_runtime_error(
 ) -> bool {
     exec.pending = code;
     let signaller = unsafe { exec.context.cast::<PollContext>().as_ref() }.and_then(|c| c.arity_signaller);
-    let Some(callable) = signaller.filter(|_| cfg!(any(target_arch = "x86_64", target_arch = "s390x", target_arch = "powerpc64"))) else {
+    let Some(callable) = signaller.filter(|_| cfg!(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "s390x", target_arch = "powerpc64"))) else {
         return false;
     };
     exec.pending = 0;

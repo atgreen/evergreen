@@ -5,7 +5,6 @@
 
 # Library cases that also fail on AArch64 Linux.
 tests/library/apply-join.lisp
-tests/library/arity-errors.lisp
 tests/library/array-keywords.lisp
 tests/library/clos-redefinition.lisp
 tests/library/disassemble.lisp
