@@ -374,6 +374,16 @@
   ;; Files can be loaded by a worker-enabled session even when built
   ;; without one. In a live session only the worker consumes samples.
   (let ((ops (core-function-operations core)))
+    ;; A short named wrapper needs the callee identity before the
+    ;; first entry checkpoint, including when loaded from a FASL.
+    (when (and name (eq egcl.abi::*machine-target* :aarch64)
+               (or filep *sample-helper-operands*) (<= (length ops) 16)
+               (= 1 (count-if #'named-inline-call-p ops))
+               (null (core-function-notinline core))
+               (named-inline-core core nil t))
+      (let ((call (find-if #'named-inline-call-p ops)))
+        (when (and (member (second call) '(:call :forward-call)) (= (length call) 5))
+          (return-from helper-profile-mode (list (first call))))))
     ;; AArch64 can guard sampled arithmetic and array reads. Leave
     ;; straight-line helpers on the ordinary entry counter.
     (when (and (eq egcl.abi::*machine-target* :aarch64)

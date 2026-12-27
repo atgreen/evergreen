@@ -1628,6 +1628,33 @@ rotated run of ones; all-zero and all-one words are not encodable."
       (a64-sp-adjust c 48)
       (a64-cbnz c 0 transfer))))
 
+(defvar *a64-named* nil)
+
+(defun a64-inline-named (c slots steps)
+  (let ((miss (gensym)) (hit (gensym)))
+    (dolist (slot slots)
+      ;; The owner expands the five NOPs and both root loads into
+      ;; full addresses and LDAR. Only the owner sees either address.
+      (dotimes (i 5) (a64 c #xd503201f))
+      (a64-root-load c 9 5 slot)
+      (a64-root-load c 16 6 0)
+      (a64-cmp c 9 16)
+      (a64-branch c :ne miss))
+    (a64-tst-imm c 0 1)
+    (a64-branch c :ne miss)
+    (a64-mov c 9 0)
+    (loop for (op constant reverse) in steps do
+      (a64-load-tagged c 16 constant)
+      (cond ((eq op :add) (a64-adds c 9 9 16))
+            (reverse (a64-subs c 9 16 9))
+            (t (a64-subs c 9 9 16)))
+      (a64-branch c :vs miss))
+    (a64-mov c 0 9)
+    (a64-count c 1)
+    (a64-branch c :al hit)
+    (mark-label c miss)
+    hit))
+
 (defvar *a64-primary* nil)
 (defvar *a64-stack-rest-site* nil)
 
@@ -2190,10 +2217,15 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                                   (a64-inline-primary c (second *a64-primary*) (third *a64-primary*)))))
                        (invoke slot cleanup (and (consp *profile-t1*) (member id *profile-t1*) id))
                        (when hit (mark-label c hit)))
-                     (let ((hit (and (eq op :call) (eql slot *resident-read-slot*)
-                                     (= (length inputs) 1) (eql (first inputs) previous-symbol)
-                                     (a64-resident-read c))))
-                       (a64-named-dispatch c slot transfer cleanup (and (eq t *profile-t1*) id))
+                     (let ((hit (cond ((eql id (first *a64-named*))
+                                       (a64-inline-named c (second *a64-named*) (third *a64-named*)))
+                                      ((and (eq op :call) (eql slot *resident-read-slot*)
+                                            (= (length inputs) 1) (eql (first inputs) previous-symbol))
+                                       (a64-resident-read c)))))
+                       (a64-named-dispatch c slot transfer cleanup
+                                           (and (or (eq t *profile-t1*)
+                                                    (and (consp *profile-t1*) (member id *profile-t1*)))
+                                                id))
                        (when hit (mark-label c hit)))))
                (ecase op
                  (:forward-call (assert (null dst)) (a64-epilogue c +status-normal+))

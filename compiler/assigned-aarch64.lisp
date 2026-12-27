@@ -520,11 +520,51 @@
               (emit (if site (linked-core definition revision) core) nil)))))))
 
 #+egcl
+(defun aarch64-unary-step (ops input)
+  ;; Match the whole arithmetic suffix, with no other effects. OPERANDS
+  ;; may be reversed, including subtraction from a literal.
+  (let* ((constant (first ops)) (op (second ops)) (literal (third constant)))
+    (when (and (= (length ops) 3) (eq (second constant) :constant)
+               (typep (fourth constant) 'fixnum) (not (eql input literal))
+               (member (second op) '(:add :sub))
+               (equal (cdr (third ops)) (list :return (third op))))
+      (cond ((and (eql (fourth op) input) (eql (fifth op) literal))
+             (list (second op) (fourth constant)))
+            ((and (eql (fourth op) literal) (eql (fifth op) input))
+             (list (second op) (fourth constant) t))))))
+
+#+egcl
+(defun aarch64-named-path (core candidate)
+  ;; Restrict speculation to pure arithmetic so every miss can restart
+  ;; at the original call with the argument still in X0.
+  (let* ((site (first candidate)) (call (assoc site (core-function-operations core)))
+         (child (unpack-core-fields 'callee (third candidate)))
+         (ops (core-function-operations child))
+         (nested (fifth candidate)))
+    (when (and (fixed-core-p child 1) (= (length call) 5)
+               (member (second call) '(:call :forward-call))
+               (not (member site (core-function-notinline core))))
+      (if nested
+          (let* ((leaf (unpack-core-fields 'leaf (third nested)))
+                 (edge (assoc (first nested) ops))
+                 (first-step (aarch64-unary-step (core-function-operations leaf) 0))
+                 (second-step (aarch64-unary-step (remove edge ops) (third edge))))
+            (when (and (fixed-core-p leaf 1) first-step second-step
+                       (eq (second edge) :call) (equal (cddddr edge) '(0))
+                       (or (eq edge (first ops))
+                           (and (eq edge (second ops)) (not (eql 0 (third (first ops)))))))
+              (list site (list (fourth call) (fourth edge)) (list first-step second-step))))
+          (let ((step (aarch64-unary-step ops 0)))
+            (when step (list site (list (fourth call)) (list step))))))))
+
+#+egcl
 (defun compile-helper-aarch64 (core observations indirect)
   ;; Helper rows have six fields, unlike linked profiles. Do not infer
   ;; fixnums at unobserved sites or retry a previously failed guess.
   (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core 1 1)
-    (let* ((egcl.abi::*a64-primary*
+    (let* ((egcl.abi::*a64-named*
+             (when (eq (fourth indirect) :named) (aarch64-named-path core indirect)))
+           (egcl.abi::*a64-primary*
              (when (eq (fourth indirect) :primary)
                (let* ((call (assoc (first indirect) (core-function-operations core)))
                       (leaf (unpack-core-fields 'callee (third indirect)))
