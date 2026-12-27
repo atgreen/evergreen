@@ -14,15 +14,15 @@ const REGION: usize = 1 << 20;
 
 #[derive(Default)]
 pub(super) struct Arena {
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
     page: Option<std::sync::Arc<super::storage::Mapping>>,
     active: Option<usize>,
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
     used: usize,
 }
 
 impl Arena {
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
     pub(super) fn copy(&mut self, obj: &Object) -> Option<Object> {
         use crate::abi::{FIRST_INSTANCE_LAYOUT, SIMPLE_VECTOR_LAYOUT};
         let Object::Slots(words) = obj else {
@@ -52,7 +52,7 @@ impl Arena {
         Some(Object::Slots(dst))
     }
 
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    #[cfg(not(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))))]
     pub(super) fn copy(&mut self, _: &Object) -> Option<Object> {
         None
     }
@@ -395,7 +395,7 @@ impl Capture {
 }
 
 impl Snapshot {
-    #[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+    #[cfg(all(test, target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
     fn capture(h: &ConsSpace, roots: &[usize], incoming: Option<&mut Incoming>) -> Option<Self> {
         let mut c = Capture::begin(h, roots)?;
         assert!(c.step(h, incoming, usize::MAX)?);
@@ -475,7 +475,7 @@ pub(super) struct Collector {
 
 impl Collector {
     pub(super) fn configured() -> Option<Self> {
-        if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        if !cfg!(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))) {
             return None;
         }
         let verify = match std::env::var("EGCL_GC").as_deref() {
@@ -978,7 +978,7 @@ impl ConsSpace {
     }
 }
 
-#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+#[cfg(all(test, target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
 mod tests {
     use super::*;
 

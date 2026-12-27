@@ -1,13 +1,14 @@
 # Timber and Grove garbage collection
 
 Timber is the default. It pauses Lisp for old-generation tracing.
-Grove is experimental on Linux x86-64.
+Grove is experimental on Linux x86-64 and AArch64.
 Build with `make release` and select a mode at process startup.
 
 ```sh
 EGCL_GC=timber target/release/egcl
 EGCL_GC=grove target/release/egcl
 EGCL_GC=grove-verify EGCL_GC_TRACE=1 target/release/egcl
+python3 tests/asdf/grove.py
 python3 bench/g1.py
 ```
 
@@ -25,9 +26,12 @@ Other platforms use Timber.
 
 The runtime selects a collector when creating or restoring a heap.
 Changing the environment later does not convert an active heap. T1 and
-T2 use the same tagged stores for either collector. On x86-64 they load
-the deletion log through `[R15 + 424]` and skip logging when its cursor is
-zero. Timber always pays for this check but leaves the cursor at zero.
+T2 use the same tagged stores for either collector. Native x86-64 stores
+load the deletion log through `[R15 + 424]`. On AArch64 the promoted
+CLOS writer loads it through `[X28 + 424]`. General tagged vector and
+structure writes on AArch64 use the runtime barrier. Direct fixnum
+structure stores check that the displaced value is also a fixnum.
+Timber leaves the log cursor at zero, which skips logging.
 Grove enables logging during incremental snapshot capture. Both collectors
 still mark cards for new old-to-young references. The execution context
 supplies the log address, so native FASLs and saved images do not need

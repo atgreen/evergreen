@@ -490,3 +490,14 @@ second reported 24,000 integers and one cons after two 12,000-write
 loops. A wrong-arity call left the slot intact. These tests used Timber.
 Full promotion passed on x86-64 and reached the interior scan code
 check on cfarm31.
+
+### Experimental Grove collector
+
+Starting from `fb6cdad7`, native Linux builds on cfarm31 and x86-64
+passed all 11 Grove unit tests, two runs of `tests/asdf/grove.py`,
+and binding and saved-image promotion with `EGCL_GC=grove-verify`
+and a 1 GiB heap limit. The pressure test checks aliasing and cycles
+across evacuation and exercises promoted pointer and integer stores.
+With the same limit, `python3 bench/g1.py --runs 1 --aliases` on
+cfarm31 reported five epochs and 1,257 moves in each of Grove and
+Grove verification mode. Timber remains the default.
