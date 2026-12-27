@@ -24,6 +24,10 @@ pub struct LiveCallee {
 }
 
 pub trait LiveWorker {
+    /// A lazy compiler is loading its image and cannot accept entry jobs yet.
+    fn restoring(&self) -> bool {
+        false
+    }
     fn check(&mut self, request: LiveRequest, name: &str) -> Option<Vec<u8>>;
     fn check_loop(&mut self, request: LiveRequest, name: &str, _calls: u32) -> Option<Vec<u8>> {
         self.check(request, name)
