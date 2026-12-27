@@ -428,9 +428,21 @@ live ranges are disjoint, so both can share a register.")
 
 (defun immediate-arithmetic-use-p (machine name use)
   (when (and (eq (live-use-kind use) :input)
-             (eq (machine-function-target machine) :x64))
+             (member (machine-function-target machine) '(:x64 :s390x)))
     (let* ((op (live-use-owner use)) (inst (machine-op-source op)))
-      (and (or (and (eq (machine-op-opcode op) :generic-arithmetic)
+      (and (or (and (eq (machine-function-target machine) :s390x)
+                    ;; Assigned tests and all returning arithmetic accept a
+                    ;; literal second operand.
+                    ;; A shift count can be out of range. AGFI subtracts by
+                    ;; negation, which the lowest literal does not survive.
+                    (> (instruction-immediate (ssa-name-origin name)) (- (ash 1 30)))
+                    (or (and (eq (machine-op-opcode op) :generic-arithmetic)
+                             (not (eq (instruction-op inst) :ash-right)))
+                        (and (eq (machine-op-opcode op) :template)
+                             (member (instruction-op inst) '(:exit-ge :exit-lt :branch-eq :branch-real-ge))
+                             (member (machine-op-clobbers op) '((:flags) (:slow-arithmetic :flags))
+                                     :test #'equal))))
+               (and (eq (machine-op-opcode op) :generic-arithmetic)
                     (member (instruction-op inst) '(:add :sub))
                     ;; The mixed single-float stub reads two registers.
                     (null (instruction-tag-hint inst)))
@@ -455,8 +467,8 @@ live ranges are disjoint, so both can share a register.")
                         (or (eq (live-use-kind u) :recovery)
                             (immediate-arithmetic-use-p machine name u)
                             ;; Both copies and register-only returns use
-                            ;; the x64 move encoder, which accepts literals.
-                            (and (eq :x64 (machine-function-target machine))
+                            ;; a move encoder which accepts literals.
+                            (and (member (machine-function-target machine) '(:x64 :s390x))
                                  (eq :input (live-use-kind u))
                                  (let ((op (live-use-owner u)))
                                    (or (eq :copy (machine-op-opcode op))

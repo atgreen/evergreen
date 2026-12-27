@@ -160,6 +160,13 @@
           (egcl.abi::s390-load-constant c r (ldb (byte 64 0) (ash imm 1)))
           (progn
             (assert (eql 0 (machine-op-tie op)))
+            ;; Build the literal in a fresh result register, without a copy.
+            (when (and imm (member code '(:logand :logior :logxor)) (s390x-assigned-register lhs)
+                       (not (equal result lhs)))
+              (egcl.abi::s390-load-constant c r (ldb (byte 64 0) imm))
+              (egcl.abi::s390-rre c (ecase code (:logand #xb980) (:logior #xb981) (:logxor #xb982))
+                                  r (second lhs))
+              (return-from encode-assigned-operation-s390x (move dst result)))
             (move result lhs)
             (cond ((and imm (member code '(:add :sub)) (typep (if (eq code :sub) (- imm) imm)
                                                                '(signed-byte 32)))
@@ -484,7 +491,7 @@
                           (return-from shuffle nil))
                         (destructuring-bind (lhs rhs) (assigned-leaf-inputs leaf)
                           (moves (list (list '(:reg 2) lhs)))
-                          (if (and (eq kind :ash-right) (eq (first rhs) :immediate))
+                          (if (and (member kind '(:add :sub :ash-right)) (eq (first rhs) :immediate))
                               (setf count (second rhs))
                               (moves (list (list '(:reg 8) rhs)))))
                         ;; An earlier check on every path can prove a tag.
@@ -502,6 +509,10 @@
                                  (egcl.abi::octets c #xeb #x98 0 1 0 #x0c)   ; SRLG R9,R8,1
                                  (egcl.abi::octets c #xeb #x22 #x90 0 0 #x0a))) ; SRAG R2,R2,0(R9)
                            (egcl.abi::s390-ri c #xa57 2 -2))           ; NILL: clear the tag
+                          ((:add :sub)
+                           (if count
+                               (egcl.abi::s390-ril c #xc28 2 (* 2 (if (eq kind :sub) (- count) count))) ; AGFI
+                               (egcl.abi::s390-rre c (if (eq kind :add) #xb908 #xb909) 2 8)))
                           (t (egcl.abi::s390-rre c (ecase kind (:add #xb908) (:sub #xb909) (:logand #xb980)
                                                      (:logior #xb981) (:logxor #xb982)) 2 8)))
                         ;; Two fixnums cannot overflow a logical operation.
@@ -520,10 +531,14 @@
                              (a (or (s390x-assigned-register left) 2))
                              (b (or (s390x-assigned-register right) 8))
                              (miss (gensym)) (done (gensym)))
-                        (moves (list (list (list :reg a) left) (list (list :reg b) right)))
+                        (moves (list (list (list :reg a) left)))
                         (unless (logbitp 0 mask) (s390x-test-fixnum c a miss))
-                        (unless (logbitp 1 mask) (s390x-test-fixnum c b miss))
-                        (egcl.abi::s390-rre c #xb920 a b)       ; CGR
+                        (if (eq (first right) :immediate)
+                            (progn (egcl.abi::s390-ril c #xc2c a (* 2 (second right))) ; CGFI
+                                   (setf b right))
+                            (progn (moves (list (list (list :reg b) right)))
+                                   (unless (logbitp 1 mask) (s390x-test-fixnum c b miss))
+                                   (egcl.abi::s390-rre c #xb920 a b))) ; CGR
                         (egcl.abi::mark-label c done)
                         (unless (= mask 3)
                           (destructuring-bind (kind overflow transfer failure) bad-number
@@ -569,18 +584,28 @@
                     (when test
                       (let* ((left (assigned-comparison-left test))
                              (right (assigned-comparison-right test))
+                             ;; An exit test gives the limit its own failure.
+                             (limit (if (consp bad-number)
+                                        (prog1 (cdr bad-number) (setf bad-number (car bad-number)))
+                                        bad-number))
+                             (mask (assigned-comparison-fixnum-mask test))
                              (a (or (s390x-assigned-register left) 8))
                              (b (or (and (eq phase :compare) (s390x-assigned-register right)) 2)))
+                        (when (and (eq phase :compare) (eq (first right) :immediate))
+                          (moves (list (list (list :reg a) left)))
+                          (when (and bad-number (not (logbitp 0 mask)))
+                            (s390x-test-fixnum c a bad-number))
+                          (egcl.abi::s390-ril c #xc2c a (* 2 (second right))) ; CGFI
+                          (return-from shuffle t))
                         (moves (list (list (list :reg a) left) (list (list :reg b) right)))
                         (when bad-number
-                          (loop for r in (list a b) for bit from 0
-                                unless (logbitp bit (assigned-comparison-fixnum-mask test))
-                                  do (s390x-test-fixnum c r bad-number)))
+                          (unless (logbitp 0 mask) (s390x-test-fixnum c a bad-number))
+                          (unless (logbitp 1 mask) (s390x-test-fixnum c b limit)))
                         (if (eq phase :distance)
                             (progn (egcl.abi::s390-rre c #xb909 b a)   ; SGR
                                    (egcl.abi::s390-ril c #xc2e b 8))  ; CLGFI
-                            (egcl.abi::s390-rre c #xb920 a b)))       ; CGR
-                      t)))
+                            (egcl.abi::s390-rre c #xb920 a b))        ; CGR
+                        (if (or (eq limit bad-number) (logbitp 1 mask)) t b)))))
                  (:save-poll
                   ;; Only register-to-slot stores before the helper address.
                   (moves (gethash id (move-schedule-poll-saves schedule))))
@@ -597,11 +622,13 @@
                     ;; holds RHS, so the tag-miss path sees both originals.
                     (when (member kind '(:add :sub))
                       (egcl.abi::mark-label c undo)
-                      (egcl.abi::s390-rre c (if (eq kind :add) #xb909 #xb908) 2 8))
+                      (if count
+                          (egcl.abi::s390-ril c #xc28 2 (* 2 (if (eq kind :add) (- count) count)))
+                          (egcl.abi::s390-rre c (if (eq kind :add) #xb909 #xb908) 2 8)))
                     (egcl.abi::mark-label c miss)
                     (when count (moves (list (list '(:reg 8) (list :immediate count)))))
                     (moves saves)
-                    (when a (moves `(((:reg 2) (:reg ,a)) ((:reg 8) (:reg ,b)))))
+                    (when a (moves `(((:reg 2) (:reg ,a)) ((:reg 8) ,(if (consp b) b (list :reg b))))))
                     ;; Keep both operands for an error report. The helper
                     ;; cannot collect, so the stack need not be traced.
                     (when failure
