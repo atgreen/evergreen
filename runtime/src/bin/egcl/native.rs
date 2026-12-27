@@ -153,6 +153,9 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         program.push(b'\n');
         program.extend_from_slice(include_bytes!("../../../../compiler/s390x.lisp"));
         program.push(b'\n');
+        // The world's features follow this, so target code read here
+        // (#+x86-64 and #+big-endian branches) matches the image.
+        program.extend_from_slice(b"(setf egcl.abi::*target-architecture* :s390x)\n");
     }
     if cfg!(target_arch = "aarch64") {
         // Replaces the x86-64 T1 templates and object target.
