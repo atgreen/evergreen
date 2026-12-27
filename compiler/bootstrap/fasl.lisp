@@ -561,8 +561,7 @@
                 (mark-accessor-entry core (cdr record))
                 (multiple-value-bind (readers pins)
                     (case egcl.abi::*machine-target*
-                      (:x64 (helper-reader-imports core (aref (cdr record) 0)))
-                      (:aarch64 (resident-read-imports (aref (aref (cdr record) 0) 0))))
+                      ((:x64 :aarch64) (helper-reader-imports core (aref (cdr record) 0))))
                   (let* ((call (and callee
                                     (> definition egcl.abi::+helper-definition-bit+)
                                     (not (member site (core-function-notinline core)))
@@ -717,7 +716,11 @@
                   (loop for entry in readers
                         when (and (consp entry) (equal (cdr entry) '(:read))) return (car entry))))
             (return-from compile-helper-t2
-              (funcall 'compile-helper-aarch64 (or (funcall 'lower-octet-sum original) original)
+              (funcall 'compile-helper-aarch64
+                       (or (funcall 'lower-octet-sum original)
+                           (and readers (not (helper-retry-p observations))
+                                (specialize-field-calls original readers observations))
+                           original)
                        observations indirect imports))))
         (let* ((*prefer-ties* (eq egcl.abi::*machine-target* :x64))
                (guess (symbol-value '*speculate-unsampled*))

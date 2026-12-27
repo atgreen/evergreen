@@ -154,20 +154,59 @@
   (restore-tagged-homes-aarch64 c core recipe load store)
   (emit-frame-exit-aarch64 c (core-function-homes core) (core-function-minimum core) id phase))
 
+(defun aarch64-guard-field (c descriptor lhs rhs move fail)
+  ;; Only scratch registers change until every guard has passed. The
+  ;; original CALL must still be able to run with its exact T1 inputs.
+  (destructuring-bind (slot (kind index ((layout bounds)))) descriptor
+    (let ((writer (eq kind :write))
+          (offset (- (* (1+ index) egcl.abi::+word+) egcl.abi::+instance-tag+)))
+      (egcl.abi::a64-guard-binding c slot 0 fail)
+      (when writer
+        (funcall move '(:reg 0) lhs)
+        (egcl.abi::a64-fixnum-guard c (first bounds) (second bounds) fail))
+      (funcall move '(:reg 0) (if writer rhs lhs))
+      (egcl.abi::a64-check-tag c egcl.abi::+instance-tag+ fail)
+      (egcl.abi::a64-layout c 0 egcl.abi::+instance-tag+)
+      (egcl.abi::a64-cmp-w-imm c 9 layout)
+      (egcl.abi::a64-branch c :ne fail)
+      (egcl.abi::a64-ldr-w c 9 0 (- 4 egcl.abi::+instance-tag+))
+      (egcl.abi::a64-cmp-w-imm c 9 (+ 2 index))
+      (egcl.abi::a64-branch c :lt fail)
+      (if writer
+          (progn
+            ;; A raw store is safe only between two immediate values.
+            (egcl.abi::a64-ldr c 9 0 offset)
+            (egcl.abi::a64-tst-imm c 9 egcl.abi::+fixnum-mask+)
+            (egcl.abi::a64-branch c :ne fail)
+            (funcall move '(:reg 9) lhs)
+            (egcl.abi::a64-str c 9 0 offset)
+            (egcl.abi::a64-mov c 0 9))
+          (progn
+            (egcl.abi::a64-ldr c 0 0 offset)
+            (when bounds
+              (assert (zerop (first bounds)))
+              (egcl.abi::a64-fixnum-guard c 0 (second bounds) fail)))))))
+
 (defun encode-guarded-operation-aarch64 (machine op c load store inline-encoder exits helper)
   (let* ((plan (machine-function-assignment machine))
          (core (cfg-core (machine-function-cfg machine)))
          (key (resume-state-key (instruction-before (machine-op-source op))))
          (recipe (gethash key (assignment-recipes plan)))
          (at (frame-recipe-point recipe))
-         (dst (assigned-location plan (first (machine-op-outputs op)) (+ at 2)))
+         (dst (and (machine-op-outputs op)
+                   (assigned-location plan (first (machine-op-outputs op)) (+ at 2))))
          (result '(:reg 0)) (fail (gensym)) (commit (gensym)))
     (flet ((move (dst src)
              (encode-assigned-move-aarch64 c (core-function-homes core) load store dst src)))
-      (destructuring-bind (left right) (machine-op-inputs op)
-        (let* ((lhs (assigned-location plan left at)) (rhs (assigned-location plan right at))
+      (destructuring-bind (left &optional right) (machine-op-inputs op)
+        (let* ((lhs (assigned-location plan left at))
+               (rhs (and right (assigned-location plan right at)))
                (kind (machine-op-opcode op)))
-          (if (eq kind :guard-aref)
+          (case kind
+            (:guard-field
+             (aarch64-guard-field c (machine-op-immediate op) lhs rhs #'move fail)
+             (egcl.abi::a64-branch c :al commit))
+            (:guard-aref
               (let ((layout (machine-op-immediate op)))
                 (move '(:reg 0) lhs)
                 (egcl.abi::a64-check-tag c egcl.abi::+heap-tag+ fail)
@@ -177,7 +216,8 @@
                 (egcl.abi::a64-check-array-index c (lambda () (move '(:reg 9) rhs)) fail)
                 (egcl.abi::a64-array-payload c layout)
                 (egcl.abi::a64-array-tag c layout)
-                (egcl.abi::a64-branch c :al commit))
+                (egcl.abi::a64-branch c :al commit)))
+            (otherwise
               (multiple-value-bind (out undo) (guard-result-register :aarch64 kind dst lhs rhs recipe)
                 (let ((a (or (and *direct-operands* (aarch64-assigned-register lhs)) 0))
                       (b (or (and *direct-operands* (aarch64-assigned-register rhs)) 9)))
@@ -201,7 +241,7 @@
                                (egcl.abi::a64-add c out out b)))  ; a = out + b
                     (:right (if (eq kind :guard-add)
                                 (egcl.abi::a64-sub c out out a)   ; b = out - a
-                                (egcl.abi::a64-sub c out a out))))))))) ; b = a - out
+                                (egcl.abi::a64-sub c out a out)))))))))) ; b = a - out
       (egcl.abi::mark-label c fail)
       (let* ((origins (cfg-origins (machine-function-cfg machine)))
              (id (third key)) (source (and origins (gethash id origins))))
@@ -225,7 +265,8 @@
                  ;; on retry. The high word identifies the assumption.
                  (let* ((layout (and (eq (machine-op-opcode op) :guard-aref)
                                      (machine-op-immediate op)))
-                        (assumption (cond ((eql layout egcl.abi::+simple-vector-layout+) 2)
+                        (assumption (cond ((eq (machine-op-opcode op) :guard-field) 3)
+                                          ((eql layout egcl.abi::+simple-vector-layout+) 2)
                                           ((eql layout egcl.abi::+u16-vector-layout+) 4)
                                           ((eql layout egcl.abi::+string-layout+) 5)
                                           (t 0))))
@@ -234,7 +275,7 @@
                (emit-frame-exit-aarch64 c (core-function-homes core) (core-function-minimum core)
                                         id :before))))
       (egcl.abi::mark-label c commit)
-      (move dst result))))
+      (when dst (move dst result)))))
 
 (defun aarch64-entry-checks (c core checks load id inline-encoder)
   ;; The first :before PC owns this exit. All arguments still occupy
