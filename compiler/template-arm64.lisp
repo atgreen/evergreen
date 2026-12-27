@@ -1066,16 +1066,23 @@ rotated run of ones; all-zero and all-one words are not encodable."
   ;; Live inputs are in tagged homes before any helper call. X0 and X9
   ;; are scratch. Every guard precedes the first mutation.
   (destructuring-bind (kind operand variants) descriptor
-    (let ((done (gensym)) (miss (if (eq kind :test) (gensym) failure)))
+    (let ((done (gensym)) (errors nil))
       (labels ((load-argument (home) (a64-home c t 0 home homes))
-               (check-field (home bounds)
+               (guard-error (home id index)
+                 (if *structure-error-link*
+                     (let ((label (gensym)))
+                       (push (list label home (funcall *structure-error-link* id index)) errors)
+                       label)
+                     failure))
+               (check-field (home bounds id index)
                  (when bounds
-                   (load-argument home)
-                   (case bounds
-                     (:octet-vector (a64-check-octet-vector c failure))
-                     (:boxed-double (a64-check-double c 0 failure))
-                     (otherwise (a64-fixnum-guard c (first bounds) (second bounds) failure)))))
-               (dispatch ()
+                   (let ((bad (guard-error home id index)))
+                     (load-argument home)
+                     (case bounds
+                       (:octet-vector (a64-check-octet-vector c bad))
+                       (:boxed-double (a64-check-double c 0 bad))
+                       (otherwise (a64-fixnum-guard c (first bounds) (second bounds) bad))))))
+               (dispatch (miss)
                  (load-argument (first inputs))
                  (a64-check-tag c +instance-tag+ miss)
                  (a64-layout c 0 +instance-tag+)         ; W9 = layout id
@@ -1115,21 +1122,33 @@ rotated run of ones; all-zero and all-one words are not encodable."
                         (a64-cbz c 0 transfer))
                        (:write
                         (if (eq payload :read-only)
-                            (a64-branch c :al failure)
+                            (a64-branch c :al (guard-error (second inputs) nil nil))
                             (progn
-                              (check-field (second inputs) payload)
+                              (check-field (second inputs) payload
+                                           (first (find payload variants :key #'second :test #'equal))
+                                           operand)
                               (a64-buffer-call c +exec-store-slot+ operand inputs homes transfer)
                               (load-argument (second inputs))))))
                      (a64-branch c :al done)))))
-        (if (eq kind :allocate)
-            (progn
-              (assert (= (length inputs) (length variants)))
-              (mapc #'check-field inputs variants)
-              (a64-buffer-call c +exec-instance+ operand inputs homes transfer))
-            (dispatch))
-        (when (eq kind :test)
-          (mark-label c miss)
-          (a64-load-nil c 0))
+        (case kind
+          (:allocate
+           (assert (= (length inputs) (length variants)))
+           (loop for home in inputs for bounds in variants for index from 0
+                 do (check-field home bounds operand index))
+           (a64-buffer-call c +exec-instance+ operand inputs homes transfer)
+           (when errors (a64-branch c :al done)))
+          (:test
+           (let ((miss (gensym)))
+             (dispatch miss)
+             (mark-label c miss)
+             (a64-load-nil c 0)))
+          (otherwise (dispatch (guard-error (first inputs) (caar variants) nil))))
+        ;; The range guard can adjust X0. Reload the original tagged datum
+        ;; from its home before calling the linked condition handler.
+        (loop for (label home slot) in errors do
+          (mark-label c label)
+          (load-argument home)
+          (a64-branch c :al (unary-failure-label c 0 slot failure)))
         (mark-label c done)))))
 
 ;;; Templates. X0 carries the operand and result unless a lambda list
