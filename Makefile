@@ -17,6 +17,10 @@ SOURCES := $(shell find abi compiler lisp runtime/src -type f \( -name "*.lisp" 
 $(EGCL): $(SOURCES)
 	compiler/bootstrap/build-cold.sh --bundle
 
+# Building $(EGCL) also writes the image, but test-cold builds $(EGCL) alone.
+$(IMAGE): | $(EGCL)
+	test -f $@ || compiler/bootstrap/build-cold.sh --bundle
+
 ifneq ($(filter Linux Darwin,$(shell uname -s)),)
 EGCLCTL := target/release/egclctl
 $(EGCLCTL): | $(EGCL)
@@ -73,13 +77,13 @@ test-asdf: $(EGCL) ## Check the ASDF REPL over a pipe and a terminal
 	python3 tests/asdf/terminal.py
 	python3 tests/asdf/color.py
 
-test-ffi: $(EGCL) ## Call C fixtures through EGCL-FFI, including embedded libraries
+test-ffi: $(EGCL) $(IMAGE) ## Call C fixtures through EGCL-FFI, including embedded libraries
 	python3 tests/ffi/scalars.py
 	python3 tests/ffi/aggregates.py
 	python3 tests/ffi/embedded.py
 	python3 tests/ffi/callbacks.py
 
-test-sockets: $(EGCL) ## Connect, listen and transfer over loopback sockets
+test-sockets: $(EGCL) $(IMAGE) ## Connect, listen and transfer over loopback sockets
 	python3 tests/sockets/sockets.py
 	python3 tests/sockets/fibers.py
 	python3 tests/sockets/fiber-races.py
