@@ -15,7 +15,7 @@ import time
 parser = argparse.ArgumentParser(description=__doc__)
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--saved", "--streams", action="store_true",
-                  help="run saved dispatch, stream, arithmetic and symbol binding checks")
+                  help="run saved dispatch, stream, arithmetic, symbol binding and alist checks")
 mode.add_argument("--primary", action="store_true", help="run primary method inlining and forwarding checks")
 mode.add_argument("--guards", action="store_true",
                   help="run the portable worker, arithmetic and array guard checks")
@@ -459,11 +459,34 @@ def check_saved_list_scan(call, dump, disabled):
     assert installed(dump, marker) != disabled
     if not disabled:
         code = installed_body(dump, "%RASSOC-EQ", "EGCL-SEQUENCE")
-        # The cursor branches on NIL in its own register (any but RAX; with
-        # copy coalescing it can stay in the argument register). CONSP checks
-        # the entry in RAX.
-        assert re.search(rb"\x49\x3b[\x4f\x57\x5f\x77\x7f]\x20\x0f\x84", code), code.hex()
-        assert bytes.fromhex("49 3b 47 20 0f 84") in code
+        if platform.machine() == "aarch64":
+            # X1 is the spine cursor, X0 the entry, X4 NIL. Each NIL
+            # check must branch before the corresponding dereference.
+            for compare in ("3f 00 04 eb", "1f 00 04 eb"):
+                i = code.index(bytes.fromhex(compare))
+                branch = int.from_bytes(code[i+4:i+8], "little")
+                assert branch & 0xff00001f == 0x54000000, hex(branch)
+            # LDUR X9,[X0,#7] (tagged CDR), CMP X9,X2 (key).
+            assert bytes.fromhex("09 70 40 f8 3f 01 02 eb") in code
+        else:
+            # The cursor branches on NIL in its own register (any but RAX; with
+            # copy coalescing it can stay in the argument register). CONSP checks
+            # the entry in RAX.
+            assert re.search(rb"\x49\x3b[\x4f\x57\x5f\x77\x7f]\x20\x0f\x84", code), code.hex()
+            assert bytes.fromhex("49 3b 47 20 0f 84") in code
+    # Match the last entry inside the bounded probe and the first
+    # entry requiring the Lisp fallback. Return the original pair.
+    for n in (63, 64):
+        assert call("(let* ((hit (cons :key :value)) "
+                    f"(xs (append (make-list {n} :initial-element '(:a . :b)) (list hit)))) "
+                    "(and (eq hit (assoc :key xs)) (eq hit (rassoc :value xs))))") == "T"
+    # A match precedes a dotted tail. On a miss the Lisp scan still
+    # reports the original type error for the tail or an invalid entry.
+    assert call("""(let* ((hit (cons :key :value)) (xs (cons hit 42)))
+                 (list (eq hit (assoc :key xs)) (eq hit (rassoc :value xs))
+                       (handler-case (rassoc :missing xs) (type-error () :bad-tail))
+                       (handler-case (assoc :key (list 42 hit)) (type-error () :bad-entry))))""") == (
+        "(T T :BAD-TAIL :BAD-ENTRY)")
     # Mutating a field changes the first match even after a moving GC.
     call(r"(setf (cdr (second *pairs*)) #\a)")
     call("(egcl-ext:gc :full t)")
@@ -2121,11 +2144,11 @@ def check(work, disabled, dump=None, *, during_input=False):
                 check_saved_arithmetic(call, dump, disabled)
                 check_initializer(work, call, dump, disabled)
                 check_saved_cells(work, call, dump, disabled, promoted)
+                check_saved_list_scan(call, dump, disabled)
                 if options.saved:
                     out, err = proc.communicate(timeout=15)
                     assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                     return
-                check_saved_list_scan(call, dump, disabled)
                 check_saved_radix_sort(call, dump, disabled)
                 check_live_application(work, call, disabled, dump)
                 if not disabled:
@@ -2447,7 +2470,7 @@ with tempfile.TemporaryDirectory() as directory:
     if options.saved:
         for disabled in (False, True):
             check(work, disabled, work / ("disabled.dump" if disabled else "automatic.dump"))
-        print("Saved dispatch, streams, arithmetic and bindings passed with promotion enabled and disabled.")
+        print("Saved dispatch, streams, arithmetic, bindings and alists passed with promotion enabled and disabled.")
         raise SystemExit(0)
     if options.primary:
         check(work, False)

@@ -2422,7 +2422,7 @@ slots. Assign each ID before following any edge, including backedges."
                 (unless (and (= (length x) 4) (member (second x) '(:try-assoc :try-rassoc :exclude-char)))
                   (error "Invalid alist probe"))
                 (let ((args (inputs (cddr x) vars)))
-                  (if (eq egcl.abi::*machine-target* :x64)
+                  (if (member egcl.abi::*machine-target* '(:x64 :aarch64))
                       (apply #'new :vector-call (second x) args)
                       (constant nil))))
                ((and slice-op (eq (car x) slice-op))
