@@ -1144,6 +1144,15 @@ def check_stream_calls(call, dump):
                 "(handler-case (take-one s t nil) (end-of-file () :eof))))") == "(955 :DONE :EOF)"
     assert call("(let ((s (make-string-output-stream))) "
                 "(dotimes (i 17) (emit-one #\\y s)) (get-output-stream-string s))") == '"yyyyyyyyyyyyyyyyy"'
+    # Exercise full-width lanes and the stream limit before the end of
+    # the backing string. A missed EOF guard must preserve the fallback.
+    assert call("""(let* ((ch (code-char 128512)) (text (make-string 20 :initial-element ch))
+                          (in (make-string-input-stream text 1 18))
+                          (out (make-string-output-stream)))
+                     (dotimes (i 17)
+                       (unless (eql ch (emit-one (take-one in t nil) out)) (error "bad lane")))
+                     (list (take-one in nil :done) (string= text (get-output-stream-string out)
+                                                             :start1 1 :end1 18)))""") == "(:DONE T)"
     assert call("(let ((s (make-string-output-stream))) (close s) "
                 "(handler-case (emit-one #\\x s) (stream-error () :closed)))") == ":CLOSED"
 
@@ -2172,6 +2181,7 @@ def check(work, disabled, dump=None, *, during_input=False):
                     call("(defun reverse-wrapper (x) (reverse-step x))")
                     assert call("(dotimes (i 12000) (reverse-wrapper i))") == "NIL"
                     if not disabled:
+                        check_stream_calls(call, dump)
                         promoted("reverse-wrapper")
                         assert binding_guard_count(dump, "REVERSE-WRAPPER") == 1
                     assert call("(reverse-wrapper 58)") == "42"
@@ -2523,7 +2533,7 @@ with tempfile.TemporaryDirectory() as directory:
     if options.bindings:
         for disabled in (False, True):
             check(work, disabled, work / ("disabled.dump" if disabled else "automatic.dump"))
-        print("Live binding guards, nested calls and redefinition passed.")
+        print("Live binding guards, nested calls, stream calls and redefinition passed.")
         raise SystemExit(0)
     if options.saved:
         for disabled in (False, True):

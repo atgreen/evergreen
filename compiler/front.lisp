@@ -2438,7 +2438,9 @@ slots. Assign each ID before following any edge, including backedges."
                   (unless (and (member kind '(:buffer-read :buffer-write :buffer-peek :buffer-nonspace :buffer-open))
                                (= (length args) (case kind (:buffer-open 0) (:buffer-write 2) (t 1))))
                     (error "Invalid stream probe"))
-                  (if (eq egcl.abi::*machine-target* :x64)
+                  (if (or (eq egcl.abi::*machine-target* :x64)
+                          (and (eq egcl.abi::*machine-target* :aarch64)
+                               (member kind '(:buffer-write :buffer-read))))
                       (let ((package (if out streams (world-input-package (session-world s)))))
                         (when (eq kind :buffer-open) (emit :poll))
                         (apply #'new :structure
@@ -4029,10 +4031,37 @@ slots. Assign each ID before following any edge, including backedges."
                             op)))
         ops)))
 
-;; Shared x86-64 accessor checks for the image builder and live T2.
+;; Shared accessor checks for the image builder and live T2.
 (defun fixed-core-p (core arity)
   (and core (eql arity (core-function-arity core))
        (not (core-function-minimum core)) (not (core-function-rest-p core))))
+
+(defun buffer-prefix (core count)
+  ;; Recognize only a probe that immediately returns the character on
+  ;; success. No code in the (possibly very large) failure arm is cloned.
+  (when (and (fixed-core-p core count) (null (core-function-types core)))
+    (let* ((ops (core-function-operations core))
+           (writep (= count 2))
+           (probe (if writep (second ops) (first ops)))
+           (copy (if writep (first ops) (second ops)))
+           (desc (fourth probe))
+           (test (third ops))
+           (result (fourth ops)))
+      (when (and (eq (second probe) :structure)
+                 (if writep (eq (car desc) :buffer-write)
+                     (and (= count 3) (member (car desc) '(:buffer-read :buffer-nonspace))))
+                 (eq (second copy) :copy)
+                 (>= (third copy) count)
+                 (>= (third probe) count)
+                 (if writep
+                     (and (eql (fourth copy) 1)
+                          (equal (cddddr probe) (list (third copy) 0)))
+                     (and (equal (cddddr probe) '(0))
+                          (eql (fourth copy) (third probe))))
+                 (eq (second test) :branch-nil)
+                 (eql (third test) (if writep (third probe) (third copy)))
+                 (equal (cdr result) (list :return (if writep 0 (third copy)))))
+        desc))))
 
 (defun instance-reader-descriptor (reader)
   (when (and reader (eql 1 (core-function-arity reader))

@@ -6126,33 +6126,6 @@ before that constant, which then reloads the literal itself.")
         (ssa-name-variable owner)
         (x64-supplied-reader-home cfg owner))))
 
-(defun x64-buffer-prefix (core count)
-  ;; Recognize only a probe that immediately returns the character on
-  ;; success. No code in the (possibly very large) failure arm is cloned.
-  (when (and (fixed-core-p core count) (null (core-function-types core)))
-    (let* ((ops (core-function-operations core))
-           (writep (= count 2))
-           (probe (if writep (second ops) (first ops)))
-           (copy (if writep (first ops) (second ops)))
-           (desc (fourth probe))
-           (test (third ops))
-           (result (fourth ops)))
-      (when (and (eq (second probe) :structure)
-                 (if writep (eq (car desc) :buffer-write)
-                     (and (= count 3) (member (car desc) '(:buffer-read :buffer-nonspace))))
-                 (eq (second copy) :copy)
-                 (>= (third copy) count)
-                 (>= (third probe) count)
-                 (if writep
-                     (and (eql (fourth copy) 1)
-                          (equal (cddddr probe) (list (third copy) 0)))
-                     (and (equal (cddddr probe) '(0))
-                          (eql (fourth copy) (third probe))))
-                 (eq (second test) :branch-nil)
-                 (eql (third test) (if writep (third probe) (third copy)))
-                 (equal (cdr result) (list :return (if writep 0 (third copy)))))
-        desc))))
-
 (defun x64-inline-buffer (c slot desc imported multiple)
   ;; Preserve the staged call arguments across every miss. The writer
   ;; leaves RDI (the character) untouched. The reader also needs RDX.
@@ -6249,7 +6222,7 @@ before that constant, which then reloads the literal itself.")
                          (not (gethash id sites)))
                 (let* ((count (length (machine-op-inputs op)))
                        (body (funcall resolve definition 1 (if (= count 2) :copy :structure)))
-                       (prefix (x64-buffer-prefix body count)))
+                       (prefix (buffer-prefix body count)))
                   (when prefix
                     (decf buffer-budget)
                     (setf (gethash id sites) (list slot prefix nil (and imports definition)
