@@ -558,11 +558,28 @@
             (when step (list site (list (fourth call)) (list step))))))))
 
 #+egcl
-(defun compile-helper-aarch64 (core observations indirect)
+(defun aarch64-buffer-sites (core imports)
+  (let ((sites nil))
+    (when (vectorp imports)
+      (dolist (op (core-function-operations core))
+        (when (and (member (second op) '(:call :save-call :forward-call))
+                   (not (member (first op) (core-function-notinline core))))
+          (let* ((slot (fourth op)) (count (length (cddddr op)))
+                 (definition (and (< slot (length imports)) (aref imports slot))))
+            (when (and definition (plusp definition) (member count '(2 3)))
+              (let* ((body (funcall 'linked-core definition 1 (if (= count 2) :copy :structure)))
+                     (desc (buffer-prefix body count)))
+                (when (member (car desc) '(:buffer-read :buffer-write))
+                  (push (list (first op) slot definition desc) sites))))))))
+    sites))
+
+#+egcl
+(defun compile-helper-aarch64 (core observations indirect imports)
   ;; Helper rows have six fields, unlike linked profiles. Do not infer
   ;; fixnums at unobserved sites or retry a previously failed guess.
   (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core 1 1)
-    (let* ((egcl.abi::*a64-named*
+    (let* ((egcl.abi::*a64-buffers* (aarch64-buffer-sites core imports))
+           (egcl.abi::*a64-named*
              (when (eq (fourth indirect) :named) (aarch64-named-path core indirect)))
            (egcl.abi::*a64-primary*
              (when (eq (fourth indirect) :primary)

@@ -449,7 +449,7 @@ impl Background {
         let bytes = copy_object(w, &[data], &name)?;
         // SAFETY: obtain the owner's pools only after copying Core. No
         // pool pointer survives another invocation or reaches the worker.
-        let imports = if cfg!(target_arch = "x86_64") {
+        let imports = if cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
             let pools = unsafe { w.helper_input(input, &mut ticket, false) }.map_err(load_error)?;
             w.helper_imports(pools)
         } else {

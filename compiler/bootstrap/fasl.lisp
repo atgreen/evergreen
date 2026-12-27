@@ -718,7 +718,7 @@
                         when (and (consp entry) (equal (cdr entry) '(:read))) return (car entry))))
             (return-from compile-helper-t2
               (funcall 'compile-helper-aarch64 (or (funcall 'lower-octet-sum original) original)
-                       observations indirect))))
+                       observations indirect imports))))
         (let* ((*prefer-ties* (eq egcl.abi::*machine-target* :x64))
                (guess (symbol-value '*speculate-unsampled*))
                ;; Profile rows name sites of the original Core. A lowered or

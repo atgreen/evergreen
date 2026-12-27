@@ -195,7 +195,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
                  (ash rm 16) (ash rn 5) rt)))
 
 (defun a64-store-indexed (c size rt rn rm)
-  (a64 c (logior (ecase size (3 #xf8206800) (1 #x78206800) (0 #x38206800)) (ash rm 16) (ash rn 5) rt)))
+  (a64 c (logior (ecase size (3 #xf8206800) (2 #xb8206800) (1 #x78206800) (0 #x38206800)) (ash rm 16) (ash rn 5) rt)))
 
 (defun a64-home-disp (home homes)
   (assert (<= 0 home (1- homes)))
@@ -1170,11 +1170,76 @@ rotated run of ones; all-zero and all-one words are not encodable."
                                          :owner-in-x0 t)))
          (load-input 0 value))))))
 
+(defun a64-buffer-character (c descriptor miss)
+  ;; Staged arguments are (character stream) or (stream eofp fallback).
+  ;; Leave X0..X6 intact on every miss, including compact strings and EOF.
+  (destructuring-bind (kind size variants) descriptor
+    (let* ((out (eq kind :buffer-write)) (stream (if out 1 0)))
+      (flet ((field (i) (- (* +word+ (1+ i)) +instance-tag+))
+             (check-tag (reg tag)
+               (a64-and-imm c 9 reg +tag-mask+)
+               (a64-cmp-imm c 9 tag)
+               (a64-branch c :ne miss)))
+        (check-tag stream +instance-tag+)
+        (a64-layout c stream +instance-tag+)
+        (a64-cmp-w-imm c 9 (caar variants))
+        (a64-branch c :ne miss)
+        (a64-ldr-w c 9 stream (- 4 +instance-tag+))
+        (a64-cmp-w-imm c 9 size)
+        (a64-branch c :ne miss)
+        (a64-ldr c 9 stream (field (if out 2 4)))
+        (a64-compare-nil c 9)
+        (a64-branch c :ne miss)
+        (a64-ldr c 7 stream (field (if out 5 2)))
+        (a64-ldr c 8 stream (field (if out 6 3)))
+        (a64-orr c 9 7 8)
+        (a64-tst-imm c 9 +fixnum-mask+)
+        (a64-branch c :ne miss)
+        (a64-cmp c 7 8)
+        (a64-branch c :hs miss)
+        (a64-ldr c 8 stream (field (if out 4 0)))
+        (check-tag 8 +heap-tag+)
+        (a64-layout c 8 +heap-tag+)
+        (a64-cmp-w-imm c 9 +string-layout+)
+        (a64-branch c :ne miss)
+        (when out
+          (a64-ldr-w c 9 8 (- 4 +heap-tag+))
+          (a64-lsr c 9 9 (1- (integer-length +literal-string-size+)))
+          (a64-cmp-imm c 9 0)
+          (a64-branch c :ne miss)
+          (check-tag 0 +character-tag+))
+        (a64-ldr c 9 8 (- 8 +heap-tag+))
+        (a64-cmp c 7 9)
+        (a64-branch c :hs miss)
+        ;; The tagged cursor is twice the index. Both stores are unboxed
+        ;; or immediate, and no safepoint intervenes.
+        (a64-add-imm c 16 8 (- 16 +heap-tag+))
+        (a64-lsl c 9 7 1)
+        (if out
+            (progn (a64-lsr c 17 0 4) (a64-store-indexed c 2 17 16 9))
+            (a64-load-indexed c 2 17 16 9))
+        (a64-add-imm c 7 7 2)
+        (a64-str c 7 stream (field (if out 5 2)))
+        (unless out
+          (a64-lsl c 0 17 4)
+          (a64-add-imm c 0 0 +character-tag+))))))
+
 (defun a64-structure (c descriptor inputs homes failure transfer)
   ;; Live inputs are in tagged homes before any helper call. X0 and X9
   ;; are scratch. Every guard precedes the first mutation.
   (destructuring-bind (kind operand variants) descriptor
     (let ((done (gensym)) (errors nil))
+      (when (member kind '(:buffer-write :buffer-read))
+        (let ((miss (gensym)))
+          (if (eq kind :buffer-write)
+              (progn (a64-home c t 0 (second inputs) homes)
+                     (a64-home c t 1 (first inputs) homes))
+              (a64-home c t 0 (first inputs) homes))
+          (a64-buffer-character c descriptor miss)
+          (a64-branch c :al done)
+          (mark-label c miss)
+          (a64-load-nil c 0)
+          (return-from a64-structure (mark-label c done))))
       (labels ((load-argument (home) (a64-home c t 0 home homes))
                (guard-error (home id index)
                  (if *structure-error-link*
@@ -1690,16 +1755,30 @@ rotated run of ones; all-zero and all-one words are not encodable."
 
 (defvar *a64-named* nil)
 
+(defvar *a64-buffers* nil)
+
+(defun a64-guard-binding (c slot expected miss)
+  ;; The owner expands the five NOPs and both root loads into
+  ;; full addresses and LDAR. Only the owner sees either address.
+  (dotimes (i 5) (a64 c #xd503201f))
+  (a64-root-load c 9 5 slot)
+  (a64-root-load c 16 6 expected)
+  (a64-cmp c 9 16)
+  (a64-branch c :ne miss))
+
+(defun a64-inline-buffer (c plan)
+  (destructuring-bind (slot expected descriptor) plan
+    (let ((miss (gensym)) (hit (gensym)))
+      (a64-guard-binding c slot expected miss)
+      (a64-buffer-character c descriptor miss)
+      (a64-count c 1)
+      (a64-branch c :al hit)
+      (mark-label c miss)
+      hit)))
+
 (defun a64-inline-named (c slots steps)
   (let ((miss (gensym)) (hit (gensym)))
-    (dolist (slot slots)
-      ;; The owner expands the five NOPs and both root loads into
-      ;; full addresses and LDAR. Only the owner sees either address.
-      (dotimes (i 5) (a64 c #xd503201f))
-      (a64-root-load c 9 5 slot)
-      (a64-root-load c 16 6 0)
-      (a64-cmp c 9 16)
-      (a64-branch c :ne miss))
+    (dolist (slot slots) (a64-guard-binding c slot 0 miss))
     (a64-tst-imm c 0 1)
     (a64-branch c :ne miss)
     (a64-mov c 9 0)
@@ -2280,6 +2359,8 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                        (when hit (mark-label c hit)))
                      (let ((hit (cond ((eql id (first *a64-named*))
                                        (a64-inline-named c (second *a64-named*) (third *a64-named*)))
+                                      ((assoc id *a64-buffers*)
+                                       (a64-inline-buffer c (cdr (assoc id *a64-buffers*))))
                                       ((and (eq op :call) (eql slot *resident-read-slot*)
                                             (= (length inputs) 1) (eql (first inputs) previous-symbol))
                                        (a64-resident-read c)))))

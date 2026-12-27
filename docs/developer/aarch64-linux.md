@@ -404,3 +404,17 @@ declarations. Double-vector, operand guard and helper OSR checks passed
 on both. Four library cases, three thread tests and heap exhaustion
 recovery passed on cfarm31. Full promotion passed on x86-64. On
 cfarm31 it advanced to the missing binding guard in `EMIT-ONE`.
+
+### Guarded character streams
+
+On top of `2592bc73`, both clean Linux bundles passed
+`tests/asdf/default-promotion.py --saved` and `--bindings`. The latter
+now checks the installed T2 code for one binding guard in each of
+`EMIT-ONE` and `TAKE-ONE`. It exercises a 100,000-character copy,
+a non-BMP slice ending before the backing string does, multiple values,
+EOF, closed streams, a modified readtable and full GC. Compact strings
+and custom stream handling still use the ordinary Lisp path.
+
+The full promotion run passed on x86-64. On cfarm31 it passed the
+stream checks and the large function, then found a missing guard for
+`SEND-TAG`, whose callee ignores the second argument.
