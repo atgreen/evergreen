@@ -396,7 +396,7 @@
         (%require (%integerp b))
         (if (and (typep a 'fixnum) (typep b 'fixnum))
             (loop while (not (eq b 0)) do
-              (let ((r (%mod a b)))
+              (let ((r (rem a b)))
                 (setf a b b r)))
             (setf a (%integer-operation 11 a b))))
       (%abs a)))
