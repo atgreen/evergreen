@@ -292,3 +292,20 @@ passed on each host. Heap exhaustion recovery passed on cfarm31.
 The full promotion probe on cfarm31 advanced through input streams and
 shifts to the allocation bound for `(apply #'+ i l)` in
 `check_saved_arithmetic`.
+
+## Linked arithmetic rest lists
+
+With frame-local rest lists in linked AArch64 T2, the allocation
+counter in `python3 tests/asdf/default-promotion.py --streams` measured
+**0 bytes** across 10,000 four-argument calls to `(apply #'+ i l)` on
+each Linux host. At `2a948156` cfarm31 had failed the bound of 160,000
+bytes for the same loop. This measures allocation after promotion.
+The test also checks bignum folds with 7, 12, 13 and 20 arguments,
+overflow and type errors. Both promotion modes passed on both hosts.
+
+On cfarm31 the same bundle passed heap exhaustion recovery, five
+library tests (rest lists, restart values, apply/join, spread calls and
+integers) and three thread tests (allocation, worker calls and fiber
+roots). The full promotion probe reached the x86 instruction check in
+`check_inline_cell` for `LIVE-CELL`. AArch64 symbol access still needs
+independent verification.

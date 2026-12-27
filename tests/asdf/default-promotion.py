@@ -14,7 +14,7 @@ import time
 
 parser = argparse.ArgumentParser(description=__doc__)
 mode = parser.add_mutually_exclusive_group()
-mode.add_argument("--streams", action="store_true", help="run saved stream promotion checks")
+mode.add_argument("--streams", action="store_true", help="run saved stream and arithmetic promotion checks")
 mode.add_argument("--primary", action="store_true", help="run primary method inlining and forwarding checks")
 mode.add_argument("--guards", action="store_true",
                   help="run the portable worker, arithmetic and array guard checks")
@@ -384,17 +384,20 @@ def check_saved_arithmetic(call, dump, disabled):
     if not disabled:
         # T2 keeps a list of register arguments in its frame: four
         # arguments through APPLY allocate no pairs.
-        assert int(call("(let ((l (list 1 2 3)) (start (egcl-prim:clock 5))) "
-                        "(dotimes (i 10000) (apply #'+ i l)) (- (egcl-prim:clock 5) start))")) < 16 * 10000
+        allocated = int(call("(let ((l (list 1 2 3)) (start (egcl-prim:clock 5))) "
+                             "(dotimes (i 10000) (apply #'+ i l)) (- (egcl-prim:clock 5) start))"))
+        assert allocated < 16 * 10000, allocated
+        if options.streams:
+            print(f"10,000 four-argument APPLY calls allocated {allocated} bytes.")
     # Bignum sums allocate inside the fold, so collections move the
     # bignums the frame cells refer to. Cover register, packet and heap
-    # list lengths (7 to 20 arguments).
+    # list lengths, including both sides of the 12-pair stack limit.
     b = 2**70
     assert call(f"(let ((b (expt 2 70))) (loop for i below 20000 sum (apply #'+ (* b i) b (list b i))))") == (
         str(sum(b * i + 2 * b + i for i in range(20000))))
     assert call(f"(let ((b (expt 2 70))) (loop for i below 20000 sum (apply #'- (* b i) b (list b i))))") == (
         str(sum(b * i - 2 * b - i for i in range(20000))))
-    for n in (7, 13, 20):
+    for n in (7, 12, 13, 20):
         assert call(f"(loop for i below 5000 sum (apply #'+ i (loop for k below {n - 1} collect (expt 2 (+ 64 k)))))") == (
             str(sum(i + sum(2**(64 + k) for k in range(n - 1)) for i in range(5000))))
     # Leave the fixnum path: no arguments, one argument, overflow, ratios,
@@ -2094,13 +2097,13 @@ def check(work, disabled, dump=None, *, during_input=False):
                     promoted("interrupted-add")
                 check_saved_hash(call, dump, disabled)
                 check_saved_streams(call, dump, disabled)
+                check_saved_input(call, dump, disabled)
+                check_saved_numbers(call, dump, disabled)
+                check_saved_arithmetic(call, dump, disabled)
                 if options.streams:
                     out, err = proc.communicate(timeout=15)
                     assert (proc.returncode, out, err) == (0, "", ""), (out, err)
                     return
-                check_saved_input(call, dump, disabled)
-                check_saved_numbers(call, dump, disabled)
-                check_saved_arithmetic(call, dump, disabled)
                 check_initializer(work, call, dump, disabled)
                 check_saved_cells(work, call, dump, disabled, promoted)
                 check_saved_list_scan(call, dump, disabled)
@@ -2425,7 +2428,7 @@ with tempfile.TemporaryDirectory() as directory:
     if options.streams:
         for disabled in (False, True):
             check(work, disabled, work / ("disabled.dump" if disabled else "automatic.dump"))
-        print("Saved stream promotion and disabled-mode checks passed.")
+        print("Stream and arithmetic promotion and disabled-mode checks passed.")
         raise SystemExit(0)
     if options.primary:
         check(work, False)
