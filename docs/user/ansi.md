@@ -139,7 +139,7 @@ Agreement with SBCL on these cases is not proof of conformance.
 Eight tests (`EXP.ERROR.8` through `EXP.ERROR.11` and `EXPT.ERROR.8`
 through `EXPT.ERROR.11`) expect `FLOATING-POINT-UNDERFLOW`. EGCL returns
 a signed zero by default. `--trap-underflow` adds `:underflow` to the
-existing [float traps](../developer/conditions.md#floating-point-traps-on-linux-x86-64)
+existing [float traps](../developer/conditions.md#floating-point-traps-on-linux-x86-64-and-aarch64)
 for the test process. It leaves ordinary arithmetic unchanged.
 
 The other four cases assume that `FINALLY` sees the last in-range value of an

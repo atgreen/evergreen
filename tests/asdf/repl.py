@@ -1403,10 +1403,10 @@ egcl-ext:*loop-final-index*
          "(#<DOUBLE-FLOAT +Infinity> #<SINGLE-FLOAT -Infinity> #<SINGLE-FLOAT NaN> #<DOUBLE-FLOAT NaN>)",
          '"#<DOUBLE-FLOAT +Infinity> #<SINGLE-FLOAT NaN>"', "T", '"#<SINGLE-FLOAT NaN>"']
 
-    # Stackful scheduling is initially Linux x86-64 only. Exercise
-    # rejoining, carrier identity, protecting a shared cell across yields,
+    # Exercise rejoining, carrier identity, protecting a shared cell across yields,
     # returning failures after draining the group, and explicit bindings.
-    if os.uname().machine == "x86_64":
+    checked_fp = os.uname().machine == "x86_64" or (os.uname().sysname, os.uname().machine) == ("Linux", "aarch64")
+    if checked_fp:
         assert run("""
 (defun fp-add (x y) (+ x y))
 (defun fp-mul (x y) (* x y))
@@ -1786,7 +1786,7 @@ egcl-fiber:*pinned-blocking-action*
 (handler-case (set-letter "abc" 0 0) (type-error (c) (type-error-expected-type c)))
 (let ((v (make-array 2 :element-type '(unsigned-byte 8) :initial-element 7)))
   (handler-case (set-byte v 0 256) (type-error (c) (list (type-error-datum c) (aref v 0)))))
-""") == ["T", "(:BAD REAL)", "1/2", "(/ T)", ("2139095040" if os.uname().machine == "x86_64" else ":NONFINITE"), "(:BAD NUMBER)", "(T / (12 3 0))", "42", "LIST", "-1", "CHARACTER", ":WRONG", "(INTEGER 0 (2))", "ARRAY", ":BAD",
+""") == ["T", "(:BAD REAL)", "1/2", "(/ T)", ("2139095040" if checked_fp else ":NONFINITE"), "(:BAD NUMBER)", "(T / (12 3 0))", "42", "LIST", "-1", "CHARACTER", ":WRONG", "(INTEGER 0 (2))", "ARRAY", ":BAD",
          "CHARACTER", "(256 7)"]
 
     fixed = work / "fixed.lisp"

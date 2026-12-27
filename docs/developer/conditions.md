@@ -89,7 +89,7 @@ for a non-rational input. A valid ratio whose requested component
 exceeds the fixnum range signals ARITHMETIC-ERROR pending bignums.
 Storage exhaustion bypasses numeric condition dispatch.
 
-### Floating-point traps on Linux x86-64
+### Floating-point traps on Linux x86-64 and AArch64
 
 For ordinary single and double arithmetic, overflow, invalid operation
 and division by zero signal FLOATING-POINT-OVERFLOW,
@@ -119,7 +119,16 @@ even when the trap is enabled.
 The setting belongs to the current execution. Threads and fibers copy
 the initial setting and can change it independently. NIL masks all of
 them. The default is `(:INVALID :DIVIDE-BY-ZERO :OVERFLOW)`.
-The signal handler redirects a synchronous fault inside the active
+
+On AArch64, Lisp runs with hardware exceptions masked. When a scalar
+operation returns a nonfinite result, the runtime repeats the operation
+at the same precision with a cleared FPSR. It reads the invalid,
+divide-by-zero and overflow flags, restores the previous FPSR and
+reports only exceptions enabled for this execution. This distinguishes
+a valid infinite input from overflow and a quiet NaN from invalid
+arithmetic.
+
+On x86-64 the signal handler redirects a synchronous fault inside the active
 machine-code range to its local exit. The runtime restores MXCSR before
 Lisp receives the condition with the binary operation and operands.
 When SIGFPE already has a handler at installation, or is blocked on
