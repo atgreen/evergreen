@@ -157,6 +157,7 @@ jobs:
           uname -m
           sbcl --version
           rustc --version
+          rustup target add aarch64-unknown-linux-musl
           cargo fetch --locked
 
       # templates and selfhost are x86-64 only and compile to nothing here.
@@ -177,3 +178,6 @@ jobs:
         run: |
           compiler/bootstrap/build-cold.sh --bundle
           tests/threads/run.sh tests/threads/code-install.lisp
+
+      - name: Exercise native AArch64 assigned code and moving runtime
+        run: tests/targets/run.sh --arm-direct
