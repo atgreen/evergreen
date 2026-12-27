@@ -944,6 +944,12 @@ addition or subtraction can become guarded arithmetic. Mixed pairs stay
 generic. The guard checks and recovery recipe are part of register
 allocation. Only proved facts may remove a check.
 
+The Linux AArch64 and x86-64 profiled bundles both apply this rule to
+saved definitions. The `live-osr.py` regression trains an optional
+argument function on fixnums, then overflows the addition and checks
+that recovery evaluates the default once. A second function trained
+on both integer and float operands must stay in T2 for both types.
+
 The owner records T1 arithmetic counters at publication so that calls
 made during compilation cannot look like guard failures. After a deopt,
 a guard that resumed at its T1 operation advances the corresponding
