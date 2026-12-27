@@ -1,0 +1,26 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+;; Feed to the REPL. Check tier before timing the resident compiler.
+(defun widen-bytes (v end out j)
+  (let ((i 0))
+    (loop (when (>= i end) (return j))
+          (let ((x (aref v i)))
+            (setf (schar out j) (code-char (if (< x 128) x (+ x 256))))
+            (incf j)
+            (incf i)))))
+(defparameter *lanes* (make-array 65536 :element-type '(unsigned-byte 8)))
+(dotimes (i 65536) (setf (aref *lanes* i) (mod i 256)))
+(defparameter *wide* (make-string 65536))
+(dotimes (i 12000) (widen-bytes *lanes* 1 *wide* 0))
+(sleep 0.2)
+(dotimes (i 12000) (widen-bytes *lanes* 1 *wide* 0))
+(sleep 0.2)
+(defun batch ()
+  (let ((start (get-internal-real-time)))
+    (dotimes (i 32) (widen-bytes *lanes* 65536 *wide* 0))
+    (list (- (get-internal-real-time) start)
+          (char-code (char *wide* 65535)) (egcl-ext:function-tier 'widen-bytes))))
+(list internal-time-units-per-second (egcl-ext:function-tier 'widen-bytes))
+(list (batch) (batch))
+(loop repeat 7 collect (batch))

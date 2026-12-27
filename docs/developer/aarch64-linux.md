@@ -501,3 +501,30 @@ across evacuation and exercises promoted pointer and integer stores.
 With the same limit, `python3 bench/g1.py --runs 1 --aliases` on
 cfarm31 reported five epochs and 1,257 moves in each of Grove and
 Grove verification mode. Timber remains the default.
+
+### Widening octets to characters
+
+Starting at `8ea29b3d`, the promoted interior scan test stopped at
+the x86 code check. Both backends now use the same symbolic trip and
+cursor liveness checks. The ARM worker widens eight adjacent octets
+into a writable full-width string, optionally adding a power of two
+to high-bit bytes. Each group checks the poll request and reserves
+the scalar proof's lookahead for every lane. The original loop handles
+tails, other representations, bounds errors and unsupported expressions.
+
+Feed `taskset -c 0 target/release/egcl --no-init < bench/widen-bytes.lisp`
+to a clean `compiler/bootstrap/build-cold.sh --bundle` build with default
+heap and Timber. After two 12,000-call warmups and two full batches,
+each measurement converts 65,536 bytes 32 times. All batches reported
+Tier 2 and last character code 511. Elapsed microseconds follow.
+
+| Linux machine and build | Seven consecutive batches | Median |
+| --- | --- | ---: |
+| cfarm31 CPU 0, scalar | 106212 106193 106178 106148 106157 106167 106157 | 106167 |
+| cfarm31 CPU 0, NEON | 557 556 578 556 556 555 556 | 556 |
+| Core Ultra 7 255H CPU 0, x86-64 | 2241 2251 2244 2266 2248 2248 2249 | 2248 |
+
+The two cfarm31 builds used CPU 0 (MIDR 0x410fd811), Rust 1.99.1
+and SBCL 2.6.4. The roughly 191-fold median improvement is specific to
+this loop. These are single runs on shared machines without hardware
+counters. The x86-64 sample overlapped the promotion suite.
