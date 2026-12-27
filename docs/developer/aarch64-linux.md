@@ -261,3 +261,18 @@ sequence scans, and the following runtime checks.
 
 The six common thread cases were allocation, atomic places, worker
 calls, code installation, fiber roots and stack exhaustion.
+
+## Primary method dispatch
+
+After the fixed-arity inlining change in `e716f43c` and the optional
+forwarding change, fresh Linux bundles on cfarm31 and x86-64 passed
+`python3 tests/asdf/default-promotion.py --primary` both during input and
+at REPL boundaries. The checks use method invocation counts to detect
+unnecessary calls and verify multiple values, method replacement and
+unbinding the forwarding target. Both hosts passed 25 selected CLOS,
+MOP and optional argument library tests. Diagnostics matched 11,954
+code records on ARM64 and 12,344 on x86-64.
+
+The full promotion suite passed on x86-64. The next failure on cfarm31
+was a timeout waiting for a T2 record for
+`EGCL-STREAMS::%GET-OUTPUT-STREAM-STRING` in `check_saved_streams`.

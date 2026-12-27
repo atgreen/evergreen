@@ -13,7 +13,7 @@ import time
 
 parser = argparse.ArgumentParser(description=__doc__)
 mode = parser.add_mutually_exclusive_group()
-mode.add_argument("--primary", action="store_true", help="run fixed-arity primary method inlining checks")
+mode.add_argument("--primary", action="store_true", help="run primary method inlining and forwarding checks")
 mode.add_argument("--guards", action="store_true",
                   help="run the portable worker, arithmetic and array guard checks")
 options = parser.parse_args()
@@ -75,8 +75,7 @@ def check_primary_inlining(work, call, promoted, during_input=False):
         assert call(f"(dotimes (i 40) ({name} *a* i))") == "NIL"
         assert call(f"(let ((n 0)) (list (multiple-value-list ({name} *a* (incf n))) n))") == "((3 :CHANGED) 1)"
 
-    if not options.primary:
-        check_optional_primaries(work, call, promoted, during_input)
+    check_optional_primaries(work, call, promoted, during_input)
 
     # Inlined RETURN-SAVED must publish all result registers and their
     # count. A zero-value return also supplies NIL in primary position.
@@ -169,7 +168,7 @@ def check_optional_primaries(work, call, promoted, during_input):
         call("""(defparameter *numeric-body*
                  (let* ((record (cdr (gethash #'opt-route egcl.xc::*loaded-core*)))
                         (roots (aref (aref record 0) 3))
-                        (profile (aref roots (first (aref record 3)))))
+                        (profile (find-if (lambda (v) (and (simple-vector-p v) (= (length v) 16))) roots)))
                    (svref (svref (third (svref profile 14)) 5) 0)))""")
         assert call("(egcl-ext:function-tier *numeric-body*)") == "1"
         counter = "(egcl-ext:function-invoke-count *numeric-body*)"
@@ -2407,7 +2406,7 @@ with tempfile.TemporaryDirectory() as directory:
     if options.primary:
         check(work, False)
         check(work, False, during_input=True)
-        print("Fixed-arity primary methods inlined between requests and during active input.")
+        print("Primary method inlining and optional argument forwarding passed.")
         raise SystemExit(0)
     for disabled in (False, True):
         check(work, disabled)
