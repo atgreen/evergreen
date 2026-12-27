@@ -2,12 +2,61 @@
 
 ## Unreleased
 
+## 0.3.0 (2026-12-27)
+
+### macOS on Apple silicon
+
+- EGCL builds and runs natively on Apple silicon Macs. `make build` and
+  the test targets work there unchanged, and CI runs every suite on
+  macOS 15. There is no macOS package yet, so build from source. This
+  is a preview: macOS has the same gaps as AArch64 Linux. A call with
+  the wrong number of arguments or an exhausted heap ends the process
+  instead of signalling an error, there is no recovery from stack
+  exhaustion, and `tests/known-failures/aarch64.txt` lists the tests
+  that still fail.
+- Sockets, `EGCL-SOCKETS` and usocket work on macOS. Fibers park on
+  sockets and child processes through kqueue, as they park through
+  epoll on Linux. Timed waits and sleeps use kevent and wake within
+  about 2 ms. A plain 10 ms condition-variable wait on a GitHub macOS
+  runner woke 20 to 30 ms late.
+- `EGCL-FFI` follows Apple's arm64 call ABI, and an image can embed
+  Mach-O dylibs and bundles and load them.
+- A saved executable stays inside its code signature. EGCL signs it
+  again with the hardened runtime, ad hoc or with the identity in
+  `EGCL_CODESIGN_IDENTITY`. `codesign --verify --strict` accepts the
+  result, so a Developer ID can sign and notarize it.
+- `*FEATURES*` contains `:DARWIN` and `:BSD` instead of `:LINUX`, and
+  `SOFTWARE-TYPE` returns `"Darwin"`.
+- `egclctl` works on macOS. The diagnostics socket is a file in the
+  user's private temporary directory, because macOS has no abstract
+  socket namespace.
+
+### Fibers
+
+- Fibers cost much less when many of them wait. The skynet benchmark
+  (one fiber spawns 10, down six levels, and each joins its children)
+  ran 100,000 fibers in about 3.9 s instead of 10.6 s on one carrier,
+  and in about 4.4 s instead of 19.3 s on four. `FIBER-JOIN` now wakes
+  only when the joined fiber exits, not at every fiber's exit. Finished
+  stacks are reused, and a new fiber takes 513 heap bytes instead of
+  1,177. A parked fiber no longer holds allocation buffers, so many
+  parked fibers no longer force collections.
+- A consing loop in a fiber took 0.5 s instead of 6.3 s. The same loop
+  takes 0.63 s on the main thread.
+- On Windows, a fiber that reads or writes a pipe to a child process,
+  or waits in `PROCESS-WAIT`, now parks. Before, it held its carrier,
+  so the other fibers on that carrier stopped.
+
+### Inspecting a running process
+
 - Linux packages now include the read-only `egclctl` client and its
   `egclctl(1)` manual page. Start EGCL with `EGCL_DIAGNOSTICS=1`, then
   run `egclctl PID threads` as the same user to inspect threads, fibers
   and waits. See the [quick start](README.md#inspect-a-running-process-on-linux)
   and [runtime tools guide](docs/runtime-tools.md#read-a-live-support-report)
   for memory reports, counters and flight recordings.
+
+### Compiler diagnostics
 
 - EGCL now reports the mistakes its compiler can see, as SBCL does. Before,
   it reported only undefined variables, and without saying where. It
@@ -36,13 +85,14 @@
   its libraries gave two reports, both real faults. See
   [compiler diagnostics](docs/diagnostics.md).
 
+### Language and libraries
+
 - An uninterned symbol is now one symbol across the top-level forms of a
   compiled file, as CLHS 3.2.4.4 requires. Before, a `DEFUN` of a
   `GENSYM` name loaded from a FASL defined a different symbol from the
   one a later form quoted, so the quoted one stayed undefined. This
   stopped misc-extensions' `GMAP`, and so fset, from loading (GitHub
   #1832). Loading the source was not affected.
-
 - `CLASS-SLOTS` of a metaclass such as `STANDARD-CLASS` now lists the
   metaclass's own slots, and `SLOT-VALUE` on a class reads them, as in
   SBCL. Before, it returned `NIL`, so an inspector showed nothing for a
@@ -52,34 +102,55 @@
   be written with `SLOT-VALUE`. A user metaclass's own slots follow them.
   `SLOT-VALUE` of a missing slot on a class now calls `SLOT-MISSING`, as
   for other objects, instead of signalling a `TYPE-ERROR`.
-
 - `COMPUTE-CLASS-PRECEDENCE-LIST`, `CLASS-PROTOTYPE`,
   `CLASS-DEFAULT-INITARGS`, `CLASS-DIRECT-DEFAULT-INITARGS`,
   `SLOT-DEFINITION-INITFUNCTION` and `SLOT-DEFINITION-LOCATION` in
   `EGCL-MOP` are now generic functions, as AMOP makes them, so a library
   can define methods on them. Before, `DEFMETHOD` on one signalled an
   error.
-
 - `egcl-thread:barrier` is SBCL's `sb-thread:barrier`: `(barrier (:write))`,
   `(:read)`, `(:memory)`, `(:compiler)` or `(:data-dependency)`, then any
   forms, whose values it returns. Libraries that publish data to other
   threads without a lock, such as fset, need it. See
   [concurrency](docs/concurrency.md#atomics).
-
 - The REPL colours its prompt, warnings, errors and debugger on a
   terminal. `NO_COLOR`, `--no-color` and `TERM=dumb` turn colour off,
   `FORCE_COLOR` turns it on elsewhere, and `egcl-ext:*repl-color*` sets
   it from Lisp. Only the 16 standard colours are used, so a light or
   dark terminal theme decides how they look.
+
+### Faster code
+
+- `FORMAT` with a literal control string that contains `~&` is compiled
+  when the output goes to a private buffer. On Linux x86-64, writing
+  20,000 lines took 6.80 ms instead of 67.41 ms and allocated 2.80 MB
+  instead of 38.64 MB.
+- `SEARCH` on simple strings with the default test first filters on the
+  first character. Scanning the CL symbol names took 1.63 ms instead of
+  4.25 ms.
+- On Linux x86-64, a two-argument integer sum in a hot function that
+  T2 cannot flatten compiles to a checked machine add. A loop of
+  helper calls over array reads took 2.99 ms instead of 7.95 ms.
 - Native AArch64 T2 code is smaller. Arithmetic writes its result
   directly instead of copying an input first, and `+`, `-` and
   `LOGAND` with a suitable constant use AArch64 immediate operands
   instead of loading the constant into a register.
-  ([#1834](https://github.com/atgreen/evergreen/pull/1834))
+- On AArch64 cores such as Neoverse N1 and later, whose `CTR_EL0`
+  reports that the cache loops are not needed, installing new code
+  skips them, as the Linux kernel does.
+
+### Building
+
 - T2 compilation no longer fails with a distribution SBCL whose default
   heap is small, such as Ubuntu 24.04's 1GB build. EGCL now asks the
   cross-compiler's SBCL for an 8GB heap, which only reserves address
-  space. ([#1839](https://github.com/atgreen/evergreen/pull/1839))
+  space.
+
+### Upgrading
+
+- EGCL 0.3.0 cannot load compiled files or images made by 0.2.0.
+  Compile your code again; ASDF does this for its cache. Saved
+  executables carry their own runtime and still run.
 
 ## 0.2.0 (2026-12-25)
 
