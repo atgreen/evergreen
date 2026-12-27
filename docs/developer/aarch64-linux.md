@@ -1,0 +1,82 @@
+# Linux AArch64 validation
+
+## Matched baseline
+
+Both systems built the sources at
+`ab657aa4b4548b9dd9101d0c6375f476a0ebbf9e` on 2026-12-27. The x86-64
+build started at its parent, with identical build and test inputs.
+The only changes in that commit were workflow instructions.
+
+| Environment | AArch64 | x86-64 |
+|---|---|---|
+| Host | cfarm31, Cortex-A520 and Cortex-A720 | Intel Core Ultra 7 255H |
+| OS | Debian forky/sid | Fedora 44 |
+| Kernel | 7.3.9+deb14-arm64 | 7.3.9-200.fc44.x86_64 |
+| Page size | 4096 | 4096 |
+| Rust | 1.99.1 GNU | 1.101.0 GNU |
+| GCC / GNU ld | 16.2.0 / 2.47.50.20261212 | 16.2.1 / 2.46.1 |
+| SBCL | 2.6.4.debian | 2.6.11-2.fc44 |
+
+Each row below is a separate invocation with the bundled release-mode
+executable and the default tiering, heap and GC settings. The two
+systems have different CPU speeds and reference Lisp versions. This
+comparison measures correctness only.
+
+| Command | AArch64 | x86-64 |
+|---|---|---|
+| `compiler/bootstrap/build-cold.sh --bundle` | pass | pass |
+| `cargo test --release --locked --offline --lib --bin egcl-bootstrap --test abi --test heap` | 229 pass, 3 ignored | 258 pass, 3 ignored |
+| `tests/library/run.sh` | 219 pass, 5 differ | 224 pass |
+| `tests/threads/run.sh` | 34 pass | 35 pass |
+| `python3 tests/asdf/disassemble.py` | 2 listings | 3 listings |
+| `python3 tests/asdf/heap-limit.py` | pass | pass |
+| `python3 tests/asdf/stdin-debugger.py` | pass | pass |
+| `python3 tests/asdf/repl.py` | failed allocation assertion at line 840 | pass |
+| `python3 tests/ffi/scalars.py` | 66 pass | 66 pass |
+| `python3 tests/ffi/aggregates.py` | 22 pass | 22 pass |
+| `python3 tests/ffi/embedded.py` | pass | pass |
+| `python3 tests/ffi/callbacks.py` | unsupported, skipped | 38 pass |
+| `python3 tests/sockets/sockets.py` | 98 checks and result-position probe passed | same |
+| `tests/ports/run.sh` | 22 pass, restored callback unavailable | 23 pass |
+
+The ignored Rust tests are the JIT debugger fixture and two manual
+heap benchmarks. Thread totals include all 18 Lisp cases, lock probes,
+concurrent allocation in 18 processes and four diagnostic tests. Only
+x86-64 runs the short PROGV lock probe. The x86-64 disassembly test also
+checks automatic promotion. All five library differences matched when
+the same ARM executable was compared with x86-64 SBCL using the
+[second reference procedure](targets.md#checking-differences-from-the-aarch64-sbcl-reference).
+
+## Double-vector allocation
+
+On cfarm31, compare the original T1 path and the change merged in
+`c40be8322a54661e2dea6a5d1e4ea65837e55236`. Use the DOT and AXPY
+definitions in `tests/asdf/double-chunks.py`, naming DOT `dot-after`.
+Append the following form and run each binary with
+`taskset -c 8 ./egcl --no-init <dot.lisp`. Each call allocates fresh
+inputs before sampling. Clock 5 counts allocated bytes. Here the final
+element read follows the last clock sample. The Python regression test
+includes that read in its allocation budget.
+
+```lisp
+(defun measure (n)
+  (let* ((x (make-array n :element-type 'double-float :initial-element 1.5d0))
+         (y (make-array n :element-type 'double-float :initial-element 0.25d0))
+         (start (egcl-prim:clock 5)) (a (dot-after x y))
+         (mid (egcl-prim:clock 5)) (b (axpy 2d0 x y)) (end (egcl-prim:clock 5)))
+    (list n a (aref b (1- n)) (- mid start) (- end mid))))
+(mapcar #'measure '(1 256 4097 4097 4097))
+```
+
+Six fresh runs in order were baseline, candidate, candidate, baseline,
+baseline, candidate. Every run of each version gave the same counts
+for both functions, including all three 4097-element repetitions.
+
+| Elements | Baseline bytes per function | Candidate bytes per function |
+|---|---:|---:|
+| 1 | 80 | 16 |
+| 256 | 16400 | 16 |
+| 4097 | 262224 | 16 |
+
+The 4097-element results stayed at 1536.375d0 and 3.25d0. The regression
+test measured 48 bytes combined. This measurement makes no elapsed-time claim.
