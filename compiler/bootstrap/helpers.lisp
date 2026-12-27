@@ -303,7 +303,7 @@
   pools)
 
 #+egcl
-(defun arithmetic-chain-site (ops &optional constants)
+(defun arithmetic-chain-site (ops &optional literal-arithmetic)
   ;; A successful fixnum guard proves both inputs and the result on
   ;; the normal edge. Sample one producer in short arithmetic leaves.
   ;; This scan only chooses a profile site. SSA verifies actual reuse.
@@ -311,14 +311,16 @@
     (dolist (op ops)
       (case (second op)
         (:constant
-         (unless constants (return nil))
+         (unless literal-arithmetic (return nil))
          (setf results (remove (third op) results)))
         (:copy
          (when site
            (let ((alias (member (fourth op) results)))
              (setf results (remove (third op) results))
              (when alias (push (third op) results)))))
-        ((:add :sub)
+        ((:add :sub :rational-product)
+         (when (and (eq (second op) :rational-product) (not literal-arithmetic))
+           (return nil))
          (when (and (null candidate)
                     (or (member (fourth op) results) (member (fifth op) results)))
            (setf candidate site))
@@ -422,7 +424,8 @@
                (or filep *sample-helper-operands*) (<= (length ops) 16)
                (arithmetic-chain-site ops t))
       (return-from helper-profile-mode
-        (loop for op in ops when (member (second op) '(:add :sub)) collect (first op))))
+        (loop for op in ops
+              when (member (second op) '(:add :sub :rational-product)) collect (first op))))
     ;; Also sample arithmetic and array accesses in loops.
     (when (and (eq egcl.abi::*machine-target* :aarch64)
                (or filep *sample-helper-operands*) (find :jump ops :key #'second))

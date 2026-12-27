@@ -722,3 +722,15 @@ This single shared-host comparison suggests an 8% reduction on ARM.
 The last ARM sample in each run was slower than the other six. The
 remaining gap between machines was about fivefold. No counters were
 collected. The closure and mutable cell are read on every hit.
+
+### Full automatic promotion
+
+After the primary-method checks in `63b9c0d0`, the complete cfarm31
+run reached the final retry check. A short multiply followed by addition
+stayed at Tier 2 after eight floating-point calls. Including products
+in arithmetic-chain sampling restored the expected tiers 2, 1, 2, 2.
+With that change, `python3 tests/asdf/default-promotion.py` passed on
+both native Linux machines. This includes the REPL and compiled-file
+checks, saved executable, failed worker startup and retry without an
+input boundary. Native Linux ARM CI now runs the full test as well as
+the focused modes.

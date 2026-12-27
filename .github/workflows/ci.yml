@@ -212,6 +212,7 @@ jobs:
 
       - name: Check AArch64 automatic promotion and source annotations
         run: |
+          python3 tests/asdf/default-promotion.py
           python3 tests/asdf/default-promotion.py --guards
           python3 tests/asdf/default-promotion.py --primary
           python3 tests/asdf/default-promotion.py --bindings
