@@ -448,6 +448,7 @@
 (defun emit-aarch64-widen (c scan homes load store)
   ;; Use only reserved registers and V0/V1. Derived pointers die before
   ;; the original poll, which can save the updated cursors and move roots.
+  (assert (not (intersection '(0 6 8 9 16 17) (register-bank :aarch64))))
   (let ((scalar (gensym)) (again (gensym)) (done (gensym))
         (roles (second scan)) (bias (third scan)))
     (flet ((fetch (reg key)
@@ -469,17 +470,19 @@
       (egcl.abi::a64-mov c 6 0)
       (fetch 0 :src)
       (layout egcl.abi::+octet-vector-layout+)
-      (fetch 7 :i)
       (fetch 8 :j)
       (fetch 9 :end)
-      (dolist (reg '(7 8 9))
+      ;; X7 can hold a live tagged value here. Use X17 only between
+      ;; home accesses, which may need it to address a distant slot.
+      (fetch 17 :i)
+      (dolist (reg '(17 8 9))
         (aarch64-test-fixnum c reg scalar)
         (egcl.abi::a64-lsr c 16 reg 31)
         (egcl.abi::a64-cbnz c 16 scalar))
       (egcl.abi::a64-ldr c 16 0 (- 8 egcl.abi::+heap-tag+))
       (egcl.abi::a64-cmp c 9 16)
       (egcl.abi::a64-branch c :hi scalar)
-      (egcl.abi::a64-subs c 9 9 7)
+      (egcl.abi::a64-subs c 9 9 17)
       (egcl.abi::a64-branch c :lo scalar)
       (egcl.abi::a64-ldr c 16 6 (- 8 egcl.abi::+heap-tag+))
       (egcl.abi::a64-subs c 16 16 8)
@@ -487,7 +490,7 @@
       (egcl.abi::a64-cmp c 9 16)
       (egcl.abi::a64 c #x9a909129) ; CSEL X9,X9,X16,LS
       (egcl.abi::a64-add-imm c 0 0 (- 16 egcl.abi::+heap-tag+))
-      (egcl.abi::a64-lsr c 16 7 1)
+      (egcl.abi::a64-lsr c 16 17 1)
       (egcl.abi::a64-add c 0 0 16)
       (egcl.abi::a64-add-imm c 6 6 (- 16 egcl.abi::+heap-tag+))
       (egcl.abi::a64-lsl c 16 8 1)
@@ -507,12 +510,13 @@
       (egcl.abi::a64 c #x6f10a401) ; USHLL2 V1.4S,V0.8H,#0
       (egcl.abi::a64 c #x2f10a400) ; USHLL V0.4S,V0.4H,#0
       (egcl.abi::a64 c #xac8104c0) ; STP Q0,Q1,[X6],#32
-      (egcl.abi::a64-add-imm c 7 7 16)
+      (egcl.abi::a64-add-imm c 17 17 16)
       (egcl.abi::a64-add-imm c 8 8 16)
       (egcl.abi::a64-add-imm c 9 9 -16)
       (egcl.abi::a64-branch c :al again)
       (egcl.abi::mark-label c done)
-      (publish 7 :i)
+      (egcl.abi::a64-mov c 16 17)
+      (publish 16 :i)
       (publish 8 :j)
       (egcl.abi::mark-label c scalar))))
 
