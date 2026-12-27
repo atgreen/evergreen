@@ -218,7 +218,8 @@
   (apply (ecase (machine-function-target machine)
            (:x64 'emit-assigned-x64)
            (:s390x 'emit-assigned-s390x)
-           (:aarch64 'emit-assigned-aarch64))
+           (:aarch64 'emit-assigned-aarch64)
+           (:ppc64le 'emit-assigned-ppc64le))
          machine keys))
 
 (defstruct inline-job path sites guards machine)

@@ -5,7 +5,8 @@
 //! holds little-endian Power words. A fixup names a whole word whose
 //! immediate field is still zero: a B for a local label, the ADDI of a
 //! BCL/MFLR/ADDI return address, or the ADDIS of a BCL/MFLR/ADDIS/LD
-//! root load. Conditional branches are an inverted BC over such a B.
+//! root load, or the ADDIS of a BCL/MFLR/ADDIS/ADDI/MTCTR/BCTR far
+//! branch. Conditional branches are an inverted BC over such a B.
 //! Anything outside the accepted subset is rejected, never guessed.
 use super::{Destination, LoadError, Metadata, Phase, Reader, Resume, Verified};
 use crate::{
@@ -97,6 +98,70 @@ const CAPTURE: [u32; 8] = [
     MTCTR_R12,
     BCTRL,
 ];
+
+/// Count a deoptimization: LD r14; ADDI r14,r14,1; STD r14.
+const DEOPT: [u32; 3] = [
+    ld(14, 30, EXEC_DEOPTS),
+    d_form(14, 14, 14, 1),
+    d_form(62, 14, 30, EXEC_DEOPTS),
+];
+/// LD r15,0(r1) and STD r15,0(r1) carry a ranged frame's raw count.
+const COUNT_LOAD: u32 = 0xe9e10000;
+const COUNT_STORE: u32 = 0xf9e10000;
+/// BCL 20,31,.+4; MFLR r14 before the ADDIS r14,r14 of a far branch,
+/// and ADDI r14,r14,lo; MTCTR r14; BCTR after it.
+const FAR_LINK: [u32; 2] = [BCL_NEXT, 0x7dc802a6];
+const FAR_ADDIS: u32 = 0x3dce0000;
+const FAR_BRANCH: [u32; 3] = [0x39ce0000, 0x7dc903a6, 0x4e800420];
+/// CMPD r12,r14 between an inline guard's slot and expected callable.
+const GUARD_COMPARE: u32 = 0x7c2c7000;
+
+/// A far branch to the pinned T1 body with its ADDIS at AT.
+fn far_branch(code: &[u32], at: usize) -> bool {
+    at >= 2
+        && code[at - 2..at] == FAR_LINK
+        && code[at] == FAR_ADDIS
+        && code.get(at + 1..at + 4) == Some(&FAR_BRANCH)
+}
+
+/// A frame exit from assigned T2 restores the T1 frame, counts the
+/// deoptimization and names the restored home count before branching
+/// to the pinned T1 resume: [LD r15,0(r1)] ADDI r1,r31,-SIZE [STD
+/// r15,0(r1)] DEOPT; LI r3,HOMES; then the far branch. A ranged entry
+/// moves its raw count with the bracketed instructions. Returns the
+/// tagged extent in bytes.
+fn exit_extent(code: &[u32], at: usize, ranged: bool, homes: u32) -> Result<u32, LoadError> {
+    let span = exit_span(ranged);
+    let start = at.checked_sub(span).ok_or(LoadError::Resume)?;
+    if !far_branch(code, at) {
+        return Err(LoadError::Resume);
+    }
+    let seq = &code[start..at - 2];
+    let (frame, deopt) = if ranged {
+        if seq[0] != COUNT_LOAD || seq[2] != COUNT_STORE {
+            return Err(LoadError::Resume);
+        }
+        (seq[1], &seq[3..6])
+    } else {
+        (seq[0], &seq[1..4])
+    };
+    // LI r3,HOMES.
+    let marker = seq[seq.len() - 1];
+    if marker & !0x7fff != d_form(14, 3, 0, 0) {
+        return Err(LoadError::Resume);
+    }
+    let count = marker & 0x7fff;
+    let size = ((count + u32::from(ranged)) * WORD).next_multiple_of(ALIGNMENT) + LINK_AREA;
+    if count > homes || frame != reserve(size) || deopt != DEOPT {
+        return Err(LoadError::Resume);
+    }
+    Ok(count * WORD)
+}
+
+/// Words from the start of a frame exit to its ADDIS.
+fn exit_span(ranged: bool) -> usize {
+    if ranged { 9 } else { 7 }
+}
 
 fn words(text: &[u8]) -> Vec<u32> {
     text.chunks_exact(4)
@@ -354,6 +419,8 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut sites = Vec::new();
     let mut symbol_calls = Vec::new();
     let mut signals = Vec::new();
+    let mut reloaded = Vec::new();
+    let mut required_patch = None;
     let mut end = 0;
     for _ in 0..fixes {
         let pos = r.word()?;
@@ -365,9 +432,27 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         end = pos + 4;
         let at = pos as usize / 4;
         let insn = code[at];
+        // An inline guard's expected callable immediately follows its
+        // slot load.
+        let expected = required_patch.take();
+        if expected.is_some_and(|pair| pair != (pos, kind)) || (kind == 6 && expected.is_none()) {
+            return Err(LoadError::Fixup);
+        }
         let local = value < len && value.is_multiple_of(4);
         let destination = match kind {
             0 if local && insn == B => Destination::Local(value),
+            // Assigned leaves load a root into an allocatable register.
+            2 | 9 | 10
+                if (insn >> 21) & 31 != 3
+                    && PPC64LE_ROOT_MASK & (1 << ((insn >> 21) & 31)) != 0
+                    && root_load(&code, at, (insn >> 21) & 31) =>
+            {
+                match kind {
+                    2 => Destination::Symbol(value),
+                    9 => Destination::String(value),
+                    _ => Destination::Literal(value),
+                }
+            }
             // Roots load into r3 and go straight to a home.
             2 | 9 | 10 | FUNCTION_SLOT
                 if root_load(&code, at, 3) && home_store(&code[at + 2..], homes).is_some() =>
@@ -421,6 +506,51 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 sites.push((value, Site::Poll));
                 Destination::Local(value)
             }
+            // Assigned T2 saves register roots after the disabled
+            // branch and reloads the helper directly before the
+            // arguments.
+            3 if insn == d_form(14, 5, 5, 0)
+                && value == pos + 12
+                && at >= 5
+                && code[at - 5..at] == [ld(12, 30, EXEC_POLL), mr(3, 30), mr(4, 31), BCL_NEXT, 0x7ca802a6]
+                && code.get(at + 1..at + 6)
+                    == Some(&[MTCTR_R12, BCTRL, cmpdi(3, 0), UNLESS_NE, B]) =>
+            {
+                sites.push((value, Site::Poll));
+                reloaded.push(value);
+                Destination::Local(value)
+            }
+            // Specialized exits restore canonical homes, count the
+            // deoptimization and resume the pinned T1 body.
+            4 if at >= 5 && code[at - 5..at - 2] == DEOPT && far_branch(&code, at) => {
+                Destination::Resume(value, Phase::Before, None)
+            }
+            // An inline guard loads the callee's slot into r12 and the
+            // pinned expected callable into r14, then compares them.
+            5 if root_load(&code, at, 12) && root_load(&code, at + 4, 14) => {
+                required_patch = Some((pos + 16, 6));
+                Destination::Slot(value)
+            }
+            6 if expected.is_some()
+                && root_load(&code, at, 14)
+                && code.get(at + 2..at + 5) == Some(&[GUARD_COMPARE, UNLESS_NE, B]) =>
+            {
+                let Some((_, Destination::Slot(slot))) = patches.last() else {
+                    return Err(LoadError::Fixup);
+                };
+                Destination::Expected(value, *slot)
+            }
+            // Assigned frame exits restore the T1 frame and resume the
+            // pinned T1 body.
+            EXIT_BEFORE | EXIT_AFTER_CALL | EXIT_AFTER_POLL => {
+                let phase = match kind {
+                    EXIT_BEFORE => Phase::Before,
+                    EXIT_AFTER_CALL => Phase::AfterCall,
+                    _ => Phase::AfterPoll,
+                };
+                let extent = exit_extent(&code, at, ranged, homes)?;
+                Destination::Resume(value, phase, Some(extent))
+            }
             // runtime_error(exec, fp, pc, kind, datum) at a poll-shaped
             // site, which returns nonzero when a handler transfers.
             3 if insn == d_form(14, 5, 5, 0)
@@ -438,6 +568,9 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         };
         patches.push((pos, destination));
     }
+    if required_patch.is_some() {
+        return Err(LoadError::Fixup);
+    }
     let is_local = |at: usize| {
         matches!(
             patches.binary_search_by_key(&(4 * at as u32), |(p, _)| *p),
@@ -452,7 +585,7 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     for &(pc, site) in &sites {
         let at = pc as usize / 4;
         let needed = match site {
-            Site::Poll if signals.contains(&pc) => [at + 2, at + 2],
+            Site::Poll if signals.contains(&pc) || reloaded.contains(&pc) => [at + 2, at + 2],
             Site::Poll => [at - 8, at + 2],
             Site::Return => {
                 let s = result_start(at).ok_or(LoadError::Fixup)?;
@@ -566,6 +699,21 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     if pending.next().is_some() {
         return Err(LoadError::Resume);
     }
+    // A frame exit belongs to the latest resume state before it, which
+    // must precede the complete exit sequence.
+    for (pos, dest) in &patches {
+        if let Destination::Resume(op, phase, Some(_)) = dest {
+            let i = resumes.partition_point(|r| r.pc <= *pos);
+            if i == 0
+                || resumes[i - 1].operation != *op
+                || resumes[i - 1].phase != *phase
+                || resumes[i - 1].pc as usize > *pos as usize - 4 * exit_span(ranged)
+                || resumes.get(i).is_some_and(|r| r.pc < pos + 16)
+            {
+                return Err(LoadError::Resume);
+            }
+        }
+    }
     Ok(Verified {
         target: Target::LinuxPpc64le,
         metadata: Metadata {
@@ -645,6 +793,60 @@ mod tests {
         assert_eq!(v.metadata.arity, 0..=0);
         assert_eq!(v.metadata.frame.size, 64);
         assert!(matches!(v.patches[..], [(28, Destination::Local(32))]));
+    }
+
+    /// A body whose Before state for operation 1 leaves for T1 through
+    /// a frame exit naming HOMES restored homes.
+    fn exiting(homes: u32) -> Vec<u32> {
+        let mut text = body()[..9].to_vec();
+        text.push(reserve(64));
+        text.extend(DEOPT);
+        text.push(d_form(14, 3, 0, homes));
+        text.extend(FAR_LINK);
+        text.push(FAR_ADDIS);
+        text.extend(FAR_BRANCH);
+        text.push(0x4e800020);
+        text
+    }
+
+    #[test]
+    fn frame_exits_restore_the_t1_frame() {
+        let fixups = [[28, 0, 32], [64, EXIT_BEFORE, 1]];
+        let bytes = object(&exiting(3), &fixups, &[[1, 0, 36]]);
+        let v = verify(&bytes).unwrap();
+        assert!(matches!(
+            v.patches[1],
+            (64, Destination::Resume(1, Phase::Before, Some(24)))
+        ));
+        // More homes than the body has, and a missing deoptimization count.
+        assert!(verify(&object(&exiting(4), &fixups, &[[1, 0, 36]])).is_err());
+        let mut uncounted = exiting(3);
+        uncounted[11] = d_form(14, 14, 14, 2);
+        assert!(verify(&object(&uncounted, &fixups, &[[1, 0, 36]])).is_err());
+        // The exit belongs to a state that precedes the entire sequence.
+        assert!(verify(&object(&exiting(3), &fixups, &[[1, 0, 40]])).is_err());
+        assert!(verify(&object(&exiting(3), &fixups, &[[2, 0, 36]])).is_err());
+        // A specialized exit needs only the count and the far branch.
+        let mut specialized = exiting(3);
+        specialized.remove(13);
+        let bytes = object(&specialized, &[[28, 0, 32], [60, 4, 1]], &[[1, 0, 36]]);
+        let v = verify(&bytes).unwrap();
+        assert!(matches!(v.patches[1], (60, Destination::Resume(1, Phase::Before, None))));
+        assert!(verify(&object(&exiting(3), &[[28, 0, 32], [64, 4, 1]], &[[1, 0, 36]])).is_err());
+    }
+
+    #[test]
+    fn leaves_load_roots_into_allocatable_registers() {
+        // BCL; MFLR r4; ADDIS r4,r4,0; LD r4,0(r4) keeps a symbol in an
+        // allocated register.
+        let mut text = body()[..9].to_vec();
+        text.extend([BCL_NEXT, 0x7c8802a6, d_form(15, 4, 4, 0), ld(4, 4, 0), 0x4e800020]);
+        let bytes = object(&text, &[[28, 0, 32], [44, 2, 7]], &[[1, 0, 32]]);
+        let v = verify(&bytes).unwrap();
+        assert!(matches!(v.patches[1], (44, Destination::Symbol(7))));
+        // r12 is the scratch, outside the register bank.
+        text[9..13].copy_from_slice(&[BCL_NEXT, 0x7d8802a6, d_form(15, 12, 12, 0), ld(12, 12, 0)]);
+        assert!(verify(&object(&text, &[[28, 0, 32], [44, 2, 7]], &[[1, 0, 32]])).is_err());
     }
 
     #[test]

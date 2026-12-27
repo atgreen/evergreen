@@ -257,6 +257,30 @@
   (ppc-mtctr c 12)
   (ppc-bctrl c))
 
+(defun ppc-count-deopt (c)
+  ;; LD r14; ADDI r14,r14,1; STD r14 on the execution's exit count.
+  (ppc-ld c 14 +ppc-exec+ +exec-deopts+)
+  (ppc-addi c 14 14 1)
+  (ppc-std c 14 +ppc-exec+ +exec-deopts+))
+
+(defun ppc-far-branch (c kind target)
+  ;; BCL 20,31,.+4; MFLR r14; ADDIS r14,r14,ha; ADDI r14,r14,lo; MTCTR
+  ;; r14; BCTR. The fixup names the ADDIS. The pinned T1 body can lie
+  ;; beyond the reach of B, and the prologue has already saved LR.
+  (ppc-bcl-next c)
+  (ppc-mflr c 14)
+  (ppc-reference c kind target (ppc-d-form 15 14 14 0))
+  (ppc c (ppc-d-form 14 14 14 0))
+  (ppc-mtctr c 14)
+  (ppc c #x4e800420))
+
+(defun ppc-arithmetic (c op rd ra rb)
+  ;; RD = RA op RB, without overflow detection.
+  (ecase op
+    (:add (ppc-add c rd ra rb))
+    (:sub (ppc-subf c rd rb ra))
+    (:logand (ppc-and c rd ra rb))))
+
 (defun ppc-pending (c transfer)
   ;; A helper left a pending transfer.
   (ppc-ld c 14 +ppc-exec+ +exec-pending+)
@@ -1232,14 +1256,15 @@
 
 (defun emit-baseline-ppc64le (definition revision arity homes operations
                               &optional minimum rest-p selected encoder layout shuffle leaves)
-  "Return an installable ppc64le object for the T1 templates."
-  (declare (ignore encoder layout))
+  "Return an installable ppc64le object for the T1 templates, or for
+stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
+  (declare (ignore layout))
   (check-type definition (integer 1 #xffffffff))
   (check-type revision (integer 1 #xffffffff))
   (assert (<= 0 arity +home-limit+))
   (assert (<= arity homes +home-limit+))
-  (when (or selected shuffle leaves (member *profile-t1* '(t :arithmetic)))
-    (error "The ppc64le T1 emitter does not support profiles or T2 yet"))
+  (when (member *profile-t1* '(t :arithmetic))
+    (error "The ppc64le T1 emitter does not support profiles yet"))
   ;; Heat counters only feed promotion, which ppc64le does not have yet.
   (let ((*profile-t1* nil)
         (c (make-body-code))
@@ -1282,9 +1307,15 @@
              (poll (disabled id)
                ;; poll(exec, fp, pc) with the exact return address. The
                ;; map covers the homes, which are the only roots here.
-               (let ((return (gensym)))
+               (let ((return (gensym)) (start nil))
                  (ppc-ld c 12 +ppc-exec+ +exec-poll+)
                  (ppc-cbz c 12 disabled)
+                 ;; Assigned T2 publishes register roots only on this slow
+                 ;; edge. The stores may use r3 and r15; reload the helper
+                 ;; so its load directly precedes the arguments.
+                 (setf start (pc c))
+                 (when shuffle (funcall shuffle :save-poll id c #'load-home #'store-home))
+                 (unless (= start (pc c)) (ppc-ld c 12 +ppc-exec+ +exec-poll+))
                  (ppc-mr c 3 +ppc-exec+)
                  (ppc-mr c 4 +ppc-fp+)
                  (ppc-bcl-next c)
@@ -1297,7 +1328,8 @@
                  (ppc-cbnz c 3 transfer)
                  ;; A slow allocation resumes before the bump. All tagged
                  ;; inputs are still in their collector-updated homes.
-                 (resume id 2))))
+                 (resume id 2)
+                 (when shuffle (funcall shuffle :after-poll id c #'load-home #'store-home)))))
       ;; Prologue: link the frame, then reserve the homes and link area.
       (ppc-mflr c 0)
       (ppc-std c +ppc-fp+ +ppc-sp+ -16)
@@ -1316,15 +1348,36 @@
             (ppc-li c 0 0)
             (loop for i from arity below homes
                   unless (eql i environment) do (store-home i 0))))
+      (when shuffle (funcall shuffle :entry nil c #'load-home #'store-home))
       (loop for (id op . operands) in operations
             for contract = (core-contract op)
+            for replacement = (and selected (gethash id selected))
             for prior-maps = (body-code-calls c) do
         (check-type id (unsigned-byte 32))
         (assert (not (gethash id seen)))
         (setf (gethash id seen) t)
         (resume id 0)
-        (case op
-          (:label (mark-label c (first operands)))
+        (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
+        (case (cond (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
+          (:leaf
+           (if (member op '(:add :sub))
+               (funcall shuffle :numeric id c #'load-home #'store-home
+                        (list op bad-number transfer (numeric-error-label c (fourth operands))))
+               (funcall shuffle :leaf id c #'load-home #'store-home
+                        (list op operands bad-list bad-arity bad-number))))
+          (:inline-keep (assert shuffle))
+          (:inline-guard
+           (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
+          (:selected
+           ;; Instruction selection proved these operations need no
+           ;; guard. The encoder reads and writes the same homes.
+           (assert (member op '(:add :sub :logand :aref :copy :constant)))
+           (funcall encoder replacement c #'load-home #'store-home))
+          (:label
+           (destructuring-bind (name) operands
+             (mark-label c name)
+             (when (and shuffle (member name landings))
+               (funcall shuffle :landing id c #'load-home #'store-home))))
           (:jump (ppc-branch c :al (first operands)))
           (:constant
            (destructuring-bind (dst number) operands
@@ -1361,9 +1414,10 @@
              (store-home dst 3)))
           (:branch-eq
            (destructuring-bind (a b target) operands
-             (load-home 3 a)
-             (load-home 4 b)
-             (ppc-cmpd c 3 4)
+             (unless (and shuffle (funcall shuffle :compare id c #'load-home #'store-home))
+               (load-home 3 a)
+               (load-home 4 b)
+               (ppc-cmpd c 3 4))
              (ppc-branch c :eq target)))
           (:branch-nil
            (destructuring-bind (src target) operands
@@ -1415,10 +1469,11 @@
            ;; The dominating signed test proved both tags and I < N.
            ;; Tagged N-I can span the entire unsigned word.
            (destructuring-bind (i n target) operands
-             (load-home 3 n)
-             (load-home 4 i)
-             (ppc-subf c 3 4 3)
-             (ppc-cmpl-imm c 3 8)
+             (unless (and shuffle (funcall shuffle :distance id c #'load-home #'store-home))
+               (load-home 3 n)
+               (load-home 4 i)
+               (ppc-subf c 3 4 3)
+               (ppc-cmpl-imm c 3 8))
              (ppc-branch c (if (eq op :short-group) :lo :hs) target)))
           (:branch-real-ge
            (destructuring-bind (a b done &optional slot) operands
@@ -1433,10 +1488,12 @@
              (ppc-branch c :ge done)))
           ((:exit-ge :exit-lt)
            (destructuring-bind (a b done) operands
-             (load-home 3 a)
-             (load-home 4 b)
-             (ppc-fixnum-pair c bad-number)
-             (ppc-cmpd c 3 4)
+             (unless (and shuffle
+                          (funcall shuffle :compare id c #'load-home #'store-home bad-number))
+               (load-home 3 a)
+               (load-home 4 b)
+               (ppc-fixnum-pair c bad-number)
+               (ppc-cmpd c 3 4))
              (ppc-branch c (if (eq op :exit-ge) :ge :lt) done)))
           ((:logand :logior :logxor)
            (destructuring-bind (dst a b &optional slot) operands
@@ -1492,35 +1549,36 @@
              (ppc-overflow-check c :add 3 4 slow)
              (store-home dst 14)))
           ((:single-add :single-mul)
-           (destructuring-bind (dst lhs rhs) operands
-             (let ((number (gensym)))
-               (load-home 3 lhs)
-               (load-home 4 rhs)
-               ;; The entire low word is the immediate single tag.
-               (ppc-cmpl-w-imm c 3 +single-tag+)
-               (ppc-branch c :ne bad-number)
-               (ppc-cmpl-w-imm c 4 +single-tag+)
-               (ppc-branch c :ne bad-number)
-               ;; The tagged word keeps the float bits in its high half.
-               ;; Pass them through the protected zone below SP.
-               (ppc-srdi c 14 3 32)
-               (ppc-stw c 14 +ppc-sp+ -8)
-               (ppc-srdi c 14 4 32)
-               (ppc-stw c 14 +ppc-sp+ -16)
-               (ppc c (ppc-d-form 48 0 +ppc-sp+ (ppc-s16 -8)))   ; LFS f0,-8(r1)
-               (ppc c (ppc-d-form 48 1 +ppc-sp+ (ppc-s16 -16)))  ; LFS f1,-16(r1)
-               (ppc c (if (eq op :single-add)
-                          #xec00082a                     ; FADDS f0,f0,f1
-                          #xec000072))                   ; FMULS f0,f0,f1
-               (ppc c (ppc-d-form 52 0 +ppc-sp+ (ppc-s16 -8)))   ; STFS f0,-8(r1)
-               (ppc-lwz c 14 +ppc-sp+ -8)
-               (ppc c #xfc000000)                        ; FCMPU cr0,f0,f0
-               (ppc-branch c :nu number)
-               (ppc-lis c 14 #x7fc0)                     ; canonical NaN
-               (mark-label c number)
-               (ppc-sldi c 3 14 32)
-               (ppc-ori c 3 3 +single-tag+)
-               (store-home dst 3))))
+           (unless (and shuffle (funcall shuffle :single id c #'load-home #'store-home bad-number))
+             (destructuring-bind (dst lhs rhs) operands
+               (let ((number (gensym)))
+                 (load-home 3 lhs)
+                 (load-home 4 rhs)
+                 ;; The entire low word is the immediate single tag.
+                 (ppc-cmpl-w-imm c 3 +single-tag+)
+                 (ppc-branch c :ne bad-number)
+                 (ppc-cmpl-w-imm c 4 +single-tag+)
+                 (ppc-branch c :ne bad-number)
+                 ;; The tagged word keeps the float bits in its high half.
+                 ;; Pass them through the protected zone below SP.
+                 (ppc-srdi c 14 3 32)
+                 (ppc-stw c 14 +ppc-sp+ -8)
+                 (ppc-srdi c 14 4 32)
+                 (ppc-stw c 14 +ppc-sp+ -16)
+                 (ppc c (ppc-d-form 48 0 +ppc-sp+ (ppc-s16 -8)))   ; LFS f0,-8(r1)
+                 (ppc c (ppc-d-form 48 1 +ppc-sp+ (ppc-s16 -16)))  ; LFS f1,-16(r1)
+                 (ppc c (if (eq op :single-add)
+                            #xec00082a                     ; FADDS f0,f0,f1
+                            #xec000072))                   ; FMULS f0,f0,f1
+                 (ppc c (ppc-d-form 52 0 +ppc-sp+ (ppc-s16 -8)))   ; STFS f0,-8(r1)
+                 (ppc-lwz c 14 +ppc-sp+ -8)
+                 (ppc c #xfc000000)                        ; FCMPU cr0,f0,f0
+                 (ppc-branch c :nu number)
+                 (ppc-lis c 14 #x7fc0)                     ; canonical NaN
+                 (mark-label c number)
+                 (ppc-sldi c 3 14 32)
+                 (ppc-ori c 3 3 +single-tag+)
+                 (store-home dst 3)))))
           ((:add :sub :rational-product)
            (destructuring-bind (dst lhs rhs &optional slot) operands
              (let ((slow (gensym)) (done (gensym)) (overflow (gensym))
@@ -1610,7 +1668,8 @@
                (prepare 0))
              (check-type slot (unsigned-byte 32))
              (let ((tail (ppc-overflow c inputs #'load-home)))
-               (loop for src in inputs for reg across args do (load-home reg src))
+               (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
+                 (loop for src in inputs for reg across args do (load-home reg src)))
                (ppc-count c (length inputs))
                (let ((cleanup (and tail frame)))
                  (if (member op '(:invoke :save-invoke))
@@ -1619,15 +1678,19 @@
                (ecase op
                  (:forward-call (assert (null dst)) (ppc-epilogue c +status-normal+))
                  ((:save-call :save-invoke) (ppc-capture c))
-                 ((:call :invoke) (store-home dst +ppc64le-results-0+))))))
-          ((:return :save-values)
+                 ((:call :invoke)
+                  (unless (and shuffle (funcall shuffle :result id c #'load-home #'store-home))
+                    (store-home dst +ppc64le-results-0+)))))))
+          ((:return :save-values :inline-publish)
+           (when (eq op :inline-publish) (assert shuffle))
            (assert (< (length operands) +count-limit+))
            (when (eq op :save-values) (prepare 0))
            (unless operands (ppc-load-nil c 3))
            (result-tail (cdddr operands))
-           (loop for src in operands
-                 for reg in (list +ppc64le-results-0+ +ppc64le-results-1+ +ppc64le-results-2+)
-                 do (load-home reg src))
+           (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
+             (loop for src in operands
+                   for reg in (list +ppc64le-results-0+ +ppc64le-results-1+ +ppc64le-results-2+)
+                   do (load-home reg src)))
            (ppc-count c (length operands))
            (if (eq op :return)
                (ppc-epilogue c +status-normal+)
@@ -1813,7 +1876,8 @@
                               (assert (eq (rest maps) prior-maps))
                               (if (logbitp 31 (first maps)) :poll :call)))
             (error "Wrong safepoint map for ~S at ~D" op id))
-          (when (after-call-p contract point) (resume id 1))))
+          (when (after-call-p contract point) (resume id 1)))
+        (when shuffle (funcall shuffle :after id c #'load-home #'store-home)))
       (assert (member (second (car (last operations)))
                       '(:return :return-saved :forward-call :numeric-failure)))
       ;; CAR and CDR leave the offending value in the first argument register.
@@ -1898,6 +1962,7 @@
               do (ppc-cmp-imm c 3 i)
                  (ppc-branch c :eq target)))
       (ppc-epilogue c +status-transfer+)
+      (when shuffle (funcall shuffle :stubs nil c #'load-home #'store-home))
       (finish-object c definition revision frame homes arity minimum rest-p))))
 
 (setf *object-target* +linux-ppc64le+

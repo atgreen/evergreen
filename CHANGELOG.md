@@ -27,6 +27,11 @@
   "wrong argument count" or "storage exhausted". Foreign callbacks
   (`egcl-ffi:make-callback`, `cffi:defcallback`) now work on ppc64le
   too.
+- The optimizing tiers run on ppc64le: `egcl --tier ssa`, `--tier
+  allocated` and `--tier T2` compile through register-assigned and
+  specialized T2 bodies that leave for the pinned T1 body on a failed
+  guard, as on AArch64. Profiling, on-stack replacement and `--tier
+  auto` are not available there yet.
 
 ## 0.3.0 (2026-12-27)
 

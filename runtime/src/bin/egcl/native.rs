@@ -165,7 +165,10 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         program.push(b'\n');
     }
     if cfg!(target_arch = "powerpc64") {
+        // Replaces the x86-64 T1 templates, object target and specializer.
         program.extend_from_slice(include_bytes!("../../../../compiler/template-ppc64le.lisp"));
+        program.push(b'\n');
+        program.extend_from_slice(include_bytes!("../../../../compiler/ppc64le.lisp"));
         program.push(b'\n');
     }
     if cfg!(windows) || (save && env::var("EGCL_COLD_OS").as_deref() == Ok("windows")) {
@@ -184,6 +187,9 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         } else if cfg!(target_arch = "aarch64") {
             program.extend_from_slice(include_bytes!("../../../../compiler/select-aarch64.lisp"));
             program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-selected-stack-aarch64)\n");
+        } else if cfg!(target_arch = "powerpc64") {
+            program.extend_from_slice(include_bytes!("../../../../compiler/select-ppc64le.lisp"));
+            program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-selected-stack-ppc64le)\n");
         }
     }
     if matches!(tier, "T2" | "T2-assigned" | "T2-osr") {
@@ -193,6 +199,9 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         } else if cfg!(target_arch = "aarch64") {
             program.extend_from_slice(include_bytes!("../../../../compiler/assigned-aarch64.lisp"));
             program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-assigned-aarch64)\n");
+        } else if cfg!(target_arch = "powerpc64") {
+            program.extend_from_slice(include_bytes!("../../../../compiler/assigned-ppc64le.lisp"));
+            program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-assigned-ppc64le)\n");
         } else {
             program.extend_from_slice(include_bytes!("../../../../compiler/assigned-x64.lisp"));
             program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-assigned-x64)\n");
@@ -214,6 +223,8 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
             program.extend_from_slice(include_bytes!("../../../../compiler/assigned-s390x.lisp"));
         } else if cfg!(target_arch = "aarch64") {
             program.extend_from_slice(include_bytes!("../../../../compiler/assigned-aarch64.lisp"));
+        } else if cfg!(target_arch = "powerpc64") {
+            program.extend_from_slice(include_bytes!("../../../../compiler/assigned-ppc64le.lisp"));
         } else {
             program.extend_from_slice(include_bytes!("../../../../compiler/assigned-x64.lisp"));
         }
@@ -453,8 +464,8 @@ fn cross_compile(
     profile: bool,
     save: Option<&str>,
 ) -> Completion {
-    if cfg!(target_arch = "powerpc64") && (args[3] != "T1" || profile) {
-        return Err("only tier T1 without profiling is available on ppc64le".into());
+    if cfg!(target_arch = "powerpc64") && (args[3] == "T2-osr" || profile || adaptive(args[3])) {
+        return Err("on-stack replacement and profiling are not available on ppc64le yet".into());
     }
     let program = compiler_program(args[3], profile, save.is_some());
     let (mut child, mut input, _program_file, written) = spawn_compiler(args, providers, &program)?;
