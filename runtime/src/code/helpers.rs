@@ -1024,7 +1024,7 @@ impl Arena {
         let bytes = worker.check_helper_loop(request, &input.bytes, calls)?;
         let mut obj = crate::object::verify(&bytes).ok()?;
         let m = &obj.metadata;
-        if obj.target != Target::X64
+        if Some(obj.target) != super::host_target()
             || m.definition != meta.definition
             || m.revision != meta.revision
             || m.arity != meta.arity
