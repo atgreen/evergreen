@@ -1563,6 +1563,11 @@ def check_scan_interior(call, dump, promoted):
     marker = ("01 a4 10 6f 00 a4 10 2f c0 04 81 ac"
               if platform.machine() == "aarch64" else "49 83 eb 10")
     assert bytes.fromhex(marker) in code, code[:100].hex()
+    if platform.machine() == "aarch64":
+        # The instruction after STP advances a private source cursor.
+        # X7 is an allocatable root at this poll.
+        pos = code.index(bytes.fromhex(marker)) + len(bytes.fromhex(marker))
+        assert code[pos:pos+4] == bytes.fromhex("31 42 00 91")  # ADD X17,X17,#16
     call("(egcl-ext:gc :full t)")
     assert call("""(loop for n from 0 to 96 always
                       (and (fill *wide* (code-char 1024))
