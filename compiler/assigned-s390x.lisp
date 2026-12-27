@@ -258,7 +258,7 @@
     (egcl.abi::mark-label c pass)))
 
 (defun encode-s390x-leaf (leaf context c homes load store)
-  (destructuring-bind (op args bad-list bad-arity bad-number) context
+  (destructuring-bind (op args bad-list bad-arity bad-number &optional past) context
     (let ((inputs (assigned-leaf-inputs leaf)) (dst (assigned-leaf-output leaf)))
       (flet ((input (reg src)
                (encode-assigned-move-s390x c homes load store (list :reg reg) src)))
@@ -284,7 +284,7 @@
                                              egcl.abi::+cdr-offset+) egcl.abi::+list-tag+) 2)))
           ((:check-end :branch-nil)
            (egcl.abi::s390-compare-nil c 2)
-           (if (eq op :branch-nil) (egcl.abi::s390-branch c 8 (second args))
+           (if (eq op :branch-nil) (egcl.abi::s390-branch c (if past 7 8) (or past (second args)))
                (egcl.abi::s390-branch c 7 bad-arity)))
           (:tag-test (egcl.abi::s390-tag-test c (fourth args) (lambda () (input 2 (second inputs)))))
           (:fixnum-test (egcl.abi::s390-fixnum-test c (fourth args) (fifth args)
@@ -405,6 +405,13 @@
                                  (list (fixed-transfer-result fixed))))
                       t)))
                  (:landing nil)
+                 (:unmoved
+                  ;; ID lists a test, its jump and the label between them.
+                  (and (notany (lambda (i) (gethash i exits)) id)
+                       (null (gethash (first id) (move-schedule-after schedule)))
+                       (null (gethash (second id) (move-schedule-before schedule)))
+                       (null (gethash (second id) (move-schedule-after schedule)))
+                       (null (gethash (third id) (move-schedule-before schedule)))))
                  (:entry (unless checks (moves (move-schedule-entry schedule))))
                  (:before
                   (when (and checks (= id (caar ops)))

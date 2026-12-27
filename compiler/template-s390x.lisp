@@ -1416,6 +1416,8 @@
         (bad-list (gensym)) (exhausted (gensym)) (landings nil)
         ;; (LOOP-LABEL . PAST-CHECKPOINT) for each live OSR header.
         (fast-headers nil)
+        ;; Branch ID to the target of its folded jump, and jump ID to :GONE.
+        (inverted (make-hash-table))
         (seen (make-hash-table))
         (args (vector +s390x-args-0+ +s390x-args-1+ +s390x-args-2+
                       +s390x-args-3+ +s390x-args-4+ +s390x-args-5+)))
@@ -1548,6 +1550,18 @@
             (s390-aghi c +s390-sp+ 160)
             (mark-label c done))))
       (when shuffle (funcall shuffle :entry nil c #'load-home #'store-home))
+      ;; In assigned code, BRANCH L1; JUMP L2; L1: is one inverted branch
+      ;; to L2. Only T1 bodies are resumed, so the jump may vanish. No
+      ;; move may depend on which of the three edges was taken.
+      (when shuffle
+        (loop for (test jump label) on operations
+              when (and label (member (second test) '(:branch-eq :branch-nil))
+                        (eq (second jump) :jump) (eq (second label) :label)
+                        (eq (car (last test)) (third label))
+                        (not (member (third label) landings))
+                        (funcall shuffle :unmoved (list (first test) (first jump) (first label)) c nil nil))
+                do (setf (gethash (first test) inverted) (third jump)
+                         (gethash (first jump) inverted) :gone)))
       (loop for (id op . operands) in operations
             for contract = (core-contract op)
             for replacement = (and selected (gethash id selected))
@@ -1571,7 +1585,7 @@
                                                    (if (member op '(:add :sub :rational-product))
                                                        +exec-number-error+ +exec-type-error+))))
                (funcall shuffle :leaf id c #'load-home #'store-home
-                        (list op operands bad-list bad-arity bad-number))))
+                        (list op operands bad-list bad-arity bad-number (gethash id inverted)))))
           (:inline-keep (assert shuffle))
           (:inline-guard
            (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
@@ -1595,7 +1609,7 @@
                  (when fast
                    (s390-ri c #xa71 9 #x3fff)             ; TMLL R9,X'3FFF'
                    (s390-branch c 7 fast))))
-             (s390-branch c 15 name)))
+             (unless (gethash id inverted) (s390-branch c 15 name))))
           (:constant
            (destructuring-bind (dst number) operands
              (check-type number (signed-byte 63))
@@ -1671,12 +1685,14 @@
                (load-home 2 a)
                (load-home 3 b)
                (s390-rre c #xb920 2 3))                   ; CGR
-             (decision 8 target id)))
+             (let ((past (gethash id inverted)))
+               (if past (s390-branch c 7 past) (decision 8 target id)))))
           (:branch-nil
            (destructuring-bind (src target) operands
              (load-home 2 src)
              (s390-compare-nil c 2)
-             (decision 8 target id)))
+             (let ((past (gethash id inverted)))
+               (if past (s390-branch c 7 past) (decision 8 target id)))))
           (:check-end
            (destructuring-bind (src) operands
              (load-home 2 src)
