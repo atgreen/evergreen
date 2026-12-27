@@ -194,7 +194,7 @@ a first attempt. A failed guess is logged, and the retry guesses nowhere.")
            (let ((origin (ssa-name-origin (copy-source name))))
              (not (and (instruction-p origin)
                        (case (instruction-op origin)
-                         (:constant (not (typep (instruction-immediate origin) 'fixnum)))
+                         (:constant (not (typep (instruction-immediate origin) '(signed-byte 63))))
                          ((:literal :symbol :string :character :words-double :make-complex) t))))))
          (tagged-operands (instruction-inputs inst))))
 

@@ -2,7 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 #![cfg(all(
-    any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "s390x"),
+    any(
+        target_arch = "x86_64",
+        target_arch = "aarch64",
+        target_arch = "s390x",
+        all(target_arch = "powerpc64", target_endian = "little")
+    ),
     any(target_os = "linux", target_os = "android")
 ))]
 use std::process::Command;
@@ -353,7 +358,9 @@ fn comparison_respects_notinline() {
     }
 }
 
+// ppc64le has no instruction decoder yet and lists raw words.
 #[test]
+#[cfg(not(target_arch = "powerpc64"))]
 fn installed_code_listing() {
     // The first instruction of every body and the marker of an
     // undecoded instruction differ by architecture.
@@ -687,6 +694,8 @@ fn target_identity_and_literals() {
             "\"Evergreen Common Lisp\"\n(:EGCL :COMMON-LISP :PACKAGE-LOCAL-NICKNAMES :UNIX :LINUX :ANDROID :ARM64 :64-BIT :LITTLE-ENDIAN)\n"
         } else if cfg!(target_arch = "aarch64") {
             "\"Evergreen Common Lisp\"\n(:EGCL :COMMON-LISP :PACKAGE-LOCAL-NICKNAMES :UNIX :LINUX :ARM64 :64-BIT :LITTLE-ENDIAN)\n"
+        } else if cfg!(target_arch = "powerpc64") {
+            "\"Evergreen Common Lisp\"\n(:EGCL :COMMON-LISP :PACKAGE-LOCAL-NICKNAMES :UNIX :LINUX :PPC64 :PPC64LE :64-BIT :LITTLE-ENDIAN)\n"
         } else {
             "\"Evergreen Common Lisp\"\n(:EGCL :COMMON-LISP :PACKAGE-LOCAL-NICKNAMES :UNIX :LINUX :X86-64 :64-BIT :LITTLE-ENDIAN)\n"
         }),
@@ -1055,7 +1064,11 @@ fn scalar_character_access() {
             let report =
                 format!("unhandled TYPE-ERROR: The value {index} is not of type (INTEGER 0 (17))");
             // s390x T1 still reports the fatal error instead of signalling.
-            let expected = if cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) {
+            let expected = if cfg!(any(
+                target_arch = "x86_64",
+                target_arch = "aarch64",
+                target_arch = "powerpc64"
+            )) {
                 report.as_str()
             } else {
                 "type error"
@@ -2347,9 +2360,10 @@ fn native_profile_feedback() {
     assert!(folded.contains(":ARITHMETIC ((3 :CONSTANT 3))"), "{folded}");
     let log = run(&["--profile", "--script", SUM, "20000"], Ok("199990000\n"));
     assert!(log.contains("(:egcl-profile 1 "), "{log}");
-    // AArch64 does not verify inline exits yet, so it plans no inlining.
+    // AArch64 and ppc64le do not verify inline exits yet, so they plan no
+    // inlining.
     let inline = |path: &str| {
-        if cfg!(target_arch = "aarch64") {
+        if cfg!(any(target_arch = "aarch64", target_arch = "powerpc64")) {
             ":INLINE-PATH NIL :INLINE-BYTES NIL".to_string()
         } else {
             format!(":INLINE-PATH {path} :INLINE-BYTES ")

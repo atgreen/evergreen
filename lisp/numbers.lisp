@@ -43,7 +43,8 @@
       (loop while (< bits width) do
         (setf value (+ (%ash value 62) (%draw state)) bits (+ bits 62)))
       (return-from %bounded-random (%mod value limit))))
-  (%require (and (typep limit 'fixnum) (%plusp limit)))
+  ;; SBCL's own fixnums are narrower than the target's on some hosts.
+  (%require (and (typep limit #+egcl 'fixnum #-egcl '(signed-byte 63)) (%plusp limit)))
   ;; Reject the unused high end of the next power of two to avoid bias.
   (let ((mask 0) (top (- limit 1)) (value limit))
     (loop while (%plusp (- top mask)) do (setf mask (+ (+ mask mask) 1)))

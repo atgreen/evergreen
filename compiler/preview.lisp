@@ -40,7 +40,10 @@
             (:darwin (list :unix :darwin :bsd))
             (t (list :unix :linux)))
           (when (eq egcl.abi::*target-os* :android) (list :android))
-          (list egcl.abi::*target-feature* :64-bit egcl.abi::*target-byte-order*)))
+          ;; ASDF expects :PPC64, which both byte orders share.
+          (list egcl.abi::*target-feature*)
+          (when (eq egcl.abi::*target-architecture* :ppc64le) (list :ppc64le))
+          (list :64-bit egcl.abi::*target-byte-order*)))
 
 (defun install-preview-nicknames (s)
   ;; UIOP calls the public nickname API during macro expansion. Use

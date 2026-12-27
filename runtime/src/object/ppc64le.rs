@@ -1057,6 +1057,10 @@ mod tests {
     use super::*;
 
     fn object(text: &[u32], fixups: &[[u32; 3]], states: &[[u32; 3]]) -> Vec<u8> {
+        mapped(text, fixups, &[], states)
+    }
+
+    fn mapped(text: &[u32], fixups: &[[u32; 3]], calls: &[u32], states: &[[u32; 3]]) -> Vec<u8> {
         let mut out = Vec::new();
         let header = [
             OBJECT_MAGIC,
@@ -1072,12 +1076,13 @@ mod tests {
             3,
             4 * text.len() as u32,
             fixups.len() as u32,
-            0,
+            calls.len() as u32,
             states.len() as u32,
         ];
         for w in header
             .iter()
             .chain(fixups.iter().flatten())
+            .chain(calls)
             .chain(states.iter().flatten())
             .chain(text)
         {
@@ -1162,6 +1167,129 @@ mod tests {
         // r12 is the scratch, outside the register bank.
         text[9..13].copy_from_slice(&[BCL_NEXT, 0x7d8802a6, d_form(15, 12, 12, 0), ld(12, 12, 0)]);
         assert!(verify(&object(&text, &[[28, 0, 32], [44, 2, 7]], &[[1, 0, 32]])).is_err());
+    }
+
+    /// A counter for operation zero ahead of the body.
+    fn counted() -> Vec<u32> {
+        let mut text = body()[..9].to_vec();
+        text.extend(FAR_LINK);
+        text.extend([
+            FAR_ADDIS, 0x39ce0000, 0x81ee0000, 0x2c0fffff, 0x4182000c, 0x39ef0001, 0x91ee0000,
+        ]);
+        text.push(0x4e800020);
+        text
+    }
+
+    #[test]
+    fn entry_counters_precede_every_state() {
+        let end = 4 * (counted().len() as u32 - 1);
+        let fixups = [[28, 0, end], [44, PROFILE_ENTRY, 0]];
+        let states = [[1, 0, end]];
+        let bytes = object(&counted(), &fixups, &states);
+        let v = verify(&bytes).unwrap();
+        assert!(matches!(
+            v.patches[1],
+            (44, Destination::Profile { kind: PROFILE_ENTRY, operation: 0 })
+        ));
+        // Only operation zero, before the first state, and only the
+        // unsampled shape for an unsampled kind.
+        let other = [[28, 0, end], [44, PROFILE_ENTRY, 1]];
+        assert!(verify(&object(&counted(), &other, &states)).is_err());
+        assert!(verify(&object(&counted(), &fixups, &[[1, 0, 36]])).is_err());
+        let branch = [[28, 0, end], [44, PROFILE_BRANCH, 0]];
+        assert!(verify(&object(&counted(), &branch, &states)).is_err());
+        // A sample call needs a sampled site in front of it.
+        let sample = [[28, 0, end], [44, PROFILE_SAMPLE, end]];
+        assert!(verify(&object(&counted(), &sample, &states)).is_err());
+    }
+
+    #[test]
+    fn sampled_profile_sites_call_their_stub() {
+        let mut text = body()[..9].to_vec();
+        text.extend(FAR_LINK);
+        text.extend([
+            FAR_ADDIS, 0x39ce0000, 0x81ee0000, 0x2c0fffff, 0x4182001c, 0x39ef0001, 0x91ee0000,
+            0x800e0004, 0x7c0f0040, 0x41800008, BL,
+        ]);
+        text.push(0x4e800020);
+        let stub = 4 * (text.len() as u32 - 1);
+        let fixups = [[28, 0, stub], [44, PROFILE_BRANCH, 1], [84, PROFILE_SAMPLE, stub]];
+        let states = [[1, 0, 36]];
+        let bytes = object(&text, &fixups, &states);
+        let v = verify(&bytes).unwrap();
+        assert!(matches!(
+            v.patches[1],
+            (44, Destination::Profile { kind: PROFILE_BRANCH, operation: 1 })
+        ));
+        // The saturation skip of an unsampled site, a missing stub call
+        // and a site for another operation.
+        let mut bad = text.clone();
+        bad[15] = 0x4182000c;
+        assert!(verify(&object(&bad, &fixups, &states)).is_err());
+        assert!(verify(&object(&text, &fixups[..2], &states)).is_err());
+        assert!(verify(&object(&text, &fixups, &[[2, 0, 36]])).is_err());
+    }
+
+    /// A checkpoint for operation 1 whose transfer and skips reach the
+    /// landing at the final return.
+    fn checkpointed() -> Vec<u32> {
+        let mut text = body()[..9].to_vec();
+        text.extend([
+            ld(12, 30, EXEC_CHECKPOINT),
+            cmpdi(12, 0),
+            UNLESS_EQ,
+            B,
+            mr(3, 30),
+            mr(4, 31),
+            BCL_NEXT,
+            0x7ca802a6,
+            d_form(14, 5, 5, 0),
+            MTCTR_R12,
+            BCTRL,
+            d_form(10, 1, 3, 1),
+            UNLESS_EQ,
+            B,
+            UNLESS_LO,
+            B,
+            0x7c6903a6,
+            0x4e800420,
+        ]);
+        text.push(0x4e800020);
+        text
+    }
+
+    #[test]
+    fn checkpoints_land_beyond_their_branch() {
+        let back = 36 + CHECKPOINT_RETURN;
+        let landing = back + CHECKPOINT_LANDING;
+        let fixups = [
+            [28, 0, landing],
+            [48, 0, landing],
+            [68, 7, back],
+            [back + 8, 0, landing],
+            [back + 16, 0, landing],
+        ];
+        let calls = [0x8000_0000 | back];
+        let states = [[1, 0, 36]];
+        let bytes = mapped(&checkpointed(), &fixups, &calls, &states);
+        let v = verify(&bytes).unwrap();
+        let point = &v.metadata.checkpoints[0];
+        assert_eq!(
+            (point.operation, point.phase, point.return_pc, point.landing),
+            (1, Phase::Before, back, landing)
+        );
+        // Each skip must reach the landing, the state must start the
+        // block, and an after-call checkpoint needs a packet state.
+        for (at, field, value) in [(1, 2, landing - 4), (4, 2, landing - 4), (2, 1, 8)] {
+            let mut bad = fixups;
+            bad[at][field] = value;
+            assert!(verify(&mapped(&checkpointed(), &bad, &calls, &states)).is_err());
+        }
+        assert!(verify(&mapped(&checkpointed(), &fixups, &calls, &[[1, 0, 40]])).is_err());
+        // Another execution field.
+        let mut bad = checkpointed();
+        bad[9] = ld(12, 30, EXEC_CHECKPOINT + 8);
+        assert!(verify(&mapped(&bad, &fixups, &calls, &states)).is_err());
     }
 
     #[test]

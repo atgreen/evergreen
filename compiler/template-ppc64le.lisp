@@ -1797,7 +1797,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (ppc-mr c 3 +ppc-exec+)
              (ppc-li c 6 6)
              (ppc-call-helper c +exec-arithmetic+)
-             (ppc-pending c (numeric-miss c transfer (and (not shuffle) slot) a b +exec-type-error+))
+             (ppc-pending c (numeric-miss c transfer slot a b +exec-type-error+))
              (ppc-cmp-imm c 3 0)
              (decision :ge done id)))
           ((:exit-ge :exit-lt)
@@ -1831,7 +1831,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (ppc-branch c :al done)
                (mark-label c slow)
                (ppc-integer-helper c (bit-operation-code op)
-                                   (numeric-miss c transfer (and (not shuffle) slot) a b +exec-type-error+))
+                                   (numeric-miss c transfer slot a b +exec-type-error+))
                (mark-label c done)
                (store-home dst 3))))
           (:character
@@ -1841,9 +1841,8 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (store-home dst 3)))
           (:char-code
            (destructuring-bind (dst value &optional failure) operands
-             (declare (ignore failure))
              (load-home 3 value)
-             (ppc-char-code c bad-list)
+             (ppc-char-code c (unary-failure-label c 3 failure bad-list))
              (store-home dst 3)))
           (:cons-ref
            ;; Only materialize a derived address inside the final load.
@@ -2134,7 +2133,11 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (store-home dst 3)))
           (:vector-call
            (destructuring-bind (dst mode &rest inputs) operands
-             (ppc-vector-call c mode inputs homes bad-list transfer)
+             (ppc-vector-call c (if (consp mode) (car mode) mode) inputs homes
+                              (if (and (consp mode) (not (body-code-runtime-ok c)))
+                                  (unary-failure-label c 3 (cdr mode) bad-list)
+                                  bad-list)
+                              transfer)
              (store-home dst 3)))
           (:structure
            (destructuring-bind (dst descriptor &rest inputs) operands
@@ -2163,7 +2166,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (ppc-li c 6 (ecase op (:real-compare 6) (:rational-divide 2)
                              (:rational-numerator 3) (:rational-denominator 4)))
                (ppc-call-helper c +exec-arithmetic+)
-               (ppc-pending c (numeric-miss c transfer (and (not shuffle) slot) lhs rhs
+               (ppc-pending c (numeric-miss c transfer slot lhs rhs
                                             (if (eq op :real-compare) +exec-type-error+ +exec-number-error+)))
                (store-home dst 3))))
           ((:words-double :make-complex)
@@ -2195,9 +2198,8 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (store-home dst 3)))
           (:code-char
            (destructuring-bind (dst value &optional failure) operands
-             (declare (ignore failure))
              (load-home 3 value)
-             (ppc-code-char c bad-list)
+             (ppc-code-char c (unary-failure-label c 3 failure bad-list))
              (store-home dst 3)))
           (:cell-store (ppc-buffer-call c +exec-store-slot+ 0 operands homes transfer))
           (:closure
