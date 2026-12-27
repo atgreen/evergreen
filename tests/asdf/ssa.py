@@ -4,6 +4,7 @@
 """Check the resident T2 builder and verifier against the whole saved unit."""
 from pathlib import Path
 import argparse
+import platform
 import re
 import struct
 import subprocess
@@ -12,7 +13,7 @@ import tempfile
 parser = argparse.ArgumentParser(description=__doc__)
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--ranges", action="store_true", help="run loop and range analysis")
-mode.add_argument("--select", action="store_true", help="select both targets and emit x86-64")
+mode.add_argument("--select", action="store_true", help="select both targets and emit native code")
 mode.add_argument("--assign", action="store_true", help="assign and verify all x86-64 bodies")
 args = parser.parse_args()
 here = Path(__file__).resolve().parent
@@ -44,11 +45,12 @@ if args.assign:
     passes += ["COMPUTE-LIVE-PLAN", "ASSIGN-FRAGMENTS", "EMIT-ASSIGNED-X64"]
     summary = f"{wide} wide frames, {registers} register fragments, {size} verified x64 object bytes"
 elif args.select:
+    target = "aarch64" if platform.machine() in ("aarch64", "arm64") else "x64"
     x64, arm64, size = a, b, c
     assert x64 > 0 and arm64 > 0 and size > count
-    passes.append("EMIT-SELECTED-STACK")
+    passes.append("EMIT-SELECTED-STACK-AARCH64" if target == "aarch64" else "EMIT-SELECTED-STACK")
     assert f'\tentry\t{2 * count}\t"EGCL.XC::SELECT-MACHINE-FUNCTION"\n' in p.stderr
-    summary = f"{x64} x64 and {arm64} arm64 selected sites, {size} verified x64 object bytes"
+    summary = f"{x64} x64 and {arm64} arm64 selected sites, {size} verified {target} object bytes"
 elif args.ranges:
     loops, safe, constants = a, b, c
     assert loops > 0 and safe > 0 and 0 <= constants <= safe

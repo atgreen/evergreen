@@ -159,10 +159,10 @@ Inline direct lexical bodies and guarded named calls. For closures guard code id
 
 ### Saved ASDF application profiles
 
-On Linux x86-64, build an instrumented REPL and run the probe with
+On Linux x86-64 or AArch64, build an instrumented REPL and run the probes with
 
 ```sh
-compiler/bootstrap/build-asdf-repl.sh --profile
+compiler/bootstrap/build-cold.sh --bundle --profile --preload tests/asdf/loop-worker.lisp
 python3 tests/asdf/profile.py
 python3 tests/asdf/auto.py
 python3 tests/asdf/tags.py
@@ -171,7 +171,7 @@ python3 tests/asdf/ssa.py
 python3 tests/asdf/range-limits.py
 python3 tests/asdf/ssa.py --ranges
 python3 tests/asdf/ssa.py --select
-python3 tests/asdf/ssa.py --assign
+python3 tests/asdf/ssa.py --assign  # x86-64
 ```
 
 `target/release/egcl` counts entries and loop backedges in

@@ -204,3 +204,22 @@ includes startup. The remaining inputs run in increasing size order
 and share profile history. Each timed request ends when the REPL returns
 the input length plus two quotes. Mode `0` disables promotion. A timeout
 ends that process and leaves later sizes unmeasured.
+
+## Saved compiler checks
+
+Using the [profiled bundle commands](tiering.md#saved-asdf-application-profiles)
+on Linux at `06f1c12f` with the AArch64 frame-limit check under test,
+`ssa.py --select` selected both targets for each saved definition.
+Each host emitted its native stack code and preflighted the resulting
+objects through the loader without installing them.
+
+| Host | Definitions | x64 sites | AArch64 sites | Native object bytes |
+|---|---:|---:|---:|---:|
+| cfarm31 AArch64 | 11,952 | 189,423 | 189,386 | 38,189,540 |
+| Linux x86-64 | 12,352 | 201,620 | 201,593 | 38,805,672 |
+
+The compiler images include different target-specific definitions.
+On cfarm31 the SSA verifier visited 468,694 blocks, including functions
+with up to 1,013 homes. Range analysis found 7,591 loops and 1,939
+safe arithmetic sites. Both hosts produced the same operand samples
+and passed forced T2 compilation on cold and warm ASDF loads.
