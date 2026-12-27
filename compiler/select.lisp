@@ -540,7 +540,8 @@ instead of a second input. Bound for helper compilations.")
        (make-machine-op :source inst :opcode :guard-product :inputs (list (first inputs))
                         :outputs outputs :immediate (literal-step (second inputs)) :clobbers '(:flags)))
       ((and *split-arithmetic* analysis (instruction-before inst)
-            (or (member op '(:add :sub)) (and (member op '(:rational-product :integer-product)) (eq target :x64))))
+            (or (member op '(:add :sub)) (and (member op '(:rational-product :integer-product)) (eq target :x64))
+                (and (member op '(:rational-product :ash-right)) (eq target :s390x))))
        ;; The noncollecting numeric helper is only reachable on a tag miss.
        (make-machine-op :source inst :opcode :generic-arithmetic :inputs inputs :outputs outputs
                         :clobbers '(:slow-arithmetic :flags)))
@@ -625,6 +626,11 @@ instead of a second input. Bound for helper compilations.")
                                               '(:rax :r11 :flags)))
                                       ((:arm64 :aarch64) '(:x0 :x9 :flags))
                                       (:ppc64le '(:r3 :r12 :flags))))))
+      ;; s390x keeps both operands in registers, with no immediate form.
+      ((and (member op '(:logand :logior :logxor)) (eq target :s390x) *select-leaves* *split-arithmetic* analysis
+            (instruction-before inst))
+       (make-machine-op :source inst :opcode :generic-arithmetic :inputs inputs :outputs outputs
+                        :clobbers '(:slow-arithmetic :flags)))
       ((and (member op '(:logand :logior :logxor)) (eq target :x64) *select-leaves* *split-arithmetic* analysis
             (instruction-before inst))
        ;; Preserve a returning slow path unless both input tags are known.

@@ -1564,8 +1564,12 @@
         (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
         (case (cond (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
           (:leaf
-           (if (member op '(:add :sub))
-               (funcall shuffle :numeric id c #'load-home #'store-home (list op bad-number transfer))
+           (if (member op '(:add :sub :rational-product :logand :logior :logxor :ash-right))
+               (funcall shuffle :numeric id c #'load-home #'store-home
+                        (list op bad-number transfer
+                              (numeric-error-label c (fourth operands)
+                                                   (if (member op '(:add :sub :rational-product))
+                                                       +exec-number-error+ +exec-type-error+))))
                (funcall shuffle :leaf id c #'load-home #'store-home
                         (list op operands bad-list bad-arity bad-number))))
           (:inline-keep (assert shuffle))
@@ -1825,7 +1829,7 @@
           ((:add :sub :rational-product)
            (destructuring-bind (dst lhs rhs &optional slot) operands
              (let ((slow (gensym)) (done (gensym)) (overflow (gensym))
-                   (miss (numeric-miss c transfer (and (not shuffle) slot) lhs rhs +exec-number-error+)))
+                   (miss (numeric-miss c transfer slot lhs rhs +exec-number-error+)))
                (load-home 2 lhs)
                (load-home 3 rhs)
                (when (eq t *profile-t1*) (s390-profile c +profile-tags+ id))

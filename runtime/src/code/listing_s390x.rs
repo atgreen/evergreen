@@ -73,6 +73,7 @@ fn rre(op: u16) -> Option<(&'static str, bool, bool)> {
         0xb914 => ("lgfr", false, false),
         0xb916 => ("llgfr", false, false),
         0xb920 => ("cgr", false, false),
+        0xb930 => ("cgfr", false, false),
         0xb921 => ("clgr", false, false),
         0xb980 => ("ngr", false, false),
         0xb981 => ("ogr", false, false),

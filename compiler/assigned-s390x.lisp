@@ -76,6 +76,22 @@
   (egcl.abi::s390-ri c #xa71 reg egcl.abi::+fixnum-mask+) ; TMLL
   (egcl.abi::s390-branch c 7 failure))
 
+(defun s390x-small-product (c miss)
+  ;; R2 = R2 * R8 for fixnums whose values fit 32 bits. Leave both
+  ;; operands intact for the exact helper on a miss. R0 and R9 are
+  ;; scratch. The one product of two such values beyond a fixnum is
+  ;; (-2^31)^2, whose tagged form wraps to the most negative doubleword.
+  (egcl.abi::octets c #xeb #x92 0 1 0 #x0a)                ; SRAG R9,R2,1
+  (egcl.abi::s390-rre c #xb930 9 9)                        ; CGFR: fits 32 bits?
+  (egcl.abi::s390-branch c 7 miss)
+  (egcl.abi::octets c #xeb #x08 0 1 0 #x0a)                ; SRAG R0,R8,1
+  (egcl.abi::s390-rre c #xb930 0 0)                        ; CGFR
+  (egcl.abi::s390-branch c 7 miss)
+  (egcl.abi::s390-rre c #xb90c 9 8)                        ; MSGR R9,R8
+  (egcl.abi::s390-rre c #xb903 0 9)                        ; LCGR: CC3 for the wrapped one
+  (egcl.abi::s390-branch c 1 miss)
+  (egcl.abi::s390-lgr c 2 9))
+
 (defun encode-assigned-operation-s390x (machine op c load store)
   (let* ((plan (machine-function-assignment machine))
          (homes (core-function-homes (cfg-core (machine-function-cfg machine))))
@@ -351,7 +367,7 @@
                   (encode-s390x-leaf (gethash id (move-schedule-leaves schedule))
                                    bad-number c homes load store))
                  (:numeric
-                  (destructuring-bind (kind overflow transfer) bad-number
+                  (destructuring-bind (kind overflow transfer &optional failure) bad-number
                     (declare (ignore overflow))
                     (let ((leaf (gethash id (move-schedule-leaves schedule))))
                       ;; Overflow recovers LHS and joins the helper,
@@ -361,11 +377,22 @@
                           (moves (list (list '(:reg 2) lhs) (list '(:reg 8) rhs))))
                         (s390x-test-fixnum c 2 miss)
                         (s390x-test-fixnum c 8 miss)
-                        (egcl.abi::s390-rre c (if (eq kind :add) #xb908 #xb909) 2 8)
-                        (egcl.abi::s390-branch c 1 undo)
+                        (case kind
+                          (:rational-product (s390x-small-product c miss))
+                          (:ash-right
+                           ;; A negative or large count takes the helper.
+                           (egcl.abi::s390-ril c #xc2e 8 124)          ; CLGFI
+                           (egcl.abi::s390-branch c 2 miss)
+                           (egcl.abi::octets c #xeb #x98 0 1 0 #x0c)   ; SRLG R9,R8,1
+                           (egcl.abi::octets c #xeb #x22 #x90 0 0 #x0a) ; SRAG R2,R2,0(R9)
+                           (egcl.abi::s390-ri c #xa57 2 -2))           ; NILL: clear the tag
+                          (t (egcl.abi::s390-rre c (ecase kind (:add #xb908) (:sub #xb909) (:logand #xb980)
+                                                     (:logior #xb981) (:logxor #xb982)) 2 8)))
+                        ;; Two fixnums cannot overflow a logical operation.
+                        (when (member kind '(:add :sub)) (egcl.abi::s390-branch c 1 undo))
                         (egcl.abi::mark-label c done)
                         (moves (list (list (assigned-leaf-output leaf) '(:reg 2))))
-                        (push (list miss done id kind transfer undo) numeric-stubs)))))
+                        (push (list miss done id kind transfer undo failure) numeric-stubs)))))
                  (:single
                   (let ((choice (and (assignment-singles plan) (gethash id (assignment-singles plan)))))
                     (when choice
@@ -418,21 +445,40 @@
                         do (encode-assigned-move-s390x c homes load store reg slot)))
                  (:after (moves (gethash id (move-schedule-after schedule))))
                  (:stubs
-                  (loop for (miss done site kind transfer undo) in numeric-stubs
+                  (loop for (miss done site kind transfer undo failure) in numeric-stubs
                         for saves = (gethash site (move-schedule-numeric-saves schedule)) do
                     ;; Invert the wrapped add/sub modulo 2^64. R8 still
                     ;; holds RHS, so the tag-miss path sees both originals.
-                    (egcl.abi::mark-label c undo)
-                    (egcl.abi::s390-rre c (if (eq kind :add) #xb909 #xb908) 2 8)
+                    (when (member kind '(:add :sub))
+                      (egcl.abi::mark-label c undo)
+                      (egcl.abi::s390-rre c (if (eq kind :add) #xb909 #xb908) 2 8))
                     (egcl.abi::mark-label c miss)
                     (moves saves)
+                    ;; Keep both operands for an error report. The helper
+                    ;; cannot collect, so the stack need not be traced.
+                    (when failure
+                      (egcl.abi::s390-aghi c egcl.abi::+s390-sp+ -16)
+                      (egcl.abi::s390-stg c 2 0 egcl.abi::+s390-sp+)
+                      (egcl.abi::s390-stg c 8 8 egcl.abi::+s390-sp+))
                     (egcl.abi::s390-lgr c 4 8)
                     (egcl.abi::s390-lgr c 3 2)
                     (egcl.abi::s390-lgr c 2 13)
-                    (egcl.abi::s390-lghi c 5 (if (eq kind :add) 0 1))
+                    (egcl.abi::s390-lghi c 5 (case kind (:add 0) (:sub 1) (:rational-product 5) (:ash-right 8)
+                                                        (t (egcl.abi::bit-operation-code kind))))
                     (egcl.abi::s390-call-helper c egcl.abi::+exec-arithmetic+)
-                    (egcl.abi::s390-sil c #xe558 egcl.abi::+exec-pending+ 13 0)
-                    (egcl.abi::s390-branch c 7 transfer)
+                    (if failure
+                        (let ((ok (gensym)))
+                          (egcl.abi::s390-sil c #xe558 egcl.abi::+exec-pending+ 13 0)
+                          (egcl.abi::s390-branch c 8 ok)
+                          ;; The linked error function takes R2 and R3.
+                          (egcl.abi::s390-lg c 2 0 egcl.abi::+s390-sp+)
+                          (egcl.abi::s390-lg c 3 8 egcl.abi::+s390-sp+)
+                          (egcl.abi::s390-aghi c egcl.abi::+s390-sp+ 16)
+                          (egcl.abi::s390-branch c 15 failure)
+                          (egcl.abi::mark-label c ok)
+                          (egcl.abi::s390-aghi c egcl.abi::+s390-sp+ 16))
+                        (progn (egcl.abi::s390-sil c #xe558 egcl.abi::+exec-pending+ 13 0)
+                               (egcl.abi::s390-branch c 7 transfer)))
                     (loop for (slot reg) in saves do (encode-assigned-move-s390x c homes load store reg slot))
                     (egcl.abi::s390-branch c 15 done))
                   (when inline-encoder (funcall inline-encoder :stubs nil c load store))
