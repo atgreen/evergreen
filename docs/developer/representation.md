@@ -7,13 +7,13 @@ Inspected sibling evergreen at c0926876a9811675b1a02722547c18692b59b303. The act
 * crates/egcl-rt/src/value.rs uses three low bits. In order 0 through 7 they identify signed 61-bit fixnum, cons, heap object, character, immediate binary32, symbol table index, function and special. NIL is 7 and T is 15. Opaque registry handles use disjoint special payload bits. A dedicated function tag works even with only three bits because Evergreen spends just one tag on fixnums.
 * crates/egcl-rt/src/gc.rs (OBJECT_ALIGNMENT, object_footprint, write_object_header) rounds allocations to 16 bytes. crates/egcl-compiler/src/t2/inline_alloc.rs adds 8 before tagging the cons body. That path consumes 32 bytes for two words of payload. The body's 8-byte alignment and the allocation's 16-byte alignment are distinct. The nominal hash field currently stores exact body size.
 * crates/egcl-stdlib/src/hashtable.rs near hash_for_test tracks movable address-dependent keys and rebuilds buckets lazily on a movement epoch change. This works but can charge the next reader for an entire table. crates/egcl-compiler/src/t2/emit.rs, emit_list_guard, tests NIL separately and deopts for a fixnum CDR because an interpreter closure can look like a cons. eg2 closures always have callable identity.
-* [SBCL 2.6.10 disassembly](../bench/layout/sbcl.txt) shows one load for declared LIST CAR, a register tag test for checked CAR, a NIL comparison for ENDP and a function tag check before an indirect tail jump. An instance tag alone cannot prove a specific structure type.
+* [SBCL 2.6.10 disassembly](../../bench/layout/sbcl.txt) shows one load for declared LIST CAR, a register tag test for checked CAR, a NIL comparison for ENDP and a function tag check before an indirect tail jump. An instance tag alone cannot prove a specific structure type.
 
 ### Low tags and widetags
 
 Evergreen uses *low tag* for the three bits of an EgclVal and *widetag*
 for an eight-bit heap discriminator. These fields live in different
-words. EGCL uses the [schema](../abi/schema.sexp) low tags and a
+words. EGCL uses the [schema](../../abi/schema.sexp) low tags and a
 32-bit layout ID for headered objects. Neither implementation needs
 a header lookup to recognize a fixnum.
 
@@ -32,7 +32,7 @@ a header lookup to recognize a fixnum.
 See Evergreen's crates/egcl-rt/src/object.rs and the INTEGER test in
 crates/egcl-compiler/src/t2/emit.rs. Only after checking the heap tag
 does that test compare the high header byte with BIGNUM. The EGCL
-preview has no bignums yet. Its [string access](../compiler/template.lisp)
+preview has no bignums yet. Its [string access](../../compiler/template.lisp)
 checks the heap tag and **all 32 layout bits** before reading length.
 Comparing one byte would mistake layout 261 for layout 5. The wider ID
 fits the same eight-byte header because the other half stores the
@@ -55,7 +55,7 @@ Use 64-bit words and 16-byte allocation starts. Even words are signed 63-bit fix
 
 Use dedicated cons spans with object-start and allocation metadata outside the payload. Cons stride is 16 bytes. NIL is an immortal, unique list-tagged address with two read-only NIL words. Its symbol metadata lives in a distinguished immortal record reached through the NIL case of symbol operations. No second Lisp identity exists. CONSP excludes NIL, SYMBOLP includes NIL, RPLACA and RPLACD reject it before writing, ENDP signals on nonlists. T is an ordinary immortal symbol. Forwarding, age and marking use side metadata, including for conses.
 
-[Candidate assembly](../bench/layout/candidates.S) uses RDI for input and RSI for NIL. Measured x86-64 function sizes in bytes include RET or tail jump and the slow-path trap placeholder. The old layout uses one representative callable kind. The exact-layout slot probe misses to generic subtype handling. Run `python3 bench/layout/check.py` on x86-64 Linux and regenerate the SBCL comparison with `sbcl --noinform --script bench/layout/sbcl.lisp`.
+[Candidate assembly](../../bench/layout/candidates.S) uses RDI for input and RSI for NIL. Measured x86-64 function sizes in bytes include RET or tail jump and the slow-path trap placeholder. The old layout uses one representative callable kind. The exact-layout slot probe misses to generic subtype handling. Run `python3 bench/layout/check.py` on x86-64 Linux and regenerate the SBCL comparison with `sbcl --noinform --script bench/layout/sbcl.lisp`.
 
 | Operation | Old 8-byte candidate | New 16-byte candidate | Consequence |
 |---|---:|---:|---|
@@ -102,7 +102,7 @@ this preference. COMPILE-FILE preserves the literal's element type
 even when LOAD runs under a different readtable. Symbol names use
 BASE-CHAR when they fit in Latin-1, regardless of this preference.
 
-See [measured sizes](../bench/layout/strings/README.md) for SBCL
+See [measured sizes](../../bench/layout/strings/README.md) for SBCL
 and HotSpot comparisons.
 
 Reserve layout zero. A sparse two-level directory resolves IDs. Retire a layout only after a full collection and code grace period prove no object, active frame, cached plan, code dependency or pending job retains it. Pair external references with a generation to prevent reuse races. Signal controlled exhaustion rather than wrap. Images serialize layout definitions and relocations, including embedded guards. Test more than 65,536 simultaneously live layouts plus repeated class changes while old instances remain live.
@@ -144,7 +144,7 @@ padding even for a zero-slot object. Lisp owns the meaning of the slots
 and the subtype relation. Unboxed fields and layout recycling require
 additional metadata.
 
-The [single-mutator collector](../runtime/src/heap.rs) currently uses
+The [single-mutator collector](../../runtime/src/heap.rs) currently uses
 one address-keyed hash map for conses, managed strings, simple vectors and instances. It moves
 assigned entries on evacuation and drops dead entries before reuse.
 The nursery survivor boundary encodes age for conses. Cons forwarding
@@ -192,7 +192,7 @@ MUL produce 0x7fc00000 for a computed NaN. General T2 can forward the
 raw result to another single ADD or MUL. Every tagged result, including
 the copy used for recovery, still has a canonical computed NaN.
 The shared
-[native test](../tests/targets/single.rs) compares the product, sum and
+[native test](../../tests/targets/single.rs) compares the product, sum and
 original argument bit for bit, including a T2 guard miss between the
 two operations.
 

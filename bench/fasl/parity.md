@@ -4,7 +4,7 @@ Linux x86-64, Intel Core Ultra 7 255H, CPU 3, SBCL 2.6.11-2.fc44,
 Evergreen 7a5926af. CL-PPCRE source at a2ea581c23fdc184168423adbd4b4c1f48d42743.
 Both configurations ran with default tiering on a shared host. Cold-file
 comparisons require an isolated machine and remain unverified, as do other
-targets. The warm results below fail the [release criterion](../../docs/validation.md#fasl-load-through-first-use).
+targets. The warm results below fail the [release criterion](../../docs/developer/validation.md#fasl-load-through-first-use).
 
 Follow the linked protocol with `TMPDIR` on disk and an explicit `--ppcre`.
 A separate [SBCL control](rwf-control.csv) preceded the paired runs.
@@ -1207,7 +1207,7 @@ cl-ppcre total: 0.8572 [0.8448, 0.8774] pass
 The Linux x86-64 helper window packs subsequent equal-size bodies
 into the unused space on a new text page before the RX transition.
 Each action verifies its own relocated bytes and publishes only its
-own callable. See [native installation](../../docs/fasl.md).
+own callable. See [native installation](../../docs/developer/fasl.md).
 
 In a separate default-build run of the 4,096-function workload, the
 increase in minor faults from READY through traversal fell from 7,040
@@ -1375,7 +1375,7 @@ Probe SHA-256 `f2aad845ae8458481b2a4959c5f851b3c691e8c7350d57482ae44ce712102f2d`
 A matched FASL action now uses four lists of node positions built
 during preflight. The lists select symbol descriptors in resolution
 order, octets, vector shells with their edges and pairs. This avoids
-classifying the full graph twice per action. See [the FASL format](../../docs/fasl.md).
+classifying the full graph twice per action. See [the FASL format](../../docs/developer/fasl.md).
 
 [Default build pairs](rwf-2ogs-direct.csv) and
 [optimized release pairs](rwf-2ogs-pairs.csv) compare 0ca6347f with

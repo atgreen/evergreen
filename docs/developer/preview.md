@@ -43,7 +43,7 @@ features for conditionals. The global list is a special variable and
 can be rebound dynamically. The preview does not claim ANSI conformance.
 
 Both sum runs print 4950. The increment returns 3/2. The
-[control example](../tests/preview/control.lisp) returns five values
+[control example](../../tests/preview/control.lisp) returns five values
 through a throw and cleanup. The printer writes each value to its own
 line, including NIL. Zero values produce no output. Diagnostics and
 optional trace output go to stderr. Errors have nonzero exit status.
@@ -198,11 +198,11 @@ target/release/egcl --tier T2 --script tests/preview/optional.lisp 5 7
 Each initializer sees earlier parameters
 and bindings, including special bindings. An omitted initializer
 supplies NIL. Auxiliary variables consume homes without changing
-the argument count. See [the binding examples](../tests/preview/aux-bindings.lisp).
+the argument count. See [the binding examples](../../tests/preview/aux-bindings.lisp).
 
-The [rest parameter](../tests/preview/rest.lisp) receives a fresh list
+The [rest parameter](../../tests/preview/rest.lisp) receives a fresh list
 of surplus arguments or NIL. The list occupies one home regardless of
-length. Its cells must fit in the available heap. With [keyword parameters](../tests/preview/keywords.lisp),
+length. Its cells must fit in the available heap. With [keyword parameters](../../tests/preview/keywords.lisp),
 both compilers scan the extra arguments in reverse order, overwriting
 each match so the leftmost occurrence wins. Only an explicit `&rest`
 requests a list. It preserves every pair in call order.
@@ -219,20 +219,20 @@ For example, this call prints 9 followed by 1 through 6 on separate lines.
 target/release/egcl --tier T2 --entry spread --script tests/preview/stack-arguments.lisp 9
 ```
 
-[Simple vectors](../tests/preview/vectors.lisp) can hold arbitrary tagged
+[Simple vectors](../../tests/preview/vectors.lisp) can hold arbitrary tagged
 values. VECTOR evaluates its elements left to right. MAKE-ARRAY takes a
 single fixnum dimension, an optional literal element type T, CHARACTER or
 `'(unsigned-byte 8)` and an optional `:initial-element`. The preview
 initializes general elements to NIL and octets to zero by default.
 General and specialized vectors accept `:adjustable` and `:fill-pointer`.
-[Displaced arrays](../tests/preview/displaced.lisp) alias the backing array
+[Displaced arrays](../../tests/preview/displaced.lisp) alias the backing array
 at the supplied index offset. ARRAY-DISPLACEMENT returns the immediate
 parent and offset. A view follows its parent through storage growth.
 Extending the view beyond its own capacity copies its elements into
 owned storage. Only rank-one arrays are supported.
 
-[Adjustable vectors](../tests/preview/adjustable.lisp) keep their identity
-when VECTOR-PUSH-EXTEND grows their storage. The [target library](../lisp/vectors.lisp)
+[Adjustable vectors](../../tests/preview/adjustable.lisp) keep their identity
+when VECTOR-PUSH-EXTEND grows their storage. The [target library](../../lisp/vectors.lisp)
 also implements VECTOR-PUSH, VECTOR-POP, FILL-POINTER and its SETF writer,
 ADJUSTABLE-ARRAY-P and ARRAY-HAS-FILL-POINTER-P. A fill pointer of T
 starts at capacity. LENGTH follows the fill pointer while AREF and
@@ -250,7 +250,7 @@ value. Type and bounds guards run before mutation. ARRAY-TOTAL-SIZE
 reads the size of a simple vector, octet vector or string. LENGTH also
 walks proper lists. Return elements or lengths to the diagnostic printer.
 
-[Packed octet vectors](../tests/preview/octets.lisp) support AREF and
+[Packed octet vectors](../../tests/preview/octets.lisp) support AREF and
 its SETF writer. SVREF requires a simple vector of general elements.
 A constant `(vector (unsigned-byte 8))` type works in TYPEP and
 structure slots. Values outside 0 through 255 fail before the store.
@@ -260,24 +260,24 @@ target/release/egcl --tier T2 --script tests/preview/vectors.lisp
 target/release/egcl --tier T2 --trace --entry pressure --script tests/preview/vectors.lisp
 ```
 
-[Forward sequence scans](../tests/preview/scans.lisp) cover COUNT, FIND,
+[Forward sequence scans](../../tests/preview/scans.lisp) cover COUNT, FIND,
 POSITION and their -IF variants on lists, strings and vectors. The shared
 compiler macros accept named predicates and keys and a named `:test` on
 the item variants. Both traversal paths share one callback site. FIND
 returns the original element even when the key changes it. Vector scans
 use the logical length. ODDP and EVENP lower to fixnum parity checks.
 When a transform declines, T1 and allocated T2 call the
-[target Lisp library](../lisp/sequences.lisp). It accepts computed
+[target Lisp library](../../lisp/sequences.lisp). It accepts computed
 predicates, keys and tests, :TEST-NOT, :START, :END and :FROM-END.
 Reverse list scans copy the selected spine before invoking callbacks.
 A match on NIL still ends FIND immediately.
 
-[SEARCH](../tests/preview/search.lisp) scans lists, vectors and strings
+[SEARCH](../../tests/preview/search.lisp) scans lists, vectors and strings
 with independent bounds, keys, tests and :FROM-END. It retains the last
 match when scanning from the end. Matching advances list cursors and
 indexes vectors without constructing subsequences.
 
-[Sequence results](../tests/preview/sequence-results.lisp) support MAP
+[Sequence results](../../tests/preview/sequence-results.lisp) support MAP
 with a named function, CONCATENATE and sequence COERCE for constant
 LIST, VECTOR, SIMPLE-VECTOR, STRING, SIMPLE-STRING and octet vector types.
 The shared expansion evaluates inputs once in source order. MAP stops
@@ -288,7 +288,7 @@ match and copies only the logical sequence when conversion is required.
 The same checks apply to exact result dimensions. The library handles
 dynamic designators and runtime result types for these same storage
 classes. Generic MAP keeps a cursor per input and builds an APPLY list
-per iteration. [Fallback tests](../tests/preview/generic-sequences.lisp)
+per iteration. [Fallback tests](../../tests/preview/generic-sequences.lisp)
 compare callback effects, NOTINLINE calls and dimension checks. Invalid
 bounds and result dimensions currently use the preview type error exit.
 
@@ -301,14 +301,14 @@ NIL. REMOVE-DUPLICATES keeps the last occurrence by default and the
 first with :from-end T. Symbol tests EQ, EQL and EQUAL use a hash table.
 Other predicates search a list of retained keys.
 
-[Sequence sorting](../tests/preview/sorting.lisp) uses a bottom-up merge
+[Sequence sorting](../../tests/preview/sorting.lisp) uses a bottom-up merge
 with two temporary vectors and an optional key function. SORT returns
 a fresh list for list inputs and writes back the active elements of
 vectors. STRING< returns the first mismatch index in the left string.
 COPY-LIST preserves dotted terminators and APPEND shares its last
 argument, including the tail of a spliced backquote.
 
-The [numeric bootstrap library](../lisp/numbers.lisp) supplies fixnum
+The [numeric bootstrap library](../../lisp/numbers.lisp) supplies fixnum
 PLUSP, ZEROP and chained `<`, `>`, `<=`, `>=` and `=` comparisons, plus
 RANDOM with a positive fixnum limit. The host compiler and
 target entry each start their own deterministic subtractive generator.
@@ -316,7 +316,7 @@ Rejection sampling handles non-power-of-two limits. This bootstrap
 stream has a fixed seed. Explicit random states, entropy seeding, floats
 and bignum limits remain open.
 
-[Bootstrap hash tables](../lisp/hash-tables.lisp) support MAKE-HASH-TABLE
+[Bootstrap hash tables](../../lisp/hash-tables.lisp) support MAKE-HASH-TABLE
 with `:size` and `:test` for EQ, EQL and EQUAL. GETHASH returns both
 value and presence. Its SETF writer evaluates the optional default before
 the new value. REMHASH, CLRHASH, HASH-TABLE-P, HASH-TABLE-COUNT,
@@ -345,7 +345,7 @@ EQUAL. Structural hashing bounds cons traversal to six levels. Full
 comparison resolves collisions. EQUALP, user tests and configurable
 rehash policies remain outside this subset.
 
-[Package creation](../tests/preview/package-creation.lisp) checks name
+[Package creation](../../tests/preview/package-creation.lisp) checks name
 and use conflicts before publishing aliases or reverse user edges.
 On this host SBCL retains the package names after a use conflict.
 EGCL leaves them free in both phases. UNEXPORT changes local visibility
@@ -353,7 +353,7 @@ without detaching a symbol. The bootstrap world and native registry own
 separate EQUAL documentation tables. Package descriptors carry package
 documentation. User-defined documentation methods remain future MOP work.
 
-[Sequence filtering](../tests/preview/difference.lisp) copies whole lists
+[Sequence filtering](../../tests/preview/difference.lisp) copies whole lists
 directly and uses the existing bounded filter for other sequences.
 SET-DIFFERENCE indexes the right list for default EQL and preserves
 left-to-right predicate arguments for custom tests.
@@ -367,7 +367,7 @@ This keeps the 1024-home ABI bound and preserves operation IDs.
 Template forms
 include LET, LET*, IF, PROGN, variable SETF, binary + and -, LOGAND,
 DOLIST with a result form, counted DOTIMES and LOOP, single-form LOOP WHILE DO,
-[compound LOOP drivers](../tests/preview/loop.lisp), named calls, FUNCALL,
+[compound LOOP drivers](../../tests/preview/loop.lisp), named calls, FUNCALL,
 CONS, LIST, CAR, CDR, VALUES, MULTIPLE-VALUE-BIND, MULTIPLE-VALUE-PROG1, special bindings,
 BLOCK, RETURN-FROM, TAGBODY, GO, CATCH, THROW and UNWIND-PROTECT.
 The shared front end expands direct FIRST through TENTH and REST calls
@@ -376,10 +376,10 @@ four support direct calls, function designators and SETF. The sequence
 library provides function objects and an
 iterative NTHCDR for runtime indices. SETF handles these ordinal places,
 NTH, CAR, CDR and REST and evaluates successive pairs in order.
-[Generalized places](../tests/preview/places.lisp) support short and
+[Generalized places](../../tests/preview/places.lisp) support short and
 long DEFSETF, DEFINE-SETF-EXPANDER, VALUES, PUSH, POP, INCF and DECF.
 Target macros can call GET-SETF-EXPANSION with their lexical environment.
-[DEFINE-MODIFY-MACRO](../tests/asdf/appendf.lisp) accepts required,
+[DEFINE-MODIFY-MACRO](../../tests/asdf/appendf.lisp) accepts required,
 optional and rest parameters. Compile-time and native calls share the
 same expansion, evaluating place arguments once before the update.
 See [restart support](conditions.md#restart-support-in-the-compiler-preview)
@@ -389,7 +389,7 @@ for FIXNUM, bounded integer intervals that fit a fixnum, and the types
 tested by LISTP, CONSP, ATOM, NULL, SYMBOLP, FUNCTIONP, CHARACTERP, STRINGP,
 SIMPLE-STRING-P and SIMPLE-VECTOR-P. These predicates and NOT also
 work directly or via FUNCALL with a literal function name.
-[Bare INTEGER and unbounded intervals](../tests/preview/intervals.lisp)
+[Bare INTEGER and unbounded intervals](../../tests/preview/intervals.lisp)
 use a numeric library call. This keeps unbounded tests distinct from
 the fixnum-only optimizer. The preview supports fixnum endpoints,
 including exclusive bounds, and currently represents only fixnum
@@ -431,7 +431,7 @@ and EQ. Dotted pairs, sharing and mixed cycles retain their identity across GC.
 Inspect cycles with CAR, CDR and EQ. The preview printer rejects
 circular lists.
 
-Both compilers support [variable result counts](../tests/preview/packets.lisp).
+Both compilers support [variable result counts](../../tests/preview/packets.lisp).
 A final call with no cleanup forwards all results directly through
 the caller's epilogue. The frame stays on the stack during the call.
 In T2 the compiler can use a single-result call when
@@ -493,9 +493,9 @@ linkage slots used by their direct calls. The arithmetic adapters use the
 preview numeric subset. VALUES publishes the saved arguments as a
 result packet, including the packed suffix above 256 arguments.
 General access to function cells remains outside this subset.
-See the [designator tests](../tests/preview/designators.lisp).
+See the [designator tests](../../tests/preview/designators.lisp).
 
-[Source closures](../tests/preview/closures.lisp) use the native
+[Source closures](../../tests/preview/closures.lisp) use the native
 [closure protocol](abi.md#moving-closures) in T1 and allocated T2.
 The compiler lifts each LAMBDA to a private body in the same unit.
 A function without free references returns that body's callable.
@@ -504,7 +504,7 @@ access a shared cons cell. A separate list holds the cells and control
 tokens needed by each function, including references from deeper lambdas.
 Special bindings resolve dynamically at invocation.
 
-[Local functions](../tests/preview/local-functions.lisp) use the same
+[Local functions](../../tests/preview/local-functions.lisp) use the same
 private bodies and captured cells. FLET initializes its functions in
 the outer environment. LABELS installs all bindings before filling
 their cells so recursive references can escape together. Direct calls
@@ -599,7 +599,7 @@ and in generated strings. CHAR follows displaced storage links while
 SCHAR requires a simple string. T2 can read packed bytes directly.
 An AREF specialized for simple vectors transfers to T1 on a layout miss.
 MAKE-STRING and MAKE-ARRAY with literal element type CHARACTER allocate
-[mutable strings](../tests/preview/mutable-strings.lisp) with full-width
+[mutable strings](../../tests/preview/mutable-strings.lisp) with full-width
 scalar storage. CHAR, SCHAR and AREF accept SETF on managed strings.
 A literal remains read-only even when its elements occupy 32 bits.
 Printing a displaced string respects its own fill pointer.

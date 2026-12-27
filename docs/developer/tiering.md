@@ -103,7 +103,7 @@ Log definition, code version, loop, site, reason, source and destination keys, b
 
 ### Publication in the single-mutator window
 
-The [publication API](../runtime/src/code/publication.rs) separates
+The [publication API](../../runtime/src/code/publication.rs) separates
 installing immutable text and maps from selecting an entry. A
 `Compilation` ticket captures the window identity, the canonical T1
 body index and entry generation, and each observed slot's body index
@@ -423,7 +423,7 @@ therefore stops increasing even for calls through a saved reference.
 The reader resumes without rerunning startup hooks or resetting the
 current package and REPL history.
 
-[The automatic probe](../tests/asdf/auto.py) checks the threshold on
+[The automatic probe](../../tests/asdf/auto.py) checks the threshold on
 ASDF-VERSION, a hot UIOP loop, redefinition and a repeated ASDF load.
 The value `1` compiles synchronously for deterministic measurements.
 
@@ -520,7 +520,7 @@ alone. It excludes descheduling. The benchmark also records total child
 CPU through shutdown, non-owner CPU during LOAD including compilation,
 and the iteration count reached in T1 before a cold OSR transfer.
 
-[Two batches of six trials](../bench/fasl/worker-start.csv) rotated
+[Two batches of six trials](../../bench/fasl/worker-start.csv) rotated
 the mode order on CPUs 6 and 7. These are pooled medians in ms. Answer
 includes startup for tiny and loop cases. For Babel it measures only
 LOAD on the same 51 cached files within each batch. Total includes
@@ -758,7 +758,7 @@ had 478 exclusive and 739 inclusive samples at 251,669 calls per process.
 %EQL had 88 of each at 804,289 calls. A call threshold alone favored
 the cheaper function.
 
-[Measured runs](../bench/fasl/entry-cost.csv) used 12 new processes per
+[Measured runs](../../bench/fasl/entry-cost.csv) used 12 new processes per
 mode, rotating adaptive, ranked and profiled T1 on the same warmed
 51-file cache. Each checked the Babel UTF-8 round trip. Values below are
 medians in ms. Restore spans worker spawn through readiness and overlaps
@@ -807,7 +807,7 @@ an entry while it is useful.
 
 Compare d19605d38 and the updated profiled bundle on Linux x86-64
 CPUs 6 and 7. Train each separately on four cached loads and alternate
-the order across ten [pairs](../bench/fasl/workload-heat.csv). Each
+the order across ten [pairs](../../bench/fasl/workload-heat.csv). Each
 binary used its own 51-file cache and passed the UTF-8 round trip.
 The figures below are calls per process in the old training profile,
 calls per LOAD in the new one and total exclusive samples in the new
@@ -1159,7 +1159,7 @@ reads the current environment and cell. On a miss the original mapped
 call still owns argument checking, allocation, errors and multiple
 values. The inline prefix has no observable effects or safepoints.
 Larger closures and calls with arbitrary effects stay generic. The
-[CLOS dispatcher](runtime-tools.md) also samples SAVE-INVOKE for
+[CLOS dispatcher](../user/runtime-tools.md) also samples SAVE-INVOKE for
 direct primary methods.
 
 ### Named calls in the x86-64 background worker
@@ -1293,7 +1293,7 @@ The result is 50000. ACCUMULATE reports `:ENTRY-CHECKS ((0 . 4) (1) (2))`.
 Argument zero must be a simple vector of length at least four. The
 trip limit and seed must be fixnums for this version. The decision
 log describes a proposed compilation.
-The [native fixtures](../tests/targets/rotation.rs) actually run scalar
+The [native fixtures](../../tests/targets/rotation.rs) actually run scalar
 and grouped profiled code with these kinds of assumptions.
 
 Only ordinary fixed-arity entry supports this optimization. Inline paths,
@@ -1371,7 +1371,7 @@ inherit both branch and completion observations from the original site.
 Ordinary T1 and bounded sampling skip this graph analysis.
 
 The window drains its non-executable counters between invocations.
-The [Lisp policy](../compiler/profiles.lisp) halves the prior epoch once,
+The [Lisp policy](../../compiler/profiles.lisp) halves the prior epoch once,
 merges batches, sorts by descending count then token and retains four
 keys. Overflow remains in the denominator. Each new snapshot owns its
 bins. The resolver rejects retired revisions. A call costs one shared
@@ -1379,7 +1379,7 @@ slow path plus each candidate's Core length, guard and two recovery
 points. These are preliminary operation estimates. The future machine
 selector must also account for actual text and metadata sizes.
 
-The [cost experiment](../bench/calls/README.md#profiling-cost) keeps
+The [cost experiment](../../bench/calls/README.md#profiling-cost) keeps
 instrumentation opt-in. The preview has a single mutator. Closure and method tokens, worker contention and
 threshold-triggered enqueue are outside this measurement.
 
@@ -1395,12 +1395,12 @@ in a compiler job without changing any other job.
 
 | Current code | Keep | Replace |
 |---|---|---|
-| [Core](../compiler/front.lisp) | Ordered effects, source operation IDs and value contexts | Fixed home limit and implicit single-result assumptions |
-| [SSA builder](../compiler/optimize.lisp) | Explicit effects, recovery uses and join edges | Linear label scan with a phi per home at every label |
-| [Facts](../compiler/facts.lisp) | Checked interval arithmetic and widening | Facts indexed by mutable home and inferred from loop shape |
-| [Inliner](../compiler/x64.lisp) | Binding guard, exact argument order and ordinary miss | Callee opcode matching and supplied slot observations |
-| [Allocator](../compiler/regalloc.lisp) | Split locations, edge copies, cycle breaking and symbolic checking | Single register bank, block-local victim heuristic and permanent home slots |
-| [Selection](../compiler/x64.lisp) | Instruction encodings and versioned fixups | Loop recognition during emission and global tuning variables |
+| [Core](../../compiler/front.lisp) | Ordered effects, source operation IDs and value contexts | Fixed home limit and implicit single-result assumptions |
+| [SSA builder](../../compiler/optimize.lisp) | Explicit effects, recovery uses and join edges | Linear label scan with a phi per home at every label |
+| [Facts](../../compiler/facts.lisp) | Checked interval arithmetic and widening | Facts indexed by mutable home and inferred from loop shape |
+| [Inliner](../../compiler/x64.lisp) | Binding guard, exact argument order and ordinary miss | Callee opcode matching and supplied slot observations |
+| [Allocator](../../compiler/regalloc.lisp) | Split locations, edge copies, cycle breaking and symbolic checking | Single register bank, block-local victim heuristic and permanent home slots |
+| [Selection](../../compiler/x64.lisp) | Instruction encodings and versioned fixups | Loop recognition during emission and global tuning variables |
 
 ### Migration boundaries
 
@@ -1472,8 +1472,8 @@ transfer, including values dead on the successful path.
 
 ### Graph and inference
 
-The [CFG builder](../compiler/cfg.lisp) and [pruned SSA
-builder](../compiler/pruned.lisp) implement the first graph path for the
+The [CFG builder](../../compiler/cfg.lisp) and [pruned SSA
+builder](../../compiler/pruned.lisp) implement the first graph path for the
 current recoverable Core subset. Each block has one parameter per live
 incoming variable. Edges carry values in increasing variable order.
 A parameter needs a phi only at a live iterated dominance frontier.
@@ -1496,7 +1496,7 @@ and after-call snapshots reference live names. A packet token records
 the version of the stack whose depth accompanies the snapshot. Physical
 packet locations and nested inline frames belong to recovery lowering.
 
-[Native comparison tests](../tests/cfg.lisp) give each tagged name a
+[Native comparison tests](../../tests/cfg.lisp) give each tagged name a
 separate home and materialize edge copies with T1 templates. The test
 projection covers branches and arithmetic. It is independent of the
 preview T2 emitter. Forced T2 builds and verifies the graph for each
@@ -1506,7 +1506,7 @@ assignment so they can use the full Core call and control inventory.
 `--tier allocated` uses general T2 throughout. T1 startup omits these
 optimizer sources from the host script.
 
-[Loop normalization](../compiler/loops.lisp) runs for profile jobs and
+[Loop normalization](../../compiler/loops.lisp) runs for profile jobs and
 graph verification. A backedge has a target that dominates its source.
 Group latches by target and route outside entries through a dedicated
 preheader before placing phis. Recompute dominance after splitting.
@@ -1528,9 +1528,9 @@ exits bypass the latch as before. Rebuild SSA on a private Core copy
 with original operation IDs and reverse the branch edges when applying
 profile counts and range constraints. T1 keeps its original order.
 
-[Native tests](../tests/targets/rotation.rs) compare T1 and both T2
+[Native tests](../../tests/targets/rotation.rs) compare T1 and both T2
 layouts on x86-64 and AArch64 under moving GC. Rotation stays opt-in
-given the [mixed timing results](../bench/arithmetic/README.md#ssa-rotation).
+given the [mixed timing results](../../bench/arithmetic/README.md#ssa-rotation).
 The preview emitter still handles its own rotation and grouping.
 
 ### Four-way grouping in general T2
@@ -1682,7 +1682,7 @@ The search shares a budget of 16 predecessor visits. A missing witness,
 an exhausted budget, a backedge or an unsupported control edge retains
 the checks. OSR and inlined bodies skip this analysis.
 
-[Fixnum analysis](../compiler/ranges.lisp) carries inclusive intervals on
+[Fixnum analysis](../../compiler/ranges.lisp) carries inclusive intervals on
 SSA edge arguments. Missing edges are unreachable. Unknown arguments
 start at top. Successful EXIT-GE comparisons constrain both operands
 independently on each successor. Transfer edges retain their original
@@ -1867,7 +1867,7 @@ The profile report lists proven arithmetic sites under `:ARITHMETIC`
 with either a constant result or a safe fixnum operation. The native
 test projection consumes constant folds with an off switch.
 
-[Instruction selection](../compiler/select.lisp) runs before allocation
+[Instruction selection](../../compiler/select.lisp) runs before allocation
 in `--tier ssa`. Each block retains its SSA operands and source operations.
 Select a literal, proven arithmetic or a shared template. The
 x86-64 arithmetic result is tied to the first operand and clobbers flags.
@@ -1958,7 +1958,7 @@ qualify this pipeline.
 
 ## First SSA implementation
 
-[The bootstrap optimizer](../compiler/optimize.lisp) versions each tagged
+[The bootstrap optimizer](../../compiler/optimize.lisp) versions each tagged
 home and a separate effect chain. Joins link incoming edges after graph
 construction so backedges and forward branches use the same representation.
 A failing checked addition contributes the pre-write home and effect to the
@@ -1969,14 +1969,14 @@ home. This coalesces join inputs without moves and retains every home at
 recovery sites. It favors verifiability over register pressure. Live SSA
 definitions feed the same low-level templates as baseline. Only proven
 in-range integer additions of known constants fold. Test inputs and
-negative recovery cases are in [tests/ssa.lisp](../tests/ssa.lisp).
+negative recovery cases are in [tests/ssa.lisp](../../tests/ssa.lisp).
 Native tier transitions are separate from this construction test.
 
 ## Split register allocation
 
 ### General T2 live intervals
 
-[Live interval construction](../compiler/live.lisp) runs on selected
+[Live interval construction](../../compiler/live.lisp) runs on selected
 instructions for `--tier ssa` and graph verification. A tagged SSA
 definition owns a sequence of half-open segments in reverse postorder.
 Block boundaries remain explicit even when consecutive segments touch.
@@ -2025,7 +2025,7 @@ of the tagged assignment and checks the reaching SSA name on every read.
 
 ### General T2 tagged assignment
 
-[The global allocator](../compiler/assign.lisp) cuts live segments at
+[The global allocator](../../compiler/assign.lisp) cuts live segments at
 shared template boundaries. A template with a full clobber mask needs
 all live names in their canonical slots from its first input through
 result commit. A selected arithmetic input creates register demand.
@@ -2054,7 +2054,7 @@ position. Its latest end per slot suffices to decide availability.
 At equal starts, give incoming values first choice of their previous
 slots. The verifier still sorts all assigned intervals by physical
 location and start and checks for overlap independently. See the
-[assignment measurements](../bench/allocator/README.md#register-occupancy-and-spill-reuse).
+[assignment measurements](../../bench/allocator/README.md#register-occupancy-and-spill-reuse).
 
 A terminal RETURN of up to three values consumes allocated locations
 directly. Its parallel move may read the same value more than once.
@@ -2077,7 +2077,7 @@ names or recovery records. When an in-place guarded operation overflows,
 the cold path reverses it before restoring the pre-commit inputs. The resident
 x86-64 compiler enables this preference in the general linked T2 path.
 Other callers retain their own policy. See the [automatic loop
-measurements](../bench/arithmetic/README.md#automatic-loop-register-reuse).
+measurements](../../bench/arithmetic/README.md#automatic-loop-register-reuse).
 
 Color spills in a separate tagged pool.
 At each block entry, first give carried names their incoming slots
@@ -2161,7 +2161,7 @@ in the compiler. For an enabled exit it becomes a sequence of physical
 copies followed by a phase-specific relocation.
 The `--tier ssa` mode emits the fixed-home reference path.
 
-[Assigned x86-64 emission](../compiler/assigned-x64.lisp) runs under
+[Assigned x86-64 emission](../../compiler/assigned-x64.lisp) runs under
 `--tier allocated`. It uses the destination register for two-address
 arithmetic when the old right operand survives the initial move. Otherwise
 it computes in reserved RAX. R11 holds parallel-copy cycle temporaries,
@@ -2327,7 +2327,7 @@ when a poll is present or an ordinary call needs slots 32 through 63.
 Any higher slot forces dense initialization and scanning for the
 entire function. The packet return epilogue left after a DEFUN
 with explicit returns does not need a map. RESTORE reads the saved
-packet without a safepoint. See the [linked leaf measurements](../bench/arithmetic/README.md#linked-arithmetic-leaves).
+packet without a safepoint. See the [linked leaf measurements](../../bench/arithmetic/README.md#linked-arithmetic-leaves).
 
 ### Incoming arguments on Linux x86-64
 
@@ -2614,7 +2614,7 @@ Identical operands can be loaded before the branch. For different inputs
 the emitter keeps only layout checks and scratch-register contents valid
 on both edges. A miss or hardware trap restores the floating-point state
 and runs the original pure prefix. The integer-only case retains normal
-T2 selection. [Benchmark and controls](../bench/arithmetic/README.md).
+T2 selection. [Benchmark and controls](../../bench/arithmetic/README.md).
 
 The resident worker also samples the first ADD or SUB of a short body
 that only copies, adds, subtracts, multiplies or divides its arguments
@@ -2630,7 +2630,7 @@ restores MXCSR, records the failed double assumption at the sampled
 site, restores the T1 frame size and resumes before that first
 operation. The arguments are still in their original homes. No
 result has been boxed. Inlined calls, branches and longer suffixes
-retain their local fallback. See the [polygon coverage measurements](../bench/apps/polygon.md).
+retain their local fallback. See the [polygon coverage measurements](../../bench/apps/polygon.md).
 
 A counted DOTIMES loop with one argument accumulator, an invariant
 argument operand and a single arithmetic update uses the same 256-step
@@ -2737,7 +2737,7 @@ concurrent rendezvous or reclaim old versions.
 
 ### Preview register allocator
 
-[The split allocator](../compiler/regalloc.lisp) computes live-in sets to a
+[The split allocator](../../compiler/regalloc.lisp) computes live-in sets to a
 fixed point. Each instruction has input and result locations, a pre-commit
 recovery map, and separate normal and branch moves. A value can have
 register, stack and rematerialized fragments. A hole consumes no register.
@@ -2749,7 +2749,7 @@ Arbitrary core fixtures retain all recovery homes by default. The restricted
 source subset retains continuation inputs using liveness, without support
 for extra debugger-visible locals yet.
 
-The first [x86-64 selector](../compiler/x64.lisp) reserves RAX for results
+The first [x86-64 selector](../../compiler/x64.lisp) reserves RAX for results
 and R11 for cycle moves. Ordinary calls force live values into tagged homes
 before argument shuffle. Returning results enter the designated home before
 any use. Poll requests and failed speculation use cold blocks that restore
@@ -2799,7 +2799,7 @@ This pass skips OSR and grouped graphs. It does not reuse other memory
 reads, assume two calls return the same object, or extend a dead
 result through intervening blocks. An intervening call can preserve
 a proven fixnum expression if its inputs and result still reach
-the use. See the repeated sum in [the benchmarks](../bench/arithmetic/README.md).
+the use. See the repeated sum in [the benchmarks](../../bench/arithmetic/README.md).
 
 ### Dead results before register allocation
 
@@ -2886,11 +2886,11 @@ The existing low-bit arithmetic path still permits wrapping intermediates
 under a final nonnegative mask. Only that path may truncate a multiplier
 to the bits observed by the mask. Both paths prove a fixnum result on
 success. The assignment verifier checks uses of this fact. See the
-[image comparison](../bench/apps/frame-error.md) for measurements.
+[image comparison](../../bench/apps/frame-error.md) for measurements.
 
 ### Reusing successful arithmetic guards in assigned T2
 
-After instruction selection and entry guard placement, [live.lisp](../compiler/live.lisp)
+After instruction selection and entry guard placement, [live.lisp](../../compiler/live.lisp)
 computes which SSA values must be fixnums at each block entry. A
 successful guarded addition or subtraction establishes both input
 types and the result type. A generic operation can return a ratio, so
@@ -2920,14 +2920,14 @@ the result. An unseen predecessor is distinct from a reachable path
 with no facts. Exceptional entries and every T1 OSR import start with
 no fixnum assumptions. Only then set the bits for redundant tests.
 
-[The assignment verifier](../compiler/assign.lisp) treats each block's
+[The assignment verifier](../../compiler/assign.lisp) treats each block's
 input facts as a claim. It checks the entry guards, replays the checks
 still present, and requires every edge to supply every claimed fact.
 This also checks cyclic claims against the edges that enter the cycle.
 Keep the overflow branch and the original pre-operation recovery recipe
 even if both input tag tests disappear.
 
-The [native chain test](../runtime/tests/templates.rs) compares installed
+The [native chain test](../../runtime/tests/templates.rs) compares installed
 versions of two successive additions using identical profile feedback
 and placement. On Linux x86-64 the second addition went from 15 to 11
 decoded instructions when both tag tests were removed. The test forces
@@ -2936,7 +2936,7 @@ These counts include the recovery sequence and do not measure elapsed time.
 
 ### Speculative loop facts
 
-The [flow pass](../compiler/facts.lisp) propagates inclusive fixnum
+The [flow pass](../../compiler/facts.lisp) propagates inclusive fixnum
 intervals and minimum simple-vector lengths. In a loop, trace copies and
 phi inputs to suggest argument guards. Only a successful test establishes
 a fact. Entry checks run with canonical homes and failures resume before
@@ -2977,7 +2977,7 @@ a one-byte budget. Emit padding before binding the label and
 recording the resume PC. Passing a NIL layout disables padding per job.
 The register preview accepts the same plan as a measurement control.
 Its default remains unchanged during migration. The
-[placement experiments](../bench/calls/README.md#loop-header-alignment)
+[placement experiments](../../bench/calls/README.md#loop-header-alignment)
 compare both callers with both tiers of callee.
 
 ### Counted loop layout
@@ -3021,7 +3021,7 @@ When the tested induction home is incremented exactly once by one and
 the limit is invariant, compare the unsigned remaining distance after a
 signed exhaustion check. Enter the first copy for a full group and the
 last copy for one remainder iteration. Other steps retain each individual
-trip test. The [paired experiments](../bench/arithmetic/README.md)
+trip test. The [paired experiments](../../bench/arithmetic/README.md)
 separate loop layout, overflow recovery, placement and polling frequency.
 
 ### Remaining allocation work
@@ -3602,7 +3602,7 @@ original loop for other values or after a change of binding. The
 accumulator and index identify the completed prefix. The loop can
 include an adjustment, with separate rounding for each operation.
 A call outside the supported loop shape can stay in T2 as an ordinary
-call. See the [filter comparison](../bench/apps/response.md).
+call. See the [filter comparison](../../bench/apps/response.md).
 
 Other sites must still qualify from fresh observations. Mixed single
 counts remain available for the non-exiting numeric fast path.

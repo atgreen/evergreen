@@ -12,7 +12,7 @@ a closure when needed and forwards all results. Ordinary calls still pass
 through the wrapper after forcing. This measures a single-mutator prototype.
 It lacks production entry replacement, synchronized forcing, full failure
 handling and profiler integration. Deferred T1 emission can discover errors
-after load. See [the intended contract](../../../docs/fasl.md).
+after load. See [the intended contract](../../../docs/developer/fasl.md).
 
 ## Reproduce
 

@@ -17,7 +17,7 @@ Run early unit fixtures without external libraries. Then use Evergreen's pinned 
 
 ## 1. Metaobject protocol — eg2-9ts
 
-**Bootstrap status.** The [class table](../lisp/classes.lisp) creates
+**Bootstrap status.** The [class table](../../lisp/classes.lisp) creates
 identities before filling metaclass and direct superclass links. It
 covers an initial set of built-in classes and the metaclasses needed
 by UIOP. FIND-CLASS, CLASS-NAME, metaclass tests and SUBTYPEP on
@@ -36,14 +36,14 @@ are still open.
 
 ### Bootstrap generic functions
 
-[The cross-compiler](../compiler/bootstrap/generics.lisp) compiles each
+[The cross-compiler](../../compiler/bootstrap/generics.lisp) compiles each
 method in its defining source session. The final unit gets one ordinary
 native entry per generic function with a quoted method table. A later
 definition with the same qualifier and specializers replaces the earlier
 row, including across provider files. The table is immutable during
 execution. The entry and methods use the normal function linkage slots.
 
-[Target Lisp](../lisp/mop.lisp) orders applicable methods against actual
+[Target Lisp](../../lisp/mop.lisp) orders applicable methods against actual
 class precedence lists, comparing required arguments in the declared
 order. EQL matches take precedence over applicable class specializers.
 Around methods wrap the before, primary and after sequence. After
@@ -167,7 +167,7 @@ before any shaking, because real applications are built that way.
 
 ## 7. Fiber-aware I/O — eg2-6zj
 
-**Build.** Use nonblocking sockets and a readiness service: epoll on Linux, and on Windows the AFD driver's readiness polls completing through a completion port, as OpenJDK's `WEPollPoller` does. Readiness rather than overlapped transfers keeps Lisp buffers out of the kernel on both (docs/sockets.md). Use a bounded blocking service for DNS, ordinary files and other calls without a reliable asynchronous path. Start with reads, writes and timers, then accept/connect, subprocess pipes, deadlines and cancellation. Keep synchronous Lisp APIs. Only the waiting fiber parks.
+**Build.** Use nonblocking sockets and a readiness service: epoll on Linux, and on Windows the AFD driver's readiness polls completing through a completion port, as OpenJDK's `WEPollPoller` does. Readiness rather than overlapped transfers keeps Lisp buffers out of the kernel on both (docs/developer/sockets.md). Use a bounded blocking service for DNS, ordinary files and other calls without a reliable asynchronous path. Start with reads, writes and timers, then accept/connect, subprocess pipes, deadlines and cancellation. Keep synchronous Lisp APIs. Only the waiting fiber parks.
 
 **Race protocol.** Key each wait by resource generation, operation ID and fiber park generation. Attempt the operation, register interest and retry before parking to close the lost-wakeup window. Completion, timeout, cancellation and close compete for one terminal result. On Windows retain each poll's native block through actual completion even when cancellation wins. Deliver at most one wakeup and discard stale events after descriptor reuse. Keep offsets for partial writes. Use monotonic deadlines. Never hold a runtime lock through a blocking call or expose a movable object as a native buffer.
 

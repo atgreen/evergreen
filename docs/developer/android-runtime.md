@@ -5,7 +5,7 @@ the android-egl example on the android-34 x86_64 emulator.
 `make packages-android` builds `egcl-target-android` for arm64-v8a and
 x86_64, but the AArch64 library has not run on a device yet.
 
-Android apps built with [egcl-apk-asdf](../lib/egcl-apk/README.md) and
+Android apps built with [egcl-apk-asdf](../../lib/egcl-apk/README.md) and
 [Evergreen Compose](https://github.com/atgreen/evergreen-compose) run on
 the legacy runtime, `libegcl_android.so` from `egcl-target-android`
 0.0.11. That package requires `egcl = 0.0.11`, so it cannot be
@@ -110,7 +110,7 @@ export EGCL_APK_RUNTIME=$PWD/build/android-runtime
 install `/usr/libexec/egcl/android/` with no dependency on an `egcl`
 version, so they sit beside any EGCL release and `egcl-target-aarch64-android`.
 
-Then follow [egcl-apk-asdf](../lib/egcl-apk/README.md) with
+Then follow [egcl-apk-asdf](../../lib/egcl-apk/README.md) with
 `:apk-hosts ("x86_64-linux-android")` and `:apk-runtime-version "0.3.0"`.
 On the emulator the `android-egl` example draws its raymarched scene,
 receives touches, survives Home and return, and starts a second session

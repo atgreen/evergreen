@@ -244,14 +244,14 @@ For a private jump the execution register still names the fiber, FP the stable f
 
 Run `cargo test --offline` with SBCL and Rust installed. The runtime build
 generates Rust, Common Lisp and assembler definitions from
-[the schema](../abi/schema.sexp). To generate separately, run
+[the schema](../../abi/schema.sexp). To generate separately, run
 `mkdir -p build && sbcl --script abi/generate.lisp build`. Register numbers
 are instruction encoding indices. Status 255 denotes carry in place of a
 status register. The root mask covers general registers with poll spill homes.
 The initial execution prefix contains scratch base, capacity in words and
 a pending transfer pointer. Scratch contents are never implicit roots.
 
-The [metadata verifier](../runtime/src/verify.rs) checks frame extents and
+The [metadata verifier](../../runtime/src/verify.rs) checks frame extents and
 a live-location directory against independently supplied safepoint PCs.
 An incoming word count must be justified by a dominating arity check.
 The verifier trusts the producer's provenance and instruction boundaries.
@@ -554,8 +554,8 @@ A body that consumes an environment begins with `:environment dst`,
 where the first nonargument home follows any tagged argument count.
 Both emitters spill the environment there before the first possible
 poll and before a rest helper can destroy the callable register.
-[Mixed-tier probes](../tests/closures.lisp) exercise fixed and rest
-entries with [moving roots and rebinding](../tests/targets/closures.rs).
+[Mixed-tier probes](../../tests/closures.lisp) exercise fixed and rest
+entries with [moving roots and rebinding](../../tests/targets/closures.rs).
 
 Primitive version 15 adds a two-word cons write to the noncollecting
 slot-store helper. Core `:cell-store cell value` passes a tagged cons
@@ -1009,7 +1009,7 @@ without invalidating previously captured function objects.
 ## Native dynamic control checkpoint
 
 Linux x86-64 baseline code implements CATCH, THROW and UNWIND-PROTECT
-through a per-execution [control chain](../runtime/src/code/control.rs).
+through a per-execution [control chain](../../runtime/src/code/control.rs).
 A record captures owner FP, packet depth and a local landing number.
 On transfer the frame calls a noncollecting helper to drain only its own
 records. The helper returns a landing number to a local branch table or
@@ -1026,7 +1026,7 @@ Unmatched throws currently reach the bootstrap adapter as error token 5.
 The condition library will supply CONTROL-ERROR dispatch. The EQL subset
 handles identical tagged words and numerically equal canonical ratios.
 Run `tests/bootstrap/run.sh` and `cargo test --offline --test templates`
-for the [shared source](../tests/bootstrap/control.lisp).
+for the [shared source](../../tests/bootstrap/control.lisp).
 
 BLOCK and TAGBODY use opaque, process-unique immediate tokens in hidden
 tagged homes. Lookup requires a matching live record in this execution.

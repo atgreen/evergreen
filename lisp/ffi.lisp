@@ -2,7 +2,7 @@
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 ;;; EGCL-FFI, the foreign interface Evergreen c0926876 lib/boot.lisp
-;;; provides and the pinned CFFI backend uses (docs/ffi.md). Lisp
+;;; provides and the pinned CFFI backend uses (docs/developer/ffi.md). Lisp
 ;;; marshals every value to raw bits here; EGCL-PRIM:FOREIGN-OPERATION
 ;;; moves bits between Lisp integers, C memory and C registers. Its
 ;;; operation codes are documented in runtime/src/code/ffi.rs.

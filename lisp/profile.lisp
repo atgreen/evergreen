@@ -5,7 +5,7 @@
 ;;;; threads for their Lisp call stacks at a fixed interval. The runtime
 ;;;; records them without allocating, interned by definition, so a profile
 ;;;; keeps no code alive (runtime/src/code/sampler.rs, reached through
-;;;; EGCL-PRIM:FOREIGN-OPERATION 23). See docs/runtime-tools.md.
+;;;; EGCL-PRIM:FOREIGN-OPERATION 23). See docs/user/runtime-tools.md.
 (defpackage #:egcl-profile
   (:use #:cl)
   (:export #:start-profiling #:stop-profiling #:profiling-p #:with-profiling #:*profile*

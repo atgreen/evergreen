@@ -32,7 +32,7 @@ SLOT-VALUE writes and generated writers use the normal vector barrier.
 Known condition names use an ancestry lookup. Other handler types use
 the normal TYPEP transform at the binding site, including DEFTYPE
 aliases and compound tests. The dispatcher hides the current cluster
-before it runs a predicate or handler. The [condition regression](../tests/preview/conditions.lisp)
+before it runs a predicate or handler. The [condition regression](../../tests/preview/conditions.lisp)
 signals a warning from inside SATISFIES and checks that only the outer
 cluster sees it. Handler expressions run once when establishing the
 binding, even when the predicate runs repeatedly.
@@ -45,14 +45,14 @@ SLOT-UNBOUND generic function with the class, object and slot name.
 The standard primary method signals UNBOUND-SLOT, a CELL-ERROR carrying
 the original instance and name. A specialized method can return a value
 without binding the slot. Only its primary value reaches the reader.
-The [slot regression](../tests/preview/condition-inheritance.lisp) covers
-both storage paths. The [saved REPL test](../tests/asdf/repl.py) checks
+The [slot regression](../../tests/preview/condition-inheritance.lisp) covers
+both storage paths. The [saved REPL test](../../tests/asdf/repl.py) checks
 class identity after loading a source-free FASL. Updating parent links
 on a changed condition definition remains open in eg2-j4d7.
 
 The x86-64 CAR and CDR failure paths signal TYPE-ERROR with the
 offending object and LIST as its expected type when the condition
-library is linked. The [list failure test](../tests/preview/conditions.lisp)
+library is linked. The [list failure test](../../tests/preview/conditions.lisp)
 checks that a handler sees the original object before UNWIND-PROTECT
 cleanup and that the receiving clause sees the cleanup's effects.
 
@@ -63,7 +63,7 @@ including narrower child constraints when using a parent's writer.
 A read-only override accepts no replacement value and reports NIL as
 the expected type. The cold path reloads the original argument from
 its stack home because a range check can subtract the lower bound.
-The [structure tests](../tests/asdf/structures.py) exercise both
+The [structure tests](../../tests/asdf/structures.py) exercise both
 direct FASL installation and re-emission after layout relocation.
 
 CHAR-CODE requires CHARACTER. CODE-CHAR requires an integer from zero
@@ -166,7 +166,7 @@ keyed by both the link and the count.
 
 ## Restart support in the compiler preview
 
-The [restart regression](../tests/preview/restarts.lisp) runs in T1 and
+The [restart regression](../../tests/preview/restarts.lisp) runs in T1 and
 allocated T2. RESTART-BIND pushes a dynamically bound list of objects.
 Each object holds a name, action, test, report and interactive function.
 WITH-CONDITION-RESTARTS adds associations in a separate dynamic scope.
@@ -186,7 +186,7 @@ NIL during the call so an error in the hook reaches the batch debugger
 without recursively invoking the same hook. Active restarts remain
 available until the hook transfers control or returns. On return the
 batch debugger reports the original condition. BREAK suppresses the
-hook. The [core test](../tests/selfhost/core.py) resumes CERROR through
+hook. The [core test](../../tests/selfhost/core.py) resumes CERROR through
 CONTINUE in a fresh process and checks that the hook binding unwinds.
 
 CHECK-TYPE binds the arguments of a simple accessor place once. On

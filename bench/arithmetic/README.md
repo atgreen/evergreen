@@ -508,7 +508,7 @@ Run `python3 bench/adaptive.py build/auto.csv --blocks 1` on Linux
 x86-64. [Pilot CSV](adaptive-pilot-x64.csv) uses one randomized block
 on CPU 0, Intel Core Ultra 7 255H, SBCL 2.6.10 and a release build.
 Each offset pairs separate processes. One block has no useful confidence
-interval and cannot pass the [removal gate](../../docs/validation.md#preview-t2-retirement).
+interval and cannot pass the [removal gate](../../docs/developer/validation.md#preview-t2-retirement).
 
 | Kernel | Variant | Wall ns/element across offsets | Instructions/element |
 |---|---|---:|---:|
@@ -622,7 +622,7 @@ per-element ratios within each placement using the early experiment's
 on either CPU or wall time keeps the preview. For AUTO versus default
 SBCL the upper wall bound must be strictly below 1. SPEED and TYPED
 provide context. A nonzero exit can indicate a valid run that missed
-the timing thresholds. The [other retirement checks](../../docs/validation.md#preview-t2-retirement)
+the timing thresholds. The [other retirement checks](../../docs/developer/validation.md#preview-t2-retirement)
 still apply.
 
 Startup includes compilation, installation, any T1 training and full
@@ -1884,7 +1884,7 @@ With perf record -e cpu_core/cycles/u -c 400009 on CPU 3 over startup,
 promotion and 90M short calls, symbol_link, symbol_cell and five packet
 functions (save_rest, pop_value, reserve_packet, restore, prepare)
 accounted for 53.5% of samples before and 0.16% after linking the
-caller directly through the [shared slot](../../docs/abi.md#named-linkage).
+caller directly through the [shared slot](../../docs/developer/abi.md#named-linkage).
 These sample shares include warmup. They are not exact cycle counts.
 
 Use the preceding automatic promotion protocol on x86-64 Linux. Run

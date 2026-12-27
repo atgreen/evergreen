@@ -263,7 +263,7 @@ A fiber stays mounted on its carrier during such a call, as Loom pins a
 virtual thread in native code. Sockets, name lookups, pipes to child
 processes and `PROCESS-WAIT` are the exception on Linux: a fiber parks
 on the I/O poller or the blocking pool and its carrier runs other fibers
-(see [Fibers](sockets.md#fibers) in the sockets guide). Reading a line
+(see [Fibers](../user/sockets.md#fibers) in the sockets guide). Reading a line
 of stdin and foreign calls still keep the carrier.
 
 ### Waiting
@@ -457,14 +457,14 @@ Use 512-byte cards indexed by destination slot, with an object-start index for p
 
 ## Native collector checkpoint
 
-On Linux x86-64 the single-mutator [collector](../runtime/src/heap.rs)
+On Linux x86-64 the single-mutator [collector](../../runtime/src/heap.rs)
 handles headerless conses and generated strings. The bootstrap host can supply writable external
 roots to `Window::invoke_with_gc`. This forces a minor at every explicit
 poll and enables the allocation slow path. Passing an empty root slice
 tests stack and packet roots without host assistance. The noncollecting entry
 continues to report storage exhaustion at the end of its allocation span.
 
-The [walker](../runtime/src/walk.rs) validates the active poll PC, suspended
+The [walker](../../runtime/src/walk.rs) validates the active poll PC, suspended
 return PCs and the fixed frame chain before copying tagged homes into a
 temporary root buffer. It writes relocated roots back before native code
 resumes. Cons field references load the tagged owner and checked byte offset
@@ -474,7 +474,7 @@ sweeps unreachable old cycles. If every cell survives a minor, a second
 evacuation makes room by promotion. A failed promotion still publishes
 every root already moved by the first pass.
 
-The [packet stack](../runtime/src/code/packets.rs) belongs to the single
+The [packet stack](../../runtime/src/code/packets.rs) belongs to the single
 execution in the bootstrap window. The baseline supports explicit VALUES
 and MULTIPLE-VALUE-PROG1 of a named call in function return position.
 Reserve a header before calling, attach the result in a noncollecting
@@ -482,7 +482,7 @@ leaf and swap tail buffers in constant time. The collector traces only
 the exact count in each suspended packet. Ordinary scratch is invisible
 to GC. The host can request all results through `Window::invoke_values`.
 
-[Strings, simple vectors and instances](../runtime/src/heap/objects.rs) share individual
+[Strings, simple vectors and instances](../../runtime/src/heap/objects.rs) share individual
 aligned allocations indexed by tagged address. They move on first survival,
 promote on second survival and transfer identity hashes on each move. A
 major collection sweeps unreachable old objects. Strings have no outgoing
@@ -555,7 +555,7 @@ can die before the next nursery fill. Subsequent promotion budgets
 equal live old payload bytes at the last sweep, clamped to 32–128 MiB.
 These thresholds control scheduling only. Explicit full collections
 and the capacity check before evacuation take precedence. The
-[measurements](../bench/fasl/gc.md) include peak memory and pauses.
+[measurements](../../bench/fasl/gc.md) include peak memory and pauses.
 
 Run `cargo test --offline --test heap --test templates --test preview`.
 This covers the single-mutator collector. Other layouts, general SSA packet recovery,
@@ -567,7 +567,7 @@ need integration. Bootstrap symbol and callable objects remain pinned.
 Linux x86-64 baseline code accepts local SPECIAL declarations on required
 parameters, LET, LET* and free references. Within one bootstrap session
 the symbol pool supplies indexes. Each window owns atomic global cells.
-Each invocation owns an empty [binding table](../runtime/src/code/specials.rs)
+Each invocation owns an empty [binding table](../../runtime/src/code/specials.rs)
 and a control chain. The execution prefix points to the chain. Generated
 code currently calls noncollecting helpers for reads, writes and binding
 changes. Direct unbound reads propagate bootstrap error token 7.
@@ -614,7 +614,7 @@ present leaf slots, saved values and global cells at a stop. The global
 scan relies on exclusive single-mutator access. Cross-session symbol
 linkage and scheduler ownership are still pending.
 
-The [shared binding fixtures](../tests/bootstrap/bindings.lisp) exercise
+The [shared binding fixtures](../../tests/bootstrap/bindings.lisp) exercise
 parallel and sequential initialization, nested cleanup, assignment and
 restoration after THROW, GO and RETURN-FROM. The native test also forces
 collection with separate conses reachable only through the active binding,

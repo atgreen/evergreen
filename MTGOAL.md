@@ -32,8 +32,8 @@ public implementation identity. Preserve existing Beads identifiers.
 
 STARTING POINT
 
-Read AGENTS.md, GOAL.md, docs/concurrency.md, docs/concurrent-gc.md,
-docs/extensions.md section 3 (atomics), runtime/src/code/team.rs,
+Read AGENTS.md, GOAL.md, docs/developer/concurrency.md, docs/developer/concurrent-gc.md,
+docs/developer/extensions.md section 3 (atomics), runtime/src/code/team.rs,
 runtime/src/code/threads.rs, lisp/packages.lisp (threads, mutexes,
 condition variables), lisp/fibers.lisp and tests/threads before making
 major decisions.
@@ -80,7 +80,7 @@ Consult the OpenJDK sources (github.com/openjdk/jdk) for each design
 below. Read the actual implementation, not only the descriptions. Do
 not copy code. Adapt the designs to EGCL's representation, precise
 maps, T1/T2 recovery points and Lisp semantics. Record each adopted
-design and every deliberate departure in docs/concurrency.md.
+design and every deliberate departure in docs/developer/concurrency.md.
 
 - Thread registry and safe lists:
   src/hotspot/share/runtime/threads.cpp and threadSMR.cpp.
@@ -210,7 +210,7 @@ ARCHITECTURAL REQUIREMENTS
    thread and unmounts at a yield, sleep, park or blocking I/O. A
    fiber that holds a monitor or is inside native code is pinned. Run
    carriers from a shared work-stealing scheduler instead of fixed
-   per-group threads. Support migration as docs/concurrency.md
+   per-group threads. Support migration as docs/developer/concurrency.md
    describes (eg2-2ec.14, eg2-6zj).
 
 8. Memory model
@@ -220,7 +220,7 @@ ARCHITECTURAL REQUIREMENTS
    atomic and never torn. Initialized objects are safely published.
    Special variables, symbol values and function cells follow defined
    rules. Locks and atomics provide happens-before. Document the model
-   in docs/concurrency.md.
+   in docs/developer/concurrency.md.
 
    Emit the required barriers on weakly ordered targets: a store-store
    barrier before publishing a new object on arm64 and ppc64le, and
@@ -324,7 +324,7 @@ PERFORMANCE OBJECTIVES
 
 Compare scaling with SBCL threads, and where meaningful with
 equivalent Java programs on HotSpot, on matched workloads. Follow
-docs/validation.md for statistical methodology.
+docs/developer/validation.md for statistical methodology.
 
 Do not accept speedups caused by lost work, weaker synchronization,
 skipped collections or eliminated checks.
@@ -393,7 +393,7 @@ The goal is complete when EGCL:
   CI, with no known data races.
 - Meets the scaling and single-thread performance objectives, with
   reproducible evidence.
-- Has accurate documentation in docs/concurrency.md.
+- Has accurate documentation in docs/developer/concurrency.md.
 
 Report unmet criteria honestly. Continue until they are resolved or a
 concrete external blocker prevents progress.

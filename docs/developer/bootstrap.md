@@ -45,7 +45,7 @@ across iterations. An implicit NIL block receives RETURN values. The
 native expansion uses the existing polled WHILE header. The host helper
 uses SBCL only for the generated WHILE loop.
 
-[Compound LOOP](../compiler/bootstrap/loop.lisp) adapts Evergreen's
+[Compound LOOP](../../compiler/bootstrap/loop.lisp) adapts Evergreen's
 `lib/loop.lisp` at 8c07e90a. It stages parallel FOR assignments, keeps
 separate FOR groups sequential and emits a lexical LOOP-FINISH exit.
 Generated TAGBODY labels have mapped polls. The adapter preserves source
@@ -59,14 +59,14 @@ execute every library call in its expansion.
 
 ### Package lookup in the linked preview
 
-The [bootstrap facade](../compiler/bootstrap/packages.lisp) maps package
+The [bootstrap facade](../../compiler/bootstrap/packages.lisp) maps package
 queries to the current target world. It tracks target keywords separately
 because the host keyword package also contains names from SBCL and the
 cross-compiler. The link step sorts canonical names, nicknames, use lists
 and local symbol entries before encoding the package graph as literals.
 It takes this snapshot before reading the private runtime libraries.
 
-[Target Lisp](../lisp/packages.lisp) builds the lookup tables for a unit
+[Target Lisp](../../lisp/packages.lisp) builds the lookup tables for a unit
 that references package operations or `*PACKAGE*`. The entry binds the
 registry and the source package around the call. Aliases share a package
 object. Direct symbol entries carry a separate status, so an external
@@ -220,9 +220,9 @@ the worlds, and reads the macro corpus one top-level form at a time. The
 test driver currently processes the package declarations. The separate host
 compile/load control still uses SBCL's macro definitions.
 
-The [bootstrap reader](../compiler/bootstrap/reader.lisp) supports the
+The [bootstrap reader](../../compiler/bootstrap/reader.lisp) supports the
 seed source subset, including decimal integers, strings, character literals,
-quoting, physical `#P` pathname literals, feature expressions and graph labels. The [literal bridge](../compiler/bootstrap/literals.lisp)
+quoting, physical `#P` pathname literals, feature expressions and graph labels. The [literal bridge](../../compiler/bootstrap/literals.lisp)
 uses SBCL-specific raw float conversions at the host boundary. Unsupported
 literal objects are rejected. The reader has no default read-time evaluator.
 
@@ -237,7 +237,7 @@ This covers reader literals in the single-mutator bootstrap. Arbitrary
 constructed pathname constants need a component-preserving load form.
 
 The target `READ-FROM-STRING` shares tokenization and graph resolution
-with the compiler. Its [adapter](../lisp/reader.lisp) resolves names in
+with the compiler. Its [adapter](../../lisp/reader.lisp) resolves names in
 the running program's packages. The readtable currently stores case mode
 only. User-defined dispatch characters and arbitrary read-time evaluation
 are outside this subset. `WITH-STANDARD-IO-SYNTAX` binds printer controls,
@@ -247,7 +247,7 @@ Run `tests/selfhost/readtable.sh` against an existing cold image for a
 focused comparison with SBCL at macro expansion and execution. Run
 `tests/asdf/run.sh syntax` to exercise UIOP through its output helpers.
 
-[The expansion driver](../compiler/bootstrap/expand.lisp) compiles host
+[The expansion driver](../../compiler/bootstrap/expand.lisp) compiles host
 expander functions in a per-session helper environment. It keeps ordered
 load forms separate from the compile-time tables. The expansion test reads
 the corpus through DEFTYPE and separately exercises its HOW-MANY compiler
@@ -272,15 +272,15 @@ linked preview carries load-time special declarations across providers
 and starts a fresh compile-time value table for each file. After creating
 the package registry, invoke the functions in source order with their
 source package bound. DEFVAR checks the target binding before evaluating
-the initializer. DEFPARAMETER always assigns. The [provider](../tests/preview/initializers.lisp)
-and [consumer](../tests/preview/initialize.lisp) exercise both phases,
+the initializer. DEFPARAMETER always assigns. The [provider](../../tests/preview/initializers.lisp)
+and [consumer](../../tests/preview/initialize.lisp) exercise both phases,
 including a later macro redefinition and dynamic rebinding.
 
 This batch executes the initializer sequence before its single entry
 invocation, after linking the function definitions. A persistent loader
 must interleave definition publication with the other load actions.
 
-[Generalized references](../compiler/bootstrap/places.lisp) use the
+[Generalized references](../../compiler/bootstrap/places.lisp) use the
 session's SETF expanders and the caller's lexical environment. Resolve
 symbol macros and accessor macros until an explicit writer is found.
 GET-SETF-EXPANSION returns temporaries, initializer forms, store variables,
@@ -289,13 +289,13 @@ VALUES places supply one value per component and bind additional store
 variables to NIL. PUSH evaluates its item before the place. POP reads
 the list once and returns its original first element.
 
-The [place probe](../tests/preview/places.lisp) compares compile-time
+The [place probe](../../tests/preview/places.lisp) compares compile-time
 and native writes through DEFSETF, DEFINE-SETF-EXPANDER and compound
 function names. The preview installs these expanders in its source
 session and records load actions. Persistent expander publication and
 runtime environment queries still require the self-hosted loader.
 
-[The first seed library](../lisp/seed.lisp) defines WHEN and UNLESS.
+[The first seed library](../../lisp/seed.lisp) defines WHEN and UNLESS.
 Only the library driver may install these target COMMON-LISP macros.
 SBCL compiles the helper lambdas in its private environment. The native
 front end independently lowers the same sources, including &BODY tails.
@@ -317,7 +317,7 @@ function binding. The runtime checks the indices before invocation.
 
 ### Native literal graphs
 
-The [Lisp front end](../compiler/front.lisp) assigns a root index by EQ
+The [Lisp front end](../../compiler/front.lisp) assigns a root index by EQ
 to each directly loaded cons, simple vector or simple bit vector.
 Provider files share that pool. After the
 last input form, the encoder starts with all those roots and appends
@@ -349,20 +349,20 @@ root slot after the symbol and string tables. The collector rewrites
 that prefix at mapped polls. Interior conses and vectors are traced through their
 parents. The native fixture checks two moves and a later stationary
 collection with an alias and a cycle. The signed fixnum endpoints,
-Unicode leaves and EQ behavior run in [both tiers](../tests/preview/literals.lisp).
+Unicode leaves and EQ behavior run in [both tiers](../../tests/preview/literals.lisp).
 
 ### Target environment checks
 
-[Lexical overlays](../compiler/bootstrap/environment.lisp) carry local
+[Lexical overlays](../../compiler/bootstrap/environment.lisp) carry local
 macros, symbol macros, binding facts and per-call inline policy into the
-shared front end. The [EGCL-CLTL2 bridge](../compiler/bootstrap/cltl2.lisp)
+shared front end. The [EGCL-CLTL2 bridge](../../compiler/bootstrap/cltl2.lisp)
 exposes the seven compile-time operations above to hosted expanders.
 A macro receives a temporary view. Queries reject a view from a different
 world or one retained past the expansion. The returned policy and binding
 alists can be inspected without mutating the enclosing scope.
 
 `tests/bootstrap/run.sh` checks augmentation, user declarations,
-PARSE-MACRO, ENCLOSE and shadowing. The [native example](../tests/preview/information.lisp)
+PARSE-MACRO, ENCLOSE and shadowing. The [native example](../../tests/preview/information.lisp)
 also exercises type and policy queries inside compiler macros. For the
 optional consumer check, use the sibling introspect-environment checkout
 (tested at 69a50ac84b4c23447521dfab008cc20e4bfbee82).
@@ -382,12 +382,12 @@ loading and host-independent ENCLOSE remain outside this evidence.
 The hosted TYPEP compiler macro accepts two arguments with a quoted or
 DEFCONSTANT type. It handles FIXNUM, closed or exclusive integer bounds
 within the target fixnum range, and fixed SIGNED-BYTE and UNSIGNED-BYTE
-widths that fit the tag. The [expansion checks](../tests/bootstrap/expand.lisp)
+widths that fit the tag. The [expansion checks](../../tests/bootstrap/expand.lisp)
 exercise shadowing, NOTINLINE and declines. A decline leaves the original
 form intact. The preview still diagnoses an unknown callee when a call
 needs generic TYPEP, including dynamic types and class names.
 
-The [compound predicate generator](../compiler/bootstrap/environment.lisp)
+The [compound predicate generator](../../compiler/bootstrap/environment.lisp)
 handles AND, OR, NOT, MEMBER, EQL, KEYWORD, SATISFIES and SIMPLE-VECTOR
 with a constant length or wildcard. Nested unsupported types decline the
 whole compiler macro. Bind the input once even for empty unions and
@@ -399,7 +399,7 @@ actual package falls through to the PACKAGE clause.
 The cross-host TYPEP and ETYPECASE expanders share these tests. Resolve
 user SATISFIES predicates in the session helper table on the host and
 through the global symbol designator in native code. Only the supported
-target categories have a host mapping. The [compound test](../tests/preview/compound-types.lisp)
+target categories have a host mapping. The [compound test](../../tests/preview/compound-types.lisp)
 runs the same predicate calls at macro expansion and at run time.
 
 Direct predicates and constant TYPEP share a tag test in the core.
@@ -411,9 +411,9 @@ The shared core evaluates the object once. Integer tests carry inclusive bounds.
 Both x86-64 emitters reject non-fixnum tags before comparing the unsigned
 distance from the lower bound with the width of the interval. This works
 even when the interval straddles zero and the width exceeds a signed word
-after tagging. The [counter test](../tests/bootstrap/transforms.lisp)
+after tagging. The [counter test](../../tests/bootstrap/transforms.lisp)
 checks that one source site expands once across all three modes. The
-[native tests](../tests/preview/typep.lisp) exercise the same operation
+[native tests](../../tests/preview/typep.lisp) exercise the same operation
 in a loop, at both target limits and on a non-integral ratio.
 
 ### FORMAT plans in the preview
@@ -424,7 +424,7 @@ to an ordinary call with a quoted operation list. The unit's traced
 literal graph preserves the plan, including offsets to matching ends.
 This also works in cold units, resident helpers and native FASLs.
 
-[The Lisp library](../lisp/format.lisp) parses dynamic controls and
+[The Lisp library](../../lisp/format.lisp) parses dynamic controls and
 calls the same renderer. NOTINLINE and controls the macro declines
 follow this path. The dynamic parser also handles ~&, integer ~X
 and ~nR with bases 2 through 36, ~@{...~}, ~( ... ~) and the flat
@@ -439,7 +439,7 @@ a fresh string. The runtime provides symbol spellings, diagnostic I/O
 and trace counters. Numeric conversion, escaping, cycle detection,
 iteration, case conversion and fresh-line decisions run in Lisp.
 
-For a string stream destination, [the Lisp library](../lisp/streams.lisp) keeps
+For a string stream destination, [the Lisp library](../../lisp/streams.lisp) keeps
 that string in a traced list of chunks and returns NIL. WRITE-STRING
 copies the specified slice to isolate subsequent caller mutations.
 GET-OUTPUT-STREAM-STRING copies chunks from the end into a single
@@ -451,7 +451,7 @@ The adjustable vector wrapper traces the backing string. CHAR indexes
 the full capacity, while LENGTH, printing and sequence conversion see
 the active prefix. SCHAR still requires a simple string.
 
-[Explicit string input streams](../lisp/input.lisp) retain a traced
+[Explicit string input streams](../../lisp/input.lisp) retain a traced
 source string and character indices. FILE-POSITION is relative to the
 start of the selected range. WITH-INPUT-FROM-STRING updates its INDEX
 place with the absolute position on normal return. READ-LINE reports
@@ -491,17 +491,17 @@ Function controls run with the destination stream and the remaining
 arguments. With --trace an unsupported dynamic control is printed on
 failure.
 
-[The loop fixture](../tests/preview/format.lisp) exercises nested plans,
+[The loop fixture](../../tests/preview/format.lisp) exercises nested plans,
 Unicode text, arguments with side effects and runtime controls. The
 preview tests check runtime parse counts across compiler modes.
-[Native failure cases](../tests/selfhost/format-errors.py) exercise
+[Native failure cases](../../tests/selfhost/format-errors.py) exercise
 invalid delimiters, radix bounds and circular inputs.
 
 ## Running the compiler sources on EGCL
 
-Run [tests/selfhost/run.sh](../tests/selfhost/run.sh) on Linux x86-64.
+Run [tests/selfhost/run.sh](../../tests/selfhost/run.sh) on Linux x86-64.
 It combines the generated ABI declarations and the complete, unchanged
-[Core module](../compiler/core.lisp) with a probe. SBCL generates sorted
+[Core module](../../compiler/core.lisp) with a probe. SBCL generates sorted
 operand inputs from the contract roles. EGCL constructs its own contract
 table at load time. T1 and allocated T2 each decode and re-encode every
 operation and compare their results with SBCL. Extra cases cover packet
@@ -516,7 +516,7 @@ probe also runs %PARSE-INTEGER during hosted expansion. Its host-only
 %PRODUCT adapter calls CL:*, while target compilation uses the native
 multiplication primitive.
 
-The [emitter probe](../tests/selfhost/emitter.lisp) runs the unchanged
+The [emitter probe](../../tests/selfhost/emitter.lisp) runs the unchanged
 prefix of compiler/template.lisp through EMIT-PROFILE-STUBS. It grows
 the octet buffer, writes positive and negative fields, and emits two
 sites sharing a sampling stub. Compare every byte and fixup against the
@@ -524,9 +524,9 @@ host, resolving uninterned labels to offsets. These bytes have pending
 relocations. The probe does not install or execute the resulting stub.
 
 Run `cargo test --release --test selfhost` for the complete emitter.
-The [installation test](../runtime/tests/selfhost.rs) combines the
+The [installation test](../../runtime/tests/selfhost.rs) combines the
 generated ABI, Core and all of compiler/template.lisp with an
-[increment function expressed in Core](../tests/selfhost/native.lisp).
+[increment function expressed in Core](../../tests/selfhost/native.lisp).
 T1 and allocated T2 each run EMIT-BASELINE. The test compares every
 object byte with the same emitter running on SBCL, then verifies,
 installs and calls each EGCL-produced object in a fresh runtime window.
@@ -536,7 +536,7 @@ The bootstrap compiler still runs on SBCL. The probe supplies Core
 directly and covers small fixnum immediates. Full-width tagged
 immediates still need arithmetic beyond the fixnum range.
 
-The [destructuring probe](../tests/selfhost/destructure.lisp) exercises
+The [destructuring probe](../../tests/selfhost/destructure.lisp) exercises
 the binding patterns used to unpack compiler operands. The target
 expander emits LET* bindings for successive list tails. A generated
 keyword function uses the ordinary native argument scanner, then the
@@ -544,16 +544,16 @@ caller evaluates defaults in binding order. The expression supplying
 the list runs once. The bootstrap host uses its own DESTRUCTURING-BIND
 when compiling helper bodies.
 
-The [input probe](../tests/selfhost/input.lisp) compiles the unchanged
+The [input probe](../../tests/selfhost/input.lisp) compiles the unchanged
 reader through CHARACTER-TOKEN. It checks comment skipping, lookahead,
 dynamic *READ-EVAL* bindings, named characters and suppressed tokens.
-Both macro helpers and native code use the same [case functions](../lisp/case.lisp).
+Both macro helpers and native code use the same [case functions](../../lisp/case.lisp).
 The two tables index the same 1,498 reciprocal Unicode 18.0.0 pairs
 by lowercase and uppercase code point respectively. CHAR-DOWNCASE
 and CHAR-UPCASE use a direct ASCII path and the same binary search
 for non-ASCII characters. Characters outside these pairs are unchanged. Rebuild it with `sbcl --script abi/case-table.lisp
 /path/to/UnicodeData.txt` from the repository root. No Unicode database
-is required at runtime. The [integer probe](../tests/selfhost/integer.lisp) runs TOKEN
+is required at runtime. The [integer probe](../../tests/selfhost/integer.lisp) runs TOKEN
 with the actual world constructor, package lookup and symbol interning.
 It checks signed fixnums, escaped tokens, radix integers and qualified
 names. Integer overflow still needs bignum promotion.
@@ -570,7 +570,7 @@ preserves negative zero and includes a format marker when needed.
 Resident FASLs preserve the bits even inside quoted aggregates. The
 cold native pool still has a narrower graph vocabulary.
 
-The [reader probe](../tests/selfhost/reader.lisp) runs the complete
+The [reader probe](../../tests/selfhost/reader.lisp) runs the complete
 READ-TARGET implementation in both native tiers. It builds a small
 package world using %WORLD and the regular package operations, then
 reads lists, vectors, feature expressions, backquote and shared and
@@ -585,7 +585,7 @@ installed. MAKE-WORLD supplies LITERAL-GRAPH for that check. The probe
 uses instrumented callbacks to test ordering and rejection. Compiling
 the full graph encoder in the target remains separate.
 
-The [literal pool probe](../tests/selfhost/words.lisp) runs the front
+The [literal pool probe](../../tests/selfhost/words.lisp) runs the front
 end's ENCODE-LITERAL-GRAPH on a cycle with a shared cons and both fixnum
 limits. Each serialized 64-bit word travels as low and high unsigned
 32-bit fixnums. The output stream still counts 64-bit words. This
@@ -597,11 +597,11 @@ in bootstrap/literals.lisp isolates the SB-KERNEL float codecs. The
 target uses native bit casts. Binary32 fits in a fixnum. Binary64 uses
 two unsigned 32-bit fixnums, low word first, so the literal graph can
 preserve every payload without bignum arithmetic. Metadata still writes
-eight little-endian bytes. The [binary64 probe](../tests/selfhost/binary64.lisp)
-checks the same adapters against SBCL in both tiers. The [complex probe](../tests/selfhost/complex.lisp)
+eight little-endian bytes. The [binary64 probe](../../tests/selfhost/binary64.lisp)
+checks the same adapters against SBCL in both tiers. The [complex probe](../../tests/selfhost/complex.lisp)
 checks construction, component access and value hashing.
 
-The [metadata round trip](../tests/selfhost/literals.lisp) runs both
+The [metadata round trip](../../tests/selfhost/literals.lisp) runs both
 LITERAL-GRAPH and MATERIALIZE-LITERAL in T1 and allocated T2 with a
 minimal world. It checks shared nodes, cycles, an uninterned symbol,
 Unicode, a packed bit vector, a ratio and a complex number. MAP-INTO
@@ -610,7 +610,7 @@ codec separately from the native loader's narrower literal pool.
 The bootstrap TYPE-OF reports known scalar and sequence types and
 falls back to T for unclassified instances.
 
-The [expander probe](../tests/selfhost/expander.lisp) builds a session
+The [expander probe](../../tests/selfhost/expander.lisp) builds a session
 and runs EXPANDER-LAMBDA and CALL-NAME in T1 and T2. It checks the
 bindings of &WHOLE and &ENVIRONMENT, argument extraction for compiler
 macros, SETF function names and exclusion of anonymous lambdas.
@@ -653,7 +653,7 @@ mutual recursion. Calling an empty cell signals an error. Computed
 symbol calls consult the active helper table. Ordinary file bodies
 continue to use native linkage slots.
 
-The [physical pathname library](../lisp/pathnames.lisp) runs in
+The [physical pathname library](../../lisp/pathnames.lisp) runs in
 the SBCL preview and in the target. Unix pathnames keep the original
 spelling and private copies of the directory, name, type and version.
 A leading dot alone does not introduce a type. Directory components
@@ -881,7 +881,7 @@ core restoration. File units and saved applications that link the
 resident compiler entry EGCL.XC::LOAD-SOURCE use the compiler budgets
 from link time, including the ASDF REPL. Ordinary program windows
 retain their smaller allocation budgets. Old cons capacity can still
-limit larger units. See the [Alexandria loader measurements](../bench/fasl/loader.md).
+limit larger units. See the [Alexandria loader measurements](../../bench/fasl/loader.md).
 
 Before the 1 GiB reservation and pressure-driven CLI changes,
 three Linux x86-64 runs per configuration of `--trace --cold-file`
@@ -942,13 +942,13 @@ and traced fields together after building the new slot vector. Local
 slots take the first matching explicit initarg, the former slot value
 (including unbound), or a new initializer in that order. Class slots
 keep the new class's shared storage. REINITIALIZE-INSTANCE changes
-only slots with supplied initargs. The [class change test](../tests/selfhost/change-class.lisp)
+only slots with supplied initargs. The [class change test](../../tests/selfhost/change-class.lisp)
 checks aliasing, dispatch, unbound slots and shared storage against SBCL.
 
 The current subset requires known superclasses.
 It excludes class redefinition, default initargs and the standard
 initialization method protocol. Slot type declarations are unchecked.
-The [diamond test](../tests/selfhost/instances.lisp) checks expansion
+The [diamond test](../../tests/selfhost/instances.lisp) checks expansion
 and execution in the hosted and native compilers.
 
 ## Structure bootstrap
@@ -959,7 +959,7 @@ no direct DEFSTRUCT forms. Conditions
 and standard classes have their own creation, inheritance and dispatch
 protocols.
 
-The [Lisp planner](../compiler/bootstrap/structures.lisp) describes ordinary
+The [Lisp planner](../../compiler/bootstrap/structures.lisp) describes ordinary
 structures using target symbols and lists. It can describe the compiler's
 records before an EGCL structure constructor exists. A slot index refers
 to logical payload order. The header and the allocation stride follow the
@@ -979,10 +979,10 @@ earlier file. These guards assume a closed unit. Loading new descendants
 into an open image will need invalidation or a dynamic subtype path.
 Persistent FASLs must retain the symbolic dependencies.
 
-The [shared emitter](../compiler/template.lisp) checks the instance tag
+The [shared emitter](../../compiler/template.lisp) checks the instance tag
 before accessing the 32-bit layout ID. A T2 miss resumes T1 at the
 operation before the store. Allocation, copying and writes use the
-[heap](../runtime/src/heap.rs) for physical storage and remembered cards.
+[heap](../../runtime/src/heap.rs) for physical storage and remembered cards.
 The copier uses the actual layout and copies every tagged slot shallowly.
 The normal argument binder handles positional and keyword constructors.
 

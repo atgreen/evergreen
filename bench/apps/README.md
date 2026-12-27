@@ -225,7 +225,7 @@ was explicitly fixed at 65,536 in a separate diagnostic.
 The sampled code at [7c4d3ed8](scoreboard-7c4d3ed8.md) shows where
 the extra calls come from. SBCL saves three registers and calls
 `GENERIC-+` for each byte. The helper tests the tags, adds and checks
-for overflow. EGCL [checks a chunk](../../docs/tiering.md#summing-octets-with-sse2)
+for overflow. EGCL [checks a chunk](../../docs/developer/tiering.md#summing-octets-with-sse2)
 of up to 256 bytes, then adds 16 bytes per SIMD iteration. Subtracting
 zero from each unsigned byte lets `PSADBW` sum two groups of eight.
 
@@ -3255,7 +3255,7 @@ unresolved region can cover multiple functions.
   policy installed 42 named application bodies against 16 and 17
   in the diagnostic. The original maps left about 16% of default
   instruction samples unresolved. A separate check after adding
-  [method-local labels](../../docs/runtime-tools.md) attributed 5,944
+  [method-local labels](../../docs/user/runtime-tools.md) attributed 5,944
   of 38,285 samples to these nested functions. The three most sampled
   were T2 closures for greedy repetition, non-greedy repetition and
   string matching. The original samples remain marked unknown.

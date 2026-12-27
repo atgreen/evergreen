@@ -96,7 +96,7 @@ exactly-once effects on both sides of calls, including OSR and GC.
 - Pin the application to the same physical core for each paired run.
   Alternate run order. Account for compiler and GC workers separately
   and consistently. Check for interference on the core and its sibling.
-  Follow [the validation protocol](docs/validation.md). Use separate
+  Follow [the validation protocol](docs/developer/validation.md). Use separate
   passes for counters, profiling, intrusive diagnostics and clean timings.
 - Warm both systems. Validate the installed hot application and library
   bodies before and after the interval from `BENCH-READY` to `BENCH-DONE`.
@@ -189,7 +189,7 @@ before tuning. Include them in the same milestone command.
    widest stacks from callers to callees. Ask at each edge why the child
    runs, how often, and whether SBCL avoids it. Compare the installed
    instruction sequences side by side at the first divergence. Retain
-   JIT maps, tier labels and unresolved samples. See [runtime tools](docs/runtime-tools.md).
+   JIT maps, tier labels and unresolved samples. See [runtime tools](docs/user/runtime-tools.md).
 2. Rank causes by recoverable whole-workload instructions and recurrence
    across applications. Predict which calls, instructions or allocations
    will disappear. Change one cause and add source-level regression tests.
@@ -301,7 +301,7 @@ Preserve the following fundamental design decisions.
    Maintain explicit separation between host and target environments.
    Implement the target reader, macro expansion, compiler macros,
    compile-time evaluation, EVAL-WHEN, source transforms and inline
-   information according to docs/bootstrap.md.
+   information according to docs/developer/bootstrap.md.
 
    Generate the cold image on the bootstrap host.
 
@@ -444,7 +444,7 @@ performance work. Follow their dependency order for broader release work.
 
    Then use EGCL to rebuild its own compiler without invoking a host
    Lisp. Compare normalized cross-build and self-build artifacts as
-   specified in docs/bootstrap.md. Resolve unexplained differences
+   specified in docs/developer/bootstrap.md. Resolve unexplained differences
    before resuming REPL development.
 
 2. Deliver a minimal self-hosted REPL (eg2-wy4e).
@@ -490,7 +490,7 @@ performance work. Follow their dependency order for broader release work.
    Both sessions must finish without errors.
 
 Proceed through the staged release milestones defined in
-docs/compiler.md.
+docs/developer/compiler.md.
 
 - R1, eg2-581: compiler preview
 - R2, eg2-amd: self-hosted developer system
@@ -541,7 +541,7 @@ checks. Use bench/fasl/babel.py with pinned sources to distinguish
 empty-cache builds from cached first use. Preserve the UTF-8 checks
 and verify cached files remain unchanged.
 
-Follow docs/validation.md and preserve its statistical methodology.
+Follow docs/developer/validation.md and preserve its statistical methodology.
 
 - Demonstrate negligible overhead at native tier boundaries.
 - Demonstrate genuine speculative optimization wins on ordinary

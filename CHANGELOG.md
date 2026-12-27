@@ -68,7 +68,7 @@
   `egclctl(1)` manual page. Start EGCL with `EGCL_DIAGNOSTICS=1`, then
   run `egclctl PID threads` as the same user to inspect threads, fibers
   and waits. See the [quick start](README.md#inspect-a-running-process-on-linux)
-  and [runtime tools guide](docs/runtime-tools.md#read-a-live-support-report)
+  and [runtime tools guide](docs/user/runtime-tools.md#read-a-live-support-report)
   for memory reports, counters and flight recordings.
 
 ### Compiler diagnostics
@@ -98,7 +98,7 @@
   these mistakes now makes `COMPILE` and `COMPILE-FILE` return true for
   *warnings-p*. Compiling takes about 8% longer. Compiling Hunchentoot and
   its libraries gave two reports, both real faults. See
-  [compiler diagnostics](docs/diagnostics.md).
+  [compiler diagnostics](docs/developer/diagnostics.md).
 
 ### Language and libraries
 
@@ -127,7 +127,7 @@
   `(:read)`, `(:memory)`, `(:compiler)` or `(:data-dependency)`, then any
   forms, whose values it returns. Libraries that publish data to other
   threads without a lock, such as fset, need it. See
-  [concurrency](docs/concurrency.md#atomics).
+  [concurrency](docs/developer/concurrency.md#atomics).
 - The REPL colours its prompt, warnings, errors and debugger on a
   terminal. `NO_COLOR`, `--no-color` and `TERM=dumb` turn colour off,
   `FORCE_COLOR` turns it on elsewhere, and `egcl-ext:*repl-color*` sets
@@ -365,7 +365,7 @@ The executable and Linux package are still named `egcl`. Keep a separate
 installation if you need the [legacy implementation](https://github.com/atgreen/evergreen/tree/legacy).
 Recompile Lisp systems from source and rebuild saved images and standalone
 applications. Check any implementation-specific code against the
-[manual](docs/manual.md) before switching.
+[manual](docs/user/manual.md) before switching.
 
 ### Highlights
 
@@ -381,7 +381,7 @@ applications. Check any implementation-specific code against the
   shared libraries in the executable. Declare files and filtered directory
   trees in ASDF with [egcl-embed-asdf](lib/egcl-embed/README.md).
 - Ordinary strings support Unicode. `base-string` stores one byte per
-  Latin-1 character. The [readtable preference](docs/representation.md)
+  Latin-1 character. The [readtable preference](docs/developer/representation.md)
   controls how the reader handles string literals.
 - Library interfaces include the metaobject protocol, Gray streams,
   sockets, foreign calls, CLtL2 environments and code walking.
@@ -396,7 +396,7 @@ applications. Check any implementation-specific code against the
   after an arithmetic `loop`. EGCL retains the exhausted index for
   compatibility with existing libraries. Setting `egcl-ext:*loop-final-index*`
   to `:last` before macroexpansion passed all 21,954 tests. See the
-  [results and reproduction commands](docs/ansi.md).
+  [results and reproduction commands](docs/user/ansi.md).
 - Linux x86-64 is the self-hosting target. The Linux AArch64, ppc64le
   and s390x builds are tested under QEMU. AArch64 and ppc64le use T1.
   See [Linux packages](packaging/linux/README.md).

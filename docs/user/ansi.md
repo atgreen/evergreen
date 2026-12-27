@@ -105,7 +105,7 @@ lambda applications. This exercises runtime paths such as calling
 `ARRAY-TOTAL-SIZE` through `SYMBOL-FUNCTION`. Use either `--expanded`
 or `--compile` in a single run.
 
-To reproduce the [CI](../.github/workflows/ci.yml) runs, select both
+To reproduce the [CI](../../.github/workflows/ci.yml) runs, select both
 settings before loading the suite.
 
 ```sh
@@ -139,7 +139,7 @@ Agreement with SBCL on these cases is not proof of conformance.
 Eight tests (`EXP.ERROR.8` through `EXP.ERROR.11` and `EXPT.ERROR.8`
 through `EXPT.ERROR.11`) expect `FLOATING-POINT-UNDERFLOW`. EGCL returns
 a signed zero by default. `--trap-underflow` adds `:underflow` to the
-existing [float traps](conditions.md#floating-point-traps-on-linux-x86-64)
+existing [float traps](../developer/conditions.md#floating-point-traps-on-linux-x86-64)
 for the test process. It leaves ordinary arithmetic unchanged.
 
 The other four cases assume that `FINALLY` sees the last in-range value of an
@@ -185,9 +185,9 @@ style warning, EGCL suppresses the message and returns `T` for
 `warnings-p` and `NIL` for `failure-p`. SBCL returns `NIL` for both.
 A handler inside the compiled source can muffle the warning before
 the compiler sees it. Both flags then stay false in EGCL.
-See the [saved REPL checks](../tests/asdf/repl.py) and
-[library comparisons](../tests/library/compile-warnings.lisp). The
-warnings themselves are described in [compiler diagnostics](diagnostics.md).
+See the [saved REPL checks](../../tests/asdf/repl.py) and
+[library comparisons](../../tests/library/compile-warnings.lisp). The
+warnings themselves are described in [compiler diagnostics](../developer/diagnostics.md).
 
 ## Implementation-defined values
 
@@ -211,7 +211,7 @@ check another target.
 | Pathnames | Unix namestrings. Host is `:UNSPECIFIC`, device is `NIL` |
 | `compile`, `eval` | Every function is native code. `compiled-function-p` is true of all functions, including those made by `eval`. The REPL compiles each form with T1; hot functions are promoted to T2 |
 | `function-lambda-expression` | Returns `NIL`, `T` and the function's name. Native code keeps no source. The name is a symbol or `(SETF symbol)` for named definitions and `NIL` for anonymous functions |
-| String storage | Ordinary strings support Unicode. A `base-string` stores one byte per character and rejects codes above 255. The [readtable preference](representation.md) defaults to `:symbols` and preserves Unicode string literals. |
+| String storage | Ordinary strings support Unicode. A `base-string` stores one byte per character and rejects codes above 255. The [readtable preference](../developer/representation.md) defaults to `:symbols` and preserves Unicode string literals. |
 | Printing functions | `#<FUNCTION NAME>` for named functions, `#<FUNCTION>` otherwise. Readable output signals `print-not-readable` |
 | Weak tables | `make-hash-table` accepts `:weakness` (`:key`, `:value` or `:key-and-value`) |
 | `REQUIRE` | Consults `*MODULES*`, then ASDF (`asdf:module-provide-asdf`). Built-in modules are listed under [Modules](#modules) |
@@ -235,12 +235,12 @@ Each package below is built into `target/release/egcl`.
 
 | Package | Contents | Documentation |
 |---|---|---|
-| EGCL-EXT | `SAVE-LISP-AND-DIE`, `*INIT-HOOKS*`, `RUN-PROGRAM`, `GETENV`, `SETENV`, `GETCWD`, `CHDIR`, `GC`, `FINALIZE`, `CANCEL-FINALIZATION`, `CAS`, `ATOMIC-INCF`, `ATOMIC-DECF`, `STRING-TO-OCTETS`, `OCTETS-TO-STRING`, `INFLATE`, `GET-PRECISE-TIME`, `REAL-TIME-NANOSECONDS`, `FLOAT-TRAPS`, `HASH-TABLE-WEAKNESS`, `FUNCTION-LAMBDA-LIST`, `DEFINITION-SOURCE`, `COMPUTE-BACKTRACE` and the frame API, `*INVOKE-DEBUGGER-HOOK*`, tiering and event diagnostics | [runtime-tools.md](runtime-tools.md), [tooling.md](tooling.md#swank-backend-support), [concurrency.md](concurrency.md) |
-| EGCL-THREAD | Threads, mutexes, condition variables, semaphores, `INTERRUPT-THREAD`, `TERMINATE-THREAD`, `PRINT-THREAD-BACKTRACE` | [concurrency.md](concurrency.md) |
-| EGCL-CONCURRENCY | Semaphores, queues, mailboxes and gates with SB-CONCURRENCY's interface | [concurrency.md](concurrency.md#egcl-concurrency) |
-| EGCL-FIBER | Fibers and scheduler groups | [concurrency.md](concurrency.md) |
-| EGCL-MOP | The metaobject protocol, as closer-mop expects | [extensions.md](extensions.md) |
-| EGCL-GRAY-STREAMS | Gray streams | [extensions.md](extensions.md) |
+| EGCL-EXT | `SAVE-LISP-AND-DIE`, `*INIT-HOOKS*`, `RUN-PROGRAM`, `GETENV`, `SETENV`, `GETCWD`, `CHDIR`, `GC`, `FINALIZE`, `CANCEL-FINALIZATION`, `CAS`, `ATOMIC-INCF`, `ATOMIC-DECF`, `STRING-TO-OCTETS`, `OCTETS-TO-STRING`, `INFLATE`, `GET-PRECISE-TIME`, `REAL-TIME-NANOSECONDS`, `FLOAT-TRAPS`, `HASH-TABLE-WEAKNESS`, `FUNCTION-LAMBDA-LIST`, `DEFINITION-SOURCE`, `COMPUTE-BACKTRACE` and the frame API, `*INVOKE-DEBUGGER-HOOK*`, tiering and event diagnostics | [runtime-tools.md](runtime-tools.md), [tooling.md](../developer/tooling.md#swank-backend-support), [concurrency.md](../developer/concurrency.md) |
+| EGCL-THREAD | Threads, mutexes, condition variables, semaphores, `INTERRUPT-THREAD`, `TERMINATE-THREAD`, `PRINT-THREAD-BACKTRACE` | [concurrency.md](../developer/concurrency.md) |
+| EGCL-CONCURRENCY | Semaphores, queues, mailboxes and gates with SB-CONCURRENCY's interface | [concurrency.md](../developer/concurrency.md#egcl-concurrency) |
+| EGCL-FIBER | Fibers and scheduler groups | [concurrency.md](../developer/concurrency.md) |
+| EGCL-MOP | The metaobject protocol, as closer-mop expects | [extensions.md](../developer/extensions.md) |
+| EGCL-GRAY-STREAMS | Gray streams | [extensions.md](../developer/extensions.md) |
 | EGCL-FFI | Foreign function interface used by the pinned CFFI fork | [ffi.md](ffi.md) |
 | EGCL-SOCKETS | TCP sockets used by the pinned usocket fork | [sockets.md](sockets.md) |
 | EGCL-POSIX | Raw system calls with the old Evergreen interface | tests/ports/posix.lisp |
@@ -252,7 +252,7 @@ Each package below is built into `target/release/egcl`.
 compare-and-swap on `CAR`, `CDR`, `FIRST`, `REST`, `SVREF`, writable
 DEFSTRUCT slots (except raw `DOUBLE-FLOAT` slots) and `SLOT-VALUE` of
 ordinary standard instances. Other places go through one lock. See
-[concurrency.md](concurrency.md#atomics).
+[concurrency.md](../developer/concurrency.md#atomics).
 
 ### Debugger hook and introspection
 
@@ -269,7 +269,7 @@ written. Other native code keeps only argument counts, so a function
 made some other way reports positional names, for example
 `(ARG0 &OPTIONAL ARG1 &REST MORE)`, with `&KEY` parameters as `&REST`.
 `EGCL-EXT:DEFINITION-SOURCE`, the frame API and DEBUG 2 are described in
-[tooling.md](tooling.md#swank-backend-support).
+[tooling.md](../developer/tooling.md#swank-backend-support).
 
 ### Modules
 

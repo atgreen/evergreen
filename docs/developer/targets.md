@@ -26,7 +26,7 @@ execution record. These bodies cannot collect or enter Rust.
 
 A second harness, `tests/targets/moving.rs`, links the release runtime
 for `aarch64-unknown-linux-musl` and requires that additional Rust target.
-The [A64 writer](../compiler/a64.lisp) compiles literal instruction
+The [A64 writer](../../compiler/a64.lisp) compiles literal instruction
 templates into Lisp field writes when the cross-compiler loads. During
 T1 and T2 emission it writes little-endian instruction words, binds
 labels, checks displacement ranges and resolves local branches after
@@ -47,7 +47,7 @@ uses rust-lld to link the runtime and runs on Arm or under QEMU.
 The freestanding harness uses Clang for static linkage. For installable
 units the tests enable *A64-LISTING*, assemble that optional listing
 with Clang and compare both sections to the direct output. The loader
-receives the Lisp vectors. An independent [decoder](../lisp/disasm-a64.lisp)
+receives the Lisp vectors. An independent [decoder](../../lisp/disasm-a64.lisp)
 reads their bytes and emits a second listing with PC and map comments.
 The suite rejects unknown instructions and checks the reassembled
 listing against every code byte, including the profile feedback units.
@@ -99,7 +99,7 @@ are traced. After the noncollecting combine helper returns, load X6
 with the count, copy stack arguments or place the packed vector at SP,
 then load X0–X5 and dispatch without polling. Restore SP from X29 and
 the frame size after a normal return. Transfer handling discards the
-outgoing area before any local landing. The [callback probes](../tests/targets/callable.rs)
+outgoing area before any local landing. The [callback probes](../../tests/targets/callable.rs)
 exercise both tier directions and check that a caller root moves during
 rest binding in the callee.
 
@@ -207,7 +207,7 @@ before a Lisp handler runs.
 
 ## Distribution matrix
 
-Each Linux ISA has a dynamic glibc build (Rust target suffix unknown-linux-gnu) and a fully static musl build (unknown-linux-musl). Require no PT_INTERP or DT_NEEDED entries in static binaries, including delivered applications. Run in an empty runtime filesystem with only explicit application resources. Static refers to host dependencies. Template generation and OSR still need executable memory. Use [registered foreign symbols](ffi.md) for standalone builds. Dynamic glibc builds support the system loader. Include OS, object format, host ABI, linkage capabilities and architecture in the artifact compatibility key. Rebuild for a different target.
+Each Linux ISA has a dynamic glibc build (Rust target suffix unknown-linux-gnu) and a fully static musl build (unknown-linux-musl). Require no PT_INTERP or DT_NEEDED entries in static binaries, including delivered applications. Run in an empty runtime filesystem with only explicit application resources. Static refers to host dependencies. Template generation and OSR still need executable memory. Use [registered foreign symbols](../user/ffi.md) for standalone builds. Dynamic glibc builds support the system loader. Include OS, object format, host ABI, linkage capabilities and architecture in the artifact compatibility key. Rebuild for a different target.
 
 Windows x86-64 ships at R4. Keep private Lisp roles and use a [Windows x64 adapter](https://learn.microsoft.com/en-us/cpp/build/x64-calling-convention) at every host boundary. Respect RCX/RDX/R8/R9 argument positions, XMM arguments, caller-provided 32-byte home space, 16-byte alignment, stack probes, preserved RDI/RSI and nonvolatile SIMD state. Use LLP64 foreign types. Emit PE/COFF tooling records and compatible prologues with unwind metadata. Register generated ranges via [RtlAddFunctionTable](https://learn.microsoft.com/en-us/windows/win32/api/winnt/nf-winnt-rtladdfunctiontable) and retain through retirement. Use writable allocation, [VirtualProtect](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualprotect) and FlushInstructionCache before publication. Honor platform control-flow protection. Do not unwind host exceptions through Lisp.
 
