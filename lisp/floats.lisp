@@ -788,6 +788,29 @@
               (%check-power-underflow (%in-format proto value) base power)))
         (%exponential proto estimate nil base power))))
 
+;;; (-X)^Y = X^Y (cos(pi Y) + i sin(pi Y)) for positive X. Take whole
+;;; quarter turns out of Y before multiplying by pi, so that an integral
+;;; or half-integral Y gives an exact zero part. The result is complex
+;;; even when Y is integral, as the definition e^(Y log -X) requires.
+(defun %negative-power (proto x y base power)
+  (let ((estimate (* y (%log-double x))))
+    (if (and (%finite-nonzero-float-p y) (< -746d0 estimate 709.78d0))
+        (let* ((turns (%float-truncate-integer (+ (* 2d0 y) (if (minusp y) -0.5d0 0.5d0))))
+               (angle (* (- y (* 0.5d0 turns)) (%pi-double)))
+               (size (or (%exact-power x y) (%exp-log-product x y)))
+               (c (* size (%cos-kernel angle))) (s (* size (%sin-kernel angle))))
+          (flet ((component (value)
+                   (if (and (not (%double-p proto)) (>= (abs value) 3.4028235677973366d38))
+                       (%exp-overflow proto value base power)
+                       (%in-format proto value))))
+            ;; Subtract from zero so that a zero part stays positive.
+            (multiple-value-bind (re im)
+                (case (logand turns 3)
+                  (0 (values c s)) (1 (values (- 0d0 s) c))
+                  (2 (values (- 0d0 c) (- 0d0 s))) (t (values s (- 0d0 c))))
+              (%check-power-underflow (complex (component re) (component im)) base power))))
+        (%exponential proto estimate (* y (%pi-double)) base power))))
+
 (defun %principal-power (base power)
   (let* ((a (realpart base)) (c (realpart power))
          (proto (if (or (%double-p a) (%double-p c)) 1d0 1.0))
@@ -803,6 +826,8 @@
            (if (= power 1/2)
                (%in-format proto (%sqrt-double (%real-double a)))
                (%positive-power proto (%real-double a) (%real-double power) base power)))
+          ((not complex-result)
+           (%negative-power proto (- (%real-double a)) (%real-double power) base power))
           (t
            (let* ((x (%real-double a))
                   ;; A negative real is on the upper lip of the cut.
