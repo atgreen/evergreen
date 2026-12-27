@@ -91,6 +91,10 @@
 - `egcl-ext:set-float-traps` works on ppc64le. With a trap disabled,
   overflow, invalid operations and division by zero give infinities and
   NaNs instead of signalling, in T1 and in T2, as on x86-64.
+- A ppc64le session can compile many more functions before it runs out
+  of code space. Each one took 128 KiB with 64 KiB pages, so
+  `STORAGE-CONDITION` came after about 14,000 of them. Now they share
+  pages.
 - T1 frames on ppc64le are compacted as on x86-64, so deep recursion
   needs less stack. READ handles about 12,300 nested lists in the
   default stack, up from about 2,700.

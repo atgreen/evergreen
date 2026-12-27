@@ -2209,6 +2209,9 @@ pub struct Window {
     helper_counters: std::ops::Range<usize>,
     // Unpublished suffix of the last sealed helper page and body size.
     helper_text: Option<(std::ops::Range<usize>, usize)>,
+    // Unused, aligned suffix of the last sealed live helper text page,
+    // where append_text can add a body (ppc64le only).
+    helper_tail: std::ops::Range<usize>,
     closure_bindings: std::collections::BTreeMap<u32, ClosureBinding>,
     helpers: Option<Box<helpers::Arena>>,
     identity: std::sync::Arc<()>,
@@ -2401,6 +2404,7 @@ impl Window {
             protection_batch: None,
             helper_counters: 0..0,
             helper_text: None,
+            helper_tail: 0..0,
             environment_writable: false,
             before_env_write: None,
             directory_writable: false,
@@ -2737,6 +2741,43 @@ impl Window {
         }
     }
 
+    /// Write TEXT at START, in the unused end of a sealed page that other
+    /// threads may be running. Seal a private copy of the page with TEXT
+    /// added and move it over the original. The kernel replaces a mapping
+    /// atomically, so no page is ever both writable and executable and the
+    /// bodies already there stay valid throughout.
+    #[cfg(all(target_os = "linux", target_arch = "powerpc64"))]
+    fn append_text(&self, start: usize, text: &[u8]) -> Result<(), LoadError> {
+        let granule = protection_granule();
+        let page = start / granule * granule;
+        assert!(start + text.len() <= page + granule && page + granule <= WINDOW);
+        // SAFETY: helper_tail lies in one readable page of this window that
+        // no one writes. The copy is private until mremap moves it.
+        unsafe {
+            let target = self.base.as_ptr().add(page);
+            let copy = mmap(std::ptr::null_mut(), granule, RW, PRIVATE_ANONYMOUS, -1, 0);
+            if copy.addr() == usize::MAX {
+                return Err(LoadError::Memory);
+            }
+            copy.copy_from_nonoverlapping(target, granule);
+            copy.add(start - page).copy_from_nonoverlapping(text.as_ptr(), text.len());
+            egcl_sync_text(copy, copy.add(granule));
+            let flags = libc::MREMAP_MAYMOVE | libc::MREMAP_FIXED;
+            if mprotect(copy, granule, RX) != 0
+                || libc::mremap(copy.cast(), granule, granule, flags, target) == libc::MAP_FAILED
+            {
+                munmap(copy, granule);
+                return Err(LoadError::Memory);
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(not(all(target_os = "linux", target_arch = "powerpc64")))]
+    fn append_text(&self, _start: usize, _text: &[u8]) -> Result<(), LoadError> {
+        Err(LoadError::Format)
+    }
+
     fn protect(&self, start: usize, size: usize, prot: i32) -> Result<(), LoadError> {
         // Private callers supply page-aligned, disjoint subranges.
         assert!(start <= WINDOW && size <= WINDOW - start);
@@ -2999,10 +3040,25 @@ impl Window {
             } else {
                 offset
             };
-        let start = candidate.as_ref().map_or(page + pad, |(r, _)| r.start);
         let packed = matches!(mode, LinkMode::Packed { .. });
-        let n =
-            (pad + obj.text.len()).next_multiple_of(if packed || batched { 16 } else { granule });
+        // Each live helper would otherwise take a page of text. With 64 KiB
+        // pages a session runs out of window after about 28,000 bodies.
+        let appends = cfg!(all(target_os = "linux", target_arch = "powerpc64"))
+            && helper
+            && offset == 0
+            && self.protection_batch.is_none();
+        let appended = appends && !obj.text.is_empty() && obj.text.len() <= self.helper_tail.len();
+        let start = if appended {
+            self.helper_tail.start
+        } else {
+            candidate.as_ref().map_or(page + pad, |(r, _)| r.start)
+        };
+        // Bytes of new text pages.
+        let n = if appended {
+            0
+        } else {
+            (pad + obj.text.len()).next_multiple_of(if packed || batched { 16 } else { granule })
+        };
         let revocable = obj
             .patches
             .iter()
@@ -3061,7 +3117,7 @@ impl Window {
         // Live helpers must seal text before returning a callable. Keep
         // adjacent text pages together by packing counters into the unused
         // tail of an earlier RW page. Never split a body's counters.
-        let live_helper = cfg!(all(target_os = "linux", target_arch = "x86_64"))
+        let live_helper = cfg!(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "powerpc64")))
             && helper
             && self.protection_batch.is_none();
         let stride = size_of::<profile::Counts>();
@@ -3279,7 +3335,7 @@ impl Window {
             }
         } else if batched {
             self.open_batched(page, n, data_start, data_size)?;
-        } else if !staged {
+        } else if !staged && n + guard_bytes + data_size != 0 {
             self.open_body(page, n + guard_bytes + data_size)?;
         }
         unsafe { self.initialize_profiles(&new_sites) };
@@ -3311,7 +3367,9 @@ impl Window {
         // This unshared range is writable only until the RX transition.
         let entry = unsafe {
             let dest = self.base.as_ptr().add(start);
-            if !staged {
+            if appended {
+                self.append_text(start, &text)?;
+            } else if !staged {
                 dest.copy_from_nonoverlapping(text.as_ptr(), text.len());
             }
             // No entry can be observed until after cache maintenance.
@@ -3353,12 +3411,21 @@ impl Window {
         }
         if !staged
             && !packed
+            && !appended
             && let Err(e) = self.seal_body(page, n)
         {
             self.protect(page, n + guard_bytes + data_size, NONE)?;
             return Err(e);
         }
         self.helper_text = remaining;
+        if appended {
+            self.helper_tail.start = (start + text.len()).next_multiple_of(16);
+        } else {
+            // PC lookups need the bodies in address order, so only the
+            // newest body's page can take another.
+            let end = (start + text.len()).next_multiple_of(16);
+            self.helper_tail = if appends { end..(page + n).max(end) } else { 0..0 };
+        }
         let callable = Box::new(Callable {
             header: header(CALLABLE_LAYOUT, 4).unwrap(),
             entry: AtomicUsize::new(entry.addr()),
