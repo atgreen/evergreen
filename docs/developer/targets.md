@@ -172,6 +172,9 @@ Run `tests/targets/run.sh` with Clang, rustc and both Linux GNU Rust targets ins
 
 ## Native Linux checks
 
+See the [AArch64 Linux comparison](aarch64-linux.md) for a recorded
+baseline and the double-vector allocation measurements.
+
 Use a matching glibc build of the ASDF-enabled REPL at
 `target/release/egcl`. The socket tests also use
 `target/release/egcl-bootstrap` and `build/compiler.cold`. If you built
