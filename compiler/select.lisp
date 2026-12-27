@@ -206,7 +206,7 @@ instead of a second input. Bound for helper compilations.")
            (member op '(:require-cons :character :string :literal :fixnum-test)))
       (and (eq target :x64)
            (member op '(:require-cons :character :string :literal :fixnum-test
-                        :array-size :svref :char :schar :try-ash :divide-immediate)))))
+                        :array-size :svref :char :schar :try-ash :divide-immediate :bit-measure)))))
 
 (defun singleton-integer (fact)
   (and (integer-fact-p fact) (= (car fact) (cdr fact)) (car fact)))
@@ -471,13 +471,13 @@ instead of a second input. Bound for helper compilations.")
                          (car rhs))))
          (make-machine-op :source inst :opcode :leaf :outputs outputs
                           :interval-proof
-                          (when (and analysis (member op '(:fixnum-test :try-ash :divide-immediate :branch-nil)))
+                          (when (and analysis (member op '(:fixnum-test :try-ash :divide-immediate :bit-measure :branch-nil)))
                             (let ((known (first (gethash inst (range-analysis-inputs analysis))))
                                   (args (instruction-args inst)))
                               (when (integer-fact-p known)
                                 (case op
                                   (:branch-nil :non-nil)
-                                  (:divide-immediate (unless (minusp (car known)) :nonnegative))
+                                  ((:divide-immediate :bit-measure) (unless (minusp (car known)) :nonnegative))
                                   (:fixnum-test
                                    (if (<= (fourth args) (car known) (cdr known) (fifth args))
                                        :range :tag))
@@ -492,7 +492,7 @@ instead of a second input. Bound for helper compilations.")
                           :inputs (if mask (list (first inputs)) inputs) :immediate mask
                           :clobbers (ecase target
                                       (:s390x '(:r2 :r8 :flags))
-                                      (:x64 (if (member op '(:ash-right :try-ash :divide-immediate)) '(:rax :rcx :r11 :flags)
+                                      (:x64 (if (member op '(:ash-right :try-ash :divide-immediate :bit-measure)) '(:rax :rcx :r11 :flags)
                                               '(:rax :r11 :flags)))
                                       ((:arm64 :aarch64) '(:x0 :x9 :flags))
                                       (:ppc64le '(:r3 :r12 :flags))))))

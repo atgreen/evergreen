@@ -7,6 +7,9 @@
 - On x86-64, `FLOOR`, `TRUNCATE`, `MOD` and `REM` of a fixnum by a
   literal divisor from 2 to 2^30-1 compile to a multiply or a shift.
   `FLOOR` by 7 in a hot loop takes 1.2 ns instead of 37 ns.
+- `LOGCOUNT` and `INTEGER-LENGTH` of fixnums are inline on x86-64, and
+  `LOGBITP` and `ABS` of fixnums are inline on every target. In a hot
+  x86-64 loop they are 9 to 15 times faster.
 - T1 code on x86-64 loads small constants with 2 to 7 bytes instead of
   10.
 

@@ -530,3 +530,9 @@
   (assert (equal '(0 . 6) (range :mod 7 -1 3)))
   (assert (equal '(0 . 3) (range :mod 7 0 3)))
   (assert (equal (cons (floor +fix-low+ 10) (floor +fix-high+ 10)) (range :floor 10 nil nil))))
+
+(flet ((range (kind lo hi)
+         (instruction-range (make-instruction :op :bit-measure :immediate kind) (list (and lo (cons lo hi))) nil)))
+  (assert (equal '(0 . 8) (range :logcount 0 255)))
+  (assert (equal '(0 . 9) (range :integer-length -257 255)))
+  (assert (equal '(0 . 62) (range :logcount nil nil))))

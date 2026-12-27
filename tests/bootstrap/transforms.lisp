@@ -341,6 +341,19 @@
     (dolist (text '("(mod x y)" "(mod x 0)" "(mod x -8)" "(mod x 1 2)" "(floor x)" "(floor x y)"
                     "(floor x 0)" "(truncate x 1)" "(rem x -3)" "(floor x 1073741824)" "(truncate x 2.0)"))
       (let ((form (parse text))) (assert (eq form (expansion-step form env t)))))
+    ;; The general call keeps the sentinel, so it is not transformed again.
+    (dolist (text '("(abs x)" "(logbitp i x)" "(logcount x)" "(funcall #'integer-length x)"))
+      (let* ((form (parse text)) (fast (expansion-step form env t))
+             (name (call-name s form))
+             (general (list* name (append (when (equal text "(logbitp i x)") (list (caaadr fast)))
+                                          (list *measured*)))))
+        (if (or (x64-target-p) (not (member (symbol-name name) '("LOGCOUNT" "INTEGER-LENGTH") :test #'equal)))
+            (progn (assert (member (car fast) '(let let*)))
+                   (assert (equal general (car (last (if (equal text "(abs x)") (fourth (third fast)) (third fast))))))
+                   (assert (eq general (expansion-step general env t))))
+            (assert (eq form fast)))
+        (assert (eq form (expand-for-core form (environment s :notinline (list name)))))
+        (assert (eq form (expand-for-core form (environment s :shadowed (list name)))))))
     ;; Only x86-64 has a template for division by a constant.
     (loop for (text name . kinds) in '(("(mod x 3)" "MOD" :mod) ("(rem x 8)" "REM" :rem)
                                        ("(funcall #'floor x 7)" "FLOOR" :floor :mod)

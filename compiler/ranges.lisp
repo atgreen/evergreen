@@ -153,6 +153,9 @@
          (when (bounded-shift-proof value count)
            (cons (ash (car value) (if (minusp (car value)) (cdr count) (car count)))
                  (ash (cdr value) (if (minusp (cdr value)) (car count) (cdr count)))))))
+      (:bit-measure
+       (let ((value (if (integer-fact-p (first inputs)) (first inputs) (fix-range))))
+         (cons 0 (max (integer-length (car value)) (integer-length (cdr value))))))
       (:divide-immediate
        ;; Both quotients are monotone in the dividend, and only a guarded
        ;; fixnum reaches this operation.

@@ -3180,6 +3180,42 @@ false.")
                     (t (octets-4 c (if (> dst 7) #x4c #x48) #x8d ; lea dst,[rax+rax]
                                  (+ 4 (* 8 (mod dst 8))) 0)))))))))
 
+;;; LOGCOUNT and INTEGER-LENGTH of the tagged fixnum N = 2x. Both are
+;;; defined on Y = x for x >= 0 and Y = -1-x otherwise, and N XOR its
+;;; sign is 2Y or 2Y+1.
+(defun emit-bit-measure (c kind src &optional nonnegative)
+  ;; Leave the tagged result in RAX. Write only RAX, RCX, R11 and the
+  ;; flags. SRC must hold a tagged fixnum outside those registers.
+  (assert (not (member src '(0 1 11))))
+  (flet ((copy (to)
+           (octets-3 c (if (> src 7) #x4c #x48) #x89 (+ #xc0 (* 8 (mod src 8)) to)))
+         (mask (half)                         ; movabs r11, half:half
+           (octets-2 c #x49 #xbb) (little c half 4) (little c half 4)))
+    (copy 0)
+    (unless nonnegative
+      (copy 1)
+      (octets c #x48 #xc1 #xf9 63 #x48 #x31 #xc8)) ; sar rcx,63 / xor rax,rcx
+    (ecase kind
+      (:integer-length
+       ;; With the low bit set, the index of the top bit is the length
+       ;; of Y, including zero.
+       (octets c #x48 #x83 #xc8 1 #x48 #x0f #xbd #xc0)) ; or rax,1 / bsr rax,rax
+      (:logcount
+       ;; Add neighbouring fields in parallel. POPCNT is not part of the
+       ;; x86-64 baseline and a saved image can move to another machine.
+       (octets c #x48 #xd1 #xe8 #x48 #x89 #xc1 #x48 #xd1 #xe9) ; shr rax,1 / mov rcx,rax / shr rcx,1
+       (mask #x55555555)
+       (octets c #x4c #x21 #xd9 #x48 #x29 #xc8 #x48 #x89 #xc1) ; and rcx,r11 / sub rax,rcx / mov rcx,rax
+       (mask #x33333333)
+       (octets c #x48 #xc1 #xe8 2 #x4c #x21 #xd9 #x4c #x21 #xd8 ; shr rax,2 / and rcx,r11 / and rax,r11
+                 #x48 #x01 #xc8 #x48 #x89 #xc1                  ; add rax,rcx / mov rcx,rax
+                 #x48 #xc1 #xe9 4 #x48 #x01 #xc8)               ; shr rcx,4 / add rax,rcx
+       (mask #x0f0f0f0f)
+       (octets c #x4c #x21 #xd8)                                ; and rax,r11
+       (mask #x01010101)
+       (octets c #x49 #x0f #xaf #xc3 #x48 #xc1 #xe8 56)))       ; imul rax,r11 / shr rax,56
+    (octets-3 c #x48 #x01 #xc0)))                               ; add rax,rax
+
 (defun emit-integer-bits (c op operands transfer bad-number load-home store-home branch)
   (ecase op
     (:ash-right
@@ -3940,6 +3976,11 @@ false.")
                (load-home 0 value)
                (load-home 1 count)
                (emit-try-ash c)
+               (store-home dst 0)))
+            (:bit-measure
+             (destructuring-bind (dst value kind) operands
+               (load-home 2 value)
+               (emit-bit-measure c kind 2)
                (store-home dst 0)))
             (:divide-immediate
              (destructuring-bind (dst value (kind divisor)) operands

@@ -1333,6 +1333,13 @@ before that constant, which then reloads the literal itself.")
                    (load-field a (- (if (eq op :car) egcl.abi::+car-offset+
                                         egcl.abi::+cdr-offset+) egcl.abi::+list-tag+))
                    (finish r)))))
+          (:bit-measure
+           (let* ((home (x64-assigned-register src)) (a (if (member home '(nil 11)) 2 home)))
+             (unless (eql a home) (emit #x52) (input 2 src)) ; push rdx
+             (egcl.abi::emit-bit-measure c (third args) a
+                                         (eq :nonnegative (assigned-leaf-interval-proof leaf)))
+             (unless (eql a home) (emit #x5a))               ; pop rdx
+             (finish 0)))
           (:divide-immediate
            ;; Every source register survives, so a tied or shared input
            ;; needs no copy. A spilled one goes through the saved RDX.
