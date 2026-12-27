@@ -25,7 +25,9 @@ three allocatable registers. The harness supplies a static callable and
 execution record. These bodies cannot collect or enter Rust.
 
 A second harness, `tests/targets/moving.rs`, links the release runtime
-for `aarch64-unknown-linux-musl` and requires that additional Rust target.
+for the native GNU target when running directly on GNU/Linux AArch64.
+SSH, emulated and full cross-target runs require the additional
+`aarch64-unknown-linux-musl` Rust target.
 The [A64 writer](../../compiler/a64.lisp) compiles literal instruction
 templates into Lisp field writes when the cross-compiler loads. During
 T1 and T2 emission it writes little-endian instruction words, binds
@@ -41,8 +43,9 @@ Run `tests/targets/run.sh --arm-direct` to exercise only the moving
 runtime, including feedback compilation and disassembly of installed
 code. This path disables compiler listings for both tiers and needs
 no external assembler, Clang or objcopy. Rust embeds the handwritten
-entry adapter with constants from the generated `abi.inc`. The probe
-uses rust-lld to link the runtime and runs on Arm or under QEMU.
+entry adapter with constants from the generated `abi.inc`. Direct
+GNU/Linux AArch64 runs use the host linker. Static cross builds use
+rust-lld.
 
 The freestanding harness uses Clang for static linkage. For installable
 units the tests enable *A64-LISTING*, assemble that optional listing
@@ -208,6 +211,45 @@ linked frame without dynamic records uses the saved X29 and X30.
 Both paths set X8 to transfer status so the caller can unwind and
 signal STORAGE-CONDITION. A fiber carries its own stack guard state
 when it yields and resumes.
+
+### Checking differences from the AArch64 SBCL reference
+
+Run `tests/library/run.sh` on the target first and keep its full log.
+The test compares two implementations. To isolate a difference, repeat
+the failing cases from the same checkout on Linux x86-64, with the
+reference SBCL running locally and the same Evergreen executable still
+running on the AArch64 machine. In the example below set `ARM_HOST` to
+the SSH destination and adjust the path to the remote checkout.
+
+```bash
+set -eu
+export ARM_HOST
+wrapper=$(mktemp)
+trap 'rm -f -- "$wrapper"' EXIT
+cat >"$wrapper" <<'SH'
+#!/usr/bin/env bash
+set -eu
+[[ $# == 2 && $1 == --no-sysinit && $2 == --no-userinit ]]
+exec ssh -o BatchMode=yes -- "$ARM_HOST" '
+  set -eu
+  binary=$HOME/work/evergreen/target/release/egcl
+  work=$(mktemp -d)
+  trap "rm -rf -- \"$work\"" EXIT
+  cd "$work"
+  "$binary" --no-sysinit --no-userinit'
+SH
+chmod +x "$wrapper"
+EGCL="$wrapper" tests/library/run.sh \
+    tests/library/{double-loops,file-binary-elements,float-powers,floats,printer}.lisp
+```
+
+Record both SBCL versions and the results of both comparisons. On
+cfarm31, Debian SBCL 2.6.4 reported no enabled floating-point traps,
+signaled internal errors printing integers and reported stream errors
+on the mixed-width binary sequence cases. AArch64 Evergreen matched
+x86-64 SBCL 2.6.11 on all five files. This comparison cannot distinguish
+SBCL version differences from host differences. Keep the native failures
+visible until the local comparison passes.
 
 ## Distribution matrix
 
