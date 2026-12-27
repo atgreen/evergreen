@@ -39,18 +39,34 @@ pub(super) unsafe fn sync_text(begin: *mut u8, end: *mut u8) {
     let ctr: usize;
     unsafe {
         asm!("mrs {}, ctr_el0", out(reg) ctr);
-        let dline = 4usize << ((ctr >> 16) & 15);
-        let iline = 4usize << (ctr & 15);
-        for p in ((begin.addr() & !(dline - 1))..end.addr()).step_by(dline) {
-            asm!("dc cvau, {}", in(reg) p);
+        // IDC: data is coherent with instruction fetch at the point of
+        // unification, so no clean is needed. The DSB still completes the
+        // writes before the instruction side can see them.
+        if ctr & CTR_IDC == 0 {
+            let dline = 4usize << ((ctr >> 16) & 15);
+            for p in ((begin.addr() & !(dline - 1))..end.addr()).step_by(dline) {
+                asm!("dc cvau, {}", in(reg) p);
+            }
         }
         asm!("dsb ish");
-        for p in ((begin.addr() & !(iline - 1))..end.addr()).step_by(iline) {
-            asm!("ic ivau, {}", in(reg) p);
+        // DIC: instruction caches need no invalidation. The ISB still
+        // discards instructions this thread has already fetched.
+        if ctr & CTR_DIC == 0 {
+            let iline = 4usize << (ctr & 15);
+            for p in ((begin.addr() & !(iline - 1))..end.addr()).step_by(iline) {
+                asm!("ic ivau, {}", in(reg) p);
+            }
+            asm!("dsb ish");
         }
-        asm!("dsb ish", "isb");
+        asm!("isb");
     }
 }
+
+// CTR_EL0 bits that make each half of the maintenance unnecessary.
+#[cfg(not(target_os = "macos"))]
+const CTR_IDC: usize = 1 << 28;
+#[cfg(not(target_os = "macos"))]
+const CTR_DIC: usize = 1 << 29;
 
 fn words(bytes: &[u8]) -> Result<Vec<u32>, LoadError> {
     if !bytes.len().is_multiple_of(4) {
@@ -1322,4 +1338,25 @@ fn arm_osr(
         return Err(LoadError::Resume);
     }
     Ok(())
+}
+
+#[cfg(all(test, not(target_os = "macos")))]
+#[test]
+fn rewritten_text_runs_its_new_instructions() {
+    // MOVZ X0,#value; RET. A stale instruction cache line would return
+    // the previous value after the rewrite.
+    let body = |value: u32| [0xd2800000 | (value << 5), 0xd65f03c0];
+    unsafe {
+        let page = mmap(std::ptr::null_mut(), PAGE, RW, PRIVATE_ANONYMOUS, -1, 0);
+        assert_ne!(page, libc::MAP_FAILED.cast());
+        for value in [1, 2, 3] {
+            assert_eq!(mprotect(page, PAGE, RW), 0);
+            page.cast::<[u32; 2]>().write(body(value));
+            sync_text(page, page.add(8));
+            assert_eq!(mprotect(page, PAGE, RX), 0);
+            let f: extern "C" fn() -> u64 = std::mem::transmute(page);
+            assert_eq!(f(), u64::from(value));
+        }
+        assert_eq!(munmap(page, PAGE), 0);
+    }
 }
