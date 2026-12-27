@@ -560,8 +560,9 @@
               (let ((core (unpack-fasl-body name (cdr record))))
                 (mark-accessor-entry core (cdr record))
                 (multiple-value-bind (readers pins)
-                    (when (eq egcl.abi::*machine-target* :x64)
-                      (helper-reader-imports core (aref (cdr record) 0)))
+                    (case egcl.abi::*machine-target*
+                      (:x64 (helper-reader-imports core (aref (cdr record) 0)))
+                      (:aarch64 (resident-read-imports (aref (aref (cdr record) 0) 0))))
                   (let* ((call (and callee
                                     (> definition egcl.abi::+helper-definition-bit+)
                                     (not (member site (core-function-notinline core)))
@@ -708,8 +709,13 @@
                                          (funcall 'lower-double-run original nil nil site))))))
                        original)))
         (when arm64
-          (return-from compile-helper-t2
-            (funcall 'compile-helper-aarch64 original observations indirect)))
+          ;; Only an immutable resident import has the exact (slot :READ)
+          ;; descriptor. Structure readers have additional layout fields.
+          (let ((egcl.abi::*resident-read-slot*
+                  (loop for entry in readers
+                        when (and (consp entry) (equal (cdr entry) '(:read))) return (car entry))))
+            (return-from compile-helper-t2
+              (funcall 'compile-helper-aarch64 original observations indirect))))
         (let* ((*prefer-ties* (eq egcl.abi::*machine-target* :x64))
                (guess (symbol-value '*speculate-unsampled*))
                ;; Profile rows name sites of the original Core. A lowered or

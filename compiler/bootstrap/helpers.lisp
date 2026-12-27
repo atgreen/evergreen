@@ -550,7 +550,7 @@
                           (when descriptors (structure-error-links unit body-links collect-body)))
                         (egcl.abi::*compact-object-records* collect-body)
                         (egcl.abi::*resident-read-slot*
-                          (and (eq egcl.abi::*machine-target* :x64)
+                          (and (member egcl.abi::*machine-target* '(:x64 :aarch64))
                                (position (if collect-body :read
                                              (egcl-prim::library-helper "%RESIDENT-VALUE"))
                                          body-links)))

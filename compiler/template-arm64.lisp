@@ -133,7 +133,7 @@
 (defun a64-mask-field (mask)
   (ecase mask
     (1 #x400000) (2 #x7f0000) (7 #x400800) (15 #x400c00)
-    (#x3fff #x403400) (:not-1 #x7ff800) (:not-15 #x7cec00)))
+    (#xff0 #x7c1c00) (#x3fff #x403400) (:not-1 #x7ff800) (:not-15 #x7cec00)))
 (defun a64-and-imm (c rd rn mask) (a64 c (logior #x92000000 (a64-mask-field mask) (ash rn 5) rd)))
 
 (defun a64-logical-immediate (value)
@@ -1304,6 +1304,33 @@ rotated run of ones; all-zero and all-one words are not encodable."
                (a64-str c 0 +a64-sp+ (* +word+ k)))
       t)))
 
+(defun a64-resident-read (c)
+  ;; X0 is a symbol literal. Preserve it and X6 for the mapped call on
+  ;; every miss. The chain and cache are thread-local. Keyword adoption
+  ;; and the global value are shared with other threads.
+  (let ((miss (gensym)) (local (gensym)) (hit (gensym)))
+    (a64-ldr c 9 +a64-exec+ +exec-chain+)
+    (a64-ldr c 16 9 +chain-keyword-adoption+)
+    (a64 c #xc8dffe10)                                   ; LDAR X16,[X16]
+    (a64-cbnz c 16 miss)
+    (a64-and-imm c 16 0 (* +alignment+ (1- +movable-read-slots+)))
+    (a64-add c 9 9 16)
+    (a64-ldr c 16 9 +chain-movable-reads+)
+    (a64-cmp c 16 0)
+    (a64-branch c :ne miss)
+    (a64-ldr c 9 9 (+ +chain-movable-reads+ +word+))
+    (a64-cmp-imm c 9 +reserved-tag+)
+    (a64-branch c :ne local)
+    (a64-add-imm c 16 0 (- +symbol-value-offset+ +heap-tag+))
+    (a64 c #xc8dffe09)                                   ; LDAR X9,[X16]
+    (mark-label c local)
+    (a64-cmp-imm c 9 +marker-tag+)
+    (a64-branch c :eq miss)
+    (a64-mov c 0 9)
+    (a64-branch c :al hit)
+    (mark-label c miss)
+    hit))
+
 (defun a64-named-dispatch (c slot transfer frame &optional site)
   ;; A sampled call profiles the callable between its load and the call.
   (a64-root-load c 7 (if site +profile-slot+ 1) slot)
@@ -1638,7 +1665,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
         (bad-arity (gensym)) (transfer (gensym)) (bad-number (gensym))
         (bad-call (gensym)) (unbound-call (gensym)) (symbol-calls nil)
         (bad-list (gensym)) (exhausted (gensym)) (landings nil)
-        (seen (make-hash-table)) (fast-headers nil)
+        (seen (make-hash-table)) (fast-headers nil) (previous-symbol nil)
         (args (vector +arm64-args-0+ +arm64-args-1+ +arm64-args-2+
                       +arm64-args-3+ +arm64-args-4+ +arm64-args-5+)))
     (labels ((load-home (reg index) (a64-home c t reg index homes))
@@ -2124,8 +2151,11 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                                   (a64-inline-primary c (second *a64-primary*) (third *a64-primary*)))))
                        (invoke slot cleanup (and (consp *profile-t1*) (member id *profile-t1*) id))
                        (when hit (mark-label c hit)))
-                     (a64-named-dispatch c slot transfer cleanup
-                                         (and (eq t *profile-t1*) id))))
+                     (let ((hit (and (eq op :call) (eql slot *resident-read-slot*)
+                                     (= (length inputs) 1) (eql (first inputs) previous-symbol)
+                                     (a64-resident-read c))))
+                       (a64-named-dispatch c slot transfer cleanup (and (eq t *profile-t1*) id))
+                       (when hit (mark-label c hit)))))
                (ecase op
                  (:forward-call (assert (null dst)) (a64-epilogue c +status-normal+))
                  ((:save-call :save-invoke) (a64-capture c))
@@ -2340,6 +2370,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                               (if (logbitp 31 (first maps)) :poll :call)))
             (error "Wrong safepoint map for ~S at ~D" op id))
           (when (after-call-p contract point) (resume id 1)))
+        (setf previous-symbol (and (eq op :symbol) (first operands)))
         (when shuffle (funcall shuffle :after id c #'load-home #'store-home)))
       (assert (member (second (car (last operations)))
                       '(:return :return-saved :forward-call :numeric-failure)))

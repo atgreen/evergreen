@@ -211,7 +211,7 @@ jobs:
         run: |
           python3 tests/asdf/default-promotion.py --guards
           python3 tests/asdf/default-promotion.py --primary
-          python3 tests/asdf/default-promotion.py --streams
+          python3 tests/asdf/default-promotion.py --saved
           python3 tests/asdf/disassemble.py
           python3 tests/asdf/batch-promotion.py
 
