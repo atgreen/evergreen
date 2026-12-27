@@ -159,14 +159,14 @@ The native pipeline forces evacuation while two fibers suspend and
 checks their separate special bindings and carrier. Migration is
 still a design goal.
 
-On Linux x86-64, running out of stack signals STORAGE-CONDITION in
+On Linux x86-64 and s390x, running out of stack signals STORAGE-CONDITION in
 native threads and fibers as in the main thread
 (`runtime/src/code/stack_guard.rs`). Each fiber stack has its own trip
 page and guard state, which the carrier swaps in while the fiber runs.
 A fiber stack smaller than 2 MiB, such as the 512 KiB default, has no
 trip page; a fault on its guard page still makes the innermost Lisp
 frame return with the storage error, but a fault there in runtime code
-still ends the process. Other targets end the process.
+still ends the process. AArch64 and ppc64le end the process.
 
 ### Using scheduler groups in the bundled CLI
 

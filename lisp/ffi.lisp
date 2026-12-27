@@ -7,7 +7,8 @@
 ;;; moves bits between Lisp integers, C memory and C registers. Its
 ;;; operation codes are documented in runtime/src/code/ffi.rs.
 ;;;
-;;; Callbacks need Linux x86-64; elsewhere MAKE-CALLBACK signals FFI-ERROR.
+;;; Callbacks need Linux x86-64 or s390x, or Windows x86-64; elsewhere
+;;; MAKE-CALLBACK signals FFI-ERROR.
 
 (in-package :egcl-ffi)
 

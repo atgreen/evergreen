@@ -240,6 +240,56 @@
   (s390-aghi c +s390-sp+ 16)
   (s390-rr c #x07 15 +s390-link+))                     ; BR R14
 
+;;; A body entered with the wrong number of arguments. The key helper's
+;;; arity mode, key(exec, 4, words, 2), runs the Lisp signaller nested at
+;;; the caller's call site, given the caller's frame and return PC from
+;;; this frame's link. It leaves the handler's transfer or the arity code
+;;; pending, as on x86-64 (EMIT-ARITY-SIGNAL).
+(defun s390-arity-signal (c)
+  (s390-aghi c +s390-sp+ -16)
+  (s390-lg c 1 0 +s390-fp+)
+  (s390-stg c 1 0 +s390-sp+)
+  (s390-lg c 1 +word+ +s390-fp+)
+  (s390-stg c 1 +word+ +s390-sp+)
+  (s390-lgr c 4 +s390-sp+)
+  (s390-lghi c 3 4)
+  (s390-lghi c 5 2)
+  (s390-lgr c 2 13)
+  (s390-call-helper c +exec-key+)
+  (s390-aghi c +s390-sp+ 16))
+
+;;; At the transfer label of a frame with handlers or bindings: an error
+;;; code still pending from a failed check or helper becomes its Lisp
+;;; condition here, in this frame's dynamic context, through a
+;;; poll-shaped runtime_error(exec, fp, pc, 16 + code, nil) site whose map
+;;; covers every home. A handler's transfer comes back to TRANSFER; an
+;;; unhandled signal leaves the code, as on x86-64 (EMIT-PENDING-CONVERSION).
+(defun s390-pending-conversion (c transfer)
+  (let ((skip (gensym)) (return (gensym)))
+    (s390-lg c 5 +exec-pending+ 13)
+    (s390-rre c #xb902 5 5)                              ; LTGR R5,R5
+    (s390-branch c 8 skip)
+    (s390-ril c #xc2e 5 9)                               ; CLGFI R5,9: the largest code
+    (s390-branch c 2 skip)
+    (s390-ri c #xa7f 5 6)                                ; CGHI R5,6: DELIVER is a transfer
+    (s390-branch c 8 skip)
+    (s390-aghi c 5 16)
+    (s390-rre c #xb908 5 5)                              ; AGR R5,R5: fixnum 16+code
+    (s390-lg c 6 +exec-nil+ 13)
+    (s390-lg c 1 +exec-runtime-error+ 13)
+    (s390-lgr c 2 13)
+    (s390-lgr c 3 +s390-fp+)
+    (octets c #xc0 (logior (ash 4 4) 0))                 ; LARL R4
+    (reference c 3 return)
+    (s390-aghi c +s390-sp+ -160)
+    (s390-rr c #x0d +s390-link+ 1)                       ; BASR R14,R1
+    (mark-label c return)
+    (push (logior #x80000000 (pc c)) (body-code-calls c))
+    (s390-aghi c +s390-sp+ 160)
+    (s390-rre c #xb902 2 2)                              ; LTGR
+    (s390-branch c 7 transfer)
+    (mark-label c skip)))
+
 (defun s390-check-tag (c tag failure)
   ;; R8 = R2 & tag mask. Branch to FAILURE unless it equals TAG.
   (s390-lghi c 8 +tag-mask+)
@@ -1912,20 +1962,27 @@
         (s390-count c (if value 3 2))
         (s390-named-dispatch c slot transfer nil)
         (s390-epilogue c +status-normal+))
-      (loop for label in (list bad-number bad-list exhausted bad-arity)
+      (when (find bad-arity (body-code-fixups c) :key #'third)
+        ;; This frame's homes are not initialized, so leave it by the
+        ;; plain epilogue: the signal ran nested at the caller.
+        (mark-label c bad-arity)
+        (s390-arity-signal c)
+        (s390-epilogue c +status-transfer+))
+      (loop for label in (list bad-number bad-list exhausted)
             for offset in (list +exec-number-error+ +exec-type-error+
-                                +exec-storage-error+ +exec-arity-error+)
+                                +exec-storage-error+)
             when (find label (body-code-fixups c) :key #'third)
               do (mark-label c label)
                  (s390-lg c 2 offset 13)
                  (s390-stg c 2 +exec-pending+ 13)
-                 (unless (eq label bad-arity) (s390-branch c 15 transfer)))
+                 (s390-branch c 15 transfer))
       (mark-label c transfer)
       ;; Only frames with dynamic obligations pay for dispatch, and only
       ;; on transfer. The unwinder has installed the target's dynamic
       ;; state and packet before it returns a landing number.
       (when (or landings (find :bind-special operations :key #'second)
                 (find :bind-progv operations :key #'second))
+        (s390-pending-conversion c transfer)
         (control +ctrl-unwind+)
         (loop for target in (reverse landings) for i from 1
               do (s390-ril c #xc2c 2 i)                   ; CGFI R2,I

@@ -24,6 +24,9 @@ pub(super) struct Stack {
     base: *mut u8,
     bytes: usize,
     link: Box<UnsafeCell<Link>>,
+    /// Stack exhaustion state, swapped in while this stack runs.
+    #[cfg(all(target_os = "linux", target_arch = "s390x"))]
+    guard: UnsafeCell<super::super::stack_guard::StackState>,
 }
 
 // SAFETY: The queue is protected by the team mutex and the scheduler
@@ -58,6 +61,11 @@ impl Stack {
                 fiber: unsafe { std::mem::zeroed() },
                 start: Some(worker),
             })),
+            #[cfg(all(target_os = "linux", target_arch = "s390x"))]
+            guard: UnsafeCell::new(super::super::stack_guard::fiber_state(
+                base.addr() + guard,
+                base.addr() + bytes,
+            )),
         };
         // SAFETY: This stack is still private and its low page stays
         // inaccessible. The worker switches back explicitly on exit.
@@ -82,7 +90,12 @@ impl Stack {
             if (*p).start.is_some() {
                 START.set(p);
             }
+            // SAFETY: only the carrier running this stack touches its guard.
+            #[cfg(all(target_os = "linux", target_arch = "s390x"))]
+            super::super::stack_guard::switch(&mut *self.guard.get());
             switch(&raw mut (*p).carrier, &raw const (*p).fiber);
+            #[cfg(all(target_os = "linux", target_arch = "s390x"))]
+            super::super::stack_guard::switch(&mut *self.guard.get());
         }
     }
 }

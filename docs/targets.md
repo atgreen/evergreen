@@ -200,9 +200,9 @@ writable counters and executable text on separate kernel pages.
 The fiber test forces collections while other stacks hold live objects.
 
 This is a subset of the release checks. The callback suite reports a
-skip outside Linux x86-64. The full `tests/threads/run.sh` also tests
+skip outside Linux x86-64 and s390x. The full `tests/threads/run.sh` also tests
 stack exhaustion in `call-on-worker.lisp` and `stack-exhaustion.lisp`.
-On s390x, ppc64le and AArch64 those cases can terminate the process
+On ppc64le and AArch64 those cases can terminate the process
 before a Lisp handler runs.
 
 ## Distribution matrix

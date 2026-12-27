@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 //! Stack exhaustion in Lisp code signals STORAGE-CONDITION instead of
-//! aborting the process (Linux x86-64).
+//! aborting the process (Linux x86-64 and s390x).
 //!
 //! Each thread that enters Lisp protects one trip page some distance above
 //! the low end of its stack, leaving an emergency area below it. Fiber
@@ -36,14 +36,20 @@
 //! above it. Any other fault goes to the previously installed handler,
 //! which reports the overflow as before.
 //!
-//! TODO(eg2-zt7e.56): AArch64, s390x and ppc64le still end the process.
-//! A port needs: the trip page and zones as here (they are portable);
-//! `recover` decoding the faulting instruction for that target's Lisp
-//! prologue (the store of FP and LR, or the stack-pointer decrement), call
-//! (BL/BLR, BRASL, BL) and epilogue, and the register names of the
-//! execution, FP, SP and PC in its ucontext; the target's transfer flag in
-//! place of CF (docs/abi.md); and `signal_runtime_error` enabled there.
+//! On s390x a call leaves the return address in R14 and stores nothing,
+//! so only the prologue's STG of R11 and R14, after AGHI R15,-16, or a
+//! later access in a linked frame can fault. The first returns to R14
+//! with R15 restored; the second leaves the frame as its epilogue would.
+//! R9 = 1 is the transfer status, R13 the execution.
+//!
+//! TODO(eg2-zt7e.75): AArch64 and ppc64le still end the process. A port
+//! needs: the trip page and zones as here (they are portable); `recover`
+//! decoding the faulting instruction for that target's Lisp prologue,
+//! call and epilogue, and the register names of the execution, FP, SP and
+//! PC in its ucontext; the target's transfer flag in place of CF
+//! (docs/abi.md); and `signal_runtime_error` enabled there.
 use super::{Execution, PAGE, WINDOW, control::Chain};
+#[cfg(target_arch = "x86_64")]
 use iced_x86::{Decoder, DecoderOptions, Mnemonic, OpKind, Register};
 use std::cell::Cell;
 use std::sync::OnceLock;
@@ -351,6 +357,7 @@ fn previous(sig: i32, info: *mut libc::siginfo_t, ctx: *mut libc::c_void) {
 }
 
 /// Make the faulting Lisp frame transfer with the storage error pending.
+#[cfg(target_arch = "x86_64")]
 unsafe fn recover(ctx: &mut libc::ucontext_t) -> bool {
     let gregs = &mut ctx.uc_mcontext.gregs;
     let pc = gregs[libc::REG_RIP as usize] as usize;
@@ -414,3 +421,52 @@ unsafe fn recover(ctx: &mut libc::ucontext_t) -> bool {
     true
 }
 
+
+/// STG %r11,0(%r15) and STG %r14,8(%r15): the prologue linking a frame.
+#[cfg(target_arch = "s390x")]
+const LINK: [[u8; 6]; 2] = [[0xe3, 0xb0, 0xf0, 0x00, 0x00, 0x24], [0xe3, 0xe0, 0xf0, 0x08, 0x00, 0x24]];
+
+/// Make the faulting Lisp frame transfer with the storage error pending.
+#[cfg(target_arch = "s390x")]
+unsafe fn recover(ctx: &mut libc::ucontext_t) -> bool {
+    let m = &mut ctx.uc_mcontext;
+    // A translation or protection fault nullifies the instruction, so
+    // the PSW addresses the instruction itself.
+    let pc = m.psw.addr as usize;
+    let sp = m.gregs[15] as usize;
+    let fp = m.gregs[11] as usize;
+    let exec = m.gregs[13] as usize as *mut Execution;
+    if !lisp_code(pc) || exec.is_null() || !exec.addr().is_multiple_of(8) {
+        return false;
+    }
+    // SAFETY: published Lisp code is readable, and every window ends far
+    // beyond its last instruction.
+    let bytes = unsafe { std::slice::from_raw_parts(pc as *const u8, 6) };
+    let (resume, new_sp, new_fp) = if LINK.iter().any(|link| bytes == link) {
+        // The frame is not linked yet: R14 is the caller's return address.
+        (m.gregs[14] as usize, sp + 16, fp)
+    } else {
+        if fp < sp || !fp.is_multiple_of(8) || fp - sp > 1 << 20 {
+            return false;
+        }
+        // SAFETY: R13 is the execution in Lisp code, and the fault
+        // interrupted Lisp code, not a chain update.
+        let chain = unsafe { &*(*exec).chain.cast::<Chain>() };
+        if chain.owns_records(fp) {
+            return false;
+        }
+        // SAFETY: the frame holds the saved R11 and the return PC.
+        unsafe { (*((fp + 8) as *const usize), fp + 16, *(fp as *const usize)) }
+    };
+    if !return_site(resume) {
+        return false;
+    }
+    // SAFETY: as above.
+    unsafe { (*exec).pending = (*exec).storage_error };
+    let _ = REPORTED.try_with(|r| r.set(true));
+    m.psw.addr = resume as u64;
+    m.gregs[15] = new_sp as u64;
+    m.gregs[11] = new_fp as u64;
+    m.gregs[9] = 1; // a transfer
+    true
+}

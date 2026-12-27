@@ -14,8 +14,12 @@
 
 ;; The resident compiler shares the native helper installer. Exclude the
 ;; standalone linker so the source bundle never includes itself.
-(when (second sb-ext:*posix-argv*)
-  (format t "(defun cold-resident-source () ~S)~%"
-          (with-open-file (in (second sb-ext:*posix-argv*) :external-format :utf-8)
-            (with-output-to-string (out)
-              (loop for line = (read-line in nil) while line do (write-line line out))))))
+;; SBCL passes the file after the script name; another host such as an
+;; earlier EGCL (legacy-host.lisp) passes it in *COMMAND-LINE-ARGS*.
+(let ((resident #+sbcl (second sb-ext:*posix-argv*)
+                #+egcl-host (first cl-user::*command-line-args*)))
+  (when resident
+    (format t "(defun cold-resident-source () ~S)~%"
+            (with-open-file (in resident :external-format :utf-8)
+              (with-output-to-string (out)
+                (loop for line = (read-line in nil) while line do (write-line line out)))))))

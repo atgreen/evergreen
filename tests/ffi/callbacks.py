@@ -4,14 +4,14 @@
 """Call Lisp from C through EGCL-FFI callbacks: register and stack
 arguments, narrow and float results, nesting, collections inside a
 callback, failures and attempts to leave by a transfer, and a thread C
-created. Linux x86-64 only; see fixture.py for running it."""
+created. Linux x86-64 and s390x only; see fixture.py for running it."""
 import platform
 import sys
 
 from fixture import run
 
-if (sys.platform, platform.machine()) != ("linux", "x86_64"):
-    print("EGCL-FFI callbacks: skipped, Linux x86-64 only")
+if sys.platform != "linux" or platform.machine() not in ("x86_64", "s390x"):
+    print("EGCL-FFI callbacks: skipped, Linux x86-64 and s390x only")
     raise SystemExit(0)
 
 FIXTURE = r"""
@@ -38,6 +38,16 @@ double many(double (*f)(long, long, long, long, long, long, long, long,
                         double, double, double, double, double, double, double, double,
                         double, double)) {
     return f(1, 2, 3, 4, 5, 6, 7, 8, 0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, 9.5);
+}
+
+/* Narrow integers and singles past the argument registers of every
+   target: x86-64 passes the last short and int on the stack, s390x also
+   two of the singles, each in its own doubleword. */
+double narrow(double (*f)(float, float, float, float, float, float, float, float,
+                          float, float, short, short, short, short, short, short,
+                          int, signed char)) {
+    return f(1.5f, 2.5f, 3.5f, 4.5f, 5.5f, 6.5f, 7.5f, 8.5f, 9.5f, -10.5f,
+             -1, 2, -3, 4, -5, 6, -7, -8);
 }
 
 void *pass_pointer(void *(*f)(void *), void *p) { return f(p); }
@@ -107,6 +117,13 @@ CHECKS = r"""
                            :double :double :double :double :double :double :double :double
                            :double :double))))
        (+ (loop for k from 1 to 8 sum (* k k)) (loop for k from 9 to 18 sum (* k (- k 8.5d0)))))
+(check (c "narrow" :double '(:pointer)
+          (p (cb (lambda (&rest xs) (float (loop for x in xs for k from 1 sum (* k x)) 1d0))
+                 :double '(:float :float :float :float :float :float :float :float :float :float
+                           :short :short :short :short :short :short :int :char))))
+       (float (+ (loop for x in '(1.5 2.5 3.5 4.5 5.5 6.5 7.5 8.5 9.5 -10.5) for k from 1 sum (* k x))
+                 (loop for x in '(-1 2 -3 4 -5 6 -7 -8) for k from 11 sum (* k x)))
+              1d0))
 (check (pointer-address (c "pass_pointer" :pointer '(:pointer :pointer)
                            (p (cb (lambda (q) (inc-pointer q 16)) :pointer '(:pointer)))
                            (make-pointer 4096)))

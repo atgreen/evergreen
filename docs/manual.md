@@ -519,7 +519,7 @@ COMPILE, but not for code loaded from a FASL. Comments after an
 instruction mark safepoint polls, call returns and the points where
 code can leave T2 for T1 (`resume`). `disassemble` takes a function name, a
 function, a `(setf name)` or a lambda expression. Listings are
-available on Linux x86-64 only. On other platforms it prints a note
+available on Linux x86-64 and s390x. On other platforms it prints a note
 and returns NIL.
 
 ## Threads and shared data

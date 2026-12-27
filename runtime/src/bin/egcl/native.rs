@@ -662,11 +662,6 @@ fn load_error(e: LoadError) -> String {
     format!("invalid native unit: {e:?}")
 }
 
-// The z/Architecture decoder is plain Rust, so its tests run anywhere.
-#[path = "listing_s390x.rs"]
-#[cfg_attr(not(target_arch = "s390x"), allow(dead_code))]
-mod listing_s390x;
-
 // The same listing as on x86-64, from the s390x decoder.
 #[cfg(target_arch = "s390x")]
 fn disassemble(
@@ -676,54 +671,10 @@ fn disassemble(
     tier: &str,
     mut output: impl Write,
 ) -> Result<(), String> {
-    use std::collections::BTreeMap;
     let bytes = w.text(id).ok_or("missing installed text")?;
     let meta = w.metadata(id).ok_or("missing installed metadata")?;
-    let mut notes = BTreeMap::<u32, Vec<String>>::new();
-    for &pc in &meta.polls {
-        notes.entry(pc).or_default().push("poll".into());
-    }
-    for &pc in &meta.returns {
-        notes.entry(pc).or_default().push("return".into());
-    }
-    for point in &meta.resumes {
-        notes
-            .entry(point.pc)
-            .or_default()
-            .push(format!("resume {:?} {}", point.phase, point.operation));
-    }
-    for point in &meta.osr_entries {
-        notes
-            .entry(point.pc)
-            .or_default()
-            .push(format!("OSR {}", point.operation));
-    }
-    let mut write = || -> std::io::Result<()> {
-        writeln!(output, "; {name} {tier} s390x ({} bytes)", bytes.len())?;
-        let mut offset = 0;
-        while offset < bytes.len() {
-            let mut tags = notes.remove(&(offset as u32)).unwrap_or_default();
-            let Some(insn) = listing_s390x::decode(bytes, offset) else {
-                for byte in &bytes[offset..] {
-                    writeln!(output, "  .byte 0x{byte:02x}")?;
-                }
-                break;
-            };
-            if let Some(target) = insn.target
-                && (0..bytes.len() as i64).contains(&target)
-            {
-                tags.push(format!("-> +{target:04x}"));
-            }
-            write!(output, "  +{offset:04x}:  {}", insn.text)?;
-            if !tags.is_empty() {
-                write!(output, "    ; {}", tags.join(", "))?;
-            }
-            writeln!(output)?;
-            offset += insn.len;
-        }
-        Ok(())
-    };
-    write().map_err(|e| e.to_string())
+    let text = egcl_runtime::code::listing::s390x(bytes, meta, name, tier);
+    output.write_all(text.as_bytes()).map_err(|e| e.to_string())
 }
 
 // The same listing as on x86-64, from the A64 decoder in
