@@ -354,11 +354,12 @@ instead of a second input. Bound for helper compilations.")
          (inputs (tagged-operands (instruction-inputs inst)))
          (outputs (tagged-operands (instruction-results inst)))
          (fold (and analysis (gethash inst (range-analysis-constants analysis))))
-         (product (and (member op '(:rational-product :integer-product)) (eq target :x64)
+         (product (and (or (and (eq target :x64) (member op '(:rational-product :integer-product)))
+                           (and (eq target :s390x) (eq op :rational-product)))
                        analysis *select-leaves* (gethash inst (range-analysis-inputs analysis))))
          (left-shift (and product (product-left-shift (first product) (second product))))
          (factor (and product (not left-shift) (bounded-product-factor (first product) (second product))))
-         (shift (and (eq op :ash-right) (eq target :x64) analysis *select-leaves*
+         (shift (and (eq op :ash-right) (member target '(:x64 :s390x)) analysis *select-leaves*
                      (let ((rhs (second (gethash inst (range-analysis-inputs analysis)))))
                        (and (integer-fact-p rhs) (= (car rhs) (cdr rhs))
                             (<= 0 (car rhs) 62) (car rhs))))))
@@ -456,7 +457,7 @@ instead of a second input. Bound for helper compilations.")
       ;; exact integer helper when *both* tags are proved on this path.
       ((and analysis
             (or (gethash inst (range-analysis-safe analysis))
-                (and (eq target :x64) (member op '(:logior :logxor))
+                (and (member target '(:x64 :s390x)) (member op '(:logior :logxor))
                      (let ((ranges (gethash inst (range-analysis-inputs analysis))))
                        (and (integer-fact-p (first ranges)) (integer-fact-p (second ranges)))))))
        (assert (and (member op '(:add :sub :logand :logior :logxor))
@@ -510,8 +511,10 @@ instead of a second input. Bound for helper compilations.")
                   (:profile (equal (instruction-tag-hint inst) '((0 0)))))))
        ;; Both original inputs must be recoverable on overflow.
        (assert (instruction-before inst))
-       (let* ((usable (lambda (step) (and (integerp step) (typep (ash step 1) '(signed-byte 32)))))
-              (pair (and *guard-immediates* (eq target :x64) (= 2 (length inputs))
+       (let* ((usable (lambda (step) (and (integerp step) (typep (ash step 1) '(signed-byte 32))
+                                          ;; AGFI subtracts, and repairs an overflow, by negation.
+                                          (or (not (eq target :s390x)) (> step (- (ash 1 30)))))))
+              (pair (and *guard-immediates* (member target '(:x64 :s390x)) (= 2 (length inputs))
                          (not (eq (first inputs) (second inputs)))))
               (right (and pair (literal-step (second inputs))))
               ;; Addition commutes: a literal left operand serves too.
@@ -530,24 +533,26 @@ instead of a second input. Bound for helper compilations.")
       ;; A product by a proven power of two whose result stays a fixnum.
       (left-shift
        (make-machine-op :source inst :opcode :leaf :inputs (list (first inputs))
-                        :outputs outputs :immediate left-shift :clobbers '(:rax :flags)))
+                        :outputs outputs :immediate left-shift
+                        :clobbers (if (eq target :s390x) '(:r2 :r8 :flags) '(:rax :flags))))
       (factor
        (make-machine-op :source inst :opcode :leaf :inputs (list (first inputs))
                         :outputs outputs :immediate factor :interval-proof :multiply
-                        :clobbers '(:rax :flags)))
+                        :clobbers (if (eq target :s390x) '(:r2 :r8 :flags) '(:rax :flags))))
       ;; The tagged product fits exactly when signed IMUL does not
       ;; overflow. Keep the constant available in the T1 frame recipe.
       ((and (member op '(:rational-product :integer-product)) analysis
             (or (and (range-analysis-checked-arithmetic analysis)
                      (gethash inst (range-analysis-checked-arithmetic analysis)))
-                (and (eq target :x64) *split-arithmetic* (eq guard-fixnums :profile)
+                (and (member target '(:x64 :s390x)) *split-arithmetic* (eq guard-fixnums :profile)
                      (profiled-product-factor inst))))
-       (assert (eq target :x64))
+       (assert (member target '(:x64 :s390x)))
        (make-machine-op :source inst :opcode :guard-product :inputs (list (first inputs))
                         :outputs outputs :immediate (literal-step (second inputs)) :clobbers '(:flags)))
       ((and *split-arithmetic* analysis (instruction-before inst)
             (or (member op '(:add :sub)) (and (member op '(:rational-product :integer-product)) (eq target :x64))
-                (and (member op '(:rational-product :ash-right)) (eq target :s390x))))
+                (and (eq target :s390x)
+                     (or (eq op :rational-product) (and (eq op :ash-right) (not shift))))))
        ;; The noncollecting numeric helper is only reachable on a tag miss.
        (make-machine-op :source inst :opcode :generic-arithmetic :inputs inputs :outputs outputs
                         :clobbers '(:slow-arithmetic :flags)))
@@ -559,7 +564,9 @@ instead of a second input. Bound for helper compilations.")
        (let ((known (integer-fact-p (first (gethash inst (range-analysis-inputs analysis))))))
          (make-machine-op :source inst :opcode (if known :leaf :generic-arithmetic)
                           :inputs (list (first inputs)) :outputs outputs :immediate shift
-                          :clobbers (if known '(:rax :flags) '(:slow-arithmetic :flags)))))
+                          :clobbers (cond ((not known) '(:slow-arithmetic :flags))
+                                          ((eq target :s390x) '(:r2 :r8 :flags))
+                                          (t '(:rax :flags))))))
       ((and *select-leaves* (or analysis guard-fixnums) (eq target :x64) (eq op :svstore)
             (= 3 (length inputs)))
        ;; The inline store reads the value into RDX first and uses RCX

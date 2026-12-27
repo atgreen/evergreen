@@ -23,6 +23,19 @@ fn relative_branch(text: &[u8], pos: usize) -> bool {
     matches!(text.get(pos.wrapping_sub(2)..pos), Some([0xc0, m]) if m & 0x0f == 4 && m >> 4 != 0)
 }
 
+/// Whether straight-line code contains an unconditional register branch.
+/// The first two bits of an instruction encode its length.
+fn returns_between(text: &[u8]) -> bool {
+    let mut at = 0;
+    while let Some(&[op, reg]) = text.get(at..at + 2) {
+        if op == 0x07 && reg >> 4 == 15 {
+            return true;
+        }
+        at += [2, 4, 4, 6][usize::from(op >> 6)];
+    }
+    false
+}
+
 /// LGRL from a pinned root. Templates materialize a home through R2.
 /// Register-selected code targets an allocatable tagged register.
 fn root_load(text: &[u8], pos: usize) -> bool {
@@ -950,10 +963,55 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             return Err(LoadError::Resume);
         }
     }
-    // A frame exit belongs to the latest resume state before it, which
-    // must precede the complete exit sequence.
+    // A guard's exit can lie after every resume state, out of the hot
+    // path. Each conditional branch into it must then come from the Before
+    // interval of the operation it resumes, and must reach the exit before
+    // its first instruction. Repairs, home moves and the miss log that
+    // precede the exit contain no relocations.
+    let mut cold_exits = HashSet::new();
+    let last_state = resumes.last().map_or(u32::MAX, |r| r.pc);
+    for (pos, dest) in &patches {
+        let Destination::Local(target) = dest else {
+            continue;
+        };
+        if *target <= last_state {
+            continue;
+        }
+        let next = patches.partition_point(|(at, _)| at < target);
+        let Some((jump, Destination::Resume(op, phase, Some(_)))) = patches.get(next) else {
+            continue;
+        };
+        // An unrelated tail before the exit ends in BR R14.
+        if returns_between(&text[*target as usize..*jump as usize - 2]) {
+            continue;
+        }
+        let at = *pos as usize;
+        let conditional = match text[at - 2..at] {
+            // A clone's own cold exit joins the original after its moves.
+            [0xc0, 0xf4] if *pos > last_state => continue,
+            [0xc0, m] => m & 0xf == 4 && !matches!(m >> 4, 0 | 15),
+            _ => false,
+        };
+        let i = resumes.partition_point(|r| r.pc + 2 <= *pos);
+        if i == 0
+            || !conditional
+            || *phase != Phase::Before
+            || resumes[i - 1].phase != Phase::Before
+            || resumes[i - 1].operation != *op
+            || resumes.get(i).is_some_and(|r| r.pc < pos + 4)
+            || jump - target < exit_span(ranged)
+        {
+            return Err(LoadError::Resume);
+        }
+        cold_exits.insert(*jump);
+    }
+    // Any other frame exit belongs to the latest resume state before it,
+    // which must precede the complete exit sequence.
     for (pos, dest) in &patches {
         if let Destination::Resume(op, phase, Some(_)) = dest {
+            if cold_exits.contains(pos) {
+                continue;
+            }
             let i = resumes.partition_point(|r| r.pc <= *pos);
             if i == 0
                 || resumes[i - 1].operation != *op
@@ -1463,6 +1521,37 @@ mod tests {
         assert!(verify(&object(&text, &unpaired, &states)).is_err());
         let lone: Records = fixups.iter().copied().filter(|f| f[1] != 5).collect();
         assert!(verify(&object(&text, &lone, &states)).is_err());
+    }
+
+    #[test]
+    fn cold_exits_belong_to_their_guards() {
+        // Operation 1 guards and falls through to operation 2, which
+        // returns. The exit for 1 follows the last state.
+        let mut t = body();
+        t.truncate(36);
+        t.extend_from_slice(&[0xa7, 0x21, 0, 1, 0xc0, 0x74, 0, 0, 0, 0]); // TMLL R2,1; BRCL 7
+        t.extend_from_slice(&[0xa7, 0x09, 0, 0, 0x07, 0xfe]);
+        let exit = t.len() as u32;
+        t.extend_from_slice(&[0xe3, 0xf0, 0xbf, 0xe0, 0xff, 0x71]); // LAY R15,-32(R11)
+        let d = EXEC_DEOPTS;
+        let (hi, lo) = (0xd0 | (d >> 8 & 0xf) as u8, d as u8);
+        t.extend_from_slice(&[0xeb, 0x01, hi, lo, 0x00, 0x7a, 0x41, 0x80, hi, lo]);
+        t.extend_from_slice(&[0xc0, 0x21, 0, 0, 0, 3, 0xc0, 0xf4, 0, 0, 0, 0]); // LGFI R2,3
+        let field = t.len() as u32 - 4;
+        t.extend_from_slice(&[0x07, 0xfe]);
+        let fixups = |op| [[32, 0, 46], [42, 0, exit], [field, EXIT_BEFORE, op]];
+        let states = [[1, 0, 36], [2, 0, 46]];
+        let ok = object(&t, &fixups(1), &states);
+        assert_eq!(verify(&ok).unwrap().frame_exits(), 1);
+        // An exit for another operation, a guard outside its operation's
+        // interval, an unconditional branch and a branch into the exit.
+        assert!(verify(&object(&t, &fixups(2), &states)).is_err());
+        assert!(verify(&object(&t, &fixups(1), &[[1, 0, 36], [2, 0, 40]])).is_err());
+        let mut bad = t.clone();
+        bad[41] = 0xf4;
+        assert!(verify(&object(&bad, &fixups(1), &states)).is_err());
+        let inside = [[32, 0, 46], [42, 0, exit + 6], [field, EXIT_BEFORE, 1]];
+        assert!(verify(&object(&t, &inside, &states)).is_err());
     }
 
     #[test]

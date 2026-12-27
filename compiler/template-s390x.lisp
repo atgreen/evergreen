@@ -1592,7 +1592,8 @@
           (:selected
            ;; Instruction selection proved these operations need no
            ;; guard. The encoder reads and writes the same homes.
-           (assert (and (not *profile-t1*) (member op '(:add :sub :logand :aref :svref :copy :constant))))
+           (assert (and (not *profile-t1*) (member op '(:add :sub :rational-product :logand :logior :logxor :aref :svref
+                                                          :copy :constant))))
            (funcall encoder replacement c #'load-home #'store-home))
           (:label
            (destructuring-bind (name) operands
@@ -1848,7 +1849,8 @@
                    (miss (numeric-miss c transfer slot lhs rhs +exec-number-error+)))
                (load-home 2 lhs)
                (load-home 3 rhs)
-               (when (eq t *profile-t1*) (s390-profile c +profile-tags+ id))
+               (when (or (eq t *profile-t1*) (and (consp *profile-t1*) (member id *profile-t1*)))
+                 (s390-profile c +profile-tags+ id))
                ;; Both tags clear in the low bit means two fixnums.
                (s390-lgr c 8 2)
                (s390-rre c #xb981 8 3)                  ; OGR
