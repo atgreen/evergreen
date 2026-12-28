@@ -4,6 +4,8 @@
 //! Trusted, build-local heap snapshot. Pointer words carry a tagged ordinal
 //! on disk. The pinned prefix is supplied by the newly linked code window.
 //! No forwarding headers or address-dependent keys survive a dump.
+#[cfg(target_family = "wasm")]
+use crate::host as std;
 use super::{
     objects::{Block, Object, View},
     storage::Mapping,
@@ -344,25 +346,33 @@ impl ConsSpace {
             }
             Ok(())
         };
-        std::thread::scope(|scope| -> Result<(), String> {
-            let pairs = heap.mapped.len().div_ceil(threads).max(1);
-            let per = objects.len().div_ceil(threads).max(1);
-            let mut workers = Vec::new();
-            for chunk in heap.mapped.chunks_mut(pairs) {
-                let relocate = &relocate;
-                workers.push(scope.spawn(move || {
-                    chunk.iter_mut().try_for_each(|p| {
-                        relocate(&mut p.0)?;
-                        relocate(&mut p.1)
-                    })
-                }));
+        if threads == 1 {
+            for pair in heap.mapped.iter_mut() {
+                relocate(&mut pair.0)?;
+                relocate(&mut pair.1)?;
             }
-            for chunk in objects.chunks_mut(per) {
-                let fix_object = &fix_object;
-                workers.push(scope.spawn(move || chunk.iter_mut().try_for_each(fix_object)));
-            }
-            workers.into_iter().try_for_each(|w| w.join().expect("relocation worker"))
-        })?;
+            objects.iter_mut().try_for_each(fix_object)?;
+        } else {
+            std::thread::scope(|scope| -> Result<(), String> {
+                let pairs = heap.mapped.len().div_ceil(threads).max(1);
+                let per = objects.len().div_ceil(threads).max(1);
+                let mut workers = Vec::new();
+                for chunk in heap.mapped.chunks_mut(pairs) {
+                    let relocate = &relocate;
+                    workers.push(scope.spawn(move || {
+                        chunk.iter_mut().try_for_each(|p| {
+                            relocate(&mut p.0)?;
+                            relocate(&mut p.1)
+                        })
+                    }));
+                }
+                for chunk in objects.chunks_mut(per) {
+                    let fix_object = &fix_object;
+                    workers.push(scope.spawn(move || chunk.iter_mut().try_for_each(fix_object)));
+                }
+                workers.into_iter().try_for_each(|w| w.join().expect("relocation worker"))
+            })?;
+        }
         heap.objects.old.index.reserve(no);
         heap.objects.old.owners.reserve(no);
         for object in objects {
@@ -387,6 +397,8 @@ impl ConsSpace {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_family = "wasm")]
+    use crate::host as std;
     use super::*;
 
     #[test]

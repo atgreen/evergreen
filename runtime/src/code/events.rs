@@ -3,11 +3,11 @@
 
 //! Per-execution-thread flight recorder. Only static labels and scalar
 //! values enter the ring. Neither addresses nor Lisp objects escape.
+use crate::time::Instant;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
     fmt::Write,
-    time::Instant,
 };
 const LIMIT: usize = 4096;
 

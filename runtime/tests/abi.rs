@@ -1,6 +1,16 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
+#![cfg_attr(
+    target_family = "wasm",
+    feature(custom_test_frameworks, test),
+    test_runner(wasm_test::runner),
+    reexport_test_harness_main = "test_main"
+)]
+#[cfg(target_family = "wasm")]
+#[path = "wasm/harness.rs"]
+mod wasm_test;
+
 use egcl_runtime::{
     abi::*,
     verify::{Location::*, Target::*, *},

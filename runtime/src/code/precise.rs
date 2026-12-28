@@ -18,6 +18,9 @@ pub(super) fn sleep(duration: Duration) {
     if kq::sleep(duration) {
         return;
     }
+    #[cfg(target_family = "wasm")]
+    super::wasm::pause(duration);
+    #[cfg(not(target_family = "wasm"))]
     std::thread::sleep(duration);
 }
 
@@ -68,7 +71,21 @@ impl Wake {
         }
         let _ = mutex;
         match timeout {
+            // Only an interrupt can end this wait.
+            #[cfg(target_family = "wasm")]
+            None => {
+                super::wasm::pause(Duration::from_secs(1));
+                guard
+            }
+            #[cfg(not(target_family = "wasm"))]
             None => self.condvar.wait(guard).unwrap(),
+            // No other thread can notify, so the wait lasts to its timeout.
+            #[cfg(target_family = "wasm")]
+            Some(timeout) => {
+                super::wasm::pause(timeout);
+                guard
+            }
+            #[cfg(not(target_family = "wasm"))]
             Some(timeout) => self.condvar.wait_timeout(guard, timeout).unwrap().0,
         }
     }
@@ -158,7 +175,8 @@ mod kq {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{sync::Arc, time::Instant};
+    use crate::time::Instant;
+    use std::sync::Arc;
 
     #[test]
     fn sleep_waits_at_least_its_duration() {
@@ -179,6 +197,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(target_family = "wasm", ignore = "needs a second thread")]
     fn a_notify_ends_the_wait() {
         let pair = Arc::new((Mutex::new(false), Wake::default()));
         let other = pair.clone();

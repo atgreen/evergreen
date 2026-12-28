@@ -170,6 +170,8 @@ built in:
   supported on Linux x86-64, AArch64, s390x and ppc64le and on Windows x86-64.
 - `EGCL-SOCKETS`: [TCP, UDP and name lookup](docs/user/sockets.md).
 - `EGCL-TERMINAL`: [raw mode, keys and window size](docs/user/terminal.md).
+- `EGCL-JS`: [calls to and from JavaScript](docs/user/browser.md#call-javascript),
+  in the experimental WebAssembly port only.
 - `EGCL-POSIX`, `EGCL-CLTL2`, `EGCL-MACROEXPAND-ALL`: system calls,
   CLtL2 environments and code walking for library ports.
 - ASDF 3.3.7 and UIOP. Many libraries install with

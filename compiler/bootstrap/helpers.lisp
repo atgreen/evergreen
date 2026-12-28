@@ -116,6 +116,7 @@
 
 #+egcl
 (defvar *sample-helper-operands* nil)
+(defvar *eager-t2* nil "Test T2 for WebAssembly on every function, not just hot ones.")
 
 #+egcl
 (defun double-choice-site (ops)
@@ -577,7 +578,7 @@
                  ;; capture lifting, while the parent still owns the links.
                  (when (or (and name (eq kind :generic))
                            (and (or name published-name collect-body)
-                                (member egcl.abi::*machine-target* '(:x64 :s390x :aarch64 :ppc64le))
+                                (member egcl.abi::*machine-target* '(:x64 :s390x :aarch64 :ppc64le :wasm64))
                                 (> (core-function-homes core) 16))
                            (and (core-function-rest-p core)
                                 (eq (second (first (core-function-operations core))) :environment)))
@@ -650,6 +651,8 @@
                            (egcl-prim::library-helper "%RECORD-FUNCTION-SOURCES" fn
                                                       (core-function-sources core)
                                                       (operation-positions (core-function-sources core))))
+                         (when (and *eager-t2* (not (or name published-name)))
+                           (funcall 'optimize-wasm64 fn core pools))
                          (cond ((not fields))
                                (name (retain-loaded-core fn name (vector pools fields)))
                                (published-name
@@ -773,12 +776,14 @@
                   (case egcl.abi::*target-os*
                     (:windows '(:windows :win32))
                     (:darwin '(:unix :darwin :bsd))
+                    (:wasm '(:unix))
                     (t '(:unix :linux)))
                   (when (eq egcl.abi::*target-os* :android) '(:android))
                   (case egcl.abi::*target-architecture*
                     (:s390x '(:s390x :64-bit :big-endian))
                     (:aarch64 '(:arm64 :64-bit :little-endian))
                     (:ppc64le '(:ppc64 :ppc64le :64-bit :little-endian))
+                    (:wasm64 '(:wasm64 :64-bit :little-endian))
                     (t '(:x86-64 :64-bit :little-endian))))
           (world-cl-package world) cl
           (world-keyword-package world) keywords

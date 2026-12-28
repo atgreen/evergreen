@@ -21,6 +21,14 @@ macro_rules! lisp_entry {
     };
 }
 
+#[cfg(target_family = "wasm")]
+pub(crate) mod wasm;
+#[cfg(target_family = "wasm")]
+use crate::host as std;
+#[cfg(target_family = "wasm")]
+use std::eprintln;
+#[cfg(target_family = "wasm")]
+use wasm::{egcl_closure_entry, egcl_enter_asm, embedded, mmap, mprotect, munmap, perf, posix, process, sockets, terminal};
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
@@ -38,12 +46,14 @@ mod callback;
 mod posix;
 #[cfg(unix)]
 mod terminal;
+#[cfg(not(target_family = "wasm"))]
 mod process;
 mod unicode;
 mod lockstat;
 mod blocking;
 mod netpoll;
 mod precise;
+#[cfg(not(target_family = "wasm"))]
 mod sockets;
 mod crypto;
 mod environment;
@@ -138,6 +148,8 @@ pub(crate) fn host_target() -> Option<Target> {
         Some(Target::LinuxArm64)
     } else if cfg!(target_arch = "powerpc64") {
         Some(Target::LinuxPpc64le)
+    } else if cfg!(target_family = "wasm") {
+        Some(Target::Wasm64)
     } else {
         None
     }
@@ -166,7 +178,11 @@ fn shared_arity_stub() -> usize {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 const WINDOW: usize = 7 << 28;
+// Linkage, literals and virtual PCs only. Machine code lives in the engine.
+#[cfg(target_family = "wasm")]
+const WINDOW: usize = if cfg!(test) { 1 << 28 } else { 1 << 30 };
 const PAGE: usize = 4096;
 
 /// Write the relative reference at window offset FIELD that reaches
@@ -180,6 +196,10 @@ const PAGE: usize = 4096;
 /// ADDI relative to the MFLR before them, which reads the address a BCL
 /// 20,31 left. The LD or ADDI after an ADDIS receives the low sixteen bits.
 fn relative_field(field: usize, target: usize, bytes: &mut [u8]) -> Result<(), LoadError> {
+    if cfg!(target_family = "wasm") {
+        // Code reaches the window through its base, so a field holds an offset.
+        return crate::object::wasm64::fill(target, bytes);
+    }
     if cfg!(target_arch = "s390x") {
         let delta = target as i64 - (field as i64 - 2);
         if delta % 2 != 0 {
@@ -291,7 +311,7 @@ fn protection_granule() -> usize {
         // ppc64le kernels commonly use 64 KiB.
         unsafe { getpagesize() as usize }
     }
-    #[cfg(any(target_arch = "x86_64", target_arch = "s390x"))]
+    #[cfg(any(target_arch = "x86_64", target_arch = "s390x", target_family = "wasm"))]
     {
         PAGE
     }
@@ -331,9 +351,10 @@ pub(crate) fn jit_writes<T>(write: impl FnOnce() -> T) -> T {
 }
 #[cfg(unix)]
 const PRIVATE_ANONYMOUS: i32 = libc::MAP_PRIVATE | libc::MAP_ANON;
-#[cfg(windows)]
+#[cfg(not(unix))]
 const PRIVATE_ANONYMOUS: i32 = 0x22;
 
+#[cfg(not(target_family = "wasm"))]
 unsafe extern "C" {
     #[cfg(unix)]
     fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *mut u8;
@@ -486,6 +507,33 @@ struct Execution {
     // progress, as egcl_access_shim saw it on entry. A foreign call reads
     // it to nest callbacks at that body's caller (callback.rs).
     helper_fp: usize,
+    // WebAssembly has no registers to pass these in (wasm.rs).
+    #[cfg(target_family = "wasm")]
+    lisp_sp: usize,
+    #[cfg(target_family = "wasm")]
+    lisp_limit: usize,
+    #[cfg(target_family = "wasm")]
+    lisp_status: usize,
+    #[cfg(target_family = "wasm")]
+    lisp_count: usize,
+    #[cfg(target_family = "wasm")]
+    lisp_values: [usize; 2],
+    #[cfg(target_family = "wasm")]
+    lisp_suspend: wasm::Entry,
+    // Compiled loops call this now and then (wasm.rs).
+    #[cfg(target_family = "wasm")]
+    lisp_tick: unsafe extern "C" fn(*mut Execution, usize) -> usize,
+    // Calls and loop trips in T1 until the next sample (wasm.rs).
+    #[cfg(target_family = "wasm")]
+    lisp_heat: usize,
+    // The callable, count and arguments of a suspended call.
+    #[cfg(target_family = "wasm")]
+    lisp_call: [usize; 8],
+    #[cfg(target_family = "wasm")]
+    lisp_suspended: usize,
+    // The SP at which the engine's own stack would run out.
+    #[cfg(target_family = "wasm")]
+    lisp_floor: usize,
 }
 
 // Samples and dumps both need this execution's next mapped poll. Share
@@ -545,6 +593,20 @@ const _: () = {
     // and template-ppc64le.lisp (+PPC64LE-EXEC-FP-TRAPS+, ...).
     #[cfg(any(target_arch = "s390x", target_arch = "powerpc64"))]
     assert!(offset_of!(Execution, fp_traps) == 664 && offset_of!(Execution, fp_fault) == 668);
+    // template-wasm64.lisp, +WASM-EXEC-...+.
+    #[cfg(target_family = "wasm")]
+    assert!(
+        offset_of!(Execution, fp_traps) == 664
+            && offset_of!(Execution, fp_fault) == 668
+            && offset_of!(Execution, lisp_sp) == 744
+            && offset_of!(Execution, lisp_limit) == 752
+            && offset_of!(Execution, lisp_status) == 760
+            && offset_of!(Execution, lisp_count) == 768
+            && offset_of!(Execution, lisp_values) == 776
+            && offset_of!(Execution, lisp_suspend) == 792
+            && offset_of!(Execution, lisp_tick) == 800
+            && offset_of!(Execution, lisp_heat) == 808
+    );
     assert!(offset_of!(Execution, exclude_char) == EXEC_EXCLUDE_CHAR as usize);
     assert!(offset_of!(Execution, packed) == EXEC_PACKED as usize);
     assert!(offset_of!(Execution, string_copy) == EXEC_STRING_COPY as usize);
@@ -1487,7 +1549,7 @@ unsafe fn general_arithmetic(exec: *mut Execution, l: usize, r: usize, operation
 // Keep intermediate components unboxed when composing complex results.
 #[inline]
 fn real_arithmetic(x: &Real, y: &Real, operation: usize, traps: u32) -> Result<Real, u32> {
-    #[cfg(not(any(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")), target_arch = "s390x", target_arch = "powerpc64")))]
+    #[cfg(not(any(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")), target_arch = "s390x", target_arch = "powerpc64", target_family = "wasm")))]
     let _ = traps;
     macro_rules! calculate {
         ($a:expr, $b:expr) => {{
@@ -1516,10 +1578,10 @@ fn real_arithmetic(x: &Real, y: &Real, operation: usize, traps: u32) -> Result<R
                     )?
                 }
             }
-            #[cfg(any(target_arch = "s390x", target_arch = "powerpc64"))]
+            #[cfg(any(target_arch = "s390x", target_arch = "powerpc64", target_family = "wasm"))]
             {
                 // s390x runs with FPC traps masked, and Power with FPSCR
-                // traps disabled. Derive the IEEE
+                // traps disabled. WebAssembly has none. Derive the IEEE
                 // exception from the operands and the result, as the
                 // x86-64 status flags would report it, and fail only
                 // when that trap is enabled.
@@ -1540,7 +1602,7 @@ fn real_arithmetic(x: &Real, y: &Real, operation: usize, traps: u32) -> Result<R
                 }
                 u64::from(result.to_bits())
             }
-            #[cfg(not(any(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")), target_arch = "s390x", target_arch = "powerpc64")))]
+            #[cfg(not(any(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")), target_arch = "s390x", target_arch = "powerpc64", target_family = "wasm")))]
             {
                 if operation == 2 && b == 0.0 {
                     return Err(4);
@@ -1633,7 +1695,7 @@ struct PollContext<'a> {
 
 // Each entry adapter saves the suspended frame and its poll PC: x86-64,
 // and AArch64 on Linux and macOS, which share it.
-const INTERRUPTS_SUPPORTED: bool = cfg!(any(target_arch = "x86_64", target_os = "linux", target_os = "macos"));
+const INTERRUPTS_SUPPORTED: bool = cfg!(any(target_arch = "x86_64", target_os = "linux", target_os = "macos", target_family = "wasm"));
 
 /// Run the queued callable on this thread, nested below the poll at
 /// (FP, PC), then resume. The suspended segment stays walkable through a
@@ -1782,7 +1844,7 @@ unsafe fn signal_runtime_error(
 ) -> bool {
     exec.pending = code;
     let signaller = unsafe { exec.context.cast::<PollContext>().as_ref() }.and_then(|c| c.arity_signaller);
-    let Some(callable) = signaller.filter(|_| cfg!(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "s390x", target_arch = "powerpc64"))) else {
+    let Some(callable) = signaller.filter(|_| cfg!(any(target_arch = "x86_64", target_arch = "aarch64", target_arch = "s390x", target_arch = "powerpc64", target_family = "wasm"))) else {
         return false;
     };
     exec.pending = 0;
@@ -1808,6 +1870,17 @@ unsafe fn poll(exec: *mut Execution, fp: usize, pc: usize) -> usize {
         }
         if dump {
             unsafe { team::diagnostics::answer(exec, fp, pc) };
+        }
+    }
+    #[cfg(target_family = "wasm")]
+    if unsafe { wasm::take_interrupt(exec, fp, pc) } {
+        return 1;
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        unsafe { wasm::promote(exec, fp, pc, false) };
+        if wasm::disarm(exec) {
+            return 0;
         }
     }
     if exec.boundary.is_null() {
@@ -2561,6 +2634,8 @@ impl Window {
             }
             ids.push(self.install_body(obj, None, &[], LinkMode::Unit, 0)?);
         }
+        #[cfg(target_family = "wasm")]
+        self.install_module()?;
         for (slot, &id) in slots.into_iter().zip(&ids) {
             self.bind(slot, id)?;
         }
@@ -2691,6 +2766,8 @@ impl Window {
             self.protect(data_end, batch.data_writable_end - data_end, NONE)?;
         }
         self.next = data_end;
+        #[cfg(target_family = "wasm")]
+        self.install_module()?;
         Ok(())
     }
 
@@ -2997,6 +3074,8 @@ impl Window {
             }
             w.protect(start, (slot * size_of::<usize>()).next_multiple_of(granule), RO)?;
         }
+        #[cfg(target_family = "wasm")]
+        w.install_module()?;
         Ok(w)
     }
 
@@ -3428,7 +3507,8 @@ impl Window {
         }
         let callable = Box::new(Callable {
             header: header(CALLABLE_LAYOUT, 4).unwrap(),
-            entry: AtomicUsize::new(entry.addr()),
+            // The engine assigns a table index once the module is ready.
+            entry: AtomicUsize::new(if cfg!(target_family = "wasm") { 0 } else { entry.addr() }),
             environment: 0,
             version: (u64::from(callable_definition) << 32) | u64::from(obj.metadata.revision),
         });
@@ -3487,6 +3567,11 @@ impl Window {
             .or_else(|| baseline.and_then(|original| self.perf_labels.get(&original)))
         {
             perf::publish("T2", label, self.text(id).unwrap());
+        }
+        // A unit or an image installs all its bodies in one module.
+        #[cfg(target_family = "wasm")]
+        if !batched && !matches!(mode, LinkMode::Unit | LinkMode::Packed { .. }) {
+            self.install_module()?;
         }
         Ok(id)
     }
@@ -3809,6 +3894,28 @@ impl Window {
             stack_request: Default::default(),
             foreign_errno: 0,
             helper_fp: 0,
+            #[cfg(target_family = "wasm")]
+            lisp_sp: 0,
+            #[cfg(target_family = "wasm")]
+            lisp_limit: 0,
+            #[cfg(target_family = "wasm")]
+            lisp_status: 0,
+            #[cfg(target_family = "wasm")]
+            lisp_count: 0,
+            #[cfg(target_family = "wasm")]
+            lisp_values: [0; 2],
+            #[cfg(target_family = "wasm")]
+            lisp_suspend: wasm::suspend,
+            #[cfg(target_family = "wasm")]
+            lisp_tick: wasm::tick,
+            #[cfg(target_family = "wasm")]
+            lisp_heat: wasm::SAMPLE,
+            #[cfg(target_family = "wasm")]
+            lisp_call: [0; 8],
+            #[cfg(target_family = "wasm")]
+            lisp_suspended: 0,
+            #[cfg(target_family = "wasm")]
+            lisp_floor: 0,
             runtime_error,
             heap: std::ptr::from_mut(&mut self.conses).cast(),
             format: text::text_op,

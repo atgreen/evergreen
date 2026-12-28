@@ -12,6 +12,8 @@ mod arm64;
 pub(crate) use arm64::relative_branch as arm64_branch;
 mod ppc64le;
 mod s390x;
+#[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+pub(crate) mod wasm64;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum LoadError {
@@ -756,6 +758,9 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     }
     if bytes.get(4..8) == Some(LINUX_PPC64LE.to_le_bytes().as_slice()) {
         return ppc64le::verify(bytes);
+    }
+    if bytes.get(4..8) == Some(WASM64.to_le_bytes().as_slice()) {
+        return wasm64::verify(bytes);
     }
     let mut r = Reader(bytes);
     if r.word()? != OBJECT_MAGIC {

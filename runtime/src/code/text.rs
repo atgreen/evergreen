@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 //! Symbol metadata and private text primitives used by the Lisp printer.
+#[cfg(target_family = "wasm")]
+use crate::host as std;
 use super::{Execution, PackedString, Window};
 use std::collections::HashMap;
 

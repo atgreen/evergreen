@@ -1,0 +1,81 @@
+# Running EGCL in a browser
+
+EGCL has an experimental WebAssembly port. It runs the same compiler, REPL
+and libraries as the native builds, in a web page or in Node. Compiled Lisp
+is WebAssembly code. Nothing is interpreted.
+
+It needs a browser with 64-bit WebAssembly memory: Chrome 133 or Firefox 134,
+or later. Safari needs version 27.3 or later, and nobody has tested it. Under
+Node you need version 24 or later.
+
+## Build and serve the page
+
+The [target guide](../developer/targets.md#webassembly-experimental) lists what
+the build needs. This makes the page in `build/wasm64/web`:
+
+```bash
+runtime/wasm/build.sh
+```
+
+Copy that directory to any static web server that uses HTTPS. To try it on
+your own machine, serve it on localhost:
+
+```bash
+python3 -m http.server --directory build/wasm64/web
+```
+
+The page keeps the files you write, except those under `/tmp`, in the
+browser's storage for that site. Clearing the site's data deletes them.
+
+## Run it in Node
+
+```bash
+node runtime/wasm/egcl.mjs target/wasm64-unknown-unknown/release/egcl --load hello.lisp
+```
+
+It takes the same options as the native `egcl`.
+
+## Call JavaScript
+
+The `EGCL-JS` package calls JavaScript and lets JavaScript call Lisp:
+
+```lisp
+(egcl-js:js-eval "[1, 2, 3].map(x => x * 2).join('-')")
+;; => "2-4-6"
+
+(let ((math (egcl-js:js-eval "Math")))
+  (egcl-js:js-invoke math "max" 3 10 7))
+;; => 10
+
+(egcl-js:js-call (egcl-js:js-eval "(f) => f(20) + 1") (lambda (x) (* x 2)))
+;; => 41
+```
+
+- `JS-EVAL` returns the value of a program.
+- `JS-CALL` calls a function, `JS-INVOKE` a method, and `JS-NEW` a constructor.
+- `JS-REF` reads a property. Use `SETF` to change it.
+- `JS-TYPE` and `JS-STRING` give the type and the text of any value.
+- `JS-OCTETS` copies an `ArrayBuffer`, or a view of one, to a Lisp vector.
+
+Strings, numbers and byte vectors are copied. In arguments, `T` and `NIL` are
+`true` and `false`, and `:NULL` and `:UNDEFINED` are the other two constants.
+Results use the same mapping. Any other JavaScript value becomes a `JS-OBJECT`,
+a reference that the collector releases. `JS-RELEASE` releases one sooner.
+
+A Lisp function that you pass as an argument works only until that call
+returns. If JavaScript keeps it for later, wrap it with `JS-FUNCTION` and hold
+on to the result.
+
+A JavaScript exception signals `JS-ERROR`. A Lisp error in a callback becomes
+a JavaScript exception. A callback must return to its caller: `(exit)`, and a
+`THROW` to a tag outside the callback, signal `CONTROL-ERROR`.
+
+Lisp runs in a worker, which limits what JavaScript it can reach:
+
+- The page's document is not available. Send messages to the page instead.
+- A promise does not settle while Lisp is running or waiting for input.
+
+## What is missing
+
+Sockets, child processes, threads and calls to C signal errors. `DISASSEMBLE`
+prints no listing.

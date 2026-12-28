@@ -194,13 +194,17 @@ fn os_random(out: &mut [u8]) -> bool {
         }
         unsafe { ProcessPrng(out.as_mut_ptr(), out.len()) != 0 }
     }
-    #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
+    #[cfg(target_family = "wasm")]
+    {
+        super::wasm::random_bytes(out)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android", windows, target_family = "wasm")))]
     {
         urandom(out)
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_family = "wasm")))]
 fn urandom(out: &mut [u8]) -> bool {
     use std::io::Read;
     std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(out)).is_ok()

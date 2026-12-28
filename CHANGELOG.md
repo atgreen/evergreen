@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- An experimental WebAssembly port runs the compiler, REPL and libraries in
+  Chrome, Firefox and Node. All code is compiled, in T1 and T2. It has no
+  sockets, child processes, threads or C calls. The `EGCL-JS` package calls
+  JavaScript. See [Running EGCL in a browser](docs/user/browser.md).
+
 ## 0.3.1 (2026-12-28)
 
 This release does not support macOS. EGCL still builds on Apple silicon,

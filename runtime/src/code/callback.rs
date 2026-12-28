@@ -299,6 +299,17 @@ unsafe fn enter(id: usize, regs: *const u64, stack: *const u64) -> Returned {
     }
 }
 
+/// JavaScript calls the Lisp function that EGCL-JS knows as ID. The
+/// dispatcher gets the address 0. Its arguments and result stay in the host.
+#[cfg(target_family = "wasm")]
+#[unsafe(no_mangle)]
+extern "C" fn egcl_enter_javascript(id: usize) -> u32 {
+    let Some(&mut Frame { exec, fp, pc, .. }) = (unsafe { CURRENT.get().as_mut() }).filter(|f| f.fp != 0) else {
+        return 0;
+    };
+    u32::from(unsafe { super::run_callback(&mut *exec, fp, pc, &[id << 1, 0]) } == Some(1 << 1))
+}
+
 /// C argument registers saved by the common entry, integer bank first.
 #[cfg(not(target_arch = "s390x"))]
 #[cfg_attr(any(windows, target_arch = "powerpc64"), allow(dead_code))]

@@ -3,12 +3,17 @@
 
 //! One epoch spans one or more nursery intervals. Only the mutator ever
 //! dereferences heap addresses. The marker receives an owned graph of words.
+#[cfg(target_family = "wasm")]
+use crate::host as std;
+#[cfg(target_family = "wasm")]
+use std::eprintln;
 use super::{
     Collection, ConsSpace, PER_CARD, Pair,
     objects::{AddressMap, AddressSet, Object, WORDS_PER_CARD},
     word,
 };
-use std::{sync::atomic::Ordering, thread::JoinHandle, time::Instant};
+use crate::time::Instant;
+use std::{sync::atomic::Ordering, thread::JoinHandle};
 
 const REGION: usize = 1 << 20;
 

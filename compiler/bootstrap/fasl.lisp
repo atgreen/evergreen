@@ -51,7 +51,8 @@
 
 (defun retain-loaded-core (fn name body)
   (unless *loaded-core* (setf *loaded-core* (make-hash-table :test #'eq)))
-  (setf (gethash fn *loaded-core*) (cons name body)))
+  (setf (gethash fn *loaded-core*) (cons name body))
+  (when *eager-t2* (funcall 'promote-wasm64 fn)))
 
 #+egcl
 (defun retain-local-core (fn owner index body)
@@ -737,9 +738,9 @@
 (defun compile-helper-t2 (bytes observations imports)
   ;; As in EMIT-SEED, helper object identities are local to one body.
   ;; The arena assigns distinct profile IDs independently.
-  ;; The resident ppc64le compiler has no helper emitter yet.
+  ;; The resident ppc64le and wasm64 compilers have no helper emitter yet.
   (handler-case
-      (let* ((world (if (eq egcl.abi::*target-architecture* :ppc64le)
+      (let* ((world (if (member egcl.abi::*target-architecture* '(:ppc64le :wasm64))
                         (return-from compile-helper-t2 nil)
                         (session-world (resident-session))))
              (live (vectorp (aref bytes 0)))
@@ -884,6 +885,7 @@
     (:s390x egcl.abi::+linux-s390x+)
     (:aarch64 egcl.abi::+linux-arm64+)
     (:ppc64le egcl.abi::+linux-ppc64le+)
+    (:wasm64 egcl.abi::+wasm64+)
     (:x86-64 (if (eq egcl.abi::*target-os* :windows)
                  egcl.abi::+windows-x64+ egcl.abi::+linux-x64+))))
 

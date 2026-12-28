@@ -11,11 +11,16 @@
 #[cfg_attr(all(target_arch = "aarch64", target_os = "macos"), path = "team/arm64.rs")]
 mod stack;
 pub(super) mod diagnostics;
+#[cfg(target_family = "wasm")]
+use crate::host as std;
+#[cfg(target_family = "wasm")]
+use std::eprintln;
 use crate::heap::objects::LocalObjects;
 use super::{
     ConsSpace, Execution, Packets, PollContext,
     control::{Chain, Local},
 };
+use crate::time::Instant;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{
@@ -23,7 +28,6 @@ use std::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
     thread::{self, Scope},
-    time::Instant,
 };
 
 /// What a thread or fiber is doing, as HotSpot's JavaThreadState. Only
@@ -558,6 +562,10 @@ impl Team {
             }
             let record = &state.threads[&id];
             if state.closing || !record.interrupts.is_empty() || record.wake_at <= now {
+                break;
+            }
+            #[cfg(target_family = "wasm")]
+            if super::wasm::interrupt_waiting() {
                 break;
             }
             let deadline = state.carriers[&id].timers.first()
@@ -1587,6 +1595,10 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 let start = super::flight::active().then(Instant::now);
                 super::precise::sleep(std::time::Duration::from_micros((delay >> 1) as u64));
                 super::flight::emit("sleep", 0,start);
+                #[cfg(target_family = "wasm")]
+                unsafe {
+                    super::wasm::tick(exec, 0)
+                };
                 return exec.nil;
             }
             exec.yield_now = true;
@@ -2672,10 +2684,10 @@ pub(super) unsafe fn take_native_result<T: 'static>(exec: &Execution) -> Option<
 fn mutex_token(exec: &Execution) -> usize {
     static TAG: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     let tag = *TAG.get_or_init(|| {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let nanos = crate::time::SystemTime::now()
+            .duration_since(crate::time::UNIX_EPOCH)
             .map_or(0, |d| d.subsec_nanos() as usize);
-        ((std::process::id() as usize ^ nanos) & 0xff_ffff).max(1)
+        ((crate::process_id() as usize ^ nanos) & 0xff_ffff).max(1)
     });
     (tag << 32) | exec.thread_id
 }

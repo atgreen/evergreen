@@ -7,10 +7,14 @@
 //! how long it held the lock. The table prints to stderr, busiest holder
 //! first, each time a team leaves parallel mode, and then resets.
 //! Without the variable, acquiring costs one relaxed load more.
+#[cfg(target_family = "wasm")]
+use crate::host as std;
+#[cfg(target_family = "wasm")]
+use std::eprintln;
 use std::collections::HashMap;
 use std::panic::Location;
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use std::time::Instant;
+use crate::time::Instant;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Site {

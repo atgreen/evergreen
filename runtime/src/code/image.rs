@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 //! Snapshot only at the idle boundary after the initial REPL compilation.
+#[cfg(target_family = "wasm")]
+use crate::host as std;
 use super::*;
 use std::{collections::HashMap, fs::File};
 impl Window {
@@ -391,6 +393,9 @@ const HELPER_CHUNK: usize = 4 << 20;
 /// F over each item on up to one thread per core, in order.
 fn parallel_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(items.len()).max(1);
+    if threads == 1 {
+        return items.iter().map(f).collect();
+    }
     let per = items.len().div_ceil(threads).max(1);
     std::thread::scope(|scope| {
         let f = &f;

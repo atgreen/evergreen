@@ -25,7 +25,11 @@
                 ;; ppc64le follows AArch64: r3 is the working register
                 ;; and primary result, r12 the scratch.
                 (:ppc64le (logandc2 egcl.abi::+ppc64le-root-mask+
-                                    (ash 1 egcl.abi::+ppc64le-results-0+))))))
+                                    (ash 1 egcl.abi::+ppc64le-results-0+)))
+                ;; Registers here are WebAssembly locals, numbered from the
+                ;; six argument parameters at 1. The engine allocates the
+                ;; machine's own. None survives a call.
+                (:wasm64 #x1fffffe))))
     (loop for i from 1 below 32 when (logbitp i mask) collect i)))
 
 (defun parallel-moves (pairs)
@@ -70,7 +74,8 @@
     (:s390x (list egcl.abi::+s390x-args-0+ egcl.abi::+s390x-args-1+ egcl.abi::+s390x-args-2+
                   egcl.abi::+s390x-args-3+ egcl.abi::+s390x-args-4+ egcl.abi::+s390x-args-5+))
     (:ppc64le (list egcl.abi::+ppc64le-args-0+ egcl.abi::+ppc64le-args-1+ egcl.abi::+ppc64le-args-2+
-                    egcl.abi::+ppc64le-args-3+ egcl.abi::+ppc64le-args-4+ egcl.abi::+ppc64le-args-5+))))
+                    egcl.abi::+ppc64le-args-3+ egcl.abi::+ppc64le-args-4+ egcl.abi::+ppc64le-args-5+))
+    (:wasm64 (list 1 2 3 4 5 6))))
 
 (defun entry-locations (core target bank mask)
   ;; The prologue also initializes canonical homes for baseline recovery.

@@ -5,6 +5,8 @@
 //! execution can publish its own stack at a mapped poll. Only owned Rust
 //! data crosses to the reporter, never Lisp objects or borrowed code.
 pub(in crate::code) mod report;
+#[cfg(target_family = "wasm")]
+use crate::host as std;
 use super::super::{Body, Window};
 use super::*;
 use std::fmt::Write;
