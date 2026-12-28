@@ -22,6 +22,10 @@ there. Use 0.3.0 on a Mac.
 - A negative base with an integral float power gives an exact complex
   result: `(EXPT -2D0 3D0)` is `#C(-8.0D0 0.0D0)`. An integer power
   still gives a real.
+- On AArch64 and s390x, forced T2 code (`--tier T2`) accepts `LENGTH` of
+  a value that may be a list or a vector. The compiler stopped with an
+  internal error. On s390x it also stopped where it had removed an
+  unused result.
 - `(format nil "~A" x)` and other literal control strings with a single
   `~A` or `~S` honour the pretty printer dispatch table and the starting
   column.
