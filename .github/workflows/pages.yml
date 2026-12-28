@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths:
       - 'docs/**'
+      - 'packaging/icl/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -54,6 +55,35 @@ jobs:
           # Jekyll ran as root.
           sudo cp -R "$RUNNER_TEMP/egcl-wasm64/web" _site/repl
           test -s _site/repl/egcl.gz
+
+      - name: Check out ICL
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: atgreen/icl
+          ref: 4d96541679232c358ff212e0b3a3806cb6e01722 # 1.26.0
+          path: icl
+          persist-credentials: false
+
+      # ICL's ocicl.csv pins each library by its digest.
+      - name: Fetch ICL's libraries
+        working-directory: icl
+        env:
+          OCICL: https://github.com/ocicl/ocicl/releases/download/v2.21.0/ocicl-2.21.0-linux-amd64.tar.gz
+          SHA256: a395043d1fe9cdb946a9434340b5965889ad7c8f99e42ce2cebc32038cf692e5
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/ocicl.tar.gz" "$OCICL"
+          echo "$SHA256  $RUNNER_TEMP/ocicl.tar.gz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/ocicl"
+          tar -xzf "$RUNNER_TEMP/ocicl.tar.gz" -C "$RUNNER_TEMP/ocicl"
+          "$RUNNER_TEMP/ocicl/ocicl" install
+
+      - name: Add ICL
+        run: |
+          # The wasm64 port needs Node 24, which the runner has beside its default.
+          PATH=$(ls -d /opt/hostedtoolcache/node/24.*/x64/bin | tail -1):$PATH
+          ICL_SOURCE=icl EGCL_WASM="$RUNNER_TEMP/egcl-wasm64" packaging/icl/build.sh "$RUNNER_TEMP/icl-site"
+          sudo cp -R "$RUNNER_TEMP/icl-site" _site/icl
+          test -s _site/icl/icl.gz
 
       - name: Upload the Pages artifact
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
