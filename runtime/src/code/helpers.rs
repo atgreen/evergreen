@@ -1102,6 +1102,12 @@ impl Arena {
         bodies[target].specialized = true;
         bodies[target].name = owner.and_then(|id| bodies[id].name.clone());
         bodies[target].version.baseline = owner;
+        // An image keeps only the T1 body, as on the other targets.
+        if let Some(recorded) = &mut self.recording
+            && let Some(at) = recorded.iter().rposition(|r| r.id == target)
+        {
+            recorded.remove(at);
+        }
         // SAFETY: OLD is a callable, possibly one of the image's own.
         let word = std::ptr::with_exposed_provenance::<AtomicUsize>(old - CALLABLE_TAG as usize + crate::abi::ENTRY_OFFSET as usize);
         unsafe { &*word }.store(entry, Ordering::Release);

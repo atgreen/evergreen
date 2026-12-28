@@ -51,7 +51,10 @@ impl Window {
             let recorded = helpers.recording.as_deref().ok_or("helper recording disabled")?;
             // T2 bodies are left out: promotion only redirected the entry
             // of their T1 owner, which the restored owner starts with.
-            let promoted = helpers.code.bodies.iter().filter(|b| b.version.baseline.is_some()).count();
+            let promoted = helpers.code.bodies.iter().filter(|b| {
+                // On WebAssembly the owner can also be in the image's own code.
+                b.version.baseline.is_some() || cfg!(target_family = "wasm") && b.specialized
+            }).count();
             if recorded.len() + promoted != helpers.code.bodies.len() {
                 return Err("incomplete helper recording".into());
             }

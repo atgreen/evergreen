@@ -65,6 +65,9 @@ jobs:
               --load runtime/tests/wasm/tiers.lisp </dev/null | tee tiers.log
           grep -qx 'Tiers: all passed' tiers.log
 
+      - name: Save an image after promotion
+        run: runtime/tests/wasm/save.sh
+
       - name: Run with at most 4 GiB of memory, as in WebKit
         run: |
           node --import ./runtime/tests/wasm/small-memory.mjs runtime/wasm/egcl.mjs \
