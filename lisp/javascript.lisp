@@ -13,7 +13,8 @@
 (defpackage #:egcl-js
   (:use #:cl)
   (:export #:js-object #:js-error #:js-error-object #:js-eval #:js-call #:js-invoke #:js-new
-           #:js-ref #:js-type #:js-string #:js-octets #:js-typed-array #:js-function #:js-release))
+           #:js-ref #:js-type #:js-string #:js-octets #:js-typed-array #:js-replace
+           #:js-function #:js-release))
 (in-package #:egcl-js)
 
 ;; References are numbers in the host's table. They die with the process.
@@ -215,6 +216,19 @@ END. This copies memory, so it is much faster than an octet vector argument."
                                                       (simple-array (signed-byte 32) (*))
                                                       (simple-array (unsigned-byte 64) (*))
                                                       (simple-array (signed-byte 64) (*)))))))
+
+(defun js-replace (vector array &optional (start 0))
+  "Copy all of a JavaScript typed array to a simple numeric VECTOR from START.
+Both must have the same element type. Returns VECTOR."
+  (check-type vector (simple-array * (*)))
+  (check-type array js-object)
+  (unless (typep start `(integer 0 ,(length vector)))
+    (error "~S is not a bound of a vector of length ~D" start (length vector)))
+  (unless (and (js-object-id array) (eq (js-object-session array) *session*))
+    (error 'js-error :text "The reference has been released or belongs to an earlier process"))
+  (unless (egcl-prim:foreign-operation 30 vector start (js-object-id array))
+    (error "~S does not fit in ~S from ~D, or has other elements" array (type-of vector) start))
+  vector)
 
 (defun js-function (function)
   "A JavaScript function that calls FUNCTION. It lasts until its reference is

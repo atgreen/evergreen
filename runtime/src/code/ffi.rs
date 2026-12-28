@@ -195,6 +195,7 @@ fn reply(exec: &mut Execution, result: Result<usize, String>) -> usize {
 /// | 26 | length | zeroed nonmoving octet vector |
 /// | 28 | request (lisp/javascript.lisp) | JavaScript's answer, a string; WebAssembly only |
 /// | 29 | simple numeric vector, start, end | JavaScript's number for a copy, or NIL for other vectors; WebAssembly only |
+/// | 30 | simple numeric vector, start, JavaScript's number for a typed array | how many elements it copied to the vector, or NIL if the element types differ or they do not fit; WebAssembly only |
 /// | 27 | vector, scalar code | stable native data address, or NIL to copy |
 ///
 /// Calls 9 and 12 start the callee with errno as operation 14 reports it
@@ -573,6 +574,26 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                     0
                 }
                 (None, _) => exec.nil,
+            }
+        }
+        // EGCL-JS: copy a typed array's elements to a simple numeric vector.
+        #[cfg(target_family = "wasm")]
+        (Some(30), &[vector, start, array]) => {
+            let (Some(start), Some(array)) = (fixnum(start), fixnum(array)) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            match unsafe { super::packed::elements(vector) } {
+                Some((base, code, len)) if (0..=len as i64).contains(&(start as i64)) => {
+                    let start = start as usize;
+                    let size = code & 15;
+                    let size = if size == 0 { 8 } else { size };
+                    match super::wasm::take_elements(base + start * size, len - start, code, array as usize) {
+                        Some(count) => result_integer(exec, 8, count as u64),
+                        None => exec.nil,
+                    }
+                }
+                _ => exec.nil,
             }
         }
         (Some(25), &[]) => match super::callback::take_failure() {

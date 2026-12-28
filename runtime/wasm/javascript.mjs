@@ -126,5 +126,6 @@ export function javascript(enter) {
     objects.set(++next, object);
     return next;
   };
+  run.object = (number) => objects.get(number);
   return run;
 }
