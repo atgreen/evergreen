@@ -53,6 +53,37 @@ pub(super) unsafe fn foreign_data(objects: &Objects, v: usize, code: usize) -> O
     Some(v - HEAP_TAG as usize + offset)
 }
 
+/// The first element, scalar code and length of any simple numeric vector.
+/// The address holds only until the next allocation.
+#[cfg(target_family = "wasm")]
+pub(super) unsafe fn elements(v: usize) -> Option<(usize, usize, usize)> {
+    if v & TAG_MASK as usize != HEAP_TAG as usize {
+        return None;
+    }
+    let base = v - HEAP_TAG as usize;
+    let p = std::ptr::with_exposed_provenance::<usize>(base);
+    let (code, offset) = match unsafe { p.read() } as u32 {
+        OCTET_VECTOR_LAYOUT => (1, 16),
+        U16_VECTOR_LAYOUT => (2, 16),
+        I16_VECTOR_LAYOUT => (18, 16),
+        DOUBLE_VECTOR_LAYOUT => (40, 16),
+        PACKED_VECTOR_LAYOUT => {
+            let code = match unsafe { p.add(2).read() } {
+                I8 => 17,
+                U32 => 4,
+                I32 => 20,
+                U64 => 8,
+                I64 => 24,
+                F32 => 36,
+                _ => return None,
+            };
+            (code, 24)
+        }
+        _ => return None,
+    };
+    Some((base + offset, code, unsafe { p.add(1).read() } >> 1))
+}
+
 unsafe fn encode(kind: usize, v: usize) -> Option<usize> {
     if kind == F32 {
         return (v as u32 == SINGLE_TAG).then_some(v >> 32);

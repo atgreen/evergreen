@@ -13,7 +13,7 @@
 (defpackage #:egcl-js
   (:use #:cl)
   (:export #:js-object #:js-error #:js-error-object #:js-eval #:js-call #:js-invoke #:js-new
-           #:js-ref #:js-type #:js-string #:js-octets #:js-function #:js-release))
+           #:js-ref #:js-type #:js-string #:js-octets #:js-typed-array #:js-function #:js-release))
 (in-package #:egcl-js)
 
 ;; References are numbers in the host's table. They die with the process.
@@ -196,6 +196,25 @@
 (defun js-octets (buffer)
   "A copy of the octets in an ArrayBuffer or a view of one."
   (%request "octets" (list buffer)))
+
+(defun js-typed-array (vector &optional (start 0) (end (length vector)))
+  "A new typed array with the elements of a simple numeric VECTOR from START to
+END. This copies memory, so it is much faster than an octet vector argument."
+  (check-type vector (simple-array * (*)))
+  (unless (and (typep start 'fixnum) (typep end 'fixnum) (<= 0 start end (length vector)))
+    (error "~S and ~S are not bounds of a vector of length ~D" start end (length vector)))
+  (%reference (or (egcl-prim:foreign-operation 29 vector start end)
+                  (error 'type-error :datum vector
+                                     :expected-type '(or (simple-array single-float (*))
+                                                      (simple-array double-float (*))
+                                                      (simple-array (unsigned-byte 8) (*))
+                                                      (simple-array (signed-byte 8) (*))
+                                                      (simple-array (unsigned-byte 16) (*))
+                                                      (simple-array (signed-byte 16) (*))
+                                                      (simple-array (unsigned-byte 32) (*))
+                                                      (simple-array (signed-byte 32) (*))
+                                                      (simple-array (unsigned-byte 64) (*))
+                                                      (simple-array (signed-byte 64) (*)))))))
 
 (defun js-function (function)
   "A JavaScript function that calls FUNCTION. It lasts until its reference is

@@ -56,6 +56,8 @@ The `EGCL-JS` package calls JavaScript and lets JavaScript call Lisp:
 - `JS-REF` reads a property. Use `SETF` to change it.
 - `JS-TYPE` and `JS-STRING` give the type and the text of any value.
 - `JS-OCTETS` copies an `ArrayBuffer`, or a view of one, to a Lisp vector.
+- `JS-TYPED-ARRAY` copies a simple numeric Lisp vector, or part of one, to a new
+  typed array. Use it for large vectors, such as vertex data.
 
 Strings, numbers and byte vectors are copied. In arguments, `T` and `NIL` are
 `true` and `false`, and `:NULL` and `:UNDEFINED` are the other two constants.

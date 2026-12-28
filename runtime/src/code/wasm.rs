@@ -54,6 +54,9 @@ unsafe extern "C" {
     /// JAVASCRIPT_ANSWER then copies.
     fn javascript(request: *const u8, len: usize) -> usize;
     fn javascript_answer(out: *mut u8);
+    /// Copy COUNT elements at P to a typed array. CODE is the scalar code of
+    /// ffi.rs. Returns EGCL-JS's number for the array.
+    fn javascript_elements(p: *const u8, count: usize, code: usize) -> usize;
     /// Octets of Lisp stack that the engine's own stack is sure to outlast.
     safe fn lisp_stack() -> usize;
     /// Octets that the memory may grow to.
@@ -751,6 +754,12 @@ pub(super) fn run_javascript(request: &str) -> String {
         javascript_answer(out.as_mut_ptr());
         String::from_utf8_lossy(&out).into_owned()
     }
+}
+
+/// Foreign operation 29 (ffi.rs).
+pub(super) fn share_elements(address: usize, count: usize, code: usize) -> usize {
+    // SAFETY: the caller checked the range, and the host only reads it.
+    unsafe { javascript_elements(std::ptr::with_exposed_provenance(address), count, code) }
 }
 
 #[cfg(test)]

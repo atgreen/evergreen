@@ -43,6 +43,12 @@ function linearMemory() {
 // runtimeImports returns.
 export const imports = (functions) => ({ env: { memory: linearMemory() }, egcl: functions });
 
+// Typed arrays by the scalar codes of runtime/src/code/ffi.rs.
+const elements = {
+  1: Uint8Array, 17: Int8Array, 2: Uint16Array, 18: Int16Array, 4: Uint32Array, 20: Int32Array,
+  8: BigUint64Array, 24: BigInt64Array, 36: Float32Array, 40: Float64Array,
+};
+
 // Octets of Lisp stack for each segment of recursion. V8's unoptimized
 // frames take up to ten times the space of small Lisp frames, and its usual
 // stack is 1 MiB.
@@ -97,6 +103,11 @@ export function runtimeImports(exports, system, lispStack = usualLispStack) {
     javascript: (p, n) => {
       answer = new TextEncoder().encode(run(text(p, n)));
       return BigInt(answer.length);
+    },
+    javascript_elements: (p, count, code) => {
+      const Elements = elements[code];
+      const view = new Elements(exports().memory.buffer, Number(p), Number(count));
+      return BigInt(run.keep(view.slice()));
     },
     javascript_answer: (out) => { octets(out, answer.length).set(answer); },
     now: () => performance.now(),

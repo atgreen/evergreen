@@ -101,7 +101,7 @@ export function javascript(enter) {
     fail: (text) => { calls.at(-1).error = text; },
   };
 
-  return (request) => {
+  const run = (request) => {
     try {
       const [name, ...args] = decode(request);
       if (name === 'arguments') return calls.at(-1).args.map(encode).join('');
@@ -121,4 +121,10 @@ export function javascript(enter) {
       return item('e', text.toWellFormed()) + encode(error);
     }
   };
+  // The number of a new reference to an object.
+  run.keep = (object) => {
+    objects.set(++next, object);
+    return next;
+  };
+  return run;
 }
