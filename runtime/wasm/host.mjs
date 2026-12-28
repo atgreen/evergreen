@@ -109,6 +109,13 @@ export function runtimeImports(exports, system, lispStack = usualLispStack) {
       const view = new Elements(exports().memory.buffer, Number(p), Number(count));
       return BigInt(run.keep(view.slice()));
     },
+    javascript_replace: (p, count, code, id) => {
+      const Elements = elements[code];
+      const array = run.object(Number(id));
+      if (!(array instanceof Elements) || array.length > Number(count)) return -1n;
+      new Elements(exports().memory.buffer, Number(p), array.length).set(array);
+      return BigInt(array.length);
+    },
     javascript_answer: (out) => { octets(out, answer.length).set(answer); },
     now: () => performance.now(),
     unix_time: () => Date.now(),
