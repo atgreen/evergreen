@@ -194,6 +194,7 @@ fn reply(exec: &mut Execution, result: Result<usize, String>) -> usize {
 /// | 24 | EGCL-EXT processes (process.rs) | |
 /// | 26 | length | zeroed nonmoving octet vector |
 /// | 28 | request (lisp/javascript.lisp) | JavaScript's answer, a string; WebAssembly only |
+/// | 29 | simple numeric vector, start, end | JavaScript's number for a copy, or NIL for other vectors; WebAssembly only |
 /// | 27 | vector, scalar code | stable native data address, or NIL to copy |
 ///
 /// Calls 9 and 12 start the callee with errno as operation 14 reports it
@@ -556,6 +557,23 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             };
             let answer = unsafe { super::callback::around(exec, || super::wasm::run_javascript(&request)) };
             reply(exec, Err(answer))
+        }
+        // EGCL-JS: a reference to a copy of a simple numeric vector's elements.
+        #[cfg(target_family = "wasm")]
+        (Some(29), &[vector, start, end]) => {
+            let range = fixnum(start).zip(fixnum(end)).map(|(s, e)| (s as usize, e as usize));
+            match (unsafe { super::packed::elements(vector) }, range) {
+                (Some((base, code, len)), Some((s, e))) if s <= e && e <= len => {
+                    let size = code & 15;
+                    let size = if size == 0 { 8 } else { size };
+                    result_integer(exec, 8, super::wasm::share_elements(base + s * size, e - s, code) as u64)
+                }
+                (Some(_), _) => {
+                    exec.pending = exec.type_error;
+                    0
+                }
+                (None, _) => exec.nil,
+            }
         }
         (Some(25), &[]) => match super::callback::take_failure() {
             Some(message) => reply(exec, Err(message)),
