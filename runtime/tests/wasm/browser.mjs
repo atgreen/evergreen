@@ -12,7 +12,9 @@ import puppeteer from 'puppeteer-core';
 
 const [directory, browserName, executablePath] = process.argv.slice(2);
 const types = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript' };
+const requests = [];
 const server = createServer((request, response) => {
+  requests.push(request.url);
   const path = join(directory, normalize(new URL(request.url, 'http://h').pathname).replace(/\/$/, '/index.html'));
   try {
     response.writeHead(200, {
@@ -42,6 +44,26 @@ watch(await browser.newPage());
 
 const text = () => page.evaluate(() => document.getElementById('output')?.textContent ?? '');
 const status = () => page.evaluate(() => document.getElementById('state')?.textContent ?? '');
+// What a page that never gets ready is waiting for.
+const diagnose = () => page.evaluate(async () => {
+  const soon = (promise) => Promise.race([promise, new Promise((done) => setTimeout(done, 3000, 'no answer'))]);
+  const [registration] = await soon(navigator.serviceWorker.getRegistrations());
+  return JSON.stringify({
+    isolated: crossOriginIsolated,
+    document: document.readyState,
+    controller: navigator.serviceWorker.controller?.state,
+    active: registration?.active?.state,
+    waiting: registration?.waiting?.state,
+    database: await soon(new Promise((done) => {
+      const request = indexedDB.open('egcl', 1);
+      request.onsuccess = () => { request.result.close(); done('open'); };
+      request.onerror = () => done('error');
+      request.onblocked = () => done('blocked');
+    })),
+    fetch: await soon(fetch('shared.mjs').then((response) => response.status)),
+    resources: performance.getEntriesByType('resource').map((e) => `${e.name.split('/').at(-1)} ${Math.round(e.duration)}`),
+  });
+});
 const until = async (what, test, seconds = 60) => {
   const end = Date.now() + 1000 * seconds;
   for (;;) {
@@ -50,6 +72,10 @@ const until = async (what, test, seconds = 60) => {
     // The headers that isolate.js adds make Firefox replace the page.
     const next = (await browser.pages()).at(-1);
     if (next && next !== page) watch(next);
+    if (Date.now() > end) {
+      console.log(`last requests: ${requests.slice(-12).join(' ')}`);
+      console.log(`workers: ${page.workers().length}, page: ${await diagnose().catch((error) => error.message)}`);
+    }
     if (Date.now() > end) throw new Error(`no ${what}; status: ${await status()}\n${(await text()).slice(-1500)}`);
     await new Promise((done) => setTimeout(done, 100));
   }
