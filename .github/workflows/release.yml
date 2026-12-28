@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 20
     # The only workflow that can write to the repository.
     permissions:
-      actions: read
+      actions: write # to start pages.yml
       contents: write
     environment: release
     steps:
@@ -39,3 +39,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ inputs.tag }}
         run: packaging/publish-release.sh "$RELEASE_TAG"
+
+      - name: Publish the new REPL page
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run pages.yml --ref main

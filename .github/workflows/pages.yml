@@ -43,6 +43,18 @@ jobs:
           source: ./docs
           destination: ./_site
 
+      # The page that packaging/wasm/package.sh put in the newest release.
+      - name: Add the REPL page
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release download --pattern 'egcl-wasm64-*.tar.gz' --dir "$RUNNER_TEMP"
+          tar -xzf "$RUNNER_TEMP"/egcl-wasm64-*.tar.gz -C "$RUNNER_TEMP"
+          # Jekyll ran as root.
+          sudo cp -R "$RUNNER_TEMP/egcl-wasm64/web" _site/repl
+          test -s _site/repl/egcl.gz
+
       - name: Upload the Pages artifact
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
         with:
