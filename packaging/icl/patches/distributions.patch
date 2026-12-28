@@ -1,0 +1,13 @@
+COERCE in EGCL 0.4.0 does not expand a type that DEFTYPE defines.
+
+--- a/src/internals.lisp
++++ b/src/internals.lisp
+@@ -19,7 +19,7 @@
+ (declaim (inline as-float))
+ (defun as-float (x)
+   "Return the argument coerced to the DISTRIBUTIONS library's internal float type."
+-  (coerce x 'internal-float))
++  (coerce x 'double-float))
+ 
+ (defmacro with-floats ((&rest variables) &body body)
+   "Rebind each variable, coerced to the internal float type used by DISTRIBUTIONS."

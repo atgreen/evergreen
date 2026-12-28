@@ -35,5 +35,14 @@ globalThis.iclReceive = (wait) => {
   }
 };
 
+// Lisp cannot wait for a promise, so this is the kind of request that blocks.
+globalThis.iclFetch = (url) => {
+  const request = new XMLHttpRequest();
+  request.open('GET', url, false);
+  request.responseType = 'arraybuffer';
+  request.send();
+  return { status: request.status, body: request.response };
+};
+
 // This sets the handler that starts Lisp.
 import './egcl/worker.mjs';

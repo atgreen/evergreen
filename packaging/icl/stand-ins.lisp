@@ -40,9 +40,12 @@
   (unless (c2mop:class-finalized-p class) (c2mop:finalize-inheritance class))
   class)
 
-(defpackage #:flexi-streams (:use #:cl) (:export #:make-flexi-stream #:string-to-octets))
+(defpackage #:flexi-streams (:use #:cl)
+  (:export #:make-flexi-stream #:octets-to-string #:string-to-octets))
 (defun flexi-streams:string-to-octets (string &key (external-format :utf-8))
   (egcl-ext:string-to-octets string :external-format external-format))
+(defun flexi-streams:octets-to-string (octets &key (external-format :utf-8))
+  (egcl-ext:octets-to-string octets :external-format external-format))
 (defun flexi-streams:make-flexi-stream (stream &rest options)
   (declare (ignore stream options))
   (error "ICL in the browser reads no JSON from binary streams."))
