@@ -33,7 +33,6 @@
     (asdf:initialize-source-registry
      `(:source-registry (:tree ,(namestring (merge-pathnames "ocicl/" *root*)))
                         (:tree ,(namestring (merge-pathnames "3rd-party/cl-sanitize-html/" *root*)))
-                        (:directory ,(namestring *root*))
                         :ignore-inherited-configuration))
     (build *web* "stand-ins" "slynk")
     (mapc #'asdf:register-immutable-system

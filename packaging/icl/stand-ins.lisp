@@ -73,9 +73,20 @@
                                  (- exponent 1075)))))
     (if (logbitp 63 bits) (- value) value)))
 
+(eval-when (:compile-toplevel :load-toplevel :execute)
+  (defun icl-version ()
+    "The version in icl.asd. Loading that file would load a TLS library."
+    (with-open-file (file (merge-pathnames "icl.asd" (uiop:ensure-directory-pathname
+                                                      (uiop:getenv "ICL_SOURCE"))))
+      (loop for line = (read-line file)
+            for trimmed = (string-left-trim " " line)
+            when (uiop:string-prefix-p ":version " trimmed)
+              return (read-from-string trimmed t nil :start (length ":version "))))))
+
 (defpackage #:version-string (:use #:cl) (:export #:define-version-parameter))
 (defmacro version-string:define-version-parameter (name system)
-  `(defparameter ,name ,(if (eq system :icl) (asdf:component-version (asdf:find-system :icl)) "")))
+  "Only ICL and tuition use this."
+  `(defparameter ,name ,(if (eq system :icl) (icl-version) "")))
 
 (defpackage #:termp (:use #:cl) (:export #:termp))
 (defun termp:termp () t)
