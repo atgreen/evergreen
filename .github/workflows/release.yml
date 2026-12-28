@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+# Publish a draft release with the packages its tag built. Start it by
+# hand when the tag's Linux packages and Windows x64 runs have passed.
+name: Publish release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag that has a draft release, such as v0.3.1
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # The only workflow that can write to the repository.
+    permissions:
+      actions: read
+      contents: write
+    environment: release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify the packages and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: packaging/publish-release.sh "$RELEASE_TAG"
