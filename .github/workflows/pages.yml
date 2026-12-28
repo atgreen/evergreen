@@ -60,7 +60,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: atgreen/icl
-          ref: b2ba116a8b2932d68f98fa25048a8621a5e20060 # after 1.26.0
+          ref: 5f6b5a0fa464ac7b23ae32576c9c83cb3cee3075 # after 1.26.0
           path: icl
           persist-credentials: false
 
