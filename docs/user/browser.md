@@ -12,6 +12,14 @@ Node you need version 24 or later.
 
 The newest release runs at <https://atgreen.github.io/evergreen/repl/>.
 
+It also runs with [ICL](https://github.com/atgreen/icl)'s interface at
+<https://atgreen.github.io/evergreen/icl/>: an editor with highlighting and
+completion, a package browser, an inspector, class graphs and notebooks. Type
+`,help` for its commands. It downloads about 30 MB. ICL usually runs your code
+in another process. Here both are one image, so its packages are among yours,
+and what needs another process is missing: the profiler, coverage, `,sql`, the
+AI commands and the interactive debugger. ICL's files are in `packaging/icl`.
+
 ## Download it
 
 From version 0.4.0, each [release](https://github.com/atgreen/evergreen/releases)
