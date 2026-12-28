@@ -192,6 +192,8 @@ if (crossOriginIsolated) {
   else await start();
 } else if ('serviceWorker' in navigator && isSecureContext) {
   // Shared memory needs headers that isolate.js adds from the next load on.
+  // The browser may keep this copy of the page, and show it again later.
+  addEventListener('pageshow', (event) => { if (event.persisted) location.reload(); });
   await navigator.serviceWorker.register('isolate.js');
   await navigator.serviceWorker.ready;
   const again = 'egcl-reloaded';
