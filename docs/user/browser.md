@@ -8,6 +8,10 @@ It needs a browser with 64-bit WebAssembly memory: Chrome 133 or Firefox 134,
 or later. Safari needs version 27.3 or later, and nobody has tested it. Under
 Node you need version 24 or later.
 
+## Try it
+
+The newest release runs at <https://atgreen.github.io/evergreen/repl/>.
+
 ## Download it
 
 From version 0.4.0, each [release](https://github.com/atgreen/evergreen/releases)

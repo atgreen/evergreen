@@ -36,6 +36,13 @@ release is [Evergreen 0.0.11](https://github.com/atgreen/evergreen/releases/tag/
 The [`egcl` branch](https://github.com/atgreen/evergreen/tree/egcl) holds
 the history that led to the change.
 
+## Try it in your browser
+
+[Open the EGCL REPL](https://atgreen.github.io/evergreen/repl/). It is the
+experimental [WebAssembly port](docs/user/browser.md), which runs on your own
+machine. It needs a recent Chrome or Firefox and downloads about 10 MB. Safari
+has not been tested.
+
 ## Getting EGCL
 
 For binary RPMs, DEBs, source RPMs and checksums, see
