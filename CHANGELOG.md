@@ -1,11 +1,35 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-28)
 
-- An experimental WebAssembly port runs the compiler, REPL and libraries in
-  Chrome, Firefox and Node. All code is compiled, in T1 and T2. It has no
-  sockets, child processes, threads or C calls. The `EGCL-JS` package calls
-  JavaScript. See [Running EGCL in a browser](docs/user/browser.md).
+This release adds an experimental WebAssembly port. Nothing else changes
+for the platforms that 0.3.1 supports. As in 0.3.1, macOS is not
+supported: some tests fail there. Use 0.3.0 on a Mac.
+
+### WebAssembly (experimental)
+
+- EGCL runs in web browsers and in Node: the compiler, the REPL and the
+  bundled libraries. Lisp code compiles to WebAssembly while the program
+  runs, and code that becomes hot is compiled again with T2. The ANSI
+  suite's 21,954 tests pass under Node.
+- It needs 64-bit WebAssembly memory: Chrome 133, Firefox 134 or Node 24,
+  or later. Safari has not been tested. The heap can grow to 16 GiB, or
+  4 GiB where the engine allows no more.
+- There is no package yet. `runtime/wasm/build.sh` builds the port, and a
+  page with a REPL that keeps your files in the browser's storage. Any
+  static web server can serve the page, over HTTPS or on localhost. See
+  [Running EGCL in a browser](docs/user/browser.md).
+- The `EGCL-JS` package calls JavaScript and lets JavaScript call Lisp.
+  `JS-TYPED-ARRAY` and `JS-REPLACE` copy numeric vectors to and from typed
+  arrays in one step, fast enough for graphics and sound in every frame.
+- Threads, sockets, child processes and calls to C signal errors, and
+  `DISASSEMBLE` prints no listing.
+
+### Upgrading
+
+- EGCL 0.4.0 cannot load compiled files or images made by 0.3.1.
+  Compile your code again; ASDF does this for its cache. Saved
+  executables carry their own runtime and still run.
 
 ## 0.3.1 (2026-12-28)
 
