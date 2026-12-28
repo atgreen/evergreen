@@ -28,6 +28,16 @@ fn main() {
             println!("cargo::rustc-link-arg-bin=egcl-bootstrap=-Wl,--export-dynamic-symbol={symbol}");
         }
     }
+    // Compiled Lisp joins the runtime's own function table.
+    if env::var("CARGO_CFG_TARGET_FAMILY").as_deref() == Ok("wasm") {
+        println!("cargo::rustc-link-arg=--export-table");
+        println!("cargo::rustc-link-arg=--growable-table");
+        // Engines differ in the most memory they allow, so runtime/wasm/host.mjs
+        // makes it. INITIAL there must match.
+        println!("cargo::rustc-link-arg=--import-memory");
+        println!("cargo::rustc-link-arg=--export-memory");
+        println!("cargo::rustc-link-arg=--initial-memory=16777216");
+    }
     println!("cargo::rerun-if-changed=../abi/schema.sexp");
     println!("cargo::rerun-if-changed=../abi/generate.lisp");
     println!("cargo::rerun-if-env-changed=EGCL_HOST_LISP");

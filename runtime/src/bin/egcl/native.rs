@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
+#[cfg(target_family = "wasm")]
+use egcl_runtime::host as std;
+#[cfg(target_family = "wasm")]
+use std::{eprintln, print, println};
 use egcl_runtime::{
     abi::SINGLE_TAG,
     code::Window,
@@ -173,6 +177,16 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         program.extend_from_slice(include_bytes!("../../../../compiler/ppc64le.lisp"));
         program.push(b'\n');
         program.extend_from_slice(b"(setf egcl.abi::*target-architecture* :ppc64le)\n");
+    }
+    if save && env::var("EGCL_COLD_TARGET").as_deref() == Ok("wasm64") {
+        // Any host builds the unit. The WebAssembly runtime has no SBCL.
+        program.extend_from_slice(include_bytes!("../../../../compiler/wasm.lisp"));
+        program.push(b'\n');
+        program.extend_from_slice(include_bytes!("../../../../compiler/template-wasm64.lisp"));
+        program.push(b'\n');
+        program.extend_from_slice(
+            b"(setf egcl.abi::*target-architecture* :wasm64 egcl.abi::*target-os* :wasm)\n",
+        );
     }
     if cfg!(windows) || (save && env::var("EGCL_COLD_OS").as_deref() == Ok("windows")) {
         program.extend_from_slice(
@@ -845,8 +859,9 @@ fn disassemble(
     output.write_all(text.as_bytes()).map_err(|e| e.to_string())
 }
 
-// Android has no x86-64 disassembler (iced-x86 is a Linux and Windows dependency).
-#[cfg(all(target_arch = "x86_64", not(any(target_os = "linux", windows))))]
+// Android has no x86-64 disassembler (iced-x86 is a Linux and Windows
+// dependency), and WebAssembly has none yet.
+#[cfg(any(target_family = "wasm", all(target_arch = "x86_64", not(any(target_os = "linux", windows)))))]
 fn disassemble(
     _w: &Window,
     _id: usize,
@@ -1248,6 +1263,12 @@ fn execute(
                 )
             } else if let Some(owner) = script_worker.as_mut() {
                 w.invoke_live(entry, &argv, owner, env::var("EGCL_GC_STRESS").as_deref() == Ok("1"))
+            } else if cfg!(target_family = "wasm")
+                && cold
+                && env::var("EGCL_GC_STRESS").as_deref() == Ok("1")
+            {
+                // Other targets have a live owner here, which takes this mode.
+                w.invoke_values(entry, &argv, Some(&mut []))
             } else if cold {
                 w.invoke_compiler(entry, &argv)
             } else if interactive {
@@ -1615,6 +1636,10 @@ fn arguments() -> Vec<String> {
 
 #[cfg(windows)]
 use egcl_runtime::code::process_cpu_ns;
+#[cfg(target_family = "wasm")]
+fn process_cpu_ns() -> u64 {
+    std::time::Instant::now().since_origin().as_nanos() as u64
+}
 #[cfg(unix)]
 fn process_cpu_ns() -> u64 {
     unsafe extern "C" {
@@ -1772,7 +1797,7 @@ pub(super) fn run() -> Completion {
                             inputs.truncate(index + 1);
                         }
                         let path = std::path::absolute(&filename).map_err(|e| e.to_string())?;
-                        let resolved = path.canonicalize().map_err(|e| e.to_string())?;
+                        let resolved = fs::canonicalize(&path).map_err(|e| e.to_string())?;
                         inputs.insert(1, path.to_str().ok_or("non-UTF-8 pathname")?.to_owned());
                         inputs.insert(2, resolved.to_str().ok_or("non-UTF-8 truename")?.to_owned());
                         "cold-file"

@@ -33,7 +33,7 @@ pub(super) fn json(
 ) -> String {
     let mut s = format!(
         "{{\"version\":1,\"pid\":{},\"uptime_us\":{},\"counters_enabled\":{},\"counters\":{{\"starts\":{},\"dispatches\":{},\"collections\":{},\"promotions\":{}}}",
-        std::process::id(),
+        crate::process_id(),
         micros(),
         crate::code::flight::observing(),
         STARTS.load(Ordering::Relaxed),

@@ -39,7 +39,7 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::time::Instant;
+use crate::time::Instant;
 
 /// Frames kept per sample at most, whatever the caller asks.
 const DEPTH_LIMIT: usize = 512;

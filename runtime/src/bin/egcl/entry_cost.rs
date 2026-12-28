@@ -3,6 +3,8 @@
 
 //! Online ranking and optional workload estimates for saved live entries.
 //! Only hints cross processes. Requests always come from live checkpoints.
+#[cfg(target_family = "wasm")]
+use egcl_runtime::host as std;
 use super::LiveRequest;
 use std::{
     collections::BTreeMap,

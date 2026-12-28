@@ -621,6 +621,12 @@
 (defun resident-repl (interactive reporter step)
   ;; Every step is a new invocation; register the arity signaller in each.
   (egcl-prim::library-helper "%INSTALL-ARITY-SIGNALLER")
+  ;; WebAssembly has no second thread to compile on. The runtime calls
+  ;; this when T1 code gets hot.
+  (when (and (eq egcl.abi::*target-architecture* :wasm64)
+             (not (equal (egcl-ext:getenv "EGCL_AUTO_T2") "off")))
+    (setf *eager-t2* (equal (egcl-ext:getenv "EGCL_AUTO_T2") "eager"))
+    (egcl-prim:install-code nil (symbol-function 'promote-wasm64)))
   (let* ((s (resident-session)) (w (session-world s))
          (*active-compile-session* s) (end (gensym)) (pending nil) (discard-depth nil))
     (when (and (eql step 2) *pending-batch*)

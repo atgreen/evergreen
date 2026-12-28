@@ -3,9 +3,12 @@
 
 //! An owned allocation or an exclusive range of a private file mapping.
 //! A clone during evacuation always creates fresh, independent storage.
+#[cfg(target_family = "wasm")]
+use crate::host as std;
 use std::ops::{Deref, DerefMut};
 #[cfg(any(
     target_os = "linux",
+    target_family = "wasm",
     target_os = "android",
     all(target_os = "macos", target_arch = "aarch64"),
     all(windows, target_arch = "x86_64")
@@ -24,6 +27,7 @@ enum Backing<T> {
     },
     #[cfg(any(
         target_os = "linux",
+        target_family = "wasm",
         target_os = "android",
         all(target_os = "macos", target_arch = "aarch64"),
         all(windows, target_arch = "x86_64")
@@ -64,6 +68,7 @@ impl<T> Deref for Storage<T> {
             },
             #[cfg(any(
                 target_os = "linux",
+                target_family = "wasm",
                 target_os = "android",
                 all(target_os = "macos", target_arch = "aarch64"),
                 all(windows, target_arch = "x86_64")
@@ -85,6 +90,7 @@ impl<T> DerefMut for Storage<T> {
             },
             #[cfg(any(
                 target_os = "linux",
+                target_family = "wasm",
                 target_os = "android",
                 all(target_os = "macos", target_arch = "aarch64"),
                 all(windows, target_arch = "x86_64")
@@ -102,6 +108,7 @@ impl<T> DerefMut for Storage<T> {
 
 #[cfg(any(
     target_os = "linux",
+    target_family = "wasm",
     target_os = "android",
     all(target_os = "macos", target_arch = "aarch64"),
     all(windows, target_arch = "x86_64")
@@ -113,6 +120,7 @@ pub(crate) struct Mapping {
 }
 #[cfg(any(
     target_os = "linux",
+    target_family = "wasm",
     target_os = "android",
     all(target_os = "macos", target_arch = "aarch64"),
     all(windows, target_arch = "x86_64")
@@ -121,6 +129,19 @@ impl Mapping {
     // Safety: the file must remain unchanged until the last range is dropped.
     pub(super) unsafe fn open(file: &std::fs::File) -> Result<Arc<Self>, String> {
         Self::map(file, 3)
+    }
+
+    /// Nothing here can map a file, so copy it.
+    #[cfg(target_family = "wasm")]
+    fn map(file: &std::fs::File, _prot: i32) -> Result<Arc<Self>, String> {
+        let len = file.metadata().map_err(|e| e.to_string())?.len() as usize;
+        let mut blocks = vec![0u128; len.div_ceil(size_of::<u128>())].into_boxed_slice();
+        // SAFETY: the blocks are initialized and hold LEN octets.
+        let bytes = unsafe { std::slice::from_raw_parts_mut(blocks.as_mut_ptr().cast(), len) };
+        file.read_exact_at(bytes, 0).map_err(|e| e.to_string())?;
+        let len = size_of_val(&*blocks);
+        let base = Box::into_raw(blocks).cast::<u128>().expose_provenance();
+        Ok(Arc::new(Self { base, len, region: false }))
     }
 
     #[cfg(unix)]
@@ -267,6 +288,7 @@ impl AsRef<[u8]> for Executable {
 }
 #[cfg(any(
     target_os = "linux",
+    target_family = "wasm",
     target_os = "android",
     all(target_os = "macos", target_arch = "aarch64"),
     all(windows, target_arch = "x86_64")
@@ -288,6 +310,12 @@ impl Drop for Mapping {
         unsafe {
             munmap(self.base as *mut u8, self.len);
         }
+        // SAFETY: MAP leaked exactly this allocation.
+        #[cfg(target_family = "wasm")]
+        unsafe {
+            let blocks = std::ptr::with_exposed_provenance_mut::<u128>(self.base);
+            drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(blocks, self.len / size_of::<u128>())));
+        }
     }
 }
 
@@ -296,6 +324,7 @@ impl<T> Storage<T> {
         match &self.0 {
             #[cfg(any(
                 target_os = "linux",
+                target_family = "wasm",
                 target_os = "android",
                 all(target_os = "macos", target_arch = "aarch64"),
                 all(windows, target_arch = "x86_64")

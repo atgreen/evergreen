@@ -7,11 +7,12 @@ use super::{
     ConsSpace,
     objects::{Objects, View},
 };
+use crate::time::Instant;
 use crate::abi::{CALLABLE_LAYOUT, FIRST_INSTANCE_LAYOUT, SIMPLE_VECTOR_LAYOUT, SYMBOL_LAYOUT};
 use std::{
     collections::HashSet,
     fmt::Write,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 struct Node {

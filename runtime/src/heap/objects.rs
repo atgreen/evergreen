@@ -3,6 +3,10 @@
 
 //! Variable-sized objects share forwarding and promotion. A layout number
 //! describes physical storage only. Lisp owns slot names and inheritance.
+#[cfg(target_family = "wasm")]
+use crate::host as std;
+#[cfg(target_family = "wasm")]
+use std::eprintln;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::{
     abi::{
@@ -2407,7 +2411,7 @@ impl Objects {
         });
         self.dirty.retain(|(word, _)| marked.contains(word));
         // Only owners after the first deletion have changed ordinals.
-        let started = trace.then(std::time::Instant::now);
+        let started = trace.then(crate::time::Instant::now);
         if compacting {
             if rebuild {
                 self.old.index.clear();
@@ -2647,7 +2651,7 @@ mod tests {
     #[ignore = "manual old-generation card coverage and pause measurement"]
     fn measure_old_card_pauses() {
         use crate::abi::{SLOT_CARD_MASK, SLOT_CARD_SHIFT};
-        use std::time::Instant;
+        use crate::time::Instant;
 
         let mut heap = ConsSpace::new(1024);
         heap.objects.configure_compiler();

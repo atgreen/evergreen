@@ -9,6 +9,7 @@
 (load "../../compiler/core.lisp")
 (load "../../compiler/template.lisp")
 (let ((target (third sb-ext:*posix-argv*)))
+  (when (search "wasm64" target) (load "../../compiler/wasm.lisp"))
   (unless (string= target "-") (load target)))
 (in-package #:egcl.abi)
 

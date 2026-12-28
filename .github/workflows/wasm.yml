@@ -1,0 +1,105 @@
+# SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+name: WebAssembly
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '40 5 * * 2'
+  push:
+    branches: [main]
+    paths: &paths
+      - 'abi/**'
+      - 'compiler/**'
+      - 'lisp/**'
+      - 'runtime/**'
+      - 'tests/library/**'
+      - '.github/workflows/wasm.yml'
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wasm-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  wasm64:
+    name: Node and browsers (wasm64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      # Rust has no prebuilt wasm64 library, so the build needs rust-src.
+      RUSTUP_TOOLCHAIN: nightly-2026-12-28
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain and the bootstrap host
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends sbcl
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-src
+          # Memory64 needs Node 24, which the image has beside its default.
+          ls -d /opt/hostedtoolcache/node/24.*/x64/bin | tail -1 >>"$GITHUB_PATH"
+
+      - name: Test the runtime as WebAssembly
+        run: runtime/tests/wasm/run.sh
+
+      - name: Build egcl and the page
+        run: runtime/wasm/build.sh
+
+      - name: Call JavaScript and be called back
+        run: |
+          node runtime/wasm/egcl.mjs target/wasm64-unknown-unknown/release/egcl \
+              --load runtime/tests/wasm/javascript.lisp </dev/null | tee javascript.log
+          grep -qx 'JavaScript: all passed' javascript.log
+
+      - name: Promote hot functions to T2
+        run: |
+          node runtime/wasm/egcl.mjs target/wasm64-unknown-unknown/release/egcl \
+              --load runtime/tests/wasm/tiers.lisp </dev/null | tee tiers.log
+          grep -qx 'Tiers: all passed' tiers.log
+
+      - name: Save an image after promotion
+        run: runtime/tests/wasm/save.sh
+
+      - name: Run with at most 4 GiB of memory, as in WebKit
+        run: |
+          node --import ./runtime/tests/wasm/small-memory.mjs runtime/wasm/egcl.mjs \
+              target/wasm64-unknown-unknown/release/egcl \
+              --load runtime/tests/wasm/tiers.lisp </dev/null | tee small.log
+          grep -qx 'Tiers: all passed' small.log
+
+      - name: Compare library functions with SBCL
+        # Cases left out need child processes or a disassembler, or name the
+        # machine they expect.
+        run: |
+          printf '#!/bin/sh\nexec node "%s/runtime/wasm/egcl.mjs" "%s/target/wasm64-unknown-unknown/release/egcl" "$@"\n' \
+              "$PWD" "$PWD" >egcl-wasm
+          chmod +x egcl-wasm
+          cases=()
+          for case in tests/library/*.lisp; do
+            case ${case##*/} in
+              directory-symlinks.lisp|disassemble.lisp|launch-program.lisp|mutual-tail-calls.lisp|run-program.lisp|system.lisp) ;;
+              # Ubuntu's SBCL 2.2.9 answers these differently from SBCL 2.6.11.
+              char-names.lisp|character-names.lisp|clos-protocols.lisp|complex-functions.lisp|file-binary-elements.lisp) ;;
+              floats.lisp|lists2.lisp|logical.lisp|mapping-type-errors.lisp|method-updates.lisp|mop-readers.lisp) ;;
+              printer.lisp|type-algebra.lisp) ;;
+              *) cases+=("$case") ;;
+            esac
+          done
+          EGCL=$PWD/egcl-wasm tests/library/run.sh "${cases[@]}"
+
+      - name: Use the page in Chrome and Firefox
+        run: |
+          mkdir driver
+          cp runtime/tests/wasm/browser.mjs driver
+          cd driver
+          npm install --no-audit --no-fund --no-save puppeteer-core@24.43.1
+          node browser.mjs ../build/wasm64/web chrome "$(command -v google-chrome)"
+          node browser.mjs ../build/wasm64/web firefox "$(command -v firefox)"

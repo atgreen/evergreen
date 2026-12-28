@@ -27,6 +27,7 @@ pub enum Target {
     WindowsX64 = WINDOWS_X64,
     LinuxS390x = LINUX_S390X,
     LinuxPpc64le = LINUX_PPC64LE,
+    Wasm64 = WASM64,
 }
 
 impl Target {
@@ -44,6 +45,8 @@ impl Target {
             Self::LinuxX64 | Self::WindowsX64 => X64_ROOT_MASK,
             Self::LinuxS390x => S390X_ROOT_MASK,
             Self::LinuxPpc64le => PPC64LE_ROOT_MASK,
+            // Lisp values live in homes, never in engine locals.
+            Self::Wasm64 => 0,
         }
     }
 

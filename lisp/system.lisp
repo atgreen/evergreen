@@ -61,7 +61,8 @@
   (with-open-file (in path :if-does-not-exist nil)
     (and in (read-line in nil nil))))
 
-(defun %software-type () #+windows "Windows" #+darwin "Darwin" #-(or windows darwin) "Linux")
+(defun %software-type ()
+  #+windows "Windows" #+darwin "Darwin" #+wasm64 "WebAssembly" #-(or windows darwin wasm64) "Linux")
 (defun %software-version () #-windows (%first-line "/proc/sys/kernel/osrelease"))
 (defun %machine-instance ()
   #+windows (%getenv "COMPUTERNAME")
@@ -72,6 +73,7 @@
         ((member :arm64 *features*) "ARM64")
         ((member :s390x *features*) "S390X")
         ((member :ppc64le *features*) "PPC64LE")
+        ((member :wasm64 *features*) "WASM64")
         (t nil)))
 (defun %long-site-name () nil)
 (defun %short-site-name () nil)

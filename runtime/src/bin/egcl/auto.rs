@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 //! Invocation-boundary feedback for the stage-zero script driver.
+#[cfg(target_family = "wasm")]
+use egcl_runtime::host as std;
+#[cfg(target_family = "wasm")]
+use std::eprintln;
 use super::{Completion, Profile, Window, execute, load_error, verify};
 use std::io::{Read, Write};
 

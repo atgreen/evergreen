@@ -3,6 +3,9 @@
 
 //! Process-wide timeline. Producers never wait for another producer or
 //! for formatting. A single bounded ring keeps history after thread exit.
+#[cfg(target_family = "wasm")]
+use crate::host as std;
+use crate::time::Instant;
 use std::{
     cell::Cell,
     collections::VecDeque,
@@ -11,7 +14,7 @@ use std::{
         Mutex, OnceLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const CAP: usize = 4096;

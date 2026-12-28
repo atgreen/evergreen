@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 //! Owner-only adaptive scheduling at managed invocation boundaries.
+#[cfg(target_family = "wasm")]
+use egcl_runtime::host as std;
 use egcl_runtime::{abi::PROFILE_ENTRY, code::profile::Site};
 use std::{
     collections::BTreeMap,

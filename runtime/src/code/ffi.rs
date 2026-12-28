@@ -22,10 +22,13 @@ use std::ffi::CStr;
 use std::ffi::{CString, c_char, c_void};
 use std::sync::{Mutex, OnceLock};
 
+#[cfg(not(target_family = "wasm"))]
 unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn free(p: *mut c_void);
 }
+#[cfg(target_family = "wasm")]
+use super::wasm::{dlclose, dlopen, dlsym, free, loader_error, malloc};
 #[cfg(windows)]
 use super::windows::{dlclose, dlopen, dlsym};
 #[cfg(unix)]
@@ -36,6 +39,10 @@ unsafe extern "C" {
     fn dlclose(handle: *mut c_void) -> i32;
 }
 
+#[cfg(target_family = "wasm")]
+const WCHAR: usize = 4;
+#[cfg(not(target_family = "wasm"))]
+const WCHAR: usize = std::mem::size_of::<libc::wchar_t>();
 const SIGNED: u8 = 16;
 const FLOATING: u8 = 32;
 const RTLD_NOW: i32 = 2;
@@ -186,6 +193,7 @@ fn reply(exec: &mut Execution, result: Result<usize, String>) -> usize {
 /// | 23 | EGCL-PROFILE sampler (sampler.rs) | |
 /// | 24 | EGCL-EXT processes (process.rs) | |
 /// | 26 | length | zeroed nonmoving octet vector |
+/// | 28 | request (lisp/javascript.lisp) | JavaScript's answer, a string; WebAssembly only |
 /// | 27 | vector, scalar code | stable native data address, or NIL to copy |
 ///
 /// Calls 9 and 12 start the callee with errno as operation 14 reports it
@@ -204,14 +212,14 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
     let truth = |exec: &Execution, b: bool| if b { 2 } else { exec.nil };
     match (fixnum(op), args) {
         // EGCL-POSIX: Unix calls that report their own errno.
-        #[cfg(unix)]
+        #[cfg(any(unix, target_family = "wasm"))]
         (Some(20), args) => unsafe { super::posix::operation(exec, args) },
         // Child processes for EGCL-EXT:LAUNCH-PROGRAM.
         (Some(24), args) => unsafe { super::process::operation(exec, args) },
         // CHAR-NAME and NAME-CHAR beyond the control characters.
         (Some(21), args) => unsafe { super::unicode::operation(exec, args) },
         // EGCL-TERMINAL: raw mode, window size, resizes and raw reads.
-        #[cfg(unix)]
+        #[cfg(any(unix, target_family = "wasm"))]
         (Some(22), args) => unsafe { super::terminal::operation(exec, args) },
         // EGCL-PROFILE: the statistical profiler.
         (Some(23), args) => unsafe { super::sampler::operation(exec, args) },
@@ -441,8 +449,8 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
             let words = [
                 std::mem::size_of::<std::ffi::c_long>() << 1,
-                std::mem::size_of::<libc::wchar_t>() << 1,
-                std::mem::size_of::<libc::size_t>() << 1,
+                WCHAR << 1,
+                std::mem::size_of::<usize>() << 1,
                 if c_char::MIN != 0 { 2 } else { exec.nil },
             ];
             let value = heap.objects.vector(words.into_iter());
@@ -539,6 +547,16 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 _ => exec.nil,
             }
         }
+        // EGCL-JS: one request to JavaScript.
+        #[cfg(target_family = "wasm")]
+        (Some(28), &[request]) => {
+            let Some(request) = self::text(exec, request) else {
+                exec.pending = exec.type_error;
+                return 0;
+            };
+            let answer = unsafe { super::callback::around(exec, || super::wasm::run_javascript(&request)) };
+            reply(exec, Err(answer))
+        }
         (Some(25), &[]) => match super::callback::take_failure() {
             Some(message) => reply(exec, Err(message)),
             None => exec.nil,
@@ -566,6 +584,7 @@ fn called(exec: &mut Execution, Called(result, errno): Called) -> usize {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn errno_location() -> *mut i32 {
     #[cfg(target_os = "linux")]
     return unsafe { libc::__errno_location() };
@@ -582,10 +601,12 @@ fn errno_location() -> *mut i32 {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn get_errno() -> i32 {
     unsafe { *errno_location() }
 }
 
+#[cfg(not(target_family = "wasm"))]
 unsafe fn set_errno(code: i32) {
     unsafe { *errno_location() = code };
 }
@@ -796,6 +817,7 @@ impl Call {
 
     /// As `invoke`, with C errno set to *ERRNO for the callee and *ERRNO
     /// set to errno as the callee left it, read before anything else runs.
+    #[cfg(not(target_family = "wasm"))]
     unsafe fn invoke_saving_errno(&self, function: usize, errno: &mut i32) -> Option<Output> {
         let mut frame = Frame::default();
         let mut stack = Vec::new();
@@ -824,6 +846,12 @@ impl Call {
                 None => Self::aggregate_result(shape, &frame),
             }),
         })
+    }
+
+    /// WebAssembly has no C functions to call. The caller reports an error.
+    #[cfg(target_family = "wasm")]
+    unsafe fn invoke_saving_errno(&self, _function: usize, _errno: &mut i32) -> Option<Output> {
+        None
     }
 }
 
@@ -1593,7 +1621,7 @@ std::arch::global_asm!(
     ".size egcl_ffi_call, . - egcl_ffi_call",
 );
 
-#[cfg(test)]
+#[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
 

@@ -38,6 +38,7 @@
           (case egcl.abi::*target-os*
             (:windows (list :windows :win32))
             (:darwin (list :unix :darwin :bsd))
+            (:wasm (list :unix))
             (t (list :unix :linux)))
           (when (eq egcl.abi::*target-os* :android) (list :android))
           ;; ASDF expects :PPC64, which both byte orders share.

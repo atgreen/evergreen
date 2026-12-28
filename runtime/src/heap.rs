@@ -5,10 +5,14 @@
 //! as tagged words and pass writable roots at every collection.
 mod grove;
 mod retention;
-#[cfg(any(target_os = "linux", target_os = "android", all(target_os = "macos", target_arch = "aarch64"), all(windows, target_arch = "x86_64")))]
+#[cfg(any(target_family = "wasm", target_os = "linux", target_os = "android", all(target_os = "macos", target_arch = "aarch64"), all(windows, target_arch = "x86_64")))]
 pub(crate) mod image;
 pub(crate) mod objects;
 pub(crate) mod storage;
+#[cfg(target_family = "wasm")]
+use crate::host as std;
+#[cfg(target_family = "wasm")]
+use std::eprintln;
 use crate::abi::{ALIGNMENT, CHARACTER_TAG, HEAP_TAG, INSTANCE_TAG, LIST_TAG, MARKER_TAG, SINGLE_TAG, TAG_MASK};
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -174,7 +178,13 @@ pub struct ConsSpace {
 
 impl ConsSpace {
     pub(crate) fn program(cells: usize) -> Self {
-        let mut heap = Self::with_old_capacity(cells, ((1 << 30) / STRIDE).max(2 * cells));
+        #[cfg(not(target_family = "wasm"))]
+        let old = 1usize << 30;
+        // A session has two heaps and two code windows. All four must leave
+        // room for objects when the memory can have only 4 GiB.
+        #[cfg(target_family = "wasm")]
+        let old = (crate::code::wasm::memory_limit() / 16).min(1 << 30);
+        let mut heap = Self::with_old_capacity(cells, (old / STRIDE).max(2 * cells));
         heap.grove = grove::Collector::configured();
         heap
     }
@@ -767,7 +777,7 @@ impl ConsSpace {
     ) -> Result<Collection, PromotionFailure> {
         static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let trace = *TRACE.get_or_init(|| std::env::var_os("EGCL_GC_TRACE").is_some());
-        let start = std::time::Instant::now();
+        let start = crate::time::Instant::now();
         // A minor can move a symbol or reuse its address. Only the
         // identity table follows objects through collection and restore.
         self.symbol_hashes.fill((0, 0));

@@ -30,7 +30,9 @@
           (session-literal-roots s) (session-literal-roots source)
           (session-literal-indices s) (session-literal-indices source)
           (session-helper-installer s) (session-helper-installer source)
-          (gethash (library-binding s (standard-name s "ERROR")) (session-helpers s)) #'error)
+          ;; All that a macro in the compiler's own source can call.
+          (gethash (library-binding s (standard-name s "ERROR")) (session-helpers s)) #'error
+          (gethash (library-binding s (standard-name s "APPEND")) (session-helpers s)) #'append)
     (install-conditionals s)
     (install-condition-macros s)
     s))
@@ -547,10 +549,11 @@
                          ((and archive (profile-library-helper-p world name core)) :heat)))
                  (saved (and sparse-heat (eq egcl.abi::*machine-target* :x64)))
                  ;; The other ports compact frames but keep dense root
-                 ;; maps, which their T1 templates emit. ppc64le T1
-                 ;; cannot count heat yet, so its builds are not sparse.
+                 ;; maps, which their T1 templates emit. ppc64le and
+                 ;; wasm64 T1 have no heat counter for each body, so those
+                 ;; builds are not sparse.
                  (compact (or (and sparse-heat (member egcl.abi::*machine-target* '(:x64 :s390x :aarch64)))
-                              (and (not heat) (eq egcl.abi::*machine-target* :ppc64le))))
+                              (and (not heat) (member egcl.abi::*machine-target* '(:ppc64le :wasm64)))))
                  (plain (and compact (not egcl.abi::*profile-t1*)
                              (not (core-function-stack-rest-site core)))))
             ;; Forward single-definition copies even in small frames.

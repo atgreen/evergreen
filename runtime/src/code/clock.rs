@@ -21,7 +21,8 @@
 //! Internal time units are microseconds.
 use super::Execution;
 use std::sync::OnceLock;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use crate::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 /// struct tm on every 64-bit Linux C library: nine ints, then the
 /// glibc, musl and bionic extensions tm_gmtoff and tm_zone.
@@ -49,6 +50,8 @@ fn micros(d: Duration) -> usize {
     (d.as_micros().min(isize::MAX as u128 >> 1) as usize) << 1
 }
 
+#[cfg(target_family = "wasm")]
+use super::wasm::local_offset;
 #[cfg(windows)]
 use super::windows::local_offset;
 
@@ -97,6 +100,9 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             }
             micros(Duration::new(t[0] as u64, t[1] as u32))
         }
+        // The engine reports no CPU time, so run time is real time.
+        #[cfg(target_family = "wasm")]
+        (Some(1), []) => micros(START.get_or_init(Instant::now).elapsed()),
         (Some(5), []) => {
             let heap = unsafe { &mut *exec.heap.cast::<super::ConsSpace>() };
             heap.advance(exec.cons_next);

@@ -4,6 +4,10 @@
 //! Live promotion and OSR while a managed invocation owns the main window's registry.
 //! Only its unused suffix is writable. Keep the new frame map separate
 //! until the adapter returns and the registry can grow again.
+#[cfg(target_family = "wasm")]
+use crate::host as std;
+#[cfg(target_family = "wasm")]
+use std::eprintln;
 use super::*;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

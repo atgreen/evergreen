@@ -8,11 +8,16 @@
 (defun cross-unit (path)
   (let* ((w (make-world :features
                         (append '(:egcl :common-lisp :package-local-nicknames)
-                                (if (eq egcl.abi::*target-os* :windows) '(:windows :win32) '(:unix :linux))
+                                (case egcl.abi::*target-os*
+                                  (:windows '(:windows :win32))
+                                  ;; Pathnames and shells of Unix, but no kernel.
+                                  (:wasm '(:unix))
+                                  (t '(:unix :linux)))
                                 (case egcl.abi::*target-architecture*
                                   (:s390x '(:s390x :64-bit :big-endian))
                                   (:aarch64 '(:arm64 :64-bit :little-endian))
                                   (:ppc64le '(:ppc64 :ppc64le :64-bit :little-endian))
+                                  (:wasm64 '(:wasm64 :64-bit :little-endian))
                                   (t '(:x86-64 :64-bit :little-endian))))))
          (s (new-session w)))
     (install-conditionals s)

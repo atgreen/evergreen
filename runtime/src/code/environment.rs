@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 //! Process environment for the single-threaded bootstrap CLI.
+#[cfg(target_family = "wasm")]
+use crate::host as std;
 use super::{ConsSpace, Execution, PackedString, Window, allocation_result};
 #[cfg(unix)]
 use std::ffi::{CString, c_char};
 
 #[test]
+#[cfg_attr(target_family = "wasm", ignore = "cannot map the executable")]
 fn mapped_runtime_preserves_the_bytewise_cache_key() {
     use std::hash::{DefaultHasher, Hasher};
     let bytes = std::fs::read(std::env::current_exe().unwrap()).unwrap();
@@ -89,8 +92,14 @@ impl Window {
     }
 
     /// Read-only view of the running executable, including any saved image.
+    #[cfg(not(target_family = "wasm"))]
     pub fn executable_bytes() -> Option<impl AsRef<[u8]>> {
         crate::heap::storage::Executable::open()
+    }
+    /// The host loads the module, which cannot read itself.
+    #[cfg(target_family = "wasm")]
+    pub fn executable_bytes() -> Option<impl AsRef<[u8]>> {
+        None::<&[u8]>
     }
 
     /// Cache partition only. FASL readers must still validate the ABI.
@@ -722,7 +731,7 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
                 return exec.nil;
             };
             names.push_str(&name);
-            if entry.path().is_dir() {
+            if std::fs::metadata(entry.path()).is_ok_and(|m| m.is_dir()) {
                 names.push('/');
             }
             names.push('\0');
@@ -754,7 +763,7 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
             Ok(()) => 1 << 1,
             Err(e)
                 if e.kind() == std::io::ErrorKind::AlreadyExists
-                    && std::path::Path::new(&name).is_dir() =>
+                    && std::fs::metadata(&name).is_ok_and(|m| m.is_dir()) =>
             {
                 0
             }
@@ -776,7 +785,7 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
             },
             Err(_) => exec.nil,
         };
-        #[cfg(unix)]
+        #[cfg(any(unix, target_family = "wasm"))]
         return (metadata.mtime() as usize) << 1;
     }
     if let (17, &[path]) = (mode, args) {
@@ -790,7 +799,7 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
             // Like SBCL, recognize a dangling final symlink as a file
             // in its own right. Resolve the containing directory only.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                if !path.is_symlink() {
+                if !std::fs::symlink_metadata(path).is_ok_and(|m| m.is_symlink()) {
                     return (-1isize as usize) << 1;
                 }
                 let (Some(parent), Some(file)) = (path.parent(), path.file_name()) else {
@@ -803,7 +812,7 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
             }
             Err(_) => return exec.nil,
         };
-        let Ok(metadata) = resolved.symlink_metadata() else {
+        let Ok(metadata) = std::fs::symlink_metadata(&resolved) else {
             return exec.nil;
         };
         let Ok(mut name) = resolved.into_os_string().into_string() else {
@@ -989,9 +998,10 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
         exec.pending = exec.type_error;
         return 0;
     }
-    #[cfg(windows)]
+    #[cfg(any(windows, target_family = "wasm"))]
     {
         // Rust's Windows implementation uses the Unicode environment.
+        // WebAssembly has only the runtime's own copy.
         match (mode, args) {
             (1, &[_, value]) => {
                 if let Some(bytes) = text(value).filter(|v| !v.contains('\0')) {

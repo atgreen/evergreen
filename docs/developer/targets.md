@@ -254,6 +254,144 @@ x86-64 SBCL 2.6.11 on all five files. This comparison cannot distinguish
 SBCL version differences from host differences. Keep the native failures
 visible until the local comparison passes.
 
+## WebAssembly (experimental)
+
+EGCL runs on `wasm64-unknown-unknown`, in a browser worker or in Node. It
+needs 64-bit memory: Chrome 133, Firefox 134, Safari 27.3 or Node 24, or
+later. Nobody has tested Safari. Every function is compiled code, as on the
+other targets. Build it on a host that SBCL supports, with a nightly Rust
+that has `rust-src`:
+
+```bash
+runtime/wasm/build.sh
+node runtime/wasm/egcl.mjs target/wasm64-unknown-unknown/release/egcl
+```
+
+The build also makes a page in `build/wasm64/web`. Copy it to any static
+server that uses HTTPS, or try it on localhost.
+
+### Calling convention
+
+[`runtime/src/code/wasm.rs`](../../runtime/src/code/wasm.rs) defines it.
+These rules let the stack walker, root maps and poll handler run without
+change:
+
+- Lisp frames live in linear memory and keep the native shape. The caller
+  stores the return PC and its FP below its SP.
+- WebAssembly hides real return addresses, so a return PC is a number. A
+  body's octets are in the code window, where nothing executes them. Its
+  call sites and polls are offsets in them.
+- The entry in a callable is an index in the function table.
+- The primary value is the WebAssembly result. The count, the next two
+  values and the transfer status are in the execution record. Test the
+  status after every call.
+- A value that lives across a call or a poll must be in a home.
+  Helpers do not collect, so they need no extra rules.
+
+An object's text is its least and greatest argument counts, then one
+function body. The loader fills 5-octet LEB128 fields with window offsets.
+`Window::install_module` puts all new bodies in one module and asks the
+host to compile it. `compiler/wasm.lisp` turns labels and branches in any
+direction into nested blocks and loops.
+
+### Recursion
+
+The engine's stack is small and no page can enlarge it. A body whose frame
+does not fit in the current segment suspends. It saves its arguments, sets
+the status to 2 and returns, and so does every caller, leaving its frame in
+linear memory. The entry loop in `wasm.rs` calls the body again on an empty
+engine stack, and later resumes each caller at its call site. An argument
+count of -1 asks for that, so a normal call pays nothing. The Lisp stack is
+256 MiB. When it is full, Lisp signals `STORAGE-CONDITION`.
+
+### T2
+
+[`assigned-wasm64.lisp`](../../compiler/assigned-wasm64.lisp) uses the shared
+SSA passes and register assignment. Its registers are WebAssembly locals, and
+the engine allocates the machine's own. The T1 templates emit most operations.
+They ask where each home's value is and find it in a local.
+
+WebAssembly cannot jump from one function into another, so a T2 body carries a
+plain T1 copy of its operations in the same frame. A failed guard stores the
+live values in their homes and branches to the copy of its own operation. A
+loop limit that is not a fixnum also goes there, because the shared range
+analysis assumes one after the test. Bodies with `CATCH`, `BLOCK`, `TAGBODY` or
+`UNWIND-PROTECT` landings stay in T1. There is no OSR and no inlining, so a
+loop that is already running stays in T1 until its function is called again.
+
+No second thread can compile. Instead, T1 counts calls and loop trips in the
+execution record. Every 4,093 of them, the runtime takes a sample of the body
+that is running. At 16 samples it calls `PROMOTE-WASM64`, nested at the next
+poll or at a suspended call, where every root is known. The old callable then
+enters the new body.
+
+T2 adds, subtracts and multiplies two doubles inline, in functions with a
+constant that may be a double. The runtime boxes each result. Zeros, subnormals,
+infinities and NaNs go to the arithmetic helper, which also raises the traps.
+
+Lisp waits while it compiles T2, so bodies of more than 1,000 Core operations
+stay in T1.
+
+`EGCL_AUTO_T2=off` keeps everything in T1. `EGCL_AUTO_T2=eager` compiles every
+new function as T2 at once, which is how to test it with the usual suites.
+
+### Memory
+
+`host.mjs` makes the memory, with the largest maximum that the engine allows:
+16 GiB in V8 and Firefox, and 4 GiB in WebKit. Without a maximum, Firefox copies
+all of it to grow, which touches every reserved page. Most of the memory in use
+at the prompt is only reserved.
+
+A session reserves about 4.5 GiB, or 3 GiB when the maximum is 4 GiB, because
+each heap then reserves 256 MiB for old conses instead of 1 GiB.
+`runtime/tests/wasm/small-memory.mjs` gives Node the lower maximum.
+
+### Host
+
+[`host.mjs`](../../runtime/wasm/host.mjs) has the imports in module `egcl`.
+[`node.mjs`](../../runtime/wasm/node.mjs) and
+[`web/files.mjs`](../../runtime/wasm/web/files.mjs) supply files, streams
+and arguments for Node and for a page. On this target `crate::host`
+replaces `std::fs`, `std::io`, `std::env` and `std::process`.
+
+A page runs EGCL in a worker, which blocks while Lisp waits for input or
+sleeps. The two share memory, so the page needs the headers for
+cross-origin isolation. The service worker in `web/isolate.js` adds them
+where a static server cannot. Interrupts use the same memory. Compiled
+loops look for one every 65,536 iterations, and so does every slow poll.
+A computation with neither loops nor allocation cannot be interrupted, as
+on other targets. Files outside `/tmp` persist in the browser.
+
+### JavaScript
+
+[`lisp/javascript.lisp`](../../lisp/javascript.lisp) is the `EGCL-JS` package,
+which the [user guide](../user/browser.md#call-javascript) describes. Foreign
+operation 28 passes one string to `runtime/wasm/javascript.mjs` and returns
+another. JavaScript calls Lisp through the export `egcl_enter_javascript`, which
+runs the callback dispatcher nested, as a C callback does.
+
+### Limits
+
+Sockets, child processes, threads and C calls signal errors.
+`DISASSEMBLE` has no listing. Run time is real time.
+
+### Tests
+
+```bash
+runtime/tests/wasm/run.sh
+EGCL=./egcl-wasm tests/library/run.sh
+python3 tests/ansi.py --egcl ./egcl-wasm
+node runtime/tests/wasm/browser.mjs build/wasm64/web chrome /usr/bin/google-chrome
+```
+
+The first line runs the Rust tests and compares T1 with T2 on random
+functions. `egcl-wasm` stands for a script that runs the `node` command above.
+The last line needs `puppeteer-core`.
+
+`EGCL_GC_STRESS=1` collects at every poll, which makes a whole REPL too slow to
+use. The random functions in `run.sh` always run that way.
+[`bench/wasm/tiers.sh`](../../bench/wasm/tiers.sh) times T1 and T2.
+
 ## Distribution matrix
 
 Each Linux ISA has a dynamic glibc build (Rust target suffix unknown-linux-gnu) and a fully static musl build (unknown-linux-musl). Require no PT_INTERP or DT_NEEDED entries in static binaries, including delivered applications. Run in an empty runtime filesystem with only explicit application resources. Static refers to host dependencies. Template generation and OSR still need executable memory. Use [registered foreign symbols](../user/ffi.md) for standalone builds. Dynamic glibc builds support the system loader. Include OS, object format, host ABI, linkage capabilities and architecture in the artifact compatibility key. Rebuild for a different target.

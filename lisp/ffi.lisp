@@ -589,7 +589,12 @@ starts with errno set to CODE."
 ;;; an attempt to leave by THROW or RETURN-FROM (which cannot cross the C
 ;;; frames and so signals here), records the failure and answers NIL, and
 ;;; C gets a zero result.
+;;; EGCL-JS passes the address 0 (lisp/javascript.lisp).
+#+wasm64 (defvar *javascript-dispatch* nil)
 (defun %callback-dispatch (id address)
+  #+wasm64
+  (when (eql address 0)
+    (return-from %callback-dispatch (funcall *javascript-dispatch* id)))
   (let ((callback (gethash id *callbacks*)))
     (handler-case
         (let* ((buffer (make-pointer address))

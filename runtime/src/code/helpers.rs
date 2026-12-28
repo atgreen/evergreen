@@ -3,6 +3,8 @@
 
 //! Install target-emitted T1 helpers without mutating the active body's
 //! metadata or borrowing the running compiler's Window a second time.
+#[cfg(target_family = "wasm")]
+use crate::host as std;
 use super::*;
 use crate::walk::CodeRange;
 
@@ -1086,6 +1088,33 @@ impl Arena {
         Some(base + self.code.bodies[candidate].start + landing)
     }
 
+    /// Make every later call of OLD enter NEW, the same function compiled
+    /// again. A closure enters its body through OLD, so this reaches it.
+    #[cfg(target_family = "wasm")]
+    pub(super) fn replace(&mut self, old: usize, new: usize) -> Result<(), LoadError> {
+        let bodies = &mut self.code.bodies;
+        let find = |bodies: &[Body], w: usize| {
+            bodies.iter().rposition(|b| (&raw const *b.callable).addr() + CALLABLE_TAG as usize == w)
+        };
+        let target = find(bodies, new).ok_or(LoadError::Bounds)?;
+        let owner = find(bodies, old);
+        let entry = bodies[target].callable.entry.load(Ordering::Acquire);
+        bodies[target].specialized = true;
+        bodies[target].name = owner.and_then(|id| bodies[id].name.clone());
+        bodies[target].version.baseline = owner;
+        // An image keeps only the T1 body, as on the other targets.
+        if let Some(recorded) = &mut self.recording
+            && let Some(at) = recorded.iter().rposition(|r| r.id == target)
+        {
+            recorded.remove(at);
+        }
+        // SAFETY: OLD is a callable, possibly one of the image's own.
+        let word = std::ptr::with_exposed_provenance::<AtomicUsize>(old - CALLABLE_TAG as usize + crate::abi::ENTRY_OFFSET as usize);
+        unsafe { &*word }.store(entry, Ordering::Release);
+        super::events::record("promotion", target);
+        Ok(())
+    }
+
     // At a non-collecting entry the owner can reuse the exact T1 slots,
     // including live named bindings. Only a verified child using the
     // preallocated recovery buffer may extend the logical frame stack.
@@ -2157,6 +2186,10 @@ pub(super) unsafe fn install(
         heap.advance(exec.cons_next);
         if mode == 1 {
             return Ok(adler_block(heap, args).unwrap_or_else(|| heap.nil()));
+        }
+        #[cfg(target_family = "wasm")]
+        if let (0, &[old, new]) = (mode, args) {
+            return super::wasm::replace(arena, exec.nil, old, new);
         }
         let (0, &[code, pools, ref bounds @ ..]) = (mode, args) else {
             return Err(LoadError::Format);

@@ -1,6 +1,10 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
+#[cfg(target_family = "wasm")]
+use egcl_runtime::host as std;
+#[cfg(target_family = "wasm")]
+use std::{eprint, eprintln, println};
 use super::*;
 use std::io::IsTerminal;
 
@@ -55,7 +59,7 @@ fn publish_core(
         // A concurrent builder or dangling symlink must win over this writer.
         return fs::hard_link(tmp, path).map_err(|e| e.to_string());
     };
-    #[cfg(windows)]
+    #[cfg(any(windows, target_family = "wasm"))]
     {
         // Without the Unix device/inode comparison, leave a stale
         // optional cache alone instead of clobbering a racing builder.

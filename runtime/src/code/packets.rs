@@ -52,11 +52,18 @@ pub(super) struct Packets {
     pub(super) vector: ArgumentVector,
     packing: Option<(usize, usize, usize)>, // source packet, offset, arguments visited
     arguments: Vec<usize>,                  // count, six register words and an optional stack tail
+    // The arguments of a suspended call while other Lisp runs (wasm.rs).
+    #[cfg(target_family = "wasm")]
+    pub(super) held: Vec<usize>,
 }
 
 impl Packets {
     pub fn roots(&mut self) -> impl Iterator<Item = &mut usize> {
         let active = self.packing.is_some();
+        #[cfg(target_family = "wasm")]
+        let held = self.held.iter_mut();
+        #[cfg(not(target_family = "wasm"))]
+        let held = std::iter::empty();
         self.slots[..self.depth]
             .iter_mut()
             .flat_map(Packet::roots)
@@ -65,6 +72,7 @@ impl Packets {
                     .roots()
                     .take(if active { usize::MAX } else { 0 }),
             )
+            .chain(held)
     }
 
     pub fn depth(&self) -> usize {

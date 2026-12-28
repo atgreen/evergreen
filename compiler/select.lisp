@@ -297,7 +297,7 @@ a first attempt. A failed guess is logged, and the retry guesses nowhere.")
               (:arm64 (and (member op '(:add :sub))
                            (typep value '(unsigned-byte 11))))
               ((:s390x :aarch64) (typep value '(signed-byte 31)))
-              (:ppc64le (typep value '(signed-byte 31))))
+              ((:ppc64le :wasm64) (typep value '(signed-byte 31))))
         (ash value 1)))))
 
 (defun two-address-tie (target)
@@ -330,9 +330,15 @@ instead of a second input. Bound for helper compilations.")
                    :complex-real :complex-imag :double-low :double-high
                    :bits-single :single-bits :char-code :code-char :tag-test
                    :logand :ash-right))
-      (and (member target '(:s390x :aarch64 :ppc64le))
+      (and (member target '(:s390x :aarch64 :ppc64le :wasm64))
            (member op '(:require-cons :character :string :literal :fixnum-test)))
       (and (eq target :aarch64) (eq op :try-ash))
+      ;; Helpers take nothing from WebAssembly locals, and only a poll or
+      ;; a Lisp call can collect.
+      (and (eq target :wasm64)
+           (member op '(:array-size :svref :char :schar :aref :store :svstore :char-store :schar-store
+                        :words-double :make-complex :vector-call :structure :key-call
+                        :symbol-cell :real-compare :read-special :function)))
       (and (eq target :x64)
            (member op '(:require-cons :character :string :literal :fixnum-test
                         :array-size :svref :char :schar :try-ash :divide-immediate :bit-measure :fixnum-divide :literal-test)))))
@@ -433,13 +439,13 @@ instead of a second input. Bound for helper compilations.")
        ;; registers of the Before snapshot.
        (make-machine-op :source inst :opcode :leaf :outputs outputs
                         :clobbers '(:rax :flags :slow-arithmetic)))
-      ((and *select-leaves* (eq op :cons) (eq target :x64) (or analysis guard-fixnums)
+      ((and *select-leaves* (eq op :cons) (member target '(:x64 :wasm64)) (or analysis guard-fixnums)
             (instruction-before inst) (= 2 (length inputs)) (= 1 (length outputs)))
        ;; Inline bump allocation. RAX holds the new cell before either
        ;; operand is stored through RDX. Only exhaustion polls, from a
        ;; cold path that saves the live registers of the Before snapshot.
        (make-machine-op :source inst :opcode :leaf :inputs inputs :outputs outputs
-                        :clobbers '(:rax :flags :slow-poll :fixed 2)))
+                        :clobbers (if (eq target :wasm64) '(:slow-poll) '(:rax :flags :slow-poll :fixed 2))))
       ((and *split-polls* (eq op :poll) (or analysis guard-fixnums))
        (assert (and (instruction-before inst) (null inputs) (null outputs)))
        (make-machine-op :source inst :opcode :template :clobbers '(:slow-poll :flags)))
@@ -494,7 +500,7 @@ instead of a second input. Bound for helper compilations.")
                           :outputs outputs)))
       ;; SVREF accepts only simple vectors, so its guard needs no samples.
       ;; A miss is an error, which T1 reports from the Before state.
-      ((and (eq op :svref) (eq target :s390x) *select-leaves* (instruction-before inst)
+      ((and (eq op :svref) (member target '(:s390x :wasm64)) *select-leaves* (instruction-before inst)
             (= 2 (length inputs)) (= 1 (length outputs)))
        (make-machine-op :source inst :opcode :guard-aref :inputs inputs :outputs outputs
                         :immediate egcl.abi::+simple-vector-layout+ :clobbers '(:flags)))
@@ -551,6 +557,7 @@ instead of a second input. Bound for helper compilations.")
                         :outputs outputs :immediate (literal-step (second inputs)) :clobbers '(:flags)))
       ((and *split-arithmetic* analysis (instruction-before inst)
             (or (member op '(:add :sub)) (and (member op '(:rational-product :integer-product)) (eq target :x64))
+                (and (eq target :wasm64) (eq op :rational-product))
                 (and (eq target :s390x)
                      (or (eq op :rational-product) (and (eq op :ash-right) (not shift))))))
        ;; The noncollecting numeric helper is only reachable on a tag miss.
@@ -638,7 +645,9 @@ instead of a second input. Bound for helper compilations.")
                                       (:x64 (if (member op '(:ash-right :try-ash :divide-immediate :bit-measure :fixnum-divide :literal-test)) '(:rax :rcx :r11 :flags)
                                               '(:rax :r11 :flags)))
                                       ((:arm64 :aarch64) '(:x0 :x9 :flags))
-                                      (:ppc64le '(:r3 :r12 :flags))))))
+                                      (:ppc64le '(:r3 :r12 :flags))
+                                      ;; Leaves use working locals only.
+                                      (:wasm64 nil)))))
       ;; s390x keeps both operands in registers, with no immediate form.
       ((and (member op '(:logand :logior :logxor)) (eq target :s390x) *select-leaves* *split-arithmetic* analysis
             (instruction-before inst))
@@ -846,7 +855,7 @@ instead of a second input. Bound for helper compilations.")
                          (select-operation (machine-op-source op) target analysis guard-fixnums)))))))
 
 (defun select-machine-function (cfg regions analysis target &optional guard-fixnums low-sites)
-  (check-type target (member :x64 :arm64 :s390x :aarch64 :ppc64le))
+  (check-type target (member :x64 :arm64 :s390x :aarch64 :ppc64le :wasm64))
   (let* ((sites (make-hash-table)) singles scalar-edges
          (blocks (make-array (length (cfg-blocks cfg)))))
     (dolist (block (cfg-blocks cfg))

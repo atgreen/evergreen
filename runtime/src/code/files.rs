@@ -3,6 +3,8 @@
 
 //! Synchronous file access for the bootstrap. Handles belong to one
 //! window, contain no Lisp pointers and are never reused while it lives.
+#[cfg(target_family = "wasm")]
+use crate::host as std;
 use std::{
     collections::HashMap,
     fs::File,
@@ -214,6 +216,8 @@ impl Inputs {
 mod tests {
     use super::super::Window;
     use std::fs::File;
+    #[cfg(target_family = "wasm")]
+    use crate::host as std;
 
     #[test]
     fn append_and_overwrite_can_require_an_existing_file() {
