@@ -12,7 +12,17 @@ builds release packages. The x86-64 artifact contains
 `egcl-0.3.1-1.src.rpm` and `SHA256SUMS`. The workflow rejects mismatched
 tags. Branch and pull request builds include `~test`, a timestamp and
 the commit in the package version. The workflow uploads artifacts to
-the run. Publishing a GitHub release is a separate operation.
+the run. Publishing is a separate step.
+
+To publish, create a draft release with notes for the tag. When both tag
+builds pass, start the Publish release workflow with the tag:
+
+    gh release create v0.3.1 --draft --verify-tag --title "EGCL v0.3.1" --notes-file NOTES
+    gh workflow run release.yml -f tag=v0.3.1
+
+It runs `packaging/publish-release.sh`, which checks the packages against
+the expected list, attaches them with a combined `SHA256SUMS` and then
+publishes. Add `--check` to run the script without changing the release.
 
 Run `sha256sum -c SHA256SUMS`, then install one package for your distribution.
 
