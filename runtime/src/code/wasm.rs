@@ -56,6 +56,8 @@ unsafe extern "C" {
     fn javascript_answer(out: *mut u8);
     /// Octets of Lisp stack that the engine's own stack is sure to outlast.
     safe fn lisp_stack() -> usize;
+    /// Octets that the memory may grow to.
+    pub(crate) safe fn memory_limit() -> usize;
 }
 
 pub(super) fn pause(duration: std::time::Duration) {

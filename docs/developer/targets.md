@@ -342,6 +342,10 @@ new function as T2 at once, which is how to test it with the usual suites.
 all of it to grow, which touches every reserved page. Most of the memory in use
 at the prompt is only reserved.
 
+A session reserves about 4.5 GiB, or 3 GiB when the maximum is 4 GiB, because
+each heap then reserves 256 MiB for old conses instead of 1 GiB.
+`runtime/tests/wasm/small-memory.mjs` gives Node the lower maximum.
+
 ### Host
 
 [`host.mjs`](../../runtime/wasm/host.mjs) has the imports in module `egcl`.

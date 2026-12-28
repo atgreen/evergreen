@@ -178,7 +178,13 @@ pub struct ConsSpace {
 
 impl ConsSpace {
     pub(crate) fn program(cells: usize) -> Self {
-        let mut heap = Self::with_old_capacity(cells, ((1 << 30) / STRIDE).max(2 * cells));
+        #[cfg(not(target_family = "wasm"))]
+        let old = 1usize << 30;
+        // A session has two heaps and two code windows. All four must leave
+        // room for objects when the memory can have only 4 GiB.
+        #[cfg(target_family = "wasm")]
+        let old = (crate::code::wasm::memory_limit() / 16).min(1 << 30);
+        let mut heap = Self::with_old_capacity(cells, (old / STRIDE).max(2 * cells));
         heap.grove = grove::Collector::configured();
         heap
     }

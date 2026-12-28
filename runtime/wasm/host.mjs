@@ -29,11 +29,13 @@ const INITIAL = 256n;
 // Firefox moves a memory without a maximum when it grows, which touches all
 // of the address space that the runtime only reserves. V8 and Firefox allow
 // 16 GiB, and WebKit 4 GiB.
+let maximum = 262144n;
 function linearMemory() {
   try {
-    return new WebAssembly.Memory({ address: 'i64', initial: INITIAL, maximum: 262144n });
+    return new WebAssembly.Memory({ address: 'i64', initial: INITIAL, maximum });
   } catch {
-    return new WebAssembly.Memory({ address: 'i64', initial: INITIAL, maximum: 65536n });
+    maximum = 65536n;
+    return new WebAssembly.Memory({ address: 'i64', initial: INITIAL, maximum });
   }
 }
 
@@ -108,6 +110,7 @@ export function runtimeImports(exports, system, lispStack = usualLispStack) {
       return minutes + (minutes > Math.min(offset(0), offset(6)) ? 0.25 : 0);
     },
     lisp_stack: () => BigInt(lispStack),
+    memory_limit: () => maximum << 16n,
     interrupted: (take) => (take ? Atomics.exchange(wait, 0, 0) : Atomics.load(wait, 0)),
     sleep: (ms) => {
       // Atomics.wait needs shared memory, which pages may not have.

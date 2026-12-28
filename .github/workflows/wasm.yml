@@ -65,6 +65,13 @@ jobs:
               --load runtime/tests/wasm/tiers.lisp </dev/null | tee tiers.log
           grep -qx 'Tiers: all passed' tiers.log
 
+      - name: Run with at most 4 GiB of memory, as in WebKit
+        run: |
+          node --import ./runtime/tests/wasm/small-memory.mjs runtime/wasm/egcl.mjs \
+              target/wasm64-unknown-unknown/release/egcl \
+              --load runtime/tests/wasm/tiers.lisp </dev/null | tee small.log
+          grep -qx 'Tiers: all passed' small.log
+
       - name: Compare library functions with SBCL
         # Cases left out need child processes or a disassembler, or name the
         # machine they expect.
