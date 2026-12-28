@@ -2,13 +2,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 # Publish a draft release with the packages its tag built. Start it by
-# hand when the tag's Linux packages and Windows x64 runs have passed.
+# hand when the tag's Linux packages, Windows x64 and WebAssembly runs have
+# passed.
 name: Publish release
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Version tag that has a draft release, such as v0.3.1
+        description: Version tag that has a draft release, such as v0.4.0
         required: true
         type: string
 

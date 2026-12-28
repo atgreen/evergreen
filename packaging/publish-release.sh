@@ -29,7 +29,7 @@ draft=$(gh release view "$tag" --json isDraft -q .isDraft) ||
 [[ $draft == true ]] || die "$tag is already published"
 
 # Take packages only from the newest build of the tag itself.
-for workflow in packages.yml windows.yml; do
+for workflow in packages.yml windows.yml wasm.yml; do
     run=$(gh api "repos/$repo/actions/workflows/$workflow/runs?event=push&branch=$tag&head_sha=$commit&per_page=1" \
         -q '.workflow_runs[0] | [.id, .conclusion // .status] | @tsv')
     read -r id result <<<"$run"
@@ -40,7 +40,8 @@ done
 
 mkdir "$work/out"
 for dir in packages.yml/egcl-linux-{x86_64,aarch64,s390x,ppc64le} \
-    packages.yml/egcl-android-aarch64 windows.yml/egcl-windows-x64-preview; do
+    packages.yml/egcl-android-aarch64 windows.yml/egcl-windows-x64-preview \
+    wasm.yml/egcl-wasm64; do
     (cd "$work/$dir" && sha256sum --check --strict SHA256SUMS)
     cp -n "$work/$dir"/egcl* "$work/out/"
 done
@@ -55,6 +56,7 @@ done
     printf '%s\n' "egcl-target-android-$version-1.noarch.rpm" \
         "egcl-target-android_$version-1_all.deb" \
         "egcl-aarch64-android-$version.tar.gz" \
+        "egcl-wasm64-$version.tar.gz" \
         "egcl-$version-windows-x64-setup.exe"
 } | LC_ALL=C sort >"$work/expected"
 cd "$work/out"

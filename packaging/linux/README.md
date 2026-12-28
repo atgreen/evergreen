@@ -6,19 +6,19 @@ Choose a trusted revision and unzip the artifact in a fresh directory.
 The unsigned artifacts expire after 30 days. A checksum detects a damaged
 download. It does not authenticate the publisher.
 
-A push of a version tag matching the workspace version, such as `v0.3.1`,
+A push of a version tag matching the workspace version, such as `v0.4.0`,
 builds release packages. The x86-64 artifact contains
-`egcl_0.3.1-1_amd64.deb`, `egcl-0.3.1-1.x86_64.rpm`,
-`egcl-0.3.1-1.src.rpm` and `SHA256SUMS`. The workflow rejects mismatched
+`egcl_0.4.0-1_amd64.deb`, `egcl-0.4.0-1.x86_64.rpm`,
+`egcl-0.4.0-1.src.rpm` and `SHA256SUMS`. The workflow rejects mismatched
 tags. Branch and pull request builds include `~test`, a timestamp and
 the commit in the package version. The workflow uploads artifacts to
 the run. Publishing is a separate step.
 
-To publish, create a draft release with notes for the tag. When both tag
-builds pass, start the Publish release workflow with the tag:
+To publish, create a draft release with notes for the tag. When the tag's
+Linux packages, Windows x64 and WebAssembly runs pass, start the Publish release workflow with the tag:
 
-    gh release create v0.3.1 --draft --verify-tag --title "EGCL v0.3.1" --notes-file NOTES
-    gh workflow run release.yml -f tag=v0.3.1
+    gh release create v0.4.0 --draft --verify-tag --title "EGCL v0.4.0" --notes-file NOTES
+    gh workflow run release.yml -f tag=v0.4.0
 
 It runs `packaging/publish-release.sh`, which checks the packages against
 the expected list, attaches them with a combined `SHA256SUMS` and then
