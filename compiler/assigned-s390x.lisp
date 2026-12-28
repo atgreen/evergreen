@@ -113,6 +113,9 @@
       (when dst (encode-assigned-move-s390x c homes load store dst (list :reg r))))))
 
 (defun encode-assigned-operation-s390x (machine op c load store)
+  ;; Pruning keeps a dead site for recovery but removes its operands.
+  (when (eq (machine-op-opcode op) :dead)
+    (return-from encode-assigned-operation-s390x))
   (let* ((plan (machine-function-assignment machine))
          (homes (core-function-homes (cfg-core (machine-function-cfg machine))))
          (point (gethash op (live-plan-positions (machine-function-liveness machine))))

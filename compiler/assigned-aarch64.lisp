@@ -85,6 +85,9 @@
              (egcl.abi::a64-arithmetic c op r n 16)))))
 
 (defun encode-assigned-operation-aarch64 (machine op c load store)
+  ;; Pruning keeps a dead site for recovery but removes its operands.
+  (when (eq (machine-op-opcode op) :dead)
+    (return-from encode-assigned-operation-aarch64))
   (let* ((plan (machine-function-assignment machine))
          (homes (core-function-homes (cfg-core (machine-function-cfg machine))))
          (point (gethash op (live-plan-positions (machine-function-liveness machine))))

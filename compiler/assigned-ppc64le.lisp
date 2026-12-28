@@ -103,6 +103,9 @@
   (egcl.abi::ppc-branch c :ne failure))
 
 (defun encode-assigned-operation-ppc64le (machine op c load store)
+  ;; Pruning keeps a dead site for recovery but removes its operands.
+  (when (eq (machine-op-opcode op) :dead)
+    (return-from encode-assigned-operation-ppc64le))
   (let* ((plan (machine-function-assignment machine))
          (homes (core-function-homes (cfg-core (machine-function-cfg machine))))
          (point (gethash op (live-plan-positions (machine-function-liveness machine))))
