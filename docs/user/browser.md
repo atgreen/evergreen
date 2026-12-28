@@ -8,6 +8,12 @@ It needs a browser with 64-bit WebAssembly memory: Chrome 133 or Firefox 134,
 or later. Safari needs version 27.3 or later, and nobody has tested it. Under
 Node you need version 24 or later.
 
+## Download it
+
+From version 0.4.0, each [release](https://github.com/atgreen/evergreen/releases)
+has an `egcl-wasm64` archive with the page and the program for Node. Its
+README says how to run them. To build them yourself, read on.
+
 ## Build and serve the page
 
 The [target guide](../developer/targets.md#webassembly-experimental) lists what

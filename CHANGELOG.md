@@ -15,9 +15,9 @@ supported: some tests fail there. Use 0.3.0 on a Mac.
 - It needs 64-bit WebAssembly memory: Chrome 133, Firefox 134 or Node 24,
   or later. Safari has not been tested. The heap can grow to 16 GiB, or
   4 GiB where the engine allows no more.
-- There is no package yet. `runtime/wasm/build.sh` builds the port, and a
-  page with a REPL that keeps your files in the browser's storage. Any
-  static web server can serve the page, over HTTPS or on localhost. See
+- `egcl-wasm64-0.4.0.tar.gz` holds the program for Node and a page with a
+  REPL that keeps your files in the browser's storage. Any static web
+  server can serve the page, over HTTPS or on localhost. See
   [Running EGCL in a browser](docs/user/browser.md).
 - The `EGCL-JS` package calls JavaScript and lets JavaScript call Lisp.
   `JS-TYPED-ARRAY` and `JS-REPLACE` copy numeric vectors to and from typed
