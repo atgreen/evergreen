@@ -1,6 +1,30 @@
 # Changelog
 
-## Unreleased
+## 0.3.1 (2026-12-28)
+
+This release does not support macOS. EGCL still builds on Apple silicon,
+but tests in `system.lisp` and `types.lisp` that passed in 0.3.0 now fail
+there. Use 0.3.0 on a Mac.
+
+### Fixes
+
+- A program that ran fibers on several carriers could stop with a panic,
+  or corrupt memory, when a carrier finished. It returned its allocation
+  buffers after the main thread had already started to use the heap
+  without a lock, or after a collection had moved the heap. All targets
+  share this code. On a loaded 12-core AArch64 machine a race test failed
+  in 78 of 96 runs before and in none after.
+- `EXPT` with a float power is accurate to one unit in the last place.
+  Integral powers, and powers of exact squares such as `(EXPT 4D0 1.5D0)`,
+  are rounded once: `(EXPT 2 3D0)` is `8.0D0`, not `7.999999999999998D0`.
+  A float power that is too large always signals
+  `FLOATING-POINT-OVERFLOW` when that trap is enabled.
+- A negative base with an integral float power gives an exact complex
+  result: `(EXPT -2D0 3D0)` is `#C(-8.0D0 0.0D0)`. An integer power
+  still gives a real.
+- `(format nil "~A" x)` and other literal control strings with a single
+  `~A` or `~S` honour the pretty printer dispatch table and the starting
+  column.
 
 ### Performance
 
@@ -38,8 +62,29 @@
   This also works through variables that the loop binds to copies or to
   other unchanged expressions, and for `MULTIPLE-VALUE-BIND`: a repeated
   `TRUNCATE` with two results takes 1.9 ns instead of 4.9 ns.
+- `PRINC` of a character no longer rescans the current output line.
 - T1 code on x86-64 loads small constants with 2 to 7 bytes instead of
   10.
+
+### AArch64 Linux
+
+- Hot functions move to T2 automatically on AArch64 Linux, in the REPL,
+  scripts, FASLs and the library, including a loop that is already
+  running. T2 specializes arithmetic, structure and slot access, array
+  reads and stores, and calls to small functions on what T1 has seen, and
+  returns to T1 when a guess is wrong. `make release` compiles the whole
+  image with T2 there.
+- Loops that sum, compare, scan or widen octets use NEON.
+- Errors reach Lisp handlers as conditions, as on x86-64: a wrong number
+  of arguments, a type error with its datum and expected type, an
+  exhausted heap, and an exhausted stack on threads and fibers. Before,
+  several of these ended the process.
+- `egcl-ffi:make-callback` and `cffi:defcallback` work with scalar
+  arguments and results.
+- `egcl-ext:set-float-traps` works, and `DISASSEMBLE` lists AArch64 code.
+- All 21,954 ANSI tests pass on AArch64 Linux.
+- The experimental Grove collector runs on AArch64 Linux. Timber remains
+  the default.
 
 ### s390x Linux
 
@@ -98,6 +143,12 @@
 - T1 frames on ppc64le are compacted as on x86-64, so deep recursion
   needs less stack. READ handles about 12,300 nested lists in the
   default stack, up from about 2,700.
+
+### Upgrading
+
+- EGCL 0.3.1 cannot load compiled files or images made by 0.3.0.
+  Compile your code again; ASDF does this for its cache. Saved
+  executables carry their own runtime and still run.
 
 ## 0.3.0 (2026-12-27)
 
@@ -184,14 +235,6 @@
 
 ### Language and libraries
 
-- `EXPT` with a float power is accurate to one unit in the last place.
-  Integral powers, and powers of exact squares such as `(EXPT 4D0 1.5D0)`,
-  are rounded once: `(EXPT 2 3D0)` is `8.0D0`, not `7.999999999999998D0`.
-  A float power that is too large always signals
-  `FLOATING-POINT-OVERFLOW` when that trap is enabled.
-- A negative base with an integral float power gives an exact complex
-  result: `(EXPT -2D0 3D0)` is `#C(-8.0D0 0.0D0)`. An integer power
-  still gives a real.
 - An uninterned symbol is now one symbol across the top-level forms of a
   compiled file, as CLHS 3.2.4.4 requires. Before, a `DEFUN` of a
   `GENSYM` name loaded from a FASL defined a different symbol from the
