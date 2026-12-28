@@ -55,6 +55,8 @@ if (!process.env.ICL_MESSAGES) {
     ['(defstruct point x)', '=> POINT'],
     [',slots (make-point :x 7)', 'x: 7'],
     [',arglist twice', '(twice n)'],
+    ['(asdf:load-system "lisp-stat")', '=> T'],
+    ['(< 18.30703 (distributions:quantile (distributions:r-gamma 5 1/2) 0.95) 18.30705)', '=> T'],
   ]) {
     for (const data of `${line}\r`) send({ type: 'input', data });
     await expect(answer);
@@ -65,6 +67,17 @@ if (!process.env.ICL_MESSAGES) {
   await expect('"title":"(5 6)"');
   send({ type: 'run-cell', cellId: 'c', kind: 'code', source: '(twice 4) (twice 5)' });
   await expect('"payload":"10"');
+  // A CSV file opens as a notebook that reads it into a data frame.
+  const upload = Buffer.from('name,size\nsmall,1.5\n"large, red",20\n').toString('base64');
+  send({ type: 'notebook-upload', name: 'things.csv', data: upload });
+  await expect('"type":"open-notebook"');
+  send({ type: 'run-cell', cellId: 'd', kind: 'code', source: `(progn (defparameter *df*
+    (icl-sql:read-source (icl-sql:find-adaptor "auto") (merge-pathnames "things.csv" (icl::notebook-directory)))) *df*)` });
+  await expect('"kind":"arrow"');
+  send({ type: 'run-cell', cellId: 'e', kind: 'code', source: '(list (type-of *df*) (aops:dims *df*))' });
+  await expect('(DATA-FRAME:DATA-FRAME (2 2))');
+  send({ type: 'run-cell', cellId: 'f', kind: 'code', source: '(icl-sql:quick-chart *df*)' });
+  await expect('"kind":"vega-lite"');
   finish(0, 'ICL answers.');
 } else if (!isMainThread) {
   const file = openSync(process.env.ICL_MESSAGES);

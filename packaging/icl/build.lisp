@@ -31,18 +31,34 @@
                          (/ (- (get-internal-real-time) start)
                             internal-time-units-per-second 1.0)))))))
     (asdf:initialize-source-registry
-     `(:source-registry (:tree ,(namestring (merge-pathnames "ocicl/" *root*)))
+     `(:source-registry (:tree ,(uiop:getenv "ICL_WEB_PATCHED"))
+                        (:tree ,(namestring (merge-pathnames "ocicl/" *root*)))
                         (:tree ,(namestring (merge-pathnames "3rd-party/cl-sanitize-html/" *root*)))
                         :ignore-inherited-configuration))
-    (build *web* "stand-ins" "slynk")
+    (build *web* "stand-ins" "slynk" "lisp-stat")
     (mapc #'asdf:register-immutable-system
           '("trivial-gray-streams" "closer-mop" "flexi-streams" "version-string"
-            "bordeaux-threads" "float-features"))
+            "bordeaux-threads" "float-features" "cffi" "cephes" "dexador" "drakma" "duologue"))
     (handler-bind ((warning #'muffle-warning))
-      (mapc (lambda (system) (let ((*standard-output* log)) (asdf:load-system system)))
-            '("alexandria" "split-sequence" "cl-base64" "cl-ppcre" "com.inuoe.jzon" "tuition" "sanitize-html")))
+      ;; Lisp-Stat sets the printer's variables. data-frame needs local-time,
+      ;; and does not say so.
+      (let ((*print-pretty* *print-pretty*) (*print-lines* *print-lines*))
+        (mapc (lambda (system) (let ((*standard-output* log)) (asdf:load-system system)))
+              '("alexandria" "split-sequence" "cl-base64" "cl-ppcre" "com.inuoe.jzon" "tuition"
+                "sanitize-html" "local-time" "lisp-stat"))))
+    (with-open-file (list (uiop:getenv "ICL_WEB_LIBRARIES") :direction :output :if-exists :supersede)
+      (dolist (directory (remove-duplicates
+                          (loop for name in (asdf:already-loaded-systems)
+                                for directory = (asdf:system-source-directory name)
+                                when directory collect (namestring directory))
+                          :test #'string=))
+        (write-line directory list)))
+    ;; The page has no sources, so ASDF must not look for them.
+    (mapc #'asdf:register-immutable-system (asdf:already-loaded-systems))
     (build (merge-pathnames "src/" *root*) "package" "specials")
-    ;; What the files left out define: the arrow and SQL sources for a backend.
+    ;; ICL sends these three to its backend as text. Here they are in the image.
+    (build (merge-pathnames "vendor/" *root*)
+           "cl-arrow-bundle" "icl-arrow-adapter" "icl-sql-adaptors")
     (eval (read-from-string
            "(progn (defvar icl::*cl-arrow-bundle-source* nil)
                    (defvar icl::*icl-arrow-adapter-source* nil)

@@ -1,0 +1,13 @@
+data-frame names each Lisp's VARIABLE-INFORMATION. EGCL has none.
+
+--- a/src/print.lisp
++++ b/src/print.lisp
+@@ -126,7 +126,7 @@
+ #+lispworks (setf lw:*handle-warn-on-redefinition* :warn)
+ (defmethod describe-object :after ((s symbol) stream)
+   (unless (boundp s) (return-from describe-object))
+-  (unless (eq #+sbcl (SB-CLTL2:variable-information s)
++  (unless (eq #+egcl nil #+sbcl (SB-CLTL2:variable-information s)
+ 	      #+ccl  (ccl:variable-information s)
+ 	      #+allegro (system:variable-information s)
+               #+lispworks (hcl:variable-information s)

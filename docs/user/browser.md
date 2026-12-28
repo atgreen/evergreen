@@ -15,10 +15,18 @@ The newest release runs at <https://atgreen.github.io/evergreen/repl/>.
 It also runs with [ICL](https://github.com/atgreen/icl)'s interface at
 <https://atgreen.github.io/evergreen/icl/>: an editor with highlighting and
 completion, a package browser, an inspector, class graphs and notebooks. Type
-`,help` for its commands. It downloads about 30 MB. ICL usually runs your code
+`,help` for its commands. It downloads about 35 MB. ICL usually runs your code
 in another process. Here both are one image, so its packages are among yours,
 and what needs another process is missing: the profiler, coverage, `,sql`, the
 AI commands and the interactive debugger. ICL's files are in `packaging/icl`.
+
+ICL's notebooks work there too. Enter `,notebook`, then use *Upload…* or drop a
+CSV file on the notebook. It opens as a notebook that reads the file into a
+[Lisp-Stat](https://lisp-stat.dev/) data frame and shows a table and a chart.
+Lisp-Stat is part of the page, without its sample data. Notebooks save
+themselves with their results. They and all other files outside `/tmp` stay in
+this browser, so clearing the site's data deletes them. `,notebook URL` opens a
+notebook or data file from another site only if that site allows it (CORS).
 
 ## Download it
 

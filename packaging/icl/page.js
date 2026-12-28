@@ -123,6 +123,7 @@
           drawn();
         } else if (data.path !== undefined) {
           if (!database) return;
+          this.#keep(data.path);
           const files = database.transaction('files', 'readwrite').objectStore('files');
           if (data.bytes) files.put(data.bytes, data.path); else files.delete(data.path);
         } else if (data.progress) {
@@ -144,6 +145,15 @@
       };
       worker.postMessage({ control: this.#control, input: this.#ring, saved, args: [],
         url: new URL('icl.gz', document.baseURI).href });
+    }
+
+    // Ask the browser not to clear the user's files when space is short. Some
+    // browsers ask the user, so wait until there is a file worth keeping.
+    #keeping = false;
+    #keep(path) {
+      if (this.#keeping || (path.includes('/.') && !path.includes('/icl/notebooks/'))) return;
+      this.#keeping = true;
+      navigator.storage?.persist?.().catch(() => {});
     }
 
     #deliver(text) {
