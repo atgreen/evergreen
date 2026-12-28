@@ -68,16 +68,17 @@ if (!process.env.ICL_MESSAGES) {
   send({ type: 'run-cell', cellId: 'c', kind: 'code', source: '(twice 4) (twice 5)' });
   await expect('"payload":"10"');
   // A CSV file opens as a notebook that reads it into a data frame.
-  const upload = Buffer.from('name,size\nsmall,1.5\n"large, red",20\n').toString('base64');
+  const upload = Buffer.from('name,size,count\nsmall,1.5,3\n"large, red",20,\n').toString('base64');
   send({ type: 'notebook-upload', name: 'things.csv', data: upload });
   await expect('"type":"open-notebook"');
   send({ type: 'run-cell', cellId: 'd', kind: 'code', source: `(progn (defparameter *df*
     (icl-sql:read-source (icl-sql:find-adaptor "auto") (merge-pathnames "things.csv" (icl::notebook-directory)))) *df*)` });
   await expect('"kind":"arrow"');
   send({ type: 'run-cell', cellId: 'e', kind: 'code', source: '(list (type-of *df*) (aops:dims *df*))' });
-  await expect('(DATA-FRAME:DATA-FRAME (2 2))');
+  await expect('(DATA-FRAME:DATA-FRAME (2 3))');
   send({ type: 'run-cell', cellId: 'f', kind: 'code', source: '(icl-sql:quick-chart *df*)' });
-  await expect('"kind":"vega-lite"');
+  // The missing count leaves its column numeric, so the chart plots it.
+  await expect('\\"field\\":\\"count\\",\\"type\\":\\"quantitative\\"');
   finish(0, 'ICL answers.');
 } else if (!isMainThread) {
   const file = openSync(process.env.ICL_MESSAGES);
