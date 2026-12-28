@@ -147,12 +147,15 @@ fi
 cargo build --offline --locked --release --lib --target "$target" --target-dir "$out/target"
 runtime_rlib="$out/target/$target/release/libegcl_runtime.rlib"
 if [[ ! -f $runtime_rlib ]]; then
-    runtime_rlib=$(find "$out/target/$target/release/deps" -maxdepth 1 \
-        -name 'libegcl_runtime-*.rlib' -print -quit)
+    runtime_rlib=$(find "$out/target/$target/release" -name 'libegcl_runtime-*.rlib' -print -quit)
 fi
 [[ -n $runtime_rlib && -f $runtime_rlib ]]
+# Cargo 1.100 keeps each dependency in its own directory, not in deps.
+while IFS= read -r directory; do
+    link_options+=(-L dependency="$directory")
+done < <(find "$out/target/$target/release" -name '*.rlib' -printf '%h\n' | sort -u)
 rustc --edition 2024 --target "$target" -O "${link_options[@]}" \
-    -L dependency="$out/target/$target/release/deps" --extern egcl_runtime="$runtime_rlib" moving.rs -o "$out/moving"
+    --extern egcl_runtime="$runtime_rlib" moving.rs -o "$out/moving"
 # SSH uses stdin for the archive. Local and emulated runs can pipe a fixture.
 if [[ -z ${EGCL_ARM_SSH:-} ]]; then
     printf 'λ\n' > "$out/stdio"
