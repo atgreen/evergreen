@@ -193,9 +193,13 @@
        (dolist (quality (cdr spec))
          (destructuring-bind (name level) (if (symbolp quality) (list quality 3) quality)
            (check-type level (integer 0 3))
-           (unless (assoc name (environment-policy env)) (error "Unknown quality ~S" name))
-           (setf (environment-policy env)
-                 (substitute (list name level) name (environment-policy env) :key #'car)))))
+           ;; Another Lisp's quality, such as SB-EXT:INHIBIT-WARNINGS:
+           ;; warn and ignore it, as SBCL and CCL do.
+           (if (assoc name (environment-policy env))
+               (setf (environment-policy env)
+                     (substitute (list name level) name (environment-policy env) :key #'car))
+               (signal-diagnostic "COMPILER-STYLE-WARNING" name nil
+                                  "Ignoring unknown optimization quality ~S" (list name))))))
       (declaration
        (dolist (name (cdr spec))
          (check-type name symbol)
