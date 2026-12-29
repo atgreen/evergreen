@@ -7,7 +7,7 @@
 
 (defun cross-unit (path)
   (let* ((w (make-world :features
-                        (append '(:egcl :common-lisp :package-local-nicknames)
+                        (append '(:egcl :common-lisp :ansi-cl :package-local-nicknames)
                                 (case egcl.abi::*target-os*
                                   (:windows '(:windows :win32))
                                   ;; Pathnames and shells of Unix, but no kernel.
