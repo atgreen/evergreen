@@ -243,8 +243,10 @@ check another target.
 - On other targets, only self tail calls of functions with required and
   `&optional` parameters are sure to reuse the frame.
 - The Latin-1 repertoire of `base-char` describes in-memory storage.
-  Character files use UTF-8. `OPEN` with `:external-format :latin-1`
-  signals a `file-error`.
+  Character files use UTF-8 unless `OPEN` is given `:external-format
+  :latin-1` (or `:iso-8859-1`), one octet per character, for `:input` or
+  `:output`. `:default` means `egcl-ext:*default-external-format*`,
+  initially `:utf-8`. `LOAD` and `COMPILE-FILE` read UTF-8 only.
 
 ## Extensions
 

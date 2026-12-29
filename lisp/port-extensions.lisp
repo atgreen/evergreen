@@ -381,6 +381,10 @@
 (import '(fill-random-bytes os-random-bytes) :egcl-ext)
 (export '(fill-random-bytes os-random-bytes) :egcl-ext)
 
+;;; The external format :DEFAULT means for character files: :UTF-8, or
+;;; :LATIN-1 for one octet per character, as SB-IMPL::*DEFAULT-EXTERNAL-FORMAT*.
+(defvar egcl-ext:*default-external-format* :utf-8)
+
 ;;; Package locks, as SB-EXT names them. COMMON-LISP is the one locked
 ;;; package. While *IGNORE-PACKAGE-LOCKS* is true, code may define,
 ;;; assign or bind its names. At top level, the compiler also ignores the

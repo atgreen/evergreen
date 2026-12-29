@@ -13,7 +13,9 @@
   pathname
   ;; Character input files only: decoded characters read ahead of the
   ;; consumer, and the index of the next one to deliver.
-  chars (char-index 0))
+  chars (char-index 0)
+  ;; True for a character file in Latin-1: one octet per character.
+  latin-1)
 
 ;;; A string source makes a string stream, a file handle a file stream.
 (defun %input-stream-type (stream)
@@ -166,13 +168,26 @@
             ((eql ch #\Newline) (return (values (get-output-stream-string out) nil)))
             (t (write-char ch out) (setf empty nil))))))
 
+;;; Up to 4096 characters of a Latin-1 file, -1 at its end, or NIL on
+;;; a read error, as %FILE-CHARACTER returns UTF-8 text.
+(defun %latin-1-chunk (source)
+  (let* ((octets (make-array 4096 :element-type '(unsigned-byte 8)))
+         (stop (%next-octet source octets 0 4096)))
+    (cond ((null stop) nil)
+          ((eql stop 0) -1)
+          (t (let ((text (make-string stop)))
+               (dotimes (i stop text)
+                 (setf (char text i) (code-char (aref octets i)))))))))
+
 (defun %file-char (stream peek errorp value)
   (let ((chars (%input-chars stream)) (i (%input-char-index stream)))
     (when chars
       (when (eq i (length chars))
         ;; Refill from the runtime's byte buffer. -2 asks for the
         ;; per-character path below.
-        (let ((chunk (%file-character (%input-source stream) 2)))
+        (let ((chunk (if (%input-latin-1 stream)
+                         (%latin-1-chunk (%input-source stream))
+                         (%file-character (%input-source stream) 2))))
           (cond ((stringp chunk)
                  (setf chars chunk i 0 (%input-chars stream) chunk (%input-char-index stream) 0))
                 ((eql chunk -1) (return-from %file-char (%eof stream errorp value)))
@@ -189,8 +204,10 @@
   ;; The encoded length of the characters read ahead of the consumer.
   (let ((chars (%input-chars stream)) (bytes 0))
     (when chars
-      (loop for i from (%input-char-index stream) below (length chars)
-            do (incf bytes (%utf-8-length (char chars i)))))
+      (if (%input-latin-1 stream)
+          (setf bytes (- (length chars) (%input-char-index stream)))
+          (loop for i from (%input-char-index stream) below (length chars)
+                do (incf bytes (%utf-8-length (char chars i))))))
     bytes))
 
 (defun %unbuffer-chars (stream)
@@ -366,6 +383,17 @@
                when (subtypep type (list 'unsigned-byte (* width 8))) return width
                when (subtypep type (list 'signed-byte (* width 8))) return (- width)))))
 
+;;; :UTF-8, :LATIN-1, or NIL for an external format EGCL lacks. :DEFAULT
+;;; is EGCL-EXT:*DEFAULT-EXTERNAL-FORMAT* (port-extensions.lisp).
+(defun %file-encoding (format)
+  (when (eq format :default)
+    (setf format (if (boundp 'egcl-ext:*default-external-format*)
+                     (symbol-value 'egcl-ext:*default-external-format*)
+                     :utf-8)))
+  (case format
+    ((:default :utf-8 :utf8) :utf-8)
+    ((:latin-1 :latin1 :iso-8859-1 :iso8859-1) :latin-1)))
+
 (defun %open (file &key (direction :input) (element-type :default)
                    (external-format :default)
                    (if-exists (if (and (member direction '(:output :io))
@@ -391,7 +419,11 @@
          (binary (%binary-width element-type))
          (input (eq direction :input)))
     (unless (and (or binary (member element-type '(:default character base-char)))
-                 (member external-format '(:default :utf-8))
+                 (%file-encoding external-format)
+                 ;; Latin-1 reads through the character buffer, which only
+                 ;; :INPUT streams have, or writes octets.
+                 (or binary (eq (%file-encoding external-format) :utf-8)
+                     (member direction '(:input :output)))
                  (member if-does-not-exist '(nil :error :create))
                  (or input
                      (and (member direction '(:output :io))
@@ -433,6 +465,7 @@
         (setf (%input-direction stream) direction (%input-binary stream) binary
               (%input-pathname stream) path
               (%input-chars stream) (and input (not binary) "")
+              (%input-latin-1 stream) (and (not binary) (eq (%file-encoding external-format) :latin-1))
               (%input-commit stream)
               (cond (input nil)
                     (replace (list (if (eq if-exists :rename) :rename :replace) name temp))
@@ -444,14 +477,25 @@
 (defun %file-stream-pathname (stream)
   (and (%input-p stream) (%input-pathname stream)))
 
+(defun %latin-1-octets (text start end)
+  (let* ((start (or start 0)) (end (or end (length text)))
+         (octets (make-array (- end start) :element-type '(unsigned-byte 8))))
+    (loop for i from start below end
+          for code = (char-code (char text i)) do
+            (when (> code 255)
+              (error "Character ~S cannot be written in Latin-1" (char text i)))
+            (setf (aref octets (- i start)) code))
+    octets))
+
 (defun %send-file (stream data binary &optional start end)
   (%check-open stream)
-  (unless (and (not (eq (%input-direction stream) :input))
-               (eq (null binary) (null (%input-binary stream)))
-               (if start
-                   (%file-write (%input-source stream) data start end)
-                   (%file-write (%input-source stream) data)))
-    (error 'stream-error :stream stream))
+  (let ((octets (and (not binary) (%input-latin-1 stream) (%latin-1-octets data start end))))
+    (unless (and (not (eq (%input-direction stream) :input))
+                 (eq (null binary) (null (%input-binary stream)))
+                 (cond (octets (%file-write (%input-source stream) octets))
+                       (start (%file-write (%input-source stream) data start end))
+                       (t (%file-write (%input-source stream) data))))
+      (error 'stream-error :stream stream)))
   (when (and (not binary) (plusp (length data)))
     ;; The column, or NIL at the start of a line, as for terminal streams.
     (let* ((n (length data)) (newline (position #\Newline data :from-end t))
@@ -597,7 +641,8 @@
             (if (and (%input-chars in) (< 0 i))
                 (setf (%input-char-index in) (- i 1))
                 (progn (%unbuffer-chars in)
-                       (%seek-input source (- (%seek-input source) (%utf-8-length ch))))))
+                       (%seek-input source (- (%seek-input source)
+                                              (if (%input-latin-1 in) 1 (%utf-8-length ch)))))))
           (progn
             (%require (< (%input-start in) (%input-cursor in)))
             (setf (%input-cursor in) (- (%input-cursor in) 1))))
@@ -705,11 +750,16 @@
 (defun %y-or-n-p (&optional control &rest args) (%ask control args "y" "n"))
 (defun %yes-or-no-p (&optional control &rest args) (%ask control args "yes" "no"))
 
-;;; Files are UTF-8 without a byte order mark.
+;;; Files are UTF-8 without a byte order mark, or Latin-1.
 (defun %file-string-length (stream object)
   (when (eq (type-of stream) 'broadcast-stream)
     (let ((last (car (last (broadcast-stream-streams stream)))))
       (return-from %file-string-length (if last (%file-string-length last object) 1))))
+  (when (and (%input-p stream) (%input-latin-1 stream))
+    (return-from %file-string-length
+      (if (characterp object)
+          (and (< (char-code object) 256) 1)
+          (and (every (lambda (ch) (< (char-code ch) 256)) object) (length object)))))
   (if (characterp object)
       (%utf-8-length object)
       (let ((n 0))
@@ -720,4 +770,4 @@
   (when (eq (type-of stream) 'broadcast-stream)
     (let ((last (car (last (broadcast-stream-streams stream)))))
       (return-from %stream-external-format (if last (%stream-external-format last) :default))))
-  :utf-8)
+  (if (and (%input-p stream) (%input-latin-1 stream)) :latin-1 :utf-8))
