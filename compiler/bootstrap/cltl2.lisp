@@ -15,6 +15,84 @@
                   (t (second entry)))
             (fifth entry) (copy-tree (fourth entry)))))
 
+;;; Result types the standard guarantees for COMMON-LISP functions, as
+;;; FUNCTION-INFORMATION's FTYPE (FUNCTION * RESULT). Type inference
+;;; libraries, such as cl-form-types, read them. The arguments stay *,
+;;; so no entry claims more than CLHS does.
+(defparameter +standard-function-results+
+  (let ((table (make-hash-table :test 'equal)))
+    (loop for (result . names)
+            in '((cons "CONS")
+                 (list "LIST" "MAKE-LIST" "COPY-LIST" "COPY-ALIST" "BUTLAST" "NBUTLAST" "ACONS"
+                  "PAIRLIS" "MEMBER" "MEMBER-IF" "MEMBER-IF-NOT" "ASSOC" "ASSOC-IF" "RASSOC"
+                  "RASSOC-IF" "MAPCAR" "MAPLIST" "MAPCAN" "MAPCON" "MAPC" "MAPL" "LDIFF" "UNION"
+                  "NUNION" "INTERSECTION" "NINTERSECTION" "SET-DIFFERENCE" "NSET-DIFFERENCE"
+                  "SET-EXCLUSIVE-OR" "ADJOIN" "ARRAY-DIMENSIONS")
+                 (sequence "REVERSE" "NREVERSE" "SUBSEQ" "COPY-SEQ" "REMOVE" "REMOVE-IF"
+                  "REMOVE-IF-NOT" "DELETE" "DELETE-IF" "DELETE-IF-NOT" "REMOVE-DUPLICATES"
+                  "DELETE-DUPLICATES" "SORT" "STABLE-SORT" "FILL" "REPLACE" "SUBSTITUTE"
+                  "SUBSTITUTE-IF" "NSUBSTITUTE" "CONCATENATE" "MAKE-SEQUENCE" "MERGE" "MAP")
+                 ((integer 0 *) "LENGTH" "COUNT" "COUNT-IF" "COUNT-IF-NOT" "CHAR-CODE"
+                  "HASH-TABLE-COUNT" "ARRAY-RANK" "ARRAY-TOTAL-SIZE" "ARRAY-DIMENSION"
+                  "FILL-POINTER" "VECTOR-PUSH-EXTEND" "GCD" "LCM" "ISQRT" "INTEGER-LENGTH"
+                  "LOGCOUNT" "GET-UNIVERSAL-TIME" "GET-INTERNAL-REAL-TIME" "GET-INTERNAL-RUN-TIME")
+                 ((or null (integer 0 *)) "LIST-LENGTH" "POSITION" "POSITION-IF" "POSITION-IF-NOT"
+                  "SEARCH" "MISMATCH" "VECTOR-PUSH" "STRING<" "STRING>" "STRING<=" "STRING>="
+                  "STRING/=" "STRING-LESSP" "STRING-GREATERP" "STRING-NOT-GREATERP"
+                  "STRING-NOT-LESSP" "STRING-NOT-EQUAL")
+                 (string "STRING" "STRING-UPCASE" "STRING-DOWNCASE" "STRING-CAPITALIZE"
+                  "STRING-TRIM" "STRING-LEFT-TRIM" "STRING-RIGHT-TRIM" "PRINC-TO-STRING"
+                  "PRIN1-TO-STRING" "WRITE-TO-STRING" "SYMBOL-NAME" "GET-OUTPUT-STREAM-STRING")
+                 (simple-string "MAKE-STRING")
+                 ((or null string) "FORMAT" "CHAR-NAME" "NAMESTRING")
+                 (character "CHAR" "SCHAR" "CHAR-UPCASE" "CHAR-DOWNCASE")
+                 ((or null character) "CODE-CHAR" "DIGIT-CHAR" "NAME-CHAR")
+                 ((or null (integer 0 35)) "DIGIT-CHAR-P")
+                 (symbol "MAKE-SYMBOL" "GENSYM")
+                 ((values symbol (member :inherited :external :internal nil)) "INTERN" "FIND-SYMBOL")
+                 ((or null package) "SYMBOL-PACKAGE" "FIND-PACKAGE")
+                 (package "MAKE-PACKAGE")
+                 (hash-table "MAKE-HASH-TABLE")
+                 (array "MAKE-ARRAY")
+                 (simple-vector "VECTOR")
+                 (number "+" "-" "*" "/" "1+" "1-" "SQRT" "EXPT" "EXP" "LOG" "SIGNUM")
+                 ((real 0 *) "ABS" "RANDOM")
+                 (real "MAX" "MIN" "MOD" "REM")
+                 (integer "ASH" "LOGAND" "LOGIOR" "LOGXOR" "LOGNOT" "NUMERATOR")
+                 ((integer 1 *) "DENOMINATOR")
+                 ((values integer real) "FLOOR" "CEILING" "TRUNCATE" "ROUND")
+                 (float "FLOAT")
+                 (rational "RATIONAL" "RATIONALIZE")
+                 ((values (or null integer) (integer 0 *)) "PARSE-INTEGER")
+                 ((values t (integer 0 *)) "READ-FROM-STRING")
+                 (boolean "NOT" "NULL")
+                 (function "SYMBOL-FUNCTION" "FDEFINITION" "COMPLEMENT" "CONSTANTLY")
+                 (class "CLASS-OF")
+                 ((or null class) "FIND-CLASS")
+                 (pathname "PATHNAME" "MAKE-PATHNAME" "MERGE-PATHNAMES" "TRUENAME")
+                 ((or null pathname) "PROBE-FILE")
+                 (string-stream "MAKE-STRING-OUTPUT-STREAM" "MAKE-STRING-INPUT-STREAM")
+                 (condition "MAKE-CONDITION")
+                 (nil "ERROR"))
+          do (dolist (name names) (setf (gethash name table) result)))
+    table))
+
+(defun standard-function-ftype (s name)
+  ;; NAME's entry above, in the session's own symbols, or NIL.
+  (let ((w (session-world s)))
+    ;; ERROR's result is NIL, so test presence, not the result.
+    (multiple-value-bind (result present)
+        (if (and (symbolp name) (equal "COMMON-LISP" (ignore-errors (symbol-home w name))))
+            (gethash (symbol-name name) +standard-function-results+)
+            (values nil nil))
+      (when present
+       (labels ((target (x)
+                 (cond ((keywordp x) (target-symbol w "KEYWORD" (symbol-name x)))
+                       ((symbolp x) (standard-name s (symbol-name x)))
+                       ((consp x) (cons (target (car x)) (target (cdr x))))
+                       (t x))))
+        (target (list 'function '* result)))))))
+
 (defun function-information (name env)
   (let* ((s (environment-session env))
          (macro (assoc name (environment-macros env)))
@@ -22,6 +100,10 @@
          (policy (assoc name (environment-inlining env) :test #'equal))
          (facts (cdr (assoc name (environment-function-facts env) :test #'equal))))
     (when policy (push (cons 'inline (cdr policy)) facts))
+    ;; A declared FTYPE, or a local or macro definition, takes precedence.
+    (unless (or macro local (assoc 'ftype facts))
+      (let ((ftype (standard-function-ftype s name)))
+        (when ftype (push (cons 'ftype ftype) facts))))
     (values
      (cond (macro :macro)
            (local :function)

@@ -210,6 +210,18 @@
       (assert (not (query "VARIABLE-INFORMATION" x root)))
       (multiple-value-bind (kind local facts) (query "FUNCTION-INFORMATION" f env)
         (assert (and (eq kind :function) local (= 7 (cdr (assoc (parse "cost") facts))))))
+      ;; Standard functions report the result types CLHS guarantees
+      ;; (eg2-zwrd), unless a local function shadows the name.
+      (flet ((ftype-of (name env)
+               (cdr (assoc 'ftype (nth-value 2 (query "FUNCTION-INFORMATION" (parse name) env))))))
+        (assert (equal (ftype-of "cons" root) (parse "(function * cons)")))
+        (assert (equal (ftype-of "length" root) (parse "(function * (integer 0 *))")))
+        (assert (equal (ftype-of "error" root) (parse "(function * nil)")))
+        (assert (equal (ftype-of "intern" root)
+                       (parse "(function * (values symbol (member :inherited :external :internal nil)))")))
+        (assert (null (ftype-of "car" root)))
+        (assert (null (ftype-of "combine" root)))
+        (assert (null (ftype-of "length" (query "AUGMENT-ENVIRONMENT" root :function (list (parse "length")))))))
       (let ((call (parse "(combine 3)")))
         (assert (eq call (expand-for-core call env)))
         (assert (equal '(+ 3 1) (expand-for-core call root))))
