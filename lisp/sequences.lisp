@@ -90,6 +90,10 @@
 (defun %position-if (fn seq &key key (start 0) end from-end)
   (%scan :position fn seq t key nil nil start end from-end))
 
+;;; Expand a DEFTYPE name. An image without the MOP library has none.
+(defun %derived-type (spec)
+  (if (fboundp 'egcl-mop::expand-type) (funcall 'egcl-mop::expand-type spec) spec))
+
 ;;; Decode the same storage policies as SEQUENCE-TYPE. A dimension
 ;;; constrains capacity on an identity conversion, active length on copy.
 (defun %result-type (spec)
@@ -153,6 +157,9 @@
                              ((equal element '(signed-byte 16)) :i16s)
                              (t (cons :numeric element))))))
           (dimension (if options (car options) '*)))
+      (unless kind
+        (let ((expanded (%derived-type spec)))
+          (unless (eq expanded spec) (return-from %result-type (%result-type expanded)))))
       (%require kind)
       (%require (null (cdr options)))
       (values kind (if (eq dimension '*) nil (%size dimension))))))
@@ -311,7 +318,18 @@
   (unless (member (if (consp spec) (car spec) spec)
                   '(list vector simple-vector string simple-string
                     base-string simple-base-string bit-vector simple-bit-vector))
-    (when (typep seq spec) (return-from %coerce seq)))
+    (when (typep seq spec) (return-from %coerce seq))
+    (let ((expanded (%derived-type spec)))
+      (unless (eq expanded spec) (return-from %coerce (%coerce seq expanded))))
+    ;; (DOUBLE-FLOAT 0D0 *) or (OR SINGLE-FLOAT): convert to the one float
+    ;; format that SPEC allows. The result must also be in its range.
+    (when (and (realp seq) (consp spec))
+      (let ((number (cond ((subtypep spec 'single-float) (float seq 1.0))
+                          ((subtypep spec 'double-float) (float seq 1d0))
+                          ((subtypep spec 'float) (if (floatp seq) seq (float seq 1.0))))))
+        (when number
+          (unless (typep number spec) (error 'type-error :datum number :expected-type spec))
+          (return-from %coerce number)))))
   (multiple-value-bind (kind dimension) (%result-type spec)
     (if (if (and (or (%matches seq kind)
                      (and (eq kind :string) (stringp seq)

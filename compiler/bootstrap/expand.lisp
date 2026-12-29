@@ -922,15 +922,18 @@
            (cddr form)))))
 
 (defun definition-form-p (s form)
-  ;; A wrapper defining a macro must also run its subforms in order, so
-  ;; later ones see the macro, as at top level. Alone, DEFMACRO compiles.
+  ;; A wrapper defining a macro, constant or parameter must also run its
+  ;; subforms in order, so later ones see the definition, as at top level.
+  ;; Alone, each of these compiles.
   (and (consp form)
        (or (member (car form) (definition-operators s))
            (some (lambda (x)
                    (or (definition-form-p s x)
                        (and (consp x)
                             (member (car x) (list (standard-name s "DEFMACRO")
-                                                  (standard-name s "DEFINE-SYMBOL-MACRO"))))))
+                                                  (standard-name s "DEFINE-SYMBOL-MACRO")
+                                                  (standard-name s "DEFCONSTANT")
+                                                  (standard-name s "DEFPARAMETER"))))))
                  (top-level-wrapper-body s form)))))
 
 ;;; EVAL of a defining form: process it at top level in the global
