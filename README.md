@@ -30,7 +30,9 @@ Exception. It is built with AI assistance, and comes with no warranty.
 [Getting EGCL](#getting-egcl) · [Using EGCL](#using-egcl) ·
 [Manual](docs/user/manual.md) · [Changelog](CHANGELOG.md) · [Report a bug](https://github.com/atgreen/evergreen/issues)
 
-The `main` branch develops EGCL 0.4.0. The previous implementation is on
+The latest release is
+[EGCL 0.4.0](https://github.com/atgreen/evergreen/releases/tag/v0.4.0), and
+the `main` branch develops the next one. The previous implementation is on
 [`legacy`](https://github.com/atgreen/evergreen/tree/legacy), and its last
 release is [Evergreen 0.0.11](https://github.com/atgreen/evergreen/releases/tag/v0.0.11).
 The [`egcl` branch](https://github.com/atgreen/evergreen/tree/egcl) holds
@@ -46,6 +48,11 @@ has not been tested.
 [Open EGCL with ICL's interface](https://atgreen.github.io/evergreen/icl/) for
 an editor, a package browser, an inspector and notebooks. It downloads about
 30 MB.
+
+[Play Low Water](https://atgreen.github.io/low-water/), a first-person
+shooter written in Common Lisp. It runs in the browser on the WebAssembly
+port of EGCL. Its source is at
+[atgreen/low-water](https://github.com/atgreen/low-water).
 
 ## Getting EGCL
 
@@ -200,7 +207,9 @@ where timing or cache side channels matter.
 
 Build signed Android applications with `egcl-apk-asdf` from the
 [Android host package](packaging/linux/README.md#android)
-and the separate NativeActivity runtime.
+and the separate NativeActivity runtime. For apps with a Jetpack Compose and
+Material 3 interface written in Lisp, see
+[Evergreen Compose](https://github.com/atgreen/evergreen-compose).
 
 ## Platforms
 
