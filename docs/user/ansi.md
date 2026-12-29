@@ -227,7 +227,10 @@ check another target.
 - Package locks cover definitions, assignments and `FLET` or `LABELS`
   bindings of Common Lisp names. `MACROLET` can still bind such names
   (eg2-zt7e.95). `TRACE` can wrap Common Lisp functions and `PROGV`
-  can bind Common Lisp symbols.
+  can bind Common Lisp symbols. `egcl-ext:without-package-locks` and
+  `egcl-ext:with-unlocked-packages`, as in SBCL, lift the lock for their
+  body. Code compiled after a Common Lisp function is redefined calls
+  the new definition.
 - On x86-64, a tail call to a global function reuses the caller's stack
   frame, so mutual recursion runs in constant stack space. The caller
   then does not appear in a backtrace. These calls still use the stack:

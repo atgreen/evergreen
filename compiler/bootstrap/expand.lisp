@@ -171,12 +171,37 @@
            (eq name (find-symbol (symbol-name name) (world-cl-package (session-world s))))
            (special-operator-p (find-symbol (symbol-name name) "COMMON-LISP")))))
 
+(defun package-locks-ignored-p (s)
+  ;; EGCL-EXT:*IGNORE-PACKAGE-LOCKS*, bound by WITHOUT-PACKAGE-LOCKS.
+  (let ((w (session-world s)))
+    (and (world-resident w)
+         (let ((flag (target-symbol w "EGCL-EXT" "*IGNORE-PACKAGE-LOCKS*")))
+           (and (boundp flag) (symbol-value flag) t)))))
+
 (defun locked-name-p (s name)
   ;; The running image locks COMMON-LISP: no definition of its functions,
   ;; macros or non-variable symbols. The bootstrap defines them itself.
   (let ((base (if (consp name) (second name) name)))
     (and (world-resident (session-world s)) (symbolp base) (symbol-package base)
-         (equal (symbol-home (session-world s) base) "COMMON-LISP"))))
+         (equal (symbol-home (session-world s) base) "COMMON-LISP")
+         (not (package-locks-ignored-p s)))))
+
+(defun top-level-unlock (s form)
+  ;; For a top-level WITHOUT-PACKAGE-LOCKS or WITH-UNLOCKED-PACKAGES in a
+  ;; running image: its body, and the value to bind the flag to while the
+  ;; body compiles, as the macros bind it while the body runs.
+  (let ((w (session-world s)))
+    (when (and (consp form) (symbolp (car form)) (world-resident w))
+      (let ((flag (target-symbol w "EGCL-EXT" "*IGNORE-PACKAGE-LOCKS*")))
+        (cond ((eq (car form) (target-symbol w "EGCL-EXT" "WITHOUT-PACKAGE-LOCKS"))
+               (values (cdr form) t flag))
+              ((and (eq (car form) (target-symbol w "EGCL-EXT" "WITH-UNLOCKED-PACKAGES"))
+                    (consp (cdr form)) (listp (second form)))
+               (values (cddr form)
+                       (or (package-locks-ignored-p s)
+                           #+egcl (some (lambda (d) (eq (find-package d) (find-package "COMMON-LISP")))
+                                        (second form)))
+                       flag)))))))
 
 (defun standard-variable-name-p (name)
   ;; The COMMON-LISP symbols that name variables: *EARMUFFED* ones and
@@ -680,9 +705,16 @@
     (append decls (list (list* block-operator (if (consp name) (second name) name) body)))))
 
 (defun instance-constant-p (value)
+  ;; A constant the literal graph cannot hold: a standard object, a
+  ;; function, a stream or a readtable, as ACL2's (DEFCONSTANT +OLD+
+  ;; (SYMBOL-FUNCTION 'F)) and (DEFCONSTANT *OUR-STANDARD-IO*
+  ;; (MAKE-TWO-WAY-STREAM ...)). A compiled file evaluates its
+  ;; initializer at load time instead.
   #-egcl (declare (ignore value))
   #-egcl nil
-  #+egcl (and (not (numberp value)) (typep value 'standard-object)))
+  #+egcl (and (not (numberp value))
+              (or (typep value 'standard-object) (functionp value)
+                  (streamp value) (readtablep value))))
 
 (defun install-target-constant (s name value)
   (when (globally-special-p s name) (error "Special variable cannot be a constant: ~S" name))
@@ -732,6 +764,9 @@
                        standard-writer
                        (and (eq op (standard-name s "DEFMACRO"))
                             (member name (session-seed-definitions s)))
+                       ;; Inside WITHOUT-PACKAGE-LOCKS.
+                       (and (package-locks-ignored-p s)
+                            (equal (symbol-home (session-world s) base) "COMMON-LISP"))
                        (not (member (symbol-home (session-world s) base)
                                     '("COMMON-LISP" "KEYWORD") :test #'equal))))
         (check-function-lock s name "Defining")
@@ -1347,6 +1382,13 @@
         (when note (record-definition-note note mode loadp))))))
 
 (defun process-top-level-form (s input mode loadp env)
+  ;; The body of a top-level WITHOUT-PACKAGE-LOCKS stays at top level,
+  ;; compiled and run with the lock ignored.
+  (multiple-value-bind (body unlock flag) (top-level-unlock s input)
+    (when flag
+      (return-from process-top-level-form
+        (progv (list flag) (list unlock)
+          (process-top-forms s body mode loadp env input)))))
   (when (and (consp input) (eq (car input) (standard-name s "DEFMETHOD")))
     (setf input (method-class-specializers input))
     ;; COMPILE-FILE cannot evaluate an EQL specializer form; load can.

@@ -381,6 +381,29 @@
 (import '(fill-random-bytes os-random-bytes) :egcl-ext)
 (export '(fill-random-bytes os-random-bytes) :egcl-ext)
 
+;;; Package locks, as SB-EXT names them. COMMON-LISP is the one locked
+;;; package. While *IGNORE-PACKAGE-LOCKS* is true, code may define,
+;;; assign or bind its names. At top level, the compiler also ignores the
+;;; lock while it compiles the body of either macro, so a DEFUN inside
+;;; one may redefine a COMMON-LISP function. Elsewhere, a definition of a
+;;; COMMON-LISP name checks the flag when it runs. Once redefined, a
+;;; standard function is called through its symbol.
+(defvar egcl-ext:*ignore-package-locks* nil)
+
+(defun unlocks-common-lisp-p (packages)
+  (some (lambda (designator)
+          (eq (if (packagep designator) designator (find-package designator))
+              (find-package "COMMON-LISP")))
+        packages))
+
+(defmacro egcl-ext:without-package-locks (&body body)
+  `(let ((egcl-ext:*ignore-package-locks* t)) ,@body))
+
+(defmacro egcl-ext:with-unlocked-packages ((&rest packages) &body body)
+  `(let ((egcl-ext:*ignore-package-locks*
+           (or egcl-ext:*ignore-package-locks* (unlocks-common-lisp-p ',packages))))
+     ,@body))
+
 ;;; Called with the condition and itself by INVOKE-DEBUGGER, BREAK and
 ;;; unhandled errors before *DEBUGGER-HOOK*, bound to NIL meanwhile, as
 ;;; SB-EXT:*INVOKE-DEBUGGER-HOOK*. Swank installs its debugger here.

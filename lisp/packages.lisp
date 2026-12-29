@@ -1105,8 +1105,20 @@
 ;;; won. The last definition wins, as it would in one thread.
 (defvar *publish-lock* (%make-mutex :name "function publication" :recursive t))
 
+;;; COMMON-LISP functions code has redefined inside WITHOUT-PACKAGE-LOCKS.
+;;; The compiler calls them through the symbol from then on, as ACL2
+;;; needs for its ASCII-only CHAR-UPCASE (EXPAND-FOR-CORE).
+(defvar *redefined-standard-functions* (make-hash-table :test 'eq))
+
+(defun %standard-redefined-p (name)
+  (and (gethash name *redefined-standard-functions*) t))
+
 (defun %publish-function (name body)
   (let ((symbol (%function-base name)) (writer (consp name)))
+    (when (and (not writer) (eq (symbol-package symbol) (find-package "COMMON-LISP"))
+               (boundp 'egcl-ext:*ignore-package-locks*)
+               (symbol-value 'egcl-ext:*ignore-package-locks*))
+      (setf (gethash symbol *redefined-standard-functions*) t))
     (let* ((home (symbol-package symbol))
            (package (if home (package-name home) "#")))
       (%native-body body (if (%native-body body 10)
@@ -1193,7 +1205,9 @@
 ;;; COMMON-LISP is locked (CLHS 11.1.2.1.2): only its variables, the
 ;;; *EARMUFFED* symbols and the REPL history, take values.
 (defun %check-value-lock (symbol what)
-  (when (eq (symbol-package symbol) (find-package "COMMON-LISP"))
+  (when (and (eq (symbol-package symbol) (find-package "COMMON-LISP"))
+             (not (and (boundp 'egcl-ext:*ignore-package-locks*)
+                       (symbol-value 'egcl-ext:*ignore-package-locks*))))
     (let* ((name (symbol-name symbol)) (n (length name)))
       (unless (or (and (> n 1) (eql (char name 0) #\*) (eql (char name (- n 1)) #\*))
                   (%member-test name '("+" "++" "+++" "-" "*" "**" "***" "/" "//" "///")
