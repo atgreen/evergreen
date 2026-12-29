@@ -772,7 +772,7 @@
          (user (find-package "CL-USER")) (keywords (find-package "KEYWORD"))
          (cltl2 (find-package "EGCL-CLTL2")) (mop (find-package "EGCL-MOP")))
     (setf (world-features world)
-          (append '(:egcl :common-lisp :package-local-nicknames)
+          (append '(:egcl :common-lisp :ansi-cl :package-local-nicknames)
                   (case egcl.abi::*target-os*
                     (:windows '(:windows :win32))
                     (:darwin '(:unix :darwin :bsd))

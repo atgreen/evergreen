@@ -1108,7 +1108,7 @@
 
 (defun compile-source (input &key (output-file nil supplied) (verbose *compile-verbose*)
                              (print *compile-print*) (external-format :default) inline-files)
-  (unless (member external-format '(:default :utf-8)) (error "Unsupported source encoding"))
+  (unless (source-encoding external-format) (error "Unsupported source encoding ~S" external-format))
   (let* ((start (when verbose (get-internal-real-time)))
          (parent (resident-session)) (s (copy-session parent))
          (*compile-file-pathname* (pathname (merge-pathnames input))) (*compile-file-truename* (truename input))
@@ -1165,7 +1165,7 @@
              s (lambda ()
                  (with-open-file (file input :element-type '(unsigned-byte 8))
                    (dolist (definition (reverse *pending-macros*)) (install-resident-macro s definition))
-                   (call-with-file-source (source-text file)
+                   (call-with-file-source (source-text file (source-encoding external-format))
                                           (lambda (in) (process-source s in print)))
                    ;; Record the file's definitions once all are loaded.
                    (when (car *definition-notes*)
