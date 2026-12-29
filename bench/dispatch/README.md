@@ -1,5 +1,26 @@
 # Generic function dispatch
 
+## Structure row cache · 30 December 2026
+
+[structure.lisp](structure.lisp) times 20,000 rounds of three generic
+dispatches, one TYPE-OF and one TYPEP over three workload structures
+registered beside 16 filler structures: 100,000 structure-row lookups
+per call. The parent is 7dfbd1f3.
+
+**The cache cut median elapsed time by 47.3%** across eight alternating
+launches. Each launch timed five calls after one warm-up batch, and the
+starting order reversed every pair. Launch medians ran 349.0–411.9 ms
+for the parent and 183.3–243.1 ms with the cache. Both versions allocated
+the same 35,200,080 bytes per call, so cache hits add no allocation.
+
+| Version | Calls | Median elapsed | Median CPU |
+|---|---:|---:|---:|
+| Parent | 40 | 365.1 ms | 379.6 ms |
+| Cache | 40 | 191.5 ms | 221.2 ms |
+
+The [raw observations](structure.csv) hold every timed call. Run with
+`target/release/egcl < bench/dispatch/structure.lisp`.
+
 ## Primitive receiver counts after a cache hit · 20 December 2026
 
 The CL-JSON and YASON encoders call generic functions on ordinary Lisp
