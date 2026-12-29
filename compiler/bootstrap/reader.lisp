@@ -457,12 +457,15 @@
                     (unless (stringp text) (error "Expected string after #P"))
                     (read-physical-path w text))))
                ((#\+ #\-)
-                (let* ((expr (let ((*feature-expression* t)) (required)))
+                ;; Read and test the feature expression even while
+                ;; suppressed, as SBCL does: a true test then consumes one
+                ;; object, a false one none, so nested conditionals in a
+                ;; skipped form consume what they would otherwise.
+                (let* ((expr (let ((*feature-expression* t) (*suppress* nil)) (required)))
                        (reader (world-feature-reader w))
                        (features (if reader (funcall reader) (world-features w)))
-                       (skip (or *suppress*
-                                 (if (eql ch #\+) (not (enabled expr features))
-                                     (enabled expr features)))))
+                       (skip (if (eql ch #\+) (not (enabled expr features))
+                                 (enabled expr features))))
                   (if skip (let ((*suppress* t)) (required) +skip+) (required))))
                (#\. (let ((form (required)))
                       (unless *suppress*

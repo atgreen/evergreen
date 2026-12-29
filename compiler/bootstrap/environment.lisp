@@ -586,6 +586,18 @@
     `(,(intern "%PUBLISH-SYMBOL-MACRO" (world-package-library (session-world s)))
       ',name ',expansion)))
 
+(defun lock-guarded-definition (s name definition)
+  ;; A nested definition of a locked name is an error when reached,
+  ;; unless WITHOUT-PACKAGE-LOCKS has bound the flag by then.
+  (if (locked-name-p s name)
+      `(,(standard-name s "PROGN")
+        (,(standard-name s "UNLESS")
+         (,(standard-name s "SYMBOL-VALUE")
+          ',(target-symbol (session-world s) "EGCL-EXT" "*IGNORE-PACKAGE-LOCKS*"))
+         ,(package-lock-violation-form s name "Defining"))
+        ,definition)
+      definition))
+
 (defun lower-local-call (s form env)
   (let ((op (car form)) (functions (environment-local-functions env)))
     (cond ((eq op (standard-name s "DEFINE-SYMBOL-MACRO"))
@@ -596,10 +608,10 @@
            ;; only if control actually reaches this definition.
            (destructuring-bind (operator name parameters &rest body) form
              (declare (ignore operator))
-             (when (locked-name-p s name)
-               (return-from lower-local-call (package-lock-violation-form s name "Defining")))
-             `(,(intern "%PUBLISH-MACRO" (world-package-library (session-world s)))
-               ',name (function ,(expander-lambda s parameters body nil name)))))
+             (lock-guarded-definition
+              s name
+              `(,(intern "%PUBLISH-MACRO" (world-package-library (session-world s)))
+                ',name (function ,(expander-lambda s parameters body nil name))))))
           ((and (eq op (standard-name s "DEFUN"))
                 (world-package-library (session-world s)))
            ;; Top-level definitions have their own compile/load protocol.
@@ -609,16 +621,22 @@
              (check-target-function-name s name)
              ;; Portable code defines a standard function only if it is
              ;; missing, so the violation is an error only when reached.
-             (when (locked-name-p s name)
-               (return-from lower-local-call (package-lock-violation-form s name "Defining")))
              (let* ((pkg (world-package-library (session-world s)))
                     (doc (nth-value 1 (definition-body body)))
-                    (publish `(,(intern "%PUBLISH-FUNCTION" pkg) ',name
-                                (function (lambda ,parameters
-                                            ,@(named-function-body name body (standard-name s "BLOCK")))))))
-               (if doc
-                   `(progn ,publish (,(intern "%STORE-DOCUMENTATION" pkg) ',name 'function ,doc) ',name)
-                   publish))))
+                    (fn `(function (lambda ,parameters
+                                     ,@(named-function-body name body (standard-name s "BLOCK")))))
+                    ;; A standard function's binding is the resident one
+                    ;; that (SETF FDEFINITION) writes, which calls read.
+                    (publish (if (locked-name-p s name)
+                                 `(,(standard-name s "PROGN")
+                                   (,(standard-name s "SETF") (,(standard-name s "FDEFINITION") ',name) ,fn)
+                                   ',name)
+                                 `(,(intern "%PUBLISH-FUNCTION" pkg) ',name ,fn))))
+               (lock-guarded-definition
+                s name
+                (if doc
+                    `(progn ,publish (,(intern "%STORE-DOCUMENTATION" pkg) ',name 'function ,doc) ',name)
+                    publish)))))
           ((or (eq op (standard-name s "LABELS")) (eq op (standard-name s "FLET")))
            ;; As in SBCL, the form compiles to an error when it binds a
            ;; COMMON-LISP function name (CLHS 11.1.2.1.2 item 2). Also as
@@ -872,12 +890,45 @@
 (defun live-literal-session-p (s)
   (and (world-resident (session-world s)) (session-function-publisher s)))
 
+(defun redefined-standard-function-p (s name env)
+  ;; A COMMON-LISP function redefined in the running image, which no
+  ;; local function shadows here (%PUBLISH-FUNCTION records them).
+  #-egcl (declare (ignore s name env))
+  #+egcl
+  (let ((w (session-world s)))
+    (and (world-resident w) (symbolp name) (symbol-package name)
+         (equal (ignore-errors (symbol-home w name)) "COMMON-LISP")
+         (not (member name (environment-shadowed env) :test #'equal))
+         (funcall (egcl-prim::library-helper "%STANDARD-REDEFINED-P") name))))
+
 (defun expand-for-core (form env &key (compiler-macros t) public)
   (let ((s (environment-session env)) (origins nil))
     (checked-environment s env)
     (loop repeat 128 do
       (when (and (not public) (consp form) (eq (car form) '%intrinsic))
         (return (values (cdr form) (nreverse origins))))
+      ;; Call a redefined standard function through its symbol, so the
+      ;; library's own definition is not linked in its place.
+      (when (and (not public) (consp form))
+        (cond ((redefined-standard-function-p s (car form) env)
+               ;; Not (FUNCALL 'F ...): the front end calls a quoted name directly.
+               (setf form `(,(standard-name s "FUNCALL")
+                            (,(standard-name s "SYMBOL-FUNCTION") (quote ,(car form)))
+                            ,@(cdr form))))
+              ((and (eq (car form) (standard-name s "FUNCTION")) (consp (cdr form))
+                    (null (cddr form)) (redefined-standard-function-p s (second form) env))
+               (setf form `(,(standard-name s "SYMBOL-FUNCTION") (quote ,(second form)))))
+              ;; The front end calls (FUNCALL #'F ...) by name, before it
+              ;; expands #'F, so replace #'F here too.
+              ((and (member (car form) (list (standard-name s "FUNCALL") (standard-name s "APPLY")
+                                             (standard-name s "MULTIPLE-VALUE-CALL")))
+                    (consp (cdr form)) (consp (second form))
+                    (eq (car (second form)) (standard-name s "FUNCTION"))
+                    (consp (cdr (second form))) (null (cddr (second form)))
+                    (redefined-standard-function-p s (second (second form)) env))
+               (setf form `(,(car form)
+                            (,(standard-name s "SYMBOL-FUNCTION") (quote ,(second (second form))))
+                            ,@(cddr form))))))
       (multiple-value-bind (next changed name)
           (if public (public-expansion-step form env) (expansion-step form env compiler-macros))
         (unless changed
