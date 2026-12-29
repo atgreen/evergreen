@@ -388,7 +388,7 @@
     (when (streamp source)
       (when verbose (format t "~&; Loading ~A~%" source))
       (return-from load-file-in-session (load-forms s source)))
-    (unless (member external-format '(:default :utf-8))
+    (unless (source-encoding external-format)
       (error "Unsupported source encoding ~S" external-format))
     ;; CLHS LOAD and COMPILE-FILE bind these to the merged pathname.
     (setf *load-pathname* (pathname (merge-pathnames source)))
@@ -402,12 +402,31 @@
         (return-from load-file-in-session (load-native-file s file)))
       (file-position file :start)
       (setf *definition-file* (namestring *load-truename*))
-      (call-with-file-source (source-text file) (lambda (input) (load-forms s input))))))
+      (call-with-file-source (source-text file (source-encoding external-format))
+                             (lambda (input) (load-forms s input))))))
 
-(defun source-text (file)
+(defun source-encoding (format)
+  ;; :UTF-8, :LATIN-1, or NIL, as OPEN reads character files. :DEFAULT
+  ;; is EGCL-EXT:*DEFAULT-EXTERNAL-FORMAT*.
+  (when (eq format :default)
+    (let ((default (and (find-package "EGCL-EXT")
+                        (find-symbol "*DEFAULT-EXTERNAL-FORMAT*" "EGCL-EXT"))))
+      (setf format (if (and default (boundp default)) (symbol-value default) :utf-8))))
+  (case format
+    ((:default :utf-8 :utf8) :utf-8)
+    ((:latin-1 :latin1 :iso-8859-1 :iso8859-1) :latin-1)))
+
+(defun source-text (file &optional (encoding :utf-8))
   ;; Validate the entire source before the first compile-time effect.
   ;; Only the partial scalar crosses a block boundary. Even if its last
   ;; byte starts this block, we emit at most one character per byte.
+  ;; Latin-1 is one character per byte.
+  (when (eq encoding :latin-1)
+    (let* ((bytes (make-array (file-length file) :element-type '(unsigned-byte 8)))
+           (n (read-sequence bytes file))
+           (text (make-string n)))
+      (dotimes (i n) (setf (char text i) (code-char (aref bytes i))))
+      (return-from source-text text)))
   (let ((bytes (make-array 16384 :element-type '(unsigned-byte 8)))
         (remaining 0) (scalar 0) (minimum 0) (chunks nil) (size 0))
     (loop for count = (read-sequence bytes file) while (plusp count) do

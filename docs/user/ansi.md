@@ -246,7 +246,8 @@ check another target.
   Character files use UTF-8 unless `OPEN` is given `:external-format
   :latin-1` (or `:iso-8859-1`), one octet per character, for `:input` or
   `:output`. `:default` means `egcl-ext:*default-external-format*`,
-  initially `:utf-8`. `LOAD` and `COMPILE-FILE` read UTF-8 only.
+  initially `:utf-8`. `LOAD` and `COMPILE-FILE` read source in either,
+  by the same rule.
 
 ## Extensions
 

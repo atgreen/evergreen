@@ -2,7 +2,8 @@
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 ;;; Latin-1 character files (eg2-8pcm): one octet per character, through
 ;;; OPEN's :EXTERNAL-FORMAT or the default external format, as ACL2 reads
-;;; its 8-bit files. Compared with SBCL.
+;;; its 8-bit files, and LOAD and COMPILE-FILE read Latin-1 source, as
+;;; ACL2 compiles a book's expansion file. Compared with SBCL.
 #+sbcl (progn (defpackage :egcl-ext (:use) (:import-from :sb-impl #:*default-external-format*) (:export #:*default-external-format*)) t)
 #-sbcl t
 (progn (defparameter *l1* #p"/tmp/egcl-latin-1-test.txt")
@@ -39,4 +40,18 @@
          (write-char (code-char 233) out))
        (let ((egcl-ext:*default-external-format* :latin-1))
          (with-open-file (in *l1*) (list (char-code (read-char in)) (read-char in nil :eof)))))
+(progn (with-open-file (out *l1* :direction :output :if-exists :supersede :external-format :latin-1)
+         (format out "(defparameter *l1-text* \"caf~Cs\")" (code-char 233)))
+       (load *l1* :external-format :latin-1)
+       (map 'list #'char-code *l1-text*))
+(let ((source #p"/tmp/egcl-latin-1-source.lisp"))
+  (with-open-file (out source :direction :output :if-exists :supersede :external-format :latin-1)
+    (format out "(defun l1-word () \"na~Cve\")" (code-char 239)))
+  (prog1 (list (progn (load (compile-file source :external-format :latin-1 :verbose nil :print nil))
+                      (map 'list #'char-code (funcall 'l1-word)))
+               (let ((egcl-ext:*default-external-format* :latin-1))
+                 (load (compile-file source :verbose nil :print nil))
+                 (length (funcall 'l1-word))))
+    (delete-file source)
+    (delete-file (compile-file-pathname source))))
 (progn (delete-file *l1*) t)
