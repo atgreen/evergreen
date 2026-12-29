@@ -10,6 +10,8 @@
 #[cfg_attr(all(not(target_arch = "x86_64"), not(target_os = "macos")), path = "team/ucontext.rs")]
 #[cfg_attr(all(target_arch = "aarch64", target_os = "macos"), path = "team/arm64.rs")]
 mod stack;
+#[cfg(target_family = "wasm")]
+pub(super) mod tasks;
 pub(super) mod diagnostics;
 #[cfg(target_family = "wasm")]
 use crate::host as std;
@@ -71,6 +73,9 @@ struct Record {
     joining: Option<usize>,
     #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"), target_os = "macos"))]
     stack: Option<stack::Stack>,
+    // While it neither runs nor waits below another task.
+    #[cfg(target_family = "wasm")]
+    stack: Option<Box<tasks::Task>>,
     // A blocking native call deferred to this thread's next park, where
     // it runs with roots published, and its raw result.
     native: Option<NativeJob>,
@@ -144,6 +149,12 @@ struct State {
     stop: bool,
     // The slice monitor runs while fibers may.
     monitor: bool,
+    // Live fiber -> its carrier. The record can go before the count does.
+    #[cfg(target_family = "wasm")]
+    owners: BTreeMap<usize, usize>,
+    // Threads that run others above themselves while they wait, the last on top.
+    #[cfg(target_family = "wasm")]
+    hosts: Vec<usize>,
 }
 
 /// The allocation buffers a carrier's fibers share, as Go's mcache
@@ -208,8 +219,10 @@ impl State {
         };
         record.wait = None;
         let deadline = std::mem::take(&mut record.wake_at);
-        if let Some(owner) = record.carrier {
-            let carrier = self.carriers.get_mut(&owner).unwrap();
+        // Every task on WebAssembly is in one queue (tasks.rs).
+        let owner = if cfg!(target_family = "wasm") { (id != 0).then_some(0) } else { record.carrier };
+        if let Some(owner) = owner {
+            let carrier = self.carriers.entry(owner).or_default();
             if carrier.timers.remove(&(deadline, id)) {
                 carrier.ready.push_back(id);
                 carrier.notify();
@@ -431,6 +444,7 @@ impl Team {
     /// once it is due and no collection is in progress.
     /// For a fiber, the third value says whether it resumed with a valid
     /// cons grant from its carrier; native threads keep their own.
+    #[cfg_attr(target_family = "wasm", allow(unreachable_code, unused_variables))]
     fn park(&self, exec: &mut Execution, roots: Vec<usize>, frames: Vec<usize>) -> (Vec<usize>, bool, Option<bool>) {
         let id = exec.thread_id;
         let started = super::flight::active().then(Instant::now);
@@ -464,6 +478,9 @@ impl Team {
             super::flight::emit("native-enter", 0, None);
             let result = (job.0)();
             super::flight::emit(if exec.fiber.is_null() { "native" } else { "carrier-pin" }, 0, started);
+            // The job kept every other task waiting.
+            #[cfg(target_family = "wasm")]
+            tasks::slice(exec);
             state = self.state.lock().unwrap();
             state.threads.get_mut(&id).unwrap().native_result = Some(result);
             state.set(id, ThreadState::Parked);
@@ -497,6 +514,22 @@ impl Team {
             let fresh = state.lend(owner, exec);
             let (roots, closing) = self.unpark(state, id);
             return (roots, closing, Some(fresh));
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let task = !exec.fiber.is_null();
+            if task {
+                state.give_back(0, exec);
+            }
+            state.set(id, ThreadState::Parked);
+            let mut state = self.take_turns(state, id, super::wasm::room_above(exec));
+            if let Some(carrier) = state.carriers.get_mut(&id) {
+                carrier.idle_hook = false;
+            }
+            state.resume(id);
+            let fresh = task.then(|| state.lend(0, exec));
+            let (roots, closing) = self.unpark(state, id);
+            return (roots, closing, fresh);
         }
         state.set(id, ThreadState::Parked);
         if state.stop {
@@ -562,10 +595,6 @@ impl Team {
             }
             let record = &state.threads[&id];
             if state.closing || !record.interrupts.is_empty() || record.wake_at <= now {
-                break;
-            }
-            #[cfg(target_family = "wasm")]
-            if super::wasm::interrupt_waiting() {
                 break;
             }
             let deadline = state.carriers[&id].timers.first()
@@ -739,6 +768,26 @@ pub(super) unsafe fn enter(
     status
 }
 
+/// Every root of EXEC: its homes in SLOTS, saved packets and bindings.
+#[cfg(target_family = "wasm")]
+fn gather_roots(exec: &mut Execution, slots: &[usize]) -> Vec<usize> {
+    let (packets, chain) = unsafe { (&mut *exec.packets.cast::<Packets>(), &mut *exec.chain.cast::<Chain>()) };
+    let mut roots = slots.to_vec();
+    roots.extend(packets.roots().chain(chain.local_roots()).map(|v| *v));
+    roots
+}
+
+/// Put back what `gather_roots` returned, after any collections.
+#[cfg(target_family = "wasm")]
+unsafe fn take_roots(exec: &mut Execution, slots: &mut [usize], roots: &[usize]) {
+    let (packets, chain) = unsafe { (&mut *exec.packets.cast::<Packets>(), &mut *exec.chain.cast::<Chain>()) };
+    let (homes, private) = roots.split_at(slots.len());
+    slots.copy_from_slice(homes);
+    for (slot, value) in packets.roots().chain(chain.local_roots()).zip(private) {
+        *slot = *value;
+    }
+}
+
 unsafe fn switch(exec: &mut Execution, slots: &mut [usize], frames: Vec<usize>) -> bool {
     let team = unsafe { &*exec.team.cast::<Team>() };
     let mut roots = slots.to_vec();
@@ -773,6 +822,8 @@ unsafe fn switch(exec: &mut Execution, slots: &mut [usize], frames: Vec<usize>) 
         unsafe { refill(exec) };
     }
     exec.slice_end = 0;
+    #[cfg(target_family = "wasm")]
+    tasks::begin_slice(exec);
     closing
 }
 
@@ -921,31 +972,25 @@ unsafe extern "C" fn schedule_busy(
     // the validated PCs with the roots when the execution parks.
     let mut frames = PARK_FRAMES.take();
     frames.clear();
-    let homes = {
-        let ctx = unsafe { &*exec.context.cast::<PollContext>() };
-        let registry = ctx
-            .registry
-            .iter()
-            .copied()
-            .chain(ctx.helpers.iter().flat_map(|a| a.ranges()))
-            .chain(ctx.live.iter().flat_map(super::live::Live::ranges));
-        unsafe {
-            let lookup = |pc| {
-                crate::walk::sorted_lookup(&ctx.registry, pc)
-                    .or_else(|| ctx.helpers.as_deref().and_then(|a| a.lookup(pc)))
-                    .or_else(|| ctx.live.as_ref().and_then(|l| l.lookup(pc)))
-            };
-            crate::walk::suspend(fp, pc, exec.host_fp, exec.boundary, registry, lookup, |pc| {
-                if fiber || frames.len() < diagnostics::DEPTH {
-                    frames.push(pc);
-                }
-            })
-        }
+    let homes = unsafe {
+        homes(exec, fp, pc, |pc| {
+            if fiber || frames.len() < diagnostics::DEPTH {
+                frames.push(pc);
+            }
+        })
     };
     let Ok(homes) = homes else {
         exec.pending = 5;
         return 1;
     };
+    #[cfg(target_family = "wasm")]
+    if tasks::can_return(team, exec) {
+        homes.visit(|slots| {
+            let roots = gather_roots(exec, slots);
+            unsafe { tasks::leave(team, exec, fp, pc, roots, frames) };
+        });
+        return 1;
+    }
     let mut closing = false;
     homes.visit(|slots| closing = unsafe { switch(exec, slots, frames) });
     if closing && exec.thread_id != 0 {
@@ -953,6 +998,24 @@ unsafe extern "C" fn schedule_busy(
         return 1;
     }
     0
+}
+
+/// The homes of every Lisp frame below the poll at (FP, PC), whose PCs go to
+/// FRAME.
+unsafe fn homes(exec: &Execution, fp: usize, pc: usize, frame: impl FnMut(usize)) -> Result<crate::walk::Homes, ()> {
+    let ctx = unsafe { &*exec.context.cast::<PollContext>() };
+    let registry = ctx
+        .registry
+        .iter()
+        .copied()
+        .chain(ctx.helpers.iter().flat_map(|a| a.ranges()))
+        .chain(ctx.live.iter().flat_map(super::live::Live::ranges));
+    let lookup = |pc| {
+        crate::walk::sorted_lookup(&ctx.registry, pc)
+            .or_else(|| ctx.helpers.as_deref().and_then(|a| a.lookup(pc)))
+            .or_else(|| ctx.live.as_ref().and_then(|l| l.lookup(pc)))
+    };
+    unsafe { crate::walk::suspend(fp, pc, exec.host_fp, exec.boundary, registry, lookup, frame) }
 }
 
 struct Worker(Execution);
@@ -1757,6 +1820,23 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 start: Some(callable),
                 ..Record::default()
             };
+            #[cfg(target_family = "wasm")]
+            {
+                let size = if fiber { args[3] >> 1 } else { WORKER_STACK };
+                if fiber && args[3] & 1 != 0 {
+                    return exec.nil;
+                }
+                let Some(task) = tasks::Task::new(worker.0, size) else {
+                    return exec.nil;
+                };
+                record.stack = Some(task);
+                state.carriers.entry(0).or_default().ready.push_back(id);
+                if fiber {
+                    state.carriers.entry(carrier).or_default().live += 1;
+                    state.owners.insert(id, carrier);
+                }
+            }
+            #[cfg(not(target_family = "wasm"))]
             if fiber {
                 #[cfg(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"), target_os = "macos"))]
                 {
@@ -1788,6 +1868,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             }
             // Fibers rely on the monitor to end their slices. It leaves
             // once no worker remains, so the scope can finish.
+            #[cfg(not(target_family = "wasm"))]
             if fiber && !state.monitor {
                 let scope = unsafe { &*exec.scope.cast::<Scope<'_, '_>>() };
                 let team = std::ptr::from_ref(team).addr();

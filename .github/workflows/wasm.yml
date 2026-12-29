@@ -68,6 +68,12 @@ jobs:
               --load runtime/tests/wasm/tiers.lisp </dev/null | tee tiers.log
           grep -qx 'Tiers: all passed' tiers.log
 
+      - name: Take turns between threads and fibers
+        run: |
+          node runtime/wasm/egcl.mjs target/wasm64-unknown-unknown/release/egcl \
+              --load runtime/tests/wasm/threads.lisp </dev/null | tee threads.log
+          grep -qx 'Threads: all passed' threads.log
+
       - name: Save an image after promotion
         run: runtime/tests/wasm/save.sh
 
@@ -97,6 +103,18 @@ jobs:
             esac
           done
           EGCL=$PWD/egcl-wasm tests/library/run.sh "${cases[@]}"
+
+      - name: Run the shared thread cases
+        # Cases left out need sockets, C or threads that run in parallel.
+        run: |
+          cases=()
+          for case in tests/threads/*.lisp; do
+            case ${case##*/} in
+              basic.lisp|gray-dispatch.lisp|profiler.lisp) ;;
+              *) cases+=("$case") ;;
+            esac
+          done
+          EGCL=$PWD/egcl-wasm tests/threads/run.sh "${cases[@]}"
 
       - name: Use the page in Chrome and Firefox
         run: |

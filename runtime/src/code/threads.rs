@@ -303,6 +303,16 @@ pub(super) unsafe fn dispatch(
         foreign_errno: 0,
         ..*exec
     };
+    // The only thread runs the child itself, on another stack.
+    #[cfg(target_family = "wasm")]
+    let outcome = super::wasm::Stack::new(8 << 20).ok_or(()).map(|stack| {
+        child.wasm_reset();
+        let below = super::wasm::mount(stack);
+        let result = Active { exec: &mut child, callable }.run();
+        super::wasm::mount(below).free();
+        result
+    });
+    #[cfg(not(target_family = "wasm"))]
     let outcome = std::thread::scope(|scope| {
         let job = Active {
             exec: &mut child,

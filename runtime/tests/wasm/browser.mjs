@@ -136,6 +136,14 @@ await check('read-line', '(list :got (read-line))', '(:GOT "typed text")', async
   await pause(500);
   await type('typed text');
 });
+// Each thread runs on what the others leave of a stack that no page can enlarge.
+await check('threads', `(progn
+  (defun depth (n) (if (zerop n) (progn (egcl-thread:thread-yield) 0) (1+ (depth (1- n)))))
+  (defun join-at (n) (if (zerop n)
+                         (egcl-thread:join-thread (egcl-thread:make-thread (lambda () (depth 3000))))
+                         (1+ (join-at (1- n)))))
+  (list :threads (loop for n from 0 below 1500 by 25 always (= (values (join-at n)) (+ n 3000)))))`,
+'(:THREADS T)');
 await check('sleep', '(progn (sleep 1) :woke)', ':WOKE', async () => {
   // The page stays alive meanwhile.
   await pause(200);

@@ -335,6 +335,26 @@ stay in T1.
 `EGCL_AUTO_T2=off` keeps everything in T1. `EGCL_AUTO_T2=eager` compiles every
 new function as T2 at once, which is how to test it with the usual suites.
 
+### Threads
+
+There is one native thread, so threads and fibers are tasks that take turns
+([`team/tasks.rs`](../../runtime/src/code/team/tasks.rs)). The rest of the
+scheduler is the shared one, with a single queue. The carrier of a fiber is
+only what Lisp sees.
+
+Nothing can switch the engine's stack. A task gives way at a poll, which
+returns 1 with the status 2, as a suspended call does. Every frame returns and
+stays in linear memory. Each poll is a resume point like a call site, so the
+entry loop can later call the body again, and the poll then returns 0.
+
+The main thread never gives way like that. It runs the others above itself
+until its own wait ends. So does a task with runtime or JavaScript frames
+below its Lisp, such as one in a handler that the runtime called.
+
+T1 calls and loop trips look at the clock every 4,093, and T2 loops every
+65,536. After 5 ms a task gives way if another can run. Fibers have small
+stacks, so their hot functions wait for a larger one to be compiled as T2.
+
 ### Memory
 
 `host.mjs` makes the memory, with the largest maximum that the engine allows:
@@ -372,7 +392,7 @@ runs the callback dispatcher nested, as a C callback does.
 
 ### Limits
 
-Sockets, child processes, threads and C calls signal errors.
+Sockets, child processes, the profiler and C calls signal errors.
 `DISASSEMBLE` has no listing. Run time is real time.
 
 ### Tests
