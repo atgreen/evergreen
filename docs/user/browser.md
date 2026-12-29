@@ -104,7 +104,21 @@ Lisp runs in a worker, which limits what JavaScript it can reach:
 - The page's document is not available. Send messages to the page instead.
 - A promise does not settle while Lisp is running or waiting for input.
 
+## Threads and fibers
+
+`EGCL-THREAD`, `EGCL-FIBER` and `EGCL-CONCURRENCY` work as on other targets,
+except that threads take turns on one processor. They let several activities
+overlap, but do not make a computation faster. A thread gives way when it
+waits, sleeps or yields, and also after a few milliseconds of running.
+
+- While Lisp waits for a line of input, or for JavaScript to return, no thread
+  runs.
+- A thread that waits inside a JavaScript callback, or inside a handler for an
+  error that compiled code found, cannot go on until the threads that it lets
+  run meanwhile give way.
+- The profiler needs threads that run in parallel, and signals an error.
+
 ## What is missing
 
-Sockets, child processes, threads and calls to C signal errors. `DISASSEMBLE`
-prints no listing.
+Sockets, child processes, the profiler and calls to C signal errors.
+`DISASSEMBLE` prints no listing.

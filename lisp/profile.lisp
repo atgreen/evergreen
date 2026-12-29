@@ -107,6 +107,8 @@ identity in the bundled image, where structure types do not."
 threads, or of THREADS when given, keeping at most MAX-SAMPLES samples of
 at most MAX-DEPTH frames. With OBSERVE, also note the function each thread
 was running when asked (Linux x86-64). STOP-PROFILING returns the profile."
+  ;; Threads take turns there, so no other one runs while the sampler does.
+  #+wasm64 (error "The profiler needs threads that run in parallel")
   (check-type interval (real (0)))
   (check-type max-samples (integer 1))
   (check-type max-depth (integer 1))

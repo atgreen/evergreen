@@ -85,6 +85,7 @@ pub(super) unsafe extern "C" fn tick(exec: *mut Execution, pc: usize) -> usize {
         // The next entry suspends, and its arguments become roots.
         exec.lisp_limit = isize::MAX as usize;
     }
+    super::team::tasks::slice(exec);
     if (hot || interrupted(0) != 0) && !exec.poll_requested {
         exec.poll = Some(super::poll);
         exec.poll_requested = true;
@@ -205,6 +206,10 @@ pub(super) fn interrupt_waiting() -> bool {
 /// Run an interrupt the user asked for at the poll (FP, PC). True if it
 /// left a transfer pending.
 pub(super) unsafe fn take_interrupt(exec: &mut Execution, fp: usize, pc: usize) -> bool {
+    // It is for the main thread, which gets its turn while others run.
+    if exec.thread_id != 0 {
+        return false;
+    }
     /// %SIGNAL-RUNTIME-ERROR's kind for a user interrupt.
     const INTERRUPT: usize = 32 << 1;
     let context = unsafe { exec.context.cast::<PollContext>().as_ref() };
@@ -238,21 +243,86 @@ const ENTRY_COST: usize = 1 << 10;
 const FAILED: usize = 1;
 const SUSPENDED: usize = 2;
 const RESUMING: usize = usize::MAX;
+/// What an entry returns when its thread gave way to another. Compiled code
+/// sees SUSPENDED in lisp_status; lisp_call has no callable.
+pub(super) const YIELDED: usize = 3;
+
+/// A Lisp stack in linear memory.
+#[derive(Clone, Copy)]
+pub(super) struct Stack {
+    low: usize,
+    size: usize,
+    /// SP of the outermost entry.
+    bottom: usize,
+    /// Octets of it that the engine's own stack has room for.
+    pub(super) budget: usize,
+}
+impl Stack {
+    pub(super) fn new(size: usize) -> Option<Self> {
+        // Lisp reads nothing in a stack that it did not write.
+        let mut free = FREE_STACKS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = free.iter().rposition(|stack| stack.size == size) {
+            return Some(free.swap_remove(i));
+        }
+        // SAFETY: a fresh mapping, which only this stack uses.
+        let p = unsafe { mmap(std::ptr::null_mut(), size, 0, 0, 0, 0) };
+        (p.addr() != usize::MAX).then(|| Stack { low: p.expose_provenance(), size, bottom: 0, budget: lisp_stack() })
+    }
+    /// Give the memory to the next stack of this size.
+    pub(super) fn free(self) {
+        FREE_STACKS.lock().unwrap_or_else(|e| e.into_inner()).push(self);
+    }
+    fn reserve(&self) -> usize {
+        STACK_RESERVE.min(self.size / 8)
+    }
+}
+
+static FREE_STACKS: Mutex<Vec<Stack>> = Mutex::new(Vec::new());
 
 thread_local! {
-    static STACK_LOW: usize = {
-        // SAFETY: a fresh mapping, which this thread keeps.
-        let p = unsafe { mmap(std::ptr::null_mut(), LISP_STACK, 0, 0, 0, 0) };
-        assert_ne!(p.addr(), usize::MAX, "no memory for the Lisp stack");
-        p.expose_provenance()
-    };
+    /// The stack that Lisp runs on. The first is the main thread's.
+    static STACK: std::cell::Cell<Stack> =
+        std::cell::Cell::new(Stack::new(LISP_STACK).expect("no memory for the Lisp stack"));
+}
+
+/// Run Lisp on STACK from now on. Returns the stack it ran on.
+pub(super) fn mount(stack: Stack) -> Stack {
+    STACK.replace(stack)
+}
+
+/// Whether the current stack has room for the compiler.
+fn roomy() -> bool {
+    STACK.get().size >= 4 << 20
+}
+
+/// What a task may use of the engine's stack above EXEC, which waits. It
+/// always gets enough to go on, if slowly.
+pub(super) fn room_above(exec: &Execution) -> usize {
+    exec.lisp_sp.saturating_sub(exec.lisp_floor + ENTRY_COST).max(8 * ENTRY_COST)
+}
+
+/// Make the outermost entry return YIELDED from the poll at (FP, PC). The
+/// poll must return 1 at once, and nothing may be nested on this stack.
+pub(super) unsafe fn give_way(exec: &mut Execution, fp: usize, pc: usize) {
+    debug_assert!(exec.boundary.is_null());
+    let sp = exec.lisp_sp;
+    let link = std::ptr::with_exposed_provenance_mut::<usize>(sp - 16);
+    // The poll looks like a suspended call.
+    unsafe {
+        link.write(fp);
+        link.add(1).write(pc);
+    }
+    exec.lisp_suspended = sp;
+    exec.lisp_call = [0; 8];
+    exec.lisp_status = SUSPENDED;
 }
 
 /// What resuming a body needs, by the address of its first PC.
 struct Resumable {
     index: usize,
     frame: usize,
-    returns: Box<[u32]>,
+    /// Every PC it can resume at: after a call, and after a poll.
+    sites: Box<[u32]>,
     callable: usize,
     samples: u32,
 }
@@ -262,7 +332,7 @@ static RESUMABLE: Mutex<BTreeMap<usize, Resumable>> = Mutex::new(BTreeMap::new()
 fn call_site(pc: usize) -> (usize, usize, usize) {
     let bodies = RESUMABLE.lock().unwrap_or_else(|e| e.into_inner());
     let (start, body) = bodies.range(..=pc).next_back().expect("a caller is an installed body");
-    let site = body.returns.binary_search(&((pc - start) as u32)).expect("a return PC follows a call");
+    let site = body.sites.binary_search(&((pc - start) as u32)).expect("a PC to resume at");
     (body.index, body.frame, site)
 }
 
@@ -296,22 +366,23 @@ pub(super) unsafe fn egcl_enter_asm(
     prefix: *mut usize,
 ) -> usize {
     let word = |at: usize| std::ptr::with_exposed_provenance_mut::<usize>(at);
-    let low = STACK_LOW.with(|&low| low);
+    let stack = STACK.get();
+    let (low, reserve) = (stack.low, stack.reserve());
     unsafe {
         let saved = ((*exec).lisp_sp, (*exec).lisp_limit, (*exec).lisp_floor, (*exec).host_fp);
         // A nested entry continues below the suspended segment, with what
         // is left of the engine's stack.
         let nested = saved.0 != 0;
-        let top = if nested { saved.0 } else { low + LISP_STACK };
+        let top = if nested { saved.0 } else { low + stack.size };
         let budget = if nested {
             top.saturating_sub(saved.2 + ENTRY_COST)
         } else {
-            lisp_stack()
+            stack.budget
         };
         // A handler for exhaustion may use the reserve.
-        let mut hard = low + STACK_RESERVE;
+        let mut hard = low + reserve;
         if nested && saved.1 < hard {
-            hard = low + STACK_RESERVE / 4;
+            hard = low + reserve / 4;
         }
         let passed = if count > super::STACK_ARGUMENT_LIMIT as usize { 7 } else { count };
         let words = passed.saturating_sub(6);
@@ -328,29 +399,78 @@ pub(super) unsafe fn egcl_enter_asm(
         word(bottom - 16).write(top);
         (*exec).host_fp = top;
         (*exec).lisp_sp = bottom;
+        let a = |i: usize| args.add(i).read();
+        let call = [callable, count, a(0), a(1), a(2), a(3), a(4), a(5)];
+        let status = run(exec, Some(call), 0, bottom, budget, hard, prefix);
+        if status == YIELDED {
+            debug_assert!(!nested);
+            STACK.set(Stack { bottom, ..stack });
+            return status;
+        }
+        ((*exec).lisp_sp, (*exec).lisp_limit, (*exec).lisp_floor, (*exec).host_fp) = saved;
+        status
+    }
+}
+
+/// Continue the outermost entry of the current stack, which returned YIELDED.
+/// PRIMARY is what its poll returns.
+pub(super) unsafe fn resume(exec: *mut Execution, primary: usize, prefix: *mut usize) -> usize {
+    let stack = STACK.get();
+    unsafe {
+        let status = run(exec, None, primary, stack.bottom, stack.budget, stack.low + stack.reserve(), prefix);
+        if status != YIELDED {
+            ((*exec).lisp_sp, (*exec).lisp_limit, (*exec).lisp_floor, (*exec).host_fp) = (0, 0, 0, 0);
+        }
+        status
+    }
+}
+
+/// Make CALL, or return PRIMARY to the innermost suspended frame, and go on
+/// until the frame whose caller has SP = BOTTOM returns.
+unsafe fn run(
+    exec: *mut Execution,
+    first: Option<[usize; 8]>,
+    mut primary: usize,
+    bottom: usize,
+    budget: usize,
+    mut hard: usize,
+    prefix: *mut usize,
+) -> usize {
+    let word = |at: usize| std::ptr::with_exposed_provenance_mut::<usize>(at);
+    let stack = STACK.get();
+    let (low, reserve) = (stack.low, stack.reserve());
+    unsafe {
         // SAFETY: EXEC outlives this entry.
         let limit = move |floor: usize, hard: usize| {
             (*exec).lisp_floor = floor;
             (*exec).lisp_limit = floor.max(hard);
         };
-        let a = |i: usize| args.add(i).read();
-        let mut call = [callable, count, a(0), a(1), a(2), a(3), a(4), a(5)];
         let mut room = budget;
         limit(bottom.saturating_sub(room), hard);
-        let mut entry = word(callable - CALLABLE_TAG as usize + ENTRY_OFFSET as usize).read();
+        let mut calling = first.is_some();
+        let mut call = first.unwrap_or_default();
+        let mut entry = match first {
+            Some([callable, ..]) => word(callable - CALLABLE_TAG as usize + ENTRY_OFFSET as usize).read(),
+            None => 0,
+        };
         // The SP of the call that suspended last.
         let mut last = 0;
-        let mut primary;
         loop {
-            let [callable, count, a, b, c, d, e, f] = call;
-            // SAFETY: ENTRY is a callable's entry or an installed body.
-            primary = std::mem::transmute::<usize, Entry>(entry)(exec, callable, count, a, b, c, d, e, f);
+            if std::mem::replace(&mut calling, true) {
+                let [callable, count, a, b, c, d, e, f] = call;
+                // SAFETY: ENTRY is a callable's entry or an installed body.
+                primary = std::mem::transmute::<usize, Entry>(entry)(exec, callable, count, a, b, c, d, e, f);
+            }
             if (*exec).lisp_status == SUSPENDED {
                 let sp = (*exec).lisp_suspended;
                 (*exec).lisp_sp = sp;
+                if (*exec).lisp_call[0] == 0 {
+                    (*exec).lisp_status = 0;
+                    return YIELDED;
+                }
                 // Arguments on the stack are not roots until a callee
                 // copies them, and the host's own call has no caller here.
-                if tiering().due != 0 && sp != bottom && (*exec).lisp_call[1] <= 6 {
+                if tiering().due != 0 && roomy() && sp != bottom && (*exec).lisp_call[1] <= 6 {
                     (*exec).lisp_status = 0;
                     limit(sp.saturating_sub(budget), hard);
                     call = (*exec).lisp_call;
@@ -384,7 +504,7 @@ pub(super) unsafe fn egcl_enter_asm(
                 }
                 (*exec).pending = (*exec).storage_error;
                 (*exec).lisp_status = FAILED;
-                hard = low + STACK_RESERVE / 4;
+                hard = low + reserve / 4;
                 primary = 0;
             }
             let sp = (*exec).lisp_sp;
@@ -392,8 +512,8 @@ pub(super) unsafe fn egcl_enter_asm(
                 break;
             }
             // SP is what the caller set for its call, just above the link.
-            if sp > low + 2 * STACK_RESERVE {
-                hard = low + STACK_RESERVE;
+            if sp > low + 2 * reserve {
+                hard = low + reserve;
             }
             last = 0;
             let fp = word(sp - 16).read();
@@ -403,7 +523,6 @@ pub(super) unsafe fn egcl_enter_asm(
             (*exec).lisp_sp = fp + 16;
             limit((fp - frame).saturating_sub(budget), hard);
         }
-        ((*exec).lisp_sp, (*exec).lisp_limit, (*exec).lisp_floor, (*exec).host_fp) = saved;
         let status = std::mem::take(&mut (*exec).lisp_status);
         if status == 0 {
             let [second, third] = (*exec).lisp_values;
@@ -619,6 +738,15 @@ fn module<'a>(bodies: impl ExactSizeIterator<Item = &'a [u8]>) -> Vec<u8> {
     out
 }
 
+impl Execution {
+    /// Forget the stack of the execution that this one is a copy of.
+    pub(super) fn wasm_reset(&mut self) {
+        (self.lisp_sp, self.lisp_limit, self.lisp_floor, self.host_fp) = (0, 0, 0, 0);
+        (self.lisp_status, self.lisp_count, self.lisp_suspended) = (0, 0, 0);
+        (self.lisp_values, self.lisp_call) = ([0; 2], [0; 8]);
+    }
+}
+
 impl Window {
     /// Compile every body that has no entry yet, as one module.
     pub(super) fn install_module(&mut self) -> Result<(), LoadError> {
@@ -641,7 +769,13 @@ impl Window {
                 Resumable {
                     index: index + i,
                     frame: body.metadata.frame.size as usize,
-                    returns: body.metadata.returns.as_slice().into(),
+                    // The error stubs behind the last site have polls that
+                    // nothing resumes at.
+                    sites: {
+                        let mut sites = [&body.metadata.returns[..], &body.metadata.polls].concat();
+                        sites.sort_unstable();
+                        sites.into()
+                    },
                     callable: (&raw const *body.callable).expose_provenance() + CALLABLE_TAG as usize,
                     samples: 0,
                 },

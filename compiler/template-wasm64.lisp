@@ -163,7 +163,8 @@
 
 (defun wasm-runtime-error (c transfer kind datum)
   ;; runtime_error(exec, fp, pc, kind, datum) runs a Lisp signaller nested
-  ;; at this poll-shaped site. All homes are tagged and current.
+  ;; at this poll-shaped site. All homes are tagged and current. No body
+  ;; resumes here, so every resume point must come before the first of these.
   (let ((return (fresh-label)))
     (wasm c (:lisp (wasm-mark c)))
     (wasm c $exec (:frame-pointer) (:pc return) (:lisp (funcall kind) (funcall datum))
@@ -611,7 +612,7 @@ this body, and compiles it as T2 once it has enough samples."
 exact arity, or the home of the count when MINIMUM is given."
   (let ((frame (wasm-code-frame c)) (counted (and minimum maximum)))
     (flet ((unusual ()
-             ;; A count of -1 resumes at call site $A1 with $A0 as its value.
+             ;; A count of -1 resumes at call site or poll $A1 with $A0 as its value.
              (wasm c (:br-if bad-arity (:ne $count -1)) (:set $val $a0)
                    (:lisp (wasm-resume c) (octets c 0))))
            (argument (i)
@@ -720,7 +721,11 @@ copy of the operations LAYOUT behind it, and a failed guard goes there."
                        (:lisp (octets-3 c #x11 +wasm-3+ 0)))
                  (mark-label c return)
                  (push (logior #x80000000 (pc c)) (body-code-calls c))
-                 (wasm c (:lisp (wasm-nonzero c) (wasm-branch c transfer #x0d)))
+                 (octets-2 c #x21 10)                     ; $VAL
+                 ;; A thread that gave way here resumes with 0, or with 1
+                 ;; and a transfer pending.
+                 (wasm-resume-point c)
+                 (wasm c (:br-if transfer (:nonzero $val)))
                  (resume id 2)
                  (when (and shuffle (not copying)) (funcall shuffle :after-poll id c nil nil))))
              (arithmetic (operation lhs rhs miss)
