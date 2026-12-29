@@ -85,10 +85,19 @@
 (defun literal-key-kind (w key test)
   ;; Require one family with a strict, reproducible ordering per table.
   ;; Identity-based tables can contain distinct strings of equal content.
+  ;; An uninterned symbol has no such order: two can share a name.
   (cond ((typep key '(signed-byte 63)) :integer)
         ((and (member test '(equal equalp)) (typep key 'simple-string)) :string)
-        ((and (symbolp key) (eq (symbol-package key) (world-keyword-package w))) :keyword)
-        (t (error "Unsupported literal hash key"))))
+        ((and (symbolp key) (symbol-package key)) :symbol)
+        (t (error "Unsupported literal hash key ~S in an ~S table" key test))))
+
+(defun literal-symbol< (w a b)
+  ;; By home package name, then name. Keywords alone sort by name, as
+  ;; tables of keyword keys always have.
+  (let ((home-a (symbol-home w a)) (home-b (symbol-home w b)))
+    (if (string= home-a home-b)
+        (string< (symbol-name a) (symbol-name b))
+        (string< home-a home-b))))
 
 (defun literal-graph (w object &optional metadata)
   "Encode a target literal as a vector of nodes, rooted at index zero.
@@ -187,7 +196,7 @@ Edges are indices. Assign an index before traversing any children."
                                (setf (aref keys i) key)
                                (incf i)) x)
                     (setf keys (case kind
-                                 (:keyword (sort keys #'string< :key #'symbol-name))
+                                 (:symbol (sort keys (lambda (a b) (literal-symbol< w a b))))
                                  (:string (sort keys #'string<))
                                  (t (sort keys #'<))))
                     (dotimes (j n)
@@ -385,8 +394,10 @@ and, unless PLAN supplies the edges, its index shells."
              (let ((previous nil))
                (loop for j from 0 below (length edges) by 2 do
                  (let ((key (aref objects (aref edges j))))
+                   ;; A symbol's home may differ in the loading image, so
+                   ;; symbol keys need only be distinct.
                    (unless (and (eq kind (literal-key-kind w key (hash-table-test table)))
-                                (or (not previous)
+                                (or (not previous) (eq kind :symbol)
                                     (if (eq kind :integer) (< previous key) (string< previous key)))
                                 (not (nth-value 1 (gethash key table))))
                      (error "Invalid literal hash key order"))
@@ -434,8 +445,8 @@ and, unless PLAN supplies the edges, its index shells."
        (let ((name (class-name x)))
          (and name (symbolp name) (eq (find-class name nil) x)))))
 
-;;; Whether X holds such an object. Long lists are walked along their
-;;; CDRs, not recursively.
+;;; Whether X holds such an object, in conses, simple vectors or hash
+;;; tables. Long lists are walked along their CDRs, not recursively.
 (defun load-form-tree-p (x)
   #-egcl (declare (ignore x))
   #+egcl
@@ -451,6 +462,10 @@ and, unless PLAN supplies the edges, its index shells."
                 ((and (simple-vector-p y) (not (gethash y seen)))
                  (setf (gethash y seen) t)
                  (loop for e across y do (push e pending))
+                 (return))
+                ((and (hash-table-p y) (not (gethash y seen)))
+                 (setf (gethash y seen) t)
+                 (maphash (lambda (k v) (push k pending) (push v pending)) y)
                  (return))
                 (t (return))))))
     nil))

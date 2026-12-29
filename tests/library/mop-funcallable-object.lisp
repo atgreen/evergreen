@@ -1,0 +1,57 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+;;; FUNCALLABLE-STANDARD-OBJECT (AMOP 5.3, eg2-l9tm): a class with
+;;; superclasses FUNCTION and STANDARD-OBJECT, the default superclass of
+;;; a FUNCALLABLE-STANDARD-CLASS, and nameable as a superclass, also from
+;;; a compiled file, as collectors does. A generic function is one too
+;;; (eg2-fxjs), and a metaobject. Compared with SB-MOP. Symbols
+;;; print differently in the two Lisps, so cases print keywords.
+#+sbcl (progn (defpackage :egcl-mop (:use) (:import-from :sb-mop #:funcallable-standard-class #:funcallable-standard-object #:class-direct-superclasses #:class-precedence-list #:finalize-inheritance #:ensure-class #:metaobject) (:export #:funcallable-standard-class #:funcallable-standard-object #:class-direct-superclasses #:class-precedence-list #:finalize-inheritance #:ensure-class #:metaobject)) (defpackage :egcl-ext (:use) (:import-from :sb-mop #:funcallable-standard-class #:funcallable-standard-object #:set-funcallable-instance-function) (:export #:funcallable-standard-class #:funcallable-standard-object #:set-funcallable-instance-function)) t)
+#-sbcl t
+(progn (defun fo-names (class)
+         (egcl-mop:finalize-inheritance class)
+         (loop for c in (egcl-mop:class-precedence-list class)
+               for n = (class-name c)
+               when (member n '(egcl-mop:funcallable-standard-object egcl-mop:metaobject function standard-object t
+                                fo-counter fo-sub generic-function standard-generic-function))
+                 collect (case n (egcl-mop:funcallable-standard-object :fso) (egcl-mop:metaobject :metaobject) (t n))))
+       (defun fo-supers (class)
+         (mapcar (lambda (c) (if (eq (class-name c) 'egcl-mop:funcallable-standard-object) :fso (class-name c)))
+                 (egcl-mop:class-direct-superclasses class)))
+       t)
+(eq 'egcl-mop:funcallable-standard-object 'egcl-ext:funcallable-standard-object)
+(let ((c (find-class 'egcl-mop:funcallable-standard-object)))
+  (list (eq (class-name (class-of c)) 'egcl-mop:funcallable-standard-class) (fo-supers c) (fo-names c)))
+(progn (defclass fo-counter () ((n :initform 0)) (:metaclass egcl-mop:funcallable-standard-class)) t)
+(list (fo-supers (find-class 'fo-counter)) (fo-names (find-class 'fo-counter)))
+(let ((o (make-instance 'fo-counter)))
+  (egcl-ext:set-funcallable-instance-function o (lambda () (incf (slot-value o 'n))))
+  (list (funcall o) (funcall o) (functionp o) (typep o 'function)
+        (typep o 'egcl-mop:funcallable-standard-object) (typep o 'standard-object)))
+(list (typep #'car 'egcl-mop:funcallable-standard-object) (typep 3 'egcl-mop:funcallable-standard-object)
+      (subtypep 'fo-counter 'egcl-mop:funcallable-standard-object)
+      (subtypep 'egcl-mop:funcallable-standard-object 'function))
+(progn (defclass fo-sub (fo-counter) () (:metaclass egcl-mop:funcallable-standard-class)) (fo-names (find-class 'fo-sub)))
+(progn (defclass fo-named (egcl-mop:funcallable-standard-object) () (:metaclass egcl-mop:funcallable-standard-class))
+       (fo-supers (find-class 'fo-named)))
+(fo-supers (egcl-mop:ensure-class 'fo-ensured :metaclass 'egcl-mop:funcallable-standard-class))
+(fo-supers (egcl-mop:ensure-class 'fo-ensured-plain))
+(progn (defmethod fo-kind ((x egcl-mop:funcallable-standard-object)) :fso) (defmethod fo-kind ((x t)) :other)
+       (list (fo-kind (make-instance 'fo-counter)) (fo-kind #'car) (fo-kind 1)))
+(let ((path #p"/tmp/egcl-mop-funcallable-object-test.lisp"))
+  (with-open-file (out path :direction :output :if-exists :supersede)
+    (write-string "(defclass fo-file (egcl-mop:funcallable-standard-object) ((v :initform 7 :reader fo-v)) (:metaclass egcl-mop:funcallable-standard-class)) (defclass fo-file-sub (fo-file) () (:metaclass egcl-mop:funcallable-standard-class))" out))
+  (load (compile-file path :verbose nil :print nil))
+  (prog1 (list (fo-supers (find-class 'fo-file)) (fo-v (make-instance 'fo-file-sub))
+               (typep (make-instance 'fo-file-sub) 'egcl-mop:funcallable-standard-object))
+    (delete-file path)
+    (delete-file (compile-file-pathname path))))
+(list (fo-names (find-class 'generic-function)) (fo-names (find-class 'standard-generic-function)))
+(list (typep #'fo-kind 'egcl-mop:funcallable-standard-object) (typep #'fo-kind 'egcl-mop:metaobject)
+      (typep #'fo-kind 'function) (typep #'fo-kind 'standard-object)
+      (subtypep 'generic-function 'egcl-mop:funcallable-standard-object)
+      (subtypep 'standard-generic-function 'egcl-mop:metaobject)
+      (eq (class-of (find-class 'generic-function)) (find-class 'egcl-mop:funcallable-standard-class))
+      (eq (class-of (find-class 'standard-generic-function)) (find-class 'egcl-mop:funcallable-standard-class)))
+(progn (defmethod fo-what ((x egcl-mop:funcallable-standard-object)) :fso) (defmethod fo-what ((x function)) :function)
+       (list (fo-what #'fo-kind) (fo-what (make-instance 'fo-counter)) (fo-what #'car)))

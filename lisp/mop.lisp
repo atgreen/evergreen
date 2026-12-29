@@ -346,6 +346,11 @@
         (%install-class table 'standard-class 'egcl-ext:funcallable-standard-class
                         '(standard-class)
                         '(egcl-ext:funcallable-standard-class standard-class class standard-object t) nil)
+        ;; AMOP's default superclass of a funcallable class: its
+        ;; instances are functions and standard objects.
+        (%install-class table 'egcl-ext:funcallable-standard-class 'egcl-ext:funcallable-standard-object
+                        '(function standard-object)
+                        '(egcl-ext:funcallable-standard-object function standard-object t) nil)
         ;; The AMOP metaobject classes the MOP readers return instances of.
         (dolist (row '((egcl-mop:forward-referenced-class class)
                        (egcl-mop:metaobject standard-object)
@@ -362,6 +367,15 @@
           (let ((order (%mop-bootstrap-order table (cdr row))))
             (%install-class table 'standard-class (car row) (cdr row) (cons (car row) order)
                             (%mop-bootstrap-slots (car row)))))
+        ;; AMOP: a generic function is a funcallable metaobject, and its
+        ;; classes are funcallable standard classes. Both superclasses
+        ;; exist only now, after the bootstrap table.
+        (let ((funcallable (gethash 'egcl-ext:funcallable-standard-class table)))
+          (setf (%meta-parents (gethash 'generic-function table))
+                (list (gethash 'egcl-mop:metaobject table)
+                      (gethash 'egcl-ext:funcallable-standard-object table)))
+          (dolist (name '(generic-function standard-generic-function))
+            (setf (%meta-metaclass (gethash name table)) funcallable)))
         (dolist (row (%condition-hierarchy))
           (%install-class table 'standard-class (first row) (or (second row) '(standard-object))
                           (append (third row) '(standard-object t)) nil))
@@ -498,9 +512,10 @@
                (or (%user-metaclass-p metaclass)
                    (some (lambda (p) (%user-metaclass-p (%meta-metaclass p))) (%meta-parents class))))
       (dolist (parent (%meta-parents class))
-        ;; EGCL has no FUNCALLABLE-STANDARD-OBJECT: the implicit
-        ;; STANDARD-OBJECT of a funcallable class stands in for it.
-        (unless (or (and (eq (%meta-name parent) 'standard-object)
+        ;; A funcallable class needs no method for its implicit
+        ;; superclass, nor for the STANDARD-OBJECT that older code names.
+        (unless (or (and (member (%meta-name parent)
+                                 '(egcl-ext:funcallable-standard-object standard-object))
                          (%funcallable-metaclass-p metaclass))
                     (funcall 'egcl-mop:validate-superclass class parent))
           (error "~S cannot be a superclass of ~S: define a VALIDATE-SUPERCLASS method"
@@ -1060,7 +1075,8 @@
              (class (and table (gethash object table))))
         (if class
             (%meta-precedence class)
-            '(standard-generic-function generic-function function standard-object)))))
+            '(standard-generic-function generic-function egcl-mop:metaobject
+              egcl-ext:funcallable-standard-object function standard-object)))))
   (when (functionp object) (return-from %classes '(function)))
   ;; A class is an instance of its metaclass, so methods on CLASS,
   ;; STANDARD-CLASS or a user metaclass apply to it.

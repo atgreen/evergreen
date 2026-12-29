@@ -699,41 +699,169 @@
 ;;; and the literal checks reject them. Only resident code can meet
 ;;; instances, and only expansions that fail the plain-literal walk need
 ;;; the rewrite.
-(defun externalize-instances (s form)
-  #-egcl (declare (ignore s))
+;;; One LOAD-TIME-VALUE form per object and COMPILE-FILE run. Expanding
+;;; the same form shares its cell (EXPAND-LOAD-TIME-VALUE), so every
+;;; reference in a file loads as the same object (CLHS 3.2.4.4). A file
+;;; is compiled in several sessions, so the run is the file's truename,
+;;; a fresh pathname for each COMPILE-FILE; elsewhere, the session.
+(defvar *externalized-objects* nil)
+
+(defun externalized-objects (s)
+  (let ((run (or *compile-file-truename* s)))
+    (unless (eq (car *externalized-objects*) run)
+      (setf *externalized-objects* (cons run (make-hash-table :test 'eq))))
+    (cdr *externalized-objects*)))
+
+;;; Replace each object in FORM that has a MAKE-LOAD-FORM method with
+;;; forms that make it at load time. A macro call keeps its arguments:
+;;; the macro may use an object itself, and whatever it puts in its own
+;;; expansion is replaced then. With SHALLOW, only FORM itself is
+;;; replaced, when it is such a constant.
+(defun externalize-instances (s form &optional env shallow)
+  #-egcl (declare (ignore s env shallow))
   #-egcl form
   #+egcl
-  (if (plain-expansion-p (session-world s) form)
+  (if (or (and shallow (or (symbolp form) (and (consp form) (not (eq (car form) 'quote)))))
+          (plain-expansion-p (session-world s) form))
       form
-      (let ((quote (standard-name s "QUOTE")) (seen (make-hash-table :test #'eq)))
+      (let ((quote (standard-name s "QUOTE")) (seen (make-hash-table :test #'eq))
+            ;; Instances whose load forms are being built, innermost first.
+            (building nil) (memo (externalized-objects s)))
         (labels ((instancep (x)
                    ;; Anything the literal graph cannot hold may have a
                    ;; MAKE-LOAD-FORM method.
                    (not (or (consp x) (symbolp x) (numberp x) (characterp x)
                             (arrayp x) (hash-table-p x) (pathnamep x) (packagep x) (functionp x))))
-                 (load-form (x)
-                   ;; Without a method, keep the object for the literal
+                 (creation (x)
+                   ;; A form that makes X at load time, and whether X has a
+                   ;; method. Without one, keep the object for the literal
                    ;; checks to report.
+                   (let ((entry (assoc x building)))
+                     (when entry
+                       ;; X's initializer is building this object: it may
+                       ;; refer to X by its variable (CLHS 3.2.4.4). Each
+                       ;; object built since then depends on that variable.
+                       ;; A cycle through creation forms alone is an error.
+                       (unless (second entry)
+                         (error "~S refers to itself through MAKE-LOAD-FORM creation forms" x))
+                       (loop for e in building until (eq e entry) do (setf (third e) t))
+                       (return-from creation (values (second entry) t))))
+                   (let ((known (gethash x memo)))
+                     (when known (return-from creation (values known t))))
                    (multiple-value-bind (create init)
                        ;; COMPILE-FILE may hold the methods in a session
                        ;; helper that is not yet the global function.
                        (handler-case (funcall (target-fdefinition s (standard-name s "MAKE-LOAD-FORM")) x)
-                         (error () (return-from load-form x)))
-                     (let ((object (gensym "OBJECT")))
-                       `(,(standard-name s "LOAD-TIME-VALUE")
-                         ,(if init
-                              `(let ((,object ,create))
-                                 ,(subst object x init)
-                                 ,object)
-                              create)))))
+                         (error () (return-from creation (values x nil))))
+                     ;; (OBJECT VARIABLE CAPTURED): the variable once the
+                     ;; initializer runs; whether an outer object's is used.
+                     (let ((object (gensym "OBJECT")) (entry (list x nil nil)))
+                       (push entry building)
+                       ;; The forms may hold other instances, such as slot
+                       ;; values MAKE-LOAD-FORM-SAVING-SLOTS quotes.
+                       (unwind-protect
+                            (let* ((make (walk create))
+                                   (make (if init
+                                             (progn
+                                               (setf (second entry) object)
+                                               `(,(standard-name s "LET") ((,object ,make))
+                                                 ;; The initializer may quote the object,
+                                                 ;; as MAKE-LOAD-FORM-SAVING-SLOTS does.
+                                                 ,(walk (subst object x (subst object (list quote x) init :test #'equal)))
+                                                 ,object))
+                                             make)))
+                              (if (third entry)
+                                  ;; Built in place, inside the object it refers to.
+                                  (values make t)
+                                  (values (setf (gethash x memo)
+                                                (list (standard-name s "LOAD-TIME-VALUE") make))
+                                          t)))
+                         (setf building (remove entry building))))))
+                 (once (form)
+                   ;; A constant holding instances is built once. Inside an
+                   ;; instance's load forms, its forms already run once.
+                   (if building form (list (standard-name s "LOAD-TIME-VALUE") form)))
+                 (load-form (x)
+                   (multiple-value-bind (make found) (creation x)
+                     (if found make x)))
+                 (nested-p (x)
+                   ;; Whether a constant holds an instance in a cons, a
+                   ;; simple vector or a hash table. Lists run along CDRs.
+                   (let ((visited (make-hash-table :test #'eq)) (pending (list x)))
+                     (loop while pending do
+                       (let ((y (pop pending)))
+                         (loop
+                           (cond ((instancep y) (return-from nested-p t))
+                                 ((gethash y visited) (return))
+                                 ((consp y) (setf (gethash y visited) t)
+                                  (push (car y) pending) (setf y (cdr y)))
+                                 ((simple-vector-p y) (setf (gethash y visited) t)
+                                  (loop for e across y do (push e pending)) (return))
+                                 ((hash-table-p y) (setf (gethash y visited) t)
+                                  (maphash (lambda (k v) (push k pending) (push v pending)) y)
+                                  (return))
+                                 (t (return))))))
+                     nil))
+                 (build (x)
+                   ;; A form that rebuilds the constant X at load time, each
+                   ;; instance from its MAKE-LOAD-FORM forms.
+                   (cond ((instancep x)
+                          (multiple-value-bind (make found) (creation x)
+                            (if found make (list quote x))))
+                         ((not (nested-p x)) (list quote x))
+                         ((consp x)
+                          (list (standard-name s "CONS") (build (car x)) (build (cdr x))))
+                         ((simple-vector-p x)
+                          (cons (standard-name s "VECTOR") (map 'list #'build x)))
+                         ((hash-table-p x)
+                          (let* ((table (gensym "TABLE"))
+                                 (test (hash-table-test x))
+                                 (test (if (member (symbol-name test) '("EQ" "EQL" "EQUAL" "EQUALP")
+                                                   :test #'string=)
+                                           (standard-name s (symbol-name test))
+                                           test)))
+                            `(,(standard-name s "LET")
+                              ((,table (,(standard-name s "MAKE-HASH-TABLE")
+                                        ,(target-symbol (session-world s) "KEYWORD" "TEST")
+                                        (,quote ,test))))
+                              ,@(loop for k being the hash-keys of x using (hash-value v)
+                                      collect `(,(standard-name s "SETF")
+                                                (,(standard-name s "GETHASH") ,(build k) ,table)
+                                                ,(build v)))
+                              ,table)))
+                         (t (list quote x))))
+                 (macro-call-p (x)
+                   ;; As EXPANSION-STEP finds a macro in ENV.
+                   (let ((name (car x)))
+                     (and env (symbolp name)
+                          (or (assoc name (environment-macros env))
+                              (and (not (member name (environment-shadowed env) :test #'equal))
+                                   (gethash name (session-macros s)))))))
                  (walk (x)
                    (cond ((instancep x) (load-form x))
+                         ;; A table or vector evaluates to itself, so a
+                         ;; macro may insert one unquoted.
+                         ((and (or (hash-table-p x) (simple-vector-p x)) (nested-p x))
+                          (once (build x)))
                          ((atom x) x)
                          ((gethash x seen) x)
                          ((and (eq (car x) quote) (consp (cdr x)) (instancep (cadr x)))
                           (let ((form (load-form (cadr x))))
                             (if (eq form (cadr x)) x form)))
+                         ;; A quoted constant holding instances is rebuilt
+                         ;; once, at load time.
+                         ((and (eq (car x) quote) (consp (cdr x)) (nested-p (cadr x)))
+                          (once (build (cadr x))))
                          ((eq (car x) quote) x)
+                         ;; Inside an object's own load forms, walk everything.
+                         ((and (not building) (or shallow (macro-call-p x))) x)
+                         ;; A symbol macro's expansion is code only where the
+                         ;; symbol is used, and that use is an expansion step.
+                         ;; A macro may also fetch it with MACROEXPAND.
+                         ((and (not building) (eq (car x) (standard-name s "SYMBOL-MACROLET"))
+                               (consp (cdr x)))
+                          (let ((body (walk (cddr x))))
+                            (if (eq body (cddr x)) x (list* (car x) (cadr x) body))))
                          (t (setf (gethash x seen) t)
                             (let ((head (walk (car x))) (tail (walk (cdr x))))
                               (if (and (eq head (car x)) (eq tail (cdr x)))
@@ -753,15 +881,26 @@
       (multiple-value-bind (next changed name)
           (if public (public-expansion-step form env) (expansion-step form env compiler-macros))
         (unless changed
-          (when (and compiler-macros (consp form))
-            (setf form (lower-local-call s form env)))
-          (return (values form (nreverse origins))))
+          ;; A constant an earlier expansion left in a macro's arguments
+          ;; reaches here once the compiler evaluates it. Its
+          ;; LOAD-TIME-VALUE form expands in turn.
+          (let ((constant (if (or public (live-literal-session-p s))
+                              form
+                              (externalize-instances s form env t))))
+            (when (eq constant form)
+              (when (and compiler-macros (consp form))
+                (setf form (lower-local-call s form env)))
+              (return (values form (nreverse origins))))
+            (setf next constant)))
         ;; Live EVAL can retain arbitrary Lisp objects by identity. Only
         ;; cross compilation and file output require portable literals.
-        (unless (live-literal-session-p s)
-          (setf next (externalize-instances s next))
-          (validate-expansion (session-world s) next))
-        (push name origins)
+        ;; Objects left in macro arguments are checked once replaced.
+        ;; MACROEXPAND returns the expansion itself, as MACROEXPAND-1 does.
+        (unless (or public (live-literal-session-p s))
+          (setf next (externalize-instances s next env))
+          (unless (load-form-tree-p next)
+            (validate-expansion (session-world s) next)))
+        (when name (push name origins))
         (setf form next))
       finally (error "Expansion cycle through ~S" origins))))
 

@@ -975,12 +975,26 @@ environment to lose. NIL for any other method."
   (class-precedence name bases
                     (lambda (base) (unless (eq base t) (funcall direct base)))))
 
+(defun funcallable-metaclass-name-p (s name)
+  ;; FUNCALLABLE-STANDARD-CLASS, or in a running image a subclass of it.
+  (let ((standard (target-symbol (session-world s) "EGCL-EXT" "FUNCALLABLE-STANDARD-CLASS")))
+    (or (eq name standard)
+        #+egcl (and name (symbolp name) (world-resident (session-world s))
+                    (find-class name nil) (subtypep name standard) t))))
+
 (defun class-definition-forms (s form nested)
   (destructuring-bind (op name parents slots &rest options) form
     (declare (ignore op))
     (let* ((w (session-world s))
            (root (standard-name s "STANDARD-OBJECT"))
-           (bases (or parents (list root)))
+           ;; AMOP: a funcallable class with no superclasses gets this one.
+           (funcallable-root (target-symbol w "EGCL-EXT" "FUNCALLABLE-STANDARD-OBJECT"))
+           (bases (or parents
+                      (list (if (funcallable-metaclass-name-p
+                                 s (second (find :metaclass options
+                                                 :key (lambda (o) (and (consp o) (car o))))))
+                                funcallable-root
+                                root))))
            (prior (assoc name (world-class-plans w)))
            (seen nil) (rows nil) (methods nil) (defaults nil) (default-keys nil) (metaclass nil)
            (standard-metaclasses (list (standard-name s "STANDARD-CLASS")
@@ -1076,6 +1090,8 @@ environment to lose. NIL for any other method."
                       (class-precedence name bases
                         (lambda (base)
                           (cond ((eq base root) (list t))
+                                ((eq base funcallable-root) (list (standard-name s "FUNCTION") root))
+                                ((eq base (standard-name s "FUNCTION")) (list t))
                                 ;; Gray stream classes are streams.
                                 ((eq base (standard-name s "STREAM")) (list t))
                                 ((eq base t) nil)
