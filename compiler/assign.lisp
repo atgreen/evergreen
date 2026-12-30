@@ -428,7 +428,44 @@ live ranges are disjoint, so both can share a register.")
                      (push pred work))))))
   parts)
 
+(defun immediate-operand-p (target use tagged)
+  "True when TARGET's assigned T2 encodes the tagged fixnum TAGGED as an
+immediate. USE is :ADD for an addend of either sign, or :COMPARE for the
+right operand of a signed comparison. x86-64 and s390x decide in
+IMMEDIATE-ARITHMETIC-USE-P."
+  (case target
+    ;; ADDS and SUBS take a 12-bit magnitude, optionally shifted by 12.
+    ;; CMP and CMN take an unshifted one.
+    (:aarch64 (let ((n (abs tagged)))
+                (ecase use
+                  (:add (or (< n 4096) (and (zerop (logand n 4095)) (< n (ash 1 24)))))
+                  (:compare (< n 4096)))))
+    ;; CMPDI takes a signed 16-bit immediate. Every Power path to the
+    ;; :NUMERIC phase forces guards today, so no addend is accepted.
+    (:ppc64le (and (eq use :compare) (typep tagged '(signed-byte 16))))))
+
+(defun risc-immediate-use-p (target name op)
+  ;; The literal right operand of returning + or - (the :NUMERIC
+  ;; phase) or of a register comparison (the :COMPARE phase).
+  (let ((inst (machine-op-source op)) (value (instruction-immediate (ssa-name-origin name))))
+    (and (integerp value)
+         (eq name (second (machine-op-inputs op)))
+         (not (eq name (first (machine-op-inputs op))))
+         (case (machine-op-opcode op)
+           (:generic-arithmetic
+            (and (member (instruction-op inst) '(:add :sub))
+                 (null (instruction-tag-hint inst))
+                 (immediate-operand-p target :add (ash value 1))))
+           (:template
+            (and (member (instruction-op inst) '(:exit-ge :exit-lt :branch-eq))
+                 (equal (machine-op-clobbers op) '(:flags))
+                 (immediate-operand-p target :compare (ash value 1))))))))
+
 (defun immediate-arithmetic-use-p (machine name use)
+  (when (and (eq (live-use-kind use) :input)
+             (not (member (machine-function-target machine) '(:x64 :s390x))))
+    (return-from immediate-arithmetic-use-p
+      (risc-immediate-use-p (machine-function-target machine) name (live-use-owner use))))
   (when (and (eq (live-use-kind use) :input)
              (member (machine-function-target machine) '(:x64 :s390x)))
     (let* ((op (live-use-owner use)) (inst (machine-op-source op)))
