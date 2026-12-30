@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-"""Run complete, independently runnable sections of Chibi's R7RS-small suite."""
+"""Run selected sections of Chibi's R7RS-small suite."""
 import argparse
 from fractions import Fraction
 import os
@@ -29,6 +29,7 @@ SECTIONS = {
     "6.10 Control Features": 34,
     "6.11 Exceptions": 30,
     "6.12 Environments and evaluation": 4,
+    "6.13 Input and output": 63,
     "Read syntax": 94,
     "6.14 System interface": 13,
 }
@@ -53,6 +54,11 @@ ADAPTER = """(import (scheme base) (scheme char) (scheme lazy) (scheme inexact)
 
 def section(source, name):
     start = source.index(f'(test-begin "{name}")')
+    if name == "6.13 Input and output":
+        # Read syntax and Numeric syntax are nested suites. End the outer
+        # group before either one so their checks are never counted twice.
+        end = source.index('\n(test-begin "Read syntax")', start)
+        return source[start:end] + "\n(test-end)\n"
     end = source.index("\n(test-end)", start) + len("\n(test-end)")
     return source[start:end] + "\n"
 

@@ -13,6 +13,7 @@
 (load "languages/scheme/text.lisp")
 (load "languages/scheme/system.lisp")
 (load "languages/scheme/ports.lisp")
+(load "languages/scheme/binary-ports.lisp")
 (load "languages/scheme/environments.lisp")
 (load "languages/scheme/libraries.lisp")
 (load "languages/scheme/application.lisp")

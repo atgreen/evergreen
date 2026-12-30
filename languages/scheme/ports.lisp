@@ -2,7 +2,7 @@
 
 (in-package :evergreen.scheme)
 
-(defstruct port direction stream source buffer (open t))
+(defstruct port direction stream source buffer binary (index 0) pending (open t))
 (defvar *current-input*)
 (defvar *current-output*)
 (defvar *current-error*)
@@ -24,10 +24,11 @@
                       (lambda (port) (require-port port direction))))
 
 (defun input-source (port)
-  (port-source (require-port port :input)))
+  (or (port-source (require-port port :input)) (error "expected a textual input port")))
 
 (defun output-stream (port)
-  (port-stream (require-port port :output)))
+  (when (port-binary (require-port port :output)) (error "expected a textual output port"))
+  (port-stream port))
 
 (defun drain-text (port)
   (setf (port-buffer port)
@@ -92,7 +93,8 @@
   (funcall bind "current-output-port" *current-output*)
   (funcall bind "current-error-port" *current-error*)
   (funcall bind "port?" (lambda (x) (boolean-value (port-p x))))
-  (funcall bind "textual-port?" (lambda (x) (boolean-value (port-p x))))
+  (funcall bind "textual-port?" (lambda (x) (boolean-value (and (port-p x) (not (port-binary x))))))
+  (binary-port-procedures bind)
   (funcall bind "call-with-port" #'call-with-port)
   (funcall bind "close-port" (lambda (port) (close-port port)))
   (flet ((direction-procedures (word direction)
@@ -150,4 +152,6 @@
              (terpri (output-stream port)) +unspecified+))
   (funcall bind "flush-output-port"
            (lambda (&optional (port (funcall *current-output*)))
-             (finish-output (output-stream port)) +unspecified+)))
+             (require-port port :output)
+             (when (port-stream port) (finish-output (port-stream port)))
+             +unspecified+)))

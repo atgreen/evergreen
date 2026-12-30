@@ -64,7 +64,7 @@ revision. The test reads the committed file with `git show`. For one mode
 use `python3 tests/languages/r7rs.py --tier auto`. The default runs T1,
 assigned T2 and automatic tiering separately.
 
-The runner selects 733 checks in seventeen complete groups.
+The runner selects 796 checks in eighteen groups.
 
 | Section | Checks |
 | --- | ---: |
@@ -83,10 +83,13 @@ The runner selects 733 checks in seventeen complete groups.
 | 6.10 Control Features | 34 |
 | 6.11 Exceptions | 30 |
 | 6.12 Environments and evaluation | 4 |
+| 6.13 Input and output (excluding nested groups) | 63 |
 | Read syntax | 94 |
 | 6.14 System interface | 13 |
 
-The runner copies each selected section verbatim. It supplies Scheme
+The runner copies the selected checks verbatim. It closes the outer
+input/output group before the two nested groups, runs Read syntax
+separately and currently excludes Numeric syntax. It supplies Scheme
 procedures and a small `syntax-rules` definition in place of the full
 suite's imports and framework. The `test-error` macro delays its operand
 until a handler is active. The handler must receive an error object.
