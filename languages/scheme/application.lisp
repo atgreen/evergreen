@@ -236,8 +236,15 @@
                 *error-output*)
   (finish-output *error-output*))
 
+(defun definition-form-p (node)
+  (let ((op (source-operator node)))
+    (and (name-p op)
+         (member (resolved op *syntax-environment*)
+                 (list (identifier "define") (identifier "define-values")
+                       (identifier "define-record-type"))))))
+
 (defun run-source (stream name repl &optional noinform)
-  (let* ((started nil)
+  (let* ((started nil) (pending nil)
          (interactive (and repl (interactive-stream-p stream)))
          (input (make-source :stream stream :name name :prompt (and interactive #'prompt)
                              :paths (unless (or repl (eq stream *standard-input*))
@@ -247,7 +254,7 @@
       (let ((node nil))
         (handler-case
             (progn
-              (setf node (read-form input))
+              (setf node (or (pop pending) (read-form input)))
               (unless node (return))
               (when (and repl (eq (syntax-value node) (identifier ":quit"))) (return))
               (when (and (not repl) (not started))
@@ -261,11 +268,26 @@
                         *imported-bindings* (scheme-env-imports *interaction*)
                         *globals* (scheme-env-globals *interaction*)
                         *syntax-environment* (scheme-env-syntax *interaction*))))
-              (let ((value (top-level node)))
-                (when repl
-                  (dolist (item (if (packet-p value) (packet-values value) (list value)))
-                    (unless (eq item +unspecified+) (write-value item) (terpri)))
-                  (finish-output))))
+              (cond
+                ((and (not repl) (definition-form-p node))
+                 ;; Allocate the whole definition group's cells before compiling
+                 ;; any procedure. Keep each initializer a separate top-level
+                 ;; form so it runs once, in order, with its own source location.
+                 (let ((definitions (list node)))
+                   (loop for form = (read-form input) while form do
+                     (unless (definition-form-p form)
+                       (push form pending)
+                       (return))
+                     (push form definitions))
+                   (dolist (form (expand-body (nreverse definitions) *syntax-environment* t))
+                     (setf node form)
+                     (execute-form form))))
+                (t
+                 (let ((value (top-level node)))
+                   (when repl
+                     (dolist (item (if (packet-p value) (packet-values value) (list value)))
+                       (unless (eq item +unspecified+) (write-value item) (terpri)))
+                     (finish-output))))))
           (error (condition)
             (let ((text (princ-to-string condition)))
               (when (and node (not (eql 0 (search name text))))

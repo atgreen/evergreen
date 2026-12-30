@@ -96,6 +96,7 @@ test-egscm: egscm ## Run Scheme reader and standalone application checks
 	python3 tests/languages/scheme-terminal.py
 	python3 tests/languages/scheme-cycles.py
 	python3 tests/languages/scheme-macros.py
+	python3 tests/languages/scheme-forward.py
 	python3 tests/languages/scheme-derived.py
 	python3 tests/languages/scheme-lazy.py
 	python3 tests/languages/scheme-text.py
