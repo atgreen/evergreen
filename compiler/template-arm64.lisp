@@ -471,6 +471,15 @@
     (when site (a64-profile c +profile-invoke+ site))
     (a64-callable-dispatch c (rb-transfer body) cleanup)))
 
+(defun a64-mapped-call (c kind return)
+  ;; X16 holds the helper. ADR X2 is the exact return address.
+  (a64-mov c 0 +a64-exec+)
+  (a64-mov c 1 +a64-fp+)
+  (a64-reference c kind return #x10000002)               ; ADR X2,return
+  (a64 c #xd63f0200)                                     ; BLR X16
+  (mark-label c return)
+  (push (logior #x80000000 (pc c)) (body-code-calls c)))
+
 ;;; The steps in template-risc.lisp. A64 compares set flags for both
 ;;; signed and unsigned branches.
 (setf *risc*
@@ -514,7 +523,9 @@
        :results (list +arm64-results-0+ +arm64-results-1+ +arm64-results-2+)
        :epilogue #'a64-epilogue :invoke #'a64-invoke :combine-values 'a64-combine-values
        :vector-call 'a64-vector-call :structure 'a64-structure :listed-sites t
-       :named-dispatch 'a64-named-dispatch :inline-call 'a64-inline-call))
+       :named-dispatch 'a64-named-dispatch :inline-call 'a64-inline-call
+       :helper 16 :mapped-call #'a64-mapped-call
+       :jump-register (lambda (c reg) (a64 c (logior #xd61f0000 (ash reg 5)))))) ; BR
 
 (defun a64-checked-product (c rhs overflow)
   ;; Exactly one operand carries the fixnum tag factor. The full
@@ -1498,32 +1509,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
          (args (vector +arm64-args-0+ +arm64-args-1+ +arm64-args-2+
                        +arm64-args-3+ +arm64-args-4+ +arm64-args-5+)))
     (labels ((load-home (reg index) (a64-home c t reg index homes))
-             (store-home (index reg) (a64-home c nil reg index homes))
-             (resume (id phase)
-               (push (list id phase (pc c)) (body-code-resumes c)))
-             (poll (disabled id)
-               ;; poll(exec, fp, pc) with the exact return address. The
-               ;; map covers the homes, which are the only roots here.
-               (let ((return (gensym)) (start nil))
-                 (a64-ldr c 16 +a64-exec+ +exec-poll+)
-                 (a64-cbz c 16 disabled)
-                 ;; Assigned T2 publishes register roots only on this slow
-                 ;; edge. The stores use X0 and X17; reload the helper so
-                 ;; its load directly precedes the arguments.
-                 (setf start (pc c))
-                 (when shuffle (funcall shuffle :save-poll id c #'load-home #'store-home))
-                 (unless (= start (pc c)) (a64-ldr c 16 +a64-exec+ +exec-poll+))
-                 (a64-mov c 0 +a64-exec+)
-                 (a64-mov c 1 +a64-fp+)
-                 (a64-reference c 3 return #x10000002)    ; ADR X2,return
-                 (a64 c #xd63f0200)                       ; BLR X16
-                 (mark-label c return)
-                 (push (logior #x80000000 (pc c)) (body-code-calls c))
-                 (a64-cbnz c 0 transfer)
-                 ;; A slow allocation resumes before the bump. All tagged
-                 ;; inputs are still in their collector-updated homes.
-                 (resume id 2)
-                 (when shuffle (funcall shuffle :after-poll id c #'load-home #'store-home)))))
+             (store-home (index reg) (a64-home c nil reg index homes)))
       ;; Prologue: link the frame, then reserve the homes.
       (a64 c #xa9bf7bfd)                                 ; STP X29,X30,[SP,#-16]!
       (a64-mov c +a64-fp+ +a64-sp+)
@@ -1591,7 +1577,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
         (when (and (eq op :osr-header) (third operands))
           (push (cons (first operands) (third operands)) (rb-fast-headers body))
           (a64-branch c :al (third operands)))
-        (resume id 0)
+        (risc-resume c id 0)
         (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
         (case (cond (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
           (:leaf
@@ -1604,44 +1590,10 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
           ((:double-map :double-reduce)
            (assert (not shuffle))
            (a64-double-chunk c operands #'load-home #'store-home (eq op :double-map)))
-          (:inline-keep (assert shuffle))
-          (:inline-guard
-           (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
           (:selected
            ;; The assigned encoder emits the operation and any guards.
            (assert (and (not *profile-t1*) (member op '(:add :sub :rational-product :logand :aref :store :copy :constant :field-inline))))
            (funcall encoder replacement c #'load-home #'store-home))
-          ((:checkpoint :osr-header)
-           ;; A probe can request an in-frame transition at a canonical
-           ;; loop header or just after packet publication. No scratch
-           ;; values or register-only roots may cross this call.
-           (let ((phase (if (eq op :osr-header) :before (first operands)))
-                 (done (gensym)) (return (gensym)))
-             (when (eq op :osr-header)
-               (mark-label c (first operands))
-               (resume id 3))
-             (a64-ldr c 16 +a64-exec+ +exec-checkpoint+)
-             (a64-cbz c 16 done)
-             (a64-mov c 0 +a64-exec+)
-             (a64-mov c 1 +a64-fp+)
-             (a64-reference c (ecase phase (:before 7) (:after-call 8)) return #x10000002) ; ADR X2
-             (a64 c #xd63f0200)                           ; BLR X16
-             (mark-label c return)
-             (push (logior #x80000000 (pc c)) (body-code-calls c))
-             ;; Zero stays, one transfers, anything else is a landing.
-             (a64-cmp-imm c 0 1)
-             (a64-branch c :eq transfer)
-             (a64-branch c :lo done)
-             (a64 c #xd61f0000)                           ; BR X0
-             (mark-label c done)
-             (when (eq op :osr-header)
-               (check-type (second operands) (unsigned-byte 16))
-               (a64-movz c 9 (second operands))           ; MOVZ X9,depth
-               (when (third operands) (mark-label c (third operands))))))
-          (:poll
-           (let ((resume (gensym)))
-             (poll resume id)
-             (mark-label c resume)))
           (:cons
            (destructuring-bind (dst car cdr) operands
              (when (eql id (first *a64-pair*))
@@ -1664,7 +1616,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                  (a64-ldr c 9 +a64-exec+ +exec-cons-end+)
                  (a64-cmp c 0 9)
                  (a64-branch c :ne ready)
-                 (poll exhausted id)
+                 (risc-poll c body exhausted id)
                  ;; Reload the new semispace and all operands after collection.
                  (a64-ldr c 0 +a64-exec+ +exec-cons-next+)
                  (a64-ldr c 9 +a64-exec+ +exec-cons-end+)
@@ -1795,7 +1747,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                               (assert (eq (rest maps) prior-maps))
                               (if (logbitp 31 (first maps)) :poll :call)))
             (error "Wrong safepoint map for ~S at ~D" op id))
-          (when (after-call-p contract point) (resume id 1)))
+          (when (after-call-p contract point) (risc-resume c id 1)))
         (setf (rb-previous-symbol body) (and (eq op :symbol) (first operands)))
         (when shuffle (funcall shuffle :after id c #'load-home #'store-home)))
       (assert (core-leaves-body-p (second (car (last operations)))))

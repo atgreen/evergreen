@@ -503,6 +503,18 @@
     (mark-label c entry)
     (ppc-callable-dispatch c (rb-transfer body) cleanup)))
 
+(defun ppc-mapped-call (c kind return)
+  ;; r12 holds the helper. BCL and MFLR find the exact return address.
+  (ppc-mr c 3 +ppc-exec+)
+  (ppc-mr c 4 +ppc-fp+)
+  (ppc-bcl-next c)
+  (ppc-mflr c 5)
+  (ppc-reference c kind return (ppc-d-form 14 5 5 0))    ; ADDI r5,r5,return
+  (ppc-mtctr c 12)
+  (ppc-bctrl c)
+  (mark-label c return)
+  (push (logior #x80000000 (pc c)) (body-code-calls c)))
+
 ;;; The steps in template-risc.lisp. A compare fixes its signedness, so
 ;;; the steps name the one their branch reads.
 (setf *risc*
@@ -551,7 +563,9 @@
        :results (list +ppc64le-results-0+ +ppc64le-results-1+ +ppc64le-results-2+)
        :epilogue #'ppc-epilogue :invoke #'ppc-invoke :combine-values 'ppc-combine-values
        :vector-call 'ppc-vector-call :structure 'ppc-structure
-       :named-dispatch 'ppc-named-dispatch))
+       :named-dispatch 'ppc-named-dispatch
+       :helper 12 :mapped-call #'ppc-mapped-call
+       :jump-register (lambda (c reg) (ppc-mtctr c reg) (ppc c #x4e800420)))) ; BCTR
 
 ;;; Arrays and structures. r3 carries the object and result, r12 the
 ;;; tagged index and r4 a second value. Payloads start 16 bytes into
@@ -852,35 +866,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                        +ppc64le-args-3+ +ppc64le-args-4+ +ppc64le-args-5+)))
     (assert (< frame 32768))
     (labels ((load-home (reg index) (ppc-home c t reg index homes))
-             (store-home (index reg) (ppc-home c nil reg index homes))
-             (resume (id phase)
-               (push (list id phase (pc c)) (body-code-resumes c)))
-             (poll (disabled id)
-               ;; poll(exec, fp, pc) with the exact return address. The
-               ;; map covers the homes, which are the only roots here.
-               (let ((return (gensym)) (start nil))
-                 (ppc-ld c 12 +ppc-exec+ +exec-poll+)
-                 (ppc-cbz c 12 disabled)
-                 ;; Assigned T2 publishes register roots only on this slow
-                 ;; edge. The stores may use r3 and r15; reload the helper
-                 ;; so its load directly precedes the arguments.
-                 (setf start (pc c))
-                 (when shuffle (funcall shuffle :save-poll id c #'load-home #'store-home))
-                 (unless (= start (pc c)) (ppc-ld c 12 +ppc-exec+ +exec-poll+))
-                 (ppc-mr c 3 +ppc-exec+)
-                 (ppc-mr c 4 +ppc-fp+)
-                 (ppc-bcl-next c)
-                 (ppc-mflr c 5)
-                 (ppc-reference c 3 return (ppc-d-form 14 5 5 0)) ; ADDI r5,r5,return
-                 (ppc-mtctr c 12)
-                 (ppc-bctrl c)
-                 (mark-label c return)
-                 (push (logior #x80000000 (pc c)) (body-code-calls c))
-                 (ppc-cbnz c 3 transfer)
-                 ;; A slow allocation resumes before the bump. All tagged
-                 ;; inputs are still in their collector-updated homes.
-                 (resume id 2)
-                 (when shuffle (funcall shuffle :after-poll id c #'load-home #'store-home)))))
+             (store-home (index reg) (ppc-home c nil reg index homes)))
       ;; Prologue: link the frame, then reserve the homes and link area.
       (ppc-mflr c 0)
       (ppc-std c +ppc-fp+ +ppc-sp+ -16)
@@ -929,7 +915,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
         (when (and (eq op :osr-header) (third operands))
           (push (cons (first operands) (third operands)) (rb-fast-headers body))
           (ppc-branch c :al (third operands)))
-        (resume id 0)
+        (risc-resume c id 0)
         (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
         (case (cond (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
           (:leaf
@@ -938,51 +924,11 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                         (list op bad-number transfer (numeric-error-label c (fourth operands))))
                (funcall shuffle :leaf id c #'load-home #'store-home
                         (list op operands bad-list bad-arity bad-number))))
-          (:inline-keep (assert shuffle))
-          (:inline-guard
-           (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
           (:selected
            ;; Instruction selection proved these operations need no
            ;; guard. The encoder reads and writes the same homes.
            (assert (and (not *profile-t1*) (member op '(:add :sub :logand :aref :copy :constant))))
            (funcall encoder replacement c #'load-home #'store-home))
-          ((:checkpoint :osr-header)
-           ;; A probe can request an in-frame transition at a canonical
-           ;; loop header or just after packet publication. No scratch
-           ;; values or register-only roots may cross this call.
-           (let ((phase (if (eq op :osr-header) :before (first operands)))
-                 (done (gensym)) (return (gensym)))
-             (when (eq op :osr-header)
-               (mark-label c (first operands))
-               (resume id 3))
-             (ppc-ld c 12 +ppc-exec+ +exec-checkpoint+)
-             (ppc-cbz c 12 done)
-             (ppc-mr c 3 +ppc-exec+)
-             (ppc-mr c 4 +ppc-fp+)
-             (ppc-bcl-next c)
-             (ppc-mflr c 5)
-             (ppc-reference c (ecase phase (:before 7) (:after-call 8)) return
-                            (ppc-d-form 14 5 5 0))       ; ADDI r5,r5,return
-             (ppc-mtctr c 12)
-             (ppc-bctrl c)
-             (mark-label c return)
-             (push (logior #x80000000 (pc c)) (body-code-calls c))
-             ;; Zero stays, one transfers, and anything else is the
-             ;; address of an entry stub.
-             (ppc-cmpl-imm c 3 1)
-             (ppc-branch c :eq transfer)
-             (ppc-branch c :lo done)
-             (ppc-mtctr c 3)
-             (ppc c #x4e800420)                          ; BCTR
-             (mark-label c done)
-             (when (eq op :osr-header)
-               (check-type (second operands) (unsigned-byte 15))
-               (ppc-li c 12 (second operands))           ; LI r12,depth
-               (when (third operands) (mark-label c (third operands))))))
-          (:poll
-           (let ((resume (gensym)))
-             (poll resume id)
-             (mark-label c resume)))
           (:cons
            (destructuring-bind (dst car cdr) operands
              ;; Bump a 16-byte cons span. The cursor and limit are aligned.
@@ -991,7 +937,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (ppc-ld c 12 +ppc-exec+ +exec-cons-end+)
                (ppc-cmpd c 3 12)
                (ppc-branch c :ne ready)
-               (poll exhausted id)
+               (risc-poll c body exhausted id)
                ;; Reload the new semispace and all operands after collection.
                (ppc-ld c 3 +ppc-exec+ +exec-cons-next+)
                (ppc-ld c 12 +ppc-exec+ +exec-cons-end+)
@@ -1125,7 +1071,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                               (assert (eq (rest maps) prior-maps))
                               (if (logbitp 31 (first maps)) :poll :call)))
             (error "Wrong safepoint map for ~S at ~D" op id))
-          (when (after-call-p contract point) (resume id 1)))
+          (when (after-call-p contract point) (risc-resume c id 1)))
         (when shuffle (funcall shuffle :after id c #'load-home #'store-home)))
       (assert (core-leaves-body-p (second (car (last operations)))))
       ;; CAR and CDR leave the offending value in the first argument register.

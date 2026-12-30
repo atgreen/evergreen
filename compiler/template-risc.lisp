@@ -106,10 +106,16 @@
 ;;;   INLINE-CALL (body op id slot inputs)  NIL, or emit a fast path
 ;;;                              before the call and return the label
 ;;;                              that follows it
+;;;   HELPER                     the register a helper's address is loaded into
+;;;   MAPPED-CALL (kind return)  call HELPER with the execution, FP and the
+;;;                              return address, which a fixup of KIND
+;;;                              names, and map the return at label RETURN
+;;;   JUMP-REGISTER (reg)
 (defstruct risc-port
   obj idx arg aux tmp exec callable fp sp args link
   load-tagged root-load ld-w profile heat decision results epilogue invoke combine-values
-  vector-call structure listed-sites named-dispatch inline-call
+  vector-call structure listed-sites named-dispatch inline-call helper mapped-call
+  jump-register
   ld st load-constant call-helper sp-adjust home store-indexed lsl-reg and-not low-half
   double-address store-double st-pair zero entry
   cmp-mem cmp-mem-imm branch-nonzero-mem add-if-fixnum add-tag remove-tag add-w-imm
@@ -188,6 +194,8 @@
   (funcall (risc-port-structure *risc*) c descriptor inputs homes failure transfer))
 (defun r-named-dispatch (c slot transfer frame &optional site)
   (funcall (risc-port-named-dispatch *risc*) c slot transfer frame site))
+(defun r-mapped-call (c kind return) (funcall (risc-port-mapped-call *risc*) c kind return))
+(defun r-jump-register (c reg) (funcall (risc-port-jump-register *risc*) c reg))
 (defun r-load-nil (c reg) (funcall (risc-port-load-nil *risc*) c reg))
 (defun r-compare-nil (c reg) (funcall (risc-port-compare-nil *risc*) c reg))
 
@@ -1043,6 +1051,29 @@ rotated run of ones; all-zero and all-one words are not encodable."
                    :load-home (lambda (reg home) (r-home c t reg home homes))
                    :store-home (lambda (home reg) (r-home c nil reg home homes))))
 
+(defun risc-resume (c id phase)
+  (push (list id phase (pc c)) (body-code-resumes c)))
+
+(defun risc-poll (c body disabled id)
+  ;; poll(exec, fp, pc) with the exact return address. The map covers
+  ;; the homes, which are the only roots here.
+  (with-risc-registers
+    (let ((helper (risc-port-helper *risc*)) (shuffle (rb-shuffle body)) (start nil))
+      (r-ld c helper exec +exec-poll+)
+      (r-cbz c helper disabled)
+      ;; Assigned T2 publishes register roots only on this slow edge. Its
+      ;; stores may use the helper register; then reload the helper so
+      ;; its load directly precedes the arguments.
+      (setf start (pc c))
+      (when shuffle (funcall shuffle :save-poll id c (rb-load-home body) (rb-store-home body)))
+      (unless (= start (pc c)) (r-ld c helper exec +exec-poll+))
+      (r-mapped-call c 3 (gensym))
+      (r-cbnz c obj (rb-transfer body))
+      ;; A slow allocation resumes before the bump. All tagged inputs are
+      ;; still in their collector-updated homes.
+      (risc-resume c id 2)
+      (when shuffle (funcall shuffle :after-poll id c (rb-load-home body) (rb-store-home body))))))
+
 (defun risc-listed-site-p (id)
   ;; The port samples layouts and callables at the listed site ID.
   (and (risc-port-listed-sites *risc*) (consp *profile-t1*) (member id *profile-t1*)))
@@ -1466,5 +1497,34 @@ Return NIL for an operation the port emits itself."
                ((:call :invoke)
                 (unless (shuffle :result)
                   (store-home dst (first (risc-port-results *risc*))))))))
+          (:inline-keep (assert shuffle))
+          (:inline-guard (assert (shuffle :inline-guard)))
+          ((:checkpoint :osr-header)
+           ;; A probe can request an in-frame transition at a canonical
+           ;; loop header or just after packet publication. No scratch
+           ;; values or register-only roots may cross this call.
+           (let ((phase (if (eq op :osr-header) :before (first operands)))
+                 (helper (risc-port-helper *risc*)) (done (gensym)))
+             (when (eq op :osr-header)
+               (mark-label c (first operands))
+               (risc-resume c id 3))
+             (r-ld c helper exec +exec-checkpoint+)
+             (r-cbz c helper done)
+             (r-mapped-call c (ecase phase (:before 7) (:after-call 8)) (gensym))
+             ;; Zero stays, one transfers, and anything else is the
+             ;; address of an entry stub.
+             (r-cmpl-imm c obj 1)
+             (r-branch c :eq transfer)
+             (r-branch c :lo done)
+             (r-jump-register c obj)
+             (mark-label c done)
+             (when (eq op :osr-header)
+               (check-type (second operands) (unsigned-byte 15))
+               (r-load-constant c idx (second operands))
+               (when (third operands) (mark-label c (third operands))))))
+          (:poll
+           (let ((resume (gensym)))
+             (risc-poll c body resume id)
+             (mark-label c resume)))
           (t (return-from risc-operation nil)))
         t))))
