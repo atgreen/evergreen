@@ -145,48 +145,65 @@ fn exit_status(window: &Window, boundary: Option<usize>, values: &[usize]) -> Op
     None
 }
 
+/// The machine a compiled unit targets.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Port {
+    X64,
+    S390x,
+    Aarch64,
+    Ppc64le,
+    Wasm64,
+}
+
+/// The host's own port, or the one EGCL_COLD_TARGET names for a saved
+/// cold unit or an EGCL_DUMP_UNIT stream. Both run only the compiler, so
+/// an x86-64 host can build every port's code; tests/golden relies on it.
+fn compiler_port(save: bool) -> Port {
+    let dump = env::var_os("EGCL_DUMP_UNIT").is_some();
+    let named = (save || dump).then(|| env::var("EGCL_COLD_TARGET").ok()).flatten();
+    match named.as_deref() {
+        Some("wasm64") => Port::Wasm64,
+        Some("s390x") => Port::S390x,
+        Some("aarch64") => Port::Aarch64,
+        Some("ppc64le") => Port::Ppc64le,
+        Some("x64") => Port::X64,
+        _ if cfg!(target_arch = "s390x") => Port::S390x,
+        _ if cfg!(target_arch = "aarch64") => Port::Aarch64,
+        _ if cfg!(target_arch = "powerpc64") => Port::Ppc64le,
+        _ => Port::X64,
+    }
+}
+
 fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
     let mut program = Vec::new();
     program.extend_from_slice(COMPILER.as_bytes());
     if tier == "T1-live" {
         program.extend_from_slice(include_bytes!("../../../../compiler/bootstrap/metadata.lisp"));
     }
-    if cfg!(target_arch = "s390x") {
-        // Replaces the x86-64 T1 templates, object target and specializer.
-        program.extend_from_slice(include_bytes!("../../../../compiler/template-s390x.lisp"));
-        program.push(b'\n');
-        program.extend_from_slice(include_bytes!("../../../../compiler/s390x.lisp"));
-        program.push(b'\n');
-        // The world's features follow this, so target code read here
-        // (#+x86-64 and #+big-endian branches) matches the image.
-        program.extend_from_slice(b"(setf egcl.abi::*target-architecture* :s390x)\n");
-    }
-    if cfg!(target_arch = "aarch64") {
-        // Replaces the x86-64 T1 templates and object target.
-        program.extend_from_slice(include_bytes!("../../../../compiler/template-arm64.lisp"));
-        program.push(b'\n');
-        program.extend_from_slice(include_bytes!("../../../../compiler/aarch64.lisp"));
-        program.push(b'\n');
-        // Read the same #+arm64 and #-x86-64 forms as the native rebuild.
-        program.extend_from_slice(b"(setf egcl.abi::*target-architecture* :aarch64)\n");
-    }
-    if cfg!(target_arch = "powerpc64") {
-        // Replaces the x86-64 T1 templates, object target and specializer.
-        program.extend_from_slice(include_bytes!("../../../../compiler/template-ppc64le.lisp"));
-        program.push(b'\n');
-        program.extend_from_slice(include_bytes!("../../../../compiler/ppc64le.lisp"));
-        program.push(b'\n');
-        program.extend_from_slice(b"(setf egcl.abi::*target-architecture* :ppc64le)\n");
-    }
-    if save && env::var("EGCL_COLD_TARGET").as_deref() == Ok("wasm64") {
+    let port = compiler_port(save);
+    match port {
+        // Each replaces the x86-64 T1 templates, object target and
+        // specializer. The world's features follow the target setting, so
+        // target code read here (#+x86-64, #+arm64, #+big-endian) matches
+        // the image.
+        Port::S390x => program.extend_from_slice(concat!(
+            include_str!("../../../../compiler/template-s390x.lisp"), "\n",
+            include_str!("../../../../compiler/s390x.lisp"), "\n",
+            "(setf egcl.abi::*target-architecture* :s390x)\n").as_bytes()),
+        Port::Aarch64 => program.extend_from_slice(concat!(
+            include_str!("../../../../compiler/template-arm64.lisp"), "\n",
+            include_str!("../../../../compiler/aarch64.lisp"), "\n",
+            "(setf egcl.abi::*target-architecture* :aarch64)\n").as_bytes()),
+        Port::Ppc64le => program.extend_from_slice(concat!(
+            include_str!("../../../../compiler/template-ppc64le.lisp"), "\n",
+            include_str!("../../../../compiler/ppc64le.lisp"), "\n",
+            "(setf egcl.abi::*target-architecture* :ppc64le)\n").as_bytes()),
         // Any host builds the unit. The WebAssembly runtime has no SBCL.
-        program.extend_from_slice(include_bytes!("../../../../compiler/wasm.lisp"));
-        program.push(b'\n');
-        program.extend_from_slice(include_bytes!("../../../../compiler/template-wasm64.lisp"));
-        program.push(b'\n');
-        program.extend_from_slice(
-            b"(setf egcl.abi::*target-architecture* :wasm64 egcl.abi::*target-os* :wasm)\n",
-        );
+        Port::Wasm64 => program.extend_from_slice(concat!(
+            include_str!("../../../../compiler/wasm.lisp"), "\n",
+            include_str!("../../../../compiler/template-wasm64.lisp"), "\n",
+            "(setf egcl.abi::*target-architecture* :wasm64 egcl.abi::*target-os* :wasm)\n").as_bytes()),
+        Port::X64 => {}
     }
     if cfg!(windows) || (save && env::var("EGCL_COLD_OS").as_deref() == Ok("windows")) {
         program.extend_from_slice(
@@ -196,60 +213,57 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
     if cfg!(target_os = "android") {
         program.extend_from_slice(b"(setf egcl.abi::*target-os* :android)\n");
     }
+    // The optimizing tiers of each port. WebAssembly has its own T2 build
+    // (runtime/wasm/build.sh), so here it keeps the x86-64 files as before.
+    let assigned: &[u8] = match port {
+        Port::S390x => include_bytes!("../../../../compiler/assigned-s390x.lisp"),
+        Port::Aarch64 => include_bytes!("../../../../compiler/assigned-aarch64.lisp"),
+        Port::Ppc64le => include_bytes!("../../../../compiler/assigned-ppc64le.lisp"),
+        Port::X64 | Port::Wasm64 => include_bytes!("../../../../compiler/assigned-x64.lisp"),
+    };
+    let emitter = match port {
+        Port::S390x => "s390x",
+        Port::Aarch64 => "aarch64",
+        Port::Ppc64le => "ppc64le",
+        Port::X64 | Port::Wasm64 => "x64",
+    };
     if matches!(tier, "T2" | "T2-stack" | "T2-assigned" | "T2-osr") {
         program.extend_from_slice(GRAPH_CHECK.as_bytes());
-        if cfg!(target_arch = "s390x") {
-            program.extend_from_slice(include_bytes!("../../../../compiler/select-s390x.lisp"));
-            program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-selected-stack-s390x)\n");
-        } else if cfg!(target_arch = "aarch64") {
-            program.extend_from_slice(include_bytes!("../../../../compiler/select-aarch64.lisp"));
-            program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-selected-stack-aarch64)\n");
-        } else if cfg!(target_arch = "powerpc64") {
-            program.extend_from_slice(include_bytes!("../../../../compiler/select-ppc64le.lisp"));
-            program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-selected-stack-ppc64le)\n");
+        let selected: Option<&[u8]> = match port {
+            Port::S390x => Some(include_bytes!("../../../../compiler/select-s390x.lisp")),
+            Port::Aarch64 => Some(include_bytes!("../../../../compiler/select-aarch64.lisp")),
+            Port::Ppc64le => Some(include_bytes!("../../../../compiler/select-ppc64le.lisp")),
+            Port::X64 | Port::Wasm64 => None,
+        };
+        if let Some(source) = selected {
+            program.extend_from_slice(source);
+            program.extend_from_slice(
+                format!("\n(setf *graph-emitter* #'emit-selected-stack-{emitter})\n").as_bytes(),
+            );
         }
     }
     if matches!(tier, "T2" | "T2-assigned" | "T2-osr") {
-        if cfg!(target_arch = "s390x") {
-            program.extend_from_slice(include_bytes!("../../../../compiler/assigned-s390x.lisp"));
-            program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-assigned-s390x)\n");
-        } else if cfg!(target_arch = "aarch64") {
-            program.extend_from_slice(include_bytes!("../../../../compiler/assigned-aarch64.lisp"));
-            program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-assigned-aarch64)\n");
-        } else if cfg!(target_arch = "powerpc64") {
-            program.extend_from_slice(include_bytes!("../../../../compiler/assigned-ppc64le.lisp"));
-            program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-assigned-ppc64le)\n");
-        } else {
-            program.extend_from_slice(include_bytes!("../../../../compiler/assigned-x64.lisp"));
-            program.extend_from_slice(b"\n(setf *graph-emitter* #'emit-assigned-x64)\n");
-        }
+        program.extend_from_slice(assigned);
+        program.extend_from_slice(format!("\n(setf *graph-emitter* #'emit-assigned-{emitter})\n").as_bytes());
     }
     if tier == "T2-osr" {
         program.extend_from_slice(include_bytes!("../../../../compiler/osr.lisp"));
-        if cfg!(target_arch = "s390x") {
+        let osr: Option<&[u8]> = match port {
+            Port::S390x => Some(include_bytes!("../../../../compiler/osr-s390x.lisp")),
+            Port::Aarch64 => Some(include_bytes!("../../../../compiler/osr-aarch64.lisp")),
+            Port::Ppc64le => Some(include_bytes!("../../../../compiler/osr-ppc64le.lisp")),
+            Port::X64 | Port::Wasm64 => None,
+        };
+        if let Some(source) = osr {
             program.push(b'\n');
-            program.extend_from_slice(include_bytes!("../../../../compiler/osr-s390x.lisp"));
-        } else if cfg!(target_arch = "aarch64") {
-            program.push(b'\n');
-            program.extend_from_slice(include_bytes!("../../../../compiler/osr-aarch64.lisp"));
-        } else if cfg!(target_arch = "powerpc64") {
-            program.push(b'\n');
-            program.extend_from_slice(include_bytes!("../../../../compiler/osr-ppc64le.lisp"));
+            program.extend_from_slice(source);
         }
     }
     if profile || adaptive(tier) {
         program.extend_from_slice(GRAPH_CHECK.as_bytes());
-        if cfg!(target_arch = "s390x") {
-            program.extend_from_slice(include_bytes!("../../../../compiler/assigned-s390x.lisp"));
-        } else if cfg!(target_arch = "aarch64") {
-            program.extend_from_slice(include_bytes!("../../../../compiler/assigned-aarch64.lisp"));
-        } else if cfg!(target_arch = "powerpc64") {
-            program.extend_from_slice(include_bytes!("../../../../compiler/assigned-ppc64le.lisp"));
-        } else {
-            program.extend_from_slice(include_bytes!("../../../../compiler/assigned-x64.lisp"));
-        }
+        program.extend_from_slice(assigned);
         program.extend_from_slice(include_bytes!("../../../../compiler/inline.lisp"));
-        if cfg!(target_arch = "s390x") {
+        if port == Port::S390x {
             program.push(b'\n');
             program.extend_from_slice(include_bytes!("../../../../compiler/inline-s390x.lisp"));
         }
@@ -359,10 +373,9 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         ),
         ("hash", include_str!("../../../../lisp/hash-tables.lisp")),
     ] {
-        #[cfg(target_arch = "aarch64")]
+        // The AArch64 package library carries its disassembler.
         let package;
-        #[cfg(target_arch = "aarch64")]
-        let source = if name == "package" {
+        let source = if port == Port::Aarch64 && name == "package" {
             package = concat!(include_str!("../../../../lisp/disasm-arm64.lisp"), "\n").to_owned() + source;
             &package
         } else {
@@ -545,6 +558,11 @@ fn cross_compile(
     }
     if let Some(path) = save {
         return save_cold(path, &output.stdout).map(|_| None);
+    }
+    // The golden-object check compares the compiler's stream itself. It
+    // may target another port, so never run it.
+    if let Some(path) = env::var_os("EGCL_DUMP_UNIT") {
+        return fs::write(path, &output.stdout).map(|_| None).map_err(|e| e.to_string());
     }
     run.unwrap_or_else(|| {
         execute(
