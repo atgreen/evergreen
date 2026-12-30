@@ -64,11 +64,12 @@ revision. The test reads the committed file with `git show`. For one mode
 use `python3 tests/languages/r7rs.py --tier auto`. The default runs T1,
 assigned T2 and automatic tiering separately.
 
-The runner selects 273 checks in eight complete groups.
+The runner selects 299 checks in nine complete groups.
 
 | Section | Checks |
 | --- | ---: |
 | 4.1 Primitive expression types | 27 |
+| 4.3 Macros | 26 |
 | 6.3 Booleans | 18 |
 | 6.4 Lists | 65 |
 | 6.5 Symbols | 17 |
@@ -77,11 +78,10 @@ The runner selects 273 checks in eight complete groups.
 | 6.10 Control Features | 34 |
 | 6.11 Exceptions | 30 |
 
-The runner uses Scheme procedures in place of the full suite's imports
-and framework. In 6.10 it wraps the four single-line
-`test-error` operands in zero-argument procedures. This delays execution
+The runner copies each selected section verbatim. It supplies Scheme
+procedures and a small `syntax-rules` definition in place of the full
+suite's imports and framework. The `test-error` macro delays its operand
 until a handler is active. The handler must receive an error object.
-The other test forms are copied verbatim.
 
 The driver compares single-line printed expected and actual values.
 It rejects missing results, extra output, diagnostics and unsuccessful
@@ -94,6 +94,21 @@ checks in 18 groups at this revision. EGS runs the selected sections only.
 Keep the full suite as the destination. It assumes the full numeric
 tower, Unicode and all standard libraries and explicitly omits
 `delete-file`.
+
+## Scheme macros
+
+Run `target/release/egs examples/scheme/escape.scm` after `make egs`.
+The result `(42 100)` shows the early return and the caller's untouched
+`found` variable. The `find-first` macro uses a local continuation with
+the same spelling. During expansion, each introduced name has a fresh
+identity and remembers the definition scope. Syntax supplied by the
+caller keeps its own bindings. The resulting Scheme forms go through
+the same Core compiler as handwritten expressions.
+
+`make test-egs` includes direct pattern tests and standalone checks for
+`define-syntax`, `let-syntax`, `letrec-syntax`, shadowing, local macro scope,
+nested and empty repetitions, dotted tails, escaped ellipses, invalid
+macro calls and REPL recovery.
 
 ## Scheme control flow
 

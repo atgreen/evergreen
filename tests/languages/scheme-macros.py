@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+"""Exercise hygienic expansion at the REPL and in a standalone program."""
+from pathlib import Path
+import subprocess
+
+root = Path(__file__).resolve().parents[2]
+binary = root / "target/release/egs"
+source = """
+(define-syntax twice (syntax-rules () ((_ x) (+ x x))))
+(let ((+ -)) (twice 21))
+(let ((twice (lambda (x) (- x 1)))) (twice 43))
+(define-syntax rows
+  (syntax-rules () ((_ ((a ...) ...)) (list (list a ...) ...))))
+(rows ((1 2) () (3)))
+(define-syntax matches (syntax-rules (ok) ((_ ok) #t) ((_ _) #f)))
+(matches ok)
+(let ((ok 99)) (matches ok))
+(define-syntax swap!
+  (syntax-rules ()
+    ((_ x y) (let ((tmp x)) (set! x y) (set! y tmp)))))
+(let ((tmp 3) (other 4)) (swap! tmp other) (list tmp other))
+(define-syntax sum-with-offset
+  (syntax-rules () ((_ x) (let ((tmp 40)) (+ tmp x)))))
+(collect-garbage)
+(let ((tmp 2) (let 0) (+ -)) (sum-with-offset tmp))
+(twice 1 2)
+(twice 21)
+"""
+for tier in ("t1", "t2", "auto"):
+    p = subprocess.run([binary, "--tier", tier, root / "examples/scheme/escape.scm"],
+                       text=True, capture_output=True, timeout=30)
+    assert (p.returncode, p.stderr, p.stdout) == (0, "", "(42 100)\n"), p
+    p = subprocess.run([binary, "--tier", tier], input=source, text=True,
+                       capture_output=True, timeout=30)
+    assert (p.returncode, p.stdout.splitlines()) == (
+        0, ["42", "42", "((1 2) () (3))", "#t", "#f", "(4 3)", "42", "42"]), p
+    assert p.stderr.count("<stdin>:") == 1 and "no matching syntax-rules" in p.stderr, p
+    print(f"{tier}: hygienic scope, nested ellipses, continuation macro and recovery passed")

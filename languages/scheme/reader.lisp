@@ -8,7 +8,7 @@
 (defparameter +false+ :false)
 (defparameter +true+ :true)
 
-(defstruct source stream name (line 1) (column 1) prompt (prompted 0))
+(defstruct source stream name (line 1) (column 1) pending-sharp prompt (prompted 0))
 (defvar *reading-datum* nil)
 
 (defun prompt-line (input)
@@ -25,11 +25,13 @@
 
 (defun ahead (input)
   (prompt-line input)
-  (peek-char nil (source-stream input) nil nil))
+  (if (source-pending-sharp input) #\# (peek-char nil (source-stream input) nil nil)))
 
 (defun take (input)
   (prompt-line input)
-  (let ((ch (read-char (source-stream input) nil nil)))
+  (let ((ch (if (source-pending-sharp input)
+                (progn (setf (source-pending-sharp input) nil) #\#)
+                (read-char (source-stream input) nil nil))))
     (cond ((eql ch #\Newline)
            (incf (source-line input))
            (setf (source-column input) 1))
@@ -39,11 +41,29 @@
 (defun space-p (ch)
   (member ch '(#\Space #\Tab #\Return #\Newline)))
 
+(defun skip-block (input location)
+  (loop with depth = 1 while (plusp depth)
+        for ch = (take input) do
+          (cond ((null ch) (error "~A: unterminated block comment" location))
+                ((and (char= ch #\#) (eql (ahead input) #\|)) (take input) (incf depth))
+                ((and (char= ch #\|) (eql (ahead input) #\#)) (take input) (decf depth)))))
+
 (defun skip-space (input)
   (loop for ch = (ahead input) do
     (cond ((space-p ch) (take input))
           ((eql ch #\;)
            (loop for c = (take input) until (or (null c) (eql c #\Newline))))
+          ((and (eql ch #\#) (not (source-pending-sharp input)))
+           (let ((location (source-location input)))
+             (take input)
+             (case (ahead input)
+               (#\| (take input) (skip-block input location))
+               (#\; (take input)
+                    (unless (read-form input) (error "~A: expected a commented datum" location)))
+               (otherwise
+                (decf (source-column input))
+                (setf (source-pending-sharp input) t)
+                (return ch)))))
           (t (return ch)))))
 
 (defun delimited-text (input end location)

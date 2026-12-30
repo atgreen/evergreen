@@ -82,6 +82,8 @@
       (sequence-procedures #'bind)
       (bind "procedure?" (lambda (x) (boolean-value (functionp x))))
       (bind "negative?" (lambda (x) (boolean-value (minusp x))))
+      (bind "odd?" (lambda (x) (boolean-value (oddp x))))
+      (bind "even?" (lambda (x) (boolean-value (evenp x))))
       (bind "not" (lambda (x) (boolean-value (eq x +false+))))
       (bind "boolean?" (lambda (x) (boolean-value (boolean-p x))))
       (bind "boolean=?" (equality-predicate #'boolean-p #'eq))
@@ -182,7 +184,7 @@
           (dolist (library (cdr (proper-items node)))
             (import-library library))
           +unspecified+)
-        (execute-form node))))
+        (execute-form (expand-program-form node)))))
 
 (defun banner ()
   (format t "Evergreen Scheme ~A (~A, ~A)~%"
@@ -231,6 +233,7 @@
   (let ((evergreen.core:*tier* :auto)
         (egcl.xc::*sample-helper-operands* (eql step 2))
         (args (cdr (egcl-ext:raw-command-line-arguments)))
+        (*syntax-environment* (scope nil))
         (file nil) (noinform nil) (*globals* (initial-globals)))
     (loop while args for arg = (pop args) do
       (cond ((equal arg "--noinform") (setf noinform t))

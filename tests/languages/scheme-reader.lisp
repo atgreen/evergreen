@@ -29,7 +29,11 @@
   (assert (= (syntax-value (car pair)) 1))
   (assert (= (syntax-value (cdr pair)) 2)))
 
-(dolist (bad '("(" ")" "'" "(. x)" "(a . b c)" "(a .)" "#.oops" "#u8(-1)" "#u8(256)" "#u8(a)" "#(a . b)" "#(" "\"abc" "|abc"))
+(let ((items (syntax-value (first (check-source "(#| a #| b |# c |# #t #; (discard x) 3 #||#)")))))
+  (assert (equal (mapcar #'syntax-value items) (list +true+ 3)))
+  (assert (equal (syntax-location (first items)) "test.scm:1:20")))
+
+(dolist (bad '("(" ")" "'" "(. x)" "(a . b c)" "(a .)" "#.oops" "#|unfinished" "#;" "#u8(-1)" "#u8(256)" "#u8(a)" "#(a . b)" "#(" "\"abc" "|abc"))
   (let ((message (handler-case (progn (check-source bad) nil)
                    (error (condition) (princ-to-string condition)))))
     (assert (and message (search "test.scm:1:" message)))))

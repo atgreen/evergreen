@@ -3,7 +3,6 @@
 """Run complete, independently runnable sections of Chibi's R7RS-small suite."""
 import argparse
 import os
-import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -14,6 +13,7 @@ FILE = "tests/r7rs-tests.scm"
 # Never infer success from the number of checks that happened to run.
 SECTIONS = {
     "4.1 Primitive expression types": 27,
+    "4.3 Macros": 26,
     "6.3 Booleans": 18,
     "6.4 Lists": 65,
     "6.5 Symbols": 17,
@@ -27,6 +27,9 @@ ADAPTER = """(import (scheme base) (scheme write))
 (define (test expected actual)
   (write expected) (newline)
   (write actual) (newline))
+(define-syntax test-error
+  (syntax-rules ()
+    ((_ expr) (expect-error (lambda () expr)))))
 (define (expect-error thunk)
   (test #t (call/cc (lambda (exit)
     (with-exception-handler (lambda (e) (exit (error-object? e)))
@@ -38,15 +41,7 @@ ADAPTER = """(import (scheme base) (scheme write))
 def section(source, name):
     start = source.index(f'(test-begin "{name}")')
     end = source.index("\n(test-end)", start) + len("\n(test-end)")
-    body = source[start:end]
-    if name == "6.10 Control Features":
-        # Chibi's test-error is syntax. Delay each single-line operand
-        # until our Scheme exception handler has been installed.
-        body, wrapped = re.subn(r"^\(test-error (\(apply .*\))\)",
-                                r"(expect-error (lambda () \1))", body, flags=re.M)
-        if wrapped != 4:
-            raise ValueError("unexpected control error checks")
-    return body + "\n"
+    return source[start:end] + "\n"
 
 
 def check(binary, tier, path, name, count):

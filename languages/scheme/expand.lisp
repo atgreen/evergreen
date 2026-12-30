@@ -1,0 +1,147 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package :evergreen.scheme)
+
+(defun scope (env)
+  (cons (make-hash-table :test 'eq) env))
+
+(defun bind-variable (node env)
+  (let* ((name (variable-name node))
+         (local (make-symbol (symbol-name name))))
+    (when (gethash name (car env)) (fail node "duplicate binding ~A" name))
+    (setf (gethash name (car env)) local)
+    (at node local)))
+
+(defun bind-parameters (params env)
+  (cond ((null params) nil)
+        ((syntax-p params) (bind-variable params env))
+        ((consp params)
+         (cons (bind-variable (car params) env) (bind-parameters (cdr params) env)))
+        (t (error "malformed parameter list"))))
+
+(defun expand-outer (node env)
+  ;; Only expand the outermost use. The result may introduce bindings
+  ;; that the expander must see before descending into its operands.
+  (loop repeat 1000 for value = (syntax-value node)
+        for head = (and (consp value) (syntax-value (car value)))
+        for op = (and (name-p head) (resolved head env))
+        unless (transformer-p op) return (values node op)
+        do (setf node (transform op node env))
+        finally (fail node "macro expansion limit reached")))
+
+(defun expand-definition (node env)
+  (let* ((form (proper-items node)) (header (second form))
+         (signature (syntax-value header))
+         (name (definition-name header))
+         (binding (at header (resolved name env))))
+    (if (consp signature)
+        (let* ((inner (scope env)) (params (bind-parameters (cdr signature) inner)))
+          (at node (list* (at node (identifier "define")) (at header (cons binding params))
+                          (expand-body (cddr form) (scope inner)))))
+        (at node (list* (at node (identifier "define")) binding
+                        (expand-forms (cddr form) env))))))
+
+(defun expand-body (forms env &optional top)
+  ;; Discover definitions first, including ones produced by macros.
+  ;; A transformer keeps the frame itself so a later lexical definition
+  ;; in this body is visible to earlier procedure bodies.
+  (let ((pending (copy-list forms)) (work nil))
+    (loop while pending do
+      (multiple-value-bind (node op) (expand-outer (pop pending) env)
+        (cond
+          ((eq op (identifier "begin"))
+           (setf pending (append (cdr (proper-items node)) pending)))
+          ((eq op (identifier "define-syntax"))
+           (let ((items (proper-items node)))
+             (unless (= 3 (length items)) (fail node "expected macro name and transformer"))
+             (setf (gethash (variable-name (second items)) (car env))
+                   (parse-transformer (third items) env))))
+          ((eq op (identifier "define"))
+           (let* ((form (proper-items node)) (header (second form)))
+             (unless (cddr form) (fail node "missing definition"))
+             (if top
+                 (let ((name (definition-name header)))
+                   (setf (gethash name (car env)) name)
+                   (unless (gethash name *globals*)
+                     (setf (gethash name *globals*) (list +unspecified+))))
+                 (bind-variable (if (consp (syntax-value header))
+                                    (car (syntax-value header)) header) env))
+             (push (cons :definition node) work)))
+          (t (push (cons :expression node) work)))))
+    (loop for (kind . node) in (nreverse work)
+          collect (if (eq kind :definition) (expand-definition node env)
+                      (expand-form node env)))))
+
+(defun expand-forms (forms env)
+  (loop for node in forms collect (expand-form node env)))
+
+(defun expand-local-syntax (node args env recursive)
+  (unless (cdr args) (fail node "missing syntax body"))
+  (let ((inner (scope env)))
+    (dolist (binding (proper-items (car args)))
+      (let ((pair (proper-items binding)))
+        (unless (= 2 (length pair)) (fail binding "invalid syntax binding"))
+        (setf (gethash (variable-name (car pair)) (car inner))
+              (parse-transformer (second pair) (if recursive inner env)))))
+    (at node (list* (at node (identifier "let")) (at node nil)
+                    (expand-body (cdr args) (scope inner))))))
+
+(defun expand-let (node op args env)
+  (unless (cdr args) (fail node "missing binding body"))
+  (let ((pairs (proper-items (car args))) (inner (scope env)))
+    (when (and (eq op (identifier "let*")) (cdr pairs))
+      (return-from expand-let
+        (expand-let node (identifier "let")
+                    (list (at node (list (car pairs)))
+                          (at node (list* (car (syntax-value node)) (at node (cdr pairs))
+                                          (cdr args)))) env)))
+    (let* ((scope (if (member op (list (identifier "letrec") (identifier "letrec*")))
+                      inner env))
+           (names (loop for pair in pairs
+                        do (unless (= 2 (length (proper-items pair)))
+                             (fail pair "expected a name and initializer"))
+                        collect (bind-variable (car (syntax-value pair)) inner)))
+           (new (loop for name in names for pair in pairs
+                      collect (at pair (list name (expand-form (second (syntax-value pair)) scope))))))
+      (at node (list* (at node op) (at (first args) new)
+                      (expand-body (rest args) (scope inner)))))))
+
+(defun expand-clauses (clauses env)
+  (loop for clause in clauses
+        collect (at clause (expand-forms (proper-items clause) env))))
+
+(defun expand-form (form env)
+  (multiple-value-bind (node op) (expand-outer form env)
+    (let* ((value (syntax-value node)) (args (and (consp value) (cdr (proper-items node)))))
+      (cond
+        ((name-p value)
+         (let ((name (resolved value env)))
+           (when (transformer-p name) (fail node "macro used as a value"))
+           (at node name)))
+        ((atom value) node)
+        ((eq op (identifier "quote")) (at node (cons (at node op) args)))
+        ((eq op (identifier "lambda"))
+         (unless args (fail node "missing lambda parameters"))
+         (let* ((inner (scope env)) (spec (car args)) (params (syntax-value spec))
+                (names (if (name-p params) (bind-variable spec inner)
+                           (at spec (bind-parameters params inner)))))
+           (at node (list* (at node op) names (expand-body (cdr args) (scope inner))))))
+        ((member op (list (identifier "let") (identifier "let*")
+                          (identifier "letrec") (identifier "letrec*")))
+         (expand-let node op args env))
+        ((or (eq op (identifier "let-syntax")) (eq op (identifier "letrec-syntax")))
+         (expand-local-syntax node args env (eq op (identifier "letrec-syntax"))))
+        ((eq op (identifier "cond")) (at node (cons (at node op) (expand-clauses args env))))
+        ((eq op (identifier "guard"))
+         (unless (and args (proper-items (first args))) (fail node "missing guard spec"))
+         (let* ((spec (syntax-value (first args))) (inner (scope env))
+                (name (bind-variable (first spec) inner)))
+           (at node (list* (at node op)
+                           (at (first args) (cons name (expand-clauses (cdr spec) inner)))
+                           (expand-body (cdr args) (scope env))))))
+        (t (at node (expand-forms value env)))))))
+
+(defun expand-program-form (node)
+  (let ((body (expand-body (list node) *syntax-environment* t)))
+    (if (and body (not (cdr body))) (first body)
+        (at node (cons (at node (identifier "begin")) body)))))
