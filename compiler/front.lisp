@@ -489,30 +489,42 @@ slots. Assign each ID before following any edge, including backedges."
 ;;; :PROCESS-ENV modes. ENV-OPS (LOWERING-OPERATORS) take the modes
 ;;; below these by position, and *PRIMITIVE-OPERATIONS* names the others.
 (defparameter *process-env-modes*
-  '((:stage-worker . 31) (:worker-result . 32) (:thread . 33) (:request-gc . 41)))
+  `((:stage-worker . ,egcl.abi::+env-stage-worker+)
+    (:worker-result . ,egcl.abi::+env-worker-result+)
+    (:thread . ,egcl.abi::+env-thread+)
+    (:request-gc . ,egcl.abi::+env-request-gc+)))
 
 (defun process-env-mode (name)
   (or (cdr (assoc name *process-env-modes*)) (error "Unknown process environment mode ~S" name)))
 
-;;; %THREAD-OP operations that yield, sleep, wait or request a thread
-;;; snapshot. A mapped poll follows each.
-(defparameter *polling-thread-operations* '(6 17 25 40))
+(defun operation-arguments (args contracts)
+  ;; Resolve private keywords before evaluating inputs. Preserve runtime
+  ;; dispatch for computed selectors and existing numeric callers.
+  (let* ((selector (first args))
+         (row (if (keywordp selector) (assoc selector contracts)
+                  (find selector contracts :key #'second :test #'eql))))
+    (when (keywordp selector)
+      (unless row (error "Unknown runtime operation ~S" selector))
+      (unless (member (length (rest args)) (third row))
+        (error "~S takes ~{~D~^ or ~} arguments" selector (third row)))
+      (setf args (cons (second row) (rest args))))
+    (values args (member :after (nthcdr 5 row)))))
 
 ;;; EGCL-PRIM operators that lower to one runtime Core operation with
 ;;; their arguments as inputs: (NAME OP MODE ARITIES). ARITIES lists the
 ;;; accepted argument counts, or NIL for any.
 (defparameter *primitive-operations*
-  '(("FLOAT-CONTROL" :process-env 34 nil)
-    ("FOREIGN-OPERATION" :process-env 35 nil)
-    ("SOCKET-OPERATION" :process-env 36 nil)
-    ("CLOCK" :process-env 37 nil)
-    ("INFLATE" :process-env 38 nil)
-    ("CRYPTO-BLOCK" :process-env 39 nil)
-    ("CLOSURE-CAPTURE" :process-env 40 nil)
-    ("WEAK-REFERENCE" :process-env 42 nil)
-    ("ATOMIC-OPERATION" :process-env 43 nil)
-    ("COPY-INSTANCE" :process-env 44 nil)
-    ("TRY-FLOAT-SQRT" :process-env 45 (1))
+  `(("FLOAT-CONTROL" :process-env ,egcl.abi::+env-float-control+ nil)
+    ("FOREIGN-OPERATION" :process-env ,egcl.abi::+env-foreign-operation+ nil)
+    ("SOCKET-OPERATION" :process-env ,egcl.abi::+env-socket-operation+ nil)
+    ("CLOCK" :process-env ,egcl.abi::+env-clock+ nil)
+    ("INFLATE" :process-env ,egcl.abi::+env-inflate+ nil)
+    ("CRYPTO-BLOCK" :process-env ,egcl.abi::+env-crypto-block+ nil)
+    ("CLOSURE-CAPTURE" :process-env ,egcl.abi::+env-closure-capture+ nil)
+    ("WEAK-REFERENCE" :process-env ,egcl.abi::+env-weak-reference+ nil)
+    ("ATOMIC-OPERATION" :process-env ,egcl.abi::+env-atomic-operation+ nil)
+    ("COPY-INSTANCE" :process-env ,egcl.abi::+env-copy-instance+ nil)
+    ("TRY-FLOAT-SQRT" :process-env ,egcl.abi::+env-try-float-sqrt+ (1))
     ("INSTALL-CODE" :install-code 0 (2 4))
     ("ADLER32-BLOCK" :install-code 1 (4))
     ("COPY-OCTETS" :install-code 2 (5))
@@ -537,7 +549,10 @@ slots. Assign each ID before following any edge, including backedges."
       (destructuring-bind (name op mode arities) entry
         (when (and arities (not (member (length (cdr form)) arities)))
           (error "~S takes ~{~D~^ or ~} arguments" name arities))
-        (values op mode)))))
+        (values op mode
+                (if (and (eq op :process-env) (eql mode egcl.abi::+env-atomic-operation+))
+                    (operation-arguments (cdr form) egcl.abi::*atomic-operations*)
+                    (cdr form)))))))
 
 ;; The private library packages and standard CL operator identities
 ;; are fixed for a file. Never cache user bindings or macro expansions.
@@ -2881,8 +2896,8 @@ and TRUTH an operation that loads T into a home."
                ((eq (car x) pinned-index)
                 (unless (= (length x) 2) (error "PINNED-SYMBOL-INDEX needs a symbol"))
                 (new :symbol-cell 8 (expr (second x) vars)))
-               ((multiple-value-bind (op mode) (decode-primitive x primitive-ops)
-                  (when op (apply #'new op mode (inputs (cdr x) vars)))))
+               ((multiple-value-bind (op mode arguments) (decode-primitive x primitive-ops)
+                  (when op (apply #'new op mode (inputs arguments vars)))))
                ((and request-gc (eq (car x) request-gc))
                 (new :process-env (process-env-mode :request-gc) (expr (second x) vars))
                 (emit :poll)
@@ -2903,9 +2918,12 @@ and TRUTH an operation that loads T into a home."
                   (emit :poll)
                   (apply #'new :vector-call :base-string args)))
                ((member (car x) thread-ops)
-                (let ((result (apply #'new :process-env (process-env-mode :thread) (inputs (cdr x) vars))))
-                  (when (member (second x) *polling-thread-operations*) (emit :poll))
-                  result))
+                (multiple-value-bind (arguments poll)
+                    (operation-arguments (cdr x) egcl.abi::*thread-operations*)
+                  (let ((result (apply #'new :process-env (process-env-mode :thread)
+                                       (inputs arguments vars))))
+                    (when poll (emit :poll))
+                    result)))
                ((and (eq (car x) run-worker) (null (cddr x)) (world-condition-package (session-world s)))
                 ;; The worker has its own dynamic environment, so an
                 ;; unhandled error there cannot reach the caller's handlers

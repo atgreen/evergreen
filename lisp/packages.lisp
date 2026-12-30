@@ -26,7 +26,7 @@
 
 ;;; The runtime produces fixnums only. Keep names and formatting in Lisp.
 (defun %memory-snapshot (&key histogram)
-  (let ((v (%thread-op 42 histogram)))
+  (let ((v (%thread-op :memory histogram)))
     (loop for key in '(:allocated-bytes :arena-committed-bytes :arena-reserved-bytes
                        :live-at-last-major-bytes :collections :major-collections :gc-pause-us
                        :native-code-bytes :jit-metadata-bytes :code-bodies
@@ -53,8 +53,8 @@
     (error 'type-error :datum limit :expected-type '(integer 1 250000)))
   (if fromp
       (concatenate 'string (symbol-name from) " "
-                   (%thread-op 44 object limit (symbol-value from)))
-      (%thread-op 44 object limit)))
+                   (%thread-op :retention object limit (symbol-value from)))
+      (%thread-op :retention object limit)))
 
 (defun %diagnostic-report (&optional condition (restarts (when condition (compute-restarts condition))))
   ;; Only the caller's explicit Lisp request can consult restart tests.
@@ -69,10 +69,10 @@
   ;; run other fibers and cooperate with a pending collection.
   (unwind-protect
        (progn
-         (%thread-op 40)
-         (loop for text = (if json (%thread-op 43 kind names) (%thread-op 41))
+         (%thread-op :start-dump)
+         (loop for text = (if json (%thread-op :read-json kind names) (%thread-op :read-dump))
                when text return text do (sleep 0.001)))
-    (%thread-op 45)))
+    (%thread-op :cancel-dump)))
 
 (defun %dump-threads (&optional (stream *error-output*))
   (let ((text (%diagnostic-snapshot nil nil nil)))
@@ -87,33 +87,33 @@
 (defun %thread-handle (key)
   ;; Installation returns the winner if another execution looked up
   ;; this thread while the descriptor was being allocated.
-  (or (%thread-op 23 key) (%thread-op 23 key (%new-thread key))))
+  (or (%thread-op :handle key) (%thread-op :handle key (%new-thread key))))
 
 (defun %registered-key (thread)
   (when (%thread-p thread)
     (let ((key (%thread-key thread)))
-      (when (eq thread (%thread-op 23 key)) key))))
+      (when (eq thread (%thread-op :handle key)) key))))
 
-(defun %current-thread () (%thread-handle (%thread-op 0)))
-(defun %live-team-p () (%thread-op 24))
+(defun %current-thread () (%thread-handle (%thread-op :current)))
+(defun %live-team-p () (%thread-op :busy))
 ;;; The initial thread is named as on SBCL. Other threads keep the name
 ;;; they were made with, which may be NIL.
 (defun %thread-name (thread)
   (let ((key (%registered-key thread)))
-    (if (eql key 0) "main thread" (%thread-op 3 key))))
-(defun %thread-alive-p (thread) (eq (%thread-op 2 (%registered-key thread)) 0))
-(defun %thread-yield () (%thread-op 6))
+    (if (eql key 0) "main thread" (%thread-op :name key))))
+(defun %thread-alive-p (thread) (eq (%thread-op :status (%registered-key thread)) 0))
+(defun %thread-yield () (%thread-op :yield))
 
 (defun %sleep (seconds)
   (%require (and (realp seconds) (>= seconds 0)))
   ;; Park in the runtime, not in a helper that holds the heap lock, so
   ;; other threads run and collect meanwhile. Waking early, for an
   ;; interrupt, resumes the wait.
-  (let ((total (ceiling (* seconds 1000000))) (start (%thread-op 7)))
+  (let ((total (ceiling (* seconds 1000000))) (start (%thread-op :micros)))
     (loop
-      (let ((left (- total (- (%thread-op 7) start))))
+      (let ((left (- total (- (%thread-op :micros) start))))
         (when (<= left 0) (return))
-        (%thread-op 17 (min left 60000000)))))
+        (%thread-op :sleep (min left 60000000)))))
   nil)
 
 ;;; Run FUNCTION in THREAD at its next safepoint, nested below whatever it
@@ -137,16 +137,16 @@
          (limit (min count most-positive-fixnum))
          ;; A thread interrupt or FFI callback cannot wait for another
          ;; interrupt on this execution. Its caller is already suspended.
-         (nested (%thread-op 38 key))
-         (snapshot (and nested (%thread-op 37 limit)))
+         (nested (%thread-op :nested key))
+         (snapshot (and nested (%thread-op :bindings limit)))
          (done nested) (start (%timeout-start timeout)))
     ;; Avoid capturing an unrelated stack if the request is still queued
     ;; when the debugger stops waiting for a foreign call to return.
     (unless nested
-      (when (eql (%thread-op 32 key
+      (when (eql (%thread-op :interrupt key
                              (lambda ()
                                (unless done
-                                 (if bindings (setf snapshot (%thread-op 37 limit)) (%thread-op 33))
+                                 (if bindings (setf snapshot (%thread-op :bindings limit)) (%thread-op :record-frames))
                                  (setf done t)))) 0)
         (error "Thread ~A has finished" (%thread-name thread))))
     (loop until (or done (not (%thread-alive-p thread))) do
@@ -156,21 +156,21 @@
       (%thread-yield))
     (format stream "Thread ~A~%" (or (%thread-name thread) "<unnamed>"))
     (let ((frames (if (or nested bindings) (and snapshot (svref snapshot 0))
-                      (and done (%thread-op 22 key limit)))))
+                      (and done (%thread-op :backtrace key limit)))))
       (when frames (write-string frames stream)))
     (if bindings snapshot (values))))
 
 (defun %interrupt-thread (thread function)
-  (when (eql (%thread-op 32 (%registered-key thread) (lambda () (funcall function))) 0)
+  (when (eql (%thread-op :interrupt (%registered-key thread) (lambda () (funcall function))) 0)
     (error "Thread ~A has finished" (%thread-name thread)))
   thread)
 ;;; Read the team's event count before testing a wait condition, then
 ;;; park only if no release, notification or exit happened since.
-(defun %thread-events () (%thread-op 26))
-(defun %thread-wait (seen) (%thread-op 25 seen))
+(defun %thread-events () (%thread-op :events))
+(defun %thread-wait (seen) (%thread-op :wait seen))
 (defun %all-threads ()
   (let ((threads (list (%thread-handle 0))) (id 0))
-    (loop while (setq id (%thread-op 4 id)) do
+    (loop while (setq id (%thread-op :next id)) do
       (let ((handle (%thread-handle id))) (when handle (push handle threads))))
     (nreverse threads)))
 
@@ -182,17 +182,17 @@
       (error 'type-error :datum function :expected-type '(or function symbol)))
     ;; Only a normal return builds a result packet. Even NIL and the
     ;; catch tag itself are legitimate primary values.
-    (let ((id (%thread-op 1 (lambda () (catch :egcl-thread-unhandled (list (funcall thunk)))) name)))
+    (let ((id (%thread-op :spawn (lambda () (catch :egcl-thread-unhandled (list (funcall thunk)))) name)))
       (unless id (error "Could not start native thread"))
       (%thread-handle id))))
 
 (defun %timeout-start (timeout)
   (unless (or (null timeout) (and (realp timeout) (not (minusp timeout))))
     (error 'type-error :datum timeout :expected-type '(or null (real 0))))
-  (%thread-op 7))
+  (%thread-op :micros))
 
 (defun %expired (start timeout)
-  (and timeout (>= (/ (- (%thread-op 7) start) 1000000) timeout)))
+  (and timeout (>= (/ (- (%thread-op :micros) start) 1000000) timeout)))
 
 (defun %join-thread (thread &key (default nil defaultp) timeout)
   ;; As on SBCL, DEFAULT is returned instead of signalling when THREAD
@@ -206,18 +206,18 @@
   (let ((start (%timeout-start timeout)))
     (loop
       (let* ((seen (%thread-events))
-             (status (%thread-op 2 thread)))
+             (status (%thread-op :status thread)))
         (cond ((null status) (error "Unknown or already joined thread"))
               ((or (eq status 1) (eq status 2))
                ;; Both threads and fibers return a cons on normal exit.
                ;; Consume the native record exactly once, even on failure.
-               (let ((packet (%thread-op 5 thread)))
+               (let ((packet (%thread-op :take-result thread)))
                  (cond ((and (eq status 1) (consp packet)) (return (values packet t)))
                        (defaultp (return (values default nil)))
                        (t (error "Native thread failed")))))
               ((%expired start timeout)
                (return (values nil nil)))
-              (t (%thread-op 25 seen thread timeout start)))))))
+              (t (%thread-op :wait seen thread timeout start)))))))
 
 ;;; Keep durable metadata on the Lisp heap. Ownership and wait queues
 ;;; live only for this execution, so restored locks start unlocked.
@@ -257,7 +257,7 @@
     (error 'type-error :datum cv :expected-type 'egcl-thread:condition-variable)))
 
 ;;; The current execution's mutex owner token. No team lock.
-(defun %mutex-token () (%thread-op 27))
+(defun %mutex-token () (%thread-op :mutex-token))
 
 (defun %grab-mutex (mutex &key (waitp t) timeout)
   (%check-mutex mutex)
@@ -268,13 +268,13 @@
            (setf (%mutex-depth mutex) (+ (%mutex-depth mutex) 1))
            t)
           ;; Uncontended: one compare-and-swap.
-          ((null (egcl-prim:atomic-operation 0 word 0 nil me))
+          ((null (egcl-prim:atomic-operation :car word 0 nil me))
            (setf (%mutex-depth mutex) 1)
            t)
           ;; Held by a thread of an earlier run, saved in an image.
           ((let ((owner (car word)))
              (and (%abandoned-p owner me)
-                  (eq owner (egcl-prim:atomic-operation 0 word 0 owner me))))
+                  (eq owner (egcl-prim:atomic-operation :car word 0 owner me))))
            (setf (%mutex-depth mutex) 1)
            t)
           ((not waitp) nil)
@@ -287,7 +287,7 @@
 (defun %adjust-waiters (word delta)
   (loop
     (let ((n (cdr word)))
-      (when (eq n (egcl-prim:atomic-operation 1 word 0 n (+ n delta)))
+      (when (eq n (egcl-prim:atomic-operation :cdr word 0 n (+ n delta)))
         (return)))))
 
 ;;; Count in as a waiter before each attempt, so a release that misses
@@ -296,25 +296,25 @@
 (defun %grab-contended (mutex word me start timeout)
   ;; A native thread can spin briefly. A fiber may be keeping the
   ;; lock owner off the very same carrier.
-  (dotimes (i (if (%thread-op 14) 0 50))
-    (when (null (egcl-prim:atomic-operation 0 word 0 nil me))
+  (dotimes (i (if (%thread-op :current-fiber) 0 50))
+    (when (null (egcl-prim:atomic-operation :car word 0 nil me))
       (setf (%mutex-depth mutex) 1)
       (return-from %grab-contended t)))
   (%adjust-waiters word 1)
   (unwind-protect
        (loop
-         (when (null (egcl-prim:atomic-operation 0 word 0 nil me))
+         (when (null (egcl-prim:atomic-operation :car word 0 nil me))
            (setf (%mutex-depth mutex) 1)
            (return t))
          (when (%expired start timeout) (return nil))
-         (%thread-op 25 word timeout start))
+         (%thread-op :wait word timeout start))
     (%adjust-waiters word -1)
     ;; An interrupt can unwind the selected waiter before it retries.
-    (when (and (null (car word)) (> (cdr word) 0)) (%thread-op 28 word))))
+    (when (and (null (car word)) (> (cdr word) 0)) (%thread-op :wake-lock word))))
 
 (defun %unlock-word (word me)
-  (egcl-prim:atomic-operation 0 word 0 me nil)
-  (when (> (cdr word) 0) (%thread-op 28 word)))
+  (egcl-prim:atomic-operation :car word 0 me nil)
+  (when (> (cdr word) 0) (%thread-op :wake-lock word)))
 
 (defun %release-mutex (mutex &key (if-not-owner :error))
   (%check-mutex mutex)
@@ -339,16 +339,16 @@
     (let ((start (%timeout-start timeout)) (depth (%mutex-depth mutex)))
       ;; Queue first, then release the whole depth, so a notification
       ;; after the release cannot be missed.
-      (%thread-op 29 cv)
+      (%thread-op :enqueue-waiter cv)
       (setf (%mutex-depth mutex) 0)
       (%unlock-word word me)
       (unwind-protect
            (loop
              (let* ((seen (%thread-events))
-                    (status (%thread-op 11 (%expired start timeout))))
+                    (status (%thread-op :wait-status (%expired start timeout))))
                (when status (return (eq status 1)))
-               (%thread-op 25 seen nil timeout start)))
-        (%thread-op 11 t)
+               (%thread-op :wait seen nil timeout start)))
+        (%thread-op :wait-status t)
         (%grab-mutex mutex)
         (setf (%mutex-depth mutex) depth)))))
 
@@ -356,11 +356,11 @@
   (%check-cv cv)
   (unless (and (integerp count) (not (minusp count)))
     (error 'type-error :datum count :expected-type '(integer 0)))
-  (%thread-op 12 cv (min count most-positive-fixnum)))
+  (%thread-op :notify cv (min count most-positive-fixnum)))
 
 (defun %condition-broadcast (cv)
   (%check-cv cv)
-  (%thread-op 12 cv nil))
+  (%thread-op :notify cv nil))
 
 (defun %getenv (name) (%env-read name))
 
@@ -483,11 +483,11 @@
 (defun %call-with-registry-lock (fn)
   ;; A recursive runtime lock keyed by the shared registry's identity.
   (loop
-    (let ((seen (%thread-op 26)))
-      (when (%thread-op 8 *registry* t) (return))
-      (%thread-op 25 seen)))
+    (let ((seen (%thread-op :events)))
+      (when (%thread-op :try-lock *registry* t) (return))
+      (%thread-op :wait seen)))
   (unwind-protect (funcall fn)
-    (%thread-op 9 *registry*)))
+    (%thread-op :unlock *registry*)))
 
 ;;; Changes to the package graph lock the registry while other threads
 ;;; run, like SBCL's package graph lock. Package tables are synchronized,
@@ -495,7 +495,7 @@
 (defun %package-entries (pkg)
   (let ((entries (%package-index pkg)))
     (cond ((hash-table-p entries) entries)
-          ((%thread-op 24)
+          ((%thread-op :busy)
            ;; Two threads must not each build and publish a table.
            (%build-package-entries-locked pkg))
           (t (%build-package-entries pkg)))))
@@ -520,7 +520,7 @@
   ;; Keep the original entries independently of name-index materialization.
   ;; Imported symbols have only one home, even if several packages list them.
   (let ((rows (%registry-home-index registry)))
-    (if (or (hash-table-p rows) (not (%thread-op 24)))
+    (if (or (hash-table-p rows) (not (%thread-op :busy)))
         (%build-registry-homes registry)
         (%build-registry-homes-locked registry))))
 
@@ -692,7 +692,7 @@
   (%new-symbol (%copy-name name) nil))
 
 (defun %intern (name &optional (designator *package*))
-  (if (%thread-op 24)
+  (if (%thread-op :busy)
       (%intern-locked name designator)
       (%intern-unlocked name designator)))
 
@@ -1356,7 +1356,7 @@
        (and pair (%unlink-local pkg pair))))))
 
 (defun %unuse-package (names &optional (designator *package*))
-  (if (%thread-op 24)
+  (if (%thread-op :busy)
       (%unuse-package-locked names designator)
       (%unuse-package-unlocked names designator)))
 
@@ -1391,7 +1391,7 @@
                    (setf (gethash name proposed) entry)))))))))))
 
 (defun %use-package (names &optional (designator *package*))
-  (if (%thread-op 24)
+  (if (%thread-op :busy)
       (%use-package-locked names designator)
       (%use-package-unlocked names designator)))
 
@@ -1448,7 +1448,7 @@
     (setf (%package-shadows pkg) keep)))
 
 (defun %unintern (symbol &optional (designator *package*))
-  (if (%thread-op 24)
+  (if (%thread-op :busy)
       (%unintern-locked symbol designator)
       (%unintern-unlocked symbol designator)))
 
@@ -1513,7 +1513,7 @@
         (setf (%package-shadows pkg) (cons symbol (%package-shadows pkg)))))))
 
 (defun %mutate (mode items designator)
-  (if (%thread-op 24)
+  (if (%thread-op :busy)
       (%mutate-locked mode items designator)
       (%mutate-unlocked mode items designator)))
 
@@ -1530,7 +1530,7 @@
 (defun %import (symbols &optional (pkg *package*)) (%mutate :import symbols pkg))
 (defun %export (symbols &optional (pkg *package*)) (%mutate :export symbols pkg))
 (defun %unexport (symbols &optional (designator *package*))
-  (if (%thread-op 24)
+  (if (%thread-op :busy)
       (%unexport-locked symbols designator)
       (%unexport-unlocked symbols designator)))
 
@@ -1555,7 +1555,7 @@
   (%mutate :shadowing-import symbols pkg))
 
 (defun %delete-package (designator)
-  (if (%thread-op 24)
+  (if (%thread-op :busy)
       (%delete-package-locked designator)
       (%delete-package-unlocked designator)))
 
@@ -1604,7 +1604,7 @@
     (not (eq i (length b)))))
 
 (defun %make-package (name &key nicknames use)
-  (if (%thread-op 24)
+  (if (%thread-op :busy)
       (%make-package-locked name :nicknames nicknames :use use)
       (%make-package-unlocked name :nicknames nicknames :use use)))
 
@@ -1625,7 +1625,7 @@
     pkg))
 
 (defun %publish-package (name &optional locals)
-  (let ((pkg (if (%thread-op 24)
+  (let ((pkg (if (%thread-op :busy)
                  (%publish-package-locked name)
                  (%publish-package-unlocked name))))
     (dolist (pair locals)
@@ -1642,7 +1642,7 @@
         (or (%global-package name) (error 'package-error :package name)))))
 
 (defun %rename-package (designator new-name &optional nicknames)
-  (if (%thread-op 24)
+  (if (%thread-op :busy)
       (%rename-package-locked designator new-name nicknames)
       (%rename-package-unlocked designator new-name nicknames)))
 
@@ -1694,7 +1694,7 @@
       (setf result (%iterator-entries (%resolve pkg) internal external inherited result)))))
 
 (defun %iterator-entries (pkg internal external inherited result)
-  (if (%thread-op 24)
+  (if (%thread-op :busy)
       (%call-with-registry-lock
        (lambda () (%collect-symbols pkg internal external inherited t result)))
       (%collect-symbols pkg internal external inherited t result)))
@@ -1857,10 +1857,10 @@
   ;; Through the symbol: units without the conditions library keep the
   ;; runtime's fatal arity error.
   (when (fboundp '%signal-runtime-error)
-    (%thread-op 35 (fdefinition '%signal-runtime-error)))
+    (%thread-op :arity-signaller (fdefinition '%signal-runtime-error)))
   ;; EGCL-FFI, loaded later, sets this to the function callbacks enter.
   (let ((dispatch (%read-cell 'egcl-ffi::*callback-dispatch* nil)))
-    (when dispatch (%thread-op 36 dispatch))))
+    (when dispatch (%thread-op :callback-dispatcher dispatch))))
 
 (defun %user-homedir-pathname (&optional host)
   (%home-path (or #+windows (%getenv "USERPROFILE") (%getenv "HOME")) host))

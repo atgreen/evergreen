@@ -17,9 +17,9 @@
        (operators (primitive-operators pkg)))
   (flet ((decode (name &rest args)
            (multiple-value-list (decode-primitive (cons name args) operators))))
-    (assert (equal (decode install 'x 'y) '(:install-code 0)))
-    (assert (equal (decode install 'x 'y 'z 'w) '(:install-code 0)))
-    (assert (equal (decode clock 5) '(:process-env 37)))
+    (assert (equal (decode install 'x 'y) '(:install-code 0 (x y))))
+    (assert (equal (decode install 'x 'y 'z 'w) '(:install-code 0 (x y z w))))
+    (assert (equal (decode clock 5) '(:process-env 37 (5))))
     (assert (equal (decode (intern "CLOCK" (lookup-package (make-world) "EGCL-PRIM")) 5)
                    '(nil)))
     (assert (handler-case (progn (decode install 'x 'y 'z) nil)
@@ -35,3 +35,34 @@
     (assert (eql (fourth copy) 0))
     (assert (equal (cdddr call) (list 0 (third copy) 1)))
     (assert (eql (third (find :return ops :key #'second)) (third call)))))
+
+;; A named selector and its historical numeric value lower identically.
+(let ((threads egcl.abi::*thread-operations*))
+  (dolist (row threads)
+    (destructuring-bind (name code arities result lock &rest effects) row
+      (declare (ignore result lock effects))
+      (dolist (n arities)
+        (let ((args (make-list n)))
+          (multiple-value-bind (decoded poll) (operation-arguments (cons name args) threads)
+            (assert (equal decoded (cons code args)))
+            (assert (eq (not (null poll)) (not (null (member code '(6 17 25 40)))))))))))
+  (assert (equal (operation-arguments '(:sleep 42) threads) '(17 42)))
+  (assert (equal (operation-arguments '(:fence 0) egcl.abi::*atomic-operations*) '(3 0)))
+  (dolist (bad '((:sleep) (:current nil) (:unknown)))
+    (assert (handler-case (progn (operation-arguments bad threads) nil) (error () t)))))
+
+;; Saved numeric callers must retain the historical selectors, including
+;; both retired holes. Lock and poll policy come from the same rows.
+(loop for code from 0
+      for name in '(:current :spawn :status :name :next :take-result :yield :micros
+                    :try-lock :unlock :wait-condition :wait-status :notify :spawn-fiber
+                    :current-fiber :parallelism :idle :sleep :cancel-fiber :suspended
+                    :register-fiber :fibers :backtrace :handle :busy :wait :events
+                    :mutex-token :wake-lock :enqueue-waiter :handshake nil :interrupt
+                    :record-frames nil :arity-signaller :callback-dispatcher :bindings
+                    :nested :stop-carrier :start-dump :read-dump :memory :read-json
+                    :retention :cancel-dump :join)
+      for row = (find code egcl.abi::*thread-operations* :key #'second)
+      do (assert (eq name (first row))))
+(assert (equal (mapcar #'second egcl.abi::*atomic-operations*) '(0 1 2 3)))
+(assert (equal (mapcar #'first egcl.abi::*atomic-operations*) '(:car :cdr :slot :fence)))

@@ -3,6 +3,7 @@
 
 //! Native entry for a zero-argument Lisp callable under exclusive heap ownership.
 use super::{PollMode, Window};
+use crate::abi;
 use std::thread::{Builder, Scope, ScopedJoinHandle};
 
 struct Entry<'a> {
@@ -101,7 +102,7 @@ pub(super) unsafe fn request(exec: &mut Execution, mode: u32, args: &[usize]) ->
         return exec.nil;
     }
     match (mode, args) {
-        (31, &[callable]) if ctx.handoff.is_none() && ctx.route.is_none() => {
+        (abi::ENV_STAGE_WORKER, &[callable]) if ctx.handoff.is_none() && ctx.route.is_none() => {
             if !callable_value(exec, ctx, callable) {
                 exec.pending = exec.type_error;
                 return exec.nil;
@@ -111,7 +112,7 @@ pub(super) unsafe fn request(exec: &mut Execution, mode: u32, args: &[usize]) ->
             exec.poll_requested = true;
             exec.nil
         }
-        (32, []) if matches!(ctx.handoff, Some(Handoff::Finished(_))) => {
+        (abi::ENV_WORKER_RESULT, []) if matches!(ctx.handoff, Some(Handoff::Finished(_))) => {
             let Some(Handoff::Finished(value)) = ctx.handoff.take() else {
                 unreachable!()
             };
@@ -172,7 +173,7 @@ pub(super) fn set_callback_dispatcher(exec: &mut Execution, callable: usize) -> 
 /// 0 when an interrupt is already queued. Stage 0 of eg2-ynwn.19: this
 /// thread only, while no worker runs and outside another interrupt.
 pub(super) unsafe fn handshake(exec: &mut Execution, args: &[usize]) -> usize {
-    let (Some(ctx), &[60, callable]) = (unsafe { exec.context.cast::<PollContext>().as_mut() }, args) else {
+    let (Some(ctx), &[abi::thread_op::HANDSHAKE, callable]) = (unsafe { exec.context.cast::<PollContext>().as_mut() }, args) else {
         exec.pending = exec.type_error;
         return exec.nil;
     };

@@ -525,7 +525,7 @@ pub(super) fn cancel(team: &Team, id: usize) {
 pub(super) fn operation(team: &Team, exec: &mut Execution, args: &[usize]) -> usize {
     let mut state = team.state.lock().unwrap();
     let id = exec.thread_id;
-    if args[0] == 80 {
+    if args[0] == thread_op::START_DUMP {
         let snapshot = Snapshot::begin(&mut state, Instant::now() + DEADLINE);
         state.threads.get_mut(&id).unwrap().dump.request = Some(Box::new(snapshot));
         return exec.nil;
@@ -537,7 +537,7 @@ pub(super) fn operation(team: &Team, exec: &mut Execution, args: &[usize]) -> us
     let request = slot.take();
     drop(state);
     let ctx = unsafe { exec.context.cast::<PollContext>().as_ref() };
-    let out = if let &[86, kind, mut names] = args {
+    let out = if let &[thread_op::READ_JSON, kind, mut names] = args {
         let (condition, restarts) = {
             let _guard = team.lock_heap();
             let heap = unsafe { &*exec.heap.cast::<ConsSpace>() };

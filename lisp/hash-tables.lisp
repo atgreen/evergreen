@@ -20,17 +20,17 @@
 ;;; run, as in SBCL. The runtime keys the recursive lock by the table's
 ;;; identity. Waiters park on the team event count.
 (defun %table-locked-p (table)
-  (and (%table-synchronized table) (%thread-op 24)))
+  (and (%table-synchronized table) (%thread-op :busy)))
 
 (defun %call-with-lock (key fn)
   ;; A recursive runtime lock keyed by KEY's identity. Callers take it
   ;; only while other threads run.
   (loop
-    (let ((seen (%thread-op 26)))
-      (when (%thread-op 8 key t) (return))
-      (%thread-op 25 seen)))
+    (let ((seen (%thread-op :events)))
+      (when (%thread-op :try-lock key t) (return))
+      (%thread-op :wait seen)))
   (unwind-protect (funcall fn)
-    (%thread-op 9 key)))
+    (%thread-op :unlock key)))
 
 (defun %call-with-table-lock (table fn) (%call-with-lock table fn))
 
@@ -447,7 +447,7 @@
 (defun %gethash-synchronized (key table default)
   ;; The seqlock relies on x86-64 load and store ordering. Elsewhere
   ;; readers take the lock until Lisp can issue barriers.
-  (if (%thread-op 24)
+  (if (%thread-op :busy)
       #+x86-64 (%gethash-optimistic key table default)
       #-x86-64 (%gethash-locked key table default)
       (%gethash-unlocked key table default)))
@@ -555,7 +555,7 @@
           (%table-capacity table) capacity)))
 
 (defun %put (key table default value)
-  (if (and (%table-synchronized table) (%thread-op 24))
+  (if (and (%table-synchronized table) (%thread-op :busy))
       (%put-locked key table default value)
       (%put-unlocked key table default value)))
 
