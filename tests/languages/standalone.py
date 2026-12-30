@@ -42,6 +42,11 @@ def exercise(name, banner, prompt, definition, filename, program, options):
         script.write_text(program)
         args = [*options, filename]
         if name == "egcl":
+            # Complete the real-reader counterparts of the Core truth table.
+            # Scheme and Clojure run their cases in scheme.py and clojure.py.
+            p = run("--no-init", "--eval", "(defun truth (x) (if x 1 0))",
+                    "--eval", "(list (truth nil) (truth 0))")
+            assert (p.returncode, p.stdout, p.stderr) == (0, "TRUTH\n(0 1)\n", ""), p
             args.append("--")
         p = run(*args, "λ snow", "", "--eval")
         assert (p.returncode, p.stdout.strip(), p.stderr) == (0, '("λ snow" "" "--eval")', ""), p
