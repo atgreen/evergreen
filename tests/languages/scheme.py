@@ -52,3 +52,26 @@ with tempfile.TemporaryDirectory() as directory:
     result = run("bad.scm", status=1)
     assert "bad.scm:2:3" in result.stderr, result
 print("Standalone Scheme file, REPL, truth, closures, GC and diagnostics passed.")
+
+for tier in ("t1", "t2", "auto"):
+    result = subprocess.run([root / "target/release/egs", "--tier", tier],
+        input="""
+(define x 9)
+((lambda () (define x (+ 24 4)) x))
+x
+(let ((x 1) (y x)) (+ x y))
+(define (factory n)
+  (define (ping x) (if (= x 0) n (pong (- x 1))))
+  (define (pong x) (ping (- x 1)))
+  ping)
+(define ping (factory 42))
+(collect-garbage)
+(ping 4)
+(define (tail x . xs) xs)
+(tail 0 1 2)
+((lambda args args))
+#(a (b) #t)
+""", capture_output=True, text=True, timeout=60)
+    assert (result.returncode, result.stdout.splitlines(), result.stderr) == (
+        0, ["28", "9", "10", "42", "(1 2)", "()", "#(a (b) #t)"], ""), result
+    print(f"{tier}: internal definitions, parallel let, rest lists and vector data passed")

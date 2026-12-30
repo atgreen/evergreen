@@ -8,6 +8,12 @@
         ((null value) (write-string "()"))
         ((name-p value) (write-string (symbol-name value)))
         ((functionp value) (write-string "#<procedure>"))
+        ((simple-vector-p value)
+         (write-string "#(")
+         (loop for item across value for i from 0 do
+           (unless (zerop i) (write-char #\Space))
+           (write-value item))
+         (write-char #\)))
         ((consp value)
          (write-char #\()
          (loop for tail = value then (cdr tail) do
@@ -51,6 +57,7 @@
       (bind "-" #'-)
       (bind "*" #'*)
       (bind "/" #'/)
+      (bind ">" (lambda (x y &rest rest) (boolean-value (apply #'> x y rest))))
       (bind "=" (lambda (x y) (if (= x y) +true+ +false+)))
       (bind "with-exception-handler" #'with-exception-handler)
       (bind "raise" (lambda (object) (signal-exception object nil)))

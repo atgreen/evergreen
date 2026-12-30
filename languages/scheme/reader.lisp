@@ -83,14 +83,14 @@
   ;; dotted tail as a node so the binder can locate a rest parameter.
   (labels ((required (location)
              (or (form nil) (error "~A: expected a datum" location)))
-           (items (location)
+           (items (location &optional vector)
              (let ((result nil))
                (loop for ch = (skip-space input) do
                  (unless ch (error "~A: missing closing parenthesis" location))
                  (when (char= ch #\)) (take input) (return (nreverse result)))
                  (let ((item (form t)))
                    (when (eq (syntax-value item) :dot)
-                     (unless result (error "~A: unexpected dot" (syntax-location item)))
+                     (when (or vector (null result)) (error "~A: unexpected dot" (syntax-location item)))
                      (let ((tail (required (syntax-location item))))
                        (unless (eql (skip-space input) #\))
                          (error "~A: expected closing parenthesis" (source-location input)))
@@ -107,6 +107,10 @@
                           (#\( (items location))
                           (#\) (error "~A: unexpected closing parenthesis" location))
                           (#\" (delimited-text input ch location))
+                          (#\#
+                           (if (eql (ahead input) #\()
+                               (progn (take input) (coerce (items location t) 'simple-vector))
+                               (token-value (token-text input ch) location)))
                           (#\| (identifier (delimited-text input ch location)))
                           (#\' (list (make-syntax :value (identifier "quote") :location location)
                                      (required location)))

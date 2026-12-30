@@ -64,8 +64,8 @@ revision. The test reads the committed file with `git show`. For one mode
 use `python3 tests/languages/r7rs.py --tier auto`. The default runs T1,
 assigned T2 and automatic tiering separately.
 
-The initial selection covers all 18 Booleans checks (6.3) and all 17
-Symbols checks (6.5). The runner copies the selected section text verbatim.
+The selection covers all 27 Primitive expression types checks (4.1),
+18 Booleans checks (6.3) and 17 Symbols checks (6.5). The runner copies the selected section text verbatim.
 It supplies a small Scheme procedure for each test operation in place of
 the full suite's imports and framework. These sections use two-argument
 tests with single-line expected and actual values. The driver compares

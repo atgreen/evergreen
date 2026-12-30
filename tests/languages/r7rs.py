@@ -12,7 +12,7 @@ PIN = "56295fae015e25f790f6a71b8ae64643ec663df0"
 FILE = "tests/r7rs-tests.scm"
 # Every check in these sections has two arguments and a one-line printed
 # answer. Never infer success from the number of checks that happened to run.
-SECTIONS = {"6.3 Booleans": 18, "6.5 Symbols": 17}
+SECTIONS = {"4.1 Primitive expression types": 27, "6.3 Booleans": 18, "6.5 Symbols": 17}
 ADAPTER = """(import (scheme base) (scheme write))
 (define (test-begin name) (write name) (newline))
 (define (test expected actual)
