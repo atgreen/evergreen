@@ -162,6 +162,16 @@ impl ConsSpace {
                 out[9] += 1
             }
         }
+        // Walk the strong graph first. Save weak links only if both
+        // endpoints already have ordinals. Pair order is deterministic.
+        for &token in &pairs {
+            if let Some(value) = self.weak_value(token)
+                && let Some(&target) = ids.get(&value)
+            {
+                out.extend([encode(token)?, target]);
+                out[11] += 1;
+            }
+        }
         if !out.len().is_multiple_of(2) {
             out.push(0)
         }
@@ -237,7 +247,8 @@ impl ConsSpace {
             .get(..words[3])
             .ok_or("invalid core unit")?;
         let (nr, np, no, nh) = (words[5], words[6], words[7], words[9]);
-        if [nr, np, no, nh].iter().any(|&n| n > words.len()) {
+        let weak = words[11];
+        if [nr, np, no, nh, weak].iter().any(|&n| n > words.len()) {
             return Err("invalid core counts".into());
         }
         let start = HEADER + unit.len().div_ceil(8);
@@ -247,7 +258,7 @@ impl ConsSpace {
         }
         let unit = unit.to_vec();
         let table = words
-            .get(start..start + nr + 2 * nh)
+            .get(start..start + nr + 2 * (nh + weak))
             .ok_or("invalid core table")?
             .to_vec();
         let mut offset = base + (start + table.len()).next_multiple_of(2) * 8;
@@ -381,8 +392,12 @@ impl ConsSpace {
                 .register(heap.objects.old.owners.len(), &object);
             heap.objects.old.insert(object.tagged(), object);
         }
-        for h in table[nr..].chunks_exact(2) {
+        let (hashes, links) = table[nr..].split_at(2 * nh);
+        for h in hashes.chunks_exact(2) {
             heap.identity.insert(decode(h[0])?, h[1] as u32);
+        }
+        for pair in links.chunks_exact(2) {
+            heap.weak.insert(decode(pair[0])?, decode(pair[1])?);
         }
         let roots = table[..nr]
             .iter()
@@ -441,6 +456,13 @@ mod tests {
             words,
             h.objects.i16s(9, i16::MIN).unwrap(),
         ];
+        // A reachable token must not pull its referent into the image.
+        let dead = h.vector(1, 42).unwrap();
+        let token = h.cons(h.nil(), h.nil()).unwrap();
+        assert!(h.register_weak(cell, vector));
+        assert!(h.register_weak(token, dead));
+        let mut roots = roots.to_vec();
+        roots.push(token);
         h.dump(
             &mut file,
             "same",
@@ -495,6 +517,8 @@ mod tests {
         // Check both independent mappings before any lookup can assign
         // a missing identity. No bucket from the dumping heap is reusable.
         for (heap, roots) in [(&first, &a), (other, &b)] {
+            assert_eq!(heap.weak_value(roots[0]), Some(roots[1]));
+            assert_eq!(heap.weak_value(*roots.last().unwrap()), None);
             assert_eq!(heap.identity.get(roots[0]), Some(id));
             assert_eq!(heap.identity.get(roots[1]), Some(vector_id));
             assert_eq!(heap.identity.get(roots[5]), Some(pin_hash));
