@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+"""Check scope and tail position in the syntax bundled into egs."""
+from pathlib import Path
+import subprocess
+
+binary = Path(__file__).resolve().parents[2] / "target/release/egs"
+program = """
+(let ((loop 41)) (let loop ((x loop)) (+ x 1)))
+(let ((value 0) (memv 0) (let 10))
+  (case (begin (set! value (+ 1 value)) 41)
+    ((40) 0)
+    ((41) => (lambda (x) (+ x value)))))
+(let ((a 42))
+  (let-values (((a b) (values 1 2)) ((c . rest) (values a 5 6)))
+    (list a b c rest)))
+(let*-values (((a b) (values 1 2)) ((c . rest) (values a 5 6)))
+  (list a b c rest))
+(let ((x 0)) (when #t (set! x 41)) (unless #f (set! x (+ x 1))) x)
+(do ((i 0 (+ i 1)) (sum 0 (+ sum i)) (k 3)) ((= i 10) (- sum k)))
+(define dispatch (case-lambda (() 0) ((x . rest) (list x rest)) (args 'miss)))
+(collect-garbage)
+(list (dispatch) (dispatch 1) (dispatch 1 2))
+(define countdown (case-lambda (() 42) ((n) (if (= n 0) (countdown) (countdown (- n 1))))))
+(countdown 10000)
+((case-lambda ((x) x)))
+(let loop ((x)) x)
+(do ((i 2 3 4)) (#t i))
+(+ 40 2)
+"""
+for tier in ("t1", "t2", "auto"):
+    p = subprocess.run([binary, "--tier", tier], input=program, text=True,
+                       capture_output=True, timeout=30)
+    assert (p.returncode, p.stdout.splitlines()) == (
+        0, ["42", "42", "(1 2 42 (5 6))", "(1 2 1 (5 6))", "42", "42",
+            "(0 (1 ()) (1 (2)))", "42", "42"]), p
+    assert p.stderr.count("<stdin>:") == 3, p
+    for text in ("no case-lambda clause", "expected a name", "no matching syntax-rules"):
+        assert text in p.stderr, p
+    print(f"{tier}: named let, do, case, multiple-value scope and case-lambda passed")

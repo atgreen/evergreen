@@ -9,5 +9,6 @@
 (load "languages/scheme/sequences.lisp")
 (load "languages/scheme/ports.lisp")
 (load "languages/scheme/application.lisp")
+(evergreen.scheme::load-standard-syntax "languages/scheme/derived.scm")
 (egcl-ext:save-lisp-and-die "target/release/egs" :application t :executable t
                            :toplevel #'evergreen.scheme::start)

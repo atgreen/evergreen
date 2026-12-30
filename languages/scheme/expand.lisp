@@ -94,6 +94,18 @@
 
 (defun expand-let (node op args env)
   (unless (cdr args) (fail node "missing binding body"))
+  (when (and (eq op (identifier "let")) (name-p (syntax-value (first args))))
+    ;; Only the loop body can see the loop name. Evaluate the arguments
+    ;; outside the letrec, even when one refers to an outer namesake.
+    (let* ((name (first args)) (pairs (mapcar #'proper-items (proper-items (second args))))
+           (params (at node (mapcar #'first pairs)))
+           (fn (at node (list* (keyword-at node "lambda") params (cddr args))))
+           (bindings (at node (list (at name (list name fn)))))
+           (loop-fn (at node (list (keyword-at node "letrec") bindings name))))
+      (unless (every (lambda (pair) (= 2 (length pair))) pairs)
+        (fail node "expected a name and initializer"))
+      (return-from expand-let
+        (expand-form (at node (cons loop-fn (mapcar #'second pairs))) env))))
   (let ((pairs (proper-items (car args))) (inner (scope env)))
     (when (and (eq op (identifier "let*")) (cdr pairs))
       (return-from expand-let
@@ -126,6 +138,8 @@
            (at node name)))
         ((atom value) node)
         ((eq op (identifier "quote")) (at node (cons (at node op) args)))
+        ((eq op (identifier "case-lambda"))
+         (expand-case-lambda node args env))
         ((eq op (identifier "lambda"))
          (unless args (fail node "missing lambda parameters"))
          (let* ((inner (scope env)) (spec (car args)) (params (syntax-value spec))
@@ -151,3 +165,29 @@
   (let ((body (expand-body (list node) *syntax-environment* t)))
     (if (and body (not (cdr body))) (first body)
         (at node (cons (at node (identifier "begin")) body)))))
+
+(defun expand-case-lambda (node clauses env)
+  (let ((arities nil) (functions nil))
+    (dolist (clause clauses)
+      (let* ((parts (proper-items clause))
+             (params (and parts (syntax-value (first parts)))))
+        (unless (cdr parts) (fail clause "missing case-lambda body"))
+        (push (cons (pair-count params) (not (null (last-tail params)))) arities)
+        (push (expand-form (at clause (cons (keyword-at clause "lambda") parts)) env)
+              functions)))
+    (apply #'call-at node (arity-dispatcher (nreverse arities)) (nreverse functions))))
+
+(defvar *standard-syntax* nil)
+
+(defun load-standard-syntax (path)
+  ;; Keep helper macros in the definition environment only.
+  (let ((*syntax-environment* (scope nil))
+        (exports (scope nil)))
+    (with-open-file (stream path)
+      (loop with input = (make-source :name path :stream stream)
+            for node = (read-form input) while node do (expand-program-form node)))
+    (maphash (lambda (name transformer)
+               (unless (char= #\% (char (symbol-name name) 0))
+                 (setf (gethash name (car exports)) transformer)))
+             (car *syntax-environment*))
+    (setf *standard-syntax* exports)))

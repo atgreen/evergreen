@@ -236,7 +236,7 @@
   (let ((evergreen.core:*tier* :auto)
         (egcl.xc::*sample-helper-operands* (eql step 2))
         (args (cdr (egcl-ext:raw-command-line-arguments)))
-        (*syntax-environment* (scope nil))
+        (*syntax-environment* (scope *standard-syntax*))
         (file nil) (noinform nil) (*globals* (initial-globals)))
     (loop while args for arg = (pop args) do
       (cond ((equal arg "--noinform") (setf noinform t))

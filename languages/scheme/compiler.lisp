@@ -477,3 +477,12 @@
 (defun execute-form (node)
   (let ((*core-name* 'scheme) (*continuation* nil) (*winds* nil) (*handlers* nil))
     (finish-call (funcall (compile-body 0 (lambda () (expression node nil)))))))
+
+(defun arity-dispatcher (arities)
+  (lambda (&rest procedures)
+    (lambda (&rest args)
+      (loop with count = (length args)
+            for (fixed . rest) in arities for fn in procedures
+            when (if rest (>= count fixed) (= count fixed))
+              return (transfer fn args)
+            finally (error "no case-lambda clause accepts ~D arguments" count)))))
