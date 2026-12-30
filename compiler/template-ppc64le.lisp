@@ -566,6 +566,7 @@
        :named-dispatch 'ppc-named-dispatch
        :helper 12 :mapped-call #'ppc-mapped-call
        :jump-register (lambda (c reg) (ppc-mtctr c reg) (ppc c #x4e800420)) ; BCTR
+       :frame-to-sp #'ppc-frame-to-sp :pending-conversion 'ppc-pending-conversion
        :store-barrier (lambda (c) (ppc c #x7c2004ac))         ; LWSYNC
        :checked 'ppc-checked
        :ash-right (lambda (c)
@@ -880,7 +881,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
          (environment (environment-home operations arity))
          (bad-arity (rb-bad-arity body)) (transfer (rb-transfer body))
          (bad-number (rb-bad-number body))
-         (bad-call (gensym)) (unbound-call (gensym))
          (bad-list (rb-bad-list body)) (exhausted (rb-exhausted body))
          (args (vector +ppc64le-args-0+ +ppc64le-args-1+ +ppc64le-args-2+
                        +ppc64le-args-3+ +ppc64le-args-4+ +ppc64le-args-5+)))
@@ -1006,32 +1006,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
         (risc-count c count)
         (ppc-named-dispatch c slot transfer nil)
         (ppc-epilogue c +status-normal+))
-      ;; Resolve symbols only after argument evaluation and packing. r10
-      ;; holds the designator and r12 its low tag. r9 and r3-r8 survive.
-      (loop for (miss . entry) in (rb-symbol-calls body) do
-        (mark-label c miss)
-        (ppc-compare-nil c 10)
-        (ppc-branch c :eq unbound-call)
-        (ppc-cmp-imm c 12 +heap-tag+)
-        (ppc-branch c :ne bad-call)
-        (ppc-layout c 10 +heap-tag+)
-        (ppc-cmpl-w-imm c 12 +symbol-layout+)
-        (ppc-branch c :ne bad-call)
-        (ppc-ld c 10 10 (- +symbol-link-offset+ +heap-tag+))
-        (ppc-cbz c 10 unbound-call)
-        (ppc-ld c 10 10 0)
-        (ppc-cbz c 10 unbound-call)
-        (ppc-branch c :al entry))
-      (when (rb-symbol-calls body)
-        ;; Failed checks can still have outgoing arguments on the stack.
-        (mark-label c unbound-call)
-        (ppc-frame-to-sp c frame)
-        (ppc-ld c 3 +ppc-exec+ +exec-undefined-function+)
-        (ppc-std c 3 +ppc-exec+ +exec-pending+)
-        (ppc-branch c :al transfer)
-        (mark-label c bad-call)
-        (ppc-frame-to-sp c frame)
-        (ppc-branch c :al bad-list))
+      (risc-symbol-stubs c body)
       ;; Reload the original arguments after displacement and range checks.
       ;; The Lisp failure entry signals a condition in the caller's handlers.
       (loop for (label slot owner index value) in (body-code-indexed-failures c) do
@@ -1053,18 +1028,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                  (ppc-ld c 3 +ppc-exec+ offset)
                  (ppc-std c 3 +ppc-exec+ +exec-pending+)
                  (unless (eq label bad-arity) (ppc-branch c :al transfer)))
-      (mark-label c transfer)
-      ;; Only frames with dynamic obligations pay for dispatch, and only
-      ;; on transfer. The unwinder has installed the target's dynamic
-      ;; state and packet before it returns a landing number.
-      (when (dynamic-frame-p operations (rb-landings body))
-        (ppc-pending-conversion c transfer)
-        (risc-body-control c body +ctrl-unwind+)
-        (loop for target in (reverse (rb-landings body)) for i from 1
-              do (ppc-cmp-imm c 3 i)
-                 (ppc-branch c :eq target)))
-      (ppc-epilogue c +status-transfer+)
-      (when shuffle (funcall shuffle :stubs nil c #'load-home #'store-home))
+      (risc-transfer-exit c body)
       (finish-object c definition revision frame homes arity minimum rest-p))))
 
 (setf *object-target* +linux-ppc64le+

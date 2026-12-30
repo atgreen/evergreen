@@ -123,11 +123,14 @@
 ;;;                              register that holds it
 ;;;   ASH-RIGHT ()               OBJ = OBJ shifted right by the tagged count
 ;;;                              in ARG, below 63, with the tag bit clear
+;;;   FRAME-TO-SP (frame)        SP = FP - FRAME, keeping the flags
+;;;   PENDING-CONVERSION (transfer)  signal a pending error code as a
+;;;                              condition in this frame's handlers
 (defstruct risc-port
   name obj idx arg aux tmp exec callable fp sp args link
   load-tagged root-load ld-w profile heat decision results epilogue invoke combine-values
   vector-call structure listed-sites named-dispatch inline-call helper mapped-call
-  jump-register store-barrier cons-prefix checked ash-right
+  jump-register store-barrier cons-prefix checked ash-right frame-to-sp pending-conversion
   ld st load-constant call-helper sp-adjust home store-indexed lsl-reg and-not low-half
   double-address store-double st-pair zero entry
   cmp-mem cmp-mem-imm branch-nonzero-mem add-if-fixnum add-tag remove-tag add-w-imm
@@ -1656,3 +1659,50 @@ emits what OWN does not."
       (setf (rb-previous-symbol body) (and (eq op :symbol) (first operands)))
       (when shuffle (funcall shuffle :after id c load-home store-home)))
     (assert (core-leaves-body-p (second (car (last operations)))))))
+
+(defun risc-symbol-stubs (c body)
+  ;; Resolve symbols only after argument evaluation and packing.
+  ;; CALLABLE holds the designator and IDX its low tag. AUX and the
+  ;; argument registers survive.
+  (with-risc-registers
+    (let ((unbound (gensym)) (bad-call (gensym)) (frame (rb-frame body)))
+      (loop for (miss . entry) in (rb-symbol-calls body) do
+        (mark-label c miss)
+        (r-compare-nil c callable)
+        (r-branch c :eq unbound)
+        (r-cmp-imm c idx +heap-tag+)
+        (r-branch c :ne bad-call)
+        (r-layout c callable +heap-tag+)
+        (r-cmp-w-imm c idx +symbol-layout+)
+        (r-branch c :ne bad-call)
+        (r-ld c callable callable (- +symbol-link-offset+ +heap-tag+))
+        (r-cbz c callable unbound)
+        (r-ld c callable callable 0)
+        (r-cbz c callable unbound)
+        (r-branch c :al entry))
+      (when (rb-symbol-calls body)
+        ;; Failed checks can still have outgoing arguments on the stack.
+        (mark-label c unbound)
+        (funcall (risc-port-frame-to-sp *risc*) c frame)
+        (r-ld c obj exec +exec-undefined-function+)
+        (r-st c obj exec +exec-pending+)
+        (r-branch c :al (rb-transfer body))
+        (mark-label c bad-call)
+        (funcall (risc-port-frame-to-sp *risc*) c frame)
+        (r-branch c :al (rb-bad-list body))))))
+
+(defun risc-transfer-exit (c body)
+  ;; Only frames with dynamic obligations pay for dispatch, and only on
+  ;; transfer. The unwinder has installed the target's dynamic state and
+  ;; packet before it returns a landing number.
+  (with-risc-registers
+    (let ((transfer (rb-transfer body)) (shuffle (rb-shuffle body)))
+      (mark-label c transfer)
+      (when (dynamic-frame-p (rb-operations body) (rb-landings body))
+        (funcall (risc-port-pending-conversion *risc*) c transfer)
+        (risc-body-control c body +ctrl-unwind+)
+        (loop for target in (reverse (rb-landings body)) for i from 1
+              do (r-cmp-imm c obj i)
+                 (r-branch c :eq target)))
+      (r-epilogue c +status-transfer+)
+      (when shuffle (funcall shuffle :stubs nil c (rb-load-home body) (rb-store-home body))))))

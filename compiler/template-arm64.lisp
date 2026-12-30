@@ -526,6 +526,7 @@
        :named-dispatch 'a64-named-dispatch :inline-call 'a64-inline-call
        :helper 16 :mapped-call #'a64-mapped-call
        :jump-register (lambda (c reg) (a64 c (logior #xd61f0000 (ash reg 5)))) ; BR
+       :frame-to-sp #'a64-frame-to-sp :pending-conversion 'a64-pending-conversion
        :store-barrier #'a64-store-barrier :cons-prefix 'a64-cons-prefix :checked 'a64-checked
        :ash-right (lambda (c)
                     ;; Shift the tagged dividend and clear the discarded bit.
@@ -1539,7 +1540,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
          (environment (environment-home operations arity))
          (bad-arity (rb-bad-arity body)) (transfer (rb-transfer body))
          (bad-number (rb-bad-number body))
-         (bad-call (gensym)) (unbound-call (gensym))
          (bad-list (rb-bad-list body)) (exhausted (rb-exhausted body))
          (args (vector +arm64-args-0+ +arm64-args-1+ +arm64-args-2+
                        +arm64-args-3+ +arm64-args-4+ +arm64-args-5+)))
@@ -1663,32 +1663,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
       (a64-unary-failures c transfer)
       (a64-svref-failures c transfer)
       (a64-indexed-failures c transfer #'load-home)
-      ;; Resolve symbols only after argument evaluation and packing. X7
-      ;; holds the designator and X9 its low tag. X6 and X0-X5 survive.
-      (loop for (miss . entry) in (rb-symbol-calls body) do
-        (mark-label c miss)
-        (a64-compare-nil c 7)
-        (a64-branch c :eq unbound-call)
-        (a64-cmp-imm c 9 +heap-tag+)
-        (a64-branch c :ne bad-call)
-        (a64-layout c 7 +heap-tag+)
-        (a64-cmp-w-imm c 9 +symbol-layout+)
-        (a64-branch c :ne bad-call)
-        (a64-ldr c 7 7 (- +symbol-link-offset+ +heap-tag+))
-        (a64-cbz c 7 unbound-call)
-        (a64-ldr c 7 7 0)
-        (a64-cbz c 7 unbound-call)
-        (a64-branch c :al entry))
-      (when (rb-symbol-calls body)
-        ;; Failed checks can still have outgoing arguments on the stack.
-        (mark-label c unbound-call)
-        (a64-frame-to-sp c frame)
-        (a64-ldr c 0 +a64-exec+ +exec-undefined-function+)
-        (a64-str c 0 +a64-exec+ +exec-pending+)
-        (a64-branch c :al transfer)
-        (mark-label c bad-call)
-        (a64-frame-to-sp c frame)
-        (a64-branch c :al bad-list))
+      (risc-symbol-stubs c body)
       (a64-limit-stubs c)
       (loop for (kind . label) in (reverse (body-code-runtime-failures c)) do
         (mark-label c label)
@@ -1715,18 +1690,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                  (a64-ldr c 0 +a64-exec+ offset)
                  (a64-str c 0 +a64-exec+ +exec-pending+)
                  (a64-branch c :al transfer))
-      (mark-label c transfer)
-      ;; Only frames with dynamic obligations pay for dispatch, and only
-      ;; on transfer. The unwinder has installed the target's dynamic
-      ;; state and packet before it returns a landing number.
-      (when (dynamic-frame-p operations (rb-landings body))
-        (a64-pending-conversion c transfer)
-        (risc-body-control c body +ctrl-unwind+)
-        (loop for target in (reverse (rb-landings body)) for i from 1
-              do (a64-cmp-imm c 0 i)
-                 (a64-branch c :eq target)))
-      (a64-epilogue c +status-transfer+)
-      (when shuffle (funcall shuffle :stubs nil c #'load-home #'store-home))
+      (risc-transfer-exit c body)
       (a64-profile-stubs c)
       (finish-object c definition revision frame homes arity minimum rest-p))))
 
