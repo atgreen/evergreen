@@ -138,6 +138,8 @@
            (at node name)))
         ((atom value) node)
         ((eq op (identifier "quote")) (at node (cons (at node op) args)))
+        ((eq op (identifier "delay")) (expand-delay node args env :delay))
+        ((eq op (identifier "delay-force")) (expand-delay node args env :chain))
         ((eq op (identifier "case-lambda"))
          (expand-case-lambda node args env))
         ((eq op (identifier "lambda"))

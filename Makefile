@@ -59,6 +59,7 @@ test-egs: egs ## Run Scheme reader and standalone application checks
 	python3 tests/languages/scheme-cycles.py
 	python3 tests/languages/scheme-macros.py
 	python3 tests/languages/scheme-derived.py
+	python3 tests/languages/scheme-lazy.py
 	python3 tests/languages/continuations.py
 	python3 tests/languages/scheme-tail.py
 
