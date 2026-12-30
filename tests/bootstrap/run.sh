@@ -11,6 +11,7 @@ sbcl --noinform --script host.lisp
 sbcl --noinform --script reader.lisp
 sbcl --noinform --script structures.lisp
 sbcl --noinform --script ../../abi/generate.lisp "$out"
+sbcl --noinform --script lowering.lisp "$out/abi.lisp"
 cat >"$out/provider.lisp" <<'LISP'
 (defstruct base "λ😀" (x 1 :type fixnum) (id (never-run) :read-only t))
 (defstruct (child (:include base) (:constructor build (extra &optional x))) extra)

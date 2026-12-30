@@ -498,10 +498,51 @@ slots. Assign each ID before following any edge, including backedges."
 ;;; snapshot. A mapped poll follows each.
 (defparameter *polling-thread-operations* '(6 17 25 40))
 
+;;; EGCL-PRIM operators that lower to one runtime Core operation with
+;;; their arguments as inputs: (NAME OP MODE ARITIES). ARITIES lists the
+;;; accepted argument counts, or NIL for any.
+(defparameter *primitive-operations*
+  '(("FLOAT-CONTROL" :process-env 34 nil)
+    ("FOREIGN-OPERATION" :process-env 35 nil)
+    ("SOCKET-OPERATION" :process-env 36 nil)
+    ("CLOCK" :process-env 37 nil)
+    ("INFLATE" :process-env 38 nil)
+    ("CRYPTO-BLOCK" :process-env 39 nil)
+    ("CLOSURE-CAPTURE" :process-env 40 nil)
+    ("WEAK-REFERENCE" :process-env 42 nil)
+    ("ATOMIC-OPERATION" :process-env 43 nil)
+    ("COPY-INSTANCE" :process-env 44 nil)
+    ("TRY-FLOAT-SQRT" :process-env 45 (1))
+    ("INSTALL-CODE" :install-code 0 (2 4))
+    ("ADLER32-BLOCK" :install-code 1 (4))
+    ("COPY-OCTETS" :install-code 2 (5))
+    ("COPY-CHARACTERS" :install-code 4 (5))
+    ("EQUAL-CHARACTERS" :install-code 5 (5))
+    ("HASH-CHARACTERS" :install-code 6 (2))
+    ("EQUAL-OCTETS" :install-code 7 (4 6))
+    ("BASE-STRING-STORAGE-P" :install-code 9 (1))))
+
+(defun primitive-operators (package)
+  ;; Resolve only symbols present in this compiler world. Share the
+  ;; immutable description, never the symbol from a different session.
+  (loop for (name . description) in *primitive-operations*
+        for symbol = (find-symbol name package)
+        when symbol collect (cons symbol description)))
+
+(defun decode-primitive (form operators)
+  ;; Check arity before lowering any argument. A missing entry leaves
+  ;; this form to the ordinary call and special operator translations.
+  (let ((entry (assoc (car form) operators)))
+    (when entry
+      (destructuring-bind (name op mode arities) entry
+        (when (and arities (not (member (length (cdr form)) arities)))
+          (error "~S takes ~{~D~^ or ~} arguments" name arities))
+        (values op mode)))))
+
 ;; The private library packages and standard CL operator identities
 ;; are fixed for a file. Never cache user bindings or macro expansions.
 (defstruct operator-groups
-  pinned-index numeric-primitives require-ops env-ops cell-ops key-ops vector-functions array-operators control-operators
+  pinned-index primitives numeric-primitives require-ops env-ops cell-ops key-ops vector-functions array-operators control-operators
   ;; Symbol -> (OP . SOURCES) from *OPEN-CODED-FUNCTIONS*. SOURCES is
   ;; NIL for a constructor.
   open-coded)
@@ -611,7 +652,9 @@ slots. Assign each ID before following any edge, including backedges."
          (array-operators (mapcar (lambda (name) (standard-name s name))
                                   '("VECTOR" "MAKE-ARRAY" "MAKE-STRING" "LENGTH" "ARRAY-TOTAL-SIZE" "SVREF" "ROW-MAJOR-AREF"))))
     (assert (<= (length env-ops) (process-env-mode :stage-worker)))
-    (make-operator-groups :pinned-index pinned-index :numeric-primitives numeric-primitives
+    (make-operator-groups :pinned-index pinned-index
+                          :primitives (primitive-operators (lookup-package world "EGCL-PRIM"))
+                          :numeric-primitives numeric-primitives
                           :require-ops require-ops :env-ops env-ops :cell-ops cell-ops
                           :key-ops key-ops :vector-functions vector-functions
                           :array-operators array-operators :control-operators control-operators
@@ -1400,30 +1443,6 @@ and TRUTH an operation that loads T into a home."
                         append (gethash i before) collect (aref code i) append (gethash i after))
                   homes)))))
 
-;;; EGCL-PRIM operators that lower to one runtime Core operation with
-;;; their arguments as inputs: (NAME OP MODE ARITIES). ARITIES lists the
-;;; accepted argument counts, or NIL for any.
-(defparameter *primitive-operations*
-  '(("FLOAT-CONTROL" :process-env 34 nil)
-    ("FOREIGN-OPERATION" :process-env 35 nil)
-    ("SOCKET-OPERATION" :process-env 36 nil)
-    ("CLOCK" :process-env 37 nil)
-    ("INFLATE" :process-env 38 nil)
-    ("CRYPTO-BLOCK" :process-env 39 nil)
-    ("CLOSURE-CAPTURE" :process-env 40 nil)
-    ("WEAK-REFERENCE" :process-env 42 nil)
-    ("ATOMIC-OPERATION" :process-env 43 nil)
-    ("COPY-INSTANCE" :process-env 44 nil)
-    ("TRY-FLOAT-SQRT" :process-env 45 (1))
-    ("INSTALL-CODE" :install-code 0 (2 4))
-    ("ADLER32-BLOCK" :install-code 1 (4))
-    ("COPY-OCTETS" :install-code 2 (5))
-    ("COPY-CHARACTERS" :install-code 4 (5))
-    ("EQUAL-CHARACTERS" :install-code 5 (5))
-    ("HASH-CHARACTERS" :install-code 6 (2))
-    ("EQUAL-OCTETS" :install-code 7 (4 6))
-    ("BASE-STRING-STORAGE-P" :install-code 9 (1))))
-
 ;;; SETF of these standard places calls WRITER with the place's
 ;;; arguments, optional ones defaulting to NIL, then the new value:
 ;;; (PLACE KEY WRITER REQUIRED OPTIONAL). KEY names the writer's library
@@ -1476,10 +1495,6 @@ and TRUTH an operation that loads T into a home."
            (packages (world-package-library (session-world s)))
            (primitives (lookup-package (session-world s) "EGCL-PRIM"))
            (pinned-index (find-symbol "PINNED-SYMBOL-INDEX" primitives))
-           ;; (SYMBOL OP MODE ARITIES) for each present simple primitive.
-           (primitive-ops (loop for (name op mode arities) in *primitive-operations*
-                                for symbol = (find-symbol name primitives)
-                                when symbol collect (list symbol op mode arities)))
            (request-gc (find-symbol "REQUEST-GC" primitives))
            (alist-op (and sequences (intern "%TRY-ALIST" sequences)))
            (slice-op (find-symbol "TRY-STRING-SLICE" primitives))
@@ -1496,6 +1511,7 @@ and TRUTH an operation that loads T into a home."
            (run-worker (intern "%CALL-ON-WORKER" primitives))
            (new-symbol (when packages (intern "%NEW-SYMBOL" packages)))
            (groups (lowering-operators s pinned-index))
+           (primitive-ops (operator-groups-primitives groups))
            (numeric-primitives (operator-groups-numeric-primitives groups))
            (require-ops (operator-groups-require-ops groups))
            (env-ops (operator-groups-env-ops groups))
@@ -2865,11 +2881,8 @@ and TRUTH an operation that loads T into a home."
                ((eq (car x) pinned-index)
                 (unless (= (length x) 2) (error "PINNED-SYMBOL-INDEX needs a symbol"))
                 (new :symbol-cell 8 (expr (second x) vars)))
-               ((assoc (car x) primitive-ops)
-                (destructuring-bind (op mode arities) (cdr (assoc (car x) primitive-ops))
-                  (when (and arities (not (member (length (cdr x)) arities)))
-                    (error "~S takes ~{~D~^ or ~} arguments" (car x) arities))
-                  (apply #'new op mode (inputs (cdr x) vars))))
+               ((multiple-value-bind (op mode) (decode-primitive x primitive-ops)
+                  (when op (apply #'new op mode (inputs (cdr x) vars)))))
                ((and request-gc (eq (car x) request-gc))
                 (new :process-env (process-env-mode :request-gc) (expr (second x) vars))
                 (emit :poll)
