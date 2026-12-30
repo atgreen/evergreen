@@ -14,10 +14,16 @@ Use the same build settings on both revisions.
 
 ```sh
 make
+make test
+make test-selfhost
 tests/languages/measure-egcl.sh 6 target/release/egcl
 make test-ansi
 python3 tests/ansi.py --loop-final-index last --trap-underflow iteration numbers
 ```
+
+Both `make test` and `make test-selfhost` exited successfully at this
+baseline. The self-host check matched SBCL for 25 modules in both T1
+and allocated mode.
 
 The executable was 54,434,224 bytes. The existing launch test starts a
 fresh process for each sample, checks that adding 3 and 4 produces 7 and
