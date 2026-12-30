@@ -151,6 +151,34 @@
 (defun core-contract (name)
   (or (gethash name *core-contracts*) (error "Unknown Core operation ~S" name)))
 
+(defun core-operand (form role &optional (occurrence 0))
+  "Read a role in an encoded Core row. Repeated roles count from zero.
+A variadic role returns the existing tail, including an empty tail."
+  (let ((args (cddr form)))
+    (dolist (field (core-contract-roles (core-contract (second form))))
+      (when (eq field role)
+        (when (zerop occurrence)
+          (return-from core-operand
+            (if (member role '(:inputs :outputs :parameters)) args (car args))))
+        (decf occurrence))
+      (pop args))
+    (error "No ~S operand at this occurrence in ~S" role (second form))))
+
+(defmacro define-core-readers (&rest definitions)
+  `(progn
+     ,@(loop for (name role) in definitions collect
+             `(defun ,name (form &optional (occurrence 0))
+                (core-operand form ,role occurrence)))))
+
+(define-core-readers (core-source :src) (core-destination :dst) (core-immediate :imm))
+
+(defmacro with-core-operands (bindings &body body)
+  ;; Bind from already matched rows. The role list remains the only
+  ;; authority for operand order, including optional failure slots.
+  `(let ,(loop for (name row role . index) in bindings collect
+               `(,name (core-operand ,row ,role ,@index)))
+     ,@body))
+
 ;;; Properties derived from the contracts. Use these, not lists of names.
 (defun core-terminal-p (op)
   "OP ends its block: nothing falls through to the next operation."

@@ -138,7 +138,7 @@ operand tags nor the absence of overflow."
   ;; a value into the header or out of LENGTH except for its result.
   (let ((ids (mapcar #'first forms)) (jumps 0) temps labels comparison)
     (dolist (form forms)
-      (when (eq :label (second form)) (push (third form) labels)))
+      (when (eq :label (second form)) (push (egcl.abi::core-immediate form) labels)))
     (dolist (block (cfg-blocks cfg))
       (dolist (inst (bb-instructions block))
         (let ((writes (instruction-writes inst)))
@@ -159,7 +159,7 @@ operand tags nor the absence of overflow."
                    (let ((target (instruction-immediate inst)))
                      (when (member target labels) (return-from private-length-region-p nil))
                      (when (eq target (instruction-immediate head)) (incf jumps)))))))))
-    (and comparison (= jumps 1) (not (member (third test) temps))
+    (and comparison (= jumps 1) (not (member (egcl.abi::core-source test) temps))
          (loop for home in temps
                always (or (= home limit)
                           (not (mask-member-p home (instruction-live-before comparison))))))))
@@ -181,16 +181,21 @@ operand tags nor the absence of overflow."
         (destructuring-bind (input zero truth tag dispatch walk done-test poll cdr one add jump
                              vector-label size join) forms
           (declare (ignore poll cdr one add))
-          (let ((owner (fourth input)) (cursor (third input)) (limit (third size)))
+          (egcl.abi::with-core-operands
+              ((owner input :src) (cursor input :dst) (limit size :dst)
+               (mode size :imm) (arguments size :inputs)
+               (truth-home truth :dst) (flag tag :dst) (kind tag :parameter)
+               (tested tag :src) (success tag :src 1) (predicate dispatch :src)
+               (bound test :src 1) (initial zero :dst))
             (when (and (< owner (core-function-arity (cfg-core cfg)))
-                       (= 4 (length (remove-duplicates (list cursor limit (third truth) (third tag)))))
-                       (egcl.abi::vector-length-mode-p (fourth size)) (= (fifth size) cursor)
-                       (= (fourth test) limit) (= (third zero) limit)
-                       (eq (sixth tag) :list) (= (fourth tag) cursor)
-                       (= (fifth tag) (third truth)) (= (third dispatch) (third tag))
-                       (eq (fourth dispatch) (third vector-label))
-                       (eq (fourth done-test) (third join))
-                       (eq (third jump) (third walk))
+                       (= 4 (length (remove-duplicates (list cursor limit truth-home flag))))
+                       (egcl.abi::vector-length-mode-p mode) (= (first arguments) cursor)
+                       (= bound limit) (= initial limit)
+                       (eq kind :list) (= tested cursor)
+                       (= success truth-home) (= predicate flag)
+                       (eq (egcl.abi::core-immediate dispatch) (egcl.abi::core-immediate vector-label))
+                       (eq (egcl.abi::core-immediate done-test) (egcl.abi::core-immediate join))
+                       (eq (egcl.abi::core-immediate jump) (egcl.abi::core-immediate walk))
                        (private-length-region-p cfg head forms test owner limit))
               (values owner (append forms (ldiff start body) end)))))))))
 
@@ -233,7 +238,8 @@ header poll and a reversed conditional branches back into the body."
             (when (and (eq :label (instruction-op head)) (eq :poll (second poll))
                        (eql (instruction-id (induction-test iv)) (first test))
                        (eq :jump (arc-kind (induction-latch iv)))
-                       (eq :label (second exit)) (eql (third exit) (fifth test))
+                       (eq :label (second exit))
+                       (eql (egcl.abi::core-immediate exit) (egcl.abi::core-immediate test))
                        (member (first suffix) (cdddr prefix) :test #'eq))
               (let ((body (gensym "BODY")))
                 (setf (gethash (caar prefix) changes)
@@ -242,7 +248,8 @@ header poll and a reversed conditional branches back into the body."
                       (gethash (first test) changes) nil
                       (gethash (caar suffix) changes)
                       (list (first prefix) poll
-                            (list (first test) :exit-lt (third test) (fourth test) body)))))))))
+                            (list (first test) :exit-lt (egcl.abi::core-source test)
+                                  (egcl.abi::core-source test 1) body)))))))))
     (if (zerop (hash-table-count changes)) core
         (let ((copy (copy-core-function core)))
           (setf (core-function-operations copy)
@@ -278,14 +285,16 @@ The signed comparison already established I < N and both fixnum tags."
                    (eq :jump (instruction-op jump))
                    (eq :label (second (first start))) (eq :poll (second (second start)))
                    (eq tail (cddr start)) (eq :label (second (nth (1+ end) tail)))
-                   (eql (third (nth (1+ end) tail)) (fifth (first tail)))
+                   (eql (egcl.abi::core-immediate (nth (1+ end) tail))
+                        (egcl.abi::core-immediate (first tail)))
                    (<= (+ fresh (group-growth (1- end) rotate)) #xffffffff))
           (let ((body (subseq tail 1 end)) (scalar (gensym "SCALAR")))
             (when (and (loop for op in body always
                          (or (member (second op) '(:add :sub :copy :constant :logand :aref
                                                  :inline-guard))
                              (and (eq (second op) :branch-eq)
-                                  (eql (fifth op) (fifth (first tail))))))
+                                  (eql (egcl.abi::core-immediate op)
+                                       (egcl.abi::core-immediate (first tail))))))
                        (or (eq policy t) (funcall policy cfg test body (group-growth (length body) rotate))))
               (let* ((copies (loop repeat 3 append
                                (loop for (id . args) in body
@@ -293,7 +302,8 @@ The signed comparison already established I < N and both fixnum tags."
                                      collect (cons fresh args))))
                      (expanded (nconc copies (list (list (incf fresh) :label scalar))))
                      (test-id (incf fresh))
-                     (i (third (first tail))) (n (fourth (first tail))))
+                     (i (egcl.abi::core-source (first tail)))
+                     (n (egcl.abi::core-source (first tail) 1)))
                 (if rotate
                     ;; Enter through the old latch, then fall through from
                     ;; the scalar copy to the header on every iteration.

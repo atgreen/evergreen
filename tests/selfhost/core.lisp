@@ -3,6 +3,18 @@
 
 (in-package #:egcl.abi)
 
+(defun check-roles ()
+  (let ((add '(1 :add 3 1 2)) (test '(2 :branch-real-ge 3 4 exit handler))
+        (call '(3 :call 6 7 8 9)))
+    (with-core-operands ((dst add :dst) (lhs add :src) (rhs add :src 1)
+                         (target test :imm) (error-link test :failure-slot))
+      (assert (= dst 3)) (assert (= lhs 1)) (assert (= rhs 2))
+      (assert (eq target 'exit)) (assert (eq error-link 'handler)))
+    (assert (= (core-destination add) (core-source test)))
+    (assert (null (core-operand add :failure-slot)))
+    (assert (eq (core-operand call :inputs) (cddddr call)))
+    (assert (null (core-operand '(4 :return) :inputs)))))
+
 (defun round-trip (name args)
   (let ((contract (core-contract name)))
     (assert (null (decode-operands contract args 12 nil)))
@@ -22,6 +34,7 @@
               (error () t)))))
 
 (defun main ()
+  (check-roles)
   (let* ((v (vector 1 2 3 4))
          (result (nreverse v)))
     (values
