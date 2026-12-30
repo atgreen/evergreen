@@ -2602,11 +2602,14 @@ def check_masked_aref(call, work):
 def check_octet_sum(call, work):
     call("(defparameter *bytes-to-sum* (make-array 513 :element-type '(unsigned-byte 8) "
          ":initial-element 255))")
-    for fn, args, init, extra in (("byte-sum", "a", "0", ""),
-                                  ("byte-prefix", "a n s", "s", " 513 0")):
-        limit = "n" if extra else "(length a)"
-        call(f"(defun {fn} ({args}) (let ((s {init})) (dotimes (i {limit} s) "
-             "(incf s (aref a i)))))")
+    for fn, update in (("byte-sum", "(incf s (aref a i))"),
+                       ("byte-prefix", "(incf s (aref a i))"),
+                       ("plus-left", "(setf s (+ s (aref a i)))"),
+                       ("plus-right", "(setf s (+ (aref a i) s))")):
+        prefix = fn == "byte-prefix"
+        args, init, limit, extra = (("a n s", "s", "n", " 513 0") if prefix else
+                                    ("a", "0", "(length a)", ""))
+        call(f"(defun {fn} ({args}) (let ((s {init})) (dotimes (i {limit} s) {update})))")
         for tier in ("T1", "T2"):
             if tier == "T1":
                 assert call(f"({fn} *bytes-to-sum*{extra})") == "130815"

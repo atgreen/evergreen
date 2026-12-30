@@ -52,7 +52,11 @@
           (check (and (eq (second head) :label) (eq (second (second loop-tail)) :poll)
                       (eq (second test) :exit-ge) (eql (third test) i)
                       (eq (fifth test) (third end)) (eq (third jump) (third head))
-                      (eql (fourth add) sum) (eql (fifth add) (third (or delta read)))
+                      ;; AREF has already run. Match either order of
+                      ;; its value and SUM without rearranging forms.
+                      (let ((item (third (or delta read))))
+                        (or (and (eql (fourth add) sum) (eql (fifth add) item))
+                            (and (eql (fourth add) item) (eql (fifth add) sum))))
                       (or (not delta) (and (eql (fourth delta) flag)
                                            (not (member (third delta) live))))
                       (eql (fourth copy) (third add))
