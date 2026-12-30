@@ -87,7 +87,10 @@ describe the supported operations. The JVM is only used for optional comparisons
 | Concurrency | [State and retries](../../tests/languages/clojure-concurrency.py), [agents](../../tests/languages/clojure-agents.py) | Dynamic bindings travel with work. Atoms and ref transactions can retry. Futures and active agents use native threads. |
 
 Run `make test-language-words test-language-recovery` to check the
-[same input](../../tests/languages/README.md#one-input-three-word-counters)
+[same input](../../tests/languages/README.md#one-input-four-word-counters)
 and [compiler recovery](../../tests/languages/README.md#automatic-recovery)
 in all three languages. Use `make test-egscm test-egclj` for the two
 new language suites.
+
+The same build also makes a Python executable. Run `make egpy` and see
+[Evergreen Python](python.md).

@@ -5,21 +5,23 @@ check. It builds the existing Rust example offline and compares eighteen
 native results. The fixture uses fresh objects for distinct identities.
 Run `make test-egscm` for the Scheme reader and isolated application tests.
 
-## One input, three word counters
+## One input, four word counters
 
-Run `make test-language-words` to build the three binaries and run
+Run `make test-language-words` to build the four binaries and run
 [the comparison](words.py). To see the counts yourself, run
 
 ```sh
 target/release/egcl --no-init --load examples/words/count.lisp < examples/words/input.txt
 target/release/egscm examples/words/count.scm < examples/words/input.txt
 target/release/egclj examples/words/count.clj < examples/words/input.txt
+target/release/egpy examples/words/count.py < examples/words/input.txt
 ```
 
 [Common Lisp](../../examples/words/count.lisp) uses a hash table,
 [Scheme](../../examples/words/count.scm) keeps a sorted association
-list and [Clojure](../../examples/words/count.clj) groups characters
-and calls `frequencies`. All three read UTF-8 from standard input and
+list, [Clojure](../../examples/words/count.clj) groups characters
+and calls `frequencies` and [Python](../../examples/words/count.py)
+fills a dictionary. All four read UTF-8 from standard input and
 split on spaces, tabs, carriage returns and newlines. Case and Unicode
 spellings are preserved. The [sample](../../examples/words/input.txt)
 produces ten rows sorted by code point, from `Aa 2` to `雪 2`.
@@ -29,7 +31,7 @@ directory with an empty home and PATH. Python's `Counter` computes the
 expected output independently. The comparison checks every byte,
 including the last newline, for the sample, empty input, separators
 alone and a final word without a newline. EGCL uses its default mode.
-EGSCM and EGCLJ run in all three modes. Set `CLOJURE_REFERENCE` as
+EGSCM, EGCLJ and EGPY run in all three modes. Set `CLOJURE_REFERENCE` as
 [described below](#native-clojure) to check JVM Clojure too.
 
 ## EGCL reference measurements
@@ -562,10 +564,11 @@ resolve the exact highest byte touched. The live heap after GC grew by
 
 ## Automatic recovery
 
-`make test-language-recovery` runs [three source programs](recovery.py).
+`make test-language-recovery` runs [four source programs](recovery.py).
 Each stores the old input, updates the current input and adds a captured
-40. EGCL calls a closure from a named function. EGSCM and EGCLJ run the
-closure directly. Each test checks the tier before and after integer
+40. EGCL calls a closure from a named function. EGSCM, EGCLJ and EGPY
+run the closure directly. EGPY warms the closure until it reports T2,
+because its loop can finish before the background compiler starts. Each test checks the tier before and after integer
 warmup, forces a full GC, and switches to eight distinct large integers.
 The result and recorded previous input are checked on every call.
 Replaying the stores during recovery would report the current input.
@@ -583,3 +586,27 @@ EGCL check verifies the definition file and offset at all three stages.
 EGSCM and EGCLJ also exercise a type error at each stage and require the
 exact line and column of the original binary addition. This checks
 source retention separately from the large-integer recovery itself.
+
+## Native Python
+
+`make test-egpy` runs two checks. [python.py](python.py) copies only
+`egpy` into an empty directory with an empty home and PATH and checks
+closures across a full GC, `nonlocal` sharing, operand identity of `or`,
+a located `IndentationError` before anything runs, a located `NameError`,
+the innermost location of an uncaught `TypeError`, module and package
+imports, chained exceptions, `sys.argv`, exit codes, `-c` and REPL
+recovery. CPython runs the portable part as an oracle.
+
+[python-features.py](python-features.py) runs every program in
+[python/](python) under `python3 -I` and under `egpy` in T1, T2 and
+automatic mode. Standard output and the exit status must match exactly.
+Name programs to run a subset, for example
+`python3 tests/languages/python-features.py generators`. The programs
+cover control flow, classes, exceptions, calls and scope, containers,
+text and numbers and generators. The [Python guide](../../docs/user/python.md)
+lists the supported surface and the known gaps.
+
+`classes.py` repeats the [feasibility probe](../../docs/developer/python-feasibility.md)
+in Python source. A closure computing `x or fallback` observes four
+`__bool__` methods assigned to the class after it was compiled, with
+one call per decision and a `TypeError` for a result that is not a bool.

@@ -1,0 +1,131 @@
+# Evergreen Python
+
+`egpy` runs Python 3 source with the same native compilers, garbage
+collector and runtime as `egcl`, `egscm` and `egclj`. It is not CPython
+and it does not load CPython extension modules. It is a standalone
+executable with its own parser, object model and library, written in
+Common Lisp and compiled to Evergreen Core.
+
+On Linux x86-64, install the [source build prerequisites](../../README.md#getting-egcl).
+From an `eg-lisp` checkout, run
+
+```sh
+cargo fetch --locked
+make egpy
+```
+
+This also builds `target/release/egcl`. Copy `target/release/egpy` to
+a compatible system and run it without a source tree, SBCL or CPython.
+Keep any `.py` modules your program imports next to the program.
+
+## Try it
+
+```console
+$ target/release/egpy
+Evergreen Python ...
+>>> def add2(x):
+...     return x + 2
+...
+>>> add2(40)
+42
+```
+
+Type `exit()` or press Ctrl-D to leave. Prompts go to standard error.
+`egpy -i < file` reads standard input as a REPL session even when it is
+not a terminal, echoing each expression's value.
+
+| Command | Effect |
+| --- | --- |
+| `egpy program.py arg ...` | Run a file. `sys.argv` holds the script name and arguments. |
+| `egpy -c 'print(6 * 7)'` | Run a string. |
+| `egpy < program.py` | Run standard input as a program. |
+| `egpy -i` | Start the REPL even when standard input is not a terminal. |
+| `egpy --tier t1 ...` | Use only the baseline compiler. `t2` forces the optimizing compiler. The default `auto` starts with T1 and promotes hot functions. |
+
+Run `target/release/egpy examples/python/primes.py` for a generator, a
+class with special methods and a caught `TypeError`. Run
+`target/release/egpy examples/words/count.py < examples/words/input.txt`
+for the [shared word count](../../tests/languages/README.md#one-input-four-word-counters).
+
+## Investigate an error
+
+A syntax error is reported before any statement runs. An uncaught
+exception exits with status 1 after printing the innermost failing
+statement and the exception, for example
+
+```text
+deep.py:3:5: TypeError: unsupported operand type(s) for +: 'int' and 'str'
+```
+
+Chained exceptions print each link with CPython's "direct cause" and
+"during handling" separators. `sys.exit(n)` sets the exit status. At
+the REPL an error leaves earlier definitions in place, so define the
+missing name and retry. Full multi-frame tracebacks are not printed yet.
+
+The `evergreen` module exposes the runtime:
+`evergreen.function_tier(f)` returns 0 before the first call, 1 for
+T1 and 2 for T2, `evergreen.collect_garbage()` forces a full
+collection and `evergreen.allocated_bytes()` reports allocation.
+
+## How Python reaches the native compilers
+
+Each Python function becomes one native Core function. A name is
+classified for the whole function, as Python requires: a local lives in
+a native home, a local captured by an inner function lives in a shared
+cell, and globals are cells looked up once at compile time. Small and
+large integer `+` and `-` are inline Core operations behind an integer
+guard. Integer comparisons and `for i in range(a, b)` counters are
+inline behind a small integer guard. Everything else calls runtime
+helpers that implement Python's protocols on the live class, so a
+method assigned after compilation is seen on the next call.
+
+T2 speculates on the operand types T1 observed. When a guess fails,
+for example a large integer reaching a function warmed on small ones,
+execution falls back to T1 without repeating side effects. After eight
+misses the function stays in T1. `make test-language-recovery` checks
+this in all four languages.
+
+## What works
+
+Every row is checked by a program that must print exactly what CPython
+prints, in T1, T2 and automatic mode (`make test-egpy`).
+
+| Area | Test program | Behavior |
+| --- | --- | --- |
+| Control flow | [control.py](../../tests/languages/python/control.py) | `if`, `while` and `for` with `else`, `break`, `continue`, chained comparisons, truth of builtin values, assignment expressions, arbitrary precision integers |
+| Classes | [classes.py](../../tests/languages/python/classes.py) | Inheritance with C3 order, zero argument `super()`, properties, class and static methods, operator and container protocols, `__init_subclass__`, class decorators |
+| Exceptions | [exceptions.py](../../tests/languages/python/exceptions.py) | `try`, `except`, `else`, `finally`, `raise ... from`, implicit context, bare `raise`, `with` |
+| Calls and scope | [calls.py](../../tests/languages/python/calls.py) | Positional-only, keyword-only, defaults, `*args`, `**kwargs`, closures, `global`, `nonlocal`, `UnboundLocalError`, decorators |
+| Containers | [containers.py](../../tests/languages/python/containers.py) | `list`, `tuple`, ordered `dict` with views, `set`, `frozenset`, `range`, slicing, unpacking, comprehensions |
+| Text and numbers | [strings.py](../../tests/languages/python/strings.py) | `str` methods, f-strings, `str.format`, `%` formatting, float `repr` and rounding, `bytes` |
+| Generators | [generators.py](../../tests/languages/python/generators.py) | `yield`, `send`, `throw`, `close`, `yield from`, `return` values, PEP 479 |
+| Standalone use | [python.py](../../tests/languages/python.py) | Empty directory, no PATH, closures across GC, REPL recovery, exit codes |
+
+The builtin modules are `math`, `sys`, `time` and `evergreen`. A
+`.py` file next to the program, or in a package directory with
+`__init__.py`, can be imported.
+
+## Known gaps
+
+- Generators run on their own native thread. Each `yield` costs about
+  10 µs and each new generator about 0.6 ms. Generator expressions are
+  evaluated eagerly into a list. A generator abandoned while suspended
+  keeps its thread until exit.
+- Builtin types such as `int`, `list` and `dict` cannot be subclassed
+  yet. Exception classes and `object` can.
+- There is no `async`, `match`, complex numbers, `except*` or
+  annotation evaluation. Annotations are parsed and ignored.
+- The standard library is limited to the modules above. `collections`,
+  `itertools`, `functools`, `re`, `json` and `os` are not available.
+- Python threads are not supported.
+
+## Measurements
+
+On one Linux x86-64 workstation with CPython 3.15.3 (`time.perf_counter`,
+single runs):
+
+| Workload | CPython | egpy |
+| --- | --- | --- |
+| `fib(30)`, recursive calls | 0.120 s | 0.152 s |
+| 10 million iterations with `%` and `+=` | 0.592 s | 0.295 s |
+| `sum` over a 200,000 item generator | 0.012 s | 2.1 s |

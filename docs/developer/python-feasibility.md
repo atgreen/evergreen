@@ -1,5 +1,9 @@
 # Python on Evergreen Core
 
+> **Status.** The experiment below led to `egpy`, a standalone Python
+> executable on `eg-lisp`. See the [user guide](../user/python.md) for
+> what it supports and [the checks](../../tests/languages/README.md#native-python).
+
 **Recommendation.** Try a standalone native Python subset as a separate
 project. The current three-language goal can proceed unchanged. Reuse the
 native compiler, memory manager and executable packaging. Give Python its
