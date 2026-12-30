@@ -33,8 +33,6 @@ jobs:
         run: make lisps
       - name: Check the compiler, runtime and reference results
         run: make test-lisps
-      - name: Compare the Python preview with CPython
-        run: make test-egpy
       - name: Test Scheme packages from Snow Fort and Akku
         run: |
           sudo apt-get install -y --no-install-recommends chezscheme
@@ -43,3 +41,5 @@ jobs:
           git -C build/akku checkout --detach FETCH_HEAD
           export AKKU_SOURCE="$PWD/build/akku"
           make test-scheme-packages
+      - name: Compare the Python preview with CPython
+        run: make test-egpy

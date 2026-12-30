@@ -24,6 +24,9 @@ for program in programs:
         for old in ("integer division or modulo", "integer modulo", "float division"):
             output = output.replace(f"ZeroDivisionError: {old} by zero\n",
                                     "ZeroDivisionError: division by zero\n")
+    if program.name == "generator_handlers.py" and sys.version_info < (3, 14):
+        output = output.replace("zero: integer division or modulo by zero",
+                                "zero: division by zero")
     for tier in ("t1", "t2", "auto"):
         actual = subprocess.run([egpy, "--tier", tier, program.name], cwd=program.parent,
                                 capture_output=True, text=True, timeout=120)
