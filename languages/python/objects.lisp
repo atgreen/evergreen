@@ -32,7 +32,9 @@
   (dict (make-hash-table :test 'equal)) native)
 (defstruct (py-object (:constructor %make-py-object (type))) type (dict nil))
 (defstruct (py-exception (:include py-object) (:constructor %make-py-exception (type)))
-  (args #()) location cause context (suppress-context nil) traceback)
+  (args #()) location cause context (suppress-context nil) traceback
+  ;; The RuntimeError that replaces a StopIteration escaping a generator.
+  (escaped nil))
 
 (defstruct py-function name qualname code (positional 0) names defaults kwonly kwdefaults
   star dstar dict module doc generator simple closure-p)
@@ -51,9 +53,10 @@
 (defstruct (py-iterator (:constructor py-iterator (next &optional (kind "iterator")))) next kind)
 (defstruct (py-generator (:include py-iterator) (:constructor %make-py-generator))
   name code arguments thread
+  step                            ; native resume function of a state machine
   (state :created)                ; :created :suspended :running :done
-  (resume (egcl-thread:make-semaphore :name "generator resume"))
-  (reply (egcl-thread:make-semaphore :name "generator reply"))
+  (resume nil)                    ; semaphores, for a generator on a thread
+  (reply nil)
   mailbox)                        ; (kind . value) in either direction
 (defstruct (py-module (:constructor %make-py-module (name globals))) name globals)
 (defstruct (py-super (:constructor py-super (type self))) type self)
@@ -83,10 +86,27 @@
               #()))
     e))
 
+(defvar *in-flight* nil "The Python exception condition most recently signalled.")
+
+(defun resignal (condition)
+  (setf *in-flight* condition)
+  (error condition))
+
+(defun signal-exception (exception)
+  (resignal (make-condition 'py-raised :exception exception)))
+
 (defun raise (exception)
   (unless (py-exception-location exception)
     (setf (py-exception-location exception) (current-location)))
-  (error 'py-raised :exception exception))
+  (signal-exception exception))
+
+(defun stop-iteration-p (e)
+  "True for a StopIteration that ends an iteration, not one PEP 479 replaced."
+  (and (py-exception-p e) (instancep e (builtin-type "StopIteration")) (null (py-exception-escaped e))))
+
+(defun delivered (e)
+  "The exception Python code receives for E."
+  (or (and (py-exception-p e) (py-exception-escaped e)) e))
 
 (defun py-error (type-name format &rest args)
   (raise (apply #'make-exception type-name format args)))
@@ -115,7 +135,7 @@
 
 (defmacro with-python-errors (&body body)
   ;; Translate before unwinding so the location is the failing one.
-  `(handler-bind ((error (lambda (c) (unless (typep c 'py-raised) (error (translate-condition c))))))
+  `(handler-bind ((error (lambda (c) (unless (typep c 'py-raised) (resignal (translate-condition c))))))
      ,@body))
 
 ;;; Types
@@ -796,7 +816,7 @@
                                  (handler-case (prog1 (call-special x "__getitem__" i) (incf i))
                                    (py-raised (c)
                                      (if (instancep (raised-exception c) (builtin-type "IndexError"))
-                                         +stop+ (error c))))))))
+                                         +stop+ (resignal c))))))))
                (t (type-fail "'~A' object is not iterable" (type-name x))))))))
 
 (defun py-next (it)
@@ -807,7 +827,7 @@
         (unless method (type-fail "'~A' object is not an iterator" (type-name it)))
         (handler-case (call-method method it)
           (py-raised (c)
-            (if (instancep (raised-exception c) (builtin-type "StopIteration")) +stop+ (error c)))))))
+            (if (stop-iteration-p (raised-exception c)) +stop+ (resignal c)))))))
 
 (defun iterate (x fn)
   (typecase x

@@ -98,7 +98,7 @@ prints, in T1, T2 and automatic mode (`make test-egpy`).
 | Calls and scope | [calls.py](../../tests/languages/python/calls.py) | Positional-only, keyword-only, defaults, `*args`, `**kwargs`, closures, `global`, `nonlocal`, `UnboundLocalError`, decorators |
 | Containers | [containers.py](../../tests/languages/python/containers.py) | `list`, `tuple`, ordered `dict` with views, `set`, `frozenset`, `range`, slicing, unpacking, comprehensions |
 | Text and numbers | [strings.py](../../tests/languages/python/strings.py) | `str` methods, f-strings, `str.format`, `%` formatting, float `repr` and rounding, `bytes` |
-| Generators | [generators.py](../../tests/languages/python/generators.py) | `yield`, `send`, `throw`, `close`, `yield from`, `return` values, PEP 479 |
+| Generators | [generators.py](../../tests/languages/python/generators.py), [modes](../../tests/languages/python-generators.py) | `yield`, `send`, `throw`, `close`, `yield from`, `return` values, PEP 479, lazy generator expressions |
 | Standalone use | [python.py](../../tests/languages/python.py) | Empty directory, no PATH, closures across GC, REPL recovery, exit codes |
 
 The builtin modules are `math`, `sys`, `time` and `evergreen`. A
@@ -107,10 +107,12 @@ The builtin modules are `math`, `sys`, `time` and `evergreen`. A
 
 ## Known gaps
 
-- Generators run on their own native thread. Each `yield` costs about
-  10 µs and each new generator about 0.6 ms. Generator expressions are
-  evaluated eagerly into a list. A generator abandoned while suspended
-  keeps its thread until exit.
+- A generator compiles to a native state machine when each `yield` is
+  a whole statement or the value of an assignment, outside `try` and
+  `with`. Generator expressions always do. Any other generator runs on
+  its own thread, at about 10 µs per `yield`, and keeps that thread
+  until exit if it is abandoned while suspended.
+  `evergreen.generator_kind(g)` reports `native` or `thread`.
 - Builtin types such as `int`, `list` and `dict` cannot be subclassed
   yet. Exception classes and `object` can.
 - There is no `async`, `match`, complex numbers, `except*` or
@@ -121,11 +123,13 @@ The builtin modules are `math`, `sys`, `time` and `evergreen`. A
 
 ## Measurements
 
-On one Linux x86-64 workstation with CPython 3.15.3 (`time.perf_counter`,
-single runs):
+On one Linux x86-64 workstation with CPython 3.15.3 (`time.perf_counter`;
+generator rows are the best of five runs):
 
 | Workload | CPython | egpy |
 | --- | --- | --- |
 | `fib(30)`, recursive calls | 0.120 s | 0.152 s |
 | 10 million iterations with `%` and `+=` | 0.592 s | 0.295 s |
-| `sum` over a 200,000 item generator | 0.012 s | 2.1 s |
+| `sum` over a 1,000,000 item generator | 0.049 s | 0.223 s |
+| `sum(x * x for x in range(1_000_000))` | 0.083 s | 0.229 s |
+| Create and drain 20,000 one-item generators | 0.003 s | 0.023 s |

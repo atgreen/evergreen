@@ -271,15 +271,19 @@
                   dst)))
       (:lambda (make-function node "<lambda>" (first fields)
                               (list (list :return loc (second fields))) nil))
-      ((:listcomp :setcomp :dictcomp :genexp) (comprehension node))
+      ((:listcomp :setcomp :dictcomp) (comprehension node))
+      (:genexp (generator-expression node))
       (:fstring (apply #'invoke #'concatenate-strings
                        (mapcar (lambda (part) (if (stringp part) (literal part) (format-field part)))
                                (first fields))))
       (:walrus (let ((value (copy-home (expression (second fields)))))
                  (store-name (first fields) value node)
                  value))
-      (:yield (invoke #'generator-yield (if (first fields) (expression (first fields)) (result :nil))))
-      (:yield-from (invoke #'yield-from (expression (first fields)))))))
+      (:yield (let ((value (if (first fields) (expression (first fields)) (result :nil))))
+                (if (frame-generator *frame*) (yield-point value) (invoke #'generator-yield value))))
+      (:yield-from (if (frame-generator *frame*)
+                       (yield-from-point (expression (first fields)))
+                       (invoke #'yield-from (expression (first fields))))))))
 
 (defun concatenate-strings (&rest parts) (apply #'concatenate 'string parts))
 
@@ -625,6 +629,8 @@
          (scope (node-scope node))
          (qualname (qualify-name name))
          (ordered (append positional kwonly (when star (list star)) (when dstar (list dstar))))
+         (generator (and (scope-generator scope)
+                         (if (and (not (eq (car node) :lambda)) (simple-yield-body-p body)) :fast :thread)))
          (code (let ((*scope* scope) (*qualname* qualname)
                      (*first-parameter* (second (first params)))
                      (*parameters* (mapcar #'second params))
@@ -632,7 +638,9 @@
                  (closure (length ordered)
                           (lambda ()
                             (with-function-frame (:function)
-                              (function-body scope ordered body))))))
+                              (if (eq generator :fast)
+                                  (generator-setup scope ordered body qualname)
+                                  (function-body scope ordered body)))))))
          (template (make-py-function
                     :name name :qualname qualname :positional (length positional)
                     :names (coerce (mapcar #'second (append positional kwonly)) 'simple-vector)
@@ -640,7 +648,7 @@
                     :star (and star t) :dstar (and dstar t)
                     :simple (and (null kwonly) (null star) (null dstar) (null defaults))
                     :module *module-name* :doc (and (not (eq (car node) :lambda)) (docstring body))
-                    :generator (scope-generator scope)))
+                    :generator generator))
          (function (apply #'invoke #'instantiate-function (literal template) code
                           (literal (mapcar #'second kw-defaults)) (literal (length defaults))
                           (append default-homes kw-homes))))
@@ -660,7 +668,7 @@
           (py-function-defaults f) (when (plusp ndefaults) (coerce (subseq values 0 ndefaults) 'simple-vector))
           (py-function-kwdefaults f) (mapcar #'cons kw-names (nthcdr ndefaults values))
           (py-function-dict f) nil)
-    (when (py-function-generator f)
+    (when (eq (py-function-generator f) :thread)
       (setf (py-function-code f) (generator-wrapper code (py-function-qualname f))))
     f))
 
@@ -683,6 +691,12 @@
 
 (defun function-return (value)
   ;; Restore the caller's location so its next error is reported there.
+  (when (frame-generator *frame*)
+    ;; A finished state machine: mark it done and report the value.
+    (emit :cell-store (variable-home ".state" nil) (literal -1))
+    (emit :cell-store (constant :location) (frame-saved-location *frame*))
+    (emit :return (invoke #'return-signal value))
+    (return-from function-return value))
   (if (eq (frame-kind *frame*) :function)
       (progn
         (emit :cell-store (constant :location) (frame-saved-location *frame*))
@@ -690,8 +704,123 @@
       (emit :return (invoke #'return-signal value)))
   value)
 
+;;; Generators as native state machines. The setup function puts every
+;;; local in a cell and returns a generator holding a resume function of
+;;; (SENT THROWN). Each resumption enters the resume function afresh and
+;;; jumps on the saved state to the code after the last yield.
+
+(defvar *hidden-count* 0)
+
+(defun hidden-cell ()
+  ;; A cell allocated by the setup function, which encloses this resume
+  ;; function, so it survives between resumptions.
+  (let ((name (format nil ".hidden~D" (incf *hidden-count*))))
+    (let ((*body* (evergreen.core::builder-parent *body*)))
+      (bind-local name (result :cons (literal nil) (literal nil))))
+    (variable-home name nil)))
+
+(defun generator-setup (scope params body qualname)
+  (loop for p in params for i from 0 for name = (second p) do
+    (bind-local name (if (eq (name-kind scope name) :cell) (result :cons i (literal nil)) i)))
+  (initialize-locals scope (mapcar #'second params))
+  (bind-local ".state" (result :cons (literal 0) (literal nil)))
+  (let ((step (closure 2 (lambda ()
+                           (with-function-frame (:function)
+                             (resume-body (lambda () (statements body))))))))
+    (invoke #'make-fast-generator step (literal qualname))))
+
+(defun resume-body (generate)
+  (setf (frame-generator *frame*) (list :points)
+        (frame-saved-location *frame*) (result :car (constant :location)))
+  (let ((start (label)) (dispatch (label)))
+    (emit :jump dispatch)
+    (emit :label start)
+    (funcall generate)
+    (function-return (result :nil))
+    (emit :label dispatch)
+    (let ((state (result :car (variable-home ".state" nil))))
+      (dolist (point (cdr (frame-generator *frame*)))
+        (emit :branch-eq state (literal (car point)) (cdr point)))
+      (emit :jump start))
+    (result :nil)))
+
+(defun suspend (value)
+  ;; Save the resumption point, return VALUE to the caller and continue
+  ;; here on the next entry.
+  (let* ((points (frame-generator *frame*))
+         (k (length points)) (resume (label)))
+    (setf (cdr points) (cons (cons k resume) (cdr points)))
+    (emit :cell-store (variable-home ".state" nil) (literal k))
+    (emit :cell-store (constant :location) (frame-saved-location *frame*))
+    (emit :return value)
+    (emit :label resume)))
+
+(defun yield-point (value)
+  ;; The sent value is argument 0. Argument 1 is an exception to raise.
+  (suspend value)
+  (let ((ok (label)))
+    (emit :branch-nil 1 ok)
+    (invoke #'raise-in-generator 1)
+    (emit :label ok))
+  (copy-home 0))
+
+(defun yield-from-point (iterable)
+  (let ((cell (hidden-cell)) (step (home)) (top (label)) (more (label)) (done (label)))
+    (emit :cell-store cell (invoke #'py-iter iterable))
+    (emit :copy step (invoke #'delegate-step (result :car cell) (result :nil) (result :nil) (literal t)))
+    (emit :label top)
+    (emit :branch-nil (invoke #'return-signal-p step) more)
+    (emit :jump done)
+    (emit :label more)
+    (suspend step)
+    (emit :copy step (invoke #'delegate-step (result :car cell) 0 1 (result :nil)))
+    (emit :jump top)
+    (emit :label done)
+    (invoke #'return-signal-value step)))
+
 ;;; Comprehensions run as a nested native function that receives the
 ;;; outermost iterable, as in CPython.
+
+(defun generator-expression (node)
+  ;; The outermost iterable is evaluated now, as in CPython. Everything
+  ;; else runs lazily in a state machine.
+  (let* ((generators (fourth node))
+         (scope (node-scope node))
+         (iterable (expression (second (first generators))))
+         (qualname (qualify-name "<genexpr>"))
+         (code (let ((*scope* scope) (*qualname* qualname) (*parameters* nil)
+                     (*core-name* (intern qualname :keyword)))
+                 (closure 1
+                          (lambda ()
+                            (with-function-frame (:function)
+                              (bind-local ".0" (result :cons 0 (literal nil)))
+                              (initialize-locals scope nil)
+                              (bind-local ".state" (result :cons (literal 0) (literal nil)))
+                              (invoke #'make-fast-generator
+                                      (closure 2 (lambda ()
+                                                   (with-function-frame (:function)
+                                                     (resume-body
+                                                      (lambda () (generator-loops node generators 0))))))
+                                      (literal "<genexpr>"))))))))
+    (invoke #'call1 code (invoke #'py-iter iterable))))
+
+(defun generator-loops (node generators index)
+  (if (null generators)
+      (yield-point (expression (third node)))
+      (destructuring-bind (target iter ifs) (first generators)
+        (let ((cell (hidden-cell)) (top (label)) (end (label)))
+          (emit :cell-store cell (if (zerop index)
+                                     (result :car (variable-home ".0" nil))
+                                     (invoke #'py-iter (expression iter))))
+          (emit :label top)
+          (emit :poll)
+          (let ((item (invoke #'py-next (result :car cell))))
+            (emit :branch-eq item (literal +stop+) end)
+            (assign target item)
+            (dolist (test ifs) (branch-false test top))
+            (generator-loops node (rest generators) (1+ index))
+            (emit :jump top)
+            (emit :label end))))))
 
 (defun comprehension (node)
   (let* ((kind (car node))
@@ -856,9 +985,14 @@
       (statements orelse)
       (emit :label done))))
 
+(defun suspends-p (body)
+  "True when BODY can suspend this state machine, losing native homes."
+  (and (frame-generator *frame*) (contains-yield-p body)))
+
 (defun for-loop (fields)
   (destructuring-bind (target iter body orelse) fields
-    (if (and (eq (car iter) :call) (eq (car (third iter)) :name)
+    (if (and (not (suspends-p body))
+             (eq (car iter) :call) (eq (car (third iter)) :name)
              (string= (third (third iter)) "range")
              (<= 1 (length (fourth iter)) 2)
              (every (lambda (a) (eq (car a) :positional)) (fourth iter))
@@ -867,11 +1001,13 @@
         (iterator-loop target (expression iter) body orelse))))
 
 (defun iterator-loop (target iterable body orelse)
-  (let ((iterator (invoke #'py-iter iterable))
-        (top (label)) (exit (label)) (done (label)))
+  (let* ((cell (and (suspends-p body) (hidden-cell)))
+         (iterator (invoke #'py-iter iterable))
+         (top (label)) (exit (label)) (done (label)))
+    (when cell (emit :cell-store cell iterator))
     (emit :label top)
     (emit :poll)
-    (let ((item (invoke #'py-next iterator)))
+    (let ((item (invoke #'py-next (if cell (result :car cell) iterator))))
       (emit :branch-eq item (literal +stop+) exit)
       (assign target item))
     (loop-body body top done)

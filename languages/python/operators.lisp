@@ -20,7 +20,7 @@
   ;; Floating overflow gives an infinity in Python, not an error.
   (handler-case (funcall thunk)
     (floating-point-overflow () (if (minusp sign) (- +infinity+) +infinity+))
-    (division-by-zero (c) (error c))
+    (division-by-zero (c) (resignal c))
     (arithmetic-error () +nan+)))
 
 (defun int-p (x) (or (integerp x) (eq x :true) (eq x :false)))

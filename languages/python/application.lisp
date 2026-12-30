@@ -64,7 +64,7 @@ It returns the value of an expression statement, otherwise None."
 (defun report (condition)
   (typecase condition
     (py-raised
-     (let ((e (raised-exception condition)))
+     (let ((e (delivered (raised-exception condition))))
        (print-exception-chain e)))
     (python-syntax-error (format *error-output* "~A~%" condition))
     (incomplete-source (format *error-output* "~A: SyntaxError: unexpected end of input~%" *source-name*))

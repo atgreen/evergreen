@@ -12,12 +12,14 @@
 (defvar *generator* nil "The generator whose body this thread runs.")
 
 (defun make-generator (code arguments name)
-  (let ((g (%make-py-generator :name name :code code :arguments arguments :kind "generator")))
+  (let ((g (%make-py-generator :name name :code code :arguments arguments :kind "generator"
+                               :resume (egcl-thread:make-semaphore :name "generator resume")
+                               :reply (egcl-thread:make-semaphore :name "generator reply"))))
     (setf (py-iterator-next g)
           (lambda () (handler-case (resume-generator g :next nil)
                        (py-raised (c)
-                         (if (instancep (raised-exception c) (builtin-type "StopIteration")) +stop+
-                             (error c))))))
+                         (if (stop-iteration-p (raised-exception c)) +stop+
+                             (resignal c))))))
     g))
 
 (defun generator-wrapper (code name)
@@ -36,8 +38,8 @@
                          (let ((first (py-generator-mailbox g)))
                            ;; Thrown in before the first next().
                            (case (car first)
-                             (:throw (error 'py-raised :exception (cdr first)))
-                             (:close (error 'py-raised :exception (make-exception "GeneratorExit"))))
+                             (:throw (signal-exception (cdr first)))
+                             (:close (signal-exception (make-exception "GeneratorExit"))))
                            (cons :return (apply (py-generator-code g) (py-generator-arguments g)))))
                      (py-raised (c) (cons :error c))
                      (error (c) (cons :error (translate-condition c))))))
@@ -45,14 +47,108 @@
            nil)
          :name (format nil "generator ~A" (py-generator-name g)))))
 
+;;; State machines. The compiler proved no handler inside the body can
+;;; see an exception raised at a yield, so close() simply finishes the
+;;; generator and throw() raises at the suspension point.
+
+(defun make-fast-generator (step name)
+  (let ((g (%make-py-generator :name name :step step :kind "generator")))
+    (setf (py-iterator-next g) (lambda () (fast-next g)))
+    g))
+
+(defun finish-with-error (g c)
+  (setf (py-generator-state g) :done)
+  (let ((e (raised-exception c)))
+    ;; PEP 479: StopIteration escaping a generator body.
+    (if (instancep e (builtin-type "StopIteration"))
+        (let ((r (make-exception "RuntimeError" "generator raised StopIteration")))
+          (setf (py-exception-cause r) e (py-exception-suppress-context r) t)
+          (raise r))
+        (resignal c))))
+
+(defun run-step (g sent thrown)
+  ;; A cleanup is much cheaper than a handler on every resumption. If the
+  ;; body exits abnormally the generator is finished, and a StopIteration
+  ;; leaving it is replaced by RuntimeError for its receiver (PEP 479).
+  (setf (py-generator-state g) :running)
+  (let ((r +unbound+))
+    (unwind-protect (setf r (funcall (py-generator-step g) sent thrown))
+      (if (eq r +unbound+)
+          (progn (setf (py-generator-state g) :done) (mark-escaped))
+          (setf (py-generator-state g) (if (return-signal-p r) :done :suspended))))
+    r))
+
+(defun mark-escaped ()
+  (let* ((c *in-flight*) (e (and c (raised-exception c))))
+    (when (and (py-exception-p e) (stop-iteration-p e))
+      (let ((r (make-exception "RuntimeError" "generator raised StopIteration")))
+        (setf (py-exception-cause r) e (py-exception-suppress-context r) t
+              (py-exception-location r) (py-exception-location e)
+              (py-exception-escaped e) r)))))
+
+(defun fast-next (g)
+  "The next value of a state machine, or +STOP+ when it finishes."
+  (case (py-generator-state g)
+    (:done +stop+)
+    (:running (py-error "ValueError" "generator already executing"))
+    (t (let ((r (run-step g nil nil)))
+         (if (return-signal-p r) +stop+ r)))))
+
+(defun resume-fast (g kind value)
+  (ecase (py-generator-state g)
+    (:running (py-error "ValueError" "generator already executing"))
+    (:done (case kind
+             (:throw (signal-exception value))
+             (:close nil)
+             (t (raise (make-exception "StopIteration")))))
+    ((:created :suspended)
+     (case kind
+       (:close (setf (py-generator-state g) :done) nil)
+       (:throw
+        (if (eq (py-generator-state g) :created)
+            (progn (setf (py-generator-state g) :done) (signal-exception value))
+            (run-step g nil value)))
+       (t
+        (when (and (eq kind :send) value (eq (py-generator-state g) :created))
+          (type-fail "can't send non-None value to a just-started generator"))
+        (let ((r (run-step g (if (eq kind :send) value nil) nil)))
+          (if (return-signal-p r)
+              (let ((e (make-exception "StopIteration")))
+                (when (return-signal-value r)
+                  (setf (py-exception-args e) (vector (return-signal-value r))))
+                (raise e))
+              r)))))))
+
+(defun delegate-step (iterator sent thrown first)
+  "One step of yield from: a value to yield, or a RETURN-SIGNAL holding
+the delegate's return value."
+  (handler-case
+      (cond ((or first (and (null sent) (null thrown)))
+             (if (py-generator-p iterator)
+                 (resume-generator iterator :next nil)
+                 (let ((v (py-next iterator))) (if (eq v +stop+) (return-signal nil) v))))
+            (thrown
+             (if (or (py-generator-p iterator) (special-method iterator "throw"))
+                 (if (py-generator-p iterator) (resume-generator iterator :throw thrown)
+                     (call-attribute iterator "throw" thrown))
+                 (raise-in-generator thrown)))
+            ((py-generator-p iterator) (resume-generator iterator :send sent))
+            (t (call-attribute iterator "send" sent)))
+    (py-raised (c)
+      (let ((e (raised-exception c)))
+        (if (stop-iteration-p e)
+            (return-signal (let ((a (py-exception-args e))) (and (plusp (length a)) (svref a 0))))
+            (resignal c))))))
+
 (defun resume-generator (g kind value)
   "Resume G with KIND :NEXT, :SEND, :THROW or :CLOSE. Return the next
 yielded value, or raise StopIteration or the generator's exception."
+  (when (py-generator-step g) (return-from resume-generator (resume-fast g kind value)))
   (ecase (py-generator-state g)
     (:running (py-error "ValueError" "generator already executing"))
     (:done
      (case kind
-       (:throw (error 'py-raised :exception value))
+       (:throw (signal-exception value))
        (:close (return-from resume-generator nil))
        (t (raise (make-exception "StopIteration")))))
     (:created
@@ -87,7 +183,7 @@ yielded value, or raise StopIteration or the generator's exception."
                 (let ((r (make-exception "RuntimeError" "generator raised StopIteration")))
                   (setf (py-exception-cause r) e (py-exception-suppress-context r) t)
                   (raise r)))
-               (t (error payload))))))))
+               (t (resignal payload))))))))
 
 (defun generator-yield (value)
   "Suspend the running generator, returning the value sent on resumption."
@@ -118,14 +214,14 @@ yielded value, or raise StopIteration or the generator's exception."
             (let ((value (handler-case (resume-generator it kind sent)
                            (py-raised (c)
                              (let ((e (raised-exception c)))
-                               (if (instancep e (builtin-type "StopIteration"))
+                               (if (stop-iteration-p e)
                                    (return (let ((a (py-exception-args e))) (and (plusp (length a)) (svref a 0))))
-                                   (error c)))))))
+                                   (resignal c)))))))
               (handler-case (setf sent (generator-yield value) kind (if sent :send :next))
                 (py-raised (c)
                   (let ((e (raised-exception c)))
                     (if (instancep e (builtin-type "GeneratorExit"))
-                        (progn (resume-generator it :close nil) (error c))
+                        (progn (resume-generator it :close nil) (resignal c))
                         (setf kind :throw sent e))))))))
         (loop for value = (py-next it)
               until (eq value +stop+)

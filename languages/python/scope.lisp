@@ -185,7 +185,8 @@
       ((:yield :yield-from)
        (unless (eq (scope-kind *current*) :function)
          (scope-fail node "'yield' outside function"))
-       (setf (scope-generator *current*) t)
+       ;; Generator locals live in cells so a resumed body sees them.
+       (setf (scope-generator *current*) t (scope-boxed *current*) t)
        (when (first fields) (visit-expression (first fields))))
       (:walrus
        (visit-expression (second fields))
@@ -208,6 +209,9 @@
   (visit-expression (second (first generators)))
   (new-scope :comprehension node
              (lambda ()
+               ;; A generator expression is a lazy state machine.
+               (when (eq (car node) :genexp)
+                 (setf (scope-generator *current*) t (scope-boxed *current*) t))
                (loop for (target iter ifs) in generators for first = t then nil do
                  (unless first (visit-expression iter))
                  (visit-target target)
@@ -294,3 +298,41 @@
             (if (or (gethash name (scope-cells scope)) (scope-boxed scope)) :cell :local))
            ((gethash name (scope-frees scope)) :free)
            (t :global)))))
+
+;;; Which generators compile to a native state machine. The body may
+;;; suspend only where no other temporary value is live: a yield that is
+;;; a whole statement or the value of an assignment, outside try and
+;;; with. Loop iterators are kept in hidden cells. Other generators run
+;;; on their own thread.
+
+(defparameter +nested-scopes+ '(:def :lambda :class :listcomp :setcomp :dictcomp :genexp))
+
+(defun contains-yield-p (x)
+  (and (consp x)
+       (cond ((member (car x) '(:yield :yield-from)) t)
+             ((member (car x) +nested-scopes+) nil)
+             (t (or (contains-yield-p (car x)) (contains-yield-p (cdr x)))))))
+
+(defun yield-node-p (x) (and (consp x) (member (car x) '(:yield :yield-from))))
+
+(defun simple-yield-statement-p (node)
+  (destructuring-bind (kind loc &rest fields) node
+    (declare (ignore loc))
+    (case kind
+      (:expr (let ((value (first fields)))
+               (if (yield-node-p value) (not (contains-yield-p (cdr value))) (not (contains-yield-p value)))))
+      (:assign (let ((value (second fields)))
+                 (and (notany #'contains-yield-p (first fields))
+                      (if (yield-node-p value) (not (contains-yield-p (cdr value)))
+                          (not (contains-yield-p value))))))
+      ((:try :with) (not (contains-yield-p node)))
+      (:if (destructuring-bind (test body orelse) fields
+             (and (not (contains-yield-p test)) (simple-yield-body-p body) (simple-yield-body-p orelse))))
+      (:while (destructuring-bind (test body orelse) fields
+                (and (not (contains-yield-p test)) (simple-yield-body-p body) (simple-yield-body-p orelse))))
+      (:for (destructuring-bind (target iter body orelse) fields
+              (and (not (contains-yield-p target)) (not (contains-yield-p iter))
+                   (simple-yield-body-p body) (simple-yield-body-p orelse))))
+      (t (not (contains-yield-p node))))))
+
+(defun simple-yield-body-p (statements) (every #'simple-yield-statement-p statements))

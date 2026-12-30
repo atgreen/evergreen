@@ -503,4 +503,7 @@
   (define-native-module "evergreen"
     ("function_tier" (lambda (f) (egcl-ext:function-tier (if (py-function-p f) (py-function-code f) f))))
     ("allocated_bytes" (lambda () (getf (egcl-ext:memory-snapshot) :allocated-bytes)))
-    ("collect_garbage" (lambda () (egcl-ext:gc :full t) nil))))
+    ("collect_garbage" (lambda () (egcl-ext:gc :full t) nil))
+    ("generator_kind" (lambda (g)
+                        (unless (py-generator-p g) (type-fail "expected a generator"))
+                        (if (py-generator-step g) "native" "thread")))))

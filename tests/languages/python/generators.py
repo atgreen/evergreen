@@ -114,3 +114,156 @@ class Range:
             yield i
             i += 1
 print(list(Range(4)), [a * b for a in Range(3) for b in Range(2)])
+
+# Suspending inside nested loops keeps every loop's iterator.
+def grid(rows, cols):
+    for r in range(rows):
+        for c in "xyz"[:cols]:
+            if c == "y":
+                continue
+            yield (r, c)
+        else:
+            yield (r, "end")
+        if r == 2:
+            break
+print(list(grid(5, 3)))
+
+def windows(items, size):
+    window = []
+    for item in items:
+        window.append(item)
+        if len(window) > size:
+            window.pop(0)
+        if len(window) == size:
+            yield tuple(window)
+print(list(windows(range(6), 3)))
+
+# Closures see the generator's locals change between resumptions.
+def watcher():
+    n = 0
+    peek = lambda: n
+    while n < 3:
+        yield peek()
+        n += 1
+    yield [peek() for _ in range(2)]
+print(list(watcher()))
+
+# throw and close at a suspension point
+def simple():
+    x = yield 1
+    yield x * 2
+    yield 3
+s = simple()
+print(next(s), s.send(21))
+try:
+    s.throw(KeyError("thrown in"))
+except KeyError as e:
+    print("throw propagated", e)
+print(next(s, "finished after throw"))
+s = simple()
+next(s)
+s.close()
+print(next(s, "finished after close"), list(s))
+
+# A try without a yield inside still runs to completion per resumption.
+def parse(words):
+    for w in words:
+        try:
+            value = int(w)
+        except ValueError:
+            value = None
+        yield value
+print(list(parse(["1", "x", "3"])))
+
+# yield from between native and thread generators, with send and return.
+def threaded():
+    try:
+        got = yield "t1"
+        yield f"t2 {got}"
+    finally:
+        pass
+    return "threaded done"
+def native():
+    result = yield from threaded()
+    sent = yield result
+    total = yield from range(sent)
+    yield total
+n = native()
+print(next(n), n.send("hello"), next(n), n.send(3), next(n), next(n), next(n), next(n, "end"))
+
+def averager():
+    total = 0
+    count = 0
+    while True:
+        value = yield
+        if value is None:
+            return total / count
+        total += value
+        count += 1
+def report():
+    result = yield from averager()
+    yield f"average {result}"
+r = report()
+next(r)
+for v in [10, 20, 30]:
+    r.send(v)
+print(r.send(None))
+
+# Recursive native generators and locals that outlive many resumptions.
+def permutations(items):
+    if len(items) <= 1:
+        yield items
+        return
+    for i in range(len(items)):
+        for rest in permutations(items[:i] + items[i + 1:]):
+            yield items[i:i + 1] + rest
+print(list(permutations("abc")), sum(1 for _ in permutations(list(range(6)))))
+
+# Generator expressions are lazy: an infinite source is fine.
+def naturals():
+    n = 0
+    while True:
+        yield n
+        n += 1
+print(next(x for x in naturals() if x * x > 50), list(zip("abc", (n * 10 for n in naturals()))))
+evens = (n for n in naturals() if n % 2 == 0)
+print(next(evens), next(evens), next(evens))
+pairs = ((a, b) for a in range(3) for b in "xy" if a != 1)
+print(list(pairs), list(pairs))
+side = []
+lazy = (side.append(i) or i for i in range(3))
+print(side, next(lazy), side, type(lazy).__name__)
+try:
+    (1 / x for x in [1, 0])
+    g = (1 / x for x in [1, 0])
+    print(next(g))
+    next(g)
+except ZeroDivisionError as e:
+    print("raised lazily:", e)
+try:
+    (x for x in 5)
+except TypeError as e:
+    print("outer iterable checked eagerly:", e)
+
+# PEP 479 for native generators: StopIteration leaving the body.
+def leaky(it):
+    while True:
+        yield next(it)
+try:
+    print(list(leaky(iter([1, 2]))))
+except RuntimeError as e:
+    print("PEP 479:", e, type(e.__cause__).__name__)
+try:
+    for x in leaky(iter([5])):
+        print("leaked", x)
+except StopIteration:
+    print("wrongly saw StopIteration")
+except RuntimeError as e:
+    print("for loop saw", type(e).__name__)
+def inner_catch():
+    try:
+        next(iter([]))
+    except StopIteration:
+        pass
+    yield "caught inside"
+print(list(inner_catch()))
