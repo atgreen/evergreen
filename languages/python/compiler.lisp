@@ -790,9 +790,12 @@
       (:import (dolist (entry (first fields))
                  (destructuring-bind (dotted . alias) entry
                    (let ((module (invoke #'import-module (literal dotted))))
-                     (if alias
-                         (store-name alias (invoke #'import-submodule module (literal dotted)) node)
-                         (store-name (subseq dotted 0 (position #\. dotted)) module node))))))
+                     (cond (alias (store-name alias module node))
+                           ;; import a.b binds a, the top package.
+                           ((find #\. dotted)
+                            (let ((top (subseq dotted 0 (position #\. dotted))))
+                              (store-name top (invoke #'import-module (literal top)) node)))
+                           (t (store-name dotted module node)))))))
       (:from (destructuring-bind (module names level) fields
                (declare (ignore level))
                (let ((m (invoke #'import-module (literal module))))

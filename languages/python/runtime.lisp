@@ -168,6 +168,18 @@
     value))
 
 (defun import-module (dotted)
+  ;; Import each enclosing package first and record the submodule as an
+  ;; attribute of its parent, as CPython does.
+  (let ((dot (position #\. dotted :from-end t)))
+    (if dot
+        (or (gethash dotted *modules*)
+            (let* ((parent (import-module (subseq dotted 0 dot)))
+                   (child (import-single dotted)))
+              (module-set parent (subseq dotted (1+ dot)) child)
+              child))
+        (import-single dotted))))
+
+(defun import-single (dotted)
   (or (gethash dotted *modules*)
       (let ((builder (gethash dotted *native-modules*)))
         (if builder
@@ -188,7 +200,12 @@
   (import-module dotted))
 
 (defun import-from (module name)
+  ;; from package import submodule loads the submodule on demand.
   (let ((value (lookup-attribute module name)))
+    (when (eq value +unbound+)
+      (let ((dotted (format nil "~A.~A" (py-module-name module) name)))
+        (when (or (gethash dotted *modules*) (find-module-file dotted))
+          (setf value (import-module dotted)))))
     (if (eq value +unbound+)
         (py-error "ImportError" "cannot import name '~A' from '~A'" name (py-module-name module))
         value)))
