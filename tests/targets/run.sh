@@ -89,7 +89,14 @@ elif (( $# )); then
     exit 2
 fi
 for target in "${targets[@]}"; do
-    for unit in "$target" "callee-$target" "../../runtime/src/entry-$target"; do
+    entry="../../runtime/src/entry-$target"
+    if [[ $target == x86_64 ]]; then
+        # Match runtime/build.rs. The shared entry also carries Windows
+        # unwind records, which the Linux assembler rejects.
+        sed '/^[[:space:]]*\.seh_/d' "$entry.S" >"$out/entry-$target.S"
+        entry="$out/entry-$target"
+    fi
+    for unit in "$target" "callee-$target" "$entry"; do
         clang --target="$target-linux-gnu" -I"$out" -include abi.h -gdwarf-5 -c "$unit.S" -o "$out/${unit##*/}.o"
     done
     clang --target="$target-linux-gnu" -c names.S -o "$out/names.o"
