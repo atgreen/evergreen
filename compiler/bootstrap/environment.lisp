@@ -294,12 +294,14 @@
                          (eq op (standard-name s (symbol-name op)))
                          (not (assoc op (environment-macros env)))
                          (not (gethash op (session-macros s)))
-                         ;; The built-in = and /= transform binds only fresh
-                         ;; temporaries and evaluates each operand once. Keep
-                         ;; rejecting unknown expanders that may capture locals.
+                         ;; The built-in =, /= and ZEROP transforms bind only
+                         ;; fresh temporaries and evaluate each operand once.
+                         ;; Keep rejecting unknown expanders that may capture
+                         ;; locals.
                          (let ((expander (compiler-expander op env)))
                            (or (null expander)
-                               (eq expander #'transform-binary-comparison)))))
+                               (eq expander #'transform-binary-comparison)
+                               (eq expander #'transform-zerop)))))
                 (loop for arg in (cdr x) always (local-tail-value-p s env definitions arg)))))))
 
 (defun local-tail-transfer (s env targets exit form)
@@ -1776,6 +1778,30 @@
                  (,name ,value ',divisor))))
         (transform-division form env))))
 
+(defun divisibility-test (s env form)
+  ;; (MOD X D) or (REM X D) for a fixnum X and a literal D that is not
+  ;; a power of two: test for a zero remainder without computing it.
+  ;; Return a form that is true exactly when the remainder is zero.
+  (let ((names (list (standard-name s "MOD") (standard-name s "REM"))))
+    (when (and (x64-target-p) (world-number-package (session-world s))
+               (consp form) (member (car form) names) (= (length form) 3)
+               (typep (third form) '(integer 3 #x3fffffff))
+               (not (zerop (logand (third form) (1- (third form)))))
+               (notany (lambda (op) (or (member op (environment-shadowed env))
+                                        (member op (environment-notinline env))
+                                        (assoc op (environment-macros env))))
+                       (cons 'eq names)))
+      (let ((value (gensym)) (divisor (third form)))
+        `(let ((,value ,(second form)))
+           (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
+               (eq (,*divide-immediate* :divisible ,divisor ,value) 0)
+               (,(standard-name s "ZEROP") (,(car form) ,value ',divisor))))))))
+
+(defun transform-zerop (form env)
+  (let* ((s (environment-session env)) (args (call-arguments s form)))
+    (or (and (= (length args) 1) (divisibility-test s env (first args)))
+        form)))
+
 (defun transform-mod (form env)
   (let* ((s (environment-session env))
          (args (call-arguments s form))
@@ -1936,6 +1962,12 @@
                  (not (member 'eq (environment-notinline env)))
                  (not (assoc 'eq (environment-macros env))))
       (return-from transform-binary-comparison form))
+    ;; A remainder compared with a literal zero needs no remainder.
+    (let ((test (cond ((eql (second args) 0) (divisibility-test s env (first args)))
+                      ((eql (first args) 0) (divisibility-test s env (second args))))))
+      (when test
+        (return-from transform-binary-comparison
+          (if (eq (call-name s form) (standard-name s "=")) test `(if ,test nil t)))))
     ;; Two operands need only one comparison. Preserve left-to-right
     ;; evaluation and let %NUMBER-EQUAL handle mixed numbers and errors.
     (let* ((x (gensym)) (y (gensym))
@@ -2388,6 +2420,7 @@
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-sequence-result))
   (setf (gethash (standard-name s "ASH") (session-compiler-macros s)) #'transform-ash)
   (setf (gethash (standard-name s "MOD") (session-compiler-macros s)) #'transform-mod)
+  (setf (gethash (standard-name s "ZEROP") (session-compiler-macros s)) #'transform-zerop)
   (dolist (name '("STRING=" "EQUAL"))
     (setf (gethash (standard-name s name) (session-compiler-macros s)) #'transform-literal-comparison))
   (dolist (name '("LOGNOT" "LOGANDC1" "LOGANDC2" "LOGORC1" "LOGORC2" "LOGNAND" "LOGNOR"
