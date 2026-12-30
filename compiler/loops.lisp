@@ -108,7 +108,7 @@
                    (not (and (eq :sub (instruction-op step)) (= amount +fix-low+))))
           (values (if (eq :add (instruction-op step)) amount (- amount)) step))))))
 
-(defun counted-induction (region)
+(defun counted-induction (region &key guarded-real-test)
   "Recognize a header phi compared against an invariant SSA name.
 A stride describes successful iterations only. It proves neither the
 operand tags nor the absence of overflow."
@@ -118,7 +118,10 @@ operand tags nor the absence of overflow."
     (when (and latch (null (rest backs)))
       (loop for edge in (natural-loop-exits region)
             for test = (car (last (bb-instructions (arc-from edge))))
-            when (and (eq :exit (arc-kind edge)) (eq :exit-ge (instruction-op test))
+            when (and (eq :exit (arc-kind edge))
+                      (or (eq :exit-ge (instruction-op test))
+                          (and guarded-real-test
+                               (eq :branch-real-ge (instruction-op test))))
                       (dominates-block-p (arc-from edge) (arc-from latch))) do
               (let* ((inputs (instruction-inputs test))
                      (counter (copy-source (first inputs))) (bound (second inputs))

@@ -13,78 +13,116 @@
   (and (>= samples minimum) (>= (* 100 hits) (* 95 samples))))
 
 #+egcl
+(defun addition-partner (sum addition)
+  ;; Follow data flow through copies, without changing evaluation order.
+  (when (and (instruction-p addition) (eq :add (instruction-op addition)))
+    (let* ((args (instruction-inputs addition))
+           (left (copy-source (first args))) (right (copy-source (second args))))
+      (cond ((eq left sum) right)
+            ((eq right sum) left)))))
+
+#+egcl
+(defun byte-accumulator (region induction read)
+  ;; The value on the backedge must be the sum of this exact load and
+  ;; the previous iteration's accumulator. No other tagged phi may vary.
+  (let* ((head (natural-loop-header region))
+         (counter (induction-counter induction))
+         (item (first (instruction-results read)))
+         (sum nil) (update nil))
+    (loop for name in (bb-parameters head)
+          for next in (arc-arguments (induction-latch induction))
+          when (and (eq :tagged (ssa-name-kind name))
+                    (not (eq name counter)) (not (eq name next))) do
+            (let ((op (ssa-name-origin (copy-source next))))
+              (unless (and (not sum) (eq :phi (ssa-name-origin name))
+                           (eq item (addition-partner name op)))
+                (return-from byte-accumulator nil))
+              (setf sum name update op)))
+    (values sum update)))
+
+
+#+egcl
+(defun octet-loop-body-p (ops insts induction read update)
+  ;; The chunk guard proves every partial sum fits a fixnum. Permit a
+  ;; complete assertion of that fact on this sum, never narrower bounds.
+  (let* ((test (induction-test induction))
+         (rest (member test insts))
+         (check (find :fixnum-test rest :key #'instruction-op)))
+    (and (eq :poll (instruction-op (second insts)))
+         (loop for inst in (cddr insts) until (eq inst test)
+               always (eq :copy (instruction-op inst)))
+         (member read rest)
+         (or (null check)
+             (let* ((truth (find :symbol rest :key #'instruction-op))
+                    (start (and truth (member (instruction-id truth) ops :key #'first)))
+                    (args (instruction-args check)))
+               (and (integer-assertion-tail start)
+                    (eql (first (second start)) (instruction-id check))
+                    (eq (copy-source (first (instruction-inputs check)))
+                        (first (instruction-results update)))
+                    (eql (fourth args) +fix-low+) (eql (fifth args) +fix-high+)
+                    (= 1 (count :symbol rest :key #'instruction-op))
+                    (= 1 (count :branch-nil rest :key #'instruction-op)))))
+         (loop for inst in (rest rest)
+               always (or (eq inst read) (eq inst update)
+                          (eq inst (induction-update induction))
+                          (member (instruction-op inst) '(:label :jump :copy :constant))
+                          (and check (or (eq inst check)
+                                         (member (instruction-op inst) '(:symbol :branch-nil)))))))))
+
+#+egcl
+(defun octet-loop-plan (ops region)
+  (let* ((head (natural-loop-header region))
+         (insts (loop for b in (natural-loop-blocks region)
+                      append (bb-instructions b)))
+         (label (first insts))
+         (read (find :aref insts :key #'instruction-op))
+         (iv (and read (counted-induction region :guarded-real-test t))))
+    (when (and iv (= 1 (induction-stride iv)) (eq :label (instruction-op label)))
+      (multiple-value-bind (sum update) (byte-accumulator region iv read)
+        (let* ((counter (induction-counter iv))
+               (bound (induction-bound iv))
+               (array (first (instruction-inputs read)))
+               (index (second (instruction-inputs read)))
+               (flag (first (instruction-writes read)))
+               (incoming (bb-parameters head)))
+          (when (and sum (eq (copy-source index) counter)
+                     (member array incoming) (member bound incoming)
+                     (not (mask-member-p flag (bb-live-in head)))
+                     (not (member array (list counter sum bound)))
+                     (octet-loop-body-p ops insts iv read update))
+            (values label flag (ssa-name-variable array) (ssa-name-variable counter)
+                    (ssa-name-variable bound) (ssa-name-variable sum))))))))
+
+#+egcl
 (defun lower-octet-sum (core)
-  ;; Only the terminal counted reduction can discard its temporaries.
-  ;; Keep the prefix (including LENGTH) and the entire scalar loop.
-  (let* ((ops (core-function-operations core))
-         (suffix (member :aref ops :key #'second))
-         (tail suffix) (id 0) (chunk (gensym)))
-    (labels ((check (ok) (unless ok (return-from lower-octet-sum nil)))
-             (take (op)
-               (let ((row (pop tail))) (check (eq (second row) op)) row))
-             (new (op &rest args) (list* (incf id) op args)))
-      ;; The packed path checks layout, range and accumulator on every chunk.
-      (check suffix)
-      (let* ((n (- (length ops) (length suffix)))
-             (read (take :aref)) (flag (third read))
-             ;; A modifying place can save the delta before reading SUM.
-             (delta (and (eq (second (car tail)) :copy) (take :copy)))
-             (add (take :add)) (copy (take :copy))
-             ;; The packed guard proves that every partial sum fits a
-             ;; fixnum. Keep narrower assertions on the scalar path.
-             (assertion (and (eq (second (car tail)) :symbol) tail))
-             (write (cond (assertion
-                           (let ((test (second assertion)))
-                             (setf tail (integer-assertion-tail assertion))
-                             (check (and tail (eql (fourth test) (third copy))
-                                         (eql (sixth test) +fix-low+)
-                                         (eql (seventh test) +fix-high+))))
-                           (take :copy))
-                          ((eq (second (car tail)) :copy) (take :copy))
-                          (t copy)))
-             (one (take :constant)) (advance (take :add)) (jump (take :jump))
-             (end (take :label)) (ret (take :return))
-             (a (fourth read)) (i (fifth read)) (sum (third write)))
-        (check (>= n 3))
-        (let* ((loop-tail (nthcdr (- n 3) ops)) (head (first loop-tail))
-               (test (third loop-tail)) (limit (fourth test))
-               (live (list a i sum limit)))
-          (check (and (eq (second head) :label) (eq (second (second loop-tail)) :poll)
-                      (eq (second test) :exit-ge) (eql (third test) i)
-                      (eq (fifth test) (third end)) (eq (third jump) (third head))
-                      ;; AREF has already run. Match either order of
-                      ;; its value and SUM without rearranging forms.
-                      (let ((item (third (or delta read))))
-                        (or (and (eql (fourth add) sum) (eql (fifth add) item))
-                            (and (eql (fourth add) item) (eql (fifth add) sum))))
-                      (or (not delta) (and (eql (fourth delta) flag)
-                                           (not (member (third delta) live))))
-                      (eql (fourth copy) (third add))
-                      (or (eq copy write) (eql (fourth write) (third copy)))
-                      (eql (fourth one) 1) (eql (third advance) i)
-                      (eql (fourth advance) i) (eql (fifth advance) (third one))
-                      (equal (cdr ret) (list :return sum))
-                      (= (length (remove-duplicates live)) 4)
-                      (or (eq copy write) (not (member (third copy) live)))
-                      (or (not assertion)
-                          (let ((protected (cons (third copy) live)))
-                            (and (not (member (third (first assertion)) protected))
-                                 (not (member (third (second assertion)) protected)))))
-                      (loop for row in (list read add one)
-                            never (member (third row) live))))
-          (dolist (op ops) (setf id (max id (first op))))
-          (let ((body (copy-core-function core)))
-            ;; A guard in the prefix can still resume T1. Keep its frame
-            ;; size and operation IDs. AREF overwrites FLAG before any use.
-            (setf (core-function-operations body)
-                  (append (ldiff ops loop-tail)
-                          (list (new :label chunk) (new :poll)
-                                (new :octet-sum (list flag i sum) a i limit sum)
-                                (new :branch-nil flag (third head))
-                                (new :branch-eq i limit (third end))
-                                (new :jump chunk))
-                          loop-tail))
-            body))))))
+  (let ((ops (core-function-operations core)))
+    ;; T1 also calls this pass. Avoid building a graph for unrelated
+    ;; helpers, and preserve the original if T2 cannot model a primitive.
+    (when (and (find :aref ops :key #'second) (find :jump ops :key #'second)
+               (or (find :exit-ge ops :key #'second) (find :branch-real-ge ops :key #'second)))
+      (handler-case
+          (dolist (region (nth-value 1 (build-loop-ssa core 1 1)))
+            (multiple-value-bind (label flag a i limit sum) (octet-loop-plan ops region)
+              (when label
+                (let* ((id (loop for op in ops maximize (first op)))
+                       (tail (member (instruction-id label) ops :key #'first))
+                       (scalar (first (instruction-args label)))
+                       (chunk (gensym)) (body (copy-core-function core)))
+                  (flet ((new (op &rest args) (list* (incf id) op args)))
+                    ;; Preserve the original frame and every recovery ID.
+                    ;; The scalar header also reconstructs any temporaries
+                    ;; needed by the exit when the last chunk is exact.
+                    (setf (core-function-operations body)
+                          (append (ldiff ops tail)
+                                  (list (new :label chunk) (new :poll)
+                                        (new :octet-sum (list flag i sum) a i limit sum)
+                                        (new :branch-nil flag scalar)
+                                        (new :branch-eq i limit scalar)
+                                        (new :jump chunk))
+                                  tail))
+                    (return body))))))
+        (t2-decline () nil)))))
 
 (defun inline-frame-words (core)
   ;; Budget the complete T1 frame plus the real return PC and saved FP

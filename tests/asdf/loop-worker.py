@@ -2602,14 +2602,21 @@ def check_masked_aref(call, work):
 def check_octet_sum(call, work):
     call("(defparameter *bytes-to-sum* (make-array 513 :element-type '(unsigned-byte 8) "
          ":initial-element 255))")
-    for fn, update in (("byte-sum", "(incf s (aref a i))"),
-                       ("byte-prefix", "(incf s (aref a i))"),
-                       ("plus-left", "(setf s (+ s (aref a i)))"),
-                       ("plus-right", "(setf s (+ (aref a i) s))")):
-        prefix = fn == "byte-prefix"
-        args, init, limit, extra = (("a n s", "s", "n", " 513 0") if prefix else
-                                    ("a", "0", "(length a)", ""))
-        call(f"(defun {fn} ({args}) (let ((s {init})) (dotimes (i {limit} s) {update})))")
+    def counted(update, limit="(length a)", init="0", decl=""):
+        return f"(let ((s {init})) {decl} (dotimes (i {limit} s) {update}))"
+
+    inc = "(incf s (aref a i))"
+    for fn, form in (
+            ("byte-sum", counted(inc)),
+            ("byte-prefix", counted(inc, "n", "s")),
+            ("plus-left", counted("(setf s (+ s (aref a i)))")),
+            ("plus-right", counted("(setf s (+ (aref a i) s))")),
+            ("byte-let", counted("(let* ((b (aref a i)) (v (+ b s))) (setf s v))")),
+            ("byte-fix", counted(inc, decl="(declare (type fixnum s))")),
+            ("byte-do", "(do ((s 0 (+ (aref a i) s)) (i 0 (1+ i)) (n (length a))) ((>= i n) s))"),
+            ("byte-loop", "(loop for i below (length a) sum (aref a i))")):
+        args, extra = ("a n s", " 513 0") if fn == "byte-prefix" else ("a", "")
+        call(f"(defun {fn} ({args}) {form})")
         for tier in ("T1", "T2"):
             if tier == "T1":
                 assert call(f"({fn} *bytes-to-sum*{extra})") == "130815"
@@ -2622,10 +2629,20 @@ def check_octet_sum(call, work):
             body = list(installed((work / "profile.dump").read_bytes(),
                                   "COMMON-LISP-USER::" + fn.upper(), tier))[-1]
             rows = decode(body, work)
+            assert call(f"({fn} *bytes-to-sum*{extra})") == "130815"
+            assert any(op.startswith("psadbw") for _, op in rows), (fn, tier)
             i = next(i for i, (_, op) in enumerate(rows) if op.startswith("psadbw"))
             assert [op.split()[0] for _, op in rows[i-1:i+5]] == [
                 "movdqu", "psadbw", "paddq", "add", "cmp", "jb"]
             assert int(rows[i+4][1].split()[1], 16) == rows[i-1][0]
+    # A full fixnum proof cannot justify skipping a narrower type check.
+    narrow = counted(inc, decl="(declare (type (unsigned-byte 8) s))")
+    call(f"(defun narrow-byte (a) {narrow})")
+    assert call("(handler-case (narrow-byte *bytes-to-sum*) "
+                "(type-error (c) (type-error-datum c)))") == "510"
+    body = list(installed((work / "profile.dump").read_bytes(),
+                          "COMMON-LISP-USER::NARROW-BYTE", "T1"))[-1]
+    assert not any(op.startswith("psadbw") for _, op in decode(body, work))
     for n in (0, 1, 15, 16, 17, 31, 32, 255, 256, 257, 511, 512, 513):
         assert call(f"(byte-prefix *bytes-to-sum* {n} -77)") == str(255*n - 77)
     assert call("(byte-sum *bytes-to-sum*)") == "130815"
