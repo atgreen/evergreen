@@ -78,3 +78,20 @@ Guile 3.0.9, Racket CS 9.2 and Chibi 0.12.0 at 56295fae015e25f790f6a71b8ae64643e
   as a script, twice as a saved application, and under Node 26.15.
   Chrome 159 and Firefox 162 also evaluated its forms at the browser
   prompt. Each returned (42 100). See the [build instructions](../../docs/user/scheme.md).
+
+## Immutable arithmetic bindings
+
+[Ten fresh processes per combination](direct.jsonl) at ca5c27eea
+on the same machine gave these median times for five sums to 10,000.
+Reproduce with the focused command above. Automatic mode ran 2.44
+times as fast for integers and 2.29 times as fast for floating point.
+
+| Program | T1 ms | Forced T2 ms | Automatic ms |
+| --- | ---: | ---: | ---: |
+| sum | 25.876 | 25.769 | 25.873 |
+| sumfp | 29.730 | 29.535 | 29.511 |
+
+The compiler recognizes the specific immutable numeric procedure
+imported from (scheme base). Its arguments can still save a continuation.
+The primitive itself cannot, so the caller uses its answer directly.
+All modes benefit. These exploratory results do not establish a T2 win.

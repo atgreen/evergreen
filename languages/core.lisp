@@ -4,7 +4,8 @@
   (:use :cl)
   (:export #:install #:*tier* #:parse-tier
            #:*body* #:*core-name* #:builder-locals #:home #:emit #:result #:literal
-           #:lexical-home #:lexical-names #:compile-body #:closure #:binary-add))
+           #:lexical-home #:lexical-names #:compile-body #:closure #:binary-add
+           #:guarded-fixnum-operation))
 (in-package :evergreen.core)
 
 (defvar *tier* :auto)
@@ -140,3 +141,17 @@
       (emit :copy dst (funcall fallback))
       (emit :label done)
       dst)))
+
+(defun guarded-fixnum-operation (x y fast slow)
+  ;; Both paths consume the same evaluated operands. Arithmetic must
+  ;; still handle overflow even when both inputs fit in a tagged word.
+  (let ((other (gensym)) (done (gensym)) (dst (home)) (truth (literal t)))
+    (dolist (value (list x y))
+      (emit :branch-nil (result :fixnum-test value truth most-negative-fixnum
+                                most-positive-fixnum) other))
+    (emit :copy dst (funcall fast))
+    (emit :jump done)
+    (emit :label other)
+    (emit :copy dst (funcall slow))
+    (emit :label done)
+    dst))

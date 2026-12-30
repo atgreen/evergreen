@@ -19,7 +19,34 @@ program = """(import (scheme base) (scheme write) (evergreen diagnostics))
 (write (guard (condition (else 'caught)) (+ (left) 'oops)))
 (write visits)
 """
+# Simultaneous argument moves, overflow and later bignum input, fractions,
+# initializers, error handling, and loops that must retain individual cells.
+loops = """(import (scheme base) (scheme write) (evergreen diagnostics))
+(define seen 0)
+(define (once x) (set! seen (+ seen 1)) x)
+(define (swap n)
+  (let rotate ((i (once n)) (a 1) (b 2))
+    (if (< i 1) (- a b) (rotate (- i 1) b a))))
+(write (swap 100001))
+(write seen)
+(write (let sum ((n 4) (x 4611686018427387901))
+         (if (<= n 0) x (sum (- n 1) (+ x n)))))
+(write (let sum ((n 9/2) (x 0))
+         (if (< n 0) x (sum (- n 1) (+ x n)))))
+(write (let ((loop 10)) (let loop ((n loop)) (if (= n 0) n (loop (- n 1))))))
+(write (guard (e (else 'ok))
+         (let fail ((n (once 3))) (if (< n 1) (/ 1 n) (fail (- n 1))))))
+(write seen)
+(write (let ((- +)) (let loop ((x 0)) (if (> x 4) x (loop (- x 1))))))
+(write (let loop ((i 3) (f #f))
+         (if (= i 0) (f) (loop (- i 1) (lambda () i)))))
+(write (let loop ((i 3)) (if (= i 0) i (begin (set! i (- i 1)) (loop i)))))
+(write (let loop ((i 10) (a 0)) (if (< i 0) a (loop (- i 1) (+ a i)))))
+(write (let loop ((i +nan.0)) (if (>= i 1) 0 1)))
+"""
+
 cases = [
+    (loops, "11" "4611686018427387911" "25/2" "0ok2510" "551"),
     (program, "101112179223372036854775808#t#fcaught2"),
     ("""(import (except (scheme base) +) (scheme write))
         (define + -)

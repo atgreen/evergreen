@@ -506,6 +506,7 @@
                     (emit :cell-store (cell (first args)) value)
                     (deliver (literal +unspecified+) next))))
                (binary (direct-binary binary args (syntax-location node) next))
+               ((and (consp head) (numeric-loop head args next)))
                (t (application items next nil
                                (when (and (equal op "+") (= (length args) 2))
                                  (syntax-location node))))))))))

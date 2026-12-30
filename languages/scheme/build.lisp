@@ -3,6 +3,7 @@
 (load "languages/core.lisp")
 (load "languages/scheme/reader.lisp")
 (load "languages/scheme/compiler.lisp")
+(load "languages/scheme/loops.lisp")
 (load "languages/scheme/rules.lisp")
 (load "languages/scheme/definitions.lisp")
 (load "languages/scheme/promises.lisp")
