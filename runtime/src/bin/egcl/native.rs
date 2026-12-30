@@ -74,6 +74,8 @@ const GRAPH_CHECK: &str = concat!(
     include_str!("../../../../compiler/live.lisp"),
     "\n",
     include_str!("../../../../compiler/assign.lisp"),
+    "\n",
+    include_str!("../../../../compiler/assigned.lisp"),
     "\n(setf *graph-check* #'build-assigned-machine *graph-emitter* #'emit-selected-stack)\n"
 );
 const PREVIEW: &str = concat!(

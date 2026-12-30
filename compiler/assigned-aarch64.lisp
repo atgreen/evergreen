@@ -2,35 +2,49 @@
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 ;;; Bridge the assigned graph to the EGC1 AArch64 object and map writer.
-;;; Load after assign.lisp and template-arm64.lisp. This mirrors
+;;; Load after assigned.lisp and template-arm64.lisp. This mirrors
 ;;; assigned-s390x.lisp: X0 is the reserved working register like R2
 ;;; and X9 the cycle and index scratch like R8. X16 and X17 sit outside
 ;;; the register bank; X16 holds a second operand loaded from a slot
-;;; and X17 addresses far homes. Template operations still see
-;;; canonical homes. Values stay in registers only across selected
-;;; operations and the moves between them.
+;;; and X17 addresses far homes.
 (in-package #:egcl.xc)
 
-(defun aarch64-assigned-register (loc)
-  (case (first loc) (:reg (second loc)) (:scratch 9)))
+(defparameter *aarch64-t2*
+  (register-t2-target
+   (make-t2-target
+    :target :aarch64 :work 0 :scratch 9 :operand 16
+    :load-tagged (lambda (c r n) (egcl.abi::a64-load-tagged c r n))
+    :copy (lambda (c d s) (egcl.abi::a64-mov c d s))
+    :resize 'resize-assigned-frame-aarch64
+    :exit (lambda (c homes entry id)
+            (egcl.abi::risc-count-deopt c)
+            (egcl.abi::a64-movz c 0 homes)
+            (egcl.abi::a64-far-branch c entry id))
+    :branch (lambda (c label) (egcl.abi::a64-branch c :al label))
+    :test-fixnum 'aarch64-test-fixnum
+    :check-length (lambda (c length fail)
+                    (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ fail)
+                    (egcl.abi::a64-layout c 0 egcl.abi::+heap-tag+)
+                    (egcl.abi::a64-cmp-w-imm c 9 egcl.abi::+simple-vector-layout+)
+                    (egcl.abi::a64-branch c :ne fail)
+                    (egcl.abi::a64-ldr c 9 0 (- 8 egcl.abi::+heap-tag+))
+                    (egcl.abi::a64-load-constant c 16 (ash length 1))
+                    (egcl.abi::a64-cmp c 9 16)
+                    (egcl.abi::a64-branch c :lo fail))
+    :compare (lambda (c phase a b)
+               (if (eq phase :distance)
+                   (progn (egcl.abi::a64-sub c b b a)
+                          (egcl.abi::a64-cmp-imm c b 8))
+                   (egcl.abi::a64-cmp c a b)))
+    :leaf 'encode-aarch64-leaf :single 'encode-assigned-single-aarch64
+    :arithmetic (lambda (c op r a b) (egcl.abi::a64-arithmetic c op r a b))
+    :arithmetic-immediate 'aarch64-arithmetic-immediate
+    :vector-read 'aarch64-vector-read)))
 
-(defun aarch64-assigned-slot (loc homes)
-  (ecase (first loc) (:slot (second loc)) (:spill (+ homes (second loc)))))
+(defun aarch64-move (c homes load store dst src)
+  (assigned-move *aarch64-t2* c homes load store dst src))
 
-(defun encode-assigned-move-aarch64 (c homes load store dst src)
-  ;; X9 may be holding the saved side of a parallel copy cycle. Use the
-  ;; separately reserved X0 for a memory-to-memory copy.
-  (unless (equal dst src)
-    (let ((d (aarch64-assigned-register dst)) (s (aarch64-assigned-register src)))
-      (cond ((eq (first src) :immediate)
-             (let ((r (or d 0)))
-               ;; Immediate sources are mathematical; add the tag here.
-               (egcl.abi::a64-load-tagged c r (second src))
-               (unless d (funcall store (aarch64-assigned-slot dst homes) r))))
-            ((and d s) (egcl.abi::a64-mov c d s))
-            (d (funcall load d (aarch64-assigned-slot src homes)))
-            (t (unless s (funcall load 0 (aarch64-assigned-slot src homes)))
-               (funcall store (aarch64-assigned-slot dst homes) (or s 0)))))))
+(defun aarch64-assigned-register (loc) (assigned-register *aarch64-t2* loc))
 
 (defun encode-assigned-single-aarch64 (machine choice c homes load store bad-number)
   ;; Unboxed singles live in S2-S31. A tagged single keeps its bits in
@@ -42,7 +56,7 @@
       (flet ((input (i)
                (let ((reg (nth i (single-placement-inputs choice))))
                  (when (logbitp i (single-placement-loads choice))
-                   (encode-assigned-move-aarch64 c homes load store '(:reg 0) (nth i inputs))
+                   (aarch64-move c homes load store '(:reg 0) (nth i inputs))
                    (egcl.abi::a64-cmp-w-imm c 0 egcl.abi::+single-tag+)
                    (egcl.abi::a64-branch c :ne bad-number)
                    (egcl.abi::a64-lsr c 16 0 32)
@@ -60,7 +74,7 @@
           (egcl.abi::mark-label c number)
           (egcl.abi::a64-lsl c 0 16 32)
           (egcl.abi::a64-movk c 0 egcl.abi::+single-tag+ 0)
-          (encode-assigned-move-aarch64 c homes load store dst '(:reg 0))
+          (aarch64-move c homes load store dst '(:reg 0))
           t)))))
 
 (defun aarch64-vector-read (c owner index result)
@@ -84,78 +98,12 @@
           (t (egcl.abi::a64-load-constant c 16 (ldb (byte 64 0) imm))
              (egcl.abi::a64-arithmetic c op r n 16)))))
 
-(defun encode-assigned-operation-aarch64 (machine op c load store)
-  ;; Pruning keeps a dead site for recovery but removes its operands.
-  (when (eq (machine-op-opcode op) :dead)
-    (return-from encode-assigned-operation-aarch64))
-  (let* ((plan (machine-function-assignment machine))
-         (homes (core-function-homes (cfg-core (machine-function-cfg machine))))
-         (point (gethash op (live-plan-positions (machine-function-liveness machine))))
-         (dst (assigned-location plan (first (machine-op-outputs op)) (+ point 2)))
-         (inputs (loop for name in (machine-op-inputs op)
-                       collect (assigned-location plan name point)))
-         (lhs (first inputs)) (rhs (second inputs))
-         (code (machine-op-opcode op)) (imm (machine-op-immediate op))
-         ;; Three-operand forms read both inputs before writing the result,
-         ;; so the result may share a register with either dying input.
-         (result (if (aarch64-assigned-register dst) dst '(:reg 0)))
-         (r (aarch64-assigned-register result)))
-    (flet ((move (to from) (encode-assigned-move-aarch64 c homes load store to from)))
-      (when (eq (first dst) :immediate)
-        (assert (and (eq code :literal) (= imm (second dst))))
-        (return-from encode-assigned-operation-aarch64))
-      (when (eq code :vector-read)
-        (let ((owner (or (and *direct-operands* (aarch64-assigned-register lhs)) 0))
-              (index (or (and *direct-operands* (aarch64-assigned-register rhs)) 9))
-              (out (or (and *direct-operands* (aarch64-assigned-register dst)) 0)))
-          (move (list :reg owner) lhs)
-          (move (list :reg index) rhs)
-          (aarch64-vector-read c owner index out)
-          (return-from encode-assigned-operation-aarch64 (move dst (list :reg out)))))
-      (when (eq code :copy)
-        (return-from encode-assigned-operation-aarch64 (move dst lhs)))
-      (if (eq code :literal)
-          (egcl.abi::a64-load-tagged c r imm)
-          (let ((left (or (aarch64-assigned-register lhs) (progn (move '(:reg 0) lhs) 0))))
-            (assert (null (machine-op-tie op)))
-            (cond (imm (aarch64-arithmetic-immediate c code r left imm))
-                  ((aarch64-assigned-register rhs)
-                   (egcl.abi::a64-arithmetic c code r left (aarch64-assigned-register rhs)))
-                  (t
-                   (funcall load 16 (aarch64-assigned-slot rhs homes))
-                   (egcl.abi::a64-arithmetic c code r left 16)))))
-      (move dst result))))
-
 (defun resize-assigned-frame-aarch64 (c homes minimum)
   ;; OSR and recovery both move the raw count before any spill or
   ;; safepoint can touch its former address. X17 is free here.
   (when minimum (egcl.abi::a64-ldr c 17 egcl.abi::+a64-sp+ 0))
   (egcl.abi::a64-frame-to-sp c (egcl.abi::entry-frame-size homes minimum))
   (when minimum (egcl.abi::a64-str c 17 egcl.abi::+a64-sp+ 0)))
-
-(defun emit-frame-exit-aarch64 (c homes minimum id phase)
-  (incf *frame-exits*)
-  (resize-assigned-frame-aarch64 c homes minimum)
-  ;; Count the exit and name the exact tagged extent, even when
-  ;; alignment hides a word, before resuming the pinned T1 body.
-  (egcl.abi::risc-count-deopt c)
-  (egcl.abi::a64-movz c 0 homes)
-  (egcl.abi::a64-far-branch c (ecase phase
-                          (:before egcl.abi::+exit-before+)
-                          (:after-call egcl.abi::+exit-after-call+)
-                          (:after-poll egcl.abi::+exit-after-poll+))
-                      id))
-
-(defun restore-tagged-homes-aarch64 (c core recipe load store)
-  (let ((homes (core-function-homes core)))
-    (loop for (dst src) in
-          (parallel-moves (loop for (home loc) in (frame-recipe-sources recipe)
-                                collect (list (list :slot home) loc)))
-          do (encode-assigned-move-aarch64 c homes load store dst src))))
-
-(defun emit-recipe-exit-aarch64 (c core recipe id phase load store)
-  (restore-tagged-homes-aarch64 c core recipe load store)
-  (emit-frame-exit-aarch64 c (core-function-homes core) (core-function-minimum core) id phase))
 
 (defun aarch64-field-checks (machine)
   ;; A straight-line group of stores may check the receiver once. Follow
@@ -218,8 +166,8 @@
               (assert (zerop (first bounds)))
               (egcl.abi::risc-fixnum-guard c 0 (second bounds) fail)))))))
 
-(defun encode-guarded-operation-aarch64 (machine op c load store inline-encoder exits helper field-checks)
-  (let* ((plan (machine-function-assignment machine))
+(defun encode-guarded-operation-aarch64 (e op c load store helper field-checks)
+  (let* ((machine (emission-machine e)) (plan (machine-function-assignment machine))
          (core (cfg-core (machine-function-cfg machine)))
          (key (resume-state-key (instruction-before (machine-op-source op))))
          (recipe (gethash key (assignment-recipes plan)))
@@ -228,7 +176,7 @@
                    (assigned-location plan (first (machine-op-outputs op)) (+ at 2))))
          (result '(:reg 0)) (fail (gensym)) (commit (gensym)))
     (flet ((move (dst src)
-             (encode-assigned-move-aarch64 c (core-function-homes core) load store dst src)))
+             (aarch64-move c (core-function-homes core) load store dst src)))
       (destructuring-bind (left &optional right value) (machine-op-inputs op)
         (let* ((lhs (assigned-location plan left at))
                (rhs (and right (assigned-location plan right at)))
@@ -306,71 +254,38 @@
                                   (egcl.abi::a64-sub c out out a)
                                   (egcl.abi::a64-sub c out a out)))))))))))
       (egcl.abi::mark-label c fail)
-      (let* ((origins (cfg-origins (machine-function-cfg machine)))
-             (id (third key)) (source (and origins (gethash id origins))))
-        (cond (inline-encoder (funcall inline-encoder :exit id c load store))
-              (source
-               ;; Restore this copy's locations before entering the
-               ;; original operation's single verified frame exit.
-               (restore-tagged-homes-aarch64 c core recipe load store)
-               (egcl.abi::a64-branch c :al (gethash source exits)))
-              (t
-               (restore-tagged-homes-aarch64 c core recipe load store)
-               (when (gethash id exits) (egcl.abi::mark-label c (gethash id exits)))
-               ;; After restoring the canonical homes, report the failed
-               ;; assumption to the helper arena. INSTALL is noncollecting
-               ;; and uses the PC to identify this version of the body.
-               (when helper
-                 (egcl.abi::a64-mov c 0 egcl.abi::+a64-exec+)
-                 (egcl.abi::a64-movz c 1 egcl.abi::+install-helper-miss+)
-                 (egcl.abi::a64 c #x10000002) ; ADR X2, .
-                 ;; INSTALL_HELPER_MISS filters the failed layout alone
-                 ;; on retry. The high word identifies the assumption.
-                 (let* ((layout (and (member (machine-op-opcode op)
-                                             '(:guard-aref :guard-octet-store :guard-u16-store))
-                                     (machine-op-immediate op)))
-                        (assumption (cond ((eq (machine-op-opcode op) :guard-field) 3)
-                                          ((eql layout egcl.abi::+simple-vector-layout+) 2)
-                                          ((eql layout egcl.abi::+u16-vector-layout+) 4)
-                                          ((eql layout egcl.abi::+string-layout+) 5)
-                                          (t 0))))
-                   (egcl.abi::a64-load-constant c 3 (logior id (ash assumption 32))))
-                 (egcl.abi::a64-call-helper c egcl.abi::+exec-install-code+))
-               (emit-frame-exit-aarch64 c (core-function-homes core) (core-function-minimum core)
-                                        id :before))))
+      (let ((id (third key)))
+        (assigned-guard-exit
+         e c recipe id load store
+         ;; After restoring the canonical homes, report the failed
+         ;; assumption to the helper arena. INSTALL is noncollecting
+         ;; and uses the PC to identify this version of the body.
+         (when helper
+           (lambda (c)
+             (egcl.abi::a64-mov c 0 egcl.abi::+a64-exec+)
+             (egcl.abi::a64-movz c 1 egcl.abi::+install-helper-miss+)
+             (egcl.abi::a64 c #x10000002) ; ADR X2, .
+             ;; INSTALL_HELPER_MISS filters the failed layout alone
+             ;; on retry. The high word identifies the assumption.
+             (let* ((layout (and (member (machine-op-opcode op)
+                                         '(:guard-aref :guard-octet-store :guard-u16-store))
+                                 (machine-op-immediate op)))
+                    (assumption (cond ((eq (machine-op-opcode op) :guard-field) 3)
+                                      ((eql layout egcl.abi::+simple-vector-layout+) 2)
+                                      ((eql layout egcl.abi::+u16-vector-layout+) 4)
+                                      ((eql layout egcl.abi::+string-layout+) 5)
+                                      (t 0))))
+               (egcl.abi::a64-load-constant c 3 (logior id (ash assumption 32))))
+             (egcl.abi::a64-call-helper c egcl.abi::+exec-install-code+)))))
       (egcl.abi::mark-label c commit)
       (when dst (move dst result)))))
-
-(defun aarch64-entry-checks (c core checks load id inline-encoder)
-  ;; The first :before PC owns this exit. All arguments still occupy
-  ;; their canonical homes and the body has performed no effects.
-  (let ((fail (gensym)) (pass (gensym)))
-    (loop for (home . length) in checks do
-      (funcall load 0 home)
-      (if length
-          (progn
-            (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ fail)
-            (egcl.abi::a64-layout c 0 egcl.abi::+heap-tag+)
-            (egcl.abi::a64-cmp-w-imm c 9 egcl.abi::+simple-vector-layout+)
-            (egcl.abi::a64-branch c :ne fail)
-            (egcl.abi::a64-ldr c 9 0 (- 8 egcl.abi::+heap-tag+))
-            (egcl.abi::a64-load-constant c 16 (ash length 1))
-            (egcl.abi::a64-cmp c 9 16)
-            (egcl.abi::a64-branch c :lo fail))
-          (aarch64-test-fixnum c 0 fail)))
-    (egcl.abi::a64-branch c :al pass)
-    (egcl.abi::mark-label c fail)
-    (if inline-encoder
-        (funcall inline-encoder :entry id c load nil)
-        (emit-frame-exit-aarch64 c (core-function-homes core) nil id :before))
-    (egcl.abi::mark-label c pass)))
 
 (defun encode-aarch64-leaf (leaf context c homes load store)
   ;; Leaves clobber only X0, X6, X9, X16, X17 and the flags.
   (destructuring-bind (op args bad-list bad-arity bad-number) context
     (let ((inputs (assigned-leaf-inputs leaf)) (dst (assigned-leaf-output leaf)))
       (flet ((input (reg src)
-               (encode-assigned-move-aarch64 c homes load store (list :reg reg) src)))
+               (aarch64-move c homes load store (list :reg reg) src)))
         (when inputs (input 0 (first inputs)))
         (ecase op
           (:nil (egcl.abi::a64-load-nil c 0))
@@ -431,7 +346,7 @@
                    (egcl.abi::a64-lsl c 0 0 1))
                  (egcl.abi::a64-ldr c 0 0 (- (if (eq op :complex-real) 8 16)
                                              egcl.abi::+heap-tag+))))))
-        (when dst (encode-assigned-move-aarch64 c homes load store dst '(:reg 0)))))))
+        (when dst (aarch64-move c homes load store dst '(:reg 0)))))))
 
 (defun aarch64-widen-bias (tree)
   ;; Accept one byte and one code point per trip. A high-bit test may
@@ -470,10 +385,10 @@
   (let ((scalar (gensym)) (again (gensym)) (done (gensym))
         (roles (second scan)) (bias (third scan)))
     (flet ((fetch (reg key)
-             (encode-assigned-move-aarch64 c homes load store (list :reg reg)
+             (aarch64-move c homes load store (list :reg reg)
                                            (cdr (assoc key roles))))
            (publish (reg key)
-             (encode-assigned-move-aarch64 c homes load store (cdr (assoc key roles))
+             (aarch64-move c homes load store (cdr (assoc key roles))
                                            (list :reg reg)))
            (layout (kind)
              (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ scalar)
@@ -752,7 +667,7 @@
              (saved (loop for r in (register-bank :aarch64) when (< r 19) collect r))
              (frame (* 16 (ceiling (+ 7 (length saved)) 2))))
         (flet ((move (dst src)
-                 (encode-assigned-move-aarch64 c homes load store dst src)))
+                 (aarch64-move c homes load store dst src)))
           ;; Only skip the index assertion when even the last increment
           ;; fits. Bounding all operands to 30 bits also proves no wrap.
           (move '(:reg 9) (fifth args))
@@ -802,18 +717,12 @@
           (egcl.abi::mark-label c scalar))))))
 
 (defun emit-assigned-aarch64 (machine &key force-exit inline-encoder osr-entries helper)
-  (assert (eq :aarch64 (machine-function-target machine)))
-  (assert (<= (count-if #'identity (list force-exit inline-encoder)) 1))
-  (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
+  (let* ((e (begin-assigned-emission *aarch64-t2* machine :force-exit force-exit
+                                     :inline-encoder inline-encoder :osr-entries osr-entries
+                                     :frame-limit t))
+         (cfg (machine-function-cfg machine)) (core (cfg-core cfg))
          (homes (core-function-homes core))
-         (plan (verify-assignment machine (machine-function-assignment machine)))
-         ;; The T1 frame can fit even when T2 needs too many spills.
-         (frame-words (let ((words (+ homes (assignment-spill-count plan))))
-                        (when (> words egcl.abi::+home-limit+)
-                          (error 't2-decline :name (core-function-name core)
-                                             :site words :operation :frame-limit))
-                        words))
-         (schedule (schedule-assignment machine)) (numeric-stubs nil)
+         (schedule (emission-schedule e)) (numeric-stubs nil)
          (scan-p (and helper (not (or osr-entries force-exit inline-encoder
                                       (machine-function-osr-headers machine)
                                       (cfg-origins cfg) egcl.abi::*profile-t1*))))
@@ -826,47 +735,14 @@
                               (find :logxor (core-function-operations core) :key #'second))
                      (loop for region in (machine-function-regions machine)
                            thereis (aarch64-xor-loop machine schedule region))))
-         (field-checks (when helper (aarch64-field-checks machine)))
-         (checks (machine-function-entry-checks machine))
-         (exits (make-hash-table))
-         (recipe (when force-exit
-                   (or (gethash force-exit (assignment-recipes plan))
-                       (error "Unknown assigned exit ~S" force-exit))))
-         (ops (loop for form in (core-function-operations core)
-                    for target = (gethash (first form) (move-schedule-targets schedule))
-                    collect (if target (retarget-branch form target) form))))
-    (when (or checks (cfg-origins cfg))
-      (assert (not (or osr-entries force-exit))))
-    ;; Inline misses reconstruct logical frames directly for each copy.
-    (when (and (cfg-origins cfg) (not inline-encoder))
-      (maphash (lambda (id op)
-                 (let ((source (gethash id (cfg-origins cfg))))
-                   (when (and source (guarded-operation-p op))
-                     (setf (gethash source exits) (gensym)))))
-               (machine-function-sites machine)))
-    (when (and recipe (eq (fourth force-exit) :before)
-               (not (gethash (third force-exit) (machine-function-sites machine))))
-      (error "Pre-commit exit needs selected arithmetic"))
+         (field-checks (when helper (aarch64-field-checks machine))))
     (flet ((encode (op c load store)
              (if (guarded-operation-p op)
-                 (encode-guarded-operation-aarch64 machine op c load store inline-encoder exits helper field-checks)
-                 (encode-assigned-operation-aarch64 machine op c load store)))
-           (shuffle (phase id c load store &optional bad-number)
-             (flet ((moves (pairs)
-                      (loop for (dst src) in pairs
-                            do (encode-assigned-move-aarch64 c homes load store dst src))))
-               (when (and recipe (eql id (third force-exit))
-                          (eq phase (if (eq (fourth force-exit) :before) :before :after)))
-                 ;; Before snapshots follow input splits. After snapshots
-                 ;; precede normal edge moves and follow result publication.
-                 (when (eq phase :before)
-                   (moves (gethash id (move-schedule-before schedule))))
-                 (emit-recipe-exit-aarch64 c core recipe id (fourth force-exit) load store)
-                 (return-from shuffle t))
-               (ecase phase
-                 (:leaf
-                  (encode-aarch64-leaf (gethash id (move-schedule-leaves schedule))
-                                       bad-number c homes load store))
+                 (encode-guarded-operation-aarch64 e op c load store helper field-checks)
+                 (encode-register-operation *aarch64-t2* machine op c load store)))
+           (phases (phase id c load store bad-number)
+             (flet ((moves (pairs) (emission-moves e c load store pairs)))
+               (case phase
                  (:numeric
                   (destructuring-bind (kind overflow transfer failure) bad-number
                     (declare (ignore overflow))
@@ -885,64 +761,17 @@
                         (egcl.abi::mark-label c done)
                         (moves (list (list (assigned-leaf-output leaf) '(:reg 0))))
                         (push (list miss done id kind transfer undo failure) numeric-stubs)))))
-                 (:single
-                  (let ((choice (and (assignment-singles plan) (gethash id (assignment-singles plan)))))
-                    (when choice
-                      (encode-assigned-single-aarch64 machine choice c homes load store bad-number))))
-                 (:inline-guard (funcall inline-encoder :guard id c load store) t)
-                 ((:prefix :result)
-                  (let ((fixed (gethash id (assignment-fixed plan))))
-                    (when fixed
-                      (moves (if (eq phase :prefix) (fixed-transfer-prefix fixed)
-                                 (list (fixed-transfer-result fixed))))
-                      t)))
-                 (:landing nil)
                  (:entry
                   (when octets (emit-aarch64-octet-scan c octets load))
                   (when slice (emit-aarch64-octet-slice c slice load))
-                  (unless checks (moves (move-schedule-entry schedule))))
+                  (unless (emission-checks e) (moves (move-schedule-entry schedule))))
                  (:before
-                  (when (and checks (= id (caar ops)))
-                    (aarch64-entry-checks c core checks load id inline-encoder)
-                    (moves (move-schedule-entry schedule)))
-                  (let ((exit (gethash id exits))
-                        (op (gethash id (machine-function-sites machine))))
-                    ;; A stronger scalar proof can remove the last guard.
-                    (when (and exit (not (and op (guarded-operation-p op))))
-                      (let ((skip (gensym)))
-                        (egcl.abi::a64-branch c :al skip)
-                        (egcl.abi::mark-label c exit)
-                        (emit-frame-exit-aarch64 c homes (core-function-minimum core) id :before)
-                        (egcl.abi::mark-label c skip))))
+                  (assigned-before-exits e id c load store)
                   (when (and widen (eql id (first widen)))
                     (emit-aarch64-widen c widen homes load store))
                   (moves (gethash id (move-schedule-before schedule)))
                   (when (and xor-loop (eql id (first xor-loop)))
                     (emit-aarch64-xor-loop c homes load store xor-loop)))
-                 ((:distance :compare)
-                  (let ((test (gethash id (move-schedule-comparisons schedule))))
-                    (when test
-                      (let* ((left (assigned-comparison-left test))
-                             (right (assigned-comparison-right test))
-                             (a (or (aarch64-assigned-register left) 9))
-                             (b (or (and (eq phase :compare) (aarch64-assigned-register right)) 0)))
-                        (moves (list (list (list :reg a) left) (list (list :reg b) right)))
-                        (when bad-number
-                          (loop for r in (list a b) for bit from 0
-                                unless (logbitp bit (assigned-comparison-fixnum-mask test))
-                                  do (aarch64-test-fixnum c r bad-number)))
-                        (if (eq phase :distance)
-                            (progn (egcl.abi::a64-sub c b b a)
-                                   (egcl.abi::a64-cmp-imm c b 8))
-                            (egcl.abi::a64-cmp c a b)))
-                      t)))
-                 (:save-poll
-                  ;; Only register-to-slot stores before the helper call.
-                  (moves (gethash id (move-schedule-poll-saves schedule))))
-                 (:after-poll
-                  (loop for (slot reg) in (gethash id (move-schedule-poll-saves schedule))
-                        do (encode-assigned-move-aarch64 c homes load store reg slot)))
-                 (:after (moves (gethash id (move-schedule-after schedule))))
                  (:stubs
                   (loop for (miss done site kind transfer undo failure) in numeric-stubs
                         for saves = (gethash site (move-schedule-numeric-saves schedule)) do
@@ -972,20 +801,11 @@
                           (egcl.abi::mark-label c ok)
                           (egcl.abi::a64-add-imm c egcl.abi::+a64-sp+ egcl.abi::+a64-sp+ 16))
                         (egcl.abi::risc-pending c transfer))
-                    (loop for (slot reg) in saves
-                          do (encode-assigned-move-aarch64 c homes load store reg slot))
+                    (moves (loop for (slot reg) in saves collect (list reg slot)))
                     (egcl.abi::a64-branch c :al done))
-                  (when inline-encoder (funcall inline-encoder :stubs nil c load store))
-                  (when osr-entries (funcall osr-entries c load store))
-                  (loop for (label pairs target) in (move-schedule-stubs schedule) do
-                    (egcl.abi::mark-label c label)
-                    (moves pairs)
-                    (egcl.abi::a64-branch c :al target)))))))
-      (egcl.abi::emit-baseline
-       (cfg-definition cfg) (cfg-revision cfg) (core-function-arity core)
-       frame-words ops
-       (core-function-minimum core) (core-function-rest-p core)
-       (machine-function-sites machine) #'encode nil #'shuffle (move-schedule-leaves schedule)))))
+                  (assigned-stubs e c load store))
+                 (t :common)))))
+      (emit-assigned e #'encode #'phases))))
 
 ;;; Install guards only at sites with a dominant fixnum pair. Samples
 ;;; describe the original Core and never prove a tag or an arithmetic

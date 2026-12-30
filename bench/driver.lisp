@@ -14,7 +14,7 @@
 (load "../compiler/bootstrap/cltl2.lisp")
 (load "../compiler/front.lisp")
 (dolist (file '("regalloc" "facts" "cfg" "pruned" "loops" "ranges" "select" "live" "assign"
-                "inline" "profiles" "assigned-x64"))
+                "inline" "profiles" "assigned" "assigned-x64"))
   (load (format nil "../compiler/~A.lisp" file)))
 (load "../bench/compile.lisp")
 (in-package #:egcl.xc)
