@@ -38,9 +38,10 @@
     (+ (- seconds 2208988800) 37 (/ nanoseconds 1d9))))
 
 (defun scheme-features ()
-  (mapcar #'identifier
-          (list "r7rs" "evergreen" "ratios"
-                "full-unicode" (string-downcase (software-type)) (string-downcase (machine-type)))))
+  (append (mapcar #'identifier
+                  (list "r7rs" "evergreen" "ratios" "full-unicode"
+                        (string-downcase (software-type)) (string-downcase (machine-type))))
+          (srfi-features)))
 
 (defun system-procedures (bind)
   (funcall bind "exit" #'normal-exit)

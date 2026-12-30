@@ -86,7 +86,7 @@ test-egpy: egpy ## Run standalone Python checks against CPython where available
 .PHONY: egscm test-egscm test-r7rs
 egscm: target/release/egscm ## Build the standalone Scheme executable
 
-target/release/egscm: $(EGCL) languages/scheme/unicode.sexp languages/core.lisp $(wildcard languages/scheme/*.lisp languages/scheme/*.scm)
+target/release/egscm: $(EGCL) languages/scheme/unicode.sexp languages/core.lisp $(wildcard languages/scheme/*.lisp languages/scheme/*.scm languages/scheme/srfi/*.sld)
 	EGCL_SAVE_LANGUAGE=1 $(EGCL) --no-init --load languages/scheme/build.lisp
 
 test-egscm: egscm ## Run Scheme reader and standalone application checks
@@ -107,6 +107,7 @@ test-egscm: egscm ## Run Scheme reader and standalone application checks
 	python3 tests/languages/scheme-exports.py
 	python3 tests/languages/scheme-libraries.py
 	python3 tests/languages/scheme-paths.py
+	python3 tests/languages/scheme-srfi.py
 	python3 tests/languages/scheme-includes.py
 	python3 tests/languages/scheme-cxr.py
 	python3 tests/languages/scheme-ports.py

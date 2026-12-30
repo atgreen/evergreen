@@ -1,0 +1,39 @@
+Evergreen Scheme embeds adaptations of these reference implementations.
+
+https://github.com/scheme-requests-for-implementation/srfi-1/tree/72442d67896181afccd4519c36140ba65ccfd0ca
+srfi-1-reference.scm
+Copyright (c) 1998, 1999 by Olin Shivers. You may do as you please with
+this code as long as you do not remove this copyright notice or
+hold me liable for its use. Please send bug reports to shivers@ai.mit.edu.
+
+https://github.com/scheme-requests-for-implementation/srfi-26/tree/2102d4d0db3ab74744a2765d9237027a55c5f58b
+cut.scm
+Sebastian Egner, 2002, adapted from Al Petrofsky. Public domain.
+
+https://github.com/scheme-requests-for-implementation/srfi-64/tree/2d6a9fc514050f75802ef0003cfbf4846602a3ee
+testing.scm
+Copyright (c) 2005, 2006, 2007, 2012, 2013 Per Bothner
+Added "full" support for Chicken, Gauche, Guile and SISC.
+Alex Shinn, Copyright (c) 2005.
+Modified for Scheme Spheres by Álvaro Castro-Castilla, Copyright (c) 2012.
+Support for Guile 2 by Mark H Weaver <mhw@netris.org>, Copyright (c) 2014.
+
+Permission is hereby granted, free of charge, to any person
+obtaining a copy of this software and associated documentation
+files (the "Software"), to deal in the Software without
+restriction, including without limitation the rights to use, copy,
+modify, merge, publish, distribute, sublicense, and/or sell copies
+of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

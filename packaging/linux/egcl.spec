@@ -30,6 +30,7 @@ This build is intended for use with trusted code.
 
 %package -n egscm
 Summary: Evergreen Scheme
+License: (GPL-3.0-or-later WITH Classpath-exception-2.0) AND MIT
 %description -n egscm
 Standalone native Scheme compiler and REPL targeting R7RS-small.
 
@@ -73,7 +74,8 @@ done
 for name in egscm egclj egpy; do
     install -Dm755 target/release/$name %{buildroot}%{_bindir}/$name
 done
-install -Dm644 examples/scheme/escape.scm %{buildroot}%{_docdir}/egscm/escape.scm
+install -Dm644 -t %{buildroot}%{_docdir}/egscm examples/scheme/escape.scm examples/scheme/srfi.scm
+install -Dm644 -t %{buildroot}%{_datadir}/licenses/egscm languages/scheme/srfi/SRFI-NOTICES.txt
 install -Dm644 examples/clojure/vector.clj %{buildroot}%{_docdir}/egclj/vector.clj
 install -Dm644 examples/python/adder.py %{buildroot}%{_docdir}/egpy/adder.py
 

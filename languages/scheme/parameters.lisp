@@ -8,9 +8,18 @@
 
 (defun register-parameter (value converter)
   (let* ((key (parameter value converter))
-         (proc (lambda ()
+         (proc (lambda (&optional (new nil supplied))
                  (let ((entry (assoc key *parameters*)))
-                   (if entry (cdr entry) (parameter-initial key))))))
+                   (cond (supplied
+                          ;; SRFI 39 updates the innermost dynamic cell after
+                          ;; the converter has successfully returned.
+                          (push-next (lambda (value)
+                                       (if entry (setf (cdr entry) value)
+                                           (setf (parameter-initial key) value))
+                                       +unspecified+))
+                          (tail-call converter new))
+                         (entry (cdr entry))
+                         (t (parameter-initial key)))))))
     (setf (gethash proc *parameter-procedures*) key)
     proc))
 

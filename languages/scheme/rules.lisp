@@ -125,7 +125,11 @@
                           (fail node "invalid ellipsis escape"))
                         (render (second x) env t))
                        ((name-p x) (at node (rename x)))
-                       ((consp x) (at node (render-list x env escaped)))
+                       ((consp x)
+                        ;; With zero repetitions, (args ... . rest) is
+                        ;; simply the rest identifier, already a node.
+                        (let ((result (render-list x env escaped)))
+                          (if (syntax-p result) result (at node result))))
                        ((simple-vector-p x)
                         (at node (coerce (render-list (coerce x 'list) env escaped) 'simple-vector)))
                        (t node))))

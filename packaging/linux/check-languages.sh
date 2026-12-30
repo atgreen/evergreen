@@ -15,5 +15,7 @@ check_example() {
     echo "$1 $2 -> $output"
 }
 check_example egscm escape.scm '(42 100)'
+check_example egscm srfi.scm '%%%% Starting test lists
+# of expected passes      2'
 check_example egclj vector.clj '[40 42 :ok]'
 check_example egpy adder.py '42 43'

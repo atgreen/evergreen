@@ -114,7 +114,7 @@
         (add (syntax-library word) (identifier word) (identifier word)))
       (maphash (lambda (name transformer) (add "base" name transformer))
                (car *standard-syntax*)))
-    catalog))
+    (install-srfis catalog)))
 
 (defun resolve-import (spec catalog)
   (unless (and (consp spec) (list-length spec)) (error "expected a library name"))

@@ -38,6 +38,7 @@
                ;; An empty export list still denotes a library. Check a
                ;; local source declaration without running its body.
                (or (nth-value 1 (gethash name *libraries*))
+                   (assoc name *srfi-sources* :test #'equal)
                    (read-library name))))
             (t (fail node "invalid feature requirement"))))))
 
@@ -143,7 +144,12 @@
     node))
 
 (defun read-library (name)
-  (let ((file (library-path name)))
+  (let ((file (library-path name))
+        (source (cdr (assoc name *srfi-sources* :test #'equal))))
+    (when source
+      (with-input-from-string (in source)
+        (return-from read-library
+          (parse-library name (make-source :name file :stream in)))))
     (when file
       (loop for root in *library-roots* for path = (concatenate 'string root file) do
         (with-open-file (in path :if-does-not-exist nil)

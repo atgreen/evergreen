@@ -1,0 +1,5 @@
+(import (scheme base) (srfi 1) (srfi 64))
+(test-begin "lists" 2)
+(test-equal '(1 3 5 7 9) (filter odd? (iota 10)))
+(test-equal 45 (fold + 0 (iota 10)))
+(test-end "lists")
