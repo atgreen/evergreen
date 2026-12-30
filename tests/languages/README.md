@@ -295,6 +295,27 @@ destructuring in `let`, `loop` and function arguments. They cover `&`,
 trailing keyword argument map. A loop has one slot per argument pattern.
 Each iteration binds names from the new slot values.
 
+### Clojure concurrency
+
+Run `target/release/egclj examples/clojure/histogram.clj` to count words
+in three batches. The expected result is `[[cedar 2] [fir 4] [pine 2]]`.
+The example uses `future` for independent work and `swap!` for shared
+updates. Each native future uses one Evergreen OS thread. Dereference
+all outstanding jobs before leaving a script. A failed job throws at
+dereference and exposes the worker error through `ex-cause`.
+
+The [concurrency tests](clojure-concurrency.py) cover `atom`, `swap!`,
+`reset!`, `compare-and-set!`, `future`, `future?`, `promise`, `deliver`,
+`realized?`, `@` and timed `deref`. A promise forces a conflict between
+two writers to verify the retry path. A separate check reads one lazy
+sequence from eight workers. The reference process shuts down its agent
+pools after each test.
+
+`#'name` and `(var name)` return a Var. Use `^:dynamic` on a definition
+and `binding` to supply temporary values to called functions. A future
+receives the caller's active bindings. Leaving a binding restores its
+previous value, including during an exception.
+
 ### Tail-chain measurements
 
 `python3 tests/languages/scheme-tail.py` enables a diagnostic counter

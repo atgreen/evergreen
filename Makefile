@@ -50,6 +50,7 @@ test-egclj: egclj ## Run standalone Clojure checks
 	python3 tests/languages/clojure-macros.py
 	python3 tests/languages/clojure-exceptions.py
 	python3 tests/languages/clojure-bindings.py
+	python3 tests/languages/clojure-concurrency.py
 
 .PHONY: egs test-egs test-r7rs
 egs: target/release/egs ## Build the standalone Scheme executable

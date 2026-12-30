@@ -23,7 +23,7 @@
            (let ((core (concatenate 'string "clojure.core/" text)))
              (clojure-name
               (if (or (gethash core *vars*)
-                      (member text '("let" "loop" "fn" "defn" "binding" "lazy-seq" "defmacro")
+                      (member text '("let" "loop" "fn" "defn" "binding" "future" "lazy-seq" "defmacro")
                               :test #'equal))
                   core (qualify text))))))))
 

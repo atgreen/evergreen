@@ -11,7 +11,7 @@ def compare(program, expected, title):
     reference = os.environ.get("CLOJURE_REFERENCE")
     if reference:
         p = subprocess.run(["java", "-cp", reference, "clojure.main", "-"],
-                           input=program, text=True, capture_output=True, timeout=60)
+                           input=program + "\n(shutdown-agents)\n", text=True, capture_output=True, timeout=60)
         assert (p.returncode, p.stdout, p.stderr) == (0, expected, ""), p
         print(f"Reference Clojure agreed on {title}")
 
