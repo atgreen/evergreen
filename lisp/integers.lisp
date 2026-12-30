@@ -97,11 +97,16 @@
   (unless (typep n 'fixnum)
     (%require (typep n 'bignum))
     (return-from %logcount (%integer-operation 9 n 0)))
-  (let ((x (if (< n 0) (%lognot n) n)) (count 0))
-    (loop while (not (eq x 0)) do
-      (setf count (+ count (logand x 1)))
-      (setf x (%ash-right x 1)))
-    count))
+  ;; Add neighbouring fields in parallel (Hacker's Delight 5-1). X is
+  ;; below 2^62, so each mask and partial sum stays a fixnum. Shifts and
+  ;; adds replace the final multiplication, which would overflow.
+  (let ((x (if (< n 0) (%lognot n) n)))
+    (setf x (- x (logand (%ash-right x 1) #x1555555555555555)))
+    (setf x (+ (logand x #x3333333333333333) (logand (%ash-right x 2) #x3333333333333333)))
+    (setf x (logand (+ x (%ash-right x 4)) #x0f0f0f0f0f0f0f0f))
+    (setf x (+ x (%ash-right x 8)))
+    (setf x (+ x (%ash-right x 16)))
+    (logand (+ x (%ash-right x 32)) #x7f)))
 
 (defun %logeqv (&rest integers)
   (let ((result -1))
