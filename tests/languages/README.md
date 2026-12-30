@@ -283,7 +283,7 @@ make test-egclj
 
 This early dialect accepts integers, strings, keywords, booleans, nil,
 quoted data (apostrophe and `quote`), vector, map and set literals,
-simple `ns`, `def`, `defn`, named and anonymous `fn`,
+`ns`, `require`, `def`, `defn`, named and anonymous `fn`,
 `let`, `do`, `if`, `loop` and tail-position `recur`. Its vector operations
 are `vector`, `count`, `nth`, single-update
 `assoc` and single-element `conj`. Other initial functions include
@@ -358,6 +358,21 @@ destructuring in `let`, `loop` and function arguments. They cover `&`,
 `:as`, `:or`, `:keys`, `:strs`, `:syms`, explicit key expressions and a
 trailing keyword argument map. A loop has one slot per argument pattern.
 Each iteration binds names from the new slot values.
+
+### Clojure source namespaces
+
+`(ns app (:require [demo.fruit-box :as box :refer [plus]]))` loads
+`demo/fruit_box.clj` below the script directory. At the REPL the root
+is the current directory. The first form of the library must declare
+`(ns demo.fruit-box ...)`. Dependencies use the same root. A library
+loads once per process. Use `box/plus` or `plus` to call the same Var.
+Top-level `(require '[demo.fruit-box :as box])` also works. The
+[namespace tests](clojure-namespaces.py) cover `:rename`, referred
+macros, record factories, failure cleanup, alias scope and cycles.
+
+This loader reads local `.clj` sources. It has no dependency resolver or
+JVM classpath. Java imports, method calls and constructors produce a
+native-host diagnostic.
 
 ### Clojure records
 

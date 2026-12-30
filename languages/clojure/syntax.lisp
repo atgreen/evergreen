@@ -10,7 +10,7 @@
 
 (defun template-name (name fresh)
   (let* ((text (symbol-name name)) (length (length text)))
-    (cond ((and (> length 1) (find #\/ text)) name)
+    (cond ((and (> length 1) (find #\/ text)) (clojure-name (resolve-name text)))
           ((and (plusp length) (char= #\# (char text (1- length))))
            (or (gethash name fresh)
                (setf (gethash name fresh)
@@ -18,7 +18,7 @@
           ((member text '("if" "do" "def" "quote" "recur" "throw" "try" "var"
                           "new" "set!" "let*" "fn*" "loop*" ".") :test #'equal)
            name)
-          ((find-var-cell (qualify text)) (clojure-name (qualify text)))
+          ((find-var-cell (resolve-name text)) (clojure-name (resolve-name text)))
           (t
            (let ((core (concatenate 'string "clojure.core/" text)))
              (clojure-name
@@ -77,7 +77,7 @@
               (subseq name (length "clojure.core/")) name))))))
 
 (defun macro-function-for (name)
-  (and (name-p name) (gethash (qualify (symbol-name name)) *macros*)))
+  (and (name-p name) (gethash (resolve-name (symbol-name name)) *macros*)))
 
 (defun expansion-environment ()
   ;; Report lexical names, without exposing compiler temporaries as values.

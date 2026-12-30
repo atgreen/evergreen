@@ -138,14 +138,21 @@
   (when (eql step 1) (return-from start 1))
   (let ((*tier* :auto) (*namespace* "user") (*vars* (initial-vars))
         (*macros* (make-hash-table :test 'equal))
+        (*namespaces* (make-hash-table :test 'equal))
+        (*source-root* "")
         (egcl.xc::*sample-helper-operands* (eql step 2))
         (args (cdr (egcl-ext:raw-command-line-arguments)))
         (file nil) (noinform nil))
+    (dolist (name '("user" "clojure.core"))
+      (setf (gethash name *namespaces*) (make-imports)))
     (loop while args for arg = (pop args) do
       (cond ((equal arg "--noinform") (setf noinform t))
             ((equal arg "--tier") (setf *tier* (parse-tier (pop args))))
             ((equal arg "--") (setf file (pop args)) (return))
             (t (setf file arg) (return))))
+    (when file
+      (let ((slash (position #\/ file :from-end t)))
+        (when slash (setf *source-root* (subseq file 0 (1+ slash))))))
     (if file
         (handler-case
             (with-open-file (stream file) (run-source stream file nil nil))

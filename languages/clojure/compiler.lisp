@@ -45,9 +45,9 @@
 
 (defun var-cell (node)
   (let ((name (symbol-name (identifier node))))
-    (or (find-var-cell (qualify name))
+    (or (find-var-cell (resolve-name name))
         (find-var-cell (concatenate 'string "clojure.core/" name))
-        (fail node "unbound name ~A" name))))
+        (unbound-name node name))))
 
 (defun body-forms (forms target)
   (if forms
@@ -195,6 +195,8 @@
              (cond ((equal op "quote")
                     (unless (= (length args) 1) (fail node "quote takes one argument"))
                     (literal (quoted-data (first args))))
+                   ((member op '("import" "new" "." "..") :test #'equal)
+                    (unavailable-host node))
                    ((equal op "var") (compile-var node args))
                    ((equal op "binding") (compile-binding node args))
                    ((equal op "try") (compile-try args))
@@ -224,10 +226,8 @@
 (defun top-level (node)
   (let* ((*core-name* 'clojure) (node (expand-use node))
          (value (form-value node)) (op (operator-name value)))
-    (cond ((equal op "ns")
-           (unless (= (length value) 2) (fail node "expected a namespace name"))
-           (setf *namespace* (symbol-name (identifier (second value))))
-           nil)
+    (cond ((equal op "ns") (enter-namespace node (cdr value)))
+          ((equal op "require") (require-forms (cdr value)))
           ((equal op "defprotocol") (install-protocol node (cdr value)))
           ((equal op "extend-type") (extend-groups (class-at (second value)) (cddr value) nil))
           ((equal op "extend-protocol") (extend-groups (protocol-at (second value)) (cddr value) t))

@@ -19,6 +19,7 @@
 (load "languages/clojure/agents.lisp")
 (load "languages/clojure/records.lisp")
 (load "languages/clojure/protocols.lisp")
+(load "languages/clojure/namespaces.lisp")
 (load "languages/clojure/application.lisp")
 (egcl-ext:save-lisp-and-die "target/release/egclj" :application t :executable t
                            :toplevel #'evergreen.clojure::start)
