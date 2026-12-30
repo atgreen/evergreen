@@ -35,6 +35,36 @@
   (if warm (values 29 8) (values 27 16)))
 (defun trip-thresholds () '(1 4 16))
 
+;;; Software IEEE traps. Every target but x86-64 Linux, which keeps
+;;; EXEC-FP-REGION at 664, has the execution's enabled trap mask and
+;;; last fault here (asserted in code.rs). The bits are MXCSR's.
+(defconstant +exec-fp-traps+ 664)
+(defconstant +exec-fp-fault+ 668)
+(defconstant +fp-invalid-trap+ 1)
+(defconstant +fp-overflow-trap+ 8)
+
+(defun emit-single-fault-check (c &key result operand trap)
+  "Derive the IEEE exception of a single-float sum or product as x86-64
+hardware would raise it, for a port whose FPU runs with traps masked.
+An infinity from finite operands is overflow and a NaN from operands
+that are not NaN is invalid. The port's steps:
+  RESULT (finite nan)          branch to FINITE or NAN, or fall through
+                               for an infinity
+  OPERAND (which class label)  branch to LABEL if operand WHICH (:A or :B)
+                               is of CLASS: :SPECIAL (infinite or NaN) or :NAN
+  TRAP (code done)             branch to DONE if trap CODE is masked;
+                               otherwise record it as the fault and fail."
+  (let ((done (gensym)) (nan (gensym)))
+    (funcall result done nan)
+    (funcall operand :a :special done)
+    (funcall operand :b :special done)
+    (funcall trap +fp-overflow-trap+ done)
+    (mark-label c nan)
+    (funcall operand :a :nan done)
+    (funcall operand :b :nan done)
+    (funcall trap +fp-invalid-trap+ done)
+    (mark-label c done)))
+
 (defvar *object-target* (if (eq *target-os* :windows) +windows-x64+ +linux-x64+)
   "ABI target identifier written into each EGC1 header.")
 (defvar *target-feature* :x86-64 "Target architecture feature visible to compiled source.")

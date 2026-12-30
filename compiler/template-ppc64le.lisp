@@ -422,49 +422,38 @@
   (ppc-ld c +ppc-fp+ +ppc-fp+ 0)
   (ppc c #x4e800020))                                    ; BLR
 
-;;; Execution fields the inline float checks read. Asserted in code.rs.
-(defconstant +ppc64le-exec-fp-traps+ 664)
-(defconstant +ppc64le-exec-fp-fault+ 668)
-
 (defun ppc-abs-single (c rd rs shift)
   ;; RLDICL RD,RS,SHIFT,33: the single-float bits of RS without the sign.
   ;; SHIFT 32 takes them from the high word of a tagged single.
   (ppc c (ppc-md-form rs rd shift 33 0)))
 
 ;;; r14 holds the bits of a single-float sum or product. Power runs with
-;;; FPSCR traps disabled, so derive the IEEE exception as x86-64 hardware
-;;; would raise it. Without its sign, a single's bits exceed #x7f800000
-;;; for a NaN and equal it for an infinity. A NaN from non-NaN operands
-;;; is invalid (1) and an infinity from finite operands is overflow (8).
-;;; When that trap is enabled, record the fault for %SIGNAL-RUNTIME-ERROR
-;;; and branch to FAILURE. Otherwise keep the IEEE result. ABS-A and
-;;; ABS-B leave an operand's unsigned bits in r0. r15 is scratch.
+;;; FPSCR traps disabled, so EMIT-SINGLE-FAULT-CHECK derives the IEEE
+;;; exception. Without its sign, a single's bits exceed #x7f800000 for a
+;;; NaN and equal it for an infinity. When the trap is enabled, record
+;;; the fault for %SIGNAL-RUNTIME-ERROR and branch to FAILURE. Otherwise
+;;; keep the IEEE result. ABS-A and ABS-B leave an operand's unsigned
+;;; bits in r0. r15 is scratch.
 (defun ppc-single-fault-check (c abs-a abs-b failure)
-  (let ((done (gensym)) (nan (gensym)))
-    (flet ((skip (operand condition)
-             (funcall operand)
+  (emit-single-fault-check
+   c
+   :result (lambda (finite nan)
+             (ppc-lis c 15 #x7f80)
+             (ppc-abs-single c 0 14 0)
              (ppc-cmplw c 0 15)
-             (ppc-branch c condition done))
-           (trap (code)
-             (ppc-lwz c 0 +ppc-exec+ +ppc64le-exec-fp-traps+)
-             (ppc-andi. c 0 0 code)
-             (ppc-branch c :eq done)
-             (ppc-li c 0 code)
-             (ppc-stw c 0 +ppc-exec+ +ppc64le-exec-fp-fault+)
-             (ppc-branch c :al failure)))
-      (ppc-lis c 15 #x7f80)
-      (ppc-abs-single c 0 14 0)
-      (ppc-cmplw c 0 15)
-      (ppc-branch c :lo done)
-      (ppc-branch c :hi nan)
-      (skip abs-a :hs)
-      (skip abs-b :hs)
-      (trap 8)
-      (mark-label c nan)
-      (skip abs-a :hi)
-      (skip abs-b :hi)
-      (trap 1))
-    (mark-label c done)))
+             (ppc-branch c :lo finite)
+             (ppc-branch c :hi nan))
+   :operand (lambda (which class label)
+              (funcall (ecase which (:a abs-a) (:b abs-b)))
+              (ppc-cmplw c 0 15)
+              (ppc-branch c (ecase class (:special :hs) (:nan :hi)) label))
+   :trap (lambda (code done)
+           (ppc-lwz c 0 +ppc-exec+ +exec-fp-traps+)
+           (ppc-andi. c 0 0 code)
+           (ppc-branch c :eq done)
+           (ppc-li c 0 code)
+           (ppc-stw c 0 +ppc-exec+ +exec-fp-fault+)
+           (ppc-branch c :al failure))))
 
 (defun ppc-test-bits (c reg mask)
   ;; ANDI. r0,REG,MASK sets EQ when no bit of MASK is set.

@@ -23,8 +23,6 @@
 (defconstant +wasm-pop+ 9)              ; (I I) -> ()
 
 ;;; Execution fields only this port has. Asserted in code.rs.
-(defconstant +wasm-exec-fp-traps+ 664)
-(defconstant +wasm-exec-fp-fault+ 668)
 (defconstant +wasm-exec-helper-fp+ 736)
 (defconstant +wasm-exec-sp+ 744)
 (defconstant +wasm-exec-limit+ 752)
@@ -570,12 +568,12 @@ has another type or the result needs the helper."
           (:br-if done (:lt-u $t2 #x7f800000))
           ;; An infinity from finite operands overflowed (8). A NaN from
           ;; operands that are not NaN is invalid (1).
-          (:set $n (:lisp (wasm c 1 8 (:eq $t2 #x7f800000)) (octets c #x45 #x1b)))
+          (:set $n (:lisp (wasm c +fp-invalid-trap+ +fp-overflow-trap+ (:eq $t2 #x7f800000)) (octets c #x45 #x1b)))
           (:set $t3 (:lisp (wasm c #x7f800001 #x7f800000 (:eq $t2 #x7f800000)) (octets c #x45 #x1b)))
           (:br-if check (:ge-u (:and (:shr-u $val 32) #x7fffffff) $t3))
           (:br-if check (:ge-u (:and (:shr-u $rhs 32) #x7fffffff) $t3))
-          (:when (:nonzero (:and (:load32 $exec +wasm-exec-fp-traps+) $n))
-            (:store32 $exec +wasm-exec-fp-fault+ $n)
+          (:when (:nonzero (:and (:load32 $exec +exec-fp-traps+) $n))
+            (:store32 $exec +exec-fp-fault+ $n)
             (:br bad-number))
           (:label check)
           (:when (:gt-u $t2 #x7f800000) (:set $t1 #x7fc00000))

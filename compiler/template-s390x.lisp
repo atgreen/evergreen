@@ -344,44 +344,35 @@
     (s390-branch c 7 transfer)
     (mark-label c skip)))
 
-;;; Execution fields the inline float checks read. Asserted in code.rs.
-(defconstant +s390x-exec-fp-traps+ 664)
-(defconstant +s390x-exec-fp-fault+ 668)
-
 (defun s390-tceb (c fpr classes)
   ;; TCEB FPR,CLASSES: CC1 when the short BFP value is in a class.
   (octets c #xed (ash fpr 4) (ldb (byte 4 8) classes) (ldb (byte 8 0) classes) 0 #x10))
 
 ;;; FPR R holds a single-float sum or product of A and B. s390x runs with
-;;; FPC traps masked, so derive the IEEE exception as x86-64 hardware
-;;; would raise it: a NaN from non-NaN operands is invalid (1) and an
-;;; infinity from finite operands is overflow (8). When that trap is
-;;; enabled, record the fault for %SIGNAL-RUNTIME-ERROR and branch to
-;;; FAILURE. Otherwise keep the IEEE result. R2 is scratch.
+;;; FPC traps masked, so EMIT-SINGLE-FAULT-CHECK derives the IEEE
+;;; exception from data classes. When the trap is enabled, record the
+;;; fault for %SIGNAL-RUNTIME-ERROR and branch to FAILURE. Otherwise keep
+;;; the IEEE result. R2 is scratch.
 (defun s390-single-fault-check (c r a b failure)
-  (let ((done (gensym)) (nan (gensym)))
-    (labels ((skip-if (fpr classes) (s390-tceb c fpr classes) (s390-branch c 4 done))
-             (field (offset)
-               (list (logior #xd0 (ldb (byte 4 8) offset)) (ldb (byte 8 0) offset)))
-             (trap (code)
-               ;; TM traps+3,CODE sets CC0 when the trap is masked.
-               (apply #'octets c #x91 code (field (+ 3 +s390x-exec-fp-traps+)))
-               (s390-branch c 8 done)
-               (s390-lghi c 2 code)
-               (apply #'octets c #x50 #x20 (field +s390x-exec-fp-fault+)) ; ST R2,fault
-               (s390-branch c 15 failure)))
-      (s390-tceb c r #x3f)                               ; infinity or NaN
-      (s390-branch c 8 done)
-      (s390-tceb c r #x0f)                               ; NaN
-      (s390-branch c 4 nan)
-      (skip-if a #x3f)
-      (skip-if b #x3f)
-      (trap 8)
-      (mark-label c nan)
-      (skip-if a #x0f)
-      (skip-if b #x0f)
-      (trap 1))
-    (mark-label c done)))
+  (flet ((field (offset)
+           (list (logior #xd0 (ldb (byte 4 8) offset)) (ldb (byte 8 0) offset))))
+    (emit-single-fault-check
+     c
+     :result (lambda (finite nan)
+               (s390-tceb c r #x3f)                       ; infinity or NaN
+               (s390-branch c 8 finite)
+               (s390-tceb c r #x0f)                       ; NaN
+               (s390-branch c 4 nan))
+     :operand (lambda (which class label)
+                (s390-tceb c (ecase which (:a a) (:b b)) (ecase class (:special #x3f) (:nan #x0f)))
+                (s390-branch c 4 label))
+     :trap (lambda (code done)
+             ;; TM traps+3,CODE sets CC0 when the trap is masked.
+             (apply #'octets c #x91 code (field (+ 3 +exec-fp-traps+)))
+             (s390-branch c 8 done)
+             (s390-lghi c 2 code)
+             (apply #'octets c #x50 #x20 (field +exec-fp-fault+)) ; ST R2,fault
+             (s390-branch c 15 failure)))))
 
 (defun s390-check-tag (c tag failure)
   ;; R8 = R2 & tag mask. Branch to FAILURE unless it equals TAG.

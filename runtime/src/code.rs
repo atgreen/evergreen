@@ -608,8 +608,8 @@ const _: () = {
     use std::mem::offset_of;
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     assert!(offset_of!(Execution, fp_region) == EXEC_FP_REGION as usize);
-    // template-s390x.lisp (+S390X-EXEC-FP-TRAPS+, +S390X-EXEC-FP-FAULT+)
-    // and template-ppc64le.lisp (+PPC64LE-EXEC-FP-TRAPS+, ...).
+    // template.lisp (+EXEC-FP-TRAPS+, +EXEC-FP-FAULT+), read by the
+    // s390x, ppc64le and wasm64 templates.
     #[cfg(any(target_arch = "s390x", target_arch = "powerpc64"))]
     assert!(offset_of!(Execution, fp_traps) == 664 && offset_of!(Execution, fp_fault) == 668);
     // template-wasm64.lisp, +WASM-EXEC-...+.
