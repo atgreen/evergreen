@@ -133,6 +133,10 @@
               (format *error-output* "~A~%" text))
             (unless repl (egcl-ext:exit :code 1))))))))
 
+(defun option-error (arg)
+  (format *error-output* "egclj: invalid option ~A~%Usage: egclj [--noinform] [--tier t1|t2|auto] [--] [FILE|- [ARG...]]~%" arg)
+  (egcl-ext:exit :code 2))
+
 (defun start (&optional step)
   (egcl.xc::enter-compiler-step)
   (when (eql step 1) (return-from start 1))
@@ -147,15 +151,26 @@
       (setf (gethash name *namespaces*) (make-imports)))
     (loop while args for arg = (pop args) do
       (cond ((equal arg "--noinform") (setf noinform t))
-            ((equal arg "--tier") (setf *tier* (parse-tier (pop args))))
+            ((equal arg "--tier")
+             (handler-case (setf *tier* (parse-tier (pop args)))
+               (error () (option-error arg))))
             ((equal arg "--") (setf file (pop args)) (return))
+            ((and (> (length arg) 1) (char= (char arg 0) #\-)) (option-error arg))
             (t (setf file arg) (return))))
+    ;; Parsing ends at the file. Even option-looking strings now belong
+    ;; to the program. Clojure represents no arguments as nil.
+    (let ((name "clojure.core/*command-line-args*"))
+      (setf (gethash name *vars*)
+            (list (when args (persistent-list args)) name
+                  (map-literal (keyword-name "dynamic") :true))))
     (when file
       (let ((slash (position #\/ file :from-end t)))
         (when slash (setf *source-root* (subseq file 0 (1+ slash))))))
     (if file
         (handler-case
-            (with-open-file (stream file) (run-source stream file nil nil))
+            (if (equal file "-")
+                (run-source *standard-input* "<stdin>" nil nil)
+                (with-open-file (stream file) (run-source stream file nil nil)))
           (error (condition)
             (format *error-output* "~A: ~A~%" file condition)
             (egcl-ext:exit :code 1)))

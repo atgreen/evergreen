@@ -268,7 +268,12 @@ forces return the cached result.
 Run `make egclj`, then `target/release/egclj examples/clojure/vector.clj`.
 Expect `[40 42 :ok]`. With no filename, evaluate forms at the `user=>`
 prompt. Use `:quit` to leave. Pass `--tier t1`, `--tier t2` or `--tier auto`
-before the filename to select the compiler mode.
+before the filename to select the compiler mode. A single `-` reads
+a program from standard input without echoing expression results.
+Use `--` before a filename starting with a dash. The remaining
+arguments form the dynamic Var `*command-line-args*`, or `nil` when
+none are given. [CLI tests](clojure-cli.py) check argument preservation,
+status 1 for a missing script and status 2 for invalid options.
 
 `make test-egclj` checks a copy of the executable without a usable PATH.
 Set `CLOJURE_REFERENCE` to the Java classpath below for the independent
