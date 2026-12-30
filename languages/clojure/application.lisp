@@ -33,6 +33,7 @@
     (flet ((bind (name fn)
              (let ((key (concatenate 'string "clojure.core/" name)))
                (setf (gethash key table) (list fn key)))))
+      (bind "=" (lambda (x y) (if (equal x y) :true :false)))
       (bind "+" #'+)
       (bind "-" #'-)
       (bind "*" #'*)

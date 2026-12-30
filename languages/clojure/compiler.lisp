@@ -29,19 +29,41 @@
         (gethash (concatenate 'string "clojure.core/" name) *vars*)
         (fail node "unbound name ~A" name))))
 
-(defun body-forms (forms)
+(defun body-forms (forms target)
   (if forms
-      (loop for node in forms for dst = (expression node) finally (return dst))
+      (loop for (node . more) on forms
+            for dst = (expression node (unless more target))
+            finally (return dst))
       (literal nil)))
 
-(defun let-form (node args)
+(defun loop-body (forms slots)
+  (let ((header (gensym)))
+    (emit :label header)
+    (emit :poll)
+    (body-forms forms (cons header slots))))
+
+(defun recur-form (node args target)
+  (unless target (fail node "recur must be in tail position inside loop or fn"))
+  (unless (= (length args) (length (cdr target))) (fail node "wrong recur arity"))
+  ;; Snapshot every argument before assigning any iteration slot. An
+  ;; operand may refer directly to a slot another operand will replace.
+  (let ((values (loop for arg in args collect (result :copy (expression arg)))))
+    (loop for dst in (cdr target) for value in values do (emit :copy dst value))
+    (emit :jump (car target))
+    (literal nil)))
+
+(defun let-form (node args target loop-p)
   (let ((pairs (bindings (first args)))
-        (outer (builder-locals *body*)))
+        (outer (builder-locals *body*)) (slots nil))
     (unless (evenp (length pairs)) (fail node "incomplete binding pair"))
     (loop for (name value) on pairs by #'cddr do
       (let ((dst (expression value)))
+        (when loop-p
+          (setf dst (result :copy dst))
+          (push dst slots))
         (push (cons (identifier name) dst) (builder-locals *body*))))
-    (prog1 (body-forms (rest args))
+    (prog1 (if loop-p (loop-body (rest args) (nreverse slots))
+               (body-forms (rest args) target))
       (setf (builder-locals *body*) outer))))
 
 (defun fn-form (args)
@@ -51,7 +73,7 @@
         (loop for param in params for i from 0 for name = (identifier param) do
           (when (assoc name (builder-locals *body*)) (fail param "duplicate parameter"))
           (push (cons name i) (builder-locals *body*)))
-        (body-forms (rest args))))))
+        (loop-body (rest args) (loop for i below (length params) collect i))))))
 
 (defun def-form (node args functionp)
   (let* ((name (qualify (symbol-name (identifier (first args)))))
@@ -61,19 +83,19 @@
       (emit :cell-store (literal cell) dst)
       (literal cell))))
 
-(defun if-form (node args)
+(defun if-form (node args target)
   (unless (<= 2 (length args) 3) (fail node "expected two or three operands"))
   (let ((dst (home)) (test (expression (first args))) (no (gensym)) (done (gensym)))
     (emit :branch-nil test no)
     (emit :branch-eq test (literal :false) no)
-    (emit :copy dst (expression (second args)))
+    (emit :copy dst (expression (second args) target))
     (emit :jump done)
     (emit :label no)
-    (emit :copy dst (if (third args) (expression (third args)) (literal nil)))
+    (emit :copy dst (if (third args) (expression (third args) target) (literal nil)))
     (emit :label done)
     dst))
 
-(defun expression (node)
+(defun expression (node &optional target)
   (let ((value (form-value node)))
     (cond ((name-p value)
            (or (lexical-home value) (result :car (literal (var-cell node)))))
@@ -84,9 +106,11 @@
           (t
            (let* ((head (form-value (car value))) (args (cdr value))
                   (op (and (name-p head) (symbol-name head))))
-             (cond ((equal op "if") (if-form node args))
-                   ((equal op "do") (body-forms args))
-                   ((equal op "let") (let-form node args))
+             (cond ((equal op "if") (if-form node args target))
+                   ((equal op "do") (body-forms args target))
+                   ((equal op "let") (let-form node args target nil))
+                   ((equal op "loop") (let-form node args nil t))
+                   ((equal op "recur") (recur-form node args target))
                    ((equal op "fn") (fn-form args))
                    ((equal op "def") (def-form node args nil))
                    ((equal op "defn") (def-form node args t))

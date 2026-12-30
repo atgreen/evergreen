@@ -37,6 +37,7 @@ target/release/egclj: $(EGCL) languages/core.lisp $(wildcard languages/clojure/*
 
 test-egclj: egclj ## Run standalone Clojure checks
 	python3 tests/languages/clojure.py
+	python3 tests/languages/clojure-loops.py
 
 .PHONY: egs test-egs test-r7rs
 egs: target/release/egs ## Build the standalone Scheme executable

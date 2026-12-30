@@ -128,6 +128,6 @@ make test-egclj
 
 This early dialect accepts integers, strings, keywords, booleans, nil,
 vector literals, simple `ns`, `def`, `defn`, fixed-arity `fn`, `let`, `do`
-and `if`. Its vector operations are `vector`, `count`, `nth`, single-update
+`if`, `loop` and tail-position `recur`. Its vector operations are `vector`, `count`, `nth`, single-update
 `assoc` and single-element `conj`. Other initial functions include
 `+`, `-`, `*`, `/`, `println` and the native `collect-garbage` extension.
