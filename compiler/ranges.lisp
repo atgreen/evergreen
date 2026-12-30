@@ -246,8 +246,10 @@
          ;; the upper sum overflows. Rounding a backedge minimum from
          ;; one down to zero would widen it to MOST-NEGATIVE-FIXNUM.
          (or range (and checked (gethash inst checked)
-                        (let ((lo (and (first inputs) (second inputs)
-                                       (range-endpoint :add (caar inputs) (caadr inputs)))))
+                        (let ((lo (and (first inputs) (second inputs) (not (eq op :logand))
+                                       ;; A difference is least at the subtrahend's maximum.
+                                       (range-endpoint op (caar inputs)
+                                                       (if (eq op :sub) (cdadr inputs) (caadr inputs))))))
                           (cons (or lo +fix-low+) +fix-high+)))))))))
 
 (defvar *group-distance-proof* t "Refine ranges on a proved four-iteration edge.")

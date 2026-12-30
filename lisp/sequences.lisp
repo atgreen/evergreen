@@ -627,8 +627,11 @@
                                    (start 0) end from-end)
   (%require (not (and supplied negate)))
   ;; Visit the survivor first. Arbitrary predicates have no compatible hash.
-  (let ((table (if (and (not negate) (or (eq test 'eq) (eq test 'eql) (eq test 'equal)))
-                   (make-hash-table :test test)))
+  (let ((table (unless negate
+                 ;; A function object names the same test as its symbol.
+                 (let ((hash (find test '(eq eql equal equalp)
+                                   :test (lambda (x name) (or (eq x name) (eq x (fdefinition name)))))))
+                   (when hash (make-hash-table :test hash)))))
         (seen nil))
     (%filter seq start end (not from-end) nil
              (lambda (x)
