@@ -488,6 +488,21 @@
             (ppc-branch c :eq target)))
       (ppc-branch c condition target)))
 
+(defun ppc-invoke (c body target cleanup &optional site)
+  ;; r10 is the callable register and r12 scratch, so r9 and r3-r8
+  ;; survive the guard and any symbol resolution. Only AArch64 samples
+  ;; an invoked callable.
+  (declare (ignore site))
+  (let ((miss (gensym)) (entry (gensym)))
+    (ppc-home c t 10 target (rb-homes body))
+    (ppc-andi. c 12 10 15)
+    (ppc-cmp-imm c 12 +callable-tag+)
+    (ppc c (ppc-skip :ne))
+    (ppc-reference c +invoke-guard+ miss #x48000000)     ; B miss
+    (push (cons miss entry) (rb-symbol-calls body))
+    (mark-label c entry)
+    (ppc-callable-dispatch c (rb-transfer body) cleanup)))
+
 ;;; The steps in template-risc.lisp. A compare fixes its signedness, so
 ;;; the steps name the one their branch reads.
 (setf *risc*
@@ -532,7 +547,9 @@
                            (ppc-load-indexed c size rt ra rb)))
        :load-nil #'ppc-load-nil :compare-nil #'ppc-compare-nil
        :load-tagged #'ppc-load-tagged :root-load #'ppc-root-load :ld-w #'ppc-lwz
-       :profile #'ppc-profile :heat 15 :decision #'ppc-decision))
+       :profile #'ppc-profile :heat 15 :decision #'ppc-decision
+       :results (list +ppc64le-results-0+ +ppc64le-results-1+ +ppc64le-results-2+)
+       :epilogue #'ppc-epilogue :invoke #'ppc-invoke :combine-values 'ppc-combine-values))
 
 ;;; Arrays and structures. r3 carries the object and result, r12 the
 ;;; tagged index and r4 a second value. Payloads start 16 bytes into
@@ -826,7 +843,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
          (environment (environment-home operations arity))
          (bad-arity (rb-bad-arity body)) (transfer (rb-transfer body))
          (bad-number (rb-bad-number body))
-         (bad-call (gensym)) (unbound-call (gensym)) (symbol-calls nil)
+         (bad-call (gensym)) (unbound-call (gensym))
          (bad-list (rb-bad-list body)) (exhausted (rb-exhausted body))
          (seen (make-hash-table))
          (args (vector +ppc64le-args-0+ +ppc64le-args-1+ +ppc64le-args-2+
@@ -837,20 +854,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (resume (id phase)
                (push (list id phase (pc c)) (body-code-resumes c)))
              (prepare (tail) (risc-prepare c tail exhausted))
-             (invoke (target cleanup)
-               ;; r10 is the callable register and r12 scratch, so r9
-               ;; and r3-r8 survive the guard and any symbol resolution.
-               (let ((miss (gensym)) (entry (gensym)))
-                 (load-home 10 target)
-                 (ppc-andi. c 12 10 15)
-                 (ppc-cmp-imm c 12 +callable-tag+)
-                 (ppc c (ppc-skip :ne))
-                 (ppc-reference c +invoke-guard+ miss #x48000000) ; B miss
-                 (push (cons miss entry) symbol-calls)
-                 (mark-label c entry)
-                 (ppc-callable-dispatch c transfer cleanup)))
-             (result-tail (sources)
-               (risc-result-tail c sources #'prepare #'load-home))
              (poll (disabled id)
                ;; poll(exec, fp, pc) with the exact return address. The
                ;; map covers the homes, which are the only roots here.
@@ -1144,7 +1147,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (risc-count c (length inputs))
                (let ((cleanup (and tail frame)))
                  (if (member op '(:invoke :save-invoke))
-                     (invoke slot cleanup)
+                     (ppc-invoke c body slot cleanup)
                      (ppc-named-dispatch c slot transfer cleanup
                                          (and (eq t *profile-t1*) id))))
                (ecase op
@@ -1153,44 +1156,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                  ((:call :invoke)
                   (unless (and shuffle (funcall shuffle :result id c #'load-home #'store-home))
                     (store-home dst +ppc64le-results-0+)))))))
-          ((:return :save-values :inline-publish)
-           (when (eq op :inline-publish) (assert shuffle))
-           (assert (< (length operands) +count-limit+))
-           (when (eq op :save-values) (prepare 0))
-           (unless operands (ppc-load-nil c 3))
-           (result-tail (cdddr operands))
-           (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
-             (loop for src in operands
-                   for reg in (list +ppc64le-results-0+ +ppc64le-results-1+ +ppc64le-results-2+)
-                   do (load-home reg src)))
-           (risc-count c (length operands))
-           (if (eq op :return)
-               (ppc-epilogue c +status-normal+)
-               (risc-capture c)))
-          (:return-saved
-           (assert (null operands))
-           (risc-saved-results c)
-           (ppc-epilogue c +status-normal+))
-          (:peek-primary
-           (risc-peek-primary c)
-           (store-home (first operands) 3))
-          (:take-primary
-           (destructuring-bind (dst) operands
-             (risc-restore c)
-             (ppc-ld c 3 3 8)
-             (store-home dst 3)))
-          (:bind-values (risc-bind-values c operands #'store-home))
-          (:nth-value
-           (destructuring-bind (dst index) operands
-             (risc-nth-value c (lambda (r) (load-home r index)) bad-list)
-             (store-home dst 3)))
-          (:invoke-packet
-           (destructuring-bind (groups target) operands
-             (ppc-combine-values c groups nil transfer frame nil
-                                 (lambda () (invoke target frame)))))
-          (:combine-values
-           (destructuring-bind (groups slot) operands
-             (ppc-combine-values c groups slot transfer frame (and (eq t *profile-t1*) id))))
           (:aref
            (destructuring-bind (dst array index &optional failure) operands
              (load-home 3 array)
@@ -1238,9 +1203,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                                   (:symbol-cell +exec-symbol-cell+))
                               plan inputs homes transfer)
              (store-home dst 3)))
-          (:pop-value
-           (destructuring-bind (item present) operands
-             (risc-pop-value c item present #'store-home)))
           (t (unless (risc-operation c body id op operands)
                (error "The ppc64le T1 emitter does not support ~S yet" op))))
         (let ((maps (body-code-calls c)) (point (core-safepoint contract operands)))
@@ -1279,7 +1241,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
         (ppc-epilogue c +status-normal+))
       ;; Resolve symbols only after argument evaluation and packing. r10
       ;; holds the designator and r12 its low tag. r9 and r3-r8 survive.
-      (loop for (miss . entry) in symbol-calls do
+      (loop for (miss . entry) in (rb-symbol-calls body) do
         (mark-label c miss)
         (ppc-compare-nil c 10)
         (ppc-branch c :eq unbound-call)
@@ -1293,7 +1255,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
         (ppc-ld c 10 10 0)
         (ppc-cbz c 10 unbound-call)
         (ppc-branch c :al entry))
-      (when symbol-calls
+      (when (rb-symbol-calls body)
         ;; Failed checks can still have outgoing arguments on the stack.
         (mark-label c unbound-call)
         (ppc-frame-to-sp c frame)

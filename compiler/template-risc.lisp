@@ -91,9 +91,15 @@
 ;;;   HEAT                       the register PROFILE leaves the new count in
 ;;;   DECISION (condition target id)  branch on CONDITION, sampling the
 ;;;                              outcome when every site is profiled
+;;;   RESULTS                    the registers of the first three values
+;;;   EPILOGUE (status)          return with STATUS
+;;;   INVOKE (body target cleanup &optional site)  call the callable in
+;;;                              home TARGET, resolving a symbol out of line
+;;;   COMBINE-VALUES (groups slot transfer frame &optional site invoke)
+;;;                              call with the values of GROUPS as arguments
 (defstruct risc-port
   obj idx arg aux tmp exec callable fp sp args link
-  load-tagged root-load ld-w profile heat decision
+  load-tagged root-load ld-w profile heat decision results epilogue invoke combine-values
   ld st load-constant call-helper sp-adjust home store-indexed lsl-reg and-not low-half
   double-address store-double st-pair zero entry
   cmp-mem cmp-mem-imm branch-nonzero-mem add-if-fixnum add-tag remove-tag add-w-imm
@@ -161,6 +167,11 @@
 (defun r-profile (c kind site) (funcall (risc-port-profile *risc*) c kind site))
 (defun r-decision (c condition target id)
   (funcall (risc-port-decision *risc*) c condition target id))
+(defun r-epilogue (c status) (funcall (risc-port-epilogue *risc*) c status))
+(defun r-invoke (c body target cleanup &optional site)
+  (funcall (risc-port-invoke *risc*) c body target cleanup site))
+(defun r-combine-values (c groups slot transfer frame &optional site invoke)
+  (funcall (risc-port-combine-values *risc*) c groups slot transfer frame site invoke))
 (defun r-load-nil (c reg) (funcall (risc-port-load-nil *risc*) c reg))
 (defun r-compare-nil (c reg) (funcall (risc-port-compare-nil *risc*) c reg))
 
@@ -1001,13 +1012,14 @@ rotated run of ones; all-zero and all-one words are not encodable."
 ;;; EMIT-BASELINE. A port's driver emits the prologue, the operations
 ;;; whose instructions are its own, and the stubs. It passes every other
 ;;; operation to RISC-OPERATION with the RISC-BODY it is building: the
-;;; homes, the frame, the exits that stubs resolve, the landings and the
-;;; loop headers entered past their checkpoint.
+;;; homes, the frame, the exits that stubs resolve, the landings, the
+;;; loop headers entered past their checkpoint, and the (MISS . ENTRY)
+;;; label of each call whose callable may be a symbol.
 (defstruct (risc-body (:conc-name rb-) (:constructor %make-risc-body))
   homes frame operations shuffle load-home store-home
   (transfer (gensym)) (bad-arity (gensym)) (bad-number (gensym))
   (bad-list (gensym)) (exhausted (gensym))
-  (landings nil) (fast-headers nil))
+  (landings nil) (fast-headers nil) (symbol-calls nil))
 
 (defun make-risc-body (c homes frame operations shuffle)
   (%make-risc-body :homes homes :frame frame :operations operations :shuffle shuffle
@@ -1030,12 +1042,13 @@ Return NIL for an operation the port emits itself."
           (store-home (rb-store-home body))
           (bad-arity (rb-bad-arity body)) (bad-number (rb-bad-number body))
           (bad-list (rb-bad-list body)) (transfer (rb-transfer body))
-          (homes (rb-homes body)))
+          (homes (rb-homes body)) (frame (rb-frame body)))
       (flet ((load-home (reg home) (funcall load-home reg home))
              (store-home (home reg) (funcall store-home home reg))
              (shuffle (step &rest more)
                (and shuffle (apply shuffle step id c load-home store-home more)))
-             (control (action &rest more) (apply #'risc-body-control c body action more)))
+             (control (action &rest more) (apply #'risc-body-control c body action more))
+             (prepare (tail) (risc-prepare c tail (rb-exhausted body))))
         (case op
           (:label
            (destructuring-bind (name) operands
@@ -1296,5 +1309,45 @@ Return NIL for an operation the port emits itself."
            (destructuring-bind (tag) operands
              (control +ctrl-throw+ tag)
              (r-branch c :al transfer)))
+          ((:return :save-values :inline-publish)
+           (when (eq op :inline-publish) (assert shuffle))
+           (assert (< (length operands) +count-limit+))
+           (when (eq op :save-values) (prepare 0))
+           (unless operands (r-load-nil c obj))
+           (risc-result-tail c (cdddr operands) #'prepare load-home)
+           (unless (shuffle :prefix)
+             (loop for src in operands for reg in (risc-port-results *risc*)
+                   do (load-home reg src)))
+           (risc-count c (length operands))
+           (if (eq op :return)
+               (r-epilogue c +status-normal+)
+               (risc-capture c)))
+          (:return-saved
+           (assert (null operands))
+           (risc-saved-results c)
+           (r-epilogue c +status-normal+))
+          (:peek-primary
+           (risc-peek-primary c)
+           (store-home (first operands) obj))
+          (:take-primary
+           (destructuring-bind (dst) operands
+             (risc-restore c)
+             (r-ld c obj obj 8)
+             (store-home dst obj)))
+          (:bind-values (risc-bind-values c operands store-home))
+          (:nth-value
+           (destructuring-bind (dst index) operands
+             (risc-nth-value c (lambda (r) (load-home r index)) bad-list)
+             (store-home dst obj)))
+          (:pop-value
+           (destructuring-bind (item present) operands
+             (risc-pop-value c item present store-home)))
+          (:invoke-packet
+           (destructuring-bind (groups target) operands
+             (r-combine-values c groups nil transfer frame nil
+                               (lambda () (r-invoke c body target frame)))))
+          (:combine-values
+           (destructuring-bind (groups slot) operands
+             (r-combine-values c groups slot transfer frame (and (eq t *profile-t1*) id))))
           (t (return-from risc-operation nil)))
         t))))

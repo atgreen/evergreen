@@ -458,6 +458,19 @@
             (a64-branch c :eq target)))
       (a64-branch c condition target)))
 
+(defun a64-invoke (c body target cleanup &optional site)
+  ;; X7 is the callable register and X9 scratch, so X6 and X0-X5
+  ;; survive the guard and any symbol resolution.
+  (let ((miss (gensym)) (entry (gensym)))
+    (a64-home c t 7 target (rb-homes body))
+    (a64-and-imm c 9 7 15)
+    (a64-cmp-imm c 9 +callable-tag+)
+    (a64-reference c +invoke-guard+ miss #x54000001)     ; B.NE miss
+    (push (cons miss entry) (rb-symbol-calls body))
+    (mark-label c entry)
+    (when site (a64-profile c +profile-invoke+ site))
+    (a64-callable-dispatch c (rb-transfer body) cleanup)))
+
 ;;; The steps in template-risc.lisp. A64 compares set flags for both
 ;;; signed and unsigned branches.
 (setf *risc*
@@ -497,7 +510,9 @@
                            (a64-load-indexed c size rt rn rm)))
        :load-nil #'a64-load-nil :compare-nil #'a64-compare-nil
        :load-tagged #'a64-load-tagged :root-load #'a64-root-load :ld-w #'a64-ldr-w
-       :profile #'a64-profile :heat 17 :decision #'a64-decision))
+       :profile #'a64-profile :heat 17 :decision #'a64-decision
+       :results (list +arm64-results-0+ +arm64-results-1+ +arm64-results-2+)
+       :epilogue #'a64-epilogue :invoke #'a64-invoke :combine-values 'a64-combine-values))
 
 (defun a64-checked-product (c rhs overflow)
   ;; Exactly one operand carries the fixnum tag factor. The full
@@ -1455,7 +1470,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
          (environment (environment-home operations arity))
          (bad-arity (rb-bad-arity body)) (transfer (rb-transfer body))
          (bad-number (rb-bad-number body))
-         (bad-call (gensym)) (unbound-call (gensym)) (symbol-calls nil)
+         (bad-call (gensym)) (unbound-call (gensym))
          (bad-list (rb-bad-list body)) (exhausted (rb-exhausted body))
          (seen (make-hash-table)) (previous-symbol nil)
          (args (vector +arm64-args-0+ +arm64-args-1+ +arm64-args-2+
@@ -1465,20 +1480,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (resume (id phase)
                (push (list id phase (pc c)) (body-code-resumes c)))
              (prepare (tail) (risc-prepare c tail exhausted))
-             (invoke (target cleanup &optional site)
-               ;; X7 is the callable register and X9 scratch, so X6 and
-               ;; X0-X5 survive the guard and any symbol resolution.
-               (let ((miss (gensym)) (entry (gensym)))
-                 (load-home 7 target)
-                 (a64-and-imm c 9 7 15)
-                 (a64-cmp-imm c 9 +callable-tag+)
-                 (a64-reference c +invoke-guard+ miss #x54000001) ; B.NE miss
-                 (push (cons miss entry) symbol-calls)
-                 (mark-label c entry)
-                 (when site (a64-profile c +profile-invoke+ site))
-                 (a64-callable-dispatch c transfer cleanup)))
-             (result-tail (sources)
-               (risc-result-tail c sources #'prepare #'load-home))
              (poll (disabled id)
                ;; poll(exec, fp, pc) with the exact return address. The
                ;; map covers the homes, which are the only roots here.
@@ -1553,7 +1554,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                 (:nil (a64-load-nil c reg))
                 (t (load-home reg arg))))
             (risc-count c (length actuals))
-            (invoke (- homes 3) nil)
+            (a64-invoke c body (- homes 3) nil)
             (a64-epilogue c +status-normal+)
             (mark-label c miss))))
       (when shuffle (funcall shuffle :entry nil c #'load-home #'store-home))
@@ -1802,7 +1803,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                                       ((and (eq op :invoke) (eql id (first *a64-capture*)))
                                        (load-home 7 slot)
                                        (a64-inline-capture c (second *a64-capture*) (third *a64-capture*))))))
-                       (invoke slot cleanup (and (consp *profile-t1*) (member id *profile-t1*) id))
+                       (a64-invoke c body slot cleanup (and (consp *profile-t1*) (member id *profile-t1*) id))
                        (when hit (mark-label c hit)))
                      (let ((hit (cond ((eql id (first *a64-named*))
                                        (a64-inline-named c (second *a64-named*) (third *a64-named*)))
@@ -1824,44 +1825,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                  ((:call :invoke)
                   (unless (and shuffle (funcall shuffle :result id c #'load-home #'store-home))
                     (store-home dst +arm64-results-0+)))))))
-          ((:return :save-values :inline-publish)
-           (when (eq op :inline-publish) (assert shuffle))
-           (assert (< (length operands) +count-limit+))
-           (when (eq op :save-values) (prepare 0))
-           (unless operands (a64-load-nil c 0))
-           (result-tail (cdddr operands))
-           (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
-             (loop for src in operands
-                   for reg in (list +arm64-results-0+ +arm64-results-1+ +arm64-results-2+)
-                   do (load-home reg src)))
-           (risc-count c (length operands))
-           (if (eq op :return)
-               (a64-epilogue c +status-normal+)
-               (risc-capture c)))
-          (:return-saved
-           (assert (null operands))
-           (risc-saved-results c)
-           (a64-epilogue c +status-normal+))
-          (:peek-primary
-           (risc-peek-primary c)
-           (store-home (first operands) 0))
-          (:take-primary
-           (destructuring-bind (dst) operands
-             (risc-restore c)
-             (a64-ldr c 0 0 8)
-             (store-home dst 0)))
-          (:bind-values (risc-bind-values c operands #'store-home))
-          (:nth-value
-           (destructuring-bind (dst index) operands
-             (risc-nth-value c (lambda (r) (load-home r index)) bad-list)
-             (store-home dst 0)))
-          (:invoke-packet
-           (destructuring-bind (groups target) operands
-             (a64-combine-values c groups nil transfer frame nil
-                                 (lambda () (invoke target frame)))))
-          (:combine-values
-           (destructuring-bind (groups slot) operands
-             (a64-combine-values c groups slot transfer frame (and (eq t *profile-t1*) id))))
           (:aref
            (destructuring-bind (dst array index &optional slot) operands
              (load-home 0 array)
@@ -1915,9 +1878,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                                   (:symbol-cell +exec-symbol-cell+))
                               plan inputs homes transfer)
              (store-home dst 0)))
-          (:pop-value
-           (destructuring-bind (item present) operands
-             (risc-pop-value c item present #'store-home)))
           (t (unless (risc-operation c body id op operands)
                (error "The AArch64 T1 emitter does not support ~S yet" op))))
         (let ((maps (body-code-calls c)) (point (core-safepoint contract operands)))
@@ -1935,7 +1895,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
       (a64-indexed-failures c transfer #'load-home)
       ;; Resolve symbols only after argument evaluation and packing. X7
       ;; holds the designator and X9 its low tag. X6 and X0-X5 survive.
-      (loop for (miss . entry) in symbol-calls do
+      (loop for (miss . entry) in (rb-symbol-calls body) do
         (mark-label c miss)
         (a64-compare-nil c 7)
         (a64-branch c :eq unbound-call)
@@ -1949,7 +1909,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
         (a64-ldr c 7 7 0)
         (a64-cbz c 7 unbound-call)
         (a64-branch c :al entry))
-      (when symbol-calls
+      (when (rb-symbol-calls body)
         ;; Failed checks can still have outgoing arguments on the stack.
         (mark-label c unbound-call)
         (a64-frame-to-sp c frame)
