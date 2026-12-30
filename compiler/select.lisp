@@ -1106,8 +1106,6 @@ All incoming values of a phi must qualify, including every backedge."
   (let ((op (machine-op-opcode selected))
         (inputs (machine-op-inputs selected))
         (imm (machine-op-immediate selected)))
-    ;; Pruning retains the Core site for recovery but removes its operands.
-    (when (eq op :dead) (return-from encode-stack-operation))
     (when (eq op :copy)
       (funcall load-home 0 (ssa-name-variable (first inputs)))
       (funcall store-home (ssa-name-variable (first (machine-op-outputs selected))) 0)
@@ -1191,4 +1189,9 @@ All incoming values of a phi must qualify, including every backedge."
      (cfg-definition cfg) (cfg-revision cfg)
      (core-function-arity core) (core-function-homes core)
      (core-function-operations core) (core-function-minimum core) (core-function-rest-p core)
-     (machine-function-sites machine) encoder layout)))
+     (machine-function-sites machine)
+     (lambda (selected c load-home store-home)
+       ;; Pruning retains the Core site for recovery but removes its operands.
+       (unless (eq (machine-op-opcode selected) :dead)
+         (funcall encoder selected c load-home store-home)))
+     layout)))
