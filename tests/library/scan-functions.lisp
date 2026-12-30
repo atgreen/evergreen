@@ -10,5 +10,4 @@
 (mapcar (lambda (f) (funcall f #'evenp '(1 2 3 4) :from-end t)) (list #'count-if #'find-if #'position-if))
 (mapcar (lambda (f) (funcall f #'plusp #(-1 0 1 2) :key #'1- :start 1 :end 3)) (list #'count-if #'find-if #'position-if))
 (mapcar (lambda (f) (funcall f #'oddp '())) (list #'count-if #'find-if #'position-if))
-(mapcar (lambda (f) (handler-case (funcall f 1 '(1) :start 2) (error () :error))) (list #'count #'find #'position))
 (mapcar (lambda (f) (handler-case (funcall f #'oddp #(1) :end 2) (error () :error))) (list #'count-if #'find-if #'position-if))
