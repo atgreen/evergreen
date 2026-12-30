@@ -20,9 +20,9 @@ CHAINS["one"].append("SBCL")
 CHAINS["forward"] = ["TTT", "TPT", "PTP", "PPP"]
 
 
-REGISTER_CHAINS = {k: ["TT", "TO", "OT", "OO", "BB"] for k in ("one", "many", "pressure")}
+REGISTER_CHAINS = {k: ["TT", "TO", "OT", "OO"] for k in ("one", "many", "pressure")}
 REGISTER_CHAINS["one"].append("SBCL")
-REGISTER_CHAINS["forward"] = ["TTT", "TOT", "OTO", "OOO", "BBB"]
+REGISTER_CHAINS["forward"] = ["TTT", "TOT", "OTO", "OOO"]
 
 
 PROFILE_CHAINS = {"one": ["TT", "WW", "SS"]}
@@ -67,7 +67,7 @@ def run(args):
         matrix = PROFILE_CHAINS if args.profiles else REGISTER_CHAINS if args.registers else CHAINS
         offset = next(int(s.split()[2]) for s in (d/"abi.h").read_text().splitlines()
                       if s.startswith("#define EGCL_EXEC_DEOPTS "))
-        for path in d.glob("[TWS]-*" if args.profiles else "[TPBO]-*"):
+        for path in d.glob("[TWS]-*" if args.profiles else "[TPO]-*"):
             instrument(path, offset)
         writer = csv.writer(out, lineterminator="\n")
         writer.writerow(COLUMNS)

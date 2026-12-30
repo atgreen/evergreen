@@ -42,8 +42,6 @@
 (defvar *machine-target* :x64 "Instruction set the optimizing tiers select for.")
 (defvar *osr-compiler* nil
   "When set, the OSR pair compiler for another target. It takes COMPILE-OSR-PAIR's arguments.")
-(defvar *specializer* nil
-  "When set, the specialized T2 compiler for another target. It takes SPECIALIZE's arguments.")
 (defvar *baseline-emitter* nil
   "When set, the T1 emitter for another target. It takes EMIT-BASELINE's arguments.")
 (defvar *profile-trip-tests* nil "Trip sites map to (home thresholds exit-kind) or T for a count already in RAX.")

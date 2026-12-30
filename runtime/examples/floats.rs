@@ -14,7 +14,7 @@ fn main() {
     let file = |key: &str| fs::read(dir.join(key)).unwrap();
     let mut w = Window::reserve(1).unwrap();
     let install = |w: &mut Window, key: &str| w.install(verify(&file(key)).unwrap()).unwrap();
-    let ids = ["F32-TEMPLATE", "F32-SSA", "F32-ASSIGNED"].map(|key| install(&mut w, key));
+    let ids = ["F32-TEMPLATE", "F32-ASSIGNED"].map(|key| install(&mut w, key));
     let base = install(&mut w, "F32-EXIT-T1");
     let exit = w
         .install_specialized(verify(&file("F32-EXIT-T2")).unwrap(), base, &[])

@@ -7,7 +7,7 @@
 (dolist (file '("core" "template" "bootstrap/world" "bootstrap/literals"
                 "bootstrap/reader" "bootstrap/expand" "bootstrap/environment"
                 "bootstrap/places" "bootstrap/cltl2" "bootstrap/structures"
-                "front" "optimize" "cfg" "pruned" "regalloc" "facts" "loops"
+                "front" "cfg" "pruned" "regalloc" "facts" "loops"
                 "ranges" "select" "live" "assign"))
   (load (format nil "../compiler/~A.lisp" file)))
 (load "../bench/compile.lisp")

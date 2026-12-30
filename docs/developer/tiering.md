@@ -1449,11 +1449,11 @@ in a compiler job without changing any other job.
 | Current code | Keep | Replace |
 |---|---|---|
 | [Core](../../compiler/front.lisp) | Ordered effects, source operation IDs and value contexts | Fixed home limit and implicit single-result assumptions |
-| [SSA builder](../../compiler/optimize.lisp) | Explicit effects, recovery uses and join edges | Linear label scan with a phi per home at every label |
+| SSA builder (optimize.lisp, deleted) | Explicit effects, recovery uses and join edges | Linear label scan with a phi per home at every label |
 | [Facts](../../compiler/facts.lisp) | Checked interval arithmetic and widening | Facts indexed by mutable home and inferred from loop shape |
-| [Inliner](../../compiler/x64.lisp) | Binding guard, exact argument order and ordinary miss | Callee opcode matching and supplied slot observations |
-| [Allocator](../../compiler/regalloc.lisp) | Split locations, edge copies, cycle breaking and symbolic checking | Single register bank, block-local victim heuristic and permanent home slots |
-| [Selection](../../compiler/x64.lisp) | Instruction encodings and versioned fixups | Loop recognition during emission and global tuning variables |
+| Inliner (x64.lisp, deleted) | Binding guard, exact argument order and ordinary miss | Callee opcode matching and supplied slot observations |
+| Allocator (regalloc.lisp, deleted) | Split locations, edge copies, cycle breaking and symbolic checking | Single register bank, block-local victim heuristic and permanent home slots |
+| Selection (x64.lisp, deleted) | Instruction encodings and versioned fixups | Loop recognition during emission and global tuning variables |
 
 ### Migration boundaries
 
@@ -2071,7 +2071,11 @@ qualify this pipeline.
 
 ## First SSA implementation
 
-[The bootstrap optimizer](../../compiler/optimize.lisp) versions each tagged
+This section and the next describe the first specialized T2. It was
+deleted in eg2-xj59.11, and `--tier T2` now selects assigned T2. Git
+history keeps the code.
+
+The bootstrap optimizer (compiler/optimize.lisp) versions each tagged
 home and a separate effect chain. Joins link incoming edges after graph
 construction so backedges and forward branches use the same representation.
 A failing checked addition contributes the pre-write home and effect to the
@@ -2082,7 +2086,7 @@ home. This coalesces join inputs without moves and retains every home at
 recovery sites. It favors verifiability over register pressure. Live SSA
 definitions feed the same low-level templates as baseline. Only proven
 in-range integer additions of known constants fold. Test inputs and
-negative recovery cases are in [tests/ssa.lisp](../../tests/ssa.lisp).
+negative recovery cases were in tests/ssa.lisp.
 Native tier transitions are separate from this construction test.
 
 ## Split register allocation
@@ -2850,7 +2854,7 @@ concurrent rendezvous or reclaim old versions.
 
 ### Preview register allocator
 
-[The split allocator](../../compiler/regalloc.lisp) computes live-in sets to a
+The split allocator (compiler/regalloc.lisp) computed live-in sets to a
 fixed point. Each instruction has input and result locations, a pre-commit
 recovery map, and separate normal and branch moves. A value can have
 register, stack and rematerialized fragments. A hole consumes no register.
@@ -2862,7 +2866,7 @@ Arbitrary core fixtures retain all recovery homes by default. The restricted
 source subset retains continuation inputs using liveness, without support
 for extra debugger-visible locals yet.
 
-The first [x86-64 selector](../../compiler/x64.lisp) reserves RAX for results
+The first x86-64 selector (compiler/x64.lisp) reserves RAX for results
 and R11 for cycle moves. Ordinary calls force live values into tagged homes
 before argument shuffle. Returning results enter the designated home before
 any use. Poll requests and failed speculation use cold blocks that restore

@@ -18,6 +18,17 @@
 ;;; invert an operation.
 (in-package #:egcl.xc)
 
+(defun ppc64le-arithmetic-immediate (c op r n imm)
+  ;; R = N op IMM. ADDI takes a signed 16-bit immediate and ANDI. an
+  ;; unsigned one. Other values use r14.
+  (let ((addend (if (eq op :sub) (- imm) imm)))
+    (cond ((and (member op '(:add :sub)) (typep addend '(signed-byte 16)))
+           (egcl.abi::ppc-addi c r n addend))
+          ((and (eq op :logand) (typep imm '(unsigned-byte 16)))
+           (egcl.abi::ppc-andi. c r n imm))
+          (t (egcl.abi::ppc-load-constant c 14 (ldb (byte 64 0) imm))
+             (egcl.abi::ppc-arithmetic c op r n 14)))))
+
 (defun ppc64le-assigned-register (loc)
   (case (first loc) (:reg (second loc)) (:scratch 12)))
 

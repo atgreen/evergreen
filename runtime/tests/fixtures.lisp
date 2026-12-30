@@ -194,7 +194,6 @@
                            :direction :output :if-exists :error)
              (write-sequence bytes f))))
 
-(load "../compiler/optimize.lisp")
 (load "../compiler/cfg.lisp")
 (load "../compiler/pruned.lisp")
 (load "../compiler/regalloc.lisp")
@@ -208,7 +207,6 @@
 (load "../compiler/osr.lisp")
 (load "../compiler/inline.lisp")
 (load "../compiler/profiles.lisp")
-(load "../compiler/x64.lisp")
 (load "../tests/bootstrap/transforms.lisp")
 (load "../tests/core.lisp")
 (load "../tests/ssa.lisp")
@@ -318,7 +316,7 @@
   (check-t2-support core)
   (egcl.abi::save-test "NUMERIC-FAILURE" 309 1 0 1 ops)
   (save-body (pathname (second sb-ext:*posix-argv*)) "NUMERIC-FAILURE-T2"
-             (specialize core 309 1 nil)))
+             (forced-t2 core 309 1)))
 
 (let* ((desc '(:read 1 ((#.egcl.abi::+first-instance-layout+ nil))))
        (core (test-core 1 2 '((1 :call 1 1 0) (2 :return 1)))))
@@ -337,14 +335,14 @@
        (core (test-core 2 3 ops)))
   (egcl.abi::save-test "STORE-SLOT" 303 1 2 3 ops)
   (save-body (pathname (second sb-ext:*posix-argv*)) "STORE-SLOT-T2"
-             (specialize core 303 1 nil)))
+             (forced-t2 core 303 1)))
 
 (let* ((ops `((1 :structure 2 (:write 0 ((,egcl.abi::+first-instance-layout+ nil))) 0 1)
               (2 :return 2)))
        (core (test-core 2 3 ops)))
   (egcl.abi::save-test "STORE-REF" 303 1 2 3 ops)
   (save-body (pathname (second sb-ext:*posix-argv*)) "STORE-REF-T2"
-             (specialize core 303 1 nil)))
+             (forced-t2 core 303 1)))
 
 ;; A parent emitted while reading its definition would miss the child.
 (let ((s (new-session)))
@@ -358,7 +356,7 @@
        (core (test-core 0 2 ops)))
   (egcl.abi::save-test "LITERAL" 1 1 0 2 ops)
   (save-body (pathname (second sb-ext:*posix-argv*)) "LITERAL-T2"
-             (specialize core 1 1 nil)))
+             (forced-t2 core 1 1)))
 
 (let* ((reader (test-core 1 2 '((1 :car 1 0) (2 :return 1))))
        (caller (test-core 2 3 '((1 :cons 2 0 1) (2 :forward-call nil 0 2))))
@@ -706,7 +704,7 @@
        (core (test-core 3 4 ops)))
   (egcl.abi::save-test "OCTET-STORE" 306 1 3 4 ops)
   (save-body (pathname (second sb-ext:*posix-argv*)) "OCTET-STORE-T2"
-             (specialize core 306 1 nil)))
+             (forced-t2 core 306 1)))
 
 (in-package #:egcl.abi)
 (loop for revision from 1 to 6 do

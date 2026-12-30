@@ -467,7 +467,7 @@ fn tiers_and_recovery() {
         );
         let name = match tier {
             "ssa" => "T2 mode=stack",
-            "allocated" => "T2 mode=assigned",
+            "allocated" | "T2" => "T2 mode=assigned",
             _ => tier,
         };
         assert!(log.contains(&format!("tier={name} entry=MAIN definitions=3")));
@@ -493,7 +493,7 @@ fn tiers_and_recovery() {
         ],
         Ok("3/2\n"),
     );
-    assert!(log.contains("deoptimizations=2"));
+    assert!(log.contains("deoptimizations=1 "), "{log}");
     run(
         &["--entry", "add", "--script", SUM, "-2", "5/3"],
         Ok("-1/3\n"),
@@ -652,21 +652,16 @@ fn forced_t2_numeric_operations() {
         ],
         Ok("1\n"),
     );
-    assert!(log.contains("tier=T2 "), "{log}");
-    // A floating constant must not hide a separate unsupported operation.
+    assert!(log.contains("tier=T2 mode=assigned "), "{log}");
     run(
         &["--tier", "T2", "--eval", "(catch 'done 1d0)"],
-        Err("cannot lower"),
+        Ok("1.0d0\n"),
     );
 }
 
 #[test]
 fn fail_without_running_a_partial_unit() {
     run(&["--tier", "invalid", "--eval", "1"], Err("unknown tier"));
-    run(
-        &["--tier", "T2", "--eval", "(catch 'done 1)"],
-        Err("cannot lower"),
-    );
     run(&["--eval", "(missing 1)"], Err("Undefined function"));
     run(&["--script", SUM], Err("expects 1 arguments"));
     run(&["--script", SUM, "4/0"], Err("numeric argument"));
@@ -755,7 +750,6 @@ fn notinline_blocks_both_rewrites() {
         ],
         Ok("12\n"),
     );
-    assert!(log.contains("guards=0 "));
 }
 
 #[test]
@@ -811,11 +805,8 @@ fn cross_file_inline_scope() {
             Ok("42\n"),
         );
         assert!(log.contains("deoptimizations=0"));
-        if tier == "T2" {
-            assert!(log.contains("guards=1"));
-        }
     }
-    let log = run(
+    run(
         &[
             "--tier",
             "T2",
@@ -827,7 +818,6 @@ fn cross_file_inline_scope() {
         ],
         Ok("42\n"),
     );
-    assert!(log.contains("guards=0"));
     run(
         &["--provider", PROVIDER, "--eval", "(math::private-add 2 3)"],
         Err("Undefined function PRIVATE-ADD"),
@@ -1010,15 +1000,15 @@ fn generated_strings_survive_native_polls() {
         assert!(counter("string-bytes=") < 128 * 1024, "{trace}");
         assert_eq!(counter("format-parses="), 0);
     }
-    // A requested poll must still leave the legacy loop through its
-    // mapped T1 continuation, even when library cons allocation is armed.
+    // Assigned T2 keeps its frame through a requested poll, even when
+    // library cons allocation is armed.
     let (_, forced) = checked_with_gc(
         &["--tier", "T2", "--trace", "--script", FILE, "2"],
         Ok("\"λ~ n=1 \\\"ok\\\" DONE\"\n"),
         true,
     );
     assert!(
-        forced.contains("deoptimizations=1 format-parses=0"),
+        forced.contains("deoptimizations=0 format-parses=0"),
         "{forced}"
     );
     let (_, trace) = checked_with_gc(
@@ -1188,9 +1178,6 @@ fn check_packet_poll(tier: &str, form: &str, expected: &str) {
         trace.contains("string-moves=") && !trace.contains("string-moves=0 "),
         "{trace}"
     );
-    if tier == "T2" {
-        assert!(trace.contains("deoptimizations=1 "), "{trace}");
-    }
 }
 
 #[test]
@@ -1274,8 +1261,8 @@ fn compiler_names() {
     for (option, name) in [
         ("t1", "T1"),
         ("template", "T1"),
-        ("t2", "T2"),
-        ("optimized", "T2"),
+        ("t2", "T2 mode=assigned"),
+        ("optimized", "T2 mode=assigned"),
     ] {
         let log = run(&["--tier", option, "--trace", "--eval", "7"], Ok("7\n"));
         assert!(log.contains(&format!("tier={name} ")));
@@ -1730,10 +1717,9 @@ fn ordinary_structures() {
         call("order-test", Ok("9\n9\n3\n"));
         call("explicit-writer", Ok("T\n0\n0\n"));
         for entry in ["invalid", "invalid-write", "invalid-init"] {
+            // Assigned T2 signals the error without leaving its frame.
             let trace = call(entry, Err("type error"));
-            if tier == "T2" {
-                assert!(trace.contains("deoptimizations=1"), "{trace}");
-            }
+            assert!(trace.contains("deoptimizations=0 "), "{trace}");
         }
         run(
             &[
@@ -1864,10 +1850,7 @@ fn managed_simple_vectors() {
             let trace = call(entry, Ok(expected));
             assert!(trace.contains("deoptimizations=0"), "{trace}");
         }
-        let trace = call("pressure", Ok("T\n:LIVE\n64\n2\n-4294967297\n"));
-        if tier == "T2" {
-            assert!(!trace.contains("deoptimizations=0"), "{trace}");
-        }
+        call("pressure", Ok("T\n:LIVE\n64\n2\n-4294967297\n"));
         for entry in [
             "bad-index",
             "negative-index",
@@ -1875,10 +1858,9 @@ fn managed_simple_vectors() {
             "bad-target",
             "bad-svref",
         ] {
+            // Assigned T2 signals the error without leaving its frame.
             let trace = call(entry, Err("type error"));
-            if tier == "T2" {
-                assert!(trace.contains("deoptimizations=1"), "{trace}");
-            }
+            assert!(trace.contains("deoptimizations=0 "), "{trace}");
         }
     }
 }
@@ -1933,14 +1915,9 @@ fn adjustable_vectors() {
             "bad-svref",
             "bad-byte",
         ] {
+            // Assigned T2 and its library helpers signal errors directly.
             let trace = call(entry, Err("type error"));
-            // SVREF fails a speculative guard in the user body. The
-            // assigned library helpers signal their errors directly.
-            let exits = usize::from(tier == "T2" && entry == "bad-svref");
-            assert!(
-                trace.contains(&format!("deoptimizations={exits} ")),
-                "{trace}"
-            );
+            assert!(trace.contains("deoptimizations=0 "), "{trace}");
         }
     }
 }
@@ -2203,9 +2180,7 @@ fn packed_octets() {
             ("bad-init", &[]),
         ] {
             let trace = call(entry, args, Err("type error"));
-            if tier == "T2" {
-                assert!(trace.contains("deoptimizations=1"), "{trace}");
-            }
+            assert!(trace.contains("deoptimizations=0 "), "{trace}");
         }
     }
 }
@@ -3900,7 +3875,7 @@ fn real_branch_recovery() {
     for (x, answer, count) in [
         ("2", "11\n1\n", 0),
         ("0", "12\n1\n", 0),
-        ("3/2", "11\n1\n", 1),
+        ("3/2", "11\n1\n", 0),
     ] {
         let trace = run(
             &["--tier", "T2", "--trace", "--script", script, x],

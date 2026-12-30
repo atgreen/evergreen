@@ -25,7 +25,7 @@ fn install(w: &mut Window, dir: &Path, name: &str, bytes: &[u8]) -> usize {
             4096 + offset
         );
         id
-    } else if matches!(tier, "O" | "B") {
+    } else if tier == "O" {
         let base = fs::read(dir.join(format!("base-{part}"))).unwrap();
         let original = w.install(verify(&base).unwrap()).unwrap();
         w.install_specialized(obj, original, &[]).unwrap()
@@ -35,7 +35,7 @@ fn install(w: &mut Window, dir: &Path, name: &str, bytes: &[u8]) -> usize {
 }
 
 fn inspect(dir: &Path) {
-    for tier in ["T", "B", "O"] {
+    for tier in ["T", "O"] {
         let mut w = Window::reserve(2).unwrap();
         let mut caller = 0;
         for part in ["step1", "loop"] {

@@ -4,6 +4,11 @@
 ;;; In-memory only. Slots and literal indices belong to one linked unit.
 (in-package #:egcl.xc)
 
+;; The hosted driver installs the optimizing tiers it loads here.
+(defvar *graph-check* nil)
+(defvar *graph-emitter* nil)
+(defvar *profile-receiver* nil)
+
 (defstruct inline-export world origin slot revision body)
 
 (defun retain-inline (s core slot origin revision)
