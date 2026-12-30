@@ -245,9 +245,7 @@
                       (if (eql checked origin)
                           (push id redundant)
                           (setf checked origin)))
-                     ((not (and op (member (machine-op-opcode op)
-                                           '(:copy :literal :add :sub :logand :vector-read
-                                             :guard-add :guard-sub :guard-aref))))
+                     ((not (and op (machine-opcode-p (machine-op-opcode op) :inline-run)))
                       (setf checked nil)))))
     redundant))
 

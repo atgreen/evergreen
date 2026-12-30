@@ -306,9 +306,38 @@ a first attempt. A failed guess is logged, and the retry guesses nowhere.")
   ;; destination; tying it there would only cost a move.
   (when (member target '(:x64 :s390x)) 0))
 
+;;; Properties of selected opcodes. Analyses ask MACHINE-OPCODE-P rather
+;;; than keeping their own lists.
+;;;   :GUARD          checks its inputs and exits to T1 on a miss
+;;;   :PURE           proven arithmetic or a move: removable when unused
+;;;   :INLINE-RUN     clobbers nothing that a fused inline run must keep
+;;;   :NUMBERED       local value numbering may reuse an earlier result
+;;;   :FIXNUM-RESULT  a successful result is a fixnum
+;;;   :CHECKED-INDEX  bounds-checks its vector index
+(defparameter *machine-opcodes*
+  '((:copy :pure :inline-run)
+    (:literal :pure :inline-run :fixnum-result)
+    (:add :pure :inline-run :numbered :fixnum-result)
+    (:sub :pure :inline-run :numbered :fixnum-result)
+    (:logand :pure :inline-run :numbered :fixnum-result)
+    (:logior :pure :numbered :fixnum-result)
+    (:logxor :pure :numbered :fixnum-result)
+    (:vector-read :inline-run)
+    (:guard-add :guard :inline-run :numbered :fixnum-result)
+    (:guard-sub :guard :inline-run :numbered :fixnum-result)
+    (:guard-aref :guard :inline-run :checked-index)
+    (:guard-octet-store :guard :checked-index)
+    (:guard-u16-store :guard :checked-index)
+    (:guard-vector-store :guard :checked-index)
+    (:guard-word :guard :fixnum-result)
+    (:guard-product :guard :fixnum-result)
+    (:guard-field :guard)))
+
+(defun machine-opcode-p (opcode property)
+  (member property (cdr (assoc opcode *machine-opcodes*))))
+
 (defun guarded-operation-p (op)
-  (member (machine-op-opcode op) '(:guard-add :guard-sub :guard-aref :guard-octet-store :guard-u16-store
-                                  :guard-vector-store :guard-word :guard-product :guard-field)))
+  (machine-opcode-p (machine-op-opcode op) :guard))
 
 (defun array-layouts ()
   (list egcl.abi::+simple-vector-layout+ egcl.abi::+octet-vector-layout+ egcl.abi::+u16-vector-layout+ egcl.abi::+bit-vector-layout+
@@ -692,9 +721,7 @@ instead of a second input. Bound for helper compilations.")
             for selected = (gethash id sites)
             when op do (push op current)
             else unless (and selected
-                             (member (machine-op-opcode selected)
-                                     '(:copy :literal :add :sub :logand :vector-read
-                                       :guard-add :guard-sub :guard-aref)))
+                             (machine-opcode-p (machine-op-opcode selected) :inline-run))
                    do (finish))
       (finish))
     (nreverse runs)))
