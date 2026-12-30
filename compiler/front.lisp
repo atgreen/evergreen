@@ -1476,12 +1476,12 @@ and TRUTH an operation that loads T into a home."
   '(("CHAR" . :char-store) ("SCHAR" . :schar-store) ("AREF" . :store)
     ("ROW-MAJOR-AREF" . :store) ("SVREF" . :svstore)))
 
-(defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot resolve-symbols defer-pack local-links
-                                      outer-vars outer-blocks outer-tags local-name file-body generic-entry)
-  "SLOTS is an alist or an interning function returning a (name . index) pair."
+(defun seed-parameters (s definition)
   (destructuring-bind (kind name args &rest body) definition
-    (setf body (definition-body body))
-    (let* ((macro-p (eq kind (standard-name s "DEFMACRO")))
+    ;; A macro always takes its whole form and environment. Only ordinary
+    ;; functions have positional, counted and rest argument homes.
+    (let* ((body (definition-body body))
+           (macro-p (eq kind (standard-name s "DEFMACRO")))
            (aux (unless macro-p (member '&aux args)))
            (before-aux (if aux (ldiff args aux) args))
            (keys (unless macro-p (member '&key before-aux)))
@@ -1492,14 +1492,133 @@ and TRUTH an operation that loads T into a home."
            (required (if marker (ldiff positional marker) positional))
            (minimum (and (or keys rest-tail (cdr marker)) (length required)))
            ;; A ranged entry adds a tagged count after the positional homes.
-           (arity (cond (macro-p 2) (minimum (+ 1 minimum (length (cdr marker)))) (t (length required))))
-           (next arity) (id 0) (ops nil) (types nil) (blocks nil) (tags nil) (targets nil)
+           (arity (cond (macro-p 2) (minimum (+ 1 minimum (length (cdr marker)))) (t (length required)))))
+      (unless (or macro-p (eq kind (standard-name s "DEFUN")))
+        (error "Unsupported native definition ~S" kind))
+      (values name args body macro-p aux keys rest-tail marker required minimum arity))))
+
+(defun finalize-local-calls (body cells local-bodies)
+  ;; Once all captures are known, a local function used only at direct
+  ;; call sites may receive them as arguments instead of a closure.
+  (loop for (home slot sources child internal install creation) in local-bodies do
+    (multiple-value-bind (calls args)
+        (direct-flet-calls body home sources cells (core-function-arity child))
+      (when (and calls (lift-flet-captures child (length sources)))
+        (setf body (remove-if (lambda (op) (member op creation)) body)
+              cells (remove-if (lambda (pair) (member (cdr pair) sources)) cells))
+        (dolist (call calls)
+          (setf (second call) (if (eq :invoke (second call)) :call :save-call)
+                (fourth call) slot
+                (cddddr call) (append (cddddr call) args)))))
+    (when internal (pack-local-homes child internal))
+    (funcall install))
+  (values body cells))
+
+(defun assigned-arms (s env names producer)
+  ;; When an arm of PRODUCER ends in VALUES, return a form that
+  ;; assigns NAMES in every arm. Such values never need a packet.
+  ;; Inner forms are not expanded, since a LET can shadow names.
+  (let ((values (standard-name s "VALUES")) (split nil) (found nil))
+    (labels ((assign (temporaries)
+               (cons 'setq (mapcan #'list names temporaries)))
+             (walk (form)
+               (cond ((and (consp form) (member (car form) '(let let*)) (= (length form) 3)
+                           (not (and (consp (third form)) (eq (car (third form)) 'declare))))
+                      (list (first form) (second form) (walk (third form))))
+                     ((and (consp form) (eq (car form) 'if) (<= 3 (length form) 4))
+                      (setf split t)
+                      (list 'if (second form) (walk (third form)) (walk (fourth form))))
+                     ((and (consp form) (eq (car form) values))
+                      (setf found t)
+                      ;; Evaluate every argument, bound or not.
+                      (let ((all (loop for nil in (cdr form) collect (gensym))))
+                        (list 'let (mapcar #'list all (cdr form))
+                              (assign (loop for nil in names for rest = all then (cdr rest)
+                                            collect (car rest))))))
+                     (t (let ((all (loop for nil in names collect (gensym))))
+                          (list (standard-name s "MULTIPLE-VALUE-BIND") all form (assign all)))))))
+      (when (inlinable-p values env)
+        (let ((form (walk producer))) (and split found form))))))
+
+(defun seed-loop (s x)
+  ;; Clause names are package-independent in this pre-macro subset.
+  ;; Return the loop kind, index, limit (or WHILE test), result and action.
+  (when (and (= (length x) 5) (symbolp (second x)) (symbolp (fourth x))
+             (string= (second x) "WHILE") (string= (fourth x) "DO"))
+    (return-from seed-loop (values :while nil (third x) nil (fifth x))))
+  (destructuring-bind (op for i below count do action finally return) x
+    (declare (ignore op))
+    (unless (and (equal (mapcar #'symbol-name (list for below do finally))
+                        '("FOR" "BELOW" "DO" "FINALLY"))
+                 (consp return) (eq (car return) (standard-name s "RETURN"))
+                 (= (length return) 2))
+      (error "Unsupported LOOP syntax ~S" x))
+    (values :counted i count (second return) action)))
+
+(defun private-operator-p (name groups)
+  ;; Private operators reach EXPR even in tail and multiple-value
+  ;; positions. Installing a callable body must never redirect them.
+  (or (eq name (operator-groups-pinned-index groups))
+      (assoc name (operator-groups-primitives groups))
+      (assoc name (operator-groups-numeric-primitives groups))
+      (member name (operator-groups-cell-ops groups))
+      (member name (operator-groups-env-ops groups))
+      (member name (operator-groups-require-ops groups))
+      (member name (operator-groups-key-ops groups))
+      (member name '(%allocate-structure %structure-p %copy-structure
+                     %structure-ref %structure-set))
+      (member name (list *tag-test* *fixnum-test* *literal-test* *bit-measure*
+                         *divide-immediate* *fixnum-divide* *division-remainder*
+                         *format-plan* *structure-test* *structure-reader* *instance-field*))))
+
+(defun resolve-call-slot (name slots primitive-slot funcall-p groups)
+  (when (and name (not (private-operator-p name groups)))
+    (or (if (functionp slots) (funcall slots name) (assoc name slots :test #'equal))
+        (and primitive-slot funcall-p (funcall primitive-slot name)))))
+
+(defun transform-seed (s core id targets helper-slot spans reuse-calls
+                       pairs vectors rest-home rest-ops dynamic-rest forwards)
+  ;; All new operations use the same increasing id sequence. Rewriting
+  ;; exits comes first because it changes which values reach the return.
+  (let ((ops (core-function-operations core)) (next (core-function-homes core))
+        (arity (core-function-arity core)) (types (core-function-types core))
+        (notinline (core-function-notinline core)) (rest-site nil))
+    (when targets (setf ops (lower-local-exits ops (lambda () (incf id)) notinline)))
+    (when (and helper-slot (eq egcl.abi::*machine-target* :x64)
+               (find :bind-symbol ops :key #'second))
+      (setf ops (group-special-bindings ops)))
+    (when (or pairs vectors rest-home)
+      (multiple-value-bind (rewritten size site peeled)
+          (eliminate-temporaries ops next id arity pairs rest-home rest-ops 0 vectors
+            dynamic-rest forwards)
+        (when peeled
+          (dolist (fact types)
+            (when (>= (car fact) (1- arity)) (incf (car fact))))
+          (incf arity))
+        (setf ops rewritten next size rest-site site)))
+    ;; Kept values need homes. Do not push a wide frame past T2's limit.
+    (when (and spans (< next (- egcl.abi::+home-limit+ 64)))
+      (multiple-value-setq (ops next)
+        (reuse-loop-values ops next arity spans reuse-calls (lambda () (incf id))
+                           (lambda (home) (list (incf id) :symbol home (symbol-index s t))))))
+    (setf (core-function-operations core) ops
+          (core-function-homes core) next
+          (core-function-arity core) arity
+          (core-function-stack-rest-site core) rest-site)
+    core))
+
+(defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot resolve-symbols defer-pack local-links
+                                      outer-vars outer-blocks outer-tags local-name file-body generic-entry)
+  "SLOTS is an alist or an interning function returning a (name . index) pair."
+  (multiple-value-bind (name args body macro-p aux keys rest-tail marker required minimum arity)
+      (seed-parameters s definition)
+    (let* ((next arity) (id 0) (ops nil) (types nil) (blocks nil) (tags nil) (targets nil)
            (environment-home (when nested (prog1 next (incf next))))
            (debug-scope (and lift (not nested) (world-resident (session-world s))
                              (find-package "EGCL-PORTS")
                              (find-symbol "%DEBUG-SCOPE" "EGCL-PORTS")))
            (captures nil) (cells nil) (local-bodies nil)
-           (pairs nil) (vectors nil) (rest-home nil) (rest-ops nil) (rest-site nil) (forwards nil)
+           (pairs nil) (vectors nil) (rest-home nil) (rest-ops nil) (forwards nil)
            (trip-tests nil) (active-counters nil) (check-labels nil)
            (library (world-vector-package (session-world s)))
            (hashes (world-hash-package (session-world s)))
@@ -1545,8 +1664,6 @@ and TRUTH an operation that loads T into a home."
            (origins (when source-conses (make-hash-table :test 'eq)))
            (source-marks nil) (current-source nil) (debug-locals nil)
            (env (checked-environment s *source-environment*)))
-      (unless (or macro-p (eq kind (standard-name s "DEFUN")))
-        (error "Unsupported native definition ~S" kind))
       (labels
           ((emit (op &rest operands)
              (incf id)
@@ -1632,18 +1749,7 @@ and TRUTH an operation that loads T into a home."
            (operand (x) (if (and (consp x) (eq (car x) :lexical)) (cdr x) x))
            (finish-lexicals ()
              (let ((body (nreverse ops)))
-               (loop for (home slot sources child internal install creation) in local-bodies do
-                 (multiple-value-bind (calls args)
-                     (direct-flet-calls body home sources cells (core-function-arity child))
-                   (when (and calls (lift-flet-captures child (length sources)))
-                     (setf body (remove-if (lambda (op) (member op creation)) body)
-                           cells (remove-if (lambda (pair) (member (cdr pair) sources)) cells))
-                     (dolist (call calls)
-                       (setf (second call) (if (eq :invoke (second call)) :call :save-call)
-                             (fourth call) slot
-                             (cddddr call) (append (cddddr call) args)))))
-                 (when internal (pack-local-homes child internal))
-                 (funcall install))
+               (multiple-value-setq (body cells) (finalize-local-calls body cells local-bodies))
                (setf ops nil captures (nreverse captures))
                (when captures
                  (emit :environment environment-home)
@@ -2058,38 +2164,13 @@ and TRUTH an operation that loads T into a home."
                    (dolist (home homes)
                      (if sources (emit :copy home (pop sources)) (emit :nil home))))
                  (apply #'emit :bind-values homes)))
-           (assigned-arms (names producer)
-             ;; When an arm of PRODUCER ends in VALUES, return a form that
-             ;; assigns NAMES in every arm. Such values never need a packet.
-             ;; Inner forms are not expanded, since a LET can shadow names.
-             (let ((values (standard-name s "VALUES")) (split nil) (found nil))
-               (labels ((assign (temporaries)
-                          (cons 'setq (mapcan #'list names temporaries)))
-                        (walk (form)
-                          (cond ((and (consp form) (member (car form) '(let let*)) (= (length form) 3)
-                                      (not (and (consp (third form)) (eq (car (third form)) 'declare))))
-                                 (list (first form) (second form) (walk (third form))))
-                                ((and (consp form) (eq (car form) 'if) (<= 3 (length form) 4))
-                                 (setf split t)
-                                 (list 'if (second form) (walk (third form)) (walk (fourth form))))
-                                ((and (consp form) (eq (car form) values))
-                                 (setf found t)
-                                 ;; Evaluate every argument, bound or not.
-                                 (let ((all (loop for nil in (cdr form) collect (gensym))))
-                                   (list 'let (mapcar #'list all (cdr form))
-                                         (assign (loop for nil in names for rest = all then (cdr rest)
-                                                       collect (car rest))))))
-                                (t (let ((all (loop for nil in names collect (gensym))))
-                                     (list (standard-name s "MULTIPLE-VALUE-BIND") all form (assign all)))))))
-                 (when (inlinable-p values env)
-                   (let ((form (walk producer))) (and split found form))))))
            (value-binding (form vars context)
              (destructuring-bind (names producer &rest body) (cdr form)
                (mapc #'check-var names)
                (unless (= (length names) (length (remove-duplicates names)))
                  (error "Duplicate MULTIPLE-VALUE-BIND variable"))
                (let* ((fresh (loop for nil in names collect (gensym)))
-                      (arms (and names (assigned-arms fresh (expand-source producer env)))))
+                      (arms (and names (assigned-arms s env fresh (expand-source producer env)))))
                  (when arms
                    (let* ((start (1+ id)) (homes (loop for nil in fresh collect (new :nil)))
                           (inner (append (mapcar #'cons fresh homes) vars)))
@@ -2457,27 +2538,18 @@ and TRUTH an operation that loads T into a home."
                            (counted i n result body vars context)))
                      (loop-form x vars context)))))
            (loop-form (x vars context)
-             ;; LOOP WHILE test DO form, with a mapped poll at each header.
-             (when (and (= (length x) 5) (symbolp (second x)) (symbolp (fourth x))
-                        (string= (second x) "WHILE") (string= (fourth x) "DO"))
-               (let ((head (gensym)) (end (gensym)))
-                 (emit :label head)
-                 (emit :poll)
-                 (branch-if-false (third x) vars end)
-                 (expr (fifth x) vars)
-                 (emit :jump head)
-                 (emit :label end)
-                 (return-from loop-form (in-context '(nil) vars context))))
-             ;; Counted LOOP subset. Clause names are package-independent.
-             (destructuring-bind (op for i below count do action finally return) x
-               (declare (ignore op))
-               (unless (and (equal (mapcar #'symbol-name (list for below do finally))
-                                   '("FOR" "BELOW" "DO" "FINALLY"))
-                            (consp return) (eq (car return) (standard-name s "RETURN"))
-                            (= (length return) 2))
-                 (error "Unsupported LOOP syntax ~S" x))
-               (counted i count (second return) (list action) vars context
-                        (not (or (integerp count) (simple-fixnum-p count vars))))))
+             (multiple-value-bind (kind index count result body) (seed-loop s x)
+               (if (eq kind :counted)
+                   (counted index count result (list body) vars context
+                            (not (or (integerp count) (simple-fixnum-p count vars))))
+                   (let ((head (gensym)) (end (gensym)))
+                     (emit :label head)
+                     (emit :poll)
+                     (branch-if-false count vars end)
+                     (expr body vars)
+                     (emit :jump head)
+                     (emit :label end)
+                     (in-context '(nil) vars context)))))
            (record-span (source vars start homes)
              ;; Enclosing expressions finish last and come first.
              (when (and *reuse-loop-values* (consp source) (<= start id))
@@ -3278,21 +3350,12 @@ and TRUTH an operation that loads T into a home."
                (when (eq name (standard-name s "FMAKUNBOUND"))
                  (setf (session-function-removal-p s) t))
                (setf name (or (library-binding s name) name))
-               (when (and name (not (member name thread-ops)) (not (eq name run-worker)) (not (eq name pinned-index)) (not (assoc name primitive-ops))
-                          (not (member name (list request-gc make-packed packed-kind make-base-string))) (not (eq name new-symbol)) (not (member name cell-ops)) (not (member name env-ops))
-                          (not (assoc name numeric-primitives))
-                          (not (member name require-ops)) (not (member name key-ops))
-                          (not (member name '(%allocate-structure %structure-p %copy-structure
-                                              %structure-ref %structure-set)))
-                          ;; Private operators must reach EXPR even in tail or
-                          ;; multiple-value position. They have no call slot.
-                          (not (member name (list *tag-test* *fixnum-test* *literal-test* *bit-measure*
-                                                  *divide-immediate* *fixnum-divide* *division-remainder*
-                                                  *format-plan* *structure-test* *structure-reader* *instance-field*))))
-                 (or (if (functionp slots) (funcall slots name)
-                         (assoc name slots :test #'equal))
-                     (and primitive-slot (eq (car x) (standard-name s "FUNCALL"))
-                          (funcall primitive-slot name))))))
+               (unless (or (member name thread-ops) (eq name run-worker) (eq name new-symbol)
+                           (member name (list request-gc make-packed packed-kind make-base-string)))
+                 (resolve-call-slot name slots primitive-slot
+                                    (and primitive-slot (consp x)
+                                         (eq (car x) (standard-name s "FUNCALL")))
+                                    groups))))
            (computed-call-p (x)
              (and (consp x)
                   (or (and (consp (car x)) (eq (caar x) 'lambda))
@@ -3955,41 +4018,21 @@ and TRUTH an operation that loads T into a home."
                 tags (loop for (name token index) in outer-tags collect (list name (importer token) index))))
         (if macro-p (macro-body) (function-body))
         (when lift (finish-lexicals))
-        (setf ops (nreverse ops))
-        ;; Resolve implicit DEFUN blocks before classifying terminal
-        ;; uses. The resident compiler sees saved packets until this step.
-        (when targets (setf ops (lower-local-exits ops (lambda () (incf id)) notinline)))
-        (when (and helper-slot (eq egcl.abi::*machine-target* :x64)
-                   (find :bind-symbol ops :key #'second))
-          (setf ops (group-special-bindings ops)))
-        (when (or pairs vectors rest-home)
-          (multiple-value-bind (rewritten size site peeled)
-              (eliminate-temporaries ops next id arity pairs rest-home rest-ops 0 vectors
-                (and rest-home
-                     (loop for decl in (declaration-specs body)
-                           thereis (and (eq (car decl) 'dynamic-extent)
-                                        (member (second rest-tail) (cdr decl)))))
-                ;; Keep the peeled argument in the register prefix and
-                ;; leave optional default processing unchanged.
-                (and (not marker) (<= arity 6) forwards))
-            (when peeled
-              (dolist (fact types)
-                (when (>= (car fact) (1- arity)) (incf (car fact))))
-              (incf arity))
-            (setf ops rewritten next size rest-site site)))
-        ;; Kept values need homes. Do not push a wide frame past T2's limit.
-        (when (and spans (< next (- egcl.abi::+home-limit+ 64)))
-          (multiple-value-setq (ops next)
-            (reuse-loop-values ops next arity spans reuse-calls (lambda () (incf id))
-                               (lambda (home) (list (incf id) :symbol home (symbol-index s t))))))
         (let ((core (make-core-function :name name :arity arity :minimum minimum
                                         :rest-p (not (null (or keys rest-tail))) :homes next
-                                        :operations ops :stack-rest-site rest-site
+                                        :operations (nreverse ops)
                                         :trip-tests trip-tests :types types
                                         :notinline notinline :recovery nil :tail-calls tail-calls
                                         :debug-locals (unless (or cells captures pairs vectors rest-home)
                                                         debug-locals)
                                         :sources (nreverse source-marks))))
+          (transform-seed s core id targets helper-slot spans reuse-calls
+                          pairs vectors rest-home rest-ops
+                          (and rest-home
+                               (loop for decl in (declaration-specs body)
+                                     thereis (and (eq (car decl) 'dynamic-extent)
+                                                  (member (second rest-tail) (cdr decl)))))
+                          (and (not marker) (<= arity 6) forwards))
           ;; Private error paths introduce many short-lived temporaries.
           ;; Reuse their homes even when the uncompressed frame fits.
           (when check-labels

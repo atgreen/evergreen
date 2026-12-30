@@ -8,6 +8,66 @@
   (load (format nil "../../compiler/~A.lisp" file)))
 (in-package #:egcl.xc)
 
+(let* ((s (new-session))
+       (w (session-world s))
+       (pkg (lookup-package w "EGCL-PRIM"))
+       (groups (lowering-operators s (find-symbol "PINNED-SYMBOL-INDEX" pkg)))
+       (install (intern "INSTALL-CODE" pkg))
+       (env (checked-environment s *source-environment*)))
+  (flet ((source (text) (with-input-from-string (in text) (read-target w in))))
+    ;; The result of a function can be a bare variable, even in a
+    ;; session that can create primitive adapters for FUNCALL.
+    (let ((core (lower-seed s (source "(defun identity-probe (x) x)") nil
+                            :primitive-slot (lambda (name) (error "Unexpected slot ~S" name)))))
+      (assert (find :return (core-function-operations core) :key #'second)))
+    (multiple-value-bind (name args body macro-p aux keys rest marker required minimum arity)
+        (seed-parameters s (source "(defun f (x &optional y &rest r &key z &aux w) x)"))
+      (declare (ignore name args body))
+      (assert (not macro-p))
+      (assert (and aux keys rest marker (= (length required) 1)))
+      (assert (= 1 minimum)) (assert (= 3 arity)))
+    (assert (equal (multiple-value-list (seed-loop s '(loop while t do 7)))
+                   '(:while nil t nil 7)))
+    (assert (equal (multiple-value-list
+                    (seed-loop s (list 'loop 'for 'i 'below 8 'do 1 'finally
+                                       (list (standard-name s "RETURN") 5))))
+                   '(:counted i 8 5 1)))
+    (let ((arms (assigned-arms s env '(a b) (source "(if t (values 1 2 3) (values 4))"))))
+      (assert (eq (car arms) 'if))
+      (assert (= 3 (length (second (third arms)))))
+      (assert (null (car (last (third (fourth arms)))))))
+    (assert (null (assigned-arms s env '(a) (source "(values 1)"))))
+    (assert (null (resolve-call-slot install (list (cons install 4)) nil nil groups)))
+    (assert (equal '(f . 4) (resolve-call-slot 'f '((f . 4)) nil nil groups)))
+    (assert (equal '(f . 5) (resolve-call-slot 'f nil (lambda (name) (cons name 5)) t groups)))
+    (let ((body '((1 :return 0))) (cells '((1 . 2))))
+      (multiple-value-bind (rewritten retained) (finalize-local-calls body cells nil)
+        (assert (eq body rewritten)) (assert (eq cells retained))))))
+
+;; One read-only capture becomes an extra argument. A write in the
+;; parent must preserve the original shared cell and indirect call.
+(dolist (write '(nil t))
+  (let* ((child (make-core-function :arity 0 :homes 3
+                  :operations (copy-tree '((1 :environment 0) (2 :car 1 0)
+                                           (3 :car 2 1) (4 :return 2)))))
+         (creation (list 1 :cons 4 3 2))
+         (ref (cons :lexical 5))
+         (call (list 3 :invoke 6 ref))
+         (body (append (list creation (list 2 :fetch ref))
+                       (when write (list (list nil :update-cell 0)))
+                       (list call)))
+         (installed 0)
+         (local (list 5 17 '(3) child nil (lambda () (incf installed)) (list creation))))
+    (multiple-value-bind (ops cells) (finalize-local-calls body '((0 . 3)) (list local))
+      (assert (= installed 1))
+      (if write
+          (progn (assert (eq body ops)) (assert cells) (assert (eq (second call) :invoke)))
+          (progn (assert (not (member creation ops))) (assert (null cells))
+                 (assert (equal call '(3 :call 6 17 0)))
+                 (assert (= 1 (core-function-arity child)))
+                 (assert (equal (core-function-operations child)
+                                '((3 :copy 2 0) (4 :return 2)))))))))
+
 ;; Two worlds with identically spelled primitives must not share symbols.
 (let* ((s (new-session))
        (w (session-world s))
