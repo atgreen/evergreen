@@ -25,7 +25,7 @@
     :branch (lambda (c label) (egcl.abi::s390-branch c 15 label))
     :test-fixnum 's390x-test-fixnum
     :check-length (lambda (c length fail)
-                    (egcl.abi::s390-check-tag c egcl.abi::+heap-tag+ fail)
+                    (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ fail)
                     (egcl.abi::s390-layout c 2 egcl.abi::+heap-tag+)
                     (egcl.abi::s390-ril c #xc2f 8 egcl.abi::+simple-vector-layout+)
                     (egcl.abi::s390-branch c 7 fail)
