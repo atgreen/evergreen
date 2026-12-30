@@ -239,7 +239,7 @@ fn wait(fd: i32, timeout: i32, interrupted: &AtomicBool) -> i64 {
 }
 
 fn fixnum(v: usize) -> Option<i64> {
-    (v & 1 == 0).then_some((v as isize >> 1) as i64)
+    crate::data::fixnum_value(v)
 }
 
 fn tagged(n: i64) -> usize {

@@ -102,7 +102,7 @@ pub(crate) fn code(text: &str) -> Option<u32> {
 pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
     let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
     let literals = unsafe { &*exec.literals.cast::<Vec<PackedString>>() };
-    let fixnum = |v: usize| (v & 1 == 0).then_some(v as isize >> 1);
+    let fixnum = |v: usize| crate::data::fixnum_value(v).map(|n| n as isize);
     match *args {
         [op, value] if fixnum(op) == Some(0) => {
             let Some(c) = fixnum(value).and_then(|c| u32::try_from(c).ok()) else {

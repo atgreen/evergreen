@@ -712,7 +712,7 @@ unsafe fn local_divide(
 ) -> Option<usize> {
     use crate::bignum::Round;
     let &[op, x, y] = args else { return None };
-    let small = |v: usize| (v & 1 == 0).then_some(v as i64 as i128 >> 1);
+    let small = |v: usize| crate::data::fixnum_value(v).map(i128::from);
     // Quotient-only truncation needs neither a result pair nor the
     // heap lock unless the quotient overflows the fixnum range.
     if op == 13 << 1 {
@@ -1016,7 +1016,7 @@ unsafe fn integer_operation(exec: &mut Execution, op: usize, x: usize, rest: &[u
 /// # Safety
 /// The words are live tagged values from a native frame.
 unsafe fn ash_exceeds_storage(x: usize, rest: &[usize]) -> bool {
-    let Some(count) = rest.first().and_then(|&c| (c & 1 == 0).then_some(c as i64 >> 1)) else {
+    let Some(count) = rest.first().and_then(|&c| crate::data::fixnum_value(c)) else {
         return false;
     };
     if count <= 0 {
@@ -1073,7 +1073,7 @@ unsafe fn local_exact(
     let a = unsafe { crate::data::integer(l) }?;
     let n = match operation {
         8 => {
-            let count = (r & 1 == 0).then_some(r as i64 >> 1).filter(|&c| c >= 0)?;
+            let count = crate::data::fixnum_value(r).filter(|&c| c >= 0)?;
             a.ash(-count)
         }
         _ => {
@@ -1112,7 +1112,7 @@ unsafe fn integer_kernel(
 ) -> Option<usize> {
     use crate::bignum::Round;
     let int = |v: usize| unsafe { crate::data::integer(v) };
-    let small = |v: usize| (v & 1 == 0).then_some(v as i64 >> 1);
+    let small = crate::data::fixnum_value;
     // TRUNCATE a finite float toward zero. Saturating i64 conversion
     // lands outside the fixnum range on overflow. NIL asks Lisp to
     // construct a bignum or handle an infinity or NaN as before.
@@ -1509,7 +1509,7 @@ unsafe fn general_arithmetic(exec: *mut Execution, l: usize, r: usize, operation
                     _ => a.bitop(&b, |p, q| p & q),
                 });
             }
-            let count = (r & 1 == 0).then_some(r as i64 >> 1).filter(|&c| c >= 0)?;
+            let count = crate::data::fixnum_value(r).filter(|&c| c >= 0)?;
             Some(a.ash(-count))
         })();
         let Some(value) = value else {

@@ -83,6 +83,12 @@ impl ArgumentVector {
 pub const FIXNUM_MIN: i128 = -(1 << 62);
 pub const FIXNUM_MAX: i128 = (1 << 62) - 1;
 
+/// The value of a tagged fixnum word; None for any other object.
+#[inline]
+pub fn fixnum_value(word: usize) -> Option<i64> {
+    (word & 1 == 0).then_some(word as i64 >> 1)
+}
+
 pub fn fixnum(n: i128) -> Option<usize> {
     (FIXNUM_MIN..=FIXNUM_MAX)
         .contains(&n)

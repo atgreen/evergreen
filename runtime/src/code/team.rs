@@ -2332,7 +2332,7 @@ unsafe fn locked_arithmetic(exec: *mut Execution, l: usize, r: usize, operation:
     // Exact operations on fixnums that cannot allocate: NUMERATOR (3),
     // DENOMINATOR (4), comparison (6) and an exact division (2) by
     // anything but -1, whose quotient may need a bignum.
-    let fixnum = |v: usize| (v & 1 == 0).then_some(v as isize >> 1);
+    let fixnum = |v: usize| crate::data::fixnum_value(v).map(|n| n as isize);
     let pure = match (operation, fixnum(l), fixnum(r)) {
         (3 | 4, Some(_), _) | (6, Some(_), Some(_)) => true,
         (2, Some(a), Some(b)) => b != 0 && b != -1 && a % b == 0,

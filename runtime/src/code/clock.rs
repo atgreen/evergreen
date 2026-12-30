@@ -66,7 +66,7 @@ fn local_offset(unix: i64) -> Option<(i64, bool)> {
 
 pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
     static START: OnceLock<Instant> = OnceLock::new();
-    let fixnum = |v: usize| (v & 1 == 0).then_some((v as isize) >> 1);
+    let fixnum = |v: usize| crate::data::fixnum_value(v).map(|n| n as isize);
     match (
         args.first().copied().and_then(fixnum),
         &args[args.len().min(1)..],
