@@ -484,7 +484,7 @@
 ;;; signed and unsigned branches.
 (setf *risc*
       (make-risc-port
-       :obj 0 :idx 9 :arg 1 :aux 6 :tmp 16 :exec +a64-exec+ :callable 7
+       :name "AArch64" :obj 0 :idx 9 :arg 1 :aux 6 :tmp 16 :exec +a64-exec+ :callable 7
        :fp +a64-fp+ :sp +a64-sp+ :args (list +arm64-args-0+ +arm64-args-1+ +arm64-args-2+
                     +arm64-args-3+ +arm64-args-4+ +arm64-args-5+)
        :ld #'a64-ldr :st #'a64-str :load-constant #'a64-load-constant
@@ -1541,11 +1541,68 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
          (bad-number (rb-bad-number body))
          (bad-call (gensym)) (unbound-call (gensym))
          (bad-list (rb-bad-list body)) (exhausted (rb-exhausted body))
-         (seen (make-hash-table))
          (args (vector +arm64-args-0+ +arm64-args-1+ +arm64-args-2+
                        +arm64-args-3+ +arm64-args-4+ +arm64-args-5+)))
     (labels ((load-home (reg index) (a64-home c t reg index homes))
-             (store-home (index reg) (a64-home c nil reg index homes)))
+             (store-home (index reg) (a64-home c nil reg index homes))
+             (own (kind id op operands replacement)
+               ;; The operations whose instructions are AArch64's own.
+               (case kind
+                 (:leaf
+                  (if (member op '(:add :sub))
+                      (funcall shuffle :numeric id c #'load-home #'store-home
+                               (list op bad-number transfer (numeric-error-label c (fourth operands))))
+                      (funcall shuffle :leaf id c #'load-home #'store-home
+                               (list op operands bad-list bad-arity bad-number))))
+                 (:octet-sum (a64-octet-sum c operands #'load-home #'store-home))
+                 ((:double-map :double-reduce)
+                  (assert (not shuffle))
+                  (a64-double-chunk c operands #'load-home #'store-home (eq op :double-map)))
+                 (:selected
+                  ;; The assigned encoder emits the operation and any guards.
+                  (assert (and (not *profile-t1*) (member op '(:add :sub :rational-product :logand :aref :store :copy :constant :field-inline))))
+                  (funcall encoder replacement c #'load-home #'store-home))
+                 ((:single-add :single-mul)
+                  (unless (and shuffle (funcall shuffle :single id c #'load-home #'store-home bad-number))
+                    (destructuring-bind (dst lhs rhs) operands
+                      (let ((number (gensym)))
+                        (load-home 0 lhs)
+                        (load-home 1 rhs)
+                        ;; The entire low word is the immediate single tag.
+                        (a64-cmp-w-imm c 0 +single-tag+)
+                        (a64-branch c :ne bad-number)
+                        (a64-cmp-w-imm c 1 +single-tag+)
+                        (a64-branch c :ne bad-number)
+                        ;; The tagged word keeps the float bits in its high half.
+                        (a64-lsr c 16 0 32)
+                        (a64 c #x1e270200)                           ; FMOV S0,W16
+                        (a64-lsr c 16 1 32)
+                        (a64 c #x1e270201)                           ; FMOV S1,W16
+                        (a64 c (if (eq op :single-add) #x1e212800 #x1e210800)) ; FADD/FMUL S0,S0,S1
+                        (a64 c #x1e260010)                           ; FMOV W16,S0
+                        ;; X0 and X1 still hold the tagged operands.
+                        (a64-single-fault-check c bad-number)
+                        (a64 c #x1e202000)                           ; FCMP S0,S0: V for NaN
+                        (a64-branch c :vc number)
+                        (a64-movz c 16 #x7fc0 1)                     ; canonical NaN
+                        (mark-label c number)
+                        (a64-lsl c 0 16 32)
+                        (a64-movk c 0 +single-tag+ 0)
+                        (store-home dst 0)))))
+                 (:try-ash
+                  (destructuring-bind (dst value count) operands
+                    (load-home 0 value)
+                    (load-home 9 count)
+                    (a64-try-ash c)
+                    (store-home dst 0)))
+                 ((:array-size :svref)
+                  (destructuring-bind (dst owner &optional index slot) operands
+                    (load-home 0 owner)
+                    (risc-vector-access c op (lambda () (load-home 9 index)) bad-list
+                                       :svref-slot (and (eq op :svref) slot))
+                    (store-home dst 0)))
+                 (t (return-from own nil)))
+               t))
       ;; Prologue: link the frame, then reserve the homes.
       (a64 c #xa9bf7bfd)                                 ; STP X29,X30,[SP,#-16]!
       (a64-mov c +a64-fp+ +a64-sp+)
@@ -1601,85 +1658,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
             (a64-epilogue c +status-normal+)
             (mark-label c miss))))
       (when shuffle (funcall shuffle :entry nil c #'load-home #'store-home))
-      (loop for (id op . operands) in operations
-            for contract = (core-contract op)
-            for replacement = (and selected (gethash id selected))
-            for prior-maps = (body-code-calls c) do
-        (check-type id (unsigned-byte 32))
-        (assert (not (gethash id seen)))
-        (setf (gethash id seen) t)
-        ;; Only scheduled backedges enter the mapped checkpoint. Keep
-        ;; the Before PC and OSR source together after the bypass.
-        (when (and (eq op :osr-header) (third operands))
-          (push (cons (first operands) (third operands)) (rb-fast-headers body))
-          (a64-branch c :al (third operands)))
-        (risc-resume c id 0)
-        (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
-        (case (cond (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
-          (:leaf
-           (if (member op '(:add :sub))
-               (funcall shuffle :numeric id c #'load-home #'store-home
-                        (list op bad-number transfer (numeric-error-label c (fourth operands))))
-               (funcall shuffle :leaf id c #'load-home #'store-home
-                        (list op operands bad-list bad-arity bad-number))))
-          (:octet-sum (a64-octet-sum c operands #'load-home #'store-home))
-          ((:double-map :double-reduce)
-           (assert (not shuffle))
-           (a64-double-chunk c operands #'load-home #'store-home (eq op :double-map)))
-          (:selected
-           ;; The assigned encoder emits the operation and any guards.
-           (assert (and (not *profile-t1*) (member op '(:add :sub :rational-product :logand :aref :store :copy :constant :field-inline))))
-           (funcall encoder replacement c #'load-home #'store-home))
-          ((:single-add :single-mul)
-           (unless (and shuffle (funcall shuffle :single id c #'load-home #'store-home bad-number))
-             (destructuring-bind (dst lhs rhs) operands
-               (let ((number (gensym)))
-                 (load-home 0 lhs)
-                 (load-home 1 rhs)
-                 ;; The entire low word is the immediate single tag.
-                 (a64-cmp-w-imm c 0 +single-tag+)
-                 (a64-branch c :ne bad-number)
-                 (a64-cmp-w-imm c 1 +single-tag+)
-                 (a64-branch c :ne bad-number)
-                 ;; The tagged word keeps the float bits in its high half.
-                 (a64-lsr c 16 0 32)
-                 (a64 c #x1e270200)                           ; FMOV S0,W16
-                 (a64-lsr c 16 1 32)
-                 (a64 c #x1e270201)                           ; FMOV S1,W16
-                 (a64 c (if (eq op :single-add) #x1e212800 #x1e210800)) ; FADD/FMUL S0,S0,S1
-                 (a64 c #x1e260010)                           ; FMOV W16,S0
-                 ;; X0 and X1 still hold the tagged operands.
-                 (a64-single-fault-check c bad-number)
-                 (a64 c #x1e202000)                           ; FCMP S0,S0: V for NaN
-                 (a64-branch c :vc number)
-                 (a64-movz c 16 #x7fc0 1)                     ; canonical NaN
-                 (mark-label c number)
-                 (a64-lsl c 0 16 32)
-                 (a64-movk c 0 +single-tag+ 0)
-                 (store-home dst 0)))))
-          (:try-ash
-           (destructuring-bind (dst value count) operands
-             (load-home 0 value)
-             (load-home 9 count)
-             (a64-try-ash c)
-             (store-home dst 0)))
-          ((:array-size :svref)
-           (destructuring-bind (dst owner &optional index slot) operands
-             (load-home 0 owner)
-             (risc-vector-access c op (lambda () (load-home 9 index)) bad-list
-                                :svref-slot (and (eq op :svref) slot))
-             (store-home dst 0)))
-          (t (unless (risc-operation c body id op operands)
-               (error "The AArch64 T1 emitter does not support ~S yet" op))))
-        (let ((maps (body-code-calls c)) (point (core-safepoint contract operands)))
-          (unless (eq point (unless (eq maps prior-maps)
-                              (assert (eq (rest maps) prior-maps))
-                              (if (logbitp 31 (first maps)) :poll :call)))
-            (error "Wrong safepoint map for ~S at ~D" op id))
-          (when (after-call-p contract point) (risc-resume c id 1)))
-        (setf (rb-previous-symbol body) (and (eq op :symbol) (first operands)))
-        (when shuffle (funcall shuffle :after id c #'load-home #'store-home)))
-      (assert (core-leaves-body-p (second (car (last operations)))))
+      (risc-operations c body selected leaves #'own)
       (a64-numeric-failures c transfer #'load-home)
       (a64-unary-failures c transfer)
       (a64-svref-failures c transfer)

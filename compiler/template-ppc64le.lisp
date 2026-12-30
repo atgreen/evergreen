@@ -519,7 +519,7 @@
 ;;; the steps name the one their branch reads.
 (setf *risc*
       (make-risc-port
-       :obj 3 :idx 12 :arg 4 :aux 9 :tmp 14 :exec +ppc-exec+ :callable 10
+       :name "ppc64le" :obj 3 :idx 12 :arg 4 :aux 9 :tmp 14 :exec +ppc-exec+ :callable 10
        :fp +ppc-fp+ :sp +ppc-sp+ :args (list +ppc64le-args-0+ +ppc64le-args-1+ +ppc64le-args-2+
                     +ppc64le-args-3+ +ppc64le-args-4+ +ppc64le-args-5+)
        :ld #'ppc-ld :st #'ppc-std :load-constant #'ppc-load-constant
@@ -882,12 +882,67 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
          (bad-number (rb-bad-number body))
          (bad-call (gensym)) (unbound-call (gensym))
          (bad-list (rb-bad-list body)) (exhausted (rb-exhausted body))
-         (seen (make-hash-table))
          (args (vector +ppc64le-args-0+ +ppc64le-args-1+ +ppc64le-args-2+
                        +ppc64le-args-3+ +ppc64le-args-4+ +ppc64le-args-5+)))
     (assert (< frame 32768))
     (labels ((load-home (reg index) (ppc-home c t reg index homes))
-             (store-home (index reg) (ppc-home c nil reg index homes)))
+             (store-home (index reg) (ppc-home c nil reg index homes))
+             (own (kind id op operands replacement)
+               ;; The operations whose instructions are ppc64le's own.
+               (case kind
+                 (:leaf
+                  (if (member op '(:add :sub))
+                      (funcall shuffle :numeric id c #'load-home #'store-home
+                               (list op bad-number transfer (numeric-error-label c (fourth operands))))
+                      (funcall shuffle :leaf id c #'load-home #'store-home
+                               (list op operands bad-list bad-arity bad-number))))
+                 (:selected
+                  ;; Instruction selection proved these operations need no
+                  ;; guard. The encoder reads and writes the same homes.
+                  (assert (and (not *profile-t1*) (member op '(:add :sub :logand :aref :copy :constant))))
+                  (funcall encoder replacement c #'load-home #'store-home))
+                 ((:single-add :single-mul)
+                  (unless (and shuffle (funcall shuffle :single id c #'load-home #'store-home bad-number))
+                    (destructuring-bind (dst lhs rhs) operands
+                      (let ((number (gensym)))
+                        (load-home 3 lhs)
+                        (load-home 4 rhs)
+                        ;; The entire low word is the immediate single tag.
+                        (ppc-cmpl-w-imm c 3 +single-tag+)
+                        (ppc-branch c :ne bad-number)
+                        (ppc-cmpl-w-imm c 4 +single-tag+)
+                        (ppc-branch c :ne bad-number)
+                        ;; The tagged word keeps the float bits in its high half.
+                        ;; Pass them through the protected zone below SP.
+                        (ppc-srdi c 14 3 32)
+                        (ppc-stw c 14 +ppc-sp+ -8)
+                        (ppc-srdi c 14 4 32)
+                        (ppc-stw c 14 +ppc-sp+ -16)
+                        (ppc c (ppc-d-form 48 0 +ppc-sp+ (ppc-s16 -8)))   ; LFS f0,-8(r1)
+                        (ppc c (ppc-d-form 48 1 +ppc-sp+ (ppc-s16 -16)))  ; LFS f1,-16(r1)
+                        (ppc c (if (eq op :single-add)
+                                   #xec00082a                     ; FADDS f0,f0,f1
+                                   #xec000072))                   ; FMULS f0,f0,f1
+                        (ppc c (ppc-d-form 52 0 +ppc-sp+ (ppc-s16 -8)))   ; STFS f0,-8(r1)
+                        (ppc-lwz c 14 +ppc-sp+ -8)
+                        ;; r3 and r4 still hold the tagged operands.
+                        (ppc-single-fault-check c (lambda () (ppc-abs-single c 0 3 32))
+                                                (lambda () (ppc-abs-single c 0 4 32)) bad-number)
+                        (ppc c #xfc000000)                        ; FCMPU cr0,f0,f0
+                        (ppc-branch c :nu number)
+                        (ppc-lis c 14 #x7fc0)                     ; canonical NaN
+                        (mark-label c number)
+                        (ppc-sldi c 3 14 32)
+                        (ppc-ori c 3 3 +single-tag+)
+                        (store-home dst 3)))))
+                 ((:array-size :svref)
+                  (destructuring-bind (dst owner &optional index failure) operands
+                    (load-home 3 owner)
+                    (risc-vector-access c op (lambda () (load-home 12 index))
+                                       (if (eq op :svref) (indexed-miss c bad-list failure owner index) bad-list))
+                    (store-home dst 3)))
+                 (t (return-from own nil)))
+               t))
       ;; Prologue: link the frame, then reserve the homes and link area.
       (ppc-mflr c 0)
       (ppc-std c +ppc-fp+ +ppc-sp+ -16)
@@ -924,82 +979,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
             (ppc-bctrl c)
             (mark-label c done))))
       (when shuffle (funcall shuffle :entry nil c #'load-home #'store-home))
-      (loop for (id op . operands) in operations
-            for contract = (core-contract op)
-            for replacement = (and selected (gethash id selected))
-            for prior-maps = (body-code-calls c) do
-        (check-type id (unsigned-byte 32))
-        (assert (not (gethash id seen)))
-        (setf (gethash id seen) t)
-        ;; Only scheduled backedges enter the mapped checkpoint. Keep
-        ;; the Before PC and OSR source together after the bypass.
-        (when (and (eq op :osr-header) (third operands))
-          (push (cons (first operands) (third operands)) (rb-fast-headers body))
-          (ppc-branch c :al (third operands)))
-        (risc-resume c id 0)
-        (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
-        (case (cond (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
-          (:leaf
-           (if (member op '(:add :sub))
-               (funcall shuffle :numeric id c #'load-home #'store-home
-                        (list op bad-number transfer (numeric-error-label c (fourth operands))))
-               (funcall shuffle :leaf id c #'load-home #'store-home
-                        (list op operands bad-list bad-arity bad-number))))
-          (:selected
-           ;; Instruction selection proved these operations need no
-           ;; guard. The encoder reads and writes the same homes.
-           (assert (and (not *profile-t1*) (member op '(:add :sub :logand :aref :copy :constant))))
-           (funcall encoder replacement c #'load-home #'store-home))
-          ((:single-add :single-mul)
-           (unless (and shuffle (funcall shuffle :single id c #'load-home #'store-home bad-number))
-             (destructuring-bind (dst lhs rhs) operands
-               (let ((number (gensym)))
-                 (load-home 3 lhs)
-                 (load-home 4 rhs)
-                 ;; The entire low word is the immediate single tag.
-                 (ppc-cmpl-w-imm c 3 +single-tag+)
-                 (ppc-branch c :ne bad-number)
-                 (ppc-cmpl-w-imm c 4 +single-tag+)
-                 (ppc-branch c :ne bad-number)
-                 ;; The tagged word keeps the float bits in its high half.
-                 ;; Pass them through the protected zone below SP.
-                 (ppc-srdi c 14 3 32)
-                 (ppc-stw c 14 +ppc-sp+ -8)
-                 (ppc-srdi c 14 4 32)
-                 (ppc-stw c 14 +ppc-sp+ -16)
-                 (ppc c (ppc-d-form 48 0 +ppc-sp+ (ppc-s16 -8)))   ; LFS f0,-8(r1)
-                 (ppc c (ppc-d-form 48 1 +ppc-sp+ (ppc-s16 -16)))  ; LFS f1,-16(r1)
-                 (ppc c (if (eq op :single-add)
-                            #xec00082a                     ; FADDS f0,f0,f1
-                            #xec000072))                   ; FMULS f0,f0,f1
-                 (ppc c (ppc-d-form 52 0 +ppc-sp+ (ppc-s16 -8)))   ; STFS f0,-8(r1)
-                 (ppc-lwz c 14 +ppc-sp+ -8)
-                 ;; r3 and r4 still hold the tagged operands.
-                 (ppc-single-fault-check c (lambda () (ppc-abs-single c 0 3 32))
-                                         (lambda () (ppc-abs-single c 0 4 32)) bad-number)
-                 (ppc c #xfc000000)                        ; FCMPU cr0,f0,f0
-                 (ppc-branch c :nu number)
-                 (ppc-lis c 14 #x7fc0)                     ; canonical NaN
-                 (mark-label c number)
-                 (ppc-sldi c 3 14 32)
-                 (ppc-ori c 3 3 +single-tag+)
-                 (store-home dst 3)))))
-          ((:array-size :svref)
-           (destructuring-bind (dst owner &optional index failure) operands
-             (load-home 3 owner)
-             (risc-vector-access c op (lambda () (load-home 12 index))
-                                (if (eq op :svref) (indexed-miss c bad-list failure owner index) bad-list))
-             (store-home dst 3)))
-          (t (unless (risc-operation c body id op operands)
-               (error "The ppc64le T1 emitter does not support ~S yet" op))))
-        (let ((maps (body-code-calls c)) (point (core-safepoint contract operands)))
-          (unless (eq point (unless (eq maps prior-maps)
-                              (assert (eq (rest maps) prior-maps))
-                              (if (logbitp 31 (first maps)) :poll :call)))
-            (error "Wrong safepoint map for ~S at ~D" op id))
-          (when (after-call-p contract point) (risc-resume c id 1)))
-        (when shuffle (funcall shuffle :after id c #'load-home #'store-home)))
-      (assert (core-leaves-body-p (second (car (last operations)))))
+      (risc-operations c body selected leaves #'own)
       ;; CAR and CDR leave the offending value in the first argument register.
       (loop for ((reg . slot) . label) in (body-code-unary-failures c) do
         (assert (= reg 3))

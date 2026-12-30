@@ -15,6 +15,8 @@
 ;;; bytes.
 (in-package #:egcl.abi)
 
+;;; NAME names the port in errors.
+;;;
 ;;; Register roles, named for their use in a template step (AArch64,
 ;;; ppc64le, s390x):
 ;;;   OBJ   the object, operand and result (X0, r3, R2)
@@ -122,7 +124,7 @@
 ;;;   ASH-RIGHT ()               OBJ = OBJ shifted right by the tagged count
 ;;;                              in ARG, below 63, with the tag bit clear
 (defstruct risc-port
-  obj idx arg aux tmp exec callable fp sp args link
+  name obj idx arg aux tmp exec callable fp sp args link
   load-tagged root-load ld-w profile heat decision results epilogue invoke combine-values
   vector-call structure listed-sites named-dispatch inline-call helper mapped-call
   jump-register store-barrier cons-prefix checked ash-right
@@ -1617,3 +1619,40 @@ Return NIL for an operation the port emits itself."
                (store-home dst obj))))
           (t (return-from risc-operation nil)))
         t))))
+
+(defun risc-operations (c body selected leaves own)
+  "Emit the operations of BODY. OWN takes the kind of an operation, its
+ID, OP, OPERANDS and SELECTED replacement, and returns true when it
+emitted the operation. The kind is :SELECTED for an operation in
+SELECTED, :LEAF for one in LEAVES, and otherwise OP; RISC-OPERATION
+emits what OWN does not."
+  (let ((seen (make-hash-table)) (shuffle (rb-shuffle body))
+        (load-home (rb-load-home body)) (store-home (rb-store-home body))
+        (operations (rb-operations body)))
+    (loop for (id op . operands) in operations
+          for contract = (core-contract op)
+          for replacement = (and selected (gethash id selected))
+          for kind = (cond (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
+          for prior-maps = (body-code-calls c) do
+      (check-type id (unsigned-byte 32))
+      (assert (not (gethash id seen)))
+      (setf (gethash id seen) t)
+      ;; Only scheduled backedges enter the mapped checkpoint. Keep the
+      ;; Before PC and OSR source together after the bypass.
+      (when (and (eq op :osr-header) (third operands))
+        (push (cons (first operands) (third operands)) (rb-fast-headers body))
+        (r-branch c :al (third operands)))
+      (risc-resume c id 0)
+      (when shuffle (funcall shuffle :before id c load-home store-home))
+      (unless (or (funcall own kind id op operands replacement)
+                  (and (eq kind op) (risc-operation c body id op operands)))
+        (error "The ~A T1 emitter does not support ~S yet" (risc-port-name *risc*) op))
+      (let ((maps (body-code-calls c)) (point (core-safepoint contract operands)))
+        (unless (eq point (unless (eq maps prior-maps)
+                            (assert (eq (rest maps) prior-maps))
+                            (if (logbitp 31 (first maps)) :poll :call)))
+          (error "Wrong safepoint map for ~S at ~D" op id))
+        (when (after-call-p contract point) (risc-resume c id 1)))
+      (setf (rb-previous-symbol body) (and (eq op :symbol) (first operands)))
+      (when shuffle (funcall shuffle :after id c load-home store-home)))
+    (assert (core-leaves-body-p (second (car (last operations)))))))
