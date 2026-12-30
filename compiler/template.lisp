@@ -206,6 +206,63 @@ that are not NaN is invalid. The port's steps:
   (push (list (pc code) kind target) (body-code-fixups code))
   (little code 0 4))
 
+;; Expand constant register choices while compiling the compiler. Only
+;; displacements, labels and the output buffer are evaluated at emission.
+;; Use explicit widths where the loader recognizes a fixed instruction.
+(defmacro x64 (out &rest instructions)
+  ;; OUT names a lexical buffer. Each write refers to that same binding.
+  (unless (atom out) (error "Expected a code buffer variable, got ~S" out))
+  (let (bytes forms)
+    (labels ((reg (name)
+               (case name
+                 (:rax 0) (:rcx 1) (:rdx 2) (:rbx 3) (:rsp 4) (:rbp 5) (:rsi 6) (:rdi 7)
+                 (:r8 8) (:r9 9) (:r10 10) (:r11 11) (:r12 12) (:r13 13) (:r14 14) (:r15 15)
+                 (otherwise (error "Invalid x64 register ~S" name))))
+             (emit (&rest values) (dolist (value values) (push value bytes)))
+             (flush ()
+               (when bytes
+                 (push `(octets ,out ,@(nreverse bytes)) forms)
+                 (setf bytes nil)))
+             (encode (opcode field base mode wide)
+               ;; REX.W selects 64 bits. R and B hold the high register
+               ;; bits. The remaining three bits go into ModR/M.
+               (let ((rex (+ #x40 (if wide 8 0) (ash (logand field 8) -1) (ash base -3))))
+                 (unless (eql rex #x40) (emit rex))
+                 (emit opcode (+ mode (ash (logand field 7) 3) (logand base 7)))))
+             (memory (opcode field address wide)
+               (destructuring-bind (width name disp) address
+                 (let ((base (reg name)))
+                   (encode opcode field base (case width (:disp8 #x40) (:disp32 #x80)
+                                                  (otherwise (error "Invalid x64 address ~S" address))) wide)
+                   (when (eql 4 (logand base 7)) (emit #x24))
+                   (case width
+                     (:disp8
+                      (unless (typep disp '(signed-byte 8)) (error "Invalid x64 disp8 ~S" disp))
+                      (emit (logand disp #xff)))
+                     (:disp32 (flush) (push `(little ,out ,disp 4) forms)))))))
+      (dolist (insn instructions)
+        (destructuring-bind (op dst &optional src) insn
+          (case op
+            ((:mov :test)
+             (if (and (eq op :mov) (not (atom src)))
+                 (memory #x8b (reg dst) src t)
+                 (encode (if (eq op :mov) #x89 #x85) (reg src) (reg dst) #xc0 t)))
+            (:lea (memory #x8d (reg dst) src t))
+            (:call
+             (when src (error "Invalid x64 call ~S" insn))
+             (if (not (atom dst))
+                 (memory #xff 2 dst nil)
+                 (encode #xff 2 (reg dst) #xc0 nil)))
+            (:jcc
+             (unless src (error "Missing x64 label ~S" insn))
+             (emit #x0f (case dst (:equal #x84) (:not-equal #x85)
+                                   (otherwise (error "Invalid x64 condition ~S" dst))))
+             (flush)
+             (push `(reference ,out 0 ,src) forms))
+            (otherwise (error "Invalid x64 instruction ~S" insn)))))
+      (flush)
+      `(progn ,@(nreverse forms)))))
+
 (defun emit-loop-backedge (c cc target)
   ;; Assigned layout has already bound the body label. Its distance
   ;; from the end of a two-byte Jcc is invariant under code relocation.
@@ -626,8 +683,20 @@ IF-TAG (tag label) for :ATOM."
       (if code (octets c #xd1 #xe0) (emit-array-tag c +string-layout+)))))
 
 (defun emit-helper (c offset)
-  (octets c #x4c #x89 #xff #x41 #xff #x97) ; mov rdi,r15 then call [r15+disp32]
-  (little c offset 4))
+  (x64 c (:mov :rdi :r15)
+         (:call (:disp32 :r15 offset))))
+
+(defun emit-runtime-error-call (c return)
+  ;; R8 and ECX hold the datum and error kind. Record the return address
+  ;; as a poll so the nested signaller can walk this frame.
+  (x64 c (:mov :rax (:disp32 :r15 +exec-runtime-error+))
+         (:mov :rdi :r15)
+         (:mov :rsi :rbp))
+  (octets c #x48 #x8d #x15) ; lea rdx,[rip+return]
+  (reference c 3 return)
+  (x64 c (:call :rax))
+  (mark-label c return)
+  (push (logior #x80000000 (pc c)) (body-code-calls c)))
 
 ;;; A body entered with the wrong number of arguments. The key helper's
 ;;; arity mode runs the Lisp signaller nested at the caller's call site,
@@ -667,14 +736,7 @@ IF-TAG (tag label) for :ATOM."
       (mark-label c label)
       (octets c #x49 #x89 #xc0)           ; mov r8,rax: the datum
       (octets c #xb9) (little c (* 2 kind) 4) ; mov ecx,KIND as a fixnum
-      (octets c #x49 #x8b #x87) (little c +exec-runtime-error+ 4)
-      (octets c #x4c #x89 #xff)           ; mov rdi,r15
-      (octets c #x48 #x89 #xee)           ; mov rsi,rbp
-      (octets c #x48 #x8d #x15)           ; lea rdx,[rip+return]
-      (reference c 3 return)
-      (octets c #xff #xd0)                ; call rax
-      (mark-label c return)
-      (push (logior #x80000000 (pc c)) (body-code-calls c))
+      (emit-runtime-error-call c return)
       (octets c #x85 #xc0)                ; test eax,eax
       (funcall branch #x85 transfer)
       (funcall branch nil transfer))))
@@ -754,14 +816,7 @@ IF-TAG (tag label) for :ATOM."
       (funcall branch #x84 skip)
       (octets c #x4d #x8b #x47 +exec-nil+)        ; mov r8,[r15+nil]: no datum
       (octets c #x8d #x0c #x45) (little c 32 4)   ; lea ecx,[rax*2+32]: fixnum 16+code
-      (octets c #x49 #x8b #x87) (little c +exec-runtime-error+ 4)
-      (octets c #x4c #x89 #xff)                   ; mov rdi,r15
-      (octets c #x48 #x89 #xee)                   ; mov rsi,rbp
-      (octets c #x48 #x8d #x15)                   ; lea rdx,[rip+return]
-      (reference c 3 return)
-      (octets c #xff #xd0)                        ; call rax
-      (mark-label c return)
-      (push (logior #x80000000 (pc c)) (body-code-calls c))
+      (emit-runtime-error-call c return)
       (octets c #x85 #xc0)                        ; test eax,eax
       (funcall branch #x85 transfer)
       (mark-label c skip))))
@@ -3271,7 +3326,7 @@ false.")
              (memory (rex opcode offset)
                ;; OPCODE rcx or eax or /7, [src - heap-tag + offset]
                (let ((rex (+ rex (if (> src 7) 1 0))))
-                 (unless (= rex #x40) (octets c rex)))
+                 (unless (eql rex #x40) (octets c rex)))
                (dolist (byte opcode) (octets c byte))
                (setf (aref (body-code-bytes c) (1- (pc c)))
                      (+ #x40 (car (last opcode)) (mod src 8)))
@@ -3930,13 +3985,14 @@ false.")
           (unless (or selected shuffle (and rest-p (not (sampled-dispatcher-p operations))))
             (let ((done (fresh-label)))
               (emit #xf7 #xc3) (little c #x3fff 4)
-              (branch #x85 done)
-              (emit #x49 #x8b #x87) (little c +exec-checkpoint+ 4)
-              (emit #x48 #x85 #xc0)
-              (branch #x84 done)
-              (emit #x4c #x89 #xff #x49 #x8d #x73 1 #xba)
-              (little c definition 4)
-              (emit #xff #xd0)
+              (x64 c (:jcc :not-equal done)
+                     (:mov :rax (:disp32 :r15 +exec-checkpoint+))
+                     (:test :rax :rax)
+                     (:jcc :equal done)
+                     (:mov :rdi :r15)
+                     (:lea :rsi (:disp8 :r11 1)))
+              (emit #xba) (little c definition 4)
+              (x64 c (:call :rax))
               (mark-label c done))))
         (when shuffle (funcall shuffle :entry nil c #'load-home #'store-home))
         (loop for ((id op . operands) . remaining) on operations
