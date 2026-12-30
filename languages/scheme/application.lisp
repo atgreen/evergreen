@@ -158,6 +158,7 @@
       (bind "with-exception-handler" #'with-exception-handler)
       (bind "raise" (lambda (object) (signal-exception object nil)))
       (bind "raise-continuable" (lambda (object) (signal-exception object t)))
+      (bind "make-parameter" #'make-parameter)
       (bind "force" #'force-promise)
       (bind "promise?" (lambda (x) (boolean-value (promise-p x))))
       (bind "make-promise" (lambda (x) (if (promise-p x) x (promise :ready x))))

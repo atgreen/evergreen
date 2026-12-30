@@ -42,3 +42,38 @@ for tier in ("t1", "t2", "auto"):
     assert p.stderr.count("<stdin>:") == 2, p
     assert "expected a promise" in p.stderr and "expected one delayed expression" in p.stderr, p
     print(f"{tier}: shared promises, call/cc and 10 vs 100000 steps at peak depth {rows[1]}")
+
+parameters = """
+(define conversions 0)
+(define p (make-parameter 9 (lambda (x) (set! conversions (+ conversions 1)) (+ 1 x))))
+(define q (make-parameter 0))
+(define back #f)
+(collect-garbage)
+(parameterize ((p 1) (q (p)))
+  (call/cc (lambda (k) (set! back k)))
+  (list (p) (q) conversions))
+(list (p) (q))
+(collect-garbage)
+(parameterize ((p 20)) (back 'again))
+(list (p) (q))
+(back 'again)
+(list (p) (q))
+(guard (e (else (p))) (parameterize ((p 3)) (raise 'bad)))
+(define late (delay (p)))
+(parameterize ((p 41)) (force late))
+(list (p) (force late))
+(parameterize ((q #f)) (q))
+(parameterize ((q 11)) (parameterize ((q 12)) (q)) (q))
+(parameterize ((+ 1)) 42)
+(parameterize ((p)) 42)
+(p)
+"""
+for tier in ("t1", "t2", "auto"):
+    p = subprocess.run([binary, "--tier", tier], input=parameters, text=True,
+                       capture_output=True, timeout=30)
+    assert p.returncode == 0 and p.stdout.splitlines() == [
+        "(2 10 2)", "(10 0)", "(2 10 3)", "(10 0)", "(2 10 3)", "(10 0)",
+        "10", "42", "(10 42)", "#f", "11", "10"], p
+    assert p.stderr.count("<stdin>:") == 2, p
+    assert "expected a parameter" in p.stderr and "invalid parameter binding" in p.stderr, p
+    print(f"{tier}: parameter conversion, parallel scope, escape, re-entry and force passed")

@@ -143,6 +143,19 @@ reclaim it. The automatic test saves a computation that will call
 twice. The exception tests cover explicit Scheme raises and primitive
 errors. An uncaught error runs pending cleanup before REPL recovery.
 
+Run `python3 tests/languages/scheme-lazy.py` to exercise `delay`,
+`delay-force`, `make-promise`, `force` and `parameterize`. A promise
+retains the first completed result. In a chain of delayed forces the
+current promise takes over the next step. Aliases point back to the
+current promise, so pending work stays bounded. The test compares peak
+continuation depths at 10 and 100,000 steps.
+
+A parameter is a zero-argument procedure. Its optional converter runs
+at creation and on each new binding. A saved continuation re-enters
+the converted bindings through `dynamic-wind` without running converters
+again. The first force sees the settings active at that call. Later
+forces return the cached result.
+
 ## Native Clojure
 
 Run `make egclj`, then `target/release/egclj examples/clojure/vector.clj`.

@@ -6,6 +6,7 @@
 (load "languages/scheme/rules.lisp")
 (load "languages/scheme/definitions.lisp")
 (load "languages/scheme/promises.lisp")
+(load "languages/scheme/parameters.lisp")
 (load "languages/scheme/expand.lisp")
 (load "languages/scheme/sequences.lisp")
 (load "languages/scheme/ports.lisp")
