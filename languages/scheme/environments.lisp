@@ -15,7 +15,10 @@
     ("eval" "eval" "environment")
     ("repl" "interaction-environment")
     ("time" "current-jiffy" "current-second" "jiffies-per-second")
-    ("file" "delete-file" "file-exists?" "open-input-file" "open-output-file")
+    ("file" "delete-file" "file-exists?" "open-input-file" "open-output-file"
+            "open-binary-input-file" "open-binary-output-file"
+            "call-with-input-file" "call-with-output-file"
+            "with-input-from-file" "with-output-to-file")
     ("process-context" "command-line" "exit" "emergency-exit" "get-environment-variable"
                        "get-environment-variables")
     ("read" "read")

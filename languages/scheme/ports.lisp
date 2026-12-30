@@ -63,10 +63,37 @@
     (error (condition)
       (signal-exception (scheme-error (princ-to-string condition) nil :read) nil))))
 
-(defun input-file (name)
-  (handler-case (text-input (open name :direction :input) name)
+(defun file-port (name direction &optional binary)
+  ;; Choose exclusive creation when the destination already exists.
+  (handler-case
+      (let ((stream (open (require-string name) :direction direction
+                          :element-type (if binary '(unsigned-byte 8) 'character)
+                          :if-exists :error)))
+        (if (and (not binary) (eq direction :input))
+            (text-input stream name)
+            (make-port :direction direction :stream stream :binary binary)))
     (error (condition)
       (signal-exception (scheme-error (princ-to-string condition) (list name) :file) nil))))
+
+(defun call-with-file (name direction proc)
+  (let ((port (file-port name direction)))
+    ;; An open error transfers control to the Scheme exception handler.
+    (if (port-p port) (call-with-port port proc) port)))
+
+(defun redirect-file (name direction thunk)
+  (let ((current (if (eq direction :input) *current-input* *current-output*)))
+    (call-with-file name direction
+                    (lambda (port) (parameterize thunk current port)))))
+
+(defun file-port-procedures (bind)
+  (funcall bind "open-input-file" (lambda (name) (file-port name :input)))
+  (funcall bind "open-output-file" (lambda (name) (file-port name :output)))
+  (funcall bind "open-binary-input-file" (lambda (name) (file-port name :input t)))
+  (funcall bind "open-binary-output-file" (lambda (name) (file-port name :output t)))
+  (funcall bind "call-with-input-file" (lambda (name proc) (call-with-file name :input proc)))
+  (funcall bind "call-with-output-file" (lambda (name proc) (call-with-file name :output proc)))
+  (funcall bind "with-input-from-file" (lambda (name thunk) (redirect-file name :input thunk)))
+  (funcall bind "with-output-to-file" (lambda (name thunk) (redirect-file name :output thunk))))
 
 (defun port-read-line (source)
   (if (null (ahead source)) :eof
@@ -106,7 +133,7 @@
                     (lambda (x) (close-port x direction)))))
     (direction-procedures "input" :input)
     (direction-procedures "output" :output))
-  (funcall bind "open-input-file" #'input-file)
+  (file-port-procedures bind)
   (funcall bind "open-input-string"
            (lambda (text) (text-input (make-string-input-stream (require-string text)) "<string>")))
   (funcall bind "open-output-string"

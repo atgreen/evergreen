@@ -157,6 +157,15 @@ parameters. The test escapes from a redirected output port with `call/cc`,
 collects garbage and resumes printing into the original string. A copy
 returned by `get-output-string` remains independent of the port.
 
+Import `(scheme file)` to open UTF-8 text files or binary files. Output
+files use exclusive creation. If the path exists, opening it raises a
+`file-error?` condition and preserves its contents. The [R7RS file
+procedures](https://standards.scheme.org/corrected-r7rs/r7rs-Z-H-8.html)
+leave that choice to the implementation. The test compares actual file
+bytes with Python and checks that redirected ports close on normal return.
+Readiness checks assume ordinary disk files or memory buffers. Named
+pipes and devices are outside this test.
+
 ## Scheme process interface
 
 Run `python3 tests/languages/scheme-system.py` after `make egscm`. The test
