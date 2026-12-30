@@ -34,7 +34,7 @@ target=${1:-}
 case "$target" in
     s390x)
         loader=ld64.so.1
-        template=(template-s390x)
+        template=(template-risc template-s390x)
         resident=(select select-s390x regalloc live assign assigned-s390x osr osr-s390x)
         ;;
     aarch64|android)

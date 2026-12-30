@@ -275,13 +275,13 @@
              ((eq kind :guard-aref)
               (let ((layout (machine-op-immediate op)))
                 (move '(:reg 2) lhs)
-                (egcl.abi::s390-check-tag c egcl.abi::+heap-tag+ fail)
+                (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ fail)
                 (egcl.abi::s390-layout c 2 egcl.abi::+heap-tag+)
                 (egcl.abi::s390-ril c #xc2f 8 layout)     ; CLFI
                 (branch 7 fail)
-                (egcl.abi::s390-check-array-index c (lambda () (move '(:reg 8) rhs)) fail)
+                (egcl.abi::risc-check-array-index c (lambda () (move '(:reg 8) rhs)) fail)
                 (egcl.abi::s390-array-payload c layout)
-                (egcl.abi::s390-array-tag c layout)))
+                (egcl.abi::risc-array-tag c layout)))
              (imm
               (let* ((a (or (s390x-assigned-register lhs) 2))
                      (step (ash (if (eq kind :guard-sub) (- imm) imm) 1)))
@@ -352,7 +352,7 @@
       (funcall load 2 home)
       (if length
           (progn
-            (egcl.abi::s390-check-tag c egcl.abi::+heap-tag+ fail)
+            (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ fail)
             (egcl.abi::s390-layout c 2 egcl.abi::+heap-tag+)
             (egcl.abi::s390-ril c #xc2f 8 egcl.abi::+simple-vector-layout+)
             (egcl.abi::s390-branch c 7 fail)
@@ -387,7 +387,7 @@
           ((:car :cdr :require-cons)
            ;; A linked failure slot reports the operand, which is in R2,
            ;; through the body's unary failure stub, as T1 does.
-           (egcl.abi::s390-check-tag
+           (egcl.abi::risc-check-tag
             c egcl.abi::+list-tag+
             (egcl.abi::unary-failure-label c 2 (if (eq op :require-cons) (second args) (third args)) bad-list))
            (if (eq op :require-cons)
@@ -398,14 +398,14 @@
            (egcl.abi::s390-compare-nil c 2)
            (if (eq op :branch-nil) (egcl.abi::s390-branch c (if past 7 8) (or past (second args)))
                (egcl.abi::s390-branch c 7 bad-arity)))
-          (:tag-test (egcl.abi::s390-tag-test c (fourth args) (lambda () (input 2 (second inputs)))))
-          (:fixnum-test (egcl.abi::s390-fixnum-test c (fourth args) (fifth args)
+          (:tag-test (egcl.abi::risc-tag-test c (fourth args) (lambda () (input 2 (second inputs)))))
+          (:fixnum-test (egcl.abi::risc-fixnum-test c (fourth args) (fifth args)
                                                     (lambda () (input 2 (second inputs)))))
-          (:char-code (egcl.abi::s390-char-code
+          (:char-code (egcl.abi::risc-char-code
                        c (egcl.abi::unary-failure-label c 2 (third args) bad-list)))
-          (:code-char (egcl.abi::s390-code-char
+          (:code-char (egcl.abi::risc-code-char
                        c (egcl.abi::unary-failure-label c 2 (third args) bad-list)))
-          ((:single-bits :bits-single) (egcl.abi::s390-single-cast c op bad-list))
+          ((:single-bits :bits-single) (egcl.abi::risc-single-cast c op bad-list))
           ((:logand :ash-right)
            (input 8 (second inputs))
            (s390x-test-fixnum c 2 bad-number)
@@ -420,7 +420,7 @@
                  (egcl.abi::s390-ri c #xa57 2 -2))))
           ((:complex-real :complex-imag :double-low :double-high)
            (let ((double (member op '(:double-low :double-high))))
-             (egcl.abi::s390-check-tag c egcl.abi::+heap-tag+ bad-list)
+             (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ bad-list)
              (egcl.abi::s390-layout c 2 egcl.abi::+heap-tag+)
              (egcl.abi::s390-ril c #xc2f 8 (if double egcl.abi::+double-layout+ egcl.abi::+complex-layout+))
              (egcl.abi::s390-branch c 7 bad-list)

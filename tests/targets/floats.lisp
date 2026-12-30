@@ -17,6 +17,7 @@
                 "regalloc" "facts"))
   (load (merge-pathnames (format nil "compiler/~A.lisp" file) *root*)))
 (when (eq *target* :s390x)
+  (load (merge-pathnames "compiler/template-risc.lisp" *root*))
   (load (merge-pathnames "compiler/template-s390x.lisp" *root*)))
 (dolist (file '("cfg" "pruned" "loops" "ranges" "select" "live" "assign"))
   (load (merge-pathnames (format nil "compiler/~A.lisp" file) *root*)))

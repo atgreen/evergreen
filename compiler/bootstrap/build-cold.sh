@@ -95,7 +95,7 @@ if (( arm64 )); then
 fi
 if (( s390x )); then
     printf '(setf egcl.abi::*target-architecture* :s390x egcl.abi::*target-os* :linux)\n' >>"$out/abi.lisp"
-    templates=(compiler/template-s390x.lisp)
+    templates=(compiler/template-risc.lisp compiler/template-s390x.lisp)
 fi
 cat "$out/abi.lisp" compiler/{core,template}.lisp "${templates[@]}" \
     compiler/bootstrap/{world,literals,reader,expand,environment,places,cltl2}.lisp \

@@ -1,9 +1,11 @@
 ;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-;;; T1 template steps shared by the AArch64 and ppc64le emitters. Load
-;;; after template.lisp and before template-arm64.lisp or
-;;; template-ppc64le.lisp.
+;;; T1 template steps shared by the AArch64, ppc64le and s390x emitters.
+;;; Load after template.lisp and before template-arm64.lisp,
+;;; template-ppc64le.lisp or template-s390x.lisp. s390x shares the steps
+;;; whose instruction sequence it already matched; the rest of its
+;;; templates use memory operands and stay in template-s390x.lisp.
 ;;;
 ;;; A step is written once over register roles and primitive emitters.
 ;;; Each port file fills a RISC-PORT and stores it in *RISC*. An image
@@ -13,17 +15,18 @@
 ;;; bytes.
 (in-package #:egcl.abi)
 
-;;; Register roles, named for their use in a template step:
-;;;   OBJ   the object, operand and result (X0, r3)
-;;;   IDX   the tagged index and the layout scratch (X9, r12)
-;;;   ARG   a second value (X1, r4)
-;;;   AUX   the argument count, scratch inside a step (X6, r9)
-;;;   TMP   private to one step (X16, r14)
-;;;   EXEC  the execution (X28, r30)
-;;;   CALLABLE  the callee between its load and the call (X7, r10)
+;;; Register roles, named for their use in a template step (AArch64,
+;;; ppc64le, s390x):
+;;;   OBJ   the object, operand and result (X0, r3, R2)
+;;;   IDX   the tagged index and the layout scratch (X9, r12, R8)
+;;;   ARG   a second value (X1, r4, R3)
+;;;   AUX   the argument count, scratch inside a step (X6, r9, R0)
+;;;   TMP   private to one step (X16, r14, none)
+;;;   EXEC  the execution (X28, r30, R13)
+;;;   CALLABLE  the callee between its load and the call (X7, r10, R1)
 ;;;   FP, SP
-;;;   ARGS  the C argument registers, first to last (X0-X5, r3-r8);
-;;;         OBJ and ARG are the first two
+;;;   ARGS  the C argument registers, first to last (X0-X5, r3-r8,
+;;;         R2-R7); OBJ and ARG are the first two
 ;;;   LINK  bytes a callee may write above SP, where a helper's slice
 ;;;         of words starts (0, 32)
 ;;;
@@ -67,10 +70,22 @@
 ;;;   ZERO ()                    a register holding zero, after any setup
 ;;;   ENTRY ()                   NIL, or more work after a ranged entry
 ;;;                              saves its count
+;;;
+;;; Compound primitives. A port whose instructions take memory or
+;;; immediate operands, such as s390x, gives its own; NIL composes the
+;;; primitives above.
+;;;   CMP-MEM (reg base disp)    CMP REG with the word at BASE+DISP (via TMP)
+;;;   CMP-MEM-IMM (base disp imm)  CMP-IMM the word at BASE+DISP (via IDX)
+;;;   BRANCH-NONZERO-MEM (base disp label)  CBNZ on the word (via TMP)
+;;;   ADD-IF-FIXNUM (rd base disp skip)  add the word at BASE+DISP to RD
+;;;                              unless it is odd, else branch to SKIP (via TMP)
+;;;   ADD-TAG, REMOVE-TAG (rd tag)  set or clear the low tag of RD
+;;;   ADD-W-IMM (rd imm)         RD += IMM, only the low word read after
 (defstruct risc-port
   obj idx arg aux tmp exec callable fp sp args link
   ld st load-constant call-helper sp-adjust home store-indexed lsl-reg and-not low-half
-  double-address store-double st-pair zero entry layout mov add sub or add-imm and-imm lsl lsr lsr-reg insert-low
+  double-address store-double st-pair zero entry
+  cmp-mem cmp-mem-imm branch-nonzero-mem add-if-fixnum add-tag remove-tag add-w-imm layout mov add sub or add-imm and-imm lsl lsr lsr-reg insert-low
   cmp cmp-signed cmp-imm cmpl-imm cmp-w-imm test-bits branch cbz cbnz
   load-tagged-difference load-indexed load-nil compare-nil)
 
@@ -128,6 +143,35 @@
   (funcall (risc-port-load-indexed *risc*) c size rt base index))
 (defun r-load-nil (c reg) (funcall (risc-port-load-nil *risc*) c reg))
 (defun r-compare-nil (c reg) (funcall (risc-port-compare-nil *risc*) c reg))
+
+(defun r-cmp-mem (c reg base disp)
+  (let ((own (risc-port-cmp-mem *risc*)) (tmp (risc-port-tmp *risc*)))
+    (cond (own (funcall own c reg base disp))
+          (t (r-ld c tmp base disp) (r-cmp c reg tmp)))))
+(defun r-cmp-mem-imm (c base disp imm)
+  (let ((own (risc-port-cmp-mem-imm *risc*)) (idx (risc-port-idx *risc*)))
+    (cond (own (funcall own c base disp imm))
+          (t (r-ld c idx base disp) (r-cmp-imm c idx imm)))))
+(defun r-branch-nonzero-mem (c base disp label)
+  (let ((own (risc-port-branch-nonzero-mem *risc*)) (tmp (risc-port-tmp *risc*)))
+    (cond (own (funcall own c base disp label))
+          (t (r-ld c tmp base disp) (r-cbnz c tmp label)))))
+(defun r-add-if-fixnum (c rd base disp skip)
+  (let ((own (risc-port-add-if-fixnum *risc*)) (tmp (risc-port-tmp *risc*)))
+    (cond (own (funcall own c rd base disp skip))
+          (t (r-ld c tmp base disp)
+             (r-test-bits c tmp 1)
+             (r-branch c :ne skip)
+             (r-add c rd rd tmp)))))
+(defun r-add-tag (c rd tag)
+  (let ((own (risc-port-add-tag *risc*)))
+    (if own (funcall own c rd tag) (r-add-imm c rd rd tag))))
+(defun r-remove-tag (c rd tag)
+  (let ((own (risc-port-remove-tag *risc*)))
+    (if own (funcall own c rd tag) (r-add-imm c rd rd (- tag)))))
+(defun r-add-w-imm (c rd imm)
+  (let ((own (risc-port-add-w-imm *risc*)))
+    (if own (funcall own c rd imm) (r-add-imm c rd rd imm))))
 
 ;;; AArch64 logical immediates, for template-arm64.lisp and the
 ;;; test-only A64 writer in a64.lisp.
@@ -188,7 +232,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
     (risc-check-tag c +heap-tag+ failure)
     (assert (= (1+ +string-layout+) +latin1-string-layout+ (1- +bmp-string-layout+)))
     (r-layout c obj +heap-tag+)
-    (r-add-imm c idx idx (- +string-layout+))
+    (r-add-w-imm c idx (- +string-layout+))
     (r-cmp-w-imm c idx 3)
     (r-branch c :hs failure)))
 
@@ -230,14 +274,14 @@ rotated run of ones; all-zero and all-one words are not encodable."
       (r-branch c :al done)
       (mark-label c scalar)
       (r-lsl c obj obj 3)
-      (r-add-imm c obj obj +character-tag+)
+      (r-add-tag c obj +character-tag+)
       (mark-label c done))))
 
 (defun risc-char-code (c failure)
   (with-risc-registers
     (risc-check-tag c +character-tag+ failure)
     ;; Remove the low tag and leave the scalar shifted once.
-    (r-add-imm c obj obj (- +character-tag+))
+    (r-remove-tag c obj +character-tag+)
     (r-lsr c obj obj 3)))
 
 ;;; Arrays and structures. OBJ carries the object and result, IDX the
@@ -286,14 +330,10 @@ rotated run of ones; all-zero and all-one words are not encodable."
       (r-layout c obj +instance-tag+ aux)
       (r-cmp-w-imm c aux +adjustable-vector-layout+)
       (r-branch c :ne failure)
-      (r-ld c tmp obj (- 32 +instance-tag+))
-      (r-cmp c idx tmp)
+      (r-cmp-mem c idx obj (- 32 +instance-tag+))
       (r-branch c :hs failure)
       ;; NIL is odd. Only displaced descriptors hold a fixnum offset.
-      (r-ld c tmp obj (- 40 +instance-tag+))
-      (r-test-bits c tmp 1)
-      (r-branch c :ne owned)
-      (r-add c idx idx tmp)
+      (r-add-if-fixnum c idx obj (- 40 +instance-tag+) owned)
       (mark-label c owned)
       (assert (and (= 0 (logand 2 +instance-tag+)) (= 2 (logand 2 +heap-tag+))))
       (r-ld c obj obj (- 8 +instance-tag+))               ; storage link
@@ -324,8 +364,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
     (r-test-bits c idx 1)
     (r-branch c :ne failure)
     ;; Unsigned comparison with the tagged length rejects negatives too.
-    (r-ld c tmp obj (- 8 +heap-tag+))
-    (r-cmp c idx tmp)
+    (r-cmp-mem c idx obj (- 8 +heap-tag+))
     (r-branch c :hs failure)))
 
 (defun risc-array-payload (c layout)
@@ -358,7 +397,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
            (r-lsl c obj obj 1))
           ((/= layout +simple-vector-layout+)
            (r-lsl c obj obj 4)
-           (r-add-imm c obj obj +character-tag+)))))
+           (r-add-tag c obj +character-tag+)))))
 
 (defun risc-string-ref (c load-index failure &optional unwrapped)
   (with-risc-registers
@@ -406,8 +445,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
                               (r-layout c obj +instance-tag+)
                               (r-cmp-w-imm c idx +adjustable-vector-layout+)
                               (r-branch c :ne label)
-                              (r-ld c idx obj (- 24 +instance-tag+))
-                              (r-cmp-imm c idx 0)
+                              (r-cmp-mem-imm c obj (- 24 +instance-tag+) 0)
                               (r-branch c :ne label)))
         (mark-label c hit)
         (funcall load-truth)
@@ -432,8 +470,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
 (defun risc-pending (c transfer)
   ;; A helper left a pending transfer.
   (with-risc-registers
-    (r-ld c tmp exec +exec-pending+)
-    (r-cbnz c tmp transfer)))
+    (r-branch-nonzero-mem c exec +exec-pending+ transfer)))
 
 (defun risc-count-deopt (c)
   ;; Count one exit on the execution.

@@ -11,7 +11,7 @@
 (load "../../compiler/template.lisp")
 (let ((target (third sb-ext:*posix-argv*)))
   (when (search "wasm64" target) (load "../../compiler/wasm.lisp"))
-  (when (or (search "arm64" target) (search "ppc64le" target))
+  (when (or (search "arm64" target) (search "ppc64le" target) (search "s390x" target))
     (load "../../compiler/template-risc.lisp"))
   (unless (string= target "-") (load target)))
 (in-package #:egcl.abi)
