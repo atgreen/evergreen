@@ -1676,8 +1676,12 @@ impl Objects {
             };
             let len = Self::octet_len(words)?;
             // Eden words are exclusive to this heap borrow, as a box's are.
+            // Take a mutable pointer from the exposed address, not from the
+            // shared view: writing through a shared borrow is undefined.
+            let payload = (value & !(TAG_MASK as usize)) + std::mem::size_of::<Block>();
+            debug_assert_eq!(payload, words[1..].as_ptr().addr());
             return Some(unsafe {
-                std::slice::from_raw_parts_mut(words[1..].as_ptr().cast_mut().cast(), len)
+                std::slice::from_raw_parts_mut(std::ptr::with_exposed_provenance_mut::<u8>(payload), len)
             });
         }
         let Object::PackedVector(words) = self
