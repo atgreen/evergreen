@@ -1133,6 +1133,15 @@ unsafe fn integer_kernel(
         let magnitude = if n < 0 { !n } else { n } as u64;
         return Some((u64::BITS - magnitude.leading_zeros()) as usize * 2);
     }
+    // GCD of two fixnums without division (Stein's algorithm). Each
+    // magnitude fits a u64, even MIN-FIXNUM's, whose GCD may need a bignum.
+    if op == 11 << 1
+        && let Some(a) = small(x)
+        && let Some(b) = rest.first().copied().and_then(small)
+    {
+        let g = crate::bignum::binary_gcd(a.unsigned_abs(), b.unsigned_abs()) as i128;
+        return crate::data::fixnum(g).or_else(|| integer_out(out, &Int::from_i128(g)));
+    }
     // A 63-bit operand shifted by up to 62 bits fits in i128.
     // Keep the limb path for results that need a bignum.
     if op >> 1 == 4

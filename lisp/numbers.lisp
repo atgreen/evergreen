@@ -380,17 +380,13 @@
           (t x)))
 
   (defun %gcd (&rest integers)
-    ;; Keep the divisor signed until the last step. MIN-FIXNUM can
-    ;; occur even when the final positive answer fits in a fixnum.
+    ;; The runtime takes two fixnums without division (Stein's
+    ;; algorithm), which beats a REM loop here, and bignums by Euclid.
     (let ((a 0))
       (dolist (b integers)
         (%require (%integerp b))
-        (if (and (typep a 'fixnum) (typep b 'fixnum))
-            (loop while (not (eq b 0)) do
-              (let ((r (rem a b)))
-                (setf a b b r)))
-            (setf a (%integer-operation 11 a b))))
-      (%abs a)))
+        (setf a (%integer-operation 11 a b)))
+      a))
 
   (defun %integer-length (x)
     (%require (%integerp x))
