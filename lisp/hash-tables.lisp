@@ -290,8 +290,6 @@
                          (%equal-hash (funcall (find-symbol "NAMESTRING" "COMMON-LISP") key) depth)
                          (%key-hash key))))))))
 
-;; Strings and vectors of characters can be EQUALP. Sample both the
-;; same way, bounding traversal even for nested or circular vectors.
 ;;; Numbers that are = hash alike, as EQUALP compares them: a float as its
 ;;; exact rational (CLHS 12.1.4.1), a ratio by its parts, a complex with a
 ;;; zero imaginary part as its real part. The number library is reached
@@ -322,12 +320,22 @@
         ((%table-p key) (%table-count key))
         ((consp key) (%mix (%equalp-hash (car key) (1- depth))
                            (%equalp-hash (cdr key) (1- depth))))
+        ;; Compare the same dimensions and flat elements as %EQUALP.
+        ;; Adjustability and displacement are irrelevant.
+        ((%array-p key)
+         (%mix (%equalp-hash (%md-dimensions key) (1- depth))
+               (%equalp-hash (%md-storage key) (1- depth))))
+        ;; Strings and vectors of characters can be EQUALP.
         ((vectorp key)
          (let ((hash (length key)))
            (dotimes (i (min 4 (length key)) hash)
              (setf hash (%mix hash (%equalp-hash (aref key (- (length key) i 1))
                                                  (1- depth)))))))
-        (t (%key-hash key))))
+        ;; Keep the MOP optional just as in %EQUALP. Bound the work
+        ;; even for wide structures and self-referential slots.
+        (t (let* ((reader (find-symbol "STRUCTURE-PARTS" "EGCL-MOP"))
+                  (parts (and reader (fboundp reader) (funcall reader key 4))))
+             (if parts (%equalp-hash parts (1- depth)) (%key-hash key))))))
 
 ;;; The identity hash as a function, for libraries that cannot assume
 ;;; the hash key operation is linked. Stable when a young object moves.
