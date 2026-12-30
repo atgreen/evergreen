@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-//! The fixed cons spans available to running workers. No cursor, object
+//! The fixed cons spans and slot owner index available to running workers. No cursor, object
 //! allocator, marking log or exclusive pair reference crosses this boundary.
 use super::{ConsSpace, PER_CARD, Pair, index};
 use std::cell::UnsafeCell;
@@ -104,6 +104,7 @@ impl ConsView<'_> {
 // Keep raw spans between stops. A collection can swap the semispaces
 // and reallocate the old-space metadata, invalidating the previous set.
 struct Spans {
+    slots: super::objects::SlotOwners,
     nil: usize,
     young: *const [Pair],
     mapped: *const [Pair],
@@ -114,21 +115,22 @@ struct Spans {
 }
 
 #[derive(Default)]
-pub(crate) struct PublishedCons(UnsafeCell<Option<Spans>>);
+pub(crate) struct PublishedHeap(UnsafeCell<Option<Spans>>);
 
 // SAFETY: neither operation is safe to call outside the team's stop
 // protocol. Publication precedes spawn or wake. A running worker may
 // only read the spans, and can mutate only atomic words through them.
-unsafe impl Send for PublishedCons {}
-unsafe impl Sync for PublishedCons {}
+unsafe impl Send for PublishedHeap {}
+unsafe impl Sync for PublishedHeap {}
 
-impl PublishedCons {
+impl PublishedHeap {
     /// # Safety
     /// Before spawning or with all workers stopped. All the backing
     /// allocations must remain fixed until the next stop.
     pub(crate) unsafe fn publish(&self, heap: &ConsSpace) {
         let view = heap.cons_view();
         let spans = Spans {
+            slots: heap.objects.slot_owners(),
             nil: view.nil,
             young: view.young,
             mapped: view.mapped,
@@ -138,6 +140,21 @@ impl PublishedCons {
             cache_key: view.cache_key,
         };
         unsafe { *self.0.get() = Some(spans) };
+    }
+
+    /// # Safety
+    /// Only a running mutator may pass live Lisp values between stops.
+    /// None requires the locked path for a barrier or owner lookup.
+    pub(crate) unsafe fn exchange_slot(
+        &self,
+        value: usize,
+        index: usize,
+        expected: Option<usize>,
+        new: usize,
+        nil: usize,
+    ) -> Option<usize> {
+        let spans = unsafe { &*self.0.get() }.as_ref().expect("published heap");
+        unsafe { spans.slots.exchange(value, index, expected, new, nil) }
     }
 
     /// # Safety
@@ -166,10 +183,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn published_slots_respect_bounds_and_old_to_young_barriers() {
+        let mut heap = ConsSpace::program(128);
+        let nil = heap.nil();
+        let mut roots = [
+            heap.vector(1, 4).unwrap(),
+            heap.objects
+                .instance_with_raw(crate::abi::FIRST_INSTANCE_LAYOUT, &[4, 8], 1)
+                .unwrap(),
+            heap.octets(8, 0).unwrap(),
+        ];
+        let published = PublishedHeap::default();
+        // Check the same owners in eden, as survivors and after promotion. The
+        // collector moves them twice and refreshes the old index.
+        for age in 0..=2 {
+            unsafe { published.publish(&heap) };
+            let cas = |v, i, old, new| unsafe {
+                published.exchange_slot(v, i, Some(old), new, nil)
+            };
+            for &v in &roots[..2] {
+                assert_eq!(cas(v, 0, 0, 6), Some(4));
+                assert_eq!(cas(v, 0, 4, 6), Some(4));
+                assert_eq!(cas(v, 0, 6, 4), Some(6));
+                assert_eq!(cas(v, 1, 8, 0), None);
+                assert_eq!(cas(v, usize::MAX, 4, 0), None);
+            }
+            assert_eq!(cas(roots[2], 0, 0, 6), None);
+            if age < 2 {
+                heap.collect(&mut roots, false).unwrap();
+            }
+        }
+        let child = heap.vector(1, 42).unwrap();
+        let parent = roots[0];
+        assert_eq!(
+            unsafe { published.exchange_slot(parent, 0, Some(4), child, nil) },
+            None
+        );
+        assert_eq!(heap.compare_exchange_field(parent, 0, 4, child), Some(4));
+        heap.collect(&mut roots, false).unwrap();
+        let moved = heap.element(roots[0], 0).unwrap();
+        assert_ne!(moved, child);
+        assert_eq!(heap.element(moved, 0), Some(42));
+    }
+
+    #[test]
     fn published_cons_follows_collection_and_remembers_young_edges() {
         let mut heap = ConsSpace::program(128);
         let mut roots = [heap.cons(0, heap.nil()).unwrap()];
-        let published = PublishedCons::default();
+        let published = PublishedHeap::default();
         // No view survives a collection. The simulated worker is the
         // only mutator, and never borrows the allocator.
         for _ in 0..2 {

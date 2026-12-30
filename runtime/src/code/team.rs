@@ -360,7 +360,7 @@ const FIBER_GRANT: usize = 64;
 
 #[derive(Default)]
 pub(super) struct Team {
-    conses: crate::heap::PublishedCons,
+    published: crate::heap::PublishedHeap,
     workers: AtomicUsize,
     state: Arc<Mutex<State>>,
     wake: Condvar,
@@ -1952,7 +1952,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         // between the failed CAS and registration cannot be missed.
         &[50, word, timeout] | &[50, word, timeout, _] => {
             if team.busy()
-                && let Some(owner) = unsafe { team.conses.view() }.compare_exchange(word, false, exec.nil, exec.nil)
+                && let Some(owner) = unsafe { team.published.view() }.compare_exchange(word, false, exec.nil, exec.nil)
                 && owner != exec.nil
             {
                 let state = &mut *state;
@@ -2257,16 +2257,16 @@ unsafe fn locked_store_slot(exec: *mut Execution, index: u32, args: *const usize
             unsafe { cons_view(&*exec) }.store_in_nursery(cell, false, value)
         }
         [object, value] if object & crate::abi::TAG_MASK as usize == crate::abi::INSTANCE_TAG as usize => {
-            unsafe { &*(*exec).heap.cast::<ConsSpace>() }
-                .exchange_without_barrier(object, index as usize, None, value, nil).is_some()
+            let team = unsafe { &*(*exec).team.cast::<Team>() };
+            unsafe { team.published.exchange_slot(object, index as usize, None, value, nil) }.is_some()
         }
         [vector, subscript, value]
             if index == 0
                 && subscript & 1 == 0
                 && vector & crate::abi::TAG_MASK as usize == crate::abi::HEAP_TAG as usize =>
         {
-            unsafe { &*(*exec).heap.cast::<ConsSpace>() }
-                .exchange_without_barrier(vector, subscript >> 1, None, value, nil).is_some()
+            let team = unsafe { &*(*exec).team.cast::<Team>() };
+            unsafe { team.published.exchange_slot(vector, subscript >> 1, None, value, nil) }.is_some()
         }
         _ => false,
     };
@@ -2413,7 +2413,7 @@ unsafe fn locked_access(exec: *mut Execution, mode: u32, args: *const usize, len
         && let &[kind @ (0 | 2), cell, _, expected, new] = unsafe { std::slice::from_raw_parts(args, len) }
     {
         // The running worker cannot be stopped until its next poll.
-        let view = unsafe { team.conses.view() };
+        let view = unsafe { team.published.view() };
         return view.compare_exchange(cell, kind == 2, expected, new).unwrap_or_else(|| {
             let ctx = unsafe { &mut *exec };
             ctx.pending = ctx.type_error;
@@ -2425,8 +2425,9 @@ unsafe fn locked_access(exec: *mut Execution, mode: u32, args: *const usize, len
     if mode == 43
         && let &[4, object, index, expected, new] = unsafe { std::slice::from_raw_parts(args, len) }
         && index & 1 == 0
-        && let Some(observed) = unsafe { &*(*exec).heap.cast::<ConsSpace>() }
-            .exchange_without_barrier(object, index >> 1, Some(expected), new, unsafe { (*exec).nil })
+        && let Some(observed) = unsafe {
+            team.published.exchange_slot(object, index >> 1, Some(expected), new, (*exec).nil)
+        }
     {
         return observed;
     }
@@ -2510,7 +2511,7 @@ unsafe fn enter_parallel(exec: &mut Execution) {
     heap.abandon_concurrent_marking();
     // No worker is running yet. SATB logging stays off until the last
     // worker exits, and grants never resize a semispace.
-    unsafe { (*exec.team.cast::<Team>()).conses.publish(heap) };
+    unsafe { (*exec.team.cast::<Team>()).published.publish(heap) };
     // Give up the rest of the nursery and keep a private grant.
     heap.advance(exec.cons_next);
     (exec.cons_next, exec.cons_end) = heap.grant(CONS_GRANT).unwrap_or_else(|| {
@@ -2577,7 +2578,7 @@ unsafe fn leave_parallel(exec: &mut Execution) {
 /// yielding, collecting or entering or leaving parallel mode.
 pub(super) unsafe fn cons_view(exec: &Execution) -> crate::heap::ConsView<'_> {
     if exec.parallel {
-        unsafe { (*exec.team.cast::<Team>()).conses.view() }
+        unsafe { (*exec.team.cast::<Team>()).published.view() }
     } else {
         unsafe { &*exec.heap.cast::<ConsSpace>() }.cons_view()
     }
@@ -2670,7 +2671,7 @@ unsafe fn parallel_poll_once(exec: &mut Execution, team: &Team, fp: usize, pc: u
                     let status = unsafe { super::collect_at_poll(exec, fp, pc, false) };
                     // Even a failed collection can have moved cells.
                     // Publish the current spans before waking any mutator.
-                    unsafe { team.conses.publish(&*exec.heap.cast::<ConsSpace>()) };
+                    unsafe { team.published.publish(&*exec.heap.cast::<ConsSpace>()) };
                     team.expire_grants();
                     status
                 };

@@ -408,16 +408,79 @@ impl Object {
         }
     }
 
-    fn field(&mut self, index: usize) -> Option<&mut usize> {
-        let word = index.checked_add(self.bounds().start)?;
-        if word >= self.bounds().end {
+    fn slot_word(header: usize, index: usize) -> Option<usize> {
+        let bounds = Self::slot_bounds(header);
+        let word = bounds.start.checked_add(index)?;
+        (word < bounds.end).then_some(word)
+    }
+}
+
+/// Immutable owner information between world stops. Each boxed index
+/// lives separately from the allocator and its mutable object descriptors.
+/// The fresh index grows while workers run, so it cannot be published.
+pub(super) struct SlotOwners {
+    eden: std::ops::Range<usize>,
+    survivors: *const OwnerIndex,
+    old: *const OwnerIndex,
+}
+
+impl Objects {
+    pub(super) fn slot_owners(&self) -> SlotOwners {
+        let start = self.eden.base();
+        SlotOwners {
+            eden: start..start + size_of_val(&*self.eden.space),
+            survivors: &*self.survivors.index,
+            old: &*self.old.index,
+        }
+    }
+}
+
+impl SlotOwners {
+    /// # Safety
+    /// The arguments must be live Lisp values. Only a running mutator
+    /// may use this snapshot, before the next stop and with SATB off.
+    pub(super) unsafe fn exchange(
+        &self,
+        value: usize,
+        index: usize,
+        expected: Option<usize>,
+        new: usize,
+        nil: usize,
+    ) -> Option<usize> {
+        use crate::abi::{CHARACTER_TAG, MARKER_TAG, SINGLE_TAG};
+        let tag = (value & TAG_MASK as usize) as u32;
+        if !matches!(tag, INSTANCE_TAG | HEAP_TAG) {
             return None;
         }
-        let Self::Slots(words) = self else {
-            return None;
-        };
-        Some(&mut words[word / 2].0[word % 2])
+        let base = value & !(TAG_MASK as usize);
+        if !self.eden.contains(&base) && !unsafe { &*self.survivors }.contains_key(&value) {
+            let pinned = new & 1 == 0 || new == nil
+                || matches!((new & TAG_MASK as usize) as u32, CHARACTER_TAG | SINGLE_TAG | MARKER_TAG);
+            if !pinned || !unsafe { &*self.old }.contains_key(&value) {
+                return None;
+            }
+        }
+        // Only the immutable header and the single atomic word are
+        // accessed. Avoid even a temporary slice over concurrent slots.
+        let ptr = std::ptr::with_exposed_provenance_mut::<usize>(base);
+        let header = unsafe { ptr.read() };
+        match (tag, header as u32) {
+            (HEAP_TAG, SIMPLE_VECTOR_LAYOUT) | (INSTANCE_TAG, ADJUSTABLE_VECTOR_LAYOUT) => {}
+            (INSTANCE_TAG, layout) if layout >= FIRST_INSTANCE_LAYOUT => {}
+            _ => return None,
+        }
+        let word = Object::slot_word(header, index)?;
+        let field = unsafe { AtomicUsize::from_ptr(ptr.add(word)) };
+        Some(match expected {
+            Some(expected) => compare_slot(field, expected, new),
+            None => field.swap(new, Ordering::Relaxed),
+        })
     }
+}
+
+fn compare_slot(field: &AtomicUsize, expected: usize, new: usize) -> usize {
+    field.compare_exchange(expected, new, Ordering::SeqCst, Ordering::SeqCst)
+        .unwrap_or_else(|observed| observed)
 }
 
 // Small pointer-free objects share a page on promotion. Each live
@@ -597,7 +660,7 @@ impl std::ops::Index<&usize> for OwnerIndex {
 // uses the original address, even after overwriting the source header.
 #[derive(Default)]
 pub(super) struct Owners {
-    pub(super) index: OwnerIndex,
+    pub(super) index: Box<OwnerIndex>,
     pub(super) owners: Vec<Object>,
 }
 
@@ -1140,7 +1203,7 @@ pub(crate) struct Objects {
     // Parallel mutators read the old index without the heap lock, so
     // only the stopped collector may grow it.
     pinned: AddressMap<Object>,
-    pub(super) survivors: AddressMap<Object>,
+    pub(super) survivors: Owners,
     pub(super) old: Owners,
     pub(super) sizes: LayoutSizes,
     pub(super) dirty: HashSet<(usize, usize)>,
@@ -1422,7 +1485,7 @@ impl Objects {
         Self::object_tag(value)
             && !self.in_young_space(value)
             && !self.fresh.index.contains_key(&value)
-            && !self.survivors.contains_key(&value)
+            && !self.survivors.index.contains_key(&value)
             && !self.old.index.contains_key(&value)
     }
 
@@ -2022,7 +2085,7 @@ impl Objects {
         self.eden.string_bytes() + self.leaves.string_bytes() + self.fresh
             .owners
             .iter()
-            .chain(self.survivors.values())
+            .chain(self.survivors.owners.iter())
             .chain(self.old.owners.iter())
             .filter_map(|obj| match obj {
                 Object::String(s) => Some(s.bytes()),
@@ -2143,7 +2206,7 @@ impl Objects {
         if value & TAG_MASK as usize == CALLABLE_TAG as usize {
             return (self.eden.contains(value)
                 || self.fresh.index.contains_key(&value)
-                || self.survivors.contains_key(&value)
+                || self.survivors.index.contains_key(&value)
                 || self.old.index.contains_key(&value)
                 || raw_closure(value).is_some())
                 .then_some(CALLABLE_LAYOUT);
@@ -2256,41 +2319,6 @@ impl Objects {
         self.exchange(value, field, None, new, nursery_cons).map(|_| ())
     }
 
-    /// Store `new` into a slot or element, or with `expected` compare-and-
-    /// swap it, without the heap lock while threads run, returning the
-    /// value observed. That needs no barrier when the owner is young (in
-    /// eden or a survivor), or when it is old and `new` is an immediate or
-    /// pinned (`pinned`): no card to mark, and SATB is off in parallel
-    /// mode. The owner is found by its own header: eden's bounds are fixed
-    /// while threads run, and the old and survivor indexes change only with
-    /// every thread stopped. None sends the store to the locked path,
-    /// including owners in the fresh index, which allocation changes.
-    pub(super) fn exchange_without_barrier(
-        &self,
-        value: usize,
-        index: usize,
-        expected: Option<usize>,
-        new: usize,
-        pinned: bool,
-    ) -> Option<usize> {
-        let young = self.eden.contains(value) || self.survivors.contains_key(&value);
-        if !(young || (pinned && self.old.index.contains_key(&value))) {
-            return None;
-        }
-        let mut obj = eden_object(value & !(TAG_MASK as usize))?;
-        if matches!(obj.header()? as u32, SYMBOL_LAYOUT | COMPLEX_LAYOUT | RATIO_LAYOUT) {
-            return None;
-        }
-        // Other threads' compiled code stores to fields with plain moves.
-        let field = unsafe { AtomicUsize::from_ptr(std::ptr::from_mut(obj.field(index)?)) };
-        Some(match expected {
-            Some(expected) => field
-                .compare_exchange(expected, new, Ordering::SeqCst, Ordering::SeqCst)
-                .unwrap_or_else(|observed| observed),
-            None => field.swap(new, Ordering::Relaxed),
-        })
-    }
-
     /// Store `new`, or with `expected` compare-and-swap it, returning the
     /// value observed in the field. Both apply the same barriers.
     pub(super) fn exchange(
@@ -2325,7 +2353,7 @@ impl Objects {
                     && (self.eden.contains(new)
                         || self.leaves.contains(new)
                         || self.fresh.index.contains_key(&new)
-                        || self.survivors.contains_key(&new)));
+                        || self.survivors.index.contains_key(&new)));
             (obj, young)
         } else {
             let skipped_fresh = self.prefer_old_writes;
@@ -2347,7 +2375,13 @@ impl Objects {
             return text.set(index, crate::data::character(new)?).map(|()| new);
         }
         let symbol_value = matches!(field, Field::SymbolValue);
-        let index = match (obj.header()? as u32, field) {
+        let Object::Slots(_) = obj else { return None };
+        // The owner lookup validated this address. The lock protects
+        // the indexes and barriers, but other workers can still CAS the
+        // same slot. Never form an exclusive reference to its storage.
+        let ptr = std::ptr::with_exposed_provenance_mut::<usize>(value & !(TAG_MASK as usize));
+        let header = unsafe { ptr.read() };
+        let index = match (header as u32, field) {
             (SYMBOL_LAYOUT, Field::SymbolHome) => 1,
             (SYMBOL_LAYOUT, Field::SymbolValue) => 2,
             (SYMBOL_LAYOUT, Field::SymbolPlist) => 3,
@@ -2355,33 +2389,20 @@ impl Objects {
             (_, Field::Element(index)) => index,
             _ => return None,
         };
-        let first = obj.bounds().start;
-        let field = obj.field(index)?;
+        let word = Object::slot_word(header, index)?;
+        let field = unsafe { AtomicUsize::from_ptr(ptr.add(word)) };
         if remember {
             self.dirty.try_reserve(1).ok()?;
-            self.dirty.insert((value, (index + first) / WORDS_PER_CARD));
-            self.satb.record(*field);
+            self.dirty.insert((value, word / WORDS_PER_CARD));
+            self.satb.record(field.load(Ordering::Relaxed));
         }
         if let Some(expected) = expected {
-            // A hardware compare-exchange: atomic against plain stores
-            // from compiled code running on other threads. Recording
-            // the card above even when it fails is harmless.
-            let atomic = unsafe { AtomicUsize::from_ptr(std::ptr::from_mut(field)) };
-            return Some(
-                atomic
-                    .compare_exchange(expected, new, Ordering::SeqCst, Ordering::SeqCst)
-                    .unwrap_or_else(|observed| observed),
-            );
+            // Recording the card even on a failed exchange is harmless.
+            return Some(compare_slot(field, expected, new));
         }
-        let old = *field;
-        if symbol_value {
-            // Writers hold the heap lock, but SYMBOL-VALUE readers do
-            // not. Publish only after the card and SATB barriers above.
-            let cell = unsafe { AtomicUsize::from_ptr(std::ptr::from_mut(field)) };
-            cell.store(new, Ordering::Release);
-        } else {
-            *field = new;
-        }
+        let old = field.load(Ordering::Relaxed);
+        // SYMBOL-VALUE readers acquire without the heap lock.
+        field.store(new, if symbol_value { Ordering::Release } else { Ordering::Relaxed });
         Some(old)
     }
 
@@ -2459,7 +2480,7 @@ pub(super) struct Copies {
     leaf_arena: LeafArena,
     pub(super) packed_moves: usize,
     leaves: Eden,
-    survivors: AddressMap<Object>,
+    survivors: Owners,
 }
 
 impl Copies {
@@ -2540,7 +2561,7 @@ impl Copies {
     }
 
     pub fn contains(&self, word: usize) -> bool {
-        self.leaves.contains(word) || self.survivors.contains_key(&word)
+        self.leaves.contains(word) || self.survivors.index.contains_key(&word)
     }
 
     pub fn finish(self, space: &mut Objects) {
@@ -3003,7 +3024,7 @@ mod tests {
             heap.collect(&mut roots, false).unwrap();
             if pass == 0 {
                 assert!(heap.objects.leaves.contains(roots[0]));
-                assert!(heap.objects.survivors.contains_key(&roots[1]));
+                assert!(heap.objects.survivors.index.contains_key(&roots[1]));
             }
             assert_eq!(heap.string_value(roots[1]).as_deref(), Some("overflow"));
         }
