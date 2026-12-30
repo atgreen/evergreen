@@ -1593,6 +1593,10 @@
 
 (defun x64-target-p () (eq (configured-machine-target) :x64))
 
+(defun integer-kernel-target-p ()
+  "True when the target emits the BIT-MEASURE and DIVIDE-IMMEDIATE operations."
+  (member (configured-machine-target) '(:x64 :aarch64 :s390x :ppc64le)))
+
 (defun transform-ash (form env)
   ;; The checked Core operation takes a positive magnitude. Decline
   ;; before negating counts outside its range, including MIN-FIXNUM.
@@ -1659,7 +1663,7 @@
 (defun transform-bit-measure (form env)
   (let* ((s (environment-session env)) (name (call-name s form)) (value *measured*)
          (args (call-arguments s form)))
-    (if (and (x64-target-p) (world-number-package (session-world s)) (= (length args) 1)
+    (if (and (integer-kernel-target-p) (world-number-package (session-world s)) (= (length args) 1)
              (not (eq (first args) value)))
         `(let ((,value ,(first args)))
            (if (,*fixnum-test* ,value -4611686018427387904 4611686018427387903)
@@ -1764,7 +1768,7 @@
   (let* ((s (environment-session env))
          (args (call-arguments s form))
          (divisor (second args)))
-    (if (and (x64-target-p) (world-number-package (session-world s)) (= (length args) 2)
+    (if (and (integer-kernel-target-p) (world-number-package (session-world s)) (= (length args) 2)
              (typep divisor '(integer 2 #x3fffffff)))
         (let* ((name (call-name s form)) (value (gensym))
                (kinds (cond ((eq name (standard-name s "TRUNCATE")) '(:truncate :rem))
@@ -1783,7 +1787,7 @@
   ;; a power of two: test for a zero remainder without computing it.
   ;; Return a form that is true exactly when the remainder is zero.
   (let ((names (list (standard-name s "MOD") (standard-name s "REM"))))
-    (when (and (x64-target-p) (world-number-package (session-world s))
+    (when (and (integer-kernel-target-p) (world-number-package (session-world s))
                (consp form) (member (car form) names) (= (length form) 3)
                (typep (third form) '(integer 3 #x3fffffff))
                (not (zerop (logand (third form) (1- (third form)))))

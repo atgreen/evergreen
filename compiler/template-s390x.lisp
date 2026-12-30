@@ -370,6 +370,7 @@
        :add (lambda (c rd ra rb) (assert (= rd ra)) (s390-rre c #xb908 rd rb)) ; AGR
        :sub (lambda (c rd ra rb) (assert (= rd ra)) (s390-rre c #xb909 rd rb)) ; SGR
        :and (lambda (c rd ra rb) (assert (= rd ra)) (s390-rre c #xb980 rd rb)) ; NGR
+       :xor (lambda (c rd ra rb) (assert (= rd ra)) (s390-rre c #xb982 rd rb)) ; XGR
        :or (lambda (c rd ra rb)
              (assert (/= rd rb))
              (unless (= rd ra) (s390-lgr c rd ra))
@@ -428,7 +429,44 @@
                   (s390-rre c #xb908 2 3)                         ; AGR
                   (s390-branch c 1 overflow)                      ; overflow
                   2)
-       :frame-to-sp (lambda (c frame) (s390-rxy c #xe371 +s390-sp+ (- frame) +s390-fp+)))) ; LAY
+       :frame-to-sp (lambda (c frame) (s390-rxy c #xe371 +s390-sp+ (- frame) +s390-fp+)) ; LAY
+       ;; The integer kernels: R2 = OBJ, R3 = ARG and R0 = AUX. R1 is scratch.
+       :asr (lambda (c rd rs n) (octets c #xeb (logior (ash rd 4) rs) 0 n 0 #x0a)) ; SRAG RD,RS,N
+       :clz (lambda (c) (s390-rre c #xb983 2 2))                  ; FLOGR R2,R2 (clobbers R3)
+       :popcount 's390-popcount
+       :mul (lambda (c) (s390-lgr c 2 3) (s390-rre c #xb90c 2 0)) ; LGR R2,R3 / MSGR R2,R0
+       :mul-high 's390-mul-high))
+
+(defun s390-mul-high (c signed)
+  ;; R2 = the high word of R3 * R0. MLGR multiplies unsigned into the
+  ;; pair R2:R3. A signed product with the nonnegative R0 subtracts R0
+  ;; when R3 is negative (Hacker's Delight 8-3).
+  (when signed
+    (octets c #xeb #x13 0 63 0 #x0a)                         ; SRAG R1,R3,63
+    (s390-rre c #xb980 1 0))                                 ; NGR R1,R0
+  (s390-rre c #xb986 2 0)                                    ; MLGR R2,R0
+  (when signed (s390-rre c #xb909 2 1)))                     ; SGR R2,R1
+
+(defun s390-popcount (c)
+  ;; R2 = the number of 1-bits in R2 (Hacker's Delight 5-1). POPCNT
+  ;; needs z196, and the port's baseline is z10. R1 and R0 are scratch.
+  (flet ((mask (value) (s390-load-constant c 0 value)))
+    (s390-shift c :right 1 2 1)
+    (mask #x5555555555555555)
+    (s390-rre c #xb980 1 0)                                  ; NGR R1,R0
+    (s390-rre c #xb909 2 1)                                  ; SGR R2,R1
+    (s390-shift c :right 1 2 2)
+    (mask #x3333333333333333)
+    (s390-rre c #xb980 1 0)                                  ; NGR R1,R0
+    (s390-rre c #xb980 2 0)                                  ; NGR R2,R0
+    (s390-rre c #xb908 2 1)                                  ; AGR R2,R1
+    (s390-shift c :right 1 2 4)
+    (s390-rre c #xb908 2 1)                                  ; AGR R2,R1
+    (mask #x0f0f0f0f0f0f0f0f)
+    (s390-rre c #xb980 2 0)                                  ; NGR R2,R0
+    (mask #x0101010101010101)
+    (s390-rre c #xb90c 2 0)                                  ; MSGR R2,R0
+    (s390-shift c :right 2 2 56)))
 
 ;; RISBG R1,R2,I3,I4|zero,I5: rotate R2 left I5 and insert bits I3..I4,
 ;; clearing the rest. It keeps every other register intact.
