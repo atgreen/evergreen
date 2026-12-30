@@ -6,7 +6,8 @@
   (and (symbolp x) (eq (symbol-package x) (find-package :evergreen.clojure.keywords))))
 
 (defun callable-p (x)
-  (or (functionp x) (consp x) (keyword-value-p x) (name-p x) (pvec-p x) (pmap-p x)))
+  (or (functionp x) (consp x) (keyword-value-p x) (name-p x) (pvec-p x)
+      (and (pmap-p x) (not (pmap-record x)))))
 
 (defun call-target (x)
   ;; Native functions stay on the ordinary Core call path. Resolve Vars
@@ -16,7 +17,7 @@
         ((or (keyword-value-p x) (name-p x))
          (lambda (collection &optional default) (lookup collection x default)))
         ((pvec-p x) (lambda (index) (vec-nth x index)))
-        ((pmap-p x)
+        ((and (pmap-p x) (not (pmap-record x)))
          (if (pmap-set-p x) (lambda (key) (lookup x key))
              (lambda (key &optional default) (lookup x key default))))
         (t (error "value is not callable"))))

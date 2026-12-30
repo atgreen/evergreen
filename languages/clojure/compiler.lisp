@@ -228,6 +228,7 @@
            (unless (= (length value) 2) (fail node "expected a namespace name"))
            (setf *namespace* (symbol-name (identifier (second value))))
            nil)
+          ((equal op "defrecord") (install-record node (cdr value)))
           ((equal op "defmacro") (install-macro node (cdr value)))
           ((equal op "do")
            (let ((last nil))

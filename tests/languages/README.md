@@ -359,6 +359,21 @@ destructuring in `let`, `loop` and function arguments. They cover `&`,
 trailing keyword argument map. A loop has one slot per argument pattern.
 Each iteration binds names from the new slot values.
 
+### Clojure records
+
+`(defrecord Point [x y])` defines a named type with constructors
+`(->Point 20 22)`, `(Point. 20 22)` and `(map->Point {:x 20 :y 22})`.
+[Record tests](clojure-records.py) check keyword lookup, equality,
+destructuring, metadata and persistent updates. Removing an extra key
+with `dissoc` preserves the type. Removing a declared field produces a
+plain map. Records satisfy `map?` and `record?` and are not callable.
+
+`class`, `type` and `instance?` use native type descriptors. Short names
+like `String`, `Long`, `Number` and `Object` refer to native categories.
+The native collection categories are `Map`, `Set`, `Vector`, `List` and
+`Seq`. No Java class loader or reflection is available. The `:type`
+metadata key can override the result of `type`.
+
 ### Clojure metadata
 
 `(with-meta [1 2] {:label :a})` attaches a map to a new vector sharing

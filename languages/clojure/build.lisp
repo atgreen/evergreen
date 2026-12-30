@@ -17,6 +17,7 @@
 (load "languages/clojure/transactions.lisp")
 (load "languages/clojure/exceptions.lisp")
 (load "languages/clojure/agents.lisp")
+(load "languages/clojure/records.lisp")
 (load "languages/clojure/application.lisp")
 (egcl-ext:save-lisp-and-die "target/release/egclj" :application t :executable t
                            :toplevel #'evergreen.clojure::start)

@@ -5,15 +5,20 @@
 ;; Branches consume five low bits at a time. A bucket holds all entries
 ;; with one complete hash. Sets use the same tree with key = value.
 (defstruct (bucket (:constructor bucket (hash entries))) hash entries)
-(defstruct (pmap (:constructor pmap (size root set-p &optional metadata)))
-  size root set-p metadata)
+(defstruct (pmap (:constructor pmap (size root set-p &optional metadata record)))
+  size root set-p metadata record)
 
-(defun each-entry (map fn)
+(defun each-tree-entry (map fn)
   (labels ((walk (node)
              (cond ((bucket-p node)
                     (dolist (entry (bucket-entries node)) (funcall fn (car entry) (cdr entry))))
                    (node (loop for child across node when child do (walk child))))))
     (walk (pmap-root map))))
+
+(defun each-entry (map fn)
+  (if (pmap-record map)
+      (record-entries map fn)
+      (each-tree-entry map fn)))
 
 (defun value-hash (x)
   (flet ((mix (h n) (logand #x3fffffff (+ (* 31 h) n))))
@@ -49,7 +54,8 @@
         ((name-p x) (and (name-p y) (eq (original-name x) (original-name y))))
         ((sequential-p x) (ordered-equal x y))
         ((pmap-p x)
-         (and (pmap-p y) (eq (pmap-set-p x) (pmap-set-p y)) (= (pmap-size x) (pmap-size y))
+         (and (pmap-p y) (eq (pmap-record x) (pmap-record y))
+              (eq (pmap-set-p x) (pmap-set-p y)) (= (pmap-size x) (pmap-size y))
               (progn
                 (each-entry x (lambda (k v)
                                 (let ((entry (entry-at y k (value-hash k))))
@@ -79,7 +85,8 @@
                     (setf (svref copy index) (insert-node (svref copy index) (+ 5 shift)))
                     copy)))))
       (let ((root (insert-node (pmap-root map) 0)))
-        (pmap (+ (pmap-size map) (if added 1 0)) root (pmap-set-p map) (pmap-metadata map))))))
+        (pmap (+ (pmap-size map) (if added 1 0)) root
+              (pmap-set-p map) (pmap-metadata map) (pmap-record map))))))
 
 (defun build-map (items reject-duplicate)
   (unless (evenp (length items)) (error "missing map value"))
@@ -118,3 +125,29 @@
         ((and (pmap-p collection) (pvec-p x) (= 2 (pvec-size x)))
          (map-put collection (vec-nth x 0) (vec-nth x 1)))
         (t (error "invalid conj operands"))))
+
+(defun without-key (map key)
+  ;; Copy only the search path. A missing key keeps its original root.
+  (unless map (return-from without-key nil))
+  (unless (and (pmap-p map) (not (pmap-set-p map))) (error "dissoc expects a map"))
+  (let ((hash (value-hash key)) (record (pmap-record map)))
+    (labels ((drop-key (node shift)
+               (cond ((null node) nil)
+                     ((bucket-p node)
+                      (let* ((entries (bucket-entries node))
+                             (old (and (= hash (bucket-hash node))
+                                       (assoc key entries :test #'value-equal))))
+                        (cond ((null old) node)
+                              ((cdr entries) (bucket hash (remove old entries)))
+                              (t nil))))
+                     (t
+                      (let* ((i (slot-index hash shift)) (child (svref node i))
+                             (next (drop-key child (+ 5 shift))))
+                        (if (eq next child) node
+                            (let ((copy (copy-seq node)))
+                              (setf (svref copy i) next)
+                              (when (some #'identity copy) copy))))))))
+      (let ((root (drop-key (pmap-root map) 0)))
+        (if (eq root (pmap-root map)) map
+            (pmap (1- (pmap-size map)) root nil (pmap-metadata map)
+                  (unless (and record (member key (native-class-keys record))) record)))))))

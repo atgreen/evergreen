@@ -49,7 +49,7 @@
         ((functionp x) (tagged-function x m))
         ((pvec-p x)
          (if (eq m (pvec-metadata x)) x (pvec (pvec-size x) (pvec-shift x) (pvec-root x) m)))
-        ((pmap-p x) (pmap (pmap-size x) (pmap-root x) (pmap-set-p x) m))
+        ((pmap-p x) (pmap (pmap-size x) (pmap-root x) (pmap-set-p x) m (pmap-record x)))
         ((eq x :empty) (if m (list-node nil nil 0 m) :empty))
         ((list-node-p x) (list-node (list-node-first x) (list-node-rest x) (list-size x) m))
         ((view-p x) (view (view-source x) (view-index x) m))
