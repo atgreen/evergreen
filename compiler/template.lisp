@@ -243,10 +243,12 @@ that are not NaN is invalid. The port's steps:
       (dolist (insn instructions)
         (destructuring-bind (op dst &optional src) insn
           (case op
-            ((:mov :test)
+            ((:mov :test :add :sub :or :cmp)
              (if (and (eq op :mov) (not (atom src)))
                  (memory #x8b (reg dst) src t)
-                 (encode (if (eq op :mov) #x89 #x85) (reg src) (reg dst) #xc0 t)))
+                 (encode (case op (:mov #x89) (:test #x85) (:add #x01)
+                                   (:sub #x29) (:or #x09) (:cmp #x39))
+                         (reg src) (reg dst) #xc0 t)))
             (:lea (memory #x8d (reg dst) src t))
             (:call
              (when src (error "Invalid x64 call ~S" insn))
@@ -256,6 +258,7 @@ that are not NaN is invalid. The port's steps:
             ((:jcc :jcc8)
              (unless src (error "Missing x64 label ~S" insn))
              (let ((cc (case dst (:equal #x84) (:not-equal #x85)
+                         (:overflow #x80) (:less #x8c) (:greater-equal #x8d)
                          (otherwise (error "Invalid x64 condition ~S" dst)))))
                (if (eq op :jcc8)
                    (progn (emit (- cc 16)) (flush) (push `(reference-short ,out ,src) forms))
@@ -4081,11 +4084,11 @@ false.")
                 (funcall shuffle :leaf id c #'load-home #'store-home
                          (list op operands bad-list bad-arity bad-number
                                (and inverted-tests (gethash id inverted-tests)))))))
-            ((:double-run :double-reduce :double-map :octet-sum)
+            ((:double-run :double-reduce :double-map :octet-sum :integer-reduce)
              (if shuffle
                  (funcall shuffle op id c #'load-home #'store-home operands)
                  (progn
-                   (assert (member op '(:double-map :double-reduce :octet-sum)))
+                   (assert (member op '(:double-map :double-reduce :octet-sum :integer-reduce)))
                    (funcall packed-loop-encoder c operands #'load-home #'store-home))))
             (:inline-keep (assert shuffle))
             (:inline-guard

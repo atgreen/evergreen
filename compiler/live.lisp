@@ -565,7 +565,7 @@
          ;; matching T1 body.
          (not (loop for form in (core-function-operations core)
                     thereis (member (second form)
-                                    '(:double-reduce :double-map :double-run :octet-sum)))))))
+                                    '(:double-reduce :double-map :double-run :octet-sum :integer-reduce)))))))
 
 (defun guard-entry-limits (machine)
   ;; A counted loop over an unchanged argument needs one tag test.

@@ -17,6 +17,13 @@
                         #x49 #x8b #x87 #xb0 0 0 0 #x41 #xff #xd3
                         #xff #x54 #x24 #x7f)
           for i from 0 do (assert (= byte (aref (body-code-bytes code) i)))))
+  (let ((code (make-body-code)) (slow (fresh-label)))
+    (x64 code (:or :rax :r11) (:cmp :rdx :rcx) (:sub :rcx :rdx) (:add :r11 :rcx)
+              (:jcc :overflow slow) (:jcc :less slow) (:jcc :greater-equal slow))
+    (assert (= (pc code) 30))
+    (loop for byte in '(#x4c #x09 #xd8 #x48 #x39 #xca #x48 #x29 #xd1 #x49 #x01 #xcb
+                        #x0f #x80 0 0 0 0 #x0f #x8c 0 0 0 0 #x0f #x8d 0 0 0 0)
+          for i from 0 do (assert (= byte (aref (body-code-bytes code) i)))))
   ;; Offset zero is bound. Grow the index with numeric labels and
   ;; preserve the identity of two symbols with the same spelling.
   (let* ((*gensym-counter* 42)

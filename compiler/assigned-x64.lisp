@@ -2612,6 +2612,69 @@ before that constant, which then reloads the literal itself.")
         (funcall store flag 0)
         (funcall store next 2)))))
 
+(defun emit-integer-reduction (c operands load store)
+  ;; Over k iterations, the increment is k*x or k*(2*i+(k-1)*stride)/2.
+  ;; A constant term has fixed sign and indices are nonnegative. Thus
+  ;; every partial sum lies between the two endpoints. Keep the original
+  ;; tagged index and sum intact until the final endpoint fits a fixnum.
+  (destructuring-bind ((op source shift &optional literal) (flag out-i out-sum) i limit sum &optional term)
+      operands
+    (let ((slow (gensym)) (save (gensym)))
+      (funcall load 2 i)
+      (funcall load 6 sum)
+      (funcall load 1 limit)
+      (when term (funcall load 11 term))
+      (egcl.abi::x64 c (:mov :rax :rdx) (:or :rax :rcx) (:or :rax :rsi))
+      (when term (egcl.abi::x64 c (:or :rax :r11)))
+      (egcl.abi::octets c #xa8 1) ; TEST AL,1
+      (egcl.abi::x64 c (:jcc :not-equal slow)
+                       (:test :rdx :rdx) (:jcc :less slow)
+                       (:cmp :rdx :rcx) (:jcc :greater-equal slow)
+                       (:sub :rcx :rdx))
+      ;; Only complete strides count. Leave any final partial stride
+      ;; to Lisp so the last index increment can promote to a bignum.
+      (if (= shift 1)
+          (egcl.abi::octets c #x48 #xd1 #xe9)
+          (progn
+            (egcl.abi::octets c #x48 #xc1 #xe9 shift)
+            (egcl.abi::x64 c (:jcc :equal slow))))
+      (egcl.abi::octets c #xb8)
+      (egcl.abi::little c egcl.abi::+reduction-chunk+ 4)
+      (egcl.abi::x64 c (:cmp :rcx :rax))
+      (egcl.abi::octets c #x48 #x0f #x47 #xc8) ; CMOVA RCX,RAX
+      (if (eq source :index)
+          (progn
+            ;; 2*i + (k-1)*stride <= i + limit <= 2*most-positive-fixnum.
+            (egcl.abi::x64 c (:mov :r11 :rcx))
+            (x64-arithmetic-immediate c :sub 11 1)
+            (when (> shift 1) (egcl.abi::octets c #x49 #xc1 #xe3 (1- shift)))
+            (egcl.abi::x64 c (:add :r11 :rdx)))
+          (progn
+            (when (eq source :literal) (x64-load-fixnum c 11 literal))
+            (egcl.abi::octets c #x49 #xd1 #xfb))) ; SAR R11,1
+      (egcl.abi::octets c #x4c #x0f #xaf #xd9) ; IMUL R11,RCX
+      (egcl.abi::x64 c (:jcc :overflow slow))
+      (when (eq source :index) (egcl.abi::octets c #x49 #xd1 #xeb))
+      (egcl.abi::x64 c (:mov :rax :rsi))
+      (egcl.abi::octets c #x48 #xd1 #xf8) ; SAR RAX,1
+      (ecase op
+        (:add (egcl.abi::x64 c (:add :rax :r11)))
+        (:sub (egcl.abi::x64 c (:sub :rax :r11))))
+      (egcl.abi::x64 c (:jcc :overflow slow) (:add :rax :rax) (:jcc :overflow slow)
+                       (:mov :rsi :rax))
+      (if (= shift 1)
+          (egcl.abi::x64 c (:add :rcx :rcx))
+          (egcl.abi::octets c #x48 #xc1 #xe1 shift))
+      (egcl.abi::x64 c (:add :rdx :rcx))
+      (egcl.abi::octets c #x31 #xc0 #xe9)
+      (egcl.abi::reference c 0 save)
+      (egcl.abi::mark-label c slow)
+      (egcl.abi::octets c #x49 #x8b #x47 egcl.abi::+exec-nil+)
+      (egcl.abi::mark-label c save)
+      (funcall store flag 0)
+      (funcall store out-i 2)
+      (funcall store out-sum 6))))
+
 (defun emit-octet-sum (c operands load store)
   ;; SSE2 is part of the x86-64 baseline. No interior pointer or SIMD
   ;; value survives the chunk. Even a failed guard returns tagged homes.
@@ -2639,11 +2702,11 @@ before that constant, which then reloads the literal itself.")
         ;; Every prefix fits if the tagged sum can grow by 256 * 255.
         (x64-rr c #x89 11 6)
         (emit #x49 #x81 #xc3)
-        (egcl.abi::little c (* 2 egcl.abi::+octet-sum-chunk+ 255) 4)
+        (egcl.abi::little c (* 2 egcl.abi::+reduction-chunk+ 255) 4)
         (reject #x80)
         ;; RCX = tagged min(limit - i, 256), rounded down to 16 bytes.
         (emit #x48 #x29 #xd1 #x41 #xbb)
-        (egcl.abi::little c (* 2 egcl.abi::+octet-sum-chunk+) 4)
+        (egcl.abi::little c (* 2 egcl.abi::+reduction-chunk+) 4)
         (emit #x4c #x39 #xd9 #x49 #x0f #x47 #xcb #x48 #x83 #xe1 #xe0)
         (reject #x84)
         ;; RDI and RCX bound the byte range. RDX holds the next index.
@@ -3863,6 +3926,7 @@ before that constant, which then reloads the literal itself.")
                                               always (equal loc (list :slot home))))))
                       (if (eq phase :tail-results) t (setf register-call id)))))
                  (:double-map (emit-double-map c detail load store))
+                 (:integer-reduce (emit-integer-reduction c detail load store))
                  (:octet-sum (emit-octet-sum c detail load store))
                  (:double-reduce (emit-double-reduction c detail load store))
                  (:double-run (x64-double-run c detail load store))

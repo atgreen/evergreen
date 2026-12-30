@@ -345,6 +345,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
             check_helper_reduction(call)
             check_affine_loop(call, work)
             check_masked_aref(call, work)
+            check_integer_reduction(call, work)
             check_octet_sum(call, work)
             check_double_map(call, work)
             check_product_reductions(call, work)
@@ -787,8 +788,19 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     path = hot_iteration(decode(count, work), short_backedge=True)
     assert [op.split()[0] for op in path] == ["cmpb", "jne", "cmp", "jl", "add"], path
     [summed] = installed(dump, "COMMON-LISP-USER::WALK-SUM")
-    ops = [op.split()[0] for op in hot_iteration(decode(summed, work), short_backedge=True)]
-    assert ops[:4] == ["cmpb", "jne", "cmp", "jl"], ops
+    rows = decode(summed, work)
+    # The chunk must poll on each backedge. A miss still enters the
+    # scalar loop with a short, checked register-to-register update.
+    chunk, scalar = [i for i, (_, op) in enumerate(rows)
+                     if op.startswith("cmpb") and "0x157(%r15)" in op]
+    fast = rows[chunk:scalar]
+    assert any("imul" in op and "%rcx,%r11" in op for _, op in fast)
+    assert any(op.startswith("jmp ") and int(op.split()[1], 16) == rows[chunk][0]
+               for _, op in fast)
+    assert any(op.startswith("je ") and int(op.split()[1], 16) == rows[scalar][0]
+               for _, op in fast)
+    ops = [op.split()[0] for op in hot_iteration(rows[chunk+1:], short_backedge=True)]
+    assert ops[:2] == ["cmpb", "jne"] and ops[ops.index("jl")-1] == "cmp", ops
     assert ops.count("add") == 2 and "jo" in ops and "jmp" not in ops, ops
     for fn, tagged in (("SUM-VECTOR", False), ("SUM-MIXED", False), ("SUM-ONCE", False), ("FETCH-VECTOR", True), ("NEGATIVE-VECTOR", False),
                        ("SUM-OTHER", False), ("SUM-REBOUND", False)):
@@ -2597,6 +2609,76 @@ def check_masked_aref(call, work):
         assert call(f"(handler-case ({name} 3 #(7 9) 0) (error () :bounds))") == ":BOUNDS"
         assert call(f"({name} 33 (make-array 32 :element-type '(unsigned-byte 8) "
                     ":initial-element 3) 0)") == "99"
+
+
+def check_integer_reduction(call, work):
+    def kernel(fn, tier):
+        body = list(installed((work / "profile.dump").read_bytes(),
+                              "COMMON-LISP-USER::" + fn.upper(), tier))[-1]
+        rows = decode(body, work)
+        return any(op.startswith("imul") and "%rcx,%r11" in op
+                   and rows[i+1][1].startswith("jo ") for i, (_, op) in enumerate(rows))
+
+    for fn, args, form, extra, result in (
+            ("index-sum", "n s", "(dotimes (i n s) (incf s i))", " 7", lambda n: 7+n*(n-1)//2),
+            ("index-let", "n s", "(dotimes (i n s) (let ((k i)) (setq s (+ k s))))",
+             " 7", lambda n: 7+n*(n-1)//2),
+            ("index-diff", "n s", "(dotimes (i n s) (decf s i))", " 7", lambda n: 7-n*(n-1)//2),
+            ("range-sum", "n lo s", "(do ((i lo (1+ i))) ((>= i n) s) (incf s i))",
+             " 8 5", lambda n: 5 + max(0, n*(n-1)//2-28)),
+            ("stride-sum", "n lo s", "(do ((i lo (+ i 2))) ((>= i n) s) (incf s i))",
+             " 8 5", lambda n: 5 + sum(range(8, n, 2))),
+            ("stride-diff", "n lo s", "(do ((i lo (+ 4 i))) ((>= i n) s) (decf s i))",
+             " 8 5", lambda n: 5 - sum(range(8, n, 4))),
+            ("invariant-sum", "n x", "(let ((s 0)) (dotimes (i n s) (incf s x)))",
+             " -19", lambda n: -19*n),
+            ("literal-diff", "n", "(let ((s 0)) (dotimes (i n s) (decf s 11)))",
+             "", lambda n: -11*n)):
+        call(f"(defun {fn} ({args}) {form})")
+        for tier in ("T1", "T2"):
+            if tier == "T2":
+                deadline = time.monotonic() + 30
+                while call(f"(egcl-ext:function-tier '{fn})") != "2":
+                    assert time.monotonic() < deadline, fn
+                    assert call(f"(dotimes (i 60) ({fn} 513{extra}))") == "NIL"
+                    time.sleep(.02)
+            for n in (-2, 0, 1, 255, 256, 257, 513):
+                assert call(f"({fn} {n}{extra})") == str(result(max(n, 0))), (fn, tier, n)
+            assert kernel(fn, tier), (fn, tier)
+            if fn == "index-sum":
+                assert call("(index-sum 513 most-positive-fixnum)") == str(2**62-1+131328)
+                assert call("(index-sum 513 0.5d0)") == "131328.5d0"
+                assert call("(index-sum 0 :keep)") == ":KEEP"
+                assert call("(handler-case (index-sum 513 :bad) "
+                            "(type-error (c) (type-error-datum c)))") == ":BAD"
+            if fn == "index-diff":
+                assert call("(index-diff 513 most-negative-fixnum)") == str(-2**62-131328)
+            if fn == "range-sum":
+                assert call("(range-sum 4 -9 3)") == "-36"
+                for k in (1, 2, 3):
+                    hi = 2**62-1
+                    assert call(f"(range-sum {hi} {hi-k} 0)") == str(sum(range(hi-k, hi)))
+            if fn == "stride-sum":
+                assert call("(stride-sum 4 -9 3)") == "-18"
+                hi = 2**62-1
+                assert call(f"(stride-sum {hi} {hi-3} 0)") == str(2*hi-4)
+            if fn == "invariant-sum":
+                assert call("(invariant-sum 513 most-negative-fixnum)") == str(-2**62*513)
+                assert call("(invariant-sum 513 1/3)") == "171"
+
+    # Reversing subtraction, discarding a write or skipping a failing
+    # assertion would change observable behavior.
+    call("(defun reverse-diff (n s) (dotimes (i n s) (setq s (- i s))))")
+    assert call("(reverse-diff 4 7)") == "9"
+    call("(defparameter *seen-indices* 0)")
+    call("(defun effect-sum (n s) (dotimes (i n s) (incf *seen-indices*) (incf s i)))")
+    assert call("(list (effect-sum 513 7) *seen-indices*)") == "(131335 513)"
+    call("(defun narrow-sum (n) (let ((s 0)) (declare (type (unsigned-byte 8) s)) "
+         "(dotimes (i n s) (incf s i))))")
+    assert call("(handler-case (narrow-sum 513) "
+                "(type-error (c) (type-error-datum c)))") == "276"
+    for fn in ("reverse-diff", "effect-sum", "narrow-sum"):
+        assert not kernel(fn, "T1"), fn
 
 
 def check_octet_sum(call, work):

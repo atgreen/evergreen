@@ -13,36 +13,7 @@
   (and (>= samples minimum) (>= (* 100 hits) (* 95 samples))))
 
 #+egcl
-(defun addition-partner (sum addition)
-  ;; Follow data flow through copies, without changing evaluation order.
-  (when (and (instruction-p addition) (eq :add (instruction-op addition)))
-    (let* ((args (instruction-inputs addition))
-           (left (copy-source (first args))) (right (copy-source (second args))))
-      (cond ((eq left sum) right)
-            ((eq right sum) left)))))
-
-#+egcl
-(defun byte-accumulator (region induction read)
-  ;; The value on the backedge must be the sum of this exact load and
-  ;; the previous iteration's accumulator. No other tagged phi may vary.
-  (let* ((head (natural-loop-header region))
-         (counter (induction-counter induction))
-         (item (first (instruction-results read)))
-         (sum nil) (update nil))
-    (loop for name in (bb-parameters head)
-          for next in (arc-arguments (induction-latch induction))
-          when (and (eq :tagged (ssa-name-kind name))
-                    (not (eq name counter)) (not (eq name next))) do
-            (let ((op (ssa-name-origin (copy-source next))))
-              (unless (and (not sum) (eq :phi (ssa-name-origin name))
-                           (eq item (addition-partner name op)))
-                (return-from byte-accumulator nil))
-              (setf sum name update op)))
-    (values sum update)))
-
-
-#+egcl
-(defun octet-chunk-guard (ops rest check update)
+(defun reduction-chunk-guard (ops rest check update read)
   ;; T means the encoder's fixnum overflow guard suffices. A narrower
   ;; assertion needs room for the largest possible chunk. Since bytes
   ;; are nonnegative this proves every intermediate result fits too.
@@ -58,73 +29,110 @@
                    (= 1 (count :symbol rest :key #'instruction-op))
                    (= 1 (count :branch-nil rest :key #'instruction-op)))
           (cond ((and (eql low +fix-low+) (eql high +fix-high+)) t)
-                ((and (integerp low) (integerp high) (<= +fix-low+ low high +fix-high+)
-                      (<= (* 255 egcl.abi::+octet-sum-chunk+) (- high low)))
-                 (list (fourth (first start)) low (- high (* 255 egcl.abi::+octet-sum-chunk+)))))))))
+                ((and read (integerp low) (integerp high) (<= +fix-low+ low high +fix-high+)
+                      (<= (* 255 egcl.abi::+reduction-chunk+) (- high low)))
+                 (list (fourth (first start)) low (- high (* 255 egcl.abi::+reduction-chunk+)))))))))
 
 #+egcl
-(defun octet-loop-guard (ops insts induction read update)
+(defun reduction-loop-guard (ops insts induction read update)
   (let* ((test (induction-test induction))
          (rest (member test insts))
          (check (find :fixnum-test rest :key #'instruction-op)))
     (and (eq :poll (instruction-op (second insts)))
          (loop for inst in (cddr insts) until (eq inst test)
                always (eq :copy (instruction-op inst)))
-         (member read rest)
+         (member update rest)
+         (member (induction-update induction) rest)
+         (or (null read) (member read rest))
          (loop for inst in (rest rest)
                always (or (eq inst read) (eq inst update)
                           (eq inst (induction-update induction))
                           (member (instruction-op inst) '(:label :jump :copy :constant))
                           (and check (or (eq inst check)
                                          (member (instruction-op inst) '(:symbol :branch-nil))))))
-         (octet-chunk-guard ops rest check update))))
+         (reduction-chunk-guard ops rest check update read))))
 
 #+egcl
-(defun octet-loop-plan (ops region)
+(defun reduction-seed (head iv sum)
+  (let ((entry (find-if-not (lambda (edge) (eq edge (induction-latch iv)))
+                            (bb-incoming head))))
+    (nth (position sum (bb-parameters head)) (arc-arguments entry))))
+
+#+egcl
+(defun reduction-representation (head iv sum update input)
+  ;; NIL retains the original tagged arithmetic and error order.
+  (let ((origin (ssa-name-origin input)) (stride (induction-stride iv))
+        (counter (induction-counter iv)) (incoming (bb-parameters head)))
+    (cond
+      ((and (instruction-p origin) (eq :aref (instruction-op origin)))
+       (let* ((args (instruction-inputs origin)) (array (first args)))
+         (when (and (= stride 1) (eq :add (instruction-op update))
+                    (eq (copy-source (second args)) counter)
+                    (member array incoming)
+                    (not (member array (list counter sum (induction-bound iv)))))
+           (values :octet-sum (ssa-name-variable array) origin))))
+      ((and (eq egcl.abi::*machine-target* :x64)
+            (plusp stride) (zerop (logand stride (1- stride))))
+       ;; The encoder divides a tagged distance by 2*stride with one shift.
+       (let ((op (instruction-op update)) (shift (integer-length stride))
+             (literal (literal-step input)))
+         (cond ((eq input counter) (values :integer-reduce (list op :index shift)))
+               (literal (values :integer-reduce (list op :literal shift literal)))
+               ;; Unknown arguments may also be a double accumulator. Keep
+               ;; live transfer and floating specialization available.
+               ((and (member input incoming) (literal-step (reduction-seed head iv sum)))
+                (values :integer-reduce (list op :invariant shift) nil (ssa-name-variable input)))))))))
+
+#+egcl
+(defun reduction-plan (ops region)
   (let* ((head (natural-loop-header region))
-         (insts (loop for b in (natural-loop-blocks region)
-                      append (bb-instructions b)))
-         (label (first insts))
-         (read (find :aref insts :key #'instruction-op))
-         (iv (and read (counted-induction region :guarded-real-test t))))
-    (when (and iv (= 1 (induction-stride iv)) (eq :label (instruction-op label)))
-      (multiple-value-bind (sum update) (byte-accumulator region iv read)
-        (let* ((counter (induction-counter iv))
-               (bound (induction-bound iv))
-               (array (first (instruction-inputs read)))
-               (index (second (instruction-inputs read)))
-               (flag (first (instruction-writes read)))
-               (incoming (bb-parameters head)))
-          (when (and sum (eq (copy-source index) counter)
-                     (member array incoming) (member bound incoming)
-                     (not (mask-member-p flag (bb-live-in head)))
-                     (not (member array (list counter sum bound))))
-            (let ((guard (octet-loop-guard ops insts iv read update)))
-              (when guard
-                (values label flag (ssa-name-variable array) (ssa-name-variable counter)
-                        (ssa-name-variable bound) (ssa-name-variable sum) guard)))))))))
+         (iv (counted-induction region :guarded-real-test t)))
+    (unless (and iv (member (induction-bound iv) (bb-parameters head)))
+      (return-from reduction-plan nil))
+    (multiple-value-bind (sum update input) (loop-reduction region iv)
+      (unless sum (return-from reduction-plan nil))
+      (multiple-value-bind (kind detail read term)
+          (reduction-representation head iv sum update input)
+        (unless kind (return-from reduction-plan nil))
+        (let* ((insts (loop for b in (natural-loop-blocks region) append (bb-instructions b)))
+               (label (first insts))
+               (flag (first (instruction-writes (or read update))))
+               (guard (and (eq :label (instruction-op label))
+                           (not (mask-member-p flag (bb-live-in head)))
+                           (reduction-loop-guard ops insts iv read update))))
+          (when guard
+            (let* ((i (ssa-name-variable (induction-counter iv)))
+                   (limit (ssa-name-variable (induction-bound iv)))
+                   (s (ssa-name-variable sum))
+                   (outputs (list flag i s))
+                   (kernel (if read
+                               (list kind outputs detail i limit s)
+                               (list* kind detail outputs i limit s (when term (list term))))))
+              (values label flag i limit s guard kernel))))))))
 
 #+egcl
-(defun octet-sum-candidate-p (ops)
-  ;; A load feeding an addition can be separated by temporary copies.
-  ;; Exclude unrelated AREFs (e.g. fetching the loop bound) before
-  ;; constructing a second graph while compiling compiler helpers.
+(defun reduction-candidate-p (ops)
+  ;; Avoid constructing a graph for unrelated compiler helpers. There
+  ;; must be an update besides the increment of the loop counter.
   (and (find :jump ops :key #'second)
        (or (find :exit-ge ops :key #'second) (find :branch-real-ge ops :key #'second))
-       (loop for (row . tail) on ops
-             thereis (and (eq :aref (second row))
-                          (eq :add (second (find-if-not (lambda (op) (eq :copy (second op)))
-                                                       tail)))))))
+       (or (and (eq egcl.abi::*machine-target* :x64)
+                (not (find :aref ops :key #'second))
+                (>= (count-if (lambda (row) (member (second row) '(:add :sub))) ops) 2))
+           (loop for (row . tail) on ops
+                 thereis (and (eq :aref (second row))
+                              (eq :add (second (find-if-not (lambda (op) (eq :copy (second op)))
+                                                           tail))))))))
 
 #+egcl
-(defun lower-octet-sum (core)
+(defun lower-loop-reduction (core)
   (let ((ops (core-function-operations core)))
     ;; T1 also calls this pass. Avoid building a graph for unrelated
     ;; helpers, and preserve the original if T2 cannot model a primitive.
-    (when (octet-sum-candidate-p ops)
+    (when (reduction-candidate-p ops)
       (handler-case
           (dolist (region (nth-value 1 (build-loop-ssa core 1 1)))
-            (multiple-value-bind (label flag a i limit sum guard) (octet-loop-plan ops region)
+            (multiple-value-bind (label flag i limit sum guard kernel) (reduction-plan ops region)
               (when label
                 (let* ((id (loop for op in ops maximize (first op)))
                        (tail (member (instruction-id label) ops :key #'first))
@@ -144,7 +152,7 @@
                                       (list (new :symbol flag truth)
                                             (new :fixnum-test flag sum flag low high)
                                             (new :branch-nil flag scalar))))
-                                  (list (new :octet-sum (list flag i sum) a i limit sum)
+                                  (list (apply #'new kernel)
                                         (new :branch-nil flag scalar)
                                         (new :branch-eq i limit scalar)
                                         (new :jump chunk))

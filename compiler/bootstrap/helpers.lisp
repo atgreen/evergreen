@@ -619,12 +619,15 @@
                                                         (funcall 'lower-double-reduction core)))
                                         (summed (and (member egcl.abi::*machine-target* '(:x64 :aarch64))
                                                      (not mapped) (not reduction)
-                                                     (find :aref ops :key #'second)
-                                                     (fboundp 'lower-octet-sum)
-                                                     (funcall 'lower-octet-sum core))))
+                                                     (fboundp 'lower-loop-reduction)
+                                                     (funcall 'lower-loop-reduction core))))
                                    (cond (mapped (emit-core-t1 mapped 1 1 nil 'emit-double-map))
                                          (reduction (emit-core-t1 reduction 1 1 nil 'emit-double-reduction))
-                                         (summed (emit-core-t1 summed 1 1 nil 'emit-octet-sum))
+                                         (summed
+                                          (emit-core-t1 summed 1 1 nil
+                                                        (if (find :integer-reduce (core-function-operations summed)
+                                                                  :key #'second)
+                                                            'emit-integer-reduction 'emit-octet-sum)))
                                          ;; Only the original Core has the same
                                          ;; homes as the worker's loop imports.
                                          (t (let ((*helper-osr* (and name (or collect-body *sample-helper-operands*))))

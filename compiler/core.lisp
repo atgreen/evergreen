@@ -6,9 +6,9 @@
 ;;; destination explicitly discards the primary in the call encoding.
 (in-package #:egcl.abi)
 
-;; One :OCTET-SUM commits at most this many bytes between polls.
+;; A reduction commits at most this many iterations between polls.
 ;; The selector and both native encoders must agree on this bound.
-(defconstant +octet-sum-chunk+ 256)
+(defconstant +reduction-chunk+ 256)
 
 (defstruct core-contract
   roles (effect :pure) (result :none) (control :next)
@@ -89,7 +89,7 @@
       (define '(:branch-nil) '(:src :imm) :pure :none :control :nil :reuse :stable)
       (define '(:poll) nil :poll :none :safepoint :poll :reuse :shape)
       (define '(:octet-sum) '(:out-list :inputs) :runtime :homes :support :canonical)
-      (define '(:double-run :double-reduce :double-map) '(:imm :out-list :inputs) :runtime :homes :support :canonical)
+      (define '(:double-run :double-reduce :double-map :integer-reduce) '(:imm :out-list :inputs) :runtime :homes :support :canonical)
       (define '(:inline-keep) '(:inputs) :pure :none :support :canonical)
       (define '(:inline-publish) '(:inputs) :packet :packet :packet :peek :support :canonical)
       (define '(:inline-guard) '(:u32 :inputs) :checked :none :support :canonical)

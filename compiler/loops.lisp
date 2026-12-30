@@ -96,17 +96,38 @@
     (when (and (instruction-p origin) (eq :constant (instruction-op origin)))
       (instruction-immediate origin))))
 
+(defun recurrence-input (name update)
+  ;; Match the value fed back to NAME. Only addition may take the
+  ;; accumulator on either side. Never reorder the input instructions.
+  (when (and (instruction-p update) (member (instruction-op update) '(:add :sub)))
+    (let* ((inputs (instruction-inputs update))
+           (left (copy-source (first inputs)))
+           (right (copy-source (second inputs))))
+      (cond ((eq name left) right)
+            ((and (eq name right) (eq :add (instruction-op update))) left)))))
+
 (defun latch-stride (counter value)
-  (let ((step (ssa-name-origin (copy-source value))))
-    (when (and (instruction-p step) (member (instruction-op step) '(:add :sub)))
-      (let* ((args (instruction-inputs step))
-             (left (copy-source (first args))) (right (copy-source (second args)))
-             (amount (cond ((eq left counter) (literal-step right))
-                           ((and (eq right counter) (eq :add (instruction-op step)))
-                            (literal-step left)))))
-        (when (and amount (not (zerop amount))
-                   (not (and (eq :sub (instruction-op step)) (= amount +fix-low+))))
-          (values (if (eq :add (instruction-op step)) amount (- amount)) step))))))
+  (let* ((step (ssa-name-origin (copy-source value)))
+         (input (recurrence-input counter step))
+         (amount (and input (literal-step input))))
+    (when (and amount (not (zerop amount))
+               (not (and (eq :sub (instruction-op step)) (= amount +fix-low+))))
+      (values (if (eq :add (instruction-op step)) amount (- amount)) step))))
+
+(defun loop-reduction (region induction)
+  "Return the single accumulator, its update and the other input.
+No representation or safety facts follow from the recurrence alone."
+  (let ((head (natural-loop-header region)) sum update input)
+    (loop for name in (bb-parameters head)
+          for next in (arc-arguments (induction-latch induction))
+          when (and (eq :tagged (ssa-name-kind name))
+                    (not (eq name (induction-counter induction))) (not (eq name next))) do
+            (when (or sum (not (eq :phi (ssa-name-origin name))))
+              (return-from loop-reduction nil))
+            (setf sum name update (ssa-name-origin (copy-source next))
+                  input (recurrence-input name update)))
+    (when (and input (not (eq input sum)))
+      (values sum update input))))
 
 (defun counted-induction (region &key guarded-real-test)
   "Recognize a header phi compared against an invariant SSA name.
