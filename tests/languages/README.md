@@ -5,6 +5,33 @@ check. It builds the existing Rust example offline and compares eighteen
 native results. The fixture uses fresh objects for distinct identities.
 Run `make test-egscm` for the Scheme reader and isolated application tests.
 
+## One input, three word counters
+
+Run `make test-language-words` to build the three binaries and run
+[the comparison](words.py). To see the counts yourself, run
+
+```sh
+target/release/egcl --no-init --load examples/words/count.lisp < examples/words/input.txt
+target/release/egscm examples/words/count.scm < examples/words/input.txt
+target/release/egclj examples/words/count.clj < examples/words/input.txt
+```
+
+[Common Lisp](../../examples/words/count.lisp) uses a hash table,
+[Scheme](../../examples/words/count.scm) keeps a sorted association
+list and [Clojure](../../examples/words/count.clj) groups characters
+and calls `frequencies`. All three read UTF-8 from standard input and
+split on spaces, tabs, carriage returns and newlines. Case and Unicode
+spellings are preserved. The [sample](../../examples/words/input.txt)
+produces ten rows sorted by code point, from `Aa 2` to `雪 2`.
+
+The test copies each executable and its source program to a temporary
+directory with an empty home and PATH. Python's `Counter` computes the
+expected output independently. The comparison checks every byte,
+including the last newline, for the sample, empty input, separators
+alone and a final word without a newline. EGCL uses its default mode.
+EGSCM and EGCLJ run in all three modes. Set `CLOJURE_REFERENCE` as
+[described below](#native-clojure) to check JVM Clojure too.
+
 ## EGCL reference measurements
 
 The first build used `make` at `21d88cd4022b4e54e7729e40fbd7218b80d849c2`

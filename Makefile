@@ -29,7 +29,10 @@ endif
 
 build: $(EGCL) $(EGCLCTL) ## Build egcl with ASDF and UIOP, plus egclctl on Linux and macOS
 
-.PHONY: test-language-recovery
+.PHONY: test-language-recovery test-language-words
+test-language-words: $(EGCL) egscm egclj ## Compare three standalone UTF-8 word counters with Python
+	python3 tests/languages/words.py
+
 test-language-recovery: egscm egclj ## Check automatic T1 to T2 promotion and fallback in all three Lisps
 	python3 tests/languages/recovery.py
 
