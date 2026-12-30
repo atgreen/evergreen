@@ -50,6 +50,14 @@ with tempfile.TemporaryDirectory() as tmp:
             '("test.scm" "one two" "" "--tier" "λ")', '(#f "" "λ=a=b")',
             "#t#f#t", "#t", "ABCD"]), p
         assert not scratch.exists()
+        p = run("-", "--tier", "", "雪", source='(write (command-line))\n(+ 1 2)\n')
+        assert (p.returncode, p.stdout, p.stderr) == (0, '("-" "--tier" "" "雪")', ""), p
+        p = run("-", source="(unknown-procedure)\n")
+        assert p.returncode == 1 and "<stdin>:1:" in p.stderr, p
+        for args in [("--bad",), ("--tier",), ("--tier", "other")]:
+            p = run(*args)
+            assert (p.returncode, p.stdout) == (2, ""), p
+            assert "Usage: egscm" in p.stderr and args[0] in p.stderr and "egcl:" not in p.stderr, p
         p = run(source="""(dynamic-wind (lambda () (display "A"))
                             (lambda () (emergency-exit #f))
                             (lambda () (display "B")))""")

@@ -200,6 +200,11 @@ copies the executable to a temporary directory and supplies a controlled
 environment. In a script, `(command-line)` starts with the script name and
 includes all following arguments. For example, running `egscm -- test.scm "a b"`
 returns `("test.scm" "a b")`. The REPL uses the executable name.
+Use `egscm -` to run a script from standard input without printing
+expression results. Its first argument is `"-"`. Use `--` before a
+filename starting with a dash. Invalid options exit with status 2.
+Unhandled script errors exit with status 1.
+
 On Linux, environment enumeration uses the initial process environment
 in `/proc/self/environ`. Jiffies are monotonic microseconds. The
 [Scheme time API](https://standards.scheme.org/corrected-r7rs/r7rs-Z-H-8.html)

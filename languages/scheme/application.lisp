@@ -283,6 +283,10 @@
               (format *error-output* "~A~%" text))
             (unless repl (egcl-ext:exit :code 1))))))))
 
+(defun option-error (arg)
+  (format *error-output* "egscm: invalid option ~A~%Usage: egscm [--noinform] [--no-color] [--tier t1|t2|auto] [--] [FILE|- [ARG...]]~%" arg)
+  (egcl-ext:exit :code 2))
+
 (defun start (&optional step)
   (egcl.xc::enter-compiler-step)
   ;; Hand the freshly restored image back to the runtime once so that
@@ -307,8 +311,10 @@
       (cond ((equal arg "--noinform") (setf noinform t))
             ((equal arg "--no-color"))
             ((equal arg "--tier")
-             (setf evergreen.core:*tier* (evergreen.core:parse-tier (pop args))))
+             (handler-case (setf evergreen.core:*tier* (evergreen.core:parse-tier (pop args)))
+               (error () (option-error arg))))
             ((equal arg "--") (setf file (pop args)) (return))
+            ((and (> (length arg) 1) (char= (char arg 0) #\-)) (option-error arg))
             (t (setf file arg) (return))))
     (setf *command-line* (cons (or file (car raw)) args))
     (when file
@@ -316,7 +322,9 @@
         (when slash (setf *library-root* (subseq file 0 (1+ slash))))))
     (if file
         (handler-case
-            (with-open-file (stream file) (run-source stream file nil))
+            (if (equal file "-")
+                (run-source *standard-input* "<stdin>" nil)
+                (with-open-file (stream file) (run-source stream file nil)))
           (error (condition)
             (format *error-output* "~A: ~A~%" file condition)
             (egcl-ext:exit :code 1)))
