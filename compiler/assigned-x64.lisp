@@ -3732,6 +3732,8 @@ before that constant, which then reloads the literal itself.")
                                              (core-function-operations core))
                               (core-function-operations core))))
                 ;; The emitter requires a terminating final operation.
+                ;; Not CORE-LEAVES-BODY-P: a kept prefix ending in a nonlocal
+                ;; transfer (THROW, RETURN-FROM, GO) reverts to the full body.
                 (unless (member (second (car (last kept)))
                                 '(:return :return-saved :forward-call :numeric-failure))
                   (setf kept (core-function-operations core)))

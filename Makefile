@@ -99,9 +99,10 @@ test-ports: $(EGCL) ## Check interfaces ports rely on: EGCL-POSIX, MACROEXPAND-A
 
 test-all: test test-selfhost test-preview test-asdf test-ffi test-sockets test-threads test-ports ## Every suite above
 
-lint: ## Run Clippy and check the generated library helper table
+lint: ## Run Clippy, check the generated library helper table and Core operation lists
 	cargo clippy --release --locked --offline
 	sbcl --script compiler/bootstrap/library-helpers.lisp --check
+	python3 tests/contracts.py
 
 packages: release ## Build the x86-64 .deb and source RPM (see packaging/linux)
 	packaging/linux/build.sh

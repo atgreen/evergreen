@@ -4672,7 +4672,7 @@ false.")
       ;; by a frameless prefix ends the body with a jump. No path may
       ;; fall through into the slow paths below.
       (let ((end (car (last operations))))
-        (assert (or (member (second end) '(:return :return-saved :forward-call :numeric-failure))
+        (assert (or (core-leaves-body-p (second end))
                     (eql (first end) *terminal-jump-site*)
                     (and shuffle (eq (second end) :jump)))))
       ;; Keep call maps and AfterPoll records in physical PC order.
