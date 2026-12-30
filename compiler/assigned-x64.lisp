@@ -2639,11 +2639,12 @@ before that constant, which then reloads the literal itself.")
         ;; Every prefix fits if the tagged sum can grow by 256 * 255.
         (x64-rr c #x89 11 6)
         (emit #x49 #x81 #xc3)
-        (egcl.abi::little c (* 2 256 255) 4)
+        (egcl.abi::little c (* 2 egcl.abi::+octet-sum-chunk+ 255) 4)
         (reject #x80)
         ;; RCX = tagged min(limit - i, 256), rounded down to 16 bytes.
-        (emit #x48 #x29 #xd1 #x41 #xbb 0 2 0 0 #x4c #x39 #xd9
-              #x49 #x0f #x47 #xcb #x48 #x83 #xe1 #xe0)
+        (emit #x48 #x29 #xd1 #x41 #xbb)
+        (egcl.abi::little c (* 2 egcl.abi::+octet-sum-chunk+) 4)
+        (emit #x4c #x39 #xd9 #x49 #x0f #x47 #xcb #x48 #x83 #xe1 #xe0)
         (reject #x84)
         ;; RDI and RCX bound the byte range. RDX holds the next index.
         (emit #x48 #x89 #xd7 #x48 #xd1 #xef

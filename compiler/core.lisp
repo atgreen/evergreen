@@ -6,6 +6,10 @@
 ;;; destination explicitly discards the primary in the call encoding.
 (in-package #:egcl.abi)
 
+;; One :OCTET-SUM commits at most this many bytes between polls.
+;; The selector and both native encoders must agree on this bound.
+(defconstant +octet-sum-chunk+ 256)
+
 (defstruct core-contract
   roles (effect :pure) (result :none) (control :next)
   (safepoint nil) (packet :same) (support :both)

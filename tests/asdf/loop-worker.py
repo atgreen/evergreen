@@ -2613,6 +2613,9 @@ def check_octet_sum(call, work):
             ("plus-right", counted("(setf s (+ (aref a i) s))")),
             ("byte-let", counted("(let* ((b (aref a i)) (v (+ b s))) (setf s v))")),
             ("byte-fix", counted(inc, decl="(declare (type fixnum s))")),
+            ("byte-u32", counted(inc, decl="(declare (type (unsigned-byte 32) s))")),
+            ("byte-bounded", counted("(setf s (+ (aref a i) s))",
+                                     decl="(declare (type (integer -7 130815) s))")),
             ("byte-do", "(do ((s 0 (+ (aref a i) s)) (i 0 (1+ i)) (n (length a))) ((>= i n) s))"),
             ("byte-loop", "(loop for i below (length a) sum (aref a i))")):
         args, extra = ("a n s", " 513 0") if fn == "byte-prefix" else ("a", "")
@@ -2635,6 +2638,12 @@ def check_octet_sum(call, work):
             assert [op.split()[0] for _, op in rows[i-1:i+5]] == [
                 "movdqu", "psadbw", "paddq", "add", "cmp", "jb"]
             assert int(rows[i+4][1].split()[1], 16) == rows[i-1][0]
+            if fn == "byte-bounded":
+                # Two full chunks, then exactly one byte fits. The first
+                # failure must be reported at byte 514, not the next poll.
+                assert call("(handler-case (byte-bounded (make-array 768 "
+                            ":element-type '(unsigned-byte 8) :initial-element 255)) "
+                            "(type-error (c) (type-error-datum c)))") == "131070"
     # A full fixnum proof cannot justify skipping a narrower type check.
     narrow = counted(inc, decl="(declare (type (unsigned-byte 8) s))")
     call(f"(defun narrow-byte (a) {narrow})")
