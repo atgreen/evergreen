@@ -4,9 +4,11 @@
 name: Linux packages
 on:
   pull_request:
-    branches: [main]
+    branches: [main, eg-lisp]
     paths:
       - packaging/linux/**
+      - languages/**
+      - packaging/publish-release.sh
       - runtime/src/bin/egclctl.rs
       - runtime/src/diagnostic_protocol.rs
       - runtime/src/code/team/diagnostics/**
@@ -15,7 +17,7 @@ on:
       - compiler/bootstrap/build-cross.sh
       - .github/workflows/packages.yml
   push:
-    branches: [main]
+    branches: [main, eg-lisp]
     tags: ['v*']
   workflow_dispatch:
   schedule:
@@ -30,14 +32,14 @@ jobs:
   # from the SRPM in Fedora, so the two builds run in parallel.
   deb:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      - name: Build egcl and the DEB
+      - name: Build the native DEBs and distribution archives
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends sbcl
@@ -53,14 +55,16 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: deb-x86_64
-          path: target/packages/*.deb
+          path: |
+            target/packages/*.deb
+            target/packages/*.tar.gz
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
 
   rpm:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -96,7 +100,7 @@ jobs:
           compression-level: 0
           retention-days: 1
 
-  # One download for testers, as before: both packages and their checksums.
+  # Combine the native distributions, source RPM and checksums.
   linux:
     needs: [deb, rpm]
     runs-on: ubuntu-24.04
@@ -107,7 +111,7 @@ jobs:
           pattern: '*-x86_64'
           path: packages
           merge-multiple: true
-      - run: cd packages && sha256sum -- *.deb *.rpm >SHA256SUMS && cat SHA256SUMS
+      - run: cd packages && sha256sum -- *.deb *.rpm *.tar.gz >SHA256SUMS && cat SHA256SUMS
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -118,7 +122,7 @@ jobs:
           retention-days: 30
 
   linux-s390x:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.ref != 'refs/heads/eg-lisp'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -175,7 +179,7 @@ jobs:
           retention-days: 30
 
   linux-aarch64:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.ref != 'refs/heads/eg-lisp'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -264,7 +268,7 @@ jobs:
             target/aarch64-unknown-linux-gnu/release/egcl-bootstrap --version
 
   linux-ppc64le:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.ref != 'refs/heads/eg-lisp'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -321,7 +325,7 @@ jobs:
           retention-days: 30
 
   android-aarch64:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.ref != 'refs/heads/eg-lisp'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:

@@ -1,6 +1,8 @@
 # Three standalone Lisps
 
-On Linux x86-64, install the [source build prerequisites](../../README.md#getting-egcl).
+Download an individual [Linux RPM, DEB or archive](../../packaging/linux/README.md)
+from a successful Linux packages run. To build on Linux x86-64,
+install the [source build prerequisites](../../README.md#getting-egcl).
 From an `eg-lisp` checkout, run
 
 ```sh
