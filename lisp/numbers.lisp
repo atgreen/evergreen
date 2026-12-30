@@ -93,25 +93,15 @@
 
 ;;; Indirect calls (for example SORT predicates) also need a binary
 ;;; entry without a rest cons. Unary calls still validate the operand.
-(defun %< (x &optional (y nil supplied) &rest more)
-  (if supplied
-      (and (eq (%real-compare x y) -1) (or (null more) (%ordered :< y more)))
-      (progn (%real-compare x x) t)))
-
-(defun %> (x &optional (y nil supplied) &rest more)
-  (if supplied
-      (and (eq (%real-compare x y) 1) (or (null more) (%ordered :> y more)))
-      (progn (%real-compare x x) t)))
-
-(defun %<= (x &optional (y nil supplied) &rest more)
-  (if supplied
-      (and (not (eq (%real-compare x y) 1)) (or (null more) (%ordered :<= y more)))
-      (progn (%real-compare x x) t)))
-
-(defun %>= (x &optional (y nil supplied) &rest more)
-  (if supplied
-      (and (not (eq (%real-compare x y) -1)) (or (null more) (%ordered :>= y more)))
-      (progn (%real-compare x x) t)))
+(macrolet ((define-order (name relation test)
+             `(defun ,name (x &optional (y nil supplied) &rest more)
+                (if supplied
+                    (and ,test (or (null more) (%ordered ,relation y more)))
+                    (progn (%real-compare x x) t)))))
+  (define-order %< :< (eq (%real-compare x y) -1))
+  (define-order %> :> (eq (%real-compare x y) 1))
+  (define-order %<= :<= (not (eq (%real-compare x y) 1)))
+  (define-order %>= :>= (not (eq (%real-compare x y) -1))))
 
 ;;; Equality accepts complex numbers, unlike ordered comparisons.
 (defun %number-equal (x y)
