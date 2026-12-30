@@ -19,7 +19,7 @@
     fresh))
 
 (defun at (node value)
-  (make-syntax :location (syntax-location node) :value value))
+  (make-syntax :location (syntax-location node) :value value :paths (syntax-paths node)))
 
 (defstruct transformer literals dots rules environment)
 (defstruct (repetitions (:constructor repetitions (items))) items)

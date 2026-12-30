@@ -37,6 +37,9 @@
                  ((eq op (identifier "cond-expand"))
                   (setf node (at node (cons (keyword-at node "begin")
                                             (selected-forms (cdr (proper-items node)))))))
+                 ((or (eq op (identifier "include")) (eq op (identifier "include-ci")))
+                  (setf node (at node (cons (keyword-at node "begin")
+                                            (included-forms node op)))))
                  (t (return (values node op))))
         finally (fail node "macro expansion limit reached")))
 

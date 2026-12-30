@@ -37,7 +37,7 @@
 
 (defparameter *primitive-syntax*
   '("and" "begin" "case-lambda" "cond" "cond-expand" "define" "define-record-type" "define-syntax"
-    "define-values" "delay" "delay-force" "guard" "if" "lambda" "let" "let*"
+    "define-values" "delay" "delay-force" "guard" "if" "include" "include-ci" "lambda" "let" "let*"
     "let-syntax" "letrec" "letrec*" "letrec-syntax" "or" "parameterize" "quasiquote"
     "quote" "set!" "syntax-rules" "unquote" "unquote-splicing" "else" "=>"))
 

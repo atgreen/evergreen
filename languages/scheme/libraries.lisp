@@ -49,6 +49,24 @@
                   (return (cdr items)))
                  ((feature-present (car items)) (return (cdr items))))))
 
+(defun included-forms (node op)
+  ;; Source nodes share their file ancestry. Expansion of a function
+  ;; body can happen after its source file has already been closed.
+  (let* ((files (cdr (proper-items node))) (paths (syntax-paths node))
+         (dir (if paths (directory-namestring (car paths)) "")))
+    (unless files (fail node "expected an include file name"))
+    (loop for spec in files for file = (syntax-value spec) append
+      (progn
+        (unless (and (stringp file) (plusp (length file)) (not (find (code-char 0) file)))
+          (fail spec "expected an include file name"))
+        (let* ((path (probe-file (merge-pathnames file dir)))
+               (name (if path (namestring path) (fail spec "missing include file ~A" file))))
+          (when (member name paths :test #'equal) (fail spec "circular include of ~A" name))
+          (with-open-file (in path)
+            (loop with input = (make-source :name name :stream in :paths (cons name paths)
+                                            :fold-case (eq op (identifier "include-ci")))
+                  for form = (read-form input) while form collect form)))))))
+
 (defun define-library (node)
   (let* ((items (proper-items node))
          (name (if (second items) (library-name (second items)) (fail node "missing library name")))
@@ -63,6 +81,10 @@
               ((eq op (identifier "begin")) (setf body (append body args)))
               ((eq op (identifier "cond-expand"))
                (setf pending (append (selected-forms args) pending)))
+              ((eq op (identifier "include-library-declarations"))
+               (setf pending (append (included-forms declaration op) pending)))
+              ((or (eq op (identifier "include")) (eq op (identifier "include-ci")))
+               (setf body (append body (included-forms declaration op))))
               (t (fail declaration "unsupported library declaration")))))
     (import-sets env imports *libraries*)
     (let* ((*globals* (scheme-env-globals env))
@@ -103,7 +125,9 @@
     (when path
       (with-open-file (in path :if-does-not-exist nil)
         (when in
-          (let* ((input (make-source :name path :stream in)) (node (read-form input)))
+          (let* ((input (make-source :name path :stream in
+                                     :paths (list (namestring (truename path)))))
+                 (node (read-form input)))
             (unless (and node (eq (source-operator node) (identifier "define-library"))
                          (second (proper-items node))
                          (equal name (library-name (second (syntax-value node))))

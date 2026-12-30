@@ -8,14 +8,14 @@
 (defparameter +false+ :false)
 (defparameter +true+ :true)
 
-(defstruct source stream name (line 1) (column 1) pending-sharp fold-case prompt (prompted 0))
+(defstruct source stream name paths (line 1) (column 1) pending-sharp fold-case prompt (prompted 0))
 (defvar *reading-datum* nil)
 
 (defun prompt-line (input)
   (when (and (source-prompt input) (/= (source-prompted input) (source-line input)))
     (setf (source-prompted input) (source-line input))
     (funcall (source-prompt input) *reading-datum*)))
-(defstruct syntax value location)
+(defstruct syntax value location paths)
 
 (defun identifier (name)
   (intern name :evergreen.scheme.names))
@@ -276,5 +276,5 @@
                                           location))))))
                  (when (and (eq value :dot) (not allow-dot))
                    (error "~A: unexpected dot" location))
-                 (make-syntax :value value :location location)))))
+                 (make-syntax :value value :location location :paths (source-paths input))))))
     (form nil)))

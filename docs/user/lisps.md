@@ -61,7 +61,7 @@ with the baseline and can optimize frequently called functions.
 
 Scheme targets R7RS-small. The [suite report](../../tests/languages/README.md#r7rs-small-tests)
 lists the selected Chibi checks and exclusions. Full numeric support
-and the complete set of library declarations are still in progress.
+is still in progress.
 
 | Scheme feature | Try it | Current behavior |
 | --- | --- | --- |
@@ -69,6 +69,7 @@ and the complete set of library declarations are still in progress.
 | Tail calls | [Alternating arities](../../tests/languages/scheme-tail.py) | Ten million calls fit a small stack. |
 | Continuations | [Re-entry](../../tests/languages/continuations.py) | Resume more than once across garbage collection, with `dynamic-wind` cleanup. |
 | Libraries | [Imports](../../examples/scheme/library.scm) | Local `.sld` files resolve relative to the program. |
+| Conditional code and includes | [File tests](../../tests/languages/scheme-includes.py) | `cond-expand` selects code before compilation. Includes resolve relative to the file containing the directive. |
 | Ports | [I/O tests](../../tests/languages/scheme-ports.py) | Text and binary streams, bytevectors and files. |
 
 Evergreen Clojure is a native dialect. Its [core API and reference test instructions](../../tests/languages/README.md#native-clojure)

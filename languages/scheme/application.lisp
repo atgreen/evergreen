@@ -251,7 +251,9 @@
 (defun run-source (stream name repl &optional noinform)
   (let* ((started nil)
          (interactive (and repl (interactive-stream-p stream)))
-         (input (make-source :stream stream :name name :prompt (and interactive #'prompt))))
+         (input (make-source :stream stream :name name :prompt (and interactive #'prompt)
+                             :paths (unless (or repl (eq stream *standard-input*))
+                                      (list (namestring (truename name)))))))
     (when (and interactive (not noinform)) (banner))
     (loop
       (let ((node nil))

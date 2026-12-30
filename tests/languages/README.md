@@ -167,6 +167,14 @@ libraries inline before importing them. Use `import`, `export` (including
 check that two imports share private state across GC, that exported
 macros see their private helpers and that import cycles fail.
 
+Use `(include "one.scm" "two.scm")` to insert forms in order into
+the current scope. Relative paths start at the file containing the
+directive, or the working directory at the REPL. Each `include-ci`
+file starts with case folding enabled for identifiers. In a library,
+`include-library-declarations` can also supply imports, exports and
+other declarations. [Include tests](scheme-includes.py) exercise nested
+paths, local bindings, source locations and circular includes.
+
 Use `cond-expand` in an expression, a body or a library declaration.
 The first matching clause supplies the forms to compile. Feature
 identifiers come from `(features)`. Combine them with `and`, `or`,
