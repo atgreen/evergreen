@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+# Run the shipped examples in a staging tree or an installed system.
+set -eu
+prefix=${1:-/usr}
+home=$(mktemp -d)
+trap 'rm -rf -- "$home"' EXIT
+check_example() {
+    output=$(env -i HOME="$home" PATH=/nonexistent "$prefix/bin/$1" "$prefix/share/doc/$1/$2")
+    if [ "$output" != "$3" ]; then
+        echo "$1 produced '$output', expected '$3'" >&2
+        exit 1
+    fi
+    echo "$1 $2 -> $output"
+}
+check_example egscm escape.scm '(42 100)'
+check_example egclj vector.clj '[40 42 :ok]'
+check_example egpy adder.py '42 43'

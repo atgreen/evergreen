@@ -191,7 +191,7 @@ lint: ## Run Clippy, check the generated library helper table and Core operation
 	sbcl --script compiler/bootstrap/library-helpers.lisp --check
 	python3 tests/contracts.py
 
-packages: release ## Build the x86-64 .deb and source RPM (see packaging/linux)
+packages: release ## Build x86-64 DEBs, archives and the shared source RPM (see packaging/linux)
 	packaging/linux/build.sh
 
 s390x: ## Cross-build target/s390x-unknown-linux-gnu/release/egcl (needs QEMU)

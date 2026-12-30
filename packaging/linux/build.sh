@@ -19,35 +19,62 @@ trap 'rm -rf -- "$tmp"' EXIT
 
 if [[ $part != srpm ]]; then
     compiler/bootstrap/check-release.sh "$bin"
-    # Require the newest glibc symbol imported by either executable.
-    ctl=$(dirname "$bin")/egclctl
-    glibc=$(readelf --version-info "$bin" "$ctl" | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
-    [[ $glibc ]]
-    mkdir -p "$tmp/deb/DEBIAN"
-    install -Dm755 "$bin" "$tmp/deb/usr/bin/egcl"
-    install -Dm755 "$ctl" "$tmp/deb/usr/bin/egclctl"
-    install -Dm644 packaging/linux/egclctl.1 "$tmp/deb/usr/share/man/man1/egclctl.1"
-    gzip -9n "$tmp/deb/usr/share/man/man1/egclctl.1"
-    install -Dm644 -t "$tmp/deb/usr/share/common-lisp/source/egcl-embed" \
-        lib/egcl-embed/{egcl-embed-asdf.asd,asdf-integration.lisp}
-    install -Dm644 LICENSE "$tmp/deb/usr/share/doc/egcl/copyright"
-    install -Dm644 LICENSE.classpath-exception "$tmp/deb/usr/share/doc/egcl/LICENSE.classpath-exception"
-    cat >"$tmp/deb/DEBIAN/control" <<EOF
-Package: egcl
+    # Stage each frontend separately. The saved image is part of its ELF.
+    make egscm egclj egpy
+    for name in egcl egscm egclj egpy; do
+        tree="$tmp/$name-linux-x86_64"
+        doc="$tree/usr/share/doc/$name"
+        mkdir -p "$tree/DEBIAN"
+        install -Dm755 "target/release/$name" "$tree/usr/bin/$name"
+        install -Dm644 LICENSE "$doc/copyright"
+        install -Dm644 -t "$doc" LICENSE.classpath-exception lisp/UNICODE-LICENSE.txt
+        section=lisp
+        case $name in
+            egcl)
+                title="Common Lisp"
+                detail="Native Common Lisp compiler and REPL with ASDF, UIOP and the egclctl diagnostic client."
+                install -Dm755 target/release/egclctl "$tree/usr/bin/egclctl"
+                install -Dm644 packaging/linux/egclctl.1 "$tree/usr/share/man/man1/egclctl.1"
+                gzip -9n "$tree/usr/share/man/man1/egclctl.1"
+                install -Dm644 -t "$tree/usr/share/common-lisp/source/egcl-embed" \
+                    lib/egcl-embed/{egcl-embed-asdf.asd,asdf-integration.lisp}
+                ;;
+            egscm)
+                title=Scheme
+                detail="Native Scheme compiler and REPL targeting R7RS-small."
+                install -m644 examples/scheme/escape.scm "$doc/"
+                ;;
+            egclj)
+                title=Clojure
+                detail="Native Clojure dialect with a compiler and REPL."
+                install -m644 examples/clojure/vector.clj "$doc/"
+                ;;
+            egpy)
+                section=python
+                title="Python preview"
+                detail="Native compiler for a subset of Python."
+                install -m644 examples/python/adder.py "$doc/"
+                ;;
+        esac
+        glibc=$(readelf --version-info "$tree"/usr/bin/* | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
+        [[ $glibc ]]
+        cat >"$tree/DEBIAN/control" <<CONTROL
+Package: $name
 Version: $version-1
 Architecture: amd64
-Section: lisp
+Section: $section
 Priority: optional
 Maintainer: Anthony Green <green@moxielogic.com>
 Homepage: https://github.com/atgreen/evergreen
 Depends: libc6 (>= ${glibc#GLIBC_}), libgcc-s1
-Description: Evergreen Common Lisp
- Native Common Lisp compiler and REPL with ASDF, UIOP and the egclctl diagnostic client.
+Description: Evergreen $title
+ $detail
  This build is intended for use with trusted code.
-EOF
-    dpkg-deb --root-owner-group --build "$tmp/deb" "$tmp/egcl_${version}-1_amd64.deb"
-
-    mv -f "$tmp"/*.deb "$out/"
+CONTROL
+        dpkg-deb --root-owner-group --build "$tree" "$tmp/${name}_${version}-1_amd64.deb"
+        tar --owner=0 --group=0 -C "$tmp" -czf "$tree-$version.tar.gz" "$name-linux-x86_64/usr"
+    done
+    mv -f "$tmp"/*.deb "$tmp"/*.tar.gz "$out/"
 fi
 
 if [[ $part != deb ]]; then
