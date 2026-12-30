@@ -733,33 +733,6 @@
   (ppc-and. c 0 15 0)
   (ppc-branch c :lt overflow))
 
-;;; r3 holds the counter and r4 the limit of a counted loop that failed
-;;; the fixnum test. A fixnum limit means the counter overflowed. A
-;;; bignum limit is beyond every fixnum, so its sign decides. Anything
-;;; else is not an integer, as with EMIT-LIMIT-STUBS on x86-64.
-(defun ppc-limit-stubs (c)
-  (loop for (label op done resume bad-number bad-type) in (reverse (body-code-limit-stubs c)) do
-    (let ((negative (gensym)) (other (gensym)))
-      (mark-label c label)
-      (ppc-test-bits c 4 +fixnum-mask+)
-      (ppc-branch c :eq bad-number)
-      (ppc-mr c 3 4)
-      (risc-check-tag c +heap-tag+ other)
-      (ppc-layout c 3 +heap-tag+)
-      (ppc-cmpl-w-imm c 12 +bignum-layout+)
-      (ppc-branch c :ne other)
-      ;; The tagged signed limb count.
-      (ppc-ld c 12 3 (- 8 +heap-tag+))
-      (ppc-cmp-imm c 12 0)
-      (ppc-branch c :lt negative)
-      (ppc-branch c :al (if (eq op :exit-ge) resume done))
-      (mark-label c negative)
-      (ppc-branch c :al (if (eq op :exit-ge) done resume))
-      (mark-label c other)
-      (ppc-branch c :al (if (body-code-runtime-ok c)
-                            (runtime-failure-label c +runtime-integer-error+)
-                            bad-type)))))
-
 ;;; r3 failed a type check. Run the Lisp signaller nested at this frame
 ;;; through runtime_error(exec, fp, pc, kind, datum), a poll-shaped site
 ;;; whose map covers every home: only dense T1 frames use it. A handler's
@@ -1605,7 +1578,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
         (ppc-named-dispatch c slot transfer nil)
         (ppc-epilogue c +status-normal+))
       (ppc-profile-stubs c)
-      (ppc-limit-stubs c)
+      (risc-limit-stubs c)
       (ppc-runtime-failure-stubs c transfer)
       (loop for label in (list bad-number bad-list exhausted bad-arity)
             for offset in (list +exec-number-error+ +exec-type-error+

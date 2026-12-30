@@ -247,30 +247,6 @@
 ;;; the fixnum test. A fixnum limit means the counter overflowed. A
 ;;; bignum limit is beyond every fixnum, so its sign decides. Anything
 ;;; else is not an integer, as with EMIT-LIMIT-STUBS on x86-64.
-(defun s390-limit-stubs (c)
-  ;; REG holds the limit. Only R2 and R8 are free in assigned code.
-  (loop for (label op done resume bad-number bad-type reg) in (reverse (body-code-limit-stubs c)) do
-    (let ((negative (gensym)) (other (gensym)))
-      (mark-label c label)
-      (s390-ri c #xa71 reg +fixnum-mask+)                ; TMLL
-      (s390-branch c 8 bad-number)
-      (unless (= reg 2) (s390-lgr c 2 reg))
-      (risc-check-tag c +heap-tag+ other)
-      (s390-layout c 2 +heap-tag+)
-      (s390-ril c #xc2f 8 +bignum-layout+)               ; CLFI
-      (s390-branch c 7 other)
-      ;; The tagged signed limb count.
-      (s390-lg c 8 (- 8 +heap-tag+) 2)
-      (s390-rre c #xb902 8 8)                            ; LTGR
-      (s390-branch c 4 negative)
-      (s390-branch c 15 (if (eq op :exit-ge) resume done))
-      (mark-label c negative)
-      (s390-branch c 15 (if (eq op :exit-ge) done resume))
-      (mark-label c other)
-      (s390-branch c 15 (if (body-code-runtime-ok c)
-                            (runtime-failure-label c +runtime-integer-error+)
-                            bad-type)))))
-
 ;;; R2 failed a type check. Run the Lisp signaller nested at this frame
 ;;; through runtime_error(exec, fp, pc, kind, datum), a poll-shaped site
 ;;; whose map covers every home: only dense T1 frames use it. A handler's
@@ -428,7 +404,8 @@
                         (s390-rxy c #xe308 rd disp base))       ; AG
        :add-tag (lambda (c rd tag) (s390-ri c #xa5b rd tag))    ; OILL
        :remove-tag (lambda (c rd tag) (s390-ril c #xc07 rd tag)) ; XILF
-       :add-w-imm (lambda (c rd imm) (s390-ril c #xc2b rd imm)))) ; ALFI
+       :add-w-imm (lambda (c rd imm) (s390-ril c #xc2b rd imm)) ; ALFI
+       :test-sign (lambda (c reg) (s390-rre c #xb902 reg reg)))) ; LTGR
 
 ;; RISBG R1,R2,I3,I4|zero,I5: rotate R2 left I5 and insert bits I3..I4,
 ;; clearing the rest. It keeps every other register intact.
@@ -1995,7 +1972,7 @@
         (s390-count c (if value 3 2))
         (s390-named-dispatch c slot transfer nil)
         (s390-epilogue c +status-normal+))
-      (s390-limit-stubs c)
+      (risc-limit-stubs c)
       (s390-runtime-failure-stubs c transfer)
       (when (find bad-arity (body-code-fixups c) :key #'third)
         ;; This frame's homes are not initialized, so leave it by the

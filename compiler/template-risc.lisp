@@ -81,11 +81,13 @@
 ;;;                              unless it is odd, else branch to SKIP (via TMP)
 ;;;   ADD-TAG, REMOVE-TAG (rd tag)  set or clear the low tag of RD
 ;;;   ADD-W-IMM (rd imm)         RD += IMM, only the low word read after
+;;;   TEST-SIGN (reg)            set the flags for a signed compare with zero
 (defstruct risc-port
   obj idx arg aux tmp exec callable fp sp args link
   ld st load-constant call-helper sp-adjust home store-indexed lsl-reg and-not low-half
   double-address store-double st-pair zero entry
-  cmp-mem cmp-mem-imm branch-nonzero-mem add-if-fixnum add-tag remove-tag add-w-imm layout mov add sub or add-imm and-imm lsl lsr lsr-reg insert-low
+  cmp-mem cmp-mem-imm branch-nonzero-mem add-if-fixnum add-tag remove-tag add-w-imm
+  test-sign layout mov add sub or add-imm and-imm lsl lsr lsr-reg insert-low
   cmp cmp-signed cmp-imm cmpl-imm cmp-w-imm test-bits branch cbz cbnz
   load-tagged-difference load-indexed load-nil compare-nil)
 
@@ -169,6 +171,9 @@
 (defun r-remove-tag (c rd tag)
   (let ((own (risc-port-remove-tag *risc*)))
     (if own (funcall own c rd tag) (r-add-imm c rd rd (- tag)))))
+(defun r-test-sign (c reg)
+  (let ((own (risc-port-test-sign *risc*)))
+    (if own (funcall own c reg) (r-cmp-imm c reg 0))))
 (defun r-add-w-imm (c rd imm)
   (let ((own (risc-port-add-w-imm *risc*)))
     (if own (funcall own c rd imm) (r-add-imm c rd rd imm))))
@@ -944,3 +949,33 @@ rotated run of ones; all-zero and all-one words are not encodable."
             (r-call-helper c +exec-save-rest+)
             (r-sp-adjust c reserve)
             (r-cbnz c obj transfer)))))))
+
+;;; ARG, or the REG of a stub, holds the limit of a counted loop that
+;;; failed the fixnum test. A fixnum limit means the counter overflowed.
+;;; A bignum limit is beyond every fixnum, so its sign decides. Anything
+;;; else is not an integer, as with EMIT-LIMIT-STUBS on x86-64. The
+;;; AArch64 stubs branch on the sign directly and keep their own copy.
+(defun risc-limit-stubs (c)
+  (with-risc-registers
+    (loop for (label op done resume bad-number bad-type reg) in (reverse (body-code-limit-stubs c))
+          for limit = (or reg arg) do
+      (let ((negative (gensym)) (other (gensym)))
+        (mark-label c label)
+        (r-test-bits c limit +fixnum-mask+)
+        (r-branch c :eq bad-number)
+        (unless (= limit obj) (r-mov c obj limit))
+        (risc-check-tag c +heap-tag+ other)
+        (r-layout c obj +heap-tag+)
+        (r-cmp-w-imm c idx +bignum-layout+)
+        (r-branch c :ne other)
+        ;; The tagged signed limb count.
+        (r-ld c idx obj (- 8 +heap-tag+))
+        (r-test-sign c idx)
+        (r-branch c :lt negative)
+        (r-branch c :al (if (eq op :exit-ge) resume done))
+        (mark-label c negative)
+        (r-branch c :al (if (eq op :exit-ge) done resume))
+        (mark-label c other)
+        (r-branch c :al (if (body-code-runtime-ok c)
+                            (runtime-failure-label c +runtime-integer-error+)
+                            bad-type))))))
