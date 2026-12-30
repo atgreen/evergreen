@@ -253,12 +253,13 @@ that are not NaN is invalid. The port's steps:
              (if (not (atom dst))
                  (memory #xff 2 dst nil)
                  (encode #xff 2 (reg dst) #xc0 nil)))
-            (:jcc
+            ((:jcc :jcc8)
              (unless src (error "Missing x64 label ~S" insn))
-             (emit #x0f (case dst (:equal #x84) (:not-equal #x85)
-                                   (otherwise (error "Invalid x64 condition ~S" dst))))
-             (flush)
-             (push `(reference ,out 0 ,src) forms))
+             (let ((cc (case dst (:equal #x84) (:not-equal #x85)
+                         (otherwise (error "Invalid x64 condition ~S" dst)))))
+               (if (eq op :jcc8)
+                   (progn (emit (- cc 16)) (flush) (push `(reference-short ,out ,src) forms))
+                   (progn (emit #x0f cc) (flush) (push `(reference ,out 0 ,src) forms)))))
             (otherwise (error "Invalid x64 instruction ~S" insn)))))
       (flush)
       `(progn ,@(nreverse forms)))))
@@ -386,15 +387,14 @@ that are not NaN is invalid. The port's steps:
           (octets c #x49 #x89 #xc6 #x45 #x31 #xed) ; save RAX in R14, zero R13D
           (mark-label c probe)
           (octets c #x4b #x8b #x44 #xeb +profile-keys+ #x4c #x39 #xe0)
-          (jump #x84 hit)
-          (octets c #x48 #x85 #xc0)
-          (jump #x85 next)
+          (x64 c (:jcc8 :equal hit))
+          (x64 c (:test :rax :rax) (:jcc8 :not-equal next))
           ;; Claim an empty key. If another writer won, CMPXCHG left
           ;; its key in RAX. Count a matching claim in this same bin.
           (octets c #xf0 #x4f #x0f #xb1 #x64 #xeb +profile-keys+)
-          (jump #x84 hit)
+          (x64 c (:jcc8 :equal hit))
           (octets c #x4c #x39 #xe0)
-          (jump #x84 hit)
+          (x64 c (:jcc8 :equal hit))
           (mark-label c next)
           (octets c #x41 #xff #xc5 #x41 #x83 #xfd 4) ; INC R13D, CMP R13D,4
           (emit-loop-backedge c #x82 probe)
@@ -874,7 +874,9 @@ IF-TAG (tag label) for :ATOM."
   ;; raw count, environment or arguments.
   (let ((count (- homes first)))
     (cond
-      ((< count 8)
+      ;; Two aligned pairs replace four scalar stores. For an odd
+      ;; start, leave room to peel the leading word first.
+      ((< count (cond (cold 8) ((oddp first) 5) (t 4)))
        (loop for i from first below homes do (funcall store i 0)))
       ((and (not cold) (< count 384))
        ;; Pair stores on a 16-byte boundary. Both endpoints can be odd.
@@ -2333,21 +2335,23 @@ false.")
 (defun emit-numeric-failures (c transfer return-roots load-home)
   ;; The helper can overwrite both argument registers, and IMUL
   ;; loses the high product. Reload only on the failure edge.
-  (loop for (label lhs rhs target literal) in (body-code-numeric-inputs c) do
+  (loop for ((label lhs rhs target literal) . more) on (body-code-numeric-inputs c) do
     (mark-label c label)
     (funcall load-home +x64-args-0+ lhs)
     ;; A split entry test may have skipped the literal's frame store.
     (if literal
         (progn (octets c #x48 #xc7 #xc6) (little c (* 2 literal) 4))
         (when rhs (funcall load-home +x64-args-1+ rhs)))
-    (octets c #xe9) (reference c 0 target))
+    ;; The last reload can fall through to its own handler.
+    (when (or more (not (eq target (second (first (body-code-numeric-errors c))))))
+      (octets c #xe9) (reference c 0 target)))
   (loop for (slot label sentinel count) in (body-code-numeric-errors c) do
     (mark-label c label)
     ;; Overflow comes here directly. Consume only the numeric
     ;; sentinel from the host helper, never an allocation failure.
     (let ((invoke (fresh-label)))
       (octets c #x49 #x8b #x47 +exec-pending+ #x48 #x85 #xc0)
-      (octets c #x0f #x84) (reference c 0 invoke)
+      (x64 c (:jcc8 :equal invoke))
       (octets c #x49 #x3b #x47 sentinel)
       (octets c #x0f #x85) (reference c 0 transfer)
       (octets c #x49 #xc7 #x47 +exec-pending+ 0 0 0 0)
@@ -3985,10 +3989,10 @@ false.")
           (unless (or selected shuffle (and rest-p (not (sampled-dispatcher-p operations))))
             (let ((done (fresh-label)))
               (emit #xf7 #xc3) (little c #x3fff 4)
-              (x64 c (:jcc :not-equal done)
+              (x64 c (:jcc8 :not-equal done)
                      (:mov :rax (:disp32 :r15 +exec-checkpoint+))
                      (:test :rax :rax)
-                     (:jcc :equal done)
+                     (:jcc8 :equal done)
                      (:mov :rdi :r15)
                      (:lea :rsi (:disp8 :r11 1)))
               (emit #xba) (little c definition 4)

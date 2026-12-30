@@ -85,6 +85,7 @@
     (emit-profile code +profile-call+ 7)
     (emit-profile code +profile-call+ 8)
     (emit-profile-stubs code)
+    (resolve-short-fixups code (lambda () (error "Profile jump out of reach")))
     (values
      (pc code)
      (loop for i from 0 below (pc code) collect (aref (body-code-bytes code) i))
