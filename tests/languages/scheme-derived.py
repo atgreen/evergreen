@@ -34,6 +34,8 @@ program = """
 (let ((x 0)) (list `(,@(begin (set! x (+ 1 x)) '(1))) x))
 `,@'(1 2)
 `(a . ,@'(1 2))
+(let ((a 1) (b '(2 3))) `((unquote a a) (unquote-splicing b b)))
+(let ((q '((append x y) (sqrt 9)))) ``(foo ,,@q))
 (quasiquote (unquote 1 2))
 (+ 40 2)
 """
@@ -44,7 +46,8 @@ for tier in ("t1", "t2", "auto"):
         0, ["(1800/497 1216/125 10000000000 #t #f #f)", '("1100" "ff" 0.0625 #f #f 100.0)',
             "42", "42", "(1 2 42 (5 6))", "(1 2 1 (5 6))", "42", "42",
             "(0 (1 ()) (1 (2)))", "42", "(1 2 3 . 42)", "#(1 42 2 3)",
-            "(a (quasiquote (b (unquote 42) (unquote x))))", "((1) 1)", "42"]), p
+            "(a (quasiquote (b (unquote 42) (unquote x))))", "((1) 1)",
+            "(1 1 2 3 2 3)", "(quasiquote (foo (unquote (append x y) (sqrt 9))))", "42"]), p
     assert p.stderr.count("<stdin>:") == 6, p
     assert p.stderr.count("splice requires") == 2 and "expected one template operand" in p.stderr, p
     for text in ("no case-lambda clause", "expected a name", "no matching syntax-rules"):

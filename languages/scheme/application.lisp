@@ -258,11 +258,16 @@
   (finish-output *error-output*))
 
 (defun definition-form-p (node)
-  (let ((op (source-operator node)))
-    (and (name-p op)
-         (member (resolved op *syntax-environment*)
-                 (list (identifier "define") (identifier "define-values")
-                       (identifier "define-record-type"))))))
+  (let* ((head (source-operator node))
+         (op (and (name-p head) (resolved head *syntax-environment*))))
+    ;; BEGIN and a selected COND-EXPAND clause splice their declarations
+    ;; into the surrounding group. An expression still ends the group.
+    (cond ((eq op (identifier "begin"))
+           (every #'definition-form-p (cdr (proper-items node))))
+          ((eq op (identifier "cond-expand"))
+           (every #'definition-form-p (selected-forms (cdr (proper-items node)))))
+          (t (member op (list (identifier "define") (identifier "define-values")
+                              (identifier "define-record-type")))))))
 
 (defun run-source (stream name repl &optional noinform)
   (let* ((started nil) (pending nil)

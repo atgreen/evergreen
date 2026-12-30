@@ -72,3 +72,16 @@ for tier in ("t1", "t2", "auto"):
         p = run(f"(import {spec})\n{use}\n")
         assert p.returncode == 1 and text in p.stderr and "/dev/stdin:" in p.stderr, p
     print(f"{tier}: file imports, renamed syntax, hidden helpers and conflicts passed")
+
+# New interaction bindings must never change the underlying library cell.
+shadow = """(import (scheme base) (scheme eval) (scheme repl) (scheme write))
+(define (old a b) (+ a b))
+(eval '(define + -) (interaction-environment))
+(write (eval '(+ 9 2) (interaction-environment)))
+(write (eval '(+ 9 2) (environment '(scheme base))))
+(write (old 9 2))
+"""
+for tier in ("t1", "t2", "auto"):
+    p = subprocess.run([binary, "--tier", tier, "-"], input=shadow,
+                       text=True, capture_output=True, timeout=30)
+    assert (p.returncode, p.stdout, p.stderr) == (0, "71111", ""), p

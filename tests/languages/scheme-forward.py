@@ -6,7 +6,9 @@ import tempfile
 
 binary = Path("target/release/egscm").resolve()
 program = """(import (rename (scheme base) (define def)) (scheme write))
-(def (first n) (if (= n 0) answer (second (- n 1))))
+(cond-expand
+  (r7rs (begin (def (first n) (if (= n 0) answer (second (- n 1))))))
+  (else (error "unexpected feature set")))
 (def second (lambda (n) (if (= n 0) 0 (first (- n 1)))))
 (def answer (begin (display "once ") 42))
 (write (first 20))

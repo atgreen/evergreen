@@ -3,6 +3,7 @@
 (in-package :evergreen.scheme)
 
 (defvar *immutable-environment* nil)
+(defvar *interactive-definitions* nil)
 
 (defun check-writable (node name)
   (when (and *imported-bindings* (gethash name *imported-bindings*))
@@ -98,7 +99,13 @@
              (unless (cddr form) (fail node "missing definition"))
              (if top
                  (let ((name (definition-name header)))
-                   (check-writable node name)
+                   ;; EVAL in the mutable interaction environment may
+                   ;; shadow an import. Never overwrite its library cell.
+                   (if (and *interactive-definitions*
+                            (gethash name *imported-bindings*))
+                       (progn (remhash name *imported-bindings*)
+                              (setf (gethash name *globals*) (list +unspecified+)))
+                       (check-writable node name))
                    (setf (gethash name (car env)) name)
                    (unless (gethash name *globals*)
                      (setf (gethash name *globals*) (list +unspecified+))))
