@@ -238,6 +238,13 @@ The version-5 report and null environments currently use the implemented
 Scheme procedures and syntax, respectively. Exact R5RS export
 restrictions remain incomplete. Cyclic input to `eval` is rejected.
 
+[Load tests](scheme-load.py) exercise `(load "app/defs.scm")` in the
+interaction environment and with an explicit environment. The loader
+buffers the source text and closes the file before running Scheme. It
+reads and compiles one form at a time, so earlier definitions are visible
+to later forms. A saved continuation retains the remaining forms, even
+after deletion of the original file. Neither current port is redirected.
+
 ## Scheme ports
 
 [Port tests](scheme-ports.py) mix datum, character and line reads on one

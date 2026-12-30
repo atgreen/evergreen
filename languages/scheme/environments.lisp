@@ -14,6 +14,7 @@
     ("complex" "make-rectangular" "make-polar" "real-part" "imag-part" "magnitude" "angle")
     ("lazy" "force" "make-promise" "promise?")
     ("eval" "eval" "environment")
+    ("load" "load")
     ("repl" "interaction-environment")
     ("time" "current-jiffy" "current-second" "jiffies-per-second")
     ("file" "delete-file" "file-exists?" "open-input-file" "open-output-file"
@@ -154,7 +155,7 @@
                  (remhash xs active))))
       (walk datum))))
 
-(defun scheme-eval (datum env)
+(defun compile-in-environment (form env)
   ;; Compile against the selected cells. Tail-call the resulting procedure
   ;; on the caller's continuation so exceptions and call/cc cross eval.
   (let* ((*globals* (scheme-env-globals env))
@@ -162,12 +163,57 @@
          (*imported-bindings* (scheme-env-imports env))
          (*immutable-environment* (not (eq env *interaction*)))
          (*core-name* 'scheme)
-         (node (expand-program-form (eval-source datum))))
+         (node (expand-program-form form)))
     (tail-call (compile-body 0 (lambda () (expression node nil))))))
+
+(defun scheme-eval (datum env)
+  (compile-in-environment (eval-source datum) env))
+
+(defun load-reader (source)
+  ;; Read only after the preceding form runs. Cache each step so a saved
+  ;; continuation always sees the same next form, read error or EOF.
+  (let ((ready nil) (step nil))
+    (lambda ()
+      (unless ready
+        (setf step (handler-case
+                       (let ((node (read-form source)))
+                         (when node (cons node (load-reader source))))
+                     (error (condition)
+                       (scheme-error (princ-to-string condition) nil :read)))
+              ready t))
+      step)))
+
+(defun load-next (reader env)
+  (let ((step (funcall reader)))
+    (cond ((null step) +unspecified+)
+          ((scheme-error-p step) (signal-exception step nil))
+          (t (push-next (lambda (ignored)
+                          (declare (ignore ignored))
+                          (load-next (cdr step) env)))
+             (compile-in-environment (car step) env)))))
+
+(defun scheme-load (name &optional (env *interaction*))
+  (require-string name)
+  (unless (scheme-env-p env) (error "expected an environment"))
+  ;; Close the file before transferring control to Scheme, which may
+  ;; escape and return much later. Only the source text travels with it.
+  (let ((source
+          (handler-case
+              (with-open-file (in name)
+                (make-source :name name :paths (list (namestring (truename name)))
+                             :stream (make-string-input-stream
+                                      (with-output-to-string (out)
+                                        (loop for ch = (read-char in nil nil)
+                                              while ch do (write-char ch out))))))
+            (error (condition)
+              (return-from scheme-load
+                (signal-exception (scheme-error (princ-to-string condition) (list name) :file) nil))))))
+    (load-next (load-reader source) env)))
 
 (defun environment-procedures (bind)
   (funcall bind "environment" #'scheme-environment)
   (funcall bind "eval" #'scheme-eval)
+  (funcall bind "load" #'scheme-load)
   (funcall bind "interaction-environment" (lambda () *interaction*))
   (funcall bind "scheme-report-environment" #'report-environment)
   (funcall bind "null-environment" (lambda (version) (report-environment version t))))
