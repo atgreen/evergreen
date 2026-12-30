@@ -175,7 +175,9 @@
   (error "~A: ~A" (syntax-location node) (apply #'format nil message args)))
 
 (defun name-p (value)
-  (and (symbolp value) (eq (symbol-package value) (find-package :evergreen.scheme.names))))
+  (and (symbolp value)
+       (or (null (symbol-package value))
+           (eq (symbol-package value) (find-package :evergreen.scheme.names)))))
 
 (defun variable-name (node)
   (let ((value (syntax-value node)))
@@ -197,6 +199,9 @@
   (let ((copies (make-hash-table :test 'eq)))
     (labels ((walk (value)
                (cond ((syntax-p value) (walk (syntax-value value)))
+                     ;; Marks distinguish bindings during expansion only.
+                     ((and (symbolp value) (null (symbol-package value)))
+                      (identifier (symbol-name value)))
                      ((datum-label-p value) (walk (datum-label-target value)))
                      ((gethash value copies))
                      ((consp value)

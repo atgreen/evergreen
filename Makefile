@@ -53,6 +53,7 @@ target/release/egs: $(EGCL) languages/core.lisp $(wildcard languages/scheme/*.li
 
 test-egs: egs ## Run Scheme reader and standalone application checks
 	$(EGCL) --no-init --load tests/languages/scheme-reader.lisp
+	$(EGCL) --no-init --load tests/languages/scheme-rules.lisp
 	python3 tests/languages/scheme.py
 	python3 tests/languages/scheme-terminal.py
 	python3 tests/languages/scheme-cycles.py
