@@ -499,7 +499,14 @@
                     ;; Shift the tagged dividend and clear the discarded bit.
                     (ppc-srdi c 14 4 1)
                     (ppc-srad c 3 3 14)
-                    (ppc-clrrdi c 3 3 1))))
+                    (ppc-clrrdi c 3 3 1))
+       ;; The integer kernels: r3 = OBJ, r4 = ARG and r9 = AUX.
+       :asr #'ppc-sradi
+       :clz (lambda (c) (ppc c (ppc-x-form 3 3 0 58)))          ; CNTLZD r3,r3
+       :popcount (lambda (c) (ppc c (ppc-x-form 3 3 0 506)))    ; POPCNTD r3,r3
+       :mul (lambda (c) (ppc-mulld c 3 4 9))
+       :mul-high (lambda (c signed)
+                   (if signed (ppc-mulhd c 3 4 9) (ppc c (ppc-x-form 3 4 9 9)))))) ; MULHD/MULHDU
 
 ;;; Arrays and structures. r3 carries the object and result, r12 the
 ;;; tagged index and r4 a second value. Payloads start 16 bytes into

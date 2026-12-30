@@ -159,6 +159,7 @@
   pending-conversion
   key st-w mul32 add32 add32-imm lsr32 cmp32 load-reserved store-conditional stub-save
   stub-return
+  asr clz popcount mul mul-high
   ld st load-constant call-helper sp-adjust home store-indexed lsl-reg and-not low-half
   double-address store-double st-pair zero entry
   cmp-mem cmp-mem-imm branch-nonzero-mem add-if-fixnum add-tag remove-tag add-w-imm
@@ -1795,8 +1796,140 @@ Return NIL for an operation the port emits itself."
                (risc-integer-helper c 8 transfer)
                (mark-label c done)
                (store-home dst obj))))
+          (:bit-measure
+           (destructuring-bind (dst value kind) operands
+             (load-home obj value)
+             (risc-bit-measure c kind)
+             (store-home dst obj)))
+          (:divide-immediate
+           (destructuring-bind (dst value (kind divisor)) operands
+             (risc-divide-immediate c kind divisor (lambda (reg) (load-home reg value)))
+             (store-home dst obj)))
           (t (return-from risc-operation nil)))
         t))))
+
+;;; LOGCOUNT, INTEGER-LENGTH and division by a constant for a tagged
+;;; fixnum, as EMIT-BIT-MEASURE and EMIT-DIVIDE-IMMEDIATE on x86-64.
+;;; Each step writes its first register from itself, so two-address
+;;; s390x can run them. Only OBJ, ARG and AUX change, and the result is
+;;; the tagged fixnum in OBJ.
+(defun r-asr (c rd rs n) (funcall (risc-port-asr *risc*) c rd rs n))
+(defun r-clz (c) (funcall (risc-port-clz *risc*) c))
+(defun r-popcount (c) (funcall (risc-port-popcount *risc*) c))
+(defun r-mul (c) (funcall (risc-port-mul *risc*) c))
+(defun r-mul-high (c signed) (funcall (risc-port-mul-high *risc*) c signed))
+
+(defun risc-bit-measure (c kind)
+  ;; OBJ holds N = 2x. Both measures are defined on Y = x for x >= 0
+  ;; and -1-x otherwise, and N XOR its sign is 2Y or 2Y+1.
+  (with-risc-registers
+    (r-mov c arg obj)
+    (r-asr c arg arg 63)
+    (r-xor c obj obj arg)
+    (ecase kind
+      (:integer-length
+       ;; With the low bit set, the index of the top bit is the length of
+       ;; Y, including zero.
+       (r-load-constant c aux 1)
+       (r-or c obj obj aux)
+       (r-clz c)
+       (r-load-constant c aux 63)
+       (r-sub c aux aux obj)
+       (r-mov c obj aux))
+      (:logcount
+       (r-lsr c obj obj 1)
+       (r-popcount c)))
+    (r-add c obj obj obj)))
+
+(defun risc-divide-immediate (c kind divisor load-value)
+  ;; LOAD-VALUE loads the tagged dividend N = 2x into a register. See
+  ;; DIVIDE-MULTIPLIER and DIVISIBLE-CONSTANTS for the constants.
+  (assert (<= 2 divisor #x3fffffff))
+  (with-risc-registers
+    (let ((doubled (+ divisor divisor)) (done (gensym)))
+      (flet ((remainder ()
+               ;; OBJ holds the tagged quotient. The remainder is N - 2D*Q.
+               (r-mov c arg obj)
+               (r-load-constant c aux divisor)
+               (r-mul c)
+               (funcall load-value arg)
+               (r-sub c arg arg obj)
+               (r-mov c obj arg)))
+        (cond
+          ((eq kind :divisible)
+           (multiple-value-bind (inverse bias k bound) (divisible-constants divisor)
+             (funcall load-value arg)
+             (r-load-constant c aux inverse)
+             (r-mul c)
+             (r-load-constant c aux bias)
+             (r-add c obj obj aux)
+             ;; Rotate right by K.
+             (r-mov c arg obj)
+             (r-lsr c obj obj k)
+             (r-lsl c arg arg (- 64 k))
+             (r-or c obj obj arg)
+             (r-load-constant c aux bound)
+             ;; Branch on the comparison itself: a constant load may set
+             ;; the flags on some ports.
+             (let ((other (gensym)))
+               (r-cmp c obj aux)
+               (r-branch c :hi other)
+               (r-load-constant c obj 0)
+               (r-branch c :al done)
+               (mark-label c other)
+               (r-load-constant c obj 2)
+               (mark-label c done))))
+          ((zerop (logand divisor (1- divisor)))
+           (let ((bits (1- (integer-length divisor))))
+             (ecase kind
+               (:floor (funcall load-value obj)
+                       (r-asr c obj obj (1+ bits))
+                       (r-lsl c obj obj 1))
+               (:mod (funcall load-value obj)
+                     (r-load-constant c aux (- doubled 2))
+                     (r-and c obj obj aux))
+               ((:truncate :rem)
+                ;; Bias a negative dividend by 2D-1 so that the shift
+                ;; rounds toward zero.
+                (funcall load-value arg)
+                (r-asr c arg arg 63)
+                (r-lsr c arg arg (- 63 bits))
+                (funcall load-value obj)
+                (r-add c arg arg obj)
+                (if (eq kind :truncate)
+                    (progn (r-asr c arg arg (1+ bits))
+                           (r-lsl c arg arg 1)
+                           (r-mov c obj arg))
+                    (progn (r-load-constant c aux (- doubled))
+                           (r-and c arg arg aux)
+                           (r-sub c obj obj arg)))))))
+          (t
+           (multiple-value-bind (multiplier shift)
+               (divide-multiplier (if (member kind '(:truncate :rem)) :truncate :floor) divisor)
+             (if (member kind '(:truncate :rem))
+                 (progn
+                   ;; A signed product, rounded up for a negative dividend.
+                   (funcall load-value arg)
+                   (r-load-constant c aux multiplier)
+                   (r-mul-high c t)
+                   (r-asr c obj obj shift)
+                   (funcall load-value arg)
+                   (r-asr c arg arg 63)
+                   (r-sub c obj obj arg))
+                 (progn
+                   ;; Map a negative x to -1-x, divide unsigned, map back.
+                   (funcall load-value arg)
+                   (r-mov c obj arg)
+                   (r-asr c obj obj 63)
+                   (r-xor c arg arg obj)
+                   (r-load-constant c aux multiplier)
+                   (r-mul-high c nil)
+                   (r-lsr c obj obj shift)
+                   (funcall load-value arg)
+                   (r-asr c arg arg 63)
+                   (r-xor c obj obj arg)))
+             (r-add c obj obj obj)
+             (when (member kind '(:rem :mod)) (remainder)))))))))
 
 (defun risc-operations (c body selected leaves own)
   "Emit the operations of BODY. OWN takes the kind of an operation, its

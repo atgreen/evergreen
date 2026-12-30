@@ -465,7 +465,29 @@
                     (a64-lsr c 1 1 1)
                     (a64-asrv c 0 0 1)
                     (a64-and-imm c 0 0 :not-1))
-       :try-ash 'a64-try-ash))
+       :try-ash 'a64-try-ash
+       :asr (lambda (c rd rn n) (a64 c (logior #x9340fc00 (ash n 16) (ash rn 5) rd))) ; ASR Xd,Xn,#n
+       :clz (lambda (c) (a64 c #xdac01000))                                          ; CLZ X0,X0
+       :popcount 'a64-popcount
+       :mul (lambda (c) (a64 c #x9b067c20))                                          ; MUL X0,X1,X6
+       :mul-high (lambda (c signed) (a64 c (if signed #x9b467c20 #x9bc67c20)))))    ; SMULH/UMULH X0,X1,X6
+
+(defun a64-popcount (c)
+  ;; X0 = the number of 1-bits in X0 (Hacker's Delight 5-1). Each mask
+  ;; is a logical immediate. X16 is scratch.
+  (a64-lsr c 16 0 1)
+  (a64 c #x9200f210)                     ; AND X16,X16,#0x5555555555555555
+  (a64-sub c 0 0 16)
+  (a64 c #x9200e410)                     ; AND X16,X0,#0x3333333333333333
+  (a64-lsr c 0 0 2)
+  (a64 c #x9200e400)                     ; AND X0,X0,#0x3333333333333333
+  (a64-add c 0 0 16)
+  (a64-lsr c 16 0 4)
+  (a64-add c 0 0 16)
+  (a64 c #x9200cc00)                     ; AND X0,X0,#0x0f0f0f0f0f0f0f0f
+  (a64 c #xb200c3f0)                     ; MOV X16,#0x0101010101010101
+  (a64 c #x9b107c00)                     ; MUL X0,X0,X16
+  (a64-lsr c 0 0 56))
 
 (defun a64-checked-product (c rhs overflow)
   ;; Exactly one operand carries the fixnum tag factor. The full
