@@ -1075,8 +1075,9 @@ rotated run of ones; all-zero and all-one words are not encodable."
 ;;; operation to RISC-OPERATION with the RISC-BODY it is building: the
 ;;; homes, the frame, the exits that stubs resolve, the landings, the
 ;;; loop headers entered past their checkpoint, and the (MISS . ENTRY)
-;;; label of each call whose callable may be a symbol. AArch64 also
-;;; notes the home that a :SYMBOL operation just loaded.
+;;; label of each call whose callable may be a symbol, and the home
+;;; that the previous operation loaded if it was a :SYMBOL, for the
+;;; AArch64 resident read.
 (defstruct (risc-body (:conc-name rb-) (:constructor %make-risc-body))
   arity homes frame operations shuffle load-home store-home
   (transfer (gensym)) (bad-arity (gensym)) (bad-number (gensym))
