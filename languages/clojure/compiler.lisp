@@ -173,8 +173,9 @@
 (defun expression (node &optional target)
   (let* ((node (expand-use node)) (value (form-value node)))
     (cond ((and (form-metadata node)
-                (or (map-form-p value) (vector-form-p value) (eq value :empty)))
-           ;; Metadata on a literal collection is evaluated in the same
+                (or (map-form-p value) (vector-form-p value) (eq value :empty)
+                    (equal (operator-name value) "fn")))
+           ;; Metadata on a literal or function is evaluated in the same
            ;; lexical scope. Quoted collections keep their metadata as data.
            (let ((where (form-location node)))
              (result :invoke (literal #'with-meta) (expression (form value where))

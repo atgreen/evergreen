@@ -23,7 +23,7 @@
 
 (defun quoted-data (node)
   (let ((value (quoted-value node)))
-    (if (and (form-metadata node) (or (pvec-p value) (pmap-p value) (seq-p value)))
+    (if (and (form-metadata node) (or (name-p value) (pvec-p value) (pmap-p value) (seq-p value)))
         (with-meta value (form-metadata node))
         value)))
 

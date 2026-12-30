@@ -46,6 +46,13 @@
                (call where "clojure.core/apply" (form (clojure-name constructor) where)
                      (join where items)))
              (walk (item)
+               (let ((m (form-metadata item)) (where (form-location item)))
+                 (if m
+                     (call where "clojure.core/with-meta"
+                           (template (form (form-value item) where))
+                           (walk (source-form m where)))
+                     (template item))))
+             (template (item)
                (let ((x (form-value item)) (where (form-location item)))
                  (cond ((marker x "clojure.core/unquote") (second x))
                        ((marker x "clojure.core/unquote-splicing")
@@ -90,7 +97,8 @@
   ;; A macro produces ordinary Clojure data. Rebuild reader nodes with
   ;; the call location so errors in generated code point at the use.
   (labels ((wrap (item) (source-form item where)))
-    (let* ((value (cond ((seq-p x) (or (mapcar #'wrap (collect-items x)) :empty))
+    (let* ((value (cond ((name-p x) (original-name x))
+                        ((seq-p x) (or (mapcar #'wrap (collect-items x)) :empty))
                         ((pvec-p x) (vector-form (mapcar #'wrap (collect-items x))))
                         ((pmap-p x)
                          (let ((items nil))

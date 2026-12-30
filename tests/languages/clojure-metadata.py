@@ -47,3 +47,31 @@ compare("""
 [:seen :macro]
 [1 true :a 42 42 1]
 """, "metadata on persistent collections, sequence views, macros and lazy values")
+
+compare("""
+(defn hot [x] (get (meta x) :hot))
+(println [(hot '^:hot x) (hot ^:hot (fn [x] x)) (hot ^:hot (fn foo [x] x))])
+(println [(hot `^:hot x) (hot `^:hot [1 2]) (hot `^:hot (str 2))])
+(def a (with-meta 'a {:hot true}))
+(println [(hot a) (hot 'a) (= a 'a) (= (hash a) (hash 'a)) (get {a 42} 'a)])
+(println [(symbol? a) (symbol? (with-meta a nil)) (= a (with-meta a nil))])
+(defmacro is-hot [x] (hot x))
+(defmacro local [x] (with-meta x {:hot true}))
+(println [(is-hot ^:hot x) (let [x 42] (local x))])
+(def f (fn [x] (+ x 40)))
+(def g (with-meta f {:hot true}))
+;;gc
+(println [(g 2) (hot g) (hot f) (hot (with-meta g nil))])
+(println (get (meta (let [x 42] `^{:x ~x} [1])) :x))
+(println (get (meta (let [x 42] ^{:x x} (fn [] nil))) :x))
+(println (let [a (with-meta 'a {:x 1})] [(get {a 42} 'a) (get {'a 42} a)]))
+""", """[true true true]
+[true true true]
+[true nil true true 42]
+[true true true]
+[true 42]
+[42 true nil nil]
+42
+42
+[42 42]
+""", "symbol identity, lexical macro references, function and syntax-quote metadata")

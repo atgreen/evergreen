@@ -46,6 +46,7 @@
 
 (defun value-equal (x y)
   (cond ((eq x y) t)
+        ((name-p x) (and (name-p y) (eq (original-name x) (original-name y))))
         ((sequential-p x) (ordered-equal x y))
         ((pmap-p x)
          (and (pmap-p y) (eq (pmap-set-p x) (pmap-set-p y)) (= (pmap-size x) (pmap-size y))

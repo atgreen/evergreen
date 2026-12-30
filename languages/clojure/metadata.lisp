@@ -2,8 +2,37 @@
 
 (in-package :evergreen.clojure)
 
+;; Symbols used by the compiler have stable identities. A tagged copy
+;; points back to the original, including for macro-generated names.
+(defun original-name (x)
+  (or (get x 'original-name) x))
+
+(defun tagged-name (x m)
+  (let ((name (original-name x)))
+    (if m
+        (let ((copy (make-symbol (symbol-name name))))
+          (setf (get copy 'original-name) name (get copy 'metadata) m)
+          copy)
+        name)))
+
+;; The compiled function remains directly callable. A weak key lets
+;; its extra metadata go when the forwarding closure becomes garbage.
+(defvar *function-tags* (make-hash-table :test 'eq :weakness :key))
+(defvar *tag-lock* (egcl-thread:make-mutex :name "egclj function metadata"))
+
+(defun tagged-function (fn m)
+  (egcl-thread:with-mutex (*tag-lock*)
+    (let* ((previous (gethash fn *function-tags*))
+           (original (if previous (car previous) fn))
+           (copy (lambda (&rest args) (apply original args))))
+      (setf (gethash copy *function-tags*) (cons original m))
+      copy)))
+
 (defun metadata (x)
   (cond ((consp x) (third x))
+        ((name-p x) (get x 'metadata))
+        ((functionp x)
+         (egcl-thread:with-mutex (*tag-lock*) (cdr (gethash x *function-tags*))))
         ((pvec-p x) (pvec-metadata x))
         ((pmap-p x) (pmap-metadata x))
         ((list-node-p x) (list-node-metadata x))
@@ -16,7 +45,9 @@
   ;; equality, hashing and lookup remain shared with the original value.
   (unless (or (null m) (and (pmap-p m) (not (pmap-set-p m))))
     (error "expected a metadata map or nil"))
-  (cond ((pvec-p x)
+  (cond ((name-p x) (tagged-name x m))
+        ((functionp x) (tagged-function x m))
+        ((pvec-p x)
          (if (eq m (pvec-metadata x)) x (pvec (pvec-size x) (pvec-shift x) (pvec-root x) m)))
         ((pmap-p x) (pmap (pmap-size x) (pmap-root x) (pmap-set-p x) m))
         ((eq x :empty) (if m (list-node nil nil 0 m) :empty))

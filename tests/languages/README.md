@@ -362,7 +362,9 @@ tests](clojure-metadata.py) check lists, vectors, maps, sets, sequence
 views and lazy sequences. Lookup and equality ignore metadata. A
 persistent update retains it, while `vec` drops it. Attaching metadata
 to a lazy sequence realizes its head. Reader annotations such as
-`^:hot [1 2]` also work in quoted data and macro calls.
+`^:hot [1 2]` also work in quoted data and macro calls. Symbols carrying
+metadata refer to the same local binding when a macro returns them.
+A function with new metadata forwards calls to the original closure.
 
 ### Clojure concurrency
 
