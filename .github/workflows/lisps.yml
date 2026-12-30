@@ -3,7 +3,8 @@ name: Standalone Lisps
 
 on:
   push:
-    branches: [eg-lisp]
+    branches: [main, eg-lisp]
+    tags: ['v*']
   pull_request:
     branches: [main, eg-lisp]
   workflow_dispatch:
@@ -32,3 +33,5 @@ jobs:
         run: make lisps
       - name: Check the compiler, runtime and reference results
         run: make test-lisps
+      - name: Compare the Python preview with CPython
+        run: make test-egpy
