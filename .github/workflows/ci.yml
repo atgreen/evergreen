@@ -113,6 +113,7 @@ jobs:
           python3 tests/asdf/repl.py
           python3 tests/asdf/double-chunks.py
           python3 tests/asdf/code-window.py
+          python3 tests/diagnostics/code-lifetime.py
           python3 tests/asdf/arrays.py
           python3 tests/asdf/compile-file.py
           python3 tests/asdf/native-fasl.py

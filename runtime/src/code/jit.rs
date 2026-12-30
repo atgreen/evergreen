@@ -149,6 +149,21 @@ pub(super) struct Registry {
     names: BTreeMap<usize, String>,
 }
 
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
+impl Registry {
+    #[cfg(test)]
+    pub(super) fn registered(&self, id: usize) -> bool {
+        self.units.range(..=id).next_back().is_some_and(|(_, u)| id < u.end)
+    }
+
+    pub(super) fn retire(&mut self, id: usize) {
+        self.sources.remove(&id);
+        self.names.remove(&id);
+        self.units.remove(&id);
+    }
+}
+
 fn component(value: &str) -> String {
     if !value.is_empty()
         && value
@@ -234,13 +249,25 @@ impl Window {
         Some(())
     }
 
+    pub(super) fn register_replacement(&mut self, id: usize) {
+        if enabled() {
+            self.register_unit(id, id + 1, NEXT.fetch_add(1, Ordering::Relaxed));
+        }
+    }
+
     pub(super) fn register_code(&mut self) {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
         let start = self.jit.installed;
         let end = self.bodies.len();
         if enabled() && start < end {
             let generation = NEXT.fetch_add((end - start) as u64, Ordering::Relaxed);
-            self.register_unit(start, end, generation);
+            if self.pages.allocations.is_empty() {
+                self.register_unit(start, end, generation);
+            } else {
+                // Independently retired helpers need independent symfiles.
+                for id in start..end {
+                    self.register_unit(id, id + 1, generation + (id - start) as u64);
+                }
+            }
             self.jit.installed = end;
         }
     }
@@ -250,7 +277,7 @@ impl Window {
         let mut output = elf::Object::default();
         for id in start..end {
             let body = &self.bodies[id];
-            if body.specialized || body.precompiled_t2 {
+            if body.len == 0 || body.specialized || body.precompiled_t2 {
                 continue;
             }
             let linkage = format!(

@@ -29,10 +29,17 @@
           (session-string-pool s) (session-string-pool source)
           (session-literal-roots s) (session-literal-roots source)
           (session-literal-indices s) (session-literal-indices source)
-          (session-helper-installer s) (session-helper-installer source)
-          ;; All that a macro in the compiler's own source can call.
-          (gethash (library-binding s (standard-name s "ERROR")) (session-helpers s)) #'error
-          (gethash (library-binding s (standard-name s "APPEND")) (session-helpers s)) #'append)
+          (session-helper-installer s) (session-helper-installer source))
+    ;; Macros in the embedded compiler use the private library bindings.
+    (flet ((bind (name fn)
+             (let ((symbol (standard-name s name)))
+               (setf (gethash (or (library-binding s symbol) symbol)
+                              (session-helpers s)) fn))))
+      (bind "ERROR" #'error)
+      (bind "APPEND" #'append)
+      (bind "NREVERSE" #'nreverse)
+      (bind "ASH" #'ash)
+      (bind "LOGAND" #'logand))
     (install-conditionals s)
     (install-condition-macros s)
     s))

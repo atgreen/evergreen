@@ -580,7 +580,7 @@ impl ConsSpace {
                 }
             }
         }
-        self.trace_work::<true>(work, marks);
+        self.trace_work::<true, false>(work, marks, |_, _| {});
     }
 
     pub(crate) fn satb_buffer(&mut self) -> *mut usize {
