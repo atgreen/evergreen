@@ -4,6 +4,7 @@
 (load "languages/scheme/reader.lisp")
 (load "languages/scheme/compiler.lisp")
 (load "languages/scheme/sequences.lisp")
+(load "languages/scheme/ports.lisp")
 (load "languages/scheme/application.lisp")
 (egcl-ext:save-lisp-and-die "target/release/egs" :application t :executable t
                            :toplevel #'evergreen.scheme::start)

@@ -117,6 +117,26 @@
                  (setf *continuation* saved)
                  (switch-winds winds (apply #'scheme-values answers))))))
 
+;; GUARD evaluates its clauses outside the body's dynamic extent. If
+;; no clause matches, resume the original handler to raise again there.
+(defun scheme-guard (handler body)
+  (push-next (lambda (thunk) (tail-call thunk)))
+  (call/cc
+   (lambda (escape)
+     (push-next (lambda (answer) (lambda () answer)))
+     (with-exception-handler
+      (lambda (condition)
+        (push-next (lambda (ignored)
+                     (declare (ignore ignored))
+                     (signal-exception condition t)))
+        (call/cc
+         (lambda (retry)
+           (tail-call escape
+                      (lambda ()
+                        (tail-call handler condition
+                                   (lambda () (tail-call retry +unspecified+))))))))
+      body))))
+
 (defun dispatch (value)
   (loop
     (cond ((transfer-p value)
@@ -282,8 +302,11 @@
                    (more (lambda () (short-circuit (rest args) nil and-p))))
                (branch test next (if and-p more keep) (if and-p keep more))))))))
 
-(defun clauses (args next)
-  (unless args (return-from clauses (deliver (literal +unspecified+) next)))
+(defun clauses (args next &optional fallback)
+  (unless args
+    (return-from clauses
+      (if fallback (application nil next (list fallback))
+          (deliver (literal +unspecified+) next))))
   (let ((clause (proper-items (first args))))
     (unless clause (fail (first args) "empty cond clause"))
     (cond ((and (eq (syntax-value (car clause)) (identifier "else"))
@@ -294,8 +317,47 @@
            (expression (car clause)
              (lambda (test)
                (branch test next
-                       (lambda () (if (cdr clause) (compile-sequence (cdr clause) nil) test))
-                       (lambda () (clauses (cdr args) nil)))))))))
+                       (lambda ()
+                         (cond ((null (cdr clause)) test)
+                               ((and (eq (syntax-value (second clause)) (identifier "=>"))
+                                     (not (lexical-home (identifier "=>"))))
+                                (unless (= (length clause) 3) (fail (car args) "invalid => clause"))
+                                (let ((key (gensym)))
+                                  (push (cons key test) (builder-locals *body*))
+                                  (expression (third clause)
+                                    (lambda (receiver)
+                                      (result :invoke (literal #'tail-call)
+                                              receiver (lexical-home key))))))
+                               (t (compile-sequence (cdr clause) nil))))
+                       (lambda () (clauses (cdr args) nil fallback)))))))))
+
+(defun guard-form (node args next)
+  (unless (cdr args) (fail node "missing guard body"))
+  (let* ((spec (proper-items (car args)))
+         (name (if spec (variable-name (car spec)) (fail node "missing guard variable")))
+         (handler
+           (closure 2
+             (lambda ()
+               (let ((key (gensym)) (*internal-definitions* nil))
+                 (push (cons key 1) (builder-locals *body*))
+                 (push (cons name (result :cons 0 (literal nil))) (builder-locals *body*))
+                 (clauses (cdr spec) nil key)))))
+         (body (procedure node nil (cdr args))))
+    (save-next next)
+    (result :invoke (literal #'tail-call) (literal #'scheme-guard) handler body)))
+
+(defun sequential-let (node args next)
+  (unless (cdr args) (fail node "missing let* body"))
+  (let ((pairs (proper-items (first args))))
+    (if (null (cdr pairs))
+        (parallel-let node args next)
+        (let* ((loc (syntax-location node))
+               (rest (make-syntax :location loc :value (cdr pairs)))
+               (inner (make-syntax :location loc
+                        :value (list* (car (syntax-value node)) rest (cdr args)))))
+          (parallel-let node
+                        (list (make-syntax :location loc :value (list (first pairs))) inner)
+                        next)))))
 
 (defun recursive-let (node args next)
   ;; Leading internal definitions already provide the shared cells
@@ -362,6 +424,8 @@
                 (deliver (literal (datum (first args))) next))
                ((equal op "if") (conditional node args next))
                ((equal op "begin") (compile-sequence args next))
+               ((equal op "guard") (guard-form node args next))
+               ((equal op "let*") (sequential-let node args next))
                ((equal op "cond") (clauses args next))
                ((equal op "and") (short-circuit args next t))
                ((equal op "or") (short-circuit args next nil))

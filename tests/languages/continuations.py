@@ -195,3 +195,27 @@ for tier in ("t1", "t2", "auto"):
         0, "", ["(1 20 3)", "(1 42 3)", "(1 43 3)", "-3", "(10 40 30 80 50)",
                 "#(5 7)", '"abc"']), p
     print(f"{tier}: resumed map, escaped for-each, cyclic and uneven inputs passed")
+
+guard = """
+(define log '())
+(define (record x) (set! log (cons x log)))
+(guard (e (else (record e) 42))
+  (dynamic-wind (lambda () (record 'before))
+                (lambda () (raise 'caught))
+                (lambda () (record 'after))))
+log
+(with-exception-handler (lambda (e) (+ e 2))
+  (lambda () (guard (e ((negative? e) 'negative))
+               (raise-continuable 40))))
+(define out (open-output-string))
+(display "abc" out)
+(get-output-string out)
+(display "d" out)
+(get-output-string out)
+"""
+for tier in ("t1", "t2", "auto"):
+    p = subprocess.run([binary, "--tier", tier], input=guard, text=True,
+                       capture_output=True, timeout=60)
+    assert (p.returncode, p.stderr, p.stdout.splitlines()) == (
+        0, "", ["42", "(caught after before)", "42", '"abc"', '"abcd"']), p
+    print(f"{tier}: guard cleanup order, continuable re-raise and retained output passed")

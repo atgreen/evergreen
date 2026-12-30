@@ -17,6 +17,7 @@ SECTIONS = {
     "6.3 Booleans": 18,
     "6.5 Symbols": 17,
     "6.10 Control Features": 34,
+    "6.11 Exceptions": 30,
 }
 ADAPTER = """(import (scheme base) (scheme write))
 (define (test-begin name) (write name) (newline))

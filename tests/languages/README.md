@@ -64,9 +64,9 @@ revision. The test reads the committed file with `git show`. For one mode
 use `python3 tests/languages/r7rs.py --tier auto`. The default runs T1,
 assigned T2 and automatic tiering separately.
 
-The 96 selected checks cover all of Primitive expression types (4.1,
-27 checks), Booleans (6.3, 18), Symbols (6.5, 17) and Control Features
-(6.10, 34). The runner supplies small Scheme procedures in place of the
+The 126 selected checks cover all of Primitive expression types (4.1,
+27 checks), Booleans (6.3, 18), Symbols (6.5, 17), Control Features
+(6.10, 34) and Exceptions (6.11, 30). The runner uses Scheme procedures in place of the
 full suite's imports and framework. In 6.10 it wraps the four single-line
 `test-error` operands in zero-argument procedures. This delays execution
 until a handler is active. The handler must receive an error object.
