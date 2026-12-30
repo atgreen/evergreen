@@ -18,15 +18,14 @@ target/release/egcl --tier allocated --disassemble --script tests/preview/sum.li
 ```
 
 On the cross-compiler host load `lisp/disasm-a64.lisp` and call
-`(egcl-disasm:list-a64 (a64-unit-text unit) (a64-unit-maps unit))`
-from EGCL.XC. The first argument can also be a raw vector of AArch64
-code bytes. The optional third argument selects the output stream.
+`(egcl-disasm:list-a64 text)` with a vector of AArch64 code bytes.
+The optional second argument is a maps vector, and the third selects
+the output stream.
 `decode-a64` returns the mnemonic and operands, a branch target offset
 when available, and a recognition flag. Unknown words print as `.inst`.
 For saved bytes run
 `sbcl --script compiler/disassemble-a64.lisp FILE.text FILE.maps`.
-Omit the second filename for code without metadata. The AArch64 suite
-uses this command on a relocated pair of installed T2 and T1 bodies.
+Omit the second filename for code without metadata.
 These are compiler and CLI tools. The running Lisp image still needs
 CL:DISASSEMBLE and live AArch64 version lookup.
 

@@ -17,43 +17,23 @@ Start with x86-64 and AArch64, both 64-bit little endian. Linux supports both an
 
 On Arm use X10–X15 as additional volatile temporaries. Reserve X16–X17 for veneers and leave X18 untouched. Treat vector registers and flags as volatile in the private ABI. Lisp has no allocatable callee-saved registers. Host bridges save all host-preserved state, including required SIMD lanes. Use BL or BLR, branch on X8 immediately after return and preserve X8 through tail forwarding. Save X29 and X30 as a pair at SP minus 16 and set X29 to that address before allocating locals. Argument seven starts at incoming SP. After the prologue both targets have old FP at FP+0, return PC at FP+8 and argument seven at FP+16. Stack alignment is 16 at calls. Use the same prefix and root ownership rules on both.
 
-The AArch64 target suite also compiles fixed-arity Core functions with
-`compiler/assigned-arm64.lisp` and links them to a freestanding harness.
-It exercises a named call with seven arguments, three return registers,
-failure propagation, and arithmetic across a branch with zero, one and
-three allocatable registers. The harness supplies a static callable and
-execution record. These bodies cannot collect or enter Rust.
+The AArch64 target suite, `tests/targets/run.sh --arm-direct`, compiles
+Core functions with the production compiler: the T1 templates in
+`compiler/template-arm64.lisp` and the assigned T2 bridge in
+`compiler/assigned-aarch64.lisp`, over the `:aarch64` register bank.
+`tests/targets/assigned.lisp` writes each body as an installable
+object. A T2 or OSR body also carries the T1 baseline it resumes in.
+`tests/targets/moving.rs` installs the baseline with `Window::install`
+and the body with `install_specialized`, as `runtime/tests/templates.rs`
+does on x86-64, and runs the shared checks in `tests/targets/*.rs` and
+`tests/osr.rs`. It covers calls, value packets, closures, specials,
+nonlocal exits, process environment operations, profiled guards,
+rotation, register pressure, single floats, OSR and moving GC.
 
-A second harness, `tests/targets/moving.rs`, links the release runtime
-for the native GNU target when running directly on GNU/Linux AArch64.
-SSH, emulated and full cross-target runs require the additional
-`aarch64-unknown-linux-musl` Rust target.
-The [A64 writer](../../compiler/a64.lisp) compiles literal instruction
-templates into Lisp field writes when the cross-compiler loads. During
-T1 and T2 emission it writes little-endian instruction words, binds
-labels, checks displacement ranges and resolves local branches after
-the last paired body. The returned A64-UNIT holds two octet vectors.
-A64-UNIT-TEXT contains code and A64-UNIT-MAPS contains the records
-formerly extracted from an ELF `.egcl` section. Its little-endian words
-give magic, target, five ABI versions, definition, revision, arity
-and canonical home count. The runtime loader still owns external
-relocations and publication.
-
-Run `tests/targets/run.sh --arm-direct` to exercise only the moving
-runtime, including feedback compilation and disassembly of installed
-code. This path disables compiler listings for both tiers and needs
-no external assembler, Clang or objcopy. Rust embeds the handwritten
-entry adapter with constants from the generated `abi.inc`. Direct
-GNU/Linux AArch64 runs use the host linker. Static cross builds use
-rust-lld.
-
-The freestanding harness uses Clang for static linkage. For installable
-units the tests enable *A64-LISTING*, assemble that optional listing
-with Clang and compare both sections to the direct output. The loader
-receives the Lisp vectors. An independent [decoder](../../lisp/disasm-a64.lisp)
-reads their bytes and emits a second listing with PC and map comments.
-The suite rejects unknown instructions and checks the reassembled
-listing against every code byte, including the profile feedback units.
+The harness links the release runtime for the native GNU target when
+running directly on GNU/Linux AArch64. SSH, emulated and full
+cross-target runs require the additional `aarch64-unknown-linux-musl`
+Rust target and use rust-lld.
 
 For fixed entries the arity word is the argument count. For optional
 and rest entries bits 0–15 count positional homes plus one tagged

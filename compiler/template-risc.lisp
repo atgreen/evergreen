@@ -315,8 +315,7 @@
   ;; Pop a pushed pair without loading it.
   (r-sp-adjust c (+ (risc-port-link *risc*) 16)))
 
-;;; AArch64 logical immediates, for template-arm64.lisp and the
-;;; test-only A64 writer in a64.lisp.
+;;; AArch64 logical immediates, for template-arm64.lisp.
 (defun a64-logical-immediate (value)
   "Return the N:immr:imms field encoding VALUE as a 64-bit logical immediate,
 or NIL. An encodable value repeats an element of 2 to 64 bits that is a
