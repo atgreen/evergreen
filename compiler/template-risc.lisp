@@ -63,10 +63,14 @@
 ;;;                              less its payload offset
 ;;;   STORE-DOUBLE (load-value failure)   store the boxed double that
 ;;;                              LOAD-VALUE leaves in ARG at that element
+;;;   ST-PAIR (r1 r2 base disp)  store R1 at DISP and R2 at DISP+8
+;;;   ZERO ()                    a register holding zero, after any setup
+;;;   ENTRY ()                   NIL, or more work after a ranged entry
+;;;                              saves its count
 (defstruct risc-port
   obj idx arg aux tmp exec callable fp sp args link
   ld st load-constant call-helper sp-adjust home store-indexed lsl-reg and-not low-half
-  double-address store-double layout mov add sub or add-imm and-imm lsl lsr lsr-reg insert-low
+  double-address store-double st-pair zero entry layout mov add sub or add-imm and-imm lsl lsr lsr-reg insert-low
   cmp cmp-signed cmp-imm cmpl-imm cmp-w-imm test-bits branch cbz cbnz
   load-tagged-difference load-indexed load-nil compare-nil)
 
@@ -96,6 +100,7 @@
 (defun r-double-address (c rd) (funcall (risc-port-double-address *risc*) c rd))
 (defun r-store-double (c load-value failure)
   (funcall (risc-port-store-double *risc*) c load-value failure))
+(defun r-st-pair (c r1 r2 base disp) (funcall (risc-port-st-pair *risc*) c r1 r2 base disp))
 (defun r-layout (c reg tag &optional (into (risc-port-idx *risc*)))
   (funcall (risc-port-layout *risc*) c reg tag into))
 (defun r-mov (c rd rs) (funcall (risc-port-mov *risc*) c rd rs))
@@ -822,3 +827,63 @@
                   (funcall store-word)
                   (risc-array-payload c +simple-vector-layout+))))
         (mark-label c done)))))
+
+;;; Entry.
+
+(defun risc-ranged-entry (c minimum maximum homes registers store failure rest-p transfer
+                          &optional environment)
+  ;; Keep the raw count at the frame bottom for the walker. The tagged
+  ;; copy is an ordinary input and may die before the first poll.
+  (assert (<= 0 minimum (if rest-p maximum (1- maximum))))
+  (with-risc-registers
+    (flet ((compare-count (count condition label)
+             (r-cmpl-imm c aux count)
+             (r-branch c condition label)))
+      (compare-count minimum :lo failure)
+      (compare-count (if rest-p (1- +count-limit+) maximum) :hi failure)
+      (r-st c aux sp 0)
+      (let ((entry (risc-port-entry *risc*))) (when entry (funcall entry c)))
+      (risc-spill-environment c environment store)
+      ;; The argument registers still hold arguments, so stage the count
+      ;; in IDX.
+      (r-add c idx aux aux)
+      (funcall store maximum idx)
+      (let ((zero (funcall (risc-port-zero *risc*) c)))
+        (loop for i from minimum below homes
+              unless (or (= i maximum) (eql i environment)) do (funcall store i zero)))
+      (let ((done (gensym)))
+        (dotimes (i maximum)
+          ;; An omitted register may hold arbitrary bits. No unprovided
+          ;; argument, including a stack word, may be read as a Lisp value.
+          (when (>= i minimum) (compare-count i :eq done))
+          (cond ((< i 6) (funcall store i (elt registers i)))
+                (t
+                 (when (= i 6)
+                   (r-add-imm c idx fp +incoming+)
+                   (when (or rest-p (> maximum +stack-argument-limit+))
+                     (let ((ready (gensym)))
+                       (compare-count +stack-argument-limit+ :ls ready)
+                       (r-ld c idx idx 0)
+                       (r-add-imm c idx idx (- (* 2 +word+) +heap-tag+))
+                       (mark-label c ready))))
+                 (r-ld c obj idx (* +word+ (- i 6)))
+                 (funcall store i obj))))
+        (mark-label c done))
+      (when rest-p
+        ;; Spill the register prefix above the link area in source order.
+        ;; save_rest(exec, prefix, incoming, count, maximum) reads only
+        ;; supplied positions and cannot poll.
+        (destructuring-bind (a0 a1 a2 a3 a4 &rest more) args
+          (declare (ignore more))
+          (let* ((link (risc-port-link *risc*)) (reserve (+ link 48)))
+            (r-sp-adjust c (- reserve))
+            (loop for (r1 r2) on args by #'cddr for offset from link by 16
+                  do (r-st-pair c r1 r2 sp offset))
+            (r-add-imm c a1 sp link)
+            (r-add-imm c a2 fp +incoming+)
+            (r-mov c a3 aux)
+            (r-load-constant c a4 maximum)
+            (r-mov c a0 exec)
+            (r-call-helper c +exec-save-rest+)
+            (r-sp-adjust c reserve)
+            (r-cbnz c obj transfer)))))))

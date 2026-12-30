@@ -500,6 +500,10 @@
                        (risc-check-double c 4 failure)
                        (ppc-ld c 4 4 (- 8 +heap-tag+))
                        (ppc c (ppc-d-form 62 4 15 0)))           ; STD r4,0(r15)
+       :st-pair (lambda (c r1 r2 base disp)
+                  (ppc-std c r1 base disp)
+                  (ppc-std c r2 base (+ disp +word+)))
+       :zero (lambda (c) (ppc-li c 0 0) 0)
        :layout #'ppc-layout :mov #'ppc-mr
        :add #'ppc-add :sub (lambda (c rd ra rb) (ppc-subf c rd rb ra)) :or #'ppc-or
        :add-imm (lambda (c rd ra imm)
@@ -721,60 +725,6 @@
     (if invoke (funcall invoke) (ppc-named-dispatch c slot transfer frame site))
     (risc-capture c)))
 
-(defun emit-ranged-entry-ppc64le (c minimum maximum homes registers store failure rest-p transfer
-                                  &optional environment)
-  ;; Keep the raw count at the frame bottom for the walker. The tagged
-  ;; copy is an ordinary input and may die before the first poll.
-  (assert (<= 0 minimum (if rest-p maximum (1- maximum))))
-  (flet ((compare-count (count condition label)
-           (ppc-cmpl-imm c 9 count)
-           (ppc-branch c condition label)))
-    (compare-count minimum :lo failure)
-    (compare-count (if rest-p (1- +count-limit+) maximum) :hi failure)
-    (ppc-std c 9 +ppc-sp+ 0)
-    (risc-spill-environment c environment store)
-    ;; r3-r8 still hold arguments, so stage the count and zeros in r12
-    ;; and r0.
-    (ppc-add c 12 9 9)
-    (funcall store maximum 12)
-    (ppc-li c 0 0)
-    (loop for i from minimum below homes
-          unless (or (= i maximum) (eql i environment)) do (funcall store i 0))
-    (let ((done (gensym)))
-      (dotimes (i maximum)
-        ;; An omitted register may hold arbitrary bits. No unprovided
-        ;; argument, including a stack word, may be read as a Lisp value.
-        (when (>= i minimum) (compare-count i :eq done))
-        (cond ((< i 6) (funcall store i (elt registers i)))
-              (t
-               (when (= i 6)
-                 (ppc-addi c 12 +ppc-fp+ +incoming+)
-                 (when (or rest-p (> maximum +stack-argument-limit+))
-                   (let ((ready (gensym)))
-                     (compare-count +stack-argument-limit+ :ls ready)
-                     (ppc-ld c 12 12 0)
-                     (ppc-addi c 12 12 (- (* 2 +word+) +heap-tag+))
-                     (mark-label c ready))))
-               (ppc-ld c 3 12 (* +word+ (- i 6)))
-               (funcall store i 3))))
-      (mark-label c done))
-    (when rest-p
-      ;; Spill the register prefix above a fresh link area in source
-      ;; order. save_rest(exec, prefix, incoming, count, maximum) reads
-      ;; only supplied positions and cannot poll.
-      (let ((reserve (+ +ppc-frame-link+ 48)))
-        (ppc-sp-adjust c (- reserve))
-        (loop for reg from 3 to 8 for offset from +ppc-frame-link+ by +word+
-              do (ppc-std c reg +ppc-sp+ offset))
-        (ppc-addi c 4 +ppc-sp+ +ppc-frame-link+)
-        (ppc-addi c 5 +ppc-fp+ +incoming+)
-        (ppc-mr c 6 9)
-        (ppc-load-constant c 7 maximum)
-        (ppc-mr c 3 +ppc-exec+)
-        (ppc-call-helper c +exec-save-rest+)
-        (ppc-sp-adjust c reserve)
-        (ppc-cbnz c 3 transfer)))))
-
 (defun ppc-frame-size (homes minimum)
   ;; The homes, then the link area at the frame bottom.
   (+ (entry-frame-size homes minimum) +ppc-frame-link+))
@@ -974,7 +924,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
       (ppc-addi c +ppc-fp+ +ppc-sp+ -16)
       (ppc-frame-to-sp c frame)
       (if minimum
-          (emit-ranged-entry-ppc64le c minimum (1- arity) homes args #'store-home
+          (risc-ranged-entry c minimum (1- arity) homes args #'store-home
                                      bad-arity rest-p transfer environment)
           (progn
             (ppc-cmpl-imm c 9 arity)

@@ -477,6 +477,10 @@ rotated run of ones; all-zero and all-one words are not encodable."
                        (risc-check-double c 1 failure)
                        (a64-ldr c 1 1 (- 8 +heap-tag+))
                        (a64-str c 1 17 (- 16 +heap-tag+)))
+       :st-pair (lambda (c r1 r2 base disp)                    ; STP
+                  (a64 c (logior #xa9000000 (ash (/ disp 8) 15) (ash r2 10) (ash base 5) r1)))
+       :zero (lambda (c) (declare (ignore c)) +a64-zr+)
+       :entry (lambda (c) (a64-entry-slot-writer c))
        :layout #'a64-layout :mov #'a64-mov
        :add #'a64-add :sub #'a64-sub :or #'a64-orr :add-imm #'a64-add-imm
        :and-imm #'a64-and-imm :lsl #'a64-lsl :lsr #'a64-lsr :lsr-reg #'a64-lsrv
@@ -1134,6 +1138,9 @@ rotated run of ones; all-zero and all-one words are not encodable."
 
 (defvar *a64-slot-writer* nil)
 
+(defun a64-entry-slot-writer (c)
+  (when *a64-slot-writer* (a64-slot-writer-entry c *a64-slot-writer*)))
+
 (defun a64-slot-deletion (c)
   ;; X13 is the fields payload, X14 the byte index. Record the
   ;; overwritten pointer in the owner's SATB log before the store.
@@ -1231,59 +1238,6 @@ rotated run of ones; all-zero and all-one words are not encodable."
         (risc-count c 1)
         (a64-epilogue c +status-normal+)
         (mark-label c miss)))))
-
-(defun emit-ranged-entry-arm64 (c minimum maximum homes registers store failure rest-p transfer
-                                &optional environment)
-  ;; Keep the raw count at the frame bottom for the walker. The tagged
-  ;; copy is an ordinary input and may die before the first poll.
-  (assert (<= 0 minimum (if rest-p maximum (1- maximum))))
-  (flet ((compare-count (count condition label)
-           (a64-cmp-imm c 6 count)
-           (a64-branch c condition label)))
-    (compare-count minimum :lo failure)
-    (compare-count (if rest-p (1- +count-limit+) maximum) :hi failure)
-    (a64-str c 6 +a64-sp+ 0)
-    (when *a64-slot-writer* (a64-slot-writer-entry c *a64-slot-writer*))
-    (risc-spill-environment c environment store)
-    ;; X0-X5 still hold arguments, so stage the count and zeros in X9.
-    (a64-add c 9 6 6)
-    (funcall store maximum 9)
-    (loop for i from minimum below homes
-          unless (or (= i maximum) (eql i environment)) do (funcall store i +a64-zr+))
-    (let ((done (gensym)))
-      (dotimes (i maximum)
-        ;; An omitted register may hold arbitrary bits. No unprovided
-        ;; argument, including a stack word, may be read as a Lisp value.
-        (when (>= i minimum) (compare-count i :eq done))
-        (cond ((< i 6) (funcall store i (elt registers i)))
-              (t
-               (when (= i 6)
-                 (a64-add-imm c 9 +a64-fp+ +incoming+)
-                 (when (or rest-p (> maximum +stack-argument-limit+))
-                   (let ((ready (gensym)))
-                     (compare-count +stack-argument-limit+ :ls ready)
-                     (a64-ldr c 9 9 0)
-                     (a64-add-imm c 9 9 (- (* 2 +word+) +heap-tag+))
-                     (mark-label c ready))))
-               (a64-ldr c 0 9 (* +word+ (- i 6)))
-               (funcall store i 0))))
-      (mark-label c done))
-    (when rest-p
-      ;; Spill the register prefix below the frame in source order.
-      ;; save_rest(exec, prefix, incoming, count, maximum) reads only
-      ;; supplied positions and cannot poll.
-      (a64-sp-adjust c -48)
-      (a64 c #xa90007e0)                                 ; STP X0,X1,[SP]
-      (a64 c #xa9010fe2)                                 ; STP X2,X3,[SP,#16]
-      (a64 c #xa90217e4)                                 ; STP X4,X5,[SP,#32]
-      (a64-mov c 1 +a64-sp+)
-      (a64-add-imm c 2 +a64-fp+ +incoming+)
-      (a64-mov c 3 6)
-      (a64-load-constant c 4 maximum)
-      (a64-mov c 0 +a64-exec+)
-      (a64-call-helper c +exec-save-rest+)
-      (a64-sp-adjust c 48)
-      (a64-cbnz c 0 transfer))))
 
 (defvar *a64-named* nil)
 (defvar *a64-pair* nil)
@@ -1546,7 +1500,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
       (a64-movz c 16 (floor frame 16))
       (a64 c (logior #xcb207000 (ash 16 16) (ash +a64-sp+ 5) +a64-sp+)) ; SUB SP,SP,X16,UXTX#4
       (if minimum
-          (emit-ranged-entry-arm64 c minimum (1- arity) homes args #'store-home
+          (risc-ranged-entry c minimum (1- arity) homes args #'store-home
                                    bad-arity rest-p transfer environment)
           (progn
             (if (< arity 4096)
