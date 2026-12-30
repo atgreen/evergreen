@@ -9,6 +9,25 @@
 (defvar *globals*)
 (defparameter +unspecified+ :unspecified)
 
+;; A tail call returns the next procedure and its arguments to the
+;; nearest ordinary caller. That caller owns a single dispatch loop,
+;; even if the next procedure has a different number of stack arguments.
+(defstruct (transfer (:constructor transfer (procedure arguments)))
+  procedure arguments)
+
+(defun tail-call (procedure &rest arguments)
+  (transfer procedure arguments))
+
+(defun scheme-apply (procedure first &rest rest)
+  (let ((args (if rest (append (cons first (butlast rest)) (car (last rest))) first)))
+    (unless (and (listp args) (list-length args)) (error "apply needs a finite list"))
+    (transfer procedure args)))
+
+(defun finish-call (value)
+  (loop while (transfer-p value) do
+    (setf value (apply (transfer-procedure value) (transfer-arguments value))))
+  value)
+
 (defun home ()
   (prog1 (builder-homes *body*) (incf (builder-homes *body*))))
 
@@ -85,10 +104,12 @@
           (unless binding (fail node "unbound variable ~A" (symbol-name name)))
           (literal binding)))))
 
-(defun compile-sequence (forms)
-  (let ((last nil))
-    (dolist (form forms) (setf last (expression form)))
-    (or last (literal +unspecified+))))
+(defun compile-sequence (forms tailp)
+  (if forms
+      (loop for (form . more) on forms
+            if more do (expression form)
+            else return (expression form tailp))
+      (literal +unspecified+)))
 
 (defun compile-body (parameters forms)
   (let* ((arity (length parameters))
@@ -99,7 +120,7 @@
     (loop for param in parameters for i from 0 for name = (variable-name param) do
       (when (assoc name (builder-locals *body*)) (fail param "duplicate parameter"))
       (push (cons name (result :cons i (literal nil))) (builder-locals *body*)))
-    (emit :return (compile-sequence forms))
+    (emit :return (compile-sequence forms t))
     ;; :ENVIRONMENT must be the very first operation. Extract captured
     ;; cells before executing the body in which we discovered them.
     (let ((captures (builder-captures *body*)))
@@ -125,14 +146,14 @@
             (emit :poll)
             (result :closure fn env))))))
 
-(defun conditional (node args)
+(defun conditional (node args tailp)
   (unless (<= 2 (length args) 3) (fail node "expected two or three operands for if"))
   (let ((dst (home)) (no (gensym)) (done (gensym)))
     (emit :branch-eq (expression (first args)) (literal +false+) no)
-    (emit :copy dst (expression (second args)))
+    (emit :copy dst (expression (second args) tailp))
     (emit :jump done)
     (emit :label no)
-    (emit :copy dst (if (third args) (expression (third args)) (literal +unspecified+)))
+    (emit :copy dst (if (third args) (expression (third args) tailp) (literal +unspecified+)))
     (emit :label done)
     dst))
 
@@ -150,7 +171,7 @@
               (expression (second args))))
     (literal +unspecified+)))
 
-(defun expression (node)
+(defun expression (node &optional tailp)
   (let ((value (syntax-value node)))
     (cond ((name-p value) (result :car (cell node)))
           ((null value) (fail node "empty application"))
@@ -163,8 +184,8 @@
                ((equal op "quote")
                 (unless (= (length args) 1) (fail node "quote takes one operand"))
                 (literal (datum (first args))))
-               ((equal op "if") (conditional node args))
-               ((equal op "begin") (compile-sequence args))
+               ((equal op "if") (conditional node args tailp))
+               ((equal op "begin") (compile-sequence args tailp))
                ((equal op "lambda")
                 (unless args (fail node "missing lambda parameters"))
                 (procedure node (proper-items (first args)) (rest args)))
@@ -173,8 +194,12 @@
                 (unless (= 2 (length args)) (fail node "set! takes two operands"))
                 (emit :cell-store (cell (first args)) (expression (second args)))
                 (literal +unspecified+))
-               (t (apply #'result :invoke (mapcar #'expression items)))))))))
+               (t (let ((homes (mapcar #'expression items)))
+                    (if tailp
+                        (apply #'result :invoke (literal #'tail-call) homes)
+                        (result :invoke (literal #'finish-call)
+                                (apply #'result :invoke homes)))))))))))
 
 (defun execute-form (node)
   (let ((*body* nil))
-    (funcall (compile-body nil (list node)))))
+    (finish-call (funcall (compile-body nil (list node))))))

@@ -38,6 +38,7 @@ target/release/egs: $(EGCL) $(wildcard languages/scheme/*.lisp)
 test-egs: egs ## Run Scheme reader and standalone application checks
 	$(EGCL) --no-init --load tests/languages/scheme-reader.lisp
 	python3 tests/languages/scheme.py
+	python3 tests/languages/scheme-tail.py
 
 release: ## Compile the bundled x86-64, AArch64 or s390x REPL and all linked Lisp definitions with T2
 	compiler/bootstrap/build-cold.sh --bundle --release
