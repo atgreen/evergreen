@@ -9,7 +9,9 @@
   (error "~A: ~A" (form-location node) (apply #'format nil message args)))
 
 (defun name-p (value)
-  (and (symbolp value) (eq (symbol-package value) (find-package :evergreen.clojure.names))))
+  (and (symbolp value)
+       (or (null (symbol-package value))
+           (eq (symbol-package value) (find-package :evergreen.clojure.names)))))
 
 (defun identifier (node)
   (unless (and node (name-p (form-value node))) (error "expected an identifier"))

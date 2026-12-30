@@ -57,6 +57,8 @@
       (bind "list?" (lambda (x) (if (persistent-list-p x) :true :false)))
       (bind "sequential?" (lambda (x) (if (sequential-p x) :true :false)))
       (bind "symbol?" (lambda (x) (if (name-p x) :true :false)))
+      (bind "hash-map" (lambda (&rest items) (build-map items nil)))
+      (bind "hash-set" (lambda (&rest items) (build-set items nil)))
       (bind "vector" #'make-vec)
       (bind "hash" #'value-hash)
       (bind "get" #'lookup)

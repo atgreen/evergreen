@@ -79,14 +79,19 @@
       (let ((root (insert-node (pmap-root map) 0)))
         (pmap (+ (pmap-size map) (if added 1 0)) root (pmap-set-p map))))))
 
-(defun map-literal (&rest items)
+(defun build-map (items reject-duplicate)
+  (unless (evenp (length items)) (error "missing map value"))
   (let ((map (pmap 0 nil nil)))
-    (loop for (key value) on items by #'cddr do (setf map (map-put map key value t)))
+    (loop for (key value) on items by #'cddr
+          do (setf map (map-put map key value reject-duplicate)))
     map))
 
-(defun set-literal (&rest items)
+(defun build-set (items reject-duplicate)
   (let ((set (pmap 0 nil t)))
-    (dolist (item items set) (setf set (map-put set item item t)))))
+    (dolist (item items set) (setf set (map-put set item item reject-duplicate)))))
+
+(defun map-literal (&rest items) (build-map items t))
+(defun set-literal (&rest items) (build-set items t))
 
 (defun lookup (collection key &optional default)
   (cond ((pmap-p collection)
