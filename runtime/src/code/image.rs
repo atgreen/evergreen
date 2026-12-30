@@ -55,7 +55,7 @@ impl Window {
                 // On WebAssembly the owner can also be in the image's own code.
                 b.version.baseline.is_some() || cfg!(target_family = "wasm") && b.specialized
             }).count();
-            if recorded.len() + promoted != helpers.code.bodies.len() {
+            if recorded.len() + promoted != helpers.code.bodies.iter().filter(|b| b.len != 0).count() {
                 return Err("incomplete helper recording".into());
             }
             // Bodies restored from an image are still in its helper section.

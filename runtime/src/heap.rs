@@ -459,8 +459,10 @@ impl ConsSpace {
         if token == self.nil()
             || value == self.nil()
             || self.fields(token).is_none()
-            // A live Lisp argument may still be a thread-private closure.
-            || (self.objects.view(value).is_none() && self.fields(value).is_none())
+            // Pinned callables have no heap owner. Their keys expire
+            // at code retirement. Movable closures follow the heap.
+            || (value & TAG_MASK as usize != crate::abi::CALLABLE_TAG as usize
+                && self.objects.view(value).is_none() && self.fields(value).is_none())
         {
             return false;
         }
@@ -468,6 +470,16 @@ impl ConsSpace {
         self.ensure_hash(token);
         self.weak.insert(token, value);
         true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_identity(&self, value: usize) -> bool { self.identity.get(value).is_some() }
+
+    pub(crate) fn forget_callables(&mut self, dead: &std::collections::HashSet<usize>) {
+        self.weak.retain(|_, v| !dead.contains(v));
+        for &v in dead {
+            self.identity.remove(v);
+        }
     }
 
     pub(crate) fn weak_value(&self, token: usize) -> Option<usize> {
@@ -611,11 +623,21 @@ impl ConsSpace {
     /// Trace both generations before sweeping old space. A dead young
     /// cell cannot keep an otherwise unreachable old cycle alive.
     fn trace(&self, roots: &[usize], marks: &mut grove::Marks) -> usize {
-        self.trace_work::<false>(roots.to_vec(), marks)
+        self.trace_work::<false, false>(roots.to_vec(), marks, |_, _| {})
+    }
+
+    pub(crate) fn trace_callables(&self, roots: Vec<usize>, visit: impl FnMut(usize, &mut Vec<usize>)) {
+        let mut marks = grove::Marks::new(self.occupied.len());
+        self.trace_work::<false, true>(roots, &mut marks, visit);
     }
 
     // Keep the paused oracle independent of the concurrent tag filter.
-    fn trace_work<const REMARK: bool>(&self, mut work: Vec<usize>, marks: &mut grove::Marks) -> usize {
+    fn trace_work<const REMARK: bool, const CODE: bool>(
+        &self,
+        mut work: Vec<usize>,
+        marks: &mut grove::Marks,
+        mut callable: impl FnMut(usize, &mut Vec<usize>),
+    ) -> usize {
         let grove::Marks { objects, marked } = marks;
         let mut seen = vec![false; self.next];
         while let Some(v) = work.pop() {
@@ -636,6 +658,9 @@ impl ConsSpace {
                 // Shared objects need owner resolution only on their first
                 // visit. A tagged address alone does not establish ownership.
                 if objects::Objects::object_tag(v) && objects.insert(v) {
+                    if CODE && v & TAG_MASK as usize == crate::abi::CALLABLE_TAG as usize {
+                        callable(self.objects.closure_body(v).unwrap_or(v), &mut work);
+                    }
                     let Some(object) = self.objects.view(v) else {
                         objects.remove(&v);
                         continue;

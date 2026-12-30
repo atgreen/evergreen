@@ -101,8 +101,7 @@ fn symbolize(ctx: &PollContext<'_>, pcs: &[usize]) -> Stack {
         .collect()
 }
 
-// Code allocations are append-only within a window, including revoked
-// versions. Index by address, never by the reusable definition ID. A dump
+// Code is indexed by address until retirement. A dump
 // may outlive the window, so retain only owned labels and scalar bounds.
 // No reporter reads a PollContext, executable memory or moving Lisp data.
 type Ranges = BTreeMap<usize, (usize, Frame)>;
@@ -117,6 +116,12 @@ impl Symbols {
                 .lock()
                 .unwrap()
                 .insert(base + body.start, (body.len, Frame::from_body(body)));
+        }
+    }
+
+    pub(in crate::code) fn retire(&self, address: usize) {
+        if let Some(index) = &self.0 {
+            index.lock().unwrap().remove(&address);
         }
     }
 
@@ -144,7 +149,7 @@ impl Window {
         let mut ranges = Ranges::new();
         let mut add = |window: &Window| {
             let base = window.base.as_ptr().addr();
-            for body in &window.bodies {
+            for body in window.bodies.iter().filter(|b| b.len != 0) {
                 ranges.insert(base + body.start, (body.len, Frame::from_body(body)));
             }
         };
@@ -706,8 +711,8 @@ pub(super) fn memory(team: &Team, exec: &mut Execution, histogram: bool) -> usiz
         heap.advance(exec.cons_next);
     }
     let mut values = Vec::from(heap.memory_summary());
-    // Reset on every host entry. Within one entry the code tables
-    // only append, even on Lisp redefinition. Account each body once.
+    // Reset at host entry and on code retirement. Account each new
+    // body once between resets.
     let mut sizes = team.state.lock().unwrap().code_sizes;
     if let Some(ctx) = unsafe { exec.context.cast::<PollContext>().as_ref() } {
         sizes.add(0, ctx.bodies.iter());
@@ -742,6 +747,7 @@ pub(super) fn memory(team: &Team, exec: &mut Execution, histogram: bool) -> usiz
 #[derive(Clone, Copy, Default)]
 pub(super) struct CodeSizes {
     counts: [usize; 3],
+    scanned: [usize; 3],
     text: usize,
     metadata: usize,
 }
@@ -752,8 +758,10 @@ impl CodeSizes {
         index: usize,
         bodies: impl ExactSizeIterator<Item = &'a super::super::Body>,
     ) {
-        let previous = std::mem::replace(&mut self.counts[index], bodies.len());
+        let previous = std::mem::replace(&mut self.scanned[index], bodies.len());
         for b in bodies.skip(previous) {
+            // Retain the cost of vacant descriptors in the metadata total.
+            self.counts[index] += usize::from(b.len != 0);
             let m = &b.metadata;
             self.text += b.len;
             self.metadata += size_of_val(b)

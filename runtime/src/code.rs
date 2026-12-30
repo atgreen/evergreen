@@ -2070,8 +2070,15 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
                 .or_else(|| context.helpers.as_deref().and_then(|a| a.lookup(pc)))
                 .or_else(|| context.live.as_ref().and_then(|l| l.lookup(pc)))
         };
-        let homes =
-            unsafe { crate::walk::suspend(fp, pc, exec.host_fp, exec.boundary, registry, lookup, |_| {}) }?;
+        let trace_code = exec.full_gc && !exec.parallel && context.route.is_none()
+            && context.helpers.as_ref().is_some_and(|a| !a.code.pages.allocations.is_empty()
+                && std::sync::Arc::strong_count(&a.code.identity) == 1);
+        let mut pcs = Vec::new();
+        let homes = unsafe {
+            crate::walk::suspend(fp, pc, exec.host_fp, exec.boundary, registry, lookup, |at| {
+                if trace_code { pcs.push(at); }
+            })
+        }?;
         context.callers = homes.callers;
         if dispatch {
             let mut status = 0;
@@ -2080,7 +2087,7 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
             });
             return Ok(status);
         }
-        let helpers = context.helpers.as_deref();
+        let mut helpers = context.helpers.as_deref_mut();
         let mut failure = 0;
         let mut collect = |slots: &mut [usize]| {
             let started = events::begin();
@@ -2112,7 +2119,7 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
             let literals = unsafe { &mut *context.literal_roots };
             roots.extend_from_slice(literals);
             let helper_start = roots.len();
-            if let Some(arena) = helpers {
+            if let Some(arena) = helpers.as_deref() {
                 roots.extend(arena.gc_roots().map(|r| r.load(Ordering::Relaxed)));
             }
             let closure_bindings_start = roots.len();
@@ -2132,6 +2139,18 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
             let chain = unsafe { &mut *exec.chain.cast::<control::Chain>() };
             roots.extend(packets.roots().chain(chain.local_roots()).map(|v| *v));
             roots.extend(chain.shared_roots().map(|v| v.load(Ordering::Relaxed)));
+            if trace_code && let Some(arena) = helpers.as_deref_mut() {
+                let mut ordinary = roots[..helper_start].to_vec();
+                ordinary.extend_from_slice(&roots[closure_bindings_start..]);
+                ordinary.extend(context.bindings.iter().map(|s| s.load(Ordering::Acquire)));
+                let marked = arena.trace_code(heap, ordinary, &pcs);
+                if arena.retire(heap, &marked) {
+                    if let Some(team) = team { team.reset_code_sizes(); }
+                    for (root, slot) in roots[helper_start..].iter_mut().zip(arena.roots()) {
+                        *root = slot.load(Ordering::Relaxed);
+                    }
+                }
+            }
             if gc_trace() {
                 eprintln!(
                     "gc trigger thread={} req={} force={} cons={} objects={:?} due={}",
@@ -2180,7 +2199,7 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
                     assert!(updated.next().is_none());
                 }
                 literals.copy_from_slice(&roots[literal_start..helper_start]);
-                if let Some(arena) = helpers {
+                if let Some(arena) = helpers.as_deref() {
                     arena.update_roots(pc, &roots[helper_start..closure_bindings_start]);
                 }
                 for ((&slot, record), pair) in context
@@ -2388,6 +2407,7 @@ pub struct Window {
     next: usize,
     slots: usize,
     bodies: Vec<Body>,
+    pages: helpers::trace::Pages,
     // Keep diagnostic labels out of reflection and named T2 eligibility.
     perf_labels: std::collections::BTreeMap<usize, String>,
     profiles: std::collections::BTreeMap<profile::Site, usize>,
@@ -2540,6 +2560,7 @@ impl Window {
             next: size,
             slots,
             bodies: Vec::new(),
+            pages: Default::default(),
             #[cfg(target_os = "linux")]
             jit: Default::default(),
             perf_labels: Default::default(),
@@ -3196,7 +3217,6 @@ impl Window {
         if self.protection_batch.is_some() && !batched {
             self.next = self.next.next_multiple_of(granule);
         }
-        let page = self.next;
         let run = match mode {
             LinkMode::Helper(run) if !batched && baseline.is_none() => run,
             _ => None,
@@ -3221,11 +3241,6 @@ impl Window {
             && offset == 0
             && self.protection_batch.is_none();
         let appended = appends && !obj.text.is_empty() && obj.text.len() <= self.helper_tail.len();
-        let start = if appended {
-            self.helper_tail.start
-        } else {
-            candidate.as_ref().map_or(page + pad, |(r, _)| r.start)
-        };
         // Bytes of new text pages.
         let n = if appended {
             0
@@ -3254,6 +3269,26 @@ impl Window {
             .checked_mul(8)
             .and_then(|n| n.checked_next_multiple_of(granule))
             .ok_or(LoadError::Bounds)?;
+        let independent = cfg!(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))
+            && helper && self.protection_batch.is_none() && !staged && n != 0
+            && !run.is_some_and(|r| r.follows(obj.text.len()));
+        let shape = helpers::trace::Shape {
+            text: n,
+            guards: guard_bytes,
+            counters: obj.patches.iter().filter(|(_, d)| matches!(d, Destination::Profile { .. })).count(),
+        };
+        let recycled = if independent { self.pages.find(shape) } else { None };
+        let (id, page) = recycled.map_or((self.bodies.len(), self.next), |(id, page, _)| (id, page));
+        let pad = if recycled.is_some() {
+            entry_padding(obj.text.len(), id)
+        } else {
+            pad
+        };
+        let start = if appended {
+            self.helper_tail.start
+        } else {
+            candidate.as_ref().map_or(page + pad, |(r, _)| r.start)
+        };
         if n > WINDOW - page || guard_bytes > WINDOW - page - n {
             return Err(LoadError::Memory);
         }
@@ -3266,7 +3301,7 @@ impl Window {
         // callable the same arena index as its heat, in a disjoint space
         // from primary definitions. Closure copies inherit this token.
         let profile_definition = if helper {
-            u32::try_from(self.bodies.len() + 1).map_err(|_| LoadError::Bounds)?
+            u32::try_from(id + 1).map_err(|_| LoadError::Bounds)?
         } else {
             obj.metadata.definition
         };
@@ -3302,9 +3337,10 @@ impl Window {
                 .filter(|(_, dest)| matches!(dest, Destination::Profile { .. }))
                 .count()
                 <= self.helper_counters.len() / stride;
-        let data_start = match &self.protection_batch {
-            None if reuse => self.helper_counters.start,
-            Some(batch) if batched => batch.data_next,
+        let data_start = match (recycled, &self.protection_batch) {
+            (Some((_, _, data)), _) => data,
+            (_, None) if reuse => self.helper_counters.start,
+            (_, Some(batch)) if batched => batch.data_next,
             _ => page + n + guard_bytes,
         };
         let mut text = obj.text.to_vec();
@@ -3483,7 +3519,10 @@ impl Window {
         }
         let counter_bytes = new_sites.len() * stride;
         // Only newly opened pages participate in rollback on seal failure.
-        let data_size = if reuse {
+        let data_size = if recycled.is_some() {
+            if new_sites.len() != shape.counters { return Err(LoadError::Bounds); }
+            0
+        } else if reuse {
             if counter_bytes > self.helper_counters.len() {
                 return Err(LoadError::Bounds);
             }
@@ -3603,7 +3642,9 @@ impl Window {
             environment: 0,
             version: (u64::from(callable_definition) << 32) | u64::from(obj.metadata.revision),
         });
-        if batched {
+        if recycled.is_some() {
+            assert_eq!(self.pages.vacant.get_mut(&shape).unwrap().pop(), Some(id));
+        } else if batched {
             self.next = page + n;
             if let Some(batch) = self.protection_batch.as_mut() {
                 batch.data_next = data_start + data_size;
@@ -3620,7 +3661,11 @@ impl Window {
             }
         }
         self.profiles.extend(new_sites);
-        let id = self.bodies.len();
+        if independent {
+            self.pages.allocations.insert(id, helpers::trace::Allocation {
+                shape, page, data: data_start, children: observed.to_vec(),
+            });
+        }
         for slot in dependencies {
             guard_slots.push((slot, None));
             self.dependents.entry(slot).or_default().push(id);
@@ -3637,7 +3682,7 @@ impl Window {
             .map(|offset| unsafe {
                 NonNull::new_unchecked(self.base.as_ptr().add(*offset).cast())
             });
-        self.push_body(Body {
+        let body = Body {
             #[cfg(windows)]
             _unwind: unwind,
             name,
@@ -3651,7 +3696,15 @@ impl Window {
             osr_baseline: baseline,
             callable,
             metadata: obj.metadata,
-        });
+        };
+        if recycled.is_some() {
+            self.dump_symbols.publish(self.base.as_ptr().addr(), &body);
+            self.bodies[id] = body;
+            #[cfg(target_os = "linux")]
+            self.register_replacement(id);
+        } else {
+            self.push_body(body);
+        }
         if let Some(label) = self.bodies[id]
             .name
             .as_ref()

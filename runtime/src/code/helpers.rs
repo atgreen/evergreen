@@ -7,6 +7,7 @@
 use crate::host as std;
 use super::*;
 use crate::walk::CodeRange;
+pub(super) mod trace;
 
 // The worker uses this private import for a second named call. Its
 // definition-zero guard is distinct from primary-image reader guards.
@@ -324,6 +325,8 @@ pub(super) struct Arena {
     pub(super) saved_code: Option<SavedCode>,
     // The slots the last link assigned, and a plan to follow instead.
     last_plan: Vec<u32>,
+    free_slots: Vec<u32>,
+    optimized_slots: std::collections::BTreeMap<usize, Vec<u32>>,
     pub(super) replay: Option<Vec<u32>>,
     // Keys are pinned symbol identities or stable addresses of the pair
     // for movable symbols. Only immutable native bodies may occupy them.
@@ -358,7 +361,7 @@ impl Window {
     pub fn helper_stats(&self) -> Option<(usize, usize, usize)> {
         self.helpers
             .as_ref()
-            .map(|a| (a.code.bodies.len(), a.collections.get(), a.moves.get()))
+            .map(|a| (a.code.bodies.iter().filter(|b| b.len != 0).count(), a.collections.get(), a.moves.get()))
     }
 
     /// Helper definitions have their own ID space. Ignore transient
@@ -679,6 +682,14 @@ impl Window {
                         return Err(LoadError::Stale);
                     }
                     children.push(id);
+                } else if *def == 0 {
+                    // A guard can embed a pinned reader identity even
+                    // without a recovery frame. Keep it until this caller
+                    // is unreachable so a recycled address cannot match.
+                    let code = &self.helpers.as_ref().ok_or(LoadError::Stale)?.code;
+                    if let Some(id) = (0..code.bodies.len()).find(|&i| code.callable(i) == Ok(callable)) {
+                        children.push(id);
+                    }
                 }
                 let text = linked.get_or_insert_with(|| obj.text.to_vec());
                 patch_guard(obj.target, text, *load, *cmp, cell, callable)?;
@@ -746,7 +757,7 @@ impl Window {
     }
 
     /// Grant a trusted cold compiler the ability to install native code.
-    /// The arena and all its callables live until this window is dropped.
+    /// Managed callables are traced at quiescent full collections.
     pub fn enable_compiler(&mut self) -> Result<(), LoadError> {
         if self.helpers.is_none() {
             // Helper windows have no symbol or literal arrays after the
@@ -768,6 +779,8 @@ impl Window {
                 recording: Some(Vec::new()),
                 saved_code: None,
                 last_plan: Vec::new(),
+                free_slots: Vec::new(),
+                optimized_slots: Default::default(),
                 replay: None,
                 collections: Default::default(),
                 moves: Default::default(),
@@ -1249,7 +1262,7 @@ impl Arena {
         Some(())
     }
 
-    // Code in the helper arena is append-only. The site PC identifies
+    // A live site PC identifies
     // this exact installed candidate, independent of shared Core IDs.
     fn record_miss(&mut self, pc: usize, operation: u32, assumption: Assumption) {
         let Some(offset) = pc.checked_sub(self.code.base.as_ptr().addr()) else {
@@ -1378,7 +1391,7 @@ impl Arena {
         let offset = pc.checked_sub(self.code.base.as_ptr().addr())?;
         let i = self.code.bodies.partition_point(|b| b.start <= offset).checked_sub(1)?;
         let body = &self.code.bodies[i];
-        (offset - body.start <= body.len).then(|| CodeRange {
+        (body.len != 0 && offset - body.start <= body.len).then(|| CodeRange {
             start: self.code.base.as_ptr().addr() + body.start,
             len: body.len,
             metadata: &body.metadata,
@@ -1386,7 +1399,7 @@ impl Arena {
     }
 
     pub(super) fn ranges(&self) -> impl Iterator<Item = CodeRange<'_>> + Clone {
-        self.code.bodies.iter().map(|body| CodeRange {
+        self.code.bodies.iter().filter(|body| body.len != 0).map(|body| CodeRange {
             start: self.code.base.as_ptr().addr() + body.start,
             len: body.len,
             metadata: &body.metadata,
@@ -1438,20 +1451,20 @@ impl Arena {
         {
             self.preflight.refill(start >> 1, data);
         }
-        let result = if let [start, _] = bounds
+        let id = if let [start, _] = bounds
             && let Some(obj) = self.preflight.take(start >> 1, &bytes)
         {
-            let id = self.link_observed(obj, Some((heap, pools)), None, &[], true)?;
-            self.code.callable(id)?
+            self.link_observed(obj, Some((heap, pools)), None, &[], true)?
         } else {
             self.code.helper_text = None;
-            self.link(&bytes, Some((heap, pools)))?
+            self.link_body(crate::object::verify(&bytes)?, Some((heap, pools)), None)?
         };
+        let result = self.code.callable(id)?;
         #[cfg(target_os = "linux")]
         self.code.register_code();
         if let Some(objects) = &mut self.recording {
             objects.push(Recorded {
-                id: self.code.bodies.len() - 1,
+                id,
                 bytes: RecordedCode::Owned(bytes.into_owned()),
                 slots: self.last_plan.clone(),
                 used: self.used,
@@ -1536,6 +1549,8 @@ impl Arena {
         // Never reconstruct compiler identities from printed names.
         let mut pending = std::collections::BTreeMap::new();
         let mut next = self.used;
+        let mut available = self.free_slots.len();
+        let mut reused = Vec::new();
         let mut indices = std::collections::BTreeMap::new();
         let replay = self.replay.take();
         let mut replayed = 0;
@@ -1602,13 +1617,24 @@ impl Arena {
                 } else {
                     0
                 };
-                if next as usize == self.code.slots {
-                    self.grow_pool()?;
+                let slot = if available > 0 && (!fasl || self.preflight.pending.is_empty()) {
+                    available -= 1;
+                    self.free_slots[available]
+                } else {
+                    if next as usize == self.code.slots {
+                        self.grow_pool()?;
+                    }
+                    next += 1;
+                    next - 1
+                };
+                if slot < self.used {
+                    // A failed link must leave holes unrooted.
+                    reused.push((slot, value));
+                } else {
+                    self.code.slot(slot)?.store(value, Ordering::Relaxed);
                 }
-                self.code.slot(next)?.store(value, Ordering::Relaxed);
-                indices.insert(key, next);
-                next += 1;
-                next - 1
+                indices.insert(key, slot);
+                slot
             };
             self.last_plan.push(slot);
             *patch = Destination::Slot(slot);
@@ -1666,6 +1692,13 @@ impl Arena {
             );
         }
         self.named_slots.extend(pending);
+        for (slot, value) in reused {
+            self.code.slot(slot).unwrap().store(value, Ordering::Relaxed);
+        }
+        if baseline.is_some() && !self.last_plan.is_empty() {
+            self.optimized_slots.insert(id, self.last_plan.clone());
+        }
+        self.free_slots.truncate(available);
         self.used = next;
         Ok(id)
     }
@@ -2841,6 +2874,55 @@ mod tests {
                 .flat_map(u32::to_le_bytes),
         );
         bytes
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn helper_pages_require_unreachable_code_and_reset_counters() {
+        let bytes = profiled_object();
+        let mut window = Window::reserve(1).unwrap();
+        window.enable_compiler().unwrap();
+        let arena = window.helpers.as_mut().unwrap();
+        let heap = &mut window.conses;
+        let old = arena.link(&bytes, None).unwrap();
+        arena.code.register_code();
+        arena.recording.as_mut().unwrap().push(Recorded {
+            id: 0,
+            bytes: RecordedCode::Owned(bytes.clone()),
+            slots: Vec::new(),
+            used: 0,
+        });
+        let entry = arena.code.text(0).unwrap().as_ptr().addr();
+        let end = entry + arena.code.bodies[0].len;
+        let limit = arena.code.next;
+        let counter = arena.code.bodies[0].counter.unwrap();
+        let token = heap.cons(heap.nil(), heap.nil()).unwrap();
+        assert!(heap.register_weak(token, old));
+        let closure = heap.objects.closure(entry, heap.nil(), 1, old).unwrap();
+        let cell = heap.cons(closure, heap.nil()).unwrap();
+        assert_eq!(arena.trace_code(heap, vec![cell], &[]), [true]);
+        assert_eq!(arena.trace_code(heap, vec![], &[end]), [true]);
+        assert_eq!(arena.trace_code(heap, vec![old], &[]), [true]);
+        assert_eq!(heap.weak_value(token), Some(old));
+        assert!(arena.lookup(entry).is_some());
+        // No execution can touch the counter while this test owns the window.
+        unsafe { (*counter.as_ptr()).heat = 123 };
+        let live = arena.trace_code(heap, vec![token], &[]);
+        assert_eq!(live, [false]);
+        assert!(arena.retire(heap, &live));
+        assert_eq!(heap.weak_value(token), None);
+        assert!(!heap.has_identity(old));
+        assert!(arena.lookup(entry).is_none());
+        assert!(arena.recording.as_ref().unwrap().is_empty());
+        assert!(arena.code.profiles.is_empty());
+        assert!(!arena.code.jit.registered(0));
+        arena.link(&bytes, None).unwrap();
+        assert_eq!(arena.code.jit.registered(0), crate::code::jit::enabled());
+        assert_eq!(arena.code.next, limit);
+        assert_eq!(arena.code.text(0).unwrap().as_ptr().addr(), entry);
+        assert_eq!(arena.code.bodies[0].counter, Some(counter));
+        assert_eq!(unsafe { counter.as_ref().heat }, 0);
+        assert!(arena.lookup(entry).is_some());
     }
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

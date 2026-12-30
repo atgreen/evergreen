@@ -20,6 +20,12 @@
                                   (:wasm64 '(:wasm64 :64-bit :little-endian))
                                   (t '(:x86-64 :64-bit :little-endian))))))
          (s (new-session w)))
+    ;; The assembler in the compiler source packs constant register fields
+    ;; while expanding macros, before any target library can be called.
+    (flet ((bind (name fn) (setf (gethash (standard-name s name) (session-helpers s)) fn)))
+      (bind "ASH" #'ash)
+      (bind "LOGAND" #'logand)
+      (bind "NREVERSE" #'nreverse))
     (install-conditionals s)
     (with-open-file (in path :external-format :utf-8)
       (multiple-value-bind (objects entry names slots) (cold-objects s in)
