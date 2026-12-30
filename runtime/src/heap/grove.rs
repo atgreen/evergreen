@@ -273,7 +273,7 @@ impl Capture {
             append(a)?;
             append(d)?;
         }
-        for obj in h.objects.survivors.values() {
+        for obj in &h.objects.survivors.owners {
             for v in references(fields(obj, None)) {
                 append(v)?;
             }
@@ -837,7 +837,7 @@ impl ConsSpace {
             fix(a.get_mut());
             fix(d.get_mut());
         }
-        for obj in self.objects.survivors.values_mut() {
+        for obj in &mut self.objects.survivors.owners {
             fix_slots(obj, None, fix);
         }
 
@@ -891,7 +891,7 @@ impl ConsSpace {
                 .old
                 .owners
                 .iter()
-                .chain(self.objects.survivors.values())
+                .chain(self.objects.survivors.owners.iter())
             {
                 fields(obj, None).for_each(check);
             }

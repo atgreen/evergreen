@@ -95,12 +95,23 @@
                     (ssa-name-variable bound) (ssa-name-variable sum))))))))
 
 #+egcl
+(defun octet-sum-candidate-p (ops)
+  ;; A load feeding an addition can be separated by temporary copies.
+  ;; Exclude unrelated AREFs (e.g. fetching the loop bound) before
+  ;; constructing a second graph while compiling compiler helpers.
+  (and (find :jump ops :key #'second)
+       (or (find :exit-ge ops :key #'second) (find :branch-real-ge ops :key #'second))
+       (loop for (row . tail) on ops
+             thereis (and (eq :aref (second row))
+                          (eq :add (second (find-if-not (lambda (op) (eq :copy (second op)))
+                                                       tail)))))))
+
+#+egcl
 (defun lower-octet-sum (core)
   (let ((ops (core-function-operations core)))
     ;; T1 also calls this pass. Avoid building a graph for unrelated
     ;; helpers, and preserve the original if T2 cannot model a primitive.
-    (when (and (find :aref ops :key #'second) (find :jump ops :key #'second)
-               (or (find :exit-ge ops :key #'second) (find :branch-real-ge ops :key #'second)))
+    (when (octet-sum-candidate-p ops)
       (handler-case
           (dolist (region (nth-value 1 (build-loop-ssa core 1 1)))
             (multiple-value-bind (label flag a i limit sum) (octet-loop-plan ops region)

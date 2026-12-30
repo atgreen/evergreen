@@ -5,7 +5,7 @@
 //! as tagged words and pass writable roots at every collection.
 mod grove;
 mod parallel;
-pub(crate) use parallel::{ConsView, PublishedCons};
+pub(crate) use parallel::{ConsView, PublishedHeap};
 mod retention;
 #[cfg(any(target_family = "wasm", target_os = "linux", target_os = "android", all(target_os = "macos", target_arch = "aarch64"), all(windows, target_arch = "x86_64")))]
 pub(crate) mod image;
@@ -15,7 +15,7 @@ pub(crate) mod storage;
 use crate::host as std;
 #[cfg(target_family = "wasm")]
 use std::eprintln;
-use crate::abi::{ALIGNMENT, CHARACTER_TAG, HEAP_TAG, INSTANCE_TAG, LIST_TAG, MARKER_TAG, SINGLE_TAG, TAG_MASK};
+use crate::abi::{ALIGNMENT, CHARACTER_TAG, HEAP_TAG, INSTANCE_TAG, LIST_TAG, TAG_MASK};
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
 // Keep the native and mapped two-word layout. Mutators access one
@@ -442,28 +442,6 @@ impl ConsSpace {
         self.objects
             .write(symbol, objects::Field::SymbolPlist, value, nursery)
             .is_some()
-    }
-
-    /// A slot or element store or compare-and-swap that needs no barrier,
-    /// without the heap lock while threads run (see
-    /// `Objects::exchange_without_barrier`). None when the locked path
-    /// must do it.
-    pub(crate) fn exchange_without_barrier(
-        &self,
-        value: usize,
-        index: usize,
-        expected: Option<usize>,
-        new: usize,
-        nil: usize,
-    ) -> Option<usize> {
-        if !matches!((value & TAG_MASK as usize) as u32, INSTANCE_TAG | HEAP_TAG) {
-            return None;
-        }
-        // Immediates, and NIL, which is pinned, never need a card.
-        let pinned = new & 1 == 0
-            || matches!((new & TAG_MASK as usize) as u32, CHARACTER_TAG | SINGLE_TAG | MARKER_TAG)
-            || new == nil;
-        self.objects.exchange_without_barrier(value, index, expected, new, pinned)
     }
 
     pub(crate) fn store_symbol_home(&mut self, symbol: usize, home: usize) -> bool {
