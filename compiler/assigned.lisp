@@ -25,6 +25,8 @@
 ;;;   CHECK-LENGTH (c n fail)  branch to FAIL unless WORK holds a simple
 ;;;                            vector of at least N elements
 ;;;   COMPARE (c phase a b)    :distance or :compare of two registers
+;;;   COMPARE-IMMEDIATE (c a n) :compare of A with the tagged fixnum N, which
+;;;                            IMMEDIATE-OPERAND-P accepted
 ;;;   LEAF, SINGLE             the port's leaf and unboxed-single encoders
 ;;;   ARITHMETIC (c op r a b), ARITHMETIC-IMMEDIATE (c op r a imm) and
 ;;;   VECTOR-READ (c owner index result) serve ENCODE-REGISTER-OPERATION.
@@ -40,7 +42,7 @@
 ;;;                            body, or NIL to leave it in T1
 (defstruct t2-target
   target work scratch operand load-tagged copy resize exit branch test-fixnum
-  check-length compare leaf single arithmetic arithmetic-immediate vector-read
+  check-length compare compare-immediate leaf single arithmetic arithmetic-immediate vector-read
   emit osr-prologue osr-zero linked)
 
 (defvar *t2-targets* nil)
@@ -299,13 +301,19 @@
                     (right (assigned-comparison-right test))
                     (a (or (assigned-register target left) (t2-target-scratch target)))
                     (b (or (and (eq phase :compare) (assigned-register target right))
-                           (t2-target-work target))))
-               (moves (list (list (list :reg a) left) (list (list :reg b) right)))
+                           (t2-target-work target)))
+                    ;; A literal fixnum needs neither a register nor a tag test.
+                    (literal (and (eq (first right) :immediate) (eq phase :compare)
+                                  (t2-target-compare-immediate target))))
+               (moves (list (list (list :reg a) left)))
+               (unless literal (moves (list (list (list :reg b) right))))
                (when bad-number
-                 (loop for r in (list a b) for bit from 0
+                 (loop for r in (if literal (list a) (list a b)) for bit from 0
                        unless (logbitp bit (assigned-comparison-fixnum-mask test))
                          do (funcall (t2-target-test-fixnum target) c r bad-number)))
-               (funcall (t2-target-compare target) c phase a b))
+               (if literal
+                   (funcall literal c a (ash (second right) 1))
+                   (funcall (t2-target-compare target) c phase a b)))
              t)))
         (:save-poll
          ;; Only register-to-slot stores before the helper call.

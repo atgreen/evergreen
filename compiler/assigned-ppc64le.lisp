@@ -55,6 +55,7 @@
                    (progn (egcl.abi::ppc-subf c b a b)
                           (egcl.abi::ppc-cmpl-imm c b 8))
                    (egcl.abi::ppc-cmpd c a b)))
+    :compare-immediate (lambda (c a n) (egcl.abi::ppc-cmp-imm c a n))  ; CMPDI
     :leaf 'encode-ppc64le-leaf :single 'encode-assigned-single-ppc64le
     :arithmetic (lambda (c op r a b) (egcl.abi::ppc-arithmetic c op r a b))
     :arithmetic-immediate 'ppc64le-arithmetic-immediate

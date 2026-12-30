@@ -36,6 +36,7 @@
                    (progn (egcl.abi::a64-sub c b b a)
                           (egcl.abi::a64-cmp-imm c b 8))
                    (egcl.abi::a64-cmp c a b)))
+    :compare-immediate (lambda (c a n) (egcl.abi::a64-cmp-imm c a n))  ; CMP or CMN
     :leaf 'encode-aarch64-leaf :single 'encode-assigned-single-aarch64
     :arithmetic (lambda (c op r a b) (egcl.abi::a64-arithmetic c op r a b))
     :arithmetic-immediate 'aarch64-arithmetic-immediate
@@ -755,19 +756,25 @@
                     (declare (ignore overflow))
                     (let ((leaf (gethash id (move-schedule-leaves schedule))))
                       ;; Overflow recovers LHS and joins the helper,
-                      ;; which returns a bignum instead of failing.
-                      (let ((miss (gensym)) (done (gensym)) (undo (gensym)))
+                      ;; which returns a bignum instead of failing. A
+                      ;; literal right operand is an ADDS or SUBS immediate.
+                      (let ((miss (gensym)) (done (gensym)) (undo (gensym))
+                            (mask (assigned-leaf-fixnum-mask leaf)) (count nil))
                         (destructuring-bind (lhs rhs) (assigned-leaf-inputs leaf)
-                          (moves (list (list '(:reg 0) lhs) (list '(:reg 9) rhs))))
-                        (aarch64-test-fixnum c 0 miss)
-                        (aarch64-test-fixnum c 9 miss)
-                        (if (eq kind :add)
-                            (egcl.abi::a64-adds c 0 0 9)
-                            (egcl.abi::a64-subs c 0 0 9))
+                          (moves (list (list '(:reg 0) lhs)))
+                          (if (eq (first rhs) :immediate)
+                              (setf count (second rhs))
+                              (moves (list (list '(:reg 9) rhs)))))
+                        ;; An earlier check on every path can prove a tag.
+                        (unless (logbitp 0 mask) (aarch64-test-fixnum c 0 miss))
+                        (unless (or count (logbitp 1 mask)) (aarch64-test-fixnum c 9 miss))
+                        (cond (count (egcl.abi::a64-add-imm c 0 0 (* (if (eq kind :add) 2 -2) count) t))
+                              ((eq kind :add) (egcl.abi::a64-adds c 0 0 9))
+                              (t (egcl.abi::a64-subs c 0 0 9)))
                         (egcl.abi::a64-branch c :vs undo)
                         (egcl.abi::mark-label c done)
                         (moves (list (list (assigned-leaf-output leaf) '(:reg 0))))
-                        (push (list miss done id kind transfer undo failure) numeric-stubs)))))
+                        (push (list miss done id kind transfer undo failure count) numeric-stubs)))))
                  (:entry
                   (when octets (emit-aarch64-octet-scan c octets load))
                   (when slice (emit-aarch64-octet-slice c slice load))
@@ -780,15 +787,17 @@
                   (when (and xor-loop (eql id (first xor-loop)))
                     (emit-aarch64-xor-loop c homes load store xor-loop)))
                  (:stubs
-                  (loop for (miss done site kind transfer undo failure) in numeric-stubs
+                  (loop for (miss done site kind transfer undo failure count) in numeric-stubs
                         for saves = (gethash site (move-schedule-numeric-saves schedule)) do
                     ;; Invert the wrapped add/sub modulo 2^64. X9 still
                     ;; holds RHS, so the tag-miss path sees both originals.
+                    ;; A literal RHS is loaded only here.
                     (egcl.abi::mark-label c undo)
-                    (if (eq kind :add)
-                        (egcl.abi::a64-sub c 0 0 9)
-                        (egcl.abi::a64-add c 0 0 9))
+                    (cond (count (egcl.abi::a64-add-imm c 0 0 (* (if (eq kind :add) -2 2) count)))
+                          ((eq kind :add) (egcl.abi::a64-sub c 0 0 9))
+                          (t (egcl.abi::a64-add c 0 0 9)))
                     (egcl.abi::mark-label c miss)
+                    (when count (egcl.abi::a64-load-tagged c 9 count))
                     (moves saves)
                     ;; Noncollecting arithmetic(exec, lhs, rhs, op). The
                     ;; host helper clobbers its inputs, so a failure edge
