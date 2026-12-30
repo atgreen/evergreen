@@ -28,12 +28,14 @@ SECTIONS = {
     "6.9 Bytevectors": 39,
     "6.10 Control Features": 34,
     "6.11 Exceptions": 30,
+    "Read syntax": 94,
 }
 ADAPTER = """(import (scheme base) (scheme write))
 (define (test-begin name) (write name) (newline))
 (define (test expected actual)
   (write expected) (newline)
   (write actual) (newline))
+(define (test-assert name value) (test #t (if value #t #f)))
 (define-syntax test-error
   (syntax-rules ()
     ((_ expr) (expect-error (lambda () expr)))))

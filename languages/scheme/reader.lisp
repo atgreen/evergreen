@@ -8,7 +8,7 @@
 (defparameter +false+ :false)
 (defparameter +true+ :true)
 
-(defstruct source stream name (line 1) (column 1) pending-sharp prompt (prompted 0))
+(defstruct source stream name (line 1) (column 1) pending-sharp fold-case prompt (prompted 0))
 (defvar *reading-datum* nil)
 
 (defun prompt-line (input)
@@ -57,6 +57,10 @@
            (let ((location (source-location input)))
              (take input)
              (case (ahead input)
+               (#\! (let ((directive (token-text input (take input))))
+                      (cond ((equal directive "!fold-case") (setf (source-fold-case input) t))
+                            ((equal directive "!no-fold-case") (setf (source-fold-case input) nil))
+                            (t (error "~A: unknown reader directive" location)))))
                (#\| (take input) (skip-block input location))
                (#\; (take input)
                     (unless (read-form input) (error "~A: expected a commented datum" location)))
@@ -265,7 +269,11 @@
                                                 "unquote")))))
                              (list (make-syntax :value (identifier word) :location location)
                                    (required location))))
-                          (otherwise (token-value (token-text input ch) location)))))
+                          (otherwise
+                           (let ((token (token-text input ch)))
+                             (token-value (if (source-fold-case input)
+                                              (fold-identifier token) token)
+                                          location))))))
                  (when (and (eq value :dot) (not allow-dot))
                    (error "~A: unexpected dot" location))
                  (make-syntax :value value :location location)))))

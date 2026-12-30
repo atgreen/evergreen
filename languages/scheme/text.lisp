@@ -118,3 +118,29 @@
            (format t "\\x~X;" (char-code ch)))
           (t (write-char ch))))
   (write-char delimiter))
+
+(defun fold-identifier (name)
+  (transform-text *foldcase* name))
+
+(defun bare-identifier-p (name)
+  ;; Signs and dots may start either a number or a peculiar identifier.
+  ;; Quote anything ambiguous so writing a symbol cannot change its type.
+  (let ((n (length name)))
+    (and (plusp n)
+         (not (equal name "."))
+         (not (find (char name 0) "0123456789"))
+         (not (some (lambda (ch)
+                      (or (delimiter-p ch) (find ch "#\\") (< (char-code ch) 32)))
+                    name))
+         (not (and (> n 1) (find (char name 0) "+-.")
+                   (or (digit-char-p (char name 1))
+                       (and (find (char name 0) "+-")
+                            (or (and (> n 2) (char= #\. (char name 1))
+                                     (digit-char-p (char name 2)))
+                                (and (= n 2) (char-equal (char name 1) #\i))
+                                (and (>= n 6)
+                                     (member (subseq name 1 6) '("inf.0" "nan.0")
+                                             :test #'string-equal))))))))))
+
+(defun write-identifier (name)
+  (if (bare-identifier-p name) (write-string name) (write-delimited name #\|)))

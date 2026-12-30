@@ -54,3 +54,25 @@ for tier in ("t1", "t2", "auto"):
     assert (p.returncode, p.stderr, p.stdout.splitlines()) == (0, "", [
         "#t", "#t", "#f", "3", '"onetwo"', '"bcdd"', "#t", "#t", "#t", '"bcdd"']), p
     print(f"{tier}: string escapes, folding, overlap and invalid bounds passed")
+
+directives = r"""
+(define a (open-input-string "#!fold-case Straße |Hello| ABC #!no-fold-case ABC"))
+(define b (open-input-string "ABC"))
+(read a)
+(read a)
+(read b)
+(read a)
+(read a)
+(define names '(|a b| |+3| |+i| |#f| |.| |a\\b| |a\|b| || ... + -))
+(define out (open-output-string))
+(write names out)
+(equal? names (read (open-input-string (get-output-string out))))
+names
+"""
+for tier in ("t1", "t2", "auto"):
+    p = subprocess.run([binary, "--tier", tier], input=directives, text=True,
+                       capture_output=True, timeout=30)
+    assert (p.returncode, p.stderr, p.stdout.splitlines()) == (0, "", [
+        "strasse", "Hello", "ABC", "abc", "ABC", "#t",
+        r"(|a b| |+3| |+i| |#f| |.| |a\\b| |a\|b| || ... + -)"]), p
+    print(f"{tier}: isolated reader directives and ambiguous symbol round trips passed")

@@ -64,7 +64,7 @@ revision. The test reads the committed file with `git show`. For one mode
 use `python3 tests/languages/r7rs.py --tier auto`. The default runs T1,
 assigned T2 and automatic tiering separately.
 
-The runner selects 622 checks in fourteen complete groups.
+The runner selects 716 checks in fifteen complete groups.
 
 | Section | Checks |
 | --- | ---: |
@@ -82,11 +82,14 @@ The runner selects 622 checks in fourteen complete groups.
 | 6.9 Bytevectors | 39 |
 | 6.10 Control Features | 34 |
 | 6.11 Exceptions | 30 |
+| Read syntax | 94 |
 
 The runner copies each selected section verbatim. It supplies Scheme
 procedures and a small `syntax-rules` definition in place of the full
 suite's imports and framework. The `test-error` macro delays its operand
 until a handler is active. The handler must receive an error object.
+The two-argument `test-assert` checks Scheme truth for the malformed
+comment cases in Read syntax.
 
 The driver compares single-line printed expected and actual values.
 It rejects missing results, extra output, diagnostics and unsuccessful
@@ -118,6 +121,9 @@ characters, delimiter round trips, non-ASCII properties, comparison
 chains, string escapes, overlapping copies and invalid scalar values.
 String case conversion uses per-character full mappings. Lowercasing
 Greek sigma uses the ordinary form even at the end of a word.
+Reader directives apply to one input port and preserve bar-quoted
+names. The writer quotes ambiguous symbols such as `|+3|` and `|#f|` so
+the reader can tell them apart from numbers and booleans.
 
 ## Scheme macros
 

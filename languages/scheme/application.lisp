@@ -61,7 +61,7 @@
                       (let ((name (car (rassoc (char-code x) *character-names*))))
                         (if name (write-string name) (write-char x))))
                      ((floatp x) (write-string (number-text x)))
-                     ((name-p x) (write-string (symbol-name x)))
+                     ((name-p x) (write-identifier (symbol-name x)))
                      ((promise-p x) (write-string "#<promise>"))
                      ((record-instance-p x)
                       (format t "#<~A>" (record-descriptor-name (record-instance-type x))))
