@@ -42,9 +42,28 @@
 
 
 #+egcl
-(defun octet-loop-body-p (ops insts induction read update)
-  ;; The chunk guard proves every partial sum fits a fixnum. Permit a
-  ;; complete assertion of that fact on this sum, never narrower bounds.
+(defun octet-chunk-guard (ops rest check update)
+  ;; T means the encoder's fixnum overflow guard suffices. A narrower
+  ;; assertion needs room for the largest possible chunk. Since bytes
+  ;; are nonnegative this proves every intermediate result fits too.
+  (if (null check) t
+      (let* ((truth (find :symbol rest :key #'instruction-op))
+             (start (and truth (member (instruction-id truth) ops :key #'first)))
+             (args (instruction-args check))
+             (low (fourth args)) (high (fifth args)))
+        (when (and (integer-assertion-tail start)
+                   (eql (first (second start)) (instruction-id check))
+                   (eq (copy-source (first (instruction-inputs check)))
+                       (first (instruction-results update)))
+                   (= 1 (count :symbol rest :key #'instruction-op))
+                   (= 1 (count :branch-nil rest :key #'instruction-op)))
+          (cond ((and (eql low +fix-low+) (eql high +fix-high+)) t)
+                ((and (integerp low) (integerp high) (<= +fix-low+ low high +fix-high+)
+                      (<= (* 255 egcl.abi::+octet-sum-chunk+) (- high low)))
+                 (list (fourth (first start)) low (- high (* 255 egcl.abi::+octet-sum-chunk+)))))))))
+
+#+egcl
+(defun octet-loop-guard (ops insts induction read update)
   (let* ((test (induction-test induction))
          (rest (member test insts))
          (check (find :fixnum-test rest :key #'instruction-op)))
@@ -52,23 +71,13 @@
          (loop for inst in (cddr insts) until (eq inst test)
                always (eq :copy (instruction-op inst)))
          (member read rest)
-         (or (null check)
-             (let* ((truth (find :symbol rest :key #'instruction-op))
-                    (start (and truth (member (instruction-id truth) ops :key #'first)))
-                    (args (instruction-args check)))
-               (and (integer-assertion-tail start)
-                    (eql (first (second start)) (instruction-id check))
-                    (eq (copy-source (first (instruction-inputs check)))
-                        (first (instruction-results update)))
-                    (eql (fourth args) +fix-low+) (eql (fifth args) +fix-high+)
-                    (= 1 (count :symbol rest :key #'instruction-op))
-                    (= 1 (count :branch-nil rest :key #'instruction-op)))))
          (loop for inst in (rest rest)
                always (or (eq inst read) (eq inst update)
                           (eq inst (induction-update induction))
                           (member (instruction-op inst) '(:label :jump :copy :constant))
                           (and check (or (eq inst check)
-                                         (member (instruction-op inst) '(:symbol :branch-nil)))))))))
+                                         (member (instruction-op inst) '(:symbol :branch-nil))))))
+         (octet-chunk-guard ops rest check update))))
 
 #+egcl
 (defun octet-loop-plan (ops region)
@@ -89,10 +98,11 @@
           (when (and sum (eq (copy-source index) counter)
                      (member array incoming) (member bound incoming)
                      (not (mask-member-p flag (bb-live-in head)))
-                     (not (member array (list counter sum bound)))
-                     (octet-loop-body-p ops insts iv read update))
-            (values label flag (ssa-name-variable array) (ssa-name-variable counter)
-                    (ssa-name-variable bound) (ssa-name-variable sum))))))))
+                     (not (member array (list counter sum bound))))
+            (let ((guard (octet-loop-guard ops insts iv read update)))
+              (when guard
+                (values label flag (ssa-name-variable array) (ssa-name-variable counter)
+                        (ssa-name-variable bound) (ssa-name-variable sum) guard)))))))))
 
 #+egcl
 (defun octet-sum-candidate-p (ops)
@@ -114,7 +124,7 @@
     (when (octet-sum-candidate-p ops)
       (handler-case
           (dolist (region (nth-value 1 (build-loop-ssa core 1 1)))
-            (multiple-value-bind (label flag a i limit sum) (octet-loop-plan ops region)
+            (multiple-value-bind (label flag a i limit sum guard) (octet-loop-plan ops region)
               (when label
                 (let* ((id (loop for op in ops maximize (first op)))
                        (tail (member (instruction-id label) ops :key #'first))
@@ -126,8 +136,15 @@
                     ;; needed by the exit when the last chunk is exact.
                     (setf (core-function-operations body)
                           (append (ldiff ops tail)
-                                  (list (new :label chunk) (new :poll)
-                                        (new :octet-sum (list flag i sum) a i limit sum)
+                                  (list (new :label chunk) (new :poll))
+                                  ;; FLAG is dead at the scalar header. Reuse it as
+                                  ;; scratch without changing the recovery frame.
+                                  (when (consp guard)
+                                    (destructuring-bind (truth low high) guard
+                                      (list (new :symbol flag truth)
+                                            (new :fixnum-test flag sum flag low high)
+                                            (new :branch-nil flag scalar))))
+                                  (list (new :octet-sum (list flag i sum) a i limit sum)
                                         (new :branch-nil flag scalar)
                                         (new :branch-eq i limit scalar)
                                         (new :jump chunk))
