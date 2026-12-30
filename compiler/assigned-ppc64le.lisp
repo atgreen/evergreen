@@ -59,7 +59,13 @@
     :arithmetic (lambda (c op r a b) (egcl.abi::ppc-arithmetic c op r a b))
     :arithmetic-immediate 'ppc64le-arithmetic-immediate
     :vector-read 'ppc64le-vector-read
-    :emit 'emit-assigned-ppc64le)))
+    :emit 'emit-assigned-ppc64le
+    ;; r3 and r12 are the OSR transition registers; r0 initializes spills.
+    :osr-prologue (lambda (c homes depth)
+                    (egcl.abi::ppc-li c 3 homes)                   ; LI r3,HOMES
+                    (check-type depth (unsigned-byte 15))
+                    (egcl.abi::ppc-li c 12 depth))                 ; LI r12,DEPTH
+    :osr-zero (lambda (c spills) (when (plusp spills) (egcl.abi::ppc-li c 0 0)) 0))))
 
 (defun ppc64le-move (c homes load store dst src)
   (assigned-move *ppc64le-t2* c homes load store dst src))

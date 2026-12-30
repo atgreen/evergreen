@@ -33,7 +33,12 @@
                     (egcl.abi::s390-ril c #xc2e 8 (ash length 1))   ; CLGFI
                     (egcl.abi::s390-branch c 4 fail))
     :leaf 'encode-s390x-leaf :single 'encode-assigned-single-s390x
-    :emit 'emit-assigned-s390x :linked 's390x-linked-t2)))
+    :emit 'emit-assigned-s390x :linked 's390x-linked-t2
+    ;; R2 and R8 are the OSR transition registers; R2 then initializes spills.
+    :osr-prologue (lambda (c homes depth)
+                    (egcl.abi::s390-ril c #xc01 2 homes)           ; LGFI R2,HOMES
+                    (egcl.abi::s390-ril c #xc01 8 depth))          ; LGFI R8,DEPTH
+    :osr-zero (lambda (c spills) (declare (ignore spills)) (egcl.abi::s390-lghi c 2 0) 2))))
 
 (defun s390x-assigned-register (loc) (assigned-register *s390x-t2* loc))
 

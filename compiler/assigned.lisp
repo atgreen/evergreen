@@ -28,13 +28,17 @@
 ;;;   ARITHMETIC (c op r a b), ARITHMETIC-IMMEDIATE (c op r a imm) and
 ;;;   VECTOR-READ (c owner index result) serve ENCODE-REGISTER-OPERATION.
 ;;;   EMIT (machine &rest keys) the port's EMIT-ASSIGNED-<port>
+;;;   OSR-PROLOGUE (c homes depth)
+;;;                            load the frame extent and packet depth at an
+;;;                            OSR entry stub (osr.lisp)
+;;;   OSR-ZERO (c spills)      a register holding zero for fresh spills
 ;;;   LINKED (core definition revision observations)
 ;;;                            the resident COMPILE-LINKED-T2 of a linked
 ;;;                            body, or NIL to leave it in T1
 (defstruct t2-target
   target work scratch operand load-tagged copy resize exit branch test-fixnum
   check-length compare leaf single arithmetic arithmetic-immediate vector-read
-  emit linked)
+  emit osr-prologue osr-zero linked)
 
 (defvar *t2-targets* nil)
 

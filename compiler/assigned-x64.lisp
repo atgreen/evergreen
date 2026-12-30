@@ -27,7 +27,14 @@
             (egcl.abi::octets c #xe9)
             (egcl.abi::reference c entry id))
     :branch (lambda (c label) (egcl.abi::octets c #xe9) (egcl.abi::reference c 0 label))
-    :emit 'emit-assigned-x64 :linked 'x64-linked-t2)))
+    :emit 'emit-assigned-x64 :linked 'x64-linked-t2
+    :osr-prologue (lambda (c homes depth)
+                    (egcl.abi::octets c #xb8) (egcl.abi::little c homes 4)       ; MOV EAX,HOMES
+                    (egcl.abi::octets c #x41 #xbb) (egcl.abi::little c depth 4)) ; MOV R11D,DEPTH
+    :osr-zero (lambda (c spills)
+                (declare (ignore spills))
+                (egcl.abi::octets c #x31 #xc0)                                   ; XOR EAX,EAX
+                0))))
 
 (defun x64-assigned-register (loc) (assigned-register *x64-t2* loc))
 

@@ -40,7 +40,13 @@
     :arithmetic (lambda (c op r a b) (egcl.abi::a64-arithmetic c op r a b))
     :arithmetic-immediate 'aarch64-arithmetic-immediate
     :vector-read 'aarch64-vector-read
-    :emit 'emit-assigned-aarch64 :linked 'aarch64-linked-t2)))
+    :emit 'emit-assigned-aarch64 :linked 'aarch64-linked-t2
+    ;; X0 and X9 are the OSR transition registers; XZR initializes spills.
+    :osr-prologue (lambda (c homes depth)
+                    (egcl.abi::a64-movz c 0 homes)                 ; MOVZ X0,HOMES
+                    (check-type depth (unsigned-byte 16))
+                    (egcl.abi::a64-movz c 9 depth))                ; MOVZ X9,DEPTH
+    :osr-zero (lambda (c spills) (declare (ignore c spills)) egcl.abi::+a64-zr+))))
 
 (defun aarch64-move (c homes load store dst src)
   (assigned-move *aarch64-t2* c homes load store dst src))
