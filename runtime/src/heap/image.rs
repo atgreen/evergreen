@@ -348,8 +348,8 @@ impl ConsSpace {
         };
         if threads == 1 {
             for pair in heap.mapped.iter_mut() {
-                relocate(&mut pair.0)?;
-                relocate(&mut pair.1)?;
+                relocate(pair.0.get_mut())?;
+                relocate(pair.1.get_mut())?;
             }
             objects.iter_mut().try_for_each(fix_object)?;
         } else {
@@ -361,8 +361,8 @@ impl ConsSpace {
                     let relocate = &relocate;
                     workers.push(scope.spawn(move || {
                         chunk.iter_mut().try_for_each(|p| {
-                            relocate(&mut p.0)?;
-                            relocate(&mut p.1)
+                            relocate(p.0.get_mut())?;
+                            relocate(p.1.get_mut())
                         })
                     }));
                 }
@@ -469,7 +469,7 @@ mod tests {
         assert_eq!(h.fields(cell), Some((text, object)));
         assert_eq!(image.heap().old_capacity_bytes(), 0);
         let mut first = h;
-        let old = first.promote(Pair(0, 0));
+        let old = first.promote(Pair::default());
         assert!(first.store(word(first.old_pair(old)), false, cell));
         assert_eq!(first.cards[0].load(Ordering::Relaxed), 1);
         let buffers = |h: &ConsSpace| {

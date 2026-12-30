@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-//! Single-mutator generational cons spans and variable-sized objects. Keep all managed references
+//! Generational cons spans and variable-sized objects. Keep all managed references
 //! as tagged words and pass writable roots at every collection.
 mod grove;
+mod parallel;
+pub(crate) use parallel::{ConsView, PublishedCons};
 mod retention;
 #[cfg(any(target_family = "wasm", target_os = "linux", target_os = "android", all(target_os = "macos", target_arch = "aarch64"), all(windows, target_arch = "x86_64")))]
 pub(crate) mod image;
@@ -14,20 +16,45 @@ use crate::host as std;
 #[cfg(target_family = "wasm")]
 use std::eprintln;
 use crate::abi::{ALIGNMENT, CHARACTER_TAG, HEAP_TAG, INSTANCE_TAG, LIST_TAG, MARKER_TAG, SINGLE_TAG, TAG_MASK};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
-#[derive(Clone, Copy, Default)]
+// Keep the native and mapped two-word layout. Mutators access one
+// atomic word at a time. Only a stopped collector or image loader gets
+// exclusive access to the underlying words.
+#[derive(Default)]
 #[repr(C, align(16))]
-struct Pair(usize, usize);
+struct Pair(AtomicUsize, AtomicUsize);
+
+impl Pair {
+    fn new(car: usize, cdr: usize) -> Self {
+        Self(AtomicUsize::new(car), AtomicUsize::new(cdr))
+    }
+
+    fn field(&self, cdr: bool) -> &AtomicUsize {
+        if cdr { &self.1 } else { &self.0 }
+    }
+
+    fn words(&self) -> (usize, usize) {
+        (self.0.load(Ordering::Relaxed), self.1.load(Ordering::Relaxed))
+    }
+}
+
+impl Clone for Pair {
+    fn clone(&self) -> Self {
+        let (a, d) = self.words();
+        Self::new(a, d)
+    }
+}
+
 const STRIDE: usize = size_of::<Pair>();
 const PER_CARD: usize = 512 / STRIDE;
 const _: () = assert!(STRIDE == ALIGNMENT as usize);
 
-fn semispace(capacity: usize) -> Box<[Pair]> {
+fn semispace(capacity: usize) -> Vec<Pair> {
     // Let the allocator use demand-zero pages for unused nursery space.
     // SAFETY: Pair contains only two usize words. All-zero bits represent
     // Pair(0, 0), and no cell is live until allocation writes both fields.
-    unsafe { Box::<[Pair]>::new_zeroed_slice(capacity).assume_init() }
+    unsafe { Box::<[Pair]>::new_zeroed_slice(capacity).assume_init().into_vec() }
 }
 
 fn word(pair: &Pair) -> usize {
@@ -139,13 +166,13 @@ impl Identity {
 }
 
 pub struct ConsSpace {
-    rassoc_key: std::sync::atomic::AtomicUsize,
+    rassoc_key: std::sync::Arc<AtomicUsize>,
     rassoc_ascii: u128,
     pub(crate) objects: objects::Objects,
     grove: Option<grove::Collector>,
     nil: Box<Pair>,
-    young: Box<[Pair]>,
-    spare: Box<[Pair]>,
+    young: Vec<Pair>,
+    spare: Vec<Pair>,
     next: usize,
     // Survivors occupy the first part of the nursery, before fresh cells.
     survivors: usize,
@@ -203,7 +230,7 @@ impl ConsSpace {
     pub fn with_old_capacity(capacity: usize, old_size: usize) -> Self {
         let mut nil = Box::<Pair>::default();
         let address = word(&nil);
-        *nil = Pair(address, address);
+        *nil = Pair::new(address, address);
         Self {
             rassoc_key: Default::default(),
             rassoc_ascii: 0,
@@ -288,8 +315,9 @@ impl ConsSpace {
         word(&self.nil)
     }
     pub fn cons(&mut self, car: usize, cdr: usize) -> Option<usize> {
-        let pair = self.young.get_mut(self.next)?;
-        *pair = Pair(car, cdr);
+        let pair = self.young.get(self.next)?;
+        pair.0.store(car, Ordering::Relaxed);
+        pair.1.store(cdr, Ordering::Relaxed);
         self.next += 1;
         Some(word(pair))
     }
@@ -318,28 +346,18 @@ impl ConsSpace {
         }
     }
     pub fn fields(&self, v: usize) -> Option<(usize, usize)> {
-        let Pair(a, d) = if v == self.nil() {
-            *self.nil
+        if v == self.nil() {
+            Some(self.nil.words())
         } else if let Some(i) = self.nursery(v) {
-            self.young[i]
+            Some(self.young[i].words())
         } else {
-            *self.old_pair(self.tenured(v)?)
-        };
-        Some((a, d))
+            Some(self.old_pair(self.tenured(v)?).words())
+        }
     }
 
-    /// FIELDS while threads run, without the heap lock: a young cell is
-    /// found by the nursery's fixed bounds rather than the moving cursor,
-    /// and old cons space changes only with every thread stopped.
+    /// Include private grants for a lone mutator with an unpublished cursor.
     pub(crate) fn fields_unlocked(&self, v: usize) -> Option<(usize, usize)> {
-        let Pair(a, d) = if v == self.nil() {
-            *self.nil
-        } else if let Some(i) = index(&self.young, v) {
-            self.young[i]
-        } else {
-            *self.old_pair(self.tenured(v)?)
-        };
-        Some((a, d))
+        self.cons_view().fields(v)
     }
 
     pub fn double(&mut self, value: f64) -> Option<usize> {
@@ -424,23 +442,6 @@ impl ConsSpace {
         self.objects
             .write(symbol, objects::Field::SymbolPlist, value, nursery)
             .is_some()
-    }
-
-    /// A CAR or CDR store into a nursery cons, without the heap lock while
-    /// threads run. The nursery's bounds are fixed then, and every cons
-    /// pointer into it is an allocated cell; a young owner needs no card
-    /// or SATB barrier. False when the locked path must store it.
-    pub(crate) fn store_in_nursery(&self, v: usize, cdr: bool, new: usize) -> bool {
-        let Some(i) = index(&self.young, v) else {
-            return false;
-        };
-        let pair = std::ptr::from_ref(&self.young[i]).cast_mut();
-        let word = unsafe {
-            if cdr { std::ptr::addr_of_mut!((*pair).1) } else { std::ptr::addr_of_mut!((*pair).0) }
-        };
-        // Other threads' compiled code stores to conses with plain moves.
-        unsafe { std::sync::atomic::AtomicUsize::from_ptr(word) }.store(new, std::sync::atomic::Ordering::Relaxed);
-        true
     }
 
     /// A slot or element store or compare-and-swap that needs no barrier,
@@ -550,12 +551,7 @@ impl ConsSpace {
         // The nursery has no old-to-young edges to record. Check its
         // published prefix before searching the two old spaces.
         if let Some(i) = self.nursery(v) {
-            let pair = &mut self.young[i];
-            if cdr {
-                pair.1 = new;
-            } else {
-                pair.0 = new;
-            }
+            self.young[i].field(cdr).store(new, Ordering::Relaxed);
             return true;
         }
         self.store_old(v, cdr, new)
@@ -580,9 +576,9 @@ impl ConsSpace {
         let mut chars = 0u128;
         for _ in 0..32 {
             let Some(i) = self.tenured(rest) else { return false };
-            let Pair(entry, next) = *self.old_pair(i);
+            let (entry, next) = self.old_pair(i).words();
             let Some(j) = self.tenured(entry) else { return false };
-            let c = self.old_pair(j).1;
+            let c = self.old_pair(j).1.load(Ordering::Relaxed);
             if c & TAG_MASK as usize == CHARACTER_TAG as usize && c >> 4 < 128 {
                 chars |= 1 << (c >> 4);
             }
@@ -603,14 +599,9 @@ impl ConsSpace {
         };
         self.rassoc_key.store(0, Ordering::Release);
         let dirty = self.objects.marking || self.young_reference(new);
-        let Pair(a, d) = *self.old_pair(i);
-        self.objects.satb.record(if cdr { d } else { a });
-        let pair = self.old_pair_mut(i);
-        if cdr {
-            pair.1 = new;
-        } else {
-            pair.0 = new;
-        }
+        let previous = self.old_pair(i).field(cdr).load(Ordering::Relaxed);
+        self.objects.satb.record(previous);
+        self.old_pair(i).field(cdr).store(new, Ordering::Relaxed);
         if dirty {
             self.cards[i / PER_CARD].store(1, Ordering::Relaxed);
         }
@@ -620,37 +611,12 @@ impl ConsSpace {
     /// Compare-and-swap the car or cdr of a cons, returning the value
     /// observed. A success applies the barriers of `store`.
     pub fn compare_exchange_cons(&mut self, v: usize, cdr: bool, expected: usize, new: usize) -> Option<usize> {
-        // This runs without the heap lock while threads run in parallel.
-        // The nursery's fill mark and the object indexes change under that
-        // lock, and this thread may see them mid-update or, on weakly
-        // ordered machines, stale. Use only what changes with every thread
-        // stopped: the whole young semispace and old space. Card any
-        // pointer stored into an old cons; an extra card only costs a
-        // collection a scan.
-        let old = self.tenured(v);
-        let young = old.is_some() && (self.objects.marking || new & 1 != 0);
-        let pair: *mut Pair = if let Some(i) = old {
-            self.old_pair_mut(i)
-        } else if let Some(i) = index(&self.young[..], v) {
-            &mut self.young[i]
-        } else {
-            return None;
-        };
-        let field = unsafe { if cdr { &raw mut (*pair).1 } else { &raw mut (*pair).0 } };
-        let atomic = unsafe { std::sync::atomic::AtomicUsize::from_ptr(field) };
-        match atomic.compare_exchange(expected, new, Ordering::SeqCst, Ordering::SeqCst) {
-            Ok(previous) => {
-                if let Some(i) = old {
-                    self.rassoc_key.store(0, Ordering::Release);
-                    self.objects.satb.record(previous);
-                    if young {
-                        self.cards[i / PER_CARD].store(1, Ordering::Relaxed);
-                    }
-                }
-                Some(previous)
-            }
-            Err(observed) => Some(observed),
+        let view = self.cons_view();
+        let (observed, changed_old) = view.exchange(v, cdr, expected, new, self.objects.marking)?;
+        if changed_old {
+            self.objects.satb.record(observed);
         }
+        Some(observed)
     }
 
     /// Compare-and-swap an instance slot or vector element.
@@ -678,16 +644,16 @@ impl ConsSpace {
             if REMARK && v & 1 == 0 {
                 continue;
             }
-            let Pair(a, d) = if let Some(i) = self.nursery(v) {
+            let (a, d) = if let Some(i) = self.nursery(v) {
                 if std::mem::replace(&mut seen[i], true) {
                     continue;
                 }
-                self.young[i]
+                self.young[i].words()
             } else if let Some(i) = self.tenured(v) {
                 if std::mem::replace(&mut marked[i], true) {
                     continue;
                 }
-                *self.old_pair(i)
+                self.old_pair(i).words()
             } else {
                 // Shared objects need owner resolution only on their first
                 // visit. A tagged address alone does not establish ownership.
@@ -735,7 +701,7 @@ impl ConsSpace {
         }
         for (i, live) in marked.into_iter().enumerate() {
             if live {
-                let Pair(a, d) = *self.old_pair(i);
+                let (a, d) = self.old_pair(i).words();
                 if self.young_reference(a) || self.young_reference(d) {
                     self.cards[i / PER_CARD].store(1, Ordering::Relaxed);
                 }
@@ -859,7 +825,7 @@ impl ConsSpace {
         while let Some(dest) = evacuation.work.pop() {
             match dest {
                 Destination::Young(i) => {
-                    let mut pair = self.spare[i];
+                    let mut pair = self.spare[i].clone();
                     evacuation.scan(self, &mut pair);
                     self.spare[i] = pair;
                 }
@@ -913,7 +879,7 @@ impl ConsSpace {
         evacuation.objects.finish(&mut self.objects);
         std::mem::swap(&mut self.young, &mut self.spare);
         #[cfg(debug_assertions)]
-        self.spare[..self.next].fill(Pair(usize::MAX, usize::MAX));
+        self.spare[..self.next].fill(Pair::new(usize::MAX, usize::MAX));
         self.survivors = evacuation.stats.copied;
         self.next = self.survivors;
         evacuation.stats.string_moves = self.objects.string_moves - previous_moves;
@@ -927,7 +893,7 @@ impl ConsSpace {
     }
 
     pub(crate) fn allocation_range(&mut self) -> (usize, usize) {
-        let range = self.young.as_mut_ptr_range();
+        let range = self.young.as_ptr_range();
         (
             range.start.wrapping_add(self.next).expose_provenance(),
             range.end.addr(),
@@ -1010,7 +976,7 @@ impl Evacuation {
             return i >= h.survivors;
         }
         let target = if i < h.survivors {
-            let j = h.promote(h.young[i]);
+            let j = h.promote(h.young[i].clone());
             if h.objects.marking {
                 let key = word(h.old_pair(j));
                 h.grove.as_mut().unwrap().promotions.push(key);
@@ -1020,7 +986,7 @@ impl Evacuation {
             word(h.old_pair(j))
         } else {
             let j = self.stats.copied;
-            h.spare[j] = h.young[i];
+            h.spare[j] = h.young[i].clone();
             self.stats.copied += 1;
             self.work.push(Destination::Young(j));
             word(&h.spare[j])
@@ -1031,20 +997,21 @@ impl Evacuation {
     }
 
     fn scan(&mut self, h: &mut ConsSpace, pair: &mut Pair) -> bool {
-        let car_young = self.forward_slot(h, &mut pair.0);
-        let cdr_young = self.forward_slot(h, &mut pair.1);
+        let car_young = self.forward_slot(h, pair.0.get_mut());
+        let cdr_young = self.forward_slot(h, pair.1.get_mut());
         car_young || cdr_young
     }
 
     fn scan_old(&mut self, h: &mut ConsSpace, i: usize) {
-        let mut pair = *h.old_pair(i);
+        let mut pair = h.old_pair(i).clone();
         let remember = self.scan(h, &mut pair);
+        let (a, d) = pair.words();
         let dest = h.old_pair_mut(i);
         *dest = pair;
         let key = word(dest);
         if let Some(index) = h.grove.as_mut().and_then(|gc| gc.incoming.as_mut()) {
-            index.record(key, 0, pair.0);
-            index.record(key, 0, pair.1);
+            index.record(key, 0, a);
+            index.record(key, 0, d);
         }
         if remember {
             h.cards[i / PER_CARD].store(1, Ordering::Relaxed);
