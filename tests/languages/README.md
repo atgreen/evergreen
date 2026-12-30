@@ -194,4 +194,7 @@ still uses the language's ordinary calling convention.
 
 The EGCL test exercises the named caller's tier changes. An exploratory
 EGCL test promoting an anonymous closure directly stayed in T1. The
-suite does not yet verify source locations at the recovery point.
+EGCL check verifies the definition file and offset at all three stages.
+EGS and EGCLJ also exercise a type error at each stage and require the
+exact line and column of the original binary addition. This checks
+source retention separately from the large-integer recovery itself.

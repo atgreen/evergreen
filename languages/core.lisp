@@ -109,16 +109,20 @@
             (emit :poll)
             (result :closure fn env))))))
 
-(defun builtin-add-p (function x y)
-  (and (eq function #'+) (numberp x) (numberp y)))
+(defun builtin-add-p (function x y location)
+  (when (eq function #'+)
+    (unless (and (numberp x) (numberp y))
+      (error "~A: + requires numeric operands" location))
+    t))
 
-(defun binary-add (homes fallback)
+(defun binary-add (homes location fallback)
   ;; Operands and the binding were evaluated once in source order. The
   ;; binding can be replaced even after the caller was compiled. Keep
-  ;; user-defined functions and type errors on the frontend's call path.
+  ;; user-defined functions on the frontend's call path. The location
+  ;; stays rooted in the literal pool through GC and tier changes.
   (destructuring-bind (fn x y) homes
     (let ((other (gensym)) (done (gensym)) (dst (home)))
-      (emit :branch-nil (result :invoke (literal #'builtin-add-p) fn x y) other)
+      (emit :branch-nil (result :invoke (literal #'builtin-add-p) fn x y (literal location)) other)
       (emit :add dst x y)
       (emit :jump done)
       (emit :label other)
