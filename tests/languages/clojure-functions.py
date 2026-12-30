@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+"""Check fixed and variadic dispatch, named recursion and branch-local recur."""
+import os
+from pathlib import Path
+import subprocess
+
+binary = Path(__file__).resolve().parents[2] / "target/release/egclj"
+program = """
+(defn choose ([x & xs] [:more x xs]) ([] :zero) ([x] [:one x]))
+(println [(choose) (choose 1) (choose 1 2 3)])
+(defn capture [n]
+  (fn sum ([] (sum 1)) ([x] (+ n x)) ([x y & zs] [n x y zs])))
+(def plus41 (capture 41))
+;;gc
+(println [(plus41) (plus41 2) (plus41 3 4) (plus41 3 4 5 6)])
+(println [((fn [& args] args)) ((fn [& args] args) nil false)])
+(println ((fn step [n & xs] (if (= n 0) xs (recur (- n 1) xs))) 100000 1 2))
+(println ((fn local [n] (if (= n 0) 42 ((fn [] (local (- n 1)))))) 8))
+(println ((fn [n & xs] (if (= n 0) xs (recur 0 [42]))) 1 2))
+"""
+want = """[:zero [:one 1] [:more 1 (2 3)]]
+[42 43 [41 3 4 nil] [41 3 4 (5 6)]]
+[nil (nil false)]
+(1 2)
+42
+[42]
+"""
+bad = """
+((fn ([x] x) ([x y] x)))
+(fn ([x] x) ([y] y))
+(fn ([x y] x) ([x & y] x))
+(fn [x &] x)
+(fn [x & y z] x)
+(fn ([x & xs] x) ([a b & ys] b))
+(fn [x & xs] (recur x))
+(+ 40 2)
+"""
+if os.environ.get("CLOJURE_REFERENCE"):
+    p = subprocess.run(["java", "-cp", os.environ["CLOJURE_REFERENCE"], "clojure.main", "-"],
+                       input=program, text=True, capture_output=True, timeout=60)
+    assert (p.returncode, p.stdout, p.stderr) == (0, want, ""), p
+    print("Reference Clojure agreed on dispatch and variadic recur")
+
+for tier in ("t1", "t2", "auto"):
+    p = subprocess.run([binary, "--tier", tier, "/dev/stdin"], text=True,
+                       input=program.replace(";;gc", "(collect-garbage)"),
+                       capture_output=True, timeout=60)
+    assert (p.returncode, p.stdout, p.stderr) == (0, want, ""), p
+    p = subprocess.run([binary, "--tier", tier], input=bad, text=True,
+                       capture_output=True, timeout=30)
+    assert (p.returncode, p.stdout, p.stderr.count("<stdin>:")) == (0, "42\n", 7), p
+    for message in ("no function body", "duplicate function arity", "fixed arity exceeds",
+                    "one binding after &", "multiple variadic", "wrong recur arity"):
+        assert message in p.stderr, p
+    print(f"{tier}: arity dispatch, captured named functions, recur and recovery passed")

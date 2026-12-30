@@ -225,11 +225,18 @@ make test-egclj
 
 This early dialect accepts integers, strings, keywords, booleans, nil,
 quoted data (apostrophe and `quote`), vector, map and set literals,
-simple `ns`, `def`, `defn`, fixed-arity `fn`,
+simple `ns`, `def`, `defn`, named and anonymous `fn`,
 `let`, `do`, `if`, `loop` and tail-position `recur`. Its vector operations
 are `vector`, `count`, `nth`, single-update
 `assoc` and single-element `conj`. Other initial functions include
 `+`, `-`, `*`, `/`, `println` and the native `collect-garbage` extension.
+
+[Function tests](clojure-functions.py) cover multiple arities,
+variadic `&` bindings, captured arguments and local recursion. Each
+branch compiles to a native closure. A fixed match takes precedence
+over a variadic branch with the same minimum argument count.
+With no extra arguments the rest binding is `nil`. A `recur` inside
+the variadic branch supplies the rest binding as one value.
 
 The vector test retains four versions across GC at sizes 32, 33, 1,024,
 1,025, 32,768 and 32,769. On Linux x86-64 the mean bytes allocated per
