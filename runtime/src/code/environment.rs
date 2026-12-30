@@ -42,6 +42,13 @@ impl Window {
         self.compiler_id = id;
     }
 
+    /// Enable the IEEE traps with the Lisp mask bits: invalid 1,
+    /// division by zero 4, overflow 8 and underflow 16.
+    pub fn set_fp_traps(&mut self, traps: u32) {
+        assert_eq!(traps & !0x1d, 0, "unknown FP trap bits {traps:#x}");
+        self.fp_traps = traps;
+    }
+
     /// An application appends its image to the unmodified runtime.
     pub fn application_offset(file: &mut std::fs::File) -> std::io::Result<Option<u64>> {
         Ok(Self::application_footer(file)?.map(|(offset, _)| offset))
