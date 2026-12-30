@@ -29,8 +29,11 @@ endif
 
 build: $(EGCL) $(EGCLCTL) ## Build egcl with ASDF and UIOP, plus egclctl on Linux and macOS
 
-.PHONY: lisps test-lisps-standalone
+.PHONY: lisps test-lisps test-lisps-standalone
 lisps: $(EGCL) egscm egclj ## Build the three standalone Lisps
+
+test-lisps: lisps ## Run the three Lisp suites with pinned Chibi and Clojure references
+	python3 tests/languages/accept.py
 
 test-lisps-standalone: lisps ## Check each Lisp with no other executables or tools on PATH
 	python3 tests/languages/compiler.py

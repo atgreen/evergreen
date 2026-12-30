@@ -20,6 +20,12 @@ with a fresh home and no tools on its search path. This exercises a
 terminal session, a source file, command-line arguments and a failing
 program's exit status and location.
 
+For the full language check, run `make test-lisps`. The test host needs
+Git, Python 3, a C compiler, binutils and Java 21 in addition to the
+build prerequisites. The first run can download the
+[pinned reference implementations](../../tests/languages/README.md#acceptance-on-linux-x86-64).
+The copied executables run without those tools.
+
 ## Try the REPL
 
 Run one command below in a terminal. Enter the definition, then the

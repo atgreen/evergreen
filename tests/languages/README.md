@@ -1,5 +1,47 @@
 # Evergreen language checks
 
+## Acceptance on Linux x86-64
+
+From a fresh checkout with the [build prerequisites](../../README.md#getting-egcl),
+Git, Python 3, binutils, a C compiler and Java 21 installed, run
+
+```sh
+cargo fetch --locked
+make lisps
+make test-lisps
+```
+
+[CI](../../.github/workflows/lisps.yml) runs these commands on pushes to
+`eg-lisp`. The [acceptance runner](accept.py) checks the Core truth table,
+saved images, three isolated terminals, automatic tier recovery, UTF-8
+word counts and the Scheme and Clojure suites. The shared recovery and
+word-count tests also build and exercise the Python frontend.
+
+`make test-lisps-standalone` first [reads the three binaries](compiler.py)
+using the Linux [saved application format](../../runtime/src/bin/egcl/application.rs).
+It compares every runtime byte with `egcl-bootstrap`, then compares
+the complete embedded compiler units with one another. The trace prints
+their SHA-256 hashes and resolves the installed function slots for the
+[T1 emitter](../../compiler/front.lisp), [T2 assignment](../../compiler/assign.lisp),
+[x86-64 emitter](../../compiler/assigned-x64.lisp) and linked T2 compiler.
+The [shared Core installer](../../languages/core.lisp) uses these compiler
+paths. The [recovery test](recovery.py) checks actual tier transitions
+in each language. The heaps containing language definitions differ.
+
+It builds the [pinned Chibi checkout](#r7rs-small-tests) in
+`build/chibi-scheme` or the directory named by `CHIBI_SCHEME`. An
+existing checkout must be at the pinned commit with no tracked changes.
+The runner checks both Chibi's own test results and Evergreen's answers.
+For JVM comparisons it verifies SHA-256 hashes for Clojure 1.12.5,
+spec.alpha 0.5.238 and core.specs.alpha 0.4.74 (Eclipse Public License
+1.0). It looks in `~/.m2/repository` and downloads missing jars from
+Maven Central into `build/lisp-references`. Missing references fail
+acceptance. The individual suites below also support development runs
+without Java. Run the separate EGCL regression checks with
+`make test-all`, `make test-golden` and the [ANSI commands](#egcl-reference-measurements).
+
+## Focused checks
+
 On Linux x86-64 run `python3 tests/languages/truth.py` for the direct Core
 check. It builds the existing Rust example offline and compares eighteen
 native results. The fixture uses fresh objects for distinct identities.
