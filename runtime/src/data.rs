@@ -491,9 +491,24 @@ impl PackedString {
         }
         let mut storage = vec![Words::default(); (logical as usize).div_ceil(2)].into_boxed_slice();
         storage[0] = Words([header(layout, logical).ok()? as usize, len << 1]);
-        for (i, ch) in s.chars().enumerate() {
-            let word = i / per_word;
-            storage[1 + word / 2].0[word % 2] |= (ch as usize) << lane_shift::<BITS>(i);
+        // Equal byte and character counts prove ASCII. Fill complete blocks
+        // without decoding UTF-8 or updating the same word twice.
+        if BITS == 32 && len == s.len() {
+            let pair = |a: u8, b: u8| {
+                (usize::from(a) << lane_shift::<32>(0)) | (usize::from(b) << lane_shift::<32>(1))
+            };
+            let (blocks, tail) = s.as_bytes().as_chunks::<4>();
+            for (out, &[a, b, c, d]) in storage[1..].iter_mut().zip(blocks) {
+                *out = Words([pair(a, b), pair(c, d)]);
+            }
+            for (i, &byte) in tail.iter().enumerate() {
+                storage[1 + blocks.len()].0[i / 2] |= usize::from(byte) << lane_shift::<32>(i);
+            }
+        } else {
+            for (i, ch) in s.chars().enumerate() {
+                let word = i / per_word;
+                storage[1 + word / 2].0[word % 2] |= (ch as usize) << lane_shift::<BITS>(i);
+            }
         }
         Some(Self(storage.into()))
     }
@@ -733,6 +748,22 @@ mod tests {
             }
             assert_eq!(s.set(n, 'a'), None);
             assert_eq!(s.text().into_bytes(), (0..n as u8).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn ascii_blocks_preserve_character_order_and_wide_stores() {
+        let ascii: String = (0..=127u8).map(char::from).collect();
+        for len in 0..=ascii.len() {
+            let text = &ascii[..len];
+            let mut packed = PackedString::new(text).unwrap();
+            assert_eq!(packed.text(), text);
+            if len > 0 {
+                packed.set(len - 1, '😀').unwrap();
+                assert_eq!(packed.text(), format!("{}😀", &text[..len - 1]));
+            }
+            let mixed = format!("{text}λ");
+            assert_eq!(PackedString::new(&mixed).unwrap().text(), mixed);
         }
     }
 
