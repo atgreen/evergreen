@@ -143,7 +143,7 @@
   ops frame-words entry-miss)
 
 (defun begin-assigned-emission (target machine &key force-exit inline-encoder osr-entries
-                                                    frame-limit)
+                                                    frame-limit entry-miss)
   (assert (eq (t2-target-target target) (machine-function-target machine)))
   (assert (<= (count-if #'identity (list force-exit inline-encoder)) 1))
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
@@ -178,7 +178,7 @@
     (make-emission :target target :machine machine :plan plan :schedule schedule
                    :checks checks :exits exits :recipe recipe :force-exit force-exit
                    :inline-encoder inline-encoder :osr-entries osr-entries
-                   :ops ops :frame-words frame-words)))
+                   :ops ops :frame-words frame-words :entry-miss entry-miss)))
 
 (defun emission-core (e) (cfg-core (machine-function-cfg (emission-machine e))))
 

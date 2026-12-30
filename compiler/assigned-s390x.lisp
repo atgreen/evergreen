@@ -2,35 +2,44 @@
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 ;;; Bridge the assigned graph to the s390x object and map writer. Load
-;;; after assign.lisp and template-s390x.lisp. This mirrors
+;;; after assigned.lisp and template-s390x.lisp. This mirrors
 ;;; assigned-x64.lisp: R2 is the reserved working register like RAX
-;;; and R8 the cycle and index scratch like R11. Template operations
-;;; still see canonical homes. Values stay in registers only across
-;;; selected operations and the moves between them.
+;;; and R8 the cycle and index scratch like R11. Operations take two
+;;; operands, so s390x has its own operation encoder and comparisons.
 (in-package #:egcl.xc)
 
-(defun s390x-assigned-register (loc)
-  (case (first loc) (:reg (second loc)) (:scratch 8)))
+(defparameter *s390x-t2*
+  (register-t2-target
+   (make-t2-target
+    :target :s390x :work 2 :scratch 8
+    :load-tagged (lambda (c r n) (egcl.abi::s390-load-constant c r (ldb (byte 64 0) (ash n 1))))
+    :copy (lambda (c d s) (egcl.abi::s390-lgr c d s))
+    :resize 'resize-assigned-frame-s390x
+    :exit (lambda (c homes entry id)
+            (let ((d egcl.abi::+exec-deopts+))
+              (egcl.abi::octets c #xeb 1 (logior #xd0 (ldb (byte 4 8) d)) (ldb (byte 8 0) d) 0 #x7a) ; AGSI
+              (egcl.abi::octets c #x41 #x80 (logior #xd0 (ldb (byte 4 8) d)) (ldb (byte 8 0) d)))  ; LA R8
+            (egcl.abi::s390-ril c #xc01 2 homes)                    ; LGFI R2,HOMES
+            (egcl.abi::octets c #xc0 #xf4)                          ; BRCL 15
+            (egcl.abi::reference c entry id))
+    :branch (lambda (c label) (egcl.abi::s390-branch c 15 label))
+    :test-fixnum 's390x-test-fixnum
+    :check-length (lambda (c length fail)
+                    (egcl.abi::s390-check-tag c egcl.abi::+heap-tag+ fail)
+                    (egcl.abi::s390-layout c 2 egcl.abi::+heap-tag+)
+                    (egcl.abi::s390-ril c #xc2f 8 egcl.abi::+simple-vector-layout+)
+                    (egcl.abi::s390-branch c 7 fail)
+                    (egcl.abi::s390-lg c 8 (- 8 egcl.abi::+heap-tag+) 2)
+                    (egcl.abi::s390-ril c #xc2e 8 (ash length 1))   ; CLGFI
+                    (egcl.abi::s390-branch c 4 fail))
+    :leaf 'encode-s390x-leaf :single 'encode-assigned-single-s390x)))
 
-(defun s390x-assigned-slot (loc homes)
-  (ecase (first loc) (:slot (second loc)) (:spill (+ homes (second loc)))))
+(defun s390x-assigned-register (loc) (assigned-register *s390x-t2* loc))
+
+(defun s390x-move (c homes load store dst src)
+  (assigned-move *s390x-t2* c homes load store dst src))
 
 (defun s390x-home (slot) (- (* egcl.abi::+word+ (1+ slot))))
-
-(defun encode-assigned-move-s390x (c homes load store dst src)
-  ;; R8 may be holding the saved side of a parallel copy cycle. Use the
-  ;; separately reserved R2 for a memory-to-memory copy.
-  (unless (equal dst src)
-    (let ((d (s390x-assigned-register dst)) (s (s390x-assigned-register src)))
-      (cond ((eq (first src) :immediate)
-             (let ((r (or d 2)))
-               ;; Immediate sources are mathematical; add the tag here.
-               (egcl.abi::s390-load-constant c r (ldb (byte 64 0) (ash (second src) 1)))
-               (unless d (funcall store (s390x-assigned-slot dst homes) r))))
-            ((and d s) (egcl.abi::s390-lgr c d s))
-            (d (funcall load d (s390x-assigned-slot src homes)))
-            (t (unless s (funcall load 2 (s390x-assigned-slot src homes)))
-               (funcall store (s390x-assigned-slot dst homes) (or s 2)))))))
 
 (defun encode-assigned-single-s390x (machine choice c homes load store bad-number)
   ;; Unboxed singles live in FPRs 2-15. A short BFP value is the high
@@ -42,7 +51,7 @@
       (flet ((input (i)
                (let ((reg (nth i (single-placement-inputs choice))))
                  (when (logbitp i (single-placement-loads choice))
-                   (encode-assigned-move-s390x c homes load store '(:reg 2) (nth i inputs))
+                   (s390x-move c homes load store '(:reg 2) (nth i inputs))
                    ;; The entire low word is the immediate single tag.
                    (egcl.abi::s390-ril c #xc2f 2 egcl.abi::+single-tag+) ; CLFI
                    (egcl.abi::s390-branch c 7 bad-number)
@@ -64,7 +73,7 @@
           (egcl.abi::s390-ri c #xa74 14 5)                               ; BRC over NaN
           (egcl.abi::s390-ril c #xc08 2 #x7fc00000)                      ; IIHF
           (egcl.abi::s390-ril c #xc09 2 egcl.abi::+single-tag+)          ; IILF
-          (encode-assigned-move-s390x c homes load store dst '(:reg 2))
+          (s390x-move c homes load store dst '(:reg 2))
           t)))))
 
 (defun s390x-vector-read (c owner index result)
@@ -103,14 +112,14 @@
       (flet ((shift (low)
                (egcl.abi::octets c #xeb (logior (ash r 4) a) 0 amount 0 low)))
         (cond ((eq :multiply (assigned-leaf-interval-proof leaf))
-               (encode-assigned-move-s390x c homes load store (list :reg r) src)
+               (s390x-move c homes load store (list :reg r) src)
                (egcl.abi::s390-ril c #xc20 r amount))         ; MSGFI
               (t
-               (encode-assigned-move-s390x c homes load store (list :reg a) src)
+               (s390x-move c homes load store (list :reg a) src)
                (cond ((eq kind :rational-product) (shift #x0d)) ; SLLG
                      (t (shift #x0a)                           ; SRAG
                         (egcl.abi::s390-ri c #xa57 r -2))))))   ; NILL: clear the tag
-      (when dst (encode-assigned-move-s390x c homes load store dst (list :reg r))))))
+      (when dst (s390x-move c homes load store dst (list :reg r))))))
 
 (defun encode-assigned-operation-s390x (machine op c load store)
   ;; Pruning keeps a dead site for recovery but removes its operands.
@@ -134,7 +143,7 @@
                           (or (not (equal dst rhs)) (equal lhs rhs)))
                      dst '(:reg 2)))
          (r (s390x-assigned-register result)))
-    (flet ((move (to from) (encode-assigned-move-s390x c homes load store to from)))
+    (flet ((move (to from) (s390x-move c homes load store to from)))
       (when (eq (first dst) :immediate)
         (assert (and (eq code :literal) (= imm (second dst))))
         (return-from encode-assigned-operation-s390x))
@@ -186,7 +195,7 @@
                   (t
                    (egcl.abi::s390-rxy c (ecase code (:add #xe308) (:sub #xe309) (:logand #xe380)
                                                   (:logior #xe381) (:logxor #xe382))
-                                       r (s390x-home (s390x-assigned-slot rhs homes))
+                                       r (s390x-home (assigned-slot rhs homes))
                                        egcl.abi::+s390-fp+)))))
       (move dst result))))
 
@@ -197,33 +206,6 @@
   (egcl.abi::s390-rxy c #xe371 egcl.abi::+s390-sp+ (- (egcl.abi::entry-frame-size homes minimum))
                       egcl.abi::+s390-fp+)                ; LAY R15,-size(R11)
   (when minimum (egcl.abi::s390-stg c 0 0 egcl.abi::+s390-sp+)))
-
-(defun emit-frame-exit-s390x (c homes minimum id phase)
-  (incf *frame-exits*)
-  (resize-assigned-frame-s390x c homes minimum)
-  ;; Count the exit and preserve the exact tagged extent, even when
-  ;; alignment hides a word, before resuming the pinned T1 body.
-  (let ((d egcl.abi::+exec-deopts+))
-    (egcl.abi::octets c #xeb 1 (logior #xd0 (ldb (byte 4 8) d)) (ldb (byte 8 0) d) 0 #x7a) ; AGSI
-    (egcl.abi::octets c #x41 #x80 (logior #xd0 (ldb (byte 4 8) d)) (ldb (byte 8 0) d)))  ; LA R8
-  (egcl.abi::s390-ril c #xc01 2 homes)                    ; LGFI R2,HOMES
-  (egcl.abi::octets c #xc0 #xf4)                          ; BRCL 15
-  (egcl.abi::reference c (ecase phase
-                            (:before egcl.abi::+exit-before+)
-                            (:after-call egcl.abi::+exit-after-call+)
-                            (:after-poll egcl.abi::+exit-after-poll+))
-                       id))
-
-(defun restore-tagged-homes-s390x (c core recipe load store)
-  (let ((homes (core-function-homes core)))
-    (loop for (dst src) in
-          (parallel-moves (loop for (home loc) in (frame-recipe-sources recipe)
-                                collect (list (list :slot home) loc)))
-          do (encode-assigned-move-s390x c homes load store dst src))))
-
-(defun emit-recipe-exit-s390x (c core recipe id phase load store)
-  (restore-tagged-homes-s390x c core recipe load store)
-  (emit-frame-exit-s390x c (core-function-homes core) (core-function-minimum core) id phase))
 
 ;;; Bits a signed left shift must leave free for a product by FACTOR.
 (defun s390x-factor-bits (factor)
@@ -264,7 +246,7 @@
          (result '(:reg 2)) (fail (gensym)) (repair nil)
          (id (third key)))
     (flet ((move (dst src)
-             (encode-assigned-move-s390x c (core-function-homes core) load store dst src))
+             (s390x-move c (core-function-homes core) load store dst src))
            (branch (mask target) (egcl.abi::s390-branch c mask target)))
       (destructuring-bind (left &optional right) (machine-op-inputs op)
         (let* ((kind (machine-op-opcode op))
@@ -317,63 +299,25 @@
       (move dst result)
       (list fail repair id recipe))))
 
-(defun emit-guard-exit-s390x (stub machine c load store inline-encoder exits helper-backoff)
+(defun emit-guard-exit-s390x (stub e c load store helper-backoff)
   ;; Only overflow can have destroyed a live input. Tag misses arrive
   ;; with both originals intact and skip the repair.
   (destructuring-bind (fail repair id recipe) stub
-    (let ((core (cfg-core (machine-function-cfg machine))))
-      (when repair
-        (destructuring-bind (label kind out other) repair
-          (egcl.abi::mark-label c label)
-          (if (eq kind :add)
-              (egcl.abi::s390-ril c #xc28 out other)      ; AGFI
-              (egcl.abi::s390-rre c kind out other))))
-      (egcl.abi::mark-label c fail)
-      (let* ((origins (cfg-origins (machine-function-cfg machine)))
-             (source (and origins (gethash id origins))))
-        (cond (inline-encoder (funcall inline-encoder :exit id c load store))
-              (source
-               ;; Restore this copy's locations before entering the
-               ;; original operation's single verified frame exit.
-               (restore-tagged-homes-s390x c core recipe load store)
-               (egcl.abi::s390-branch c 15 (gethash source exits)))
-              (t
-               (restore-tagged-homes-s390x c core recipe load store)
-               (when (gethash id exits) (egcl.abi::mark-label c (gethash id exits)))
-               (when helper-backoff (s390x-helper-miss c id))
-               (emit-frame-exit-s390x c (core-function-homes core) (core-function-minimum core)
-                                      id :before)))))))
-
-(defun s390x-entry-checks (c core checks load id inline-encoder helper-backoff)
-  ;; The first :before PC owns this exit. All arguments still occupy
-  ;; their canonical homes and the body has performed no effects.
-  (let ((fail (gensym)) (pass (gensym)))
-    (loop for (home . length) in checks do
-      (funcall load 2 home)
-      (if length
-          (progn
-            (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ fail)
-            (egcl.abi::s390-layout c 2 egcl.abi::+heap-tag+)
-            (egcl.abi::s390-ril c #xc2f 8 egcl.abi::+simple-vector-layout+)
-            (egcl.abi::s390-branch c 7 fail)
-            (egcl.abi::s390-lg c 8 (- 8 egcl.abi::+heap-tag+) 2)
-            (egcl.abi::s390-ril c #xc2e 8 (ash length 1))   ; CLGFI
-            (egcl.abi::s390-branch c 4 fail))
-          (s390x-test-fixnum c 2 fail)))
-    (egcl.abi::s390-branch c 15 pass)
+    (when repair
+      (destructuring-bind (label kind out other) repair
+        (egcl.abi::mark-label c label)
+        (if (eq kind :add)
+            (egcl.abi::s390-ril c #xc28 out other)      ; AGFI
+            (egcl.abi::s390-rre c kind out other))))
     (egcl.abi::mark-label c fail)
-    (if inline-encoder
-        (funcall inline-encoder :entry id c load nil)
-        (progn
-          (when helper-backoff (s390x-helper-miss c))
-          (emit-frame-exit-s390x c (core-function-homes core) nil id :before)))
-    (egcl.abi::mark-label c pass)))
+    (assigned-guard-exit e c recipe id load store
+                         (when helper-backoff (lambda (c) (s390x-helper-miss c id))))))
 
 (defun encode-s390x-leaf (leaf context c homes load store)
   (destructuring-bind (op args bad-list bad-arity bad-number &optional past) context
     (let ((inputs (assigned-leaf-inputs leaf)) (dst (assigned-leaf-output leaf)))
       (flet ((input (reg src)
-               (encode-assigned-move-s390x c homes load store (list :reg reg) src)))
+               (s390x-move c homes load store (list :reg reg) src)))
         (when inputs (input 2 (first inputs)))
         (ecase op
           (:nil (egcl.abi::s390-lg c 2 egcl.abi::+exec-nil+ 13))
@@ -429,56 +373,23 @@
                    (egcl.abi::s390-rxy c #xe316 2 (- (if (eq op :double-low) 12 8) egcl.abi::+heap-tag+) 2)
                    (egcl.abi::octets c #xeb #x22 0 1 0 #x0d))
                  (egcl.abi::s390-lg c 2 (- (if (eq op :complex-real) 8 16) egcl.abi::+heap-tag+) 2)))))
-        (when dst (encode-assigned-move-s390x c homes load store dst '(:reg 2)))))))
+        (when dst (s390x-move c homes load store dst '(:reg 2)))))))
 
 (defun emit-assigned-s390x (machine &key force-exit inline-encoder osr-entries helper-backoff)
-  (assert (eq :s390x (machine-function-target machine)))
-  (assert (<= (count-if #'identity (list force-exit inline-encoder)) 1))
-  (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
-         (homes (core-function-homes core))
-         (plan (verify-assignment machine (machine-function-assignment machine)))
-         (schedule (schedule-assignment machine)) (numeric-stubs nil) (guard-stubs nil)
-         (checks (machine-function-entry-checks machine))
-         (exits (make-hash-table))
-         (recipe (when force-exit
-                   (or (gethash force-exit (assignment-recipes plan))
-                       (error "Unknown assigned exit ~S" force-exit))))
-         (ops (loop for form in (core-function-operations core)
-                    for target = (gethash (first form) (move-schedule-targets schedule))
-                    collect (if target (retarget-branch form target) form))))
-    (when (or checks (cfg-origins cfg))
-      (assert (not (or osr-entries force-exit))))
-    ;; Inline misses reconstruct logical frames directly for each copy.
-    (when (and (cfg-origins cfg) (not inline-encoder))
-      (maphash (lambda (id op)
-                 (let ((source (gethash id (cfg-origins cfg))))
-                   (when (and source (guarded-operation-p op))
-                     (setf (gethash source exits) (gensym)))))
-               (machine-function-sites machine)))
-    (when (and recipe (eq (fourth force-exit) :before)
-               (not (gethash (third force-exit) (machine-function-sites machine))))
-      (error "Pre-commit exit needs selected arithmetic"))
+  (let* ((e (begin-assigned-emission *s390x-t2* machine :force-exit force-exit
+                                     :inline-encoder inline-encoder :osr-entries osr-entries
+                                     :entry-miss (when helper-backoff 's390x-helper-miss)))
+         (homes (core-function-homes (emission-core e)))
+         (schedule (emission-schedule e)) (exits (emission-exits e))
+         (numeric-stubs nil) (guard-stubs nil))
     (flet ((encode (op c load store)
              (if (guarded-operation-p op)
                  (push (encode-guarded-operation-s390x machine op c load store)
                        guard-stubs)
                  (encode-assigned-operation-s390x machine op c load store)))
-           (shuffle (phase id c load store &optional bad-number)
-             (flet ((moves (pairs)
-                      (loop for (dst src) in pairs
-                            do (encode-assigned-move-s390x c homes load store dst src))))
-               (when (and recipe (eql id (third force-exit))
-                          (eq phase (if (eq (fourth force-exit) :before) :before :after)))
-                 ;; Before snapshots follow input splits. After snapshots
-                 ;; precede normal edge moves and follow result publication.
-                 (when (eq phase :before)
-                   (moves (gethash id (move-schedule-before schedule))))
-                 (emit-recipe-exit-s390x c core recipe id (fourth force-exit) load store)
-                 (return-from shuffle t))
-               (ecase phase
-                 (:leaf
-                  (encode-s390x-leaf (gethash id (move-schedule-leaves schedule))
-                                   bad-number c homes load store))
+           (phases (phase id c load store bad-number)
+             (flet ((moves (pairs) (emission-moves e c load store pairs)))
+               (case phase
                  (:numeric
                   (destructuring-bind (kind overflow transfer &optional failure) bad-number
                     (declare (ignore overflow))
@@ -492,7 +403,7 @@
                                    (eq :immediate (first (second (assigned-leaf-inputs leaf))))
                                    (not (nth-value 1 (gethash id (move-schedule-numeric-saves schedule)))))
                           (encode-s390x-immediate-leaf kind leaf c homes load store)
-                          (return-from shuffle nil))
+                          (return-from phases nil))
                         (destructuring-bind (lhs rhs) (assigned-leaf-inputs leaf)
                           (moves (list (list '(:reg 2) lhs)))
                           (if (and (member kind '(:add :sub :ash-right)) (eq (first rhs) :immediate))
@@ -549,18 +460,6 @@
                             (declare (ignore overflow))
                             (push (list miss done id kind transfer nil failure nil a b) numeric-stubs))))
                       t)))
-                 (:single
-                  (let ((choice (and (assignment-singles plan) (gethash id (assignment-singles plan)))))
-                    (when choice
-                      (encode-assigned-single-s390x machine choice c homes load store bad-number))))
-                 (:inline-guard (funcall inline-encoder :guard id c load store) t)
-                 ((:prefix :result)
-                  (let ((fixed (gethash id (assignment-fixed plan))))
-                    (when fixed
-                      (moves (if (eq phase :prefix) (fixed-transfer-prefix fixed)
-                                 (list (fixed-transfer-result fixed))))
-                      t)))
-                 (:landing nil)
                  (:unmoved
                   ;; ID lists a test, its jump and the label between them.
                   (and (notany (lambda (i) (gethash i exits)) id)
@@ -568,21 +467,6 @@
                        (null (gethash (second id) (move-schedule-before schedule)))
                        (null (gethash (second id) (move-schedule-after schedule)))
                        (null (gethash (third id) (move-schedule-before schedule)))))
-                 (:entry (unless checks (moves (move-schedule-entry schedule))))
-                 (:before
-                  (when (and checks (= id (caar ops)))
-                    (s390x-entry-checks c core checks load id inline-encoder helper-backoff)
-                    (moves (move-schedule-entry schedule)))
-                  (let ((exit (gethash id exits))
-                        (op (gethash id (machine-function-sites machine))))
-                    ;; A stronger scalar proof can remove the last guard.
-                    (when (and exit (not (and op (guarded-operation-p op))))
-                      (let ((skip (gensym)))
-                        (egcl.abi::s390-branch c 15 skip)
-                        (egcl.abi::mark-label c exit)
-                        (emit-frame-exit-s390x c homes (core-function-minimum core) id :before)
-                        (egcl.abi::mark-label c skip))))
-                  (moves (gethash id (move-schedule-before schedule))))
                  ((:distance :compare)
                   (let ((test (gethash id (move-schedule-comparisons schedule))))
                     (when test
@@ -600,7 +484,7 @@
                           (when (and bad-number (not (logbitp 0 mask)))
                             (s390x-test-fixnum c a bad-number))
                           (egcl.abi::s390-ril c #xc2c a (* 2 (second right))) ; CGFI
-                          (return-from shuffle t))
+                          (return-from phases t))
                         (moves (list (list (list :reg a) left) (list (list :reg b) right)))
                         (when bad-number
                           (unless (logbitp 0 mask) (s390x-test-fixnum c a bad-number))
@@ -610,16 +494,9 @@
                                    (egcl.abi::s390-ril c #xc2e b 8))  ; CLGFI
                             (egcl.abi::s390-rre c #xb920 a b))        ; CGR
                         (if (or (eq limit bad-number) (logbitp 1 mask)) t b)))))
-                 (:save-poll
-                  ;; Only register-to-slot stores before the helper address.
-                  (moves (gethash id (move-schedule-poll-saves schedule))))
-                 (:after-poll
-                  (loop for (slot reg) in (gethash id (move-schedule-poll-saves schedule))
-                        do (encode-assigned-move-s390x c homes load store reg slot)))
-                 (:after (moves (gethash id (move-schedule-after schedule))))
                  (:stubs
                   (dolist (stub (nreverse guard-stubs))
-                    (emit-guard-exit-s390x stub machine c load store inline-encoder exits helper-backoff))
+                    (emit-guard-exit-s390x stub e c load store helper-backoff))
                   (loop for (miss done site kind transfer undo failure count a b) in numeric-stubs
                         for saves = (gethash site (move-schedule-numeric-saves schedule)) do
                     ;; Invert the wrapped add/sub modulo 2^64. R8 still
@@ -661,19 +538,11 @@
                                (egcl.abi::s390-branch c 7 transfer)))
                     ;; The loads and the branch keep the condition code.
                     (when a (egcl.abi::s390-rre c #xb902 2 2)) ; LTGR
-                    (loop for (slot reg) in saves do (encode-assigned-move-s390x c homes load store reg slot))
+                    (moves (loop for (slot reg) in saves collect (list reg slot)))
                     (egcl.abi::s390-branch c 15 done))
-                  (when inline-encoder (funcall inline-encoder :stubs nil c load store))
-                  (when osr-entries (funcall osr-entries c load store))
-                  (loop for (label pairs target) in (move-schedule-stubs schedule) do
-                    (egcl.abi::mark-label c label)
-                    (moves pairs)
-                    (egcl.abi::s390-branch c 15 target)))))))
-      (egcl.abi::emit-baseline
-       (cfg-definition cfg) (cfg-revision cfg) (core-function-arity core)
-       (+ homes (assignment-spill-count plan)) ops
-       (core-function-minimum core) (core-function-rest-p core)
-       (machine-function-sites machine) #'encode nil #'shuffle (move-schedule-leaves schedule)))))
+                  (assigned-stubs e c load store))
+                 (t :common)))))
+      (emit-assigned e #'encode #'phases))))
 
 ;;; The automatic tier's entry compiler (application.rs COMPILER-SLOT).
 ;;; s390x has no linked readers, aggregate lowerings or operand-specialized

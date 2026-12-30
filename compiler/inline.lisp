@@ -311,7 +311,7 @@
                      (frames (gethash (original id) sites)))
                  (check-inline-recipe frames recipe)
                  (if s390x
-                     (progn (funcall 'restore-tagged-homes-s390x c core recipe load store)
+                     (progn (restore-assigned-homes (t2-target :s390x) c core recipe load store)
                             (funcall 'emit-inline-exit-s390x c (core-function-homes core) frames))
                      (let ((total (inline-exit-words frames)))
                        ;; Spill sources still use the full physical frame.
