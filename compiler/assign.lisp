@@ -1025,63 +1025,54 @@ live ranges are disjoint, so both can share a register.")
              always (eq name (gethash loc b)))))
 
 (defun home-fact-entries (machine allocation)
-  ;; Optimistic forward dataflow: a block whose predecessors have not
-  ;; been reached yet stays at top. Entries only shrink, so it ends.
-  ;; T1 can enter an OSR header and non-local transfers bypass edges,
-  ;; so those blocks start with their parameters alone. The entry starts
-  ;; with nothing: its argument homes may not be written yet.
+  ;; Forward must-analysis of the frame and register locations that
+  ;; hold each tagged name. T1 can enter an OSR header and non-local
+  ;; transfers bypass edges, so those blocks start with their
+  ;; parameters alone. The entry starts with nothing: its argument
+  ;; homes may not be written yet. Moves, renames, the meet and
+  ;; BLOCK-FACTS are monotone over finitely many location facts, so the
+  ;; solution needs no pass bound.
   (let* ((cfg (machine-function-cfg machine))
-         (live (machine-function-liveness machine))
-         (blocks (live-plan-blocks live))
+         (blocks (live-plan-blocks (machine-function-liveness machine)))
          (edges (assignment-edges allocation))
+         (bases (make-hash-table))
          (entries (make-hash-table)) (exits (make-hash-table)))
     (flet ((base (b)
-             (let ((state (make-hash-table :test #'equal))
-                   (start (live-block-start (aref blocks (bb-index b)))))
-               (dolist (name (tagged-operands (bb-parameters b)) state)
-                 (setf (gethash (assigned-location allocation name start) state) name))))
-           (closed-p (b)
-             (or (eq b (cfg-entry cfg))
-                 (member b (machine-function-osr-headers machine))
-                 (null (bb-incoming b))
-                 (loop for e in (bb-incoming b)
-                       thereis (member (arc-kind e) '(:entry :transfer :attempt :unwind :landing))))))
-      (loop for pass from 0 for changed = nil do
-        (when (> pass 64)
-          ;; No progress bound was met. Keep each block independent and
-          ;; forget every exit, so no edge move is elided.
-          (clrhash entries) (clrhash exits)
-          (dolist (b (cfg-blocks cfg)) (setf (gethash b entries) (base b)))
-          (return))
-        (dolist (b (cfg-blocks cfg))
-          (let ((in (cond
-                      ;; A fused register entry moves arguments straight to
-                      ;; their registers and delays the argument homes.
-                      ((eq b (cfg-entry cfg)) (make-hash-table :test #'equal))
-                      ((closed-p b) (base b))
-                      (t
-                        (let (acc)
-                          (dolist (e (bb-incoming b))
-                            (let ((exit (gethash (arc-from e) exits)))
-                              (when exit
-                                (let ((facts (rename-facts exit e)))
-                                  (replay-facts facts (gethash e edges))
-                                  (setf acc (if acc (meet-facts acc facts) facts))))))
-                          ;; Every edge contract places the parameters.
-                          (when acc
-                            (maphash (lambda (loc name) (setf (gethash loc acc) name)) (base b)))
-                          acc)))))
-            (when in
-              (let ((old (gethash b entries)))
-                (unless (and old (facts-equal-p old in))
-                  (setf changed t (gethash b entries) in)
-                  (let ((copy (make-hash-table :test #'equal)))
-                    (maphash (lambda (k v) (setf (gethash k copy) v)) in)
-                    (setf (gethash b exits) (block-facts machine allocation b copy))))))))
-        (unless changed (return)))
-      (dolist (b (cfg-blocks cfg))
-        (unless (gethash b entries) (setf (gethash b entries) (base b))))
-      (values entries exits))))
+             (or (gethash b bases)
+                 (setf (gethash b bases)
+                       (let ((state (make-hash-table :test #'equal))
+                             (start (live-block-start (aref blocks (bb-index b)))))
+                         (dolist (name (tagged-operands (bb-parameters b)) state)
+                           (setf (gethash (assigned-location allocation name start) state) name)))))))
+      (multiple-value-bind (ins outs)
+          (solve-dataflow
+           cfg
+           (lambda (b in)
+             (let ((copy (make-hash-table :test #'equal)))
+               (maphash (lambda (k v) (setf (gethash k copy) v)) in)
+               (block-facts machine allocation b copy)))
+           #'meet-facts
+           :test #'facts-equal-p
+           :boundary (lambda (b)
+                       (cond
+                         ;; A fused register entry moves arguments straight to
+                         ;; their registers and delays the argument homes.
+                         ((eq b (cfg-entry cfg)) (values (make-hash-table :test #'equal) t))
+                         ((or (member b (machine-function-osr-headers machine))
+                              (null (bb-incoming b))
+                              (loop for e in (bb-incoming b)
+                                    thereis (member (arc-kind e) '(:entry :transfer :attempt :unwind :landing))))
+                          (values (base b) t))))
+           :edge (lambda (e exit)
+                   (let ((facts (rename-facts exit e)))
+                     (replay-facts facts (gethash e edges))
+                     ;; Every edge contract places the parameters.
+                     (maphash (lambda (loc name) (setf (gethash loc facts) name)) (base (arc-to e)))
+                     facts)))
+        (dolist (b (cfg-blocks cfg) (values entries exits))
+          (let ((in (aref ins (bb-index b))) (out (aref outs (bb-index b))))
+            (setf (gethash b entries) (if (eq in :unseen) (base b) in))
+            (unless (eq out :unseen) (setf (gethash b exits) out))))))))
 
 (defun elide-held-edge-moves (machine allocation raw)
   ;; Drop an edge move into a frame slot that already holds the value
