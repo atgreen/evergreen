@@ -39,6 +39,9 @@
   (funcall bind "read" (lambda (&optional (port (make-source :stream *standard-input* :name "<stdin>")))
                          (read-datum port)))
   (funcall bind "eof-object?" (lambda (x) (boolean-value (eq x :eof))))
+  (funcall bind "write-shared"
+           (lambda (x &optional (port *standard-output*))
+             (let ((*standard-output* (output-stream port))) (write-value x t))))
   (funcall bind "write"
            (lambda (x &optional (port *standard-output*))
              (let ((*standard-output* (output-stream port))) (write-value x))))

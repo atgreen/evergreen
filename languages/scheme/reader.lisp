@@ -93,11 +93,31 @@
           ((equal text ".") :dot)
           (t (identifier text)))))
 
+(defstruct datum-label target)
+(defvar *datum-labels*)
+
 (defun read-form (input)
+  (let ((*datum-labels* (make-hash-table)))
+    (read-graph input)))
+
+(defun read-graph (input)
   ;; NIL marks EOF. Even an empty list has a syntax node. Keep the
   ;; dotted tail as a node so the binder can locate a rest parameter.
   (labels ((required (location)
              (or (form nil) (error "~A: expected a datum" location)))
+           (labelled (location)
+             (let ((id 0))
+               (loop for ch = (ahead input) while (and ch (digit-char-p ch))
+                     do (setf id (+ (* 10 id) (digit-char-p (take input)))))
+               (case (take input)
+                 (#\# (or (gethash id *datum-labels*) (error "~A: unknown label" location)))
+                 (#\= (when (gethash id *datum-labels*) (error "~A: duplicate label" location))
+                      (let* ((label (setf (gethash id *datum-labels*) (make-datum-label)))
+                             (value (syntax-value (required location))))
+                        (when (and (datum-label-p value) (null (datum-label-target value)))
+                          (error "~A: unresolved label" location))
+                        (setf (datum-label-target label) value)))
+                 (otherwise (error "~A: malformed label" location)))))
            (items (location &optional vector)
              (let ((result nil))
                (loop for ch = (skip-space input) do
@@ -123,8 +143,11 @@
                           (#\) (error "~A: unexpected closing parenthesis" location))
                           (#\" (delimited-text input ch location))
                           (#\#
-                           (if (eql (ahead input) #\()
-                               (progn (take input) (coerce (items location t) 'simple-vector))
+                           (cond
+                             ((and (ahead input) (digit-char-p (ahead input))) (labelled location))
+                             ((eql (ahead input) #\()
+                              (take input) (coerce (items location t) 'simple-vector))
+                             (t
                                (let ((text (token-text input ch)))
                                  (if (and (string-equal text "#u8") (eql (ahead input) #\())
                                      (progn
@@ -134,7 +157,7 @@
                                            (error "~A: invalid bytevector" location))
                                          (make-array (length bytes) :element-type '(unsigned-byte 8)
                                                      :initial-contents bytes)))
-                                     (token-value text location)))))
+                                     (token-value text location))))))
                           (#\| (identifier (delimited-text input ch location)))
                           (#\' (list (make-syntax :value (identifier "quote") :location location)
                                      (required location)))
