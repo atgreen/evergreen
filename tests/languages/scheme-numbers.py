@@ -5,7 +5,7 @@ import subprocess
 
 binary = Path(__file__).resolve().parents[2] / "target/release/egscm"
 program = """
-(import (scheme base) (scheme write))
+(import (scheme base) (scheme write) (scheme complex) (scheme inexact))
 (define (show x) (write x) (newline))
 (define (pair f n d) (call-with-values (lambda () (f n d)) list))
 (show (list (pair floor/ -5 2) (pair truncate/ -5 2)
@@ -28,6 +28,16 @@ program = """
             (rationalize 1/7 1/3) (rationalize 12/19 0)
             (rationalize 314159/100000 1/1000)
             (inexact? (rationalize .3 1/10))))
+(show (list (string->number "1e-2+3e-4i") (string->number "#xA-Bi")
+            (string->number "-i") (string->number "2i") (string->number "3+4ii")
+            (string->number "1@") (string->number "#e+inf.0")))
+(show (list (exact 0.5+0.25i) (inexact 1/2+1/4i) (exact? 2+3i)
+            (exact? 2.0+3i) (inexact? +i)))
+(show (list (real? -2.5+0i) (real? -2.5+0.0i) (nan? -nan.0)
+            (finite? -inf.0+1.0i) (infinite? +nan.0+inf.0i)))
+(show (list (sqrt -1.0-0.0i) (make-polar 1 0) (= 1@2 (make-polar 1 2))
+            (< (abs (- (real-part 1@2) -0.4161468365471424)) 1e-14)
+            (< (abs (- (imag-part 1@2) 0.9092974268256817)) 1e-14)))
 """
 expected = """((-3 1) (-2 -1) (-3 -1) (-2 1) (2.0 -1.0))
 (-3 -1 3 -4 -3 -3 1)
@@ -36,6 +46,10 @@ expected = """((-3 1) (-2 -1) (-3 -1) (-2 1) (2.0 -1.0))
 (-5.0 -4.0 -4.0 -4.0 -4 -3 -3 -4 2 4)
 (5.0 3.0 #t #f #t #f #t #t #t)
 (1/3 -1/3 0 12/19 201/64 #t)
+(0.01+3.0e-4i 10-11i 0-1i #f #f #f #f)
+(1/2+1/4i 0.5+0.25i #t #f #f)
+(#t #f #t #f #t)
+(0.0+1.0i 1 #t #t #t)
 """
 for n in (-12345678901234567890123456789, -11, 0, 11, 12345678901234567890123456789):
     for d in (-17, -2, 2, 17):
@@ -48,4 +62,4 @@ for tier in ("t1", "t2", "auto"):
     p = subprocess.run([binary, "--tier", tier, "-"], text=True, input=program,
                        capture_output=True, timeout=45)
     assert (p.returncode, p.stdout, p.stderr) == (0, expected, ""), p
-    print(f"{tier}: exact and inexact integer operations and rationalize passed")
+    print(f"{tier}: integer operations, rationalize, complex and nonfinite numbers passed")

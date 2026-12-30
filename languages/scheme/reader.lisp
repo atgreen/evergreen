@@ -134,23 +134,22 @@
     (let ((n (numeric-digits text (if sign (1+ start) start) (length text) radix)))
       (when n (if (eql sign #\-) (- n) n)))))
 
-(defun read-real (text &optional (radix 10))
-  ;; Build a rational first so #e decimals retain all digits and division
-  ;; of two integer literals never needs a floating-point intermediate.
-  (let ((start 0) (base nil) (exactness nil) (end (length text)))
-    (loop while (and (< (1+ start) end) (char= #\# (char text start))) do
-      (let ((prefix (char-downcase (char text (1+ start)))))
-        (cond ((and (not exactness) (find prefix "ei")) (setf exactness prefix))
-              ((and (not base) (find prefix "boxd"))
-               (setf base (case prefix (#\b 2) (#\o 8) (#\x 16) (#\d 10))))
-              (t (return-from read-real nil))))
-      (incf start 2))
-    (when base (setf radix base))
-    (let* ((sign (and (< start end) (find (char text start) "+-")))
-           (begin (if sign (1+ start) start))
+(defun exponent-marker-p (ch)
+  (find ch "esfdl" :test #'char-equal))
+
+(defun real-component (text radix exactness)
+  (let ((end (length text)))
+    (when (and (= end 6) (find (char text 0) "+-") (not (eql exactness #\e)))
+      (let ((sign (if (eql (char text 0) #\-) #x80000000 0)))
+        (cond ((string-equal text "inf.0" :start1 1)
+               (return-from real-component (egcl-prim:words-double 0 (logior sign #x7ff00000))))
+              ((string-equal text "nan.0" :start1 1)
+               (return-from real-component (egcl-prim:words-double 0 (logior sign #x7ff80000)))))))
+    (let* ((sign (and (plusp end) (find (char text 0) "+-")))
+           (begin (if sign 1 0))
            (slash (position #\/ text :start begin))
            (dot (position #\. text :start begin))
-           (exp (and (= radix 10) (position #\e text :start begin :test #'char-equal)))
+           (exp (and (= radix 10) (position-if #'exponent-marker-p text :start begin)))
            (magnitude
              (cond
                (slash
@@ -173,6 +172,56 @@
                      (float magnitude 1d0) magnitude)))
           (if (eql sign #\-) (- n) n))))))
 
+(defun component-sign (sign exactness)
+  (let ((one (if (eql exactness #\i) 1d0 1)))
+    (if (eql sign #\-) (- one) one)))
+
+(defun rectangular-number (x y)
+  ;; An exact imaginary zero denotes a real even when X is inexact.
+  (if (eql y 0) x (complex x y)))
+
+(defun polar-number (radius angle)
+  (if (eql angle 0) radius
+      (let ((theta (float angle 1d0)))
+        (complex (* radius (cos theta)) (* radius (sin theta))))))
+
+(defun read-number (text &optional (radix 10))
+  ;; Build a rational first so #e decimals retain all digits and division
+  ;; of two integer literals never needs a floating-point intermediate.
+  (let ((start 0) (base nil) (exactness nil) (end (length text)))
+    (loop while (and (< (1+ start) end) (char= #\# (char text start))) do
+      (let ((prefix (char-downcase (char text (1+ start)))))
+        (cond ((and (not exactness) (find prefix "ei")) (setf exactness prefix))
+              ((and (not base) (find prefix "boxd"))
+               (setf base (case prefix (#\b 2) (#\o 8) (#\x 16) (#\d 10))))
+              (t (return-from read-number nil))))
+      (incf start 2))
+    (when base (setf radix base))
+    (when (>= start end) (return-from read-number nil))
+    (flet ((component (first last)
+             (real-component (subseq text first last) radix exactness)))
+      (let ((at (position #\@ text :start start)))
+        (cond
+          (at
+           (let ((radius (component start at)) (angle (component (1+ at) end)))
+             (when (and radius angle) (polar-number radius angle))))
+          ((char-equal (char text (1- end)) #\i)
+           ;; The sign before the imaginary component is mandatory. A
+           ;; sign inside a decimal exponent belongs to that exponent.
+           (let ((split (loop for i from (1+ start) below (1- end)
+                              when (and (find (char text i) "+-")
+                                        (not (and (= radix 10)
+                                                  (exponent-marker-p (char text (1- i))))))
+                                return i)))
+             (let* ((pos (or split start))
+                    (x (if split (component start pos) 0))
+                    (unit (= (+ pos 2) end))
+                    (y (if unit
+                           (component-sign (char text pos) exactness)
+                           (component pos (1- end)))))
+               (when (and x y (find (char text pos) "+-")) (rectangular-number x y)))))
+          (t (component start end)))))))
+
 (defun read-character (input location)
   (take input)
   (let ((first (take input)))
@@ -189,7 +238,7 @@
   (cond ((member text '("#f" "#false") :test #'string-equal) +false+)
         ((member text '("#t" "#true") :test #'string-equal) +true+)
         ((equal text ".") :dot)
-        ((and (find (char text 0) "+-.#0123456789") (read-real text)))
+        ((and (find (char text 0) "+-.#0123456789") (read-number text)))
         ((find (char text 0) "#0123456789") (error "~A: invalid literal ~A" location text))
         (t (identifier text))))
 

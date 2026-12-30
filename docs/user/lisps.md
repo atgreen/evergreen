@@ -60,12 +60,12 @@ with the baseline and can optimize frequently called functions.
 ## What works
 
 Scheme targets R7RS-small. The [suite report](../../tests/languages/README.md#r7rs-small-tests)
-lists the selected Chibi checks and exclusions. Full numeric support
-is still in progress.
+describes the 1,325 Chibi checks, the test adapter and its limits.
 
 | Scheme feature | Try it | Current behavior |
 | --- | --- | --- |
 | Closures and truth | [Adder](../../examples/scheme/adder.scm) | An empty list is true. The returned function retains its argument. |
+| Numbers | [Arithmetic](../../tests/languages/scheme-numbers.py) | Exact ratios, large integers, complex numbers and nonfinite values. |
 | Tail calls | [Alternating arities](../../tests/languages/scheme-tail.py) | Ten million calls fit a small stack. |
 | Continuations | [Re-entry](../../tests/languages/continuations.py) | Resume more than once across garbage collection, with `dynamic-wind` cleanup. |
 | Libraries | [Imports](../../examples/scheme/library.scm) | Local `.sld` files resolve relative to the program. |

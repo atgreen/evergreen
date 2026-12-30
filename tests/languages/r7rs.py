@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-"""Run selected sections of Chibi's R7RS-small suite."""
+"""Run the pinned Chibi R7RS-small checks with the Evergreen test adapter."""
 import argparse
 from fractions import Fraction
 import os
@@ -19,6 +19,7 @@ SECTIONS = {
     "4.3 Macros": 26,
     "5 Program structure": 15,
     "6.1 Equivalence Predicates": 25,
+    "6.2 Numbers": 298,
     "6.3 Booleans": 18,
     "6.4 Lists": 65,
     "6.5 Symbols": 17,
@@ -31,9 +32,10 @@ SECTIONS = {
     "6.12 Environments and evaluation": 4,
     "6.13 Input and output": 63,
     "Read syntax": 94,
+    "Numeric syntax": 231,
     "6.14 System interface": 13,
 }
-ADAPTER = """(import (scheme base) (scheme char) (scheme lazy) (scheme inexact)
+ADAPTER = """(import (scheme base) (scheme char) (scheme lazy) (scheme inexact) (scheme complex)
         (scheme time) (scheme file) (scheme read) (scheme write) (scheme eval)
         (scheme process-context) (scheme case-lambda) (scheme r5rs))
 (define (test-begin name) (write name) (newline))
@@ -41,6 +43,11 @@ ADAPTER = """(import (scheme base) (scheme char) (scheme lazy) (scheme inexact)
   (write expected) (newline)
   (write actual) (newline))
 (define (test-assert name value) (test #t (if value #t #f)))
+(define-syntax test-values
+  (syntax-rules ()
+    ((_ expected actual)
+     (test (call-with-values (lambda () expected) list)
+           (call-with-values (lambda () actual) list)))))
 (define-syntax test-error
   (syntax-rules ()
     ((_ expr) (expect-error (lambda () expr)))))
@@ -70,6 +77,12 @@ EXACT = re.compile(r"[+-]?[0-9]+(?:/[0-9]+)?")
 def matches(want, got):
     if want == got:
         return True
+    # Compare the two components separately. Exponent signs are part
+    # of a component and cannot separate the real and imaginary parts.
+    if want.endswith("i") and got.endswith("i"):
+        a = re.split(r"(?<=[0-9])(?=[+-])", want[:-1])
+        b = re.split(r"(?<=[0-9])(?=[+-])", got[:-1])
+        return len(a) == len(b) == 2 and all(matches(x, y) for x, y in zip(a, b))
     # Mirror Chibi's test-equal? and approx-equal? for scalar reals.
     if not INEXACT.fullmatch(want) or not (INEXACT.fullmatch(got) or EXACT.fullmatch(got)):
         return False
@@ -110,7 +123,7 @@ def main():
                           capture_output=True, text=True)
     if blob.returncode:
         parser.error(f"Missing Chibi {PIN} in {args.suite}. See tests/languages/README.md")
-    print(f"Chibi {PIN} selected sections only, using a two-argument test adapter")
+    print(f"Chibi {PIN}, {sum(SECTIONS.values())} checks per tier with the Evergreen adapter")
     ok = True
     with tempfile.TemporaryDirectory() as work:
         for name, count in SECTIONS.items():
@@ -118,6 +131,8 @@ def main():
             path.write_text(ADAPTER + section(blob.stdout, name))
             for tier in args.tier or ["t1", "t2", "auto"]:
                 ok &= check(args.egscm.resolve(), tier, path, name, count)
+    if ok:
+        print(f"Passed all {sum(SECTIONS.values())} checks in each requested tier")
     return int(not ok)
 
 

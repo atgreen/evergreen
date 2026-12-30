@@ -11,6 +11,7 @@
 ;; libraries belong to (scheme base).
 (defparameter *procedure-libraries*
   '(("inexact" "acos" "asin" "atan" "cos" "exp" "finite?" "infinite?" "log" "nan?" "sin" "sqrt" "tan")
+    ("complex" "make-rectangular" "make-polar" "real-part" "imag-part" "magnitude" "angle")
     ("lazy" "force" "make-promise" "promise?")
     ("eval" "eval" "environment")
     ("repl" "interaction-environment")

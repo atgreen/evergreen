@@ -102,7 +102,7 @@ test-egscm: egscm ## Run Scheme reader and standalone application checks
 	python3 tests/languages/continuations.py
 	python3 tests/languages/scheme-tail.py
 
-test-r7rs: egscm ## Run the supported Chibi R7RS sections (see tests/languages/README.md)
+test-r7rs: egscm ## Run the pinned Chibi R7RS checks (see tests/languages/README.md)
 	python3 tests/languages/r7rs.py
 
 release: ## Compile the bundled x86-64, AArch64 or s390x REPL and all linked Lisp definitions with T2

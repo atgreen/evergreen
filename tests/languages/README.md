@@ -93,7 +93,9 @@ revision. The test reads the committed file with `git show`. For one mode
 use `python3 tests/languages/r7rs.py --tier auto`. The default runs T1,
 assigned T2 and automatic tiering separately.
 
-The runner selects 796 checks in eighteen groups.
+The runner executes all 1,325 checks in the pinned file. The table
+lists the 18 top-level sections and separates out the two nested
+groups under Input and output.
 
 | Section | Checks |
 | --- | ---: |
@@ -102,6 +104,7 @@ The runner selects 796 checks in eighteen groups.
 | 4.3 Macros | 26 |
 | 5 Program structure | 15 |
 | 6.1 Equivalence Predicates | 25 |
+| 6.2 Numbers | 298 |
 | 6.3 Booleans | 18 |
 | 6.4 Lists | 65 |
 | 6.5 Symbols | 17 |
@@ -114,13 +117,14 @@ The runner selects 796 checks in eighteen groups.
 | 6.12 Environments and evaluation | 4 |
 | 6.13 Input and output (excluding nested groups) | 63 |
 | Read syntax | 94 |
+| Numeric syntax | 231 |
 | 6.14 System interface | 13 |
 
-The runner copies the selected checks verbatim. It closes the outer
-input/output group before the two nested groups, runs Read syntax
-separately and currently excludes Numeric syntax. It supplies Scheme
-procedures and a small `syntax-rules` definition in place of the full
-suite's imports and framework. The `test-error` macro delays its operand
+The runner copies the checks verbatim. It closes the outer input/output
+group before the two nested groups and runs each group in a fresh
+process. It uses the Scheme libraries from the suite and replaces
+`(chibi test)` with a small adapter. The `test-values` macro collects
+all returned values on both sides. The `test-error` macro delays its operand
 until a handler is active. The handler must receive an error object.
 The two-argument `test-assert` checks Scheme truth for the malformed
 comment cases in Read syntax.
@@ -129,17 +133,19 @@ The driver compares single-line printed expected and actual values.
 It rejects missing results, extra output, diagnostics and unsuccessful
 exits. For a scalar inexact real expectation it uses the pinned Chibi
 tolerance of 1e-5 relative to the larger magnitude, or absolute if
-either side is zero. This adapter cannot establish general object equality.
+either side is zero. Complex numbers use this comparison separately for
+each component. This adapter cannot establish general object equality.
 
 The reader handles integers and ratios in bases 2, 8, 10 and 16, decimal
-exponents up to 100,000 in magnitude and exactness prefixes. Complex
-syntax, infinities and NaNs still need coverage.
+exponents up to 100,000 in magnitude, exactness prefixes, rectangular
+and polar complex syntax, infinities and NaNs. A mixed exact and
+inexact complex number can print with both components inexact.
 
 For a reference run, use `make -C build/chibi-scheme` followed by
 `make -C build/chibi-scheme test-r7rs`. Chibi on Linux x86-64 ran 1,325
-checks in 18 groups at this revision. EGSCM runs the selected sections only.
-Keep the full suite as the destination. It assumes the full numeric
-tower, Unicode and all standard libraries.
+checks in 18 groups at this revision. EGSCM passed 1,325 checks in
+each of T1, T2 and automatic mode with the adapter on Linux x86-64.
+The suite does not establish complete R7RS conformance.
 
 ## Scheme numbers
 
