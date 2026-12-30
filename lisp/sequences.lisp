@@ -60,35 +60,19 @@
 (defun %simple-scan-p (seq key supplied negate)
   (and (not supplied) (not negate) (not key) (or (simple-string-p seq) (simple-vector-p seq))))
 
-(defun %count (item seq &key key (test #'eql supplied) (test-not nil negate)
-                         (start 0) end from-end)
-  (%require (if supplied (not negate) t))
-  (when (%simple-scan-p seq key supplied negate)
-    (return-from %count (%scan-eql :count item seq start end from-end)))
-  (%scan :count item seq nil key (if negate test-not test) negate start end from-end))
-
-(defun %count-if (fn seq &key key (start 0) end from-end)
-  (%scan :count fn seq t key nil nil start end from-end))
-
-(defun %find (item seq &key key (test #'eql supplied) (test-not nil negate)
-                         (start 0) end from-end)
-  (%require (if supplied (not negate) t))
-  (when (%simple-scan-p seq key supplied negate)
-    (return-from %find (%scan-eql :find item seq start end from-end)))
-  (%scan :find item seq nil key (if negate test-not test) negate start end from-end))
-
-(defun %find-if (fn seq &key key (start 0) end from-end)
-  (%scan :find fn seq t key nil nil start end from-end))
-
-(defun %position (item seq &key key (test #'eql supplied) (test-not nil negate)
-                         (start 0) end from-end)
-  (%require (if supplied (not negate) t))
-  (when (%simple-scan-p seq key supplied negate)
-    (return-from %position (%scan-eql :position item seq start end from-end)))
-  (%scan :position item seq nil key (if negate test-not test) negate start end from-end))
-
-(defun %position-if (fn seq &key key (start 0) end from-end)
-  (%scan :position fn seq t key nil nil start end from-end))
+(macrolet ((define-scan (name name-if kind)
+             `(progn
+                (defun ,name (item seq &key key (test #'eql supplied) (test-not nil negate)
+                                            (start 0) end from-end)
+                  (%require (if supplied (not negate) t))
+                  (when (%simple-scan-p seq key supplied negate)
+                    (return-from ,name (%scan-eql ,kind item seq start end from-end)))
+                  (%scan ,kind item seq nil key (if negate test-not test) negate start end from-end))
+                (defun ,name-if (fn seq &key key (start 0) end from-end)
+                  (%scan ,kind fn seq t key nil nil start end from-end)))))
+  (define-scan %count %count-if :count)
+  (define-scan %find %find-if :find)
+  (define-scan %position %position-if :position))
 
 ;;; Expand a DEFTYPE name. An image without the MOP library has none.
 (defun %derived-type (spec)
