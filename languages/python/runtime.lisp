@@ -50,7 +50,7 @@
 (defun run-try (body handler orelse final)
   ;; Runs try/except/else/finally. Returns the marker of whichever part
   ;; decided the outcome. A marker from finally overrides everything.
-  (let ((pending nil) (outcome +normal+))
+  (let ((pending nil) (outcome +normal+) (handled nil))
     (handler-case
         (progn
           (setf outcome
@@ -59,9 +59,11 @@
                     (if handler
                         (let* ((e (delivered (raised-exception c)))
                                (answer (let ((*handling* e)) (run-region (lambda () (funcall handler e))))))
-                          (if (eq answer +unhandled+) (resignal (if (eq e (raised-exception c)) c (make-condition 'py-raised :exception e))) answer))
+                          (if (eq answer +unhandled+) (resignal (if (eq e (raised-exception c)) c (make-condition 'py-raised :exception e)))
+                              (progn (setf handled t) answer)))
                         (resignal c)))))
-          (when (and orelse (eq outcome +normal+))
+          ;; else runs only when the body finished without an exception.
+          (when (and orelse (not handled) (eq outcome +normal+))
             (setf outcome (run-region orelse))))
       (py-raised (c) (setf pending c)))
     (when final

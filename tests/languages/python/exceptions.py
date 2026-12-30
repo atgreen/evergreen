@@ -14,6 +14,15 @@ def divide(a, b):
 print(divide(6, 3))
 print(divide(1, 0))
 
+# else runs only when the body raised nothing, even if a handler finished normally.
+for n in (2, 0):
+    try:
+        1 / n
+    except ZeroDivisionError:
+        print("handled", n)
+    else:
+        print("else", n)
+
 class AppError(Exception):
     def __init__(self, code, message):
         super().__init__(message)
