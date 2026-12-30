@@ -64,7 +64,7 @@ revision. The test reads the committed file with `git show`. For one mode
 use `python3 tests/languages/r7rs.py --tier auto`. The default runs T1,
 assigned T2 and automatic tiering separately.
 
-The runner selects 729 checks in sixteen complete groups.
+The runner selects 733 checks in seventeen complete groups.
 
 | Section | Checks |
 | --- | ---: |
@@ -82,6 +82,7 @@ The runner selects 729 checks in sixteen complete groups.
 | 6.9 Bytevectors | 39 |
 | 6.10 Control Features | 34 |
 | 6.11 Exceptions | 30 |
+| 6.12 Environments and evaluation | 4 |
 | Read syntax | 94 |
 | 6.14 System interface | 13 |
 
@@ -107,6 +108,17 @@ For a reference run, use `make -C build/chibi-scheme` followed by
 checks in 18 groups at this revision. EGSCM runs the selected sections only.
 Keep the full suite as the destination. It assumes the full numeric
 tower, Unicode and all standard libraries.
+
+## Scheme evaluation
+
+[Environment tests](scheme-environments.py) check `eval` with an
+`interaction-environment` and with an immutable `environment` created
+from library import sets. The latter can select, exclude, prefix or
+rename bindings. The compiled procedure runs on the caller's current
+continuation. The tests invoke a saved continuation twice after GC.
+The version-5 report and null environments currently use the implemented
+Scheme procedures and syntax, respectively. Exact R5RS export
+restrictions remain incomplete. Cyclic input to `eval` is rejected.
 
 ## Scheme process interface
 

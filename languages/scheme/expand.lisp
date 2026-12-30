@@ -2,6 +2,8 @@
 
 (in-package :evergreen.scheme)
 
+(defvar *immutable-environment* nil)
+
 (defun scope (env)
   (cons (make-hash-table :test 'eq) env))
 
@@ -25,6 +27,7 @@
   (loop repeat 1000 for value = (syntax-value node)
         for head = (and (consp value) (syntax-value (car value)))
         for op = (and (name-p head) (resolved head env))
+        when (eq op :unavailable) do (fail node "unimported syntax ~A" head)
         unless (transformer-p op) return (values node op)
         do (setf node (transform op node env))
         finally (fail node "macro expansion limit reached")))
@@ -48,6 +51,10 @@
   (let ((pending (copy-list forms)) (work nil))
     (loop while pending do
       (multiple-value-bind (node op) (expand-outer (pop pending) env)
+        (when (and top *immutable-environment*
+                   (member op (mapcar #'identifier '("define" "define-syntax" "define-values"
+                                                      "define-record-type"))))
+          (fail node "immutable evaluation environment"))
         (cond
           ((eq op (identifier "begin"))
            (setf pending (append (cdr (proper-items node)) pending)))
@@ -134,9 +141,13 @@
       (cond
         ((name-p value)
          (let ((name (resolved value env)))
+           (when (eq name :unavailable) (fail node "unimported syntax ~A" value))
            (when (transformer-p name) (fail node "macro used as a value"))
            (at node name)))
         ((atom value) node)
+        ((and *immutable-environment* (eq op (identifier "set!")) args
+              (gethash (resolved (variable-name (car args)) env) *globals*))
+         (fail node "immutable evaluation binding"))
         ((eq op (identifier "quote")) (at node (cons (at node op) args)))
         ((eq op (identifier "quasiquote")) (expand-quasiquote node args env))
         ((eq op (identifier "parameterize")) (expand-parameterize node args env))

@@ -1,0 +1,139 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package :evergreen.scheme)
+
+(defstruct (scheme-env (:constructor scheme-env (globals syntax))) globals syntax)
+(defvar *interaction*)
+
+;; Each procedure has a home library. Names outside these satellite
+;; libraries belong to (scheme base).
+(defparameter *procedure-libraries*
+  '(("inexact" "acos" "asin" "atan" "cos" "exp" "finite?" "infinite?" "log" "nan?" "sin" "sqrt" "tan")
+    ("lazy" "force" "make-promise" "promise?")
+    ("eval" "eval" "environment")
+    ("repl" "interaction-environment")
+    ("time" "current-jiffy" "current-second" "jiffies-per-second")
+    ("file" "delete-file" "file-exists?" "open-input-file" "open-output-file")
+    ("process-context" "command-line" "exit" "emergency-exit" "get-environment-variable"
+                       "get-environment-variables")
+    ("read" "read")
+    ("write" "display" "write" "write-shared" "write-simple")
+    ("r5rs" "null-environment" "scheme-report-environment")
+    ("char" "char-alphabetic?" "char-lower-case?" "char-upper-case?" "char-whitespace?"
+            "char-numeric?" "digit-value" "char-upcase" "char-downcase" "char-foldcase"
+            "string-upcase" "string-downcase" "string-foldcase")))
+
+(defun procedure-library (symbol)
+  (let ((name (symbol-name symbol)))
+    (cond ((or (eql 0 (search "char-ci" name)) (eql 0 (search "string-ci" name))) "char")
+          (t (or (loop for (lib . names) in *procedure-libraries*
+                       when (member name names :test #'equal) return lib)
+                 "base")))))
+
+(defparameter *primitive-syntax*
+  '("and" "begin" "case-lambda" "cond" "define" "define-record-type" "define-syntax"
+    "define-values" "delay" "delay-force" "guard" "if" "lambda" "let" "let*"
+    "let-syntax" "letrec" "letrec*" "letrec-syntax" "or" "parameterize" "quasiquote"
+    "quote" "set!" "syntax-rules" "unquote" "unquote-splicing" "else" "=>"))
+
+(defun syntax-library (name)
+  (cond ((equal name "case-lambda") "case-lambda")
+        ((member name '("delay" "delay-force") :test #'equal) "lazy")
+        (t "base")))
+
+(defun standard-libraries ()
+  (let ((catalog (make-hash-table :test 'equal)))
+    (flet ((add (library name binding)
+             (push (cons name binding)
+                   (gethash (list (identifier "scheme") (identifier library)) catalog))))
+      (maphash (lambda (name cell) (add (procedure-library name) name cell))
+               (initial-globals))
+      (dolist (word *primitive-syntax*)
+        (add (syntax-library word) (identifier word) (identifier word)))
+      (maphash (lambda (name transformer) (add "base" name transformer))
+               (car *standard-syntax*)))
+    catalog))
+
+(defun resolve-import (spec catalog)
+  (unless (and (consp spec) (list-length spec)) (error "expected a library name"))
+  (let ((op (car spec)) (args (cddr spec)))
+    (cond
+      ((member op (list (identifier "only") (identifier "except")))
+       (let ((original (resolve-import (second spec) catalog)))
+         (dolist (name args)
+           (unless (assoc name original) (error "missing library export ~A" name)))
+         (loop for pair in original
+               when (if (eq op (identifier "only")) (member (car pair) args)
+                        (not (member (car pair) args))) collect pair)))
+      ((eq op (identifier "prefix"))
+       (unless (and (= 1 (length args)) (name-p (first args))) (error "expected a prefix"))
+       (loop for (name . binding) in (resolve-import (second spec) catalog)
+             collect (cons (identifier (concatenate 'string (symbol-name (first args))
+                                                    (symbol-name name))) binding)))
+      ((eq op (identifier "rename"))
+       (let ((original (resolve-import (second spec) catalog)))
+         (dolist (entry args)
+           (unless (and (= 2 (length entry)) (assoc (car entry) original) (name-p (second entry)))
+             (error "invalid library rename")))
+         (loop for (name . binding) in original
+               collect (cons (or (second (assoc name args)) name) binding))))
+      (t (or (gethash spec catalog) (error "unsupported library ~A" spec))))))
+
+(defun empty-environment ()
+  (let ((syntax (scope nil)))
+    (dolist (word *primitive-syntax*) (setf (gethash (identifier word) (car syntax)) :unavailable))
+    (scheme-env (make-hash-table :test 'eq) syntax)))
+
+(defun import-bindings (env exports)
+  (let ((globals (scheme-env-globals env)) (frame (first (scheme-env-syntax env))))
+    (loop for (name . binding) in exports do
+      (if (consp binding)
+          (setf (gethash name globals) binding (gethash name frame) name)
+          (setf (gethash name frame) binding))))
+  env)
+
+(defun scheme-environment (&rest specs)
+  (let ((catalog (standard-libraries)) (env (empty-environment)))
+    (dolist (spec specs env) (import-bindings env (resolve-import spec catalog)))))
+
+(defun report-environment (version &optional syntax-only)
+  (unless (eql version 5) (error "expected report version 5"))
+  (scheme-env (if syntax-only (make-hash-table :test 'eq) (initial-globals))
+              (scope *standard-syntax*)))
+
+(defun eval-source (datum)
+  (let ((active (make-hash-table :test 'eq)))
+    (labels ((walk (x)
+               (make-syntax :location "<eval>:1:1"
+                            :value (cond ((consp x) (pairs x))
+                                         ((simple-vector-p x)
+                                          (when (gethash x active) (error "cyclic vector in eval"))
+                                          (setf (gethash x active) t)
+                                          (prog1 (map 'simple-vector #'walk x)
+                                            (remhash x active)))
+                                         (t x))))
+             (pairs (xs)
+               (when (gethash xs active) (error "cyclic expression in eval"))
+               (setf (gethash xs active) t)
+               (prog1 (cons (walk (car xs))
+                            (let ((tail (cdr xs)))
+                              (cond ((null tail) nil) ((consp tail) (pairs tail)) (t (walk tail)))))
+                 (remhash xs active))))
+      (walk datum))))
+
+(defun scheme-eval (datum env)
+  ;; Compile against the selected cells. Tail-call the resulting procedure
+  ;; on the caller's continuation so exceptions and call/cc cross eval.
+  (let* ((*globals* (scheme-env-globals env))
+         (*syntax-environment* (scheme-env-syntax env))
+         (*immutable-environment* (not (eq env *interaction*)))
+         (*core-name* 'scheme)
+         (node (expand-program-form (eval-source datum))))
+    (tail-call (compile-body 0 (lambda () (expression node nil))))))
+
+(defun environment-procedures (bind)
+  (funcall bind "environment" #'scheme-environment)
+  (funcall bind "eval" #'scheme-eval)
+  (funcall bind "interaction-environment" (lambda () *interaction*))
+  (funcall bind "scheme-report-environment" #'report-environment)
+  (funcall bind "null-environment" (lambda (version) (report-environment version t))))
