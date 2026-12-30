@@ -167,7 +167,7 @@
   (resize-assigned-frame-ppc64le c homes minimum)
   ;; Count the exit and name the exact tagged extent, even when
   ;; alignment hides a word, before resuming the pinned T1 body.
-  (egcl.abi::ppc-count-deopt c)
+  (egcl.abi::risc-count-deopt c)
   (egcl.abi::ppc-li c 3 homes)
   (egcl.abi::ppc-far-branch c (ecase phase
                                 (:before egcl.abi::+exit-before+)
@@ -474,7 +474,7 @@
                           (egcl.abi::ppc-branch c :al failure)
                           (egcl.abi::mark-label c ok)
                           (egcl.abi::ppc-sp-adjust c 48))
-                        (egcl.abi::ppc-pending c transfer))
+                        (egcl.abi::risc-pending c transfer))
                     (loop for (slot reg) in saves
                           do (encode-assigned-move-ppc64le c homes load store reg slot))
                     (egcl.abi::ppc-branch c :al done))

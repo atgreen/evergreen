@@ -138,7 +138,7 @@
   (resize-assigned-frame-aarch64 c homes minimum)
   ;; Count the exit and name the exact tagged extent, even when
   ;; alignment hides a word, before resuming the pinned T1 body.
-  (egcl.abi::a64-count-deopt c)
+  (egcl.abi::risc-count-deopt c)
   (egcl.abi::a64-movz c 0 homes)
   (egcl.abi::a64-far-branch c (ecase phase
                           (:before egcl.abi::+exit-before+)
@@ -601,7 +601,7 @@
       (egcl.abi::a64-cmp c 9 6)
       (egcl.abi::a64 c #x9a869120) ; CSEL X0,X9,X6,LS
       (egcl.abi::a64-lsl c 0 0 1)
-      (egcl.abi::a64-count c 1)
+      (egcl.abi::risc-count c 1)
       (egcl.abi::a64-epilogue c egcl.abi::+status-normal+)
       (egcl.abi::mark-label c miss))))
 
@@ -709,7 +709,7 @@
       (egcl.abi::a64-cbnz c 8 step)
       (egcl.abi::mark-label c done)
       (egcl.abi::a64-add c 0 7 7)
-      (egcl.abi::a64-count c 1)
+      (egcl.abi::risc-count c 1)
       (egcl.abi::a64-epilogue c egcl.abi::+status-normal+)
       (egcl.abi::mark-label c miss))))
 
@@ -971,7 +971,7 @@
                           (egcl.abi::a64-branch c :al failure)
                           (egcl.abi::mark-label c ok)
                           (egcl.abi::a64-add-imm c egcl.abi::+a64-sp+ egcl.abi::+a64-sp+ 16))
-                        (egcl.abi::a64-pending c transfer))
+                        (egcl.abi::risc-pending c transfer))
                     (loop for (slot reg) in saves
                           do (encode-assigned-move-aarch64 c homes load store reg slot))
                     (egcl.abi::a64-branch c :al done))

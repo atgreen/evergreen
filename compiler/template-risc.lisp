@@ -20,13 +20,17 @@
 ;;;   AUX   the argument count, scratch inside a step (X6, r9)
 ;;;   TMP   private to one step (X16, r14)
 ;;;   EXEC  the execution (X28, r30)
+;;;   CALLABLE  the callee between its load and the call (X7, r10)
+;;;   FP, SP
+;;;   ARGS  the C argument registers, first to last (X0-X5, r3-r8);
+;;;         OBJ and ARG are the first two
 ;;;
 ;;; Primitive emitters. Each takes the code buffer first. Conditions
 ;;; are the A64 names: :EQ :NE :LO :LS :HI :HS for unsigned compares,
 ;;; :LT :LE :GT :GE for signed ones, and :AL. A port whose compares fix
 ;;; their signedness, such as ppc64le, gets the signedness from the
 ;;; primitive that sets the flags.
-;;;   LD (rt base disp)          load a word
+;;;   LD, ST (rt base disp)      load or store a word
 ;;;   LAYOUT (reg tag into)      the 32-bit layout of the header at REG-TAG
 ;;;   MOV (rd rs)
 ;;;   ADD, SUB, OR (rd ra rb)    RD = RA op RB
@@ -45,9 +49,12 @@
 ;;;   LOAD-TAGGED-DIFFERENCE (rd value base)
 ;;;   LOAD-INDEXED (size rt base index)   SIZE is 3, 2, 1, 0 or :S16
 ;;;   LOAD-NIL (reg), COMPARE-NIL (reg)
+;;;   LOAD-CONSTANT (rd value)
+;;;   CALL-HELPER (offset)       call the execution's helper at OFFSET
+;;;   SP-ADJUST (bytes)          move SP by a multiple of 16
 (defstruct risc-port
-  obj idx arg aux tmp exec
-  ld layout mov add sub or add-imm and-imm lsl lsr lsr-reg insert-low
+  obj idx arg aux tmp exec callable fp sp args
+  ld st load-constant call-helper sp-adjust layout mov add sub or add-imm and-imm lsl lsr lsr-reg insert-low
   cmp cmp-signed cmp-imm cmpl-imm cmp-w-imm test-bits branch cbz cbnz
   load-tagged-difference load-indexed load-nil compare-nil)
 
@@ -56,11 +63,18 @@
 (defmacro with-risc-registers (&body body)
   `(let ((obj (risc-port-obj *risc*)) (idx (risc-port-idx *risc*))
          (arg (risc-port-arg *risc*)) (aux (risc-port-aux *risc*))
-         (tmp (risc-port-tmp *risc*)) (exec (risc-port-exec *risc*)))
-     (declare (ignorable obj idx arg aux tmp exec))
+         (tmp (risc-port-tmp *risc*)) (exec (risc-port-exec *risc*))
+         (callable (risc-port-callable *risc*))
+         (fp (risc-port-fp *risc*)) (sp (risc-port-sp *risc*))
+         (args (risc-port-args *risc*)))
+     (declare (ignorable obj idx arg aux tmp exec callable fp sp args))
      ,@body))
 
 (defun r-ld (c rt base disp) (funcall (risc-port-ld *risc*) c rt base disp))
+(defun r-st (c rs base disp) (funcall (risc-port-st *risc*) c rs base disp))
+(defun r-load-constant (c rd value) (funcall (risc-port-load-constant *risc*) c rd value))
+(defun r-call-helper (c offset) (funcall (risc-port-call-helper *risc*) c offset))
+(defun r-sp-adjust (c bytes) (funcall (risc-port-sp-adjust *risc*) c bytes))
 (defun r-layout (c reg tag &optional (into (risc-port-idx *risc*)))
   (funcall (risc-port-layout *risc*) c reg tag into))
 (defun r-mov (c rd rs) (funcall (risc-port-mov *risc*) c rd rs))
@@ -365,3 +379,204 @@
       (mark-label c miss)
       (r-load-nil c obj)
       (mark-label c done))))
+
+;;; Helper calls and multiple values. A helper takes the execution
+;;; first, in the first C argument register, and returns there.
+
+(defun risc-pending (c transfer)
+  ;; A helper left a pending transfer.
+  (with-risc-registers
+    (r-ld c tmp exec +exec-pending+)
+    (r-cbnz c tmp transfer)))
+
+(defun risc-count-deopt (c)
+  ;; Count one exit on the execution.
+  (with-risc-registers
+    (r-ld c tmp exec +exec-deopts+)
+    (r-add-imm c tmp tmp 1)
+    (r-st c tmp exec +exec-deopts+)))
+
+(defun risc-integer-helper (c operation transfer)
+  ;; Noncollecting arithmetic(exec, OBJ, ARG, OPERATION) with the
+  ;; original tagged operands. It returns the exact integer in OBJ or
+  ;; leaves a pending type error.
+  (with-risc-registers
+    (destructuring-bind (a0 a1 a2 a3 &rest more) args
+      (declare (ignore more))
+      (r-mov c a2 a1)
+      (r-mov c a1 a0)
+      (r-mov c a0 exec)
+      (r-load-constant c a3 operation)
+      (r-call-helper c +exec-arithmetic+)
+      (risc-pending c transfer))))
+
+(defun risc-capture (c)
+  ;; capture(exec, a, b, n, c) publishes the results in the first three
+  ;; argument registers and the count in AUX. Move them into C argument
+  ;; order first.
+  (with-risc-registers
+    (destructuring-bind (a0 a1 a2 a3 a4 &rest more) args
+      (declare (ignore more))
+      (r-mov c a4 a2)
+      (r-mov c a3 aux)
+      (r-mov c a2 a1)
+      (r-mov c a1 a0)
+      (r-mov c a0 exec)
+      (r-call-helper c +exec-capture+))))
+
+(defun risc-peek-primary (c)
+  (with-risc-registers
+    (r-mov c obj exec)
+    (r-call-helper c +exec-peek-primary+)))
+
+(defun risc-restore (c)
+  ;; restore(exec) returns the saved prefix: count, then three results.
+  (with-risc-registers
+    (r-mov c obj exec)
+    (r-call-helper c +exec-restore+)))
+
+(defun risc-saved-results (c)
+  (with-risc-registers
+    (risc-restore c)
+    (r-ld c aux obj 0)
+    (r-ld c arg obj 16)
+    (r-ld c (third args) obj 24)
+    (r-ld c obj obj 8)))
+
+(defun risc-control (c action index load-key)
+  ;; control(exec, owner, action, index, key), owner = FP.
+  (with-risc-registers
+    (destructuring-bind (a0 a1 a2 a3 a4 &rest more) args
+      (declare (ignore more))
+      (r-mov c a1 fp)
+      (r-load-constant c a2 action)
+      (r-load-constant c a3 index)
+      (if load-key (funcall load-key) (r-load-constant c a4 0))
+      (r-mov c a0 exec)
+      (r-call-helper c +exec-control+))))
+
+(defun risc-special (c op index load-key transfer)
+  (check-type index (unsigned-byte 32))
+  (risc-control c (ecase op (:bind-special +ctrl-bind+) (:write-special +ctrl-write+)
+                            (:read-special +ctrl-read+))
+                index (unless (eq op :read-special) load-key))
+  (risc-pending c transfer))
+
+(defun risc-prepare (c tail exhausted)
+  ;; prepare(exec, tail) is zero once the packet can hold TAIL.
+  (with-risc-registers
+    (r-load-constant c arg tail)
+    (r-mov c obj exec)
+    (r-call-helper c +exec-prepare+)
+    (r-cbnz c obj exhausted)))
+
+(defun risc-result-tail (c sources grow load-source)
+  ;; GROW may call out while every operand is still rooted. Once the
+  ;; first tail word is written there is no poll before the return or
+  ;; capture.
+  (with-risc-registers
+    (when sources
+      (let ((ready (gensym)) (tail (length sources)))
+        (assert (< (+ 3 tail) +count-limit+))
+        (r-ld c idx exec +exec-capacity+)
+        (r-cmpl-imm c idx tail)
+        (r-branch c :hs ready)
+        (funcall grow tail)
+        (mark-label c ready)
+        (r-ld c idx exec +exec-scratch+)
+        (loop for src in sources for offset from 0 by +word+
+              do (funcall load-source obj src)
+                 (r-st c obj idx offset))))))
+
+(defun risc-overflow (c inputs load-source)
+  ;; Overflow words go at SP in source order, so the callee reads
+  ;; argument 6 at 16(FP). Padding sits above. Returns T if any.
+  (with-risc-registers
+    (let* ((tail (nthcdr 6 inputs))
+           (reserve (* +word+ (+ (length tail) (if (oddp (length tail)) 1 0)))))
+      (assert (<= (length inputs) +stack-argument-limit+))
+      (when tail
+        (r-sp-adjust c (- reserve))
+        (loop for src in tail for k from 0
+              do (funcall load-source obj src)
+                 (r-st c obj sp (* +word+ k)))
+        t))))
+
+(defun risc-count (c n) (r-load-constant c (risc-port-aux *risc*) n))
+
+(defun risc-nth-value (c load-index invalid)
+  ;; Guard before consuming the packet, so T2 can resume in T1.
+  (with-risc-registers
+    (let ((prefix (gensym)) (missing (gensym)) (done (gensym)))
+      (funcall load-index arg)
+      (r-test-bits c arg 1)
+      (r-branch c :ne invalid)
+      (r-cmp-imm c arg 0)
+      (r-branch c :lt invalid)
+      (risc-restore c)
+      (funcall load-index arg)
+      (r-lsr c arg arg 1)
+      (r-ld c tmp obj 0)
+      (r-cmp c arg tmp)
+      (r-branch c :hs missing)                            ; index >= count
+      (r-cmpl-imm c arg 3)
+      (r-lsl c arg arg 3)                                 ; leaves the flags
+      (r-branch c :lo prefix)
+      (r-ld c idx exec +exec-scratch+)
+      (r-add-imm c idx idx (- (* 3 +word+)))
+      (r-load-indexed c 3 obj idx arg)
+      (r-branch c :al done)
+      (mark-label c prefix)
+      (r-add-imm c tmp obj +word+)
+      (r-load-indexed c 3 obj tmp arg)
+      (r-branch c :al done)
+      (mark-label c missing)
+      (r-load-nil c obj)
+      (mark-label c done))))
+
+(defun risc-pop-value (c item present store)
+  ;; pop_value(exec) returns a 16-byte pair in OBJ and ARG.
+  (with-risc-registers
+    (r-mov c obj exec)
+    (r-call-helper c +exec-pop-value+)
+    (funcall store item obj)
+    (funcall store present arg)))
+
+(defun risc-bind-values (c destinations store)
+  ;; The restored tail is untraced until every home is filled.
+  (with-risc-registers
+    (risc-restore c)
+    (r-ld c aux obj 0)
+    (r-ld c idx exec +exec-scratch+)
+    (loop for dst in destinations for i from 0 for ready = (gensym)
+          do (r-load-nil c arg)
+             (r-cmpl-imm c aux (1+ i))
+             (r-branch c :lo ready)                       ; count <= i
+             (if (< i 3)
+                 (r-ld c arg obj (* +word+ (1+ i)))
+                 (r-ld c arg idx (* +word+ (- i 3))))
+             (mark-label c ready)
+             (funcall store dst arg))))
+
+;; The count is checked before the first load. Beyond the stack argument
+;; limit the single incoming word is the tagged packed vector. Every
+;; register argument is already in its home, so OBJ is free.
+(defun risc-incoming (c arity store)
+  (with-risc-registers
+    (let ((packed (> arity +stack-argument-limit+)))
+      (when packed
+        (r-ld c idx fp +incoming+)
+        (r-add-imm c idx idx (- (* 2 +word+) +heap-tag+)))
+      (loop for i from 6 below arity do
+        (if packed
+            (r-ld c obj idx (* +word+ (- i 6)))
+            (r-ld c obj fp (+ +incoming+ (* +word+ (- i 6)))))
+        (funcall store i obj)))))
+
+(defun risc-spill-environment (c home store)
+  ;; CALLABLE still holds the callee. The argument registers hold
+  ;; arguments, so stage in IDX.
+  (with-risc-registers
+    (when home
+      (r-ld c idx callable (- +environment-offset+ +callable-tag+))
+      (funcall store home idx))))

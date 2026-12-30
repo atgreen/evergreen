@@ -302,12 +302,6 @@ rotated run of ones; all-zero and all-one words are not encodable."
     (a64-runtime-error c transfer)
     (mark-label c skip)))
 
-(defun a64-count-deopt (c)
-  ;; LDR X16; ADD X16,X16,#1; STR X16 on the execution's exit count.
-  (a64-ldr c 16 +a64-exec+ +exec-deopts+)
-  (a64-add-imm c 16 16 1)
-  (a64-str c 16 +a64-exec+ +exec-deopts+))
-
 (defun a64-far-branch (c kind target)
   ;; ADRP X16,target; ADD X16,X16,#lo12; BR X16. The fixup names the
   ;; ADRP. The pinned T1 body can lie beyond the reach of B.
@@ -447,37 +441,6 @@ rotated run of ones; all-zero and all-one words are not encodable."
         (a64 c #xa8c107e0)                               ; LDP X0,X1,[SP],#16
         (a64 c #xd65f03c0)))))                           ; RET
 
-(defun a64-pending (c transfer)
-  ;; A helper left a pending transfer.
-  (a64-ldr c 16 +a64-exec+ +exec-pending+)
-  (a64-cbnz c 16 transfer))
-
-(defun a64-capture (c)
-  ;; capture(exec, a, b, n, c) publishes the results in X0, X1 and X2
-  ;; and the count in X6. Move them into C argument order first.
-  (a64-mov c 4 2)
-  (a64-mov c 3 6)
-  (a64-mov c 2 1)
-  (a64-mov c 1 0)
-  (a64-mov c 0 +a64-exec+)
-  (a64-call-helper c +exec-capture+))
-
-(defun a64-peek-primary (c)
-  (a64-mov c 0 +a64-exec+)
-  (a64-call-helper c +exec-peek-primary+))
-
-(defun a64-restore (c)
-  ;; restore(exec) returns the saved prefix: count, then three results.
-  (a64-mov c 0 +a64-exec+)
-  (a64-call-helper c +exec-restore+))
-
-(defun a64-saved-results (c)
-  (a64-restore c)
-  (a64-ldr c 6 0 0)
-  (a64-ldr c 1 0 16)
-  (a64-ldr c 2 0 24)
-  (a64-ldr c 0 0 8))
-
 (defun a64-epilogue (c status)
   (a64-movz c 8 status)
   (a64-mov c +a64-sp+ +a64-fp+)
@@ -498,8 +461,11 @@ rotated run of ones; all-zero and all-one words are not encodable."
 ;;; signed and unsigned branches.
 (setf *risc*
       (make-risc-port
-       :obj 0 :idx 9 :arg 1 :aux 6 :tmp 16 :exec +a64-exec+
-       :ld #'a64-ldr :layout #'a64-layout :mov #'a64-mov
+       :obj 0 :idx 9 :arg 1 :aux 6 :tmp 16 :exec +a64-exec+ :callable 7
+       :fp +a64-fp+ :sp +a64-sp+ :args (list +arm64-args-0+ +arm64-args-1+ +arm64-args-2+
+                    +arm64-args-3+ +arm64-args-4+ +arm64-args-5+)
+       :ld #'a64-ldr :st #'a64-str :load-constant #'a64-load-constant
+       :call-helper #'a64-call-helper :sp-adjust #'a64-sp-adjust :layout #'a64-layout :mov #'a64-mov
        :add #'a64-add :sub #'a64-sub :or #'a64-orr :add-imm #'a64-add-imm
        :and-imm #'a64-and-imm :lsl #'a64-lsl :lsr #'a64-lsr :lsr-reg #'a64-lsrv
        :insert-low (lambda (c rd imm) (a64-movk c rd imm 0))
@@ -512,17 +478,6 @@ rotated run of ones; all-zero and all-one words are not encodable."
                            (a64 c (logior #x78a06800 (ash rm 16) (ash rn 5) rt)) ; LDRSH
                            (a64-load-indexed c size rt rn rm)))
        :load-nil #'a64-load-nil :compare-nil #'a64-compare-nil))
-
-(defun a64-integer-helper (c operation transfer)
-  ;; Noncollecting arithmetic(exec, X0, X1, OPERATION) with the original
-  ;; tagged operands. It returns the exact integer in X0 or leaves a
-  ;; pending type error.
-  (a64-mov c 2 1)
-  (a64-mov c 1 0)
-  (a64-mov c 0 +a64-exec+)
-  (a64-movz c 3 operation)
-  (a64-call-helper c +exec-arithmetic+)
-  (a64-pending c transfer))
 
 (defun a64-checked-product (c rhs overflow)
   ;; Exactly one operand carries the fixnum tag factor. The full
@@ -602,7 +557,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
     (if (or (= helper +exec-symbol-cell+) (= helper +exec-process-env+) (= helper +exec-key+))
         ;; Symbol cells, file offsets, bytes and integer kernels can
         ;; return tagged zero.
-        (a64-pending c transfer)
+        (risc-pending c transfer)
         (a64-cbz c 0 transfer))))                         ; zero means transfer
 
 (defun a64-box-raw-double (c transfer)
@@ -853,7 +808,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
                 (a64-mov c 1 0)
                 (a64-mov c 0 +a64-exec+)
                 (a64-call-helper c +exec-packed+)
-                (if load-byte (a64-cbz c 0 failure) (a64-pending c transfer))
+                (if load-byte (a64-cbz c 0 failure) (risc-pending c transfer))
                 (a64-branch c :al done))
              (t (a64-branch c :al failure)))
            (mark-label c bits)
@@ -1216,59 +1171,6 @@ rotated run of ones; all-zero and all-one words are not encodable."
 ;;; Templates. X0 carries the operand and result unless a lambda list
 ;;; says otherwise.
 
-(defun a64-control (c action index load-key)
-  ;; control(exec, owner, action, index, key), owner = FP.
-  (a64-mov c 1 +a64-fp+)
-  (a64-load-constant c 2 action)
-  (a64-load-constant c 3 index)
-  (if load-key (funcall load-key) (a64-movz c 4 0))
-  (a64-mov c 0 +a64-exec+)
-  (a64-call-helper c +exec-control+))
-
-(defun a64-special (c op index load-key transfer)
-  (check-type index (unsigned-byte 32))
-  (a64-control c (ecase op (:bind-special +ctrl-bind+) (:write-special +ctrl-write+)
-                           (:read-special +ctrl-read+))
-               index (unless (eq op :read-special) load-key))
-  (a64-pending c transfer))
-
-(defun a64-prepare (c tail exhausted)
-  ;; prepare(exec, tail) is zero once the packet can hold TAIL.
-  (a64-load-constant c 1 tail)
-  (a64-mov c 0 +a64-exec+)
-  (a64-call-helper c +exec-prepare+)
-  (a64-cbnz c 0 exhausted))
-
-(defun a64-result-tail (c sources grow load-source)
-  ;; GROW may call out while every operand is still rooted. Once the
-  ;; first tail word is written there is no poll before the return or
-  ;; capture.
-  (when sources
-    (let ((ready (gensym)) (tail (length sources)))
-      (assert (< (+ 3 tail) +count-limit+))
-      (a64-ldr c 9 +a64-exec+ +exec-capacity+)
-      (a64-cmp-imm c 9 tail)
-      (a64-branch c :hs ready)
-      (funcall grow tail)
-      (mark-label c ready)
-      (a64-ldr c 9 +a64-exec+ +exec-scratch+)
-      (loop for src in sources for offset from 0 by +word+
-            do (funcall load-source 0 src)
-               (a64-str c 0 9 offset)))))
-
-(defun a64-overflow (c inputs load-source)
-  ;; Overflow words go below SP in source order, so the callee reads
-  ;; argument 6 at 16(FP). Padding sits above. Returns T if any.
-  (let* ((tail (nthcdr 6 inputs))
-         (reserve (* +word+ (+ (length tail) (if (oddp (length tail)) 1 0)))))
-    (assert (<= (length inputs) +stack-argument-limit+))
-    (when tail
-      (a64-sp-adjust c (- reserve))
-      (loop for src in tail for k from 0
-            do (funcall load-source 0 src)
-               (a64-str c 0 +a64-sp+ (* +word+ k)))
-      t)))
-
 (defun a64-resident-read (c)
   ;; X0 is a symbol literal. Preserve it and X6 for the mapped call on
   ;; every miss. The chain and cache are thread-local. Keyword adoption
@@ -1312,59 +1214,6 @@ rotated run of ones; all-zero and all-one words are not encodable."
   (when frame (a64-frame-to-sp c frame))
   (a64-cbnz c 8 transfer))
 
-(defun a64-count (c n) (a64-load-constant c 6 n))
-
-(defun a64-nth-value (c load-index invalid)
-  ;; Guard before consuming the packet, so T2 can resume in T1.
-  (let ((prefix (gensym)) (missing (gensym)) (done (gensym)))
-    (funcall load-index 1)
-    (a64-tst-imm c 1 1)
-    (a64-branch c :ne invalid)
-    (a64-cmp-imm c 1 0)
-    (a64-branch c :lt invalid)
-    (a64-restore c)
-    (funcall load-index 1)
-    (a64-lsr c 1 1 1)
-    (a64-ldr c 16 0 0)
-    (a64-cmp c 1 16)
-    (a64-branch c :hs missing)                           ; index >= count
-    (a64-cmp-imm c 1 3)
-    (a64-lsl c 1 1 3)
-    (a64-branch c :lo prefix)
-    (a64-ldr c 9 +a64-exec+ +exec-scratch+)
-    (a64-add-imm c 9 9 (- (* 3 +word+)))
-    (a64-load-indexed c 3 0 9 1)
-    (a64-branch c :al done)
-    (mark-label c prefix)
-    (a64-add-imm c 16 0 +word+)
-    (a64-load-indexed c 3 0 16 1)
-    (a64-branch c :al done)
-    (mark-label c missing)
-    (a64-load-nil c 0)
-    (mark-label c done)))
-
-(defun a64-pop-value (c item present store)
-  ;; pop_value(exec) returns a 16-byte pair in X0 and X1.
-  (a64-mov c 0 +a64-exec+)
-  (a64-call-helper c +exec-pop-value+)
-  (funcall store item 0)
-  (funcall store present 1))
-
-(defun a64-bind-values (c destinations store)
-  ;; The restored tail is untraced until every home is filled.
-  (a64-restore c)
-  (a64-ldr c 6 0 0)
-  (a64-ldr c 9 +a64-exec+ +exec-scratch+)
-  (loop for dst in destinations for i from 0 for ready = (gensym)
-        do (a64-load-nil c 1)
-           (a64-cmp-imm c 6 (1+ i))
-           (a64-branch c :lo ready)                      ; count <= i
-           (if (< i 3)
-               (a64-ldr c 1 0 (* +word+ (1+ i)))
-               (a64-ldr c 1 9 (* +word+ (- i 3))))
-           (mark-label c ready)
-           (funcall store dst 1)))
-
 ;;; Failures forwarded to Lisp. A failed check calls the operation's
 ;;; Lisp function with the original operands, which signals the
 ;;; condition. No normal continuation can resume the operation, so the
@@ -1372,7 +1221,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
 ;;; already require canonical frame homes.
 
 (defun a64-failure-call (c slot count transfer)
-  (a64-count c count)
+  (risc-count c count)
   (a64-named-dispatch c slot transfer nil)
   (a64-epilogue c +status-normal+))
 
@@ -1480,27 +1329,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
           do (a64-ldr c reg 9 offset))
     (a64-ldr c 6 9 0)
     (if invoke (funcall invoke) (a64-named-dispatch c slot transfer frame site))
-    (a64-capture c)))
-
-;; The count is checked before the first load. Beyond the stack argument
-;; limit the single incoming word is the tagged packed vector. Every
-;; register argument is already in its home, so X0 is free.
-(defun a64-incoming (c arity store)
-  (let ((packed (> arity +stack-argument-limit+)))
-    (when packed
-      (a64-ldr c 9 +a64-fp+ +incoming+)
-      (a64-add-imm c 9 9 (- (* 2 +word+) +heap-tag+)))
-    (loop for i from 6 below arity do
-      (if packed
-          (a64-ldr c 0 9 (* +word+ (- i 6)))
-          (a64-ldr c 0 +a64-fp+ (+ +incoming+ (* +word+ (- i 6)))))
-      (funcall store i 0))))
-
-(defun a64-spill-environment (c home store)
-  ;; X7 still holds the callable. X0-X5 hold arguments, so stage in X9.
-  (when home
-    (a64-ldr c 9 7 (- +environment-offset+ +callable-tag+))
-    (funcall store home 9)))
+    (risc-capture c)))
 
 (defvar *a64-slot-writer* nil)
 
@@ -1598,7 +1427,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
         (a64-str c 3 10 (field (+ 7 index)))
         (a64-slot-deletion c)
         (a64-store-indexed c 3 0 13 14)
-        (a64-count c 1)
+        (risc-count c 1)
         (a64-epilogue c +status-normal+)
         (mark-label c miss)))))
 
@@ -1614,7 +1443,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
     (compare-count (if rest-p (1- +count-limit+) maximum) :hi failure)
     (a64-str c 6 +a64-sp+ 0)
     (when *a64-slot-writer* (a64-slot-writer-entry c *a64-slot-writer*))
-    (a64-spill-environment c environment store)
+    (risc-spill-environment c environment store)
     ;; X0-X5 still hold arguments, so stage the count and zeros in X9.
     (a64-add c 9 6 6)
     (funcall store maximum 9)
@@ -1676,7 +1505,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
     (let ((miss (gensym)) (hit (gensym)))
       (a64-guard-binding c slot expected miss)
       (a64-buffer-character c descriptor miss)
-      (a64-count c 1)
+      (risc-count c 1)
       (a64-branch c :al hit)
       (mark-label c miss)
       hit)))
@@ -1709,7 +1538,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
                   (t (a64-subs c 9 9 16)))
             (a64-branch c :vs miss))
           (a64-mov c 0 9)))
-    (a64-count c 1)
+    (risc-count c 1)
     (a64-branch c :al hit)
     (mark-label c miss)
     hit))
@@ -1753,7 +1582,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
                   (:argument-minus-capture (a64-subs c 16 0 9)))
                 (a64-branch c :vs miss)
                 (a64-mov c 0 16)))))
-    (a64-count c 1)
+    (risc-count c 1)
     (a64-branch c :al hit)
     (mark-label c miss)
     hit))
@@ -1803,7 +1632,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
              (:nil (a64-load-nil c reg))))
          (loop for value in values for reg in '(9 16 17) for dst from 0
                do (a64-mov c dst reg)))
-       (a64-count c (length (rest operation))))
+       (risc-count c (length (rest operation))))
       ((:add :sub)
        (a64-tst-imm c 2 1)
        (a64-branch c :ne miss)
@@ -1811,7 +1640,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
        (if (eq (first operation) :add) (a64-adds c 9 2 9) (a64-subs c 9 2 9))
        (a64-branch c :vs miss)
        (a64-mov c 0 9)
-       (a64-count c 1)))
+       (risc-count c 1)))
     (a64-branch c :al hit)
     (mark-label c miss)
     hit))
@@ -1849,7 +1678,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (push (list id phase (pc c)) (body-code-resumes c)))
              (control (action &optional key landing (index 0) (literal 0))
                ;; Landing numbers never escape their owning body.
-               (a64-control c action (if landing (length (push landing landings)) index)
+               (risc-control c action (if landing (length (push landing landings)) index)
                             (cond (key (lambda () (load-home 4 key)))
                                   ((plusp literal) (lambda () (a64-load-constant c 4 literal))))))
              (decision (condition target id)
@@ -1872,7 +1701,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (control-status (condition)
                ;; Branch to the transfer exit on the helper's result.
                (if (eq condition :eq) (a64-cbz c 0 transfer) (a64-cbnz c 0 transfer)))
-             (prepare (tail) (a64-prepare c tail exhausted))
+             (prepare (tail) (risc-prepare c tail exhausted))
              (invoke (target cleanup &optional site)
                ;; X7 is the callable register and X9 scratch, so X6 and
                ;; X0-X5 survive the guard and any symbol resolution.
@@ -1886,7 +1715,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                  (when site (a64-profile c +profile-invoke+ site))
                  (a64-callable-dispatch c transfer cleanup)))
              (result-tail (sources)
-               (a64-result-tail c sources #'prepare #'load-home))
+               (risc-result-tail c sources #'prepare #'load-home))
              (poll (disabled id)
                ;; poll(exec, fp, pc) with the exact return address. The
                ;; map covers the homes, which are the only roots here.
@@ -1923,9 +1752,9 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                 (a64-cmp-imm c 6 arity)
                 (progn (a64-movz c 16 arity) (a64-cmp c 6 16)))
             (a64-branch c :ne bad-arity)
-            (a64-spill-environment c environment #'store-home)
+            (risc-spill-environment c environment #'store-home)
             (dotimes (i (min 6 arity)) (store-home i (aref args i)))
-            (a64-incoming c arity #'store-home)
+            (risc-incoming c arity #'store-home)
             (loop for i from arity below homes
                   unless (eql i environment) do (store-home i +a64-zr+))))
       (when *profile-t1*
@@ -1960,7 +1789,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                 (:pair (a64-add-imm c reg +a64-sp+ +list-tag+))
                 (:nil (a64-load-nil c reg))
                 (t (load-home reg arg))))
-            (a64-count c (length actuals))
+            (risc-count c (length actuals))
             (invoke (- homes 3) nil)
             (a64-epilogue c +status-normal+)
             (mark-label c miss))))
@@ -2109,7 +1938,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                  (loop for src in results
                        for reg in (list +arm64-results-0+ +arm64-results-1+ +arm64-results-2+)
                        do (load-home reg src))
-                 (a64-count c (length results))
+                 (risc-count c (length results))
                  (a64-epilogue c +status-normal+)
                  (mark-label c miss)))
              (let ((done (gensym)))
@@ -2155,7 +1984,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (a64-mov c 0 +a64-exec+)
              (a64-movz c 3 6)
              (a64-call-helper c +exec-arithmetic+)
-             (a64-pending c (numeric-miss c transfer slot a b +exec-type-error+))
+             (risc-pending c (numeric-miss c transfer slot a b +exec-type-error+))
              (a64-cmp-imm c 0 0)
              (decision :ge done id)))
           ((:exit-ge :exit-lt)
@@ -2186,7 +2015,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                  (:logxor (a64-eor c 0 0 1)))
                (a64-branch c :al done)
                (mark-label c slow)
-               (a64-integer-helper c (bit-operation-code op) (numeric-miss c transfer slot a b +exec-type-error+))
+               (risc-integer-helper c (bit-operation-code op) (numeric-miss c transfer slot a b +exec-type-error+))
                (mark-label c done)
                (store-home dst 0))))
           (:character
@@ -2285,7 +2114,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (a64-mov c 0 +a64-exec+)
                (a64-movz c 3 (ecase op (:add 0) (:sub 1) (:rational-product 5)))
                (a64-call-helper c +exec-arithmetic+)
-               (a64-pending c (or miss transfer))
+               (risc-pending c (or miss transfer))
                (mark-label c done)
                (store-home dst 0))))
           (:try-ash
@@ -2310,7 +2139,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (a64-and-imm c 0 0 :not-1)
                (a64-branch c :al done)
                (mark-label c slow)
-               (a64-integer-helper c 8 transfer)
+               (risc-integer-helper c 8 transfer)
                (mark-label c done)
                (store-home dst 0))))
           (:u16le
@@ -2347,10 +2176,10 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (assert (null dst))
                (prepare 0))
              (check-type slot (unsigned-byte 32))
-             (let ((tail (a64-overflow c inputs #'load-home)))
+             (let ((tail (risc-overflow c inputs #'load-home)))
                (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
                  (loop for src in inputs for reg across args do (load-home reg src)))
-               (a64-count c (length inputs))
+               (risc-count c (length inputs))
                (let ((cleanup (and tail frame)))
                  (if (member op '(:invoke :save-invoke))
                      (let ((hit (cond ((and (eq op :save-invoke) (eql id (first *a64-primary*)))
@@ -2377,7 +2206,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                        (when hit (mark-label c hit)))))
                (ecase op
                  (:forward-call (assert (null dst)) (a64-epilogue c +status-normal+))
-                 ((:save-call :save-invoke) (a64-capture c))
+                 ((:save-call :save-invoke) (risc-capture c))
                  ((:call :invoke)
                   (unless (and shuffle (funcall shuffle :result id c #'load-home #'store-home))
                     (store-home dst +arm64-results-0+)))))))
@@ -2391,23 +2220,23 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (loop for src in operands
                    for reg in (list +arm64-results-0+ +arm64-results-1+ +arm64-results-2+)
                    do (load-home reg src)))
-           (a64-count c (length operands))
+           (risc-count c (length operands))
            (if (eq op :return)
                (a64-epilogue c +status-normal+)
-               (a64-capture c)))
+               (risc-capture c)))
           (:return-saved
            (assert (null operands))
-           (a64-saved-results c)
+           (risc-saved-results c)
            (a64-epilogue c +status-normal+))
           (:peek-primary
-           (a64-peek-primary c)
+           (risc-peek-primary c)
            (store-home (first operands) 0))
           (:take-primary
            (destructuring-bind (dst) operands
-             (a64-restore c)
+             (risc-restore c)
              (a64-ldr c 0 0 8)
              (store-home dst 0)))
-          (:bind-values (a64-bind-values c operands #'store-home))
+          (:bind-values (risc-bind-values c operands #'store-home))
           ((:pack-arguments :extend-values)
            ;; pack(exec, groups) and extend_values(exec, cursor) return
            ;; zero when they leave a pending transfer.
@@ -2421,7 +2250,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (store-home dst 0)))
           (:nth-value
            (destructuring-bind (dst index) operands
-             (a64-nth-value c (lambda (r) (load-home r index)) bad-list)
+             (risc-nth-value c (lambda (r) (load-home r index)) bad-list)
              (store-home dst 0)))
           (:invoke-packet
            (destructuring-bind (groups target) operands
@@ -2432,11 +2261,11 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (a64-combine-values c groups slot transfer frame (and (eq t *profile-t1*) id))))
           ((:bind-special :write-special :read-special)
            (destructuring-bind (home index) operands
-             (a64-special c op index (lambda () (load-home 4 home)) transfer)
+             (risc-special c op index (lambda () (load-home 4 home)) transfer)
              (when (eq op :read-special) (store-home home 0))))
           (:bind-progv
            (control +ctrl-progv+ (first operands))
-           (a64-pending c transfer))
+           (risc-pending c transfer))
           (:end-progv (control +ctrl-end-progv+))
           (:unbind-special (control +ctrl-unbind+))
           ((:push-block :push-tags)
@@ -2541,7 +2370,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (a64-movz c 3 (ecase op (:real-compare 6) (:rational-divide 2)
                              (:rational-numerator 3) (:rational-denominator 4)))
              (a64-call-helper c +exec-arithmetic+)
-             (a64-pending c (numeric-miss c transfer slot lhs rhs
+             (risc-pending c (numeric-miss c transfer slot lhs rhs
                                           (if (eq op :real-compare) +exec-type-error+
                                               +exec-number-error+)))
              (store-home dst 0)))
@@ -2584,7 +2413,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (store-home dst 0)))
           (:pop-value
            (destructuring-bind (item present) operands
-             (a64-pop-value c item present #'store-home)))
+             (risc-pop-value c item present #'store-home)))
           (t (error "The AArch64 T1 emitter does not support ~S yet" op)))
         (let ((maps (body-code-calls c)) (point (core-safepoint contract operands)))
           (unless (eq point (unless (eq maps prior-maps)
