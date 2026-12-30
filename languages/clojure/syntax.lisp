@@ -59,3 +59,73 @@
                                (map-form-items x)))
                        (t item)))))
       (walk node))))
+
+
+(defun operator-name (items)
+  (when (consp items)
+    (let ((head (form-value (first items))))
+      (when (name-p head)
+        (let ((name (symbol-name head)))
+          (if (eql 0 (search "clojure.core/" name))
+              (subseq name (length "clojure.core/")) name))))))
+
+(defun macro-function-for (name)
+  (and (name-p name) (gethash (qualify (symbol-name name)) *macros*)))
+
+(defun expansion-environment ()
+  ;; Report lexical names, without exposing compiler temporaries as values.
+  (let ((names nil))
+    (dolist (name (lexical-names) names)
+      (setf names (put names name :true)))))
+
+(defun expand-data (x &optional once env)
+  (loop repeat 256
+        for fn = (and (seq-p x) (macro-function-for (seq-head (as-seq x))))
+        unless fn return x
+        do (setf x (apply fn x env (collect-items (seq-tail (as-seq x)))))
+           (when once (return x))
+        finally (error "macro expansion limit exceeded")))
+
+(defun source-form (x where)
+  ;; A macro produces ordinary Clojure data. Rebuild reader nodes with
+  ;; the call location so errors in generated code point at the use.
+  (labels ((wrap (item) (source-form item where)))
+    (form (cond ((seq-p x) (or (mapcar #'wrap (collect-items x)) :empty))
+                ((pvec-p x) (vector-form (mapcar #'wrap (collect-items x))))
+                ((pmap-p x)
+                 (let ((items nil))
+                   (each-entry x (lambda (k v)
+                                   (push (wrap k) items)
+                                   (unless (pmap-set-p x) (push (wrap v) items))))
+                   (map-form (nreverse items) (pmap-set-p x))))
+                (t x))
+          where)))
+
+(defun expand-use (node)
+  (let* ((items (form-value node))
+         (head (and (consp items) (form-value (car items)))))
+    (if (and (macro-function-for head) (not (member head (lexical-names))))
+        (source-form (expand-data (quoted-data node) nil (expansion-environment))
+                     (form-location node))
+        node)))
+
+(defun install-macro (node args)
+  ;; The first two parameters receive the invocation and lexical names.
+  ;; The remaining parameters use the same arity checking as defn.
+  (let* ((where (form-location node)) (clauses (cdr args))
+         (implicit (list (form (clojure-name "&form") where)
+                         (form (clojure-name "&env") where))))
+    (when (and clauses (stringp (form-value (car clauses)))) (pop clauses))
+    (unless clauses (fail node "missing macro body"))
+    (labels ((augment (parts)
+               (unless (consp parts) (fail node "expected a macro signature"))
+               (let* ((params (car parts)) (names (append implicit (bindings params))))
+                 (cons (form (vector-form names) (form-location params)) (cdr parts)))))
+      (let* ((bodies (if (vector-form-p (form-value (car clauses)))
+                         (augment clauses)
+                         (loop for branch in clauses collect
+                           (form (augment (form-value branch)) (form-location branch)))))
+             (signature (cons (car args) bodies))
+             (var (funcall (compile-body 0 (lambda () (def-form node signature t))))))
+        (setf (gethash (second var) *macros*) (car var))
+        var))))

@@ -4,7 +4,7 @@
   (:use :cl)
   (:export #:install #:*tier* #:parse-tier
            #:*body* #:*core-name* #:builder-locals #:home #:emit #:result #:literal
-           #:lexical-home #:compile-body #:closure #:binary-add))
+           #:lexical-home #:lexical-names #:compile-body #:closure #:binary-add))
 (in-package :evergreen.core)
 
 (defvar *tier* :auto)
@@ -66,6 +66,11 @@
                   :homes (builder-homes *body*) :operations ops))
          (pool (coerce (nreverse (builder-literals *body*)) 'simple-vector)))
     (evergreen.core:install core pool)))
+
+;; Inspect scope without capturing the values of every surrounding name.
+(defun lexical-names ()
+  (loop for body = *body* then (builder-parent body) while body
+        append (mapcar #'car (builder-locals body))))
 
 ;; Request just the homes needed by this function. A reference from a
 ;; grandchild also asks the intermediate closure to forward the value.

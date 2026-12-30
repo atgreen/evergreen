@@ -273,6 +273,14 @@ when running these programs with `egclj`. The native dialect realizes
 elements one at a time and does not support transducer arities. Programs
 should avoid depending on how far ahead the JVM realizes chunks.
 
+[Macro tests](clojure-macros.py) cover top-level `defmacro`,
+`macroexpand-1`, `macroexpand`, syntax quote, `~` and `~@`. The reader
+qualifies template names and gives each trailing-`#` symbol one fresh
+identity per template. Macros are native functions. The compiler passes
+them the original call in `&form` and a map of visible local names in
+`&env` (values are presence flags). The result is compiled at the source
+location of the call. A lexical function binding can shadow a macro.
+
 ### Tail-chain measurements
 
 `python3 tests/languages/scheme-tail.py` enables a diagnostic counter

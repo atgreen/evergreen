@@ -4,6 +4,7 @@
 
 (defvar *namespace*)
 (defvar *vars*)
+(defvar *macros*)
 
 (defun fail (node message &rest args)
   (error "~A: ~A" (form-location node) (apply #'format nil message args)))
@@ -149,7 +150,7 @@
     dst))
 
 (defun expression (node &optional target)
-  (let ((value (form-value node)))
+  (let* ((node (expand-use node)) (value (form-value node)))
     (cond ((name-p value)
            (or (lexical-home value) (result :car (literal (var-cell node)))))
           ((map-form-p value)
@@ -161,8 +162,7 @@
                   (mapcar #'expression (vector-form-items value))))
           ((atom value) (literal value))
           (t
-           (let* ((head (form-value (car value))) (args (cdr value))
-                  (op (and (name-p head) (symbol-name head))))
+           (let ((args (cdr value)) (op (operator-name value)))
              (cond ((equal op "quote")
                     (unless (= (length args) 1) (fail node "quote takes one argument"))
                     (literal (quoted-data (first args))))
@@ -183,10 +183,18 @@
                    (t (apply #'result :invoke (mapcar #'expression value)))))))))
 
 (defun top-level (node)
-  (let ((*core-name* 'clojure) (value (form-value node)))
-    (if (and (consp value) (eq (form-value (car value)) (intern "ns" :evergreen.clojure.names)))
-        (progn
-          (unless (= (length value) 2) (fail node "expected a namespace name"))
-          (setf *namespace* (symbol-name (identifier (second value))))
-          nil)
-        (funcall (compile-body 0 (lambda () (expression node)))))))
+  (let* ((*core-name* 'clojure) (node (expand-use node))
+         (value (form-value node)) (op (operator-name value)))
+    (cond ((equal op "ns")
+           (unless (= (length value) 2) (fail node "expected a namespace name"))
+           (setf *namespace* (symbol-name (identifier (second value))))
+           nil)
+          ((equal op "defmacro") (install-macro node (cdr value)))
+          ((equal op "do")
+           (let ((last nil))
+             (dolist (form (cdr value) last) (setf last (top-level form)))))
+          (t
+           (let ((result (funcall (compile-body 0 (lambda () (expression node))))))
+             (when (member op '("defn" "def") :test #'equal)
+               (remhash (second result) *macros*))
+             result)))))
