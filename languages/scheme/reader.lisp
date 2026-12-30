@@ -8,7 +8,13 @@
 (defparameter +false+ :false)
 (defparameter +true+ :true)
 
-(defstruct source stream name (line 1) (column 1))
+(defstruct source stream name (line 1) (column 1) prompt (prompted 0))
+(defvar *reading-datum* nil)
+
+(defun prompt-line (input)
+  (when (and (source-prompt input) (/= (source-prompted input) (source-line input)))
+    (setf (source-prompted input) (source-line input))
+    (funcall (source-prompt input) *reading-datum*)))
 (defstruct syntax value location)
 
 (defun identifier (name)
@@ -18,9 +24,11 @@
   (format nil "~A:~D:~D" (source-name input) (source-line input) (source-column input)))
 
 (defun ahead (input)
+  (prompt-line input)
   (peek-char nil (source-stream input) nil nil))
 
 (defun take (input)
+  (prompt-line input)
   (let ((ch (read-char (source-stream input) nil nil)))
     (cond ((eql ch #\Newline)
            (incf (source-line input))
@@ -91,7 +99,8 @@
                    (push item result)))))
            (form (allow-dot)
              (when (skip-space input)
-               (let* ((location (source-location input))
+               (let* ((*reading-datum* t)
+                      (location (source-location input))
                       (ch (take input))
                       (value
                         (case ch

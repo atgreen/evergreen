@@ -33,6 +33,8 @@
       (bind "car" (lambda (x) (unless (consp x) (error "car needs a pair")) (car x)))
       (bind "cdr" (lambda (x) (unless (consp x) (error "cdr needs a pair")) (cdr x)))
       (bind "write" #'write-value)
+      (bind "exit" (lambda (&optional (status 0))
+                     (egcl-ext:exit :code (if (eq status +false+) 1 0))))
       (bind "newline" (lambda () (terpri) +unspecified+))
       (bind "collect-garbage" (lambda () (egcl-ext:gc :full t) +unspecified+)))
     table))
@@ -61,20 +63,37 @@
           +unspecified+)
         (execute-form node))))
 
-(defun run-source (stream name repl)
-  (let ((input (make-source :stream stream :name name)))
+(defun banner ()
+  (format t "Evergreen Scheme ~A (~A, ~A)~%"
+          (lisp-implementation-version) (string-downcase (machine-type)) (software-type))
+  (write-line "Copyright (C) 2026 Anthony Green.")
+  (write-line "Licensed under the GNU GPL version 3 or later, with the Classpath Exception. No warranty.")
+  (terpri)
+  (write-line "Type :quit or press Ctrl-D to exit.")
+  (terpri)
+  (finish-output))
+
+(defun prompt (continuation)
+  (write-string (if continuation (egcl-ext::%repl-paint :dim "... ")
+                    (egcl-ext::%repl-paint :prompt "EGS> "))
+                *error-output*)
+  (finish-output *error-output*))
+
+(defun run-source (stream name repl &optional noinform)
+  (let* ((interactive (and repl (interactive-stream-p stream)))
+         (input (make-source :stream stream :name name :prompt (and interactive #'prompt))))
+    (when (and interactive (not noinform)) (banner))
     (loop
-      (when (and repl (interactive-stream-p stream))
-        (write-string "egs> ") (finish-output))
       (let ((node nil))
         (handler-case
             (progn
               (setf node (read-form input))
               (unless node (return))
+              (when (and repl (eq (syntax-value node) (identifier ":quit"))) (return))
               (let ((value (top-level node)))
                 (when (and repl (not (eq value +unspecified+)))
                   (write-value value)
-                  (terpri))))
+                  (terpri) (finish-output))))
           (error (condition)
             (let ((text (princ-to-string condition)))
               (when (and node (not (eql 0 (search name text))))
@@ -83,12 +102,17 @@
             (unless repl (egcl-ext:exit :code 1))))))))
 
 (defun start ()
-  (let ((file (second (egcl-ext:raw-command-line-arguments)))
-        (*globals* (initial-globals)))
+  (let ((args (cdr (egcl-ext:raw-command-line-arguments)))
+        (file nil) (noinform nil) (*globals* (initial-globals)))
+    (loop while args for arg = (pop args) do
+      (cond ((equal arg "--noinform") (setf noinform t))
+            ((equal arg "--no-color"))
+            ((equal arg "--") (setf file (pop args)) (return))
+            (t (setf file arg) (return))))
     (if file
         (handler-case
             (with-open-file (stream file) (run-source stream file nil))
           (error (condition)
             (format *error-output* "~A: ~A~%" file condition)
             (egcl-ext:exit :code 1)))
-        (run-source *standard-input* "<stdin>" t))))
+        (run-source *standard-input* "<stdin>" t noinform))))
