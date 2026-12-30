@@ -513,7 +513,8 @@
        :profile #'a64-profile :heat 17 :decision #'a64-decision
        :results (list +arm64-results-0+ +arm64-results-1+ +arm64-results-2+)
        :epilogue #'a64-epilogue :invoke #'a64-invoke :combine-values 'a64-combine-values
-       :vector-call 'a64-vector-call :structure 'a64-structure :listed-sites t))
+       :vector-call 'a64-vector-call :structure 'a64-structure :listed-sites t
+       :named-dispatch 'a64-named-dispatch :inline-call 'a64-inline-call))
 
 (defun a64-checked-product (c rhs overflow)
   ;; Exactly one operand carries the fixnum tag factor. The full
@@ -1447,6 +1448,26 @@
     (mark-label c miss)
     hit))
 
+(defun a64-inline-call (c body op id slot inputs)
+  ;; A fast path that the optimizing tier planned for this call.
+  (flet ((load-callable () (a64-home c t 7 slot (rb-homes body))))
+    (if (member op '(:invoke :save-invoke))
+        (cond ((and (eq op :save-invoke) (eql id (first *a64-primary*)))
+               (load-callable)
+               (a64-inline-primary c (second *a64-primary*) (third *a64-primary*)))
+              ((and (eq op :invoke) (eql id (first *a64-capture*)))
+               (load-callable)
+               (a64-inline-capture c (second *a64-capture*) (third *a64-capture*))))
+        (cond ((eql id (first *a64-named*))
+               (a64-inline-named c (second *a64-named*) (third *a64-named*)))
+              ((and *a64-writer* (eq op :call) (= (length inputs) 2)
+                    (funcall *a64-writer* c id slot)))
+              ((assoc id *a64-buffers*)
+               (a64-inline-buffer c (cdr (assoc id *a64-buffers*))))
+              ((and (eq op :call) (eql slot *resident-read-slot*)
+                    (= (length inputs) 1) (eql (first inputs) (rb-previous-symbol body)))
+               (a64-resident-read c))))))
+
 (defun emit-baseline-arm64 (definition revision arity homes operations
                             &optional minimum rest-p selected encoder layout shuffle leaves)
   "Return an installable AArch64 object for the T1 templates, or for
@@ -1473,14 +1494,13 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
          (bad-number (rb-bad-number body))
          (bad-call (gensym)) (unbound-call (gensym))
          (bad-list (rb-bad-list body)) (exhausted (rb-exhausted body))
-         (seen (make-hash-table)) (previous-symbol nil)
+         (seen (make-hash-table))
          (args (vector +arm64-args-0+ +arm64-args-1+ +arm64-args-2+
                        +arm64-args-3+ +arm64-args-4+ +arm64-args-5+)))
     (labels ((load-home (reg index) (a64-home c t reg index homes))
              (store-home (index reg) (a64-home c nil reg index homes))
              (resume (id phase)
                (push (list id phase (pc c)) (body-code-resumes c)))
-             (prepare (tail) (risc-prepare c tail exhausted))
              (poll (disabled id)
                ;; poll(exec, fp, pc) with the exact return address. The
                ;; map covers the homes, which are the only roots here.
@@ -1762,46 +1782,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (risc-integer-helper c 8 transfer)
                (mark-label c done)
                (store-home dst 0))))
-          ((:call :save-call :forward-call :invoke :save-invoke)
-           (destructuring-bind (dst slot &rest inputs) operands
-             (when (member op '(:save-call :save-invoke))
-               (assert (null dst))
-               (prepare 0))
-             (check-type slot (unsigned-byte 32))
-             (let ((tail (risc-overflow c inputs #'load-home)))
-               (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
-                 (loop for src in inputs for reg across args do (load-home reg src)))
-               (risc-count c (length inputs))
-               (let ((cleanup (and tail frame)))
-                 (if (member op '(:invoke :save-invoke))
-                     (let ((hit (cond ((and (eq op :save-invoke) (eql id (first *a64-primary*)))
-                                       (load-home 7 slot)
-                                       (a64-inline-primary c (second *a64-primary*) (third *a64-primary*)))
-                                      ((and (eq op :invoke) (eql id (first *a64-capture*)))
-                                       (load-home 7 slot)
-                                       (a64-inline-capture c (second *a64-capture*) (third *a64-capture*))))))
-                       (a64-invoke c body slot cleanup (and (consp *profile-t1*) (member id *profile-t1*) id))
-                       (when hit (mark-label c hit)))
-                     (let ((hit (cond ((eql id (first *a64-named*))
-                                       (a64-inline-named c (second *a64-named*) (third *a64-named*)))
-                                      ((and *a64-writer* (eq op :call) (= (length inputs) 2)
-                                            (funcall *a64-writer* c id slot)))
-                                      ((assoc id *a64-buffers*)
-                                       (a64-inline-buffer c (cdr (assoc id *a64-buffers*))))
-                                      ((and (eq op :call) (eql slot *resident-read-slot*)
-                                            (= (length inputs) 1) (eql (first inputs) previous-symbol))
-                                       (a64-resident-read c)))))
-                       (a64-named-dispatch c slot transfer cleanup
-                                           (and (or (eq t *profile-t1*)
-                                                    (and (consp *profile-t1*) (member id *profile-t1*)))
-                                                id))
-                       (when hit (mark-label c hit)))))
-               (ecase op
-                 (:forward-call (assert (null dst)) (a64-epilogue c +status-normal+))
-                 ((:save-call :save-invoke) (risc-capture c))
-                 ((:call :invoke)
-                  (unless (and shuffle (funcall shuffle :result id c #'load-home #'store-home))
-                    (store-home dst +arm64-results-0+)))))))
           ((:array-size :svref)
            (destructuring-bind (dst owner &optional index slot) operands
              (load-home 0 owner)
@@ -1816,7 +1796,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                               (if (logbitp 31 (first maps)) :poll :call)))
             (error "Wrong safepoint map for ~S at ~D" op id))
           (when (after-call-p contract point) (resume id 1)))
-        (setf previous-symbol (and (eq op :symbol) (first operands)))
+        (setf (rb-previous-symbol body) (and (eq op :symbol) (first operands)))
         (when shuffle (funcall shuffle :after id c #'load-home #'store-home)))
       (assert (core-leaves-body-p (second (car (last operations)))))
       (a64-numeric-failures c transfer #'load-home)

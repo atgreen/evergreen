@@ -550,7 +550,8 @@
        :profile #'ppc-profile :heat 15 :decision #'ppc-decision
        :results (list +ppc64le-results-0+ +ppc64le-results-1+ +ppc64le-results-2+)
        :epilogue #'ppc-epilogue :invoke #'ppc-invoke :combine-values 'ppc-combine-values
-       :vector-call 'ppc-vector-call :structure 'ppc-structure))
+       :vector-call 'ppc-vector-call :structure 'ppc-structure
+       :named-dispatch 'ppc-named-dispatch))
 
 ;;; Arrays and structures. r3 carries the object and result, r12 the
 ;;; tagged index and r4 a second value. Payloads start 16 bytes into
@@ -854,7 +855,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (store-home (index reg) (ppc-home c nil reg index homes))
              (resume (id phase)
                (push (list id phase (pc c)) (body-code-resumes c)))
-             (prepare (tail) (risc-prepare c tail exhausted))
              (poll (disabled id)
                ;; poll(exec, fp, pc) with the exact return address. The
                ;; map covers the homes, which are the only roots here.
@@ -1112,27 +1112,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (risc-integer-helper c 8 transfer)
                (mark-label c done)
                (store-home dst 3))))
-          ((:call :save-call :forward-call :invoke :save-invoke)
-           (destructuring-bind (dst slot &rest inputs) operands
-             (when (member op '(:save-call :save-invoke))
-               (assert (null dst))
-               (prepare 0))
-             (check-type slot (unsigned-byte 32))
-             (let ((tail (risc-overflow c inputs #'load-home)))
-               (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
-                 (loop for src in inputs for reg across args do (load-home reg src)))
-               (risc-count c (length inputs))
-               (let ((cleanup (and tail frame)))
-                 (if (member op '(:invoke :save-invoke))
-                     (ppc-invoke c body slot cleanup)
-                     (ppc-named-dispatch c slot transfer cleanup
-                                         (and (eq t *profile-t1*) id))))
-               (ecase op
-                 (:forward-call (assert (null dst)) (ppc-epilogue c +status-normal+))
-                 ((:save-call :save-invoke) (risc-capture c))
-                 ((:call :invoke)
-                  (unless (and shuffle (funcall shuffle :result id c #'load-home #'store-home))
-                    (store-home dst +ppc64le-results-0+)))))))
           ((:array-size :svref)
            (destructuring-bind (dst owner &optional index failure) operands
              (load-home 3 owner)

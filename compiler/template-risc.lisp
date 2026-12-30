@@ -101,10 +101,15 @@
 ;;;   STRUCTURE (descriptor inputs homes failure transfer)
 ;;;   LISTED-SITES               true when a list of sampled sites also
 ;;;                              samples their layouts and callables
+;;;   NAMED-DISPATCH (slot transfer frame &optional site)  call the
+;;;                              function in global SLOT
+;;;   INLINE-CALL (body op id slot inputs)  NIL, or emit a fast path
+;;;                              before the call and return the label
+;;;                              that follows it
 (defstruct risc-port
   obj idx arg aux tmp exec callable fp sp args link
   load-tagged root-load ld-w profile heat decision results epilogue invoke combine-values
-  vector-call structure listed-sites
+  vector-call structure listed-sites named-dispatch inline-call
   ld st load-constant call-helper sp-adjust home store-indexed lsl-reg and-not low-half
   double-address store-double st-pair zero entry
   cmp-mem cmp-mem-imm branch-nonzero-mem add-if-fixnum add-tag remove-tag add-w-imm
@@ -181,6 +186,8 @@
   (funcall (risc-port-vector-call *risc*) c mode inputs homes failure transfer))
 (defun r-structure (c descriptor inputs homes failure transfer)
   (funcall (risc-port-structure *risc*) c descriptor inputs homes failure transfer))
+(defun r-named-dispatch (c slot transfer frame &optional site)
+  (funcall (risc-port-named-dispatch *risc*) c slot transfer frame site))
 (defun r-load-nil (c reg) (funcall (risc-port-load-nil *risc*) c reg))
 (defun r-compare-nil (c reg) (funcall (risc-port-compare-nil *risc*) c reg))
 
@@ -1023,12 +1030,13 @@ rotated run of ones; all-zero and all-one words are not encodable."
 ;;; operation to RISC-OPERATION with the RISC-BODY it is building: the
 ;;; homes, the frame, the exits that stubs resolve, the landings, the
 ;;; loop headers entered past their checkpoint, and the (MISS . ENTRY)
-;;; label of each call whose callable may be a symbol.
+;;; label of each call whose callable may be a symbol. AArch64 also
+;;; notes the home that a :SYMBOL operation just loaded.
 (defstruct (risc-body (:conc-name rb-) (:constructor %make-risc-body))
   homes frame operations shuffle load-home store-home
   (transfer (gensym)) (bad-arity (gensym)) (bad-number (gensym))
   (bad-list (gensym)) (exhausted (gensym))
-  (landings nil) (fast-headers nil) (symbol-calls nil))
+  (landings nil) (fast-headers nil) (symbol-calls nil) (previous-symbol nil))
 
 (defun make-risc-body (c homes frame operations shuffle)
   (%make-risc-body :homes homes :frame frame :operations operations :shuffle shuffle
@@ -1435,5 +1443,28 @@ Return NIL for an operation the port emits itself."
                                    (:symbol-cell +exec-symbol-cell+))
                                plan inputs homes transfer)
              (store-home dst obj)))
+          ((:call :save-call :forward-call :invoke :save-invoke)
+           (destructuring-bind (dst slot &rest inputs) operands
+             (when (member op '(:save-call :save-invoke))
+               (assert (null dst))
+               (prepare 0))
+             (check-type slot (unsigned-byte 32))
+             (let ((tail (risc-overflow c inputs load-home)))
+               (unless (shuffle :prefix)
+                 (loop for src in inputs for reg in args do (load-home reg src)))
+               (risc-count c (length inputs))
+               (let ((cleanup (and tail frame))
+                     (hit (let ((inline (risc-port-inline-call *risc*)))
+                            (and inline (funcall inline c body op id slot inputs)))))
+                 (if (member op '(:invoke :save-invoke))
+                     (r-invoke c body slot cleanup (and (risc-listed-site-p id) id))
+                     (r-named-dispatch c slot transfer cleanup (and (risc-sampled-site-p id) id)))
+                 (when hit (mark-label c hit))))
+             (ecase op
+               (:forward-call (assert (null dst)) (r-epilogue c +status-normal+))
+               ((:save-call :save-invoke) (risc-capture c))
+               ((:call :invoke)
+                (unless (shuffle :result)
+                  (store-home dst (first (risc-port-results *risc*))))))))
           (t (return-from risc-operation nil)))
         t))))
