@@ -3329,6 +3329,16 @@ and TRUTH an operation that loads T into a home."
              (loop for (arg . more) on actuals
                    for h = (expr arg vars)
                    collect (if more (new :copy h) h)))
+           (open-coded-p (form)
+             ;; True when EXPR open-codes FORM from *OPEN-CODED-FUNCTIONS*
+             ;; rather than calling the function.
+             (let ((entry (gethash (car form) open-coded)))
+               (when entry
+                 (destructuring-bind (op . sources) entry
+                   (case op
+                     ((:add :sub :cons :list) t)
+                     (:list* (cdr form))
+                     (t (= (length (cdr form)) sources)))))))
            (result-slot (form)
              ;; Direct comparisons, arithmetic, array and list operations produce one
              ;; value when a function reference installs a callable body.
@@ -3336,10 +3346,7 @@ and TRUTH an operation that loads T into a home."
              (unless (and (consp form)
                           (or (binary-order-p form)
                               (and (inline-eq-p (car form)) (= (length form) 3))
-                              (let ((op (car (gethash (car form) open-coded))))
-                                (or (member op '(:add :sub :car :cdr))
-                                    (and (eq op :list*) (cdr form))
-                                    (and (member op '(:logand :aref)) (= (length form) 3))))
+                              (open-coded-p form)
                               (member (car form) array-operators))
                           (not (member (car form) (environment-notinline env))))
                (slot-for form)))

@@ -1,0 +1,17 @@
+;; SBCL 2.2.9 can return NIL for an invalid list :START. Pin the
+;; expected condition here. Compare valid bounds directly on both Lisps.
+#+egcl (defmacro bounds (form) `(handler-case ,form (type-error () :type-error)))
+#-egcl (defmacro bounds (form) (declare (ignore form)) :type-error)
+(list (bounds (find 1 '(1) :start 2)) (bounds (position 1 '(1) :start 2)) (bounds (count 1 '(1) :start 2)))
+(list (bounds (find-if #'oddp '(1) :start 2)) (bounds (position-if #'oddp '(1) :start 2)) (bounds (count-if #'oddp '(1) :start 2)))
+(list (bounds (find-if-not #'evenp '(1) :start 2)) (bounds (position-if-not #'evenp '(1) :start 2)) (bounds (count-if-not #'evenp '(1) :start 2)))
+(list (bounds (find 1 '(1) :start 2 :from-end t)) (bounds (position 1 '(1) :start 2 :from-end t)) (bounds (count 1 '(1) :start 2 :from-end t)))
+(list (bounds (find 1 '(1) :start 2 :test #'eql)) (bounds (find 1 '(1) :start 2 :key #'identity)) (bounds (find 1 '(1) :start 2 :test-not #'eql)))
+(list (bounds (find 1 nil :start 1)) (bounds (position 1 nil :start 1)) (bounds (find 1 '(1 2 3) :start 5)))
+(list (bounds (find 1 '(1 2) :start 2 :end 1)) (bounds (position 1 '(1 2) :start 2 :end 1)))
+(defun list-scan-start (list start) (list (bounds (find 1 list :start start)) (bounds (position 1 list :start start)) (bounds (count 1 list :start start))))
+(list-scan-start '(1) 2)
+(list-scan-start (list 2 1) 3)
+(let ((f #'find) (p #'position)) (list (bounds (funcall f 1 '(1) :start 2)) (bounds (apply p 1 '(1) '(:start 2)))))
+(list (find 1 '(1) :start 1) (position 1 '(1) :start 1) (count 1 '(1) :start 1) (find 1 '(2 1) :start 1) (position 1 '(2 1) :start 1 :from-end t))
+(list (find 1 nil :start 0) (position 1 '(1 1) :start 2) (count 1 '(1 1) :start 1 :end 2))

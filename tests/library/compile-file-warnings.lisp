@@ -3,7 +3,7 @@
 ;;; COMPILE-FILE's second and third values: any warning, and any warning
 ;;; other than a STYLE-WARNING (GitHub #670, ANSI COMPILE-FILE.2/.2A).
 (flet ((compile-with (body)
-         (let ((path #p"/tmp/egcl-compile-file-warnings.lisp"))
+         (let ((path (merge-pathnames "egcl-compile-file-warnings.lisp")))
            (with-open-file (out path :direction :output :if-exists :supersede)
              (write-string body out))
            (multiple-value-bind (fasl warnings failure)

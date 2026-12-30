@@ -21,7 +21,7 @@
   (setf (node-peer *mlf-a*) *mlf-b*)
   (defparameter *mlf-p* (make-mlf-point :x 1 :y '(2 3)))
   t)
-(let ((path #p"/tmp/egcl-make-load-form-test.lisp"))
+(let ((path (merge-pathnames "egcl-make-load-form-test.lisp")))
   (with-open-file (out path :direction :output :if-exists :supersede)
     (write-string "(defparameter *mlf-loaded-b* #.*mlf-b*)
 (defparameter *mlf-loaded-list* '(1 #.*mlf-a* #.*mlf-b*))

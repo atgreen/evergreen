@@ -557,7 +557,7 @@
 (defun plain-loop-entry-p (machine)
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg)))
     (and (machine-function-regions machine)
-         (member (machine-function-target machine) '(:x64 :s390x))
+         (target-capable-p (machine-function-target machine) :entry-checks)
          (not (or (cfg-origins cfg) (machine-function-osr-headers machine)
                   (machine-function-entry-checks machine)
                   (core-function-minimum core) (core-function-rest-p core)))
@@ -671,7 +671,7 @@
             (setf (machine-op-fixnum-mask op) 1))
           ;; A real comparison needs the returning numeric helper unless
           ;; both original operands are proven fixnums on every path.
-          (when (and (member (machine-function-target machine) '(:x64 :s390x))
+          (when (and (target-capable-p (machine-function-target machine) :real-compare)
                      (eq (machine-op-opcode op) :template)
                      (eq (instruction-op (machine-op-source op)) :branch-real-ge)
                      (zerop (machine-op-fixnum-mask op))
@@ -690,7 +690,7 @@
           ;; Otherwise compare fixnums inline and reach the noncollecting
           ;; numeric helper from a cold stub that saves live registers,
           ;; as GENERIC-ARITHMETIC does, instead of clobbering everything.
-          (when (and (member (machine-function-target machine) '(:x64 :s390x))
+          (when (and (target-capable-p (machine-function-target machine) :real-compare)
                      (eq (machine-op-opcode op) :template)
                      (eq (instruction-op (machine-op-source op)) :branch-real-ge)
                      (member :all (machine-op-clobbers op))
@@ -954,7 +954,7 @@
                             thereis (or (plusp (machine-op-fixnum-mask op))
                                         (checked-index-p op)
                                         (signed-loop-comparison-p op)
-                                        (and (member (machine-function-target machine) '(:x64 :s390x))
+                                        (and (target-capable-p (machine-function-target machine) :real-compare)
                                              (eq (instruction-op (machine-op-source op)) :branch-real-ge))
                                         (member (machine-op-opcode op) '(:guard-add :guard-sub :guard-product :generic-arithmetic)))))
     (when (discharge-fixnum-guards machine helper)

@@ -454,8 +454,23 @@
        :load-tagged #'ppc-load-tagged :root-load #'ppc-root-load :ld-w #'ppc-lwz
        :profile #'ppc-profile :heat 15 :decision #'ppc-decision
        :results (list +ppc64le-results-0+ +ppc64le-results-1+ +ppc64le-results-2+)
-       :epilogue #'ppc-epilogue :invoke #'ppc-invoke :combine-values 'ppc-combine-values
-       :vector-call 'ppc-vector-call :structure 'ppc-structure
+       :epilogue #'ppc-epilogue :invoke #'ppc-invoke :combine-values 'risc-combine-values
+       :push-spread (lambda (c)
+                      (let ((copy (gensym)))
+                        (ppc-addi c 5 9 -6)
+                        (ppc-sldi c 4 5 3)
+                        (ppc-addi c 4 4 15)
+                        (ppc-clrrdi c 4 4 4)
+                        (ppc-neg c 4 4)
+                        (ppc-add c +ppc-sp+ +ppc-sp+ 4)
+                        (ppc-addi c 6 12 (* 6 +word+))
+                        (ppc-addi c 7 +ppc-sp+ (- +word+))
+                        (mark-label c copy)
+                        (ppc c (ppc-d-form 58 8 6 9))        ; LDU r8,8(r6)
+                        (ppc c (ppc-d-form 62 8 7 9))        ; STDU r8,8(r7)
+                        (ppc-addi c 5 5 -1)
+                        (ppc-cbnz c 5 copy)))
+       :vector-call 'risc-vector-call :structure 'ppc-structure
        :named-dispatch 'ppc-named-dispatch
        :helper 12 :mapped-call #'ppc-mapped-call
        :jump-register (lambda (c reg) (ppc-mtctr c reg) (ppc c #x4e800420)) ; BCTR
@@ -489,60 +504,6 @@
 ;;; Arrays and structures. r3 carries the object and result, r12 the
 ;;; tagged index and r4 a second value. Payloads start 16 bytes into
 ;;; the object. Elements load at their natural width.
-
-(defun ppc-vector-call (c mode inputs homes failure transfer)
-  ;; A dense T1 frame reports a bad sequence or size with the object in
-  ;; r3 through the runtime-error stubs, as template.lisp does.
-  (flet ((load-input (reg h) (ppc-home c t reg h homes))
-         (reported (kind) (if (body-code-runtime-ok c) (runtime-failure-label c kind) failure)))
-    (ecase mode
-      (:length
-       (load-input 3 (first inputs))
-       (risc-vector-access c :array-size nil (reported +runtime-sequence-error+) :logical t))
-      (:require
-       (load-input 3 (first inputs))
-       (ppc-compare-nil c 3)
-       (ppc-branch c :eq failure))
-      (:elements (risc-buffer-call c +exec-vector+ 0 inputs homes transfer))
-      (:packed (risc-buffer-call c +exec-vector+ 9 inputs homes transfer))
-      (:packed-kind (risc-buffer-call c +exec-vector+ 10 inputs homes transfer))
-      ((:fill :octets :u16s :i16s :bits :string :base-string :doubles)
-       (assert (= 2 (length inputs)))
-       (load-input 3 (first inputs))
-       (risc-fixnum-guard c 0 (- #xffffffff 2) (reported +runtime-size-error+))
-       (when (eq mode :doubles)
-         (load-input 4 (second inputs))
-         (risc-check-double c 4 failure))
-       (when (member mode '(:octets :u16s :i16s :bits :base-string))
-         (load-input 3 (second inputs))
-         (risc-fixnum-guard c (if (eq mode :i16s) -32768 0)
-                           (ecase mode (:bits 1) ((:octets :base-string) 255) (:u16s 65535) (:i16s 32767)) failure))
-       (when (eq mode :string)
-         (load-input 3 (second inputs))
-         (risc-check-tag c +character-tag+ failure))
-       (risc-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4) (:doubles 5) (:u16s 6) (:base-string 7) (:i16s 8))
-                        inputs homes transfer))
-      ((:store :svstore :char-store :schar-store)
-       (destructuring-bind (owner index value) inputs
-         (load-input 3 owner)
-         (when (eq mode :schar-store)
-           (risc-check-simple-string c failure)
-           (setf mode :char-store))
-         (risc-vector-access
-          c mode (lambda () (load-input 12 index)) failure
-          :store-character
-          (lambda ()
-            ;; Preserve the resolved owner in r3 and index in r12.
-            (load-input 4 value)
-            (ppc-andi. c 9 4 15)
-            (ppc-cmp-imm c 9 +character-tag+)
-            (ppc-branch c :ne failure)
-            (risc-buffer-call c +exec-store-slot+ 1 inputs homes transfer :owner-in-obj t))
-          :load-byte (lambda () (load-input 4 value))
-          :store-word (lambda ()
-                        (risc-buffer-call c +exec-store-slot+ 0 inputs homes transfer
-                                         :owner-in-obj t)))
-         (load-input 3 value))))))
 
 (defun ppc-copy-words (c count)
   ;; Copy COUNT>0 words from 8(r6) upward to 8(r7) upward. r5 counts.
@@ -638,55 +599,6 @@
   (push (pc c) (body-code-calls c))
   (when frame (ppc-frame-to-sp c frame))
   (ppc-cbnz c 11 transfer))
-
-(defun ppc-combine-values (c groups slot transfer frame &optional site invoke)
-  (check-type groups (unsigned-byte 32))
-  (check-type slot (or null (unsigned-byte 32)))
-  ;; combine(exec, groups, call) returns the spread prefix COUNT,
-  ;; A0..A5, then the tail, or zero on transfer.
-  (ppc-load-constant c 4 groups)
-  (ppc-li c 5 (if (or slot invoke) 1 0))
-  (ppc-mr c 3 +ppc-exec+)
-  (ppc-call-helper c +exec-combine+)
-  (ppc-cbz c 3 transfer)
-  (when (or slot invoke)
-    ;; No poll until the callee owns the arguments.
-    (let ((ready (gensym)) (stack (gensym)) (copy (gensym)))
-      (ppc-mr c 12 3)
-      (ppc-ld c 9 12 0)
-      (ppc-cmpl-imm c 9 7)
-      (ppc-branch c :lo ready)
-      (ppc-cmpl-imm c 9 (1+ +stack-argument-limit+))
-      (ppc-branch c :lo stack)
-      ;; Beyond the limit the callee receives the packed vector.
-      (ppc-sp-adjust c -16)
-      (ppc-ld c 3 12 (* 7 +word+))
-      (ppc-std c 3 +ppc-sp+ 0)
-      (ppc-branch c :al ready)
-      (mark-label c stack)
-      ;; Reserve COUNT-6 words rounded up to 16 bytes, then copy them
-      ;; in order from the lowest address.
-      (ppc-addi c 5 9 -6)
-      (ppc-sldi c 4 5 3)
-      (ppc-addi c 4 4 15)
-      (ppc-clrrdi c 4 4 4)
-      (ppc-neg c 4 4)
-      (ppc-add c +ppc-sp+ +ppc-sp+ 4)
-      (ppc-addi c 6 12 (* 6 +word+))
-      (ppc-addi c 7 +ppc-sp+ (- +word+))
-      (mark-label c copy)
-      (ppc c (ppc-d-form 58 8 6 9))                        ; LDU r8,8(r6)
-      (ppc c (ppc-d-form 62 8 7 9))                        ; STDU r8,8(r7)
-      (ppc-addi c 5 5 -1)
-      (ppc-cbnz c 5 copy)
-      (mark-label c ready))
-    (loop for reg in (list +ppc64le-args-0+ +ppc64le-args-1+ +ppc64le-args-2+
-                           +ppc64le-args-3+ +ppc64le-args-4+ +ppc64le-args-5+)
-          for offset from +word+ by +word+
-          do (ppc-ld c reg 12 offset))
-    (ppc-ld c 9 12 0)
-    (if invoke (funcall invoke) (ppc-named-dispatch c slot transfer frame site))
-    (risc-capture c)))
 
 (defun ppc-frame-size (homes minimum)
   ;; The homes, then the link area at the frame bottom.

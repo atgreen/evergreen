@@ -6,7 +6,7 @@
 ;;; ACL2 compiles a book's expansion file. Compared with SBCL.
 #+sbcl (progn (defpackage :egcl-ext (:use) (:import-from :sb-impl #:*default-external-format*) (:export #:*default-external-format*)) t)
 #-sbcl t
-(progn (defparameter *l1* #p"/tmp/egcl-latin-1-test.txt")
+(progn (defparameter *l1* (merge-pathnames "egcl-latin-1-test.txt"))
        (with-open-file (out *l1* :direction :output :if-exists :supersede :external-format :latin-1)
          (dotimes (i 256) (write-char (code-char i) out)))
        t)
@@ -44,7 +44,7 @@
          (format out "(defparameter *l1-text* \"caf~Cs\")" (code-char 233)))
        (load *l1* :external-format :latin-1)
        (map 'list #'char-code *l1-text*))
-(let ((source #p"/tmp/egcl-latin-1-source.lisp"))
+(let ((source (merge-pathnames "egcl-latin-1-source.lisp")))
   (with-open-file (out source :direction :output :if-exists :supersede :external-format :latin-1)
     (format out "(defun l1-word () \"na~Cve\")" (code-char 239)))
   (prog1 (list (progn (load (compile-file source :external-format :latin-1 :verbose nil :print nil))

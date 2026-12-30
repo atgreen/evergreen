@@ -29,9 +29,11 @@
 
 (defun compile-sample (file)
   (let ((source (concatenate 'string *here* file)))
-    (multiple-value-bind (found values)
-        (diagnostics (lambda () (compile-file source :output-file (concatenate 'string "/tmp/egcl-diag-" file ".fasl"))))
-      (values found (rest values)))))
+    (uiop:with-temporary-file (:pathname output :type "fasl" :prefix "egcl-diag-"
+                               :directory (uiop:default-temporary-directory))
+      (multiple-value-bind (found values)
+          (diagnostics (lambda () (compile-file source :output-file output)))
+        (values found (rest values))))))
 
 (multiple-value-bind (found values) (compile-sample "bad.lisp")
   (check "bad.lisp diagnostics" found

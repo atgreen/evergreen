@@ -6,7 +6,7 @@
 ;;; there, so only the results are compared with SBCL.
 (progn (defun ouq-f (x) (declare (optimize (speed 1) (some-other-lisp-quality 3))) (* x 2)) (ouq-f 21))
 (progn (declaim (optimize (another-unknown-quality 2) (safety 1))) (funcall (lambda (x) (declare (optimize zap-quality)) (1+ x)) 1))
-(let ((path #p"/tmp/egcl-optimize-unknown-quality-test.lisp"))
+(let ((path (merge-pathnames "egcl-optimize-unknown-quality-test.lisp")))
   (with-open-file (out path :direction :output :if-exists :supersede)
     (write-string "(defun ouq-g (x) (declare (optimize (no-such-quality 3) (speed 3))) (list :g x))" out))
   (multiple-value-bind (fasl warningsp failurep) (compile-file path :verbose nil :print nil)

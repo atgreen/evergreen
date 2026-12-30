@@ -228,8 +228,11 @@ OPERATIONS replace the Core's, and MOVE replaces ASSIGNED-MOVE."
     (assigned-frame-exit (emission-target e) c (core-function-homes core)
                          (core-function-minimum core) id phase)))
 
-(defun assigned-guard-exit (e c recipe id load store &optional miss)
-  ;; The tail of a failed guard. MISS (c) runs once the homes hold T1's values.
+(defun assigned-guard-exit (e c recipe id load store &optional miss resume restored)
+  ;; The tail of a failed guard. MISS (c) runs once the homes hold T1's
+  ;; values. RESUME (id . recipe), when no other guard shares this exit,
+  ;; replaces the PC and recipe it resumes at. RESTORED (c recipe) runs
+  ;; between the restore and the shared label.
   (let* ((target (emission-target e)) (core (emission-core e))
          (exits (emission-exits e)) (inline-encoder (emission-inline-encoder e))
          (origins (cfg-origins (machine-function-cfg (emission-machine e))))
@@ -241,28 +244,34 @@ OPERATIONS replace the Core's, and MOVE replaces ASSIGNED-MOVE."
            (restore-assigned-homes target c core recipe load store)
            (funcall (t2-target-branch target) c (gethash source exits)))
           (t
-           (restore-assigned-homes target c core recipe load store)
-           (when (gethash id exits) (egcl.abi::mark-label c (gethash id exits)))
-           (when miss (funcall miss c))
-           (emission-frame-exit e c id :before)))))
+           (let* ((shared (gethash id exits))
+                  (resume (and (not shared) resume))
+                  (recipe (if resume (cdr resume) recipe)))
+             (restore-assigned-homes target c core recipe load store)
+             (when restored (funcall restored c recipe))
+             (when shared (egcl.abi::mark-label c shared))
+             (when miss (funcall miss c))
+             (emission-frame-exit e c (if resume (car resume) id) :before))))))
 
-(defun assigned-entry-checks (e c id load)
+(defun assigned-entry-checks (e c id load &optional (checks (emission-checks e)) check
+                                                (miss (emission-entry-miss e)))
   ;; The first :before PC owns this exit. All arguments still occupy
   ;; their canonical homes and the body has performed no effects.
+  ;; CHECK (c check fail), given, tests one of CHECKS with its home in WORK.
   (let* ((target (emission-target e)) (work (t2-target-work target))
          (inline-encoder (emission-inline-encoder e))
          (fail (gensym)) (pass (gensym)))
-    (loop for (home . length) in (emission-checks e) do
+    (loop for entry in checks for (home . length) = entry do
       (funcall load work home)
-      (if length
-          (funcall (t2-target-check-length target) c length fail)
-          (funcall (t2-target-test-fixnum target) c work fail)))
+      (cond (check (funcall check c entry fail))
+            (length (funcall (t2-target-check-length target) c length fail))
+            (t (funcall (t2-target-test-fixnum target) c work fail))))
     (funcall (t2-target-branch target) c pass)
     (egcl.abi::mark-label c fail)
     (if inline-encoder
         (funcall inline-encoder :entry id c load nil)
         (progn
-          (when (emission-entry-miss e) (funcall (emission-entry-miss e) c))
+          (when miss (funcall miss c))
           (assigned-frame-exit target c (core-function-homes (emission-core e)) nil id :before)))
     (egcl.abi::mark-label c pass)))
 

@@ -131,6 +131,10 @@ pub fn check(w: &mut Window, bodies: &[usize], exit: usize) {
             (payload, 1.0, 0.0, nan, nan),
             (f32::INFINITY, 0.0, 1.0, nan, nan),
         ] {
+            // Invalid 0 * inf fails where traps are derived; see TRAPS.
+            if SOFTWARE_TRAPS && a.is_infinite() {
+                continue;
+            }
             let args = [single(a), single(b), single(c), half];
             let count = if id == exit { 4 } else { 3 };
             let actual = unsafe { w.invoke(id, &args[..count]) }.unwrap();
@@ -153,6 +157,32 @@ pub fn check(w: &mut Window, bodies: &[usize], exit: usize) {
                 args[i] = bad;
                 assert_eq!(unsafe { w.invoke(id, &args) }, Err(4));
             }
+        }
+    }
+}
+
+/// The Window enables the invalid, division and overflow traps. x86-64
+/// leaves them to MXCSR, which a Window does not configure, so its sums
+/// and products keep the IEEE result. The other ports derive them in
+/// software and fail as T1 does.
+const SOFTWARE_TRAPS: bool = cfg!(not(target_arch = "x86_64"));
+
+pub fn traps(w: &mut Window, bodies: &[usize]) {
+    let inf = f32::INFINITY;
+    for &id in bodies {
+        // An overflowing product, an overflowing sum, and invalid 0 * inf.
+        for (a, b, c) in [(3e38, 10.0, 0.0), (3e38, 1.0, 3e38), (inf, 0.0, 1.0)] {
+            let result = unsafe { w.invoke(id, &[single(a), single(b), single(c)]) };
+            if SOFTWARE_TRAPS {
+                assert_eq!(result, Err(4));
+            } else {
+                assert!(result.is_ok());
+            }
+        }
+        // An infinite operand raises nothing.
+        for (a, b, c) in [(inf, 2.0, 1.0), (1.0, 1.0, -inf)] {
+            let result = unsafe { w.invoke(id, &[single(a), single(b), single(c)]) };
+            assert_eq!(result, Ok([3, single(a * b + c), single(a * b), single(a)]));
         }
     }
 }
