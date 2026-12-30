@@ -705,6 +705,9 @@
           (unless changed (return))))
       ;; Core forms can be shared with inlined callees and saved Core,
       ;; so replace this function's list and forms rather than edit them.
+      ;; The struct itself is the caller's, on purpose: later stages read
+      ;; the proved SVREF and SVSTORE forms through it. A private copy
+      ;; changes T2 output on every port (eg2-xj59.31).
       (let ((core (cfg-core cfg)) (rewrites (make-hash-table)))
         (dolist (b (cfg-blocks cfg))
           (dolist (inst (bb-instructions b))
