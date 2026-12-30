@@ -274,7 +274,7 @@
             (unless repl (egcl-ext:exit :code 1))))))))
 
 (defun option-error (arg)
-  (format *error-output* "egscm: invalid option ~A~%Usage: egscm [--noinform] [--no-color] [--tier t1|t2|auto] [--] [FILE|- [ARG...]]~%" arg)
+  (format *error-output* "egscm: invalid option ~A~%Usage: egscm [--noinform] [--no-color] [--tier t1|t2|auto] [-I DIR] [--akku PROJECT] [--snow PREFIX] [--] [FILE|- [ARG...]]~%" arg)
   (egcl-ext:exit :code 2))
 
 (defun start (&optional step)
@@ -299,10 +299,17 @@
          (*interaction* (scheme-env *globals* *syntax-environment*))
          (*imported-bindings* (scheme-env-imports *interaction*))
          (*libraries* (standard-libraries))
-         (*library-root* ""))
+         (*library-roots* nil))
     (loop while args for arg = (pop args) do
       (cond ((equal arg "--noinform") (setf noinform t))
             ((equal arg "--no-color"))
+            ((member arg '("-I" "--akku" "--snow") :test #'equal)
+             (unless (and args (plusp (length (car args)))) (option-error arg))
+             (push (concatenate 'string (directory-prefix (pop args))
+                                (cond ((equal arg "--akku") ".akku/lib/")
+                                      ((equal arg "--snow") "share/snow/chibi/")
+                                      (t "")))
+                   *library-roots*))
             ((equal arg "--tier")
              (handler-case (setf evergreen.core:*tier* (evergreen.core:parse-tier (pop args)))
                (error () (option-error arg))))
@@ -310,9 +317,13 @@
             ((and (> (length arg) 1) (char= (char arg 0) #\-)) (option-error arg))
             (t (setf file arg) (return))))
     (setf *command-line* (cons (or file (car raw)) args))
-    (when file
-      (let ((slash (position #\/ file :from-end t)))
-        (when slash (setf *library-root* (subseq file 0 (1+ slash))))))
+    (let ((slash (and file (position #\/ file :from-end t))))
+      (setf *library-roots*
+            (cons (if slash (subseq file 0 (1+ slash)) "")
+                  (append (reverse *library-roots*)
+                          (environment-path "EGSCM_LIBRARY_PATH")
+                          ;; Exported by .akku/bin/activate for R7RS libraries.
+                          (environment-path "CHIBI_MODULE_PATH")))))
     (if file
         (handler-case
             (if (equal file "-")

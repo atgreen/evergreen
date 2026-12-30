@@ -260,6 +260,18 @@ libraries inline before importing them. Use `import`, `export` (including
 check that two imports share private state across GC, that exported
 macros see their private helpers and that import cycles fail.
 
+For installed libraries, search continues through these directories in order.
+
+* Repeat `-I DIR`, `--akku PROJECT` or `--snow PREFIX` before the script name.
+  The latter two select `PROJECT/.akku/lib` and `PREFIX/share/snow/chibi`.
+* Set `EGSCM_LIBRARY_PATH` to a colon-separated list of directories.
+* Activated Akku projects also export their R7RS search path as
+  `CHIBI_MODULE_PATH`, which Evergreen searches last.
+
+Empty path components are ignored. The first matching file must declare
+the requested library. The same search applies to `cond-expand`, the REPL
+and imports made by libraries. See [search tests](scheme-paths.py).
+
 Use `(include "one.scm" "two.scm")` to insert forms in order into
 the current scope. Relative paths start at the file containing the
 directive, or the working directory at the REPL. Each `include-ci`

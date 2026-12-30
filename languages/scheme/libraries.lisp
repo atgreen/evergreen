@@ -102,11 +102,24 @@
       (setf (gethash name *libraries*) public)))
   +unspecified+)
 
-(defvar *library-root* "")
+(defvar *library-roots* nil)
+
+(defun directory-prefix (dir)
+  (if (char= #\/ (char dir (1- (length dir)))) dir (concatenate 'string dir "/")))
+
+(defun environment-path (variable)
+  ;; Empty components never implicitly add the working directory.
+  (loop with path = (or (egcl-ext:getenv variable) "")
+        for start = 0 then (1+ end)
+        for end = (position #\: path :start start)
+        for dir = (subseq path start end)
+        when (plusp (length dir)) collect (directory-prefix dir)
+        while end))
+
 (defvar *loading-libraries* nil)
 
 (defun library-path (name)
-  ;; Library components are single file names under the program directory.
+  ;; Library components are single file names under a search root.
   ;; Reject separators and relative directory components.
   (when (every (lambda (part)
                  (or (typep part '(integer 0))
@@ -117,23 +130,27 @@
                                  (not (find-if (lambda (ch) (or (zerop (char-code ch))
                                                                 (find ch "/\\\\*?[]")))
                                                text))))))) name)
-    (format nil "~A~{~A~^/~}.sld" *library-root*
+    (format nil "~{~A~^/~}.sld"
             (mapcar (lambda (part) (if (name-p part) (symbol-name part) part)) name))))
 
+(defun parse-library (name input)
+  (let ((node (read-form input)))
+    (unless (and node (eq (source-operator node) (identifier "define-library"))
+                 (second (proper-items node))
+                 (equal name (library-name (second (syntax-value node))))
+                 (null (read-form input)))
+      (error "~A: expected one matching library declaration" (source-name input)))
+    node))
+
 (defun read-library (name)
-  (let ((path (library-path name)))
-    (when path
-      (with-open-file (in path :if-does-not-exist nil)
-        (when in
-          (let* ((input (make-source :name path :stream in
-                                     :paths (list (namestring (truename path)))))
-                 (node (read-form input)))
-            (unless (and node (eq (source-operator node) (identifier "define-library"))
-                         (second (proper-items node))
-                         (equal name (library-name (second (syntax-value node))))
-                         (null (read-form input)))
-              (error "~A: expected one matching library declaration" path))
-            node))))))
+  (let ((file (library-path name)))
+    (when file
+      (loop for root in *library-roots* for path = (concatenate 'string root file) do
+        (with-open-file (in path :if-does-not-exist nil)
+          (when in
+            (return (parse-library name
+                      (make-source :name path :stream in
+                                   :paths (list (namestring (truename path))))))))))))
 
 (defun load-library (name)
   (when (member name *loading-libraries* :test #'equal)
