@@ -31,11 +31,58 @@
   (push next *continuation*)
   nil)
 
+(defstruct (packet (:constructor packet (values))) values)
+
+(defun scheme-values (&rest args)
+  (if (and args (null (cdr args))) (car args) (packet args)))
+
+(defun call-with-values (producer consumer)
+  (push-next (lambda (answer)
+               (transfer consumer (if (packet-p answer) (packet-values answer) (list answer)))))
+  (tail-call producer))
+
+(defvar *winds*)
+
+(defun dynamic-wind (before thunk after)
+  (let ((outer *winds*))
+    (push-next
+     (lambda (ignored)
+       (declare (ignore ignored))
+       (push (cons before after) *winds*)
+       (push-next
+        (lambda (answer)
+          (setf *winds* outer)
+          (push-next (lambda (ignored) (declare (ignore ignored)) answer))
+          (tail-call after)))
+       (tail-call thunk)))
+    (tail-call before)))
+
+;; Run exits from the inside out and entries from the outside in. The
+;; common tail names extents that stay active. Every hook runs through
+;; the ordinary dispatch loop so it too may capture or resume a chain.
+(defun switch-winds (target answer)
+  (let ((enter (loop for tail on target
+                     when (eq (cdr tail) *winds*) return tail)))
+    (cond ((eq target *winds*) answer)
+          (enter
+           (push-next (lambda (ignored)
+                        (declare (ignore ignored))
+                        (setf *winds* enter)
+                        (switch-winds target answer)))
+           (tail-call (caar enter)))
+          (t
+           (let ((leaving (pop *winds*)))
+             (push-next (lambda (ignored)
+                          (declare (ignore ignored))
+                          (switch-winds target answer)))
+             (tail-call (cdr leaving)))))))
+
 (defun call/cc (procedure)
-  (let ((saved *continuation*))
-    (tail-call procedure (lambda (answer)
-                           (setf *continuation* saved)
-                           answer))))
+  (let ((saved *continuation*) (winds *winds*))
+    (tail-call procedure
+               (lambda (&rest answers)
+                 (setf *continuation* saved)
+                 (switch-winds winds (apply #'scheme-values answers))))))
 
 (defun finish-call (value)
   (loop
@@ -253,5 +300,5 @@
                (t (application items next))))))))
 
 (defun execute-form (node)
-  (let ((*body* nil) (*continuation* nil))
+  (let ((*body* nil) (*continuation* nil) (*winds* nil))
     (finish-call (funcall (compile-body 0 (lambda () (expression node nil)))))))
