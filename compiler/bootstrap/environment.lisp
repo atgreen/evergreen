@@ -1352,7 +1352,7 @@
 
 (defun transform-typep (form env)
   (let* ((s (environment-session env))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
+         (args (call-arguments s form)))
     (or (constant-type-test s args :env env) form)))
 
 ;;; SLOT-VALUE of a constant slot name: each call site keeps the offset
@@ -1431,7 +1431,7 @@
 
 (defun transform-format (form env)
   (let* ((s (environment-session env))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (args (call-arguments s form))
          (control (second args)))
     (when (stringp control)
       (multiple-value-bind (plan valid) (parse-format-plan control)
@@ -1464,7 +1464,7 @@
   ;; Replace only syntactically known designators. An unknown callback
   ;; or unsupported keyword must leave the original whole form intact.
   (let* ((s (environment-session env))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (args (call-arguments s form))
          (scan (assoc (symbol-name (call-name s form)) *sequence-scans* :test #'string=))
          (kind (second scan)) (predicate (third scan))
          (key nil) (test 'eql) (seen nil))
@@ -1595,7 +1595,7 @@
   ;; The checked Core operation takes a positive magnitude. Decline
   ;; before negating counts outside its range, including MIN-FIXNUM.
   (let* ((s (environment-session env))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
+         (args (call-arguments s form)))
     (unless (= 2 (length args)) (return-from transform-ash form))
     (let ((count (second args)) (numbers (world-number-package (session-world s))))
       (cond ((and numbers (eql count 0)) (checked-bit-identity numbers (first args)))
@@ -1656,7 +1656,7 @@
 
 (defun transform-bit-measure (form env)
   (let* ((s (environment-session env)) (name (call-name s form)) (value *measured*)
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
+         (args (call-arguments s form)))
     (if (and (x64-target-p) (world-number-package (session-world s)) (= (length args) 1)
              (not (eq (first args) value)))
         `(let ((,value ,(first args)))
@@ -1669,7 +1669,7 @@
   ;; A shift by up to 62 leaves the requested bit, or the sign, in the
   ;; low position. Test the index first, as it is evaluated first.
   (let* ((s (environment-session env)) (name (call-name s form))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (args (call-arguments s form))
          (and-op (standard-name s "LOGAND")) (index (gensym)) (value *measured*))
     (if (and (world-number-package (session-world s)) (= (length args) 2)
              (not (eq (second args) value))
@@ -1689,7 +1689,7 @@
   ;; The most negative fixnum has no fixnum negation. Leave it, and every
   ;; other number type, to the function.
   (let* ((s (environment-session env)) (name (call-name s form)) (value *measured*)
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
+         (args (call-arguments s form)))
     (if (and (world-number-package (session-world s)) (= (length args) 1)
              (not (eq (first args) value))
              (not (member '- (environment-shadowed env)))
@@ -1710,7 +1710,7 @@
   ;; answers for simple strings. Symbols, displaced strings and other
   ;; objects still reach the function, with its conditions.
   (let* ((s (environment-session env)) (name (call-name s form)) (value *measured*)
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (args (call-arguments s form))
          (literal (find-if #'stringp args)) (result (gensym)))
     (if (and (x64-target-p) (world-sequence-package (session-world s)) (= (length args) 2)
              (= 1 (count-if #'stringp args)) (not (member value args))
@@ -1735,7 +1735,7 @@
   ;; Any other divisor. Inline a positive fixnum, the common case, and
   ;; leave the sign, zero and overflow cases to the function.
   (let* ((s (environment-session env)) (name (call-name s form))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (args (call-arguments s form))
          (value (gensym)) (quotient (gensym)))
     (if (and (x64-target-p) (world-number-package (session-world s)) (= (length args) 2)
              (not (eq (second args) *divisor*))
@@ -1760,7 +1760,7 @@
   ;; only the quotient does not pay for the remainder. Quote the divisor
   ;; in the generic call to prevent re-expansion.
   (let* ((s (environment-session env))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (args (call-arguments s form))
          (divisor (second args)))
     (if (and (x64-target-p) (world-number-package (session-world s)) (= (length args) 2)
              (typep divisor '(integer 2 #x3fffffff)))
@@ -1778,7 +1778,7 @@
 
 (defun transform-mod (form env)
   (let* ((s (environment-session env))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (args (call-arguments s form))
          (divisor (second args)))
     ;; MOD rounds down, so masking also works for negative dividends.
     ;; Quote the divisor in the generic call to prevent re-expansion.
@@ -1827,7 +1827,7 @@
   ;; Target BYTE returns (size . position). Only LDB sees the literal
   ;; and never mutates it.
   (let* ((s (environment-session env))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (args (call-arguments s form))
          (spec (first args)))
     (unless (and (world-number-package (session-world s)) (= (length args) 2)
                  (consp spec) (eq (car spec) (standard-name s "BYTE"))
@@ -1870,7 +1870,7 @@
   ;; Build these from the inline fixnum operations. Bind each operand
   ;; once. Any operand that is not a fixnum reaches the function.
   (let* ((s (environment-session env)) (name (call-name s form)) (text (symbol-name name))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (args (call-arguments s form))
          (a *left-bits*) (b *right-bits*)
          (names (mapcar (lambda (x) (standard-name s x)) '("LOGAND" "LOGIOR" "LOGXOR" "ASH"))))
     (labels ((op (index &rest operands) (cons (nth index names) operands))
@@ -1930,7 +1930,7 @@
 (defun transform-binary-comparison (form env)
   (let* ((s (environment-session env))
          (numbers (world-number-package (session-world s)))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
+         (args (call-arguments s form)))
     (unless (and numbers (= 2 (length args))
                  (not (member 'eq (environment-shadowed env)))
                  (not (member 'eq (environment-notinline env)))
@@ -1951,7 +1951,7 @@
 (defun transform-binary-bit-operation (form env)
   (let* ((s (environment-session env))
          (numbers (world-number-package (session-world s)))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (args (call-arguments s form))
          (op (call-name s form)))
     (when (and numbers (consp args) (null (rest args)))
       (return-from transform-binary-bit-operation (checked-bit-identity numbers (first args))))
@@ -1968,7 +1968,7 @@
 (defun transform-fixed-arithmetic (form env)
   (let* ((s (environment-session env))
          (numbers (world-number-package (session-world s)))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (args (call-arguments s form))
          (op (call-name s form)))
     (cond ((or (not numbers) (/= 2 (length args))) form)
           ((eq op (standard-name s "*")) (cons (intern "%PRODUCT" numbers) args))
@@ -1988,7 +1988,7 @@
 (defun transform-character-order (form env)
   (let* ((s (environment-session env))
          (sequences (world-sequence-package (session-world s)))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (args (call-arguments s form))
          (rule (assoc (symbol-name (call-name s form)) *character-orders* :test #'string=))
          (op (second rule)) (code (standard-name s "CHAR-CODE")))
     (unless (and sequences (<= 2 (length args) (if (fourth rule) 2 3))
@@ -2010,7 +2010,7 @@
 
 (defun transform-ordered-triple (form env)
   (let* ((s (environment-session env))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
+         (args (call-arguments s form)))
     (if (and (= (length args) 3) (world-number-package (session-world s)))
         (let ((op (call-name s form)) (a (gensym)) (b (gensym)) (c (gensym)))
           `(let ((,a ,(first args)) (,b ,(second args)) (,c ,(third args)))
@@ -2019,7 +2019,7 @@
 
 (defun transform-parity (form env)
   (let* ((s (environment-session env))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
+         (args (call-arguments s form)))
     (if (= 1 (length args))
         (list 'eq (list (standard-name s "LOGAND") (first args) 1)
               (if (eq (call-name s form) (standard-name s "ODDP")) 1 0))
@@ -2075,7 +2075,7 @@
          (w (session-world s))
          (in (world-input-package w))
          (out (world-stream-package w))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (args (call-arguments s form))
          (n (length args))
          (fn (call-name s form)))
     (cond ((and out (zerop n) (eq fn (standard-name s "MAKE-STRING-OUTPUT-STREAM")))
@@ -2108,7 +2108,7 @@
   ;; The two required arguments are both data, even when they are symbols.
   (let* ((s (environment-session env))
          (seq (world-sequence-package (session-world s)))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (args (call-arguments s form))
          (fn (call-name s form)))
     (if (and seq (= (length args) 2))
         (cons (intern (cond ((eq fn (standard-name s "MEMBER")) "%MEMBER-DEFAULT")
@@ -2121,7 +2121,7 @@
 (defun transform-apply-sequence (form env)
   (let* ((s (environment-session env))
          (sequences (world-sequence-package (session-world s)))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (args (call-arguments s form))
          (fn (standard-name s "CONCATENATE"))
          (type (second args)))
     (when (and sequences (= (length args) 3)
@@ -2153,7 +2153,7 @@
   (let* ((s (environment-session env)) (name (call-name s form))
          (map-p (eq name (standard-name s "MAP")))
          (coerce-p (eq name (standard-name s "COERCE")))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (args (call-arguments s form))
          (type (if coerce-p (second args) (first args)))
          (sources (cond (map-p (cddr args)) (coerce-p (list (first args))) (t (cdr args))))
          (fn (when map-p (named-designator (second args) env))))
@@ -2272,7 +2272,7 @@
 (defun transform-mapcar (form env)
   (let* ((s (environment-session env))
          (pkg (world-package-library (session-world s)))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+         (args (call-arguments s form))
          (fn (named-designator (first args) env)))
     (unless (and pkg fn (cdr args)) (return-from transform-mapcar form))
     ;; Bind every input before testing the shortest cursor. Never prewalk
@@ -2313,7 +2313,7 @@
 
 (defun transform-accessor (form env)
   (let* ((s (environment-session env)) (name (call-name s form))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
+         (args (call-arguments s form)))
     (cond ((/= (length args) 1) form)
           ((member name *composed-accessors*)
            (let ((text (symbol-name name)) (value (car args)))
@@ -2325,7 +2325,7 @@
 
 (defun transform-identity (form env)
   (let* ((s (environment-session env))
-         (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
+         (args (call-arguments s form)))
     (if (= (length args) 1) (list (standard-name s "VALUES") (first args)) form)))
 
 (defvar *case-input* (make-symbol "CASE-INPUT"))
@@ -2406,7 +2406,7 @@
         (lambda (form env)
           (let* ((s (environment-session env))
                  (numbers (world-number-package (session-world s)))
-                 (args (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form))))
+                 (args (call-arguments s form)))
             (if (and numbers (= (length args) 1))
                 (cons (intern "%PARSE-DECIMAL" numbers) args)
                 form))))
