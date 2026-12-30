@@ -175,6 +175,7 @@ struct Reader<'a>(&'a [u8]);
 impl Reader<'_> {
     // Fixups and states have the same field widths. Decode both forms
     // before the common relocation and continuation checks.
+    #[inline(always)]
     fn record(&mut self, compact: bool) -> Result<(u32, u32, u32), LoadError> {
         if !compact {
             return Ok((self.word()?, self.word()?, self.word()?));
