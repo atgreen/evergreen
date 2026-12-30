@@ -18,14 +18,17 @@ os.environ["NO_COLOR"] = "1"
 flags = ["--no-sysinit", "--no-userinit"]
 
 
-def piped(text, delay_after=None, rest=""):
-    """Run the REPL on a pipe. With DELAY_AFTER, send REST only later."""
+def piped(text, rest=""):
+    """When REST is supplied, wait for the first output before sending it."""
     proc = subprocess.Popen([binary, *flags], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True)
     proc.stdin.write(text)
     proc.stdin.flush()
-    if delay_after:
-        time.sleep(delay_after)
+    if rest:
+        if not select.select([proc.stdout], [], [], 30)[0]:
+            proc.kill()
+            proc.wait()
+            raise AssertionError("No output from the first form")
         proc.stdin.write(rest)
     out, err = proc.communicate(timeout=60)
     return proc.returncode, out, err
@@ -38,7 +41,7 @@ code, out, err = piped('(print (list (listen) (read-char-no-hang) (read-char-no-
 assert code == 0 and '(T #\\a #\\b "" T #\\c NIL)' in out, (out, err)
 
 # Nothing ready yet is not end of file.
-code, out, err = piped('(print (list (listen) (read-char-no-hang nil nil :eof)))\n', 1.0,
+code, out, err = piped('(progn (print (list (listen) (read-char-no-hang nil nil :eof))) (finish-output))\n',
                        '(print (read-line))\nlater\n')
 assert code == 0 and "(NIL NIL)" in out and '"later"' in out, (out, err)
 
@@ -68,7 +71,8 @@ def terminal(steps):
         os.execv(binary, [str(binary), *flags])
     seen = ""
     try:
-        for token, line in steps:
+        def read_until(token):
+            nonlocal seen
             data = b""
             end = time.time() + 30
             while token.encode() not in data and time.time() < end:
@@ -83,7 +87,14 @@ def terminal(steps):
                     data += chunk
             seen += data.decode(errors="replace")
             assert token.encode() in data, (token, seen)
-            os.write(fd, line.encode())
+            return data
+
+        for token, line in steps:
+            read_until(token)
+            if callable(line):
+                line(lambda text: os.write(fd, text.encode()), read_until)
+            else:
+                os.write(fd, line.encode())
     finally:
         os.kill(pid, 9)
         os.waitpid(pid, 0)
@@ -221,11 +232,24 @@ if (platform.system() == "Linux" and platform.machine() == "x86_64"
   (dotimes (j i n)
     (setq n (middle n))))
 """)
-        # Return to the prompt to let the worker compile the named path.
-        warm = [("CL-USER> ", "(outer 0 20000)\n"), ("CL-USER> ", "(sleep 0.03)\n")]
+
+        def warm(send, read_until):
+            # Give each warm-up call its own REPL boundary so the worker
+            # can install the optimized entry before the peer starts.
+            deadline = time.monotonic() + 20
+            while True:
+                send("(outer 0 20000)\n")
+                read_until("CL-USER> ")
+                send("(egcl-ext:function-tier 'outer)\n")
+                if b"\r\n2\r\n" in read_until("CL-USER> "):
+                    break
+                assert time.monotonic() < deadline, "OUTER did not reach T2"
+                time.sleep(0.03)
+            send("(defvar *captured* nil)\n")
+
         seen = terminal([
-            ("CL-USER> ", f'(load "{src}")\n'), *warm * 15,
-            ("CL-USER> ", "(defvar *captured* nil)\n"),
+            ("CL-USER> ", f'(load "{src}")\n'),
+            ("CL-USER> ", warm),
             ("CL-USER> ", """(let ((th (egcl-thread:make-thread
                     (lambda () (outer 100000000000 1)) :name "spinner")))
               (unwind-protect
