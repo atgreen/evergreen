@@ -26,14 +26,27 @@
          (cons (bind-variable (car params) env) (bind-parameters (cdr params) env)))
         (t (error "malformed parameter list"))))
 
+(defun report-syntax-error (use node)
+  ;; Display the original operands as data. Expanding or evaluating them
+  ;; could mask the macro's diagnostic with an unrelated error.
+  (let ((args (cdr (proper-items node))))
+    (unless (and args (stringp (syntax-value (first args))))
+      (fail use "syntax-error requires a literal string"))
+    (fail use "~A~A" (syntax-value (first args))
+          (with-output-to-string (*standard-output*)
+            (dolist (arg (rest args))
+              (write-char #\Space)
+              (write-value (datum arg)))))))
+
 (defun expand-outer (node env)
   ;; Only expand the outermost use. The result may introduce bindings
   ;; that the expander must see before descending into its operands.
-  (loop repeat 1000 for value = (syntax-value node)
+  (loop with use = node repeat 1000 for value = (syntax-value node)
         for head = (and (consp value) (syntax-value (car value)))
         for op = (and (name-p head) (resolved head env))
         when (eq op :unavailable) do (fail node "unimported syntax ~A" head)
         do (cond ((transformer-p op) (setf node (transform op node env)))
+                 ((eq op (identifier "syntax-error")) (report-syntax-error use node))
                  ((eq op (identifier "cond-expand"))
                   (setf node (at node (cons (keyword-at node "begin")
                                             (selected-forms (cdr (proper-items node)))))))

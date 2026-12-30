@@ -35,4 +35,18 @@ for tier in ("t1", "t2", "auto"):
     assert (p.returncode, p.stdout.splitlines()) == (
         0, ["42", "42", "((1 2) () (3))", "#t", "#f", "(4 3)", "42", "42"]), p
     assert p.stderr.count("<stdin>:") == 1 and "no matching syntax-rules" in p.stderr, p
+    errors = """(import (rename (scheme base) (syntax-error reject)))
+(define-syntax need-one (syntax-rules ()
+  ((_ x) x)
+  ((_ x ...) (reject "expected one" (x ...)))))
+(if #f (need-one missing #f) 0)
+(reject 123)
+(let ((reject +)) (reject 40 2))
+(need-one 43)
+"""
+    p = subprocess.run([binary, "--tier", tier], input=errors, text=True,
+                       capture_output=True, timeout=30)
+    assert (p.returncode, p.stdout) == (0, "42\n43\n"), p
+    assert "<stdin>:5:8: expected one (missing #f)" in p.stderr, p
+    assert "<stdin>:6:1: syntax-error requires a literal string" in p.stderr, p
     print(f"{tier}: hygienic scope, nested ellipses, continuation macro and recovery passed")

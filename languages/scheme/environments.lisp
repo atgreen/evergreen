@@ -42,7 +42,7 @@
   '("..." "_" "and" "begin" "case-lambda" "cond" "cond-expand" "define" "define-record-type" "define-syntax"
     "define-values" "delay" "delay-force" "guard" "if" "include" "include-ci" "lambda" "let" "let*"
     "let-syntax" "letrec" "letrec*" "letrec-syntax" "or" "parameterize" "quasiquote"
-    "quote" "set!" "syntax-rules" "unquote" "unquote-splicing" "else" "=>"))
+    "quote" "set!" "syntax-error" "syntax-rules" "unquote" "unquote-splicing" "else" "=>"))
 
 (defun syntax-library (name)
   (cond ((equal name "case-lambda") "case-lambda")
