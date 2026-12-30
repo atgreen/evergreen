@@ -549,7 +549,8 @@
        :load-tagged #'ppc-load-tagged :root-load #'ppc-root-load :ld-w #'ppc-lwz
        :profile #'ppc-profile :heat 15 :decision #'ppc-decision
        :results (list +ppc64le-results-0+ +ppc64le-results-1+ +ppc64le-results-2+)
-       :epilogue #'ppc-epilogue :invoke #'ppc-invoke :combine-values 'ppc-combine-values))
+       :epilogue #'ppc-epilogue :invoke #'ppc-invoke :combine-values 'ppc-combine-values
+       :vector-call 'ppc-vector-call :structure 'ppc-structure))
 
 ;;; Arrays and structures. r3 carries the object and result, r12 the
 ;;; tagged index and r4 a second value. Payloads start 16 bytes into
@@ -1111,30 +1112,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (risc-integer-helper c 8 transfer)
                (mark-label c done)
                (store-home dst 3))))
-          (:u16le
-           (destructuring-bind (dst array index) operands
-             (let ((miss (gensym)) (done (gensym)))
-               (load-home 3 array)
-               (risc-check-tag c +heap-tag+ miss)
-               (ppc-layout c 3 +heap-tag+)
-               (ppc-cmpl-w-imm c 12 +octet-vector-layout+)
-               (ppc-branch c :ne miss)
-               ;; Reject negative indices before advancing to the second
-               ;; byte. Neither byte may come from allocation padding.
-               (risc-check-array-index c (lambda () (load-home 12 index)) miss)
-               (ppc-addi c 12 12 2)
-               (ppc-ld c 14 3 (- 8 +heap-tag+))
-               (ppc-cmpld c 12 14)
-               (ppc-branch c :hs miss)
-               (ppc-srdi c 12 12 1)
-               (ppc-addi c 14 3 (- 15 +heap-tag+))
-               (ppc-load-indexed c 1 4 14 12)
-               (ppc-sldi c 3 4 1)
-               (ppc-branch c :al done)
-               (mark-label c miss)
-               (ppc-load-nil c 3)
-               (mark-label c done)
-               (store-home dst 3))))
           ((:call :save-call :forward-call :invoke :save-invoke)
            (destructuring-bind (dst slot &rest inputs) operands
              (when (member op '(:save-call :save-invoke))
@@ -1156,52 +1133,11 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                  ((:call :invoke)
                   (unless (and shuffle (funcall shuffle :result id c #'load-home #'store-home))
                     (store-home dst +ppc64le-results-0+)))))))
-          (:aref
-           (destructuring-bind (dst array index &optional failure) operands
-             (load-home 3 array)
-             (when (eq t *profile-t1*) (ppc-profile c +profile-layout+ id))
-             (risc-vector-access c :aref (lambda () (load-home 12 index))
-                                 (indexed-miss c bad-list failure array index)
-                                 :strings t :transfer transfer)
-             (store-home dst 3)))
-          ((:char :schar)
-           ;; A linked failure slot reports the owner and index.
-           (destructuring-bind (dst owner index &optional failure) operands
-             (let ((miss (indexed-miss c bad-list failure owner index)))
-               (load-home 3 owner)
-               (when (eq op :schar) (risc-check-simple-string c miss))
-               (risc-string-ref c (lambda () (load-home 12 index)) miss)
-               (store-home dst 3))))
           ((:array-size :svref)
            (destructuring-bind (dst owner &optional index failure) operands
              (load-home 3 owner)
              (risc-vector-access c op (lambda () (load-home 12 index))
                                 (if (eq op :svref) (indexed-miss c bad-list failure owner index) bad-list))
-             (store-home dst 3)))
-          ((:store :svstore :char-store :schar-store)
-           (destructuring-bind (dst owner index value &optional failure) operands
-             (ppc-vector-call c op (list owner index value) homes
-                              (indexed-miss c bad-list failure owner index value) transfer)
-             (store-home dst 3)))
-          (:vector-call
-           (destructuring-bind (dst mode &rest inputs) operands
-             (ppc-vector-call c (if (consp mode) (car mode) mode) inputs homes
-                              (if (and (consp mode) (not (body-code-runtime-ok c)))
-                                  (unary-failure-label c 3 (cdr mode) bad-list)
-                                  bad-list)
-                              transfer)
-             (store-home dst 3)))
-          (:structure
-           (destructuring-bind (dst descriptor &rest inputs) operands
-             (ppc-structure c descriptor inputs homes bad-list transfer)
-             (store-home dst 3)))
-          ((:format :key-call :process-env :install-code :symbol-cell)
-           (destructuring-bind (dst plan &rest inputs) operands
-             (risc-buffer-call c (ecase op (:format +exec-format+) (:key-call +exec-key+)
-                                  (:process-env +exec-process-env+)
-                                  (:install-code +exec-install-code+)
-                                  (:symbol-cell +exec-symbol-cell+))
-                              plan inputs homes transfer)
              (store-home dst 3)))
           (t (unless (risc-operation c body id op operands)
                (error "The ppc64le T1 emitter does not support ~S yet" op))))

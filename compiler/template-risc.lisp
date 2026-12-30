@@ -97,9 +97,14 @@
 ;;;                              home TARGET, resolving a symbol out of line
 ;;;   COMBINE-VALUES (groups slot transfer frame &optional site invoke)
 ;;;                              call with the values of GROUPS as arguments
+;;;   VECTOR-CALL (mode inputs homes failure transfer)  a vector step
+;;;   STRUCTURE (descriptor inputs homes failure transfer)
+;;;   LISTED-SITES               true when a list of sampled sites also
+;;;                              samples their layouts and callables
 (defstruct risc-port
   obj idx arg aux tmp exec callable fp sp args link
   load-tagged root-load ld-w profile heat decision results epilogue invoke combine-values
+  vector-call structure listed-sites
   ld st load-constant call-helper sp-adjust home store-indexed lsl-reg and-not low-half
   double-address store-double st-pair zero entry
   cmp-mem cmp-mem-imm branch-nonzero-mem add-if-fixnum add-tag remove-tag add-w-imm
@@ -172,6 +177,10 @@
   (funcall (risc-port-invoke *risc*) c body target cleanup site))
 (defun r-combine-values (c groups slot transfer frame &optional site invoke)
   (funcall (risc-port-combine-values *risc*) c groups slot transfer frame site invoke))
+(defun r-vector-call (c mode inputs homes failure transfer)
+  (funcall (risc-port-vector-call *risc*) c mode inputs homes failure transfer))
+(defun r-structure (c descriptor inputs homes failure transfer)
+  (funcall (risc-port-structure *risc*) c descriptor inputs homes failure transfer))
 (defun r-load-nil (c reg) (funcall (risc-port-load-nil *risc*) c reg))
 (defun r-compare-nil (c reg) (funcall (risc-port-compare-nil *risc*) c reg))
 
@@ -1026,6 +1035,13 @@ rotated run of ones; all-zero and all-one words are not encodable."
                    :load-home (lambda (reg home) (r-home c t reg home homes))
                    :store-home (lambda (home reg) (r-home c nil reg home homes))))
 
+(defun risc-listed-site-p (id)
+  ;; The port samples layouts and callables at the listed site ID.
+  (and (risc-port-listed-sites *risc*) (consp *profile-t1*) (member id *profile-t1*)))
+
+(defun risc-sampled-site-p (id)
+  (or (eq t *profile-t1*) (risc-listed-site-p id)))
+
 (defun risc-body-control (c body action &optional key landing (index 0) (literal 0))
   ;; Landing numbers never escape their owning body. The key is the
   ;; fifth C argument.
@@ -1349,5 +1365,75 @@ Return NIL for an operation the port emits itself."
           (:combine-values
            (destructuring-bind (groups slot) operands
              (r-combine-values c groups slot transfer frame (and (eq t *profile-t1*) id))))
+          (:u16le
+           (destructuring-bind (dst array index) operands
+             (let ((miss (gensym)) (done (gensym)))
+               (load-home obj array)
+               (risc-check-tag c +heap-tag+ miss)
+               (r-layout c obj +heap-tag+)
+               (r-cmp-w-imm c idx +octet-vector-layout+)
+               (r-branch c :ne miss)
+               ;; Reject negative indices before advancing to the second
+               ;; byte. Neither byte may come from allocation padding.
+               (risc-check-array-index c (lambda () (load-home idx index)) miss)
+               (r-add-imm c idx idx 2)
+               (r-ld c tmp obj (- 8 +heap-tag+))
+               (r-cmp c idx tmp)
+               (r-branch c :hs miss)
+               (r-lsr c idx idx 1)
+               (r-add-imm c tmp obj (- 15 +heap-tag+))
+               (r-load-indexed c 1 arg tmp idx)
+               (r-lsl c obj arg 1)
+               (r-branch c :al done)
+               (mark-label c miss)
+               (r-load-nil c obj)
+               (mark-label c done)
+               (store-home dst obj))))
+          (:aref
+           (destructuring-bind (dst array index &optional slot) operands
+             (load-home obj array)
+             (when (risc-sampled-site-p id) (r-profile c +profile-layout+ id))
+             (risc-vector-access c :aref (lambda () (load-home idx index))
+                                 (indexed-miss c bad-list slot array index)
+                                 :strings t :transfer transfer)
+             (store-home dst obj)))
+          ((:char :schar)
+           ;; A linked failure slot reports the owner and index.
+           (destructuring-bind (dst owner index &optional slot) operands
+             (let ((miss (indexed-miss c bad-list slot owner index)))
+               (load-home obj owner)
+               (when (eq op :schar) (risc-check-simple-string c miss))
+               (risc-string-ref c (lambda () (load-home idx index)) miss)
+               (store-home dst obj))))
+          ((:store :svstore :char-store :schar-store)
+           (destructuring-bind (dst owner index value &optional slot) operands
+             (when (and (eq op :store) (risc-listed-site-p id))
+               (load-home obj owner)
+               (r-profile c +profile-layout+ id))
+             (r-vector-call c op (list owner index value) homes
+                            (indexed-miss c bad-list slot owner index value) transfer)
+             (store-home dst obj)))
+          (:vector-call
+           (destructuring-bind (dst mode &rest inputs) operands
+             ;; Dense T1 reports through its runtime stub. Assigned frames
+             ;; pass the offending OBJ to the linked sequence error handler.
+             (r-vector-call c (if (consp mode) (car mode) mode) inputs homes
+                            (if (and (consp mode) (not (body-code-runtime-ok c)))
+                                (unary-failure-label c obj (cdr mode) bad-list)
+                                bad-list)
+                            transfer)
+             (store-home dst obj)))
+          (:structure
+           (destructuring-bind (dst descriptor &rest inputs) operands
+             (r-structure c descriptor inputs homes bad-list transfer)
+             (store-home dst obj)))
+          ((:format :key-call :process-env :install-code :symbol-cell)
+           (destructuring-bind (dst plan &rest inputs) operands
+             (risc-buffer-call c (ecase op (:format +exec-format+) (:key-call +exec-key+)
+                                   (:process-env +exec-process-env+)
+                                   (:install-code +exec-install-code+)
+                                   (:symbol-cell +exec-symbol-cell+))
+                               plan inputs homes transfer)
+             (store-home dst obj)))
           (t (return-from risc-operation nil)))
         t))))

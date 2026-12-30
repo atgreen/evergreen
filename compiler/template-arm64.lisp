@@ -512,7 +512,8 @@
        :load-tagged #'a64-load-tagged :root-load #'a64-root-load :ld-w #'a64-ldr-w
        :profile #'a64-profile :heat 17 :decision #'a64-decision
        :results (list +arm64-results-0+ +arm64-results-1+ +arm64-results-2+)
-       :epilogue #'a64-epilogue :invoke #'a64-invoke :combine-values 'a64-combine-values))
+       :epilogue #'a64-epilogue :invoke #'a64-invoke :combine-values 'a64-combine-values
+       :vector-call 'a64-vector-call :structure 'a64-structure :listed-sites t))
 
 (defun a64-checked-product (c rhs overflow)
   ;; Exactly one operand carries the fixnum tag factor. The full
@@ -1761,30 +1762,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (risc-integer-helper c 8 transfer)
                (mark-label c done)
                (store-home dst 0))))
-          (:u16le
-           (destructuring-bind (dst array index) operands
-             (let ((miss (gensym)) (done (gensym)))
-               (load-home 0 array)
-               (risc-check-tag c +heap-tag+ miss)
-               (a64-layout c 0 +heap-tag+)
-               (a64-cmp-w-imm c 9 +octet-vector-layout+)
-               (a64-branch c :ne miss)
-               ;; Reject negative indices before advancing to the second
-               ;; byte. Neither byte may come from allocation padding.
-               (risc-check-array-index c (lambda () (load-home 9 index)) miss)
-               (a64-add-imm c 9 9 2)
-               (a64-ldr c 16 0 (- 8 +heap-tag+))
-               (a64-cmp c 9 16)
-               (a64-branch c :hs miss)
-               (a64-lsr c 9 9 1)
-               (a64-add-imm c 16 0 (- 15 +heap-tag+))
-               (a64-load-indexed c 1 1 16 9)
-               (a64-lsl c 0 1 1)
-               (a64-branch c :al done)
-               (mark-label c miss)
-               (a64-load-nil c 0)
-               (mark-label c done)
-               (store-home dst 0))))
           ((:call :save-call :forward-call :invoke :save-invoke)
            (destructuring-bind (dst slot &rest inputs) operands
              (when (member op '(:save-call :save-invoke))
@@ -1825,58 +1802,11 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                  ((:call :invoke)
                   (unless (and shuffle (funcall shuffle :result id c #'load-home #'store-home))
                     (store-home dst +arm64-results-0+)))))))
-          (:aref
-           (destructuring-bind (dst array index &optional slot) operands
-             (load-home 0 array)
-             (when (or (eq t *profile-t1*)
-                       (and (consp *profile-t1*) (member id *profile-t1*)))
-               (a64-profile c +profile-layout+ id))
-             (risc-vector-access c :aref (lambda () (load-home 9 index))
-                                (indexed-miss c bad-list slot array index) :strings t
-                                :transfer transfer)
-             (store-home dst 0)))
-          ((:char :schar)
-           (destructuring-bind (dst owner index &optional slot) operands
-             (let ((miss (indexed-miss c bad-list slot owner index)))
-               (load-home 0 owner)
-               (when (eq op :schar) (risc-check-simple-string c miss))
-               (risc-string-ref c (lambda () (load-home 9 index)) miss))
-             (store-home dst 0)))
           ((:array-size :svref)
            (destructuring-bind (dst owner &optional index slot) operands
              (load-home 0 owner)
              (risc-vector-access c op (lambda () (load-home 9 index)) bad-list
                                 :svref-slot (and (eq op :svref) slot))
-             (store-home dst 0)))
-          ((:store :svstore :char-store :schar-store)
-           (destructuring-bind (dst owner index value &optional slot) operands
-             (when (and (eq op :store) (consp *profile-t1*) (member id *profile-t1*))
-               (load-home 0 owner)
-               (a64-profile c +profile-layout+ id))
-             (a64-vector-call c op (list owner index value) homes
-                              (indexed-miss c bad-list slot owner index value) transfer)
-             (store-home dst 0)))
-          (:vector-call
-           (destructuring-bind (dst mode &rest inputs) operands
-             ;; Dense T1 reports through its runtime stub. Assigned frames
-             ;; pass the offending X0 to the linked sequence error handler.
-             (a64-vector-call c (if (consp mode) (car mode) mode) inputs homes
-                              (if (and (consp mode) (not (body-code-runtime-ok c)))
-                                  (unary-failure-label c 0 (cdr mode) bad-list)
-                                  bad-list)
-                              transfer)
-             (store-home dst 0)))
-          (:structure
-           (destructuring-bind (dst descriptor &rest inputs) operands
-             (a64-structure c descriptor inputs homes bad-list transfer)
-             (store-home dst 0)))
-          ((:format :key-call :process-env :install-code :symbol-cell)
-           (destructuring-bind (dst plan &rest inputs) operands
-             (risc-buffer-call c (ecase op (:format +exec-format+) (:key-call +exec-key+)
-                                  (:process-env +exec-process-env+)
-                                  (:install-code +exec-install-code+)
-                                  (:symbol-cell +exec-symbol-cell+))
-                              plan inputs homes transfer)
              (store-home dst 0)))
           (t (unless (risc-operation c body id op operands)
                (error "The AArch64 T1 emitter does not support ~S yet" op))))
