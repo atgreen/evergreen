@@ -1,0 +1,112 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package :evergreen.clojure)
+
+;; Branches consume five low bits at a time. A bucket holds all entries
+;; with one complete hash. Sets use the same tree with key = value.
+(defstruct (bucket (:constructor bucket (hash entries))) hash entries)
+(defstruct (pmap (:constructor pmap (size root set-p))) size root set-p)
+
+(defun each-entry (map fn)
+  (labels ((walk (node)
+             (cond ((bucket-p node)
+                    (dolist (entry (bucket-entries node)) (funcall fn (car entry) (cdr entry))))
+                   (node (loop for child across node when child do (walk child))))))
+    (walk (pmap-root map))))
+
+(defun value-hash (x)
+  (flet ((mix (h n) (logand #x3fffffff (+ (* 31 h) n))))
+    (cond ((pvec-p x)
+           (let ((h 1))
+             (dotimes (i (pvec-size x) h)
+               (setf h (mix h (value-hash (vec-nth x i)))))))
+          ((pmap-p x)
+           ;; Equality ignores iteration order. Combine entries by addition.
+           (let ((h (if (pmap-set-p x) 7 11)))
+             (each-entry x (lambda (k v)
+                             (setf h (logand #x3fffffff
+                                             (+ h (mix (value-hash k) (value-hash v)))))))
+             h))
+          ((stringp x)
+           (let ((h 0))
+             (loop for c across x do (setf h (mix h (char-code c))))
+             h))
+          ((symbolp x) (value-hash (symbol-name x)))
+          (t (logand #x3fffffff (sxhash x))))))
+
+(defun entry-at (map key hash)
+  (loop with node = (pmap-root map) for shift from 0 by 5 do
+    (cond ((null node) (return nil))
+          ((bucket-p node)
+           (return (and (= hash (bucket-hash node))
+                        (assoc key (bucket-entries node) :test #'value-equal))))
+          (t (setf node (svref node (slot-index hash shift)))))))
+
+(defun value-equal (x y)
+  (cond ((eq x y) t)
+        ((pvec-p x)
+         (and (pvec-p y) (= (pvec-size x) (pvec-size y))
+              (loop for i below (pvec-size x)
+                    always (value-equal (vec-nth x i) (vec-nth y i)))))
+        ((pmap-p x)
+         (and (pmap-p y) (eq (pmap-set-p x) (pmap-set-p y)) (= (pmap-size x) (pmap-size y))
+              (progn
+                (each-entry x (lambda (k v)
+                                (let ((entry (entry-at y k (value-hash k))))
+                                  (unless (and entry (value-equal v (cdr entry)))
+                                    (return-from value-equal nil)))))
+                t)))
+        (t (equal x y))))
+
+(defun map-put (map key value &optional reject-duplicate)
+  (let ((hash (value-hash key)) (added t))
+    (labels ((insert-node (node shift)
+               (cond
+                 ((null node) (bucket hash (list (cons key value))))
+                 ((and (bucket-p node) (= (bucket-hash node) hash))
+                  (let* ((entries (bucket-entries node))
+                         (old (assoc key entries :test #'value-equal)))
+                    (when old
+                      (when reject-duplicate (error "duplicate literal key"))
+                      (setf added nil))
+                    (bucket hash (cons (cons key value) (if old (remove old entries) entries)))))
+                 (t
+                  (let ((copy (if (simple-vector-p node) (copy-seq node)
+                                  (make-array 32 :initial-element nil)))
+                        (index (slot-index hash shift)))
+                    (when (bucket-p node)
+                      (setf (svref copy (slot-index (bucket-hash node) shift)) node))
+                    (setf (svref copy index) (insert-node (svref copy index) (+ 5 shift)))
+                    copy)))))
+      (let ((root (insert-node (pmap-root map) 0)))
+        (pmap (+ (pmap-size map) (if added 1 0)) root (pmap-set-p map))))))
+
+(defun map-literal (&rest items)
+  (let ((map (pmap 0 nil nil)))
+    (loop for (key value) on items by #'cddr do (setf map (map-put map key value t)))
+    map))
+
+(defun set-literal (&rest items)
+  (let ((set (pmap 0 nil t)))
+    (dolist (item items set) (setf set (map-put set item item t)))))
+
+(defun lookup (collection key &optional default)
+  (cond ((pmap-p collection)
+         (let ((entry (entry-at collection key (value-hash key))))
+           (if entry (cdr entry) default)))
+        ((and (pvec-p collection) (integerp key) (<= 0 key) (< key (pvec-size collection)))
+         (vec-nth collection key))
+        (t default)))
+
+(defun put (collection key value)
+  (cond ((pvec-p collection) (vec-assoc collection key value))
+        ((null collection) (map-put (pmap 0 nil nil) key value))
+        ((and (pmap-p collection) (not (pmap-set-p collection))) (map-put collection key value))
+        (t (error "assoc expects a map or vector"))))
+
+(defun conj-one (collection x)
+  (cond ((pvec-p collection) (vec-assoc collection (pvec-size collection) x))
+        ((and (pmap-p collection) (pmap-set-p collection)) (map-put collection x x))
+        ((and (pmap-p collection) (pvec-p x) (= 2 (pvec-size x)))
+         (map-put collection (vec-nth x 0) (vec-nth x 1)))
+        (t (error "invalid conj operands"))))

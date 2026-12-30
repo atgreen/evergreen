@@ -7,6 +7,7 @@
 
 (defstruct source stream name (line 1) (column 1))
 (defstruct (form (:constructor form (value location))) value location)
+(defstruct (map-form (:constructor map-form (items set-p))) items set-p)
 (defstruct (vector-form (:constructor vector-form (items))) items)
 
 (defun location (in)
@@ -70,6 +71,11 @@
                 (#\( (or (items #\) where) :empty))
                 (#\[ (vector-form (items #\] where)))
                 (#\" (read-text in where))
-                ((#\) #\] #\} #\{) (error "~A: unexpected ~C" where ch))
+                (#\{ (let ((entries (items #\} where)))
+                       (when (oddp (length entries)) (error "~A: missing map value" where))
+                       (map-form entries nil)))
+                (#\# (unless (eql (take in) #\{) (error "~A: expected a set" where))
+                     (map-form (items #\} where) t))
+                ((#\) #\] #\}) (error "~A: unexpected ~C" where ch))
                 (otherwise (read-token in ch)))
               where)))))

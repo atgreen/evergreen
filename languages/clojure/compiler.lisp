@@ -99,6 +99,10 @@
   (let ((value (form-value node)))
     (cond ((name-p value)
            (or (lexical-home value) (result :car (literal (var-cell node)))))
+          ((map-form-p value)
+           (apply #'result :invoke
+                  (literal (if (map-form-set-p value) #'set-literal #'map-literal))
+                  (mapcar #'expression (map-form-items value))))
           ((vector-form-p value)
            (apply #'result :invoke (literal #'make-vec)
                   (mapcar #'expression (vector-form-items value))))
