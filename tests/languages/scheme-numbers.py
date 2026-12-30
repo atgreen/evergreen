@@ -63,3 +63,30 @@ for tier in ("t1", "t2", "auto"):
                        capture_output=True, timeout=45)
     assert (p.returncode, p.stdout, p.stderr) == (0, expected, ""), p
     print(f"{tier}: integer operations, rationalize, complex and nonfinite numbers passed")
+
+specials = """
+(import (scheme base) (scheme write) (scheme inexact) (scheme complex))
+(define (show x) (write x) (newline))
+(show (list (/ 1.0 0.0) (/ 1 -0.0) (/ -0.0) (/ 0.0 0.0)
+            (- +inf.0 +inf.0) (+ -inf.0 +inf.0) (* 0.0 -inf.0)))
+(show (list (guard (e (else (error-object? e))) (/ 1.0 0))
+            (guard (e (else (error-object? e))) (/ 0))
+            (guard (e (else (error-object? e))) (/ 1 2 0))))
+(show (list (sqrt +inf.0) (sqrt -inf.0) (sqrt +nan.0)
+            (floor -inf.0) (round +nan.0) (truncate +inf.0) (ceiling +nan.0)))
+(show (list (max 1 +nan.0) (min +nan.0 1) (exp -inf.0) (exp +inf.0)
+            (exp +nan.0) (log +inf.0) (log 0.0) (log -0.0)))
+(show (list (sin +inf.0) (cos -inf.0) (tan +nan.0) (atan +nan.0)
+            (atan +inf.0 -inf.0) (asin +inf.0) (acos -inf.0)))
+"""
+expected = """(+inf.0 -inf.0 -inf.0 +nan.0 +nan.0 +nan.0 +nan.0)
+(#t #t #t)
+(+inf.0 0.0+inf.0i +nan.0 -inf.0 +nan.0 +inf.0 +nan.0)
+(+nan.0 +nan.0 0.0 +inf.0 +nan.0 +inf.0 -inf.0 -inf.0+3.141592653589793i)
+(+nan.0 +nan.0 +nan.0 +nan.0 2.356194490192345 1.5707963267948966-inf.0i 3.141592653589793-inf.0i)
+"""
+for tier in ("t1", "t2", "auto"):
+    p = subprocess.run([binary, "--tier", tier, "-"], text=True, input=specials,
+                       capture_output=True, timeout=45)
+    assert (p.returncode, p.stdout, p.stderr) == (0, expected, ""), p
+    print(f"{tier}: inexact exceptions and exact division-by-zero errors passed")

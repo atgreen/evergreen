@@ -120,18 +120,11 @@
       (complex-procedures #'bind)
       (bind "abs" #'abs)
       (bind "square" (lambda (x) (* x x)))
-      (bind "log" #'log)
-      (bind "exp" #'exp)
       (bind "number->string" #'number-text)
       (bind "string->number" (lambda (text &optional (base 10))
                                (or (read-number text (scheme-radix base)) +false+)))
       (environment-procedures #'bind)
-      (bind "sin" #'sin)
-      (bind "cos" #'cos)
-      (bind "tan" #'tan)
-      (bind "asin" #'asin)
-      (bind "atan" #'atan)
-      (bind "acos" #'acos)
+      (inexact-procedures #'bind)
       (sequence-procedures #'bind)
       (bind "procedure?" (lambda (x) (boolean-value (functionp x))))
       (bind "not" (lambda (x) (boolean-value (eq x +false+))))
@@ -150,7 +143,7 @@
       (bind "+" #'+)
       (bind "-" #'-)
       (bind "*" #'*)
-      (bind "/" #'/)
+      (bind "/" #'scheme-divide)
       (bind "expt" #'expt)
       (bind "exact-integer-sqrt" (lambda (n)
                                    (let ((s (isqrt n))) (scheme-values s (- n (* s s))))))
@@ -287,6 +280,9 @@
   ;; Hand the freshly restored image back to the runtime once so that
   ;; it can start listening for hot functions before user code runs.
   (when (eql step 1) (return-from start 1))
+  ;; Scheme inexact arithmetic propagates infinities and NaNs. Change
+  ;; only the Scheme application's thread, after restoring the image.
+  (egcl-ext:set-float-traps nil)
   (let* ((evergreen.core:*tier* :auto)
          (egcl.xc::*sample-helper-operands* (eql step 2))
          (raw (egcl-ext:raw-command-line-arguments))

@@ -29,6 +29,13 @@
 (defun with-exactness (n approximate)
   (if approximate (float n 1d0) n))
 
+(defun scheme-divide (first &rest others)
+  ;; Mixed division would otherwise coerce an exact zero to a float
+  ;; and silently produce infinity.
+  (when (if others (member 0 others) (eql first 0))
+    (error "division by exact zero"))
+  (apply #'/ first others))
+
 (defun division-procedure (divide result)
   (lambda (x y)
     ;; Divide the integers before converting either answer to a float.
@@ -84,17 +91,23 @@
            (lambda (x) (with-exactness (funcall fn (rational x)) (floatp x))))
          (extreme (fn)
            (lambda (first &rest more)
-             (with-exactness (apply fn first more) (or (floatp first) (some #'floatp more))))))
+             (or (find-if (lambda (n) (eq (float-special n) :nan)) (cons first more))
+                 (with-exactness (apply fn first more) (or (floatp first) (some #'floatp more))))))
+         (rounding (exact approximate)
+           (lambda (x)
+             (cond ((float-special x) x)
+                   ((floatp x) (funcall approximate x))
+                   (t (funcall exact x))))))
     (funcall bind "gcd" (combine #'gcd))
     (funcall bind "lcm" (combine #'lcm))
     (funcall bind "numerator" (part #'numerator))
     (funcall bind "denominator" (part #'denominator))
     (funcall bind "max" (extreme #'max))
-    (funcall bind "min" (extreme #'min)))
-  (funcall bind "floor" (lambda (x) (if (floatp x) (ffloor x) (floor x))))
-  (funcall bind "ceiling" (lambda (x) (if (floatp x) (fceiling x) (ceiling x))))
-  (funcall bind "truncate" (lambda (x) (if (floatp x) (ftruncate x) (truncate x))))
-  (funcall bind "round" (lambda (x) (if (floatp x) (fround x) (round x))))
+    (funcall bind "min" (extreme #'min))
+    (funcall bind "floor" (rounding #'floor #'ffloor))
+    (funcall bind "ceiling" (rounding #'ceiling #'fceiling))
+    (funcall bind "truncate" (rounding #'truncate #'ftruncate))
+    (funcall bind "round" (rounding #'round #'fround)))
   (funcall bind "rationalize" #'scheme-rationalize))
 
 (defun contains-special (x kind)
@@ -118,9 +131,58 @@
 (defun scheme-square-root (x)
   ;; R7RS requires the nonnegative imaginary root on the negative
   ;; real axis, including when the imaginary input is negative zero.
-  (let ((root (sqrt (as-inexact x))))
-    (if (and (complexp root) (zerop (realpart root)) (minusp (imagpart root)))
-        (conjugate root) root)))
+  (case (float-special x)
+    (:nan x)
+    (:infinity (if (minusp x) (complex 0d0 (- x)) x))
+    (t (let ((root (sqrt (as-inexact x))))
+         (if (and (complexp root) (zerop (realpart root)) (minusp (imagpart root)))
+             (conjugate root) root)))))
+
+(defun scheme-log (x &optional (base nil supplied))
+  (cond (supplied (/ (scheme-log x) (scheme-log base)))
+        ((eq (float-special x) :nan) x)
+        ((and (floatp x) (or (zerop x) (float-special x)))
+         (let ((magnitude (if (zerop x) (egcl-prim:words-double 0 #xfff00000) (abs x))))
+           (if (minusp (float-sign x)) (complex magnitude pi) magnitude)))
+        (t (log x))))
+
+(defun scheme-atan (y &optional (x nil supplied))
+  (cond ((eq (float-special y) :nan) y)
+        ((not supplied) (atan y))
+        ((eq (float-special x) :nan) x)
+        ((and (float-special y) (float-special x)) (atan (float-sign y) (float-sign x)))
+        (t (atan y x))))
+
+(defun inexact-procedures (bind)
+  ;; The shared finite kernels decompose their arguments into mantissa
+  ;; and exponent. Handle the IEEE special cases before that step.
+  (funcall bind "sqrt" #'scheme-square-root)
+  (funcall bind "log" #'scheme-log)
+  (funcall bind "atan" #'scheme-atan)
+  (funcall bind "exp"
+           (lambda (x)
+             (case (float-special x)
+               (:nan x)
+               (:infinity (if (minusp x) 0d0 x))
+               (t (exp x)))))
+  (flet ((trig (fn)
+           (lambda (x)
+             (if (float-special x) (egcl-prim:words-double 0 #x7ff80000) (funcall fn x)))))
+    (funcall bind "sin" (trig #'sin))
+    (funcall bind "cos" (trig #'cos))
+    (funcall bind "tan" (trig #'tan)))
+  (funcall bind "asin"
+           (lambda (x)
+             (case (float-special x)
+               (:nan x)
+               (:infinity (complex (float-sign x (/ pi 2)) (- x)))
+               (t (asin x)))))
+  (funcall bind "acos"
+           (lambda (x)
+             (case (float-special x)
+               (:nan x)
+               (:infinity (complex (if (minusp x) pi 0d0) x))
+               (t (acos x))))))
 
 (defun complex-procedures (bind)
   (funcall bind "complex?" (lambda (x) (boolean-value (numberp x))))
@@ -138,7 +200,6 @@
                                                               (contains-special x :nan))))))
   (funcall bind "infinite?" (lambda (x) (boolean-value (contains-special x :infinity))))
   (funcall bind "nan?" (lambda (x) (boolean-value (contains-special x :nan))))
-  (funcall bind "sqrt" #'scheme-square-root)
   (flet ((compare (fn)
            (lambda (x y &rest more)
              (boolean-value

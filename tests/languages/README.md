@@ -166,6 +166,13 @@ results, rounding ties to even, numerators, denominators, `gcd`, `lcm`
 and `rationalize`. The latter finds the simplest fraction within the
 requested tolerance using continued fractions.
 
+The Scheme application starts with floating-point traps disabled.
+Dividing by an inexact zero can produce a signed infinity or NaN.
+An exact zero divisor still raises a Scheme error even with an inexact
+numerator. The same tests exercise signed zero in `log`, infinite
+arguments to `sqrt` and NaN propagation. EGCL retains its own
+[floating-point settings](../../docs/developer/conditions.md#floating-point-traps-on-linux-x86-64-and-aarch64).
+
 ## Scheme imports and evaluation
 
 A file starting with `import` or `define-library` gets only the requested bindings.
