@@ -37,11 +37,10 @@
          (plans (read-structure-plans world (append (directory "../../compiler/*.lisp")
                                                     (directory "../../compiler/bootstrap/*.lisp")))))
     (flet ((lookup (name) (gethash (target-symbol world nil name) plans)))
-      (let ((state (lookup "FRAME-STATE")))
-        (assert (every (lambda (slot) (getf slot :read-only)) (getf state :slots)))
-        (assert (equal (mapcar #'symbol-name
-                               (getf (first (getf state :constructors)) :lambda-list))
-                       '("KEY" "EFFECT" "HOMES" "DEPTH"))))
+      ;; A BOA constructor keeps its positional lambda list.
+      (assert (equal (mapcar #'symbol-name
+                             (getf (first (getf (lookup "ARC") :constructors)) :lambda-list))
+                     '("FROM" "TO" "KIND")))
       (assert (eq (first (getf (first (getf (lookup "CORE-FUNCTION") :constructors))
                                :lambda-list)) '&key))
       (assert (equal (getf (first (getf (lookup "BODY-CODE") :slots)) :type)
