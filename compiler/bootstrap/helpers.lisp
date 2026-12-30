@@ -1223,6 +1223,7 @@
         (extension 'egcl-ffi:embedded-foreign-libraries #'egcl-ffi:embedded-foreign-libraries)
         (extension 'egcl-ffi:embedded-foreign-library-p #'egcl-ffi:embedded-foreign-library-p)
         (extension 'egcl-ffi::load-embedded-library #'egcl-ffi::load-embedded-library)
+        (extension 'egcl-ext::%raw-environment #'egcl-ext::%raw-environment)
         (extension 'egcl-ext:getenv #'egcl-ext:getenv)
         (extension 'egcl-ext:setenv #'egcl-ext:setenv)
         (extension 'egcl-ext:unsetenv #'egcl-ext:unsetenv))

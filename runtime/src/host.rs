@@ -406,6 +406,9 @@ pub mod env {
         let text = super::query(super::ENVIRONMENT, "").unwrap_or_default();
         Mutex::new(super::items(&text).filter_map(|s| s.split_once('=')).map(|(k, v)| (k.into(), v.into())).collect())
     });
+    pub fn vars_os() -> impl Iterator<Item = (OsString, OsString)> {
+        VARIABLES.lock().unwrap().clone().into_iter().map(|(k, v)| (k.into(), v.into()))
+    }
     pub fn var(key: impl AsRef<OsStr>) -> ::std::result::Result<String, VarError> {
         let key = key.as_ref().to_str().ok_or(VarError::NotPresent)?;
         VARIABLES.lock().unwrap().get(key).cloned().ok_or(VarError::NotPresent)

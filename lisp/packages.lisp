@@ -362,6 +362,7 @@
   (%check-cv cv)
   (%thread-op :notify cv nil))
 
+(defun %%raw-environment () (%env-read))
 (defun %getenv (name) (%env-read name))
 
 (defun %setenv (name value &optional (overwrite t))

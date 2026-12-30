@@ -17,15 +17,14 @@
   (switch-winds nil +unspecified+))
 
 (defun initial-environment ()
-  ;; The Linux process file contains NUL-separated name=value strings.
-  ;; Split only on the first equals sign. Values may contain newlines.
-  (with-open-file (in "/proc/self/environ")
-    (loop for entry = (with-output-to-string (out)
-                        (loop for ch = (read-char in nil)
-                              while (and ch (plusp (char-code ch))) do (write-char ch out)))
-          for split = (position #\= entry)
-          while (plusp (length entry))
-          when split collect (cons (subseq entry 0 split) (subseq entry (1+ split))))))
+  ;; Use the host environment in Node and the browser worker too. Values
+  ;; can contain line breaks or additional equals signs.
+  (loop with raw = (egcl-ext::%raw-environment)
+        for start = 0 then (1+ end)
+        for end = (position (code-char 0) raw :start start)
+        for split = (and end (position #\= raw :start start :end end))
+        while end
+        when split collect (cons (subseq raw start split) (subseq raw (1+ split) end))))
 
 (defun scheme-delete-file (name)
   (handler-case (progn (delete-file (require-string name)) +unspecified+)

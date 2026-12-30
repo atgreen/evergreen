@@ -45,7 +45,7 @@ with TemporaryDirectory() as tmp:
                 (scheme repl) (tool calc))
         (define (answer) (call/cc (lambda (k) (k (+ 36 (total))))))
         (write (list (answer) (cdr (command-line)) (read-line)
-                     (get-environment-variable "RUN") (eval '(total) (interaction-environment))))
+                     (cdr (assoc "RUN" (get-environment-variables))) (eval '(total) (interaction-environment))))
         (exit 17)""")
     invoke(compiler, "--build", "sources/entry.scm", script, code=2)
     output = work / "my program"

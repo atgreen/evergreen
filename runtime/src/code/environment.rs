@@ -493,6 +493,18 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
     let literals = unsafe { &*exec.literals.cast::<Vec<PackedString>>() };
     if args.is_empty() {
         let value = match mode {
+            // With no key, return a snapshot using the same NUL-separated
+            // representation as argv. Neither keys nor values can contain NUL.
+            0 => {
+                let mut raw = String::new();
+                for (key, value) in std::env::vars_os() {
+                    raw.push_str(&key.to_string_lossy());
+                    raw.push('=');
+                    raw.push_str(&value.to_string_lossy());
+                    raw.push('\0');
+                }
+                heap.string(&raw)
+            }
             3 => Window::build_fingerprint(exec.compiler_id).and_then(|id| heap.string(&id)),
             4 => heap.string(env!("CARGO_PKG_VERSION")),
             15 => {
