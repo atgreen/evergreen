@@ -1386,7 +1386,9 @@ and TRUTH an operation that loads T into a home."
                                     (let ((true homes) (test (1+ homes)))
                                       (incf homes 2)
                                       (cons (funcall truth true)
-                                            (loop for (home . kind) in guards
+                                            ;; Set operations leave order unspecified. Emit
+                                            ;; checks in home order on every bootstrap host.
+                                            (loop for (home . kind) in (sort (copy-list guards) #'< :key #'car)
                                                   collect (ecase kind
                                                             (:shape (new :tag-test test home true :heap))
                                                             (:fixnum (new :fixnum-test test home true
