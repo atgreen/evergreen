@@ -200,8 +200,23 @@
      (type-fail "unsupported operand type(s) for ~A: '~A' and '~A'"
                 (if (string= op "**") "** or pow()" op) (type-name x) (type-name y)))))
 
-(defun add (x y) (binary-operation "+" x y))
-(defun subtract (x y) (binary-operation "-" x y))
+(defmacro define-integer-operator (name op test form)
+  ;; Integer operands skip the general dispatch, which looks up methods.
+  `(defun ,name (x y)
+     (if (and (integerp x) (integerp y) ,test) ,form (binary-operation ,op x y))))
+
+(define-integer-operator add "+" t (+ x y))
+(define-integer-operator subtract "-" t (- x y))
+(define-integer-operator multiply "*" t (* x y))
+(define-integer-operator modulo "%" (/= y 0) (mod x y))
+(define-integer-operator floor-divide "//" (/= y 0) (floor x y))
+(define-integer-operator divide "/" (and (/= y 0) (< (integer-length x) 1000) (< (integer-length y) 1000))
+  (true-divide x y))
+(define-integer-operator py-bit-and "&" t (logand x y))
+(define-integer-operator py-bit-or "|" t (logior x y))
+(define-integer-operator py-bit-xor "^" t (logxor x y))
+(define-integer-operator shift-left "<<" (and (>= y 0) (< y 100000)) (ash x y))
+(define-integer-operator shift-right ">>" (>= y 0) (ash x (- y)))
 
 (defun inplace-operation (op x y)
   ;; x += y tries __iadd__ first. A list extends in place.
