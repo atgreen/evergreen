@@ -30,6 +30,9 @@ Exception. It is built with AI assistance, and comes with no warranty.
 [Getting EGCL](#getting-egcl) · [Using EGCL](#using-egcl) ·
 [Manual](docs/user/manual.md) · [Changelog](CHANGELOG.md) · [Report a bug](https://github.com/atgreen/evergreen/issues)
 
+On `eg-lisp`, see [Three standalone Lisps](docs/user/lisps.md) to build
+and try Common Lisp, Scheme and native Clojure on Linux x86-64.
+
 The latest release is
 [EGCL 0.4.0](https://github.com/atgreen/evergreen/releases/tag/v0.4.0), and
 the `main` branch develops the next one. The previous implementation is on
