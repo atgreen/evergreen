@@ -4,6 +4,7 @@
 //! Process environment for the single-threaded bootstrap CLI.
 #[cfg(target_family = "wasm")]
 use crate::host as std;
+use crate::abi::{self, atomic_op};
 use super::{ConsSpace, Execution, PackedString, Window, allocation_result};
 #[cfg(unix)]
 use std::ffi::{CString, c_char};
@@ -294,7 +295,7 @@ pub(super) unsafe fn access(
     // Lisp. Test the bits before doing arithmetic, even for signalling NaNs.
     // Both signs of zero survive unchanged. All negative encodings
     // sort above positive infinity in an unsigned comparison.
-    if mode == 45 {
+    if mode == abi::ENV_TRY_FLOAT_SQRT {
         let &[x] = args else {
             return exec.nil;
         };
@@ -336,7 +337,7 @@ pub(super) unsafe fn access(
 // Keep the large frame for environment and I/O operations off the SQRT path.
 #[inline(never)]
 unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usize {
-    if mode == 34 {
+    if mode == abi::ENV_FLOAT_CONTROL {
         return match args {
             [] => (exec.fp_traps as usize) << 1,
             [2] => (exec.fp_fault as usize) << 1,
@@ -352,15 +353,15 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
             }
         };
     }
-    if mode == 35 {
+    if mode == abi::ENV_FOREIGN_OPERATION {
         return unsafe { super::ffi::operation(exec, args) };
     }
     // Memory barrier, kind 3 (EGCL-THREAD:BARRIER): [3 order], with ORDER
     // 0 compiler, 1 read, 2 write, 3 memory, 4 data dependency. The call is
     // a runtime operation, so the compiler keeps loads and stores on their
     // own side of it; only READ, WRITE and MEMORY need a hardware fence.
-    if mode == 43
-        && let [6, order] = *args
+    if mode == abi::ENV_ATOMIC_OPERATION
+        && let [atomic_op::FENCE, order] = *args
     {
         use std::sync::atomic::{Ordering, fence};
         match order {
@@ -374,7 +375,7 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
     }
     // Compare-and-swap: kind 0 car, 1 cdr, 2 vector element. Returns the
     // value observed, which equals EXPECTED exactly when the swap happened.
-    if mode == 43 {
+    if mode == abi::ENV_ATOMIC_OPERATION {
         let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
         // A lone thread publishes its inline cursor first. In parallel
         // mode every live cons lies in an earlier grant.
@@ -382,9 +383,9 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
             heap.advance(exec.cons_next);
         }
         let observed = match *args {
-            [0, cell, _, expected, new] => heap.compare_exchange_cons(cell, false, expected, new),
-            [2, cell, _, expected, new] => heap.compare_exchange_cons(cell, true, expected, new),
-            [4, object, index, expected, new] if index & 1 == 0 => {
+            [atomic_op::CAR, cell, _, expected, new] => heap.compare_exchange_cons(cell, false, expected, new),
+            [atomic_op::CDR, cell, _, expected, new] => heap.compare_exchange_cons(cell, true, expected, new),
+            [atomic_op::SLOT, object, index, expected, new] if index & 1 == 0 => {
                 heap.compare_exchange_field(object, index >> 1, expected, new)
             }
             _ => None,
@@ -394,10 +395,10 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
             exec.nil
         });
     }
-    if mode == 36 {
+    if mode == abi::ENV_SOCKET_OPERATION {
         return unsafe { super::sockets::operation(exec, args, None) };
     }
-    if mode == 41 {
+    if mode == abi::ENV_REQUEST_GC {
         if let &[full] = args
             && !exec.context.is_null()
         {
@@ -410,7 +411,7 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
         }
         return exec.nil;
     }
-    if mode == 42 {
+    if mode == abi::ENV_WEAK_REFERENCE {
         let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
         return match *args {
             [token, value] => {
@@ -425,7 +426,7 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
             _ => exec.nil,
         };
     }
-    if mode == 40 {
+    if mode == abi::ENV_CLOSURE_CAPTURE {
         let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
         // The captured cell can still lie in a lone thread's inline cons
         // buffer, which the heap cannot read until the cursor is published.
@@ -446,7 +447,7 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
     }
     // COPY-STRUCTURE of any structure instance, whatever session defined
     // its layout: a fresh instance with the same layout and words.
-    if mode == 44 {
+    if mode == abi::ENV_COPY_INSTANCE {
         let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
         if unsafe { super::team::parallel(exec) }.is_none() {
             heap.advance(exec.cons_next);
@@ -458,21 +459,21 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
         }
         return exec.nil;
     }
-    if mode == 39 {
+    if mode == abi::ENV_CRYPTO_BLOCK {
         let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
         return super::crypto::operation(exec, heap, args);
     }
-    if mode == 38 {
+    if mode == abi::ENV_INFLATE {
         let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
         return super::inflate::decode(exec, heap, args);
     }
-    if mode == 37 {
+    if mode == abi::ENV_CLOCK {
         return unsafe { super::clock::operation(exec, args) };
     }
-    if mode == 33 {
+    if mode == abi::ENV_THREAD {
         return unsafe { super::team::operation(exec, args) };
     }
-    if matches!(mode, 31 | 32) {
+    if matches!(mode, abi::ENV_STAGE_WORKER | abi::ENV_WORKER_RESULT) {
         return unsafe { super::threads::request(exec, mode, args) };
     }
     let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };

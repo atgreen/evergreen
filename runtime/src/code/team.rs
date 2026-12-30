@@ -18,6 +18,7 @@ use crate::host as std;
 #[cfg(target_family = "wasm")]
 use std::eprintln;
 use crate::heap::objects::LocalObjects;
+use crate::abi::{self, atomic_op, thread_op};
 use super::{
     ConsSpace, Execution, Packets, PollContext,
     control::{Chain, Local},
@@ -1283,7 +1284,7 @@ unsafe fn interrupt(exec: &mut Execution, id: usize, callable: usize) -> usize {
     let Some(team) = (unsafe { exec.team.cast::<Team>().as_ref() }) else {
         // A lone execution has only itself.
         return if id == exec.thread_id {
-            unsafe { super::threads::handshake(exec, &[60, callable]) }
+            unsafe { super::threads::handshake(exec, &[thread_op::HANDSHAKE, callable]) }
         } else {
             0
         };
@@ -1526,41 +1527,41 @@ pub(super) fn next_interrupt(exec: &Execution) -> Option<usize> {
 }
 
 pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
-    if matches!(args, [60, _]) {
+    if matches!(args, [thread_op::HANDSHAKE, _]) {
         return unsafe { super::threads::handshake(exec, args) };
     }
-    if let &[64, id, callable] = args {
+    if let &[thread_op::INTERRUPT, id, callable] = args {
         return unsafe { interrupt(exec, id, callable) };
     }
-    if let &[70, callable] = args {
+    if let &[thread_op::ARITY_SIGNALLER, callable] = args {
         return super::threads::set_arity_signaller(exec, callable);
     }
-    if let &[72, callable] = args {
+    if let &[thread_op::CALLBACK_DISPATCHER, callable] = args {
         return super::threads::set_callback_dispatcher(exec, callable);
     }
-    if args == [66] {
+    if args == [thread_op::RECORD_FRAMES] {
         return unsafe { record_suspended_frames(exec, None) };
     }
     // A nested Lisp entry already has a suspended segment. Polls
     // inside it defer further interrupts until this entry returns.
-    if let &[76, key] = args {
+    if let &[thread_op::NESTED, key] = args {
         return if key == exec.thread_id && !exec.boundary.is_null() {
             0
         } else {
             exec.nil
         };
     }
-    if let &[74, count] = args {
+    if let &[thread_op::BINDINGS, count] = args {
         return unsafe { record_suspended_frames(exec, Some(count >> 1)) };
     }
     let Some(team) = (unsafe { exec.team.cast::<Team>().as_ref() }) else {
         // An execution without a team, such as a synchronous worker,
         // has no other threads. Locking code asks; answer it.
-        if args == [48] {
+        if args == [thread_op::BUSY] {
             return exec.nil;
         }
         // A lone execution's mutex owner token.
-        if args == [54] {
+        if args == [thread_op::MUTEX_TOKEN] {
             return mutex_token(exec);
         }
         // A synchronous worker runs for its parked caller, as that thread:
@@ -1569,10 +1570,10 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         let ctx = unsafe { exec.context.cast::<PollContext>().as_mut() };
         if let Some(slot) = ctx.and_then(|ctx| Some(&mut ctx.external[ctx.thread_handle?])) {
             match *args {
-                [0] => return exec.thread_id,
-                [4, id] if id == exec.thread_id => return 0,
-                [8, _] => return exec.nil,
-                [46, id] | [46, id, _] if id == exec.thread_id => {
+                [thread_op::CURRENT] => return exec.thread_id,
+                [thread_op::STATUS, id] if id == exec.thread_id => return 0,
+                [thread_op::NEXT, _] => return exec.nil,
+                [thread_op::HANDLE, id] | [thread_op::HANDLE, id, _] if id == exec.thread_id => {
                     if *slot == exec.nil
                         && let Some(&handle) = args.get(2)
                     {
@@ -1586,26 +1587,26 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         exec.pending = 3;
         return exec.nil;
     };
-    if matches!(args, [88, _, _] | [88, _, _, _]) {
+    if matches!(args, [thread_op::RETENTION, _, _] | [thread_op::RETENTION, _, _, _]) {
         return diagnostics::retention(team, exec, args);
     }
-    if let &[84, histogram] = args {
+    if let &[thread_op::MEMORY, histogram] = args {
         return diagnostics::memory(team, exec, histogram != exec.nil);
     }
-    if args == [90] {
+    if args == [thread_op::CANCEL_DUMP] {
         diagnostics::cancel(team, exec.thread_id);
         return exec.nil;
     }
-    if matches!(args, [80] | [82] | [86, _, _]) {
+    if matches!(args, [thread_op::START_DUMP] | [thread_op::READ_DUMP] | [thread_op::READ_JSON, _, _]) {
         return diagnostics::operation(team, exec, args);
     }
     // A mutex owner token: this execution's ID, a fixnum unique among
     // running threads and fibers. Lisp mutexes compare-and-swap it into
     // their lock word, so it must not take the state mutex.
-    if args == [54] {
+    if args == [thread_op::MUTEX_TOKEN] {
         return mutex_token(exec);
     }
-    if args == [12] {
+    if args == [thread_op::YIELD] {
         if team.busy() {
             exec.yield_now = true;
             super::request_poll(exec);
@@ -1614,16 +1615,16 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         }
         return exec.nil;
     }
-    if args == [14] {
+    if args == [thread_op::MICROS] {
         return (micros() as usize) << 1;
     }
     // Waiters read the event count before every attempt.
-    if args == [52] {
+    if args == [thread_op::EVENTS] {
         return ((EVENTS.load(Ordering::Acquire) & ((1 << 60) - 1)) as usize) << 1;
     }
     // Synchronized tables and the package lock ask this on every access.
     // Answer from the atomic worker count without the state mutex.
-    if args == [48] {
+    if args == [thread_op::BUSY] {
         return if team.busy() { 0 } else { exec.nil };
     }
     let mut state = team.state.lock().unwrap();
@@ -1632,10 +1633,10 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         ..Record::default()
     });
     match args {
-        [0] => state.threads[&exec.thread_id]
+        [thread_op::CURRENT] => state.threads[&exec.thread_id]
             .carrier
             .unwrap_or(exec.thread_id),
-        [28] => {
+        [thread_op::CURRENT_FIBER] => {
             let record = &state.threads[&exec.thread_id];
             if record.carrier.is_some() {
                 record.name
@@ -1649,7 +1650,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         // A thread sleeping while others run parks there too, as HotSpot's
         // sleeping threads are blocked: safe for a collection and holding
         // no lock. SLEEP loops, since an interrupt can wake it early.
-        &[34, delay] if delay & 1 == 0 => {
+        &[thread_op::SLEEP, delay] if delay & 1 == 0 => {
             let busy = team.busy();
             let record = state.threads.get_mut(&exec.thread_id).unwrap();
             if record.carrier.is_some() {
@@ -1674,14 +1675,14 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             exec.poll = Some(super::poll);
             exec.nil
         }
-        &[36, id] => {
+        &[thread_op::CANCEL_FIBER, id] => {
             if let Some(record) = state.threads.get_mut(&id).filter(|r| r.carrier.is_some()) {
                 record.cancelled = true;
                 state.wake(id);
             }
             exec.nil
         }
-        &[38, id] => {
+        &[thread_op::SUSPENDED, id] => {
             // A sleep request precedes its poll. Expose :SUSPENDED
             // only once that poll has also published the saved frames.
             if state.threads.get(&id).is_some_and(|r| {
@@ -1694,7 +1695,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         }
         // A handle is an opaque GC object. Internal numeric IDs can be
         // reused after a restore; equality of the handle itself cannot.
-        [46, id] | [46, id, _] => {
+        [thread_op::HANDLE, id] | [thread_op::HANDLE, id, _] => {
             let Some(r) = state.threads.get_mut(id).filter(|r| r.carrier.is_none()) else {
                 return exec.nil;
             };
@@ -1703,20 +1704,20 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             }
             r.handle.unwrap_or(exec.nil)
         }
-        [48] => {
+        [thread_op::BUSY] => {
             if team.busy() {
                 0
             } else {
                 exec.nil
             }
         }
-        &[40, descriptor] => {
+        &[thread_op::REGISTER_FIBER, descriptor] => {
             state.serial += 1;
             let serial = state.serial;
             state.fibers.insert(descriptor, serial);
             descriptor
         }
-        [42] => {
+        [thread_op::FIBERS] => {
             let objects = &mut unsafe { &mut *exec.heap.cast::<ConsSpace>() }.objects;
             let mut descriptors: Vec<_> = state.fibers.iter().collect();
             descriptors.sort_unstable_by_key(|&(_, order)| *order);
@@ -1726,7 +1727,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 objects.due(),
             )
         }
-        &[44, id, count] => {
+        &[thread_op::BACKTRACE, id, count] => {
             let Some(record) = state.threads.get(&id) else {
                 return exec.nil;
             };
@@ -1740,21 +1741,21 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
             super::allocation_result(exec, heap.string(&out), heap.objects.due())
         }
-        [32] => {
+        [thread_op::IDLE] => {
             if state.carriers.get(&exec.thread_id).is_some_and(|c| c.live != 0) {
                 exec.nil
             } else {
                 0
             }
         }
-        [30] => thread::available_parallelism().map_or(1, usize::from) << 1,
-        &[2, callable, name]
-        | &[26, callable, name, _]
-        | &[26, callable, name, _, _]
-        | &[26, callable, name, _, _, _]
+        [thread_op::PARALLELISM] => thread::available_parallelism().map_or(1, usize::from) << 1,
+        &[thread_op::SPAWN, callable, name]
+        | &[thread_op::SPAWN_FIBER, callable, name, _]
+        | &[thread_op::SPAWN_FIBER, callable, name, _, _]
+        | &[thread_op::SPAWN_FIBER, callable, name, _, _, _]
             if !state.closing =>
         {
-            let fiber = args[0] == 26;
+            let fiber = args[0] == thread_op::SPAWN_FIBER;
             let carrier = args.get(4).copied().unwrap_or_else(|| {
                 state.threads[&exec.thread_id]
                     .carrier
@@ -1894,19 +1895,19 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             exec.poll = Some(super::poll);
             id
         }
-        &[4, id] => match state.threads.get(&id).map(|r| r.result) {
+        &[thread_op::STATUS, id] => match state.threads.get(&id).map(|r| r.result) {
             None => exec.nil,
             Some(None) => 0,
             Some(Some(Ok(_))) => 2,
             Some(Some(Err(()))) => 4,
         },
-        &[6, id] => state.threads.get(&id).map_or(exec.nil, |r| r.name),
-        &[8, after] => state
+        &[thread_op::NAME, id] => state.threads.get(&id).map_or(exec.nil, |r| r.name),
+        &[thread_op::NEXT, after] => state
             .threads
             .range(after.saturating_add(1)..)
             .find(|(_, r)| r.carrier.is_none() && r.result.is_none())
             .map_or(exec.nil, |(&id, _)| id),
-        &[10, id] if state.threads.get(&id).is_some_and(|r| r.result.is_some()) => {
+        &[thread_op::TAKE_RESULT, id] if state.threads.get(&id).is_some_and(|r| r.result.is_some()) => {
             let record = state.threads.remove(&id).unwrap();
             if record.carrier.is_some() {
                 state.fibers.remove(&record.name);
@@ -1916,7 +1917,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         // Park until another thread releases, notifies or exits, unless
         // that already happened after the caller read `seen`. Recheck
         // Lisp timeouts at least every 50 ms.
-        &[50, seen] | &[50, seen, _, _, _] => {
+        &[thread_op::WAIT, seen] | &[thread_op::WAIT, seen, _, _, _] => {
             if !team.busy() {
                 thread::yield_now();
             } else if (seen >> 1) as u64 == EVENTS.load(Ordering::Acquire) & ((1 << 60) - 1) {
@@ -1938,7 +1939,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         // Park until execution `id` exits. Registration and the exit
         // check share the state lock, so the exit cannot be missed. With
         // a Lisp timeout, recheck it at least every 50 ms.
-        &[92, id, timeout] => {
+        &[thread_op::JOIN, id, timeout] => {
             if !team.busy() {
                 thread::yield_now();
             } else if state.threads.get(&id).is_some_and(|r| r.result.is_none()) {
@@ -1954,7 +1955,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         // The waiter already incremented the cons's waiter count. Recheck
         // the owner under the same lock used by release, so even a release
         // between the failed CAS and registration cannot be missed.
-        &[50, word, timeout] | &[50, word, timeout, _] => {
+        &[thread_op::WAIT, word, timeout] | &[thread_op::WAIT, word, timeout, _] => {
             if team.busy()
                 && let Some(owner) = unsafe { team.published.view() }.compare_exchange(word, false, exec.nil, exec.nil)
                 && owner != exec.nil
@@ -1980,13 +1981,13 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             }
             exec.nil
         }
-        &[56, word] => {
+        &[thread_op::WAKE_LOCK, word] => {
             state.release(word);
             exec.nil
         }
         // Scheduler-group shutdown is sticky: it can race the carrier
         // between its Lisp stop check and the following park.
-        &[78, id] => {
+        &[thread_op::STOP_CARRIER, id] => {
             if state.threads.get(&id).is_some_and(|r| r.result.is_none()) {
                 state.carriers.entry(id).or_default().stopping = true;
                 state.wake(id);
@@ -1995,14 +1996,14 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         }
         // Queue this thread as a condition waiter. The caller releases
         // its mutex itself, then polls operation 22.
-        &[58, cv] => {
+        &[thread_op::ENQUEUE_WAITER, cv] => {
             state.waiters.push((cv, exec.thread_id));
             state.signal();
             exec.nil
         }
         // A scheduler carrier can block indefinitely between submissions.
         // Only an idle hook needs periodic callbacks with no live fibers.
-        &[12, hook] => {
+        &[thread_op::YIELD, hook] => {
             let carrier = state.carriers.entry(exec.thread_id).or_default();
             carrier.idle_hook = hook != exec.nil;
             let deadline = if carrier.stopping {
@@ -2020,7 +2021,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         // Slots 8..12 are tagged fixnums. Only held locks and registered
         // waiters need native state. Trace their keys instead of hashing
         // moving addresses or serializing pointers into Lisp structures.
-        &[16, key, recursive] => {
+        &[thread_op::TRY_LOCK, key, recursive] => {
             if let Some(lock) = state.locks.iter_mut().find(|l| l.key == key) {
                 if lock.owner != exec.thread_id {
                     return exec.nil;
@@ -2038,7 +2039,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             }
             0
         }
-        &[18, key] => {
+        &[thread_op::UNLOCK, key] => {
             let Some(i) = state
                 .locks
                 .iter()
@@ -2053,7 +2054,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             }
             0
         }
-        &[20, cv, key] => {
+        &[thread_op::WAIT_CONDITION, cv, key] => {
             let Some(i) = state
                 .locks
                 .iter()
@@ -2067,7 +2068,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             state.signal();
             state.locks.swap_remove(i).depth << 1
         }
-        &[22, cancel] => {
+        &[thread_op::WAIT_STATUS, cancel] => {
             match state
                 .waiters
                 .iter()
@@ -2081,7 +2082,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 Some(_) => exec.nil,
             }
         }
-        &[24, cv, count] => {
+        &[thread_op::NOTIFY, cv, count] => {
             let mut woke = 0;
             state.waiters.retain(|&(key, _)| {
                 if key == cv && (count == exec.nil || woke < count) {
@@ -2410,15 +2411,15 @@ lisp_entry! {
 unsafe fn locked_access(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
     let team = unsafe { &*(*exec).team.cast::<Team>() };
     let first = (len > 0).then(|| unsafe { *args });
-    if mode == 43 && first == Some(6) && len == 2 {
+    if mode == abi::ENV_ATOMIC_OPERATION && first == Some(atomic_op::FENCE) && len == 2 {
         return unsafe { super::environment::access(exec, mode, args, len) };
     }
-    if mode == 43
-        && let &[kind @ (0 | 2), cell, _, expected, new] = unsafe { std::slice::from_raw_parts(args, len) }
+    if mode == abi::ENV_ATOMIC_OPERATION
+        && let &[kind @ (atomic_op::CAR | atomic_op::CDR), cell, _, expected, new] = unsafe { std::slice::from_raw_parts(args, len) }
     {
         // The running worker cannot be stopped until its next poll.
         let view = unsafe { team.published.view() };
-        return view.compare_exchange(cell, kind == 2, expected, new).unwrap_or_else(|| {
+        return view.compare_exchange(cell, kind == atomic_op::CDR, expected, new).unwrap_or_else(|| {
             let ctx = unsafe { &mut *exec };
             ctx.pending = ctx.type_error;
             ctx.nil
@@ -2426,8 +2427,8 @@ unsafe fn locked_access(exec: *mut Execution, mode: u32, args: *const usize, len
     }
     // A compare-and-swap on a vector element or instance slot that needs
     // no barrier: [4 object index expected new].
-    if mode == 43
-        && let &[4, object, index, expected, new] = unsafe { std::slice::from_raw_parts(args, len) }
+    if mode == abi::ENV_ATOMIC_OPERATION
+        && let &[atomic_op::SLOT, object, index, expected, new] = unsafe { std::slice::from_raw_parts(args, len) }
         && index & 1 == 0
         && let Some(observed) = unsafe {
             team.published.exchange_slot(object, index >> 1, Some(expected), new, (*exec).nil)
@@ -2435,16 +2436,14 @@ unsafe fn locked_access(exec: *mut Execution, mode: u32, args: *const usize, len
     {
         return observed;
     }
-    // Thread operations synchronize on the team mutex. Only spawning
-    // (2, 26), fiber list, backtrace, bindings, memory and retention
-    // (42, 44, 74, 84, 88) need the outer heap lock. Dump polling locks
-    // internally for identifier reads and final string allocation.
-    if mode == 33 && !matches!(first, Some(2 | 26 | 42 | 44 | 74 | 84 | 88)) {
+    // Keep the outer lock policy in the same contract as the Lisp
+    // selector. Diagnostic operations that lock internally must not nest it.
+    if mode == abi::ENV_THREAD && !first.is_some_and(thread_op::needs_heap) {
         return unsafe { super::environment::access(exec, mode, args, len) };
     }
     // Socket operations lock the heap only around their own heap accesses,
     // never across a system call that can block (sockets::Heap).
-    if mode == 36 {
+    if mode == abi::ENV_SOCKET_OPERATION {
         let args = unsafe { std::slice::from_raw_parts(args, len) };
         return unsafe { super::sockets::operation(&mut *exec, args, Some(team)) };
     }
@@ -2814,4 +2813,30 @@ fn mutex_token(exec: &Execution) -> usize {
         ((crate::process_id() as usize ^ nanos) & 0xff_ffff).max(1)
     });
     (tag << 32) | exec.thread_id
+}
+
+#[cfg(test)]
+mod operation_contracts {
+    use crate::abi::{atomic_op, thread_op};
+
+    #[test]
+    fn preserve_tagged_selectors_and_heap_lock_policy() {
+        for code in 0..=92 {
+            assert_eq!(
+                thread_op::needs_heap(code),
+                matches!(code, 2 | 26 | 42 | 44 | 74 | 84 | 88)
+            );
+        }
+        assert_eq!(thread_op::SLEEP, 34);
+        assert!(thread_op::accepts(thread_op::SLEEP, 2));
+        assert!(!thread_op::accepts(thread_op::SLEEP, 1));
+        assert!(!thread_op::accepts(62, 1));
+        assert!(thread_op::accepts(thread_op::WAIT, 5));
+        assert!(!thread_op::accepts(thread_op::WAIT, 6));
+        for code in [atomic_op::CAR, atomic_op::CDR, atomic_op::SLOT] {
+            assert!(atomic_op::accepts(code, 5));
+            assert!(!atomic_op::accepts(code, 2));
+        }
+        assert!(atomic_op::accepts(atomic_op::FENCE, 2));
+    }
 }

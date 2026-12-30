@@ -22,7 +22,7 @@
     (error "Scheduler group belongs to an earlier runtime session"))
   group)
 
-(defun %current-fiber () (%thread-op 14))
+(defun %current-fiber () (%thread-op :current-fiber))
 (defun %fiber-can-yield-p (&optional (fiber (%current-fiber)))
   (null (%fiber-pins (%check-fiber fiber))))
 
@@ -57,15 +57,15 @@
   (%check-fiber fiber)
   (cond ((eq fiber (%current-fiber)) :running)
         ((null (%fiber-id fiber)) :created)
-        ((or (%fiber-packet fiber) (not (eq (%thread-op 2 (%fiber-id fiber)) 0))) :dead)
-        ((%thread-op 19 (%fiber-id fiber)) :suspended)
+        ((or (%fiber-packet fiber) (not (eq (%thread-op :status (%fiber-id fiber)) 0))) :dead)
+        ((%thread-op :suspended (%fiber-id fiber)) :suspended)
         (t :runnable)))
 (defun %fiber-alive-p (fiber) (not (eq :dead (%fiber-state fiber))))
 
 (defun %cancel-fiber (fiber)
   (%check-fiber fiber)
   (setf (%fiber-cancelled fiber) t)
-  (when (%fiber-id fiber) (%thread-op 18 (%fiber-id fiber))))
+  (when (%fiber-id fiber) (%thread-op :cancel-fiber (%fiber-id fiber))))
 
 (defun %fiber-cancellation-requested-p (&optional (fiber (%current-fiber)))
   (and fiber (%fiber-cancelled (%check-fiber fiber))))
@@ -81,9 +81,9 @@
   (let ((start (%timeout-start seconds)))
     (loop
       (%check-fiber-cancellation)
-      (let ((left (- seconds (/ (- (%thread-op 7) start) 1000000))))
+      (let ((left (- seconds (/ (- (%thread-op :micros) start) 1000000))))
         (when (<= left 0) (return))
-        (%thread-op 17 (ceiling (* 1000000 (min left 60)))))))
+        (%thread-op :sleep (ceiling (* 1000000 (min left 60)))))))
   (%check-fiber-cancellation))
 
 (defun %fiber-park (predicate &key timeout)
@@ -124,10 +124,10 @@
                                           (apply function arguments))
                                         (apply function arguments)))))
                       (error (condition) (cons nil condition)))))))
-    (%thread-op 20 (%new-fiber name entry (or stack-size 524288) (%make-mutex) (%thread-handle 0)))))
+    (%thread-op :register-fiber (%new-fiber name entry (or stack-size 524288) (%make-mutex) (%thread-handle 0)))))
 
 (defun %list-all-fibers ()
-  (coerce (%thread-op 21) 'list))
+  (coerce (%thread-op :fibers) 'list))
 
 (defun %print-fiber-backtrace (fiber &key (stream *standard-output*) (count 20))
   (%check-fiber fiber)
@@ -135,7 +135,7 @@
     (error 'type-error :datum count :expected-type '(integer 0)))
   (when (eq fiber (%current-fiber)) (error 'egcl-fiber:fiber-still-running))
   (let ((frames (when (and (%fiber-id fiber) (not (%fiber-packet fiber)))
-                  (%thread-op 22 (%fiber-id fiber) (min count most-positive-fixnum)))))
+                  (%thread-op :backtrace (%fiber-id fiber) (min count most-positive-fixnum)))))
     (format stream "Fiber ~A (~A)~%" (or (%fiber-name fiber) "<unnamed>") (%fiber-state fiber))
     (when frames (write-string frames stream)))
   (values))
@@ -155,7 +155,7 @@
       (when interruptible (%check-fiber-cancellation))
       (egcl-thread:with-mutex ((%fiber-lock fiber) :waitp nil)
         (when (%fiber-packet fiber) (return (%fiber-packet fiber)))
-        (when (and id (not (eq (%thread-op 2 id) 0)))
+        (when (and id (not (eq (%thread-op :status id) 0)))
           (let ((packet (%join-execution id nil)))
             (setf (%fiber-packet fiber) packet)
             (return packet))))
@@ -163,7 +163,7 @@
       ;; A submitted fiber has a wait queue of its own. Park on it so
       ;; unrelated exits do not wake this joiner.
       (if id
-          (%thread-op 46 id timeout)
+          (%thread-op :join id timeout)
           (%thread-wait seen))))))
 
 (defun %fiber-join (fiber &key timeout)
@@ -197,7 +197,7 @@
              (carrier (car queue))
              ;; Pass a closure: the runtime checks its layout in constant time,
              ;; but must scan every installed body to accept a global function.
-             (id (%thread-op 13 (lambda () (%dispatch-fiber fiber)) fiber (%fiber-size fiber) (%registered-key carrier)
+             (id (%thread-op :spawn-fiber (lambda () (%dispatch-fiber fiber)) fiber (%fiber-size fiber) (%registered-key carrier)
                              (%fiber-name fiber))))
         (unless id (error "Cannot allocate fiber stack"))
         (setf (%fiber-group fiber) group)
@@ -212,12 +212,12 @@
 
 (defun %carrier-loop (group hook)
   (loop until (%scheduler-group-stopping group) do
-    (when (and hook (%thread-op 16) (not (%scheduler-group-idle-error group)))
+    (when (and hook (%thread-op :idle) (not (%scheduler-group-idle-error group)))
       (handler-case (funcall hook group)
         (error (c) (setf (%scheduler-group-idle-error group) c))))
-    (%thread-op 6 hook)))
+    (%thread-op :yield hook)))
 
-(defun %start-fibers (fibers &key (carrier-count (%thread-op 15)) idle-hook)
+(defun %start-fibers (fibers &key (carrier-count (%thread-op :parallelism)) idle-hook)
   (unless (and (integerp carrier-count) (> carrier-count 0))
     (error 'type-error :datum carrier-count :expected-type '(integer 1)))
   (when idle-hook
@@ -259,7 +259,7 @@
             (unless (car packet) (setq failure fiber))))
         (setf (%scheduler-group-stopping group) t)
         (dolist (carrier (%scheduler-group-carrier-list group))
-          (%thread-op 39 (%registered-key carrier)))
+          (%thread-op :stop-carrier (%registered-key carrier)))
         (dolist (carrier (%scheduler-group-carrier-list group)) (%join-thread carrier))
         (setf (%scheduler-group-results group) results)
         (setf (%scheduler-group-failure group) failure)
@@ -270,5 +270,5 @@
         (error 'egcl-fiber:fiber-error :fiber fiber :cause (cdr (%fiber-packet fiber)))))
     (copy-list (%scheduler-group-results group))))
 
-(defun %run-fibers (fibers &key (carrier-count (%thread-op 15)) idle-hook)
+(defun %run-fibers (fibers &key (carrier-count (%thread-op :parallelism)) idle-hook)
   (%finish-fibers (%start-fibers fibers :carrier-count carrier-count :idle-hook idle-hook)))
