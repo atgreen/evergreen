@@ -78,7 +78,11 @@ Run it with `egcl --load hello.lisp`. It prints
 line, so a script cannot start with one. Run it through `egcl --load`.
 
 `(egcl-ext:raw-command-line-arguments)` returns the whole command line
-as a list of strings, starting with the program name.
+as a list of strings, starting with the program name. After the last
+`--load` or `--eval`, use `--` to pass arguments to your program. For
+example, `egcl --load hello.lisp -- "two words" --eval` leaves both
+arguments after the separator untouched. The raw list includes the
+separator itself.
 
 ### Exit status
 

@@ -52,6 +52,12 @@ with tempfile.TemporaryDirectory() as directory:
     (work / "setup.lisp").write_text('(write-line "loaded")')
     loaded = cli("--load", "setup.lisp", stdin='(error "unexpected stdin")')
     assert (loaded.returncode, loaded.stdout, loaded.stderr) == (0, "loaded\n", ""), loaded
+    # The separator ends batch parsing even for option-looking arguments.
+    (work / "argv.lisp").write_text('(write (last (egcl-ext:raw-command-line-arguments) 5))')
+    for action in [("--load", "argv.lisp"), ("-e", "(last (egcl-ext:raw-command-line-arguments) 5)")]:
+        argv = cli("--no-init", *action, "--", "", "λ snow", "--eval", "(uiop:quit 7)")
+        assert (argv.returncode, argv.stdout.strip(), argv.stderr) == (
+            0, '("--" "" "λ snow" "--eval" "(uiop:quit 7)")', ""), argv
     path = work / 'setup "two".lisp'
     path.write_text('(in-package :batch) (defparameter *answer* (+ 2 cl-user::*seed*))')
     ordered = cli("--no-init", "--eval", "(defparameter *seed* 40) (defpackage :batch (:use :cl))",

@@ -93,7 +93,7 @@ const PREVIEW: &str = concat!(
 const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler
 Usage: egcl [--repl [IMAGE [CORE]]] [--noinform] [--no-color] [--no-init] [--no-sysinit] [--no-userinit]
             [--sysinit FILE] [--userinit FILE]
-       egcl [--no-init] {--load FILE | --eval FORM} ...
+       egcl [--no-init] {--load FILE | --eval FORM} ... [-- ARG ...]
        egcl --dump-core IMAGE CORE
        egcl --image APPLICATION [-- ARG ...]
        egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [--trace] [--entry NAME] --script FILE [NUMBER ...]
@@ -1675,10 +1675,13 @@ fn process_cpu_ns() -> u64 {
 /// existing path, including --tier T1 --eval and the bootstrap binary.
 fn without_startup_options(bundled: bool) -> Result<Vec<String>, String> {
     let mut rest = Vec::new();
+    let mut batch = false;
     let mut args = arguments().into_iter().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            // Application arguments follow -- unchanged.
+            // The resident batch reader already stops at --. Leave the
+            // suffix on raw argv without routing it to the compiler CLI.
+            "--" if batch && rest.is_empty() => break,
             "--" => {
                 rest.push(arg);
                 rest.extend(args.by_ref());
@@ -1686,9 +1689,11 @@ fn without_startup_options(bundled: bool) -> Result<Vec<String>, String> {
             "--noinform" | "--no-init" | "--no-sysinit" | "--no-userinit" | "--no-color" => {}
             "--eval" | "-e" if bundled && rest.is_empty() => {
                 args.next().ok_or(format!("missing form after {arg}"))?;
+                batch = true;
             }
             "--load" if bundled && rest.is_empty() => {
                 args.next().ok_or("missing file after --load")?;
+                batch = true;
             }
             "--sysinit" | "--userinit" => {
                 args.next().ok_or(format!("missing file after {arg}"))?;
