@@ -369,22 +369,62 @@
               (setf (bb-depth to) next)))))))
   cfg)
 
+;;; The one dataflow solver. A forward problem reads a block's input
+;;; along its incoming edges, a backward one along its outgoing edges.
+;;; EDGE turns a neighbor's output into the fact crossing one edge and
+;;; JOIN combines the facts of several. When BOUNDARY returns a second
+;;; value of T, its first is the block's fixed input. Without INITIAL a
+;;; neighbor not yet reached adds nothing, so a must-problem starts at
+;;; top and a block no reached neighbor leads to stays :UNSEEN. Sweeps
+;;; run in RPO (reversed for a backward problem) and transfer a block
+;;; only when its input changed. Monotone functions over a finite
+;;; lattice end at the same fixed point in any order. Returns the
+;;; inputs and outputs by BB-INDEX.
+(defun solve-dataflow (cfg transfer join &key backward boundary (initial :unseen)
+                                              (edge (lambda (e fact) (declare (ignore e)) fact))
+                                              (test #'equal))
+  (let* ((blocks (if backward (reverse (cfg-blocks cfg)) (cfg-blocks cfg)))
+         (n (length blocks))
+         (inputs (make-array n :initial-element :unseen))
+         (outputs (make-array n :initial-element :unseen))
+         (dirty (make-array n :initial-element t))
+         (again t))
+    (labels ((input (b)
+               (multiple-value-bind (fact fixed) (and boundary (funcall boundary b))
+                 (when fixed (return-from input fact)))
+               (let ((acc initial))
+                 (dolist (e (if backward (bb-outgoing b) (bb-incoming b)) acc)
+                   (let ((out (aref outputs (bb-index (if backward (arc-to e) (arc-from e))))))
+                     (unless (eq out :unseen)
+                       (let ((fact (funcall edge e out)))
+                         (setf acc (if (eq acc :unseen) fact (funcall join acc fact))))))))))
+      (loop while again do
+        (setf again nil)
+        (dolist (b blocks)
+          (let ((i (bb-index b)))
+            (when (aref dirty i)
+              (setf (aref dirty i) nil)
+              (let ((in (input b)) (old (aref inputs i)))
+                (unless (or (eq in :unseen)
+                            (and (not (eq old :unseen)) (funcall test in old)))
+                  (setf (aref inputs i) in)
+                  (let ((out (funcall transfer b in)) (prior (aref outputs i)))
+                    (unless (and (not (eq prior :unseen)) (funcall test out prior))
+                      (setf (aref outputs i) out)
+                      (dolist (e (if backward (bb-incoming b) (bb-outgoing b)))
+                        (setf (aref dirty (bb-index (if backward (arc-from e) (arc-to e)))) t
+                              again t))))))))))
+      (values inputs outputs))))
+
 (defun compute-liveness (cfg)
-  (let ((work (reverse (cfg-blocks cfg)))
-        (pending (make-array (length (cfg-blocks cfg)) :initial-element t)))
-    (loop while work for b = (pop work) do
-      (setf (aref pending (bb-index b)) nil)
-      (let ((out 0))
-        (dolist (edge (bb-outgoing b))
-          (setf out (mask-combine :union out (bb-live-in (arc-to edge)))))
-        (setf (bb-live-out b) out)
-        (let ((in (mask-combine :union (bb-use b) (mask-combine :difference out (bb-kill b)))))
-          (unless (equal in (bb-live-in b))
-            (setf (bb-live-in b) in)
-            (loop for edge in (bb-incoming b) for from = (arc-from edge)
-                  unless (aref pending (bb-index from)) do
-                    (setf (aref pending (bb-index from)) t)
-                    (push from work)))))))
+  (multiple-value-bind (outs ins)
+      (solve-dataflow cfg
+                      (lambda (b out)
+                        (mask-combine :union (bb-use b) (mask-combine :difference out (bb-kill b))))
+                      (lambda (a b) (mask-combine :union a b))
+                      :backward t :initial 0)
+    (dolist (b (cfg-blocks cfg))
+      (setf (bb-live-out b) (aref outs (bb-index b)) (bb-live-in b) (aref ins (bb-index b)))))
   (dolist (b (cfg-blocks cfg))
     (let ((live (bb-live-out b)))
       (dolist (inst (reverse (bb-instructions b)))

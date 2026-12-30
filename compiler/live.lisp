@@ -330,35 +330,6 @@
                (list flag (copy-source (first (instruction-inputs test)) from)
                      (copy-source (second (instruction-inputs test)) from))))))))))
 
-(defun incoming-fixnums (machine block exits)
-  ;; Start with the first reachable predecessor. A newly reached
-  ;; backedge can remove a fact, so don't change any checks until the
-  ;; solution stabilizes.
-  (cond ((eq block (cfg-entry (machine-function-cfg machine)))
-         (fixnum-entry-seeds machine block))
-        ((member block (machine-function-osr-headers machine)) nil)
-        (t
-         (let ((result :unseen))
-           (dolist (edge (bb-incoming block))
-             (when (member (arc-kind edge) '(:attempt :transfer :unwind :landing))
-               (return-from incoming-fixnums nil))
-             (let ((out (aref exits (bb-index (arc-from edge)))))
-               (unless (eq out :unseen)
-                 (let ((tested (edge-tested-fixnums edge))
-                       (from (arc-from edge)))
-                   (setf result
-                         (loop for param in (bb-parameters block)
-                               for arg in (arc-arguments edge)
-                               ;; An earlier copy can outlive the original
-                               ;; and the sibling checked by a later guard.
-                               when (and (or (member arg out)
-                                             (let ((source (copy-source arg from)))
-                                               (or (member source out) (member source tested))))
-                                         (or (eq result :unseen) (member param result)))
-                                 collect param)))
-                 (unless result (return-from incoming-fixnums nil)))))
-           result))))
-
 (defun local-integer-literal (name block)
   (let ((origin (ssa-name-origin name)))
     (when (and (eq block (ssa-name-block name))
@@ -639,22 +610,41 @@
                 (return-from guard-loop-arguments (machine-function-entry-checks machine)))))))
       (machine-function-entry-checks machine))))
 
+(defun fixnum-entries (machine guard-steps)
+  ;; A forward must-analysis of the SSA names known to be fixnums at
+  ;; each block entry. A newly reached backedge can remove a fact, so
+  ;; don't change any checks until the solution stabilizes.
+  (let ((cfg (machine-function-cfg machine)))
+    (values
+     (solve-dataflow
+      cfg
+      (lambda (block facts)
+        (dolist (op (aref (machine-function-blocks machine) (bb-index block)) facts)
+          (setf facts (fixnum-success op facts block guard-steps))))
+      (lambda (a b) (remove-if-not (lambda (param) (member param b)) a))
+      :boundary (lambda (block)
+                  (cond ((eq block (cfg-entry cfg)) (values (fixnum-entry-seeds machine block) t))
+                        ((or (member block (machine-function-osr-headers machine))
+                             (find-if (lambda (kind) (member kind '(:attempt :transfer :unwind :landing)))
+                                      (bb-incoming block) :key #'arc-kind))
+                         (values nil t))))
+      :edge (lambda (edge out)
+              (let ((tested (edge-tested-fixnums edge)) (from (arc-from edge)))
+                ;; An earlier copy can outlive the original and the
+                ;; sibling checked by a later guard.
+                (loop for param in (bb-parameters (arc-to edge))
+                      for arg in (arc-arguments edge)
+                      when (or (member arg out)
+                               (let ((source (copy-source arg from)))
+                                 (or (member source out) (member source tested))))
+                        collect param)))))))
+
 (defun discharge-fixnum-guards (machine &optional helper)
   (let* ((guard-steps (and helper (guard-loop-arguments machine t)))
          (forwarded nil)
          (blocks (machine-function-blocks machine))
          (order (cfg-blocks (machine-function-cfg machine)))
-         (entries (make-array (length blocks) :initial-element :unseen))
-         (exits (make-array (length blocks) :initial-element :unseen))
-         (changed t))
-    (loop while changed do
-      (setf changed nil)
-      (dolist (block order)
-        (let* ((i (bb-index block)) (facts (incoming-fixnums machine block exits)))
-          (unless (equal facts (aref entries i))
-            (setf (aref entries i) facts changed t)
-            (dolist (op (aref blocks i)) (setf facts (fixnum-success op facts block guard-steps)))
-            (setf (aref exits i) facts)))))
+         (entries (fixnum-entries machine guard-steps)))
     (setf (machine-function-fixnum-entries machine) entries)
     (loop for block in order for ops = (aref blocks (bb-index block))
           for entry = (aref entries (bb-index block)) do
