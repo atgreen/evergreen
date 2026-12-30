@@ -93,6 +93,12 @@ jobs:
           sbcl --noinform --script tests/tiering.lisp
           sbcl --noinform --script tests/float.lisp
 
+      - name: Check Core operation lists, golden objects and their verifiers
+        run: |
+          python3 tests/contracts.py
+          sbcl --script compiler/bootstrap/library-helpers.lisp --check
+          tests/golden/run.sh
+
       - name: Test the runtime, compiler worker and native templates
         run: cargo test --release --locked --offline --lib --bin egcl-bootstrap --bin egclctl --test templates
 
