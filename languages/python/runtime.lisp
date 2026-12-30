@@ -73,22 +73,37 @@
     (when pending (resignal pending))
     outcome))
 
-(defun run-with (manager body)
+;;; A context manager in use is a vector of its __enter__ and __exit__
+;;; methods and the manager itself.
+
+(defun context-open (manager)
   (let* ((type (py-type-of manager))
          (enter (type-lookup type "__enter__"))
          (exit (type-lookup type "__exit__")))
     (when (or (eq enter +unbound+) (eq exit +unbound+))
       (type-fail "'~A' object does not support the context manager protocol" (type-name manager)))
-    (let ((value (call-method enter manager)) (outcome +normal+))
-      (handler-case (setf outcome (run-region (lambda () (funcall body value))))
-        (py-raised (c)
-          (let* ((e (delivered (raised-exception c)))
-                 (suppress (let ((*handling* e))
-                             (run-region (lambda () (call-method exit manager (py-type-of e) e nil))))))
-            (unless (truthy suppress) (resignal c))
-            (return-from run-with +normal+))))
-      (call-method exit manager nil nil nil)
-      outcome)))
+    (vector enter exit manager)))
+
+(defun context-enter (context) (call-method (svref context 0) (svref context 2)))
+
+(defun context-close (context) (call-method (svref context 1) (svref context 2) nil nil nil) nil)
+
+(defun context-fail (context e)
+  "Pass E to __exit__. True when the manager suppresses it."
+  (let ((*handling* e))
+    (and (truthy (run-region (lambda () (call-method (svref context 1) (svref context 2) (py-type-of e) e nil))))
+         t)))
+
+(defun run-with (manager body)
+  (let* ((context (context-open manager))
+         (value (context-enter context))
+         (outcome +normal+))
+    (handler-case (setf outcome (run-region (lambda () (funcall body value))))
+      (py-raised (c)
+        (unless (context-fail context (delivered (raised-exception c))) (resignal c))
+        (return-from run-with +normal+)))
+    (context-close context)
+    outcome))
 
 ;;; Classes
 

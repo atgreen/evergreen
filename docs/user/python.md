@@ -99,6 +99,7 @@ prints, in T1, T2 and automatic mode (`make test-egpy`).
 | Containers | [containers.py](../../tests/languages/python/containers.py) | `list`, `tuple`, ordered `dict` with views, `set`, `frozenset`, `range`, slicing, unpacking, comprehensions |
 | Text and numbers | [strings.py](../../tests/languages/python/strings.py) | `str` methods, f-strings, `str.format`, `%` formatting, float `repr` and rounding, `bytes` |
 | Generators | [generators.py](../../tests/languages/python/generators.py), [modes](../../tests/languages/python-generators.py) | `yield`, `send`, `throw`, `close`, `yield from`, `return` values, PEP 479, lazy generator expressions |
+| Suspended handlers | [generator_handlers.py](../../tests/languages/python/generator_handlers.py) | `yield` inside `try`, `except`, `else`, `finally` and `with`; `break`, `continue` and `return` through cleanups; `close()` running `finally` and `__exit__`; `sys.exc_info()` |
 | Standalone use | [python.py](../../tests/languages/python.py) | Empty directory, no PATH, closures across GC, REPL recovery, exit codes |
 
 The builtin modules are `math`, `sys`, `time` and `evergreen`. A
@@ -108,11 +109,15 @@ The builtin modules are `math`, `sys`, `time` and `evergreen`. A
 ## Known gaps
 
 - A generator compiles to a native state machine when each `yield` is
-  a whole statement or the value of an assignment, outside `try` and
-  `with`. Generator expressions always do. Any other generator runs on
-  its own thread, at about 10 µs per `yield`, and keeps that thread
-  until exit if it is abandoned while suspended.
+  a whole statement or the value of an assignment, including inside
+  `try` and `with`. Generator expressions always do. A `yield` nested
+  in a larger expression, such as `print((yield))`, or in a `lambda`
+  runs the generator on its own thread, at about 10 µs per `yield`. It
+  keeps that thread until exit if it is abandoned while suspended.
   `evergreen.generator_kind(g)` reports `native` or `thread`.
+- An abandoned suspended generator is not closed when it is collected,
+  so its `finally` blocks and `__exit__` methods run only through an
+  explicit `close()`.
 - Builtin types such as `int`, `list` and `dict` cannot be subclassed
   yet. Exception classes and `object` can.
 - There is no `async`, `match`, complex numbers, `except*` or
@@ -133,3 +138,4 @@ generator rows are the best of five runs):
 | `sum` over a 1,000,000 item generator | 0.049 s | 0.223 s |
 | `sum(x * x for x in range(1_000_000))` | 0.083 s | 0.229 s |
 | Create and drain 20,000 one-item generators | 0.003 s | 0.023 s |
+| `sum` over 1,000,000 yields inside `try`/`finally` | 0.048 s | 0.417 s |

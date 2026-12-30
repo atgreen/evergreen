@@ -51,10 +51,41 @@
 ;;; see an exception raised at a yield, so close() simply finishes the
 ;;; generator and throw() raises at the suspension point.
 
-(defun make-fast-generator (step name)
-  (let ((g (%make-py-generator :name name :step step :kind "generator")))
+(defun make-fast-generator (step name &optional control)
+  ;; CONTROL is present when the body has yield from or can suspend in a
+  ;; try or with. It holds the state cell and, for the latter, the cells
+  ;; of GUARDED-STEP.
+  (let ((g (%make-py-generator :name name :step step :kind "generator" :control control)))
     (setf (py-iterator-next g) (lambda () (fast-next g)))
     g))
+
+(defun guarded-step (g sent thrown control)
+  ;; Deliver an exception from the body to its inline handler by
+  ;; reentering at the handler's state, as often as it takes. The body
+  ;; sees its own exception being handled, or else the caller's.
+  (let ((state (svref control 0)) (handler (svref control 1))
+        (exception (svref control 2)) (handling (svref control 3))
+        (caller (car *location*)) (outer *handling*))
+    (setf (cdr handling) outer)
+    (loop
+      (handler-case
+          (return (let ((*handling* (or (car handling) outer)))
+                    (funcall (py-generator-step g) sent thrown)))
+        ;; Nothing has reset the location since the error, so translating
+        ;; after unwinding still reports the failing statement.
+        (error (c)
+          (let ((k (car handler)) (c (translate-condition c)))
+            (unless k (resignal c))
+            (setf (car exception) (delivered (raised-exception c))
+                  (car state) k (car *location*) caller sent nil thrown nil)))))))
+
+(defun enter-handler (handling e)
+  "Make E the exception being handled. Return the one it replaces."
+  (prog1 (car handling) (setf (car handling) e *handling* e)))
+
+(defun leave-handler (handling prior)
+  (setf (car handling) prior *handling* (or prior (cdr handling)))
+  nil)
 
 (defun finish-with-error (g c)
   (setf (py-generator-state g) :done)
@@ -72,7 +103,11 @@
   ;; leaving it is replaced by RuntimeError for its receiver (PEP 479).
   (setf (py-generator-state g) :running)
   (let ((r +unbound+))
-    (unwind-protect (setf r (funcall (py-generator-step g) sent thrown))
+    (unwind-protect
+         (setf r (let ((control (py-generator-control g)))
+                   (if (and control (svref control 1))
+                       (guarded-step g sent thrown control)
+                       (funcall (py-generator-step g) sent thrown))))
       (if (eq r +unbound+)
           (progn (setf (py-generator-state g) :done) (mark-escaped))
           (setf (py-generator-state g) (if (return-signal-p r) :done :suspended))))
@@ -103,7 +138,9 @@
              (t (raise (make-exception "StopIteration")))))
     ((:created :suspended)
      (case kind
-       (:close (setf (py-generator-state g) :done) nil)
+       (:close (if (and (py-generator-control g) (eq (py-generator-state g) :suspended))
+                   (close-suspended g)
+                   (progn (setf (py-generator-state g) :done) nil)))
        (:throw
         (if (eq (py-generator-state g) :created)
             (progn (setf (py-generator-state g) :done) (signal-exception value))
@@ -119,6 +156,19 @@
                 (raise e))
               r)))))))
 
+(defun close-suspended (g)
+  ;; Raise GeneratorExit at the suspension point so finally, with and
+  ;; yield from delegates can clean up.
+  (let ((r (handler-case (run-step g nil (make-exception "GeneratorExit"))
+             (py-raised (c)
+               (let ((e (raised-exception c)))
+                 (if (or (instancep e (builtin-type "GeneratorExit")) (stop-iteration-p e))
+                     (return-from close-suspended nil)
+                     (resignal c)))))))
+    (if (return-signal-p r)
+        (return-signal-value r)
+        (py-error "RuntimeError" "generator ignored GeneratorExit"))))
+
 (defun delegate-step (iterator sent thrown first)
   "One step of yield from: a value to yield, or a RETURN-SIGNAL holding
 the delegate's return value."
@@ -127,6 +177,12 @@ the delegate's return value."
              (if (py-generator-p iterator)
                  (resume-generator iterator :next nil)
                  (let ((v (py-next iterator))) (if (eq v +stop+) (return-signal nil) v))))
+            ((and thrown (instancep thrown (builtin-type "GeneratorExit")))
+             ;; PEP 380: close the delegate, then raise in the delegator.
+             (if (py-generator-p iterator)
+                 (resume-generator iterator :close nil)
+                 (when (special-method iterator "close") (call-attribute iterator "close")))
+             (raise-in-generator thrown))
             (thrown
              (if (or (py-generator-p iterator) (special-method iterator "throw"))
                  (if (py-generator-p iterator) (resume-generator iterator :throw thrown)

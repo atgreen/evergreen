@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Check which Python generators compile to native state machines.
 
-A generator whose yields are statements or assignment values outside try
-and with resumes by jumping on a saved state. Other generators run on
-their own thread. Both must survive a full collection between steps.
+A generator whose yields are statements or assignment values, including
+inside try and with, resumes by jumping on a saved state. Other generators
+run on their own thread. Both must survive a full collection between steps.
 """
 from pathlib import Path
 import subprocess
@@ -56,6 +56,27 @@ next(s)
 evergreen.collect_garbage()
 print(s.send(40), s.send(2))
 
+# So does the state of a try and a with suspended between steps.
+class Box:
+    def __enter__(self): return [1, 2]
+    def __exit__(self, *args): print("exit", args[0].__name__ if args[0] else None)
+def protected():
+    with Box() as items:
+        try:
+            for x in items:
+                yield x
+            raise KeyError("k")
+        except KeyError as e:
+            yield repr(e)
+        finally:
+            yield "finally"
+p = protected()
+for _ in range(4):
+    evergreen.collect_garbage()
+    print(next(p))
+evergreen.collect_garbage()
+print(next(p, "done"))
+
 start = time.perf_counter()
 total = sum(counting(200000))
 elapsed = time.perf_counter() - start
@@ -65,10 +86,16 @@ want = """counting native
 sending native
 delegating native
 handled native
-guarded thread
+guarded native
 nested_value thread
 ['000!', '111!', '222!', '333!', '444!']
 40 42
+1
+2
+KeyError('k')
+finally
+exit None
+done
 19999900000 fast
 """
 for tier in ("t1", "t2", "auto"):

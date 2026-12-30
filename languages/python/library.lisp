@@ -494,7 +494,10 @@
     ("exit" #'py-exit)
     ("getrecursionlimit" (lambda () 1000))
     ("setrecursionlimit" (lambda (n) (declare (ignore n)) nil))
-    ("intern" #'identity))
+    ("intern" #'identity)
+    ;; The exception being handled; there are no traceback objects yet.
+    ("exc_info" (lambda () (if *handling* (vector (py-type-of *handling*) *handling* nil) (vector nil nil nil))))
+    ("exception" (lambda () *handling*)))
   (define-native-module "time"
     ("time" (lambda () (float (/ (get-internal-real-time) internal-time-units-per-second) 1d0)))
     ("perf_counter" (lambda () (float (/ (get-internal-real-time) internal-time-units-per-second) 1d0)))

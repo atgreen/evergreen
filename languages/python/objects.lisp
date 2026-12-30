@@ -54,6 +54,7 @@
 (defstruct (py-generator (:include py-iterator) (:constructor %make-py-generator))
   name code arguments thread
   step                            ; native resume function of a state machine
+  control                         ; its cells, see MAKE-FAST-GENERATOR
   (state :created)                ; :created :suspended :running :done
   (resume nil)                    ; semaphores, for a generator on a thread
   (reply nil)

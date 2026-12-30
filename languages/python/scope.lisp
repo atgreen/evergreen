@@ -301,9 +301,9 @@
 
 ;;; Which generators compile to a native state machine. The body may
 ;;; suspend only where no other temporary value is live: a yield that is
-;;; a whole statement or the value of an assignment, outside try and
-;;; with. Loop iterators are kept in hidden cells. Other generators run
-;;; on their own thread.
+;;; a whole statement or the value of an assignment. Loop iterators and
+;;; the state of try and with are kept in hidden cells. Other generators
+;;; run on their own thread.
 
 (defparameter +nested-scopes+ '(:def :lambda :class :listcomp :setcomp :dictcomp :genexp))
 
@@ -325,7 +325,12 @@
                  (and (notany #'contains-yield-p (first fields))
                       (if (yield-node-p value) (not (contains-yield-p (cdr value)))
                           (not (contains-yield-p value))))))
-      ((:try :with) (not (contains-yield-p node)))
+      (:try (destructuring-bind (body handlers orelse final) fields
+              (and (simple-yield-body-p body) (simple-yield-body-p orelse) (simple-yield-body-p final)
+                   (every (lambda (h) (and (not (contains-yield-p (second h))) (simple-yield-body-p (fourth h))))
+                          handlers))))
+      (:with (destructuring-bind (items body) fields
+               (and (notany #'contains-yield-p items) (simple-yield-body-p body))))
       (:if (destructuring-bind (test body orelse) fields
              (and (not (contains-yield-p test)) (simple-yield-body-p body) (simple-yield-body-p orelse))))
       (:while (destructuring-bind (test body orelse) fields
@@ -336,3 +341,16 @@
       (t (not (contains-yield-p node))))))
 
 (defun simple-yield-body-p (statements) (every #'simple-yield-statement-p statements))
+
+(defun yielding-handler-p (x)
+  "True when X has a try or with that can suspend."
+  (and (consp x)
+       (cond ((member (car x) +nested-scopes+) nil)
+             ((member (car x) '(:try :with)) (or (contains-yield-p x) (yielding-handler-p (cdr x))))
+             (t (or (yielding-handler-p (car x)) (yielding-handler-p (cdr x)))))))
+
+(defun contains-yield-from-p (x)
+  (and (consp x)
+       (cond ((eq (car x) :yield-from) t)
+             ((member (car x) +nested-scopes+) nil)
+             (t (or (contains-yield-from-p (car x)) (contains-yield-from-p (cdr x)))))))

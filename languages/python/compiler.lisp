@@ -20,8 +20,15 @@
 ;; :CLASS or :MODULE. LOOP is the innermost loop in this Core function.
 ;; OUTER-LOOP is true when a loop surrounds this region in the same
 ;; Python function, so break and continue must leave the closure.
-(defstruct frame kind loop outer-loop constants saved-location generator)
-(defstruct (loop-labels (:constructor loop-labels (break continue))) break continue)
+;; In a state machine, HANDLER is the state of the innermost inline
+;; exception handler at this point of the code and EXITS the enclosing
+;; inline finally and with cleanups, innermost first.
+(defstruct frame kind loop outer-loop constants saved-location generator handler exits)
+(defstruct (loop-labels (:constructor %loop-labels)) break continue handler exits)
+
+(defun loop-labels (break continue)
+  (%loop-labels :break break :continue continue
+                :handler (frame-handler *frame*) :exits (frame-exits *frame*)))
 
 (defvar +normal+ (make-symbol "NORMAL"))
 (defvar +break+ (make-symbol "BREAK"))
@@ -691,6 +698,12 @@
 
 (defun function-return (value)
   ;; Restore the caller's location so its next error is reported there.
+  (when (frame-exits *frame*)
+    ;; Run the enclosing inline cleanups first.
+    (let ((record (first (frame-exits *frame*))))
+      (emit :cell-store (exit-record-value record) value)
+      (exit-through record :return)
+      (return-from function-return value)))
   (when (frame-generator *frame*)
     ;; A finished state machine: mark it done and report the value.
     (emit :cell-store (variable-home ".state" nil) (literal -1))
@@ -723,11 +736,25 @@
   (loop for p in params for i from 0 for name = (second p) do
     (bind-local name (if (eq (name-kind scope name) :cell) (result :cons i (literal nil)) i)))
   (initialize-locals scope (mapcar #'second params))
-  (bind-local ".state" (result :cons (literal 0) (literal nil)))
-  (let ((step (closure 2 (lambda ()
-                           (with-function-frame (:function)
-                             (resume-body (lambda () (statements body))))))))
-    (invoke #'make-fast-generator step (literal qualname))))
+  (let ((state (result :cons (literal 0) (literal nil)))
+        (handlers (yielding-handler-p body)))
+    (bind-local ".state" state)
+    ;; See GUARDED-STEP: the current inline handler, the exception it
+    ;; receives and the exception being handled.
+    (when handlers
+      (bind-local ".handler" (result :cons (literal nil) (literal nil)))
+      (bind-local ".exception" (result :cons (literal nil) (literal nil)))
+      (bind-local ".handling" (result :cons (literal nil) (literal nil))))
+    (let ((step (closure 2 (lambda ()
+                             (with-function-frame (:function)
+                               (resume-body (lambda () (statements body))))))))
+      (if (or handlers (contains-yield-from-p body))
+          (invoke #'make-fast-generator step (literal qualname)
+                  (invoke #'vector state
+                          (if handlers (variable-home ".handler" nil) (literal nil))
+                          (if handlers (variable-home ".exception" nil) (literal nil))
+                          (if handlers (variable-home ".handling" nil) (literal nil))))
+          (invoke #'make-fast-generator step (literal qualname))))))
 
 (defun resume-body (generate)
   (setf (frame-generator *frame*) (list :points)
@@ -744,12 +771,16 @@
       (emit :jump start))
     (result :nil)))
 
+(defun entry-point ()
+  "A new state of this state machine and the label its dispatch jumps to."
+  (let* ((points (frame-generator *frame*)) (k (length points)) (l (label)))
+    (setf (cdr points) (cons (cons k l) (cdr points)))
+    (values k l)))
+
 (defun suspend (value)
   ;; Save the resumption point, return VALUE to the caller and continue
   ;; here on the next entry.
-  (let* ((points (frame-generator *frame*))
-         (k (length points)) (resume (label)))
-    (setf (cdr points) (cons (cons k resume) (cdr points)))
+  (multiple-value-bind (k resume) (entry-point)
     (emit :cell-store (variable-home ".state" nil) (literal k))
     (emit :cell-store (constant :location) (frame-saved-location *frame*))
     (emit :return value)
@@ -960,15 +991,24 @@
 
 (defun compile-break (node)
   (let ((loop (frame-loop *frame*)))
-    (cond (loop (emit :jump (loop-labels-break loop)))
+    (cond (loop (leave-to +break+ loop (loop-labels-break loop)))
           ((frame-outer-loop *frame*) (emit :return (literal +break+)))
           (t (fail-at node "'break' outside loop")))))
 
 (defun compile-continue (node)
   (let ((loop (frame-loop *frame*)))
-    (cond (loop (emit :jump (loop-labels-continue loop)))
+    (cond (loop (leave-to +continue+ loop (loop-labels-continue loop)))
           ((frame-outer-loop *frame*) (emit :return (literal +continue+)))
           (t (fail-at node "'continue' not properly in loop")))))
+
+(defun leave-to (kind loop target)
+  ;; Leaving an inline finally or with runs its cleanup first, which
+  ;; then repeats the break or continue outside it.
+  (if (eq (frame-exits *frame*) (loop-labels-exits loop))
+      (progn (unless (eql (frame-handler *frame*) (loop-labels-handler loop))
+               (store-handler (loop-labels-handler loop)))
+             (emit :jump target))
+      (exit-through (first (frame-exits *frame*)) kind)))
 
 (defun while-loop (fields)
   (destructuring-bind (test body orelse) fields
@@ -1120,7 +1160,12 @@
         (emit :jump done))
     (emit :label done)))
 
+(defun inline-p (node)
+  "True when NODE is a try or with this state machine can suspend in."
+  (and (frame-generator *frame*) (contains-yield-p node)))
+
 (defun try-statement (node)
+  (when (inline-p node) (return-from try-statement (inline-try node)))
   (destructuring-bind (body handlers orelse final) (cddr node)
     (let* ((body-code (region body))
            (handler-code (if handlers (handler-region handlers) (result :nil)))
@@ -1135,6 +1180,8 @@
           ;; with a, b: is with a: with b:
           (with-statement (list :with (second node) (list item)
                                 (list (list :with (second node) (rest items) body))))
+          (if (inline-p node)
+              (inline-with node item body)
           (let* ((manager (expression (car item)))
                  (outer-loop (or (frame-loop *frame*) (frame-outer-loop *frame*)))
                  (code (closure 1 (lambda ()
@@ -1142,7 +1189,123 @@
                                       (when (cdr item) (assign (cdr item) 0))
                                       (statements body)
                                       (literal +normal+))))))
-            (after-region (invoke #'run-with manager code)))))))
+            (after-region (invoke #'run-with manager code))))))))
+
+;;; try and with inside a state machine are compiled inline, so a yield
+;;; can suspend anywhere in them. An exception leaves the resume
+;;; function. GUARDED-STEP catches it and reenters at the state stored
+;;; in .HANDLER, with the exception in .EXCEPTION. Leaving a protected
+;;; block any other way records why in a hidden cell and jumps to its
+;;; cleanup, which then repeats the exit outside the block.
+
+(defstruct exit-record why value label handler exits uses)
+
+(defun inline-try (node)
+  (destructuring-bind (body handlers orelse final) (cddr node)
+    (flet ((guarded ()
+             (if handlers
+                 (inline-except body handlers orelse)
+                 (statements body))))
+      (if final
+          (protected #'guarded (lambda () (statements final)))
+          (guarded)))))
+
+(defun inline-except (body handlers orelse)
+  (let ((outer (frame-handler *frame*)) (done (label)))
+    (multiple-value-bind (k entry) (entry-point)
+      (store-handler k)
+      (statements body)
+      (store-handler outer)
+      (statements orelse)
+      (emit :jump done)
+      (emit :label entry)
+      (store-handler outer)
+      (let ((e (hidden-cell)) (prior (hidden-cell)) (handling (variable-home ".handling" nil)))
+        (emit :cell-store e (result :car (variable-home ".exception" nil)))
+        (dolist (handler handlers)
+          (destructuring-bind (hloc type name hbody) handler
+            (let ((next (label)) (target (list :name hloc name)))
+              (when type
+                (emit :branch-eq (invoke #'exception-matches (result :car e) (expression type))
+                      (constant :false) next))
+              (emit :cell-store prior (invoke #'enter-handler handling (result :car e)))
+              (protected (lambda ()
+                           (when name (store-name name (result :car e) target))
+                           (statements hbody))
+                         (lambda ()
+                           (invoke #'leave-handler handling (result :car prior))
+                           (when name
+                             (if (eq (name-kind *scope* name) :global)
+                                 (invoke #'clear-global (literal (global-cell name)))
+                                 (store-name name (constant :unbound) target)))))
+              (emit :jump done)
+              (emit :label next))))
+        ;; No clause matched.
+        (invoke #'signal-exception (result :car e)))
+      (emit :label done))))
+
+(defun inline-with (node item body)
+  (declare (ignore node))
+  (let ((manager (hidden-cell)))
+    (emit :cell-store manager (invoke #'context-open (expression (car item))))
+    (let ((value (invoke #'context-enter (result :car manager))))
+      (protected (lambda ()
+                   (when (cdr item) (assign (cdr item) value))
+                   (statements body))
+                 (lambda () (invoke #'context-close (result :car manager)))
+                 (lambda (e)
+                   (let ((suppressed (label)))
+                     (emit :branch-eq (invoke #'context-fail (result :car manager) e) (constant :t) suppressed)
+                     (invoke #'signal-exception e)
+                     (emit :label suppressed)))))))
+
+(defun store-handler (k)
+  (setf (frame-handler *frame*) k)
+  (emit :cell-store (variable-home ".handler" nil) (literal k)))
+
+(defun exit-through (record kind)
+  (pushnew kind (exit-record-uses record))
+  (emit :cell-store (exit-record-why record) (literal kind))
+  (emit :jump (exit-record-label record)))
+
+(defun protected (body cleanup &optional on-exception)
+  ;; Run BODY, then CLEANUP however BODY is left. ON-EXCEPTION, given the
+  ;; exception, replaces the cleanup when BODY raises.
+  (let* ((outer (frame-handler *frame*)) (outer-exits (frame-exits *frame*))
+         (record (make-exit-record :why (hidden-cell) :value (hidden-cell) :label (label)
+                                   :handler outer :exits outer-exits))
+         (done (label)))
+    (multiple-value-bind (k entry) (entry-point)
+      (store-handler k)
+      (push record (frame-exits *frame*))
+      (funcall body)
+      (setf (frame-exits *frame*) outer-exits)
+      (emit :cell-store (exit-record-why record) (constant :normal))
+      (emit :jump (exit-record-label record))
+      ;; The exception arrives through GUARDED-STEP.
+      (emit :label entry)
+      (store-handler outer)
+      (let ((e (result :car (variable-home ".exception" nil))))
+        (if on-exception
+            (progn (funcall on-exception e) (emit :jump done))
+            (progn (emit :cell-store (exit-record-value record) e)
+                   (emit :cell-store (exit-record-why record) (literal :raise))
+                   (emit :jump (exit-record-label record)))))
+      (emit :label (exit-record-label record))
+      (store-handler outer)
+      (funcall cleanup)
+      ;; Repeat the exit that brought us here, or reraise.
+      (let ((why (result :car (exit-record-why record)))
+            (targets (loop for kind in (exit-record-uses record) collect (cons kind (label)))))
+        (emit :branch-eq why (constant :normal) done)
+        (loop for (kind . l) in targets do (emit :branch-eq why (literal kind) l))
+        (invoke #'signal-exception (result :car (exit-record-value record)))
+        (loop for (kind . l) in targets do
+          (emit :label l)
+          (cond ((eq kind :return) (function-return (result :car (exit-record-value record))))
+                ((eq kind +break+) (compile-break nil))
+                (t (compile-continue nil)))))
+      (emit :label done))))
 
 ;;; Classes
 
