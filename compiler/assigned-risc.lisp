@@ -116,3 +116,47 @@
           (egcl.abi::r-insert-low c work egcl.abi::+single-tag+)
           (assigned-move target c homes load store dst (list :reg work))
           t)))))
+
+(defun encode-risc-numeric (e id c load store bad-number fast)
+  ;; A fixnum :ADD or :SUB leaf with a noncollecting helper for a tag
+  ;; miss or overflow, which returns a bignum instead of failing. FAST
+  ;; (c kind leaf miss move) loads the operands into WORK and SCRATCH,
+  ;; leaves the fixnum result in WORK or branches toward MISS, and
+  ;; returns the stub's entry (c), which marks MISS with both original
+  ;; operands in WORK and SCRATCH. Return the stub for
+  ;; EMIT-RISC-NUMERIC-STUB.
+  (destructuring-bind (kind overflow transfer failure) bad-number
+    (declare (ignore overflow))
+    (let* ((leaf (gethash id (move-schedule-leaves (emission-schedule e))))
+           (work (t2-target-work (emission-target e)))
+           (done (gensym))
+           (entry (funcall fast c kind leaf (gensym)
+                           (lambda (dst src) (emission-moves e c load store (list (list dst src)))))))
+      (egcl.abi::mark-label c done)
+      (emission-moves e c load store (list (list (assigned-leaf-output leaf) (list :reg work))))
+      (list entry done id kind transfer failure))))
+
+(defun emit-risc-numeric-stub (e c load store stub)
+  (destructuring-bind (entry done site kind transfer failure) stub
+    (let* ((target (emission-target e))
+           (work (t2-target-work target)) (scratch (t2-target-scratch target))
+           (saves (gethash site (move-schedule-numeric-saves (emission-schedule e)))))
+      (funcall entry c)
+      (emission-moves e c load store saves)
+      ;; Noncollecting arithmetic(exec, lhs, rhs, op). The host helper
+      ;; clobbers its inputs, so a failure edge keeps them below SP for
+      ;; the Lisp call, which takes them in OBJ and ARG.
+      (when failure (egcl.abi::r-push-pair c work scratch))
+      (egcl.abi::risc-arithmetic-call c (if (eq kind :add) 0 1) scratch)
+      (if failure
+          (let ((ok (gensym)) (operand (t2-target-operand target)))
+            (egcl.abi::r-ld c operand (egcl.abi::risc-port-exec egcl.abi::*risc*)
+                            egcl.abi::+exec-pending+)
+            (egcl.abi::r-cbz c operand ok)
+            (egcl.abi::r-pop-pair c work (egcl.abi::risc-port-arg egcl.abi::*risc*))
+            (egcl.abi::r-branch c :al failure)
+            (egcl.abi::mark-label c ok)
+            (egcl.abi::r-drop-pair c))
+          (egcl.abi::risc-pending c transfer))
+      (emission-moves e c load store (loop for (slot reg) in saves collect (list reg slot)))
+      (egcl.abi::r-branch c :al done))))

@@ -86,6 +86,9 @@
 ;;;   ADD-TAG, REMOVE-TAG (rd tag)  set or clear the low tag of RD
 ;;;   ADD-W-IMM (rd imm)         RD += IMM, only the low word read after
 ;;;   TEST-SIGN (reg)            set the flags for a signed compare with zero
+;;;   PUSH-PAIR (r1 r2)          push 16 bytes above the LINK area below SP
+;;;                              that hold R1 and R2
+;;;   POP-PAIR (r1 r2)           load R1 and R2 from them and pop them
 ;;;
 ;;; Steps of EMIT-BASELINE (see RISC-OPERATION):
 ;;;   LOAD-TAGGED (rd number)    RD = the tagged fixnum NUMBER
@@ -154,7 +157,7 @@
   ld st load-constant call-helper sp-adjust home store-indexed lsl-reg and-not low-half
   double-address store-double st-pair zero entry
   cmp-mem cmp-mem-imm branch-nonzero-mem add-if-fixnum add-tag remove-tag add-w-imm
-  test-sign layout mov add sub or and xor add-imm and-imm lsl lsr lsr-reg asr-reg insert-low
+  test-sign push-pair pop-pair layout mov add sub or and xor add-imm and-imm lsl lsr lsr-reg asr-reg insert-low
   cmp cmp-signed cmp-imm cmpl-imm cmp-w-imm test-bits branch cbz cbnz
   load-tagged-difference load-indexed load-nil compare-nil)
 
@@ -294,6 +297,23 @@
 (defun r-add-w-imm (c rd imm)
   (let ((own (risc-port-add-w-imm *risc*)))
     (if own (funcall own c rd imm) (r-add-imm c rd rd imm))))
+(defun r-push-pair (c r1 r2)
+  (let ((own (risc-port-push-pair *risc*)) (link (risc-port-link *risc*)))
+    (if own
+        (funcall own c r1 r2)
+        (progn (r-sp-adjust c (- (+ link 16)))
+               (r-st-pair c r1 r2 (risc-port-sp *risc*) link)))))
+(defun r-pop-pair (c r1 r2)
+  (let ((own (risc-port-pop-pair *risc*)) (link (risc-port-link *risc*))
+        (sp (risc-port-sp *risc*)))
+    (if own
+        (funcall own c r1 r2)
+        (progn (r-ld c r1 sp link)
+               (r-ld c r2 sp (+ link 8))
+               (r-drop-pair c)))))
+(defun r-drop-pair (c)
+  ;; Pop a pushed pair without loading it.
+  (r-sp-adjust c (+ (risc-port-link *risc*) 16)))
 
 ;;; AArch64 logical immediates, for template-arm64.lisp and the
 ;;; test-only A64 writer in a64.lisp.
@@ -601,19 +621,22 @@ rotated run of ones; all-zero and all-one words are not encodable."
     (r-add-imm c tmp tmp 1)
     (r-st c tmp exec +exec-deopts+)))
 
-(defun risc-integer-helper (c operation transfer)
-  ;; Noncollecting arithmetic(exec, OBJ, ARG, OPERATION) with the
+(defun risc-arithmetic-call (c operation &optional (rhs (risc-port-arg *risc*)))
+  ;; Noncollecting arithmetic(exec, OBJ, RHS, OPERATION) with the
   ;; original tagged operands. It returns the exact integer in OBJ or
   ;; leaves a pending type error.
   (with-risc-registers
     (destructuring-bind (a0 a1 a2 a3 &rest more) args
       (declare (ignore more))
-      (r-mov c a2 a1)
+      (r-mov c a2 rhs)
       (r-mov c a1 a0)
       (r-mov c a0 exec)
       (r-load-constant c a3 operation)
-      (r-call-helper c +exec-arithmetic+)
-      (risc-pending c transfer))))
+      (r-call-helper c +exec-arithmetic+))))
+
+(defun risc-integer-helper (c operation transfer)
+  (risc-arithmetic-call c operation)
+  (risc-pending c transfer))
 
 (defun risc-capture (c)
   ;; capture(exec, a, b, n, c) publishes the results in the first three

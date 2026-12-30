@@ -34,6 +34,11 @@
 ;;;   SINGLE-ARITHMETIC (c op r a b failure number)
 ;;;                            R = A op B, its bits in OPERAND's low word;
 ;;;                            branch to NUMBER unless R is a NaN
+;;;   NUMERIC (e id c load store failure)
+;;;                            encode a fixnum :ADD or :SUB leaf with a
+;;;                            helper for a miss, returning its stub
+;;;   NUMERIC-STUB (e c load store stub)
+;;;                            that stub's cold path, before ASSIGNED-STUBS
 ;;;   ARITHMETIC (c op r a b), ARITHMETIC-IMMEDIATE (c op r a imm) and
 ;;;   VECTOR-READ (c owner index result) serve ENCODE-REGISTER-OPERATION.
 ;;; A port that encodes a phase itself (x64 everything past the moves
@@ -49,7 +54,7 @@
 (defstruct t2-target
   target work scratch operand load-tagged copy resize exit branch test-fixnum
   check-length compare compare-immediate leaf single single-load single-arithmetic
-  arithmetic arithmetic-immediate vector-read
+  numeric numeric-stub arithmetic arithmetic-immediate vector-read
   emit osr-prologue osr-zero linked)
 
 (defvar *t2-targets* nil)
@@ -158,10 +163,11 @@
       (move dst result))))
 
 ;;; One assigned body in progress. ENTRY-MISS (c), when present, runs
-;;; before a failed entry check leaves the frame.
+;;; before a failed entry check leaves the frame. NUMERIC-STUBS are the
+;;; stubs NUMERIC returned, newest first.
 (defstruct emission
   target machine plan schedule checks exits recipe force-exit inline-encoder osr-entries
-  ops frame-words entry-miss)
+  ops frame-words entry-miss numeric-stubs)
 
 (defun begin-assigned-emission (target machine &key force-exit inline-encoder osr-entries
                                                     frame-limit entry-miss)
@@ -330,7 +336,13 @@
          (loop for (slot reg) in (gethash id (move-schedule-poll-saves schedule))
                do (assigned-move target c homes load store reg slot)))
         (:after (moves (gethash id (move-schedule-after schedule))))
-        (:stubs (assigned-stubs e c load store))))))
+        (:numeric
+         (push (funcall (t2-target-numeric target) e id c load store bad-number)
+               (emission-numeric-stubs e)))
+        (:stubs
+         (dolist (stub (emission-numeric-stubs e))
+           (funcall (t2-target-numeric-stub target) e c load store stub))
+         (assigned-stubs e c load store))))))
 
 (defun emit-assigned (e encode &optional phases)
   "Emit E's body. ENCODE (op c load store) encodes each selected

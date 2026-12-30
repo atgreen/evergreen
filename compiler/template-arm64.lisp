@@ -201,6 +201,12 @@
   (a64-movz c 16 (floor frame 16))
   (a64 c (logior #xcb207000 (ash 16 16) (ash +a64-fp+ 5) +a64-sp+)))
 
+(defun a64-push-pair (c r1 r2)
+  (a64 c (logior #xa9bf03e0 (ash r2 10) r1)))           ; STP R1,R2,[SP,#-16]!
+
+(defun a64-pop-pair (c r1 r2)
+  (a64 c (logior #xa8c103e0 (ash r2 10) r1)))           ; LDP R1,R2,[SP],#16
+
 (defun a64-sp-adjust (c bytes)
   (assert (and (zerop (mod bytes 16)) (< (abs bytes) 4096)))
   (unless (zerop bytes) (a64-add-imm c +a64-sp+ +a64-sp+ bytes)))
@@ -434,10 +440,11 @@
                             ;; STXR W1,Xt,[Xn]. The stub saved X1.
                             (a64 c (logior #xc8017c00 (ash rn 5) rt))
                             (a64-cbnz c 1 retry))
-       :stub-save (lambda (c) (a64 c #xa9bf07e0))              ; STP X0,X1,[SP,#-16]!
+       :stub-save (lambda (c) (a64-push-pair c 0 1))
        :stub-return (lambda (c)
-                      (a64 c #xa8c107e0)                         ; LDP X0,X1,[SP],#16
+                      (a64-pop-pair c 0 1)
                       (a64 c #xd65f03c0))                        ; RET
+       :push-pair #'a64-push-pair :pop-pair #'a64-pop-pair
        :store-barrier #'a64-store-barrier :cons-prefix 'a64-cons-prefix :checked 'a64-checked
        :ash-right (lambda (c)
                     ;; Shift the tagged dividend and clear the discarded bit.

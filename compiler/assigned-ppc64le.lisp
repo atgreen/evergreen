@@ -67,6 +67,9 @@
                    (egcl.abi::ppc c (egcl.abi::ppc-d-form 48 reg egcl.abi::+ppc-sp+
                                                           (egcl.abi::ppc-s16 -8))))
     :single-arithmetic 'ppc64le-single-arithmetic
+    :numeric (lambda (e id c load store bad-number)
+               (encode-risc-numeric e id c load store bad-number 'ppc64le-numeric))
+    :numeric-stub 'emit-risc-numeric-stub
     :emit 'emit-assigned-ppc64le
     ;; r3 and r12 are the OSR transition registers; r0 initializes spills.
     :osr-prologue (lambda (c homes depth)
@@ -159,65 +162,21 @@
       (egcl.abi::mark-label c commit)
       (move dst result))))
 
+(defun ppc64le-numeric (c kind leaf miss move)
+  ;; A tag miss or overflow joins the helper with both inputs intact.
+  (destructuring-bind (lhs rhs) (assigned-leaf-inputs leaf)
+    (funcall move '(:reg 3) lhs)
+    (funcall move '(:reg 12) rhs))
+  (risc-test-fixnum c 3 miss)
+  (risc-test-fixnum c 12 miss)
+  (egcl.abi::ppc-overflow-check c kind 3 12 miss)
+  (egcl.abi::ppc-mr c 3 14)
+  (lambda (c) (egcl.abi::mark-label c miss)))
+
 (defun emit-assigned-ppc64le (machine &key force-exit inline-encoder osr-entries)
   (let ((e (begin-assigned-emission *ppc64le-t2* machine :force-exit force-exit
-                                    :inline-encoder inline-encoder :osr-entries osr-entries))
-        (numeric-stubs nil))
-    (flet ((encode (op c load store)
-             (if (guarded-operation-p op)
-                 (encode-guarded-operation-ppc64le e op c load store)
-                 (encode-register-operation *ppc64le-t2* machine op c load store)))
-           (phases (phase id c load store bad-number)
-             (flet ((moves (pairs) (emission-moves e c load store pairs)))
-               (case phase
-                 (:numeric
-                  (destructuring-bind (kind overflow transfer failure) bad-number
-                    (declare (ignore overflow))
-                    (let ((leaf (gethash id (move-schedule-leaves (emission-schedule e)))))
-                      ;; A tag miss or overflow joins the helper with both
-                      ;; inputs intact; it returns a bignum instead of failing.
-                      (let ((miss (gensym)) (done (gensym)))
-                        (destructuring-bind (lhs rhs) (assigned-leaf-inputs leaf)
-                          (moves (list (list '(:reg 3) lhs) (list '(:reg 12) rhs))))
-                        (risc-test-fixnum c 3 miss)
-                        (risc-test-fixnum c 12 miss)
-                        (egcl.abi::ppc-overflow-check c kind 3 12 miss)
-                        (egcl.abi::ppc-mr c 3 14)
-                        (egcl.abi::mark-label c done)
-                        (moves (list (list (assigned-leaf-output leaf) '(:reg 3))))
-                        (push (list miss done id kind transfer failure) numeric-stubs)))))
-                 (:stubs
-                  (loop for (miss done site kind transfer failure) in numeric-stubs
-                        for saves = (gethash site (move-schedule-numeric-saves (emission-schedule e)))
-                        do
-                    ;; r3 and r12 still hold both original operands.
-                    (egcl.abi::mark-label c miss)
-                    (moves saves)
-                    ;; Noncollecting arithmetic(exec, lhs, rhs, op). The
-                    ;; host helper clobbers its inputs, so a failure edge
-                    ;; keeps them above the link area of a 48-byte slice.
-                    (when failure
-                      (egcl.abi::ppc-sp-adjust c -48)
-                      (egcl.abi::ppc-std c 3 egcl.abi::+ppc-sp+ 32)
-                      (egcl.abi::ppc-std c 12 egcl.abi::+ppc-sp+ 40))
-                    (egcl.abi::ppc-mr c 5 12)
-                    (egcl.abi::ppc-mr c 4 3)
-                    (egcl.abi::ppc-mr c 3 egcl.abi::+ppc-exec+)
-                    (egcl.abi::ppc-li c 6 (if (eq kind :add) 0 1))
-                    (egcl.abi::ppc-call-helper c egcl.abi::+exec-arithmetic+)
-                    (if failure
-                        (let ((ok (gensym)))
-                          (egcl.abi::ppc-ld c 14 egcl.abi::+ppc-exec+ egcl.abi::+exec-pending+)
-                          (egcl.abi::ppc-cbz c 14 ok)
-                          (egcl.abi::ppc-ld c 3 egcl.abi::+ppc-sp+ 32)
-                          (egcl.abi::ppc-ld c 4 egcl.abi::+ppc-sp+ 40)
-                          (egcl.abi::ppc-sp-adjust c 48)
-                          (egcl.abi::ppc-branch c :al failure)
-                          (egcl.abi::mark-label c ok)
-                          (egcl.abi::ppc-sp-adjust c 48))
-                        (egcl.abi::risc-pending c transfer))
-                    (moves (loop for (slot reg) in saves collect (list reg slot)))
-                    (egcl.abi::ppc-branch c :al done))
-                  (assigned-stubs e c load store))
-                 (t :common)))))
-      (emit-assigned e #'encode #'phases))))
+                                    :inline-encoder inline-encoder :osr-entries osr-entries)))
+    (emit-assigned e (lambda (op c load store)
+                       (if (guarded-operation-p op)
+                           (encode-guarded-operation-ppc64le e op c load store)
+                           (encode-register-operation *ppc64le-t2* machine op c load store))))))
