@@ -2057,6 +2057,7 @@ fn gc_trace() -> bool {
 }
 
 unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: bool) -> usize {
+    let poll_started = (!dispatch && gc_trace()).then(crate::time::Instant::now);
     let context = unsafe { &mut *exec.context.cast::<PollContext>() };
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let registry = context
@@ -2153,13 +2154,15 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
             }
             if gc_trace() {
                 eprintln!(
-                    "gc trigger thread={} req={} force={} cons={} objects={:?} due={}",
+                    "gc trigger thread={} req={} force={} cons={} objects={:?} due={} roots={} prepare_us={}",
                     exec.thread_id,
                     exec.requested_gc,
                     context.force,
                     exec.cons_next >= exec.cons_end,
                     heap.objects.trigger(),
                     heap.objects.due(),
+                    roots.len(),
+                    poll_started.unwrap().elapsed().as_micros(),
                 );
             }
             exec.requested_gc = false;
@@ -2256,6 +2259,9 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
         }
         Ok::<_, ()>(failure)
     }));
+    if let Some(start) = poll_started {
+        eprintln!("gc poll_us={} thread={}", start.elapsed().as_micros(), exec.thread_id);
+    }
     match outcome {
         Ok(Ok(0)) => 0,
         Ok(Ok(token)) => {

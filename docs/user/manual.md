@@ -114,7 +114,8 @@ init file in a script, load it first: `egcl --load ~/.egclrc --load app.lisp`.
 
 | Variable | Use |
 |---|---|
-| `EGCL_GC` | `timber` (default) or `grove`, the experimental concurrent collector |
+| `EGCL_GC` | `timber` (default), `grove` (experimental background marking), `grove-mark` (no old evacuation) or `grove-live` (incremental live tracing). See [collector modes](../developer/concurrent-gc.md). |
+| `EGCL_GC_WORKERS` | Maximum participants in large paused collections, 1 by default and up to 16. |
 | `EGCL_HEAP_MAX` | Heap limit, such as `256M`. Past it, allocation signals `STORAGE-CONDITION`. |
 | `EGCL_AUTO_T2` | `0` turns off [automatic promotion](#tiers) |
 | `EGCL_WORKER_START` | `eager` starts the compiler thread at startup |

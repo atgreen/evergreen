@@ -4,6 +4,7 @@
 //! Generational cons spans and variable-sized objects. Keep all managed references
 //! as tagged words and pass writable roots at every collection.
 mod grove;
+mod paused;
 mod parallel;
 pub(crate) use parallel::{ConsView, PublishedHeap};
 mod retention;
@@ -702,21 +703,29 @@ impl ConsSpace {
                 }
             });
         }
-        for (i, live) in marked.into_iter().enumerate() {
-            if live {
-                let (a, d) = self.old_pair(i).words();
-                if self.young_reference(a) || self.young_reference(d) {
-                    self.cards[i / PER_CARD].store(1, Ordering::Relaxed);
+        let count = paused::workers(marked.len());
+        if count > 1 {
+            self.parallel_sweep_conses(&marked, count);
+        } else {
+            for (i, live) in marked.into_iter().enumerate() {
+                if live {
+                    let (a, d) = self.old_pair(i).words();
+                    if self.young_reference(a) || self.young_reference(d) {
+                        self.cards[i / PER_CARD].store(1, Ordering::Relaxed);
+                    }
+                } else if self.occupied[i] {
+                    self.occupied[i] = false;
+                    self.free.push(i);
                 }
-            } else if self.occupied[i] {
-                self.occupied[i] = false;
-                self.free.push(i);
             }
         }
         let live_cons_bytes = (self.occupied.len() - self.free.len()) * STRIDE;
         let elapsed = self
             .objects
             .sweep(&objects, live_cons_bytes, trace);
+        if let Some(gc) = &mut self.grove {
+            gc.swept();
+        }
         // The weak identity index drops swept addresses before any reuse.
         let identity = &mut self.identity;
         self.weak
@@ -725,9 +734,28 @@ impl ConsSpace {
     }
 
     fn sweep(&mut self, roots: &[usize]) -> usize {
-        let mut marks = grove::Marks::new(self.occupied.len());
-        let needed = self.trace(roots, &mut marks);
+        let count = paused::workers(self.occupied.len() + self.objects.old.owners.len() + self.next);
+        if count == 1 {
+            let mut marks = grove::Marks::new(self.occupied.len());
+            let needed = self.trace(roots, &mut marks);
+            self.reclaim(marks, false);
+            return needed;
+        }
+        let start = crate::time::Instant::now();
+        let (marks, needed) = self.parallel_trace(roots, count);
+        let mark = start.elapsed();
+        if std::env::var_os("EGCL_GC_VERIFY_PARALLEL").is_some() {
+            let mut exact = grove::Marks::new(self.occupied.len());
+            assert_eq!(needed, self.trace(roots, &mut exact));
+            assert_eq!(exact.marked, marks.marked);
+            assert_eq!(exact.objects, marks.objects);
+        }
+        let sweep = crate::time::Instant::now();
         self.reclaim(marks, false);
+        if std::env::var_os("EGCL_GC_TRACE").is_some() {
+            eprintln!("gc paused_workers={count} parallel_mark_us={} parallel_sweep_us={}",
+                mark.as_micros(), sweep.elapsed().as_micros());
+        }
         needed
     }
 
@@ -756,11 +784,23 @@ impl ConsSpace {
         // No forwarding or root mutation until every possible promotion fits.
         // Near the heap limit every collection is full: only a sweep
         // measures the live heap that decides STORAGE-CONDITION.
-        let forced = major || self.available() < self.survivors || self.objects.limit_pressure();
+        let forced = if major {
+            Some("explicit_full")
+        } else if self.available() < self.survivors {
+            Some("cons_reserve")
+        } else if self.objects.limit_pressure() {
+            Some("heap_limit")
+        } else {
+            None
+        };
         let cycle = self.finish_mark(roots, forced);
-        if forced || (self.grove.is_none() && self.objects.major_due()) {
+        if forced.is_some() || (self.grove.is_none() && self.objects.major_due()) {
             let needed = self.sweep(roots);
             if needed > self.available() {
+                if trace {
+                    eprintln!("gc promotion_failure=1 needed={needed} available={}", self.available());
+                }
+                self.record_pause(start, trace, "");
                 return Err(PromotionFailure);
             }
         }
@@ -886,13 +926,21 @@ impl ConsSpace {
         self.survivors = evacuation.stats.copied;
         self.next = self.survivors;
         evacuation.stats.string_moves = self.objects.string_moves - previous_moves;
-        self.after_minor(roots, cycle, &mut evacuation.stats);
+        self.after_minor(roots, cycle, &mut evacuation.stats, start);
         self.collections += 1;
-        self.gc_pause += start.elapsed();
-        if trace {
-            eprintln!("gc pause_us={}", start.elapsed().as_micros());
-        }
+        self.record_pause(start, trace, "");
         Ok(evacuation.stats)
+    }
+
+    fn record_pause(&mut self, start: crate::time::Instant, trace: bool, suffix: &str) {
+        let elapsed = start.elapsed();
+        self.gc_pause += elapsed;
+        if trace {
+            static ORIGIN: std::sync::OnceLock<crate::time::Instant> = std::sync::OnceLock::new();
+            let origin = *ORIGIN.get_or_init(|| start);
+            eprintln!("gc start_us={} duration_ns={}", start.saturating_duration_since(origin).as_micros(), elapsed.as_nanos());
+            eprintln!("gc pause_us={}{suffix}", elapsed.as_micros());
+        }
     }
 
     pub(crate) fn allocation_range(&mut self) -> (usize, usize) {
@@ -982,7 +1030,7 @@ impl Evacuation {
             let j = h.promote(h.young[i].clone());
             if h.objects.marking {
                 let key = word(h.old_pair(j));
-                h.grove.as_mut().unwrap().promotions.push(key);
+                h.grove.as_mut().unwrap().promoted(j, key);
             }
             self.stats.promoted += 1;
             self.work.push(Destination::Old(j));

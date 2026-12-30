@@ -3,31 +3,40 @@
 
 //! One epoch spans one or more nursery intervals. Only the mutator ever
 //! dereferences heap addresses. The marker receives an owned graph of words.
-#[cfg(target_family = "wasm")]
-use crate::host as std;
-#[cfg(target_family = "wasm")]
-use std::eprintln;
 use super::{
     Collection, ConsSpace, PER_CARD, Pair,
     objects::{AddressMap, AddressSet, Object, WORDS_PER_CARD},
     word,
 };
+#[cfg(target_family = "wasm")]
+use crate::host as std;
 use crate::time::Instant;
+#[cfg(target_family = "wasm")]
+use std::eprintln;
 use std::{sync::atomic::Ordering, thread::JoinHandle};
 
 const REGION: usize = 1 << 20;
 
 #[derive(Default)]
 pub(super) struct Arena {
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
     page: Option<std::sync::Arc<super::storage::Mapping>>,
     active: Option<usize>,
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
     used: usize,
 }
 
 impl Arena {
-    #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
     pub(super) fn copy(&mut self, obj: &Object) -> Option<Object> {
         use crate::abi::{FIRST_INSTANCE_LAYOUT, SIMPLE_VECTOR_LAYOUT};
         let Object::Slots(words) = obj else {
@@ -57,7 +66,10 @@ impl Arena {
         Some(Object::Slots(dst))
     }
 
-    #[cfg(not(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))))]
+    #[cfg(not(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )))]
     pub(super) fn copy(&mut self, _: &Object) -> Option<Object> {
         None
     }
@@ -85,7 +97,7 @@ pub(super) struct Incoming {
     targets: AddressMap<usize>,
     regions: AddressMap<Sources>,
     remaining: usize,
-    disabled: bool,
+    disabled: Option<&'static str>,
 }
 
 impl Incoming {
@@ -115,7 +127,8 @@ impl Incoming {
 
     pub(super) fn record(&mut self, owner: usize, card: usize, target: usize) {
         use crate::abi::{HEAP_TAG, INSTANCE_TAG, TAG_MASK};
-        if self.disabled || !matches!((target & TAG_MASK as usize) as u32, HEAP_TAG | INSTANCE_TAG)
+        if self.disabled.is_some()
+            || !matches!((target & TAG_MASK as usize) as u32, HEAP_TAG | INSTANCE_TAG)
         {
             return;
         }
@@ -129,7 +142,11 @@ impl Incoming {
         if self.remaining == 0 || cards.try_reserve(1).is_err() {
             // Losing one incoming edge invalidates evacuation. Marking and
             // sweeping can still complete without moving an old region.
-            self.disabled = true;
+            self.disabled = Some(if self.remaining == 0 {
+                "incoming_budget"
+            } else {
+                "incoming_reserve"
+            });
             return;
         }
         self.remaining -= 1;
@@ -196,9 +213,15 @@ impl Deletions {
 
 // A slice can end in the middle of a single very large vector. Only
 // integer cursors survive the handoff. No heap reference crosses a poll.
+type Attempt<T> = Result<T, &'static str>;
+const GRAPH_LIMIT: usize = 256 << 20;
 const SLICE_WORDS: usize = 256 * 1024;
 struct Capture {
     graph: Snapshot,
+    // Freeze the old population without copying the entire occupancy array.
+    // Only promotions into a hole ahead of the cursor can change a scan.
+    reused: Vec<u64>,
+    cursor: usize,
     count: usize,
     limit: usize,
     offset: usize,
@@ -212,6 +235,7 @@ struct Node {
 }
 struct Snapshot {
     conses: usize,
+    ordinals: Vec<usize>,
     nodes: Vec<Node>,
     // Roots and nursery references precede the first node's adjacency list.
     seeds: usize,
@@ -244,44 +268,84 @@ fn fix_slots(obj: &mut Object, card: Option<usize>, fix: impl Fn(&mut usize)) {
     }
 }
 
-impl Capture {
-    fn begin(h: &ConsSpace, roots: &[usize]) -> Option<Self> {
-        let conses = h.occupied.len();
-        // Bound extra memory before allocating graph or worker tables.
-        // Charge node, DFS stack, two hash tables and occupancy together.
-        let count = conses.checked_add(h.objects.old.owners.len())?;
-        let edge_limit =
-            (256usize << 20).checked_sub(count.checked_mul(128)?)? / (2 * size_of::<usize>());
-        let mut nodes = Vec::new();
-        nodes.try_reserve_exact(count).ok()?;
-        let mut edges = Vec::new();
-        let mut append = |v: usize| -> Option<()> {
-            if v & 1 != 0 {
-                if edges.len() >= edge_limit {
-                    return None;
-                }
-                edges.try_reserve(1).ok()?;
-                edges.push(v);
-            }
-            Some(())
-        };
-        for &v in roots {
+fn visit_seeds(
+    h: &ConsSpace,
+    roots: &[usize],
+    mut append: impl FnMut(usize) -> Attempt<()>,
+) -> Attempt<()> {
+    for &v in roots {
+        append(v)?;
+    }
+    for pair in &h.young[..h.next] {
+        let (a, d) = pair.words();
+        append(a)?;
+        append(d)?;
+    }
+    for obj in &h.objects.survivors.owners {
+        for v in references(fields(obj, None)) {
             append(v)?;
         }
-        for pair in &h.young[..h.next] {
-            let (a, d) = pair.words();
-            append(a)?;
-            append(d)?;
-        }
-        for obj in &h.objects.survivors.owners {
-            for v in references(fields(obj, None)) {
-                append(v)?;
+    }
+    Ok(())
+}
+
+mod live;
+mod policy;
+use live::Live;
+pub(super) use policy::Candidate;
+use policy::Policy;
+
+impl Capture {
+    fn begin(h: &ConsSpace, roots: &[usize]) -> Attempt<Self> {
+        let conses = h.occupied.len();
+        let occupied = conses - h.free.len();
+        let count = occupied.saturating_add(h.objects.old.owners.len());
+        let masks = if h.free.is_empty() {
+            0
+        } else {
+            conses.div_ceil(64)
+        };
+        // Charge compact nodes and tables, plus high-water mark bytes, the
+        // reuse bitmap and the original ordinal of each occupied position.
+        let fixed = count
+            .saturating_mul(128)
+            .saturating_add(conses)
+            .saturating_add(masks * size_of::<u64>())
+            .saturating_add(occupied * size_of::<usize>());
+        let edge_limit =
+            GRAPH_LIMIT.checked_sub(fixed).ok_or("node_budget")? / (2 * size_of::<usize>());
+        let mut reused = Vec::new();
+        reused
+            .try_reserve_exact(masks)
+            .map_err(|_| "graph_reserve")?;
+        reused.resize(masks, 0);
+        let mut ordinals = Vec::new();
+        ordinals
+            .try_reserve_exact(occupied)
+            .map_err(|_| "graph_reserve")?;
+        let mut nodes = Vec::new();
+        nodes
+            .try_reserve_exact(count)
+            .map_err(|_| "graph_reserve")?;
+        let mut edges = Vec::new();
+        let append = |v: usize| -> Attempt<()> {
+            if v & 1 != 0 {
+                if edges.len() >= edge_limit {
+                    return Err("seed_budget");
+                }
+                edges.try_reserve(1).map_err(|_| "graph_reserve")?;
+                edges.push(v);
             }
-        }
+            Ok(())
+        };
+        visit_seeds(h, roots, append)?;
         let seeds = edges.len();
-        Some(Self {
+        Ok(Self {
+            reused,
+            cursor: 0,
             graph: Snapshot {
                 conses,
+                ordinals,
                 nodes,
                 seeds,
                 edges,
@@ -299,49 +363,57 @@ impl Capture {
         h: &ConsSpace,
         mut incoming: Option<&mut Incoming>,
         mut budget: usize,
-    ) -> Option<bool> {
+    ) -> Attempt<bool> {
         let Snapshot {
             conses,
+            ordinals,
             nodes,
             edges,
             ..
         } = &mut self.graph;
         let edge_limit = self.limit;
-        let conses = *conses;
         self.slices += 1;
-        while nodes.len() < conses && budget >= 2 {
-            let i = nodes.len();
+        // Charge holes as well, so even a sparse high-water range cannot
+        // turn into an arbitrarily long standalone poll.
+        while self.cursor < *conses && budget >= 2 {
+            let i = self.cursor;
+            self.cursor += 1;
             budget -= 2;
-            let key = if h.occupied[i] {
-                let pair = h.old_pair(i);
-                if edges.len() + 2 > edge_limit {
-                    return None;
+            if !h.occupied[i]
+                || (!self.reused.is_empty() && self.reused[i / 64] & (1 << (i % 64)) != 0)
+            {
+                continue;
+            }
+            let pair = h.old_pair(i);
+            let key = word(pair);
+            let (a, d) = pair.words();
+            for v in [a, d] {
+                if v & 1 != 0 {
+                    if edges.len() >= edge_limit {
+                        return Err("edge_budget");
+                    }
+                    edges.try_reserve(1).map_err(|_| "graph_reserve")?;
+                    edges.push(v);
                 }
-                edges.try_reserve(2).ok()?;
-                let (a, d) = pair.words();
-                edges.extend([a, d].into_iter().filter(|v| v & 1 != 0));
                 if let Some(index) = incoming.as_deref_mut() {
-                    index.record(word(pair), 0, a);
-                    index.record(word(pair), 0, d);
+                    index.record(key, 0, v);
                 }
-                word(pair)
-            } else {
-                0
-            };
+            }
+            ordinals.push(i);
             nodes.push(Node {
                 key,
                 end: edges.len(),
             });
         }
-        if nodes.len() < conses {
-            return Some(false);
+        if self.cursor < *conses {
+            return Ok(false);
         }
         // The first count owners remain append-only until final remark.
         while nodes.len() < self.count && budget > 0 {
-            let obj = &h.objects.old.owners[nodes.len() - conses];
+            let obj = &h.objects.old.owners[nodes.len() - ordinals.len()];
             budget -= 1;
             let key = obj.tagged();
-            let mut previous = 0;
+            let mut recent = Recent::default();
             let mut previous_card = usize::MAX;
             let Object::Slots(words) = obj else {
                 nodes.push(Node {
@@ -362,25 +434,25 @@ impl Capture {
                     continue;
                 }
                 let card = i / WORDS_PER_CARD;
-                if (v != previous || card != previous_card)
+                if (v != recent.last || card != previous_card)
                     && let Some(index) = incoming.as_deref_mut()
                 {
                     index.record(key, card, v);
                 }
                 previous_card = card;
-                if v == previous {
+                // Source cards remain complete even on a marking cache hit.
+                if !recent.accept(v) {
                     continue;
                 }
-                previous = v;
                 if edges.len() >= edge_limit {
-                    return None;
+                    return Err("edge_budget");
                 }
-                edges.try_reserve(1).ok()?;
+                edges.try_reserve(1).map_err(|_| "graph_reserve")?;
                 edges.push(v);
             }
             if end < bounds.end {
                 self.offset = end - bounds.start;
-                return Some(false);
+                return Ok(false);
             }
             self.offset = 0;
             nodes.push(Node {
@@ -388,22 +460,29 @@ impl Capture {
                 end: edges.len(),
             });
         }
-        Some(nodes.len() == self.count)
+        Ok(nodes.len() == self.count)
     }
 
-    fn publish(mut self, deletions: &[usize]) -> Option<Snapshot> {
-        if self.graph.edges.len().checked_add(deletions.len())? > self.limit {
-            return None;
+    fn publish(mut self, deletions: &[usize]) -> Attempt<Snapshot> {
+        if self.graph.edges.len().saturating_add(deletions.len()) > self.limit {
+            return Err("deletion_budget");
         }
-        self.graph.edges.try_reserve(deletions.len()).ok()?;
+        self.graph
+            .edges
+            .try_reserve(deletions.len())
+            .map_err(|_| "graph_reserve")?;
         self.graph.edges.extend_from_slice(deletions);
-        Some(self.graph)
+        Ok(self.graph)
     }
 }
 
 impl Snapshot {
-    #[cfg(all(test, target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
-    fn capture(h: &ConsSpace, roots: &[usize], incoming: Option<&mut Incoming>) -> Option<Self> {
+    #[cfg(all(
+        test,
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    fn capture(h: &ConsSpace, roots: &[usize], incoming: Option<&mut Incoming>) -> Attempt<Self> {
         let mut c = Capture::begin(h, roots)?;
         assert!(c.step(h, incoming, usize::MAX)?);
         c.publish(&[])
@@ -425,7 +504,7 @@ impl Snapshot {
         marks.marked.resize(self.conses, false);
         marks
             .objects
-            .try_reserve(self.nodes.len() - self.conses)
+            .try_reserve(self.nodes.len() - self.ordinals.len())
             .ok()?;
         // Values displaced before the cursor reached them are additional
         // roots. Keep the original per-node offsets unchanged.
@@ -435,8 +514,8 @@ impl Snapshot {
         loop {
             for key in &self.edges[range] {
                 if let Some(i) = unseen.remove(key) {
-                    if i < self.conses {
-                        marks.marked[i] = true;
+                    if let Some(&original) = self.ordinals.get(i) {
+                        marks.marked[original] = true;
                     } else {
                         marks.objects.insert(*key);
                     }
@@ -460,8 +539,19 @@ impl Snapshot {
     }
 }
 
+#[derive(Default, PartialEq, Eq, Clone, Copy)]
+enum Mode {
+    #[default]
+    Grove,
+    MarkOnly,
+    Live,
+}
+
 #[derive(Default)]
 pub(super) struct Collector {
+    mode: Mode,
+    live: Option<Live>,
+    ready: Option<Marks>,
     // Old owner indices are append-only between sweeps. Conses can reuse
     // free slots, so record their actual keys at promotion instead.
     pub(super) object_cards: std::collections::HashSet<(usize, usize)>,
@@ -469,64 +559,147 @@ pub(super) struct Collector {
     pub(super) promotions: Vec<usize>,
     first_new: usize,
     intervals: usize,
-    lead: usize,
+    policy: Policy,
+    epoch_start: Option<Instant>,
+    previous_sweep: Option<Instant>,
+    capture_span_us: u128,
     started: Option<(Instant, usize)>,
     pub(super) arena: Arena,
     pub(super) incoming: Option<Incoming>,
     capture: Option<Capture>,
-    failed: bool,
+    failed: Option<&'static str>,
+    heap_id: usize,
+    epoch: usize,
     worker: Option<JoinHandle<Option<(Marks, u128)>>>,
     verify: bool,
     trace: bool,
 }
 
+fn headroom(objects: &super::objects::Objects) -> usize {
+    match super::objects::heap_limit() {
+        0 => usize::MAX,
+        limit => limit
+            .saturating_sub(objects.live_after_major)
+            .saturating_sub(objects.promoted)
+            .saturating_sub(objects.allocated),
+    }
+}
+
 impl Collector {
+    pub(super) fn swept(&mut self) {
+        self.previous_sweep = Some(Instant::now());
+    }
+
     pub(super) fn configured() -> Option<Self> {
-        if !cfg!(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))) {
+        let requested = std::env::var("EGCL_GC").ok()?;
+        let trace = std::env::var_os("EGCL_GC_TRACE").is_some();
+        let verify = requested.ends_with("-verify");
+        let mode = match requested.strip_suffix("-verify").unwrap_or(&requested) {
+            "grove" | "g1" => Mode::Grove,
+            "grove-mark" => Mode::MarkOnly,
+            "grove-live" => Mode::Live,
+            _ => {
+                if trace && requested != "timber" {
+                    eprintln!(
+                        "grove requested={requested:?} effective=timber reason=unknown_selector"
+                    );
+                }
+                return None;
+            }
+        };
+        if !cfg!(all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        )) {
+            if trace {
+                eprintln!(
+                    "grove requested={requested} effective=timber reason=unsupported_platform"
+                );
+            }
             return None;
         }
-        let verify = match std::env::var("EGCL_GC").as_deref() {
-            Ok("grove" | "g1") => false,
-            Ok("grove-verify" | "g1-verify") => true,
-            Ok("timber") => return None,
-            _ => return None,
-        };
-        Some(Self::new(
-            verify,
-            std::env::var_os("EGCL_GC_TRACE").is_some(),
-        ))
+        let mut gc = Self::new(verify, trace);
+        gc.mode = mode;
+        gc.policy = Policy::configured();
+        if trace {
+            eprintln!(
+                "grove heap={} requested={requested} effective={requested}",
+                gc.heap_id
+            );
+        }
+        Some(gc)
     }
 
     fn new(verify: bool, trace: bool) -> Self {
+        static NEXT_HEAP: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
         let mut gc = Self::default();
+        gc.heap_id = NEXT_HEAP.fetch_add(1, Ordering::Relaxed);
+        gc.previous_sweep = Some(Instant::now());
         gc.verify = verify;
         gc.trace = trace;
         gc
+    }
+
+    fn event(&self, event: &str, reason: &str) {
+        if self.trace {
+            eprintln!(
+                "grove heap={} epoch={} event={event} reason={reason}",
+                self.heap_id, self.epoch
+            );
+        }
+    }
+
+    pub(super) fn promoted(&mut self, index: usize, key: usize) {
+        if let Some(capture) = &mut self.capture
+            && index >= capture.cursor
+            && index < capture.graph.conses
+        {
+            capture.reused[index / 64] |= 1 << (index % 64);
+        }
+        self.promotions.push(key);
     }
 }
 
 impl Drop for Collector {
     fn drop(&mut self) {
+        if self.capture.is_some()
+            || self.live.is_some()
+            || self.ready.is_some()
+            || self.worker.is_some()
+            || self.failed.is_some()
+        {
+            self.event("discard", self.failed.unwrap_or("collector_drop"));
+        }
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
     }
 }
 
-// Within one scan each run of aliases has a single destination. Keeping
-// one copy on the worklist is sufficient even if the object is cyclic.
-// All four managed pointer tags are odd. The oracle still visits all words.
-// Reset previous at each owner boundary. An equal edge from another
-// owner can be the only live path to its target in the snapshot.
-pub(super) fn references(words: impl Iterator<Item = usize>) -> impl Iterator<Item = usize> {
-    let mut previous = 0;
-    words.filter(move |&v| {
-        if v & 1 == 0 || v == previous {
+// Filter only exact hits and reset at every owner/slice boundary. An
+// identical edge from another owner might be the only live path.
+#[derive(Default)]
+struct Recent {
+    last: usize,
+    second: usize,
+}
+
+impl Recent {
+    #[inline]
+    fn accept(&mut self, v: usize) -> bool {
+        if v & 1 == 0 || v == self.last {
             return false;
         }
-        previous = v;
-        true
-    })
+        let fresh = v != self.second;
+        self.second = self.last;
+        self.last = v;
+        fresh
+    }
+}
+
+pub(super) fn references(words: impl Iterator<Item = usize>) -> impl Iterator<Item = usize> {
+    let mut recent = Recent::default();
+    words.filter(move |&v| recent.accept(v))
 }
 
 impl ConsSpace {
@@ -593,14 +766,21 @@ impl ConsSpace {
     /// Parallel mutators share no deletion log. Drop concurrent marking
     /// for the rest of the process; collections stay exact and paused.
     pub(crate) fn abandon_concurrent_marking(&mut self) {
-        if self.grove.take().is_some() {
+        if let Some(gc) = self.grove.take() {
+            let start = Instant::now();
+            gc.event("disabled", "parallel_mutators");
+            let trace = gc.trace;
+            drop(gc);
             self.objects.satb.stop();
             self.objects.marking = false;
+            self.record_pause(start, trace, " grove_shutdown=1");
         }
     }
 
     pub(crate) fn capture_pending(&self) -> bool {
-        self.grove.as_ref().is_some_and(|gc| gc.capture.is_some())
+        self.grove
+            .as_ref()
+            .is_some_and(|gc| gc.capture.is_some() || gc.live.is_some())
     }
 
     // This runs only on the heap owner. The worker receives immutable
@@ -608,46 +788,81 @@ impl ConsSpace {
     pub(crate) fn capture_step(&mut self) {
         let start = Instant::now();
         let gc = self.grove.as_mut().unwrap();
+        if let Some(mut live) = gc.live.take() {
+            let result = live.step(self, SLICE_WORDS);
+            let gc = self.grove.as_mut().unwrap();
+            live.elapsed += start.elapsed();
+            match result {
+                Ok(false) => {
+                    self.objects.satb.arm();
+                    gc.live = Some(live);
+                }
+                Ok(true) => {
+                    self.objects.satb.stop();
+                    if gc.trace {
+                        eprintln!(
+                            "grove live_us={} slices={} deletions={} graph_bytes=0 peak_work={} heap={} epoch={}",
+                            live.elapsed.as_micros(),
+                            live.slices,
+                            live.deletions,
+                            live.peak,
+                            gc.heap_id,
+                            gc.epoch
+                        );
+                    }
+                    gc.capture_span_us = gc.epoch_start.map_or(0, |t| t.elapsed().as_micros());
+                    gc.ready = Some(live.marks);
+                }
+                Err(reason) => {
+                    self.objects.satb.stop();
+                    gc.failed = Some(reason);
+                }
+            }
+            return;
+        }
         let mut capture = gc.capture.take().unwrap();
         let mut incoming = gc.incoming.take();
         let complete = if self.objects.satb.overflowed() {
-            None
+            Err("log_full")
         } else {
             capture.step(self, incoming.as_mut(), SLICE_WORDS)
         };
         let gc = self.grove.as_mut().unwrap();
         gc.incoming = incoming;
         capture.elapsed += start.elapsed();
-        if complete == Some(false) {
+        if complete == Ok(false) {
             gc.capture = Some(capture);
             return;
         }
         let deleted = self.objects.satb.stop();
-        let job = deleted.and_then(|log| {
-            complete?;
+        let job = complete.and_then(|_| {
+            let log = deleted.ok_or("log_full")?;
             let slices = capture.slices;
             let elapsed = capture.elapsed;
             let snapshot = capture.publish(log)?;
             if gc.trace {
                 eprintln!(
-                    "grove snapshot_us={} slices={slices} deletions={} graph_bytes={} nodes={}",
+                    "grove snapshot_us={} slices={slices} deletions={} graph_bytes={} nodes={} heap={} epoch={} conses={} positions={} edges={}",
                     elapsed.as_micros(),
                     log.len(),
                     snapshot.nodes.capacity() * size_of::<Node>()
-                        + snapshot.edges.capacity() * size_of::<usize>(),
-                    snapshot.nodes.len()
+                        + (snapshot.ordinals.capacity() + snapshot.edges.capacity())
+                            * size_of::<usize>(),
+                    snapshot.nodes.len(), gc.heap_id, gc.epoch, snapshot.ordinals.len(), snapshot.conses, snapshot.edges.len()
                 );
             }
             std::thread::Builder::new()
                 .name("egcl-grove-mark".into())
                 .spawn(move || snapshot.mark())
-                .ok()
+                .map_err(|_| "worker_spawn")
         });
-        if let Some(worker) = job {
-            gc.started = Some((Instant::now(), self.objects.promoted));
-            gc.worker = Some(worker);
-        } else {
-            gc.failed = true;
+        match job {
+            Ok(worker) => {
+                gc.capture_span_us = gc.epoch_start.map_or(0, |t| t.elapsed().as_micros());
+                gc.started = Some((Instant::now(), self.objects.promoted));
+                gc.worker = Some(worker);
+            }
+            Err(reason) => gc.failed = Some(reason),
         }
     }
 
@@ -655,24 +870,45 @@ impl ConsSpace {
         let trace = self.grove.as_ref().unwrap().trace;
         let start = Instant::now();
         self.capture_step();
-        if trace {
-            eprintln!("gc pause_us={} satb_slice=1", start.elapsed().as_micros());
-        }
+        self.record_pause(start, trace, " satb_slice=1");
     }
 
-    pub(super) fn finish_mark(&mut self, roots: &[usize], forced: bool) -> Option<usize> {
+    pub(super) fn finish_mark(
+        &mut self,
+        roots: &[usize],
+        force: Option<&'static str>,
+    ) -> Option<Candidate> {
         let gc = self.grove.as_mut()?;
-        if gc.capture.is_some() || gc.failed {
-            if !forced && !gc.failed && !self.objects.satb.overflowed() && gc.intervals < 4 {
+        let forced = force.is_some();
+        if let Some(reason) = force {
+            gc.event("fallback", reason);
+        }
+        if gc.capture.is_some() || gc.live.is_some() || gc.failed.is_some() {
+            if !forced && gc.failed.is_none() && !self.objects.satb.overflowed() && gc.intervals < 4
+            {
                 gc.intervals += 1;
                 return None;
+            }
+            let reason = gc.failed.unwrap_or_else(|| {
+                if self.objects.satb.overflowed() {
+                    "log_full"
+                } else {
+                    "slice_deadline"
+                }
+            });
+            if !forced {
+                gc.event("fallback", reason);
+            }
+            if forced && let Some(failed) = gc.failed {
+                gc.event("capture_failure", failed);
             }
             // Never reclaim from a partial graph. A forced collection
             // will perform its own exact trace and preflight.
             self.objects.satb.stop();
             self.objects.marking = false;
+            gc.failed = None;
             gc.capture = None;
-            gc.failed = false;
+            gc.live = None;
             gc.incoming = None;
             gc.promotions.clear();
             gc.object_cards.clear();
@@ -697,35 +933,73 @@ impl ConsSpace {
                 || (gc.intervals == 0
                     && self.objects.promoted
                         < self.objects.promotion_budget() + super::objects::SMALL_NURSERY))
-            && !gc.worker.as_ref()?.is_finished()
+            && gc
+                .worker
+                .as_ref()
+                .is_some_and(|worker| !worker.is_finished())
         {
             gc.intervals += 1;
             return None;
         }
-        let worker = gc.worker.take()?;
+        let start = Instant::now();
+        let (result, wait) = if let Some(marks) = gc.ready.take() {
+            (Ok((marks, 0)), std::time::Duration::ZERO)
+        } else {
+            let result = gc
+                .worker
+                .take()?
+                .join()
+                .map_err(|_| "worker_panic")
+                .and_then(|value| value.ok_or("worker_reserve"));
+            (result, start.elapsed())
+        };
         let (verify, trace) = (gc.verify, gc.trace);
         self.objects.marking = false;
-        let start = Instant::now();
-        let result = worker.join().ok().flatten();
-        let wait = start.elapsed();
-        let Some((mut marks, elapsed)) = result.filter(|_| !forced) else {
-            gc.incoming = None;
-            gc.promotions.clear();
-            gc.object_cards.clear();
-            gc.cons_cards.clear();
-            if !forced {
-                self.sweep(roots);
+        if forced && let Err(reason) = &result {
+            gc.event("worker_failure", reason);
+        }
+        let result = force.map_or(result, Err);
+        let (mut marks, elapsed) = match result {
+            Ok(mark) => mark,
+            Err(reason) => {
+                if !forced {
+                    gc.event("fallback", reason);
+                }
+                gc.incoming = None;
+                gc.promotions.clear();
+                gc.object_cards.clear();
+                gc.cons_cards.clear();
+                if !forced {
+                    self.sweep(roots);
+                }
+                return None;
             }
-            return None;
         };
-        // Predict promotion bytes during the next trace using observed
-        // bytes per microsecond, leaving up to half the budget as reserve.
-        if let Some((then, debt)) = gc.started.take() {
+        gc.event(
+            "marked",
+            if gc.mode == Mode::Live {
+                "live"
+            } else {
+                "snapshot"
+            },
+        );
+        let budget = self.objects.promotion_budget();
+        if gc.policy.adaptive {
+            // The wall span includes Lisp running between slices. Use the
+            // promotion rate since the last sweep, not just worker time.
+            let interval = gc.previous_sweep.map_or(0, |t| t.elapsed().as_micros());
+            gc.policy.observe_trace(
+                self.objects.promoted,
+                gc.capture_span_us + elapsed,
+                interval,
+                budget,
+            );
+        } else if let Some((then, debt)) = gc.started.take() {
             let bytes = self.objects.promoted.saturating_sub(debt)
                 + self.objects.allocated
                 + self.next * super::STRIDE;
-            let lead = (bytes as u128 * elapsed / then.elapsed().as_micros().max(1)) as usize;
-            gc.lead = lead.min(self.objects.promotion_budget() / 2);
+            gc.policy
+                .observe_trace(bytes, elapsed, then.elapsed().as_micros(), budget);
         }
         self.remark(roots, &mut marks);
         let remark = start.elapsed();
@@ -750,31 +1024,47 @@ impl ConsSpace {
         let sweep = start.elapsed();
         let reindex = self.reclaim(marks, trace);
         let rank = start.elapsed();
-        let incoming = self.grove.as_ref()?.incoming.as_ref();
-        let mut live = AddressMap::<usize>::default();
-        for obj in &self.objects.old.owners {
-            if let Some(base) = region(obj)
-                && incoming.is_some_and(|idx| !idx.disabled && idx.regions.contains_key(&base))
-            {
-                *live.entry(base).or_default() += obj.bytes();
+        let gc = self.grove.as_ref()?;
+        let mut live = AddressMap::<Candidate>::default();
+        if let Some(idx) = gc.incoming.as_ref().filter(|idx| idx.disabled.is_none()) {
+            for (i, obj) in self.objects.old.owners.iter().enumerate() {
+                if let Some(base) = region(obj)
+                    && let Some(sources) = idx.regions.get(&base)
+                {
+                    live.entry(base)
+                        .or_insert_with(|| Candidate {
+                            base,
+                            bytes: 0,
+                            cards: sources.cards.len(),
+                            suffix: self.objects.old.owners.len() - i,
+                        })
+                        .bytes += obj.bytes();
+                }
             }
         }
         let sealed = live.len();
-        let selected = live
-            .into_iter()
-            .filter(|&(_, bytes)| bytes < REGION / 2)
-            .min_by_key(|&(base, bytes)| (bytes, base))
-            .map(|(base, _)| base);
+        let selected = gc.policy.select(live.into_values());
+        if gc.mode == Mode::Grove && gc.incoming.is_some() && selected.is_none() {
+            gc.event(
+                "no_move",
+                gc.incoming
+                    .as_ref()
+                    .and_then(|i| i.disabled)
+                    .unwrap_or("no_candidate"),
+            );
+        }
         if trace {
             let total = start.elapsed();
             eprintln!(
-                "grove mark_us={elapsed} wait_us={} remark_sweep_us={} remark_us={} verify_us={} sweep_us={} reindex_us={reindex} rank_us={} sealed={sealed}",
+                "grove mark_us={elapsed} wait_us={} remark_sweep_us={} remark_us={} verify_us={} sweep_us={} reindex_us={reindex} rank_us={} sealed={sealed} heap={} epoch={}",
                 wait.as_micros(),
                 (total - wait).as_micros(),
                 (remark - wait).as_micros(),
                 (sweep - remark).as_micros(),
                 (rank - sweep).as_micros().saturating_sub(reindex),
-                (total - rank).as_micros()
+                (total - rank).as_micros(),
+                gc.heap_id,
+                gc.epoch
             );
         }
         selected
@@ -783,23 +1073,54 @@ impl ConsSpace {
     fn evacuate_region(
         &mut self,
         roots: &mut [usize],
-        base: usize,
+        mut candidate: Candidate,
         stats: &mut Collection,
-    ) -> Option<usize> {
-        let gc = self.grove.as_mut()?;
+        pause_start: Instant,
+    ) -> Attempt<usize> {
+        let start = Instant::now();
+        let base = candidate.base;
+        let gc = self.grove.as_mut().unwrap();
         let verify = gc.verify;
         let trace = gc.trace;
         let arena = &mut gc.arena;
-        let index = gc.incoming.as_mut()?;
-        if index.disabled || arena.active == Some(base) {
-            return None;
+        let index = gc.incoming.as_mut().ok_or("incoming_unavailable")?;
+        if let Some(reason) = index.disabled {
+            return Err(reason);
+        }
+        if arena.active == Some(base) {
+            return Err("active_region");
+        }
+        // A closing minor can add cards and owners after ranking.
+        let sources = index.regions.get(&base).ok_or("region_missing")?;
+        candidate.cards = sources.cards.len();
+        if let Some(&first) = sources
+            .members
+            .iter()
+            .find_map(|key| self.objects.old.index.get(key))
+        {
+            candidate.suffix = self.objects.old.owners.len() - first;
+        }
+        let headroom = headroom(&self.objects);
+        let elapsed = pause_start.elapsed().as_micros();
+        if trace && gc.policy.adaptive {
+            eprintln!(
+                "grove move_bytes={} cards={} suffix={} headroom={} elapsed_us={elapsed} predicted_move_us={}",
+                candidate.bytes,
+                candidate.cards,
+                candidate.suffix,
+                headroom,
+                gc.policy.predict_us(candidate).unwrap_or(0)
+            );
+        }
+        if let Some(reason) = gc.policy.veto(candidate, headroom, elapsed) {
+            return Err(reason);
         }
         // Stage all destinations before changing a single pointer. Keep the
         // source descriptors alive until all hashes and indexes are rebuilt.
         let owners = &mut self.objects.old.owners;
         let mut copies = Vec::new();
         let mut forwarding = AddressMap::default();
-        let Sources { members, mut cards } = index.regions.remove(&base)?;
+        let Sources { members, mut cards } = index.regions.remove(&base).unwrap();
         for key in members {
             let Some(&i) = self.objects.old.index.get(&key) else {
                 continue;
@@ -809,9 +1130,9 @@ impl ConsSpace {
             if region(obj) != Some(base) {
                 continue;
             }
-            copies.try_reserve(1).ok()?;
-            forwarding.try_reserve(1).ok()?;
-            let copy = arena.copy(obj)?;
+            copies.try_reserve(1).map_err(|_| "staging_reserve")?;
+            forwarding.try_reserve(1).map_err(|_| "staging_reserve")?;
+            let copy = arena.copy(obj).ok_or("staging_copy")?;
             forwarding.insert(obj.tagged(), copy.tagged());
             copies.push((i, copy));
         }
@@ -830,6 +1151,7 @@ impl ConsSpace {
             }
             std::mem::swap(&mut owners[*i], copy);
         }
+        let copied = start.elapsed();
         for v in roots.iter_mut() {
             fix(v);
         }
@@ -859,6 +1181,7 @@ impl ConsSpace {
             }
             repaired += 1;
         }
+        let repaired_at = start.elapsed();
         if trace {
             eprintln!("grove incoming_cards={repaired}");
         }
@@ -896,6 +1219,7 @@ impl ConsSpace {
                 fields(obj, None).for_each(check);
             }
         }
+        let bookkeeping = Instant::now();
         if !self.weak.is_empty() {
             self.weak = self
                 .weak
@@ -927,14 +1251,23 @@ impl ConsSpace {
             }
             self.objects.reindex_from(first);
         }
-        Some(copies.len())
+        self.grove.as_mut().unwrap().policy.observe_move(
+            candidate,
+            [
+                copied.as_micros(),
+                (repaired_at - copied).as_micros(),
+                bookkeeping.elapsed().as_micros(),
+            ],
+        );
+        Ok(copies.len())
     }
 
     pub(super) fn after_minor(
         &mut self,
         roots: &mut [usize],
-        cycle: Option<usize>,
+        cycle: Option<Candidate>,
         stats: &mut Collection,
+        pause_start: Instant,
     ) {
         let Some(gc) = self.grove.as_ref() else {
             return;
@@ -942,7 +1275,10 @@ impl ConsSpace {
         let trace = gc.trace;
         if let Some(base) = cycle {
             let start = Instant::now();
-            let moved = self.evacuate_region(roots, base, stats);
+            let moved = self.evacuate_region(roots, base, stats, pause_start);
+            if let Err(reason) = moved {
+                self.grove.as_ref().unwrap().event("no_move", reason);
+            }
             if trace {
                 eprintln!(
                     "grove moved={} evacuation_us={}",
@@ -960,24 +1296,68 @@ impl ConsSpace {
         }
         let gc = self.grove.as_ref().unwrap();
         let budget = self.objects.promotion_budget();
-        let lead = if self.objects.compiler_heap() {
-            gc.lead.min(budget / 2)
+        let threshold = if self.objects.compiler_heap() {
+            gc.policy.threshold(
+                budget,
+                headroom(&self.objects),
+                super::objects::nursery_budget(super::objects::heap_limit()),
+            )
+        } else if gc.policy.adaptive {
+            gc.policy.threshold(
+                budget,
+                headroom(&self.objects),
+                super::objects::PROGRAM_NURSERY,
+            )
         } else {
-            0
+            budget
         };
-        if gc.worker.is_some() || self.objects.promoted < budget - lead {
+        if self.objects.marking || self.objects.promoted < threshold {
             return;
         }
         let start = Instant::now();
-        let Some(mut capture) = Capture::begin(self, roots) else {
+        let gc = self.grove.as_mut().unwrap();
+        gc.epoch += 1;
+        gc.epoch_start = Some(start);
+        if gc.trace {
+            eprintln!(
+                "grove heap={} epoch={} threshold={threshold} budget={budget} lead={} promoted={} headroom={} adaptive={}",
+                gc.heap_id,
+                gc.epoch,
+                gc.policy.lead,
+                self.objects.promoted,
+                headroom(&self.objects),
+                gc.policy.adaptive
+            );
+        }
+        gc.event("start", "promotion");
+        let mode = gc.mode;
+        let attempt = if mode == Mode::Live {
+            Live::begin(self, roots).map(|mut live| {
+                live.elapsed = start.elapsed();
+                self.grove.as_mut().unwrap().live = Some(live);
+            })
+        } else {
+            Capture::begin(self, roots).map(|mut capture| {
+                let incoming = if mode == Mode::Grove {
+                    Incoming::build(self)
+                } else {
+                    None
+                };
+                capture.elapsed = start.elapsed();
+                let gc = self.grove.as_mut().unwrap();
+                if mode == Mode::Grove && incoming.is_none() {
+                    gc.event("no_move", "incoming_reserve");
+                }
+                gc.capture = Some(capture);
+                gc.incoming = incoming;
+            })
+        };
+        if let Err(reason) = attempt {
+            self.grove.as_ref().unwrap().event("fallback", reason);
             self.sweep(roots);
             return;
-        };
-        let incoming = Incoming::build(self);
-        capture.elapsed = start.elapsed();
+        }
         let gc = self.grove.as_mut().unwrap();
-        gc.capture = Some(capture);
-        gc.incoming = incoming;
         gc.first_new = self.objects.old.owners.len();
         gc.intervals = 0;
         self.objects.marking = true;
@@ -986,7 +1366,11 @@ impl ConsSpace {
     }
 }
 
-#[cfg(all(test, target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
+#[cfg(all(
+    test,
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
 mod tests {
     use super::*;
 
@@ -997,7 +1381,203 @@ mod tests {
     }
 
     #[test]
+    fn adaptive_program_heap_starts_before_the_promotion_limit() {
+        for adaptive in [false, true] {
+            let mut h = heap();
+            let budget = h.objects.promotion_budget();
+            let gc = h.grove.as_mut().unwrap();
+            gc.mode = Mode::Live;
+            gc.policy.adaptive = adaptive;
+            gc.policy.lead = budget / 2;
+            h.objects.promoted = budget / 2;
+            h.collect(&mut [], false).unwrap();
+            assert_eq!(h.objects.marking, adaptive);
+        }
+    }
+
+    #[test]
+    fn live_trace_resumes_a_vector_and_drains_deletions_across_a_minor() {
+        let mut h = heap();
+        h.grove.as_mut().unwrap().mode = Mode::Live;
+        let pair = h.cons(42, 0).unwrap();
+        let v = h.vector(3 * SLICE_WORDS, 0).unwrap();
+        assert!(h.store_element(v, 3 * SLICE_WORDS - 1, pair));
+        let mut roots = [v, h.cons(24, 0).unwrap()];
+        for _ in 0..2 {
+            h.collect(&mut roots, false).unwrap();
+        }
+        let a = h.element(roots[0], 3 * SLICE_WORDS - 1).unwrap();
+        assert!(h.capture_pending());
+        assert!(h.store_element(roots[0], 3 * SLICE_WORDS - 1, 0));
+        let fresh = h.cons(roots[1], 0).unwrap();
+        assert!(h.store_element(roots[0], 0, fresh));
+        h.collect(&mut roots[..1], false).unwrap();
+        assert!(h.capture_pending());
+        while h.capture_pending() {
+            h.capture_poll();
+        }
+        let gc = h.grove.as_ref().unwrap();
+        assert!(gc.worker.is_none() && gc.incoming.is_none() && gc.capture.is_none());
+        assert!(gc.ready.as_ref().unwrap().marked[h.tenured(a).unwrap()]);
+        assert_eq!(h.objects.satb.0[0], 0);
+        h.collect(&mut roots[..1], false).unwrap();
+        let child = h.element(roots[0], 0).unwrap();
+        assert_eq!(h.fields(child).unwrap().0, roots[1]);
+        assert!(h.tenured(a).is_some());
+        h.collect(&mut roots[..1], true).unwrap();
+        assert!(h.tenured(a).is_none());
+    }
+
+    #[test]
+    fn sparse_capture_ignores_reuse_on_both_sides_of_cursor() {
+        let mut h = heap();
+        let mut roots = [
+            h.cons(0, 0).unwrap(),
+            h.cons(2, 0).unwrap(),
+            h.cons(4, 0).unwrap(),
+        ];
+        for _ in 0..2 {
+            h.collect(&mut roots, false).unwrap();
+        }
+        h.collect(&mut roots[1..2], true).unwrap();
+        let mut c = Capture::begin(&h, &roots[1..2]).unwrap();
+        assert!(!c.step(&h, None, 2).unwrap());
+        h.grove.as_mut().unwrap().capture = Some(c);
+        for _ in 0..2 {
+            let i = h.promote(Pair::new(roots[1], 0));
+            let key = word(h.old_pair(i));
+            h.grove.as_mut().unwrap().promoted(i, key);
+        }
+        let mut c = h.grove.as_mut().unwrap().capture.take().unwrap();
+        assert!(c.step(&h, None, 16).unwrap());
+        assert_eq!(c.graph.ordinals, [1]);
+        assert_eq!(c.graph.nodes.len(), 1);
+        let (mut marks, _) = c.publish(&[]).unwrap().mark().unwrap();
+        h.remark(&roots[1..2], &mut marks);
+        assert_eq!(marks.marked, [true, true, true]);
+    }
+
+    #[test]
+    fn parallel_entry_discards_incomplete_or_ready_marks_and_preserves_identity() {
+        for mode in [Mode::Grove, Mode::Live] {
+            for finish in [false, true] {
+                let mut h = heap();
+                h.grove.as_mut().unwrap().mode = mode;
+                let mut roots = [
+                    h.vector(600001, 0).unwrap(),
+                    h.cons(4, 0).unwrap(),
+                    h.cons(6, 0).unwrap(),
+                ];
+                for _ in 0..2 {
+                    h.collect(&mut roots, false).unwrap();
+                }
+                assert!(h.capture_pending());
+                let [v, pair, token] = roots;
+                assert!(h.register_weak(token, v));
+                let hash = h.ensure_hash(v);
+                assert_eq!(h.compare_exchange_cons(pair, false, 2, v), Some(4));
+                assert_eq!(h.compare_exchange_cons(pair, false, 4, v), Some(4));
+                assert_eq!(h.compare_exchange_field(v, 1, 2, token), Some(0));
+                assert_eq!(h.compare_exchange_field(v, 1, 0, pair), Some(0));
+                if finish {
+                    while h.capture_pending() {
+                        h.capture_poll();
+                    }
+                    let gc = h.grove.as_ref().unwrap();
+                    assert!(gc.worker.is_some() || gc.ready.is_some());
+                }
+                h.abandon_concurrent_marking();
+                assert!(h.grove.is_none() && !h.objects.marking);
+                assert_eq!(h.objects.satb.0[0], 0);
+                h.collect(&mut roots[1..], true).unwrap();
+                assert_eq!(h.fields(pair), Some((v, 0)));
+                assert_eq!(h.element(v, 1), Some(pair));
+                assert_eq!(h.ensure_hash(v), hash);
+                assert_eq!(h.weak.get(&token), Some(&v));
+                h.collect(&mut roots[2..], true).unwrap();
+                assert!(!h.weak.contains_key(&token));
+            }
+        }
+    }
+
+    #[test]
+    fn failed_capture_reports_the_limit_and_never_reclaims_from_partial_marks() {
+        let mut h = heap();
+        let mut roots = [h.vector(600001, 0).unwrap(), h.cons(2, 0).unwrap()];
+        for _ in 0..2 {
+            h.collect(&mut roots, false).unwrap();
+        }
+        let capture = h.grove.as_mut().unwrap().capture.as_mut().unwrap();
+        capture.limit = capture.graph.edges.len();
+        assert!(h.store_element(roots[0], SLICE_WORDS + 100, roots[1]));
+        h.capture_poll();
+        assert_eq!(h.grove.as_ref().unwrap().failed, Some("edge_budget"));
+        h.collect(&mut roots[..1], false).unwrap();
+        assert!(!h.objects.marking);
+        assert!(h.tenured(roots[1]).is_some());
+    }
+
+    #[test]
+    fn standalone_slices_count_as_time_but_not_collections() {
+        for trace in [false, true] {
+            let mut h = heap();
+            h.grove.as_mut().unwrap().trace = trace;
+            let mut roots = [h.vector(600001, 0).unwrap()];
+            for _ in 0..2 {
+                h.collect(&mut roots, false).unwrap();
+            }
+            let before = h.memory_summary();
+            assert!(h.capture_pending());
+            h.capture_poll();
+            let after = h.memory_summary();
+            assert!(after[6] > before[6]);
+            assert_eq!(after[4], before[4]);
+        }
+    }
+
+    #[test]
+    fn sparse_cons_graph_keeps_original_mark_positions() {
+        let mut h = heap();
+        let mut roots = [
+            h.cons(0, 2).unwrap(),
+            h.cons(2, 4).unwrap(),
+            h.cons(4, 6).unwrap(),
+        ];
+        for _ in 0..2 {
+            h.collect(&mut roots, false).unwrap();
+        }
+        h.collect(&mut roots[1..2], true).unwrap();
+        let snap = Snapshot::capture(&h, &roots[1..2], None).unwrap();
+        assert_eq!(snap.nodes.len(), 1);
+        let (marks, _) = snap.mark().unwrap();
+        assert_eq!(marks.marked, [false, true, false]);
+    }
+
+    #[test]
+    fn alternating_targets_need_two_edges_per_owner() {
+        let mut h = heap();
+        let mut roots = [
+            h.cons(0, 0).unwrap(),
+            h.cons(0, 0).unwrap(),
+            h.vector(1024, 0).unwrap(),
+        ];
+        for i in 0..1024 {
+            assert!(h.store_element(roots[2], i, roots[i % 2]));
+        }
+        for _ in 0..2 {
+            h.collect(&mut roots, false).unwrap();
+        }
+        let snap = Snapshot::capture(&h, &roots[2..], None).unwrap();
+        assert_eq!(snap.edges.len() - snap.seeds, 2);
+        assert!(snap.mark().unwrap().0.marked.iter().all(|&m| m));
+    }
+
+    #[test]
     fn references_skip_immediates_and_preserve_distinct_targets() {
+        assert_eq!(
+            references([1, 3, 1, 3, 1, 3, 5].into_iter()).collect::<Vec<_>>(),
+            [1, 3, 5]
+        );
         let mut work = vec![7];
         work.extend(references([0, 1, 1, 2, 1, 3, 3, 5, 7, 7, 1].into_iter()));
         assert_eq!(work, [7, 1, 3, 5, 7, 1]);
@@ -1063,23 +1643,26 @@ mod tests {
 
     #[test]
     fn saturated_or_forced_snapshot_is_never_published() {
-        for forced in [false, true] {
-            let mut h = heap();
-            let mut roots = [h.vector(600001, 0).unwrap(), h.cons(2, 4).unwrap()];
-            for _ in 0..2 {
-                h.collect(&mut roots, false).unwrap();
-            }
-            assert!(h.capture_pending());
-            if !forced {
-                for _ in 0..crate::abi::SATB_LIMIT {
-                    h.objects.satb.record(roots[1]);
+        for mode in [Mode::Grove, Mode::Live] {
+            for forced in [false, true] {
+                let mut h = heap();
+                h.grove.as_mut().unwrap().mode = mode;
+                let mut roots = [h.vector(600001, 0).unwrap(), h.cons(2, 4).unwrap()];
+                for _ in 0..2 {
+                    h.collect(&mut roots, false).unwrap();
                 }
-                assert!(h.objects.satb.overflowed());
+                assert!(h.capture_pending());
+                if !forced {
+                    for _ in 0..crate::abi::SATB_LIMIT {
+                        h.objects.satb.record(roots[1]);
+                    }
+                    assert!(h.objects.satb.overflowed());
+                }
+                h.collect(&mut roots[..1], forced).unwrap();
+                assert_eq!(h.objects.satb.0[0], 0);
+                assert!(!h.capture_pending() && !h.objects.marking);
+                assert!(h.tenured(roots[1]).is_none());
             }
-            h.collect(&mut roots[..1], forced).unwrap();
-            assert_eq!(h.objects.satb.0[0], 0);
-            assert!(!h.capture_pending() && !h.objects.marking);
-            assert!(h.tenured(roots[1]).is_none());
         }
     }
 
@@ -1304,7 +1887,9 @@ mod tests {
         );
         assert_eq!(h.old_pair(h.tenured(keep[2]).unwrap()).words().0, new);
         assert_eq!(
-            h.young[h.nursery(h.element(new, 1).unwrap()).unwrap()].words().0,
+            h.young[h.nursery(h.element(new, 1).unwrap()).unwrap()]
+                .words()
+                .0,
             new
         );
         assert!(
