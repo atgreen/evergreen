@@ -148,8 +148,8 @@ pub(super) struct Chain<'a> {
     keyword_adoption: Option<&'a AtomicUsize>,
     tokens: Tokens,
     bindings: Table,
-    globals: &'a mut [AtomicUsize],
-    plists: &'a mut [usize],
+    globals: &'a [AtomicUsize],
+    plists: &'a [AtomicUsize],
     symbols: &'a [super::Symbol],
     writers: &'a [usize],
     records: Vec<Record>,
@@ -183,9 +183,9 @@ pub(super) fn pinned_index(symbols: &[super::Symbol], symbol: usize) -> Option<u
 impl<'a> Chain<'a> {
     pub fn new(
         keyword_adoption: &'a AtomicUsize,
-        globals: &'a mut [AtomicUsize],
+        globals: &'a [AtomicUsize],
         symbols: &'a [super::Symbol],
-        plists: &'a mut [usize],
+        plists: &'a [AtomicUsize],
         writers: &'a [usize],
     ) -> Self {
         Self {
@@ -198,8 +198,6 @@ impl<'a> Chain<'a> {
         }
     }
 
-    // Only one native stack owns the shared chain at a time. Leave the
-    // globals and property lists in place when switching execution.
     /// The binding table and record list of a chain whose execution has
     /// finished, for a later chain to reuse. None unless both are empty:
     /// every binding unwound and every record popped. Tokens are never
@@ -477,9 +475,9 @@ impl<'a> Chain<'a> {
         })
     }
 
-    // A parked execution keeps its private bindings and control records.
-    // The running execution alone owns the shared globals and plists.
-    pub(super) fn child(&mut self) -> Chain<'_> {
+    // Only the window's tables are shared. Nothing in the returned chain
+    // borrows the spawner's stack, bindings, read caches or control records.
+    pub(super) fn child(&self) -> Chain<'a> {
         Chain::new(
             self.keyword_adoption.unwrap(),
             self.globals,
@@ -569,14 +567,13 @@ impl<'a> Chain<'a> {
         Self::dynamic_roots(&mut self.records, &mut self.bindings).enumerate()
             .map(|(i, v)| ("dynamic", i, *v))
             .chain(self.globals.iter().enumerate().map(|(i,v)| ("global", i, v.load(Ordering::Relaxed))))
-            .chain(self.plists.iter().enumerate().map(|(i,&v)| ("plist", i, v)))
+            .chain(self.plists.iter().enumerate().map(|(i,v)| ("plist", i, v.load(Ordering::Relaxed))))
     }
 
-    pub fn roots(&mut self) -> impl Iterator<Item = &mut usize> {
-        self.invalidate_reads();
-        Self::dynamic_roots(&mut self.records, &mut self.bindings)
-            .chain(self.plists.iter_mut())
-            .chain(self.globals.iter_mut().map(AtomicUsize::get_mut))
+    // Relocation visits these once with all other executions stopped.
+    // Parked workers publish only local_roots.
+    pub(super) fn shared_roots(&self) -> impl Iterator<Item = &AtomicUsize> {
+        self.plists.iter().chain(self.globals)
     }
 
     pub(super) fn suspended_transfer(&self) -> bool {
@@ -768,7 +765,7 @@ fn movable_binding_index_tracks_roots_and_execution() {
     assert_eq!(chain.fresh_cell(name).copied(), Some(42));
     assert_eq!(chain.fresh_cell(moved), None);
     // Simulate relocation into a previously empty bucket.
-    *chain.roots().next().unwrap() = moved;
+    *chain.local_roots().next().unwrap() = moved;
     assert_eq!(chain.movable_reads.as_flattened()[1], [0; 2]);
     assert_eq!(chain.fresh_cell(name), None);
     assert_eq!(chain.fresh_cell(moved).copied(), Some(42));
@@ -1069,9 +1066,9 @@ unsafe fn symbol_cell_slow(
                 };
                 if let Some(i) = index {
                     if mode == 5 {
-                        chain.plists[i] = args[1];
+                        chain.plists[i].store(args[1], Ordering::Release);
                     }
-                    Some(chain.plists[i])
+                    Some(chain.plists[i].load(Ordering::Acquire))
                 } else if mode == 5 {
                     heap.store_symbol_plist(symbol, args[1]).then_some(args[1])
                 } else {
@@ -1661,22 +1658,22 @@ unsafe fn control_slow(exec: &mut Execution, owner: usize, op: u32, landing: usi
 #[test]
 fn keyword_adoption_is_shared_across_native_entries() {
     let adoption = AtomicUsize::new(0);
-    let mut parent = Chain::new(&adoption, &mut [], &[], &mut [], &[]);
+    let parent = Chain::new(&adoption, &[], &[], &[], &[]);
     parent
         .child()
         .keyword_adoption
         .unwrap()
         .store(1, Ordering::Release);
     assert_eq!(parent.keyword_adoption.unwrap().load(Ordering::Acquire), 1);
-    let next = Chain::new(&adoption, &mut [], &[], &mut [], &[]);
+    let next = Chain::new(&adoption, &[], &[], &[], &[]);
     assert_eq!(next.keyword_adoption.unwrap().load(Ordering::Acquire), 1);
 }
 
 #[test]
 fn global_read_slots_follow_the_active_bindings() {
-    let mut globals = [const { AtomicUsize::new(10) }; GLOBAL_READ_SLOTS as usize + 1];
+    let globals = [const { AtomicUsize::new(10) }; GLOBAL_READ_SLOTS as usize + 1];
     let adoption = AtomicUsize::new(0);
-    let mut chain = Chain::new(&adoption, &mut globals, &[], &mut [], &[]);
+    let mut chain = Chain::new(&adoption, &globals, &[], &[], &[]);
     assert_eq!(chain.global_reads[0].key, 0);
     assert_eq!(chain.special(0, None), Some(10));
     assert_eq!(chain.global_reads[0].key, 1);
@@ -1700,7 +1697,7 @@ fn global_read_slots_follow_the_active_bindings() {
     let collision = GLOBAL_READ_SLOTS as usize;
     assert_eq!(chain.special(collision, None), Some(10));
     assert_eq!(chain.global_reads[0].key, collision + 1);
-    chain.roots().for_each(|_| {});
+    chain.local_roots().for_each(|_| {});
     assert_eq!(chain.global_reads[0].key, 0);
 }
 
@@ -1789,4 +1786,21 @@ fn debug_bindings_preserve_shadowed_values_and_unwind_order() {
     chain.unbind_pinned(100);
     chain.unbind_pinned(100);
     assert!(chain.bindings.empty());
+}
+
+#[test]
+fn child_chain_outlives_its_spawner_and_shares_only_session_roots() {
+    let adoption = AtomicUsize::new(0);
+    let globals = [AtomicUsize::new(10)];
+    let plists = [AtomicUsize::new(20)];
+    let mut child = {
+        let mut parent = Chain::new(&adoption, &globals, &[], &plists, &[]);
+        parent.bind_pinned(0, 30).unwrap();
+        parent.child()
+    };
+    assert_eq!(child.special(0, None), Some(10));
+    assert_eq!(child.special(0, Some(40)), Some(40));
+    assert_eq!(globals[0].load(Ordering::Acquire), 40);
+    let roots = child.shared_roots().map(|v| v.load(Ordering::Relaxed));
+    assert_eq!(roots.collect::<Vec<_>>(), [20, 40]);
 }
