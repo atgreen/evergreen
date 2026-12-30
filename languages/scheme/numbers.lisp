@@ -62,6 +62,16 @@
       (psetf low (/ (- high whole)) high (/ (- low whole))))))
 
 (defun scheme-rationalize (x tolerance)
+  ;; Handle non-finite intervals before converting endpoints to rationals.
+  (unless (and (realp x) (realp tolerance)) (error "rationalize expects real numbers"))
+  (when (or (float-special x) (float-special tolerance))
+    (return-from scheme-rationalize
+      (cond ((eq (float-special x) :nan) x)
+            ((eq (float-special tolerance) :nan) tolerance)
+            ((and (float-special x) (float-special tolerance))
+             (egcl-prim:words-double 0 #x7ff80000))
+            ((float-special x) x)
+            (t 0d0))))
   (let* ((center (rational x)) (radius (abs (rational tolerance)))
          (magnitude (abs center))
          (fraction (if (<= magnitude radius) 0
@@ -193,7 +203,9 @@
   (funcall bind "make-rectangular" #'rectangular-number)
   (funcall bind "make-polar" #'polar-number)
   (funcall bind "real-part" #'realpart)
-  (funcall bind "imag-part" #'imagpart)
+  ;; CL's IMAGPART for floats multiplies by zero, producing NaN
+  ;; for infinities. Every real still has zero imaginary component.
+  (funcall bind "imag-part" (lambda (x) (if (floatp x) 0d0 (imagpart x))))
   (funcall bind "magnitude" (lambda (x) (abs (if (complexp x) (as-inexact x) x))))
   (funcall bind "angle" (lambda (x) (phase (as-inexact x))))
   (funcall bind "finite?" (lambda (x) (boolean-value (not (or (contains-special x :infinity)

@@ -67,6 +67,10 @@ for tier in ("t1", "t2", "auto"):
 specials = """
 (import (scheme base) (scheme write) (scheme inexact) (scheme complex))
 (define (show x) (write x) (newline))
+(show (map imag-part (list +nan.0 +inf.0 -inf.0 3.5 7 2+3i)))
+(show (list (rationalize +inf.0 3) (rationalize -inf.0 1)
+            (rationalize +inf.0 +inf.0) (rationalize 3 +inf.0)
+            (rationalize +nan.0 1) (rationalize 3 +nan.0)))
 (show (list (/ 1.0 0.0) (/ 1 -0.0) (/ -0.0) (/ 0.0 0.0)
             (- +inf.0 +inf.0) (+ -inf.0 +inf.0) (* 0.0 -inf.0)))
 (show (list (guard (e (else (error-object? e))) (/ 1.0 0))
@@ -79,7 +83,9 @@ specials = """
 (show (list (sin +inf.0) (cos -inf.0) (tan +nan.0) (atan +nan.0)
             (atan +inf.0 -inf.0) (asin +inf.0) (acos -inf.0)))
 """
-expected = """(+inf.0 -inf.0 -inf.0 +nan.0 +nan.0 +nan.0 +nan.0)
+expected = """(0.0 0.0 0.0 0.0 0 3)
+(+inf.0 -inf.0 +nan.0 0.0 +nan.0 +nan.0)
+(+inf.0 -inf.0 -inf.0 +nan.0 +nan.0 +nan.0 +nan.0)
 (#t #t #t)
 (+inf.0 0.0+inf.0i +nan.0 -inf.0 +nan.0 +inf.0 +nan.0)
 (+nan.0 +nan.0 0.0 +inf.0 +nan.0 +inf.0 -inf.0 -inf.0+3.141592653589793i)

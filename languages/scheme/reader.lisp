@@ -8,7 +8,7 @@
 (defparameter +false+ :false)
 (defparameter +true+ :true)
 
-(defstruct source stream name paths (line 1) (column 1) pending-sharp fold-case prompt (prompted 0))
+(defstruct source stream name paths (line 1) (column 1) previous-cr pending-sharp fold-case prompt (prompted 0))
 (defvar *reading-datum* nil)
 
 (defun prompt-line (input)
@@ -32,10 +32,13 @@
   (let ((ch (if (source-pending-sharp input)
                 (progn (setf (source-pending-sharp input) nil) #\#)
                 (read-char (source-stream input) nil nil))))
-    (cond ((eql ch #\Newline)
-           (incf (source-line input))
+    ;; Preserve the original characters in strings. Count CRLF once.
+    (cond ((or (eql ch #\Newline) (eql ch #\Return))
+           (unless (and (source-previous-cr input) (eql ch #\Newline))
+             (incf (source-line input)))
            (setf (source-column input) 1))
           (ch (incf (source-column input))))
+    (setf (source-previous-cr input) (eql ch #\Return))
     ch))
 
 (defun space-p (ch)
@@ -52,7 +55,7 @@
   (loop for ch = (ahead input) do
     (cond ((space-p ch) (take input))
           ((eql ch #\;)
-           (loop for c = (take input) until (or (null c) (eql c #\Newline))))
+           (loop for c = (take input) until (or (null c) (eql c #\Return) (eql c #\Newline))))
           ((and (eql ch #\#) (not (source-pending-sharp input)))
            (let ((location (source-location input)))
              (take input)
