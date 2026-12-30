@@ -165,6 +165,27 @@
      (declare (ignorable obj idx arg aux tmp exec callable fp sp args))
      ,@body))
 
+;;; One operation of the stack-assigned T2 (select.lisp), which has
+;;; proved it needs no guard. Leave the result in OBJ and return OBJ.
+;;; LOAD-HOME (reg home) reads home A or B. :COPY reads A, :LITERAL
+;;; tags IMM, and :ADD, :SUB and :LOGAND combine A with B or with the
+;;; constant IMM in ARG.
+(defun risc-stack-operation (c op load-home a b imm)
+  (with-risc-registers
+    (case op
+      (:copy (funcall load-home obj a))
+      (:literal (r-load-constant c obj (ldb (byte 64 0) (ash imm 1))))
+      (t
+       (funcall load-home obj a)
+       (if imm
+           (r-load-constant c arg (ldb (byte 64 0) imm))
+           (funcall load-home arg b))
+       (ecase op
+         (:add (r-add c obj obj arg))
+         (:sub (r-sub c obj obj arg))
+         (:logand (r-and c obj obj arg)))))
+    obj))
+
 (defun r-ld (c rt base disp) (funcall (risc-port-ld *risc*) c rt base disp))
 (defun r-st (c rs base disp) (funcall (risc-port-st *risc*) c rs base disp))
 (defun r-load-constant (c rd value) (funcall (risc-port-load-constant *risc*) c rd value))
