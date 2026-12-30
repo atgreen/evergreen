@@ -23,7 +23,7 @@ lets the overflow edge invert an in-place operation modulo word size."
         ((equal dst rhs)
          ;; Two-operand SUB cannot reuse its right input as the result.
          ;; AArch64 SUBS has a separate destination.
-         (if (and (member target '(:x64 :s390x)) (eq kind :guard-sub)) 0
+         (if (and (target-capable-p target :two-address) (eq kind :guard-sub)) 0
              (values (second dst) :right)))
         ((find dst (frame-recipe-sources recipe) :key #'second :test #'equal) 0)
         (t (second dst))))
@@ -528,7 +528,7 @@ or of a return that needs no register."
       (dolist (op block)
         (when (or (eq :copy (machine-op-opcode op))
                   (machine-op-tie op)
-                  (and (member (machine-function-target machine) '(:x64 :s390x))
+                  (and (target-capable-p (machine-function-target machine) :two-address)
                        (or (member (machine-op-opcode op) '(:guard-add :guard-sub))
                            (and (eq (machine-op-opcode op) :generic-arithmetic)
                                 (member (instruction-op (machine-op-source op)) '(:add :sub))))
@@ -1362,7 +1362,7 @@ or of a return that needs no register."
                              (if (eq proof :compare)
                                  (equal args (list (copy-source (first original) block)
                                                    (second original)))
-                                 (and (member (machine-function-target machine) '(:x64 :s390x))
+                                 (and (target-capable-p (machine-function-target machine) :real-compare)
                                       (or (equal args original)
                                           (equal args (list (copy-source (first original) block)
                                                             (second original))))
