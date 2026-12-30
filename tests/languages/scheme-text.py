@@ -76,3 +76,23 @@ for tier in ("t1", "t2", "auto"):
         "strasse", "Hello", "ABC", "abc", "ABC", "#t",
         r"(|a b| |+3| |+i| |#f| |.| |a\\b| |a\|b| || ... + -)"]), p
     print(f"{tier}: isolated reader directives and ambiguous symbol round trips passed")
+
+# Single characters use simple mappings. Strings can expand a character or
+# use the adjacent cased characters to choose the Greek final sigma.
+casing = r"""
+(char->integer (char-upcase (integer->char #x1f80)))
+(char->integer (char-foldcase (integer->char #x1fd3)))
+(char->integer (char-downcase (integer->char #x130)))
+(char->integer (char-foldcase (integer->char #x130)))
+(string-upcase "ß")
+(string-foldcase "İ")
+(string-downcase "ΟΣ ΟΣΑ Σ ΑΣ'Α Α'Σ")
+(char->integer (char-upcase (integer->char #x1c8a)))
+(digit-value (integer->char #x10d47))
+"""
+for tier in ("t1", "t2", "auto"):
+    p = subprocess.run([binary, "--tier", tier], input=casing, text=True,
+                       capture_output=True, timeout=30)
+    assert (p.returncode, p.stderr, p.stdout.splitlines()) == (0, "", [
+        "8072", "912", "105", "304", '"SS"', '"i\u0307"', '"ος οσα σ ασ\'α α\'ς"', "7305", "7"]), p
+    print(f"{tier}: Unicode simple and full mappings, final sigma and Garay digits passed")

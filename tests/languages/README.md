@@ -345,11 +345,20 @@ deletion and a recoverable error on a second deletion.
 
 ## Scheme text
 
-During the build SBCL writes Unicode properties and mappings into
-`build/egscm-unicode.sexp`. The executable contains these tables. It
-requires no data files at run time. The current Unicode version depends
-on the SBCL build (tested with SBCL 2.6.11). See the
+EGSCM embeds the checked-in Unicode 18.0.0 tables. They use the same
+Unicode release as EGCL and require no files at run time. Character
+procedures use simple mappings. Whole strings support expansions and
+context-sensitive final sigma. The table generator uses the
+Unicode Character Database (UCD) directly, independent of the case
+rules in the host Lisp and Python. See the
 [Unicode license](../../lisp/UNICODE-LICENSE.txt).
+
+To reproduce the tables from an unpacked Unicode 18.0.0 UCD directory,
+run
+
+```sh
+python3 languages/scheme/build-unicode.py /usr/share/unicode/ucd | cmp - languages/scheme/unicode.sexp
+```
 
 `python3 tests/languages/scheme-text.py` checks named and hexadecimal
 characters, delimiter round trips, non-ASCII properties, comparison

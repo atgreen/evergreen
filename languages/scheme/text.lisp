@@ -7,9 +7,12 @@
 (defvar *lowercase*)
 (defvar *foldcase*)
 
-(with-open-file (in "build/egscm-unicode.sexp")
-  (setf *properties* (read in) *uppercase* (read in)
-        *lowercase* (read in) *foldcase* (read in)))
+(defstruct casing simple full)
+
+(with-open-file (in "languages/scheme/unicode.sexp" :external-format :utf-8)
+  (flet ((table () (make-casing :simple (read in) :full (read in))))
+    (setf *properties* (read in) *uppercase* (table)
+          *lowercase* (table) *foldcase* (table))))
 
 (defun character-entry (table ch &optional ranges)
   (let ((code (char-code ch)) (low 0) (high (ash (length table) -1)))
@@ -24,16 +27,12 @@
   (character-entry *properties* ch t))
 
 (defun decimal-value (ch)
-  (let ((digit (ash (character-flags ch) -4)))
+  (let ((digit (ash (character-flags ch) -6)))
     (when (plusp digit) (1- digit))))
 
 (defun simple-case (table ch)
-  (let ((text (character-entry table ch)))
-    (cond ((null text) ch)
-          ((= 1 (length text)) (char text 0))
-          ((eq table *lowercase*) (char text 0))
-          ((eq table *foldcase*) (char-downcase ch))
-          (t ch))))
+  (let ((code (character-entry (casing-simple table) ch)))
+    (if code (code-char code) ch)))
 
 (defun compare-sequence (convert relation)
   ;; Order predicates compare each neighboring pair, including the last.
@@ -72,10 +71,22 @@
   (unless (stringp text) (error "expected a string"))
   text)
 
+(defun adjacent-cased-p (text index direction)
+  ;; Skip Case_Ignorable characters on either side of Greek sigma.
+  (loop for i = (+ index direction) then (+ i direction)
+        while (and (<= 0 i) (< i (length text)))
+        for flags = (character-flags (char text i))
+        unless (logbitp 5 flags) return (logbitp 4 flags)))
+
 (defun transform-text (table text)
   (with-output-to-string (out)
-    (loop for ch across (require-string text) for mapped = (character-entry table ch)
-          do (if mapped (write-string mapped out) (write-char ch out)))))
+    (loop for ch across (require-string text) for i from 0
+          for mapped = (character-entry (casing-full table) ch)
+          do (cond (mapped (write-string mapped out))
+                   ((and (eq table *lowercase*) (= (char-code ch) #x3a3)
+                         (adjacent-cased-p text i -1) (not (adjacent-cased-p text i 1)))
+                    (write-char (code-char #x3c2) out))
+                   (t (write-char (simple-case table ch) out))))))
 
 (defun string-procedures (bind)
   (flet ((fold (text) (transform-text *foldcase* text)))
