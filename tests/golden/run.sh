@@ -8,7 +8,9 @@
 # with tests/golden/objects.sha256. Only the compiler runs, and
 # EGCL_COLD_TARGET picks the port, so this needs no QEMU and no cross
 # toolchain. The corpus leaves out the compiler's own sources: a
-# refactor of the compiler must not change what it emits.
+# refactor of the compiler must not change what it emits. Every object
+# in the streams must also pass its port's verifier
+# (runtime/tests/golden_verify.rs).
 #
 # A refactor must leave every hash unchanged. A change that is meant
 # to change code regenerates the file with --update and says why.
@@ -91,4 +93,7 @@ for name in "${names[@]}"; do
         echo "CHANGED $name"; status=1
     fi
 done
+# Every port's object verifier must accept every object it would install.
+EGCL_GOLDEN_DIR=$work cargo test --release --locked --offline --test golden_verify -- --ignored \
+    >"$work/verify.log" 2>&1 || { echo "FAIL object verification (see $work/verify.log)"; status=1; }
 exit "$status"
