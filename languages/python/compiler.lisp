@@ -220,7 +220,7 @@
       (:unary
        (let ((op (first fields)))
          (if (string= op "not")
-             (truth-value (second fields) t)
+             (truth-value node t)
              (let ((x (expression (second fields))))
                (cond ((string= op "-")
                       (arithmetic :sub (constant :zero) x (lambda (zero x) (declare (ignore zero)) (negate x))))

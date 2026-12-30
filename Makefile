@@ -66,6 +66,7 @@ target/release/egpy: $(EGCL) languages/core.lisp $(wildcard languages/python/*.l
 
 test-egpy: egpy ## Run standalone Python checks against CPython where available
 	python3 tests/languages/python.py
+	python3 tests/languages/python-features.py
 
 .PHONY: egscm test-egscm test-r7rs
 egscm: target/release/egscm ## Build the standalone Scheme executable
