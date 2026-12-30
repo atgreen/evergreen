@@ -163,31 +163,39 @@
       (move dst result))))
 
 ;;; One assigned body in progress. ENTRY-MISS (c), when present, runs
-;;; before a failed entry check leaves the frame. NUMERIC-STUBS are the
+;;; before a failed entry check leaves the frame. MOVE (c homes load
+;;; store dst src) encodes each of EMISSION-MOVES. NUMERIC-STUBS are the
 ;;; stubs NUMERIC returned, newest first.
 (defstruct emission
   target machine plan schedule checks exits recipe force-exit inline-encoder osr-entries
-  ops frame-words entry-miss numeric-stubs)
+  ops frame-words entry-miss move numeric-stubs)
 
 (defun begin-assigned-emission (target machine &key force-exit inline-encoder osr-entries
-                                                    frame-limit entry-miss)
+                                                    frame-limit entry-miss inline-jumps
+                                                    frame-words operations move)
+  "Verify MACHINE's assignment and schedule its moves. FRAME-WORDS (homes
+plan) sizes the frame for the homes and spills, which FRAME-LIMIT bounds.
+OPERATIONS replace the Core's, and MOVE replaces ASSIGNED-MOVE."
   (assert (eq (t2-target-target target) (machine-function-target machine)))
   (assert (<= (count-if #'identity (list force-exit inline-encoder)) 1))
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
          (plan (verify-assignment machine (machine-function-assignment machine)))
-         (frame-words (let ((words (+ (core-function-homes core) (assignment-spill-count plan))))
+         (frame-words (let ((words (if frame-words
+                                       (funcall frame-words (core-function-homes core) plan)
+                                       (+ (core-function-homes core)
+                                          (assignment-spill-count plan)))))
                         ;; The T1 frame can fit even when T2 needs too many spills.
                         (when (and frame-limit (> words egcl.abi::+home-limit+))
                           (error 't2-decline :name (core-function-name core)
                                              :site words :operation :frame-limit))
                         words))
-         (schedule (schedule-assignment machine))
+         (schedule (schedule-assignment machine :inline-jumps inline-jumps))
          (checks (machine-function-entry-checks machine))
          (exits (make-hash-table))
          (recipe (when force-exit
                    (or (gethash force-exit (assignment-recipes plan))
                        (error "Unknown assigned exit ~S" force-exit))))
-         (ops (loop for form in (core-function-operations core)
+         (ops (loop for form in (or operations (core-function-operations core))
                     for target = (gethash (first form) (move-schedule-targets schedule))
                     collect (if target (retarget-branch form target) form))))
     (when (or checks (cfg-origins cfg))
@@ -205,12 +213,15 @@
     (make-emission :target target :machine machine :plan plan :schedule schedule
                    :checks checks :exits exits :recipe recipe :force-exit force-exit
                    :inline-encoder inline-encoder :osr-entries osr-entries
-                   :ops ops :frame-words frame-words :entry-miss entry-miss)))
+                   :ops ops :frame-words frame-words :entry-miss entry-miss
+                   :move (or move (lambda (c homes load store dst src)
+                                    (assigned-move target c homes load store dst src))))))
 
 (defun emission-core (e) (cfg-core (machine-function-cfg (emission-machine e))))
 
 (defun emission-moves (e c load store pairs)
-  (assigned-moves (emission-target e) c (core-function-homes (emission-core e)) load store pairs))
+  (let ((homes (core-function-homes (emission-core e))))
+    (loop for (dst src) in pairs do (funcall (emission-move e) c homes load store dst src))))
 
 (defun emission-frame-exit (e c id phase)
   (let ((core (emission-core e)))
@@ -271,11 +282,11 @@
           (emission-frame-exit e c id :before)
           (egcl.abi::mark-label c skip))))))
 
-(defun assigned-stubs (e c load store)
+(defun assigned-stubs (e c load store &optional (osr-load load) (osr-store store))
   ;; The cold tail shared by every port, after the port's own stubs.
   (let ((inline-encoder (emission-inline-encoder e)) (osr-entries (emission-osr-entries e)))
     (when inline-encoder (funcall inline-encoder :stubs nil c load store))
-    (when osr-entries (funcall osr-entries c load store))
+    (when osr-entries (funcall osr-entries c osr-load osr-store))
     (loop for (label pairs target) in (move-schedule-stubs (emission-schedule e)) do
       (egcl.abi::mark-label c label)
       (emission-moves e c load store pairs)
@@ -344,22 +355,28 @@
            (funcall (t2-target-numeric-stub target) e c load store stub))
          (assigned-stubs e c load store))))))
 
+(defun assigned-forced-exit (e phase id c load store)
+  "Leave through E's forced exit if PHASE of ID is its snapshot, and
+return true."
+  (let ((recipe (emission-recipe e)) (force-exit (emission-force-exit e)))
+    (when (and recipe (eql id (third force-exit))
+               (eq phase (if (eq (fourth force-exit) :before) :before :after)))
+      ;; Before snapshots follow input splits. After snapshots precede
+      ;; normal edge moves and follow result publication.
+      (when (eq phase :before)
+        (emission-moves e c load store (gethash id (move-schedule-before (emission-schedule e)))))
+      (assigned-recipe-exit (emission-target e) c (emission-core e) recipe id (fourth force-exit)
+                            load store)
+      t)))
+
 (defun emit-assigned (e encode &optional phases)
   "Emit E's body. ENCODE (op c load store) encodes each selected
 operation. PHASES (phase id c load store bad-number) encodes the port's
 own shuffle phases and returns :COMMON for the rest."
   (let* ((machine (emission-machine e)) (cfg (machine-function-cfg machine))
-         (core (cfg-core cfg)) (schedule (emission-schedule e))
-         (recipe (emission-recipe e)) (force-exit (emission-force-exit e)))
+         (core (cfg-core cfg)) (schedule (emission-schedule e)))
     (flet ((shuffle (phase id c load store &optional bad-number)
-             (when (and recipe (eql id (third force-exit))
-                        (eq phase (if (eq (fourth force-exit) :before) :before :after)))
-               ;; Before snapshots follow input splits. After snapshots
-               ;; precede normal edge moves and follow result publication.
-               (when (eq phase :before)
-                 (emission-moves e c load store (gethash id (move-schedule-before schedule))))
-               (assigned-recipe-exit (emission-target e) c core recipe id (fourth force-exit)
-                                     load store)
+             (when (assigned-forced-exit e phase id c load store)
                (return-from shuffle t))
              (let ((result (if phases
                                (funcall phases phase id c load store bad-number)
