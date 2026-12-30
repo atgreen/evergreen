@@ -172,6 +172,7 @@
 (defun a64-str (c rt rn offset) (a64-memory c #xf9000000 #xf8000000 #xf8206800 3 rt rn offset))
 (defun a64-ldr-w (c rt rn offset) (a64-memory c #xb9400000 #xb8400000 #xb8606800 2 rt rn offset))
 (defun a64-ldrb (c rt rn offset) (a64-memory c #x39400000 #x38400000 #x38606800 0 rt rn offset))
+(defun a64-str-w (c rt rn offset) (a64-memory c #xb9000000 #xb8000000 #xb8206800 2 rt rn offset))
 
 (defun a64-load-indexed (c size rt rn rm)
   ;; LDR/LDRH/LDRB Rt,[Xn,Xm] with an unshifted index.
@@ -532,6 +533,33 @@
 ;;; Arrays and structures. X0 carries the object and result, X9 the
 ;;; tagged index and X1 a second value. Payloads start 16 bytes into
 ;;; the object. Elements load at their natural width.
+
+;;; W16 holds the bits of a single-float sum or product of the tagged
+;;; singles in X0 and X1. AArch64 runs with FPCR traps disabled, so
+;;; EMIT-SINGLE-FAULT-CHECK derives the IEEE exception from the bits
+;;; without their signs, as on ppc64le. X9 and X17 are scratch.
+(defun a64-single-fault-check (c failure)
+  (flet ((compare (from shift)
+           ;; UBFX X9,FROM,#SHIFT,#31; CMP X9,X17 (#x7f800000).
+           (a64 c (logior #xd3400000 (ash shift 16) (ash (+ shift 30) 10) (ash from 5) 9))
+           (a64-cmp c 9 17)))
+    (emit-single-fault-check
+     c
+     :result (lambda (finite nan)
+               (a64-movz c 17 #x7f80 1)
+               (compare 16 0)
+               (a64-branch c :lo finite)
+               (a64-branch c :hi nan))
+     :operand (lambda (which class label)
+                (compare (ecase which (:a 0) (:b 1)) 32)
+                (a64-branch c (ecase class (:special :hs) (:nan :hi)) label))
+     :trap (lambda (code done)
+             (a64-ldr-w c 9 +a64-exec+ +exec-fp-traps+)
+             (a64 c (logior #xf200001f (a64-logical-immediate code) (ash 9 5))) ; TST X9,#CODE
+             (a64-branch c :eq done)
+             (a64-movz c 9 code)
+             (a64-str-w c 9 +a64-exec+ +exec-fp-fault+)
+             (a64-branch c :al failure)))))
 
 (defun a64-sum-octet-blocks (c count result)
   ;; Advance X0 by 1..32 full vectors. Each halfword accumulates at
@@ -1810,6 +1838,8 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                  (a64 c #x1e270201)                           ; FMOV S1,W16
                  (a64 c (if (eq op :single-add) #x1e212800 #x1e210800)) ; FADD/FMUL S0,S0,S1
                  (a64 c #x1e260010)                           ; FMOV W16,S0
+                 ;; X0 and X1 still hold the tagged operands.
+                 (a64-single-fault-check c bad-number)
                  (a64 c #x1e202000)                           ; FCMP S0,S0: V for NaN
                  (a64-branch c :vc number)
                  (a64-movz c 16 #x7fc0 1)                     ; canonical NaN
