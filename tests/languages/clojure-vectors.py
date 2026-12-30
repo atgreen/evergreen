@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+"""Retain versions across branch boundaries and measure allocation per update."""
+import os
+from pathlib import Path
+import subprocess
+
+binary = Path(__file__).resolve().parents[2] / "target/release/egclj"
+sizes = (32, 33, 1024, 1025, 32768, 32769)
+program = """
+(defn build [n]
+  (loop [i 0 v []] (if (= i n) v (recur (+ i 1) (conj v i)))))
+(defn check [n]
+  (let [v (build n) j (- n 1)
+        a (assoc v j -1) b (assoc a 0 -2) c (assoc b n -3)]
+    ;;gc
+    (println [(count v) (count c) (nth v 0) (nth a 0)
+              (nth b 0) (nth v j) (nth a j) (nth b j) (nth c n)])))
+""" + "".join(f"(check {n})\n" for n in sizes)
+expected = "".join(f"[{n} {n+1} 0 0 -2 {n-1} -1 -1 -3]\n" for n in sizes)
+measure = """
+(defn measure [n]
+  (let [v (build n) start (evergreen/allocated-bytes)
+        changed (loop [i 0 x v]
+                  (if (= i 1000) x (recur (+ 1 i) (assoc x 0 i))))
+        used (- (evergreen/allocated-bytes) start)]
+    (println [(nth changed 0) used])))
+""" + "".join(f"(measure {n})\n" for n in sizes)
+if os.environ.get("CLOJURE_REFERENCE"):
+    p = subprocess.run(["java", "-cp", os.environ["CLOJURE_REFERENCE"], "clojure.main", "-"],
+                       input=program, text=True, capture_output=True, timeout=60)
+    assert (p.returncode, p.stdout, p.stderr) == (0, expected, ""), p
+    print("Reference Clojure agreed on all retained versions")
+
+for tier in ("t1", "t2", "auto"):
+    p = subprocess.run([binary, "--tier", tier, "/dev/stdin"], text=True,
+                       input=program.replace(";;gc", "(collect-garbage)") + measure,
+                       capture_output=True, timeout=60)
+    assert p.returncode == 0 and not p.stderr and p.stdout.startswith(expected), p
+    rows = p.stdout[len(expected):].splitlines()
+    assert len(rows) == len(sizes), p
+    allocated = []
+    for row in rows:
+        result, used = map(int, row.strip("[]").split())
+        assert result == 999 and used > 0, row
+        allocated.append(used / 1000)
+    # Copying all 32,769 tagged values would take over 256 KiB per update.
+    assert max(allocated) < 8192 and allocated[-1] < 8 * allocated[0], allocated
+    print(f"{tier}: mean bytes/update by size {dict(zip(sizes, allocated))}")

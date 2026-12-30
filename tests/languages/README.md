@@ -131,3 +131,11 @@ vector literals, simple `ns`, `def`, `defn`, fixed-arity `fn`, `let`, `do`
 `if`, `loop` and tail-position `recur`. Its vector operations are `vector`, `count`, `nth`, single-update
 `assoc` and single-element `conj`. Other initial functions include
 `+`, `-`, `*`, `/`, `println` and the native `collect-garbage` extension.
+
+The vector test retains four versions across GC at sizes 32, 33, 1,024,
+1,025, 32,768 and 32,769. On Linux x86-64 the mean bytes allocated per
+index-zero update were 481, 753, 753, 1,025, 1,025 and 1,297 respectively
+in all three modes. Each result includes loop and snapshot overhead over
+1,000 updates. Each additional tree level costs 272 bytes in this test.
+The diagnostic function `evergreen/allocated-bytes` reads the runtime's
+cumulative allocation counter.

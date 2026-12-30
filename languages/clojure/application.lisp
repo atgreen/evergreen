@@ -45,6 +45,9 @@
       (bind "conj" (lambda (v item) (vec-assoc v (pvec-size v) item)))
       (bind "println" #'println)
       (bind "collect-garbage" (lambda () (egcl-ext:gc :full t) nil)))
+    (setf (gethash "evergreen/allocated-bytes" table)
+          (list (lambda () (getf (egcl-ext:memory-snapshot) :allocated-bytes))
+                "evergreen/allocated-bytes"))
     table))
 
 (defun run-source (stream name repl noinform)
