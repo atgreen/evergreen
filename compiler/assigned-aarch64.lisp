@@ -13,30 +13,15 @@
   (register-t2-target
    (make-t2-target
     :target :aarch64 :work 0 :scratch 9 :operand 16
-    :load-tagged (lambda (c r n) (egcl.abi::a64-load-tagged c r n))
-    :copy (lambda (c d s) (egcl.abi::a64-mov c d s))
+    :load-tagged 'egcl.abi::r-load-tagged :copy 'egcl.abi::r-mov
     :resize 'resize-assigned-frame-aarch64
     :exit (lambda (c homes entry id)
             (egcl.abi::risc-count-deopt c)
             (egcl.abi::a64-movz c 0 homes)
             (egcl.abi::a64-far-branch c entry id))
-    :branch (lambda (c label) (egcl.abi::a64-branch c :al label))
-    :test-fixnum 'risc-test-fixnum
-    :check-length (lambda (c length fail)
-                    (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ fail)
-                    (egcl.abi::a64-layout c 0 egcl.abi::+heap-tag+)
-                    (egcl.abi::a64-cmp-w-imm c 9 egcl.abi::+simple-vector-layout+)
-                    (egcl.abi::a64-branch c :ne fail)
-                    (egcl.abi::a64-ldr c 9 0 (- 8 egcl.abi::+heap-tag+))
-                    (egcl.abi::a64-load-constant c 16 (ash length 1))
-                    (egcl.abi::a64-cmp c 9 16)
-                    (egcl.abi::a64-branch c :lo fail))
-    :compare (lambda (c phase a b)
-               (if (eq phase :distance)
-                   (progn (egcl.abi::a64-sub c b b a)
-                          (egcl.abi::a64-cmp-imm c b 8))
-                   (egcl.abi::a64-cmp c a b)))
-    :compare-immediate (lambda (c a n) (egcl.abi::a64-cmp-imm c a n))  ; CMP or CMN
+    :branch 'risc-branch :test-fixnum 'risc-test-fixnum :check-length 'risc-check-length
+    :compare 'risc-compare
+    :compare-immediate 'egcl.abi::r-cmp-imm  ; CMP or CMN
     :leaf 'encode-risc-leaf :single 'encode-risc-single
     :arithmetic (lambda (c op r a b) (egcl.abi::a64-arithmetic c op r a b))
     :arithmetic-immediate 'aarch64-arithmetic-immediate

@@ -13,6 +13,30 @@
   (egcl.abi::r-test-bits c reg 1)
   (egcl.abi::r-branch c :ne failure))
 
+(defun risc-branch (c label) (egcl.abi::r-branch c :al label))
+
+(defun risc-check-length (c length fail)
+  ;; Branch to FAIL unless OBJ holds a simple vector of at least LENGTH
+  ;; elements.
+  (let ((obj (egcl.abi::risc-port-obj egcl.abi::*risc*))
+        (idx (egcl.abi::risc-port-idx egcl.abi::*risc*))
+        (tmp (egcl.abi::risc-port-tmp egcl.abi::*risc*)))
+    (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ fail)
+    (egcl.abi::r-layout c obj egcl.abi::+heap-tag+)
+    (egcl.abi::r-cmp-w-imm c idx egcl.abi::+simple-vector-layout+)
+    (egcl.abi::r-branch c :ne fail)
+    (egcl.abi::r-ld c idx obj (- 8 egcl.abi::+heap-tag+))
+    (egcl.abi::r-load-constant c tmp (ash length 1))
+    (egcl.abi::r-cmp c idx tmp)
+    (egcl.abi::r-branch c :lo fail)))
+
+(defun risc-compare (c phase a b)
+  (if (eq phase :distance)
+      ;; Unsigned, as the group branches expect.
+      (progn (egcl.abi::r-sub c b b a)
+             (egcl.abi::r-cmpl-imm c b 8))
+      (egcl.abi::r-cmp-signed c a b)))
+
 (defun encode-risc-leaf (target leaf context c homes load store)
   ;; Leaves clobber only WORK, SCRATCH, OPERAND, AUX, the far-home and
   ;; zero registers (X17, or r15 and r0) and the flags.

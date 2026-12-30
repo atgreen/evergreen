@@ -31,31 +31,15 @@
   (register-t2-target
    (make-t2-target
     :target :ppc64le :work 3 :scratch 12 :operand 14
-    :load-tagged (lambda (c r n) (egcl.abi::ppc-load-tagged c r n))
-    :copy (lambda (c d s) (egcl.abi::ppc-mr c d s))
+    :load-tagged 'egcl.abi::r-load-tagged :copy 'egcl.abi::r-mov
     :resize 'resize-assigned-frame-ppc64le
     :exit (lambda (c homes entry id)
             (egcl.abi::risc-count-deopt c)
             (egcl.abi::ppc-li c 3 homes)
             (egcl.abi::ppc-far-branch c entry id))
-    :branch (lambda (c label) (egcl.abi::ppc-branch c :al label))
-    :test-fixnum 'risc-test-fixnum
-    :check-length (lambda (c length fail)
-                    (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ fail)
-                    (egcl.abi::ppc-layout c 3 egcl.abi::+heap-tag+)
-                    (egcl.abi::ppc-cmpl-w-imm c 12 egcl.abi::+simple-vector-layout+)
-                    (egcl.abi::ppc-branch c :ne fail)
-                    (egcl.abi::ppc-ld c 12 3 (- 8 egcl.abi::+heap-tag+))
-                    (egcl.abi::ppc-load-constant c 14 (ash length 1))
-                    (egcl.abi::ppc-cmpld c 12 14)
-                    (egcl.abi::ppc-branch c :lo fail))
-    :compare (lambda (c phase a b)
-               (if (eq phase :distance)
-                   ;; Unsigned, as the group branches expect.
-                   (progn (egcl.abi::ppc-subf c b a b)
-                          (egcl.abi::ppc-cmpl-imm c b 8))
-                   (egcl.abi::ppc-cmpd c a b)))
-    :compare-immediate (lambda (c a n) (egcl.abi::ppc-cmp-imm c a n))  ; CMPDI
+    :branch 'risc-branch :test-fixnum 'risc-test-fixnum :check-length 'risc-check-length
+    :compare 'risc-compare
+    :compare-immediate 'egcl.abi::r-cmp-imm  ; CMPDI
     :leaf 'encode-risc-leaf :single 'encode-risc-single
     :arithmetic (lambda (c op r a b) (egcl.abi::ppc-arithmetic c op r a b))
     :arithmetic-immediate 'ppc64le-arithmetic-immediate
