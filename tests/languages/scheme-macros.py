@@ -23,6 +23,10 @@ source = """
   (syntax-rules () ((_ x) (let ((tmp 40)) (+ tmp x)))))
 (collect-garbage)
 (let ((tmp 2) (let 0) (+ -)) (sum-with-offset tmp))
+(let ((x 'outside))
+  (list (let-syntax () (define x 'inside) x)
+        (letrec-syntax () (define x 'recursive) x)
+        x))
 (twice 1 2)
 (twice 21)
 """
@@ -33,7 +37,8 @@ for tier in ("t1", "t2", "auto"):
     p = subprocess.run([binary, "--tier", tier], input=source, text=True,
                        capture_output=True, timeout=30)
     assert (p.returncode, p.stdout.splitlines()) == (
-        0, ["42", "42", "((1 2) () (3))", "#t", "#f", "(4 3)", "42", "42"]), p
+        0, ["42", "42", "((1 2) () (3))", "#t", "#f", "(4 3)", "42",
+            "(inside recursive outside)", "42"]), p
     assert p.stderr.count("<stdin>:") == 1 and "no matching syntax-rules" in p.stderr, p
     errors = """(import (rename (scheme base) (syntax-error reject)))
 (define-syntax need-one (syntax-rules ()
