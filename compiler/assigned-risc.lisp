@@ -86,3 +86,33 @@
                  (egcl.abi::r-ld c work work (- (if (eq op :complex-real) 8 16)
                                                 egcl.abi::+heap-tag+))))))
         (when dst (assigned-move target c homes load store dst (list :reg work)))))))
+
+(defun encode-risc-single (target machine choice c homes load store bad-number)
+  ;; Unboxed singles live in FP registers 2-31. A tagged single keeps
+  ;; its bits in the high word and the immediate tag in the entire low
+  ;; word. The port's SINGLE-LOAD and SINGLE-ARITHMETIC pass the bits
+  ;; through OPERAND.
+  (multiple-value-bind (inputs dst) (single-locations machine choice)
+    (let* ((op (instruction-op (machine-op-source (single-placement-op choice))))
+           (output (single-placement-result choice))
+           (r (or output 0))
+           (work (t2-target-work target)) (operand (t2-target-operand target)))
+      (flet ((input (i)
+               (let ((reg (nth i (single-placement-inputs choice))))
+                 (when (logbitp i (single-placement-loads choice))
+                   (assigned-move target c homes load store (list :reg work) (nth i inputs))
+                   (egcl.abi::r-cmp-w-imm c work egcl.abi::+single-tag+)
+                   (egcl.abi::r-branch c :ne bad-number)
+                   (egcl.abi::r-lsr c operand work 32)
+                   (funcall (t2-target-single-load target) c reg))
+                 reg)))
+        (let ((a (input 0)) (b (input 1)) (number (gensym)))
+          ;; Only further ADD/MUL operations consume the raw register.
+          ;; Canonicalize each tagged result, including recovery copies.
+          (funcall (t2-target-single-arithmetic target) c op r a b bad-number number)
+          (egcl.abi::r-load-constant c operand #x7fc00000)  ; canonical NaN
+          (egcl.abi::mark-label c number)
+          (egcl.abi::r-lsl c work operand 32)
+          (egcl.abi::r-insert-low c work egcl.abi::+single-tag+)
+          (assigned-move target c homes load store dst (list :reg work))
+          t)))))

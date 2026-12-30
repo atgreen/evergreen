@@ -56,10 +56,17 @@
                           (egcl.abi::ppc-cmpl-imm c b 8))
                    (egcl.abi::ppc-cmpd c a b)))
     :compare-immediate (lambda (c a n) (egcl.abi::ppc-cmp-imm c a n))  ; CMPDI
-    :leaf 'encode-risc-leaf :single 'encode-assigned-single-ppc64le
+    :leaf 'encode-risc-leaf :single 'encode-risc-single
     :arithmetic (lambda (c op r a b) (egcl.abi::ppc-arithmetic c op r a b))
     :arithmetic-immediate 'ppc64le-arithmetic-immediate
     :vector-read 'ppc64le-vector-read
+    ;; The bits pass through the protected zone below SP, as in the T1
+    ;; template. STW r14,-8(r1); LFS freg,-8(r1).
+    :single-load (lambda (c reg)
+                   (egcl.abi::ppc-stw c 14 egcl.abi::+ppc-sp+ -8)
+                   (egcl.abi::ppc c (egcl.abi::ppc-d-form 48 reg egcl.abi::+ppc-sp+
+                                                          (egcl.abi::ppc-s16 -8))))
+    :single-arithmetic 'ppc64le-single-arithmetic
     :emit 'emit-assigned-ppc64le
     ;; r3 and r12 are the OSR transition registers; r0 initializes spills.
     :osr-prologue (lambda (c homes depth)
@@ -71,58 +78,30 @@
 (defun ppc64le-move (c homes load store dst src)
   (assigned-move *ppc64le-t2* c homes load store dst src))
 
-(defun encode-assigned-single-ppc64le (machine choice c homes load store bad-number)
-  ;; Unboxed singles live in f2-f31 in the double format Power keeps
-  ;; them in. A tagged single keeps its bits in the high word and the
-  ;; immediate tag in the entire low word. The bits pass through the
-  ;; protected zone below SP, as in the T1 template.
-  (multiple-value-bind (inputs dst) (single-locations machine choice)
-    (let* ((op (instruction-op (machine-op-source (single-placement-op choice))))
-           (output (single-placement-result choice))
-           (r (or output 0)))
-      (flet ((input (i)
-               (let ((reg (nth i (single-placement-inputs choice))))
-                 (when (logbitp i (single-placement-loads choice))
-                   (ppc64le-move c homes load store '(:reg 3) (nth i inputs))
-                   (egcl.abi::ppc-cmpl-w-imm c 3 egcl.abi::+single-tag+)
-                   (egcl.abi::ppc-branch c :ne bad-number)
-                   (egcl.abi::ppc-srdi c 14 3 32)
-                   (egcl.abi::ppc-stw c 14 egcl.abi::+ppc-sp+ -8)
-                   ;; LFS freg,-8(r1)
-                   (egcl.abi::ppc c (egcl.abi::ppc-d-form 48 reg egcl.abi::+ppc-sp+
-                                                          (egcl.abi::ppc-s16 -8))))
-                 reg)))
-        (let ((a (input 0)) (b (input 1)) (number (gensym)))
-          ;; Keep an operand the result overwrites in f0 or f1, which
-          ;; hold no singles, for the fault check. FMR f0/f1,operand.
-          (when (= r a) (egcl.abi::ppc c (logior #xfc000090 (ash a 11))))
-          (when (= r b) (egcl.abi::ppc c (logior #xfc200090 (ash b 11))))
-          (egcl.abi::ppc c (ecase op
-                             ;; FADDS r,a,b and FMULS r,a,b.
-                             (:single-add (logior #xec00002a (ash r 21) (ash a 16) (ash b 11)))
-                             (:single-mul (logior #xec000032 (ash r 21) (ash a 16) (ash b 6)))))
-          ;; Only further ADD/MUL operations consume the raw register.
-          ;; Canonicalize each tagged result, including recovery copies.
-          ;; STFS r,-8(r1); LWZ r14,-8(r1); FCMPU cr0,r,r.
-          (egcl.abi::ppc c (egcl.abi::ppc-d-form 52 r egcl.abi::+ppc-sp+ (egcl.abi::ppc-s16 -8)))
-          (egcl.abi::ppc-lwz c 14 egcl.abi::+ppc-sp+ -8)
-          (flet ((operand (reg)
-                   ;; STFS reg,-16(r1); LWZ r0,-16(r1); then drop the sign.
-                   (lambda ()
-                     (egcl.abi::ppc c (egcl.abi::ppc-d-form 52 reg egcl.abi::+ppc-sp+
-                                                            (egcl.abi::ppc-s16 -16)))
-                     (egcl.abi::ppc-lwz c 0 egcl.abi::+ppc-sp+ -16)
-                     (egcl.abi::ppc-abs-single c 0 0 0))))
-            (egcl.abi::ppc-single-fault-check c (operand (if (= r a) 0 a))
-                                              (operand (if (= r b) 1 b)) bad-number))
-          (egcl.abi::ppc c (logior #xfc000000 (ash r 16) (ash r 11)))
-          (egcl.abi::ppc-branch c :nu number)
-          (egcl.abi::ppc-lis c 14 #x7fc0)                ; canonical NaN
-          (egcl.abi::mark-label c number)
-          (egcl.abi::ppc-sldi c 3 14 32)
-          (egcl.abi::ppc-ori c 3 3 egcl.abi::+single-tag+)
-          (ppc64le-move c homes load store dst '(:reg 3))
-          t)))))
+(defun ppc64le-single-arithmetic (c op r a b bad-number number)
+  ;; fr = fa op fb, its bits in r14. Branch to NUMBER unless fr is a NaN.
+  ;; Keep an operand the result overwrites in f0 or f1, which hold no
+  ;; singles, for the fault check. FMR f0/f1,operand.
+  (when (= r a) (egcl.abi::ppc c (logior #xfc000090 (ash a 11))))
+  (when (= r b) (egcl.abi::ppc c (logior #xfc200090 (ash b 11))))
+  (egcl.abi::ppc c (ecase op
+                     ;; FADDS r,a,b and FMULS r,a,b.
+                     (:single-add (logior #xec00002a (ash r 21) (ash a 16) (ash b 11)))
+                     (:single-mul (logior #xec000032 (ash r 21) (ash a 16) (ash b 6)))))
+  ;; STFS r,-8(r1); LWZ r14,-8(r1); FCMPU cr0,r,r.
+  (egcl.abi::ppc c (egcl.abi::ppc-d-form 52 r egcl.abi::+ppc-sp+ (egcl.abi::ppc-s16 -8)))
+  (egcl.abi::ppc-lwz c 14 egcl.abi::+ppc-sp+ -8)
+  (flet ((operand (reg)
+           ;; STFS reg,-16(r1); LWZ r0,-16(r1); then drop the sign.
+           (lambda ()
+             (egcl.abi::ppc c (egcl.abi::ppc-d-form 52 reg egcl.abi::+ppc-sp+
+                                                    (egcl.abi::ppc-s16 -16)))
+             (egcl.abi::ppc-lwz c 0 egcl.abi::+ppc-sp+ -16)
+             (egcl.abi::ppc-abs-single c 0 0 0))))
+    (egcl.abi::ppc-single-fault-check c (operand (if (= r a) 0 a))
+                                      (operand (if (= r b) 1 b)) bad-number))
+  (egcl.abi::ppc c (logior #xfc000000 (ash r 16) (ash r 11)))
+  (egcl.abi::ppc-branch c :nu number))
 
 (defun ppc64le-vector-read (c owner index result)
   ;; LDX result,owner+16-tag,index*4 with the tagged index scaled in r12.

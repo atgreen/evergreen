@@ -37,10 +37,12 @@
                           (egcl.abi::a64-cmp-imm c b 8))
                    (egcl.abi::a64-cmp c a b)))
     :compare-immediate (lambda (c a n) (egcl.abi::a64-cmp-imm c a n))  ; CMP or CMN
-    :leaf 'encode-risc-leaf :single 'encode-assigned-single-aarch64
+    :leaf 'encode-risc-leaf :single 'encode-risc-single
     :arithmetic (lambda (c op r a b) (egcl.abi::a64-arithmetic c op r a b))
     :arithmetic-immediate 'aarch64-arithmetic-immediate
     :vector-read 'aarch64-vector-read
+    :single-load (lambda (c reg) (egcl.abi::a64 c (logior #x1e270200 reg))) ; FMOV Sreg,W16
+    :single-arithmetic 'aarch64-single-arithmetic
     :emit 'emit-assigned-aarch64 :linked 'aarch64-linked-t2
     ;; X0 and X9 are the OSR transition registers; XZR initializes spills.
     :osr-prologue (lambda (c homes depth)
@@ -54,36 +56,14 @@
 
 (defun aarch64-assigned-register (loc) (assigned-register *aarch64-t2* loc))
 
-(defun encode-assigned-single-aarch64 (machine choice c homes load store bad-number)
-  ;; Unboxed singles live in S2-S31. A tagged single keeps its bits in
-  ;; the high word and the immediate tag in the entire low word.
-  (multiple-value-bind (inputs dst) (single-locations machine choice)
-    (let* ((op (instruction-op (machine-op-source (single-placement-op choice))))
-           (output (single-placement-result choice))
-           (r (or output 0)))
-      (flet ((input (i)
-               (let ((reg (nth i (single-placement-inputs choice))))
-                 (when (logbitp i (single-placement-loads choice))
-                   (aarch64-move c homes load store '(:reg 0) (nth i inputs))
-                   (egcl.abi::a64-cmp-w-imm c 0 egcl.abi::+single-tag+)
-                   (egcl.abi::a64-branch c :ne bad-number)
-                   (egcl.abi::a64-lsr c 16 0 32)
-                   (egcl.abi::a64 c (logior #x1e270200 reg)))       ; FMOV Sreg,W16
-                 reg)))
-        (let ((a (input 0)) (b (input 1)) (number (gensym)))
-          (egcl.abi::a64 c (logior (ecase op (:single-add #x1e202800) (:single-mul #x1e200800))
-                                   (ash b 16) (ash a 5) r))
-          ;; Only further ADD/MUL operations consume the raw register.
-          ;; Canonicalize each tagged result, including recovery copies.
-          (egcl.abi::a64 c (logior #x1e260010 (ash r 5)))           ; FMOV W16,Sr
-          (egcl.abi::a64 c (logior #x1e202000 (ash r 16) (ash r 5))) ; FCMP Sr,Sr
-          (egcl.abi::a64-branch c :vc number)
-          (egcl.abi::a64-movz c 16 #x7fc0 1)
-          (egcl.abi::mark-label c number)
-          (egcl.abi::a64-lsl c 0 16 32)
-          (egcl.abi::a64-movk c 0 egcl.abi::+single-tag+ 0)
-          (aarch64-move c homes load store dst '(:reg 0))
-          t)))))
+(defun aarch64-single-arithmetic (c op r a b bad-number number)
+  ;; Sr = Sa op Sb, its bits in W16. Branch to NUMBER unless Sr is a NaN.
+  (declare (ignore bad-number))
+  (egcl.abi::a64 c (logior (ecase op (:single-add #x1e202800) (:single-mul #x1e200800))
+                           (ash b 16) (ash a 5) r))
+  (egcl.abi::a64 c (logior #x1e260010 (ash r 5)))           ; FMOV W16,Sr
+  (egcl.abi::a64 c (logior #x1e202000 (ash r 16) (ash r 5))) ; FCMP Sr,Sr
+  (egcl.abi::a64-branch c :vc number))
 
 (defun aarch64-vector-read (c owner index result)
   ;; LDR result,[owner+16-tag, index*4] with the tagged index scaled in X9.

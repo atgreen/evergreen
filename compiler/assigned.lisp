@@ -29,6 +29,11 @@
 ;;;                            IMMEDIATE-OPERAND-P accepted
 ;;;   LEAF, SINGLE             the port's leaf and unboxed-single encoders,
 ;;;                            which take this T2-TARGET first
+;;;   SINGLE-LOAD (c freg)     load FREG from the single whose bits are in
+;;;                            OPERAND's low word (ENCODE-RISC-SINGLE)
+;;;   SINGLE-ARITHMETIC (c op r a b failure number)
+;;;                            R = A op B, its bits in OPERAND's low word;
+;;;                            branch to NUMBER unless R is a NaN
 ;;;   ARITHMETIC (c op r a b), ARITHMETIC-IMMEDIATE (c op r a imm) and
 ;;;   VECTOR-READ (c owner index result) serve ENCODE-REGISTER-OPERATION.
 ;;; A port that encodes a phase itself (x64 everything past the moves
@@ -43,7 +48,8 @@
 ;;;                            body, or NIL to leave it in T1
 (defstruct t2-target
   target work scratch operand load-tagged copy resize exit branch test-fixnum
-  check-length compare compare-immediate leaf single arithmetic arithmetic-immediate vector-read
+  check-length compare compare-immediate leaf single single-load single-arithmetic
+  arithmetic arithmetic-immediate vector-read
   emit osr-prologue osr-zero linked)
 
 (defvar *t2-targets* nil)
@@ -282,7 +288,8 @@
         (:single
          (let ((choice (and (assignment-singles plan) (gethash id (assignment-singles plan)))))
            (when choice
-             (funcall (t2-target-single target) machine choice c homes load store bad-number))))
+             (funcall (t2-target-single target) target machine choice c homes load store
+                      bad-number))))
         (:inline-guard (funcall (emission-inline-encoder e) :guard id c load store) t)
         ((:prefix :result)
          (let ((fixed (gethash id (assignment-fixed plan))))
