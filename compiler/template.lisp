@@ -3614,6 +3614,16 @@ false.")
               (gethash (first branch) pairs) :resume-test)))
     pairs))
 
+;;; A frame with dynamic obligations: a landing for a nonlocal exit, or
+;;; a special binding that a transfer must undo. Only such a frame pays
+;;; for dispatch on transfer. Every port uses this one predicate.
+(defun dynamic-frame-p (operations landings)
+  (or landings
+      (find-if (lambda (op)
+                 (member op '(:bind-special :bind-symbol :bind-symbols :bind-current
+                              :bind-lists :bind-progv)))
+               operations :key #'second)))
+
 (defun emit-baseline (definition revision arity homes operations
                       &optional minimum rest-p selected encoder layout shuffle leaves early-return
                         self-dispatch return-roots result-registers borrow-aggregate stack-rest-site recovery outline-polls inverted-tests
@@ -4728,22 +4738,12 @@ false.")
                    (/= (body-code-covered-fallthrough c) (pc c)))
           (funcall *covered-layout-failure*))
         (mark-label c (body-code-entry-arity c))
-        (if (or landings (find :bind-special operations :key #'second)
-                (find :bind-symbol operations :key #'second)
-                (find :bind-symbols operations :key #'second)
-                (find :bind-current operations :key #'second)
-                (find :bind-lists operations :key #'second)
-                (find :bind-progv operations :key #'second))
+        (if (dynamic-frame-p operations landings)
             (emit-arity-signal c)
             ;; No dynamic obligations: TRANSFER is the plain epilogue, which
             ;; the shared exit repeats. JMP [R15+EXEC-ARITY-STUB].
             (octets c #x41 #xff #x67 +exec-arity-stub+)))
-      (let* ((dynamic (or landings (find :bind-special operations :key #'second)
-                          (find :bind-symbol operations :key #'second)
-                          (find :bind-symbols operations :key #'second)
-                          (find :bind-current operations :key #'second)
-                          (find :bind-lists operations :key #'second)
-                          (find :bind-progv operations :key #'second)))
+      (let* ((dynamic (dynamic-frame-p operations landings))
              ;; A body with no call, poll or other transfer branch needs
              ;; no transfer epilogue. Stubs below may still branch to it.
              (early (or dynamic (label-referenced-p c transfer))))

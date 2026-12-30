@@ -2913,8 +2913,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
       ;; Only frames with dynamic obligations pay for dispatch, and only
       ;; on transfer. The unwinder has installed the target's dynamic
       ;; state and packet before it returns a landing number.
-      (when (or landings (find :bind-special operations :key #'second)
-                (find :bind-progv operations :key #'second))
+      (when (dynamic-frame-p operations landings)
         (a64-pending-conversion c transfer)
         (control +ctrl-unwind+)
         (loop for target in (reverse landings) for i from 1

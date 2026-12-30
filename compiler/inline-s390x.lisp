@@ -6,6 +6,7 @@
 (in-package #:egcl.xc)
 
 (defun emit-inline-exit-s390x (c total frames)
+  (incf *frame-exits*)
   ;; Stage in increasing address order. No calls into Rust, allocation
   ;; or safepoints until every T1 frame is live. A child stage re-enters
   ;; the parent's T1 call at its entry load with R1 naming a private
