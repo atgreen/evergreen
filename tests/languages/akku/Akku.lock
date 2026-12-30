@@ -1,0 +1,9 @@
+#!r6rs
+(import (akku format lockfile))
+(projects
+ ((name (retropikzel tap))
+  (location (url "https://snow-fort.org/s/iki.fi/retropikzel/retropikzel/tap/1.3.0/retropikzel-tap-1.3.0.tgz"))
+  (content (sha256 "d832cb3c692e38bdf122ff320ee2ce79a80e0ddf1b58d3e2e6b443207cbf8566")))
+ ((name (retropikzel number-util))
+  (location (url "https://snow-fort.org/s/iki.fi/retropikzel/retropikzel/number-util/1.1.0/retropikzel-number-util-1.1.0.tgz"))
+  (content (sha256 "1eb0c3039e06957435fadf5a9083488d0881d8d3ab8d17797a9fafdecadf4007"))))

@@ -731,3 +731,27 @@ lists the supported surface and the known gaps.
 in Python source. A closure computing `x or fallback` observes four
 `__bool__` methods assigned to the class after it was compiled, with
 one call per decision and a `TypeError` for a result that is not a bool.
+
+## Scheme SRFIs and third-party tests
+
+The executable contains SRFIs 0, 1, 2, 6, 8, 9, 11, 16, 23, 26, 34,
+39, 64, 98, 111 and 112. Use `(import (srfi 1))` for lists, `(import
+(srfi 64))` for tests, or run `egscm examples/scheme/srfi.scm`. Both
+`srfi-1` and `(library (srfi 1))` work in `cond-expand`. Built-in
+libraries take precedence over files. Other SRFIs can be installed as
+`srfi/N.sld`. Use a library requirement to check for those.
+
+[Source credits](../../languages/scheme/srfi/SRFI-NOTICES.txt) identify the
+upstream snapshots. SRFI 1 shares overlapping R7RS bindings, SRFI 26
+wraps the reference macros, and SRFI 64 uses the reference runner's
+R7RS branches with file logging off. It accepts an exception predicate
+in `test-error`. A failing assertion is recorded in the runner, so check
+its counters before exiting if you need a nonzero process status.
+
+With a built Chibi tree from `make test-lisps` and Akku 1.2.0 on PATH,
+`make test-scheme-packages` downloads pinned sources, verifies digests,
+installs them in isolated directories and runs the authors' tests. The
+SRFI 64 meta-suite declares two expected failures. The TAP package
+declares four skips. Missing tests, different counts, unexpected failures
+and unexpected passes fail the gate. The [workflow](../../.github/workflows/lisps.yml)
+shows how to run Akku from source with Chez Scheme.

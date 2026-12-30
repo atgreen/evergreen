@@ -83,7 +83,7 @@ test-egpy: egpy ## Run standalone Python checks against CPython where available
 	python3 tests/languages/python-features.py
 	python3 tests/languages/python-generators.py
 
-.PHONY: egscm test-egscm test-r7rs
+.PHONY: egscm test-egscm test-r7rs test-scheme-packages
 egscm: target/release/egscm ## Build the standalone Scheme executable
 
 target/release/egscm: $(EGCL) languages/scheme/unicode.sexp languages/core.lisp $(wildcard languages/scheme/*.lisp languages/scheme/*.scm languages/scheme/srfi/*.sld)
@@ -114,6 +114,9 @@ test-egscm: egscm ## Run Scheme reader and standalone application checks
 	python3 tests/languages/scheme-readiness.py
 	python3 tests/languages/continuations.py
 	python3 tests/languages/scheme-tail.py
+
+test-scheme-packages: egscm ## Run pinned SRFI 64, Snow Fort and Akku suites
+	python3 tests/languages/scheme-packages.py
 
 test-r7rs: egscm ## Run the pinned Chibi R7RS checks (see tests/languages/README.md)
 	python3 tests/languages/r7rs.py

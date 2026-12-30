@@ -1,0 +1,5 @@
+#!r6rs
+(import (akku format manifest))
+(akku-package ("egscm-tests" "0.1.0")
+  (license "GPL-3.0-or-later WITH Classpath-exception-2.0")
+  (depends ((retropikzel tap) "1.3.0") ((retropikzel number-util) "1.1.0")))

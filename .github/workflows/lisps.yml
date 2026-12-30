@@ -35,3 +35,11 @@ jobs:
         run: make test-lisps
       - name: Compare the Python preview with CPython
         run: make test-egpy
+      - name: Test Scheme packages from Snow Fort and Akku
+        run: |
+          sudo apt-get install -y --no-install-recommends chezscheme
+          git init -q build/akku
+          git -C build/akku fetch --depth=1 https://gitlab.com/akkuscm/akku.git 4e734dfce6baa4f92ce17a40fb49db9abe58c0fa
+          git -C build/akku checkout --detach FETCH_HEAD
+          export AKKU_SOURCE="$PWD/build/akku"
+          make test-scheme-packages
