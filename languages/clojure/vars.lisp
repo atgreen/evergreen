@@ -19,7 +19,8 @@
   target)
 
 (defun dynamic-var-p (cell)
-  (eq :true (lookup (third cell) (keyword-name "dynamic"))))
+  (let ((pending (assoc cell *pending-definitions*)))
+    (eq :true (lookup (if pending (cdr pending) (third cell)) (keyword-name "dynamic")))))
 
 (defun var-value (cell)
   (let ((binding (assoc cell *dynamic-bindings*)))

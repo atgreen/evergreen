@@ -5,6 +5,23 @@
 (defvar *namespace*)
 (defvar *vars*)
 (defvar *macros*)
+(defvar *pending-definitions* nil)
+
+(defun find-var-cell (name)
+  (or (car (find name *pending-definitions* :test #'equal
+                 :key (lambda (entry) (second (car entry)))))
+      (gethash name *vars*)))
+
+(defun compile-form (build)
+  ;; Recursive references need the proposed cells while building Core.
+  ;; Publish only once the entire form compiles, before its initializer
+  ;; runs. An initializer that throws still leaves the new metadata.
+  (let* ((*pending-definitions* nil)
+         (compiled (compile-body 0 build)))
+    (loop for (cell . metadata) in (nreverse *pending-definitions*) do
+      (setf (gethash (second cell) *vars*) cell
+            (cddr cell) (list metadata)))
+    compiled))
 
 (defun fail (node message &rest args)
   (error "~A: ~A" (form-location node) (apply #'format nil message args)))
@@ -28,8 +45,8 @@
 
 (defun var-cell (node)
   (let ((name (symbol-name (identifier node))))
-    (or (gethash (qualify name) *vars*)
-        (gethash (concatenate 'string "clojure.core/" name) *vars*)
+    (or (find-var-cell (qualify name))
+        (find-var-cell (concatenate 'string "clojure.core/" name))
         (fail node "unbound name ~A" name))))
 
 (defun body-forms (forms target)
@@ -134,9 +151,9 @@
 
 (defun def-form (node args functionp)
   (let* ((name (qualify (symbol-name (identifier (first args)))))
-         (cell (or (gethash name *vars*) (setf (gethash name *vars*) (list nil name)))))
+         (cell (or (find-var-cell name) (list nil name))))
     (unless (or functionp (= (length args) 2)) (fail node "expected a name and value"))
-    (setf (cddr cell) (list (form-metadata (first args))))
+    (push (cons cell (form-metadata (first args))) *pending-definitions*)
     (let ((dst (if functionp (fn-form node (rest args)) (expression (second args)))))
       (emit :cell-store (literal cell) dst)
       (literal cell))))
@@ -208,7 +225,7 @@
            (let ((last nil))
              (dolist (form (cdr value) last) (setf last (top-level form)))))
           (t
-           (let ((result (funcall (compile-body 0 (lambda () (expression node))))))
+           (let ((result (funcall (compile-form (lambda () (expression node))))))
              (when (member op '("defn" "def") :test #'equal)
                (remhash (second result) *macros*))
              result)))))

@@ -18,11 +18,11 @@
           ((member text '("if" "do" "def" "quote" "recur" "throw" "try" "var"
                           "new" "set!" "let*" "fn*" "loop*" ".") :test #'equal)
            name)
-          ((gethash (qualify text) *vars*) (clojure-name (qualify text)))
+          ((find-var-cell (qualify text)) (clojure-name (qualify text)))
           (t
            (let ((core (concatenate 'string "clojure.core/" text)))
              (clojure-name
-              (if (or (gethash core *vars*)
+              (if (or (find-var-cell core)
                       (member text '("let" "loop" "fn" "defn" "binding" "dosync" "future" "lazy-seq" "defmacro")
                               :test #'equal))
                   core (qualify text))))))))
@@ -126,6 +126,6 @@
                          (loop for branch in clauses collect
                            (form (augment (form-value branch)) (form-location branch)))))
              (signature (cons (car args) bodies))
-             (var (funcall (compile-body 0 (lambda () (def-form node signature t))))))
+             (var (funcall (compile-form (lambda () (def-form node signature t))))))
         (setf (gethash (second var) *macros*) (car var))
         var))))
