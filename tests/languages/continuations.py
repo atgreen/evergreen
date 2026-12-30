@@ -3,7 +3,7 @@
 from pathlib import Path
 import subprocess
 
-binary = Path(__file__).resolve().parents[2] / "target/release/egs"
+binary = Path(__file__).resolve().parents[2] / "target/release/egscm"
 program = """
 (call/cc (lambda (escape) (+ 1 (escape 42))))
 (define saved #f)

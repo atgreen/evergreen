@@ -21,7 +21,7 @@ a JVM, a separate compiler service or a loose image file.
 | Executable | Language | First release target |
 | --- | --- | --- |
 | `egcl` | Evergreen Common Lisp | Preserve the existing ANSI implementation, bootstrap and applications |
-| `egs` | Evergreen Scheme | R7RS-small, including proper tail recursion and first-class continuations |
+| `egscm` | Evergreen Scheme | R7RS-small, including proper tail recursion and first-class continuations |
 | `egclj` | Evergreen Clojure | A documented native dialect with persistent data, functions, macros and concurrency |
 
 Start on native Linux x86-64. Preserve existing EGCL ports. Keep shared
@@ -146,7 +146,7 @@ a value with NIL separate from each language's decision about truth.
 
 Read a Scheme file into syntax with source positions. Resolve lexical
 bindings in one namespace and lower literals, variables, `if`, `lambda`,
-application, definitions and arithmetic into Core. Build `egs` early.
+application, definitions and arithmetic into Core. Build `egscm` early.
 Run this file and verify it prints `42` followed by a newline.
 
 ```scheme

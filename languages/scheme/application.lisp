@@ -238,7 +238,7 @@
 
 (defun prompt (continuation)
   (write-string (if continuation (egcl-ext::%repl-paint :dim "... ")
-                    (egcl-ext::%repl-paint :prompt "EGS> "))
+                    (egcl-ext::%repl-paint :prompt "EGSCM> "))
                 *error-output*)
   (finish-output *error-output*))
 

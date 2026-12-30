@@ -24,7 +24,7 @@ cases = {
 {cl_site}
 """, "(list (run-sum {}) *previous*)", "(egcl-ext:function-tier 'run-sum)",
              ["T", "T", "1", "NIL", "2", "NIL", "T"]),
-    "egs": ("""
+    "egscm": ("""
 (import (evergreen diagnostics))
 (define previous #f)
 (define current #f)
@@ -85,12 +85,12 @@ for name, (source, call, tier, expected) in cases.items():
 
 # A variable named + may change after the body using it was compiled.
 for name, source in [
-    ("egs", "(define (sum x) (+ x 2))\n(sum 40)\n(set! + -)\n(sum 40)\n"),
+    ("egscm", "(define (sum x) (+ x 2))\n(sum 40)\n(set! + -)\n(sum 40)\n"),
     ("egclj", "(def sum (let [+ -] (fn [x] (+ x 2))))\n(sum 40)\n"),
 ]:
     for tier in ("t1", "t2", "auto"):
         p = subprocess.run([root / "target/release" / name, "--tier", tier],
                            input=source, text=True, capture_output=True, timeout=30)
-        want = ["42", "38"] if name == "egs" else ["#'user/sum", "38"]
+        want = ["42", "38"] if name == "egscm" else ["#'user/sum", "38"]
         assert (p.returncode, p.stdout.splitlines(), p.stderr) == (0, want, ""), p
     print(f"{name}: redefined or shadowed + respected")

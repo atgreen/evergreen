@@ -4,7 +4,7 @@ from pathlib import Path
 import resource
 import subprocess
 
-binary = Path(__file__).resolve().parents[2] / "target/release/egs"
+binary = Path(__file__).resolve().parents[2] / "target/release/egscm"
 source = """
 (import (scheme base) (scheme write) (evergreen diagnostics))
 (define ping #f)

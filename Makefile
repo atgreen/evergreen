@@ -30,7 +30,7 @@ endif
 build: $(EGCL) $(EGCLCTL) ## Build egcl with ASDF and UIOP, plus egclctl on Linux and macOS
 
 .PHONY: test-language-recovery
-test-language-recovery: egs egclj ## Check automatic T1 to T2 promotion and fallback in all three Lisps
+test-language-recovery: egscm egclj ## Check automatic T1 to T2 promotion and fallback in all three Lisps
 	python3 tests/languages/recovery.py
 
 .PHONY: egclj test-egclj
@@ -52,18 +52,18 @@ test-egclj: egclj ## Run standalone Clojure checks
 	python3 tests/languages/clojure-bindings.py
 	python3 tests/languages/clojure-concurrency.py
 
-.PHONY: egs test-egs test-r7rs
-egs: target/release/egs ## Build the standalone Scheme executable
+.PHONY: egscm test-egscm test-r7rs
+egscm: target/release/egscm ## Build the standalone Scheme executable
 
-build/egs-unicode.sexp: languages/scheme/build-unicode.lisp
+build/egscm-unicode.sexp: languages/scheme/build-unicode.lisp
 	mkdir -p build
 	sbcl --script $< $@.tmp
 	mv $@.tmp $@
 
-target/release/egs: $(EGCL) build/egs-unicode.sexp languages/core.lisp $(wildcard languages/scheme/*.lisp languages/scheme/*.scm)
+target/release/egscm: $(EGCL) build/egscm-unicode.sexp languages/core.lisp $(wildcard languages/scheme/*.lisp languages/scheme/*.scm)
 	EGCL_SAVE_LANGUAGE=1 $(EGCL) --no-init --load languages/scheme/build.lisp
 
-test-egs: egs ## Run Scheme reader and standalone application checks
+test-egscm: egscm ## Run Scheme reader and standalone application checks
 	$(EGCL) --no-init --load tests/languages/scheme-reader.lisp
 	$(EGCL) --no-init --load tests/languages/scheme-rules.lisp
 	python3 tests/languages/scheme.py
@@ -77,7 +77,7 @@ test-egs: egs ## Run Scheme reader and standalone application checks
 	python3 tests/languages/continuations.py
 	python3 tests/languages/scheme-tail.py
 
-test-r7rs: egs ## Run the supported Chibi R7RS sections (see tests/languages/README.md)
+test-r7rs: egscm ## Run the supported Chibi R7RS sections (see tests/languages/README.md)
 	python3 tests/languages/r7rs.py
 
 release: ## Compile the bundled x86-64, AArch64 or s390x REPL and all linked Lisp definitions with T2

@@ -94,7 +94,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", type=Path,
                         default=os.environ.get("CHIBI_SCHEME", ROOT / "build/chibi-scheme"))
-    parser.add_argument("--egs", type=Path, default=ROOT / "target/release/egs")
+    parser.add_argument("--egscm", type=Path, default=ROOT / "target/release/egscm")
     parser.add_argument("--tier", choices=("auto", "t1", "t2"), action="append")
     args = parser.parse_args()
     blob = subprocess.run(["git", "-C", args.suite, "show", f"{PIN}:{FILE}"],
@@ -108,7 +108,7 @@ def main():
             path = Path(work) / (name.split()[0] + ".scm")
             path.write_text(ADAPTER + section(blob.stdout, name))
             for tier in args.tier or ["t1", "t2", "auto"]:
-                ok &= check(args.egs.resolve(), tier, path, name, count)
+                ok &= check(args.egscm.resolve(), tier, path, name, count)
     return int(not ok)
 
 

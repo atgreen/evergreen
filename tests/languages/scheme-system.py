@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
-"""Check a copied egs with only a test environment and private scratch files."""
+"""Check a copied egscm with only a test environment and private scratch files."""
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 
-binary = Path(__file__).resolve().parents[2] / "target/release/egs"
+binary = Path(__file__).resolve().parents[2] / "target/release/egscm"
 script = """
 (import (scheme base) (scheme write) (scheme process-context) (scheme time) (scheme file))
 (write (command-line))
@@ -35,12 +35,12 @@ script = """
 
 with tempfile.TemporaryDirectory() as tmp:
     home = Path(tmp)
-    shutil.copy(binary, home / "egs")
+    shutil.copy(binary, home / "egscm")
     (home / "test.scm").write_text(script)
     env = {"PATH": "/no-tools", "HOME": tmp, "EMPTY": "", "TEST_VALUE": "λ=a=b"}
     for tier in ("t1", "t2", "auto"):
         def run(*args, source=""):
-            return subprocess.run([home / "egs", "--tier", tier, *args], cwd=tmp, env=env,
+            return subprocess.run([home / "egscm", "--tier", tier, *args], cwd=tmp, env=env,
                                   input=source, capture_output=True, text=True, timeout=30)
 
         scratch = home / "scratch"

@@ -10,7 +10,7 @@ root = Path(__file__).resolve().parents[2]
 
 
 def run(*args, source="", status=0):
-    result = subprocess.run([work / "egs", *args], cwd=work,
+    result = subprocess.run([work / "egscm", *args], cwd=work,
                             env={"HOME": str(work), "PATH": "/nonexistent"},
                             input=source, capture_output=True, text=True, timeout=60)
     assert result.returncode == status, result
@@ -19,7 +19,7 @@ def run(*args, source="", status=0):
 
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
-    shutil.copy(root / "target/release/egs", work)
+    shutil.copy(root / "target/release/egscm", work)
     shutil.copy(root / "examples/scheme/adder.scm", work)
     result = run("adder.scm")
     assert (result.stdout, result.stderr) == ("42\n", ""), result
@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory() as directory:
 print("Standalone Scheme file, REPL, truth, closures, GC and diagnostics passed.")
 
 for tier in ("t1", "t2", "auto"):
-    result = subprocess.run([root / "target/release/egs", "--tier", tier],
+    result = subprocess.run([root / "target/release/egscm", "--tier", tier],
         input="""
 (define x 9)
 ((lambda () (define x (+ 24 4)) x))
@@ -100,7 +100,7 @@ definitions = """
 (+ 40 2)
 """
 for tier in ("t1", "t2", "auto"):
-    result = subprocess.run([root / "target/release/egs", "--tier", tier],
+    result = subprocess.run([root / "target/release/egscm", "--tier", tier],
                             input=definitions, capture_output=True, text=True, timeout=60)
     assert (result.returncode, result.stdout.splitlines()) == (
         0, ["(42 (3 4) 1)", "(#t #f)", "42", "wrong-type", "(7 5)", "42"]), result

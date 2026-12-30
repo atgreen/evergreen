@@ -3,7 +3,7 @@
 from pathlib import Path
 import subprocess
 
-binary = Path(__file__).resolve().parents[2] / "target/release/egs"
+binary = Path(__file__).resolve().parents[2] / "target/release/egscm"
 source = """
 (import (scheme base) (scheme lazy) (evergreen diagnostics))
 (define (chain n) (delay-force (if (= n 0) (delay 42) (chain (- n 1)))))

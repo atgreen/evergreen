@@ -3,7 +3,7 @@
 from pathlib import Path
 import subprocess
 
-binary = Path(__file__).resolve().parents[2] / "target/release/egs"
+binary = Path(__file__).resolve().parents[2] / "target/release/egscm"
 characters = r"""
 (import (scheme base) (scheme char) (scheme read) (scheme write))
 (define (roundtrip ch)

@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
-"""Check scope and tail position in the syntax bundled into egs."""
+"""Check scope and tail position in the syntax bundled into egscm."""
 from pathlib import Path
 import subprocess
 
-binary = Path(__file__).resolve().parents[2] / "target/release/egs"
+binary = Path(__file__).resolve().parents[2] / "target/release/egscm"
 program = """
 (list 1800/497 #e9.728 #e1e10 (integer? 3.0) (integer? 3/2) (number? 'x))
 (list (number->string 12 2) (number->string 255 16) (string->number "#x#i1/10")

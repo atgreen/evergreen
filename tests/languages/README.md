@@ -3,7 +3,7 @@
 On Linux x86-64 run `python3 tests/languages/truth.py` for the direct Core
 check. It builds the existing Rust example offline and compares eighteen
 native results. The fixture uses fresh objects for distinct identities.
-Run `make test-egs` for the Scheme reader and isolated application tests.
+Run `make test-egscm` for the Scheme reader and isolated application tests.
 
 ## EGCL reference measurements
 
@@ -104,21 +104,21 @@ syntax, infinities and NaNs still need coverage.
 
 For a reference run, use `make -C build/chibi-scheme` followed by
 `make -C build/chibi-scheme test-r7rs`. Chibi on Linux x86-64 ran 1,325
-checks in 18 groups at this revision. EGS runs the selected sections only.
+checks in 18 groups at this revision. EGSCM runs the selected sections only.
 Keep the full suite as the destination. It assumes the full numeric
 tower, Unicode and all standard libraries.
 
 ## Scheme process interface
 
-Run `python3 tests/languages/scheme-system.py` after `make egs`. The test
+Run `python3 tests/languages/scheme-system.py` after `make egscm`. The test
 copies the executable to a temporary directory and supplies a controlled
 environment. In a script, `(command-line)` starts with the script name and
-includes all following arguments. For example, running `egs -- test.scm "a b"`
+includes all following arguments. For example, running `egscm -- test.scm "a b"`
 returns `("test.scm" "a b")`. The REPL uses the executable name.
 On Linux, environment enumeration uses the initial process environment
 in `/proc/self/environ`. Jiffies are monotonic microseconds. The
 [Scheme time API](https://standards.scheme.org/corrected-r7rs/r7rs-Z-H-8.html)
-allows an approximate atomic clock. EGS adds 37 seconds to Unix time
+allows an approximate atomic clock. EGSCM adds 37 seconds to Unix time
 using [IERS Bulletin C 72](https://datacenter.iers.org/data/html/bulletinc-072.html).
 This constant needs updating when the UTC offset changes.
 
@@ -131,7 +131,7 @@ deletion and a recoverable error on a second deletion.
 ## Scheme text
 
 During the build SBCL writes Unicode properties and mappings into
-`build/egs-unicode.sexp`. The executable contains these tables. It
+`build/egscm-unicode.sexp`. The executable contains these tables. It
 requires no data files at run time. The current Unicode version depends
 on the SBCL build (tested with SBCL 2.6.11). See the
 [Unicode license](../../lisp/UNICODE-LICENSE.txt).
@@ -147,7 +147,7 @@ the reader can tell them apart from numbers and booleans.
 
 ## Scheme macros
 
-Run `target/release/egs examples/scheme/escape.scm` after `make egs`.
+Run `target/release/egscm examples/scheme/escape.scm` after `make egscm`.
 The result `(42 100)` shows the early return and the caller's untouched
 `found` variable. The `find-first` macro uses a local continuation with
 the same spelling. During expansion, each introduced name has a fresh
@@ -155,7 +155,7 @@ identity and remembers the definition scope. Syntax supplied by the
 caller keeps its own bindings. The resulting Scheme forms go through
 the same Core compiler as handwritten expressions.
 
-`make test-egs` includes direct pattern tests and standalone checks for
+`make test-egscm` includes direct pattern tests and standalone checks for
 `define-syntax`, `let-syntax`, `letrec-syntax`, shadowing, local macro scope,
 nested and empty repetitions, dotted tails, escaped ellipses, invalid
 macro calls and REPL recovery. [The standard Scheme macros](../../languages/scheme/derived.scm)
@@ -167,7 +167,7 @@ elements into the surrounding list or vector.
 
 ## Scheme control flow
 
-Run `python3 tests/languages/continuations.py` after `make egs`. Each
+Run `python3 tests/languages/continuations.py` after `make egscm`. Each
 non-tail call saves a compiled, single-argument procedure for the work
 that follows. The procedure captures variable cells and already computed
 operands. A tail call hands a procedure and argument list back to the
@@ -268,7 +268,7 @@ is `nil`.
 
 The same tests exercise `lazy-seq`, `range`, `iterate`, `filter`,
 `map`, `take`, `drop` and `concat`. A lazy step saves a function until
-the first request and caches its result. EGS and EGCL are unnecessary
+the first request and caches its result. EGSCM and EGCL are unnecessary
 when running these programs with `egclj`. The native dialect realizes
 elements one at a time and does not support transducer arities. Programs
 should avoid depending on how far ahead the JVM realizes chunks.
@@ -341,7 +341,7 @@ resolve the exact highest byte touched. The live heap after GC grew by
 
 `make test-language-recovery` runs [three source programs](recovery.py).
 Each stores the old input, updates the current input and adds a captured
-40. EGCL calls a closure from a named function. EGS and EGCLJ run the
+40. EGCL calls a closure from a named function. EGSCM and EGCLJ run the
 closure directly. Each test checks the tier before and after integer
 warmup, forces a full GC, and switches to eight distinct large integers.
 The result and recorded previous input are checked on every call.
@@ -357,6 +357,6 @@ still uses the language's ordinary calling convention.
 The EGCL test exercises the named caller's tier changes. An exploratory
 EGCL test promoting an anonymous closure directly stayed in T1. The
 EGCL check verifies the definition file and offset at all three stages.
-EGS and EGCLJ also exercise a type error at each stage and require the
+EGSCM and EGCLJ also exercise a type error at each stage and require the
 exact line and column of the original binary addition. This checks
 source retention separately from the large-integer recovery itself.

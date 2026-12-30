@@ -7,7 +7,7 @@
 (defvar *lowercase*)
 (defvar *foldcase*)
 
-(with-open-file (in "build/egs-unicode.sexp")
+(with-open-file (in "build/egscm-unicode.sexp")
   (setf *properties* (read in) *uppercase* (read in)
         *lowercase* (read in) *foldcase* (read in)))
 

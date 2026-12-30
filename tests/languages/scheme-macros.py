@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 
 root = Path(__file__).resolve().parents[2]
-binary = root / "target/release/egs"
+binary = root / "target/release/egscm"
 source = """
 (define-syntax twice (syntax-rules () ((_ x) (+ x x))))
 (let ((+ -)) (twice 21))
