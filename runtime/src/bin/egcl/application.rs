@@ -627,6 +627,51 @@ impl Drop for Background {
     }
 }
 
+// A loop can be hot across many calls without ever taking two
+// checkpoints in the same call. Count sampled backedges within one input,
+// dropping a burst after a gap so sporadic calls cannot start a compiler.
+struct LoopWindow {
+    start: Instant,
+    last: Instant,
+    calls: u32,
+    samples: u32,
+}
+
+impl LoopWindow {
+    fn new(now: Instant) -> Self {
+        Self { start: now, last: now, calls: 0, samples: 0 }
+    }
+
+    fn observe(&mut self, calls: u32, now: Instant) -> bool {
+        let same_call = self.samples != 0 && self.calls == calls;
+        if !same_call && now.duration_since(self.last) > LOOP_DELAY {
+            *self = Self::new(now);
+        }
+        self.last = now;
+        self.calls = calls;
+        self.samples = self.samples.saturating_add(1);
+        // x86-64 samples once every 16384 backedges. Let entry
+        // specialization handle short bursts and infrequent repeats.
+        same_call || (self.samples >= 16 && now.duration_since(self.start) >= LOOP_DELAY)
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn sustained_loop_samples_survive_call_boundaries() {
+    let start = Instant::now();
+    let mut window = LoopWindow::new(start);
+    assert!(!window.observe(1, start));
+    assert!(window.observe(1, start));
+    let mut window = LoopWindow::new(start);
+    for call in 1..=20 {
+        assert!(!window.observe(call, start + Duration::from_millis((call - 1) as u64)));
+    }
+    assert!(window.observe(21, start + LOOP_DELAY));
+    assert!(!window.observe(22, start + 3 * LOOP_DELAY));
+    assert!(!window.observe(23, start + 4 * LOOP_DELAY));
+}
+
 /// Ordinary bundles count named REPL and FASL definitions and a
 /// subset of saved library helpers. Both use the same lazy worker.
 pub(super) struct AutomaticHelpers {
@@ -637,7 +682,7 @@ pub(super) struct AutomaticHelpers {
     worker: Arc<std::sync::Mutex<Option<Background>>>,
     attempted: std::collections::BTreeSet<(u32, Origin)>,
     attempted_loops: std::collections::BTreeSet<u32>,
-    loop_starts: std::collections::BTreeMap<u32, (u32, Instant)>,
+    loop_starts: std::collections::BTreeMap<u32, LoopWindow>,
     pending: Option<((u32, Origin), u32)>,
 }
 
@@ -701,21 +746,19 @@ impl LiveWorker for AutomaticHelpers {
 
 impl AutomaticHelpers {
     fn loop_job(&mut self, request: LiveRequest, calls: u32, job: impl FnOnce() -> Request) -> Option<Vec<u8>> {
-        // Two samples in one invocation distinguish a long loop from
-        // many short calls, which benefit more from entry specialization.
         if calls == u32::MAX || self.attempted_loops.contains(&request.definition) {
             return None;
         }
+        let now = Instant::now();
         let first = self.loop_starts.entry(request.definition)
-            .or_insert_with(|| (0, Instant::now()));
-        if first.0 != calls {
-            *first = (calls, Instant::now());
+            .or_insert_with(|| LoopWindow::new(now));
+        if !first.observe(calls, now) {
             return None;
         }
         // OSR must preserve the active frame and cannot specialize its
         // calls. Give a recurring helper the normal entry compilation
         // window even with a warm worker. Long calls can still use OSR.
-        if self.input.is_some() && first.1.elapsed() < LOOP_DELAY
+        if self.input.is_some() && first.start.elapsed() < LOOP_DELAY
             && let Some(id) = request.definition.checked_sub(egcl_runtime::abi::HELPER_DEFINITION_BIT)
             && self.policy.recurring_loop(id, request.revision, Instant::now())
         {
@@ -740,7 +783,7 @@ impl AutomaticHelpers {
         if slot.is_none() {
             // Restoring the compiler costs more than many complete runs.
             // Require sustained backedges in this input before starting it.
-            if is_loop && self.loop_starts.get(&request.definition)?.1.elapsed()
+            if is_loop && self.loop_starts.get(&request.definition)?.start.elapsed()
                 < LOOP_DELAY
             {
                 return None;

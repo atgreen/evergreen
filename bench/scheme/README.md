@@ -137,3 +137,11 @@ runtime reported a 290381 microsecond worker restore, promotion at
 short calls the procedure stayed at tier 1. Each input still returned
 50005000. Changing the tier during a call requires an OSR checkpoint
 where the new code can import the current values of the loop variables.
+
+The runtime now counts sustained loop samples across calls within one
+input. With this change the second probe switched to T2 after 318 ms,
+including 284 ms restoring the background compiler. The result stayed
+50005000. The short calibration window in v1 can end before this happens.
+Keep that window fixed for the original comparison. Run
+`python3 tests/languages/scheme-loop-tier.py` to verify short, long and
+repeated loops and to bound their allocation separately from timing.
