@@ -234,6 +234,18 @@
                                     (incf at (length p))))))
                        missing))))
       (loop
+        ;; Drain any characters already decoded by PEEK-CHAR or READ-CHAR
+        ;; first. Request 3 consumes a complete UTF-8 line or leaves all
+        ;; bytes in place for the ordinary chunk reader below (-2).
+        (when (and (not (%input-latin-1 stream))
+                   (= (%input-char-index stream) (length (%input-chars stream))))
+          (let ((line (%file-character (%input-source stream) 3)))
+            (cond ((stringp line)
+                   (unless pieces (return-from %file-line (values line nil)))
+                   (push line pieces)
+                   (done nil))
+                  ((eql line -1) (done t))
+                  ((null line) (error 'stream-error :stream stream)))))
         (let ((ch (%file-char stream t nil nil)))
           (unless ch (done t))
           (let* ((chars (%input-chars stream)) (i (%input-char-index stream))

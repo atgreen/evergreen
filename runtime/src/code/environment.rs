@@ -914,11 +914,11 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
     if let (12, &[_]) = (mode, args) {
         return stdin_without_waiting(exec, heap);
     }
-    if let (22, &[id, 4]) = (mode, args) {
-        // A run of decoded characters for a buffered character stream.
+    if let (22, &[id, request @ (4 | 6)]) = (mode, args) {
+        // %FILE-CHARACTER requests a UTF-8 chunk (2) or a complete line (3).
         let inputs = unsafe { &mut *exec.inputs.cast::<super::files::Inputs>() };
-        return match inputs.chunk(id) {
-            Ok(Some(text)) => allocation_result(exec, heap.string(&text), heap.objects.due()),
+        return match inputs.chunk(id, request == 6, |text| heap.string(text)) {
+            Ok(Some(result)) => allocation_result(exec, result, heap.objects.due()),
             Ok(None) => (-1isize as usize) << 1,
             Err(true) => (-2isize as usize) << 1,
             Err(false) => exec.nil,
