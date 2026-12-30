@@ -244,6 +244,12 @@ slots. Assign each ID before following any edge, including backedges."
       (setf *library-route-index* (cons *library-routes* table))))
   (gethash op (cdr *library-route-index*)))
 
+;; No local function shadows NAME and ENV does not declare it NOTINLINE,
+;; so the compiler may open-code the standard function.
+(defun inlinable-p (name env)
+  (not (or (member name (environment-shadowed env))
+           (member name (environment-notinline env)))))
+
 (defun library-binding (s name)
   ;; Static calls and first-class symbol designators must share a slot.
   (when (symbolp name)
@@ -1144,8 +1150,7 @@ variables that must hold simple vectors."
                              (cost (and name (symbolp name)
                                         ;; A host may spell + with its own symbol.
                                         (eq name (find-symbol (symbol-name name) cl))
-                                        (not (member name (environment-notinline env)))
-                                        (not (member name (environment-shadowed env)))
+                                        (inlinable-p name env)
                                         (gethash (symbol-name name) *pure-functions*))))
                         (cond ((null cost) nil)
                               ((consp cost)
@@ -2006,8 +2011,7 @@ loads T into a home."
                                                        collect (car rest))))))
                                 (t (let ((all (loop for nil in names collect (gensym))))
                                      (list (standard-name s "MULTIPLE-VALUE-BIND") all form (assign all)))))))
-                 (unless (or (member values (environment-shadowed env))
-                             (member values (environment-notinline env)))
+                 (when (inlinable-p values env)
                    (let ((form (walk producer))) (and split found form))))))
            (value-binding (form vars context)
              (destructuring-bind (names producer &rest body) (cdr form)
@@ -2182,8 +2186,7 @@ loads T into a home."
            (binary-order-p (x)
              (and (consp x) (member (car x) '(< > <= >=))
                   (consp (cdr x)) (consp (cddr x)) (null (cdddr x))
-                  (not (member (car x) (environment-shadowed env)))
-                  (not (member (car x) (environment-notinline env)))))
+                  (inlinable-p (car x) env)))
            (order-branch (x vars else)
              ;; Compare only after both operands have run in source order.
              ;; Swapping the resulting homes implements > and <=. For a
@@ -2207,8 +2210,7 @@ loads T into a home."
                  (emit :label yes))))
            (inline-eq-p (name)
              (and (eq name 'eq)
-                  (not (member name (environment-shadowed env)))
-                  (not (member name (environment-notinline env)))))
+                  (inlinable-p name env)))
            (branch-eq-true (x vars yes)
              (destructuring-bind (left right) (cdr x)
                ;; Reading a lexical variable or an immediate literal
@@ -2243,8 +2245,7 @@ loads T into a home."
                  ;; primary-value evaluation and expand the operand once.
                  ((and (consp x) (consp (cdr x)) (null (cddr x))
                        (or (eq (car x) 'not) (eq (car x) (standard-name s "NULL")))
-                       (not (member (car x) (environment-shadowed env)))
-                       (not (member (car x) (environment-notinline env))))
+                       (inlinable-p (car x) env))
                   (let ((yes (gensym)))
                     (branch-if-false (second x) vars yes)
                     (emit :jump else)
@@ -2278,8 +2279,7 @@ loads T into a home."
                  ((and (consp x) (consp (cdr x)) (null (cddr x))
                        (or (eq (car x) (standard-name s "PLUSP"))
                            (eq (car x) (standard-name s "MINUSP")))
-                       (not (member (car x) (environment-shadowed env)))
-                       (not (member (car x) (environment-notinline env)))
+                       (inlinable-p (car x) env)
                        (world-number-package (session-world s)))
                   (let ((value (expr (second x) vars)) (zero (constant 0)))
                     (if (eq (car x) (standard-name s "PLUSP"))
@@ -2290,8 +2290,7 @@ loads T into a home."
                  ;; on floats, bignums, ratios, complex values and errors.
                  ((and (consp x) (eq (car x) (standard-name s "ZEROP"))
                        (consp (cdr x)) (null (cddr x))
-                       (not (member (car x) (environment-shadowed env)))
-                       (not (member (car x) (environment-notinline env)))
+                       (inlinable-p (car x) env)
                        (world-number-package (session-world s)))
                   (let ((value (expr (second x) vars))
                         (yes (gensym)) (slow (gensym)))
@@ -3088,8 +3087,7 @@ loads T into a home."
                ;; Expose the checked primitive for declared integer operands
                ;; and double array reads. Keep generic overflow handling.
                ((and (or types double-arrays) (eq (car x) (standard-name s "*"))
-                     (= (length x) 3) (not (member (car x) (environment-notinline env)))
-                     (not (member (car x) (environment-shadowed env)))
+                     (= (length x) 3) (inlinable-p (car x) env)
                      (or (and types (simple-fixnum-p (second x) vars)
                               (simple-fixnum-p (third x) vars))
                          (and double-arrays
@@ -3403,8 +3401,7 @@ loads T into a home."
                ;; low-bit mask before a signed shift. The checked range
                ;; keeps that sum a fixnum, even for negative dividends.
                (when (and (not save) (eq (car x) (standard-name s "CEILING"))
-                          (not (member (car x) (environment-notinline env)))
-                          (not (member (car x) (environment-shadowed env)))
+                          (inlinable-p (car x) env)
                           (= (length actuals) 2)
                           (typep (second actuals) '(integer 2 4611686018427387903))
                           (zerop (logand (second actuals) (1- (second actuals)))))
