@@ -20,7 +20,7 @@
                                #'string< :key (lambda (row) (princ-to-string row))))
              (t (map 'list #'one x)))))
        t)
-(let ((path #p"/tmp/egcl-literal-load-form-nesting-test.lisp"))
+(let ((path (merge-pathnames "egcl-literal-load-form-nesting-test.lisp")))
   (with-open-file (out path :direction :output :if-exists :supersede)
     (write-string "(defmacro lfn-list () `'(1 ,(make-instance 'lfn-thing :v 2) 3))
 (defmacro lfn-vec () `'#(1 ,(make-instance 'lfn-thing :v 3)))

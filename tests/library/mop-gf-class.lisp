@@ -17,7 +17,7 @@
       (progn (defmethod gc-h ((x integer)) (* x 2)) (gc-h 21))
       (eq (ensure-generic-function 'gc-plain) #'gc-plain)
       (handler-case (ensure-generic-function 'car) (error () :error)))
-(let ((path #p"/tmp/egcl-mop-gf-class-test.lisp"))
+(let ((path (merge-pathnames "egcl-mop-gf-class-test.lisp")))
   (with-open-file (out path :direction :output :if-exists :supersede)
     (write-string "(defgeneric gc-file (x) (:generic-function-class gc-gf) (:method (x) (list :file x)))" out))
   (load (compile-file path :verbose nil :print nil))
