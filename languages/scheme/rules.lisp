@@ -147,7 +147,13 @@
                              nil)))))
              (render-list (items env escaped)
                (cond ((null items) nil)
-                     ((syntax-p items) (render items env escaped))
+                     ((syntax-p items)
+                      ;; A dotted pattern can capture a whole list. Splice
+                      ;; its elements into the template, retaining a syntax
+                      ;; node only for a genuinely improper tail.
+                      (let* ((tail (render items env escaped))
+                             (value (syntax-value tail)))
+                        (if (listp value) value tail)))
                      ((and (not escaped) (consp (cdr items)) (dots-p macro (second items)))
                       (append (repeat-part (first items) env)
                               (render-list (cddr items) env nil)))

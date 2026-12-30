@@ -63,8 +63,13 @@ for tier in ("t1", "t2", "auto"):
            (pair 20 22))))
 (define-syntax explicit (syntax-rules dots () ((m x dots) (list x dots))))
 (write (explicit 45 46))
+(define-syntax forward (syntax-rules () ((_ . args) (total 1 . args))))
+(define-syntax total (syntax-rules () ((_ x more) (+ x more))))
+(write (list (forward) (forward 20 21)))
+(define-syntax pair (syntax-rules () ((_ tail) (quote (1 . tail)))))
+(write (pair 2))
 """
     p = subprocess.run([binary, "--tier", tier, "-"], input=renamed, text=True,
                        capture_output=True, timeout=30)
-    assert (p.returncode, p.stdout, p.stderr) == (0, "424344#f(20 22)(45 46)", ""), p
+    assert (p.returncode, p.stdout, p.stderr) == (0, "424344#f(20 22)(45 46)(1 42)(1 . 2)", ""), p
     print(f"{tier}: hygienic scope, nested ellipses, continuation macro and recovery passed")
