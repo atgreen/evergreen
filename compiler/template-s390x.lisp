@@ -2195,8 +2195,7 @@
             (error "Wrong safepoint map for ~S at ~D" op id))
           (when (after-call-p contract point) (resume id 1)))
         (when shuffle (funcall shuffle :after id c #'load-home #'store-home)))
-      (assert (member (second (car (last operations)))
-                      '(:return :return-saved :forward-call :numeric-failure)))
+      (assert (core-leaves-body-p (second (car (last operations)))))
       ;; CAR and CDR leave the offending value in the first argument register.
       (loop for ((reg . slot) . label) in (body-code-unary-failures c) do
         (assert (= reg 2))

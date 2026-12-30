@@ -686,9 +686,7 @@ copy of the operations LAYOUT behind it, and a failed guard goes there."
          (restart (fresh-label)) (landings nil)
          (bad-arity (fresh-label)) (transfer (fresh-label)) (bad-number (fresh-label))
          (bad-list (fresh-label)) (exhausted (fresh-label)) (unbound (fresh-label))
-         (dispatches (find-if (lambda (op)
-                                (member op '(:push-block :push-tags :push-catch :push-cleanup)))
-                              operations :key #'second))
+         (dispatches (find-if #'core-landing-p operations :key #'second))
          (obligations (dynamic-frame-p operations dispatches))
          (seen (make-hash-table)))
     (labels ((result (index) (wasm c (:set-home index $val)))
@@ -1255,9 +1253,7 @@ copy of the operations LAYOUT behind it, and a failed guard goes there."
                   when (eq op :label) do (setf (gethash name (wasm-code-names c)) (fresh-label)))
             (walk layout)
             (setf (wasm-code-names c) nil))))
-      (assert (member (second (car (last operations)))
-                      '(:return :return-saved :forward-call :numeric-failure :jump
-                        :throw :return-from :go)))
+      (assert (core-terminal-p (second (car (last operations)))))
       ;; Failure stubs. Each branches only forward, so none forms a loop.
       (loop for ((nil . slot) . label) in (body-code-unary-failures c) do
         (wasm c (:label label))

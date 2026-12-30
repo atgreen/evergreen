@@ -152,7 +152,7 @@ operand tags nor the absence of overflow."
                 (t
                  (when (= (instruction-id inst) (first test)) (setf comparison inst))
                  (when (or (member limit writes)
-                           (member (instruction-op inst) '(:push-block :push-tags :push-cleanup)))
+                           (egcl.abi::core-landing-p (instruction-op inst)))
                    (return-from private-length-region-p nil))
                  (when (member (egcl.abi::core-contract-control (instruction-contract inst))
                                '(:eq :nil :exit :miss :jump))

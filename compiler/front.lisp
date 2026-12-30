@@ -718,7 +718,7 @@ slots. Assign each ID before following any edge, including backedges."
     ;; A callee can transfer to a local landing pad and observe the
     ;; same pair there after mutation. Keep its address in that case.
     (when (and (member (second escape) '(:save-call :forward-call))
-               (some (lambda (op) (member (second op) '(:push-catch :push-tags :push-block :push-cleanup)))
+               (some (lambda (op) (egcl.abi::core-landing-p (second op)))
                      ops))
       (return-from sink-terminal-pair homes))
     (loop for (op next) on (member producer ops) do
@@ -1342,8 +1342,7 @@ loads T into a home."
                       (loop for i downfrom (1- start) to (max 0 (- start 2))
                             thereis (eq (second (aref code i)) :poll)))))
              (terminal-p (op)
-               (member (second op) '(:jump :return :return-saved :forward-call :numeric-failure
-                                     :throw :return-from :go)))
+               (egcl.abi::core-terminal-p (second op)))
              (always-passes-p (region by use)
                ;; Every path from the loop header to USE runs BY first.
                (let ((seen (make-array n :element-type 'bit :initial-element 0))
@@ -4212,7 +4211,7 @@ loads T into a home."
                         (first-id egcl.abi::+first-instance-layout+) instance-id)
   ;; Only link the executable copy. Retained IR keeps symbolic names.
   (let* ((failures (when lookup
-                     (loop for op in '(:car :cdr :char-code :code-char :add :sub :logand :logior :logxor :rational-product :integer-product :rational-divide :rational-numerator :rational-denominator :real-compare :branch-real-ge :svref :aref :char :schar :store :svstore :char-store :schar-store)
+                     (loop for op in (egcl.abi::core-operations-where #'egcl.abi::core-failure-linked-p)
                            for slot = (funcall lookup (guard-error-name session op))
                            when slot collect (cons op slot))))
          (sequence-error (and lookup (member egcl.abi::*machine-target* '(:x64 :s390x :aarch64 :ppc64le :wasm64))
@@ -5023,7 +5022,7 @@ loads T into a home."
                   (aref read-list i) r (aref write-list i) w)))
         (unless (eq op :label)
           (setf (aref targets i) (named-labels args))
-          (when (member op '(:push-block :push-catch :push-cleanup :push-tags))
+          (when (egcl.abi::core-landing-p op)
             (setf landings (union landings (aref targets i)))))
         (setf (aref control i) (egcl.abi::core-contract-control contract)))
       ;; Blocks: [start, end] index pairs.

@@ -8,15 +8,21 @@
 
 (defstruct core-contract
   roles (effect :pure) (result :none) (control :next)
-  (safepoint nil) (packet :same) (support :both))
+  (safepoint nil) (packet :same) (support :both)
+  ;; Establishes a landing that a nonlocal exit can reach.
+  (landing nil))
+
+;;; Every operation name, in definition order. Derived lists keep it.
+(defvar *core-operations* nil)
 
 (defparameter *core-contracts*
-  (let ((table (make-hash-table :test #'eq)))
+  (let ((table (make-hash-table :test #'eq)) (order nil))
     (flet ((define (names roles effect result &rest properties)
              (let ((contract (apply #'make-core-contract :roles roles :effect effect
                                     :result result properties)))
                (dolist (name names)
                  (assert (not (gethash name table)))
+                 (push name order)
                  (setf (gethash name table) contract)))))
       (define '(:constant :symbol :string :literal :character) '(:dst :imm) :pure :one)
       (define '(:nil) '(:dst) :pure :one)
@@ -112,15 +118,16 @@
 
       (define '(:osr-header) '(:parameters) :poll :none :safepoint :poll :support :t1)
       (define '(:checkpoint) '(:imm) :poll :none :safepoint :poll :support :t1)
-      (define '(:push-block) '(:dst :imm) :dynamic :one :support :general)
-      (define '(:push-tags) '(:dst :parameters) :dynamic :one :support :general)
-      (define '(:push-catch) '(:src :imm) :dynamic :none :support :general)
-      (define '(:push-cleanup) '(:imm) :dynamic :none :support :general)
+      (define '(:push-block) '(:dst :imm) :dynamic :one :support :general :landing t)
+      (define '(:push-tags) '(:dst :parameters) :dynamic :one :support :general :landing t)
+      (define '(:push-catch) '(:src :imm) :dynamic :none :support :general :landing t)
+      (define '(:push-cleanup) '(:imm) :dynamic :none :support :general :landing t)
       (define '(:pop-catch :pop-target :begin-cleanup :end-cleanup)
               nil :dynamic :none :support :general)
       (define '(:throw :return-from) '(:src) :dynamic :none :control :transfer :packet :peek :support :general)
       (define '(:go) '(:src :u32) :dynamic :none :control :transfer :support :general)
       (define '(:take-primary) '(:dst) :dynamic :primary :packet :pop :support :general))
+    (setf *core-operations* (nreverse order))
     table))
 
 (declaim (inline core-contract core-safepoint after-call-p))
@@ -131,6 +138,27 @@
 
 (defun core-contract (name)
   (or (gethash name *core-contracts*) (error "Unknown Core operation ~S" name)))
+
+;;; Properties derived from the contracts. Use these, not lists of names.
+(defun core-terminal-p (op)
+  "OP ends its block: nothing falls through to the next operation."
+  (member (core-contract-control (core-contract op)) '(:jump :return :transfer)))
+
+(defun core-leaves-body-p (op)
+  "OP returns or transfers control out of the body; no jump follows it."
+  (member (core-contract-control (core-contract op)) '(:return :transfer)))
+
+(defun core-failure-linked-p (op)
+  "OP carries a failure slot that linking binds to its condition handler."
+  (member :failure-slot (core-contract-roles (core-contract op))))
+
+(defun core-landing-p (op)
+  "OP establishes a landing that a nonlocal exit can reach."
+  (core-contract-landing (core-contract op)))
+
+(defun core-operations-where (predicate)
+  "The operations satisfying PREDICATE, in definition order."
+  (remove-if-not predicate *core-operations*))
 
 (defun core-safepoint (contract args)
   (case (core-contract-safepoint contract)
