@@ -525,7 +525,8 @@
        :vector-call 'a64-vector-call :structure 'a64-structure :listed-sites t
        :named-dispatch 'a64-named-dispatch :inline-call 'a64-inline-call
        :helper 16 :mapped-call #'a64-mapped-call
-       :jump-register (lambda (c reg) (a64 c (logior #xd61f0000 (ash reg 5)))))) ; BR
+       :jump-register (lambda (c reg) (a64 c (logior #xd61f0000 (ash reg 5)))) ; BR
+       :store-barrier #'a64-store-barrier :cons-prefix 'a64-cons-prefix))
 
 (defun a64-checked-product (c rhs overflow)
   ;; Exactly one operand carries the fixnum tag factor. The full
@@ -1459,6 +1460,24 @@
     (mark-label c miss)
     hit))
 
+(defun a64-cons-prefix (c body id car cdr)
+  (flet ((load-home (reg home) (a64-home c t reg home (rb-homes body))))
+    (when (eql id (first *a64-pair*))
+      ;; The CONS inputs are already in mapped homes. On a miss keep
+      ;; them there for the allocating path below.
+      (let ((miss (gensym)) (results (third *a64-pair*)))
+        (a64-guard-binding c (second *a64-pair*) 0 miss)
+        (loop for src in results
+              for reg in (list +arm64-results-0+ +arm64-results-1+ +arm64-results-2+)
+              do (load-home reg src))
+        (risc-count c (length results))
+        (a64-epilogue c +status-normal+)
+        (mark-label c miss)))
+    (let ((done (gensym)))
+      (when (eql id *a64-stack-rest-site*)
+        (a64-rest-cons c car cdr #'load-home (1- (rb-arity body)) done))
+      done)))
+
 (defun a64-inline-call (c body op id slot inputs)
   ;; A fast path that the optimizing tier planned for this call.
   (flet ((load-callable () (a64-home c t 7 slot (rb-homes body))))
@@ -1499,7 +1518,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
     (incf homes (+ (mod homes 2) (* 2 +stack-rest-limit+))))
   (let* ((c (make-body-code :runtime-ok (not (or shuffle selected))))
          (frame (entry-frame-size homes minimum))
-         (body (make-risc-body c homes frame operations shuffle))
+         (body (make-risc-body c arity homes frame operations shuffle))
          (environment (environment-home operations arity))
          (bad-arity (rb-bad-arity body)) (transfer (rb-transfer body))
          (bad-number (rb-bad-number body))
@@ -1594,45 +1613,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
            ;; The assigned encoder emits the operation and any guards.
            (assert (and (not *profile-t1*) (member op '(:add :sub :rational-product :logand :aref :store :copy :constant :field-inline))))
            (funcall encoder replacement c #'load-home #'store-home))
-          (:cons
-           (destructuring-bind (dst car cdr) operands
-             (when (eql id (first *a64-pair*))
-               ;; The CONS inputs are already in mapped homes. On a
-               ;; miss keep them there for the allocating path below.
-               (let ((miss (gensym)) (results (third *a64-pair*)))
-                 (a64-guard-binding c (second *a64-pair*) 0 miss)
-                 (loop for src in results
-                       for reg in (list +arm64-results-0+ +arm64-results-1+ +arm64-results-2+)
-                       do (load-home reg src))
-                 (risc-count c (length results))
-                 (a64-epilogue c +status-normal+)
-                 (mark-label c miss)))
-             (let ((done (gensym)))
-               (when (eql id *a64-stack-rest-site*)
-                 (a64-rest-cons c car cdr #'load-home (1- arity) done))
-               ;; Bump a 16-byte cons span. The cursor and limit are aligned.
-               (let ((ready (gensym)))
-                 (a64-ldr c 0 +a64-exec+ +exec-cons-next+)
-                 (a64-ldr c 9 +a64-exec+ +exec-cons-end+)
-                 (a64-cmp c 0 9)
-                 (a64-branch c :ne ready)
-                 (risc-poll c body exhausted id)
-                 ;; Reload the new semispace and all operands after collection.
-                 (a64-ldr c 0 +a64-exec+ +exec-cons-next+)
-                 (a64-ldr c 9 +a64-exec+ +exec-cons-end+)
-                 (a64-cmp c 0 9)
-                 (a64-branch c :eq exhausted)
-                 (mark-label c ready))
-               (load-home 1 car)
-               (a64-str c 1 0 +car-offset+)
-               (load-home 1 cdr)
-               (a64-str c 1 0 +cdr-offset+)
-               (a64-store-barrier c)
-               (a64-add-imm c 9 0 +alignment+)
-               (a64-str c 9 +a64-exec+ +exec-cons-next+)
-               (a64-add-imm c 0 0 +list-tag+)
-               (mark-label c done))
-             (store-home dst 0)))
           (:fixnum-add
            ;; Both tag failures and overflow branch before committing DST.
            (destructuring-bind (dst lhs rhs slow) operands

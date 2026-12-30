@@ -565,7 +565,8 @@
        :vector-call 'ppc-vector-call :structure 'ppc-structure
        :named-dispatch 'ppc-named-dispatch
        :helper 12 :mapped-call #'ppc-mapped-call
-       :jump-register (lambda (c reg) (ppc-mtctr c reg) (ppc c #x4e800420)))) ; BCTR
+       :jump-register (lambda (c reg) (ppc-mtctr c reg) (ppc c #x4e800420)) ; BCTR
+       :store-barrier (lambda (c) (ppc c #x7c2004ac))))      ; LWSYNC
 
 ;;; Arrays and structures. r3 carries the object and result, r12 the
 ;;; tagged index and r4 a second value. Payloads start 16 bytes into
@@ -855,7 +856,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
   (assert (<= arity homes +home-limit+))
   (let* ((c (make-body-code :runtime-ok (not shuffle)))
          (frame (ppc-frame-size homes minimum))
-         (body (make-risc-body c homes frame operations shuffle))
+         (body (make-risc-body c arity homes frame operations shuffle))
          (environment (environment-home operations arity))
          (bad-arity (rb-bad-arity body)) (transfer (rb-transfer body))
          (bad-number (rb-bad-number body))
@@ -929,31 +930,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
            ;; guard. The encoder reads and writes the same homes.
            (assert (and (not *profile-t1*) (member op '(:add :sub :logand :aref :copy :constant))))
            (funcall encoder replacement c #'load-home #'store-home))
-          (:cons
-           (destructuring-bind (dst car cdr) operands
-             ;; Bump a 16-byte cons span. The cursor and limit are aligned.
-             (let ((ready (gensym)))
-               (ppc-ld c 3 +ppc-exec+ +exec-cons-next+)
-               (ppc-ld c 12 +ppc-exec+ +exec-cons-end+)
-               (ppc-cmpd c 3 12)
-               (ppc-branch c :ne ready)
-               (risc-poll c body exhausted id)
-               ;; Reload the new semispace and all operands after collection.
-               (ppc-ld c 3 +ppc-exec+ +exec-cons-next+)
-               (ppc-ld c 12 +ppc-exec+ +exec-cons-end+)
-               (ppc-cmpd c 3 12)
-               (ppc-branch c :eq exhausted)
-               (mark-label c ready))
-             (load-home 4 car)
-             (ppc-std c 4 3 +car-offset+)
-             (load-home 4 cdr)
-             (ppc-std c 4 3 +cdr-offset+)
-             ;; LWSYNC: publish the fields before the new cons itself.
-             (ppc c #x7c2004ac)
-             (ppc-addi c 12 3 +alignment+)
-             (ppc-std c 12 +ppc-exec+ +exec-cons-next+)
-             (ppc-addi c 3 3 +list-tag+)
-             (store-home dst 3)))
           (:fixnum-add
            ;; Both tag failures and overflow branch before committing DST.
            (destructuring-bind (dst lhs rhs slow) operands

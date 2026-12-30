@@ -111,11 +111,15 @@
 ;;;                              return address, which a fixup of KIND
 ;;;                              names, and map the return at label RETURN
 ;;;   JUMP-REGISTER (reg)
+;;;   STORE-BARRIER ()           order a new object's fields before the
+;;;                              store that publishes it
+;;;   CONS-PREFIX (body id car cdr)  NIL, or emit a fast path before a
+;;;                              CONS and return the label that follows it
 (defstruct risc-port
   obj idx arg aux tmp exec callable fp sp args link
   load-tagged root-load ld-w profile heat decision results epilogue invoke combine-values
   vector-call structure listed-sites named-dispatch inline-call helper mapped-call
-  jump-register
+  jump-register store-barrier cons-prefix
   ld st load-constant call-helper sp-adjust home store-indexed lsl-reg and-not low-half
   double-address store-double st-pair zero entry
   cmp-mem cmp-mem-imm branch-nonzero-mem add-if-fixnum add-tag remove-tag add-w-imm
@@ -1041,13 +1045,13 @@ rotated run of ones; all-zero and all-one words are not encodable."
 ;;; label of each call whose callable may be a symbol. AArch64 also
 ;;; notes the home that a :SYMBOL operation just loaded.
 (defstruct (risc-body (:conc-name rb-) (:constructor %make-risc-body))
-  homes frame operations shuffle load-home store-home
+  arity homes frame operations shuffle load-home store-home
   (transfer (gensym)) (bad-arity (gensym)) (bad-number (gensym))
   (bad-list (gensym)) (exhausted (gensym))
   (landings nil) (fast-headers nil) (symbol-calls nil) (previous-symbol nil))
 
-(defun make-risc-body (c homes frame operations shuffle)
-  (%make-risc-body :homes homes :frame frame :operations operations :shuffle shuffle
+(defun make-risc-body (c arity homes frame operations shuffle)
+  (%make-risc-body :arity arity :homes homes :frame frame :operations operations :shuffle shuffle
                    :load-home (lambda (reg home) (r-home c t reg home homes))
                    :store-home (lambda (home reg) (r-home c nil reg home homes))))
 
@@ -1526,5 +1530,33 @@ Return NIL for an operation the port emits itself."
            (let ((resume (gensym)))
              (risc-poll c body resume id)
              (mark-label c resume)))
+          (:cons
+           (destructuring-bind (dst car cdr) operands
+             (let ((done (let ((prefix (risc-port-cons-prefix *risc*)))
+                           (and prefix (funcall prefix c body id car cdr))))
+                   (exhausted (rb-exhausted body)) (ready (gensym)))
+               ;; Bump a 16-byte cons span. The cursor and limit are aligned.
+               (r-ld c obj exec +exec-cons-next+)
+               (r-ld c idx exec +exec-cons-end+)
+               (r-cmp-signed c obj idx)
+               (r-branch c :ne ready)
+               (risc-poll c body exhausted id)
+               ;; Reload the new semispace and all operands after collection.
+               (r-ld c obj exec +exec-cons-next+)
+               (r-ld c idx exec +exec-cons-end+)
+               (r-cmp-signed c obj idx)
+               (r-branch c :eq exhausted)
+               (mark-label c ready)
+               (load-home arg car)
+               (r-st c arg obj +car-offset+)
+               (load-home arg cdr)
+               (r-st c arg obj +cdr-offset+)
+               ;; Publish the fields before the new cons itself.
+               (funcall (risc-port-store-barrier *risc*) c)
+               (r-add-imm c idx obj +alignment+)
+               (r-st c idx exec +exec-cons-next+)
+               (r-add-imm c obj obj +list-tag+)
+               (when done (mark-label c done))
+               (store-home dst obj))))
           (t (return-from risc-operation nil)))
         t))))
