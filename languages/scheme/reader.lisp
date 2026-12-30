@@ -80,11 +80,23 @@
                            out)))
             (t (write-char ch out))))))
 
+(defparameter *character-names*
+  '(("alarm" . 7) ("backspace" . 8) ("delete" . 127) ("escape" . 27)
+    ("newline" . 10) ("null" . 0) ("return" . 13) ("space" . 32) ("tab" . 9)))
+
+(defun scalar-character (code)
+  (unless (and (integerp code) (<= 0 code #x10ffff) (not (<= #xd800 code #xdfff)))
+    (error "invalid Unicode scalar value"))
+  (code-char code))
+
+(defun delimiter-p (ch)
+  (or (null ch) (space-p ch) (find ch "();\"|'`,")))
+
 (defun token-text (input first)
   (with-output-to-string (out)
     (write-char first out)
     (loop for ch = (ahead input)
-          until (or (null ch) (space-p ch) (find ch "();\"|'`,"))
+          until (delimiter-p ch)
           do (write-char (take input) out))))
 
 (defun numeric-digits (text start end radix)
@@ -136,11 +148,20 @@
                      (float magnitude 1d0) magnitude)))
           (if (eql sign #\-) (- n) n))))))
 
+(defun read-character (input location)
+  (take input)
+  (let ((first (take input)))
+    (unless first (error "~A: missing character" location))
+    (if (or (delimiter-p first) (delimiter-p (ahead input))) first
+        (let* ((name (token-text input first))
+               (code (or (cdr (assoc name *character-names* :test #'string-equal))
+                         (and (char-equal first #\x)
+                              (numeric-digits name 1 (length name) 16)))))
+          (or (and code (ignore-errors (scalar-character code)))
+              (error "~A: invalid character ~A" location name))))))
+
 (defun token-value (text location)
-  (cond ((and (= (length text) 3) (char= (char text 0) #\#)
-              (char= (char text 1) #\\))
-         (char text 2))
-        ((member text '("#f" "#false") :test #'string-equal) +false+)
+  (cond ((member text '("#f" "#false") :test #'string-equal) +false+)
         ((member text '("#t" "#true") :test #'string-equal) +true+)
         ((equal text ".") :dot)
         ((and (find (char text 0) "+-.#0123456789") (read-real text)))
@@ -198,6 +219,7 @@
                           (#\" (delimited-text input ch location))
                           (#\#
                            (cond
+                             ((eql (ahead input) #\\) (read-character input location))
                              ((and (ahead input) (digit-char-p (ahead input))) (labelled location))
                              ((eql (ahead input) #\()
                               (take input) (coerce (items location t) 'simple-vector))

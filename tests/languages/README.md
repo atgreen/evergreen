@@ -64,7 +64,7 @@ revision. The test reads the committed file with `git show`. For one mode
 use `python3 tests/languages/r7rs.py --tier auto`. The default runs T1,
 assigned T2 and automatic tiering separately.
 
-The runner selects 413 checks in twelve complete groups.
+The runner selects 492 checks in thirteen complete groups.
 
 | Section | Checks |
 | --- | ---: |
@@ -76,6 +76,7 @@ The runner selects 413 checks in twelve complete groups.
 | 6.3 Booleans | 18 |
 | 6.4 Lists | 65 |
 | 6.5 Symbols | 17 |
+| 6.6 Characters | 79 |
 | 6.8 Vectors | 43 |
 | 6.9 Bytevectors | 39 |
 | 6.10 Control Features | 34 |
@@ -102,6 +103,18 @@ checks in 18 groups at this revision. EGS runs the selected sections only.
 Keep the full suite as the destination. It assumes the full numeric
 tower, Unicode and all standard libraries and explicitly omits
 `delete-file`.
+
+## Scheme text
+
+During the build SBCL writes Unicode properties and mappings into
+`build/egs-unicode.sexp`. The executable contains these tables. It
+requires no data files at run time. The current Unicode version depends
+on the SBCL build (tested with SBCL 2.6.11). See the
+[Unicode license](../../lisp/UNICODE-LICENSE.txt).
+
+`python3 tests/languages/scheme-text.py` checks named and hexadecimal
+characters, delimiter round trips, non-ASCII properties, comparison
+chains and rejection of invalid scalar values.
 
 ## Scheme macros
 

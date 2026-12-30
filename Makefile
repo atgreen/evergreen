@@ -48,7 +48,12 @@ test-egclj: egclj ## Run standalone Clojure checks
 .PHONY: egs test-egs test-r7rs
 egs: target/release/egs ## Build the standalone Scheme executable
 
-target/release/egs: $(EGCL) languages/core.lisp $(wildcard languages/scheme/*.lisp languages/scheme/*.scm)
+build/egs-unicode.sexp: languages/scheme/build-unicode.lisp
+	mkdir -p build
+	sbcl --script $< $@.tmp
+	mv $@.tmp $@
+
+target/release/egs: $(EGCL) build/egs-unicode.sexp languages/core.lisp $(wildcard languages/scheme/*.lisp languages/scheme/*.scm)
 	EGCL_SAVE_LANGUAGE=1 $(EGCL) --no-init --load languages/scheme/build.lisp
 
 test-egs: egs ## Run Scheme reader and standalone application checks
@@ -60,6 +65,7 @@ test-egs: egs ## Run Scheme reader and standalone application checks
 	python3 tests/languages/scheme-macros.py
 	python3 tests/languages/scheme-derived.py
 	python3 tests/languages/scheme-lazy.py
+	python3 tests/languages/scheme-text.py
 	python3 tests/languages/continuations.py
 	python3 tests/languages/scheme-tail.py
 

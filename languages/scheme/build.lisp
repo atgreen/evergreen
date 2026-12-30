@@ -10,6 +10,7 @@
 (load "languages/scheme/quasiquote.lisp")
 (load "languages/scheme/expand.lisp")
 (load "languages/scheme/sequences.lisp")
+(load "languages/scheme/text.lisp")
 (load "languages/scheme/ports.lisp")
 (load "languages/scheme/application.lisp")
 (evergreen.scheme::load-standard-syntax "languages/scheme/derived.scm")
