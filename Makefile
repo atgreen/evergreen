@@ -39,6 +39,7 @@ test-egs: egs ## Run Scheme reader and standalone application checks
 	$(EGCL) --no-init --load tests/languages/scheme-reader.lisp
 	python3 tests/languages/scheme.py
 	python3 tests/languages/scheme-terminal.py
+	python3 tests/languages/continuations.py
 	python3 tests/languages/scheme-tail.py
 
 test-r7rs: egs ## Run the supported Chibi R7RS sections (see tests/languages/README.md)

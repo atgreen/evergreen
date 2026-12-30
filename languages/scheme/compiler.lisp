@@ -23,10 +23,28 @@
     (unless (and (listp args) (list-length args)) (error "apply needs a finite list"))
     (transfer procedure args)))
 
+(defvar *continuation*)
+
+;; The tail of the chain is immutable. Popping changes only the current
+;; pointer, so an escaped continuation can be invoked more than once.
+(defun push-next (next)
+  (push next *continuation*)
+  nil)
+
+(defun call/cc (procedure)
+  (let ((saved *continuation*))
+    (tail-call procedure (lambda (answer)
+                           (setf *continuation* saved)
+                           answer))))
+
 (defun finish-call (value)
-  (loop while (transfer-p value) do
-    (setf value (apply (transfer-procedure value) (transfer-arguments value))))
-  value)
+  (loop
+    (cond ((transfer-p value)
+           (unless (functionp (transfer-procedure value))
+             (error "expected a Scheme procedure"))
+           (setf value (apply (transfer-procedure value) (transfer-arguments value))))
+          (*continuation* (setf value (funcall (pop *continuation*) value)))
+          (t (return value)))))
 
 (defun home ()
   (prog1 (builder-homes *body*) (incf (builder-homes *body*))))
@@ -103,23 +121,20 @@
           (unless binding (fail node "unbound variable ~A" (symbol-name name)))
           (literal binding)))))
 
-(defun compile-sequence (forms tailp)
-  (if forms
-      (loop for (form . more) on forms
-            if more do (expression form)
-            else return (expression form tailp))
-      (literal +unspecified+)))
+(defun compile-sequence (forms next)
+  (if (cdr forms)
+      (expression (car forms)
+                  (lambda (ignored)
+                    (declare (ignore ignored))
+                    (compile-sequence (cdr forms) next)))
+      (if forms (expression (car forms) next) (deliver (literal +unspecified+) next))))
 
-(defun compile-body (parameters forms)
-  (let* ((arity (length parameters))
-         ;; The ABI places the incoming closure environment right after
+(defun compile-body (arity generate)
+  (let* (;; The ABI places the incoming closure environment right after
          ;; the arguments, before we know which cells will be captured.
          (*body* (make-builder :arity arity :parent *body*
                                :homes (if *body* (1+ arity) arity))))
-    (loop for param in parameters for i from 0 for name = (variable-name param) do
-      (when (assoc name (builder-locals *body*)) (fail param "duplicate parameter"))
-      (push (cons name (result :cons i (literal nil))) (builder-locals *body*)))
-    (emit :return (compile-sequence forms t))
+    (emit :return (funcall generate))
     ;; :ENVIRONMENT must be the very first operation. Extract captured
     ;; cells before executing the body in which we discovered them.
     (let ((captures (builder-captures *body*)))
@@ -134,9 +149,8 @@
           (setf (builder-ops *body*) (nconc body (builder-ops *body*)))))
       (values (install-body) captures))))
 
-(defun procedure (node params body)
-  (unless body (fail node "missing procedure body"))
-  (multiple-value-bind (function captures) (compile-body params body)
+(defun closure (arity generate)
+  (multiple-value-bind (function captures) (compile-body arity generate)
     (let ((fn (literal function)))
       (if (null captures) fn
           (let ((env (literal nil)))
@@ -145,19 +159,44 @@
             (emit :poll)
             (result :closure fn env))))))
 
-(defun conditional (node args tailp)
-  (unless (<= 2 (length args) 3) (fail node "expected two or three operands for if"))
-  (let ((dst (home)) (no (gensym)) (done (gensym)))
-    (emit :branch-eq (expression (first args)) (literal +false+) no)
-    (emit :copy dst (expression (second args) tailp))
-    (emit :jump done)
-    (emit :label no)
-    (emit :copy dst (if (third args) (expression (third args) tailp) (literal +unspecified+)))
-    (emit :label done)
-    dst))
+(defun procedure (node params body)
+  (unless body (fail node "missing procedure body"))
+  (closure (length params)
+    (lambda ()
+      (loop for param in params for i from 0 for name = (variable-name param) do
+        (when (assoc name (builder-locals *body*)) (fail param "duplicate parameter"))
+        (push (cons name (result :cons i (literal nil))) (builder-locals *body*)))
+      (compile-sequence body nil))))
 
-(defun define-binding (node args)
-  (when (builder-parent *body*) (fail node "internal definitions are not supported yet"))
+;; NEXT is a compiler callback accepting the home for a result. For a
+;; literal or variable, continue generating in the current body. Across
+;; calls, emit the remaining work once as a native, one-argument closure.
+;; A NIL callback means that the form is in tail position.
+(defun deliver (value next)
+  (if next (funcall next value) value))
+
+(defun save-next (next)
+  (when next
+    (result :invoke (literal #'push-next)
+            (closure 1 (lambda () (funcall next 0))))))
+
+(defun conditional (node args next)
+  (unless (<= 2 (length args) 3) (fail node "expected two or three operands for if"))
+  (expression (first args)
+    (lambda (test)
+      ;; Both branches share a single continuation. Never duplicate
+      ;; the rest of the enclosing program for each path through IF.
+      (save-next next)
+      (let ((dst (home)) (no (gensym)) (done (gensym)))
+        (emit :branch-eq test (literal +false+) no)
+        (emit :copy dst (expression (second args) nil))
+        (emit :jump done)
+        (emit :label no)
+        (emit :copy dst (if (third args) (expression (third args) nil) (literal +unspecified+)))
+        (emit :label done)
+        dst))))
+
+(defun define-binding (node args next)
   (unless (and args (cdr args)) (fail node "missing definition"))
   (let* ((header (first args))
          (signature (when (consp (syntax-value header)) (proper-items header)))
@@ -165,16 +204,32 @@
          (binding (or (gethash name *globals*)
                       (setf (gethash name *globals*) (list +unspecified+)))))
     (unless (or signature (= 2 (length args))) (fail node "extra definition operands"))
-    (emit :cell-store (literal binding)
-          (if signature (procedure node (cdr signature) (cdr args))
-              (expression (second args))))
-    (literal +unspecified+)))
+    (flet ((store (value)
+             (emit :cell-store (literal binding) value)
+             (deliver (literal +unspecified+) next)))
+      (if signature (store (procedure node (cdr signature) (cdr args)))
+          (expression (second args) #'store)))))
 
-(defun expression (node &optional tailp)
+(defun application (forms next &optional ready)
+  ;; A later operand may capture the current continuation. Bind each
+  ;; computed operand to a private name so the ordinary closure machinery
+  ;; can carry the value across that call without re-evaluating it.
+  (if forms
+      (expression (car forms)
+        (lambda (home)
+          (let ((key (gensym)))
+            (push (cons key home) (builder-locals *body*))
+            (application (cdr forms) next (cons key ready)))))
+      (progn
+        (save-next next)
+        (apply #'result :invoke (literal #'tail-call)
+               (mapcar #'lexical-cell (reverse ready))))))
+
+(defun expression (node next)
   (let ((value (syntax-value node)))
-    (cond ((name-p value) (result :car (cell node)))
+    (cond ((name-p value) (deliver (result :car (cell node)) next))
           ((null value) (fail node "empty application"))
-          ((atom value) (literal value))
+          ((atom value) (deliver (literal value) next))
           (t
            (let* ((items (proper-items node)) (args (rest items))
                   (head (syntax-value (first items)))
@@ -182,23 +237,21 @@
              (cond
                ((equal op "quote")
                 (unless (= (length args) 1) (fail node "quote takes one operand"))
-                (literal (datum (first args))))
-               ((equal op "if") (conditional node args tailp))
-               ((equal op "begin") (compile-sequence args tailp))
+                (deliver (literal (datum (first args))) next))
+               ((equal op "if") (conditional node args next))
+               ((equal op "begin") (compile-sequence args next))
                ((equal op "lambda")
                 (unless args (fail node "missing lambda parameters"))
-                (procedure node (proper-items (first args)) (rest args)))
-               ((equal op "define") (define-binding node args))
+                (deliver (procedure node (proper-items (first args)) (rest args)) next))
+               ((equal op "define") (define-binding node args next))
                ((equal op "set!")
                 (unless (= 2 (length args)) (fail node "set! takes two operands"))
-                (emit :cell-store (cell (first args)) (expression (second args)))
-                (literal +unspecified+))
-               (t (let ((homes (mapcar #'expression items)))
-                    (if tailp
-                        (apply #'result :invoke (literal #'tail-call) homes)
-                        (result :invoke (literal #'finish-call)
-                                (apply #'result :invoke homes)))))))))))
+                (expression (second args)
+                  (lambda (value)
+                    (emit :cell-store (cell (first args)) value)
+                    (deliver (literal +unspecified+) next))))
+               (t (application items next))))))))
 
 (defun execute-form (node)
-  (let ((*body* nil))
-    (finish-call (funcall (compile-body nil (list node))))))
+  (let ((*body* nil) (*continuation* nil))
+    (finish-call (funcall (compile-body 0 (lambda () (expression node nil)))))))
