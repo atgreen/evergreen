@@ -268,11 +268,12 @@ impl Capture {
         for &v in roots {
             append(v)?;
         }
-        for &Pair(a, d) in &h.young[..h.next] {
+        for pair in &h.young[..h.next] {
+            let (a, d) = pair.words();
             append(a)?;
             append(d)?;
         }
-        for obj in h.objects.survivors.values() {
+        for obj in &h.objects.survivors.owners {
             for v in references(fields(obj, None)) {
                 append(v)?;
             }
@@ -317,10 +318,11 @@ impl Capture {
                     return None;
                 }
                 edges.try_reserve(2).ok()?;
-                edges.extend([pair.0, pair.1].into_iter().filter(|v| v & 1 != 0));
+                let (a, d) = pair.words();
+                edges.extend([a, d].into_iter().filter(|v| v & 1 != 0));
                 if let Some(index) = incoming.as_deref_mut() {
-                    index.record(word(pair), 0, pair.0);
-                    index.record(word(pair), 0, pair.1);
+                    index.record(word(pair), 0, a);
+                    index.record(word(pair), 0, d);
                 }
                 word(pair)
             } else {
@@ -567,7 +569,7 @@ impl ConsSpace {
             {
                 let pair = self.old_pair(i);
                 let key = word(pair);
-                let Pair(a, d) = *pair;
+                let (a, d) = pair.words();
                 // Sweep clears cons cards before the closing minor.
                 if let Some(index) = self.grove.as_mut().unwrap().incoming.as_mut() {
                     index.record(key, 0, a);
@@ -832,10 +834,10 @@ impl ConsSpace {
             fix(v);
         }
         for Pair(a, d) in &mut self.young[..self.next] {
-            fix(a);
-            fix(d);
+            fix(a.get_mut());
+            fix(d.get_mut());
         }
-        for obj in self.objects.survivors.values_mut() {
+        for obj in &mut self.objects.survivors.owners {
             fix_slots(obj, None, fix);
         }
 
@@ -848,8 +850,8 @@ impl ConsSpace {
         for (key, card) in cards {
             if let Some(i) = self.tenured(key) {
                 let Pair(a, d) = self.old_pair_mut(i);
-                fix(a);
-                fix(d);
+                fix(a.get_mut());
+                fix(d.get_mut());
             } else if let Some(&i) = self.objects.old.index.get(&key) {
                 fix_slots(&mut self.objects.old.owners[i], Some(card), fix);
             } else {
@@ -872,13 +874,14 @@ impl ConsSpace {
             for &v in roots.iter() {
                 check(v);
             }
-            for &Pair(a, d) in &self.young[..self.next] {
+            for pair in &self.young[..self.next] {
+                let (a, d) = pair.words();
                 check(a);
                 check(d);
             }
             for i in 0..self.occupied.len() {
                 if self.occupied[i] {
-                    let Pair(a, d) = *self.old_pair(i);
+                    let (a, d) = self.old_pair(i).words();
                     check(a);
                     check(d);
                 }
@@ -888,7 +891,7 @@ impl ConsSpace {
                 .old
                 .owners
                 .iter()
-                .chain(self.objects.survivors.values())
+                .chain(self.objects.survivors.owners.iter())
             {
                 fields(obj, None).for_each(check);
             }
@@ -1299,9 +1302,9 @@ mod tests {
             words[1].0[0], old,
             "unboxed payload must stay bit-identical"
         );
-        assert_eq!(h.old_pair(h.tenured(keep[2]).unwrap()).0, new);
+        assert_eq!(h.old_pair(h.tenured(keep[2]).unwrap()).words().0, new);
         assert_eq!(
-            h.young[h.nursery(h.element(new, 1).unwrap()).unwrap()].0,
+            h.young[h.nursery(h.element(new, 1).unwrap()).unwrap()].words().0,
             new
         );
         assert!(

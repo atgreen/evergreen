@@ -110,9 +110,19 @@ def parked_version():
             assert child.stdout.readline().strip() == b"READY"
             if sys.platform.startswith("linux") or sys.platform == "darwin":
                 ctl = os.environ.get("EGCLCTL", os.path.join(os.path.dirname(egcl), "egclctl"))
-                report = subprocess.check_output([ctl, str(child.pid)], timeout=4)
-                assert b"probe fiber" not in report and b"PARKED-PROBE" not in report
-                [fiber] = [row for row in json.loads(report)["executions"] if "carrier" in row]
+                # The reporter uses try_lock and can miss a busy team.
+                # Give it the same four seconds to get one snapshot.
+                deadline = time.monotonic() + 4
+                while True:
+                    remaining = deadline - time.monotonic()
+                    assert remaining > 0, "No snapshot of the parked fiber"
+                    report = subprocess.check_output([ctl, str(child.pid)], timeout=remaining)
+                    assert b"probe fiber" not in report and b"PARKED-PROBE" not in report
+                    snapshot = json.loads(report)
+                    if snapshot.get("unavailable") is not True:
+                        break
+                    time.sleep(0.01)
+                [fiber] = [row for row in snapshot["executions"] if "carrier" in row]
                 assert fiber["wait"] == "mutex" and fiber["source"] == "saved", fiber
                 assert fiber["frames"], fiber
             # Read while the worker is still blocked, so even a successful

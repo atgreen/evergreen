@@ -43,9 +43,11 @@
 ;;;   ADD, SUB, OR, AND, XOR (rd ra rb)  RD = RA op RB
 ;;;   ADD-IMM (rd ra imm)        RD = RA + IMM, IMM a 16-bit signed value
 ;;;                              or a multiple of 65536 that fits 32 bits
-;;;   AND-IMM (rd rs mask)       RD = RS & MASK, for the masks steps use
+;;;   AND-IMM (rd rs mask)       RD = RS & MASK, for the masks steps use;
+;;;                              :NOT-1 clears the fixnum tag bit
 ;;;   LSL, LSR (rd rs n)         shift by a constant
 ;;;   LSR-REG (rd rs rb)         shift right by a register
+;;;   ASR-REG (rd rs rb)         arithmetic shift right by a register
 ;;;   INSERT-LOW (rd imm)        set the low halfword of RD, known zero
 ;;;   CMP, CMP-SIGNED (ra rb)    unsigned or signed full-word compare
 ;;;   CMP-IMM, CMPL-IMM (ra imm) signed or unsigned compare with IMM
@@ -84,6 +86,9 @@
 ;;;   ADD-TAG, REMOVE-TAG (rd tag)  set or clear the low tag of RD
 ;;;   ADD-W-IMM (rd imm)         RD += IMM, only the low word read after
 ;;;   TEST-SIGN (reg)            set the flags for a signed compare with zero
+;;;   PUSH-PAIR (r1 r2)          push 16 bytes above the LINK area below SP
+;;;                              that hold R1 and R2
+;;;   POP-PAIR (r1 r2)           load R1 and R2 from them and pop them
 ;;;
 ;;; Steps of EMIT-BASELINE (see RISC-OPERATION):
 ;;;   LOAD-TAGGED (rd number)    RD = the tagged fixnum NUMBER
@@ -123,6 +128,8 @@
 ;;;                              register that holds it
 ;;;   ASH-RIGHT ()               OBJ = OBJ shifted right by the tagged count
 ;;;                              in ARG, below 63, with the tag bit clear
+;;;   TRY-ASH (&optional proof)  NIL, or ASH of the tagged OBJ by the tagged
+;;;                              count in IDX (the assigned :TRY-ASH leaf)
 ;;;   FRAME-TO-SP (frame)        SP = FP - FRAME, keeping the flags
 ;;;   PENDING-CONVERSION (transfer)  signal a pending error code as a
 ;;;                              condition in this frame's handlers
@@ -143,13 +150,14 @@
   name obj idx arg aux tmp exec callable fp sp args link
   load-tagged root-load ld-w profile heat decision results epilogue invoke combine-values
   vector-call structure listed-sites named-dispatch inline-call helper mapped-call
-  jump-register store-barrier cons-prefix checked ash-right frame-to-sp pending-conversion
+  jump-register store-barrier cons-prefix checked ash-right try-ash frame-to-sp
+  pending-conversion
   key st-w mul32 add32 add32-imm lsr32 cmp32 load-reserved store-conditional stub-save
   stub-return
   ld st load-constant call-helper sp-adjust home store-indexed lsl-reg and-not low-half
   double-address store-double st-pair zero entry
   cmp-mem cmp-mem-imm branch-nonzero-mem add-if-fixnum add-tag remove-tag add-w-imm
-  test-sign layout mov add sub or and xor add-imm and-imm lsl lsr lsr-reg insert-low
+  test-sign push-pair pop-pair layout mov add sub or and xor add-imm and-imm lsl lsr lsr-reg asr-reg insert-low
   cmp cmp-signed cmp-imm cmpl-imm cmp-w-imm test-bits branch cbz cbnz
   load-tagged-difference load-indexed load-nil compare-nil)
 
@@ -214,6 +222,7 @@
 (defun r-lsl (c rd rs n) (funcall (risc-port-lsl *risc*) c rd rs n))
 (defun r-lsr (c rd rs n) (funcall (risc-port-lsr *risc*) c rd rs n))
 (defun r-lsr-reg (c rd rs rb) (funcall (risc-port-lsr-reg *risc*) c rd rs rb))
+(defun r-asr-reg (c rd rs rb) (funcall (risc-port-asr-reg *risc*) c rd rs rb))
 (defun r-insert-low (c rd imm) (funcall (risc-port-insert-low *risc*) c rd imm))
 (defun r-cmp (c ra rb) (funcall (risc-port-cmp *risc*) c ra rb))
 (defun r-cmp-signed (c ra rb) (funcall (risc-port-cmp-signed *risc*) c ra rb))
@@ -288,6 +297,23 @@
 (defun r-add-w-imm (c rd imm)
   (let ((own (risc-port-add-w-imm *risc*)))
     (if own (funcall own c rd imm) (r-add-imm c rd rd imm))))
+(defun r-push-pair (c r1 r2)
+  (let ((own (risc-port-push-pair *risc*)) (link (risc-port-link *risc*)))
+    (if own
+        (funcall own c r1 r2)
+        (progn (r-sp-adjust c (- (+ link 16)))
+               (r-st-pair c r1 r2 (risc-port-sp *risc*) link)))))
+(defun r-pop-pair (c r1 r2)
+  (let ((own (risc-port-pop-pair *risc*)) (link (risc-port-link *risc*))
+        (sp (risc-port-sp *risc*)))
+    (if own
+        (funcall own c r1 r2)
+        (progn (r-ld c r1 sp link)
+               (r-ld c r2 sp (+ link 8))
+               (r-drop-pair c)))))
+(defun r-drop-pair (c)
+  ;; Pop a pushed pair without loading it.
+  (r-sp-adjust c (+ (risc-port-link *risc*) 16)))
 
 ;;; AArch64 logical immediates, for template-arm64.lisp and the
 ;;; test-only A64 writer in a64.lisp.
@@ -595,19 +621,22 @@ rotated run of ones; all-zero and all-one words are not encodable."
     (r-add-imm c tmp tmp 1)
     (r-st c tmp exec +exec-deopts+)))
 
-(defun risc-integer-helper (c operation transfer)
-  ;; Noncollecting arithmetic(exec, OBJ, ARG, OPERATION) with the
+(defun risc-arithmetic-call (c operation &optional (rhs (risc-port-arg *risc*)))
+  ;; Noncollecting arithmetic(exec, OBJ, RHS, OPERATION) with the
   ;; original tagged operands. It returns the exact integer in OBJ or
   ;; leaves a pending type error.
   (with-risc-registers
     (destructuring-bind (a0 a1 a2 a3 &rest more) args
       (declare (ignore more))
-      (r-mov c a2 a1)
+      (r-mov c a2 rhs)
       (r-mov c a1 a0)
       (r-mov c a0 exec)
       (r-load-constant c a3 operation)
-      (r-call-helper c +exec-arithmetic+)
-      (risc-pending c transfer))))
+      (r-call-helper c +exec-arithmetic+))))
+
+(defun risc-integer-helper (c operation transfer)
+  (risc-arithmetic-call c operation)
+  (risc-pending c transfer))
 
 (defun risc-capture (c)
   ;; capture(exec, a, b, n, c) publishes the results in the first three

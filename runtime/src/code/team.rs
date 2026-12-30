@@ -360,6 +360,7 @@ const FIBER_GRANT: usize = 64;
 
 #[derive(Default)]
 pub(super) struct Team {
+    published: crate::heap::PublishedHeap,
     workers: AtomicUsize,
     state: Arc<Mutex<State>>,
     wake: Condvar,
@@ -1954,9 +1955,8 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         // the owner under the same lock used by release, so even a release
         // between the failed CAS and registration cannot be missed.
         &[50, word, timeout] | &[50, word, timeout, _] => {
-            let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
             if team.busy()
-                && let Some(owner) = heap.compare_exchange_cons(word, false, exec.nil, exec.nil)
+                && let Some(owner) = unsafe { team.published.view() }.compare_exchange(word, false, exec.nil, exec.nil)
                 && owner != exec.nil
             {
                 let state = &mut *state;
@@ -2167,7 +2167,7 @@ unsafe fn locked_symbol_cell(exec: *mut Execution, mode: u32, args: *const usize
     // RPLACA and RPLACD of a nursery cons need no barrier.
     if matches!(mode, 6 | 7)
         && len == 2
-        && unsafe { &*(*exec).heap.cast::<ConsSpace>() }.store_in_nursery(unsafe { *args }, mode == 7, unsafe { *args.add(1) })
+        && unsafe { cons_view(&*exec) }.store_in_nursery(unsafe { *args }, mode == 7, unsafe { *args.add(1) })
     {
         return unsafe { *args.add(1) };
     }
@@ -2255,21 +2255,22 @@ lisp_entry! {
 /// element that needs no barrier (a young owner, or an immediate value),
 /// takes no heap lock. Strings and other stores take the locked path.
 unsafe fn locked_store_slot(exec: *mut Execution, index: u32, args: *const usize, len: usize) -> usize {
-    let heap = unsafe { &*(*exec).heap.cast::<ConsSpace>() };
     let nil = unsafe { (*exec).nil };
     let stored = match *unsafe { std::slice::from_raw_parts(args, len) } {
         [cell, value] if index == 0 && cell & crate::abi::TAG_MASK as usize == crate::abi::LIST_TAG as usize => {
-            heap.store_in_nursery(cell, false, value)
+            unsafe { cons_view(&*exec) }.store_in_nursery(cell, false, value)
         }
         [object, value] if object & crate::abi::TAG_MASK as usize == crate::abi::INSTANCE_TAG as usize => {
-            heap.exchange_without_barrier(object, index as usize, None, value, nil).is_some()
+            let team = unsafe { &*(*exec).team.cast::<Team>() };
+            unsafe { team.published.exchange_slot(object, index as usize, None, value, nil) }.is_some()
         }
         [vector, subscript, value]
             if index == 0
                 && subscript & 1 == 0
                 && vector & crate::abi::TAG_MASK as usize == crate::abi::HEAP_TAG as usize =>
         {
-            heap.exchange_without_barrier(vector, subscript >> 1, None, value, nil).is_some()
+            let team = unsafe { &*(*exec).team.cast::<Team>() };
+            unsafe { team.published.exchange_slot(vector, subscript >> 1, None, value, nil) }.is_some()
         }
         _ => false,
     };
@@ -2348,22 +2349,24 @@ unsafe fn locked_arithmetic(exec: *mut Execution, l: usize, r: usize, operation:
         (2, Some(a), Some(b)) => b != 0 && b != -1 && a % b == 0,
         _ => false,
     };
-    if pure {
-        return unsafe { super::arithmetic(exec, l, r, operation) };
-    }
-    if matches!(operation, 0..=2 | 5 | 6)
-        && (double(l) || double(r) || single(l) || single(r))
-        && float_or_fixnum(l)
-        && float_or_fixnum(r)
-        && let Some(local) = unsafe { (*exec).local_objects.cast::<LocalObjects>().as_mut() }
-    {
-        unsafe { refill_if_low(exec, local) };
-        return unsafe { super::arithmetic(exec, l, r, operation) };
-    }
-    // Integer results, bignums included, fit this thread's buffer.
+    // SAFETY: each running worker owns its execution and allocation
+    // buffer. Adoption waits for it to stop. Pass only that buffer to
+    // arithmetic, even for a result expected to be immediate.
     if let Some(local) = unsafe { (*exec).local_objects.cast::<LocalObjects>().as_mut() } {
-        unsafe { refill_if_low(exec, local) };
-        if let Some(value) = unsafe { super::local_exact(&mut *exec, local, l, r, operation) } {
+        if !pure {
+            unsafe { refill_if_low(exec, local) };
+        }
+        let ctx = unsafe { &mut *exec };
+        if pure || (matches!(operation, 0..=2 | 5 | 6)
+            && (double(l) || double(r) || single(l) || single(r))
+            && float_or_fixnum(l)
+            && float_or_fixnum(r))
+        {
+            let out = super::ArithmeticStorage::Worker(local);
+            if let Some(value) = unsafe { super::try_arithmetic(ctx, out, l, r, operation) } {
+                return value;
+            }
+        } else if let Some(value) = unsafe { super::local_exact(ctx, local, l, r, operation) } {
             return value;
         }
     }
@@ -2399,23 +2402,36 @@ unsafe fn locked_control(
 
 lisp_entry! {
 /// Environment access under the heap lock, except thread operations that
-/// only touch team state, and a compare-and-swap on a cons. Its card mark is atomic, old space grows only while the world
-/// is stopped, and SATB logging is off while threads run in parallel,
+/// only touch team state, and a compare-and-swap on a cons. Its card mark
+/// is atomic, old space grows only while the world is stopped, and SATB
+/// logging is off while threads run in parallel,
 /// so it needs no lock. A vector or slot exchange needs none when it needs
 /// no barrier; others update the object table's dirty set and stay locked.
 unsafe fn locked_access(exec: *mut Execution, mode: u32, args: *const usize, len: usize) -> usize {
     let team = unsafe { &*(*exec).team.cast::<Team>() };
     let first = (len > 0).then(|| unsafe { *args });
-    // Compare-and-swap on a cons, and a memory barrier, need no team lock.
-    if mode == 43 && matches!(first, Some(0 | 2 | 6)) {
+    if mode == 43 && first == Some(6) && len == 2 {
         return unsafe { super::environment::access(exec, mode, args, len) };
-    }    // A compare-and-swap on a vector element or instance slot that needs
+    }
+    if mode == 43
+        && let &[kind @ (0 | 2), cell, _, expected, new] = unsafe { std::slice::from_raw_parts(args, len) }
+    {
+        // The running worker cannot be stopped until its next poll.
+        let view = unsafe { team.published.view() };
+        return view.compare_exchange(cell, kind == 2, expected, new).unwrap_or_else(|| {
+            let ctx = unsafe { &mut *exec };
+            ctx.pending = ctx.type_error;
+            ctx.nil
+        });
+    }
+    // A compare-and-swap on a vector element or instance slot that needs
     // no barrier: [4 object index expected new].
     if mode == 43
         && let &[4, object, index, expected, new] = unsafe { std::slice::from_raw_parts(args, len) }
         && index & 1 == 0
-        && let Some(observed) = unsafe { &*(*exec).heap.cast::<ConsSpace>() }
-            .exchange_without_barrier(object, index >> 1, Some(expected), new, unsafe { (*exec).nil })
+        && let Some(observed) = unsafe {
+            team.published.exchange_slot(object, index >> 1, Some(expected), new, (*exec).nil)
+        }
     {
         return observed;
     }
@@ -2497,6 +2513,9 @@ unsafe fn enter_parallel(exec: &mut Execution) {
     }
     let heap = unsafe { &mut *exec.heap.cast::<ConsSpace>() };
     heap.abandon_concurrent_marking();
+    // No worker is running yet. SATB logging stays off until the last
+    // worker exits, and grants never resize a semispace.
+    unsafe { (*exec.team.cast::<Team>()).published.publish(heap) };
     // Give up the rest of the nursery and keep a private grant.
     heap.advance(exec.cons_next);
     (exec.cons_next, exec.cons_end) = heap.grant(CONS_GRANT).unwrap_or_else(|| {
@@ -2555,6 +2574,17 @@ unsafe fn leave_parallel(exec: &mut Execution) {
     // executions use the live recovery checkpoint.
     if exec.checkpoint.is_some() {
         exec.checkpoint = Some(super::recovery::checkpoint);
+    }
+}
+
+/// # Safety
+/// The caller is running Lisp and must finish with this view before
+/// yielding, collecting or entering or leaving parallel mode.
+pub(super) unsafe fn cons_view(exec: &Execution) -> crate::heap::ConsView<'_> {
+    if exec.parallel {
+        unsafe { (*exec.team.cast::<Team>()).published.view() }
+    } else {
+        unsafe { &*exec.heap.cast::<ConsSpace>() }.cons_view()
     }
 }
 
@@ -2643,6 +2673,9 @@ unsafe fn parallel_poll_once(exec: &mut Execution, team: &Team, fp: usize, pc: u
                     // Every thread is stopped. Index their private objects.
                     team.adopt_local_objects(unsafe { &mut *exec.heap.cast::<ConsSpace>() });
                     let status = unsafe { super::collect_at_poll(exec, fp, pc, false) };
+                    // Even a failed collection can have moved cells.
+                    // Publish the current spans before waking any mutator.
+                    unsafe { team.published.publish(&*exec.heap.cast::<ConsSpace>()) };
                     team.expire_grants();
                     status
                 };

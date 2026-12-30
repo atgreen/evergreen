@@ -218,8 +218,12 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
     // (runtime/wasm/build.sh), so here it keeps the x86-64 files as before.
     let assigned: &[u8] = match port {
         Port::S390x => include_bytes!("../../../../compiler/assigned-s390x.lisp"),
-        Port::Aarch64 => include_bytes!("../../../../compiler/assigned-aarch64.lisp"),
-        Port::Ppc64le => include_bytes!("../../../../compiler/assigned-ppc64le.lisp"),
+        Port::Aarch64 => concat!(
+            include_str!("../../../../compiler/assigned-risc.lisp"), "\n",
+            include_str!("../../../../compiler/assigned-aarch64.lisp")).as_bytes(),
+        Port::Ppc64le => concat!(
+            include_str!("../../../../compiler/assigned-risc.lisp"), "\n",
+            include_str!("../../../../compiler/assigned-ppc64le.lisp")).as_bytes(),
         Port::X64 | Port::Wasm64 => include_bytes!("../../../../compiler/assigned-x64.lisp"),
     };
     let emitter = match port {

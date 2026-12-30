@@ -27,6 +27,7 @@
             (egcl.abi::octets c #xe9)
             (egcl.abi::reference c entry id))
     :branch (lambda (c label) (egcl.abi::octets c #xe9) (egcl.abi::reference c 0 label))
+    :single 'encode-assigned-single
     :emit 'emit-assigned-x64 :linked 'x64-linked-t2
     :osr-prologue (lambda (c homes depth)
                     (egcl.abi::octets c #xb8) (egcl.abi::little c homes 4)       ; MOV EAX,HOMES
@@ -75,7 +76,8 @@
     (return-from encode-assigned-move nil))
   (assigned-move *x64-t2* c homes load store dst src))
 
-(defun encode-assigned-single (machine choice c homes load store bad-number)
+(defun encode-assigned-single (target machine choice c homes load store bad-number)
+  (declare (ignore target))
   (multiple-value-bind (inputs dst) (single-locations machine choice)
     (let* ((op (instruction-op (machine-op-source (single-placement-op choice))))
            (output (single-placement-result choice))
@@ -3418,18 +3420,40 @@ before that constant, which then reloads the literal itself.")
   (assert (<= (count-if #'identity (list force-exit return-barriers inline-encoder)) 1))
   (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
          (homes (core-function-homes core))
-         (plan (verify-assignment machine (machine-function-assignment machine)))
-         ;; Homes and spills share one frame. Decline a body that cannot
-         ;; fit, as other unsupported T2 jobs do; T1 stays installed.
-         (frame-words (let ((words (assigned-frame-words homes plan borrow-aggregate)))
-                        (when (> words egcl.abi::+home-limit+)
-                          (error 't2-decline :name (core-function-name core) :site words
-                                             :operation :frame-limit))
-                        words))
-         ;; Forced Before exits consume the split locations, before any
-         ;; edge moves. Keep profiled backedges in their original form too.
-         (schedule (schedule-assignment machine :inline-jumps
-                                        (not (or force-exit egcl.abi::*profile-t1*))))
+         ;; Core can keep operations after an unconditional transfer, such
+         ;; as a RETURN-SAVED behind a plain RETURN. They have no SSA block
+         ;; and nothing reaches them, so ordinary bodies do not emit them.
+         (reachable (unless (or force-exit osr-entries recovery inline-encoder (cfg-origins cfg)
+                                egcl.abi::*profile-t1*)
+                      (let ((ids (make-hash-table)))
+                        (dolist (b (cfg-blocks cfg) ids)
+                          (dolist (inst (bb-instructions b))
+                            (setf (gethash (instruction-id inst) ids) t))))))
+         (kept (let ((kept (if reachable
+                               (remove-if-not (lambda (form) (gethash (first form) reachable))
+                                              (core-function-operations core))
+                               (core-function-operations core))))
+                 ;; The emitter requires a terminating final operation.
+                 ;; Not CORE-LEAVES-BODY-P: a kept prefix ending in a nonlocal
+                 ;; transfer (THROW, RETURN-FROM, GO) reverts to the full body.
+                 (if (member (second (car (last kept)))
+                             '(:return :return-saved :forward-call :numeric-failure))
+                     kept
+                     (core-function-operations core))))
+         (e (begin-assigned-emission
+             *x64-t2* machine :force-exit force-exit :inline-encoder inline-encoder
+             :osr-entries osr-entries :operations kept :move #'encode-assigned-move
+             ;; Homes and spills share one frame. Decline a body that
+             ;; cannot fit, as other unsupported T2 jobs do; T1 stays
+             ;; installed.
+             :frame-limit t
+             :frame-words (lambda (homes plan) (assigned-frame-words homes plan borrow-aggregate))
+             ;; Forced Before exits consume the split locations, before
+             ;; any edge moves. Keep profiled backedges in their original
+             ;; form too.
+             :inline-jumps (not (or force-exit egcl.abi::*profile-t1*))))
+         (plan (emission-plan e)) (frame-words (emission-frame-words e))
+         (schedule (emission-schedule e))
          (copy-loop (unless (or force-exit inline-encoder return-barriers osr-entries
                                 (machine-function-osr-headers machine) (cfg-origins cfg)
                                 egcl.abi::*profile-t1*)
@@ -3451,7 +3475,7 @@ before that constant, which then reloads the literal itself.")
          (scalar-stores (unless (or force-exit osr-entries inline-encoder (cfg-origins cfg))
                           (x64-scalar-stores machine schedule)))
          (numeric-stubs nil) (compare-stubs nil) (special-stubs nil) (aref-stubs nil) (guard-stubs nil) (string-stubs nil) (store-stubs nil) (pairs nil) (retries nil)
-         (checks (machine-function-entry-checks machine))
+         (checks (emission-checks e))
          (fused-entry nil)
          ;; An unsampled fixnum miss can use the same cold T1 frame
          ;; reconstruction as a reader guard. Keep the ordinary call
@@ -3463,32 +3487,8 @@ before that constant, which then reloads the literal itself.")
                             (not (eq :environment (second (first (core-function-operations core)))))
                             (every (lambda (check) (null (cdr check))) checks)))
          (entry-exit (and (or reader-layouts fixnum-entry) (gensym)))
-         (exits (make-hash-table))
-         (recipe (when force-exit
-                   (or (gethash force-exit (assignment-recipes plan))
-                       (error "Unknown assigned exit ~S" force-exit))))
-         ;; Core can keep operations after an unconditional transfer, such
-         ;; as a RETURN-SAVED behind a plain RETURN. They have no SSA block
-         ;; and nothing reaches them, so ordinary bodies do not emit them.
-         (reachable (unless (or force-exit osr-entries recovery inline-encoder (cfg-origins cfg)
-                                egcl.abi::*profile-t1*)
-                      (let ((ids (make-hash-table)))
-                        (dolist (b (cfg-blocks cfg) ids)
-                          (dolist (inst (bb-instructions b))
-                            (setf (gethash (instruction-id inst) ids) t))))))
-         (ops (let ((kept (if reachable
-                              (remove-if-not (lambda (form) (gethash (first form) reachable))
-                                             (core-function-operations core))
-                              (core-function-operations core))))
-                ;; The emitter requires a terminating final operation.
-                ;; Not CORE-LEAVES-BODY-P: a kept prefix ending in a nonlocal
-                ;; transfer (THROW, RETURN-FROM, GO) reverts to the full body.
-                (unless (member (second (car (last kept)))
-                                '(:return :return-saved :forward-call :numeric-failure))
-                  (setf kept (core-function-operations core)))
-                (loop for form in kept
-                      for target = (gethash (first form) (move-schedule-targets schedule))
-                      collect (if target (retarget-branch form target) form))))
+         (exits (emission-exits e))
+         (ops (emission-ops e))
          (distances (and (cfg-origins cfg)
                          (not (or force-exit return-barriers osr-entries egcl.abi::*profile-t1*))
                          (x64-group-distances ops schedule)))
@@ -3531,18 +3531,6 @@ before that constant, which then reloads the literal itself.")
            (and reader-guard reader-sites return-roots result-registers prefixes
                 (x64-reader-transfers machine ops schedule reader-sites return-roots
                                       result-registers prefixes))))
-    (when (or checks (cfg-origins cfg))
-      (assert (not (or osr-entries force-exit))))
-    ;; Inline misses reconstruct logical frames directly for each copy.
-    (when (and (cfg-origins cfg) (not inline-encoder))
-      (maphash (lambda (id op)
-                 (let ((source (gethash id (cfg-origins cfg))))
-                   (when (and source (guarded-operation-p op))
-                     (setf (gethash source exits) (gensym)))))
-               (machine-function-sites machine)))
-    (when (and recipe (eq (fourth force-exit) :before)
-               (not (gethash (third force-exit) (machine-function-sites machine))))
-      (error "Pre-commit exit needs selected arithmetic"))
     (labels ((self-dispatch (c id slot transfer prefix)
              (when (and (member id self-sites) (= (1+ slot) (cfg-definition cfg)))
                (let* ((key (list (cfg-definition cfg) (cfg-revision cfg) id :before))
@@ -3659,13 +3647,7 @@ before that constant, which then reloads the literal itself.")
                     (moves (pairs)
                       (loop for (dst src) in pairs
                             do (encode-assigned-move c homes load store dst src))))
-               (when (and recipe (eql id (third force-exit))
-                          (eq phase (if (eq (fourth force-exit) :before) :before :after)))
-                 ;; Before snapshots follow input splits. After snapshots
-                 ;; precede normal edge moves and follow result publication.
-                 (when (eq phase :before)
-                   (moves (gethash id (move-schedule-before schedule))))
-                 (assigned-recipe-exit *x64-t2* c core recipe id (fourth force-exit) load store)
+               (when (assigned-forced-exit e phase id c load store)
                  (return-from shuffle t))
                (ecase phase
                  (:svstore
@@ -3851,10 +3833,7 @@ before that constant, which then reloads the literal itself.")
                           (moves (list (list dst (list :reg a))))
                           (unless exact
                             (push (list miss done id kind transfer a b undo failure) numeric-stubs)))))))
-                 (:single
-                  (let ((choice (and (assignment-singles plan) (gethash id (assignment-singles plan)))))
-                    (when choice
-                      (encode-assigned-single machine choice c homes load store detail))))
+                 ((:single :inline-guard) (assigned-phase e phase id c load store detail))
                  (:exact-rest
                   (unless (or checks force-exit inline-encoder osr-entries (cfg-origins cfg))
                     (destructuring-bind (operations count drain) detail
@@ -3886,7 +3865,6 @@ before that constant, which then reloads the literal itself.")
                  (:octet-sum (emit-octet-sum c detail load store))
                  (:double-reduce (emit-double-reduction c detail load store))
                  (:double-run (x64-double-run c detail load store))
-                 (:inline-guard (funcall inline-encoder :guard id c load store) t)
                  (:reader-save
                   (let ((move (and reader-transfers (gethash id reader-transfers))))
                     (when move
@@ -4314,14 +4292,7 @@ before that constant, which then reloads the literal itself.")
                     ;; TEST sets SF and clears OF, so JGE reads the order.
                     (egcl.abi::octets c #x48 #x85 #xc0 #xe9)
                     (egcl.abi::reference c 0 rejoin))
-                  (when inline-encoder (funcall inline-encoder :stubs nil c load store))
-                  (when osr-entries
-                    (funcall osr-entries c #'wide-load #'wide-store))
-                  (loop for (label pairs target) in (move-schedule-stubs schedule) do
-                    (egcl.abi::mark-label c label)
-                    (moves pairs)
-                    (egcl.abi::octets c #xe9)
-                    (egcl.abi::reference c 0 target)))))))
+                  (assigned-stubs e c load store #'wide-load #'wide-store))))))
       (when return-roots
         (loop for (id . mask) in tail-polls
               do (setf (gethash (egcl.abi::tail-poll-key id) return-roots) mask)))

@@ -820,11 +820,10 @@ pub(super) unsafe fn symbol_cell(
     let exec = unsafe { &mut *exec };
     let chain = unsafe { &mut *exec.chain.cast::<Chain>() };
     let args = unsafe { std::slice::from_raw_parts(ptr, len) };
-    if let (6 | 7, &[pair, value]) = (mode, args) {
-        let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
-        if heap.store_in_nursery(pair, mode == 7, value) {
-            return value;
-        }
+    if let (6 | 7, &[pair, value]) = (mode, args)
+        && unsafe { super::team::cons_view(exec) }.store_in_nursery(pair, mode == 7, value)
+    {
+        return value;
     }
     if let (0, &[symbol, default]) = (mode, args) {
         return match unsafe { chain.read_value(symbol) } {
@@ -1461,12 +1460,12 @@ unsafe fn control_slow(exec: &mut Execution, owner: usize, op: u32, landing: usi
             }
             // Snapshot short lists before changing any binding. As for
             // APPLY, fixed nursery bounds cover every thread-local grant.
-            let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
+            let conses = unsafe { super::team::cons_view(exec) };
             let mut pairs = [std::mem::MaybeUninit::uninit(); PROGV_LIST_LIMIT as usize];
             let (mut names, mut values) = (key, landing);
             let mut count = 0;
             while names != exec.nil {
-                let Some((symbol, next)) = heap.fields_unlocked(names).filter(|_| count < pairs.len())
+                let Some((symbol, next)) = conses.fields(names).filter(|_| count < pairs.len())
                 else {
                     if current {
                         return exec.nil;
@@ -1503,7 +1502,7 @@ unsafe fn control_slow(exec: &mut Execution, owner: usize, op: u32, landing: usi
                     value
                 } else if values == exec.nil {
                     MARKER_TAG as usize
-                } else if let Some((value, next)) = heap.fields_unlocked(values) {
+                } else if let Some((value, next)) = conses.fields(values) {
                     values = next;
                     value
                 } else {
