@@ -2,10 +2,8 @@
 
 (in-package :evergreen.scheme)
 
-;; Each home is a numbered temporary holding one tagged value. Variables
-;; name cells so a read snapshots the value before the next operand runs.
-(defstruct builder arity homes ops literals locals parent captures)
-(defvar *body*)
+;; Scheme bindings name cells so a read snapshots the value before the
+;; next operand runs.
 (defvar *globals*)
 (defparameter +unspecified+ :unspecified)
 
@@ -123,32 +121,6 @@
           (*continuation* (setf value (funcall (pop *continuation*) value)))
           (t (return value)))))
 
-(defun home ()
-  (prog1 (builder-homes *body*) (incf (builder-homes *body*))))
-
-(defun emit (&rest op)
-  (push op (builder-ops *body*)))
-
-(defun result (op &rest operands)
-  (let ((dst (home)))
-    (apply #'emit op dst operands)
-    dst))
-
-(defun literal (value)
-  (if (null value) (result :nil)
-      (let ((index (length (builder-literals *body*))))
-        (push value (builder-literals *body*))
-        (result :literal index))))
-
-(defun install-body ()
-  (let* ((arity (builder-arity *body*))
-         (ops (loop for op in (nreverse (builder-ops *body*)) for id from 1
-                    collect (cons id op)))
-         (core (egcl.xc::make-core-function :name 'scheme :arity arity
-                  :homes (builder-homes *body*) :operations ops))
-         (pool (coerce (nreverse (builder-literals *body*)) 'simple-vector)))
-    (evergreen.core:install core pool)))
-
 (defun fail (node message &rest args)
   (error "~A: ~A" (syntax-location node) (apply #'format nil message args)))
 
@@ -181,21 +153,9 @@
           (walk value))
         value)))
 
-;; Request just the cells needed by this function. A reference from a
-;; grandchild also asks the intermediate closure to forward the cell.
-(defun lexical-cell (name)
-  (or (cdr (assoc name (builder-locals *body*)))
-      (when (builder-parent *body*)
-        (let ((outer (let ((*body* (builder-parent *body*))) (lexical-cell name))))
-          (when outer
-            (let ((dst (home)))
-              (push (cons outer dst) (builder-captures *body*))
-              (push (cons name dst) (builder-locals *body*))
-              dst))))))
-
 (defun cell (node)
   (let ((name (variable-name node)))
-    (or (lexical-cell name)
+    (or (lexical-home name)
         (let ((binding (gethash name *globals*)))
           (unless binding (fail node "unbound variable ~A" (symbol-name name)))
           (literal binding)))))
@@ -207,36 +167,6 @@
                     (declare (ignore ignored))
                     (compile-sequence (cdr forms) next)))
       (if forms (expression (car forms) next) (deliver (literal +unspecified+) next))))
-
-(defun compile-body (arity generate)
-  (let* (;; The ABI places the incoming closure environment right after
-         ;; the arguments, before we know which cells will be captured.
-         (*body* (make-builder :arity arity :parent *body*
-                               :homes (if *body* (1+ arity) arity))))
-    (emit :return (funcall generate))
-    ;; :ENVIRONMENT must be the very first operation. Extract captured
-    ;; cells before executing the body in which we discovered them.
-    (let ((captures (builder-captures *body*)))
-      (when captures
-        (let ((body (builder-ops *body*)))
-          (setf (builder-ops *body*) nil)
-          (let ((env arity))
-            (emit :environment env)
-            (loop for (capture . more) on captures do
-              (emit :car (cdr capture) env)
-              (when more (emit :cdr env env))))
-          (setf (builder-ops *body*) (nconc body (builder-ops *body*)))))
-      (values (install-body) captures))))
-
-(defun closure (arity generate)
-  (multiple-value-bind (function captures) (compile-body arity generate)
-    (let ((fn (literal function)))
-      (if (null captures) fn
-          (let ((env (literal nil)))
-            (dolist (capture (reverse captures))
-              (setf env (result :cons (car capture) env)))
-            (emit :poll)
-            (result :closure fn env))))))
 
 (defvar *internal-definitions* :top-level)
 
@@ -329,7 +259,7 @@
       (unless (gethash name *globals*)
         (setf (gethash name *globals*) (list +unspecified+))))
     (flet ((store (value)
-             (emit :cell-store (if global (literal (gethash name *globals*)) (lexical-cell name)) value)
+             (emit :cell-store (if global (literal (gethash name *globals*)) (lexical-home name)) value)
              (deliver (literal +unspecified+) next)))
       (if signature (store (procedure node (cdr signature) (cdr args)))
           (expression (second args) #'store)))))
@@ -347,7 +277,7 @@
       (progn
         (save-next next)
         (apply #'result :invoke (literal #'tail-call)
-               (mapcar #'lexical-cell (reverse ready))))))
+               (mapcar #'lexical-home (reverse ready))))))
 
 (defun expression (node next)
   (let ((value (syntax-value node)))
@@ -358,7 +288,7 @@
           (t
            (let* ((items (proper-items node)) (args (rest items))
                   (head (syntax-value (first items)))
-                  (op (and (name-p head) (not (lexical-cell head)) (symbol-name head))))
+                  (op (and (name-p head) (not (lexical-home head)) (symbol-name head))))
              (cond
                ((equal op "quote")
                 (unless (= (length args) 1) (fail node "quote takes one operand"))
@@ -382,5 +312,5 @@
                (t (application items next))))))))
 
 (defun execute-form (node)
-  (let ((*body* nil) (*continuation* nil) (*winds* nil) (*handlers* nil))
+  (let ((*core-name* 'scheme) (*continuation* nil) (*winds* nil) (*handlers* nil))
     (finish-call (funcall (compile-body 0 (lambda () (expression node nil)))))))

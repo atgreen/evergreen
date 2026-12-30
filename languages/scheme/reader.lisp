@@ -1,7 +1,7 @@
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 (defpackage :evergreen.scheme.names (:use))
-(defpackage :evergreen.scheme (:use :cl))
+(defpackage :evergreen.scheme (:use :cl :evergreen.core))
 (in-package :evergreen.scheme)
 
 ;; Distinct from the empty list and from any identifier in the program.

@@ -2,7 +2,9 @@
 
 (defpackage :evergreen.core
   (:use :cl)
-  (:export #:install #:*tier* #:parse-tier))
+  (:export #:install #:*tier* #:parse-tier
+           #:*body* #:*core-name* #:builder-locals #:home #:emit #:result #:literal
+           #:lexical-home #:compile-body #:closure))
 (in-package :evergreen.core)
 
 (defvar *tier* :auto)
@@ -30,3 +32,76 @@
                     (egcl.xc::live-helper-pools pools (egcl.xc::packed-core-fields core))
                     pools)))
     (egcl-prim:install-code (coerce bytes 'simple-vector) input)))
+
+;; Each home is a numbered temporary holding one tagged value. The
+;; frontend decides whether a binding holds a cell or the value itself.
+(defvar *core-name*)
+(defstruct builder arity homes ops literals locals parent captures)
+(defvar *body* nil)
+(defun home ()
+  (prog1 (builder-homes *body*) (incf (builder-homes *body*))))
+
+(defun emit (&rest op)
+  (push op (builder-ops *body*)))
+
+(defun result (op &rest operands)
+  (let ((dst (home)))
+    (apply #'emit op dst operands)
+    dst))
+
+(defun literal (value)
+  (if (null value) (result :nil)
+      (let ((index (length (builder-literals *body*))))
+        (push value (builder-literals *body*))
+        (result :literal index))))
+
+(defun install-body ()
+  (let* ((arity (builder-arity *body*))
+         (ops (loop for op in (nreverse (builder-ops *body*)) for id from 1
+                    collect (cons id op)))
+         (core (egcl.xc::make-core-function :name *core-name* :arity arity
+                  :homes (builder-homes *body*) :operations ops))
+         (pool (coerce (nreverse (builder-literals *body*)) 'simple-vector)))
+    (evergreen.core:install core pool)))
+
+;; Request just the homes needed by this function. A reference from a
+;; grandchild also asks the intermediate closure to forward the value.
+(defun lexical-home (name)
+  (or (cdr (assoc name (builder-locals *body*)))
+      (when (builder-parent *body*)
+        (let ((outer (let ((*body* (builder-parent *body*))) (lexical-home name))))
+          (when outer
+            (let ((dst (home)))
+              (push (cons outer dst) (builder-captures *body*))
+              (push (cons name dst) (builder-locals *body*))
+              dst))))))
+
+(defun compile-body (arity generate)
+  (let* (;; The ABI places the incoming closure environment right after
+         ;; the arguments, before we know which cells will be captured.
+         (*body* (make-builder :arity arity :parent *body*
+                               :homes (if *body* (1+ arity) arity))))
+    (emit :return (funcall generate))
+    ;; :ENVIRONMENT must be the very first operation. Extract captured
+    ;; values before executing the body in which we discovered them.
+    (let ((captures (builder-captures *body*)))
+      (when captures
+        (let ((body (builder-ops *body*)))
+          (setf (builder-ops *body*) nil)
+          (let ((env arity))
+            (emit :environment env)
+            (loop for (capture . more) on captures do
+              (emit :car (cdr capture) env)
+              (when more (emit :cdr env env))))
+          (setf (builder-ops *body*) (nconc body (builder-ops *body*)))))
+      (values (install-body) captures))))
+
+(defun closure (arity generate)
+  (multiple-value-bind (function captures) (compile-body arity generate)
+    (let ((fn (literal function)))
+      (if (null captures) fn
+          (let ((env (literal nil)))
+            (dolist (capture (reverse captures))
+              (setf env (result :cons (car capture) env)))
+            (emit :poll)
+            (result :closure fn env))))))
