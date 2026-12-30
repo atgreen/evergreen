@@ -29,6 +29,16 @@ endif
 
 build: $(EGCL) $(EGCLCTL) ## Build egcl with ASDF and UIOP, plus egclctl on Linux and macOS
 
+.PHONY: egs test-egs
+egs: target/release/egs ## Build the standalone Scheme executable
+
+target/release/egs: $(EGCL) $(wildcard languages/scheme/*.lisp)
+	$(EGCL) --no-init --load languages/scheme/build.lisp
+
+test-egs: egs ## Run Scheme reader and standalone application checks
+	$(EGCL) --no-init --load tests/languages/scheme-reader.lisp
+	python3 tests/languages/scheme.py
+
 release: ## Compile the bundled x86-64, AArch64 or s390x REPL and all linked Lisp definitions with T2
 	compiler/bootstrap/build-cold.sh --bundle --release
 

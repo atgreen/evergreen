@@ -1,0 +1,5 @@
+(import (scheme base) (scheme write))
+(define (make-adder x) (lambda (y) (+ x y)))
+(define add40 (make-adder 40))
+(write (if '() (add40 2) 0))
+(newline)
