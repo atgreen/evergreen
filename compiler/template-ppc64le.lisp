@@ -905,73 +905,6 @@
                index (unless (eq op :read-special) load-key))
   (ppc-pending c transfer))
 
-(defun ppc-tag-test (c kind load-truth)
-  ;; r3 holds the operand. Leave TRUTH or NIL in r3.
-  (let ((hit (gensym)) (miss (gensym)) (done (gensym)))
-    (flet ((if-nil (label)
-             (ppc-compare-nil c 3)
-             (ppc-branch c :eq label)))
-      (ecase kind
-        (:null (if-nil hit) (ppc-branch c :al miss))
-        (:list (risc-check-tag c +list-tag+ miss))
-        (:cons (if-nil miss) (risc-check-tag c +list-tag+ miss))
-        (:atom (if-nil hit)
-               (risc-check-tag c +list-tag+ hit)
-               (ppc-branch c :al miss))
-        (:character (risc-check-tag c +character-tag+ miss))
-        (:function (risc-check-tag c +callable-tag+ miss))
-        (:heap (risc-check-tag c +heap-tag+ miss))
-        (:single-float (ppc-cmpl-w-imm c 3 +single-tag+)
-                       (ppc-branch c :ne miss))
-        (:octet-vector (risc-check-octet-vector c miss))
-        (:string (risc-unwrap-vector c) (risc-check-simple-string c miss))
-        (:simple-string
-         ;; Only a simple NIL vector has a zero adjustable flag.
-         (let ((descriptor (gensym)))
-           (risc-check-simple-string c descriptor)
-           (ppc-branch c :al hit)
-           (mark-label c descriptor)
-           (risc-check-tag c +instance-tag+ miss)
-           (ppc-layout c 3 +instance-tag+)
-           (ppc-cmpl-w-imm c 12 +adjustable-vector-layout+)
-           (ppc-branch c :ne miss)
-           (ppc-ld c 12 3 (- 24 +instance-tag+))
-           (ppc-cmp-imm c 12 0)
-           (ppc-branch c :ne miss)))
-        ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector
-          :u16-vector :i16-vector :double-vector)
-         (when (member kind '(:bit-vector :u16-vector :i16-vector :double-vector)) (risc-unwrap-vector c))
-         (when (eq kind :symbol) (if-nil hit))
-         (risc-check-tag c +heap-tag+ miss)
-         (ppc-layout c 3 +heap-tag+)
-         (ppc-cmpl-w-imm c 12 (ecase kind
-                                (:symbol +symbol-layout+)
-                                ((:bit-vector :simple-bit-vector) +bit-vector-layout+)
-                                (:complex +complex-layout+)
-                                (:double-float +double-layout+)
-                                (:u16-vector +u16-vector-layout+)
-                                (:i16-vector +i16-vector-layout+)
-                               (:double-vector +double-vector-layout+)
-                                (:ratio +ratio-layout+)
-                                (:bignum +bignum-layout+)
-                                (:simple-vector +simple-vector-layout+)))
-         (ppc-branch c :ne miss))))
-    (mark-label c hit)
-    (funcall load-truth)
-    (ppc-branch c :al done)
-    (mark-label c miss)
-    (ppc-load-nil c 3)
-    (mark-label c done)))
-
-(defun ppc-fixnum-test (c low high load-truth)
-  (let ((miss (gensym)) (done (gensym)))
-    (risc-fixnum-guard c low high miss)
-    (funcall load-truth)
-    (ppc-branch c :al done)
-    (mark-label c miss)
-    (ppc-load-nil c 3)
-    (mark-label c done)))
-
 (defun ppc-prepare (c tail exhausted)
   ;; prepare(exec, tail) is zero once the packet can hold TAIL.
   (ppc-load-constant c 4 tail)
@@ -1532,12 +1465,12 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
           (:fixnum-test
            (destructuring-bind (dst src truth low high) operands
              (load-home 3 src)
-             (ppc-fixnum-test c low high (lambda () (load-home 3 truth)))
+             (risc-fixnum-test c low high (lambda () (load-home 3 truth)))
              (store-home dst 3)))
           (:tag-test
            (destructuring-bind (dst src truth kind) operands
              (load-home 3 src)
-             (ppc-tag-test c kind (lambda () (load-home 3 truth)))
+             (risc-tag-test c kind (lambda () (load-home 3 truth)))
              (store-home dst 3)))
           (:branch-eq
            (destructuring-bind (a b target) operands

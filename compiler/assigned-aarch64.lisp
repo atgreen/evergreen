@@ -393,8 +393,8 @@
            (egcl.abi::a64-compare-nil c 0)
            (if (eq op :branch-nil) (egcl.abi::a64-branch c :eq (second args))
                (egcl.abi::a64-branch c :ne bad-arity)))
-          (:tag-test (egcl.abi::a64-tag-test c (fourth args) (lambda () (input 0 (second inputs)))))
-          (:fixnum-test (egcl.abi::a64-fixnum-test c (fourth args) (fifth args)
+          (:tag-test (egcl.abi::risc-tag-test c (fourth args) (lambda () (input 0 (second inputs)))))
+          (:fixnum-test (egcl.abi::risc-fixnum-test c (fourth args) (fifth args)
                                                    (lambda () (input 0 (second inputs)))))
           (:char-code
            (egcl.abi::risc-char-code c (egcl.abi::unary-failure-label c 0 (third args) bad-list)))

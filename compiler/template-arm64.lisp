@@ -1232,73 +1232,6 @@ rotated run of ones; all-zero and all-one words are not encodable."
                index (unless (eq op :read-special) load-key))
   (a64-pending c transfer))
 
-(defun a64-tag-test (c kind load-truth)
-  ;; X0 holds the operand. Leave TRUTH or NIL in X0.
-  (let ((hit (gensym)) (miss (gensym)) (done (gensym)))
-    (flet ((if-nil (label)
-             (a64-compare-nil c 0)
-             (a64-branch c :eq label)))
-      (ecase kind
-        (:null (if-nil hit) (a64-branch c :al miss))
-        (:list (risc-check-tag c +list-tag+ miss))
-        (:cons (if-nil miss) (risc-check-tag c +list-tag+ miss))
-        (:atom (if-nil hit)
-               (risc-check-tag c +list-tag+ hit)
-               (a64-branch c :al miss))
-        (:character (risc-check-tag c +character-tag+ miss))
-        (:function (risc-check-tag c +callable-tag+ miss))
-        (:heap (risc-check-tag c +heap-tag+ miss))
-        (:single-float (a64-cmp-w-imm c 0 +single-tag+)
-                       (a64-branch c :ne miss))
-        (:octet-vector (risc-check-octet-vector c miss))
-        (:string (risc-unwrap-vector c) (risc-check-simple-string c miss))
-        (:simple-string
-         ;; Only a simple NIL vector has a zero adjustable flag.
-         (let ((descriptor (gensym)))
-           (risc-check-simple-string c descriptor)
-           (a64-branch c :al hit)
-           (mark-label c descriptor)
-           (risc-check-tag c +instance-tag+ miss)
-           (a64-layout c 0 +instance-tag+)
-           (a64-cmp-w-imm c 9 +adjustable-vector-layout+)
-           (a64-branch c :ne miss)
-           (a64-ldr c 9 0 (- 24 +instance-tag+))
-           (a64-cmp-imm c 9 0)
-           (a64-branch c :ne miss)))
-        ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector
-          :u16-vector :i16-vector :double-vector)
-         (when (member kind '(:bit-vector :u16-vector :i16-vector :double-vector)) (risc-unwrap-vector c))
-         (when (eq kind :symbol) (if-nil hit))
-         (risc-check-tag c +heap-tag+ miss)
-         (a64-layout c 0 +heap-tag+)
-         (a64-cmp-w-imm c 9 (ecase kind
-                              (:symbol +symbol-layout+)
-                              ((:bit-vector :simple-bit-vector) +bit-vector-layout+)
-                              (:complex +complex-layout+)
-                              (:double-float +double-layout+)
-                              (:u16-vector +u16-vector-layout+)
-                              (:i16-vector +i16-vector-layout+)
-                               (:double-vector +double-vector-layout+)
-                              (:ratio +ratio-layout+)
-                              (:bignum +bignum-layout+)
-                              (:simple-vector +simple-vector-layout+)))
-         (a64-branch c :ne miss))))
-    (mark-label c hit)
-    (funcall load-truth)
-    (a64-branch c :al done)
-    (mark-label c miss)
-    (a64-load-nil c 0)
-    (mark-label c done)))
-
-(defun a64-fixnum-test (c low high load-truth)
-  (let ((miss (gensym)) (done (gensym)))
-    (risc-fixnum-guard c low high miss)
-    (funcall load-truth)
-    (a64-branch c :al done)
-    (mark-label c miss)
-    (a64-load-nil c 0)
-    (mark-label c done)))
-
 (defun a64-prepare (c tail exhausted)
   ;; prepare(exec, tail) is zero once the packet can hold TAIL.
   (a64-load-constant c 1 tail)
@@ -2131,12 +2064,12 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
           (:fixnum-test
            (destructuring-bind (dst src truth low high) operands
              (load-home 0 src)
-             (a64-fixnum-test c low high (lambda () (load-home 0 truth)))
+             (risc-fixnum-test c low high (lambda () (load-home 0 truth)))
              (store-home dst 0)))
           (:tag-test
            (destructuring-bind (dst src truth kind) operands
              (load-home 0 src)
-             (a64-tag-test c kind (lambda () (load-home 0 truth)))
+             (risc-tag-test c kind (lambda () (load-home 0 truth)))
              (store-home dst 0)))
           (:branch-eq
            (destructuring-bind (a b target) operands

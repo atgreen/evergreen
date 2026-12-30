@@ -448,57 +448,89 @@
   (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) +octet-vector-layout+ #x0f #x85)
   (reference c 0 failure))
 
+(defun tag-test-layout (kind)
+  ;; The header layout a heap-object kind of TAG-TEST checks.
+  (ecase kind
+    (:symbol +symbol-layout+)
+    ((:bit-vector :simple-bit-vector) +bit-vector-layout+)
+    (:complex +complex-layout+)
+    (:double-float +double-layout+)
+    (:u16-vector +u16-vector-layout+)
+    (:i16-vector +i16-vector-layout+)
+    (:double-vector +double-vector-layout+)
+    (:ratio +ratio-layout+)
+    (:bignum +bignum-layout+)
+    (:simple-vector +simple-vector-layout+)))
+
+(defun emit-kind-test (kind hit miss &key if-nil jump mark check-tag unwrap simple-string
+                                          single-float layout simple-descriptor
+                                          if-not-nil if-tag)
+  "Branch to MISS unless the operand is of KIND; fall through or branch to
+HIT when it is. Every port's TAG-TEST runs this over its own steps:
+  IF-NIL (label), JUMP (label), MARK (label), UNWRAP ()
+  CHECK-TAG (tag label)      branch to LABEL unless the low tag is TAG
+  SIMPLE-STRING (label)      branch to LABEL unless a simple string
+  SINGLE-FLOAT (label)       branch to LABEL unless an immediate single
+  LAYOUT (layout label)      after the heap tag, unless the header is LAYOUT
+  SIMPLE-DESCRIPTOR (label)  after the instance tag, unless an adjustable
+                             vector descriptor whose flag is zero
+A port with a one-branch test passes IF-NOT-NIL (label) for :NULL or
+IF-TAG (tag label) for :ATOM."
+  (ecase kind
+    (:null (cond (if-not-nil (funcall if-not-nil miss))
+                 (t (funcall if-nil hit) (funcall jump miss))))
+    (:list (funcall check-tag +list-tag+ miss))
+    (:cons (funcall if-nil miss) (funcall check-tag +list-tag+ miss))
+    (:atom (funcall if-nil hit)
+           (cond (if-tag (funcall if-tag +list-tag+ miss))
+                 (t (funcall check-tag +list-tag+ hit) (funcall jump miss))))
+    (:character (funcall check-tag +character-tag+ miss))
+    (:function (funcall check-tag +callable-tag+ miss))
+    ;; Any object with a heap header. For a vector: a simple one.
+    (:heap (funcall check-tag +heap-tag+ miss))
+    (:single-float (funcall single-float miss))
+    (:octet-vector (funcall unwrap)
+                   (funcall check-tag +heap-tag+ miss)
+                   (funcall layout +octet-vector-layout+ miss))
+    (:string (funcall unwrap) (funcall simple-string miss))
+    (:simple-string
+     ;; Only a simple NIL vector has a zero adjustable flag.
+     (let ((descriptor (fresh-label)))
+       (funcall simple-string descriptor)
+       (funcall jump hit)
+       (funcall mark descriptor)
+       (funcall check-tag +instance-tag+ miss)
+       (funcall simple-descriptor miss)))
+    ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector
+      :u16-vector :i16-vector :double-vector)
+     (when (member kind '(:bit-vector :u16-vector :i16-vector :double-vector)) (funcall unwrap))
+     (when (eq kind :symbol) (funcall if-nil hit))
+     (funcall check-tag +heap-tag+ miss)
+     (funcall layout (tag-test-layout kind) miss))))
+
 (defun emit-tag-branch (c kind miss)
   ;; RAX holds the tested value. Fall through on success, including
   ;; early successes such as NIL for SYMBOLP and ATOM.
   (let ((hit (fresh-label)))
-    (flet ((if-nil (label)
-             (octets c #x49 #x3b #x47 +exec-nil+ #x0f #x84)
-             (reference c 0 label)))
-      (ecase kind
-        (:null (octets c #x49 #x3b #x47 +exec-nil+ #x0f #x85)
-               (reference c 0 miss))
-        (:list (check-rax-tag c +list-tag+ miss))
-        (:cons (if-nil miss) (check-rax-tag c +list-tag+ miss))
-        (:atom (if-nil hit) (check-rax-tag c +list-tag+ hit)
-               (octets c #xe9) (reference c 0 miss))
-        (:octet-vector (check-octet-vector c miss))
-        (:function (check-rax-tag c +callable-tag+ miss))
-        ;; Any object with a heap header. For a vector: a simple one.
-        (:heap (check-rax-tag c +heap-tag+ miss))
-        (:single-float (octets c #x83 #xf8 +single-tag+ #x0f #x85)
-                       (reference c 0 miss))
-        (:character (check-rax-tag c +character-tag+ miss))
-        (:string (unwrap-vector c) (check-simple-string c miss))
-        (:simple-string
-         ;; Only a simple NIL vector has a zero adjustable flag.
-         (let ((descriptor (fresh-label)))
-           (check-simple-string c descriptor)
-           (octets c #xe9) (reference c 0 hit)
-           (mark-label c descriptor)
-           (check-rax-tag c +instance-tag+ miss)
-           (octets c #x83 #x78 (- 256 +instance-tag+) +adjustable-vector-layout+ #x0f #x85)
-           (reference c 0 miss)
-           (octets c #x48 #x83 #x78 (- 24 +instance-tag+) 0 #x0f #x85)
-           (reference c 0 miss)))
-        ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector :u16-vector :i16-vector :double-vector)
-         (when (member kind '(:bit-vector :u16-vector :i16-vector :double-vector)) (unwrap-vector c))
-         (when (eq kind :symbol) (if-nil hit))
-         (check-rax-tag c +heap-tag+ miss)
-         (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+))
-                   (ecase kind
-                     (:symbol +symbol-layout+)
-                     ((:bit-vector :simple-bit-vector) +bit-vector-layout+)
-                     (:complex +complex-layout+)
-                     (:double-float +double-layout+)
-                     (:u16-vector +u16-vector-layout+)
-                     (:i16-vector +i16-vector-layout+)
-                     (:double-vector +double-vector-layout+)
-                     (:ratio +ratio-layout+)
-                     (:bignum +bignum-layout+)
-                     (:simple-vector +simple-vector-layout+))
-                   #x0f #x85)
-         (reference c 0 miss))))
+    (flet ((branch (opcode label) (octets c #x0f opcode) (reference c 0 label)))
+      (emit-kind-test
+       kind hit miss
+       :if-nil (lambda (label) (octets c #x49 #x3b #x47 +exec-nil+) (branch #x84 label))
+       :if-not-nil (lambda (label) (octets c #x49 #x3b #x47 +exec-nil+) (branch #x85 label))
+       :jump (lambda (label) (octets c #xe9) (reference c 0 label))
+       :mark (lambda (label) (mark-label c label))
+       :check-tag (lambda (tag label) (check-rax-tag c tag label))
+       :unwrap (lambda () (unwrap-vector c))
+       :simple-string (lambda (label) (check-simple-string c label))
+       :single-float (lambda (label) (octets c #x83 #xf8 +single-tag+) (branch #x85 label))
+       :layout (lambda (layout label)
+                 (octets c #x83 #x78 (ldb (byte 8 0) (- +heap-tag+)) layout)
+                 (branch #x85 label))
+       :simple-descriptor (lambda (label)
+                            (octets c #x83 #x78 (- 256 +instance-tag+) +adjustable-vector-layout+)
+                            (branch #x85 label)
+                            (octets c #x48 #x83 #x78 (- 24 +instance-tag+) 0)
+                            (branch #x85 label))))
     (mark-label c hit)))
 
 (defun emit-tag-test (c kind load-truth)

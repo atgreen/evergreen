@@ -321,3 +321,47 @@
         (risc-array-payload c +latin1-string-layout+)
         (mark-label c tag)
         (risc-array-tag c +string-layout+)))))
+
+(defun risc-tag-test (c kind load-truth)
+  ;; OBJ holds the operand. Leave TRUTH or NIL in OBJ.
+  (with-risc-registers
+    (let ((hit (gensym)) (miss (gensym)) (done (gensym)))
+      (flet ((jump (label) (r-branch c :al label)))
+        (emit-kind-test
+         kind hit miss
+         :if-nil (lambda (label) (r-compare-nil c obj) (r-branch c :eq label))
+         :jump #'jump
+         :mark (lambda (label) (mark-label c label))
+         :check-tag (lambda (tag label) (risc-check-tag c tag label))
+         :unwrap (lambda () (risc-unwrap-vector c))
+         :simple-string (lambda (label) (risc-check-simple-string c label))
+         :single-float (lambda (label)
+                         (r-cmp-w-imm c obj +single-tag+)
+                         (r-branch c :ne label))
+         :layout (lambda (layout label)
+                   (r-layout c obj +heap-tag+)
+                   (r-cmp-w-imm c idx layout)
+                   (r-branch c :ne label))
+         :simple-descriptor (lambda (label)
+                              (r-layout c obj +instance-tag+)
+                              (r-cmp-w-imm c idx +adjustable-vector-layout+)
+                              (r-branch c :ne label)
+                              (r-ld c idx obj (- 24 +instance-tag+))
+                              (r-cmp-imm c idx 0)
+                              (r-branch c :ne label)))
+        (mark-label c hit)
+        (funcall load-truth)
+        (jump done)
+        (mark-label c miss)
+        (r-load-nil c obj)
+        (mark-label c done)))))
+
+(defun risc-fixnum-test (c low high load-truth)
+  (with-risc-registers
+    (let ((miss (gensym)) (done (gensym)))
+      (risc-fixnum-guard c low high miss)
+      (funcall load-truth)
+      (r-branch c :al done)
+      (mark-label c miss)
+      (r-load-nil c obj)
+      (mark-label c done))))

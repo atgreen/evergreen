@@ -293,8 +293,8 @@
            (egcl.abi::ppc-compare-nil c 3)
            (if (eq op :branch-nil) (egcl.abi::ppc-branch c :eq (second args))
                (egcl.abi::ppc-branch c :ne bad-arity)))
-          (:tag-test (egcl.abi::ppc-tag-test c (fourth args) (lambda () (input 3 (second inputs)))))
-          (:fixnum-test (egcl.abi::ppc-fixnum-test c (fourth args) (fifth args)
+          (:tag-test (egcl.abi::risc-tag-test c (fourth args) (lambda () (input 3 (second inputs)))))
+          (:fixnum-test (egcl.abi::risc-fixnum-test c (fourth args) (fifth args)
                                                    (lambda () (input 3 (second inputs)))))
           (:char-code
            (egcl.abi::risc-char-code c (egcl.abi::unary-failure-label c 3 (third args) bad-list)))
