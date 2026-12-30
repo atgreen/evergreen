@@ -349,11 +349,11 @@ impl Background {
             _ => return Err("EGCL_WORKER_START must be eager or lazy".into()),
         };
         let mut file = egcl_runtime::executable_file().map_err(|e| e.to_string())?;
-        let (offset, true) = Window::application_footer(&mut file)
+        let (offset, ImageKind::Repl | ImageKind::Language) = Window::image_footer(&mut file)
             .map_err(|e| e.to_string())?
-            .ok_or("background T2 requires an embedded REPL")?
+            .ok_or("background T2 requires an embedded compiler")?
         else {
-            return Err("background T2 requires an embedded REPL".into());
+            return Err("background T2 requires an embedded compiler".into());
         };
         let (sender, requests) = std::sync::mpsc::channel();
         let (results, receiver) = std::sync::mpsc::channel();
@@ -1513,8 +1513,14 @@ pub(super) fn save(
             out.write_all(&offset.to_le_bytes())?;
             // The build marks the bundled REPL, which accepts runtime
             // flags, before a macOS signature would forbid a later patch.
-            let repl = std::env::var_os("EGCL_SAVE_REPL").is_some();
-            out.write_all(if repl { b"EGCLREP1" } else { b"EGCLAPP1" })?;
+            let footer = if std::env::var_os("EGCL_SAVE_REPL").is_some() {
+                b"EGCLREP1"
+            } else if std::env::var_os("EGCL_SAVE_LANGUAGE").is_some() {
+                b"EGCLLNG1"
+            } else {
+                b"EGCLAPP1"
+            };
+            out.write_all(footer)?;
         }
         #[cfg(target_os = "macos")]
         if executable {

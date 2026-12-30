@@ -57,6 +57,7 @@ mod precise;
 mod sockets;
 mod crypto;
 mod environment;
+pub use environment::ImageKind;
 mod events;
 mod flight;
 mod files;

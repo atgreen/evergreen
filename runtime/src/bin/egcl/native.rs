@@ -7,7 +7,7 @@ use egcl_runtime::host as std;
 use std::{eprintln, print, println};
 use egcl_runtime::{
     abi::SINGLE_TAG,
-    code::Window,
+    code::{ImageKind, Window},
     data::{character_text, exact},
     object::{LoadError, verify},
 };
@@ -1703,12 +1703,16 @@ pub(super) fn run() -> Completion {
     #[cfg(unix)]
     egcl_runtime::code::start_diagnostics().map_err(|e| format!("diagnostics: {e}"))?;
     let mut runtime = egcl_runtime::executable_file().map_err(|e| e.to_string())?;
-    let image = Window::application_footer(&mut runtime).map_err(|e| e.to_string())?;
-    if let Some((offset, false)) = image {
-        return application::start(runtime, offset, false);
+    let image = Window::image_footer(&mut runtime).map_err(|e| e.to_string())?;
+    if let Some((offset, kind)) = image
+        && kind != ImageKind::Repl
+    {
+        // A language owns argv like an application, but participates in
+        // the same two-step compiler startup as the bundled REPL.
+        return application::start(runtime, offset, kind == ImageKind::Language);
     }
     let repl_args = without_startup_options(image.is_some())?;
-    if let Some((offset, true)) = image
+    if let Some((offset, ImageKind::Repl)) = image
         && (repl_args.is_empty() || repl_args == ["--repl"])
     {
         return application::start(runtime, offset, true);
