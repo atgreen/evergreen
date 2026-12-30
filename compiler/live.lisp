@@ -247,7 +247,7 @@
 
 (defun checked-index-p (op)
   (or (indexed-leaf-p op)
-      (member (machine-op-opcode op) '(:guard-aref :guard-octet-store :guard-u16-store :guard-vector-store))))
+      (machine-opcode-p (machine-op-opcode op) :checked-index)))
 
 (defun signed-loop-comparison-p (op)
   (and (eq (machine-op-opcode op) :template)
@@ -298,7 +298,7 @@
            (when dst (pushnew dst facts))))))
     ;; A masked return or checked product proves only the result.
     ;; An unused argument, for example, can still be an arbitrary object.
-    (when (and dst (or (member code '(:literal :guard-add :guard-sub :guard-word :guard-product :add :sub :logand :logior :logxor))
+    (when (and dst (or (machine-opcode-p code :fixnum-result)
                        (and (eq code :guard-field) (checked-field-bounds (machine-op-immediate op)))
                        (and (member code '(:guard-aref :octet-read :u16-read))
                             (member (machine-op-immediate op)
@@ -880,7 +880,7 @@
                 ((eq (machine-op-opcode op) :copy)
                  (setf (gethash dst numbers) (value-id (first (machine-op-inputs op))))
                  (push dst available))
-                ((or (member (machine-op-opcode op) '(:guard-add :guard-sub :add :sub :logand :logior :logxor))
+                ((or (machine-opcode-p (machine-op-opcode op) :numbered)
                      (and epochs (svref-leaf-p op)))
                  (let* ((key (key inst)) (old (gethash key expressions))
                         (source (and old (find old available :key (lambda (n) (gethash n numbers))))))
@@ -919,8 +919,8 @@
           (let* ((inst (machine-op-source op)) (results (machine-op-outputs op)))
             (keep (recovery-names (instruction-after inst)))
             (when (and results (null (rest results)) (not (gethash (first results) needed)))
-              (case (machine-op-opcode op)
-                ((:copy :literal :add :sub :logand :logior :logxor)
+              (case (if (machine-opcode-p (machine-op-opcode op) :pure) :pure (machine-op-opcode op))
+                (:pure
                  ;; Only proven arithmetic is pure. A guard or generic
                  ;; helper can still signal a condition.
                  (setf (machine-op-opcode op) :dead
