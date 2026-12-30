@@ -2,6 +2,9 @@
 
 ## Acceptance on Linux x86-64
 
+See the [verification report](verification.md) for exact revisions,
+measurements, checks and limitations.
+
 From a fresh checkout with the [build prerequisites](../../README.md#getting-egcl),
 Git, Python 3, binutils, a C compiler and Java 21 installed, run
 
@@ -683,9 +686,12 @@ builder samples addition operands. Each frontend evaluates the binding
 and arguments once before the fast path. A redefined or shadowed `+`
 still uses the language's ordinary calling convention.
 
-The EGCL test exercises the named caller's tier changes. An exploratory
-EGCL test promoting an anonymous closure directly stayed in T1. The
-EGCL check verifies the definition file and offset at all three stages.
+The EGCL test exercises the named caller's tier changes and verifies
+the definition file and offset at all three stages. In a separate REPL
+experiment, a returned anonymous closure stayed in T1 during a single
+warmup loop. Repeating the calls in batches at successive prompts let
+the optimized code become visible. That closure also retained its capture
+across GC and returned to T1 on the eighth miss.
 EGSCM and EGCLJ also exercise a type error at each stage and require the
 exact line and column of the original binary addition. This checks
 source retention separately from the large-integer recovery itself.
