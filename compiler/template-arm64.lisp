@@ -421,7 +421,21 @@
        :load-tagged #'a64-load-tagged :root-load #'a64-root-load :ld-w #'a64-ldr-w
        :profile #'a64-profile :heat 17 :decision #'a64-decision
        :results (list +arm64-results-0+ +arm64-results-1+ +arm64-results-2+)
-       :epilogue #'a64-epilogue :invoke #'a64-invoke :combine-values 'a64-combine-values
+       :epilogue #'a64-epilogue :invoke #'a64-invoke :combine-values 'risc-combine-values
+       :push-spread (lambda (c)
+                      (let ((copy (gensym)))
+                        (a64-add-imm c 2 6 -6)
+                        (a64-lsl c 1 2 3)
+                        (a64-add-imm c 1 1 15)
+                        (a64-and-imm c 1 1 :not-15)
+                        (a64 c #xcb2163ff)                   ; SUB SP,SP,X1,UXTX
+                        (a64-add-imm c 3 9 (* 7 +word+))
+                        (a64-mov c 4 +a64-sp+)
+                        (mark-label c copy)
+                        (a64 c #xf8408465)                   ; LDR X5,[X3],#8
+                        (a64 c #xf8008485)                   ; STR X5,[X4],#8
+                        (a64 c #xf1000442)                   ; SUBS X2,X2,#1
+                        (a64-branch c :ne copy)))
        :vector-call 'a64-vector-call :structure 'a64-structure :listed-sites t
        :named-dispatch 'a64-named-dispatch :inline-call 'a64-inline-call
        :helper 16 :mapped-call #'a64-mapped-call
@@ -740,9 +754,8 @@
     (mark-label c done)))
 
 (defun a64-vector-call (c mode inputs homes failure transfer)
-  (flet ((load-input (reg h) (a64-home c t reg h homes))
-         (reported (kind) (if (body-code-runtime-ok c) (runtime-failure-label c kind) failure)))
-    (ecase mode
+  (flet ((load-input (reg h) (a64-home c t reg h homes)))
+    (case mode
       (:exclude-char
        (load-input 1 (first inputs))
        (load-input 2 (second inputs))
@@ -761,64 +774,22 @@
          (a64-movz c 4 (ecase mode (:slice 7) (:uppercase 8) (:lowercase 9)))
          (a64-mov c 0 +a64-exec+)
          (a64-call-helper c +exec-string-copy+)))
-      (:length
-       (load-input 0 (first inputs))
-       (risc-vector-access c :array-size nil (reported +runtime-sequence-error+) :logical t))
-      (:require
-       (load-input 0 (first inputs))
-       (a64-compare-nil c 0)
-       (a64-branch c :eq failure))
-      (:elements (risc-buffer-call c +exec-vector+ 0 inputs homes transfer))
-      (:packed (risc-buffer-call c +exec-vector+ 9 inputs homes transfer))
-      (:packed-kind (risc-buffer-call c +exec-vector+ 10 inputs homes transfer))
-      ((:fill :octets :u16s :i16s :bits :string :base-string :doubles)
-       (assert (= 2 (length inputs)))
-       (load-input 0 (first inputs))
-       (risc-fixnum-guard c 0 (- #xffffffff 2) (reported +runtime-size-error+))
-       (when (eq mode :doubles)
-         (load-input 1 (second inputs))
-         (risc-check-double c 1 failure))
-       (when (member mode '(:octets :u16s :i16s :bits :base-string))
-         (load-input 0 (second inputs))
-         (risc-fixnum-guard c (if (eq mode :i16s) -32768 0)
-                           (ecase mode (:bits 1) ((:octets :base-string) 255) (:u16s 65535) (:i16s 32767)) failure))
-       (when (eq mode :string)
-         (load-input 0 (second inputs))
-         (risc-check-tag c +character-tag+ failure))
-       (risc-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4) (:doubles 5) (:u16s 6) (:base-string 7) (:i16s 8))
-                        inputs homes transfer))
-      ((:store :svstore :char-store :schar-store)
-       (destructuring-bind (owner index value) inputs
-         (load-input 0 owner)
-         (when (eq mode :schar-store)
-           (risc-check-simple-string c failure)
-           (setf mode :char-store))
-         (risc-vector-access
-          c mode (lambda () (load-input 9 index)) failure
-          :store-character
-          (lambda ()
-            ;; Preserve the resolved owner in X0 and index in X9.
-            (load-input 1 value)
-            (a64-and-imm c 6 1 15)
-            (a64-cmp-imm c 6 +character-tag+)
-            (a64-branch c :ne failure)
-            ;; Reject a non-Latin-1 character before the store helper.
-            ;; Its generic type-error transfer does not carry this site's
-            ;; condition landing on AArch64, while FAILURE does.
-            (let ((wide (gensym)))
-              (a64-layout c 0 +heap-tag+ 6)
-              (a64-cmp-w-imm c 6 +latin1-string-layout+)
-              (a64-branch c :ne wide)
-              (a64-lsr c 6 1 4)
-              (a64-cmp-w-imm c 6 #xff)
-              (a64-branch c :hi failure)
-              (mark-label c wide))
-            (risc-buffer-call c +exec-store-slot+ 1 inputs homes transfer :owner-in-obj t))
-          :load-byte (lambda () (load-input 1 value))
-          :store-word (lambda ()
-                        (risc-buffer-call c +exec-store-slot+ 0 inputs homes transfer
-                                         :owner-in-obj t)))
-         (load-input 0 value))))))
+      (t
+       (risc-vector-call
+        c mode inputs homes failure transfer
+        :character-check
+        (lambda ()
+          ;; Reject a non-Latin-1 character before the store helper.
+          ;; Its generic type-error transfer does not carry this site's
+          ;; condition landing on AArch64, while FAILURE does.
+          (let ((wide (gensym)))
+            (a64-layout c 0 +heap-tag+ 6)
+            (a64-cmp-w-imm c 6 +latin1-string-layout+)
+            (a64-branch c :ne wide)
+            (a64-lsr c 6 1 4)
+            (a64-cmp-w-imm c 6 #xff)
+            (a64-branch c :hi failure)
+            (mark-label c wide))))))))
 
 (defun a64-buffer-character (c descriptor miss)
   ;; Staged arguments are (character stream) or (stream eofp fallback).
@@ -1088,54 +1059,6 @@
       (a64-str c +a64-zr+ +a64-exec+ +exec-pending+)
       (mark-label c invoke))
     (a64-failure-call c slot count transfer)))
-
-(defun a64-combine-values (c groups slot transfer frame &optional site invoke)
-  (check-type groups (unsigned-byte 32))
-  (check-type slot (or null (unsigned-byte 32)))
-  ;; combine(exec, groups, call) returns the spread prefix COUNT,
-  ;; A0..A5, then the tail, or zero on transfer.
-  (a64-load-constant c 1 groups)
-  (a64-movz c 2 (if (or slot invoke) 1 0))
-  (a64-mov c 0 +a64-exec+)
-  (a64-call-helper c +exec-combine+)
-  (a64-cbz c 0 transfer)
-  (when (or slot invoke)
-    ;; No poll until the callee owns the arguments.
-    (let ((ready (gensym)) (stack (gensym)) (copy (gensym)))
-      (a64-mov c 9 0)
-      (a64-ldr c 6 9 0)
-      (a64-cmp-imm c 6 7)
-      (a64-branch c :lo ready)
-      (a64-cmp-imm c 6 (1+ +stack-argument-limit+))
-      (a64-branch c :lo stack)
-      ;; Beyond the limit the callee receives the packed vector.
-      (a64-sp-adjust c -16)
-      (a64-ldr c 0 9 (* 7 +word+))
-      (a64-str c 0 +a64-sp+ 0)
-      (a64-branch c :al ready)
-      (mark-label c stack)
-      ;; Reserve COUNT-6 words rounded up to 16 bytes, then copy them
-      ;; in order from the lowest address.
-      (a64-add-imm c 2 6 -6)
-      (a64-lsl c 1 2 3)
-      (a64-add-imm c 1 1 15)
-      (a64-and-imm c 1 1 :not-15)
-      (a64 c #xcb2163ff)                                 ; SUB SP,SP,X1,UXTX
-      (a64-add-imm c 3 9 (* 7 +word+))
-      (a64-mov c 4 +a64-sp+)
-      (mark-label c copy)
-      (a64 c #xf8408465)                                 ; LDR X5,[X3],#8
-      (a64 c #xf8008485)                                 ; STR X5,[X4],#8
-      (a64 c #xf1000442)                                 ; SUBS X2,X2,#1
-      (a64-branch c :ne copy)
-      (mark-label c ready))
-    (loop for reg in (list +arm64-args-0+ +arm64-args-1+ +arm64-args-2+
-                           +arm64-args-3+ +arm64-args-4+ +arm64-args-5+)
-          for offset from +word+ by +word+
-          do (a64-ldr c reg 9 offset))
-    (a64-ldr c 6 9 0)
-    (if invoke (funcall invoke) (a64-named-dispatch c slot transfer frame site))
-    (risc-capture c)))
 
 (defvar *a64-slot-writer* nil)
 

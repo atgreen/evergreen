@@ -104,6 +104,11 @@
 ;;;                              home TARGET, resolving a symbol out of line
 ;;;   COMBINE-VALUES (groups slot transfer frame &optional site invoke)
 ;;;                              call with the values of GROUPS as arguments
+;;;   PUSH-SPREAD ()             below SP, reserve COUNT-6 words rounded up to
+;;;                              16 bytes and copy the spread arguments past
+;;;                              the sixth into them in order, COUNT in AUX
+;;;                              and the spread vector in IDX
+;;;                              (RISC-COMBINE-VALUES)
 ;;;   VECTOR-CALL (mode inputs homes failure transfer)  a vector step
 ;;;   STRUCTURE (descriptor inputs homes failure transfer)
 ;;;   LISTED-SITES               true when a list of sampled sites also
@@ -148,7 +153,7 @@
 ;;;                              them and return from the stub
 (defstruct risc-port
   name obj idx arg aux tmp exec callable fp sp args link
-  load-tagged root-load ld-w profile heat decision results epilogue invoke combine-values
+  load-tagged root-load ld-w profile heat decision results epilogue invoke combine-values push-spread
   vector-call structure listed-sites named-dispatch inline-call helper mapped-call
   jump-register store-barrier cons-prefix checked ash-right try-ash frame-to-sp
   pending-conversion
@@ -651,6 +656,42 @@ rotated run of ones; all-zero and all-one words are not encodable."
       (r-mov c a0 exec)
       (r-call-helper c +exec-capture+))))
 
+;;; The values of GROUPS as the arguments of a call (AArch64, ppc64le).
+(defun risc-combine-values (c groups slot transfer frame &optional site invoke)
+  (check-type groups (unsigned-byte 32))
+  (check-type slot (or null (unsigned-byte 32)))
+  (with-risc-registers
+    ;; combine(exec, groups, call) returns the spread prefix COUNT,
+    ;; A0..A5, then the tail, or zero on transfer.
+    (r-load-constant c (second args) groups)
+    (r-load-constant c (third args) (if (or slot invoke) 1 0))
+    (r-mov c obj exec)
+    (r-call-helper c +exec-combine+)
+    (r-cbz c obj transfer)
+    (when (or slot invoke)
+      ;; No poll until the callee owns the arguments.
+      (let ((ready (gensym)) (stack (gensym)))
+        (r-mov c idx obj)
+        (r-ld c aux idx 0)
+        (r-cmpl-imm c aux 7)
+        (r-branch c :lo ready)
+        (r-cmpl-imm c aux (1+ +stack-argument-limit+))
+        (r-branch c :lo stack)
+        ;; Beyond the limit the callee receives the packed vector.
+        (r-sp-adjust c -16)
+        (r-ld c obj idx (* 7 +word+))
+        (r-st c obj sp 0)
+        (r-branch c :al ready)
+        (mark-label c stack)
+        (funcall (risc-port-push-spread *risc*) c)
+        (mark-label c ready))
+      (loop for reg in args
+            for offset from +word+ by +word+
+            do (r-ld c reg idx offset))
+      (r-ld c aux idx 0)
+      (if invoke (funcall invoke) (r-named-dispatch c slot transfer frame site))
+      (risc-capture c))))
+
 (defun risc-peek-primary (c)
   (with-risc-registers
     (r-mov c obj exec)
@@ -839,6 +880,65 @@ rotated run of ones; all-zero and all-one words are not encodable."
             ;; return tagged zero.
             (risc-pending c transfer)
             (r-cbz c obj transfer))))))                   ; zero means transfer
+
+;;; The vector steps of AArch64 and ppc64le. CHARACTER-CHECK, if given,
+;;; runs after the character tag test of a string store, with the
+;;; resolved owner in OBJ, the index in IDX and the character in ARG.
+(defun risc-vector-call (c mode inputs homes failure transfer &key character-check)
+  ;; A dense T1 frame reports a bad sequence or size with the object in
+  ;; OBJ through the runtime-error stubs, as template.lisp does.
+  (with-risc-registers
+    (flet ((load-input (reg h) (r-home c t reg h homes))
+           (reported (kind) (if (body-code-runtime-ok c) (runtime-failure-label c kind) failure)))
+      (ecase mode
+        (:length
+         (load-input obj (first inputs))
+         (risc-vector-access c :array-size nil (reported +runtime-sequence-error+) :logical t))
+        (:require
+         (load-input obj (first inputs))
+         (r-compare-nil c obj)
+         (r-branch c :eq failure))
+        (:elements (risc-buffer-call c +exec-vector+ 0 inputs homes transfer))
+        (:packed (risc-buffer-call c +exec-vector+ 9 inputs homes transfer))
+        (:packed-kind (risc-buffer-call c +exec-vector+ 10 inputs homes transfer))
+        ((:fill :octets :u16s :i16s :bits :string :base-string :doubles)
+         (assert (= 2 (length inputs)))
+         (load-input obj (first inputs))
+         (risc-fixnum-guard c 0 (- #xffffffff 2) (reported +runtime-size-error+))
+         (when (eq mode :doubles)
+           (load-input arg (second inputs))
+           (risc-check-double c arg failure))
+         (when (member mode '(:octets :u16s :i16s :bits :base-string))
+           (load-input obj (second inputs))
+           (risc-fixnum-guard c (if (eq mode :i16s) -32768 0)
+                             (ecase mode (:bits 1) ((:octets :base-string) 255) (:u16s 65535) (:i16s 32767)) failure))
+         (when (eq mode :string)
+           (load-input obj (second inputs))
+           (risc-check-tag c +character-tag+ failure))
+         (risc-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4) (:doubles 5) (:u16s 6) (:base-string 7) (:i16s 8))
+                          inputs homes transfer))
+        ((:store :svstore :char-store :schar-store)
+         (destructuring-bind (owner index value) inputs
+           (load-input obj owner)
+           (when (eq mode :schar-store)
+             (risc-check-simple-string c failure)
+             (setf mode :char-store))
+           (risc-vector-access
+            c mode (lambda () (load-input idx index)) failure
+            :store-character
+            (lambda ()
+              ;; Preserve the resolved owner in OBJ and index in IDX.
+              (load-input arg value)
+              (r-and-imm c aux arg 15)
+              (r-cmp-imm c aux +character-tag+)
+              (r-branch c :ne failure)
+              (when character-check (funcall character-check))
+              (risc-buffer-call c +exec-store-slot+ 1 inputs homes transfer :owner-in-obj t))
+            :load-byte (lambda () (load-input arg value))
+            :store-word (lambda ()
+                          (risc-buffer-call c +exec-store-slot+ 0 inputs homes transfer
+                                           :owner-in-obj t)))
+           (load-input obj value)))))))
 
 (defun risc-box-raw-double (c transfer)
   ;; OBJ holds the raw binary64 payload. Pass its two halves as tagged
