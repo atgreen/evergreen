@@ -2345,22 +2345,24 @@ unsafe fn locked_arithmetic(exec: *mut Execution, l: usize, r: usize, operation:
         (2, Some(a), Some(b)) => b != 0 && b != -1 && a % b == 0,
         _ => false,
     };
-    if pure {
-        return unsafe { super::arithmetic(exec, l, r, operation) };
-    }
-    if matches!(operation, 0..=2 | 5 | 6)
-        && (double(l) || double(r) || single(l) || single(r))
-        && float_or_fixnum(l)
-        && float_or_fixnum(r)
-        && let Some(local) = unsafe { (*exec).local_objects.cast::<LocalObjects>().as_mut() }
-    {
-        unsafe { refill_if_low(exec, local) };
-        return unsafe { super::arithmetic(exec, l, r, operation) };
-    }
-    // Integer results, bignums included, fit this thread's buffer.
+    // SAFETY: each running worker owns its execution and allocation
+    // buffer. Adoption waits for it to stop. Pass only that buffer to
+    // arithmetic, even for a result expected to be immediate.
     if let Some(local) = unsafe { (*exec).local_objects.cast::<LocalObjects>().as_mut() } {
-        unsafe { refill_if_low(exec, local) };
-        if let Some(value) = unsafe { super::local_exact(&mut *exec, local, l, r, operation) } {
+        if !pure {
+            unsafe { refill_if_low(exec, local) };
+        }
+        let ctx = unsafe { &mut *exec };
+        if pure || (matches!(operation, 0..=2 | 5 | 6)
+            && (double(l) || double(r) || single(l) || single(r))
+            && float_or_fixnum(l)
+            && float_or_fixnum(r))
+        {
+            let out = super::ArithmeticStorage::Worker(local);
+            if let Some(value) = unsafe { super::try_arithmetic(ctx, out, l, r, operation) } {
+                return value;
+            }
+        } else if let Some(value) = unsafe { super::local_exact(ctx, local, l, r, operation) } {
             return value;
         }
     }
