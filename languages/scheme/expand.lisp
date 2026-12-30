@@ -3,7 +3,6 @@
 (in-package :evergreen.scheme)
 
 (defvar *immutable-environment* nil)
-(defvar *imported-bindings* nil)
 
 (defun check-writable (node name)
   (when (and *imported-bindings* (gethash name *imported-bindings*))
@@ -221,7 +220,6 @@
     (apply #'call-at node (arity-dispatcher (nreverse arities)) (nreverse functions))))
 
 (defvar *standard-syntax* nil)
-(defvar *standard-definitions* nil)
 
 (defun load-standard-syntax (path)
   ;; Keep helper macros in the definition environment only.

@@ -418,6 +418,39 @@
       (if signature (store (procedure node (cdr signature) (cdr args)))
           (expression (second args) #'store)))))
 
+(defvar *standard-definitions* nil)
+(defvar *imported-bindings* nil)
+
+(defun standard-binary (name op)
+  ;; Match the immutable library cell, not just its spelling. In particular,
+  ;; an import can rename subtraction to +, or the REPL can redefine +.
+  (when (and *imported-bindings* *standard-definitions*
+             (member op '("+" "-" "*" "/" "=" "<" ">" "<=" ">=") :test #'equal))
+    (let ((binding (gethash name *imported-bindings*))
+          (private (gethash name *standard-definitions*)))
+      (when (and binding private (eq binding (gethash name *globals*))
+                 (eq binding (get private 'library-cell)))
+        (car binding)))))
+
+(defun numeric-result (fn x y location)
+  (if (eq fn #'+)
+      (progn
+        (result :invoke (literal #'evergreen.core::builtin-add-p)
+                (literal fn) x y (literal location))
+        (result :add x y))
+      (result :invoke (literal fn) x y)))
+
+(defun direct-binary (fn args location next)
+  ;; Either operand can still capture the continuation. The primitive
+  ;; itself returns exactly one value and never calls back into Scheme.
+  (expression (first args)
+    (lambda (x)
+      (let ((key (gensym)))
+        (push (cons key x) (builder-locals *body*))
+        (expression (second args)
+          (lambda (y)
+            (deliver (numeric-result fn (lexical-home key) y location) next)))))))
+
 (defun application (forms next &optional ready add-location)
   ;; A later operand may capture the current continuation. Bind each
   ;; computed operand to a private name so the ordinary closure machinery
@@ -444,7 +477,8 @@
           (t
            (let* ((items (proper-items node)) (args (rest items))
                   (head (syntax-value (first items)))
-                  (op (and (name-p head) (not (lexical-home head)) (symbol-name head))))
+                  (op (and (name-p head) (not (lexical-home head)) (symbol-name head)))
+                  (binary (and op (= 2 (length args)) (standard-binary head op))))
              (cond
                ((equal op "quote")
                 (unless (= (length args) 1) (fail node "quote takes one operand"))
@@ -471,6 +505,7 @@
                   (lambda (value)
                     (emit :cell-store (cell (first args)) value)
                     (deliver (literal +unspecified+) next))))
+               (binary (direct-binary binary args (syntax-location node) next))
                (t (application items next nil
                                (when (and (equal op "+") (= (length args) 2))
                                  (syntax-location node))))))))))
