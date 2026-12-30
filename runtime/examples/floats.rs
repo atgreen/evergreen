@@ -20,6 +20,7 @@ fn main() {
         .install_specialized(verify(&file("F32-EXIT-T2")).unwrap(), base, &[])
         .unwrap();
     single::check(&mut w, &ids, exit);
+    single::traps(&mut w, &ids);
     let pressure = [
         "F32-PRESSURE-T1",
         "F32-PRESSURE-0",

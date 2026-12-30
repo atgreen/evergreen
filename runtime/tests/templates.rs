@@ -602,6 +602,7 @@ fn native_pipeline() {
         .install_specialized(verify(&files["F32-EXIT-T2"]).unwrap(), base, &[])
         .unwrap();
     single::check(&mut floats, &ids, exit);
+    single::traps(&mut floats, &ids);
     let pressure = [
         "F32-PRESSURE-T1",
         "F32-PRESSURE-0",

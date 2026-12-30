@@ -521,11 +521,15 @@
 ;;; tagged index and X1 a second value. Payloads start 16 bytes into
 ;;; the object. Elements load at their natural width.
 
-;;; W16 holds the bits of a single-float sum or product of the tagged
-;;; singles in X0 and X1. AArch64 runs with FPCR traps disabled, so
-;;; EMIT-SINGLE-FAULT-CHECK derives the IEEE exception from the bits
-;;; without their signs, as on ppc64le. X9 and X17 are scratch.
-(defun a64-single-fault-check (c failure)
+;;; W16 holds the bits of a single-float sum or product. AArch64 runs
+;;; with FPCR traps disabled, so EMIT-SINGLE-FAULT-CHECK derives the
+;;; IEEE exception from the bits without their signs, as on ppc64le.
+;;; OPERAND (which) emits any move and returns the register and bit
+;;; offset of operand WHICH (:A or :B); by default the tagged singles
+;;; in X0 and X1. X9 and X17 are scratch.
+(defun a64-single-fault-check (c failure
+                               &optional (operand (lambda (which)
+                                                    (values (ecase which (:a 0) (:b 1)) 32))))
   (flet ((compare (from shift)
            ;; UBFX X9,FROM,#SHIFT,#31; CMP X9,X17 (#x7f800000).
            (a64 c (logior #xd3400000 (ash shift 16) (ash (+ shift 30) 10) (ash from 5) 9))
@@ -538,7 +542,7 @@
                (a64-branch c :lo finite)
                (a64-branch c :hi nan))
      :operand (lambda (which class label)
-                (compare (ecase which (:a 0) (:b 1)) 32)
+                (multiple-value-call #'compare (funcall operand which))
                 (a64-branch c (ecase class (:special :hs) (:nan :hi)) label))
      :trap (lambda (code done)
              (a64-ldr-w c 9 +a64-exec+ +exec-fp-traps+)
@@ -1453,6 +1457,11 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
   (when *a64-stack-rest-site*
     (assert (and rest-p minimum shuffle))
     (incf homes (+ (mod homes 2) (* 2 +stack-rest-limit+))))
+  ;; x86-64, ppc64le and s390x also let a stack-assigned (SELECTED)
+  ;; body report through runtime stubs. AArch64 has kept the generic
+  ;; failure there since its stubs were added. Allowing it changes the
+  ;; T2-stack objects and needs a check that every selected encoder
+  ;; leaves the tagged homes current (eg2-xj59.48).
   (let* ((c (make-body-code :runtime-ok (not (or shuffle selected))))
          (frame (entry-frame-size homes minimum))
          (body (make-risc-body c arity homes frame operations shuffle))

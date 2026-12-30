@@ -46,10 +46,19 @@
 
 (defun aarch64-single-arithmetic (c op r a b bad-number number)
   ;; Sr = Sa op Sb, its bits in W16. Branch to NUMBER unless Sr is a NaN.
-  (declare (ignore bad-number))
+  ;; Keep an operand the result overwrites in S0 or S1, which hold no
+  ;; singles, for the fault check. FMOV S0/S1,operand.
+  (when (= r a) (egcl.abi::a64 c (logior #x1e204000 (ash a 5))))
+  (when (= r b) (egcl.abi::a64 c (logior #x1e204001 (ash b 5))))
   (egcl.abi::a64 c (logior (ecase op (:single-add #x1e202800) (:single-mul #x1e200800))
                            (ash b 16) (ash a 5) r))
   (egcl.abi::a64 c (logior #x1e260010 (ash r 5)))           ; FMOV W16,Sr
+  (egcl.abi::a64-single-fault-check
+   c bad-number
+   (lambda (which)
+     (let ((reg (ecase which (:a (if (= r a) 0 a)) (:b (if (= r b) 1 b)))))
+       (egcl.abi::a64 c (logior #x1e260009 (ash reg 5)))    ; FMOV W9,Sreg
+       (values 9 0))))
   (egcl.abi::a64 c (logior #x1e202000 (ash r 16) (ash r 5))) ; FCMP Sr,Sr
   (egcl.abi::a64-branch c :vc number))
 

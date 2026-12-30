@@ -4,7 +4,7 @@
 ;;; Write the single-float fixtures that runtime/tests/templates.rs checks
 ;;; on x86-64, for either target, for runtime/examples/floats.rs.
 ;;; sbcl --script floats.lisp ABI.LISP TARGET OUTPUT-DIRECTORY/
-;;; TARGET is x64 or s390x.
+;;; TARGET is x64, s390x or aarch64.
 (defvar *root* (merge-pathnames "../../" (make-pathname :name nil :type nil
                                                         :defaults *load-truename*)))
 (defvar *target* (intern (string-upcase (third sb-ext:*posix-argv*)) :keyword))
@@ -16,14 +16,20 @@
                 "bootstrap/loop" "bootstrap/control" "bootstrap/packages" "front" "interface"
                 "regalloc" "facts"))
   (load (merge-pathnames (format nil "compiler/~A.lisp" file) *root*)))
-(when (eq *target* :s390x)
+(unless (eq *target* :x64)
   (load (merge-pathnames "compiler/template-risc.lisp" *root*))
-  (load (merge-pathnames "compiler/template-s390x.lisp" *root*)))
-(dolist (file '("cfg" "pruned" "loops" "ranges" "select" "live" "assign"))
+  (load (merge-pathnames (ecase *target*
+                           (:s390x "compiler/template-s390x.lisp")
+                           (:aarch64 "compiler/template-arm64.lisp"))
+                         *root*)))
+(dolist (file '("cfg" "pruned" "loops" "ranges" "select" "live" "assign" "assigned" "rewrites"))
   (load (merge-pathnames (format nil "compiler/~A.lisp" file) *root*)))
-(load (merge-pathnames (if (eq *target* :s390x)
-                           "compiler/assigned-s390x.lisp"
-                           "compiler/assigned-x64.lisp")
+(when (eq *target* :aarch64)
+  (load (merge-pathnames "compiler/assigned-risc.lisp" *root*)))
+(load (merge-pathnames (ecase *target*
+                         (:s390x "compiler/assigned-s390x.lisp")
+                         (:aarch64 "compiler/assigned-aarch64.lisp")
+                         (:x64 "compiler/assigned-x64.lisp"))
                        *root*))
 (load (merge-pathnames "tests/single.lisp" *root*))
 (in-package #:egcl.xc)
@@ -39,9 +45,10 @@
                                       (core-function-operations core))))
 
 (defun save-assigned (file machine)
-  (save file (if (eq cl-user::*target* :s390x)
-                 (emit-assigned-s390x machine)
-                 (emit-assigned-x64 machine))))
+  (save file (ecase cl-user::*target*
+               (:s390x (emit-assigned-s390x machine))
+               (:aarch64 (emit-assigned-aarch64 machine))
+               (:x64 (emit-assigned-x64 machine)))))
 
 (let ((target cl-user::*target*))
   (save-assigned "GENERIC" (build-assigned-machine (generic-sum-core) 923 1 :target target))
