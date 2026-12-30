@@ -6,7 +6,7 @@
 (dolist (file '("core" "template" "bootstrap/world" "bootstrap/literals" "bootstrap/reader"
                 "bootstrap/expand" "bootstrap/environment" "bootstrap/places" "bootstrap/cltl2"
                 "front" "regalloc" "facts" "cfg" "pruned" "loops" "ranges" "select"
-                "live" "assign" "assigned" "assigned-x64"))
+                "live" "assign" "assigned" "rewrites" "assigned-x64"))
   (load (format nil "../compiler/~A.lisp" file)))
 (in-package #:egcl.xc)
 

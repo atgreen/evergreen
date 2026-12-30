@@ -17,7 +17,8 @@
 ;;;                            operand loaded from a slot (X16, r14)
 ;;;   LOAD-TAGGED (c r n)      load the tagged fixnum N
 ;;;   COPY (c dst src)         register to register
-;;;   RESIZE (c homes minimum) shrink the frame to T1's, keeping a raw count
+;;;   RESIZE (c words minimum) size the frame for WORDS homes, keeping a
+;;;                            ranged frame's raw count
 ;;;   EXIT (c homes entry id)  count the deopt, name HOMES in WORK, enter T1
 ;;;   BRANCH (c label)         unconditional branch
 ;;;   TEST-FIXNUM (c r fail)   branch to FAIL unless R holds a fixnum
@@ -27,6 +28,8 @@
 ;;;   LEAF, SINGLE             the port's leaf and unboxed-single encoders
 ;;;   ARITHMETIC (c op r a b), ARITHMETIC-IMMEDIATE (c op r a imm) and
 ;;;   VECTOR-READ (c owner index result) serve ENCODE-REGISTER-OPERATION.
+;;; A port that encodes a phase itself (x64 everything past the moves
+;;; and exits, s390x its comparisons) leaves the matching fields NIL.
 ;;;   EMIT (machine &rest keys) the port's EMIT-ASSIGNED-<port>
 ;;;   OSR-PROLOGUE (c homes depth)
 ;;;                            load the frame extent and packet depth at an

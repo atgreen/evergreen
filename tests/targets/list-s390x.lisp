@@ -6,7 +6,7 @@
 (dolist (file '("core" "template" "template-risc" "template-s390x" "bootstrap/world" "bootstrap/literals"
                 "bootstrap/reader" "bootstrap/expand" "bootstrap/environment" "bootstrap/places"
                 "bootstrap/cltl2" "front" "regalloc" "facts" "cfg" "pruned"
-                "loops" "ranges" "select" "live" "assign" "assigned" "assigned-s390x"))
+                "loops" "ranges" "select" "live" "assign" "assigned" "rewrites" "assigned-s390x"))
   (load (format nil "../../compiler/~A.lisp" file)))
 (in-package #:egcl.xc)
 (load "../pressure.lisp")
