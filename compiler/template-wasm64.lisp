@@ -689,9 +689,7 @@ copy of the operations LAYOUT behind it, and a failed guard goes there."
          (dispatches (find-if (lambda (op)
                                 (member op '(:push-block :push-tags :push-catch :push-cleanup)))
                               operations :key #'second))
-         (obligations (or dispatches
-                          (find-if (lambda (op) (member op '(:bind-special :bind-progv)))
-                                   operations :key #'second)))
+         (obligations (dynamic-frame-p operations dispatches))
          (seen (make-hash-table)))
     (labels ((result (index) (wasm c (:set-home index $val)))
              (load-pair (a b) (wasm c (:set $val (:home a)) (:set $rhs (:home b))))
