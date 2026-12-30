@@ -2611,7 +2611,7 @@ def check_masked_aref(call, work):
                     ":initial-element 3) 0)") == "99"
 
 
-def check_integer_reduction(call, work):
+def check_integer_reduction(call, work, *, adaptive=True):
     def kernel(fn, tier):
         body = list(installed((work / "profile.dump").read_bytes(),
                               "COMMON-LISP-USER::" + fn.upper(), tier))[-1]
@@ -2635,7 +2635,7 @@ def check_integer_reduction(call, work):
             ("literal-diff", "n", "(let ((s 0)) (dotimes (i n s) (decf s 11)))",
              "", lambda n: -11*n)):
         call(f"(defun {fn} ({args}) {form})")
-        for tier in ("T1", "T2"):
+        for tier in (("T1", "T2") if adaptive else ("T1",)):
             if tier == "T2":
                 deadline = time.monotonic() + 30
                 while call(f"(egcl-ext:function-tier '{fn})") != "2":
@@ -2644,7 +2644,8 @@ def check_integer_reduction(call, work):
                     time.sleep(.02)
             for n in (-2, 0, 1, 255, 256, 257, 513):
                 assert call(f"({fn} {n}{extra})") == str(result(max(n, 0))), (fn, tier, n)
-            assert kernel(fn, tier), (fn, tier)
+            # Adaptive T1 needs the original backedges to trigger promotion.
+            assert kernel(fn, tier) == (tier == "T2" or not adaptive), (fn, tier)
             if fn == "index-sum":
                 assert call("(index-sum 513 most-positive-fixnum)") == str(2**62-1+131328)
                 assert call("(index-sum 513 0.5d0)") == "131328.5d0"
@@ -4374,6 +4375,26 @@ def check_linked_reader(work):
                 proc.kill()
 
 
+def check_standalone_reductions(work):
+    # Without a worker, T1 is the only chance to specialize the loop.
+    env = dict(PATH="/nonexistent", HOME=str(work), EGCL_AUTO_T2="0",
+               EGCL_PERF_JITDUMP="profile.dump")
+    with subprocess.Popen([binary], cwd=work, env=env, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True) as proc:
+        def call(form):
+            print(form, file=proc.stdin, flush=True)
+            assert select.select([proc.stdout], [], [], 30)[0], form
+            result = proc.stdout.readline().strip()
+            assert result, form
+            return result
+
+        try:
+            check_integer_reduction(call, work, adaptive=False)
+        finally:
+            proc.stdin.close()
+            proc.wait(timeout=10)
+
+
 def check_sampling(work):
     source = ("(defun probe-vector (a) (incf loop-worker::*calls*) (let ((s 0)) "
               "(dotimes (i (length a) s) (incf s (svref a i)))))")
@@ -4399,6 +4420,9 @@ def check_sampling(work):
 
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)
+    standalone = work / "standalone"
+    standalone.mkdir()
+    check_standalone_reductions(standalone)
     check_sampling(work)
     check_linked_reader(work)
     # Compile the alternate entry independently after restoring the image.

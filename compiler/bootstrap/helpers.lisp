@@ -617,10 +617,14 @@
                                                         (eq (second (fourth ops)) :words-double)
                                                         (fboundp 'lower-double-reduction)
                                                         (funcall 'lower-double-reduction core)))
+                                        ;; Count every iteration in adaptive T1. A
+                                        ;; FASL can be loaded with a worker even if
+                                        ;; the compiling session has none.
+                                        (adaptive (and name (or collect-body *sample-helper-operands*)))
                                         (summed (and (member egcl.abi::*machine-target* '(:x64 :aarch64))
                                                      (not mapped) (not reduction)
                                                      (fboundp 'lower-loop-reduction)
-                                                     (funcall 'lower-loop-reduction core))))
+                                                     (funcall 'lower-loop-reduction core (not adaptive)))))
                                    (cond (mapped (emit-core-t1 mapped 1 1 nil 'emit-double-map))
                                          (reduction (emit-core-t1 reduction 1 1 nil 'emit-double-reduction))
                                          (summed
@@ -630,7 +634,7 @@
                                                             'emit-integer-reduction 'emit-octet-sum)))
                                          ;; Only the original Core has the same
                                          ;; homes as the worker's loop imports.
-                                         (t (let ((*helper-osr* (and name (or collect-body *sample-helper-operands*))))
+                                         (t (let ((*helper-osr* adaptive))
                                               (emit-seed core 1 1)))))))
                        (pools (vector (coerce body-links 'simple-vector)
                                       (symbols)

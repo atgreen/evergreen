@@ -111,29 +111,31 @@
               (values label flag i limit s guard kernel))))))))
 
 #+egcl
-(defun reduction-candidate-p (ops)
-  ;; Avoid constructing a graph for unrelated compiler helpers. There
-  ;; must be an update besides the increment of the loop counter.
+(defun reduction-candidate-p (ops integers)
+  ;; Avoid building an extra graph while compiling unrelated helpers.
+  ;; A simple scalar series has exactly two arithmetic updates. A
+  ;; packed sum may copy the value between the load and addition.
   (and (find :jump ops :key #'second)
        (or (find :exit-ge ops :key #'second) (find :branch-real-ge ops :key #'second))
-       (or (and (eq egcl.abi::*machine-target* :x64)
-                (not (find :aref ops :key #'second))
-                (>= (count-if (lambda (row) (member (second row) '(:add :sub))) ops) 2))
+       (if (find :aref ops :key #'second)
            (loop for (row . tail) on ops
                  thereis (and (eq :aref (second row))
                               (eq :add (second (find-if-not (lambda (op) (eq :copy (second op)))
-                                                           tail))))))))
+                                                           tail)))))
+           (and integers (eq egcl.abi::*machine-target* :x64)
+                (= 2 (count-if (lambda (row) (member (second row) '(:add :sub))) ops))
+                (= 1 (count-if (lambda (row) (member (second row) '(:exit-ge :branch-real-ge))) ops))))))
 
 #+egcl
-(defun lower-loop-reduction (core)
+(defun lower-loop-reduction (core &optional (integers t))
   (let ((ops (core-function-operations core)))
     ;; T1 also calls this pass. Avoid building a graph for unrelated
     ;; helpers, and preserve the original if T2 cannot model a primitive.
-    (when (reduction-candidate-p ops)
+    (when (reduction-candidate-p ops integers)
       (handler-case
           (dolist (region (nth-value 1 (build-loop-ssa core 1 1)))
             (multiple-value-bind (label flag i limit sum guard kernel) (reduction-plan ops region)
-              (when label
+              (when (and label (or integers (eq (first kernel) :octet-sum)))
                 (let* ((id (loop for op in ops maximize (first op)))
                        (tail (member (instruction-id label) ops :key #'first))
                        (scalar (first (instruction-args label)))
