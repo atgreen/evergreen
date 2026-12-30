@@ -53,3 +53,40 @@ compare("""
 
 example = binary.parents[2] / "examples/clojure/histogram.clj"
 compare(example.read_text(), "[[cedar 2] [fir 4] [pine 2]]\n", "concurrent histogram example")
+
+compare("""
+(def left (ref 2000))
+(def right (ref 0))
+(defn transfer [] (dosync (alter left dec) (alter right inc)))
+(defn many [n]
+  (loop [i n]
+    (if (= i 0) :ok (do (transfer) (recur (dec i))))))
+(def jobs (vec (map (fn [n] (future (many 500))) (range 4))))
+(def watcher (future (loop [i 500]
+                       (if (= i 0) :consistent
+                           (if (= 2000 (dosync (+ @left @right)))
+                             (recur (dec i)) :mixed)))))
+;;gc
+(println @watcher)
+(println (vec (map deref jobs)))
+(println [@left @right])
+(println (try (dosync (ref-set left -1) (dosync (ref-set right -1)) (throw (ex-info "abort" {})))
+              (catch Exception e [@left @right])))
+(println (try (alter left inc) (catch Exception e :outside)))
+(def seen (promise))
+(def resume (promise))
+(def tries (atom 0))
+(def t1 (future (dosync (let [v @left] (swap! tries inc) (deliver seen true) @resume (ref-set left (inc v))))))
+@seen
+(dosync (ref-set left 41))
+(deliver resume true)
+(println [@t1 @left @tries])
+(println (dosync (ref-set left nil) [(ensure left) @left (dosync (ref-set left false)) @left]))
+""", """:consistent
+[:ok :ok :ok :ok]
+[0 2000]
+[0 2000]
+:outside
+[42 42 2]
+[nil nil false false]
+""", "two-ref snapshots, rollback, contention and forced transaction retry")

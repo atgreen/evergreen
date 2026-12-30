@@ -316,6 +316,14 @@ and `binding` to supply temporary values to called functions. A future
 receives the caller's active bindings. Leaving a binding restores its
 previous value, including during an exception.
 
+Use `ref`, `dosync`, `ref-set`, `alter` and `ensure` for coordinated
+changes. A transaction records the versions it sees and privately stages
+updates. A short shared lock protects snapshot validation and publication
+of all writes. Conflicts retry the body, so keep side effects outside it.
+Nested transactions share the outer attempt. An escaping error discards
+all staged values. The concurrency tests check 2,000 transfers, a
+concurrent reader, rollback and a deliberately forced retry.
+
 ### Tail-chain measurements
 
 `python3 tests/languages/scheme-tail.py` enables a diagnostic counter

@@ -12,6 +12,7 @@
 (load "languages/clojure/bindings.lisp")
 (load "languages/clojure/vars.lisp")
 (load "languages/clojure/concurrency.lisp")
+(load "languages/clojure/transactions.lisp")
 (load "languages/clojure/exceptions.lisp")
 (load "languages/clojure/application.lisp")
 (egcl-ext:save-lisp-and-die "target/release/egclj" :application t :executable t
