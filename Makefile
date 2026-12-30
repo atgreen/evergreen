@@ -46,6 +46,7 @@ test-egclj: egclj ## Run standalone Clojure checks
 	python3 tests/languages/clojure-maps.py
 	python3 tests/languages/clojure-lists.py
 	python3 tests/languages/clojure-functions.py
+	python3 tests/languages/clojure-sequences.py
 
 .PHONY: egs test-egs test-r7rs
 egs: target/release/egs ## Build the standalone Scheme executable

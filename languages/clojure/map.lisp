@@ -17,8 +17,9 @@
 (defun value-hash (x)
   (flet ((mix (h n) (logand #x3fffffff (+ (* 31 h) n))))
     (cond ((sequential-p x)
-           (let ((h 1) (next (ordered-cursor x)))
-             (loop repeat (ordered-size x) do (setf h (mix h (value-hash (funcall next)))))
+           (let ((h 1))
+             (loop for s = (as-seq x) then (seq-next s) while s
+                   do (setf h (mix h (value-hash (seq-head s)))))
              h))
           ((pmap-p x)
            ;; Equality ignores iteration order. Combine entries by addition.
@@ -104,6 +105,7 @@
 (defun conj-one (collection x)
   (cond ((null collection) (prepend x :empty))
         ((persistent-list-p collection) (prepend x collection))
+        ((seq-p collection) (seq-cons x collection))
         ((pvec-p collection) (vec-assoc collection (pvec-size collection) x))
         ((and (pmap-p collection) (pmap-set-p collection)) (map-put collection x x))
         ((and (pmap-p collection) (pvec-p x) (= 2 (pvec-size x)))

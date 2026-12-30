@@ -19,25 +19,6 @@
   (let ((xs :empty))
     (dolist (item (reverse items) xs) (setf xs (prepend item xs)))))
 
-(defun sequential-p (x)
-  (or (persistent-list-p x) (pvec-p x)))
-
-(defun ordered-size (x)
-  (if (pvec-p x) (pvec-size x) (list-size x)))
-
-(defun ordered-cursor (x)
-  ;; Each cursor consumes one element per call. Stop at ordered-size,
-  ;; since nil can itself be an element.
-  (if (pvec-p x)
-      (let ((index 0))
-        (lambda () (prog1 (vec-nth x index) (incf index))))
-      (lambda () (prog1 (list-node-first x) (setf x (list-node-rest x))))))
-
-(defun ordered-equal (x y)
-  (and (sequential-p y) (= (ordered-size x) (ordered-size y))
-       (let ((a (ordered-cursor x)) (b (ordered-cursor y)))
-         (loop repeat (ordered-size x) always (value-equal (funcall a) (funcall b))))))
-
 (defun quoted-data (node)
   (let ((x (form-value node)))
     (cond ((consp x) (persistent-list (mapcar #'quoted-data x)))

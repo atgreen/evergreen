@@ -5,6 +5,7 @@
 (load "languages/clojure/vector.lisp")
 (load "languages/clojure/list.lisp")
 (load "languages/clojure/map.lisp")
+(load "languages/clojure/sequence.lisp")
 (load "languages/clojure/compiler.lisp")
 (load "languages/clojure/application.lisp")
 (egcl-ext:save-lisp-and-die "target/release/egclj" :application t :executable t

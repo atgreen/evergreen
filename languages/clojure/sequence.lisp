@@ -1,0 +1,109 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package :evergreen.clojure)
+
+;; A view remembers its starting index, sharing the original collection.
+;; A cons may point at any sequence, including a view of a vector.
+(defstruct (view (:constructor view (source index))) source index)
+(defstruct (seq-pair (:constructor seq-pair (first rest))) first rest)
+
+(defun seq-p (x)
+  (or (persistent-list-p x) (view-p x) (seq-pair-p x)))
+
+(defun sequential-p (x)
+  (or (seq-p x) (pvec-p x)))
+
+(defun indexed-size (x)
+  (if (pvec-p x) (pvec-size x) (length x)))
+
+(defun indexed-read (x i)
+  (if (pvec-p x) (vec-nth x i) (char x i)))
+
+(defun as-seq (x)
+  (cond ((or (null x) (eq x :empty)) nil)
+        ((seq-p x) x)
+        ((or (pvec-p x) (stringp x)) (when (plusp (indexed-size x)) (view x 0)))
+        ((pmap-p x)
+         (let ((items nil))
+           (each-entry x (lambda (k v) (push (if (pmap-set-p x) k (make-vec k v)) items)))
+           (when items (persistent-list (nreverse items)))))
+        (t (error "expected a sequence or collection"))))
+
+(defun seq-head (s)
+  (cond ((null s) nil)
+        ((view-p s) (indexed-read (view-source s) (view-index s)))
+        ((seq-pair-p s) (seq-pair-first s))
+        (t (list-node-first s))))
+
+(defun seq-tail (s)
+  (cond ((null s) :empty)
+        ((view-p s)
+         (let ((next (1+ (view-index s))) (source (view-source s)))
+           (if (< next (indexed-size source)) (view source next) :empty)))
+        ((seq-pair-p s) (seq-pair-rest s))
+        (t (list-node-rest s))))
+
+(defun seq-next (s)
+  (as-seq (seq-tail s)))
+
+(defun seq-cons (item xs)
+  (cond ((null xs) (prepend item :empty))
+        ((seq-p xs) (seq-pair item xs))
+        (t (seq-pair item (or (as-seq xs) :empty)))))
+
+(defun collect-items (xs)
+  (loop for s = (as-seq xs) then (seq-next s) while s collect (seq-head s)))
+
+(defun collection-size (x)
+  (cond ((null x) 0)
+        ((persistent-list-p x) (list-size x))
+        ((pmap-p x) (pmap-size x))
+        ((or (stringp x) (pvec-p x)) (indexed-size x))
+        ((view-p x) (- (indexed-size (view-source x)) (view-index x)))
+        (t (loop for s = (as-seq x) then (seq-next s) while s count t))))
+
+(defun item-at (x i &optional (default nil supplied))
+  (unless (integerp i) (error "nth requires an integer index"))
+  (cond ((null x) (return-from item-at default))
+        ((and (or (pvec-p x) (stringp x)) (<= 0 i) (< i (indexed-size x)))
+         (return-from item-at (indexed-read x i)))
+        ((and (seq-p x) (<= 0 i))
+         (loop for s = (as-seq x) then (seq-next s) for j from 0 while s
+               when (= i j) do (return-from item-at (seq-head s)))))
+  (if supplied default (error "index ~A out of bounds" i)))
+
+(defun ordered-equal (x y)
+  (and (sequential-p y)
+       (loop for a = (as-seq x) then (seq-next a)
+             for b = (as-seq y) then (seq-next b)
+             unless (and a b) return (eq a b)
+             unless (value-equal (seq-head a) (seq-head b)) return nil)))
+
+(defun seq-apply (fn first &rest more)
+  (let ((args (cons first more)))
+    (apply fn (append (butlast args) (collect-items (car (last args)))))))
+
+(defun seq-reduce (fn initial &optional (xs nil supplied))
+  (let ((s (as-seq (if supplied xs initial))))
+    (unless supplied
+      (unless s (return-from seq-reduce (funcall fn)))
+      (setf initial (seq-head s) s (seq-next s)))
+    (loop while s do (setf initial (funcall fn initial (seq-head s)) s (seq-next s)))
+    initial))
+
+(defun sequence-procedures (bind)
+  (funcall bind "seq" #'as-seq)
+  (funcall bind "seq?" (lambda (x) (if (seq-p x) :true :false)))
+  (funcall bind "empty?" (lambda (x) (if (as-seq x) :false :true)))
+  (funcall bind "first" (lambda (x) (seq-head (as-seq x))))
+  (funcall bind "second" (lambda (x) (seq-head (seq-next (as-seq x)))))
+  (funcall bind "rest" (lambda (x) (seq-tail (as-seq x))))
+  (funcall bind "next" (lambda (x) (seq-next (as-seq x))))
+  (funcall bind "cons" #'seq-cons)
+  (funcall bind "count" #'collection-size)
+  (funcall bind "nth" #'item-at)
+  (funcall bind "apply" #'seq-apply)
+  (funcall bind "reduce" #'seq-reduce)
+  (funcall bind "vec" (lambda (x) (if (pvec-p x) x (seq-reduce #'conj-one (make-vec) x))))
+  (funcall bind "into" (lambda (to xs) (seq-reduce #'conj-one to xs)))
+  (funcall bind "reverse" (lambda (xs) (seq-reduce #'conj-one :empty xs))))

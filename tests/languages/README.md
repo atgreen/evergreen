@@ -259,6 +259,13 @@ element shares the old list as the tail. Lists and vectors compare
 element by element and have matching hashes even as nested map keys.
 The empty list equals the empty vector and differs from `nil`.
 
+[Sequence tests](clojure-sequences.py) cover `seq`, `seq?`, `empty?`,
+`first`, `second`, `rest`, `next`, `cons`, `nth` with an optional default,
+`apply`, `reduce`, `vec`, `into` and `reverse`. A vector or string view
+shares storage and advances by index. Map and set traversal materializes
+the entries. An exhausted `rest` is the empty list. An exhausted `next`
+is `nil`.
+
 ### Tail-chain measurements
 
 `python3 tests/languages/scheme-tail.py` enables a diagnostic counter
