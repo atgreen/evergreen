@@ -15,6 +15,8 @@
 ;;; bytes.
 (in-package #:egcl.abi)
 
+;;; NAME names the port in errors.
+;;;
 ;;; Register roles, named for their use in a template step (AArch64,
 ;;; ppc64le, s390x):
 ;;;   OBJ   the object, operand and result (X0, r3, R2)
@@ -38,7 +40,7 @@
 ;;;   LD, ST (rt base disp)      load or store a word
 ;;;   LAYOUT (reg tag into)      the 32-bit layout of the header at REG-TAG
 ;;;   MOV (rd rs)
-;;;   ADD, SUB, OR (rd ra rb)    RD = RA op RB
+;;;   ADD, SUB, OR, AND, XOR (rd ra rb)  RD = RA op RB
 ;;;   ADD-IMM (rd ra imm)        RD = RA + IMM, IMM a 16-bit signed value
 ;;;                              or a multiple of 65536 that fits 32 bits
 ;;;   AND-IMM (rd rs mask)       RD = RS & MASK, for the masks steps use
@@ -82,12 +84,72 @@
 ;;;   ADD-TAG, REMOVE-TAG (rd tag)  set or clear the low tag of RD
 ;;;   ADD-W-IMM (rd imm)         RD += IMM, only the low word read after
 ;;;   TEST-SIGN (reg)            set the flags for a signed compare with zero
+;;;
+;;; Steps of EMIT-BASELINE (see RISC-OPERATION):
+;;;   LOAD-TAGGED (rd number)    RD = the tagged fixnum NUMBER
+;;;   ROOT-LOAD (reg kind index) load a root of the code window
+;;;   LD-W (rt base disp)        load a zero-extended 32-bit word
+;;;   PROFILE (kind site)        count a profile event
+;;;   HEAT                       the register PROFILE leaves the new count in
+;;;   DECISION (condition target id)  branch on CONDITION, sampling the
+;;;                              outcome when every site is profiled
+;;;   RESULTS                    the registers of the first three values
+;;;   EPILOGUE (status)          return with STATUS
+;;;   INVOKE (body target cleanup &optional site)  call the callable in
+;;;                              home TARGET, resolving a symbol out of line
+;;;   COMBINE-VALUES (groups slot transfer frame &optional site invoke)
+;;;                              call with the values of GROUPS as arguments
+;;;   VECTOR-CALL (mode inputs homes failure transfer)  a vector step
+;;;   STRUCTURE (descriptor inputs homes failure transfer)
+;;;   LISTED-SITES               true when a list of sampled sites also
+;;;                              samples their layouts and callables
+;;;   NAMED-DISPATCH (slot transfer frame &optional site)  call the
+;;;                              function in global SLOT
+;;;   INLINE-CALL (body op id slot inputs)  NIL, or emit a fast path
+;;;                              before the call and return the label
+;;;                              that follows it
+;;;   HELPER                     the register a helper's address is loaded into
+;;;   MAPPED-CALL (kind return)  call HELPER with the execution, FP and the
+;;;                              return address, which a fixup of KIND
+;;;                              names, and map the return at label RETURN
+;;;   JUMP-REGISTER (reg)
+;;;   STORE-BARRIER ()           order a new object's fields before the
+;;;                              store that publishes it
+;;;   CONS-PREFIX (body id car cdr)  NIL, or emit a fast path before a
+;;;                              CONS and return the label that follows it
+;;;   CHECKED (op overflow)      OBJ op ARG for tagged fixnums, OP :ADD, :SUB
+;;;                              or :RATIONAL-PRODUCT; branch to OVERFLOW
+;;;                              unless the result fits, else return the
+;;;                              register that holds it
+;;;   ASH-RIGHT ()               OBJ = OBJ shifted right by the tagged count
+;;;                              in ARG, below 63, with the tag bit clear
+;;;   FRAME-TO-SP (frame)        SP = FP - FRAME, keeping the flags
+;;;   PENDING-CONVERSION (transfer)  signal a pending error code as a
+;;;                              condition in this frame's handlers
+;;;
+;;; Steps of the profile samplers (see RISC-PROFILE-STUBS):
+;;;   KEY                        the register a sampler leaves its key in
+;;;   ST-W (rs base disp)        store the low 32 bits of RS
+;;;   MUL32, ADD32 (rd ra rb)    RD = RA op RB in the low 32 bits
+;;;   ADD32-IMM (rd ra imm)      RD = RA + IMM in the low 32 bits
+;;;   LSR32 (rd rs n)            RD = the low 32 bits of RS shifted right
+;;;   CMP32 (ra rb)              unsigned compare of the low 32 bits
+;;;   LOAD-RESERVED (rt base)    load the word at BASE and reserve it
+;;;   STORE-CONDITIONAL (rs base retry)  store RS at BASE if still
+;;;                              reserved, else branch to RETRY
+;;;   STUB-SAVE (), STUB-RETURN ()  save OBJ and ARG below SP; restore
+;;;                              them and return from the stub
 (defstruct risc-port
-  obj idx arg aux tmp exec callable fp sp args link
+  name obj idx arg aux tmp exec callable fp sp args link
+  load-tagged root-load ld-w profile heat decision results epilogue invoke combine-values
+  vector-call structure listed-sites named-dispatch inline-call helper mapped-call
+  jump-register store-barrier cons-prefix checked ash-right frame-to-sp pending-conversion
+  key st-w mul32 add32 add32-imm lsr32 cmp32 load-reserved store-conditional stub-save
+  stub-return
   ld st load-constant call-helper sp-adjust home store-indexed lsl-reg and-not low-half
   double-address store-double st-pair zero entry
   cmp-mem cmp-mem-imm branch-nonzero-mem add-if-fixnum add-tag remove-tag add-w-imm
-  test-sign layout mov add sub or add-imm and-imm lsl lsr lsr-reg insert-low
+  test-sign layout mov add sub or and xor add-imm and-imm lsl lsr lsr-reg insert-low
   cmp cmp-signed cmp-imm cmpl-imm cmp-w-imm test-bits branch cbz cbnz
   load-tagged-difference load-indexed load-nil compare-nil)
 
@@ -124,6 +186,8 @@
 (defun r-add (c rd ra rb) (funcall (risc-port-add *risc*) c rd ra rb))
 (defun r-sub (c rd ra rb) (funcall (risc-port-sub *risc*) c rd ra rb))
 (defun r-or (c rd ra rb) (funcall (risc-port-or *risc*) c rd ra rb))
+(defun r-and (c rd ra rb) (funcall (risc-port-and *risc*) c rd ra rb))
+(defun r-xor (c rd ra rb) (funcall (risc-port-xor *risc*) c rd ra rb))
 (defun r-add-imm (c rd ra imm) (funcall (risc-port-add-imm *risc*) c rd ra imm))
 (defun r-and-imm (c rd rs mask) (funcall (risc-port-and-imm *risc*) c rd rs mask))
 (defun r-lsl (c rd rs n) (funcall (risc-port-lsl *risc*) c rd rs n))
@@ -143,6 +207,32 @@
   (funcall (risc-port-load-tagged-difference *risc*) c rd value base))
 (defun r-load-indexed (c size rt base index)
   (funcall (risc-port-load-indexed *risc*) c size rt base index))
+(defun r-load-tagged (c rd number) (funcall (risc-port-load-tagged *risc*) c rd number))
+(defun r-root-load (c reg kind index) (funcall (risc-port-root-load *risc*) c reg kind index))
+(defun r-ld-w (c rt base disp) (funcall (risc-port-ld-w *risc*) c rt base disp))
+(defun r-profile (c kind site) (funcall (risc-port-profile *risc*) c kind site))
+(defun r-decision (c condition target id)
+  (funcall (risc-port-decision *risc*) c condition target id))
+(defun r-epilogue (c status) (funcall (risc-port-epilogue *risc*) c status))
+(defun r-invoke (c body target cleanup &optional site)
+  (funcall (risc-port-invoke *risc*) c body target cleanup site))
+(defun r-combine-values (c groups slot transfer frame &optional site invoke)
+  (funcall (risc-port-combine-values *risc*) c groups slot transfer frame site invoke))
+(defun r-vector-call (c mode inputs homes failure transfer)
+  (funcall (risc-port-vector-call *risc*) c mode inputs homes failure transfer))
+(defun r-structure (c descriptor inputs homes failure transfer)
+  (funcall (risc-port-structure *risc*) c descriptor inputs homes failure transfer))
+(defun r-named-dispatch (c slot transfer frame &optional site)
+  (funcall (risc-port-named-dispatch *risc*) c slot transfer frame site))
+(defun r-mapped-call (c kind return) (funcall (risc-port-mapped-call *risc*) c kind return))
+(defun r-jump-register (c reg) (funcall (risc-port-jump-register *risc*) c reg))
+(defun r-checked (c op overflow) (funcall (risc-port-checked *risc*) c op overflow))
+(defun r-st-w (c rs base disp) (funcall (risc-port-st-w *risc*) c rs base disp))
+(defun r-mul32 (c rd ra rb) (funcall (risc-port-mul32 *risc*) c rd ra rb))
+(defun r-add32 (c rd ra rb) (funcall (risc-port-add32 *risc*) c rd ra rb))
+(defun r-add32-imm (c rd ra imm) (funcall (risc-port-add32-imm *risc*) c rd ra imm))
+(defun r-lsr32 (c rd rs n) (funcall (risc-port-lsr32 *risc*) c rd rs n))
+(defun r-cmp32 (c ra rb) (funcall (risc-port-cmp32 *risc*) c ra rb))
 (defun r-load-nil (c reg) (funcall (risc-port-load-nil *risc*) c reg))
 (defun r-compare-nil (c reg) (funcall (risc-port-compare-nil *risc*) c reg))
 
@@ -979,3 +1069,771 @@ rotated run of ones; all-zero and all-one words are not encodable."
         (r-branch c :al (if (body-code-runtime-ok c)
                             (runtime-failure-label c +runtime-integer-error+)
                             bad-type))))))
+
+;;; EMIT-BASELINE. A port's driver emits the prologue, the operations
+;;; whose instructions are its own, and the stubs. It passes every other
+;;; operation to RISC-OPERATION with the RISC-BODY it is building: the
+;;; homes, the frame, the exits that stubs resolve, the landings, the
+;;; loop headers entered past their checkpoint, and the (MISS . ENTRY)
+;;; label of each call whose callable may be a symbol, and the home
+;;; that the previous operation loaded if it was a :SYMBOL, for the
+;;; AArch64 resident read.
+(defstruct (risc-body (:conc-name rb-) (:constructor %make-risc-body))
+  arity homes frame operations shuffle load-home store-home
+  (transfer (gensym)) (bad-arity (gensym)) (bad-number (gensym))
+  (bad-list (gensym)) (exhausted (gensym))
+  (landings nil) (fast-headers nil) (symbol-calls nil) (previous-symbol nil))
+
+(defun make-risc-body (c arity homes frame operations shuffle)
+  (%make-risc-body :arity arity :homes homes :frame frame :operations operations :shuffle shuffle
+                   :load-home (lambda (reg home) (r-home c t reg home homes))
+                   :store-home (lambda (home reg) (r-home c nil reg home homes))))
+
+(defun risc-resume (c id phase)
+  (push (list id phase (pc c)) (body-code-resumes c)))
+
+(defun risc-poll (c body disabled id)
+  ;; poll(exec, fp, pc) with the exact return address. The map covers
+  ;; the homes, which are the only roots here.
+  (with-risc-registers
+    (let ((helper (risc-port-helper *risc*)) (shuffle (rb-shuffle body)) (start nil))
+      (r-ld c helper exec +exec-poll+)
+      (r-cbz c helper disabled)
+      ;; Assigned T2 publishes register roots only on this slow edge. Its
+      ;; stores may use the helper register; then reload the helper so
+      ;; its load directly precedes the arguments.
+      (setf start (pc c))
+      (when shuffle (funcall shuffle :save-poll id c (rb-load-home body) (rb-store-home body)))
+      (unless (= start (pc c)) (r-ld c helper exec +exec-poll+))
+      (r-mapped-call c 3 (gensym))
+      (r-cbnz c obj (rb-transfer body))
+      ;; A slow allocation resumes before the bump. All tagged inputs are
+      ;; still in their collector-updated homes.
+      (risc-resume c id 2)
+      (when shuffle (funcall shuffle :after-poll id c (rb-load-home body) (rb-store-home body))))))
+
+(defun risc-listed-site-p (id)
+  ;; The port samples layouts and callables at the listed site ID.
+  (and (risc-port-listed-sites *risc*) (consp *profile-t1*) (member id *profile-t1*)))
+
+(defun risc-sampled-site-p (id)
+  (or (eq t *profile-t1*) (risc-listed-site-p id)))
+
+(defun risc-body-control (c body action &optional key landing (index 0) (literal 0))
+  ;; Landing numbers never escape their owning body. The key is the
+  ;; fifth C argument.
+  (let ((reg (fifth (risc-port-args *risc*))))
+    (risc-control c action (if landing (length (push landing (rb-landings body))) index)
+                  (cond (key (lambda () (funcall (rb-load-home body) reg key)))
+                        ((plusp literal) (lambda () (r-load-constant c reg literal)))))))
+
+(defun risc-operation (c body id op operands)
+  "Emit the operation ID, OP with OPERANDS of BODY, and return true.
+Return NIL for an operation the port emits itself."
+  (with-risc-registers
+    (let ((shuffle (rb-shuffle body)) (load-home (rb-load-home body))
+          (store-home (rb-store-home body))
+          (bad-arity (rb-bad-arity body)) (bad-number (rb-bad-number body))
+          (bad-list (rb-bad-list body)) (transfer (rb-transfer body))
+          (homes (rb-homes body)) (frame (rb-frame body)))
+      (flet ((load-home (reg home) (funcall load-home reg home))
+             (store-home (home reg) (funcall store-home home reg))
+             (shuffle (step &rest more)
+               (and shuffle (apply shuffle step id c load-home store-home more)))
+             (control (action &rest more) (apply #'risc-body-control c body action more))
+             (prepare (tail) (risc-prepare c tail (rb-exhausted body))))
+        (case op
+          (:label
+           (destructuring-bind (name) operands
+             (mark-label c name)
+             (when (member name (rb-landings body)) (shuffle :landing))))
+          (:jump
+           (destructuring-bind (name) operands
+             (when (and *profile-t1* (gethash name (body-code-labels c)))
+               (r-profile c +profile-backedge+ id)
+               (let ((fast (cdr (assoc name (rb-fast-headers body)))))
+                 (when fast
+                   (r-test-bits c (risc-port-heat *risc*) #x3fff)
+                   (r-branch c :ne fast))))
+             (r-branch c :al name)))
+          (:constant
+           (destructuring-bind (dst number) operands
+             (check-type number (signed-byte 63))
+             (r-load-tagged c obj number)
+             (store-home dst obj)))
+          (:copy
+           (destructuring-bind (dst src) operands
+             (load-home obj src)
+             (store-home dst obj)))
+          (:nil
+           (destructuring-bind (dst) operands
+             (r-load-nil c obj)
+             (store-home dst obj)))
+          ((:symbol :string :literal :function)
+           ;; Load from the window's pinned roots, then the home store.
+           (destructuring-bind (dst index) operands
+             (r-root-load c obj (ecase op (:symbol 2) (:string 9) (:literal 10)
+                                  (:function +function-slot+))
+                          index)
+             (store-home dst obj)))
+          (:character
+           (destructuring-bind (dst code) operands
+             (assert (and (<= 0 code #x10ffff) (not (<= #xd800 code #xdfff))))
+             (r-load-constant c obj (logior (ash code 4) +character-tag+))
+             (store-home dst obj)))
+          (:environment (assert (eql id (caar (rb-operations body)))))
+          (:numeric-failure (r-branch c :al bad-number))
+          (:fixnum-test
+           (destructuring-bind (dst src truth low high) operands
+             (load-home obj src)
+             (risc-fixnum-test c low high (lambda () (load-home obj truth)))
+             (store-home dst obj)))
+          (:tag-test
+           (destructuring-bind (dst src truth kind) operands
+             (load-home obj src)
+             (risc-tag-test c kind (lambda () (load-home obj truth)))
+             (store-home dst obj)))
+          (:branch-eq
+           (destructuring-bind (a b target) operands
+             (unless (shuffle :compare)
+               (load-home obj a)
+               (load-home arg b)
+               (r-cmp-signed c obj arg))
+             (r-decision c :eq target id)))
+          (:branch-nil
+           (destructuring-bind (src target) operands
+             (load-home obj src)
+             (r-compare-nil c obj)
+             (r-decision c :eq target id)))
+          (:check-end
+           (destructuring-bind (src) operands
+             (load-home obj src)
+             (r-compare-nil c obj)
+             (r-branch c :ne bad-arity)))
+          ((:short-group :full-group)
+           ;; The dominating signed test proved both tags and I < N.
+           ;; Tagged N-I can span the entire unsigned word.
+           (destructuring-bind (i n target) operands
+             (unless (shuffle :distance)
+               (load-home obj n)
+               (load-home arg i)
+               (r-sub c obj obj arg)
+               (r-cmpl-imm c obj 8))
+             (r-branch c (if (eq op :short-group) :lo :hs) target)))
+          ((:exit-ge :exit-lt)
+           (destructuring-bind (a b done) operands
+             (let ((limit nil))
+               (unless (shuffle :compare bad-number)
+                 (setf limit (gensym))
+                 (load-home obj a)
+                 (load-home arg b)
+                 (risc-fixnum-pair c limit)
+                 (r-cmp-signed c obj arg))
+               (r-decision c (if (eq op :exit-ge) :ge :lt) done id)
+               ;; A limit that is not a fixnum goes to an out-of-line stub
+               ;; (CLHS DOTIMES: a negative count runs no iterations).
+               (when limit
+                 (let ((resume (gensym)))
+                   (mark-label c resume)
+                   (push (list limit op done resume bad-number bad-list)
+                         (body-code-limit-stubs c)))))))
+          ((:car :cdr :require-cons)
+           (destructuring-bind (dst src &optional failure)
+               (if (eq op :require-cons) (cons nil operands) operands)
+             (load-home obj src)
+             (risc-check-tag c +list-tag+ (unary-failure-label c obj failure bad-list))
+             (cond ((eq op :require-cons)
+                    (r-compare-nil c obj)
+                    (r-branch c :eq bad-arity))
+                   (t
+                    (r-ld c obj obj (- (if (eq op :car) +car-offset+ +cdr-offset+) +list-tag+))
+                    (store-home dst obj)))))
+          (:cons-ref
+           ;; Only materialize a derived address inside the final load.
+           ;; The byte offset is a tagged fixnum, either 0 or 8.
+           (destructuring-bind (dst owner offset) operands
+             (load-home obj owner)
+             (risc-check-tag c +list-tag+ bad-list)
+             (load-home idx offset)
+             (r-cmpl-imm c idx (* 2 +cdr-offset+))
+             (r-branch c :hi bad-list)
+             (r-test-bits c idx 15)
+             (r-branch c :ne bad-list)
+             (r-lsr c idx idx 1)
+             (r-add-imm c tmp obj (- +list-tag+))
+             (r-load-indexed c 3 obj tmp idx)
+             (store-home dst obj)))
+          (:char-code
+           (destructuring-bind (dst value &optional failure) operands
+             (load-home obj value)
+             (risc-char-code c (unary-failure-label c obj failure bad-list))
+             (store-home dst obj)))
+          (:code-char
+           (destructuring-bind (dst value &optional failure) operands
+             (load-home obj value)
+             (risc-code-char c (unary-failure-label c obj failure bad-list))
+             (store-home dst obj)))
+          ((:bits-single :single-bits)
+           (destructuring-bind (dst value) operands
+             (load-home obj value)
+             (risc-single-cast c op bad-list)
+             (store-home dst obj)))
+          ((:complex-real :complex-imag :double-low :double-high)
+           (destructuring-bind (dst value) operands
+             (load-home obj value)
+             (risc-check-tag c +heap-tag+ bad-list)
+             (r-layout c obj +heap-tag+)
+             (r-cmp-w-imm c idx (if (member op '(:complex-real :complex-imag))
+                                    +complex-layout+ +double-layout+))
+             (r-branch c :ne bad-list)
+             (ecase op
+               (:complex-real (r-ld c obj obj (- 8 +heap-tag+)))
+               (:complex-imag (r-ld c obj obj (- 16 +heap-tag+)))
+               ;; The binary64 word is little-endian: low half first.
+               ((:double-low :double-high)
+                (r-ld-w c obj obj (- (if (eq op :double-low) 8 12) +heap-tag+))
+                (r-lsl c obj obj 1)))
+             (store-home dst obj)))
+          ((:logand :logior :logxor)
+           (destructuring-bind (dst a b &optional slot) operands
+             (let ((slow (gensym)) (done (gensym)))
+               (load-home obj a)
+               (load-home arg b)
+               (risc-fixnum-pair c slow)
+               (ecase op
+                 (:logand (r-and c obj obj arg))
+                 (:logior (r-or c obj obj arg))
+                 (:logxor (r-xor c obj obj arg)))
+               (r-branch c :al done)
+               (mark-label c slow)
+               (risc-integer-helper c (bit-operation-code op)
+                                    (numeric-miss c transfer slot a b +exec-type-error+))
+               (mark-label c done)
+               (store-home dst obj))))
+          (:branch-real-ge
+           (destructuring-bind (a b done &optional slot) operands
+             (load-home (second args) a)
+             (load-home (third args) b)
+             (r-mov c obj exec)
+             (r-load-constant c (fourth args) 6)
+             (r-call-helper c +exec-arithmetic+)
+             (risc-pending c (numeric-miss c transfer slot a b +exec-type-error+))
+             (r-cmp-imm c obj 0)
+             (r-decision c :ge done id)))
+          ((:real-compare :rational-divide :rational-numerator :rational-denominator)
+           (destructuring-bind (dst lhs &optional third fourth) operands
+             ;; Binary operations carry RHS then the error slot, unary
+             ;; ones only the slot. A linked slot reports the operands.
+             (let* ((binary (member op '(:real-compare :rational-divide)))
+                    (rhs (and binary third))
+                    (slot (if binary fourth third)))
+               ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
+               (load-home (second args) lhs)
+               (if rhs (load-home (third args) rhs) (r-load-constant c (third args) 0))
+               (r-mov c obj exec)
+               (r-load-constant c (fourth args) (ecase op (:real-compare 6) (:rational-divide 2)
+                                                  (:rational-numerator 3) (:rational-denominator 4)))
+               (r-call-helper c +exec-arithmetic+)
+               (risc-pending c (numeric-miss c transfer slot lhs rhs
+                                            (if (eq op :real-compare) +exec-type-error+ +exec-number-error+)))
+               (store-home dst obj))))
+          ((:words-double :make-complex)
+           (destructuring-bind (dst a b) operands
+             (risc-buffer-call c +exec-instance+
+                               (if (eq op :words-double) +double-layout+ +complex-layout+)
+                               (list a b) homes transfer)
+             (store-home dst obj)))
+          (:closure
+           (destructuring-bind (dst entry env) operands
+             (risc-buffer-call c +exec-instance+ +callable-layout+ (list entry env) homes transfer)
+             (store-home dst obj)))
+          (:cell-store (risc-buffer-call c +exec-store-slot+ 0 operands homes transfer))
+          ((:pack-arguments :extend-values)
+           ;; pack(exec, groups) and extend_values(exec, cursor) return
+           ;; zero when they leave a pending transfer.
+           (destructuring-bind (dst value) operands
+             (if (eq op :pack-arguments)
+                 (r-load-constant c arg value)
+                 (load-home arg value))
+             (r-mov c obj exec)
+             (r-call-helper c (if (eq op :pack-arguments) +exec-pack+ +exec-extend-values+))
+             (r-cbz c obj transfer)
+             (store-home dst obj)))
+          ((:bind-special :write-special :read-special)
+           (destructuring-bind (home index) operands
+             (risc-special c op index (lambda () (load-home (fifth args) home)) transfer)
+             (when (eq op :read-special) (store-home home obj))))
+          (:bind-progv
+           (control +ctrl-progv+ (first operands))
+           (risc-pending c transfer))
+          (:end-progv (control +ctrl-end-progv+))
+          (:unbind-special (control +ctrl-unbind+))
+          ((:push-block :push-tags)
+           (destructuring-bind (dst &rest targets) operands
+             (assert (and targets (or (eq op :push-tags) (null (cdr targets)))))
+             (let ((base (1+ (length (rb-landings body)))))
+               (dolist (target targets) (push target (rb-landings body)))
+               (control +ctrl-target+ nil nil base (if (eq op :push-tags) (length targets) 0)))
+             (r-cbz c obj transfer)
+             (store-home dst obj)))
+          (:return-from
+           (destructuring-bind (key) operands
+             (control +ctrl-return+ key)
+             (r-branch c :al transfer)))
+          (:go
+           (destructuring-bind (key index) operands
+             (check-type index (unsigned-byte 31))
+             (control +ctrl-go+ key nil index)
+             (r-branch c :al transfer)))
+          (:push-catch
+           (destructuring-bind (tag landing) operands
+             (control +ctrl-catch+ tag landing)
+             (r-cbnz c obj transfer)))
+          ((:pop-catch :pop-target) (control +ctrl-pop+))
+          (:push-cleanup
+           (destructuring-bind (landing) operands
+             (control +ctrl-protect+ nil landing)
+             (r-cbnz c obj transfer)))
+          (:begin-cleanup (control +ctrl-begin+))
+          (:end-cleanup
+           (control +ctrl-end+)
+           (r-cbnz c obj transfer))
+          (:throw
+           (destructuring-bind (tag) operands
+             (control +ctrl-throw+ tag)
+             (r-branch c :al transfer)))
+          ((:return :save-values :inline-publish)
+           (when (eq op :inline-publish) (assert shuffle))
+           (assert (< (length operands) +count-limit+))
+           (when (eq op :save-values) (prepare 0))
+           (unless operands (r-load-nil c obj))
+           (risc-result-tail c (cdddr operands) #'prepare load-home)
+           (unless (shuffle :prefix)
+             (loop for src in operands for reg in (risc-port-results *risc*)
+                   do (load-home reg src)))
+           (risc-count c (length operands))
+           (if (eq op :return)
+               (r-epilogue c +status-normal+)
+               (risc-capture c)))
+          (:return-saved
+           (assert (null operands))
+           (risc-saved-results c)
+           (r-epilogue c +status-normal+))
+          (:peek-primary
+           (risc-peek-primary c)
+           (store-home (first operands) obj))
+          (:take-primary
+           (destructuring-bind (dst) operands
+             (risc-restore c)
+             (r-ld c obj obj 8)
+             (store-home dst obj)))
+          (:bind-values (risc-bind-values c operands store-home))
+          (:nth-value
+           (destructuring-bind (dst index) operands
+             (risc-nth-value c (lambda (r) (load-home r index)) bad-list)
+             (store-home dst obj)))
+          (:pop-value
+           (destructuring-bind (item present) operands
+             (risc-pop-value c item present store-home)))
+          (:invoke-packet
+           (destructuring-bind (groups target) operands
+             (r-combine-values c groups nil transfer frame nil
+                               (lambda () (r-invoke c body target frame)))))
+          (:combine-values
+           (destructuring-bind (groups slot) operands
+             (r-combine-values c groups slot transfer frame (and (eq t *profile-t1*) id))))
+          (:u16le
+           (destructuring-bind (dst array index) operands
+             (let ((miss (gensym)) (done (gensym)))
+               (load-home obj array)
+               (risc-check-tag c +heap-tag+ miss)
+               (r-layout c obj +heap-tag+)
+               (r-cmp-w-imm c idx +octet-vector-layout+)
+               (r-branch c :ne miss)
+               ;; Reject negative indices before advancing to the second
+               ;; byte. Neither byte may come from allocation padding.
+               (risc-check-array-index c (lambda () (load-home idx index)) miss)
+               (r-add-imm c idx idx 2)
+               (r-ld c tmp obj (- 8 +heap-tag+))
+               (r-cmp c idx tmp)
+               (r-branch c :hs miss)
+               (r-lsr c idx idx 1)
+               (r-add-imm c tmp obj (- 15 +heap-tag+))
+               (r-load-indexed c 1 arg tmp idx)
+               (r-lsl c obj arg 1)
+               (r-branch c :al done)
+               (mark-label c miss)
+               (r-load-nil c obj)
+               (mark-label c done)
+               (store-home dst obj))))
+          (:aref
+           (destructuring-bind (dst array index &optional slot) operands
+             (load-home obj array)
+             (when (risc-sampled-site-p id) (r-profile c +profile-layout+ id))
+             (risc-vector-access c :aref (lambda () (load-home idx index))
+                                 (indexed-miss c bad-list slot array index)
+                                 :strings t :transfer transfer)
+             (store-home dst obj)))
+          ((:char :schar)
+           ;; A linked failure slot reports the owner and index.
+           (destructuring-bind (dst owner index &optional slot) operands
+             (let ((miss (indexed-miss c bad-list slot owner index)))
+               (load-home obj owner)
+               (when (eq op :schar) (risc-check-simple-string c miss))
+               (risc-string-ref c (lambda () (load-home idx index)) miss)
+               (store-home dst obj))))
+          ((:store :svstore :char-store :schar-store)
+           (destructuring-bind (dst owner index value &optional slot) operands
+             (when (and (eq op :store) (risc-listed-site-p id))
+               (load-home obj owner)
+               (r-profile c +profile-layout+ id))
+             (r-vector-call c op (list owner index value) homes
+                            (indexed-miss c bad-list slot owner index value) transfer)
+             (store-home dst obj)))
+          (:vector-call
+           (destructuring-bind (dst mode &rest inputs) operands
+             ;; Dense T1 reports through its runtime stub. Assigned frames
+             ;; pass the offending OBJ to the linked sequence error handler.
+             (r-vector-call c (if (consp mode) (car mode) mode) inputs homes
+                            (if (and (consp mode) (not (body-code-runtime-ok c)))
+                                (unary-failure-label c obj (cdr mode) bad-list)
+                                bad-list)
+                            transfer)
+             (store-home dst obj)))
+          (:structure
+           (destructuring-bind (dst descriptor &rest inputs) operands
+             (r-structure c descriptor inputs homes bad-list transfer)
+             (store-home dst obj)))
+          ((:format :key-call :process-env :install-code :symbol-cell)
+           (destructuring-bind (dst plan &rest inputs) operands
+             (risc-buffer-call c (ecase op (:format +exec-format+) (:key-call +exec-key+)
+                                   (:process-env +exec-process-env+)
+                                   (:install-code +exec-install-code+)
+                                   (:symbol-cell +exec-symbol-cell+))
+                               plan inputs homes transfer)
+             (store-home dst obj)))
+          ((:call :save-call :forward-call :invoke :save-invoke)
+           (destructuring-bind (dst slot &rest inputs) operands
+             (when (member op '(:save-call :save-invoke))
+               (assert (null dst))
+               (prepare 0))
+             (check-type slot (unsigned-byte 32))
+             (let ((tail (risc-overflow c inputs load-home)))
+               (unless (shuffle :prefix)
+                 (loop for src in inputs for reg in args do (load-home reg src)))
+               (risc-count c (length inputs))
+               (let ((cleanup (and tail frame))
+                     (hit (let ((inline (risc-port-inline-call *risc*)))
+                            (and inline (funcall inline c body op id slot inputs)))))
+                 (if (member op '(:invoke :save-invoke))
+                     (r-invoke c body slot cleanup (and (risc-listed-site-p id) id))
+                     (r-named-dispatch c slot transfer cleanup (and (risc-sampled-site-p id) id)))
+                 (when hit (mark-label c hit))))
+             (ecase op
+               (:forward-call (assert (null dst)) (r-epilogue c +status-normal+))
+               ((:save-call :save-invoke) (risc-capture c))
+               ((:call :invoke)
+                (unless (shuffle :result)
+                  (store-home dst (first (risc-port-results *risc*))))))))
+          (:inline-keep (assert shuffle))
+          (:inline-guard (assert (shuffle :inline-guard)))
+          ((:checkpoint :osr-header)
+           ;; A probe can request an in-frame transition at a canonical
+           ;; loop header or just after packet publication. No scratch
+           ;; values or register-only roots may cross this call.
+           (let ((phase (if (eq op :osr-header) :before (first operands)))
+                 (helper (risc-port-helper *risc*)) (done (gensym)))
+             (when (eq op :osr-header)
+               (mark-label c (first operands))
+               (risc-resume c id 3))
+             (r-ld c helper exec +exec-checkpoint+)
+             (r-cbz c helper done)
+             (r-mapped-call c (ecase phase (:before 7) (:after-call 8)) (gensym))
+             ;; Zero stays, one transfers, and anything else is the
+             ;; address of an entry stub.
+             (r-cmpl-imm c obj 1)
+             (r-branch c :eq transfer)
+             (r-branch c :lo done)
+             (r-jump-register c obj)
+             (mark-label c done)
+             (when (eq op :osr-header)
+               (check-type (second operands) (unsigned-byte 15))
+               (r-load-constant c idx (second operands))
+               (when (third operands) (mark-label c (third operands))))))
+          (:poll
+           (let ((resume (gensym)))
+             (risc-poll c body resume id)
+             (mark-label c resume)))
+          (:cons
+           (destructuring-bind (dst car cdr) operands
+             (let ((done (let ((prefix (risc-port-cons-prefix *risc*)))
+                           (and prefix (funcall prefix c body id car cdr))))
+                   (exhausted (rb-exhausted body)) (ready (gensym)))
+               ;; Bump a 16-byte cons span. The cursor and limit are aligned.
+               (r-ld c obj exec +exec-cons-next+)
+               (r-ld c idx exec +exec-cons-end+)
+               (r-cmp-signed c obj idx)
+               (r-branch c :ne ready)
+               (risc-poll c body exhausted id)
+               ;; Reload the new semispace and all operands after collection.
+               (r-ld c obj exec +exec-cons-next+)
+               (r-ld c idx exec +exec-cons-end+)
+               (r-cmp-signed c obj idx)
+               (r-branch c :eq exhausted)
+               (mark-label c ready)
+               (load-home arg car)
+               (r-st c arg obj +car-offset+)
+               (load-home arg cdr)
+               (r-st c arg obj +cdr-offset+)
+               ;; Publish the fields before the new cons itself.
+               (funcall (risc-port-store-barrier *risc*) c)
+               (r-add-imm c idx obj +alignment+)
+               (r-st c idx exec +exec-cons-next+)
+               (r-add-imm c obj obj +list-tag+)
+               (when done (mark-label c done))
+               (store-home dst obj))))
+          (:fixnum-add
+           ;; Both tag failures and overflow branch before committing DST.
+           (destructuring-bind (dst lhs rhs slow) operands
+             (load-home obj lhs)
+             (load-home arg rhs)
+             (r-test-bits c obj 1)
+             (r-branch c :ne slow)
+             (r-test-bits c arg 1)
+             (r-branch c :ne slow)
+             (store-home dst (r-checked c :add slow))))
+          ((:add :sub :rational-product)
+           (destructuring-bind (dst lhs rhs &optional slot) operands
+             (let ((slow (gensym)) (done (gensym)) (overflow (gensym))
+                   (miss (numeric-miss c transfer slot lhs rhs +exec-number-error+)))
+               (load-home obj lhs)
+               (load-home arg rhs)
+               ;; A guarded T2 exit resumes here. The owner uses the
+               ;; advancing T1 counter to identify which body to demote.
+               (when (or (member *profile-t1* '(t :arithmetic))
+                         (and (consp *profile-t1*) (member id *profile-t1*)))
+                 (r-profile c +profile-tags+ id))
+               ;; Both tags clear in the low bit means two fixnums.
+               (risc-fixnum-pair c slow)
+               (let ((result (r-checked c op overflow)))
+                 (unless (= result obj) (r-mov c obj result)))
+               (r-branch c :al done)
+               ;; ARG still holds RHS. Reload LHS, and the exact helper
+               ;; returns the bignum result so execution resumes.
+               (mark-label c overflow)
+               (load-home obj lhs)
+               (mark-label c slow)
+               (risc-integer-helper c (ecase op (:add 0) (:sub 1) (:rational-product 5)) miss)
+               (mark-label c done)
+               (store-home dst obj))))
+          (:ash-right
+           (destructuring-bind (dst value count) operands
+             (let ((slow (gensym)) (done (gensym)))
+               (load-home obj value)
+               (load-home arg count)
+               ;; A bignum dividend, or a negative or oversized count,
+               ;; takes the exact helper.
+               (risc-fixnum-pair c slow)
+               (r-cmpl-imm c arg 124)
+               (r-branch c :hi slow)
+               (funcall (risc-port-ash-right *risc*) c)
+               (r-branch c :al done)
+               (mark-label c slow)
+               (risc-integer-helper c 8 transfer)
+               (mark-label c done)
+               (store-home dst obj))))
+          (t (return-from risc-operation nil)))
+        t))))
+
+(defun risc-operations (c body selected leaves own)
+  "Emit the operations of BODY. OWN takes the kind of an operation, its
+ID, OP, OPERANDS and SELECTED replacement, and returns true when it
+emitted the operation. The kind is :SELECTED for an operation in
+SELECTED, :LEAF for one in LEAVES, and otherwise OP; RISC-OPERATION
+emits what OWN does not."
+  (let ((seen (make-hash-table)) (shuffle (rb-shuffle body))
+        (load-home (rb-load-home body)) (store-home (rb-store-home body))
+        (operations (rb-operations body)))
+    (loop for (id op . operands) in operations
+          for contract = (core-contract op)
+          for replacement = (and selected (gethash id selected))
+          for kind = (cond (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
+          for prior-maps = (body-code-calls c) do
+      (check-type id (unsigned-byte 32))
+      (assert (not (gethash id seen)))
+      (setf (gethash id seen) t)
+      ;; Only scheduled backedges enter the mapped checkpoint. Keep the
+      ;; Before PC and OSR source together after the bypass.
+      (when (and (eq op :osr-header) (third operands))
+        (push (cons (first operands) (third operands)) (rb-fast-headers body))
+        (r-branch c :al (third operands)))
+      (risc-resume c id 0)
+      (when shuffle (funcall shuffle :before id c load-home store-home))
+      (unless (or (funcall own kind id op operands replacement)
+                  (and (eq kind op) (risc-operation c body id op operands)))
+        (error "The ~A T1 emitter does not support ~S yet" (risc-port-name *risc*) op))
+      (let ((maps (body-code-calls c)) (point (core-safepoint contract operands)))
+        (unless (eq point (unless (eq maps prior-maps)
+                            (assert (eq (rest maps) prior-maps))
+                            (if (logbitp 31 (first maps)) :poll :call)))
+          (error "Wrong safepoint map for ~S at ~D" op id))
+        (when (after-call-p contract point) (risc-resume c id 1)))
+      (setf (rb-previous-symbol body) (and (eq op :symbol) (first operands)))
+      (when shuffle (funcall shuffle :after id c load-home store-home)))
+    (assert (core-leaves-body-p (second (car (last operations)))))))
+
+(defun risc-symbol-stubs (c body)
+  ;; Resolve symbols only after argument evaluation and packing.
+  ;; CALLABLE holds the designator and IDX its low tag. AUX and the
+  ;; argument registers survive.
+  (with-risc-registers
+    (let ((unbound (gensym)) (bad-call (gensym)) (frame (rb-frame body)))
+      (loop for (miss . entry) in (rb-symbol-calls body) do
+        (mark-label c miss)
+        (r-compare-nil c callable)
+        (r-branch c :eq unbound)
+        (r-cmp-imm c idx +heap-tag+)
+        (r-branch c :ne bad-call)
+        (r-layout c callable +heap-tag+)
+        (r-cmp-w-imm c idx +symbol-layout+)
+        (r-branch c :ne bad-call)
+        (r-ld c callable callable (- +symbol-link-offset+ +heap-tag+))
+        (r-cbz c callable unbound)
+        (r-ld c callable callable 0)
+        (r-cbz c callable unbound)
+        (r-branch c :al entry))
+      (when (rb-symbol-calls body)
+        ;; Failed checks can still have outgoing arguments on the stack.
+        (mark-label c unbound)
+        (funcall (risc-port-frame-to-sp *risc*) c frame)
+        (r-ld c obj exec +exec-undefined-function+)
+        (r-st c obj exec +exec-pending+)
+        (r-branch c :al (rb-transfer body))
+        (mark-label c bad-call)
+        (funcall (risc-port-frame-to-sp *risc*) c frame)
+        (r-branch c :al (rb-bad-list body))))))
+
+(defun risc-transfer-exit (c body)
+  ;; Only frames with dynamic obligations pay for dispatch, and only on
+  ;; transfer. The unwinder has installed the target's dynamic state and
+  ;; packet before it returns a landing number.
+  (with-risc-registers
+    (let ((transfer (rb-transfer body)) (shuffle (rb-shuffle body)))
+      (mark-label c transfer)
+      (when (dynamic-frame-p (rb-operations body) (rb-landings body))
+        (funcall (risc-port-pending-conversion *risc*) c transfer)
+        (risc-body-control c body +ctrl-unwind+)
+        (loop for target in (reverse (rb-landings body)) for i from 1
+              do (r-cmp-imm c obj i)
+                 (r-branch c :eq target)))
+      (r-epilogue c +status-transfer+)
+      (when shuffle (funcall shuffle :stubs nil c (rb-load-home body) (rb-store-home body))))))
+
+;;; Profile samplers. RISC-PORT PROFILE counts an event in the site's
+;;; record and, for a sampled kind, branches and links to the kind's
+;;; stub here once the count passes the record's next sample. TMP then
+;;; points at the record and HEAT holds the count. Each stub is a
+;;; private, non-collecting leaf entry. It leaves the key in KEY, saves
+;;; OBJ and ARG below SP for scratch, and lets no pointer escape into
+;;; the profile page.
+(defun risc-profile-stubs (c)
+  (when (body-code-profile-stubs c)
+    (with-risc-registers
+      (let ((key (risc-port-key *risc*)) (heat (risc-port-heat *risc*)) (page tmp)
+            (record (gensym)) (histogram (gensym)) (done (gensym)) (hits nil))
+        (flet ((jump (condition label) (r-branch c condition label))
+               (advance (warm)
+                 ;; The same 32-bit LCG and interval as x86-64.
+                 (multiple-value-bind (shift minimum) (sample-spacing warm)
+                   (r-ld-w c idx page +profile-seed+)
+                   (r-load-constant c obj +sample-multiplier+)
+                   (r-mul32 c idx idx obj)
+                   (r-load-constant c obj +sample-increment+)
+                   (r-add32 c idx idx obj)
+                   (r-st-w c idx page +profile-seed+)
+                   (r-lsr32 c idx idx shift)
+                   (r-add32 c idx idx heat)
+                   (r-add32-imm c idx idx minimum)
+                   (r-st-w c idx page 4)))
+               (bump (offset)
+                 (r-ld-w c idx page offset)
+                 (r-add32-imm c idx idx 1)
+                 (r-st-w c idx page offset)))
+          (loop for (kind . label) in (body-code-profile-stubs c) do
+            (mark-label c label)
+            (funcall (risc-port-stub-save *risc*) c)
+            (cond
+              ((or (= kind +profile-call+) (= kind +profile-invoke+))
+               ;; The callable is in CALLABLE between its slot load and the call.
+               (r-ld c key callable (- +callable-version-offset+ +callable-tag+)))
+              ((= kind +profile-layout+)
+               ;; Token one denotes a non-heap operand. Read only the layout
+               ;; half of the header after checking the tag.
+               (r-load-constant c key 1)
+               (risc-check-tag c +heap-tag+ record)
+               (r-layout c obj +heap-tag+ key)
+               (r-add-imm c key key 1))
+              ((= kind +profile-trips+)
+               ;; OBJ is the tagged completed count at the taken exit. Keys
+               ;; are 1 (zero), 2 (1..3), 3 (4..15) and 4 (16 or more).
+               (r-load-constant c key 4)
+               (dolist (threshold (trip-thresholds))
+                 (let ((reached (gensym)))
+                   (check-type threshold (unsigned-byte 15))
+                   (r-cmpl-imm c obj (* 2 threshold))
+                   (jump :hs reached)
+                   (r-add-imm c key key -1)
+                   (mark-label c reached))))
+              ((= kind +profile-tags+)
+               ;; Normalize every even low nibble to fixnum tag zero.
+               (flet ((nibble (reg from)
+                        (let ((odd (gensym)))
+                          (r-and-imm c reg from 15)
+                          (r-test-bits c reg 1)
+                          (jump :ne odd)
+                          (r-load-constant c reg 0)
+                          (mark-label c odd))))
+                 (nibble key obj)
+                 (nibble idx arg)
+                 (r-lsl c key key 4)
+                 (r-or c key key idx)
+                 (r-add-imm c key key 1)))
+              (t
+               (assert (= kind +profile-branch+))
+               ;; Only the branch sampler pays for the warmup test.
+               (r-load-constant c obj +branch-warm-visits+)
+               (r-cmp32 c heat obj)
+               (jump :hs record)
+               (advance t)
+               (jump :al histogram)))
+            (unless (= kind +profile-branch+) (jump :al record)))
+          (mark-label c record)
+          (advance nil)
+          (mark-label c histogram)
+          (dotimes (i 4)
+            (let ((hit (gensym)) (next (gensym)) (retry (gensym)) (claimed (gensym))
+                  (slot (+ +profile-keys+ (* i 8))))
+              (push (cons hit (+ +profile-counts+ (* i 4))) hits)
+              (r-ld c idx page slot)
+              (r-cmp-signed c idx key)
+              (jump :eq hit)
+              (r-cbnz c idx next)
+              ;; Only a first observation competes to claim a zero key.
+              (r-add-imm c obj page slot)
+              (mark-label c retry)
+              (funcall (risc-port-load-reserved *risc*) c idx obj)
+              (r-cbnz c idx claimed)
+              (funcall (risc-port-store-conditional *risc*) c key obj retry)
+              (jump :al hit)
+              (mark-label c claimed)
+              (r-cmp-signed c idx key)
+              (jump :eq hit)
+              (mark-label c next)))
+          (bump +profile-other+)
+          (jump :al done)
+          (loop for (label . count) in hits do
+            (mark-label c label)
+            (bump count)
+            (jump :al done))
+          (mark-label c done)
+          (funcall (risc-port-stub-return *risc*) c))))))

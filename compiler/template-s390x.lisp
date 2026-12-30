@@ -358,7 +358,7 @@
 ;;; There is no private scratch register: TMP is unused.
 (setf *risc*
       (make-risc-port
-       :obj 2 :idx 8 :arg 3 :aux 0 :tmp nil :exec 13 :callable 1
+       :name "s390x" :obj 2 :idx 8 :arg 3 :aux 0 :tmp nil :exec 13 :callable 1
        :fp +s390-fp+ :sp +s390-sp+
        :args (list +s390x-args-0+ +s390x-args-1+ +s390x-args-2+
                    +s390x-args-3+ +s390x-args-4+ +s390x-args-5+)
@@ -405,7 +405,28 @@
        :add-tag (lambda (c rd tag) (s390-ri c #xa5b rd tag))    ; OILL
        :remove-tag (lambda (c rd tag) (s390-ril c #xc07 rd tag)) ; XILF
        :add-w-imm (lambda (c rd imm) (s390-ril c #xc2b rd imm)) ; ALFI
-       :test-sign (lambda (c reg) (s390-rre c #xb902 reg reg)))) ; LTGR
+       :test-sign (lambda (c reg) (s390-rre c #xb902 reg reg))  ; LTGR
+       :home (lambda (c load reg home homes)
+               (assert (< -1 home homes))
+               (if load
+                   (s390-lg c reg (- (* +word+ (1+ home))) +s390-fp+)
+                   (s390-stg c reg (- (* +word+ (1+ home))) +s390-fp+)))
+       :load-tagged (lambda (c rd number)
+                      (if (typep number '(signed-byte 31))
+                          (s390-load-constant c rd (ash number 1))
+                          (s390-load-tagged-difference c rd number)))
+       :root-load (lambda (c reg kind index)                      ; LGRL
+                    (octets c #xc4 (logior (ash reg 4) 8))
+                    (reference c kind index))
+       :results (list +s390x-results-0+ +s390x-results-1+ +s390x-results-2+)
+       :epilogue #'s390-epilogue :invoke 's390-invoke :combine-values 's390-combine-values
+       :vector-call 's390-vector-call :structure 's390-structure
+       :checked (lambda (c op overflow)
+                  (assert (eq op :add))
+                  (s390-rre c #xb908 2 3)                         ; AGR
+                  (s390-branch c 1 overflow)                      ; overflow
+                  2)
+       :frame-to-sp (lambda (c frame) (s390-rxy c #xe371 +s390-sp+ (- frame) +s390-fp+)))) ; LAY
 
 ;; RISBG R1,R2,I3,I4|zero,I5: rotate R2 left I5 and insert bits I3..I4,
 ;; clearing the rest. It keeps every other register intact.
@@ -1114,6 +1135,22 @@
           (funcall store low 2)
           (funcall store high 1))))))
 
+(defun s390-invoke (c body target cleanup &optional site)
+  ;; R1 is the callable register and R8 scratch, so R0 and R2-R7
+  ;; survive the guard and any symbol resolution. Only AArch64 samples
+  ;; an invoked callable.
+  (declare (ignore site))
+  (let ((miss (gensym)) (entry (gensym)))
+    (s390-lg c 1 (- (* +word+ (1+ target))) +s390-fp+)
+    (s390-lghi c 8 +tag-mask+)
+    (s390-rre c #xb980 8 1)                             ; NGR R8,R1
+    (s390-ri c #xa7f 8 +callable-tag+)                  ; CGHI
+    (octets c #xc0 #x74)                                ; BRCL 7,miss
+    (reference c +invoke-guard+ miss)
+    (push (cons miss entry) (rb-symbol-calls body))
+    (mark-label c entry)
+    (s390-callable-dispatch c (rb-transfer body) cleanup)))
+
 (defun emit-baseline-s390x (definition revision arity homes operations
                             &optional minimum rest-p selected encoder layout shuffle leaves)
   "Return an installable s390x object for the supported T1 subset."
@@ -1122,31 +1159,434 @@
   (check-type revision (integer 1 #xffffffff))
   (assert (<= 0 arity +home-limit+))
   (assert (<= arity homes +home-limit+))
-  (let ((c (make-body-code :runtime-ok (not shuffle)))
-        (frame (entry-frame-size homes minimum))
-        (environment (environment-home operations arity))
-        (bad-arity (gensym)) (transfer (gensym)) (bad-number (gensym))
-        (bad-call (gensym)) (unbound-call (gensym)) (symbol-calls nil)
-        (bad-list (gensym)) (exhausted (gensym)) (landings nil)
-        ;; (LOOP-LABEL . PAST-CHECKPOINT) for each live OSR header.
-        (fast-headers nil)
-        ;; Branch ID to the target of its folded jump, and jump ID to :GONE.
-        (inverted (make-hash-table))
-        (seen (make-hash-table))
-        (args (vector +s390x-args-0+ +s390x-args-1+ +s390x-args-2+
-                      +s390x-args-3+ +s390x-args-4+ +s390x-args-5+)))
+  (let* ((c (make-body-code :runtime-ok (not shuffle)))
+         (frame (entry-frame-size homes minimum))
+         (body (make-risc-body c arity homes frame operations shuffle))
+         (environment (environment-home operations arity))
+         (bad-arity (rb-bad-arity body)) (transfer (rb-transfer body))
+         (bad-number (rb-bad-number body))
+         (bad-list (rb-bad-list body)) (exhausted (rb-exhausted body))
+         ;; Branch ID to the target of its folded jump, and jump ID to :GONE.
+         (inverted (make-hash-table))
+         (args (vector +s390x-args-0+ +s390x-args-1+ +s390x-args-2+
+                       +s390x-args-3+ +s390x-args-4+ +s390x-args-5+)))
     (labels ((home (index)
                (assert (< -1 index homes))
                (- (* +word+ (1+ index))))
              (load-home (reg index) (s390-lg c reg (home index) +s390-fp+))
              (store-home (index reg) (s390-stg c reg (home index) +s390-fp+))
-             (resume (id phase)
-               (push (list id phase (pc c)) (body-code-resumes c)))
-             (control (action &optional key landing (index 0) (literal 0))
-               ;; Landing numbers never escape their owning body.
-               (risc-control c action (if landing (length (push landing landings)) index)
-                             (cond (key (lambda () (load-home 6 key)))
-                                   ((plusp literal) (lambda () (s390-load-constant c 6 literal))))))
+             (own (kind id op operands replacement)
+               ;; The operations whose instructions are s390x's own.
+               (case kind
+                 (:leaf
+                  (if (member op '(:add :sub :rational-product :logand :logior :logxor :ash-right))
+                      (funcall shuffle :numeric id c #'load-home #'store-home
+                               (list op bad-number transfer
+                                     (numeric-error-label c (fourth operands)
+                                                          (if (member op '(:add :sub :rational-product))
+                                                              +exec-number-error+ +exec-type-error+))))
+                      (funcall shuffle :leaf id c #'load-home #'store-home
+                               (list op operands bad-list bad-arity bad-number (gethash id inverted)))))
+                 (:selected
+                  ;; Instruction selection proved these operations need no
+                  ;; guard. The encoder reads and writes the same homes.
+                  (assert (and (not *profile-t1*) (member op '(:add :sub :rational-product :logand :logior :logxor :aref :svref
+                                                                 :copy :constant))))
+                  (funcall encoder replacement c #'load-home #'store-home))
+                 (:jump
+                  (destructuring-bind (name) operands
+                    (when (and *profile-t1* (gethash name (body-code-labels c)))
+                      (s390-profile c +profile-backedge+ id)
+                      ;; R9 holds the updated heat. All but one trip in 16K
+                      ;; bypass the mapped checkpoint and its Rust callback.
+                      (let ((fast (cdr (assoc name (rb-fast-headers body)))))
+                        (when fast
+                          (s390-ri c #xa71 9 #x3fff)             ; TMLL R9,X'3FFF'
+                          (s390-branch c 7 fast))))
+                    (unless (gethash id inverted) (s390-branch c 15 name))))
+                 ((:checkpoint :osr-header)
+                  ;; A probe can request an in-frame transition at a canonical
+                  ;; loop header or just after packet publication. No scratch
+                  ;; values or register-only roots may cross this call.
+                  (let ((phase (if (eq op :osr-header) :before (first operands)))
+                        (done (gensym)) (return (gensym)))
+                    (when (eq op :osr-header)
+                      (mark-label c (first operands))
+                      (risc-resume c id 3))
+                    (s390-lg c 1 +exec-checkpoint+ 13)
+                    (s390-rre c #xb902 1 1)                      ; LTGR
+                    (s390-branch c 8 done)
+                    (s390-lgr c 2 13)
+                    (s390-lgr c 3 +s390-fp+)
+                    (octets c #xc0 (logior (ash 4 4) 0))         ; LARL R4,return
+                    (reference c (ecase phase (:before 7) (:after-call 8)) return)
+                    (s390-aghi c +s390-sp+ -160)
+                    (s390-rr c #x0d +s390-link+ 1)               ; BASR R14,R1
+                    (mark-label c return)
+                    (push (logior #x80000000 (pc c)) (body-code-calls c))
+                    (s390-aghi c +s390-sp+ 160)
+                    ;; Zero stays, one transfers, anything else is a landing.
+                    (s390-ril c #xc2e 2 1)                       ; CLGFI R2,1
+                    (s390-branch c 8 transfer)
+                    (s390-branch c 4 done)
+                    (s390-rr c #x07 15 2)                        ; BR R2
+                    (mark-label c done)
+                    (when (eq op :osr-header)
+                      (s390-ril c #xc01 8 (second operands))     ; LGFI R8,depth
+                      (when (third operands) (mark-label c (third operands))))))
+                 (:poll
+                  (let ((resume (gensym)))
+                    (poll resume id t)
+                    (mark-label c resume)))
+                 (:branch-eq
+                  (destructuring-bind (a b target) operands
+                    (unless (and shuffle (funcall shuffle :compare id c #'load-home #'store-home))
+                      (load-home 2 a)
+                      (load-home 3 b)
+                      (s390-rre c #xb920 2 3))                   ; CGR
+                    (let ((past (gethash id inverted)))
+                      (if past (s390-branch c 7 past) (decision 8 target id)))))
+                 (:branch-nil
+                  (destructuring-bind (src target) operands
+                    (load-home 2 src)
+                    (s390-compare-nil c 2)
+                    (let ((past (gethash id inverted)))
+                      (if past (s390-branch c 7 past) (decision 8 target id)))))
+                 (:cons
+                  (destructuring-bind (dst car cdr) operands
+                    ;; Bump a 16-byte cons span. The cursor and limit are aligned.
+                    (let ((ready (gensym)))
+                      (s390-lg c 2 +exec-cons-next+ 13)
+                      (s390-rxy c #xe321 2 +exec-cons-end+ 13)   ; CLG
+                      (s390-branch c 7 ready)
+                      (poll exhausted id)
+                      ;; Reload the new semispace and all operands after collection.
+                      (s390-lg c 2 +exec-cons-next+ 13)
+                      (s390-rxy c #xe321 2 +exec-cons-end+ 13)
+                      (s390-branch c 8 exhausted)
+                      (mark-label c ready))
+                    (load-home 3 car)
+                    (s390-stg c 3 +car-offset+ 2)
+                    (load-home 3 cdr)
+                    (s390-stg c 3 +cdr-offset+ 2)
+                    ;; AGSI advances the cursor in place.
+                    (octets c #xeb +alignment+ (logior (ash 13 4) (ldb (byte 4 8) +exec-cons-next+))
+                            (ldb (byte 8 0) +exec-cons-next+) 0 #x7a)
+                    (s390-aghi c 2 +list-tag+)
+                    (store-home dst 2)))
+                 (:branch-real-ge
+                  (destructuring-bind (a b done &optional slot) operands
+                    (unless (and shuffle
+                                 (funcall shuffle :real-compare id c #'load-home #'store-home
+                                          (list op nil transfer
+                                                (numeric-error-label c slot +exec-type-error+))))
+                      (let ((slow (gensym)) (decide (gensym)))
+                        (load-home 2 a)
+                        (load-home 3 b)
+                        (risc-fixnum-pair c slow)
+                        (s390-rre c #xb920 2 3)                      ; CGR
+                        (s390-branch c 15 decide)
+                        (mark-label c slow)
+                        (s390-lgr c 4 3)
+                        (s390-lgr c 3 2)
+                        (s390-lgr c 2 13)
+                        (s390-lghi c 5 6)
+                        (s390-call-helper c +exec-arithmetic+)
+                        (s390-sil c #xe558 +exec-pending+ 13 0)
+                        (s390-branch c 7 (numeric-miss c transfer slot a b +exec-type-error+))
+                        (s390-rre c #xb902 2 2)                      ; LTGR
+                        (mark-label c decide)))
+                    (decision 10 done id)))
+                 ((:exit-ge :exit-lt)
+                  (destructuring-bind (a b done) operands
+                    ;; Assigned code reports the register holding the limit, or T
+                    ;; when it is proven or literal.
+                    (let* ((limit (gensym))
+                           (reg (and shuffle (funcall shuffle :compare id c #'load-home #'store-home
+                                                      (cons bad-number limit)))))
+                      (unless reg
+                        (setf reg 3)
+                        (load-home 2 a)
+                        (load-home 3 b)
+                        (risc-fixnum-pair c limit)
+                        (s390-rre c #xb920 2 3))                 ; CGR
+                      (decision (if (eq op :exit-ge) 10 4) done id)
+                      ;; A limit that is not a fixnum goes to an out-of-line stub
+                      ;; (CLHS DOTIMES: a negative count runs no iterations).
+                      (when (integerp reg)
+                        (let ((resume (gensym)))
+                          (mark-label c resume)
+                          (push (list limit op done resume bad-number bad-list reg)
+                                (body-code-limit-stubs c)))))))
+                 ((:logand :logior :logxor)
+                  (destructuring-bind (dst a b &optional slot) operands
+                    (let ((slow (gensym)) (done (gensym)))
+                      (load-home 2 a)
+                      (load-home 3 b)
+                      (risc-fixnum-pair c slow)
+                      (s390-rre c (ecase op (:logand #xb980) (:logior #xb981) (:logxor #xb982)) 2 3) ; NGR / OGR / XGR
+                      (s390-branch c 15 done)
+                      (mark-label c slow)
+                      (s390-integer-helper c (bit-operation-code op)
+                                           (numeric-miss c transfer slot a b +exec-type-error+))
+                      (mark-label c done)
+                      (store-home dst 2))))
+                 (:cons-ref
+                  ;; Only materialize a derived address inside the final load.
+                  ;; The byte offset is a tagged fixnum, either 0 or 8.
+                  (destructuring-bind (dst owner offset) operands
+                    (load-home 2 owner)
+                    (risc-check-tag c +list-tag+ bad-list)
+                    (load-home 8 offset)
+                    (s390-ril c #xc2e 8 (* 2 +cdr-offset+))       ; CLGFI R8,16
+                    (s390-branch c 2 bad-list)
+                    (s390-ri c #xa71 8 (1- (* 2 +cdr-offset+)))   ; TMLL R8,15
+                    (s390-branch c 7 bad-list)
+                    (octets c #xeb #x88 0 1 0 #x0c)               ; SRLG R8,R8,1
+                    (s390-rxy c #xe304 2 (- +list-tag+) 2 8)      ; LG R2,-1(R8,R2)
+                    (store-home dst 2)))
+                 ((:single-add :single-mul)
+                  (unless (and shuffle (funcall shuffle :single id c #'load-home #'store-home bad-number))
+                    (destructuring-bind (dst lhs rhs) operands
+                      (load-home 2 lhs)
+                      (load-home 3 rhs)
+                      ;; The entire low word is the immediate single tag.
+                      (s390-ril c #xc2f 2 +single-tag+)            ; CLFI
+                      (s390-branch c 7 bad-number)
+                      (s390-ril c #xc2f 3 +single-tag+)
+                      (s390-branch c 7 bad-number)
+                      ;; A short BFP operand is the high word of its FPR, which
+                      ;; is where the tagged word keeps the float bits.
+                      (s390-rre c #xb3c1 0 2)                      ; LDGR F0,R2
+                      (s390-rre c #xb3c1 2 3)                      ; LDGR F2,R3
+                      (s390-rre c (if (eq op :single-add) #xb30a #xb317) 0 2) ; AEBR/MEEBR
+                      ;; F0 now holds the result. R2 still holds LHS.
+                      (s390-rre c #xb3c1 4 2)                      ; LDGR F4,R2
+                      (s390-single-fault-check c 0 4 2 bad-number)
+                      (s390-rre c #xb302 0 0)                      ; LTEBR: CC3 for NaN
+                      (s390-rre c #xb3cd 2 0)                      ; LGDR R2,F0
+                      (s390-ri c #xa74 14 5)                       ; BRC over the NaN
+                      (s390-ril c #xc08 2 #x7fc00000)              ; IIHF: canonical NaN
+                      (s390-ril c #xc09 2 +single-tag+)            ; IILF: retag
+                      (store-home dst 2))))
+                 ((:add :sub :rational-product)
+                  (destructuring-bind (dst lhs rhs &optional slot) operands
+                    (let ((slow (gensym)) (done (gensym)) (overflow (gensym))
+                          (miss (numeric-miss c transfer slot lhs rhs +exec-number-error+)))
+                      (load-home 2 lhs)
+                      (load-home 3 rhs)
+                      (when (or (eq t *profile-t1*) (and (consp *profile-t1*) (member id *profile-t1*)))
+                        (s390-profile c +profile-tags+ id))
+                      ;; Both tags clear in the low bit means two fixnums.
+                      (s390-lgr c 8 2)
+                      (s390-rre c #xb981 8 3)                  ; OGR
+                      (s390-ri c #xa71 8 +fixnum-mask+)        ; TMLL
+                      (s390-branch c 7 slow)
+                      (if (eq op :rational-product)
+                          (progn
+                            ;; Remove one tag factor, then form the signed 128-bit
+                            ;; product from MLGR's unsigned one: subtract each
+                            ;; operand from the high half when the other is
+                            ;; negative. The tagged product is representable
+                            ;; exactly when the high half is its low half's sign.
+                            (octets c #xeb #x22 0 1 0 #x0a)        ; SRAG R2,R2,1
+                            (s390-lgr c 1 2)
+                            (s390-rre c #xb986 0 3)                ; MLGR R0,R3
+                            (s390-rre c #xb902 2 2)                ; LTGR R2
+                            (s390-ri c #xa74 10 4)                 ; BRC not minus
+                            (s390-rre c #xb909 0 3)                ; SGR R0,R3
+                            (s390-rre c #xb902 3 3)                ; LTGR R3
+                            (s390-ri c #xa74 10 4)                 ; BRC not minus
+                            (s390-rre c #xb909 0 2)                ; SGR R0,R2
+                            (octets c #xeb #x81 0 63 0 #x0a)       ; SRAG R8,R1,63
+                            (s390-rre c #xb920 0 8)                ; CGR R0,R8
+                            (s390-branch c 7 overflow)
+                            (s390-lgr c 2 1))
+                          (progn
+                            (s390-rre c (if (eq op :add) #xb908 #xb909) 2 3) ; AGR/SGR
+                            (s390-branch c 1 overflow)))           ; overflow
+                      (s390-branch c 15 done)
+                      ;; R3 still holds RHS. Reload LHS, and the exact helper
+                      ;; returns the bignum result so execution resumes.
+                      (mark-label c overflow)
+                      (load-home 2 lhs)
+                      (mark-label c slow)
+                      ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
+                      (s390-lgr c 4 3)
+                      (s390-lgr c 3 2)
+                      (s390-lgr c 2 13)
+                      (s390-lghi c 5 (ecase op (:add 0) (:sub 1) (:rational-product 5)))
+                      (s390-call-helper c +exec-arithmetic+)
+                      (s390-sil c #xe558 +exec-pending+ 13 0)  ; CGHSI
+                      (s390-branch c 7 miss)
+                      (mark-label c done)
+                      (store-home dst 2))))
+                 (:ash-right
+                  (destructuring-bind (dst value count) operands
+                    (let ((slow (gensym)) (done (gensym)))
+                      (load-home 2 value)
+                      (load-home 3 count)
+                      ;; A bignum dividend, or a negative or oversized count,
+                      ;; takes the exact helper.
+                      (risc-fixnum-pair c slow)
+                      (s390-ril c #xc2e 3 124)                   ; CLGFI
+                      (s390-branch c 2 slow)
+                      ;; Shift the tagged dividend and clear the discarded bit.
+                      (octets c #xeb #x33 0 1 0 #x0c)            ; SRLG R3,R3,1
+                      (octets c #xeb #x22 #x30 0 0 #x0a)         ; SRAG R2,R2,0(R3)
+                      (s390-ri c #xa57 2 -2)                     ; NILL R2,0xFFFE
+                      (s390-branch c 15 done)
+                      (mark-label c slow)
+                      (s390-integer-helper c 8 transfer)
+                      (mark-label c done)
+                      (store-home dst 2))))
+                 (:u16le
+                  (destructuring-bind (dst array index) operands
+                    (let ((miss (gensym)) (done (gensym)))
+                      (load-home 2 array)
+                      (risc-check-tag c +heap-tag+ miss)
+                      (s390-layout c 2 +heap-tag+)
+                      (s390-ril c #xc2f 8 +octet-vector-layout+) ; CLFI
+                      (s390-branch c 7 miss)
+                      ;; Reject negative indices before advancing to the second
+                      ;; byte. Neither byte may come from allocation padding.
+                      (risc-check-array-index c (lambda () (load-home 8 index)) miss)
+                      (s390-aghi c 8 2)
+                      (s390-rxy c #xe321 8 (- 8 +heap-tag+) 2)    ; CLG
+                      (s390-branch c 10 miss)                    ; not low
+                      (octets c #xeb #x88 0 1 0 #x0c)            ; SRLG R8,R8,1
+                      ;; Little-endian halfword: load reversed into zeroed R3.
+                      (s390-lghi c 3 0)
+                      (s390-rxy c #xe31f 3 (- 15 +heap-tag+) 2 8) ; LRVH
+                      (octets c #xeb #x23 0 1 0 #x0d)            ; SLLG R2,R3,1
+                      (s390-branch c 15 done)
+                      (mark-label c miss)
+                      (s390-lg c 2 +exec-nil+ 13)
+                      (mark-label c done)
+                      (store-home dst 2))))
+                 ((:call :save-call :forward-call :invoke :save-invoke)
+                  (destructuring-bind (dst slot &rest inputs) operands
+                    (when (member op '(:save-call :save-invoke))
+                      (assert (null dst))
+                      (prepare 0))
+                    (check-type slot (unsigned-byte 32))
+                    (let ((tail (risc-overflow c inputs #'load-home)))
+                      (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
+                        (loop for src in inputs for reg across args do (load-home reg src)))
+                      (s390-count c (length inputs))
+                      (let ((cleanup (and tail frame)))
+                        (if (member op '(:invoke :save-invoke))
+                            (s390-invoke c body slot cleanup)
+                            (s390-named-dispatch c slot transfer cleanup
+                                                 (and (eq t *profile-t1*) id))))
+                      (ecase op
+                        (:forward-call (assert (null dst)) (s390-epilogue c +status-normal+))
+                        ((:save-call :save-invoke) (s390-capture c))
+                        ((:call :invoke)
+                         (unless (and shuffle (funcall shuffle :result id c #'load-home #'store-home))
+                           (store-home dst +s390x-results-0+)))))))
+                 ((:return :save-values :inline-publish)
+                  (when (eq op :inline-publish) (assert shuffle))
+                  (assert (< (length operands) +count-limit+))
+                  (when (eq op :save-values) (prepare 0))
+                  (unless operands (s390-lg c 2 +exec-nil+ 13))
+                  (result-tail (cdddr operands))
+                  (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
+                    (loop for src in operands
+                          for reg in (list +s390x-results-0+ +s390x-results-1+ +s390x-results-2+)
+                          do (load-home reg src)))
+                  (s390-load-constant c 0 (length operands))
+                  (if (eq op :return)
+                      (s390-epilogue c +status-normal+)
+                      (s390-capture c)))
+                 (:nth-value
+                  (destructuring-bind (dst index) operands
+                    (s390-nth-value c (lambda (r) (load-home r index)) bad-list)
+                    (store-home dst 2)))
+                 (:aref
+                  (destructuring-bind (dst array index &optional failure) operands
+                    (load-home 2 array)
+                    (when (or (eq t *profile-t1*) (and (consp *profile-t1*) (member id *profile-t1*)))
+                      (s390-profile c +profile-layout+ id))
+                    (s390-vector-access c :aref (lambda () (load-home 8 index))
+                                        (indexed-miss c bad-list failure array index)
+                                        :strings t :transfer transfer)
+                    (store-home dst 2)))
+                 ((:char :schar)
+                  ;; A linked failure slot reports the owner and index.
+                  (destructuring-bind (dst owner index &optional failure) operands
+                    (let ((miss (indexed-miss c bad-list failure owner index)))
+                      (load-home 2 owner)
+                      (when (eq op :schar) (risc-check-simple-string c miss))
+                      (s390-string-ref c (lambda () (load-home 8 index)) miss)
+                      (store-home dst 2))))
+                 ((:array-size :svref)
+                  (destructuring-bind (dst owner &optional index failure) operands
+                    (load-home 2 owner)
+                    (s390-vector-access c op (lambda () (load-home 8 index))
+                                        (if (eq op :svref) (indexed-miss c bad-list failure owner index) bad-list))
+                    (store-home dst 2)))
+                 ((:format :key-call :process-env :install-code :symbol-cell)
+                  (destructuring-bind (dst plan &rest inputs) operands
+                    (s390-buffer-call c (ecase op (:format +exec-format+) (:key-call +exec-key+)
+                                          (:process-env +exec-process-env+)
+                                          (:install-code +exec-install-code+)
+                                          (:symbol-cell +exec-symbol-cell+))
+                                      plan inputs homes transfer)
+                    (store-home dst 2)))
+                 ((:real-compare :rational-divide :rational-numerator :rational-denominator)
+                  (destructuring-bind (dst lhs &optional third fourth) operands
+                    ;; Binary operations carry RHS then the error slot, unary
+                    ;; ones only the slot. A linked slot reports the operands.
+                    (let* ((binary (member op '(:real-compare :rational-divide)))
+                           (rhs (and binary third))
+                           (slot (if binary fourth third)))
+                      ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
+                      (load-home 3 lhs)
+                      (if rhs (load-home 4 rhs) (s390-lghi c 4 0))
+                      (s390-lgr c 2 13)
+                      (s390-lghi c 5 (ecase op (:real-compare 6) (:rational-divide 2) (:rational-numerator 3)
+                                       (:rational-denominator 4)))
+                      (s390-call-helper c +exec-arithmetic+)
+                      (s390-sil c #xe558 +exec-pending+ 13 0)    ; CGHSI
+                      (s390-branch c 7 (numeric-miss c transfer slot lhs rhs
+                                                     (if (eq op :real-compare) +exec-type-error+ +exec-number-error+)))
+                      (store-home dst 2))))
+                 ((:double-map :double-reduce)
+                  (assert (not shuffle))
+                  (s390-double-chunk c operands #'load-home #'store-home (eq op :double-map)))
+                 ((:words-double :make-complex)
+                  (destructuring-bind (dst a b) operands
+                    (s390-buffer-call c +exec-instance+
+                                      (if (eq op :words-double) +double-layout+ +complex-layout+)
+                                      (list a b) homes transfer)
+                    (store-home dst 2)))
+                 ((:complex-real :complex-imag :double-low :double-high)
+                  (destructuring-bind (dst value) operands
+                    (load-home 2 value)
+                    (risc-check-tag c +heap-tag+ bad-list)
+                    (s390-layout c 2 +heap-tag+)
+                    (s390-ril c #xc2f 8 (if (member op '(:complex-real :complex-imag))
+                                           +complex-layout+ +double-layout+))
+                    (s390-branch c 7 bad-list)
+                    (ecase op
+                      (:complex-real (s390-lg c 2 (- 8 +heap-tag+) 2))
+                      (:complex-imag (s390-lg c 2 (- 16 +heap-tag+) 2))
+                      ;; The binary64 word is big-endian: high half first.
+                      ((:double-low :double-high)
+                       (s390-rxy c #xe316 2 (- (if (eq op :double-low) 12 8) +heap-tag+) 2) ; LLGF
+                       (octets c #xeb #x22 0 1 0 #x0d)))            ; SLLG R2,R2,1
+                    (store-home dst 2)))
+                 (:cell-store (s390-buffer-call c +exec-store-slot+ 0 operands homes transfer))
+                 (:closure
+                  (destructuring-bind (dst entry env) operands
+                    (s390-buffer-call c +exec-instance+ +callable-layout+ (list entry env) homes transfer)
+                    (store-home dst 2)))
+                 (:pop-value
+                  (destructuring-bind (item present) operands
+                    (s390-pop-value c item present #'store-home)))
+                 (t (return-from own nil)))
+               t)
              (decision (mask target id)
                (if (eq t *profile-t1*)
                    (progn
@@ -1164,24 +1604,7 @@
                            (mark-label c body))
                          (s390-branch c 8 target)))
                    (s390-branch c mask target)))
-             (control-status (mask)
-               ;; Branch to the transfer exit on the helper's result.
-               (s390-rre c #xb902 2 2)                    ; LTGR
-               (s390-branch c mask transfer))
              (prepare (tail) (risc-prepare c tail exhausted))
-             (invoke (target cleanup)
-               ;; R1 is the callable register and R8 scratch, so R0 and
-               ;; R2-R7 survive the guard and any symbol resolution.
-               (let ((miss (gensym)) (entry (gensym)))
-                 (load-home 1 target)
-                 (s390-lghi c 8 +tag-mask+)
-                 (s390-rre c #xb980 8 1)                   ; NGR R8,R1
-                 (s390-ri c #xa7f 8 +callable-tag+)        ; CGHI
-                 (octets c #xc0 #x74)                      ; BRCL 7,miss
-                 (reference c +invoke-guard+ miss)
-                 (push (cons miss entry) symbol-calls)
-                 (mark-label c entry)
-                 (s390-callable-dispatch c transfer cleanup)))
              (result-tail (sources)
                (risc-result-tail c sources #'prepare #'load-home))
              (poll (disabled id &optional requested-only)
@@ -1215,7 +1638,7 @@
                  (s390-branch c 7 transfer)
                  ;; A slow allocation resumes before the bump. All tagged
                  ;; inputs are still in their collector-updated homes.
-                 (resume id 2)
+                 (risc-resume c id 2)
                  (when shuffle (funcall shuffle :after-poll id c #'load-home #'store-home)))))
       ;; Prologue: link the frame, then reserve the homes.
       (s390-aghi c +s390-sp+ -16)
@@ -1272,642 +1695,11 @@
               when (and label (member (second test) '(:branch-eq :branch-nil))
                         (eq (second jump) :jump) (eq (second label) :label)
                         (eq (car (last test)) (third label))
-                        (not (member (third label) landings))
+                        (not (member (third label) (rb-landings body)))
                         (funcall shuffle :unmoved (list (first test) (first jump) (first label)) c nil nil))
                 do (setf (gethash (first test) inverted) (third jump)
                          (gethash (first jump) inverted) :gone)))
-      (loop for (id op . operands) in operations
-            for contract = (core-contract op)
-            for replacement = (and selected (gethash id selected))
-            for prior-maps = (body-code-calls c) do
-        (check-type id (unsigned-byte 32))
-        (assert (not (gethash id seen)))
-        (setf (gethash id seen) t)
-        ;; Enter a loop past its checkpoint. Jump before the Before PC,
-        ;; which the header and its OSR source share.
-        (when (and (eq op :osr-header) (third operands))
-          (push (cons (first operands) (third operands)) fast-headers)
-          (s390-branch c 15 (third operands)))
-        (resume id 0)
-        (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
-        (case (cond (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
-          (:leaf
-           (if (member op '(:add :sub :rational-product :logand :logior :logxor :ash-right))
-               (funcall shuffle :numeric id c #'load-home #'store-home
-                        (list op bad-number transfer
-                              (numeric-error-label c (fourth operands)
-                                                   (if (member op '(:add :sub :rational-product))
-                                                       +exec-number-error+ +exec-type-error+))))
-               (funcall shuffle :leaf id c #'load-home #'store-home
-                        (list op operands bad-list bad-arity bad-number (gethash id inverted)))))
-          (:inline-keep (assert shuffle))
-          (:inline-guard
-           (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
-          (:selected
-           ;; Instruction selection proved these operations need no
-           ;; guard. The encoder reads and writes the same homes.
-           (assert (and (not *profile-t1*) (member op '(:add :sub :rational-product :logand :logior :logxor :aref :svref
-                                                          :copy :constant))))
-           (funcall encoder replacement c #'load-home #'store-home))
-          (:label
-           (destructuring-bind (name) operands
-             (mark-label c name)
-             (when (and shuffle (member name landings))
-               (funcall shuffle :landing id c #'load-home #'store-home))))
-          (:jump
-           (destructuring-bind (name) operands
-             (when (and *profile-t1* (gethash name (body-code-labels c)))
-               (s390-profile c +profile-backedge+ id)
-               ;; R9 holds the updated heat. All but one trip in 16K
-               ;; bypass the mapped checkpoint and its Rust callback.
-               (let ((fast (cdr (assoc name fast-headers))))
-                 (when fast
-                   (s390-ri c #xa71 9 #x3fff)             ; TMLL R9,X'3FFF'
-                   (s390-branch c 7 fast))))
-             (unless (gethash id inverted) (s390-branch c 15 name))))
-          (:constant
-           (destructuring-bind (dst number) operands
-             (check-type number (signed-byte 63))
-             (if (typep number '(signed-byte 31))
-                 (s390-load-constant c 2 (ash number 1))
-                 (s390-load-tagged-difference c 2 number))
-             (store-home dst 2)))
-          (:copy
-           (destructuring-bind (dst src) operands
-             (load-home 2 src)
-             (store-home dst 2)))
-          (:nil
-           (destructuring-bind (dst) operands
-             (s390-lg c 2 +exec-nil+ 13)
-             (store-home dst 2)))
-          ((:symbol :string :literal)
-           ;; LGRL from the window's pinned roots, then the home store.
-           (destructuring-bind (dst index) operands
-             (octets c #xc4 (logior (ash 2 4) 8))
-             (reference c (ecase op (:symbol 2) (:string 9) (:literal 10)) index)
-             (store-home dst 2)))
-          ((:checkpoint :osr-header)
-           ;; A probe can request an in-frame transition at a canonical
-           ;; loop header or just after packet publication. No scratch
-           ;; values or register-only roots may cross this call.
-           (let ((phase (if (eq op :osr-header) :before (first operands)))
-                 (done (gensym)) (return (gensym)))
-             (when (eq op :osr-header)
-               (mark-label c (first operands))
-               (resume id 3))
-             (s390-lg c 1 +exec-checkpoint+ 13)
-             (s390-rre c #xb902 1 1)                      ; LTGR
-             (s390-branch c 8 done)
-             (s390-lgr c 2 13)
-             (s390-lgr c 3 +s390-fp+)
-             (octets c #xc0 (logior (ash 4 4) 0))         ; LARL R4,return
-             (reference c (ecase phase (:before 7) (:after-call 8)) return)
-             (s390-aghi c +s390-sp+ -160)
-             (s390-rr c #x0d +s390-link+ 1)               ; BASR R14,R1
-             (mark-label c return)
-             (push (logior #x80000000 (pc c)) (body-code-calls c))
-             (s390-aghi c +s390-sp+ 160)
-             ;; Zero stays, one transfers, anything else is a landing.
-             (s390-ril c #xc2e 2 1)                       ; CLGFI R2,1
-             (s390-branch c 8 transfer)
-             (s390-branch c 4 done)
-             (s390-rr c #x07 15 2)                        ; BR R2
-             (mark-label c done)
-             (when (eq op :osr-header)
-               (s390-ril c #xc01 8 (second operands))     ; LGFI R8,depth
-               (when (third operands) (mark-label c (third operands))))))
-          (:numeric-failure (s390-branch c 15 bad-number))
-          (:poll
-           (let ((resume (gensym)))
-             (poll resume id t)
-             (mark-label c resume)))
-          (:fixnum-test
-           (destructuring-bind (dst src truth low high) operands
-             (check-type low (signed-byte 63))
-             (check-type high (signed-byte 63))
-             (assert (<= low high))
-             (load-home 2 src)
-             (risc-fixnum-test c low high (lambda () (load-home 2 truth)))
-             (store-home dst 2)))
-          (:tag-test
-           (destructuring-bind (dst src truth kind) operands
-             (load-home 2 src)
-             (risc-tag-test c kind (lambda () (load-home 2 truth)))
-             (store-home dst 2)))
-          (:branch-eq
-           (destructuring-bind (a b target) operands
-             (unless (and shuffle (funcall shuffle :compare id c #'load-home #'store-home))
-               (load-home 2 a)
-               (load-home 3 b)
-               (s390-rre c #xb920 2 3))                   ; CGR
-             (let ((past (gethash id inverted)))
-               (if past (s390-branch c 7 past) (decision 8 target id)))))
-          (:branch-nil
-           (destructuring-bind (src target) operands
-             (load-home 2 src)
-             (s390-compare-nil c 2)
-             (let ((past (gethash id inverted)))
-               (if past (s390-branch c 7 past) (decision 8 target id)))))
-          (:check-end
-           (destructuring-bind (src) operands
-             (load-home 2 src)
-             (s390-compare-nil c 2)
-             (s390-branch c 7 bad-arity)))
-          ((:car :cdr :require-cons)
-           (destructuring-bind (dst src &optional failure) (if (eq op :require-cons) (cons nil operands) operands)
-             (load-home 2 src)
-             (risc-check-tag c +list-tag+ (unary-failure-label c 2 failure bad-list))
-             (cond ((eq op :require-cons)
-                    (s390-compare-nil c 2)
-                    (s390-branch c 8 bad-arity))
-                   (t
-                    (s390-lg c 2 (- (if (eq op :car) +car-offset+ +cdr-offset+) +list-tag+) 2)
-                    (store-home dst 2)))))
-          (:cons
-           (destructuring-bind (dst car cdr) operands
-             ;; Bump a 16-byte cons span. The cursor and limit are aligned.
-             (let ((ready (gensym)))
-               (s390-lg c 2 +exec-cons-next+ 13)
-               (s390-rxy c #xe321 2 +exec-cons-end+ 13)   ; CLG
-               (s390-branch c 7 ready)
-               (poll exhausted id)
-               ;; Reload the new semispace and all operands after collection.
-               (s390-lg c 2 +exec-cons-next+ 13)
-               (s390-rxy c #xe321 2 +exec-cons-end+ 13)
-               (s390-branch c 8 exhausted)
-               (mark-label c ready))
-             (load-home 3 car)
-             (s390-stg c 3 +car-offset+ 2)
-             (load-home 3 cdr)
-             (s390-stg c 3 +cdr-offset+ 2)
-             ;; AGSI advances the cursor in place.
-             (octets c #xeb +alignment+ (logior (ash 13 4) (ldb (byte 4 8) +exec-cons-next+))
-                     (ldb (byte 8 0) +exec-cons-next+) 0 #x7a)
-             (s390-aghi c 2 +list-tag+)
-             (store-home dst 2)))
-          ((:short-group :full-group)
-           ;; The dominating signed test proved both tags and I < N.
-           ;; Tagged N-I can span the entire unsigned word.
-           (destructuring-bind (i n target) operands
-             (unless (and shuffle (funcall shuffle :distance id c #'load-home #'store-home))
-               (load-home 2 n)
-               (load-home 3 i)
-               (s390-rre c #xb909 2 3)                    ; SGR
-               (s390-ril c #xc2e 2 8))                    ; CLGFI
-             (s390-branch c (if (eq op :short-group) 4 10) target)))
-          (:branch-real-ge
-           (destructuring-bind (a b done &optional slot) operands
-             (unless (and shuffle
-                          (funcall shuffle :real-compare id c #'load-home #'store-home
-                                   (list op nil transfer
-                                         (numeric-error-label c slot +exec-type-error+))))
-               (let ((slow (gensym)) (decide (gensym)))
-                 (load-home 2 a)
-                 (load-home 3 b)
-                 (risc-fixnum-pair c slow)
-                 (s390-rre c #xb920 2 3)                      ; CGR
-                 (s390-branch c 15 decide)
-                 (mark-label c slow)
-                 (s390-lgr c 4 3)
-                 (s390-lgr c 3 2)
-                 (s390-lgr c 2 13)
-                 (s390-lghi c 5 6)
-                 (s390-call-helper c +exec-arithmetic+)
-                 (s390-sil c #xe558 +exec-pending+ 13 0)
-                 (s390-branch c 7 (numeric-miss c transfer slot a b +exec-type-error+))
-                 (s390-rre c #xb902 2 2)                      ; LTGR
-                 (mark-label c decide)))
-             (decision 10 done id)))
-          ((:exit-ge :exit-lt)
-           (destructuring-bind (a b done) operands
-             ;; Assigned code reports the register holding the limit, or T
-             ;; when it is proven or literal.
-             (let* ((limit (gensym))
-                    (reg (and shuffle (funcall shuffle :compare id c #'load-home #'store-home
-                                               (cons bad-number limit)))))
-               (unless reg
-                 (setf reg 3)
-                 (load-home 2 a)
-                 (load-home 3 b)
-                 (risc-fixnum-pair c limit)
-                 (s390-rre c #xb920 2 3))                 ; CGR
-               (decision (if (eq op :exit-ge) 10 4) done id)
-               ;; A limit that is not a fixnum goes to an out-of-line stub
-               ;; (CLHS DOTIMES: a negative count runs no iterations).
-               (when (integerp reg)
-                 (let ((resume (gensym)))
-                   (mark-label c resume)
-                   (push (list limit op done resume bad-number bad-list reg)
-                         (body-code-limit-stubs c)))))))
-          ((:logand :logior :logxor)
-           (destructuring-bind (dst a b &optional slot) operands
-             (let ((slow (gensym)) (done (gensym)))
-               (load-home 2 a)
-               (load-home 3 b)
-               (risc-fixnum-pair c slow)
-               (s390-rre c (ecase op (:logand #xb980) (:logior #xb981) (:logxor #xb982)) 2 3) ; NGR / OGR / XGR
-               (s390-branch c 15 done)
-               (mark-label c slow)
-               (s390-integer-helper c (bit-operation-code op)
-                                    (numeric-miss c transfer slot a b +exec-type-error+))
-               (mark-label c done)
-               (store-home dst 2))))
-          (:character
-           (destructuring-bind (dst code) operands
-             (assert (and (<= 0 code #x10ffff) (not (<= #xd800 code #xdfff))))
-             (s390-load-constant c 2 (logior (ash code 4) +character-tag+))
-             (store-home dst 2)))
-          (:char-code
-           (destructuring-bind (dst value &optional failure) operands
-             (load-home 2 value)
-             (risc-char-code c (unary-failure-label c 2 failure bad-list))
-             (store-home dst 2)))
-          (:cons-ref
-           ;; Only materialize a derived address inside the final load.
-           ;; The byte offset is a tagged fixnum, either 0 or 8.
-           (destructuring-bind (dst owner offset) operands
-             (load-home 2 owner)
-             (risc-check-tag c +list-tag+ bad-list)
-             (load-home 8 offset)
-             (s390-ril c #xc2e 8 (* 2 +cdr-offset+))       ; CLGFI R8,16
-             (s390-branch c 2 bad-list)
-             (s390-ri c #xa71 8 (1- (* 2 +cdr-offset+)))   ; TMLL R8,15
-             (s390-branch c 7 bad-list)
-             (octets c #xeb #x88 0 1 0 #x0c)               ; SRLG R8,R8,1
-             (s390-rxy c #xe304 2 (- +list-tag+) 2 8)      ; LG R2,-1(R8,R2)
-             (store-home dst 2)))
-          (:fixnum-add
-           ;; Both tag failures and overflow branch before committing DST.
-           (destructuring-bind (dst lhs rhs slow) operands
-             (load-home 2 lhs)
-             (load-home 3 rhs)
-             (s390-ri c #xa71 2 +fixnum-mask+)
-             (s390-branch c 7 slow)
-             (s390-ri c #xa71 3 +fixnum-mask+)
-             (s390-branch c 7 slow)
-             (s390-rre c #xb908 2 3)                       ; AGR
-             (s390-branch c 1 slow)
-             (store-home dst 2)))
-          ((:single-add :single-mul)
-           (unless (and shuffle (funcall shuffle :single id c #'load-home #'store-home bad-number))
-             (destructuring-bind (dst lhs rhs) operands
-               (load-home 2 lhs)
-               (load-home 3 rhs)
-               ;; The entire low word is the immediate single tag.
-               (s390-ril c #xc2f 2 +single-tag+)            ; CLFI
-               (s390-branch c 7 bad-number)
-               (s390-ril c #xc2f 3 +single-tag+)
-               (s390-branch c 7 bad-number)
-               ;; A short BFP operand is the high word of its FPR, which
-               ;; is where the tagged word keeps the float bits.
-               (s390-rre c #xb3c1 0 2)                      ; LDGR F0,R2
-               (s390-rre c #xb3c1 2 3)                      ; LDGR F2,R3
-               (s390-rre c (if (eq op :single-add) #xb30a #xb317) 0 2) ; AEBR/MEEBR
-               ;; F0 now holds the result. R2 still holds LHS.
-               (s390-rre c #xb3c1 4 2)                      ; LDGR F4,R2
-               (s390-single-fault-check c 0 4 2 bad-number)
-               (s390-rre c #xb302 0 0)                      ; LTEBR: CC3 for NaN
-               (s390-rre c #xb3cd 2 0)                      ; LGDR R2,F0
-               (s390-ri c #xa74 14 5)                       ; BRC over the NaN
-               (s390-ril c #xc08 2 #x7fc00000)              ; IIHF: canonical NaN
-               (s390-ril c #xc09 2 +single-tag+)            ; IILF: retag
-               (store-home dst 2))))
-          ((:add :sub :rational-product)
-           (destructuring-bind (dst lhs rhs &optional slot) operands
-             (let ((slow (gensym)) (done (gensym)) (overflow (gensym))
-                   (miss (numeric-miss c transfer slot lhs rhs +exec-number-error+)))
-               (load-home 2 lhs)
-               (load-home 3 rhs)
-               (when (or (eq t *profile-t1*) (and (consp *profile-t1*) (member id *profile-t1*)))
-                 (s390-profile c +profile-tags+ id))
-               ;; Both tags clear in the low bit means two fixnums.
-               (s390-lgr c 8 2)
-               (s390-rre c #xb981 8 3)                  ; OGR
-               (s390-ri c #xa71 8 +fixnum-mask+)        ; TMLL
-               (s390-branch c 7 slow)
-               (if (eq op :rational-product)
-                   (progn
-                     ;; Remove one tag factor, then form the signed 128-bit
-                     ;; product from MLGR's unsigned one: subtract each
-                     ;; operand from the high half when the other is
-                     ;; negative. The tagged product is representable
-                     ;; exactly when the high half is its low half's sign.
-                     (octets c #xeb #x22 0 1 0 #x0a)        ; SRAG R2,R2,1
-                     (s390-lgr c 1 2)
-                     (s390-rre c #xb986 0 3)                ; MLGR R0,R3
-                     (s390-rre c #xb902 2 2)                ; LTGR R2
-                     (s390-ri c #xa74 10 4)                 ; BRC not minus
-                     (s390-rre c #xb909 0 3)                ; SGR R0,R3
-                     (s390-rre c #xb902 3 3)                ; LTGR R3
-                     (s390-ri c #xa74 10 4)                 ; BRC not minus
-                     (s390-rre c #xb909 0 2)                ; SGR R0,R2
-                     (octets c #xeb #x81 0 63 0 #x0a)       ; SRAG R8,R1,63
-                     (s390-rre c #xb920 0 8)                ; CGR R0,R8
-                     (s390-branch c 7 overflow)
-                     (s390-lgr c 2 1))
-                   (progn
-                     (s390-rre c (if (eq op :add) #xb908 #xb909) 2 3) ; AGR/SGR
-                     (s390-branch c 1 overflow)))           ; overflow
-               (s390-branch c 15 done)
-               ;; R3 still holds RHS. Reload LHS, and the exact helper
-               ;; returns the bignum result so execution resumes.
-               (mark-label c overflow)
-               (load-home 2 lhs)
-               (mark-label c slow)
-               ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
-               (s390-lgr c 4 3)
-               (s390-lgr c 3 2)
-               (s390-lgr c 2 13)
-               (s390-lghi c 5 (ecase op (:add 0) (:sub 1) (:rational-product 5)))
-               (s390-call-helper c +exec-arithmetic+)
-               (s390-sil c #xe558 +exec-pending+ 13 0)  ; CGHSI
-               (s390-branch c 7 miss)
-               (mark-label c done)
-               (store-home dst 2))))
-          (:ash-right
-           (destructuring-bind (dst value count) operands
-             (let ((slow (gensym)) (done (gensym)))
-               (load-home 2 value)
-               (load-home 3 count)
-               ;; A bignum dividend, or a negative or oversized count,
-               ;; takes the exact helper.
-               (risc-fixnum-pair c slow)
-               (s390-ril c #xc2e 3 124)                   ; CLGFI
-               (s390-branch c 2 slow)
-               ;; Shift the tagged dividend and clear the discarded bit.
-               (octets c #xeb #x33 0 1 0 #x0c)            ; SRLG R3,R3,1
-               (octets c #xeb #x22 #x30 0 0 #x0a)         ; SRAG R2,R2,0(R3)
-               (s390-ri c #xa57 2 -2)                     ; NILL R2,0xFFFE
-               (s390-branch c 15 done)
-               (mark-label c slow)
-               (s390-integer-helper c 8 transfer)
-               (mark-label c done)
-               (store-home dst 2))))
-          (:u16le
-           (destructuring-bind (dst array index) operands
-             (let ((miss (gensym)) (done (gensym)))
-               (load-home 2 array)
-               (risc-check-tag c +heap-tag+ miss)
-               (s390-layout c 2 +heap-tag+)
-               (s390-ril c #xc2f 8 +octet-vector-layout+) ; CLFI
-               (s390-branch c 7 miss)
-               ;; Reject negative indices before advancing to the second
-               ;; byte. Neither byte may come from allocation padding.
-               (risc-check-array-index c (lambda () (load-home 8 index)) miss)
-               (s390-aghi c 8 2)
-               (s390-rxy c #xe321 8 (- 8 +heap-tag+) 2)    ; CLG
-               (s390-branch c 10 miss)                    ; not low
-               (octets c #xeb #x88 0 1 0 #x0c)            ; SRLG R8,R8,1
-               ;; Little-endian halfword: load reversed into zeroed R3.
-               (s390-lghi c 3 0)
-               (s390-rxy c #xe31f 3 (- 15 +heap-tag+) 2 8) ; LRVH
-               (octets c #xeb #x23 0 1 0 #x0d)            ; SLLG R2,R3,1
-               (s390-branch c 15 done)
-               (mark-label c miss)
-               (s390-lg c 2 +exec-nil+ 13)
-               (mark-label c done)
-               (store-home dst 2))))
-          (:function
-           (destructuring-bind (dst slot) operands
-             (octets c #xc4 (logior (ash 2 4) 8))         ; LGRL R2,slot
-             (reference c +function-slot+ slot)
-             (store-home dst 2)))
-          ((:call :save-call :forward-call :invoke :save-invoke)
-           (destructuring-bind (dst slot &rest inputs) operands
-             (when (member op '(:save-call :save-invoke))
-               (assert (null dst))
-               (prepare 0))
-             (check-type slot (unsigned-byte 32))
-             (let ((tail (risc-overflow c inputs #'load-home)))
-               (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
-                 (loop for src in inputs for reg across args do (load-home reg src)))
-               (s390-count c (length inputs))
-               (let ((cleanup (and tail frame)))
-                 (if (member op '(:invoke :save-invoke))
-                     (invoke slot cleanup)
-                     (s390-named-dispatch c slot transfer cleanup
-                                          (and (eq t *profile-t1*) id))))
-               (ecase op
-                 (:forward-call (assert (null dst)) (s390-epilogue c +status-normal+))
-                 ((:save-call :save-invoke) (s390-capture c))
-                 ((:call :invoke)
-                  (unless (and shuffle (funcall shuffle :result id c #'load-home #'store-home))
-                    (store-home dst +s390x-results-0+)))))))
-          ((:return :save-values :inline-publish)
-           (when (eq op :inline-publish) (assert shuffle))
-           (assert (< (length operands) +count-limit+))
-           (when (eq op :save-values) (prepare 0))
-           (unless operands (s390-lg c 2 +exec-nil+ 13))
-           (result-tail (cdddr operands))
-           (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
-             (loop for src in operands
-                   for reg in (list +s390x-results-0+ +s390x-results-1+ +s390x-results-2+)
-                   do (load-home reg src)))
-           (s390-load-constant c 0 (length operands))
-           (if (eq op :return)
-               (s390-epilogue c +status-normal+)
-               (s390-capture c)))
-          (:return-saved
-           (assert (null operands))
-           (risc-saved-results c)
-           (s390-epilogue c +status-normal+))
-          (:peek-primary
-           (risc-peek-primary c)
-           (store-home (first operands) 2))
-          (:take-primary
-           (destructuring-bind (dst) operands
-             (risc-restore c)
-             (s390-lg c 2 8 2)
-             (store-home dst 2)))
-          (:bind-values (risc-bind-values c operands #'store-home))
-          ((:pack-arguments :extend-values)
-           ;; pack(exec, groups) and extend_values(exec, cursor) return
-           ;; zero when they leave a pending transfer.
-           (destructuring-bind (dst arg) operands
-             (if (eq op :pack-arguments)
-                 (s390-load-constant c 3 arg)
-                 (load-home 3 arg))
-             (s390-lgr c 2 13)
-             (s390-call-helper c (if (eq op :pack-arguments) +exec-pack+ +exec-extend-values+))
-             (s390-rre c #xb902 2 2)                      ; LTGR
-             (s390-branch c 8 transfer)
-             (store-home dst 2)))
-          (:nth-value
-           (destructuring-bind (dst index) operands
-             (s390-nth-value c (lambda (r) (load-home r index)) bad-list)
-             (store-home dst 2)))
-          (:invoke-packet
-           (destructuring-bind (groups target) operands
-             (s390-combine-values c groups nil transfer frame nil
-                                  (lambda () (invoke target frame)))))
-          (:combine-values
-           (destructuring-bind (groups slot) operands
-             (s390-combine-values c groups slot transfer frame (and (eq t *profile-t1*) id))))
-          ((:bind-special :write-special :read-special)
-           (destructuring-bind (home index) operands
-             (risc-special c op index (lambda () (load-home 6 home)) transfer)
-             (when (eq op :read-special) (store-home home 2))))
-          (:bind-progv
-           (control +ctrl-progv+ (first operands))
-           (s390-sil c #xe558 +exec-pending+ 13 0)        ; CGHSI
-           (s390-branch c 7 transfer))
-          (:end-progv (control +ctrl-end-progv+))
-          (:unbind-special (control +ctrl-unbind+))
-          ((:push-block :push-tags)
-           (destructuring-bind (dst &rest targets) operands
-             (assert (and targets (or (eq op :push-tags) (null (cdr targets)))))
-             (let ((base (1+ (length landings))))
-               (dolist (target targets) (push target landings))
-               (control +ctrl-target+ nil nil base (if (eq op :push-tags) (length targets) 0)))
-             (control-status 8)
-             (store-home dst 2)))
-          (:return-from
-           (destructuring-bind (key) operands
-             (control +ctrl-return+ key)
-             (s390-branch c 15 transfer)))
-          (:go
-           (destructuring-bind (key index) operands
-             (check-type index (unsigned-byte 31))
-             (control +ctrl-go+ key nil index)
-             (s390-branch c 15 transfer)))
-          (:push-catch
-           (destructuring-bind (tag landing) operands
-             (control +ctrl-catch+ tag landing)
-             (control-status 7)))
-          ((:pop-catch :pop-target) (control +ctrl-pop+))
-          (:push-cleanup
-           (destructuring-bind (landing) operands
-             (control +ctrl-protect+ nil landing)
-             (control-status 7)))
-          (:begin-cleanup (control +ctrl-begin+))
-          (:end-cleanup
-           (control +ctrl-end+)
-           (control-status 7))
-          (:throw
-           (destructuring-bind (tag) operands
-             (control +ctrl-throw+ tag)
-             (s390-branch c 15 transfer)))
-          (:aref
-           (destructuring-bind (dst array index &optional failure) operands
-             (load-home 2 array)
-             (when (or (eq t *profile-t1*) (and (consp *profile-t1*) (member id *profile-t1*)))
-               (s390-profile c +profile-layout+ id))
-             (s390-vector-access c :aref (lambda () (load-home 8 index))
-                                 (indexed-miss c bad-list failure array index)
-                                 :strings t :transfer transfer)
-             (store-home dst 2)))
-          ((:char :schar)
-           ;; A linked failure slot reports the owner and index.
-           (destructuring-bind (dst owner index &optional failure) operands
-             (let ((miss (indexed-miss c bad-list failure owner index)))
-               (load-home 2 owner)
-               (when (eq op :schar) (risc-check-simple-string c miss))
-               (s390-string-ref c (lambda () (load-home 8 index)) miss)
-               (store-home dst 2))))
-          ((:array-size :svref)
-           (destructuring-bind (dst owner &optional index failure) operands
-             (load-home 2 owner)
-             (s390-vector-access c op (lambda () (load-home 8 index))
-                                 (if (eq op :svref) (indexed-miss c bad-list failure owner index) bad-list))
-             (store-home dst 2)))
-          ((:store :svstore :char-store :schar-store)
-           (destructuring-bind (dst owner index value &optional failure) operands
-             (s390-vector-call c op (list owner index value) homes
-                              (indexed-miss c bad-list failure owner index value) transfer)
-             (store-home dst 2)))
-          (:vector-call
-           ;; (:LENGTH . SLOT) links the sequence error. A dense T1 frame
-           ;; reports through its runtime stub; others call SLOT with R2.
-           (destructuring-bind (dst mode &rest inputs) operands
-             (s390-vector-call c (if (consp mode) (car mode) mode) inputs homes
-                               (if (and (consp mode) (not (body-code-runtime-ok c)))
-                                   (unary-failure-label c 2 (cdr mode) bad-list)
-                                   bad-list)
-                               transfer)
-             (store-home dst 2)))
-          (:structure
-           (destructuring-bind (dst descriptor &rest inputs) operands
-             (s390-structure c descriptor inputs homes bad-list transfer)
-             (store-home dst 2)))
-          ((:format :key-call :process-env :install-code :symbol-cell)
-           (destructuring-bind (dst plan &rest inputs) operands
-             (s390-buffer-call c (ecase op (:format +exec-format+) (:key-call +exec-key+)
-                                   (:process-env +exec-process-env+)
-                                   (:install-code +exec-install-code+)
-                                   (:symbol-cell +exec-symbol-cell+))
-                               plan inputs homes transfer)
-             (store-home dst 2)))
-          (:environment (assert (eql id (caar operations))))
-          ((:real-compare :rational-divide :rational-numerator :rational-denominator)
-           (destructuring-bind (dst lhs &optional third fourth) operands
-             ;; Binary operations carry RHS then the error slot, unary
-             ;; ones only the slot. A linked slot reports the operands.
-             (let* ((binary (member op '(:real-compare :rational-divide)))
-                    (rhs (and binary third))
-                    (slot (if binary fourth third)))
-               ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
-               (load-home 3 lhs)
-               (if rhs (load-home 4 rhs) (s390-lghi c 4 0))
-               (s390-lgr c 2 13)
-               (s390-lghi c 5 (ecase op (:real-compare 6) (:rational-divide 2) (:rational-numerator 3)
-                                (:rational-denominator 4)))
-               (s390-call-helper c +exec-arithmetic+)
-               (s390-sil c #xe558 +exec-pending+ 13 0)    ; CGHSI
-               (s390-branch c 7 (numeric-miss c transfer slot lhs rhs
-                                              (if (eq op :real-compare) +exec-type-error+ +exec-number-error+)))
-               (store-home dst 2))))
-          ((:double-map :double-reduce)
-           (assert (not shuffle))
-           (s390-double-chunk c operands #'load-home #'store-home (eq op :double-map)))
-          ((:words-double :make-complex)
-           (destructuring-bind (dst a b) operands
-             (s390-buffer-call c +exec-instance+
-                               (if (eq op :words-double) +double-layout+ +complex-layout+)
-                               (list a b) homes transfer)
-             (store-home dst 2)))
-          ((:complex-real :complex-imag :double-low :double-high)
-           (destructuring-bind (dst value) operands
-             (load-home 2 value)
-             (risc-check-tag c +heap-tag+ bad-list)
-             (s390-layout c 2 +heap-tag+)
-             (s390-ril c #xc2f 8 (if (member op '(:complex-real :complex-imag))
-                                    +complex-layout+ +double-layout+))
-             (s390-branch c 7 bad-list)
-             (ecase op
-               (:complex-real (s390-lg c 2 (- 8 +heap-tag+) 2))
-               (:complex-imag (s390-lg c 2 (- 16 +heap-tag+) 2))
-               ;; The binary64 word is big-endian: high half first.
-               ((:double-low :double-high)
-                (s390-rxy c #xe316 2 (- (if (eq op :double-low) 12 8) +heap-tag+) 2) ; LLGF
-                (octets c #xeb #x22 0 1 0 #x0d)))            ; SLLG R2,R2,1
-             (store-home dst 2)))
-          ((:bits-single :single-bits)
-           (destructuring-bind (dst value) operands
-             (load-home 2 value)
-             (risc-single-cast c op bad-list)
-             (store-home dst 2)))
-          (:code-char
-           (destructuring-bind (dst value &optional failure) operands
-             (load-home 2 value)
-             (risc-code-char c (unary-failure-label c 2 failure bad-list))
-             (store-home dst 2)))
-          (:cell-store (s390-buffer-call c +exec-store-slot+ 0 operands homes transfer))
-          (:closure
-           (destructuring-bind (dst body env) operands
-             (s390-buffer-call c +exec-instance+ +callable-layout+ (list body env) homes transfer)
-             (store-home dst 2)))
-          (:pop-value
-           (destructuring-bind (item present) operands
-             (s390-pop-value c item present #'store-home)))
-          (t (error "The s390x T1 emitter does not support ~S yet" op)))
-        (let ((maps (body-code-calls c)) (point (core-safepoint contract operands)))
-          (unless (eq point (unless (eq maps prior-maps)
-                              (assert (eq (rest maps) prior-maps))
-                              (if (logbitp 31 (first maps)) :poll :call)))
-            (error "Wrong safepoint map for ~S at ~D" op id))
-          (when (after-call-p contract point) (resume id 1)))
-        (when shuffle (funcall shuffle :after id c #'load-home #'store-home)))
-      (assert (core-leaves-body-p (second (car (last operations)))))
+      (risc-operations c body selected leaves #'own)
       ;; CAR and CDR leave the offending value in the first argument register.
       (loop for ((reg . slot) . label) in (body-code-unary-failures c) do
         (assert (= reg 2))
@@ -1934,34 +1726,7 @@
         (s390-count c count)
         (s390-named-dispatch c slot transfer nil)
         (s390-epilogue c +status-normal+))
-      ;; Resolve symbols only after argument evaluation and packing. R1
-      ;; holds the designator and R8 its low tag. R0 and R2-R7 survive.
-      (loop for (miss . entry) in symbol-calls do
-        (mark-label c miss)
-        (s390-compare-nil c 1)
-        (s390-branch c 8 unbound-call)
-        (s390-ri c #xa7f 8 +heap-tag+)                    ; CGHI R8,heap
-        (s390-branch c 7 bad-call)
-        (s390-layout c 1 +heap-tag+)
-        (s390-ril c #xc2f 8 +symbol-layout+)              ; CLFI
-        (s390-branch c 7 bad-call)
-        (s390-lg c 1 (- +symbol-link-offset+ +heap-tag+) 1)
-        (s390-rre c #xb902 1 1)                           ; LTGR
-        (s390-branch c 8 unbound-call)
-        (s390-lg c 1 0 1)
-        (s390-rre c #xb902 1 1)                           ; LTGR
-        (s390-branch c 8 unbound-call)
-        (s390-branch c 15 entry))
-      (when symbol-calls
-        ;; Failed checks can still have outgoing arguments on the stack.
-        (mark-label c unbound-call)
-        (s390-rxy c #xe371 +s390-sp+ (- frame) +s390-fp+)  ; LAY
-        (s390-lg c 2 +exec-undefined-function+ 13)
-        (s390-stg c 2 +exec-pending+ 13)
-        (s390-branch c 15 transfer)
-        (mark-label c bad-call)
-        (s390-rxy c #xe371 +s390-sp+ (- frame) +s390-fp+)  ; LAY
-        (s390-branch c 15 bad-list))
+      (risc-symbol-stubs c body)
       ;; Reload the original arguments after displacement and range checks.
       ;; The Lisp failure entry signals a condition in the caller's handlers.
       (loop for (label slot owner index value) in (body-code-indexed-failures c) do
@@ -1992,10 +1757,10 @@
       ;; Only frames with dynamic obligations pay for dispatch, and only
       ;; on transfer. The unwinder has installed the target's dynamic
       ;; state and packet before it returns a landing number.
-      (when (dynamic-frame-p operations landings)
+      (when (dynamic-frame-p operations (rb-landings body))
         (s390-pending-conversion c transfer)
-        (control +ctrl-unwind+)
-        (loop for target in (reverse landings) for i from 1
+        (risc-body-control c body +ctrl-unwind+)
+        (loop for target in (reverse (rb-landings body)) for i from 1
               do (s390-ril c #xc2c 2 i)                   ; CGFI R2,I
                  (s390-branch c 8 target)))
       (s390-epilogue c +status-transfer+)

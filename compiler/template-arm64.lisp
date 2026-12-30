@@ -318,112 +318,6 @@
         (a64 c #x54000043)                               ; B.LO over the call
         (a64-reference c +profile-sample+ (cdr stub) #x94000000))))) ; BL stub
 
-(defun a64-profile-stubs (c)
-  ;; Private, non-collecting leaf entries reached with BL. Keys go in
-  ;; X8. Each stub saves X0 and X1 below SP for scratch; no pointer
-  ;; escapes into the profile page.
-  (when (body-code-profile-stubs c)
-    (let ((record (gensym)) (histogram (gensym)) (done (gensym)) (hits nil))
-      (flet ((jump (condition label) (a64-branch c condition label))
-             (advance (warm)
-               ;; The same 32-bit LCG and interval as x86-64.
-               (multiple-value-bind (shift minimum) (sample-spacing warm)
-                 (a64 c (logior #xb9400209 (ash (/ +profile-seed+ 4) 10))) ; LDR W9,seed
-                 (a64-load-constant c 0 +sample-multiplier+)
-                 (a64 c #x1b007d29)                      ; MUL W9,W9,W0
-                 (a64-load-constant c 0 +sample-increment+)
-                 (a64 c #x0b000129)                      ; ADD W9,W9,W0
-                 (a64 c (logior #xb9000209 (ash (/ +profile-seed+ 4) 10))) ; STR W9,seed
-                 (a64 c (logior #x53007d29 (ash shift 16))) ; LSR W9,W9,#shift
-                 (a64 c #x0b110129)                      ; ADD W9,W9,W17
-                 (a64 c (logior #x11000129 (ash minimum 10))) ; ADD W9,W9,#minimum
-                 (a64 c #xb9000609)))                    ; STR W9,[X16,#4]
-             (bump (offset)
-               (a64 c (logior #xb9400209 (ash (/ offset 4) 10))) ; LDR W9
-               (a64 c #x11000529)                        ; ADD W9,W9,#1
-               (a64 c (logior #xb9000209 (ash (/ offset 4) 10))))) ; STR W9
-        (loop for (kind . label) in (body-code-profile-stubs c) do
-          (mark-label c label)
-          (a64 c #xa9bf07e0)                             ; STP X0,X1,[SP,#-16]!
-          (cond
-            ((or (= kind +profile-call+) (= kind +profile-invoke+))
-             ;; The callable is in X7 between its slot load and the call.
-             (a64-ldr c 8 7 (- +callable-version-offset+ +callable-tag+)))
-            ((= kind +profile-layout+)
-             ;; Token one denotes a non-heap operand. Read only the layout
-             ;; half of the header after checking the tag.
-             (a64-movz c 8 1)
-             (a64-and-imm c 9 0 15)
-             (a64-cmp-imm c 9 +heap-tag+)
-             (jump :ne record)
-             (a64-layout c 0 +heap-tag+ 8)
-             (a64-add-imm c 8 8 1))
-            ((= kind +profile-trips+)
-             ;; X0 is the tagged completed count at the taken exit. Keys
-             ;; are 1 (zero), 2 (1..3), 3 (4..15) and 4 (16 or more).
-             (a64-movz c 8 4)
-             (dolist (threshold (trip-thresholds))
-               (let ((reached (gensym)))
-                 (a64-cmp-imm c 0 (* 2 threshold))
-                 (jump :hs reached)
-                 (a64-add-imm c 8 8 -1)
-                 (mark-label c reached))))
-            ((= kind +profile-tags+)
-             ;; Normalize every even low nibble to fixnum tag zero.
-             (flet ((nibble (reg from)
-                      (let ((odd (gensym)))
-                        (a64-and-imm c reg from 15)
-                        (a64-tst-imm c reg 1)
-                        (jump :ne odd)
-                        (a64-movz c reg 0)
-                        (mark-label c odd))))
-               (nibble 8 0)
-               (nibble 9 1)
-               (a64-lsl c 8 8 4)
-               (a64-orr c 8 8 9)
-               (a64-add-imm c 8 8 1)))
-            (t
-             (assert (= kind +profile-branch+))
-             ;; Only the branch sampler pays for the warmup test.
-             (a64-load-constant c 0 +branch-warm-visits+)
-             (a64 c #x6b00023f)                          ; CMP W17,W0
-             (jump :hs record)
-             (advance t)
-             (jump :al histogram)))
-          (unless (= kind +profile-branch+) (jump :al record)))
-        (mark-label c record)
-        (advance nil)
-        (mark-label c histogram)
-        (dotimes (i 4)
-          (let ((hit (gensym)) (next (gensym)) (retry (gensym)) (claimed (gensym))
-                (key (+ +profile-keys+ (* i 8))))
-            (push (cons hit (+ +profile-counts+ (* i 4))) hits)
-            (a64-ldr c 9 16 key)
-            (a64-cmp c 9 8)
-            (jump :eq hit)
-            (a64-cbnz c 9 next)
-            ;; Only a first observation competes to claim a zero key.
-            (a64-add-imm c 0 16 key)
-            (mark-label c retry)
-            (a64 c #xc85f7c09)                           ; LDXR X9,[X0]
-            (a64-cbnz c 9 claimed)
-            (a64 c #xc8017c08)                           ; STXR W1,X8,[X0]
-            (a64-cbnz c 1 retry)
-            (jump :al hit)
-            (mark-label c claimed)
-            (a64-cmp c 9 8)
-            (jump :eq hit)
-            (mark-label c next)))
-        (bump +profile-other+)
-        (jump :al done)
-        (loop for (label . count) in hits do
-          (mark-label c label)
-          (bump count)
-          (jump :al done))
-        (mark-label c done)
-        (a64 c #xa8c107e0)                               ; LDP X0,X1,[SP],#16
-        (a64 c #xd65f03c0)))))                           ; RET
-
 (defun a64-epilogue (c status)
   (a64-movz c 8 status)
   (a64-mov c +a64-sp+ +a64-fp+)
@@ -440,11 +334,51 @@
 
 (defun a64-load-nil (c reg) (a64-ldr c reg +a64-exec+ +exec-nil+))
 
+(defun a64-decision (c condition target id)
+  (if (eq t *profile-t1*)
+      (progn
+        ;; Encode false/true as nonzero histogram keys 1/2 in X8.
+        (a64-movz c 8 2)
+        (a64 c (logior #x54000040 (a64-cond condition))) ; B.cond over
+        (a64-movz c 8 1)
+        (a64-profile c +profile-branch+ id)
+        (a64-cmp-imm c 8 2)
+        (if (and *profile-trip-tests* (gethash id *profile-trip-tests*))
+            (let ((body (gensym)))
+              (a64-branch c :ne body)
+              (a64-profile c +profile-trips+ id)
+              (a64-branch c :al target)
+              (mark-label c body))
+            (a64-branch c :eq target)))
+      (a64-branch c condition target)))
+
+(defun a64-invoke (c body target cleanup &optional site)
+  ;; X7 is the callable register and X9 scratch, so X6 and X0-X5
+  ;; survive the guard and any symbol resolution.
+  (let ((miss (gensym)) (entry (gensym)))
+    (a64-home c t 7 target (rb-homes body))
+    (a64-and-imm c 9 7 15)
+    (a64-cmp-imm c 9 +callable-tag+)
+    (a64-reference c +invoke-guard+ miss #x54000001)     ; B.NE miss
+    (push (cons miss entry) (rb-symbol-calls body))
+    (mark-label c entry)
+    (when site (a64-profile c +profile-invoke+ site))
+    (a64-callable-dispatch c (rb-transfer body) cleanup)))
+
+(defun a64-mapped-call (c kind return)
+  ;; X16 holds the helper. ADR X2 is the exact return address.
+  (a64-mov c 0 +a64-exec+)
+  (a64-mov c 1 +a64-fp+)
+  (a64-reference c kind return #x10000002)               ; ADR X2,return
+  (a64 c #xd63f0200)                                     ; BLR X16
+  (mark-label c return)
+  (push (logior #x80000000 (pc c)) (body-code-calls c)))
+
 ;;; The steps in template-risc.lisp. A64 compares set flags for both
 ;;; signed and unsigned branches.
 (setf *risc*
       (make-risc-port
-       :obj 0 :idx 9 :arg 1 :aux 6 :tmp 16 :exec +a64-exec+ :callable 7
+       :name "AArch64" :obj 0 :idx 9 :arg 1 :aux 6 :tmp 16 :exec +a64-exec+ :callable 7
        :fp +a64-fp+ :sp +a64-sp+ :args (list +arm64-args-0+ +arm64-args-1+ +arm64-args-2+
                     +arm64-args-3+ +arm64-args-4+ +arm64-args-5+)
        :ld #'a64-ldr :st #'a64-str :load-constant #'a64-load-constant
@@ -465,7 +399,8 @@
        :zero (lambda (c) (declare (ignore c)) +a64-zr+)
        :entry (lambda (c) (a64-entry-slot-writer c))
        :layout #'a64-layout :mov #'a64-mov
-       :add #'a64-add :sub #'a64-sub :or #'a64-orr :add-imm #'a64-add-imm
+       :add #'a64-add :sub #'a64-sub :or #'a64-orr :and #'a64-and :xor #'a64-eor
+       :add-imm #'a64-add-imm
        :and-imm #'a64-and-imm :lsl #'a64-lsl :lsr #'a64-lsr :lsr-reg #'a64-lsrv
        :insert-low (lambda (c rd imm) (a64-movk c rd imm 0))
        :cmp #'a64-cmp :cmp-signed #'a64-cmp :cmp-imm #'a64-cmp-imm :cmpl-imm #'a64-cmp-imm
@@ -476,7 +411,39 @@
                        (if (eq size :s16)
                            (a64 c (logior #x78a06800 (ash rm 16) (ash rn 5) rt)) ; LDRSH
                            (a64-load-indexed c size rt rn rm)))
-       :load-nil #'a64-load-nil :compare-nil #'a64-compare-nil))
+       :load-nil #'a64-load-nil :compare-nil #'a64-compare-nil
+       :load-tagged #'a64-load-tagged :root-load #'a64-root-load :ld-w #'a64-ldr-w
+       :profile #'a64-profile :heat 17 :decision #'a64-decision
+       :results (list +arm64-results-0+ +arm64-results-1+ +arm64-results-2+)
+       :epilogue #'a64-epilogue :invoke #'a64-invoke :combine-values 'a64-combine-values
+       :vector-call 'a64-vector-call :structure 'a64-structure :listed-sites t
+       :named-dispatch 'a64-named-dispatch :inline-call 'a64-inline-call
+       :helper 16 :mapped-call #'a64-mapped-call
+       :jump-register (lambda (c reg) (a64 c (logior #xd61f0000 (ash reg 5)))) ; BR
+       :frame-to-sp #'a64-frame-to-sp :pending-conversion 'a64-pending-conversion
+       :key 8 :st-w #'a64-str-w
+       :mul32 (lambda (c rd rn rm) (a64 c (logior #x1b007c00 (ash rm 16) (ash rn 5) rd))) ; MUL Wd
+       :add32 (lambda (c rd rn rm) (a64 c (logior #x0b000000 (ash rm 16) (ash rn 5) rd))) ; ADD Wd
+       :add32-imm (lambda (c rd rn imm)
+                    (check-type imm (unsigned-byte 12))
+                    (a64 c (logior #x11000000 (ash imm 10) (ash rn 5) rd))) ; ADD Wd,Wn,#imm
+       :lsr32 (lambda (c rd rn n) (a64 c (logior #x53007c00 (ash n 16) (ash rn 5) rd))) ; LSR Wd
+       :cmp32 (lambda (c rn rm) (a64 c (logior #x6b00001f (ash rm 16) (ash rn 5)))) ; CMP Wn,Wm
+       :load-reserved (lambda (c rt rn) (a64 c (logior #xc85f7c00 (ash rn 5) rt))) ; LDXR
+       :store-conditional (lambda (c rt rn retry)
+                            ;; STXR W1,Xt,[Xn]. The stub saved X1.
+                            (a64 c (logior #xc8017c00 (ash rn 5) rt))
+                            (a64-cbnz c 1 retry))
+       :stub-save (lambda (c) (a64 c #xa9bf07e0))              ; STP X0,X1,[SP,#-16]!
+       :stub-return (lambda (c)
+                      (a64 c #xa8c107e0)                         ; LDP X0,X1,[SP],#16
+                      (a64 c #xd65f03c0))                        ; RET
+       :store-barrier #'a64-store-barrier :cons-prefix 'a64-cons-prefix :checked 'a64-checked
+       :ash-right (lambda (c)
+                    ;; Shift the tagged dividend and clear the discarded bit.
+                    (a64-lsr c 1 1 1)
+                    (a64-asrv c 0 0 1)
+                    (a64-and-imm c 0 0 :not-1))))
 
 (defun a64-checked-product (c rhs overflow)
   ;; Exactly one operand carries the fixnum tag factor. The full
@@ -486,6 +453,18 @@
   (a64 c #xeb90fe3f)                      ; CMP X17,X16,ASR #63
   (a64-branch c :ne overflow)
   (a64-mov c 0 16))
+
+(defun a64-checked (c op overflow)
+  (if (eq op :rational-product)
+      (progn
+        ;; Remove one tag factor. The tagged product is representable
+        ;; when SMULH is the sign of MUL.
+        (a64-asr c 0 0 1)
+        (a64-checked-product c 1 overflow))
+      (progn
+        (if (eq op :add) (a64-adds c 0 0 1) (a64-subs c 0 0 1))
+        (a64-branch c :vs overflow)))
+  0)
 
 (defun a64-try-ash (c &optional proof)
   ;; X0 and X9 are tagged operands. A NIL result asks Lisp to handle
@@ -1410,6 +1389,44 @@
     (mark-label c miss)
     hit))
 
+(defun a64-cons-prefix (c body id car cdr)
+  (flet ((load-home (reg home) (a64-home c t reg home (rb-homes body))))
+    (when (eql id (first *a64-pair*))
+      ;; The CONS inputs are already in mapped homes. On a miss keep
+      ;; them there for the allocating path below.
+      (let ((miss (gensym)) (results (third *a64-pair*)))
+        (a64-guard-binding c (second *a64-pair*) 0 miss)
+        (loop for src in results
+              for reg in (list +arm64-results-0+ +arm64-results-1+ +arm64-results-2+)
+              do (load-home reg src))
+        (risc-count c (length results))
+        (a64-epilogue c +status-normal+)
+        (mark-label c miss)))
+    (let ((done (gensym)))
+      (when (eql id *a64-stack-rest-site*)
+        (a64-rest-cons c car cdr #'load-home (1- (rb-arity body)) done))
+      done)))
+
+(defun a64-inline-call (c body op id slot inputs)
+  ;; A fast path that the optimizing tier planned for this call.
+  (flet ((load-callable () (a64-home c t 7 slot (rb-homes body))))
+    (if (member op '(:invoke :save-invoke))
+        (cond ((and (eq op :save-invoke) (eql id (first *a64-primary*)))
+               (load-callable)
+               (a64-inline-primary c (second *a64-primary*) (third *a64-primary*)))
+              ((and (eq op :invoke) (eql id (first *a64-capture*)))
+               (load-callable)
+               (a64-inline-capture c (second *a64-capture*) (third *a64-capture*))))
+        (cond ((eql id (first *a64-named*))
+               (a64-inline-named c (second *a64-named*) (third *a64-named*)))
+              ((and *a64-writer* (eq op :call) (= (length inputs) 2)
+                    (funcall *a64-writer* c id slot)))
+              ((assoc id *a64-buffers*)
+               (a64-inline-buffer c (cdr (assoc id *a64-buffers*))))
+              ((and (eq op :call) (eql slot *resident-read-slot*)
+                    (= (length inputs) 1) (eql (first inputs) (rb-previous-symbol body)))
+               (a64-resident-read c))))))
+
 (defun emit-baseline-arm64 (definition revision arity homes operations
                             &optional minimum rest-p selected encoder layout shuffle leaves)
   "Return an installable AArch64 object for the T1 templates, or for
@@ -1428,82 +1445,75 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
   (when *a64-stack-rest-site*
     (assert (and rest-p minimum shuffle))
     (incf homes (+ (mod homes 2) (* 2 +stack-rest-limit+))))
-  (let ((c (make-body-code :runtime-ok (not (or shuffle selected))))
-        (frame (entry-frame-size homes minimum))
-        (environment (environment-home operations arity))
-        (bad-arity (gensym)) (transfer (gensym)) (bad-number (gensym))
-        (bad-call (gensym)) (unbound-call (gensym)) (symbol-calls nil)
-        (bad-list (gensym)) (exhausted (gensym)) (landings nil)
-        (seen (make-hash-table)) (fast-headers nil) (previous-symbol nil)
-        (args (vector +arm64-args-0+ +arm64-args-1+ +arm64-args-2+
-                      +arm64-args-3+ +arm64-args-4+ +arm64-args-5+)))
+  (let* ((c (make-body-code :runtime-ok (not (or shuffle selected))))
+         (frame (entry-frame-size homes minimum))
+         (body (make-risc-body c arity homes frame operations shuffle))
+         (environment (environment-home operations arity))
+         (bad-arity (rb-bad-arity body)) (transfer (rb-transfer body))
+         (bad-number (rb-bad-number body))
+         (bad-list (rb-bad-list body)) (exhausted (rb-exhausted body))
+         (args (vector +arm64-args-0+ +arm64-args-1+ +arm64-args-2+
+                       +arm64-args-3+ +arm64-args-4+ +arm64-args-5+)))
     (labels ((load-home (reg index) (a64-home c t reg index homes))
              (store-home (index reg) (a64-home c nil reg index homes))
-             (resume (id phase)
-               (push (list id phase (pc c)) (body-code-resumes c)))
-             (control (action &optional key landing (index 0) (literal 0))
-               ;; Landing numbers never escape their owning body.
-               (risc-control c action (if landing (length (push landing landings)) index)
-                            (cond (key (lambda () (load-home 4 key)))
-                                  ((plusp literal) (lambda () (a64-load-constant c 4 literal))))))
-             (decision (condition target id)
-               (if (eq t *profile-t1*)
-                   (progn
-                     ;; Encode false/true as nonzero histogram keys 1/2 in X8.
-                     (a64-movz c 8 2)
-                     (a64 c (logior #x54000040 (a64-cond condition))) ; B.cond over
-                     (a64-movz c 8 1)
-                     (a64-profile c +profile-branch+ id)
-                     (a64-cmp-imm c 8 2)
-                     (if (and *profile-trip-tests* (gethash id *profile-trip-tests*))
-                         (let ((body (gensym)))
-                           (a64-branch c :ne body)
-                           (a64-profile c +profile-trips+ id)
-                           (a64-branch c :al target)
-                           (mark-label c body))
-                         (a64-branch c :eq target)))
-                   (a64-branch c condition target)))
-             (control-status (condition)
-               ;; Branch to the transfer exit on the helper's result.
-               (if (eq condition :eq) (a64-cbz c 0 transfer) (a64-cbnz c 0 transfer)))
-             (prepare (tail) (risc-prepare c tail exhausted))
-             (invoke (target cleanup &optional site)
-               ;; X7 is the callable register and X9 scratch, so X6 and
-               ;; X0-X5 survive the guard and any symbol resolution.
-               (let ((miss (gensym)) (entry (gensym)))
-                 (load-home 7 target)
-                 (a64-and-imm c 9 7 15)
-                 (a64-cmp-imm c 9 +callable-tag+)
-                 (a64-reference c +invoke-guard+ miss #x54000001) ; B.NE miss
-                 (push (cons miss entry) symbol-calls)
-                 (mark-label c entry)
-                 (when site (a64-profile c +profile-invoke+ site))
-                 (a64-callable-dispatch c transfer cleanup)))
-             (result-tail (sources)
-               (risc-result-tail c sources #'prepare #'load-home))
-             (poll (disabled id)
-               ;; poll(exec, fp, pc) with the exact return address. The
-               ;; map covers the homes, which are the only roots here.
-               (let ((return (gensym)) (start nil))
-                 (a64-ldr c 16 +a64-exec+ +exec-poll+)
-                 (a64-cbz c 16 disabled)
-                 ;; Assigned T2 publishes register roots only on this slow
-                 ;; edge. The stores use X0 and X17; reload the helper so
-                 ;; its load directly precedes the arguments.
-                 (setf start (pc c))
-                 (when shuffle (funcall shuffle :save-poll id c #'load-home #'store-home))
-                 (unless (= start (pc c)) (a64-ldr c 16 +a64-exec+ +exec-poll+))
-                 (a64-mov c 0 +a64-exec+)
-                 (a64-mov c 1 +a64-fp+)
-                 (a64-reference c 3 return #x10000002)    ; ADR X2,return
-                 (a64 c #xd63f0200)                       ; BLR X16
-                 (mark-label c return)
-                 (push (logior #x80000000 (pc c)) (body-code-calls c))
-                 (a64-cbnz c 0 transfer)
-                 ;; A slow allocation resumes before the bump. All tagged
-                 ;; inputs are still in their collector-updated homes.
-                 (resume id 2)
-                 (when shuffle (funcall shuffle :after-poll id c #'load-home #'store-home)))))
+             (own (kind id op operands replacement)
+               ;; The operations whose instructions are AArch64's own.
+               (case kind
+                 (:leaf
+                  (if (member op '(:add :sub))
+                      (funcall shuffle :numeric id c #'load-home #'store-home
+                               (list op bad-number transfer (numeric-error-label c (fourth operands))))
+                      (funcall shuffle :leaf id c #'load-home #'store-home
+                               (list op operands bad-list bad-arity bad-number))))
+                 (:octet-sum (a64-octet-sum c operands #'load-home #'store-home))
+                 ((:double-map :double-reduce)
+                  (assert (not shuffle))
+                  (a64-double-chunk c operands #'load-home #'store-home (eq op :double-map)))
+                 (:selected
+                  ;; The assigned encoder emits the operation and any guards.
+                  (assert (and (not *profile-t1*) (member op '(:add :sub :rational-product :logand :aref :store :copy :constant :field-inline))))
+                  (funcall encoder replacement c #'load-home #'store-home))
+                 ((:single-add :single-mul)
+                  (unless (and shuffle (funcall shuffle :single id c #'load-home #'store-home bad-number))
+                    (destructuring-bind (dst lhs rhs) operands
+                      (let ((number (gensym)))
+                        (load-home 0 lhs)
+                        (load-home 1 rhs)
+                        ;; The entire low word is the immediate single tag.
+                        (a64-cmp-w-imm c 0 +single-tag+)
+                        (a64-branch c :ne bad-number)
+                        (a64-cmp-w-imm c 1 +single-tag+)
+                        (a64-branch c :ne bad-number)
+                        ;; The tagged word keeps the float bits in its high half.
+                        (a64-lsr c 16 0 32)
+                        (a64 c #x1e270200)                           ; FMOV S0,W16
+                        (a64-lsr c 16 1 32)
+                        (a64 c #x1e270201)                           ; FMOV S1,W16
+                        (a64 c (if (eq op :single-add) #x1e212800 #x1e210800)) ; FADD/FMUL S0,S0,S1
+                        (a64 c #x1e260010)                           ; FMOV W16,S0
+                        ;; X0 and X1 still hold the tagged operands.
+                        (a64-single-fault-check c bad-number)
+                        (a64 c #x1e202000)                           ; FCMP S0,S0: V for NaN
+                        (a64-branch c :vc number)
+                        (a64-movz c 16 #x7fc0 1)                     ; canonical NaN
+                        (mark-label c number)
+                        (a64-lsl c 0 16 32)
+                        (a64-movk c 0 +single-tag+ 0)
+                        (store-home dst 0)))))
+                 (:try-ash
+                  (destructuring-bind (dst value count) operands
+                    (load-home 0 value)
+                    (load-home 9 count)
+                    (a64-try-ash c)
+                    (store-home dst 0)))
+                 ((:array-size :svref)
+                  (destructuring-bind (dst owner &optional index slot) operands
+                    (load-home 0 owner)
+                    (risc-vector-access c op (lambda () (load-home 9 index)) bad-list
+                                       :svref-slot (and (eq op :svref) slot))
+                    (store-home dst 0)))
+                 (t (return-from own nil)))
+               t))
       ;; Prologue: link the frame, then reserve the homes.
       (a64 c #xa9bf7bfd)                                 ; STP X29,X30,[SP,#-16]!
       (a64-mov c +a64-fp+ +a64-sp+)
@@ -1555,672 +1565,16 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                 (:nil (a64-load-nil c reg))
                 (t (load-home reg arg))))
             (risc-count c (length actuals))
-            (invoke (- homes 3) nil)
+            (a64-invoke c body (- homes 3) nil)
             (a64-epilogue c +status-normal+)
             (mark-label c miss))))
       (when shuffle (funcall shuffle :entry nil c #'load-home #'store-home))
-      (loop for (id op . operands) in operations
-            for contract = (core-contract op)
-            for replacement = (and selected (gethash id selected))
-            for prior-maps = (body-code-calls c) do
-        (check-type id (unsigned-byte 32))
-        (assert (not (gethash id seen)))
-        (setf (gethash id seen) t)
-        ;; Only scheduled backedges enter the mapped checkpoint. Keep
-        ;; the Before PC and OSR source together after the bypass.
-        (when (and (eq op :osr-header) (third operands))
-          (push (cons (first operands) (third operands)) fast-headers)
-          (a64-branch c :al (third operands)))
-        (resume id 0)
-        (when shuffle (funcall shuffle :before id c #'load-home #'store-home))
-        (case (cond (replacement :selected) ((and leaves (gethash id leaves)) :leaf) (t op))
-          (:leaf
-           (if (member op '(:add :sub))
-               (funcall shuffle :numeric id c #'load-home #'store-home
-                        (list op bad-number transfer (numeric-error-label c (fourth operands))))
-               (funcall shuffle :leaf id c #'load-home #'store-home
-                        (list op operands bad-list bad-arity bad-number))))
-          (:octet-sum (a64-octet-sum c operands #'load-home #'store-home))
-          ((:double-map :double-reduce)
-           (assert (not shuffle))
-           (a64-double-chunk c operands #'load-home #'store-home (eq op :double-map)))
-          (:inline-keep (assert shuffle))
-          (:inline-guard
-           (assert (and shuffle (funcall shuffle :inline-guard id c #'load-home #'store-home))))
-          (:selected
-           ;; The assigned encoder emits the operation and any guards.
-           (assert (and (not *profile-t1*) (member op '(:add :sub :rational-product :logand :aref :store :copy :constant :field-inline))))
-           (funcall encoder replacement c #'load-home #'store-home))
-          (:label
-           (destructuring-bind (name) operands
-             (mark-label c name)
-             (when (and shuffle (member name landings))
-               (funcall shuffle :landing id c #'load-home #'store-home))))
-          (:jump
-           (destructuring-bind (name) operands
-             (when (and *profile-t1* (gethash name (body-code-labels c)))
-               (a64-profile c +profile-backedge+ id)
-               (let ((fast (cdr (assoc name fast-headers))))
-                 (when fast
-                   (a64-tst-imm c 17 #x3fff)
-                   (a64-branch c :ne fast))))
-             (a64-branch c :al name)))
-          (:constant
-           (destructuring-bind (dst number) operands
-             (check-type number (signed-byte 63))
-             (a64-load-tagged c 0 number)
-             (store-home dst 0)))
-          (:copy
-           (destructuring-bind (dst src) operands
-             (load-home 0 src)
-             (store-home dst 0)))
-          (:nil
-           (destructuring-bind (dst) operands
-             (a64-load-nil c 0)
-             (store-home dst 0)))
-          ((:symbol :string :literal)
-           ;; Load from the window's pinned roots, then the home store.
-           (destructuring-bind (dst index) operands
-             (a64-root-load c 0 (ecase op (:symbol 2) (:string 9) (:literal 10)) index)
-             (store-home dst 0)))
-          ((:checkpoint :osr-header)
-           ;; A probe can request an in-frame transition at a canonical
-           ;; loop header or just after packet publication. No scratch
-           ;; values or register-only roots may cross this call.
-           (let ((phase (if (eq op :osr-header) :before (first operands)))
-                 (done (gensym)) (return (gensym)))
-             (when (eq op :osr-header)
-               (mark-label c (first operands))
-               (resume id 3))
-             (a64-ldr c 16 +a64-exec+ +exec-checkpoint+)
-             (a64-cbz c 16 done)
-             (a64-mov c 0 +a64-exec+)
-             (a64-mov c 1 +a64-fp+)
-             (a64-reference c (ecase phase (:before 7) (:after-call 8)) return #x10000002) ; ADR X2
-             (a64 c #xd63f0200)                           ; BLR X16
-             (mark-label c return)
-             (push (logior #x80000000 (pc c)) (body-code-calls c))
-             ;; Zero stays, one transfers, anything else is a landing.
-             (a64-cmp-imm c 0 1)
-             (a64-branch c :eq transfer)
-             (a64-branch c :lo done)
-             (a64 c #xd61f0000)                           ; BR X0
-             (mark-label c done)
-             (when (eq op :osr-header)
-               (check-type (second operands) (unsigned-byte 16))
-               (a64-movz c 9 (second operands))           ; MOVZ X9,depth
-               (when (third operands) (mark-label c (third operands))))))
-          (:numeric-failure (a64-branch c :al bad-number))
-          (:poll
-           (let ((resume (gensym)))
-             (poll resume id)
-             (mark-label c resume)))
-          (:fixnum-test
-           (destructuring-bind (dst src truth low high) operands
-             (load-home 0 src)
-             (risc-fixnum-test c low high (lambda () (load-home 0 truth)))
-             (store-home dst 0)))
-          (:tag-test
-           (destructuring-bind (dst src truth kind) operands
-             (load-home 0 src)
-             (risc-tag-test c kind (lambda () (load-home 0 truth)))
-             (store-home dst 0)))
-          (:branch-eq
-           (destructuring-bind (a b target) operands
-             (unless (and shuffle (funcall shuffle :compare id c #'load-home #'store-home))
-               (load-home 0 a)
-               (load-home 1 b)
-               (a64-cmp c 0 1))
-             (decision :eq target id)))
-          (:branch-nil
-           (destructuring-bind (src target) operands
-             (load-home 0 src)
-             (a64-compare-nil c 0)
-             (decision :eq target id)))
-          (:check-end
-           (destructuring-bind (src) operands
-             (load-home 0 src)
-             (a64-compare-nil c 0)
-             (a64-branch c :ne bad-arity)))
-          ((:car :cdr :require-cons)
-           (destructuring-bind (dst src &optional failure)
-               (if (eq op :require-cons) (cons nil operands) operands)
-             (load-home 0 src)
-             (risc-check-tag c +list-tag+ (unary-failure-label c 0 failure bad-list))
-             (cond ((eq op :require-cons)
-                    (a64-compare-nil c 0)
-                    (a64-branch c :eq bad-arity))
-                   (t
-                    (a64-ldr c 0 0 (- (if (eq op :car) +car-offset+ +cdr-offset+) +list-tag+))
-                    (store-home dst 0)))))
-          (:cons
-           (destructuring-bind (dst car cdr) operands
-             (when (eql id (first *a64-pair*))
-               ;; The CONS inputs are already in mapped homes. On a
-               ;; miss keep them there for the allocating path below.
-               (let ((miss (gensym)) (results (third *a64-pair*)))
-                 (a64-guard-binding c (second *a64-pair*) 0 miss)
-                 (loop for src in results
-                       for reg in (list +arm64-results-0+ +arm64-results-1+ +arm64-results-2+)
-                       do (load-home reg src))
-                 (risc-count c (length results))
-                 (a64-epilogue c +status-normal+)
-                 (mark-label c miss)))
-             (let ((done (gensym)))
-               (when (eql id *a64-stack-rest-site*)
-                 (a64-rest-cons c car cdr #'load-home (1- arity) done))
-               ;; Bump a 16-byte cons span. The cursor and limit are aligned.
-               (let ((ready (gensym)))
-                 (a64-ldr c 0 +a64-exec+ +exec-cons-next+)
-                 (a64-ldr c 9 +a64-exec+ +exec-cons-end+)
-                 (a64-cmp c 0 9)
-                 (a64-branch c :ne ready)
-                 (poll exhausted id)
-                 ;; Reload the new semispace and all operands after collection.
-                 (a64-ldr c 0 +a64-exec+ +exec-cons-next+)
-                 (a64-ldr c 9 +a64-exec+ +exec-cons-end+)
-                 (a64-cmp c 0 9)
-                 (a64-branch c :eq exhausted)
-                 (mark-label c ready))
-               (load-home 1 car)
-               (a64-str c 1 0 +car-offset+)
-               (load-home 1 cdr)
-               (a64-str c 1 0 +cdr-offset+)
-               (a64-store-barrier c)
-               (a64-add-imm c 9 0 +alignment+)
-               (a64-str c 9 +a64-exec+ +exec-cons-next+)
-               (a64-add-imm c 0 0 +list-tag+)
-               (mark-label c done))
-             (store-home dst 0)))
-          ((:short-group :full-group)
-           ;; The dominating signed test proved both tags and I < N.
-           ;; Tagged N-I can span the entire unsigned word.
-           (destructuring-bind (i n target) operands
-             (unless (and shuffle (funcall shuffle :distance id c #'load-home #'store-home))
-               (load-home 0 n)
-               (load-home 1 i)
-               (a64-sub c 0 0 1)
-               (a64-cmp-imm c 0 8))
-             (a64-branch c (if (eq op :short-group) :lo :hs) target)))
-          (:branch-real-ge
-           (destructuring-bind (a b done &optional slot) operands
-             (load-home 1 a)
-             (load-home 2 b)
-             (a64-mov c 0 +a64-exec+)
-             (a64-movz c 3 6)
-             (a64-call-helper c +exec-arithmetic+)
-             (risc-pending c (numeric-miss c transfer slot a b +exec-type-error+))
-             (a64-cmp-imm c 0 0)
-             (decision :ge done id)))
-          ((:exit-ge :exit-lt)
-           (destructuring-bind (a b done) operands
-             (let ((limit nil))
-               (unless (and shuffle
-                            (funcall shuffle :compare id c #'load-home #'store-home bad-number))
-                 (setf limit (gensym))
-                 (load-home 0 a)
-                 (load-home 1 b)
-                 (risc-fixnum-pair c limit)
-                 (a64-cmp c 0 1))
-               (decision (if (eq op :exit-ge) :ge :lt) done id)
-               (when limit
-                 (let ((resume (gensym)))
-                   (mark-label c resume)
-                   (push (list limit op done resume bad-number bad-list)
-                         (body-code-limit-stubs c)))))))
-          ((:logand :logior :logxor)
-           (destructuring-bind (dst a b &optional slot) operands
-             (let ((slow (gensym)) (done (gensym)))
-               (load-home 0 a)
-               (load-home 1 b)
-               (risc-fixnum-pair c slow)
-               (ecase op
-                 (:logand (a64-and c 0 0 1))
-                 (:logior (a64-orr c 0 0 1))
-                 (:logxor (a64-eor c 0 0 1)))
-               (a64-branch c :al done)
-               (mark-label c slow)
-               (risc-integer-helper c (bit-operation-code op) (numeric-miss c transfer slot a b +exec-type-error+))
-               (mark-label c done)
-               (store-home dst 0))))
-          (:character
-           (destructuring-bind (dst code) operands
-             (assert (and (<= 0 code #x10ffff) (not (<= #xd800 code #xdfff))))
-             (a64-load-constant c 0 (logior (ash code 4) +character-tag+))
-             (store-home dst 0)))
-          (:char-code
-           (destructuring-bind (dst value &optional failure) operands
-             (load-home 0 value)
-             (risc-char-code c (unary-failure-label c 0 failure bad-list))
-             (store-home dst 0)))
-          (:cons-ref
-           ;; Only materialize a derived address inside the final load.
-           ;; The byte offset is a tagged fixnum, either 0 or 8.
-           (destructuring-bind (dst owner offset) operands
-             (load-home 0 owner)
-             (risc-check-tag c +list-tag+ bad-list)
-             (load-home 9 offset)
-             (a64-cmp-imm c 9 (* 2 +cdr-offset+))
-             (a64-branch c :hi bad-list)
-             (a64-tst-imm c 9 15)
-             (a64-branch c :ne bad-list)
-             (a64-lsr c 9 9 1)
-             (a64-add-imm c 16 0 (- +list-tag+))
-             (a64-load-indexed c 3 0 16 9)
-             (store-home dst 0)))
-          (:fixnum-add
-           ;; Both tag failures and overflow branch before committing DST.
-           (destructuring-bind (dst lhs rhs slow) operands
-             (load-home 0 lhs)
-             (load-home 1 rhs)
-             (a64-tst-imm c 0 1)
-             (a64-branch c :ne slow)
-             (a64-tst-imm c 1 1)
-             (a64-branch c :ne slow)
-             (a64-adds c 0 0 1)
-             (a64-branch c :vs slow)
-             (store-home dst 0)))
-          ((:single-add :single-mul)
-           (unless (and shuffle (funcall shuffle :single id c #'load-home #'store-home bad-number))
-             (destructuring-bind (dst lhs rhs) operands
-               (let ((number (gensym)))
-                 (load-home 0 lhs)
-                 (load-home 1 rhs)
-                 ;; The entire low word is the immediate single tag.
-                 (a64-cmp-w-imm c 0 +single-tag+)
-                 (a64-branch c :ne bad-number)
-                 (a64-cmp-w-imm c 1 +single-tag+)
-                 (a64-branch c :ne bad-number)
-                 ;; The tagged word keeps the float bits in its high half.
-                 (a64-lsr c 16 0 32)
-                 (a64 c #x1e270200)                           ; FMOV S0,W16
-                 (a64-lsr c 16 1 32)
-                 (a64 c #x1e270201)                           ; FMOV S1,W16
-                 (a64 c (if (eq op :single-add) #x1e212800 #x1e210800)) ; FADD/FMUL S0,S0,S1
-                 (a64 c #x1e260010)                           ; FMOV W16,S0
-                 ;; X0 and X1 still hold the tagged operands.
-                 (a64-single-fault-check c bad-number)
-                 (a64 c #x1e202000)                           ; FCMP S0,S0: V for NaN
-                 (a64-branch c :vc number)
-                 (a64-movz c 16 #x7fc0 1)                     ; canonical NaN
-                 (mark-label c number)
-                 (a64-lsl c 0 16 32)
-                 (a64-movk c 0 +single-tag+ 0)
-                 (store-home dst 0)))))
-          ((:add :sub :rational-product)
-           (destructuring-bind (dst lhs rhs &optional slot) operands
-             (let ((slow (gensym)) (done (gensym)) (overflow (gensym))
-                   (miss (numeric-miss c nil slot lhs rhs +exec-number-error+)))
-               (load-home 0 lhs)
-               (load-home 1 rhs)
-               ;; A guarded T2 exit resumes here. The owner uses the
-               ;; advancing T1 counter to identify which body to demote.
-               (when (or (member *profile-t1* '(t :arithmetic))
-                         (and (consp *profile-t1*) (member id *profile-t1*)))
-                 (a64-profile c +profile-tags+ id))
-               ;; Both tags clear in the low bit means two fixnums.
-               (risc-fixnum-pair c slow)
-               (if (eq op :rational-product)
-                   (progn
-                     ;; Remove one tag factor. The tagged product is
-                     ;; representable when SMULH is the sign of MUL.
-                     (a64-asr c 0 0 1)
-                     (a64-checked-product c 1 overflow))
-                   (progn
-                     (if (eq op :add) (a64-adds c 0 0 1) (a64-subs c 0 0 1))
-                     (a64-branch c :vs overflow)))
-               (a64-branch c :al done)
-               ;; X1 still holds RHS. Reload LHS, and the exact helper
-               ;; returns the bignum result so execution resumes.
-               (mark-label c overflow)
-               (load-home 0 lhs)
-               (mark-label c slow)
-               ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
-               (a64-mov c 2 1)
-               (a64-mov c 1 0)
-               (a64-mov c 0 +a64-exec+)
-               (a64-movz c 3 (ecase op (:add 0) (:sub 1) (:rational-product 5)))
-               (a64-call-helper c +exec-arithmetic+)
-               (risc-pending c (or miss transfer))
-               (mark-label c done)
-               (store-home dst 0))))
-          (:try-ash
-           (destructuring-bind (dst value count) operands
-             (load-home 0 value)
-             (load-home 9 count)
-             (a64-try-ash c)
-             (store-home dst 0)))
-          (:ash-right
-           (destructuring-bind (dst value count) operands
-             (let ((slow (gensym)) (done (gensym)))
-               (load-home 0 value)
-               (load-home 1 count)
-               ;; A bignum dividend, or a negative or oversized count,
-               ;; takes the exact helper.
-               (risc-fixnum-pair c slow)
-               (a64-cmp-imm c 1 124)
-               (a64-branch c :hi slow)
-               ;; Shift the tagged dividend and clear the discarded bit.
-               (a64-lsr c 1 1 1)
-               (a64-asrv c 0 0 1)
-               (a64-and-imm c 0 0 :not-1)
-               (a64-branch c :al done)
-               (mark-label c slow)
-               (risc-integer-helper c 8 transfer)
-               (mark-label c done)
-               (store-home dst 0))))
-          (:u16le
-           (destructuring-bind (dst array index) operands
-             (let ((miss (gensym)) (done (gensym)))
-               (load-home 0 array)
-               (risc-check-tag c +heap-tag+ miss)
-               (a64-layout c 0 +heap-tag+)
-               (a64-cmp-w-imm c 9 +octet-vector-layout+)
-               (a64-branch c :ne miss)
-               ;; Reject negative indices before advancing to the second
-               ;; byte. Neither byte may come from allocation padding.
-               (risc-check-array-index c (lambda () (load-home 9 index)) miss)
-               (a64-add-imm c 9 9 2)
-               (a64-ldr c 16 0 (- 8 +heap-tag+))
-               (a64-cmp c 9 16)
-               (a64-branch c :hs miss)
-               (a64-lsr c 9 9 1)
-               (a64-add-imm c 16 0 (- 15 +heap-tag+))
-               (a64-load-indexed c 1 1 16 9)
-               (a64-lsl c 0 1 1)
-               (a64-branch c :al done)
-               (mark-label c miss)
-               (a64-load-nil c 0)
-               (mark-label c done)
-               (store-home dst 0))))
-          (:function
-           (destructuring-bind (dst slot) operands
-             (a64-root-load c 0 +function-slot+ slot)
-             (store-home dst 0)))
-          ((:call :save-call :forward-call :invoke :save-invoke)
-           (destructuring-bind (dst slot &rest inputs) operands
-             (when (member op '(:save-call :save-invoke))
-               (assert (null dst))
-               (prepare 0))
-             (check-type slot (unsigned-byte 32))
-             (let ((tail (risc-overflow c inputs #'load-home)))
-               (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
-                 (loop for src in inputs for reg across args do (load-home reg src)))
-               (risc-count c (length inputs))
-               (let ((cleanup (and tail frame)))
-                 (if (member op '(:invoke :save-invoke))
-                     (let ((hit (cond ((and (eq op :save-invoke) (eql id (first *a64-primary*)))
-                                       (load-home 7 slot)
-                                       (a64-inline-primary c (second *a64-primary*) (third *a64-primary*)))
-                                      ((and (eq op :invoke) (eql id (first *a64-capture*)))
-                                       (load-home 7 slot)
-                                       (a64-inline-capture c (second *a64-capture*) (third *a64-capture*))))))
-                       (invoke slot cleanup (and (consp *profile-t1*) (member id *profile-t1*) id))
-                       (when hit (mark-label c hit)))
-                     (let ((hit (cond ((eql id (first *a64-named*))
-                                       (a64-inline-named c (second *a64-named*) (third *a64-named*)))
-                                      ((and *a64-writer* (eq op :call) (= (length inputs) 2)
-                                            (funcall *a64-writer* c id slot)))
-                                      ((assoc id *a64-buffers*)
-                                       (a64-inline-buffer c (cdr (assoc id *a64-buffers*))))
-                                      ((and (eq op :call) (eql slot *resident-read-slot*)
-                                            (= (length inputs) 1) (eql (first inputs) previous-symbol))
-                                       (a64-resident-read c)))))
-                       (a64-named-dispatch c slot transfer cleanup
-                                           (and (or (eq t *profile-t1*)
-                                                    (and (consp *profile-t1*) (member id *profile-t1*)))
-                                                id))
-                       (when hit (mark-label c hit)))))
-               (ecase op
-                 (:forward-call (assert (null dst)) (a64-epilogue c +status-normal+))
-                 ((:save-call :save-invoke) (risc-capture c))
-                 ((:call :invoke)
-                  (unless (and shuffle (funcall shuffle :result id c #'load-home #'store-home))
-                    (store-home dst +arm64-results-0+)))))))
-          ((:return :save-values :inline-publish)
-           (when (eq op :inline-publish) (assert shuffle))
-           (assert (< (length operands) +count-limit+))
-           (when (eq op :save-values) (prepare 0))
-           (unless operands (a64-load-nil c 0))
-           (result-tail (cdddr operands))
-           (unless (and shuffle (funcall shuffle :prefix id c #'load-home #'store-home))
-             (loop for src in operands
-                   for reg in (list +arm64-results-0+ +arm64-results-1+ +arm64-results-2+)
-                   do (load-home reg src)))
-           (risc-count c (length operands))
-           (if (eq op :return)
-               (a64-epilogue c +status-normal+)
-               (risc-capture c)))
-          (:return-saved
-           (assert (null operands))
-           (risc-saved-results c)
-           (a64-epilogue c +status-normal+))
-          (:peek-primary
-           (risc-peek-primary c)
-           (store-home (first operands) 0))
-          (:take-primary
-           (destructuring-bind (dst) operands
-             (risc-restore c)
-             (a64-ldr c 0 0 8)
-             (store-home dst 0)))
-          (:bind-values (risc-bind-values c operands #'store-home))
-          ((:pack-arguments :extend-values)
-           ;; pack(exec, groups) and extend_values(exec, cursor) return
-           ;; zero when they leave a pending transfer.
-           (destructuring-bind (dst arg) operands
-             (if (eq op :pack-arguments)
-                 (a64-load-constant c 1 arg)
-                 (load-home 1 arg))
-             (a64-mov c 0 +a64-exec+)
-             (a64-call-helper c (if (eq op :pack-arguments) +exec-pack+ +exec-extend-values+))
-             (a64-cbz c 0 transfer)
-             (store-home dst 0)))
-          (:nth-value
-           (destructuring-bind (dst index) operands
-             (risc-nth-value c (lambda (r) (load-home r index)) bad-list)
-             (store-home dst 0)))
-          (:invoke-packet
-           (destructuring-bind (groups target) operands
-             (a64-combine-values c groups nil transfer frame nil
-                                 (lambda () (invoke target frame)))))
-          (:combine-values
-           (destructuring-bind (groups slot) operands
-             (a64-combine-values c groups slot transfer frame (and (eq t *profile-t1*) id))))
-          ((:bind-special :write-special :read-special)
-           (destructuring-bind (home index) operands
-             (risc-special c op index (lambda () (load-home 4 home)) transfer)
-             (when (eq op :read-special) (store-home home 0))))
-          (:bind-progv
-           (control +ctrl-progv+ (first operands))
-           (risc-pending c transfer))
-          (:end-progv (control +ctrl-end-progv+))
-          (:unbind-special (control +ctrl-unbind+))
-          ((:push-block :push-tags)
-           (destructuring-bind (dst &rest targets) operands
-             (assert (and targets (or (eq op :push-tags) (null (cdr targets)))))
-             (let ((base (1+ (length landings))))
-               (dolist (target targets) (push target landings))
-               (control +ctrl-target+ nil nil base (if (eq op :push-tags) (length targets) 0)))
-             (control-status :eq)
-             (store-home dst 0)))
-          (:return-from
-           (destructuring-bind (key) operands
-             (control +ctrl-return+ key)
-             (a64-branch c :al transfer)))
-          (:go
-           (destructuring-bind (key index) operands
-             (check-type index (unsigned-byte 31))
-             (control +ctrl-go+ key nil index)
-             (a64-branch c :al transfer)))
-          (:push-catch
-           (destructuring-bind (tag landing) operands
-             (control +ctrl-catch+ tag landing)
-             (control-status :ne)))
-          ((:pop-catch :pop-target) (control +ctrl-pop+))
-          (:push-cleanup
-           (destructuring-bind (landing) operands
-             (control +ctrl-protect+ nil landing)
-             (control-status :ne)))
-          (:begin-cleanup (control +ctrl-begin+))
-          (:end-cleanup
-           (control +ctrl-end+)
-           (control-status :ne))
-          (:throw
-           (destructuring-bind (tag) operands
-             (control +ctrl-throw+ tag)
-             (a64-branch c :al transfer)))
-          (:aref
-           (destructuring-bind (dst array index &optional slot) operands
-             (load-home 0 array)
-             (when (or (eq t *profile-t1*)
-                       (and (consp *profile-t1*) (member id *profile-t1*)))
-               (a64-profile c +profile-layout+ id))
-             (risc-vector-access c :aref (lambda () (load-home 9 index))
-                                (indexed-miss c bad-list slot array index) :strings t
-                                :transfer transfer)
-             (store-home dst 0)))
-          ((:char :schar)
-           (destructuring-bind (dst owner index &optional slot) operands
-             (let ((miss (indexed-miss c bad-list slot owner index)))
-               (load-home 0 owner)
-               (when (eq op :schar) (risc-check-simple-string c miss))
-               (risc-string-ref c (lambda () (load-home 9 index)) miss))
-             (store-home dst 0)))
-          ((:array-size :svref)
-           (destructuring-bind (dst owner &optional index slot) operands
-             (load-home 0 owner)
-             (risc-vector-access c op (lambda () (load-home 9 index)) bad-list
-                                :svref-slot (and (eq op :svref) slot))
-             (store-home dst 0)))
-          ((:store :svstore :char-store :schar-store)
-           (destructuring-bind (dst owner index value &optional slot) operands
-             (when (and (eq op :store) (consp *profile-t1*) (member id *profile-t1*))
-               (load-home 0 owner)
-               (a64-profile c +profile-layout+ id))
-             (a64-vector-call c op (list owner index value) homes
-                              (indexed-miss c bad-list slot owner index value) transfer)
-             (store-home dst 0)))
-          (:vector-call
-           (destructuring-bind (dst mode &rest inputs) operands
-             ;; Dense T1 reports through its runtime stub. Assigned frames
-             ;; pass the offending X0 to the linked sequence error handler.
-             (a64-vector-call c (if (consp mode) (car mode) mode) inputs homes
-                              (if (and (consp mode) (not (body-code-runtime-ok c)))
-                                  (unary-failure-label c 0 (cdr mode) bad-list)
-                                  bad-list)
-                              transfer)
-             (store-home dst 0)))
-          (:structure
-           (destructuring-bind (dst descriptor &rest inputs) operands
-             (a64-structure c descriptor inputs homes bad-list transfer)
-             (store-home dst 0)))
-          ((:format :key-call :process-env :install-code :symbol-cell)
-           (destructuring-bind (dst plan &rest inputs) operands
-             (risc-buffer-call c (ecase op (:format +exec-format+) (:key-call +exec-key+)
-                                  (:process-env +exec-process-env+)
-                                  (:install-code +exec-install-code+)
-                                  (:symbol-cell +exec-symbol-cell+))
-                              plan inputs homes transfer)
-             (store-home dst 0)))
-          (:environment (assert (eql id (caar operations))))
-          ((:real-compare :rational-divide :rational-numerator :rational-denominator)
-           (destructuring-bind (dst lhs &optional rhs slot) operands
-             ;; Unary forms carry the slot in RHS's position.
-             (unless (member op '(:real-compare :rational-divide))
-               (setf slot rhs rhs nil))
-             ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
-             (load-home 1 lhs)
-             (if (member op '(:real-compare :rational-divide))
-                 (load-home 2 rhs)
-                 (a64-movz c 2 0))
-             (a64-mov c 0 +a64-exec+)
-             (a64-movz c 3 (ecase op (:real-compare 6) (:rational-divide 2)
-                             (:rational-numerator 3) (:rational-denominator 4)))
-             (a64-call-helper c +exec-arithmetic+)
-             (risc-pending c (numeric-miss c transfer slot lhs rhs
-                                          (if (eq op :real-compare) +exec-type-error+
-                                              +exec-number-error+)))
-             (store-home dst 0)))
-          ((:words-double :make-complex)
-           (destructuring-bind (dst a b) operands
-             (risc-buffer-call c +exec-instance+
-                              (if (eq op :words-double) +double-layout+ +complex-layout+)
-                              (list a b) homes transfer)
-             (store-home dst 0)))
-          ((:complex-real :complex-imag :double-low :double-high)
-           (destructuring-bind (dst value) operands
-             (load-home 0 value)
-             (risc-check-tag c +heap-tag+ bad-list)
-             (a64-layout c 0 +heap-tag+)
-             (a64-cmp-w-imm c 9 (if (member op '(:complex-real :complex-imag))
-                                    +complex-layout+ +double-layout+))
-             (a64-branch c :ne bad-list)
-             (ecase op
-               (:complex-real (a64-ldr c 0 0 (- 8 +heap-tag+)))
-               (:complex-imag (a64-ldr c 0 0 (- 16 +heap-tag+)))
-               ;; The binary64 word is little-endian: low half first.
-               ((:double-low :double-high)
-                (a64-ldr-w c 0 0 (- (if (eq op :double-low) 8 12) +heap-tag+))
-                (a64-lsl c 0 0 1)))
-             (store-home dst 0)))
-          ((:bits-single :single-bits)
-           (destructuring-bind (dst value) operands
-             (load-home 0 value)
-             (risc-single-cast c op bad-list)
-             (store-home dst 0)))
-          (:code-char
-           (destructuring-bind (dst value &optional failure) operands
-             (load-home 0 value)
-             (risc-code-char c (unary-failure-label c 0 failure bad-list))
-             (store-home dst 0)))
-          (:cell-store (risc-buffer-call c +exec-store-slot+ 0 operands homes transfer))
-          (:closure
-           (destructuring-bind (dst body env) operands
-             (risc-buffer-call c +exec-instance+ +callable-layout+ (list body env) homes transfer)
-             (store-home dst 0)))
-          (:pop-value
-           (destructuring-bind (item present) operands
-             (risc-pop-value c item present #'store-home)))
-          (t (error "The AArch64 T1 emitter does not support ~S yet" op)))
-        (let ((maps (body-code-calls c)) (point (core-safepoint contract operands)))
-          (unless (eq point (unless (eq maps prior-maps)
-                              (assert (eq (rest maps) prior-maps))
-                              (if (logbitp 31 (first maps)) :poll :call)))
-            (error "Wrong safepoint map for ~S at ~D" op id))
-          (when (after-call-p contract point) (resume id 1)))
-        (setf previous-symbol (and (eq op :symbol) (first operands)))
-        (when shuffle (funcall shuffle :after id c #'load-home #'store-home)))
-      (assert (core-leaves-body-p (second (car (last operations)))))
+      (risc-operations c body selected leaves #'own)
       (a64-numeric-failures c transfer #'load-home)
       (a64-unary-failures c transfer)
       (a64-svref-failures c transfer)
       (a64-indexed-failures c transfer #'load-home)
-      ;; Resolve symbols only after argument evaluation and packing. X7
-      ;; holds the designator and X9 its low tag. X6 and X0-X5 survive.
-      (loop for (miss . entry) in symbol-calls do
-        (mark-label c miss)
-        (a64-compare-nil c 7)
-        (a64-branch c :eq unbound-call)
-        (a64-cmp-imm c 9 +heap-tag+)
-        (a64-branch c :ne bad-call)
-        (a64-layout c 7 +heap-tag+)
-        (a64-cmp-w-imm c 9 +symbol-layout+)
-        (a64-branch c :ne bad-call)
-        (a64-ldr c 7 7 (- +symbol-link-offset+ +heap-tag+))
-        (a64-cbz c 7 unbound-call)
-        (a64-ldr c 7 7 0)
-        (a64-cbz c 7 unbound-call)
-        (a64-branch c :al entry))
-      (when symbol-calls
-        ;; Failed checks can still have outgoing arguments on the stack.
-        (mark-label c unbound-call)
-        (a64-frame-to-sp c frame)
-        (a64-ldr c 0 +a64-exec+ +exec-undefined-function+)
-        (a64-str c 0 +a64-exec+ +exec-pending+)
-        (a64-branch c :al transfer)
-        (mark-label c bad-call)
-        (a64-frame-to-sp c frame)
-        (a64-branch c :al bad-list))
+      (risc-symbol-stubs c body)
       (a64-limit-stubs c)
       (loop for (kind . label) in (reverse (body-code-runtime-failures c)) do
         (mark-label c label)
@@ -2247,19 +1601,8 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                  (a64-ldr c 0 +a64-exec+ offset)
                  (a64-str c 0 +a64-exec+ +exec-pending+)
                  (a64-branch c :al transfer))
-      (mark-label c transfer)
-      ;; Only frames with dynamic obligations pay for dispatch, and only
-      ;; on transfer. The unwinder has installed the target's dynamic
-      ;; state and packet before it returns a landing number.
-      (when (dynamic-frame-p operations landings)
-        (a64-pending-conversion c transfer)
-        (control +ctrl-unwind+)
-        (loop for target in (reverse landings) for i from 1
-              do (a64-cmp-imm c 0 i)
-                 (a64-branch c :eq target)))
-      (a64-epilogue c +status-transfer+)
-      (when shuffle (funcall shuffle :stubs nil c #'load-home #'store-home))
-      (a64-profile-stubs c)
+      (risc-transfer-exit c body)
+      (risc-profile-stubs c)
       (finish-object c definition revision frame homes arity minimum rest-p))))
 
 (setf *object-target* +linux-arm64+

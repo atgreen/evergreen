@@ -272,6 +272,22 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         program.extend_from_slice(
             b"\n(setf egcl.abi::*profile-t1* t *profile-receiver* #'receive-profile)\n",
         );
+        // tests/golden also checks the T1 profile modes that the cold
+        // builds choose for each body: entry and backedge counts, operand
+        // tags, and a list of sampled sites (here every other one).
+        if profile && env::var_os("EGCL_DUMP_UNIT").is_some() {
+            let mode: Option<&[u8]> = match env::var("EGCL_DUMP_PROFILE").as_deref() {
+                Ok("heat") => Some(b":heat"),
+                Ok("arithmetic") => Some(b":arithmetic"),
+                Ok("sites") => Some(b"(loop for id from 1 below 1024 by 2 collect id)"),
+                _ => None,
+            };
+            if let Some(mode) = mode {
+                program.extend_from_slice(b"(setf egcl.abi::*profile-t1* ");
+                program.extend_from_slice(mode);
+                program.extend_from_slice(b")\n");
+            }
+        }
         if adaptive(tier) {
             program.extend_from_slice(b"(setf *profile-receiver* #'serve-hot-entries)\n");
             for (flag, symbol) in [
@@ -519,7 +535,7 @@ fn cross_compile(
     let run = if adaptive(args[3]) && written.is_ok() {
         let mut pipe = std::io::BufReader::new(child.stdout.take().unwrap());
         Some(auto::start(&mut input, &mut pipe, argv, trace))
-    } else if profile && written.is_ok() {
+    } else if profile && written.is_ok() && env::var_os("EGCL_DUMP_UNIT").is_none() {
         let mut bytes = Vec::new();
         Some(
             child
@@ -561,7 +577,7 @@ fn cross_compile(
         return save_cold(path, &output.stdout).map(|_| None);
     }
     // The golden-object check compares the compiler's stream itself. It
-    // may target another port, so never run it.
+    // may target another port, so never run it, even to profile it.
     if let Some(path) = env::var_os("EGCL_DUMP_UNIT") {
         return fs::write(path, &output.stdout).map(|_| None).map_err(|e| e.to_string());
     }
