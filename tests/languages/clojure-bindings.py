@@ -43,3 +43,24 @@ compare("""
 42
 42
 """, "destructuring, map defaults, trailing options and recur")
+
+compare("""
+(def ^:dynamic *x* 1)
+(def ^{:dynamic true} *y* 2)
+(defn read-x [] *x*)
+(println [(var? #'*x*) (get (meta #'*x*) :dynamic) (read-x)])
+(println (binding [*x* 42 *y* *x*] [(read-x) *y* @#'*x* (binding [*x* nil] (read-x))]))
+(println (try (binding [*x* 88] (throw (ex-info "oops" {}))) (catch Exception e (read-x))))
+(println [*x* *y*])
+(def plain 12)
+(println (try (binding [plain 8] plain) (catch Exception e :rejected)))
+(def f (binding [*x* 7] (fn [] *x*)))
+;;gc
+(println [(f) (binding [*x* false] (f)) (deref (var *x*))])
+""", """[true true 1]
+[42 1 42 nil]
+1
+[1 2]
+:rejected
+[1 false 1]
+""", "dynamic Vars, parallel initializers, deref and exceptional restoration")

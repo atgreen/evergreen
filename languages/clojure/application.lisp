@@ -78,6 +78,7 @@
                             (if (eq (lookup v key absent) absent) :false :true))))
       (bind "assoc" #'put)
       (lazy-procedures #'bind)
+      (var-procedures #'bind)
       (exception-procedures #'bind)
       (sequence-procedures #'bind)
       (bind "conj" #'conj-one)
