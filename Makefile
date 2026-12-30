@@ -33,6 +33,7 @@ build: $(EGCL) $(EGCLCTL) ## Build egcl with ASDF and UIOP, plus egclctl on Linu
 lisps: $(EGCL) egscm egclj ## Build the three standalone Lisps
 
 test-lisps-standalone: lisps ## Check each Lisp with no other executables or tools on PATH
+	python3 tests/languages/compiler.py
 	python3 tests/languages/standalone.py
 
 .PHONY: test-language-recovery test-language-words
