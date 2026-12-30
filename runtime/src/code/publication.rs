@@ -106,6 +106,9 @@ impl Window {
 
     pub(super) fn body_ticket(&self, baseline: usize) -> Result<Compilation, LoadError> {
         let body = self.bodies.get(baseline).ok_or(LoadError::Bounds)?;
+        if body.len == 0 {
+            return Err(LoadError::Stale);
+        }
         if body.specialized {
             return Err(LoadError::Resume);
         }

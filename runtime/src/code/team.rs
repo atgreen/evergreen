@@ -392,6 +392,10 @@ impl Team {
         }
     }
 
+    pub(super) fn reset_code_sizes(&self) {
+        self.state.lock().unwrap().code_sizes = Default::default();
+    }
+
     pub fn busy(&self) -> bool {
         self.workers.load(Ordering::Acquire) != 0
     }

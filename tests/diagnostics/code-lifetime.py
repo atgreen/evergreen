@@ -3,6 +3,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Measure a stopped child's executable mappings separately from its Lisp counters."""
 import os
+import platform
+import sys
 from pathlib import Path
 import subprocess
 
@@ -19,6 +21,9 @@ def executable_bytes(pid):
             total += int(hi, 16) - int(lo, 16)
     return total
 
+
+if sys.platform != "linux" or platform.machine() not in ("x86_64", "aarch64"):
+    sys.exit(0)
 
 egcl = os.environ.get("EGCL", "target/release/egcl")
 source = Path(__file__).with_suffix(".lisp")
@@ -42,3 +47,11 @@ with subprocess.Popen([egcl, "--no-init", "--load", source, "--eval", "(egcl-ext
     finally:
         if child.poll() is None:
             child.kill()
+
+# After the compiler has warmed and the last saved adder is rooted,
+# allow a few further promotions. A retained batch adds 2,000 bodies.
+for column, allowance in [(1, 32), (2, 65536), (3, 131072), (5, 512 * 1024)]:
+    values = [row[column] for row in rows[-3:]]
+    if values[0] is not None:
+        assert max(values) - min(values) <= allowance, (column, values)
+print("PASS bounded code and saved functions")
