@@ -1,0 +1,102 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package :evergreen.clojure)
+
+(defvar *namespace*)
+(defvar *vars*)
+
+(defun fail (node message &rest args)
+  (error "~A: ~A" (form-location node) (apply #'format nil message args)))
+
+(defun name-p (value)
+  (and (symbolp value) (eq (symbol-package value) (find-package :evergreen.clojure.names))))
+
+(defun identifier (node)
+  (unless (and node (name-p (form-value node))) (error "expected an identifier"))
+  (form-value node))
+
+(defun bindings (node)
+  (unless (and node (vector-form-p (form-value node))) (error "expected a binding vector"))
+  (vector-form-items (form-value node)))
+
+(defun qualify (name)
+  (if (and (find #\/ name) (> (length name) 1)) name
+      (concatenate 'string *namespace* "/" name)))
+
+(defun var-cell (node)
+  (let ((name (symbol-name (identifier node))))
+    (or (gethash (qualify name) *vars*)
+        (gethash (concatenate 'string "clojure.core/" name) *vars*)
+        (fail node "unbound name ~A" name))))
+
+(defun body-forms (forms)
+  (if forms
+      (loop for node in forms for dst = (expression node) finally (return dst))
+      (literal nil)))
+
+(defun let-form (node args)
+  (let ((pairs (bindings (first args)))
+        (outer (builder-locals *body*)))
+    (unless (evenp (length pairs)) (fail node "incomplete binding pair"))
+    (loop for (name value) on pairs by #'cddr do
+      (let ((dst (expression value)))
+        (push (cons (identifier name) dst) (builder-locals *body*))))
+    (prog1 (body-forms (rest args))
+      (setf (builder-locals *body*) outer))))
+
+(defun fn-form (args)
+  (let ((params (bindings (first args))))
+    (closure (length params)
+      (lambda ()
+        (loop for param in params for i from 0 for name = (identifier param) do
+          (when (assoc name (builder-locals *body*)) (fail param "duplicate parameter"))
+          (push (cons name i) (builder-locals *body*)))
+        (body-forms (rest args))))))
+
+(defun def-form (node args functionp)
+  (let* ((name (qualify (symbol-name (identifier (first args)))))
+         (cell (or (gethash name *vars*) (setf (gethash name *vars*) (list nil name)))))
+    (unless (or functionp (= (length args) 2)) (fail node "expected a name and value"))
+    (let ((dst (if functionp (fn-form (rest args)) (expression (second args)))))
+      (emit :cell-store (literal cell) dst)
+      (literal cell))))
+
+(defun if-form (node args)
+  (unless (<= 2 (length args) 3) (fail node "expected two or three operands"))
+  (let ((dst (home)) (test (expression (first args))) (no (gensym)) (done (gensym)))
+    (emit :branch-nil test no)
+    (emit :branch-eq test (literal :false) no)
+    (emit :copy dst (expression (second args)))
+    (emit :jump done)
+    (emit :label no)
+    (emit :copy dst (if (third args) (expression (third args)) (literal nil)))
+    (emit :label done)
+    dst))
+
+(defun expression (node)
+  (let ((value (form-value node)))
+    (cond ((name-p value)
+           (or (lexical-home value) (result :car (literal (var-cell node)))))
+          ((vector-form-p value)
+           (apply #'result :invoke (literal #'make-vec)
+                  (mapcar #'expression (vector-form-items value))))
+          ((atom value) (literal value))
+          (t
+           (let* ((head (form-value (car value))) (args (cdr value))
+                  (op (and (name-p head) (symbol-name head))))
+             (cond ((equal op "if") (if-form node args))
+                   ((equal op "do") (body-forms args))
+                   ((equal op "let") (let-form node args))
+                   ((equal op "fn") (fn-form args))
+                   ((equal op "def") (def-form node args nil))
+                   ((equal op "defn") (def-form node args t))
+                   (t (apply #'result :invoke (mapcar #'expression value)))))))))
+
+(defun top-level (node)
+  (let ((*core-name* 'clojure) (value (form-value node)))
+    (if (and (consp value) (eq (form-value (car value)) (intern "ns" :evergreen.clojure.names)))
+        (progn
+          (unless (= (length value) 2) (fail node "expected a namespace name"))
+          (setf *namespace* (symbol-name (identifier (second value))))
+          nil)
+        (funcall (compile-body 0 (lambda () (expression node)))))))

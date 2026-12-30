@@ -107,3 +107,27 @@ reclaim it. The automatic test saves a computation that will call
 `count-down`, promotes that function to T2, collects garbage and resumes
 twice. The exception tests cover explicit Scheme raises. Mapping native
 primitive errors to standard Scheme error objects remains separate.
+
+## Native Clojure
+
+Run `make egclj`, then `target/release/egclj examples/clojure/vector.clj`.
+Expect `[40 42 :ok]`. With no filename, evaluate forms at the `user=>`
+prompt. Use `:quit` to leave. Pass `--tier t1`, `--tier t2` or `--tier auto`
+before the filename to select the compiler mode.
+
+`make test-egclj` checks a copy of the executable without a usable PATH.
+Set `CLOJURE_REFERENCE` to the Java classpath below for the independent
+comparison. Only the reference test needs Java. These are the local Maven
+artifacts used for the first comparison.
+
+```sh
+j=$HOME/.m2/repository/org/clojure
+export CLOJURE_REFERENCE=$j/clojure/1.12.5/clojure-1.12.5.jar:$j/spec.alpha/0.5.238/spec.alpha-0.5.238.jar:$j/core.specs.alpha/0.4.74/core.specs.alpha-0.4.74.jar
+make test-egclj
+```
+
+This early dialect accepts integers, strings, keywords, booleans, nil,
+vector literals, simple `ns`, `def`, `defn`, fixed-arity `fn`, `let`, `do`
+and `if`. Its vector operations are `vector`, `count`, `nth`, single-update
+`assoc` and single-element `conj`. Other initial functions include
+`+`, `-`, `*`, `/`, `println` and the native `collect-garbage` extension.

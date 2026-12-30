@@ -1,0 +1,75 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(defpackage :evergreen.clojure.names (:use))
+(defpackage :evergreen.clojure.keywords (:use))
+(defpackage :evergreen.clojure (:use :cl :evergreen.core))
+(in-package :evergreen.clojure)
+
+(defstruct source stream name (line 1) (column 1))
+(defstruct (form (:constructor form (value location))) value location)
+(defstruct (vector-form (:constructor vector-form (items))) items)
+
+(defun location (in)
+  (format nil "~A:~D:~D" (source-name in) (source-line in) (source-column in)))
+
+(defun ahead (in)
+  (peek-char nil (source-stream in) nil nil))
+
+(defun take (in)
+  (let ((c (read-char (source-stream in) nil nil)))
+    (cond ((eql c #\Newline) (incf (source-line in)) (setf (source-column in) 1))
+          (c (incf (source-column in))))
+    c))
+
+(defun space-p (c)
+  (member c '(#\Space #\Tab #\Newline #\Return #\,)))
+
+(defun skip-space (in)
+  (loop for c = (ahead in) do
+    (cond ((space-p c) (take in))
+          ((eql c #\;) (loop for x = (take in) until (or (null x) (eql x #\Newline))))
+          (t (return c)))))
+
+(defun read-text (in where)
+  (with-output-to-string (out)
+    (loop for ch = (take in) do
+      (cond ((null ch) (error "~A: unterminated string" where))
+            ((char= ch #\") (return))
+            ((char= ch #\\)
+             (write-char (case (take in)
+                           (#\n #\Newline) (#\r #\Return) (#\t #\Tab)
+                           (#\\ #\\) (#\" #\")
+                           (otherwise (error "~A: invalid escape" where))) out))
+            (t (write-char ch out))))))
+
+(defun read-token (in first)
+  (let* ((text (with-output-to-string (out)
+                 (write-char first out)
+                 (loop for c = (ahead in)
+                       until (or (null c) (space-p c) (find c "()[]{};\""))
+                       do (write-char (take in) out))))
+         (start (if (find first "+-") 1 0)))
+    (cond ((equal text "nil") nil)
+          ((equal text "true") :true)
+          ((equal text "false") :false)
+          ((char= first #\:) (intern (subseq text 1) :evergreen.clojure.keywords))
+          ((and (< start (length text))
+                (loop for i from start below (length text) always (digit-char-p (char text i))))
+           (parse-integer text))
+          (t (intern text :evergreen.clojure.names)))))
+
+(defun read-form (in)
+  (labels ((items (end where)
+             (loop for c = (skip-space in)
+                   unless c do (error "~A: expected ~C" where end)
+                   until (char= c end) collect (read-form in)
+                   finally (take in))))
+    (when (skip-space in)
+      (let* ((where (location in)) (ch (take in)))
+        (form (case ch
+                (#\( (or (items #\) where) :empty))
+                (#\[ (vector-form (items #\] where)))
+                (#\" (read-text in where))
+                ((#\) #\] #\} #\{) (error "~A: unexpected ~C" where ch))
+                (otherwise (read-token in ch)))
+              where)))))

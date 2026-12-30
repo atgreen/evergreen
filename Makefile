@@ -29,6 +29,15 @@ endif
 
 build: $(EGCL) $(EGCLCTL) ## Build egcl with ASDF and UIOP, plus egclctl on Linux and macOS
 
+.PHONY: egclj test-egclj
+egclj: target/release/egclj ## Build the standalone Clojure executable
+
+target/release/egclj: $(EGCL) languages/core.lisp $(wildcard languages/clojure/*.lisp)
+	EGCL_SAVE_LANGUAGE=1 $(EGCL) --no-init --load languages/clojure/build.lisp
+
+test-egclj: egclj ## Run standalone Clojure checks
+	python3 tests/languages/clojure.py
+
 .PHONY: egs test-egs test-r7rs
 egs: target/release/egs ## Build the standalone Scheme executable
 
