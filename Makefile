@@ -12,7 +12,7 @@ SOURCES := $(shell find abi compiler lisp runtime/src -type f \( -name "*.lisp" 
 
 .DEFAULT_GOAL := build
 .PHONY: build release profile repl test test-library test-ansi test-ansi-combined test-bootstrap test-cold test-selfhost \
-        test-preview test-asdf test-ffi test-sockets test-threads test-ports test-all lint packages s390x packages-s390x aarch64 packages-aarch64 android-runtime ppc64le packages-ppc64le android packages-android clean help
+        test-preview test-golden test-asdf test-ffi test-sockets test-threads test-ports test-all lint packages s390x packages-s390x aarch64 packages-aarch64 android-runtime ppc64le packages-ppc64le android packages-android clean help
 
 $(EGCL): $(SOURCES)
 	compiler/bootstrap/build-cold.sh --bundle
@@ -63,6 +63,9 @@ test-selfhost: ## Compare self-hosted compiler modules with SBCL
 
 test-preview: ## Run the compiler preview tests (slow)
 	cd runtime && cargo test --release --locked --offline --test preview
+
+test-golden: ## Compare every port's T1 and hosted T2 output with tests/golden/objects.sha256
+	tests/golden/run.sh
 
 test-asdf: $(EGCL) ## Check the ASDF REPL over a pipe and a terminal
 	python3 tests/asdf/repl.py
