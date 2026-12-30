@@ -2,8 +2,11 @@
 
 (in-package :evergreen.clojure)
 
+(defvar *readable-output* t)
+
 (defun write-value (x)
   (cond ((null x) (write-string "nil"))
+        ((and (not *readable-output*) (or (stringp x) (characterp x))) (princ x))
         ((eq x :true) (write-string "true"))
         ((eq x :false) (write-string "false"))
         ((eq x :empty) (write-string "()"))
@@ -36,12 +39,18 @@
         (t (write x :pretty nil)))
   nil)
 
-(defun println (&rest xs)
+(defun print-line (xs)
   (loop for (x . more) on xs do
-    (if (stringp x) (write-string x) (write-value x))
+    (write-value x)
     (when more (write-char #\Space)))
   (terpri)
   nil)
+
+(defun println (&rest xs)
+  (let ((*readable-output* nil)) (print-line xs)))
+
+(defun prn (&rest xs)
+  (let ((*readable-output* t)) (print-line xs)))
 
 (defun initial-vars ()
   (let ((table (make-hash-table :test 'equal)))
@@ -69,8 +78,10 @@
                             (if (eq (lookup v key absent) absent) :false :true))))
       (bind "assoc" #'put)
       (lazy-procedures #'bind)
+      (exception-procedures #'bind)
       (sequence-procedures #'bind)
       (bind "conj" #'conj-one)
+      (bind "prn" #'prn)
       (bind "println" #'println)
       (bind "collect-garbage" (lambda () (egcl-ext:gc :full t) nil)))
     (setf (gethash "evergreen/function-tier" table)

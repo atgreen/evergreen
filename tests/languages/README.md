@@ -281,6 +281,14 @@ them the original call in `&form` and a map of visible local names in
 `&env` (values are presence flags). The result is compiled at the source
 location of the call. A lexical function binding can shadow a macro.
 
+[Exception tests](clojure-exceptions.py) cover `try`, ordered `catch`
+clauses, `throw`, `finally`, `ex-info`, `ex-data`, `ex-cause` and
+`ex-message`. Native catch categories include `Exception`, `Throwable`,
+`RuntimeException`, `ArithmeticException` and `clojure.lang.ExceptionInfo`.
+Other Java class names are rejected. A `recur` cannot cross a `try`
+boundary. `println` displays strings without quotes even inside
+collections. `prn` and the REPL retain quotes.
+
 ### Tail-chain measurements
 
 `python3 tests/languages/scheme-tail.py` enables a diagnostic counter

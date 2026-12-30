@@ -166,6 +166,8 @@
              (cond ((equal op "quote")
                     (unless (= (length args) 1) (fail node "quote takes one argument"))
                     (literal (quoted-data (first args))))
+                   ((equal op "try") (compile-try args))
+                   ((equal op "throw") (compile-throw node args))
                    ((equal op "if") (if-form node args target))
                    ((equal op "do") (body-forms args target))
                    ((equal op "let") (let-form node args target nil))

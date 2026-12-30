@@ -12,6 +12,8 @@ program = """
 (def m {c 42})
 ;;gc
 (println [a b c])
+(println ["bad" (list "inner" 42)])
+(prn ["bad" (list "inner" 42)])
 (println (let [x 10] [(quote x) x (symbol? 'x) (symbol? :x)]))
 (println [(= [] ()) (= nil ()) (= [] nil) (list? ()) (list? nil)])
 (println [(count a) (count b) (count c) (count ()) (count nil)])
@@ -26,6 +28,8 @@ program = """
 (println [(count many) (count (conj many :extra)) (count many)])
 """
 want = """[(foo x :ok) (1 foo x :ok) (nil false (1 foo x :ok))]
+[bad (inner 42)]
+["bad" ("inner" 42)]
 [x 10 true false]
 [true false false true false]
 [3 4 3 0 0]
