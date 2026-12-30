@@ -707,7 +707,7 @@ pub(super) unsafe fn operation(
         team,
     };
     let text = |v| heap.text(v);
-    let fixnum = |v: usize| (v & 1 == 0).then_some((v as isize) >> 1);
+    let fixnum = |v: usize| crate::data::fixnum_value(v).map(|n| n as isize);
     let truth = |exec: &Execution, b: bool| if b { 2 } else { exec.nil };
     let Some((&op, args)) = args.split_first() else {
         exec.pending = exec.type_error;

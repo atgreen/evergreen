@@ -361,7 +361,7 @@ mod signal {
 }
 
 fn fixnum(word: usize) -> Option<usize> {
-    (word & 1 == 0).then_some(word >> 1).filter(|&n| (n as isize) >= 0)
+    crate::data::fixnum_value(word).and_then(|n| usize::try_from(n).ok())
 }
 
 /// A finished sleep. With other threads running, the sampler's sleep is

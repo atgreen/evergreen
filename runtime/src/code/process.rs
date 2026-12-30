@@ -400,7 +400,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
         heap.string_value(v)
             .or_else(|| literals.iter().find(|s| s.tagged() == v).map(PackedString::text))
     };
-    let fixnum = |v: usize| (v & 1 == 0).then_some((v as isize >> 1) as i64);
+    let fixnum = crate::data::fixnum_value;
     let strings = |heap: &ConsSpace, v: usize| {
         let mut out = Vec::new();
         while let Some(word) = heap.element(v, out.len()) {

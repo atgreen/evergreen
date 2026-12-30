@@ -206,7 +206,7 @@ fn reply(exec: &mut Execution, result: Result<usize, String>) -> usize {
 /// The words are live tagged values from a native frame. Operations 4, 5
 /// and 9 trust the address and signature the Lisp caller supplies.
 pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
-    let fixnum = |v: usize| (v & 1 == 0).then_some((v as isize >> 1) as i64);
+    let fixnum = crate::data::fixnum_value;
     let Some((&op, args)) = args.split_first() else {
         exec.pending = exec.type_error;
         return 0;
