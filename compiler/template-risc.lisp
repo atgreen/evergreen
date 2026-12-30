@@ -129,6 +129,26 @@
 (defun r-load-nil (c reg) (funcall (risc-port-load-nil *risc*) c reg))
 (defun r-compare-nil (c reg) (funcall (risc-port-compare-nil *risc*) c reg))
 
+;;; AArch64 logical immediates, for template-arm64.lisp and the
+;;; test-only A64 writer in a64.lisp.
+(defun a64-logical-immediate (value)
+  "Return the N:immr:imms field encoding VALUE as a 64-bit logical immediate,
+or NIL. An encodable value repeats an element of 2 to 64 bits that is a
+rotated run of ones; all-zero and all-one words are not encodable."
+  (setf value (ldb (byte 64 0) value))
+  (loop for width in '(2 4 8 16 32 64)
+        for mask = (1- (ash 1 width)) for element = (logand mask value)
+        when (and (< 0 element mask)
+                  (= value (* element (/ #xffffffffffffffff mask))))
+          do (dotimes (r width)
+               ;; Rotating the element left by R gives a low run of ones,
+               ;; so the encoded rotate-right amount is R.
+               (let ((rotated (logand mask (logior (ash element r) (ash element (- r width))))))
+                 (when (zerop (logand rotated (1+ rotated)))
+                   (return-from a64-logical-immediate
+                     (logior (if (= width 64) #x400000 0) (ash r 16)
+                             (ash (logior (logand 63 (* -2 width)) (1- (logcount element))) 10))))))))
+
 ;;; Tags and fixnums.
 
 (defun risc-check-tag (c tag failure)

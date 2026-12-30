@@ -138,24 +138,6 @@
     (#xff0 #x7c1c00) (#x3fff #x403400) (:not-1 #x7ff800) (:not-15 #x7cec00)))
 (defun a64-and-imm (c rd rn mask) (a64 c (logior #x92000000 (a64-mask-field mask) (ash rn 5) rd)))
 
-(defun a64-logical-immediate (value)
-  "Return the N:immr:imms field encoding VALUE as a 64-bit logical immediate,
-or NIL. An encodable value repeats an element of 2 to 64 bits that is a
-rotated run of ones; all-zero and all-one words are not encodable."
-  (setf value (ldb (byte 64 0) value))
-  (loop for width in '(2 4 8 16 32 64)
-        for mask = (1- (ash 1 width)) for element = (logand mask value)
-        when (and (< 0 element mask)
-                  (= value (* element (/ #xffffffffffffffff mask))))
-          do (dotimes (r width)
-               ;; Rotating the element left by R gives a low run of ones,
-               ;; so the encoded rotate-right amount is R.
-               (let ((rotated (logand mask (logior (ash element r) (ash element (- r width))))))
-                 (when (zerop (logand rotated (1+ rotated)))
-                   (return-from a64-logical-immediate
-                     (logior (if (= width 64) #x400000 0) (ash r 16)
-                             (ash (logior (logand 63 (* -2 width)) (1- (logcount element))) 10))))))))
-
 (defun a64-and-bits (c rd rn value)
   ;; AND Xd,Xn,#VALUE for an encodable logical immediate.
   (a64 c (logior #x92000000 (or (a64-logical-immediate value)

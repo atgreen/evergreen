@@ -2,6 +2,7 @@
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 ;;; A64 fields and logical immediates adapted from Evergreen c0926876,
 ;;; crates/egcl-rt/src/asm/a64.rs. Both tiers write the same two sections.
+;;; Load after template-risc.lisp, which encodes logical immediates.
 (in-package #:egcl.xc)
 
 (defun a64-buffer ()
@@ -33,18 +34,8 @@
 
 (defun a64-mask (value)
   ;; A repeated element consisting of a rotated low run of ones.
-  (setf value (ldb (byte 64 0) value))
-  (loop for width in '(2 4 8 16 32 64)
-        for mask = (1- (ash 1 width)) for element = (logand mask value)
-        when (and (< 0 element mask)
-                  (= value (* element (/ #xffffffffffffffff mask)))) do
-          (dotimes (r width)
-            (let ((rotated (logand mask (logior (ash element r) (ash element (- r width))))))
-              (when (zerop (logand rotated (1+ rotated)))
-                (return-from a64-mask
-                  (logior (if (= width 64) #x400000 0) (ash r 16)
-                          (ash (logior (logand 63 (* -2 width)) (1- (logcount element))) 10)))))))
-  (error "Unencodable A64 logical immediate ~S" value))
+  (or (egcl.abi::a64-logical-immediate value)
+      (error "Unencodable A64 logical immediate ~S" value)))
 
 (defun a64-cc (name)
   (cond ((string-equal name "hs") 2) ((string-equal name "lo") 3)
