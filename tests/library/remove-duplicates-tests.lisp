@@ -1,0 +1,8 @@
+(remove-duplicates (list 1 2 1 3 2) :test #'eql)
+(remove-duplicates (list "a" "b" "a") :test #'equal)
+(remove-duplicates (list "a" "A" "b") :test #'equalp)
+(remove-duplicates (list 'a 'b 'a) :test #'eq :from-end t)
+(remove-duplicates (vector 1 2 1.0 3) :test 'equalp)
+(remove-duplicates (list 1 2 3 4) :test-not #'eql)
+(remove-duplicates (list 3 1 4 1 5) :test (lambda (a b) (= (mod a 2) (mod b 2))))
+(length (remove-duplicates (loop for i below 20000 collect (mod i 7)) :test #'eql))
