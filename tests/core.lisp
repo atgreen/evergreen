@@ -64,3 +64,24 @@
   (setf (core-function-operations core) '((1 :unknown)))
   (assert (handler-case (progn (check-t2-support core) nil)
             (t2-decline () nil) (error () t))))
+
+;; A candidate span alone proves nothing. Even with a large cost and
+;; invariant arguments, a call needs its own proof from the front end.
+(flet ((probe (op &optional calls)
+         (let ((id 6))
+           (reuse-loop-values
+            `((1 :poll) (2 :label again) (3 :poll) ,op
+              (5 :branch-nil 2 again) (6 :return 2))
+            3 2 '((4 4 4 (2))) calls
+            (lambda () (incf id)) (lambda (home) (list (incf id) :symbol home 0))))))
+  (dolist (op '((4 :call 2 5 0 1) (4 :car 2 0) (4 :read-special 2 0)
+                (4 :cons 2 0 1) (4 :invoke 2 0 1)))
+    (assert (= 6 (length (probe op)))))
+  (dolist (args '((0 1) (1 0)))
+    (let ((ops (probe (list* 4 :call 2 5 args) '(4))))
+      (assert (equal '(0 1) (loop for op in ops when (eq (second op) :fixnum-test)
+                                  collect (fourth op))))))
+  (let ((ops (probe '(4 :call 2 5 0 1) '(4))))
+    (assert (< (position :branch-nil ops :key #'second)
+               (position :call ops :key #'second)
+               (position :fixnum-test ops :key #'second)))))
