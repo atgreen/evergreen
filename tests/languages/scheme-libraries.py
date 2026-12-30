@@ -15,6 +15,9 @@ with TemporaryDirectory() as tmp:
     (app / "a.sld").write_text("(define-library (a) (import (b)))")
     (app / "b.sld").write_text("(define-library (b) (import (a)))")
     (app / "wrong.sld").write_text("(define-library (other))")
+    (app / "noisy.sld").write_text("""
+        (define-library (noisy) (import (scheme base) (scheme write))
+          (begin (display "loaded")))""")
     script = app / "main.scm"
 
     for tier in ("t1", "t2", "auto"):
@@ -59,3 +62,38 @@ with TemporaryDirectory() as tmp:
         run("(import (scheme base) (scheme write)) (import (only (scheme base) +))"
             "(write (let ((+ -)) (set! + *) (+ 6 7)))", "42")
         print(f"{tier}: library search, private helpers, re-exports, GC and errors passed")
+
+        run("""
+            (import (scheme base) (scheme write))
+            (write (list (cond-expand
+                           ((and r7rs (library (scheme base)) (not (library (no such lib)))) 42)
+                           (else 0))
+                         (cond-expand ((or) 0) ((and) 2))
+                         (cond-expand (no-such-feature 3) (else 4))))
+        """, "(42 2 4)")
+        run("""
+            (define-library (empty))
+            (define-library (chosen)
+              (cond-expand
+                (absent (import (missing)))
+                ((and (library (empty)) (library (demo sum)) (library (noisy)))
+                 (import (scheme base) (scheme write) (demo sum))
+                 (cond-expand (evergreen (export answer)))
+                 (begin (define answer (add 40 2)) (display "chosen")))
+                (else (unsupported))))
+            (import (scheme base) (scheme write) (chosen) (noisy))
+            (write answer)
+        """, "chosenloaded42")
+        run("""
+            (import (rename (scheme base) (cond-expand choose)) (scheme write))
+            (define-syntax pick (syntax-rules () ((_ x) (choose (r7rs x) (else 0)))))
+            (write (let ((r7rs #f) (begin +) (choose -))
+                     (list (pick 42) (choose 5 2))))
+            (choose (evergreen (define result 5)) (else (unbound)))
+            (write result)
+        """, "(42 3)5")
+        run("(cond-expand (else 0) (r7rs 1))", error="else must be last")
+        run("(cond-expand ((not a b) 0))", error="invalid feature requirement")
+        run("(cond-expand ((library) 0))", error="invalid feature requirement")
+        run("(import (scheme write)) (cond-expand (else 42))", error="unimported syntax")
+        print(f"{tier}: static feature and library selection without initialization passed")

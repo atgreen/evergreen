@@ -33,8 +33,11 @@
         for head = (and (consp value) (syntax-value (car value)))
         for op = (and (name-p head) (resolved head env))
         when (eq op :unavailable) do (fail node "unimported syntax ~A" head)
-        unless (transformer-p op) return (values node op)
-        do (setf node (transform op node env))
+        do (cond ((transformer-p op) (setf node (transform op node env)))
+                 ((eq op (identifier "cond-expand"))
+                  (setf node (at node (cons (keyword-at node "begin")
+                                            (selected-forms (cdr (proper-items node)))))))
+                 (t (return (values node op))))
         finally (fail node "macro expansion limit reached")))
 
 (defun expand-definition (node env)

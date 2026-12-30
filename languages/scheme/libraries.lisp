@@ -22,18 +22,47 @@
       (fail spec "invalid library name"))
     name))
 
+(defun feature-present (node)
+  ;; Feature names are data, independent of local variable bindings and
+  ;; of the fresh identifiers a macro puts into its expansion.
+  (let ((value (syntax-value node)))
+    (when (name-p value)
+      (return-from feature-present (member (datum node) (scheme-features))))
+    (let* ((items (proper-items node)) (op (and items (datum (car items)))) (args (cdr items)))
+      (cond ((eq op (identifier "and")) (every #'feature-present args))
+            ((eq op (identifier "or")) (some #'feature-present args))
+            ((and (eq op (identifier "not")) (= 1 (length args)))
+             (not (feature-present (first args))))
+            ((and (eq op (identifier "library")) (= 1 (length args)))
+             (let ((name (library-name (first args))))
+               ;; An empty export list still denotes a library. Check a
+               ;; local source declaration without running its body.
+               (or (nth-value 1 (gethash name *libraries*))
+                   (read-library name))))
+            (t (fail node "invalid feature requirement"))))))
+
+(defun selected-forms (clauses)
+  (loop for (clause . more) on clauses for items = (proper-items clause)
+        do (unless items (fail clause "expected a feature requirement"))
+           (cond ((eq (datum (car items)) (identifier "else"))
+                  (when more (fail clause "else must be last"))
+                  (return (cdr items)))
+                 ((feature-present (car items)) (return (cdr items))))))
+
 (defun define-library (node)
   (let* ((items (proper-items node))
          (name (if (second items) (library-name (second items)) (fail node "missing library name")))
          (env (empty-environment))
          (exports nil) (imports nil) (body nil))
     (when (nth-value 1 (gethash name *libraries*)) (fail node "library already defined"))
-    (dolist (declaration (cddr items))
+    (loop with pending = (cddr items) while pending for declaration = (pop pending) do
       (let* ((parts (proper-items declaration))
              (op (and parts (syntax-value (car parts)))) (args (cdr parts)))
         (cond ((eq op (identifier "import")) (setf imports (append imports (mapcar #'datum args))))
               ((eq op (identifier "export")) (setf exports (append exports args)))
               ((eq op (identifier "begin")) (setf body (append body args)))
+              ((eq op (identifier "cond-expand"))
+               (setf pending (append (selected-forms args) pending)))
               (t (fail declaration "unsupported library declaration")))))
     (import-sets env imports *libraries*)
     (let* ((*globals* (scheme-env-globals env))
@@ -69,10 +98,8 @@
     (format nil "~A~{~A~^/~}.sld" *library-root*
             (mapcar (lambda (part) (if (name-p part) (symbol-name part) part)) name))))
 
-(defun load-library (name)
-  (when (member name *loading-libraries* :test #'equal)
-    (error "circular library import ~A" name))
-  (let ((path (library-path name)) (*loading-libraries* (cons name *loading-libraries*)))
+(defun read-library (name)
+  (let ((path (library-path name)))
     (when path
       (with-open-file (in path :if-does-not-exist nil)
         (when in
@@ -82,7 +109,13 @@
                          (equal name (library-name (second (syntax-value node))))
                          (null (read-form input)))
               (error "~A: expected one matching library declaration" path))
-            (define-library node)))))))
+            node))))))
+
+(defun load-library (name)
+  (when (member name *loading-libraries* :test #'equal)
+    (error "circular library import ~A" name))
+  (let ((node (read-library name)) (*loading-libraries* (cons name *loading-libraries*)))
+    (when node (define-library node))))
 
 (defun library-exports (name catalog)
   (unless (nth-value 1 (gethash name catalog)) (load-library name))

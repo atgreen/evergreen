@@ -167,6 +167,21 @@ libraries inline before importing them. Use `import`, `export` (including
 check that two imports share private state across GC, that exported
 macros see their private helpers and that import cycles fail.
 
+Use `cond-expand` in an expression, a body or a library declaration.
+The first matching clause supplies the forms to compile. Feature
+identifiers come from `(features)`. Combine them with `and`, `or`,
+`not` and `(library (name ...))`. A library check recognizes an existing
+library or reads a local declaration without running its initializer.
+It does not check all dependencies. With no matching clause, EGSCM
+expands an empty sequence. Use a final `else` for a portable fallback.
+
+```scheme
+(import (scheme base) (scheme write))
+(write (cond-expand
+         ((and r7rs (library (scheme base))) 42)
+         (else 0)))
+```
+
 [Environment tests](scheme-environments.py) check `eval` with an
 `interaction-environment` and with an immutable `environment` created
 from library import sets. The latter can select, exclude, prefix or
