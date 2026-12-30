@@ -3,6 +3,11 @@
 (in-package :evergreen.scheme)
 
 (defvar *immutable-environment* nil)
+(defvar *imported-bindings* nil)
+
+(defun check-writable (node name)
+  (when (and *imported-bindings* (gethash name *imported-bindings*))
+    (fail node "cannot modify imported binding ~A" name)))
 
 (defun scope (env)
   (cons (make-hash-table :test 'eq) env))
@@ -67,6 +72,7 @@
           ((eq op (identifier "define-syntax"))
            (let ((items (proper-items node)))
              (unless (= 3 (length items)) (fail node "expected macro name and transformer"))
+             (when top (check-writable node (variable-name (second items))))
              (setf (gethash (variable-name (second items)) (car env))
                    (parse-transformer (third items) env))))
           ((eq op (identifier "define"))
@@ -74,6 +80,7 @@
              (unless (cddr form) (fail node "missing definition"))
              (if top
                  (let ((name (definition-name header)))
+                   (check-writable node name)
                    (setf (gethash name (car env)) name)
                    (unless (gethash name *globals*)
                      (setf (gethash name *globals*) (list +unspecified+))))
@@ -138,6 +145,8 @@
 (defun expand-form (form env)
   (multiple-value-bind (node op) (expand-outer form env)
     (let* ((value (syntax-value node)) (args (and (consp value) (cdr (proper-items node)))))
+      (when (and (eq op (identifier "set!")) args)
+        (check-writable node (resolved (variable-name (car args)) env)))
       (cond
         ((name-p value)
          (let ((name (resolved value env)))

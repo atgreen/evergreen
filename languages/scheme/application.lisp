@@ -265,6 +265,7 @@
                 (when (member (source-operator node)
                               (list (identifier "import") (identifier "define-library")))
                   (setf *interaction* (empty-environment)
+                        *imported-bindings* (scheme-env-imports *interaction*)
                         *globals* (scheme-env-globals *interaction*)
                         *syntax-environment* (scheme-env-syntax *interaction*))))
               (let ((value (top-level node)))
@@ -292,6 +293,7 @@
          (*syntax-environment* (scope *standard-syntax*))
          (file nil) (noinform nil) (*globals* (initial-globals))
          (*interaction* (scheme-env *globals* *syntax-environment*))
+         (*imported-bindings* (scheme-env-imports *interaction*))
          (*libraries* (standard-libraries))
          (*library-root* ""))
     (loop while args for arg = (pop args) do

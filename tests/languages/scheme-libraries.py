@@ -48,4 +48,14 @@ with TemporaryDirectory() as tmp:
         run("(define-library (empty) (export unknown))", error="missing definition")
         run("(define-library (dup) (import (scheme base)) (export + +))",
             error="duplicate exported name")
+        run("(import (scheme base)) (set! + -)", error="cannot modify imported binding")
+        run("(import (scheme base)) (define + -)", error="cannot modify imported binding")
+        run("(import (scheme base)) (define-syntax if (syntax-rules () ((_ x) x)))",
+            error="cannot modify imported binding")
+        run("(import (scheme base)) (import (rename (only (scheme base) -) (- +)))",
+            error="conflicting imports")
+        run("(define-library (bad) (import (scheme base)) (begin (set! + -)))",
+            error="cannot modify imported binding")
+        run("(import (scheme base) (scheme write)) (import (only (scheme base) +))"
+            "(write (let ((+ -)) (set! + *) (+ 6 7)))", "42")
         print(f"{tier}: library search, private helpers, re-exports, GC and errors passed")

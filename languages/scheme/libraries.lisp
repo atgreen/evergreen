@@ -37,6 +37,7 @@
               (t (fail declaration "unsupported library declaration")))))
     (import-sets env imports *libraries*)
     (let* ((*globals* (scheme-env-globals env))
+           (*imported-bindings* (scheme-env-imports env))
            (*syntax-environment* (scheme-env-syntax env))
            (frame (car *syntax-environment*))
            (expanded (expand-body body *syntax-environment* t))

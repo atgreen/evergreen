@@ -123,8 +123,9 @@ procedures out of scope.
 ```
 
 An imported macro can still reference its own private helpers. Conflicting
-names in the same import declaration cause an error before that
-declaration installs any bindings.
+names across import declarations cause an error before the conflicting
+declaration installs any bindings. A program can shadow imports with
+local variables but cannot redefine or assign to the imported names.
 
 Run `target/release/egscm examples/scheme/library.scm` to see
 `(42 42 1)`. The import of `(demo sum)` looks for

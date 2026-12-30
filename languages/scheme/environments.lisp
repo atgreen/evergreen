@@ -2,7 +2,8 @@
 
 (in-package :evergreen.scheme)
 
-(defstruct (scheme-env (:constructor scheme-env (globals syntax))) globals syntax)
+(defstruct (scheme-env (:constructor scheme-env (globals syntax)))
+  globals syntax (imports (make-hash-table :test 'eq)))
 (defvar *interaction*)
 (defvar *libraries*)
 
@@ -101,6 +102,7 @@
 (defun import-bindings (env exports)
   (let ((globals (scheme-env-globals env)) (frame (first (scheme-env-syntax env))))
     (loop for (name . binding) in exports do
+      (setf (gethash name (scheme-env-imports env)) binding)
       (if (consp binding)
           (setf (gethash name globals) binding (gethash name frame) name)
           (setf (gethash name frame) binding))))
@@ -111,7 +113,8 @@
   (let ((seen (make-hash-table :test 'eq)) (exports nil))
     (dolist (spec specs)
       (loop for pair in (resolve-import spec catalog)
-            for prior = (gethash (car pair) seen)
+            for prior = (or (gethash (car pair) seen)
+                            (gethash (car pair) (scheme-env-imports env)))
             do (when (and prior (not (eq prior (cdr pair))))
                  (error "conflicting imports for ~A" (car pair)))
                (setf (gethash (car pair) seen) (cdr pair))
@@ -151,6 +154,7 @@
   ;; on the caller's continuation so exceptions and call/cc cross eval.
   (let* ((*globals* (scheme-env-globals env))
          (*syntax-environment* (scheme-env-syntax env))
+         (*imported-bindings* (scheme-env-imports env))
          (*immutable-environment* (not (eq env *interaction*)))
          (*core-name* 'scheme)
          (node (expand-program-form (eval-source datum))))
