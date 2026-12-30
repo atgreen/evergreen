@@ -465,7 +465,19 @@ rotated run of ones; all-zero and all-one words are not encodable."
        :fp +a64-fp+ :sp +a64-sp+ :args (list +arm64-args-0+ +arm64-args-1+ +arm64-args-2+
                     +arm64-args-3+ +arm64-args-4+ +arm64-args-5+)
        :ld #'a64-ldr :st #'a64-str :load-constant #'a64-load-constant
-       :call-helper #'a64-call-helper :sp-adjust #'a64-sp-adjust :layout #'a64-layout :mov #'a64-mov
+       :call-helper #'a64-call-helper :sp-adjust #'a64-sp-adjust :link 0 :home #'a64-home
+       :store-indexed #'a64-store-indexed :lsl-reg #'a64-lslv :and-not #'a64-bic
+       :low-half (lambda (c rd rs) (a64 c (logior #xd3407c00 (ash rs 5) rd))) ; UBFX #0,#32
+       :double-address (lambda (c rd) (a64 c (logior #x8b090800 rd)))   ; ADD Xd,X0,X9,LSL #2
+       :store-double (lambda (c load-value failure)
+                       ;; X16 holds the element address, as for a load.
+                       (a64 c #x8b090810)                        ; ADD X16,X0,X9,LSL #2
+                       (funcall load-value)                      ; X1 = boxed double
+                       (a64 c #x8b090811)                        ; ADD X17,X0,X9,LSL #2
+                       (risc-check-double c 1 failure)
+                       (a64-ldr c 1 1 (- 8 +heap-tag+))
+                       (a64-str c 1 17 (- 16 +heap-tag+)))
+       :layout #'a64-layout :mov #'a64-mov
        :add #'a64-add :sub #'a64-sub :or #'a64-orr :add-imm #'a64-add-imm
        :and-imm #'a64-and-imm :lsl #'a64-lsl :lsr #'a64-lsr :lsr-reg #'a64-lsrv
        :insert-low (lambda (c rd imm) (a64-movk c rd imm 0))
@@ -534,59 +546,6 @@ rotated run of ones; all-zero and all-one words are not encodable."
 ;;; Arrays and structures. X0 carries the object and result, X9 the
 ;;; tagged index and X1 a second value. Payloads start 16 bytes into
 ;;; the object. Elements load at their natural width.
-
-(defun a64-buffer-call (c helper plan inputs homes transfer &key owner-in-x0)
-  ;; Noncollecting helper(exec, plan, words, count). Live words are in
-  ;; their homes. The words form a temporary slice at SP in source order.
-  (let* ((n (length inputs)) (reserve (* 16 (ceiling n 2))))
-    (a64-sp-adjust c (- reserve))
-    ;; The resolved physical owner and tagged index replace the first two.
-    (when owner-in-x0
-      (a64-str c 0 +a64-sp+ 0)
-      (a64-str c 9 +a64-sp+ +word+))
-    (loop for h in (if owner-in-x0 (cddr inputs) inputs)
-          for offset from (if owner-in-x0 (* 2 +word+) 0) by +word+
-          do (a64-home c t 1 h homes)
-             (a64-str c 1 +a64-sp+ offset))
-    (a64-mov c 2 +a64-sp+)
-    (a64-load-constant c 1 plan)
-    (a64-load-constant c 3 n)
-    (a64-mov c 0 +a64-exec+)
-    (a64-call-helper c helper)
-    (a64-sp-adjust c reserve)
-    (if (or (= helper +exec-symbol-cell+) (= helper +exec-process-env+) (= helper +exec-key+))
-        ;; Symbol cells, file offsets, bytes and integer kernels can
-        ;; return tagged zero.
-        (risc-pending c transfer)
-        (a64-cbz c 0 transfer))))                         ; zero means transfer
-
-(defun a64-box-raw-double (c transfer)
-  ;; X0 holds the raw binary64 payload. Pass its two halves as tagged
-  ;; words to the noncollecting constructor. No interior pointer
-  ;; survives the call.
-  (a64-sp-adjust c -16)
-  (a64 c #xd3407c10)                                     ; UBFX X16,X0,#0,#32 (low half)
-  (a64-lsl c 16 16 1)
-  (a64-str c 16 +a64-sp+ 0)
-  (a64-lsr c 16 0 32)
-  (a64-lsl c 16 16 1)
-  (a64-str c 16 +a64-sp+ +word+)
-  (a64-mov c 2 +a64-sp+)
-  (a64-load-constant c 1 +double-layout+)
-  (a64-movz c 3 2)
-  (a64-mov c 0 +a64-exec+)
-  (a64-call-helper c +exec-instance+)
-  (a64-sp-adjust c 16)
-  (a64-cbz c 0 transfer))
-
-(defun a64-check-double (c reg failure)
-  ;; REG holds a boxed double-float, or branch to FAILURE. X16 is scratch.
-  (a64-and-imm c 16 reg 15)
-  (a64-cmp-imm c 16 +heap-tag+)
-  (a64-branch c :ne failure)
-  (a64-layout c reg +heap-tag+ 16)
-  (a64-cmp-w-imm c 16 +double-layout+)
-  (a64-branch c :ne failure))
 
 (defun a64-sum-octet-blocks (c count result)
   ;; Advance X0 by 1..32 full vectors. Each halfword accumulates at
@@ -693,7 +652,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
         (when out (base 5 out))
         (when scale
           (funcall load 7 scale)
-          (a64-check-double c 7 slow)
+          (risc-check-double c 7 slow)
           (a64-ldr c 7 7 (- 8 +heap-tag+))
           (a64 c #x9e6700e3))                           ; FMOV D3,X7
         ;; FPCR masks traps on Lisp entry. Check FPSR before committing
@@ -744,164 +703,6 @@ rotated run of ones; all-zero and all-one words are not encodable."
           (a64-lsl c 7 7 1)
           (funcall store low 6)
           (funcall store high 7))))))
-
-(defun a64-vector-access (c op load-index failure
-                          &key strings store-word store-character load-byte logical svref-slot
-                            transfer)
-  ;; Both vector layouts have a tagged length. No interior address
-  ;; survives a poll. Only tagged writes need the remembered-set helper.
-  (let ((words (gensym)) (done (gensym)) (index-failure failure))
-    (when svref-slot
-      ;; SVREF reports the owner and the index it was given.
-      (assert (eq op :svref))
-      (let ((labels (or (assoc svref-slot (body-code-svref-failures c))
-                        (let ((entry (list svref-slot (gensym) (gensym))))
-                          (push entry (body-code-svref-failures c))
-                          entry))))
-        (setf failure (second labels) index-failure (third labels))))
-    (labels ((if-layout (layout label)
-               ;; X9 holds the resolved index; test the layout in W6.
-               (a64-layout c 0 +heap-tag+ 6)
-               (a64-cmp-w-imm c 6 layout)
-               (a64-branch c :eq label))
-             (index () (risc-check-array-index c (lambda ()) index-failure)))
-      (case op
-        (:array-size (risc-unwrap-vector c done logical) (risc-check-tag c +heap-tag+ failure))
-        ((:svref :svstore) (risc-check-tag c +heap-tag+ failure) (funcall load-index))
-        (otherwise (risc-resolve-array-index c load-index failure)))
-      (when (eq op :char-store) (risc-check-string-layout c failure))
-      (if-layout +simple-vector-layout+ words)
-      (case op
-        (:array-size
-         (if-layout +bit-vector-layout+ words)
-         (if-layout +octet-vector-layout+ words)
-         (if-layout +u16-vector-layout+ words)
-         (if-layout +i16-vector-layout+ words)
-         (if-layout +packed-vector-layout+ words)
-         (if-layout +double-vector-layout+ words)
-         (risc-check-simple-string c failure))
-        ((:svref :svstore) (a64-branch c :al failure))
-        (otherwise
-         (let ((octets (gensym)) (u16s (gensym)) (i16s (gensym)) (packed (gensym)) (bits (gensym)) (doubles (gensym)))
-           (if-layout +double-vector-layout+ doubles)
-           (if-layout +bit-vector-layout+ bits)
-           (if-layout +octet-vector-layout+ octets)
-           (if-layout +u16-vector-layout+ u16s)
-           (if-layout +i16-vector-layout+ i16s)
-           (when (member op '(:aref :store))
-             (if-layout +packed-vector-layout+ packed))
-           (cond (strings (risc-string-ref c load-index failure t) (a64-branch c :al done))
-                 (store-character
-                  (risc-check-string-layout c failure)
-                  (index)
-                  (funcall store-character)
-                  (a64-branch c :al done))
-                 (t (a64-branch c :al failure)))
-           (mark-label c packed)
-           (index)
-           (cond
-             ((or load-byte transfer)
-                (if load-byte
-                    (progn (funcall load-byte) (a64-mov c 3 1))
-                    (a64-movz c 3 +reserved-tag+))
-                (a64-mov c 2 9)
-                (a64-mov c 1 0)
-                (a64-mov c 0 +a64-exec+)
-                (a64-call-helper c +exec-packed+)
-                (if load-byte (a64-cbz c 0 failure) (risc-pending c transfer))
-                (a64-branch c :al done))
-             (t (a64-branch c :al failure)))
-           (mark-label c bits)
-           (index)
-           (if load-byte
-               (let ((clear (gensym)) (write (gensym)))
-                 ;; Store only tagged 0 or 1. X1-X3 are free: stores
-                 ;; happen only in templates, with values in homes.
-                 (funcall load-byte)                      ; X1 = tagged value
-                 (a64-cmp-imm c 1 2)
-                 (a64-branch c :eq write)
-                 (a64-cbnz c 1 failure)
-                 (mark-label c write)
-                 (risc-bit-address c)
-                 (a64-add-imm c 16 0 (- 16 +heap-tag+))
-                 (a64-load-indexed c 0 3 16 9)
-                 (a64-movz c 2 1)
-                 (a64-lslv c 2 2 6)
-                 (a64-cbz c 1 clear)
-                 (a64-orr c 3 3 2)
-                 (a64-store-indexed c 0 3 16 9)
-                 (a64-branch c :al done)
-                 (mark-label c clear)
-                 (a64-bic c 3 3 2)
-                 (a64-store-indexed c 0 3 16 9))
-               (progn
-                 (risc-array-payload c +bit-vector-layout+)
-                 (risc-array-tag c +bit-vector-layout+)))
-           (a64-branch c :al done)
-           (dolist (layout (list +u16-vector-layout+ +i16-vector-layout+))
-             (let ((signed (= layout +i16-vector-layout+)))
-               (mark-label c (if signed i16s u16s))
-               (index)
-               (if load-byte
-                   (progn
-                     (funcall load-byte)                      ; X1 = tagged value
-                     ;; Bias only for the unsigned range check.
-                     (when signed
-                       (a64-add-imm c 1 1 65536))
-                     (a64-tst-imm c 1 1)
-                     (a64-branch c :ne failure)
-                     (a64-cmp-imm c 1 131070)
-                     (a64-branch c :hi failure)
-                     (when signed (a64-add-imm c 1 1 -65536))
-                     (a64-lsr c 1 1 1)
-                     (a64-add-imm c 16 0 (- 16 +heap-tag+))
-                     (a64-store-indexed c 1 1 16 9))
-                   (progn
-                     (risc-array-payload c layout)
-                     (risc-array-tag c layout)))
-               (a64-branch c :al done)))
-           (mark-label c octets)
-           (index)
-           (if load-byte
-               (progn
-                 (a64-lsr c 9 9 1)
-                 (funcall load-byte)                      ; X1 = tagged value
-                 (a64-tst-imm c 1 1)
-                 (a64-branch c :ne failure)
-                 (a64-cmp-imm c 1 510)
-                 (a64-branch c :hi failure)
-                 (a64-lsr c 1 1 1)
-                 (a64-add-imm c 16 0 (- 16 +heap-tag+))
-                 (a64-store-indexed c 0 1 16 9))
-               (progn
-                 (risc-array-payload c +octet-vector-layout+)
-                 (risc-array-tag c +octet-vector-layout+)))
-           (a64-branch c :al done)
-           ;; Packed binary64 elements, eight bytes each. X9 is the
-           ;; tagged index 2I, so the byte offset is X9*4.
-           (mark-label c doubles)
-           (index)
-           (a64 c (logior #x8b090810))                   ; ADD X16,X0,X9,LSL #2
-           (if load-byte
-               (progn
-                 (funcall load-byte)                      ; X1 = boxed double
-                 (a64 c (logior #x8b090811))              ; ADD X17,X0,X9,LSL #2
-                 (a64-check-double c 1 failure)
-                 (a64-ldr c 1 1 (- 8 +heap-tag+))
-                 (a64-str c 1 17 (- 16 +heap-tag+)))
-               (progn
-                 (a64-ldr c 0 16 (- 16 +heap-tag+))
-                 (if transfer (a64-box-raw-double c transfer) (a64-branch c :al failure))))
-           (a64-branch c :al done))))
-      (mark-label c words)
-      (if (eq op :array-size)
-          (a64-ldr c 0 0 (- 8 +heap-tag+))
-          (progn
-            (index)
-            (if store-word
-                (funcall store-word)
-                (risc-array-payload c +simple-vector-layout+))))
-      (mark-label c done))))
 
 (defun a64-alist-probe (c mode)
   ;; X1 walks the spine, X2 is the key. Return a matching pair in X0
@@ -957,21 +758,21 @@ rotated run of ones; all-zero and all-one words are not encodable."
          (a64-call-helper c +exec-string-copy+)))
       (:length
        (load-input 0 (first inputs))
-       (a64-vector-access c :array-size nil (reported +runtime-sequence-error+) :logical t))
+       (risc-vector-access c :array-size nil (reported +runtime-sequence-error+) :logical t))
       (:require
        (load-input 0 (first inputs))
        (a64-compare-nil c 0)
        (a64-branch c :eq failure))
-      (:elements (a64-buffer-call c +exec-vector+ 0 inputs homes transfer))
-      (:packed (a64-buffer-call c +exec-vector+ 9 inputs homes transfer))
-      (:packed-kind (a64-buffer-call c +exec-vector+ 10 inputs homes transfer))
+      (:elements (risc-buffer-call c +exec-vector+ 0 inputs homes transfer))
+      (:packed (risc-buffer-call c +exec-vector+ 9 inputs homes transfer))
+      (:packed-kind (risc-buffer-call c +exec-vector+ 10 inputs homes transfer))
       ((:fill :octets :u16s :i16s :bits :string :base-string :doubles)
        (assert (= 2 (length inputs)))
        (load-input 0 (first inputs))
        (risc-fixnum-guard c 0 (- #xffffffff 2) (reported +runtime-size-error+))
        (when (eq mode :doubles)
          (load-input 1 (second inputs))
-         (a64-check-double c 1 failure))
+         (risc-check-double c 1 failure))
        (when (member mode '(:octets :u16s :i16s :bits :base-string))
          (load-input 0 (second inputs))
          (risc-fixnum-guard c (if (eq mode :i16s) -32768 0)
@@ -979,7 +780,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
        (when (eq mode :string)
          (load-input 0 (second inputs))
          (risc-check-tag c +character-tag+ failure))
-       (a64-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4) (:doubles 5) (:u16s 6) (:base-string 7) (:i16s 8))
+       (risc-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4) (:doubles 5) (:u16s 6) (:base-string 7) (:i16s 8))
                         inputs homes transfer))
       ((:store :svstore :char-store :schar-store)
        (destructuring-bind (owner index value) inputs
@@ -987,7 +788,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
          (when (eq mode :schar-store)
            (risc-check-simple-string c failure)
            (setf mode :char-store))
-         (a64-vector-access
+         (risc-vector-access
           c mode (lambda () (load-input 9 index)) failure
           :store-character
           (lambda ()
@@ -1007,11 +808,11 @@ rotated run of ones; all-zero and all-one words are not encodable."
               (a64-cmp-w-imm c 6 #xff)
               (a64-branch c :hi failure)
               (mark-label c wide))
-            (a64-buffer-call c +exec-store-slot+ 1 inputs homes transfer :owner-in-x0 t))
+            (risc-buffer-call c +exec-store-slot+ 1 inputs homes transfer :owner-in-obj t))
           :load-byte (lambda () (load-input 1 value))
           :store-word (lambda ()
-                        (a64-buffer-call c +exec-store-slot+ 0 inputs homes transfer
-                                         :owner-in-x0 t)))
+                        (risc-buffer-call c +exec-store-slot+ 0 inputs homes transfer
+                                         :owner-in-obj t)))
          (load-input 0 value))))))
 
 (defun a64-buffer-character (c descriptor miss)
@@ -1097,7 +898,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
                      (load-argument home)
                      (case bounds
                        (:octet-vector (risc-check-octet-vector c bad))
-                       (:boxed-double (a64-check-double c 0 bad))
+                       (:boxed-double (risc-check-double c 0 bad))
                        (otherwise (risc-fixnum-guard c (first bounds) (second bounds) bad))))))
                (dispatch (miss)
                  (load-argument (first inputs))
@@ -1144,7 +945,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
                               (check-field (second inputs) payload
                                            (first (find payload variants :key #'second :test #'equal))
                                            operand)
-                              (a64-buffer-call c +exec-store-slot+ operand inputs homes transfer)
+                              (risc-buffer-call c +exec-store-slot+ operand inputs homes transfer)
                               (load-argument (second inputs))))))
                      (a64-branch c :al done)))))
         (case kind
@@ -1152,7 +953,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
            (assert (= (length inputs) (length variants)))
            (loop for home in inputs for bounds in variants for index from 0
                  do (check-field home bounds operand index))
-           (a64-buffer-call c +exec-instance+ operand inputs homes transfer)
+           (risc-buffer-call c +exec-instance+ operand inputs homes transfer)
            (when errors (a64-branch c :al done)))
           (:test
            (let ((miss (gensym)))
@@ -2308,7 +2109,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (when (or (eq t *profile-t1*)
                        (and (consp *profile-t1*) (member id *profile-t1*)))
                (a64-profile c +profile-layout+ id))
-             (a64-vector-access c :aref (lambda () (load-home 9 index))
+             (risc-vector-access c :aref (lambda () (load-home 9 index))
                                 (indexed-miss c bad-list slot array index) :strings t
                                 :transfer transfer)
              (store-home dst 0)))
@@ -2322,7 +2123,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
           ((:array-size :svref)
            (destructuring-bind (dst owner &optional index slot) operands
              (load-home 0 owner)
-             (a64-vector-access c op (lambda () (load-home 9 index)) bad-list
+             (risc-vector-access c op (lambda () (load-home 9 index)) bad-list
                                 :svref-slot (and (eq op :svref) slot))
              (store-home dst 0)))
           ((:store :svstore :char-store :schar-store)
@@ -2349,7 +2150,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (store-home dst 0)))
           ((:format :key-call :process-env :install-code :symbol-cell)
            (destructuring-bind (dst plan &rest inputs) operands
-             (a64-buffer-call c (ecase op (:format +exec-format+) (:key-call +exec-key+)
+             (risc-buffer-call c (ecase op (:format +exec-format+) (:key-call +exec-key+)
                                   (:process-env +exec-process-env+)
                                   (:install-code +exec-install-code+)
                                   (:symbol-cell +exec-symbol-cell+))
@@ -2376,7 +2177,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (store-home dst 0)))
           ((:words-double :make-complex)
            (destructuring-bind (dst a b) operands
-             (a64-buffer-call c +exec-instance+
+             (risc-buffer-call c +exec-instance+
                               (if (eq op :words-double) +double-layout+ +complex-layout+)
                               (list a b) homes transfer)
              (store-home dst 0)))
@@ -2406,10 +2207,10 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (load-home 0 value)
              (risc-code-char c (unary-failure-label c 0 failure bad-list))
              (store-home dst 0)))
-          (:cell-store (a64-buffer-call c +exec-store-slot+ 0 operands homes transfer))
+          (:cell-store (risc-buffer-call c +exec-store-slot+ 0 operands homes transfer))
           (:closure
            (destructuring-bind (dst body env) operands
-             (a64-buffer-call c +exec-instance+ +callable-layout+ (list body env) homes transfer)
+             (risc-buffer-call c +exec-instance+ +callable-layout+ (list body env) homes transfer)
              (store-home dst 0)))
           (:pop-value
            (destructuring-bind (item present) operands

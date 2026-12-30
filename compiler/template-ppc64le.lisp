@@ -488,9 +488,26 @@
        :fp +ppc-fp+ :sp +ppc-sp+ :args (list +ppc64le-args-0+ +ppc64le-args-1+ +ppc64le-args-2+
                     +ppc64le-args-3+ +ppc64le-args-4+ +ppc64le-args-5+)
        :ld #'ppc-ld :st #'ppc-std :load-constant #'ppc-load-constant
-       :call-helper #'ppc-call-helper :sp-adjust #'ppc-sp-adjust :layout #'ppc-layout :mov #'ppc-mr
+       :call-helper #'ppc-call-helper :sp-adjust #'ppc-sp-adjust :link +ppc-frame-link+
+       :home #'ppc-home :store-indexed #'ppc-store-indexed :lsl-reg #'ppc-sld :and-not #'ppc-andc
+       :low-half (lambda (c rd rs) (ppc c (ppc-md-form rs rd 0 32 0))) ; CLRLDI RD,RS,32
+       :double-address (lambda (c rd) (ppc-sldi c rd 12 2) (ppc-add c rd 3 rd))
+       :store-double (lambda (c load-value failure)
+                       (funcall load-value)                      ; r4 = boxed double
+                       (ppc-sldi c 15 12 2)
+                       (ppc-add c 15 3 15)
+                       (ppc-addi c 15 15 (- 16 +heap-tag+))
+                       (risc-check-double c 4 failure)
+                       (ppc-ld c 4 4 (- 8 +heap-tag+))
+                       (ppc c (ppc-d-form 62 4 15 0)))           ; STD r4,0(r15)
+       :layout #'ppc-layout :mov #'ppc-mr
        :add #'ppc-add :sub (lambda (c rd ra rb) (ppc-subf c rd rb ra)) :or #'ppc-or
-       :add-imm #'ppc-addi :and-imm #'ppc-andi. :lsl #'ppc-sldi :lsr #'ppc-srdi :lsr-reg #'ppc-srd
+       :add-imm (lambda (c rd ra imm)
+                  (if (typep imm '(signed-byte 16))
+                      (ppc-addi c rd ra imm)
+                      (progn (assert (zerop (ldb (byte 16 0) imm)))
+                             (ppc c (ppc-d-form 15 rd ra (ldb (byte 16 16) imm)))))) ; ADDIS
+       :and-imm #'ppc-andi. :lsl #'ppc-sldi :lsr #'ppc-srdi :lsr-reg #'ppc-srd
        :insert-low (lambda (c rd imm) (ppc-ori c rd rd imm))
        :cmp #'ppc-cmpld :cmp-signed #'ppc-cmpd :cmp-imm #'ppc-cmp-imm :cmpl-imm #'ppc-cmpl-imm
        :cmp-w-imm #'ppc-cmpl-w-imm :test-bits #'ppc-test-bits
@@ -506,212 +523,6 @@
 ;;; tagged index and r4 a second value. Payloads start 16 bytes into
 ;;; the object. Elements load at their natural width.
 
-(defun ppc-buffer-call (c helper plan inputs homes transfer &key owner-in-r3)
-  ;; Noncollecting helper(exec, plan, words, count). Live words are in
-  ;; their homes. The words form a temporary slice above a fresh link
-  ;; area, in source order.
-  (let* ((n (length inputs)) (reserve (+ +ppc-frame-link+ (* 16 (ceiling n 2)))))
-    (ppc-sp-adjust c (- reserve))
-    ;; The resolved physical owner and tagged index replace the first two.
-    (when owner-in-r3
-      (ppc-std c 3 +ppc-sp+ +ppc-frame-link+)
-      (ppc-std c 12 +ppc-sp+ (+ +ppc-frame-link+ +word+)))
-    (loop for h in (if owner-in-r3 (cddr inputs) inputs)
-          for offset from (+ +ppc-frame-link+ (if owner-in-r3 (* 2 +word+) 0)) by +word+
-          do (ppc-home c t 4 h homes)
-             (ppc-std c 4 +ppc-sp+ offset))
-    (ppc-addi c 5 +ppc-sp+ +ppc-frame-link+)
-    (ppc-load-constant c 4 plan)
-    (ppc-load-constant c 6 n)
-    (ppc-mr c 3 +ppc-exec+)
-    (ppc-call-helper c helper)
-    (ppc-sp-adjust c reserve)
-    (if (or (= helper +exec-symbol-cell+) (= helper +exec-process-env+) (= helper +exec-key+))
-        ;; Symbol cells, file offsets, bytes and integer kernels can
-        ;; return tagged zero.
-        (risc-pending c transfer)
-        (ppc-cbz c 3 transfer))))                         ; zero means transfer
-
-(defun ppc-check-double (c reg failure)
-  ;; REG holds a boxed double-float, or branch to FAILURE. r14 is scratch.
-  (ppc-andi. c 14 reg 15)
-  (ppc-cmp-imm c 14 +heap-tag+)
-  (ppc-branch c :ne failure)
-  (ppc-layout c reg +heap-tag+ 14)
-  (ppc-cmpl-w-imm c 14 +double-layout+)
-  (ppc-branch c :ne failure))
-
-(defun ppc-box-raw-double (c transfer)
-  ;; r3 holds the raw binary64 payload. Pass its two halves as tagged
-  ;; words to the noncollecting constructor, above a fresh link area.
-  (let ((reserve (+ +ppc-frame-link+ 16)))
-    (ppc-sp-adjust c (- reserve))
-    (ppc c (ppc-md-form 3 14 0 32 0))                     ; CLRLDI r14,r3,32 (low half)
-    (ppc-sldi c 14 14 1)
-    (ppc-std c 14 +ppc-sp+ +ppc-frame-link+)
-    (ppc-srdi c 14 3 32)
-    (ppc-sldi c 14 14 1)
-    (ppc-std c 14 +ppc-sp+ (+ +ppc-frame-link+ +word+))
-    (ppc-addi c 5 +ppc-sp+ +ppc-frame-link+)
-    (ppc-load-constant c 4 +double-layout+)
-    (ppc-li c 6 2)
-    (ppc-mr c 3 +ppc-exec+)
-    (ppc-call-helper c +exec-instance+)
-    (ppc-sp-adjust c reserve)
-    (ppc-cbz c 3 transfer)))
-
-(defun ppc-vector-access (c op load-index failure
-                          &key strings store-word store-character load-byte logical transfer)
-  ;; Both vector layouts have a tagged length. No interior address
-  ;; survives a poll. Only tagged writes need the remembered-set helper.
-  (let ((words (gensym)) (done (gensym)))
-    (labels ((if-layout (layout label)
-               ;; r12 holds the resolved index; test the layout in r9.
-               (ppc-layout c 3 +heap-tag+ 9)
-               (ppc-cmpl-w-imm c 9 layout)
-               (ppc-branch c :eq label))
-             (index () (risc-check-array-index c (lambda ()) failure)))
-      (case op
-        (:array-size (risc-unwrap-vector c done logical) (risc-check-tag c +heap-tag+ failure))
-        ((:svref :svstore) (risc-check-tag c +heap-tag+ failure) (funcall load-index))
-        (otherwise (risc-resolve-array-index c load-index failure)))
-      (when (eq op :char-store) (risc-check-string-layout c failure))
-      (if-layout +simple-vector-layout+ words)
-      (case op
-        (:array-size
-         (if-layout +bit-vector-layout+ words)
-         (if-layout +octet-vector-layout+ words)
-         (if-layout +u16-vector-layout+ words)
-         (if-layout +i16-vector-layout+ words)
-         (if-layout +packed-vector-layout+ words)
-         (if-layout +double-vector-layout+ words)
-         (risc-check-simple-string c failure))
-        ((:svref :svstore) (ppc-branch c :al failure))
-        (otherwise
-         (let ((octets (gensym)) (u16s (gensym)) (i16s (gensym)) (packed (gensym)) (bits (gensym)) (doubles (gensym)))
-           (if-layout +double-vector-layout+ doubles)
-           (if-layout +bit-vector-layout+ bits)
-           (if-layout +octet-vector-layout+ octets)
-           (if-layout +u16-vector-layout+ u16s)
-           (if-layout +i16-vector-layout+ i16s)
-           (when (member op '(:aref :store))
-             (if-layout +packed-vector-layout+ packed))
-           (cond (strings (risc-string-ref c load-index failure t) (ppc-branch c :al done))
-                 (store-character
-                  (risc-check-string-layout c failure)
-                  (index)
-                  (funcall store-character)
-                  (ppc-branch c :al done))
-                 (t (ppc-branch c :al failure)))
-           (mark-label c packed)
-           (index)
-           (cond
-             ((or load-byte transfer)
-                (if load-byte
-                    (progn (funcall load-byte) (ppc-mr c 6 4))
-                    (ppc-li c 6 +reserved-tag+))
-                (ppc-mr c 5 12)
-                (ppc-mr c 4 3)
-                (ppc-mr c 3 +ppc-exec+)
-                (ppc-call-helper c +exec-packed+)
-                (if load-byte (ppc-cbz c 3 failure) (risc-pending c transfer))
-                (ppc-branch c :al done))
-             (t (ppc-branch c :al failure)))
-           (mark-label c bits)
-           (index)
-           (if load-byte
-               (let ((clear (gensym)) (write (gensym)))
-                 ;; Store only tagged 0 or 1. r4-r6 are free: stores
-                 ;; happen only in templates, with values in homes.
-                 (funcall load-byte)                      ; r4 = tagged value
-                 (ppc-cmp-imm c 4 2)
-                 (ppc-branch c :eq write)
-                 (ppc-cbnz c 4 failure)
-                 (mark-label c write)
-                 (risc-bit-address c)
-                 (ppc-addi c 14 3 (- 16 +heap-tag+))
-                 (ppc-load-indexed c 0 6 14 12)
-                 (ppc-li c 5 1)
-                 (ppc-sld c 5 5 9)
-                 (ppc-cbz c 4 clear)
-                 (ppc-or c 6 6 5)
-                 (ppc-store-indexed c 0 6 14 12)
-                 (ppc-branch c :al done)
-                 (mark-label c clear)
-                 (ppc-andc c 6 6 5)
-                 (ppc-store-indexed c 0 6 14 12))
-               (progn
-                 (risc-array-payload c +bit-vector-layout+)
-                 (risc-array-tag c +bit-vector-layout+)))
-           (ppc-branch c :al done)
-           (dolist (layout (list +u16-vector-layout+ +i16-vector-layout+))
-             (let ((signed (= layout +i16-vector-layout+)))
-               (mark-label c (if signed i16s u16s))
-               (index)
-               (if load-byte
-                   (progn
-                     (funcall load-byte)                      ; r4 = tagged value
-                     ;; Bias only for the unsigned range check.
-                     (when signed
-                       (ppc c (ppc-d-form 15 4 4 1))) ; ADDIS r4,r4,1
-                     (ppc-test-bits c 4 1)
-                     (ppc-branch c :ne failure)
-                     (ppc-cmpl-imm c 4 131070)
-                     (ppc-branch c :hi failure)
-                     (when signed (ppc c (ppc-d-form 15 4 4 #xffff)))
-                     (ppc-srdi c 4 4 1)
-                     (ppc-addi c 14 3 (- 16 +heap-tag+))
-                     (ppc-store-indexed c 1 4 14 12))
-                   (progn
-                     (risc-array-payload c layout)
-                     (risc-array-tag c layout)))
-               (ppc-branch c :al done)))
-           (mark-label c octets)
-           (index)
-           (if load-byte
-               (progn
-                 (ppc-srdi c 12 12 1)
-                 (funcall load-byte)                      ; r4 = tagged value
-                 (ppc-test-bits c 4 1)
-                 (ppc-branch c :ne failure)
-                 (ppc-cmpl-imm c 4 510)
-                 (ppc-branch c :hi failure)
-                 (ppc-srdi c 4 4 1)
-                 (ppc-addi c 14 3 (- 16 +heap-tag+))
-                 (ppc-store-indexed c 0 4 14 12))
-               (progn
-                 (risc-array-payload c +octet-vector-layout+)
-                 (risc-array-tag c +octet-vector-layout+)))
-           (ppc-branch c :al done)
-           ;; Packed binary64 elements, eight bytes each. r12 is the
-           ;; tagged index 2I, so the byte offset is r12*4.
-           (mark-label c doubles)
-           (index)
-           (if load-byte
-               (progn
-                 (funcall load-byte)                      ; r4 = boxed double
-                 (ppc-sldi c 15 12 2)
-                 (ppc-add c 15 3 15)
-                 (ppc-addi c 15 15 (- 16 +heap-tag+))
-                 (ppc-check-double c 4 failure)
-                 (ppc-ld c 4 4 (- 8 +heap-tag+))
-                 (ppc c (ppc-d-form 62 4 15 0)))          ; STD r4,0(r15)
-               (progn
-                 (ppc-sldi c 14 12 2)
-                 (ppc-add c 14 3 14)
-                 (ppc-ld c 3 14 (- 16 +heap-tag+))
-                 (if transfer (ppc-box-raw-double c transfer) (ppc-branch c :al failure))))
-           (ppc-branch c :al done))))
-      (mark-label c words)
-      (if (eq op :array-size)
-          (ppc-ld c 3 3 (- 8 +heap-tag+))
-          (progn
-            (index)
-            (if store-word
-                (funcall store-word)
-                (risc-array-payload c +simple-vector-layout+))))
-      (mark-label c done))))
-
 (defun ppc-vector-call (c mode inputs homes failure transfer)
   ;; A dense T1 frame reports a bad sequence or size with the object in
   ;; r3 through the runtime-error stubs, as template.lisp does.
@@ -720,21 +531,21 @@
     (ecase mode
       (:length
        (load-input 3 (first inputs))
-       (ppc-vector-access c :array-size nil (reported +runtime-sequence-error+) :logical t))
+       (risc-vector-access c :array-size nil (reported +runtime-sequence-error+) :logical t))
       (:require
        (load-input 3 (first inputs))
        (ppc-compare-nil c 3)
        (ppc-branch c :eq failure))
-      (:elements (ppc-buffer-call c +exec-vector+ 0 inputs homes transfer))
-      (:packed (ppc-buffer-call c +exec-vector+ 9 inputs homes transfer))
-      (:packed-kind (ppc-buffer-call c +exec-vector+ 10 inputs homes transfer))
+      (:elements (risc-buffer-call c +exec-vector+ 0 inputs homes transfer))
+      (:packed (risc-buffer-call c +exec-vector+ 9 inputs homes transfer))
+      (:packed-kind (risc-buffer-call c +exec-vector+ 10 inputs homes transfer))
       ((:fill :octets :u16s :i16s :bits :string :base-string :doubles)
        (assert (= 2 (length inputs)))
        (load-input 3 (first inputs))
        (risc-fixnum-guard c 0 (- #xffffffff 2) (reported +runtime-size-error+))
        (when (eq mode :doubles)
          (load-input 4 (second inputs))
-         (ppc-check-double c 4 failure))
+         (risc-check-double c 4 failure))
        (when (member mode '(:octets :u16s :i16s :bits :base-string))
          (load-input 3 (second inputs))
          (risc-fixnum-guard c (if (eq mode :i16s) -32768 0)
@@ -742,7 +553,7 @@
        (when (eq mode :string)
          (load-input 3 (second inputs))
          (risc-check-tag c +character-tag+ failure))
-       (ppc-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4) (:doubles 5) (:u16s 6) (:base-string 7) (:i16s 8))
+       (risc-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4) (:doubles 5) (:u16s 6) (:base-string 7) (:i16s 8))
                         inputs homes transfer))
       ((:store :svstore :char-store :schar-store)
        (destructuring-bind (owner index value) inputs
@@ -750,7 +561,7 @@
          (when (eq mode :schar-store)
            (risc-check-simple-string c failure)
            (setf mode :char-store))
-         (ppc-vector-access
+         (risc-vector-access
           c mode (lambda () (load-input 12 index)) failure
           :store-character
           (lambda ()
@@ -759,11 +570,11 @@
             (ppc-andi. c 9 4 15)
             (ppc-cmp-imm c 9 +character-tag+)
             (ppc-branch c :ne failure)
-            (ppc-buffer-call c +exec-store-slot+ 1 inputs homes transfer :owner-in-r3 t))
+            (risc-buffer-call c +exec-store-slot+ 1 inputs homes transfer :owner-in-obj t))
           :load-byte (lambda () (load-input 4 value))
           :store-word (lambda ()
-                        (ppc-buffer-call c +exec-store-slot+ 0 inputs homes transfer
-                                         :owner-in-r3 t)))
+                        (risc-buffer-call c +exec-store-slot+ 0 inputs homes transfer
+                                         :owner-in-obj t)))
          (load-input 3 value))))))
 
 (defun ppc-copy-words (c count)
@@ -787,7 +598,7 @@
                    (load-argument home)
                    (case bounds
                      (:octet-vector (risc-check-octet-vector c failure))
-                     (:boxed-double (ppc-check-double c 3 failure))
+                     (:boxed-double (risc-check-double c 3 failure))
                      (otherwise (risc-fixnum-guard c (first bounds) (second bounds) failure)))))
                (dispatch ()
                  (load-argument (first inputs))
@@ -827,14 +638,14 @@
                             (ppc-branch c :al failure)
                             (progn
                               (check-field (second inputs) payload)
-                              (ppc-buffer-call c +exec-store-slot+ operand inputs homes transfer)
+                              (risc-buffer-call c +exec-store-slot+ operand inputs homes transfer)
                               (load-argument (second inputs))))))
                      (ppc-branch c :al done)))))
         (if (eq kind :allocate)
             (progn
               (assert (= (length inputs) (length variants)))
               (mapc #'check-field inputs variants)
-              (ppc-buffer-call c +exec-instance+ operand inputs homes transfer))
+              (risc-buffer-call c +exec-instance+ operand inputs homes transfer))
             (dispatch))
         (when (eq kind :test)
           (mark-label c miss)
@@ -1682,7 +1493,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
            (destructuring-bind (dst array index &optional failure) operands
              (load-home 3 array)
              (when (eq t *profile-t1*) (ppc-profile c +profile-layout+ id))
-             (ppc-vector-access c :aref (lambda () (load-home 12 index))
+             (risc-vector-access c :aref (lambda () (load-home 12 index))
                                  (indexed-miss c bad-list failure array index)
                                  :strings t :transfer transfer)
              (store-home dst 3)))
@@ -1697,7 +1508,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
           ((:array-size :svref)
            (destructuring-bind (dst owner &optional index failure) operands
              (load-home 3 owner)
-             (ppc-vector-access c op (lambda () (load-home 12 index))
+             (risc-vector-access c op (lambda () (load-home 12 index))
                                 (if (eq op :svref) (indexed-miss c bad-list failure owner index) bad-list))
              (store-home dst 3)))
           ((:store :svstore :char-store :schar-store)
@@ -1719,7 +1530,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (store-home dst 3)))
           ((:format :key-call :process-env :install-code :symbol-cell)
            (destructuring-bind (dst plan &rest inputs) operands
-             (ppc-buffer-call c (ecase op (:format +exec-format+) (:key-call +exec-key+)
+             (risc-buffer-call c (ecase op (:format +exec-format+) (:key-call +exec-key+)
                                   (:process-env +exec-process-env+)
                                   (:install-code +exec-install-code+)
                                   (:symbol-cell +exec-symbol-cell+))
@@ -1745,7 +1556,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (store-home dst 3))))
           ((:words-double :make-complex)
            (destructuring-bind (dst a b) operands
-             (ppc-buffer-call c +exec-instance+
+             (risc-buffer-call c +exec-instance+
                               (if (eq op :words-double) +double-layout+ +complex-layout+)
                               (list a b) homes transfer)
              (store-home dst 3)))
@@ -1775,10 +1586,10 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (load-home 3 value)
              (risc-code-char c (unary-failure-label c 3 failure bad-list))
              (store-home dst 3)))
-          (:cell-store (ppc-buffer-call c +exec-store-slot+ 0 operands homes transfer))
+          (:cell-store (risc-buffer-call c +exec-store-slot+ 0 operands homes transfer))
           (:closure
            (destructuring-bind (dst body env) operands
-             (ppc-buffer-call c +exec-instance+ +callable-layout+ (list body env) homes transfer)
+             (risc-buffer-call c +exec-instance+ +callable-layout+ (list body env) homes transfer)
              (store-home dst 3)))
           (:pop-value
            (destructuring-bind (item present) operands

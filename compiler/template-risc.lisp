@@ -24,6 +24,8 @@
 ;;;   FP, SP
 ;;;   ARGS  the C argument registers, first to last (X0-X5, r3-r8);
 ;;;         OBJ and ARG are the first two
+;;;   LINK  bytes a callee may write above SP, where a helper's slice
+;;;         of words starts (0, 32)
 ;;;
 ;;; Primitive emitters. Each takes the code buffer first. Conditions
 ;;; are the A64 names: :EQ :NE :LO :LS :HI :HS for unsigned compares,
@@ -52,9 +54,19 @@
 ;;;   LOAD-CONSTANT (rd value)
 ;;;   CALL-HELPER (offset)       call the execution's helper at OFFSET
 ;;;   SP-ADJUST (bytes)          move SP by a multiple of 16
+;;;   HOME (load reg home homes) load or store a frame home
+;;;   STORE-INDEXED (size rs base index)  SIZE is 3, 1 or 0
+;;;   LSL-REG (rd rs rb)         shift left by a register
+;;;   AND-NOT (rd ra rb)         RD = RA & ~RB
+;;;   LOW-HALF (rd rs)           RD = the low 32 bits of RS
+;;;   DOUBLE-ADDRESS (rd)        RD = OBJ + 4*IDX, a double-vector element
+;;;                              less its payload offset
+;;;   STORE-DOUBLE (load-value failure)   store the boxed double that
+;;;                              LOAD-VALUE leaves in ARG at that element
 (defstruct risc-port
-  obj idx arg aux tmp exec callable fp sp args
-  ld st load-constant call-helper sp-adjust layout mov add sub or add-imm and-imm lsl lsr lsr-reg insert-low
+  obj idx arg aux tmp exec callable fp sp args link
+  ld st load-constant call-helper sp-adjust home store-indexed lsl-reg and-not low-half
+  double-address store-double layout mov add sub or add-imm and-imm lsl lsr lsr-reg insert-low
   cmp cmp-signed cmp-imm cmpl-imm cmp-w-imm test-bits branch cbz cbnz
   load-tagged-difference load-indexed load-nil compare-nil)
 
@@ -75,6 +87,15 @@
 (defun r-load-constant (c rd value) (funcall (risc-port-load-constant *risc*) c rd value))
 (defun r-call-helper (c offset) (funcall (risc-port-call-helper *risc*) c offset))
 (defun r-sp-adjust (c bytes) (funcall (risc-port-sp-adjust *risc*) c bytes))
+(defun r-home (c load reg home homes) (funcall (risc-port-home *risc*) c load reg home homes))
+(defun r-store-indexed (c size rs base index)
+  (funcall (risc-port-store-indexed *risc*) c size rs base index))
+(defun r-lsl-reg (c rd rs rb) (funcall (risc-port-lsl-reg *risc*) c rd rs rb))
+(defun r-and-not (c rd ra rb) (funcall (risc-port-and-not *risc*) c rd ra rb))
+(defun r-low-half (c rd rs) (funcall (risc-port-low-half *risc*) c rd rs))
+(defun r-double-address (c rd) (funcall (risc-port-double-address *risc*) c rd))
+(defun r-store-double (c load-value failure)
+  (funcall (risc-port-store-double *risc*) c load-value failure))
 (defun r-layout (c reg tag &optional (into (risc-port-idx *risc*)))
   (funcall (risc-port-layout *risc*) c reg tag into))
 (defun r-mov (c rd rs) (funcall (risc-port-mov *risc*) c rd rs))
@@ -580,3 +601,224 @@
     (when home
       (r-ld c idx callable (- +environment-offset+ +callable-tag+))
       (funcall store home idx))))
+
+;;; Vectors.
+
+(defun risc-buffer-call (c helper plan inputs homes transfer &key owner-in-obj)
+  ;; Noncollecting helper(exec, plan, words, count). Live words are in
+  ;; their homes. The words form a temporary slice above the link area
+  ;; at SP, in source order.
+  (with-risc-registers
+    (destructuring-bind (a0 a1 a2 a3 &rest more) args
+      (declare (ignore more))
+      (let* ((n (length inputs)) (link (risc-port-link *risc*))
+             (reserve (+ link (* 16 (ceiling n 2)))))
+        (r-sp-adjust c (- reserve))
+        ;; The resolved physical owner and tagged index replace the first two.
+        (when owner-in-obj
+          (r-st c obj sp link)
+          (r-st c idx sp (+ link +word+)))
+        (loop for h in (if owner-in-obj (cddr inputs) inputs)
+              for offset from (+ link (if owner-in-obj (* 2 +word+) 0)) by +word+
+              do (r-home c t arg h homes)
+                 (r-st c arg sp offset))
+        (r-add-imm c a2 sp link)
+        (r-load-constant c a1 plan)
+        (r-load-constant c a3 n)
+        (r-mov c a0 exec)
+        (r-call-helper c helper)
+        (r-sp-adjust c reserve)
+        (if (or (= helper +exec-symbol-cell+) (= helper +exec-process-env+) (= helper +exec-key+))
+            ;; Symbol cells, file offsets, bytes and integer kernels can
+            ;; return tagged zero.
+            (risc-pending c transfer)
+            (r-cbz c obj transfer))))))                   ; zero means transfer
+
+(defun risc-box-raw-double (c transfer)
+  ;; OBJ holds the raw binary64 payload. Pass its two halves as tagged
+  ;; words to the noncollecting constructor, above the link area. No
+  ;; interior pointer survives the call.
+  (with-risc-registers
+    (destructuring-bind (a0 a1 a2 a3 &rest more) args
+      (declare (ignore more))
+      (let* ((link (risc-port-link *risc*)) (reserve (+ link 16)))
+        (r-sp-adjust c (- reserve))
+        (r-low-half c tmp obj)
+        (r-lsl c tmp tmp 1)
+        (r-st c tmp sp link)
+        (r-lsr c tmp obj 32)
+        (r-lsl c tmp tmp 1)
+        (r-st c tmp sp (+ link +word+))
+        (r-add-imm c a2 sp link)
+        (r-load-constant c a1 +double-layout+)
+        (r-load-constant c a3 2)
+        (r-mov c a0 exec)
+        (r-call-helper c +exec-instance+)
+        (r-sp-adjust c reserve)
+        (r-cbz c obj transfer)))))
+
+(defun risc-check-double (c reg failure)
+  ;; REG holds a boxed double-float, or branch to FAILURE. TMP is scratch.
+  (with-risc-registers
+    (r-and-imm c tmp reg 15)
+    (r-cmp-imm c tmp +heap-tag+)
+    (r-branch c :ne failure)
+    (r-layout c reg +heap-tag+ tmp)
+    (r-cmp-w-imm c tmp +double-layout+)
+    (r-branch c :ne failure)))
+
+(defun risc-vector-access (c op load-index failure
+                           &key strings store-word store-character load-byte logical svref-slot
+                             transfer)
+  ;; Both vector layouts have a tagged length. No interior address
+  ;; survives a poll. Only tagged writes need the remembered-set helper.
+  (with-risc-registers
+    (let ((words (gensym)) (done (gensym)) (index-failure failure)
+          (a2 (third args)) (a3 (fourth args)))
+      (when svref-slot
+        ;; SVREF reports the owner and the index it was given.
+        (assert (eq op :svref))
+        (let ((labels (or (assoc svref-slot (body-code-svref-failures c))
+                          (let ((entry (list svref-slot (gensym) (gensym))))
+                            (push entry (body-code-svref-failures c))
+                            entry))))
+          (setf failure (second labels) index-failure (third labels))))
+      (labels ((if-layout (layout label)
+                 ;; IDX holds the resolved index; test the layout in AUX.
+                 (r-layout c obj +heap-tag+ aux)
+                 (r-cmp-w-imm c aux layout)
+                 (r-branch c :eq label))
+               (index () (risc-check-array-index c (lambda ()) index-failure)))
+        (case op
+          (:array-size (risc-unwrap-vector c done logical) (risc-check-tag c +heap-tag+ failure))
+          ((:svref :svstore) (risc-check-tag c +heap-tag+ failure) (funcall load-index))
+          (otherwise (risc-resolve-array-index c load-index failure)))
+        (when (eq op :char-store) (risc-check-string-layout c failure))
+        (if-layout +simple-vector-layout+ words)
+        (case op
+          (:array-size
+           (if-layout +bit-vector-layout+ words)
+           (if-layout +octet-vector-layout+ words)
+           (if-layout +u16-vector-layout+ words)
+           (if-layout +i16-vector-layout+ words)
+           (if-layout +packed-vector-layout+ words)
+           (if-layout +double-vector-layout+ words)
+           (risc-check-simple-string c failure))
+          ((:svref :svstore) (r-branch c :al failure))
+          (otherwise
+           (let ((octets (gensym)) (u16s (gensym)) (i16s (gensym)) (packed (gensym))
+                 (bits (gensym)) (doubles (gensym)))
+             (if-layout +double-vector-layout+ doubles)
+             (if-layout +bit-vector-layout+ bits)
+             (if-layout +octet-vector-layout+ octets)
+             (if-layout +u16-vector-layout+ u16s)
+             (if-layout +i16-vector-layout+ i16s)
+             (when (member op '(:aref :store))
+               (if-layout +packed-vector-layout+ packed))
+             (cond (strings (risc-string-ref c load-index failure t) (r-branch c :al done))
+                   (store-character
+                    (risc-check-string-layout c failure)
+                    (index)
+                    (funcall store-character)
+                    (r-branch c :al done))
+                   (t (r-branch c :al failure)))
+             (mark-label c packed)
+             (index)
+             (cond
+               ((or load-byte transfer)
+                (if load-byte
+                    (progn (funcall load-byte) (r-mov c a3 arg))
+                    (r-load-constant c a3 +reserved-tag+))
+                (r-mov c a2 idx)
+                (r-mov c arg obj)
+                (r-mov c obj exec)
+                (r-call-helper c +exec-packed+)
+                (if load-byte (r-cbz c obj failure) (risc-pending c transfer))
+                (r-branch c :al done))
+               (t (r-branch c :al failure)))
+             (mark-label c bits)
+             (index)
+             (if load-byte
+                 (let ((clear (gensym)) (write (gensym)))
+                   ;; Store only tagged 0 or 1. ARG and the next two
+                   ;; argument registers are free: stores happen only in
+                   ;; templates, with values in homes.
+                   (funcall load-byte)                    ; ARG = tagged value
+                   (r-cmp-imm c arg 2)
+                   (r-branch c :eq write)
+                   (r-cbnz c arg failure)
+                   (mark-label c write)
+                   (risc-bit-address c)
+                   (r-add-imm c tmp obj (- 16 +heap-tag+))
+                   (r-load-indexed c 0 a3 tmp idx)
+                   (r-load-constant c a2 1)
+                   (r-lsl-reg c a2 a2 aux)
+                   (r-cbz c arg clear)
+                   (r-or c a3 a3 a2)
+                   (r-store-indexed c 0 a3 tmp idx)
+                   (r-branch c :al done)
+                   (mark-label c clear)
+                   (r-and-not c a3 a3 a2)
+                   (r-store-indexed c 0 a3 tmp idx))
+                 (progn
+                   (risc-array-payload c +bit-vector-layout+)
+                   (risc-array-tag c +bit-vector-layout+)))
+             (r-branch c :al done)
+             (dolist (layout (list +u16-vector-layout+ +i16-vector-layout+))
+               (let ((signed (= layout +i16-vector-layout+)))
+                 (mark-label c (if signed i16s u16s))
+                 (index)
+                 (if load-byte
+                     (progn
+                       (funcall load-byte)                ; ARG = tagged value
+                       ;; Bias only for the unsigned range check.
+                       (when signed (r-add-imm c arg arg 65536))
+                       (r-test-bits c arg 1)
+                       (r-branch c :ne failure)
+                       (r-cmpl-imm c arg 131070)
+                       (r-branch c :hi failure)
+                       (when signed (r-add-imm c arg arg -65536))
+                       (r-lsr c arg arg 1)
+                       (r-add-imm c tmp obj (- 16 +heap-tag+))
+                       (r-store-indexed c 1 arg tmp idx))
+                     (progn
+                       (risc-array-payload c layout)
+                       (risc-array-tag c layout)))
+                 (r-branch c :al done)))
+             (mark-label c octets)
+             (index)
+             (if load-byte
+                 (progn
+                   (r-lsr c idx idx 1)
+                   (funcall load-byte)                    ; ARG = tagged value
+                   (r-test-bits c arg 1)
+                   (r-branch c :ne failure)
+                   (r-cmpl-imm c arg 510)
+                   (r-branch c :hi failure)
+                   (r-lsr c arg arg 1)
+                   (r-add-imm c tmp obj (- 16 +heap-tag+))
+                   (r-store-indexed c 0 arg tmp idx))
+                 (progn
+                   (risc-array-payload c +octet-vector-layout+)
+                   (risc-array-tag c +octet-vector-layout+)))
+             (r-branch c :al done)
+             ;; Packed binary64 elements, eight bytes each. IDX is the
+             ;; tagged index 2I, so the byte offset is IDX*4.
+             (mark-label c doubles)
+             (index)
+             (if load-byte
+                 (r-store-double c load-byte failure)
+                 (progn
+                   (r-double-address c tmp)
+                   (r-ld c obj tmp (- 16 +heap-tag+))
+                   (if transfer (risc-box-raw-double c transfer) (r-branch c :al failure))))
+             (r-branch c :al done))))
+        (mark-label c words)
+        (if (eq op :array-size)
+            (r-ld c obj obj (- 8 +heap-tag+))
+            (progn
+              (index)
+              (if store-word
+                  (funcall store-word)
+                  (risc-array-payload c +simple-vector-layout+))))
+        (mark-label c done)))))
