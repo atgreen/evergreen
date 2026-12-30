@@ -50,6 +50,7 @@ test-egclj: egclj ## Run standalone Clojure checks
 	python3 tests/languages/clojure-macros.py
 	python3 tests/languages/clojure-exceptions.py
 	python3 tests/languages/clojure-bindings.py
+	python3 tests/languages/clojure-metadata.py
 	python3 tests/languages/clojure-concurrency.py
 	python3 tests/languages/clojure-agents.py
 

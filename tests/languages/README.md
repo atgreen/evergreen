@@ -298,7 +298,7 @@ the variadic branch supplies the rest binding as one value.
 
 The vector test retains four versions across GC at sizes 32, 33, 1,024,
 1,025, 32,768 and 32,769. On Linux x86-64 the mean bytes allocated per
-index-zero update were 465, 737, 737, 1,009, 1,009 and 1,281 respectively
+index-zero update were 481, 753, 753, 1,025, 1,025 and 1,297 respectively
 in all three modes. Each result includes loop and snapshot overhead over
 1,000 updates. Each additional tree level costs 272 bytes in this test.
 The diagnostic function `evergreen/allocated-bytes` reads the runtime's
@@ -352,6 +352,17 @@ destructuring in `let`, `loop` and function arguments. They cover `&`,
 `:as`, `:or`, `:keys`, `:strs`, `:syms`, explicit key expressions and a
 trailing keyword argument map. A loop has one slot per argument pattern.
 Each iteration binds names from the new slot values.
+
+### Clojure metadata
+
+`(with-meta [1 2] {:label :a})` attaches a map to a new vector sharing
+the same elements. Read it with `meta`, use `vary-meta` to apply a
+function to it, or pass `nil` to `with-meta` to remove it. [Metadata
+tests](clojure-metadata.py) check lists, vectors, maps, sets, sequence
+views and lazy sequences. Lookup and equality ignore metadata. A
+persistent update retains it, while `vec` drops it. Attaching metadata
+to a lazy sequence realizes its head. Reader annotations such as
+`^:hot [1 2]` also work in quoted data and macro calls.
 
 ### Clojure concurrency
 

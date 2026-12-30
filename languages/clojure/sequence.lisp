@@ -4,8 +4,8 @@
 
 ;; A view remembers its starting index, sharing the original collection.
 ;; A cons may point at any sequence, including a view of a vector.
-(defstruct (view (:constructor view (source index))) source index)
-(defstruct (seq-pair (:constructor seq-pair (first rest))) first rest)
+(defstruct (view (:constructor view (source index &optional metadata))) source index metadata)
+(defstruct (seq-pair (:constructor seq-pair (first rest &optional metadata))) first rest metadata)
 
 (defun seq-p (x)
   (or (persistent-list-p x) (deferred-p x) (view-p x) (seq-pair-p x)))
@@ -21,7 +21,7 @@
 
 (defun as-seq (x)
   (loop while (deferred-p x) do (setf x (realize-one x)))
-  (cond ((or (null x) (eq x :empty)) nil)
+  (cond ((or (null x) (and (persistent-list-p x) (zerop (list-size x)))) nil)
         ((seq-p x) x)
         ((or (pvec-p x) (stringp x)) (when (plusp (indexed-size x)) (view x 0)))
         ((pmap-p x)
@@ -105,6 +105,6 @@
   (funcall bind "nth" #'item-at)
   (funcall bind "apply" #'seq-apply)
   (funcall bind "reduce" #'seq-reduce)
-  (funcall bind "vec" (lambda (x) (if (pvec-p x) x (seq-reduce #'conj-one (make-vec) x))))
+  (funcall bind "vec" (lambda (x) (if (pvec-p x) (with-meta x nil) (seq-reduce #'conj-one (make-vec) x))))
   (funcall bind "into" (lambda (to xs) (seq-reduce #'conj-one to xs)))
   (funcall bind "reverse" (lambda (xs) (seq-reduce #'conj-one :empty xs))))

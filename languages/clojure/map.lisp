@@ -5,7 +5,8 @@
 ;; Branches consume five low bits at a time. A bucket holds all entries
 ;; with one complete hash. Sets use the same tree with key = value.
 (defstruct (bucket (:constructor bucket (hash entries))) hash entries)
-(defstruct (pmap (:constructor pmap (size root set-p))) size root set-p)
+(defstruct (pmap (:constructor pmap (size root set-p &optional metadata)))
+  size root set-p metadata)
 
 (defun each-entry (map fn)
   (labels ((walk (node)
@@ -77,7 +78,7 @@
                     (setf (svref copy index) (insert-node (svref copy index) (+ 5 shift)))
                     copy)))))
       (let ((root (insert-node (pmap-root map) 0)))
-        (pmap (+ (pmap-size map) (if added 1 0)) root (pmap-set-p map))))))
+        (pmap (+ (pmap-size map) (if added 1 0)) root (pmap-set-p map) (pmap-metadata map))))))
 
 (defun build-map (items reject-duplicate)
   (unless (evenp (length items)) (error "missing map value"))

@@ -10,6 +10,7 @@
 (load "languages/clojure/compiler.lisp")
 (load "languages/clojure/syntax.lisp")
 (load "languages/clojure/bindings.lisp")
+(load "languages/clojure/metadata.lisp")
 (load "languages/clojure/vars.lisp")
 (load "languages/clojure/concurrency.lisp")
 (load "languages/clojure/transactions.lisp")

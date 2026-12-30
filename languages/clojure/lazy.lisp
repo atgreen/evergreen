@@ -3,7 +3,7 @@
 (in-package :evergreen.clojure)
 
 (defstruct (deferred (:constructor deferred (thunk)))
-  thunk result running (lock (egcl-thread:make-mutex :recursive t)))
+  thunk result running metadata (lock (egcl-thread:make-mutex :recursive t)))
 
 (defun realize-one (item)
   ;; Publish the value before clearing the function and its captures.

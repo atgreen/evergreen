@@ -65,4 +65,7 @@
 (defun var-procedures (bind)
   (funcall bind "var?" (lambda (x) (if (consp x) :true :false)))
   (funcall bind "deref" #'dereference)
-  (funcall bind "meta" (lambda (x) (and (consp x) (third x)))))
+  (funcall bind "meta" #'metadata)
+  (funcall bind "with-meta" #'with-meta)
+  (funcall bind "vary-meta" (lambda (x fn &rest args)
+                              (with-meta x (apply fn (metadata x) args)))))

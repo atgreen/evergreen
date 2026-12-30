@@ -4,7 +4,8 @@
 
 ;; Each level consumes five bits of the index. An update copies only
 ;; the path down to the changed leaf, including when the root grows.
-(defstruct (pvec (:constructor pvec (size shift root))) size shift root)
+(defstruct (pvec (:constructor pvec (size shift root &optional metadata)))
+  size shift root metadata)
 
 (defun slot-index (index shift)
   (logand 31 (ash index (- shift))))
@@ -31,7 +32,7 @@
         (let ((parent (make-array 32 :initial-element nil)))
           (setf (svref parent 0) root root parent)
           (incf shift 5)))
-      (pvec (max (pvec-size v) (1+ index)) shift (replace-path root shift)))))
+      (pvec (max (pvec-size v) (1+ index)) shift (replace-path root shift) (pvec-metadata v)))))
 
 (defun make-vec (&rest items)
   (let ((v (pvec 0 0 nil)))
