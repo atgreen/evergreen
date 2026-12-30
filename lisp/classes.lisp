@@ -293,15 +293,31 @@
           fields)
         (make-array count))))
 
+;;; The class whose slots OBJECT holds: a class's own slots are those of
+;;; its metaclass.
+(defun %slots-class (object)
+  (if (%meta-p object) (%meta-metaclass object) (%instance-class object)))
+
+;;; Whether FIELDS were made with LAYOUT, a class's current layout token.
+(defun %fields-current-p (fields layout)
+  (or (null layout)
+      (let ((n (length fields))) (and (oddp n) (eq (svref fields (- n 1)) layout)))))
+
 ;;; The fields of the standard instance OBJECT, updated first if its class
 ;;; was redefined since they were made.
 (defun %live-fields (object)
-  (let* ((fields (%instance-fields object))
-         (layout (%meta-layout (%instance-class object))))
-    (if (or (null layout)
-            (let ((n (length fields))) (and (oddp n) (eq (svref fields (- n 1)) layout))))
+  (let ((fields (%instance-fields object)))
+    (if (%fields-current-p fields (%meta-layout (%instance-class object)))
         fields
         (%update-obsolete-instance object fields))))
+
+;;; The slots of CLASS as an instance of its user metaclass, updated
+;;; first, like an instance's, if the metaclass was redefined since.
+(defun %live-class-fields (class)
+  (let ((fields (%meta-fields class)))
+    (if (%fields-current-p fields (%meta-layout (%meta-metaclass class)))
+        fields
+        (%update-obsolete-instance class fields))))
 
 ;;; The shared slot rows of the layout OLD, an instance's fields, was made
 ;;; with (CLHS 4.3.6.1 retains their values in local slots).
@@ -318,7 +334,7 @@
 ;;; discarded ones with their values, go to
 ;;; UPDATE-INSTANCE-FOR-REDEFINED-CLASS, which initializes the added ones.
 (defun %update-obsolete-instance (object old)
-  (let* ((class (%instance-class object))
+  (let* ((class (%slots-class object))
          (old-shared (%old-shared-rows class old))
          (new (%new-fields class)) (added nil) (discarded nil) (plist nil) (i 0))
     (dolist (slot (%meta-slots class))
@@ -337,14 +353,14 @@
             do (push name discarded)
                (unless (eq (svref old (+ j 1)) '%unbound)
                  (setf plist (list* name (svref old (+ j 1)) plist))))
-    (setf (%instance-fields object) new)
+    (if (%meta-p object) (setf (%meta-fields object) new) (setf (%instance-fields object) new))
     (setf added (nreverse added) discarded (nreverse discarded))
     #+egcl
     (if (fboundp 'update-instance-for-redefined-class)
         (funcall 'update-instance-for-redefined-class object added discarded plist)
         (%standard-update-for-redefined-class object added))
     #-egcl (%standard-update-for-redefined-class object added)
-    (%instance-fields object)))
+    new))
 
 ;;; The standard UPDATE-INSTANCE-FOR-REDEFINED-CLASS: SHARED-INITIALIZE
 ;;; of the added slots with INITARGS, so each added slot takes its initform.
@@ -353,7 +369,7 @@
            (return-from %standard-update-for-redefined-class
              (%run-shared-initialize object added initargs)))
   (let ((storage #+egcl (%instance-storage object) #-egcl object))
-    (dolist (slot (%meta-slots (%instance-class storage)))
+    (dolist (slot (%meta-slots (%slots-class storage)))
       (let ((supplied (loop for tail on initargs by #'cddr
                             when (member (car tail) (second slot)) return (cdr tail))))
         (cond (supplied (%write-slot object (car slot) (car supplied)))
@@ -370,7 +386,7 @@
         ;; A class holds the slots its metaclass defines.
         ((and (%meta-p object) (%meta-fields object))
          (let ((shared (%meta-shared (%meta-metaclass object))))
-           (or (and shared (fourth (assoc name shared))) (%meta-fields object))))
+           (or (and shared (fourth (assoc name shared))) (%live-class-fields object))))
         ;; A class whose metaclass adds no slots holds none.
         ((%meta-p object) #())
         (t #+egcl (%condition-fields object)

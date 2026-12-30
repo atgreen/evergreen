@@ -462,7 +462,7 @@
               (gethash name table) class))))
 
 (defun %define-class (name bases order slots &optional defaults (metaclass 'standard-class) resolve
-                      options)
+                      options resumed)
   (let ((table (%classes-table)))
     ;; Retain the actual class identity and defer slot layout. Wait on
     ;; just one parent at a time, so a diamond finalizes only once.
@@ -478,20 +478,21 @@
                   (%meta-metaclass class) (%lookup-class table metaclass t)
                   (%meta-waiters missing)
                   (acons name (lambda () (%define-class name bases nil slots defaults metaclass resolve
-                                                       options))
+                                                       options t))
                          (loop for row in (%meta-waiters missing) unless (eq name (car row)) collect row)))
+            ;; The class exists now, as an instance of its metaclass.
+            (%initialize-class-fields class options (not resumed) slots defaults)
             (return-from %define-class class)))
         (unless order (setf order (funcall resolve name bases #'%class-direct-names)))))
     (let* ((class (%install-class table metaclass name bases order slots defaults))
            (waiting (%meta-waiters class)))
-      (%initialize-class-fields class options)
+      ;; A class that waited for a parent was initialized when defined.
+      (%initialize-class-fields class options (not resumed) slots defaults)
       (setf (%meta-waiters class) nil)
       (dolist (row waiting) (funcall (cdr row)))
       class)))
 
 ;;; A class whose metaclass is a user class holds that metaclass's slots.
-;;; OPTIONS are the DEFCLASS options as initargs (AMOP 5.4.2); a slot not
-;;; given by one takes its initform, or stays unbound.
 (defun %user-metaclass-p (metaclass)
   (not (member (%meta-name metaclass) '(standard-class egcl-ext:funcallable-standard-class
                                         structure-class built-in-class))))
@@ -503,18 +504,32 @@
       (and (%meta-precedence metaclass)
            (%class-member-p 'egcl-ext:funcallable-standard-class (%meta-precedence metaclass)))))
 
-(defun %initialize-class-fields (class options)
+;;; The initargs the standard methods on a class accept (AMOP 5.4.2).
+(defparameter *%class-initargs*
+  '(:name :direct-superclasses :direct-slots :direct-default-initargs :documentation))
+
+;;; DEFCLASS made or redefined CLASS. OPTIONS are its options as initargs
+;;; (AMOP 5.4.2). With a user metaclass, the class is an instance of it:
+;;; a new class is initialized with INITIALIZE-INSTANCE, and a redefined
+;;; one with REINITIALIZE-INSTANCE, which keeps the values of slots no
+;;; initarg gives (AMOP ENSURE-CLASS-USING-CLASS). INITIALIZE is false
+;;; when a class that waited for a forward-referenced parent gets it: it
+;;; was initialized when it was defined.
+(defun %initialize-class-fields (class options initialize slots defaults)
   (let ((metaclass (%meta-metaclass class)))
     (setf (%meta-options class) options)
     ;; With a user metaclass on either side, the metaclass decides which
-    ;; superclasses are valid (AMOP VALIDATE-SUPERCLASS).
+    ;; superclasses are valid (AMOP VALIDATE-SUPERCLASS). A
+    ;; forward-referenced parent is checked when it is defined.
     (when (and (fboundp 'egcl-mop:validate-superclass)
                (or (%user-metaclass-p metaclass)
-                   (some (lambda (p) (%user-metaclass-p (%meta-metaclass p))) (%meta-parents class))))
+                   (some (lambda (p) (and (not (%meta-pending p)) (%user-metaclass-p (%meta-metaclass p))))
+                         (%meta-parents class))))
       (dolist (parent (%meta-parents class))
         ;; A funcallable class needs no method for its implicit
         ;; superclass, nor for the STANDARD-OBJECT that older code names.
-        (unless (or (and (member (%meta-name parent)
+        (unless (or (%meta-pending parent)
+                    (and (member (%meta-name parent)
                                  '(egcl-ext:funcallable-standard-object standard-object))
                          (%funcallable-metaclass-p metaclass))
                     (funcall 'egcl-mop:validate-superclass class parent))
@@ -524,17 +539,52 @@
       ;; Its instances' slots go through SLOT-VALUE-USING-CLASS and kin.
       (unless (%protocol-class-p (%meta-shared class))
         (push (list '%mop-protocol nil nil nil) (%meta-shared class)))
-      (let ((fields (make-array (%meta-field-count metaclass))) (i 0))
-        (dolist (slot (%meta-slots metaclass))
-          (unless (fourth slot)
-            (let ((supplied (loop for tail on options by #'cddr
-                                  when (member (car tail) (second slot)) return tail)))
-              (setf (svref fields i) (car slot)
-                    (svref fields (+ i 1)) (cond (supplied (cadr supplied))
-                                                 ((third slot) (funcall (third slot)))
-                                                 (t '%unbound)))
-              (setf i (+ i 2)))))
-        (setf (%meta-fields class) fields)))))
+      (let ((previous (%meta-fields class)))
+        (when (or initialize (null previous))
+          (unless previous
+            (setf (%meta-fields class) (%unbound-fields metaclass)))
+          (let ((initargs (append options (%class-initargs class slots defaults))))
+            (if previous
+                (apply #'reinitialize-instance class initargs)
+                (%initialize-class class initargs))))))))
+
+;;; Fields for an instance of CLASS whose local slots are all unbound.
+(defun %unbound-fields (class)
+  (let ((fields (%new-fields class)) (i 0))
+    (dolist (slot (%meta-slots class) fields)
+      (unless (fourth slot)
+        (setf (svref fields i) (car slot) (svref fields (+ i 1)) '%unbound)
+        (setf i (+ i 2))))))
+
+;;; The standard initargs of DEFCLASS's class: its name, superclasses,
+;;; canonicalized direct slots and direct default initargs.
+(defun %class-initargs (class slots defaults)
+  (list :name (%meta-name class)
+        :direct-superclasses (%meta-parents class)
+        :direct-slots (mapcar (lambda (slot)
+                                (let ((info (fifth slot)))
+                                  (append (list :name (first slot) :initargs (second slot)
+                                                :initfunction (third slot)
+                                                :initform (getf info :initform)
+                                                :allocation (getf info :allocation :instance)
+                                                :type (getf info :type t)
+                                                :readers (getf info :readers)
+                                                :writers (getf info :writers)
+                                                :documentation (getf info :documentation))
+                                          (getf info :extra))))
+                              slots)
+        :direct-default-initargs (mapcar (lambda (row) (list (car row) nil (cdr row))) defaults)))
+
+;;; INITIALIZE-INSTANCE of the new class CLASS, after checking INITARGS
+;;; as MAKE-INSTANCE of its metaclass would (CLHS 7.1.2).
+(defun %initialize-class (class initargs)
+  (let* ((metaclass (%meta-metaclass class))
+         (state (%initialization-state))
+         (methods (%applicable-methods (car state) (cons class initargs) (cdr state))))
+    (%check-initargs (cons (list nil *%class-initargs*) (%meta-slots metaclass)) initargs
+                     (append methods (%shared-initialize-methods class)))
+    (apply #'initialize-instance class initargs)
+    class))
 
 ;; The single captured pair owns both the storage and the current function.
 ;; Neither the instance nor an obsolete target needs a global table entry.
@@ -578,7 +628,7 @@
   (%shared-initialize-slots object slot-names args))
 
 (defun %shared-initialize-slots (object slot-names args)
-  (dolist (slot (%meta-slots (%instance-class (%instance-storage object))))
+  (dolist (slot (%meta-slots (%slots-class (%instance-storage object))))
     (let* ((name (first slot))
            (supplied (and (second slot)
                           (loop for tail on args by #'cddr
@@ -620,14 +670,15 @@
 
 (defun %standard-reinitialize (next object &rest args)
   (declare (ignore next))
-  (unless (%instance-p (%instance-storage object)) (error "Expected a standard instance"))
+  (unless (or (%instance-p (%instance-storage object)) (%meta-p object))
+    (error "Expected a standard instance"))
   (%run-shared-initialize object nil args)
   object)
 
 (defun %reinitialize-instance (object &rest args)
   ;; A method can specialize on a structure class, as ironclad's digests
   ;; do; only the standard method needs a standard instance.
-  (unless (%instance-p (%instance-storage object))
+  (unless (or (%instance-p (%instance-storage object)) (%meta-p object))
     (let* ((state (%reinitialization-state))
            (sorted (%applicable-methods (car state) (cons object args) (cdr state))))
       (when (or (null sorted) (every #'%standard-reinitialize-row-p sorted))
@@ -638,8 +689,11 @@
   (let* ((state (%reinitialization-state))
          (actual (cons object args))
          (sorted (%applicable-methods (car state) actual (cdr state))))
-    (%check-initargs (%meta-slots (%instance-class (%instance-storage object))) args
-                     (append sorted (%shared-initialize-methods object)))
+    ;; A class also takes the standard class initargs.
+    (%check-initargs (if (%meta-p object)
+                         (cons (list nil *%class-initargs*) (%meta-slots (%meta-metaclass object)))
+                         (%meta-slots (%instance-class (%instance-storage object))))
+                     args (append sorted (%shared-initialize-methods object)))
     (%invoke-chain 'reinitialize-instance (car state) (cdr state) sorted
                    (%select sorted :around) t actual)))
 
