@@ -428,71 +428,63 @@ live ranges are disjoint, so both can share a register.")
                      (push pred work))))))
   parts)
 
+(defun immediate-use (op)
+  "How OP reads a literal right operand: :ADD for the addend of returning
++ or -, :COMPARE for the right operand of a fixnum comparison that
+clobbers only the flags, :REAL-COMPARE for that of a :BRANCH-REAL-GE on
+two fixnums, :OTHER for any other returning arithmetic or comparison,
+or NIL when it cannot take one."
+  (let ((inst (machine-op-source op)) (clobbers (machine-op-clobbers op)))
+    (case (machine-op-opcode op)
+      (:generic-arithmetic
+       (case (instruction-op inst)
+         ;; A shift count can be out of range.
+         (:ash-right nil)
+         ;; The mixed single-float stub reads two registers.
+         ((:add :sub) (if (instruction-tag-hint inst) :other :add))
+         (t :other)))
+      (:template
+       (when (member clobbers '((:flags) (:slow-arithmetic :flags)) :test #'equal)
+         (let ((fast (equal clobbers '(:flags))))
+           (case (instruction-op inst)
+             ((:exit-ge :exit-lt :branch-eq) (if fast :compare :other))
+             (:branch-real-ge
+              (if (and fast (= (machine-op-fixnum-mask op) 3)) :real-compare :other)))))))))
+
 (defun immediate-operand-p (target use tagged)
   "True when TARGET's assigned T2 encodes the tagged fixnum TAGGED as an
-immediate. USE is :ADD for an addend of either sign, or :COMPARE for the
-right operand of a signed comparison. x86-64 and s390x decide in
-IMMEDIATE-ARITHMETIC-USE-P."
+immediate for USE, an IMMEDIATE-USE or :MOVE for the input of a copy
+or of a return that needs no register."
   (case target
+    ;; A sign-extended imm32, and any literal for a move. s390x also
+    ;; accepts one in its other assigned tests and returning arithmetic
+    ;; when the negated literal, which AGFI may subtract, is one too.
+    ((:x64 :s390x)
+     (case use
+       (:move t)
+       ((:add :real-compare) (typep tagged '(signed-byte 32)))
+       ((:compare :other) (and (eq target :s390x) (typep tagged '(signed-byte 32))
+                               (typep (- tagged) '(signed-byte 32))))))
     ;; ADDS and SUBS take a 12-bit magnitude, optionally shifted by 12.
     ;; CMP and CMN take an unshifted one.
     (:aarch64 (let ((n (abs tagged)))
-                (ecase use
+                (case use
                   (:add (or (< n 4096) (and (zerop (logand n 4095)) (< n (ash 1 24)))))
                   (:compare (< n 4096)))))
     ;; CMPDI takes a signed 16-bit immediate. Every Power path to the
     ;; :NUMERIC phase forces guards today, so no addend is accepted.
     (:ppc64le (and (eq use :compare) (typep tagged '(signed-byte 16))))))
 
-(defun risc-immediate-use-p (target name op)
-  ;; The literal right operand of returning + or - (the :NUMERIC
-  ;; phase) or of a register comparison (the :COMPARE phase).
-  (let ((inst (machine-op-source op)) (value (instruction-immediate (ssa-name-origin name))))
-    (and (integerp value)
-         (eq name (second (machine-op-inputs op)))
-         (not (eq name (first (machine-op-inputs op))))
-         (case (machine-op-opcode op)
-           (:generic-arithmetic
-            (and (member (instruction-op inst) '(:add :sub))
-                 (null (instruction-tag-hint inst))
-                 (immediate-operand-p target :add (ash value 1))))
-           (:template
-            (and (member (instruction-op inst) '(:exit-ge :exit-lt :branch-eq))
-                 (equal (machine-op-clobbers op) '(:flags))
-                 (immediate-operand-p target :compare (ash value 1))))))))
-
 (defun immediate-arithmetic-use-p (machine name use)
-  (when (and (eq (live-use-kind use) :input)
-             (not (member (machine-function-target machine) '(:x64 :s390x))))
-    (return-from immediate-arithmetic-use-p
-      (risc-immediate-use-p (machine-function-target machine) name (live-use-owner use))))
-  (when (and (eq (live-use-kind use) :input)
-             (member (machine-function-target machine) '(:x64 :s390x)))
-    (let* ((op (live-use-owner use)) (inst (machine-op-source op)))
-      (and (or (and (eq (machine-function-target machine) :s390x)
-                    ;; Assigned tests and all returning arithmetic accept a
-                    ;; literal second operand.
-                    ;; A shift count can be out of range. AGFI subtracts by
-                    ;; negation, which the lowest literal does not survive.
-                    (> (instruction-immediate (ssa-name-origin name)) (- (ash 1 30)))
-                    (or (and (eq (machine-op-opcode op) :generic-arithmetic)
-                             (not (eq (instruction-op inst) :ash-right)))
-                        (and (eq (machine-op-opcode op) :template)
-                             (member (instruction-op inst) '(:exit-ge :exit-lt :branch-eq :branch-real-ge))
-                             (member (machine-op-clobbers op) '((:flags) (:slow-arithmetic :flags))
-                                     :test #'equal))))
-               (and (eq (machine-op-opcode op) :generic-arithmetic)
-                    (member (instruction-op inst) '(:add :sub))
-                    ;; The mixed single-float stub reads two registers.
-                    (null (instruction-tag-hint inst)))
-               (and (eq (machine-op-opcode op) :template)
-                    (eq (instruction-op inst) :branch-real-ge)
-                    (equal (machine-op-clobbers op) '(:flags))
-                    (= (machine-op-fixnum-mask op) 3)))
+  ;; The literal right operand of returning arithmetic (the :NUMERIC
+  ;; phase) or of a register comparison (the :COMPARE phase).
+  (when (eq (live-use-kind use) :input)
+    (let ((op (live-use-owner use)) (value (instruction-immediate (ssa-name-origin name))))
+      (and (integerp value)
            (eq name (second (machine-op-inputs op)))
            (not (eq name (first (machine-op-inputs op))))
-           ;; The tagged value must fit a sign-extended imm32.
-           (typep (instruction-immediate (ssa-name-origin name)) '(signed-byte 31))))))
+           (immediate-operand-p (machine-function-target machine) (immediate-use op)
+                                (ash value 1))))))
 
 (defun recovery-literal (machine range)
   ;; A local literal needs no storage if every use can materialize it.
@@ -505,14 +497,15 @@ IMMEDIATE-ARITHMETIC-USE-P."
                (every (lambda (u)
                         (or (eq (live-use-kind u) :recovery)
                             (immediate-arithmetic-use-p machine name u)
-                            ;; Both copies and register-only returns use
-                            ;; a move encoder which accepts literals.
-                            (and (member (machine-function-target machine) '(:x64 :s390x))
-                                 (eq :input (live-use-kind u))
+                            ;; Copies and register-only returns use a
+                            ;; move encoder.
+                            (and (eq :input (live-use-kind u))
                                  (let ((op (live-use-owner u)))
                                    (or (eq :copy (machine-op-opcode op))
                                        (and (eq :return (instruction-op (machine-op-source op)))
-                                            (null (machine-op-clobbers op))))))))
+                                            (null (machine-op-clobbers op)))))
+                                 (immediate-operand-p (machine-function-target machine) :move
+                                                      (ash (instruction-immediate origin) 1)))))
                       (live-segment-uses part))
                (let* ((blocks (live-plan-blocks (machine-function-liveness machine)))
                       (block (aref blocks (bb-index (live-segment-block part)))))
