@@ -2,16 +2,58 @@
 
 (in-package :evergreen.scheme)
 
-(defstruct (string-output (:constructor string-output (stream))) stream (contents ""))
+(defstruct port direction stream source buffer (open t))
+(defvar *current-input*)
+(defvar *current-output*)
+(defvar *current-error*)
+
+(defun text-input (stream name)
+  (make-port :direction :input :stream stream :source (make-source :stream stream :name name)))
+
+(defun direction-p (port direction)
+  (and (port-p port) (eq direction (port-direction port))))
+
+(defun require-port (port direction)
+  (unless (direction-p port direction) (error "expected ~A port" direction))
+  (unless (port-open port) (error "closed port"))
+  port)
+
+(defun port-parameter (direction stream)
+  (register-parameter (if (eq direction :input) (text-input stream "<stdin>")
+                          (make-port :direction :output :stream stream))
+                      (lambda (port) (require-port port direction))))
+
+(defun input-source (port)
+  (port-source (require-port port :input)))
 
 (defun output-stream (port)
-  (if (string-output-p port) (string-output-stream port) port))
+  (port-stream (require-port port :output)))
+
+(defun drain-text (port)
+  (setf (port-buffer port)
+        (concatenate 'string (port-buffer port) (get-output-stream-string (port-stream port)))))
+
+(defun close-port (port &optional direction)
+  (when (and direction (not (direction-p port direction))) (error "expected ~A port" direction))
+  (when (port-open port)
+    (when (stringp (port-buffer port)) (drain-text port))
+    (when (port-stream port) (close (port-stream port)))
+    (setf (port-open port) nil))
+  +unspecified+)
+
+(defun call-with-port (port proc)
+  ;; R7RS closes the port on normal return. Escaping through a saved
+  ;; continuation may leave the port open for subsequent re-entry.
+  (unless (port-p port) (error "expected a port"))
+  (push-next (lambda (answer) (close-port port) answer))
+  (tail-call proc port))
 
 (defun output-contents (port)
-  ;; The host drains a string stream on extraction. Scheme retains it.
-  (setf (string-output-contents port)
-        (concatenate 'string (string-output-contents port)
-                     (get-output-stream-string (string-output-stream port)))))
+  ;; Extraction drains the host stream. Retain a private copy so the
+  ;; caller can change its result without changing future extractions.
+  (unless (stringp (port-buffer port)) (error "expected a string output port"))
+  (when (port-open port) (drain-text port))
+  (copy-seq (port-buffer port)))
 
 (defun read-datum (source)
   (handler-case
@@ -21,35 +63,91 @@
       (signal-exception (scheme-error (princ-to-string condition) nil :read) nil))))
 
 (defun input-file (name)
-  (handler-case (make-source :stream (open name :direction :input) :name name)
+  (handler-case (text-input (open name :direction :input) name)
     (error (condition)
       (signal-exception (scheme-error (princ-to-string condition) (list name) :file) nil))))
 
+(defun port-read-line (source)
+  (if (null (ahead source)) :eof
+      (with-output-to-string (out)
+        (loop for ch = (take source) while ch do
+          (case ch
+            (#\Newline (return))
+            (#\Return (when (eql (ahead source) #\Newline) (take source)) (return))
+            (otherwise (write-char ch out)))))))
+
+(defun port-read-string (n &optional (port (funcall *current-input*)))
+  (unless (typep n '(integer 0)) (error "invalid string length"))
+  (let ((source (input-source port)))
+    (if (and (plusp n) (null (ahead source))) :eof
+        (with-output-to-string (out)
+          (loop repeat n for ch = (take source) while ch do (write-char ch out))))))
+
+(defun port-writer (&optional shared display)
+  (lambda (x &optional (port (funcall *current-output*)))
+    (let ((*standard-output* (output-stream port))) (write-value x shared display))))
+
 (defun port-procedures (bind)
+  (funcall bind "current-input-port" *current-input*)
+  (funcall bind "current-output-port" *current-output*)
+  (funcall bind "current-error-port" *current-error*)
+  (funcall bind "port?" (lambda (x) (boolean-value (port-p x))))
+  (funcall bind "textual-port?" (lambda (x) (boolean-value (port-p x))))
+  (funcall bind "call-with-port" #'call-with-port)
+  (funcall bind "close-port" (lambda (port) (close-port port)))
+  (flet ((direction-procedures (word direction)
+           (funcall bind (concatenate 'string word "-port?")
+                    (lambda (x) (boolean-value (direction-p x direction))))
+           (funcall bind (concatenate 'string word "-port-open?")
+                    (lambda (x) (boolean-value (and (direction-p x direction) (port-open x)))))
+           (funcall bind (concatenate 'string "close-" word "-port")
+                    (lambda (x) (close-port x direction)))))
+    (direction-procedures "input" :input)
+    (direction-procedures "output" :output))
   (funcall bind "open-input-file" #'input-file)
-  (funcall bind "close-input-port" (lambda (port) (close (source-stream port)) +unspecified+))
   (funcall bind "open-input-string"
-           (lambda (text) (make-source :stream (make-string-input-stream text) :name "<string>")))
-  (funcall bind "open-output-string" (lambda () (string-output (make-string-output-stream))))
+           (lambda (text) (text-input (make-string-input-stream (require-string text)) "<string>")))
+  (funcall bind "open-output-string"
+           (lambda () (make-port :direction :output :stream (make-string-output-stream) :buffer "")))
   (funcall bind "get-output-string" #'output-contents)
   (funcall bind "file-error?" (lambda (x) (boolean-value (and (scheme-error-p x)
                                                              (eq :file (scheme-error-kind x))))))
   (funcall bind "read-error?" (lambda (x) (boolean-value (and (scheme-error-p x)
                                                              (eq :read (scheme-error-kind x))))))
-  (funcall bind "read" (lambda (&optional (port (make-source :stream *standard-input* :name "<stdin>")))
-                         (read-datum port)))
+  (funcall bind "read" (lambda (&optional (port (funcall *current-input*)))
+                         (read-datum (input-source port))))
+  (funcall bind "eof-object" (lambda () :eof))
   (funcall bind "eof-object?" (lambda (x) (boolean-value (eq x :eof))))
-  (funcall bind "write-shared"
-           (lambda (x &optional (port *standard-output*))
-             (let ((*standard-output* (output-stream port))) (write-value x t))))
-  (funcall bind "write"
-           (lambda (x &optional (port *standard-output*))
-             (let ((*standard-output* (output-stream port))) (write-value x))))
-  (funcall bind "display"
-           (lambda (x &optional (port *standard-output*))
-             (let ((*standard-output* (output-stream port)))
-               (if (or (characterp x) (stringp x)) (princ x) (write-value x)))
+  (funcall bind "char-ready?"
+           (lambda (&optional (port (funcall *current-input*)))
+             (let ((source (input-source port)))
+               (boolean-value (or (source-pending-sharp source)
+                                  (not (eq (source-stream source) *standard-input*))
+                                  (let* ((in (source-stream source))
+                                         (ch (read-char-no-hang in nil :eof)))
+                                    (when (characterp ch) (unread-char ch in))
+                                    ch))))))
+  (funcall bind "peek-char" (lambda (&optional (port (funcall *current-input*)))
+                              (or (ahead (input-source port)) :eof)))
+  (funcall bind "read-char" (lambda (&optional (port (funcall *current-input*)))
+                              (or (take (input-source port)) :eof)))
+  (funcall bind "read-line" (lambda (&optional (port (funcall *current-input*)))
+                              (port-read-line (input-source port))))
+  (funcall bind "read-string" #'port-read-string)
+  (funcall bind "write-shared" (port-writer t))
+  (funcall bind "write" (port-writer))
+  (funcall bind "write-simple" (port-writer))
+  (funcall bind "display" (port-writer nil t))
+  (funcall bind "write-char"
+           (lambda (ch &optional (port (funcall *current-output*)))
+             (write-char ch (output-stream port)) +unspecified+))
+  (funcall bind "write-string"
+           (lambda (text &optional (port (funcall *current-output*)) (start 0) (end (length text)))
+             (write-string (require-string text) (output-stream port) :start start :end end)
              +unspecified+))
   (funcall bind "newline"
-           (lambda (&optional (port *standard-output*))
-             (terpri (output-stream port)) +unspecified+)))
+           (lambda (&optional (port (funcall *current-output*)))
+             (terpri (output-stream port)) +unspecified+))
+  (funcall bind "flush-output-port"
+           (lambda (&optional (port (funcall *current-output*)))
+             (finish-output (output-stream port)) +unspecified+)))

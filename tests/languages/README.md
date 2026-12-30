@@ -146,6 +146,14 @@ The version-5 report and null environments currently use the implemented
 Scheme procedures and syntax, respectively. Exact R5RS export
 restrictions remain incomplete. Cyclic input to `eval` is rejected.
 
+## Scheme ports
+
+[Port tests](scheme-ports.py) mix datum, character and line reads on one
+textual input port. The current input, output and error ports are Scheme
+parameters. The test escapes from a redirected output port with `call/cc`,
+collects garbage and resumes printing into the original string. A copy
+returned by `get-output-string` remains independent of the port.
+
 ## Scheme process interface
 
 Run `python3 tests/languages/scheme-system.py` after `make egscm`. The test

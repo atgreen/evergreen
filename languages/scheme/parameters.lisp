@@ -6,15 +6,16 @@
 (defvar *parameter-procedures* (make-hash-table :test 'eq :weakness :key))
 (defvar *parameters* nil)
 
+(defun register-parameter (value converter)
+  (let* ((key (parameter value converter))
+         (proc (lambda ()
+                 (let ((entry (assoc key *parameters*)))
+                   (if entry (cdr entry) (parameter-initial key))))))
+    (setf (gethash proc *parameter-procedures*) key)
+    proc))
+
 (defun make-parameter (initial &optional (converter #'identity))
-  (push-next
-   (lambda (value)
-     (let* ((key (parameter value converter))
-            (proc (lambda ()
-                    (let ((entry (assoc key *parameters*)))
-                      (if entry (cdr entry) (parameter-initial key))))))
-       (setf (gethash proc *parameter-procedures*) key)
-       proc)))
+  (push-next (lambda (value) (register-parameter value converter)))
   (tail-call converter initial))
 
 (defun convert-parameters (body args outer bindings)
