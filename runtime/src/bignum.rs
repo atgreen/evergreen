@@ -93,9 +93,15 @@ fn mag_shl(m: &[u64], shift: usize) -> Vec<u64> {
     if m.is_empty() {
         return Vec::new();
     }
-    let bits = (shift % 64) as u32;
-    let mut out = vec![0; shift / 64];
-    out.extend(shl_exact(m, bits, m.len() + 1));
+    // One allocation: the zero limbs, then the shifted magnitude.
+    let (words, bits) = (shift / 64, (shift % 64) as u32);
+    let mut out = vec![0; words + m.len() + 1];
+    let mut carry = 0u64;
+    for (i, &limb) in m.iter().enumerate() {
+        out[words + i] = (limb << bits) | carry;
+        carry = if bits == 0 { 0 } else { limb >> (64 - bits) };
+    }
+    out[words + m.len()] = carry;
     trim(out)
 }
 

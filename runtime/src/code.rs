@@ -982,10 +982,36 @@ unsafe fn integer_operation(exec: &mut Execution, op: usize, x: usize, rest: &[u
     match unsafe { integer_kernel(objects, exec.nil, op, x, rest) } {
         Some(word) => allocation_result(exec, Some(word), objects.due()),
         None => {
-            exec.pending = exec.type_error;
+            let oversized = op >> 1 == 4 && unsafe { ash_exceeds_storage(x, rest) };
+            exec.pending = if oversized { exec.storage_error } else { exec.type_error };
             0
         }
     }
+}
+
+/// True when ASH of X by the first of REST cannot be stored: the result
+/// would need more limbs than a bignum header counts, or more bytes than
+/// the heap limit. The shift must be refused before it allocates, or the
+/// process aborts instead of signalling STORAGE-CONDITION.
+///
+/// # Safety
+/// The words are live tagged values from a native frame.
+unsafe fn ash_exceeds_storage(x: usize, rest: &[usize]) -> bool {
+    let Some(count) = rest.first().and_then(|&c| (c & 1 == 0).then_some(c as i64 >> 1)) else {
+        return false;
+    };
+    if count <= 0 {
+        return false;
+    }
+    let Some(a) = (unsafe { crate::data::integer(x) }) else { return false };
+    if a.is_zero() {
+        return false;
+    }
+    let bits = (a.integer_length() as u64).saturating_add(count as u64);
+    // BIGNUM_WORDS counts limbs in a u32, less the two header words.
+    let limb_cap = (u64::from(u32::MAX) - 2) * 64;
+    let heap = crate::heap::objects::heap_limit() as u64;
+    bits > limb_cap || (heap != 0 && bits / 8 > heap)
 }
 
 /// INTEGER-OPERATION into this thread's buffer, without the heap lock.
@@ -1137,7 +1163,12 @@ unsafe fn integer_kernel(
             let r = integer_out(out, &r)?;
             out.pair(q, r)?
         }
-        4 => integer_out(out, &a.ash(small(b()?)?))?,
+        4 => {
+            if unsafe { ash_exceeds_storage(x, rest) } {
+                return None;
+            }
+            integer_out(out, &a.ash(small(b()?)?))?
+        }
         5 => integer_out(out, &a.bitop(&int(b()?)?, |p, q| p & q))?,
         6 => integer_out(out, &a.bitop(&int(b()?)?, |p, q| p | q))?,
         7 => integer_out(out, &a.bitop(&int(b()?)?, |p, q| p ^ q))?,
