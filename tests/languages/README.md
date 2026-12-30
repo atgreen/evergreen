@@ -147,6 +147,15 @@ checks in 18 groups at this revision. EGSCM passed 1,325 checks in
 each of T1, T2 and automatic mode with the adapter on Linux x86-64.
 The suite does not establish complete R7RS conformance.
 
+For a direct comparison, build Chibi in that pinned checkout and run
+`python3 tests/languages/r7rs.py --reference`. This also runs each
+group on Chibi and compares every actual value with EGSCM's result.
+The comparison accepts hexadecimal and decimal spellings of the same
+byte, an omitted imaginary coefficient of one and equal exact and
+inexact components within a mixed complex value. The original checks
+of the suite's expected values still run. Both modes reject a mismatch
+between the upstream group headings and the adapter's group list.
+
 ## Scheme numbers
 
 [Arithmetic tests](scheme-numbers.py) compare both results of `floor/`
