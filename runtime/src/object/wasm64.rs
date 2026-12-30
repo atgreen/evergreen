@@ -8,7 +8,9 @@
 //! The engine validates the instructions, so this checks what it cannot
 //! see: the frame, the maps, and that each fixup names a five-octet LEB128
 //! field that is still zero.
-use super::{Destination, LoadError, Metadata, Phase, Reader, Resume, ResumeKeys, Verified};
+use super::{
+    Destination, Header, LoadError, Metadata, Phase, Reader, Resume, ResumeKeys, Verified,
+};
 use crate::{
     abi::*,
     verify::{Frame, Target},
@@ -21,30 +23,22 @@ pub(crate) const PREFIX: usize = 8;
 
 pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut r = Reader(bytes);
-    if r.word()? != OBJECT_MAGIC {
-        return Err(LoadError::Format);
-    }
-    let target = r.word()?;
-    let versions = [r.word()?, r.word()?, r.word()?, r.word()?, r.word()?];
-    Target::Wasm64.check_versions(target, versions).map_err(LoadError::Abi)?;
-    let definition = r.word()?;
-    let revision = r.word()?;
-    let size = r.word()?;
-    let layout = r.word()?;
-    let homes = layout & 0xffff;
-    let ranged = layout & 0x8000_0000 != 0;
-    let width = (layout >> 16) & 0x7fff;
-    let incoming_words = if ranged { 0 } else { width };
-    let rest_start = if ranged { width.checked_sub(1) } else { None };
-    let len = r.word()?;
+    let header = Header::read(&mut r, Target::Wasm64)?;
+    let Header {
+        definition,
+        revision,
+        size,
+        homes,
+        ranged,
+        incoming_words,
+        rest_start,
+        len,
+        ..
+    } = header;
     let fixes = r.word()?;
     let calls = r.word()?;
     let states = r.word()?;
-    if definition == 0
-        || revision == 0
-        || homes > HOME_LIMIT
-        || states == 0
-        || size != ((homes + u32::from(ranged)) * WORD).next_multiple_of(ALIGNMENT)
+    if !header.consistent(states, 0)
         || (len as usize) <= PREFIX
         || fixes >> 31 != 0
         || calls >> 31 != 0
@@ -61,17 +55,13 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let mut prefix = Reader(text);
     let (min, max) = (prefix.word()?, prefix.word()?);
     // The walker finds a frame's extent from these.
-    let valid = match (ranged, rest_start) {
-        (true, Some(start)) => min <= start && start < homes && max == COUNT_LIMIT - 1,
-        (true, None) => min < max && max < homes,
-        (false, _) => {
-            let stacked = if max > STACK_ARGUMENT_LIMIT { 1 } else { max.saturating_sub(6) };
-            min == max && max <= homes && incoming_words == stacked
-        }
-    };
-    if !valid {
+    let arity = if ranged {
+        header.ranged_arity(min, max)?
+    } else if min == max {
+        header.fixed_arity(max)?
+    } else {
         return Err(LoadError::Format);
-    }
+    };
     let mut patches = Vec::new();
     let mut end = PREFIX as u32;
     for _ in 0..fixes {
@@ -157,7 +147,7 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             checkpoints: Vec::new(),
             definition,
             revision,
-            arity: min..=max,
+            arity,
             rest_start,
             frame: Frame {
                 tagged_end: tagged,

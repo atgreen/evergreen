@@ -371,10 +371,7 @@ fn stub(id: usize) -> Option<usize> {
             let identity = u32::try_from(first + k).ok()?;
             write_stub(&mut bytes[k * STUB_BYTES..], identity, common);
         }
-        #[cfg(target_arch = "aarch64")]
-        unsafe { super::arm64::sync_text(page.cast(), page.cast::<u8>().add(PAGE)) };
-        #[cfg(target_arch = "powerpc64")]
-        unsafe { super::egcl_sync_text(page.cast(), page.cast::<u8>().add(PAGE)) };
+        unsafe { super::sync_text(page.cast(), page.cast::<u8>().add(PAGE)) };
         if unsafe { super::mprotect(page, PAGE, super::RX) } != 0 {
             unsafe { super::munmap(page, PAGE) };
             return None;
