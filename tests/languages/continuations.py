@@ -171,3 +171,27 @@ for tier in ("t1", "t2", "auto"):
         "#t", "(after before)", "#t", "#t", '("broken" (1 2))', "(after before)", "42"], p
     assert p.stderr.count("<stdin>:") == 1 and "car needs a pair" in p.stderr, p
     print(f"{tier}: primitive errors, handler exits, unwinding and REPL recovery passed")
+
+iteration = """
+(define saved #f)
+(define (visit n)
+  (if (= n 2) (call/cc (lambda (k) (set! saved k) 20)) n))
+(map visit '(1 2 3))
+(collect-garbage)
+(saved 42)
+(saved 43)
+(call/cc (lambda (exit)
+  (for-each (lambda (x) (if (negative? x) (exit x))) '(4 -3 -5))))
+(define cycle (list 1 2))
+(set-cdr! (cdr cycle) cycle)
+(map * cycle '(10 20 30 40 50))
+(vector-map + #(1 2 3) #(4 5))
+(string-map (lambda (x) x) "abc")
+"""
+for tier in ("t1", "t2", "auto"):
+    p = subprocess.run([binary, "--tier", tier], input=iteration, text=True,
+                       capture_output=True, timeout=60)
+    assert (p.returncode, p.stderr, p.stdout.splitlines()) == (
+        0, "", ["(1 20 3)", "(1 42 3)", "(1 43 3)", "-3", "(10 40 30 80 50)",
+                "#(5 7)", '"abc"']), p
+    print(f"{tier}: resumed map, escaped for-each, cyclic and uneven inputs passed")
