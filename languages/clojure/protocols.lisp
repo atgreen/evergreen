@@ -1,0 +1,123 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package :evergreen.clojure)
+
+;; Signatures are (method-name . argument-count) pairs. Each extension
+;; maps one native class to its compiled methods. Dispatch reads one
+;; immutable snapshot so a later extension also reaches existing callers.
+(defstruct protocol name signatures extensions)
+
+(defun implementation (protocol class)
+  (let ((entries (protocol-extensions protocol)))
+    (if (null class) (assoc nil entries)
+        (loop for key = class then (native-class-parent key)
+              while key thereis (assoc key entries)))))
+
+(defun method-function (protocol name)
+  (lambda (&rest args)
+    (let* ((signature (cons name (length args)))
+           (class (value-class (first args)))
+           (methods (cdr (implementation protocol class)))
+           (fn (cdr (assoc signature methods :test #'equal))))
+      (unless (member signature (protocol-signatures protocol) :test #'equal)
+        (error "wrong argument count for ~A" name))
+      (unless fn
+        (error "no implementation of ~A/~A for ~A"
+               (protocol-name protocol) name (if class (native-class-name class) "nil")))
+      (apply fn args))))
+
+(defun method-parts (node)
+  (let ((parts (form-value node)))
+    (unless (and (consp parts) (cdr parts)) (fail node "expected a method declaration"))
+    parts))
+
+(defun method-signature (name header)
+  (let ((params (bindings header)))
+    (unless params (fail header "protocol method requires a receiver"))
+    (when (find (clojure-name "&") params :key #'form-value)
+      (fail header "protocol methods require fixed arities"))
+    (cons name (length params))))
+
+(defun install-protocol (node args)
+  (unless args (fail node "missing protocol name"))
+  (let* ((symbol (identifier (pop args))) (name (symbol-name symbol))
+         (protocol (make-protocol :name name)) (methods nil))
+    (when (and args (stringp (form-value (car args)))) (pop args))
+    (dolist (declaration args)
+      (let* ((parts (method-parts declaration))
+             (method (symbol-name (identifier (car parts))))
+             (headers (cdr parts)))
+        (when (stringp (form-value (car (last headers)))) (setf headers (butlast headers)))
+        (unless headers (fail declaration "missing method parameters"))
+        (when (member method methods :test #'equal) (fail declaration "duplicate protocol method"))
+        (push method methods)
+        (dolist (header headers)
+          (let ((sig (method-signature method header)))
+            (when (member sig (protocol-signatures protocol) :test #'equal)
+              (fail header "duplicate method arity"))
+            (push sig (protocol-signatures protocol))))))
+    (publish-name name protocol)
+    (dolist (method methods) (publish-name method (method-function protocol method)))
+    symbol))
+
+(defun compile-method-body (params body record)
+  ;; The receiver occupies slot zero. Bind fields first so parameters and
+  ;; nested locals can shadow them. Closures capture the ordinary homes.
+  (compile-body (length params)
+    (lambda ()
+      (dolist (key (and record (native-class-keys record)))
+        (push (cons (clojure-name (symbol-name key))
+                    (result :invoke (literal #'lookup) 0 (literal key)))
+              (builder-locals *body*)))
+      (if record
+          (progn
+            (bind-pattern (car params) 0)
+            (loop-body body (loop for i from 1 below (length params) collect i) (cdr params)))
+          (loop-body body (loop for i below (length params) collect i) params)))))
+
+(defun compile-methods (protocol nodes record)
+  (let ((methods nil))
+    (dolist (node nodes)
+      (let* ((parts (method-parts node)) (name (symbol-name (identifier (car parts))))
+             (clauses (if (vector-form-p (form-value (second parts)))
+                          (list (cdr parts)) (mapcar #'form-value (cdr parts)))))
+        (dolist (clause clauses)
+          (unless (consp clause) (fail node "invalid method body"))
+          (let* ((header (car clause)) (sig (method-signature name header)))
+            (unless (member sig (protocol-signatures protocol) :test #'equal)
+              (fail header "no matching signature for ~A in ~A" name (protocol-name protocol)))
+            (when (assoc sig methods :test #'equal) (fail header "duplicate implementation"))
+            (push (cons sig (compile-method-body (bindings header) (cdr clause) record))
+                  methods)))))
+    methods))
+
+(defun protocol-at (node)
+  (let ((value (var-value (var-cell node))))
+    (unless (protocol-p value) (fail node "expected a protocol"))
+    value))
+
+(defun class-at (node)
+  (when (form-value node)
+    (let ((value (var-value (var-cell node))))
+      (unless (native-class-p value) (fail node "expected a type or nil"))
+      value)))
+
+(defun extend-groups (fixed groups by-protocol &optional record)
+  ;; Compile every group before publishing any of them. A bad method
+  ;; must not replace a working implementation in a running REPL.
+  (let ((pending nil))
+    (loop while groups for header = (pop groups)
+          for protocol = (if by-protocol fixed (protocol-at header))
+          for class = (if by-protocol (class-at header) fixed)
+          for methods = (loop while (and groups (consp (form-value (car groups))))
+                              collect (pop groups))
+          do (push (list protocol class (compile-methods protocol methods record)) pending))
+    (loop for (protocol class methods) in (nreverse pending) do
+      (setf (protocol-extensions protocol)
+            (acons class methods (remove class (protocol-extensions protocol) :key #'car)))))
+  nil)
+
+(defun protocol-procedures (bind)
+  (funcall bind "satisfies?" (lambda (p x) (if (implementation p (value-class x)) :true :false)))
+  (funcall bind "extends?" (lambda (p class)
+                             (if (assoc class (protocol-extensions p)) :true :false))))

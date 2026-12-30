@@ -68,7 +68,7 @@
     (remhash key *macros*)))
 
 (defun install-record (node args)
-  (unless (= (length args) 2) (fail node "expected record name and fields"))
+  (unless (>= (length args) 2) (fail node "expected record name and fields"))
   (let* ((name (symbol-name (identifier (first args))))
          (keys (loop for field in (bindings (second args))
                      collect (keyword-name (symbol-name (identifier field)))))
@@ -76,10 +76,18 @@
          (constructor (lambda (&rest values) (record-from-values class values))))
     (when (find #\/ name) (fail node "expected unqualified record name"))
     (unless (= (length keys) (length (remove-duplicates keys))) (fail node "duplicate field"))
-    (publish-name name class)
-    (publish-name (concatenate 'string name ".") constructor)
-    (publish-name (concatenate 'string "->" name) constructor)
-    (publish-name (concatenate 'string "map->" name) (lambda (map) (record-from-map class map)))
+    ;; Methods can construct another instance of their own record.
+    ;; Keep the constructor cells private until the methods compile.
+    (let* ((bindings (list (list class (qualify name))
+                           (list constructor (qualify (concatenate 'string name ".")))
+                           (list constructor (qualify (concatenate 'string "->" name)))
+                           (list (lambda (map) (record-from-map class map))
+                                 (qualify (concatenate 'string "map->" name)))))
+           (*pending-definitions* (mapcar #'list bindings)))
+      (extend-groups class (cddr args) nil class)
+      (dolist (cell bindings)
+        (setf (gethash (second cell) *vars*) cell)
+        (remhash (second cell) *macros*)))
     class))
 
 (defun record-type-of (x)

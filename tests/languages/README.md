@@ -374,6 +374,23 @@ The native collection categories are `Map`, `Set`, `Vector`, `List` and
 `Seq`. No Java class loader or reflection is available. The `:type`
 metadata key can override the result of `type`.
 
+### Clojure protocols
+
+Run `target/release/egclj examples/clojure/harvest.clj`. The
+[example](../../examples/clojure/harvest.clj) counts fruit in an orchard
+and a basket using one protocol function. It prints `42` and then
+`[40 50]` for the original orchard and an updated one.
+
+Declare methods with `defprotocol`. Implement them in `defrecord`,
+attach them to a type later with `extend-type`, or supply implementations
+for several types together with `extend-protocol`. Methods compile to
+native Core functions. The first argument selects the implementation.
+`satisfies?` checks a value including inherited methods. `extends?` checks
+the specified type directly. For example, an extension to `Number` covers
+a `Long` value but does not count as a direct extension to `Long`.
+`nil` requires its own extension. Method signatures have fixed argument
+counts and may have several arities.
+
 ### Clojure metadata
 
 `(with-meta [1 2] {:label :a})` attaches a map to a new vector sharing
