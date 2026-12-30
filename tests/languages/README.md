@@ -64,7 +64,7 @@ revision. The test reads the committed file with `git show`. For one mode
 use `python3 tests/languages/r7rs.py --tier auto`. The default runs T1,
 assigned T2 and automatic tiering separately.
 
-The runner selects 716 checks in fifteen complete groups.
+The runner selects 729 checks in sixteen complete groups.
 
 | Section | Checks |
 | --- | ---: |
@@ -83,6 +83,7 @@ The runner selects 716 checks in fifteen complete groups.
 | 6.10 Control Features | 34 |
 | 6.11 Exceptions | 30 |
 | Read syntax | 94 |
+| 6.14 System interface | 13 |
 
 The runner copies each selected section verbatim. It supplies Scheme
 procedures and a small `syntax-rules` definition in place of the full
@@ -105,8 +106,27 @@ For a reference run, use `make -C build/chibi-scheme` followed by
 `make -C build/chibi-scheme test-r7rs`. Chibi on Linux x86-64 ran 1,325
 checks in 18 groups at this revision. EGS runs the selected sections only.
 Keep the full suite as the destination. It assumes the full numeric
-tower, Unicode and all standard libraries and explicitly omits
-`delete-file`.
+tower, Unicode and all standard libraries.
+
+## Scheme process interface
+
+Run `python3 tests/languages/scheme-system.py` after `make egs`. The test
+copies the executable to a temporary directory and supplies a controlled
+environment. In a script, `(command-line)` starts with the script name and
+includes all following arguments. For example, running `egs -- test.scm "a b"`
+returns `("test.scm" "a b")`. The REPL uses the executable name.
+On Linux, environment enumeration uses the initial process environment
+in `/proc/self/environ`. Jiffies are monotonic microseconds. The
+[Scheme time API](https://standards.scheme.org/corrected-r7rs/r7rs-Z-H-8.html)
+allows an approximate atomic clock. EGS adds 37 seconds to Unix time
+using [IERS Bulletin C 72](https://datacenter.iers.org/data/html/bulletinc-072.html).
+This constant needs updating when the UTC offset changes.
+
+Normal exit runs outstanding `dynamic-wind` cleanup procedures from the
+inside out. Emergency exit skips those procedures. Both accept integer
+statuses from 0 through 255. Omitting the argument or passing `#t`
+returns 0. Other values return 1. The standalone test also checks file
+deletion and a recoverable error on a second deletion.
 
 ## Scheme text
 

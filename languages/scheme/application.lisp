@@ -102,6 +102,8 @@
   (let ((table (make-hash-table :test 'eq)))
     (flet ((bind (name fn) (setf (gethash (identifier name) table) (list fn))))
       (vector-procedures #'bind)
+      (bind "real?" (lambda (x) (boolean-value (realp x))))
+      (bind "exact?" (lambda (x) (boolean-value (rationalp x))))
       (bind "number?" (lambda (x) (boolean-value (numberp x))))
       (bind "integer?" (lambda (x) (boolean-value (or (integerp x)
                                                     (and (floatp x) (= x (truncate x)))))))
@@ -178,8 +180,7 @@
       (bind "assq" (lambda (x alist) (or (assoc x alist :test #'eq) +false+)))
       (bind "list?" (lambda (x)
                       (boolean-value (ignore-errors (and (listp x) (list-length x))))))
-      (bind "exit" (lambda (&optional (status 0))
-                     (egcl-ext:exit :code (if (eq status +false+) 1 0))))
+      (system-procedures #'bind)
       (bind "collect-garbage" (lambda () (egcl-ext:gc :full t) +unspecified+)))
     table))
 
@@ -200,7 +201,8 @@
 (defun import-library (node)
   (let ((name (mapcar #'symbol-name (datum node))))
     (cond ((member name '(("scheme" "base") ("scheme" "lazy") ("scheme" "case-lambda")
-                          ("scheme" "write") ("scheme" "read") ("scheme" "char")) :test #'equal))
+                          ("scheme" "write") ("scheme" "read") ("scheme" "char")
+                          ("scheme" "file") ("scheme" "process-context") ("scheme" "time")) :test #'equal))
           ((equal name '("evergreen" "diagnostics"))
            (setf (gethash (identifier "procedure-tier") *globals*) (list #'egcl-ext:function-tier)
                  (gethash (identifier "stack-depth") *globals*) (list #'stack-depth)
@@ -268,11 +270,13 @@
   ;; Hand the freshly restored image back to the runtime once so that
   ;; it can start listening for hot functions before user code runs.
   (when (eql step 1) (return-from start 1))
-  (let ((evergreen.core:*tier* :auto)
-        (egcl.xc::*sample-helper-operands* (eql step 2))
-        (args (cdr (egcl-ext:raw-command-line-arguments)))
-        (*syntax-environment* (scope *standard-syntax*))
-        (file nil) (noinform nil) (*globals* (initial-globals)))
+  (let* ((evergreen.core:*tier* :auto)
+         (egcl.xc::*sample-helper-operands* (eql step 2))
+         (raw (egcl-ext:raw-command-line-arguments))
+         (args (cdr raw))
+         (*command-line* nil)
+         (*syntax-environment* (scope *standard-syntax*))
+         (file nil) (noinform nil) (*globals* (initial-globals)))
     (loop while args for arg = (pop args) do
       (cond ((equal arg "--noinform") (setf noinform t))
             ((equal arg "--no-color"))
@@ -280,6 +284,7 @@
              (setf evergreen.core:*tier* (evergreen.core:parse-tier (pop args))))
             ((equal arg "--") (setf file (pop args)) (return))
             (t (setf file arg) (return))))
+    (setf *command-line* (cons (or file (car raw)) args))
     (if file
         (handler-case
             (with-open-file (stream file) (run-source stream file nil))

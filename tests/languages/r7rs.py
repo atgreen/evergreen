@@ -29,6 +29,7 @@ SECTIONS = {
     "6.10 Control Features": 34,
     "6.11 Exceptions": 30,
     "Read syntax": 94,
+    "6.14 System interface": 13,
 }
 ADAPTER = """(import (scheme base) (scheme write))
 (define (test-begin name) (write name) (newline))
