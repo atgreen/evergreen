@@ -59,6 +59,13 @@
 (defun prn (&rest xs)
   (let ((*readable-output* t)) (print-line xs)))
 
+(defun str (&rest xs)
+  (with-output-to-string (*standard-output*)
+    (dolist (x xs)
+      (when x
+        (let ((*readable-output* (not (or (stringp x) (characterp x)))))
+          (write-value x))))))
+
 (defun initial-vars ()
   (let ((table (make-hash-table :test 'equal)))
     (flet ((bind (name fn)
@@ -95,6 +102,11 @@
       (var-procedures #'bind)
       (exception-procedures #'bind)
       (sequence-procedures #'bind)
+      (text-procedures #'bind)
+      (let ((name "clojure.core/*in*"))
+        (setf (gethash name table)
+              (list *standard-input* name (map-literal (keyword-name "dynamic") :true))))
+      (bind "str" #'str)
       (bind "conj" #'conj-one)
       (bind "prn" #'prn)
       (bind "println" #'println)

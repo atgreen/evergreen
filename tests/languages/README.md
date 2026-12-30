@@ -342,6 +342,17 @@ when running these programs with `egclj`. The native dialect realizes
 elements one at a time and does not support transducer arities. Programs
 should avoid depending on how far ahead the JVM realizes chunks.
 
+[Text tests](clojure-text.py) compare `str`, `set`, `remove`,
+`partition-by`, `frequencies`, `sort-by` and `run!` with Clojure
+1.12.5. Both the sequence of groups and each individual group are
+lazy. Sorting is stable. Use numbers, strings, characters or booleans
+of the same kind as keys, with `nil` first, or supply a comparator
+returning a boolean or a signed number. Native strings use Unicode
+code points, so ordering above U+FFFF can differ from JVM UTF-16
+ordering. One-argument `slurp` reads a UTF-8 file by name or reads
+the dynamic input stream `*in*` to the end. URL and encoding options
+are unsupported.
+
 [Macro tests](clojure-macros.py) cover top-level `defmacro`,
 `macroexpand-1`, `macroexpand`, syntax quote, `~` and `~@`. The reader
 qualifies template names and gives each trailing-`#` symbol one fresh

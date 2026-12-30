@@ -82,3 +82,24 @@
   (funcall bind "dec" #'1-)
   (funcall bind "even?" (lambda (x) (if (evenp x) :true :false)))
   (funcall bind "odd?" (lambda (x) (if (oddp x) :true :false))))
+
+(defun matching-run (fn key xs)
+  (deferred
+   (lambda ()
+     (let ((s (as-seq xs)))
+       (when (and s (value-equal key (funcall fn (seq-head s))))
+         (seq-pair (seq-head s) (matching-run fn key (seq-tail s))))))))
+
+(defun lazy-partition-by (keyfn xs)
+  ;; The group itself can be infinite. Only find its end when the
+  ;; caller actually asks for the next group.
+  (deferred
+   (lambda ()
+     (let ((s (as-seq xs)))
+       (when s
+         (let* ((fn (call-target keyfn))
+                (head (seq-head s))
+                (run (seq-pair head (matching-run fn (funcall fn head) (seq-tail s)))))
+           (seq-pair run (deferred
+                          (lambda ()
+                            (lazy-partition-by fn (lazy-drop (collection-size run) s)))))))))))
