@@ -22,11 +22,19 @@
     (transfer procedure args)))
 
 (defvar *continuation*)
+(defvar *continuation-peak* nil)
+
+(defun note-depth ()
+  ;; Only the diagnostic run pays for walking a chain. Ordinary programs
+  ;; must be able to push a non-tail call in constant time.
+  (when *continuation-peak*
+    (setf *continuation-peak* (max *continuation-peak* (length *continuation*)))))
 
 ;; The tail of the chain is immutable. Popping changes only the current
 ;; pointer, so an escaped continuation can be invoked more than once.
 (defun push-next (next)
   (push next *continuation*)
+  (note-depth)
   nil)
 
 (defstruct (packet (:constructor packet (values))) values)
@@ -115,6 +123,7 @@
     (tail-call procedure
                (lambda (&rest answers)
                  (setf *continuation* saved)
+                 (note-depth)
                  (switch-winds winds (apply #'scheme-values answers))))))
 
 ;; GUARD evaluates its clauses outside the body's dynamic extent. If

@@ -150,6 +150,14 @@
                   (egcl-thread:current-thread) :stream stream :count 4096))))
     (1- (count #\Newline trace))))
 
+(defun stack-mapping-kib ()
+  ;; Linux exposes the current mapping, including pages grown during
+  ;; earlier calls. This bounds growth at page granularity.
+  (with-open-file (in "/proc/self/status")
+    (loop for line = (read-line in nil) while line
+          when (eql 0 (search "VmStk:" line))
+            return (parse-integer line :start 6 :junk-allowed t))))
+
 (defun import-library (node)
   (let ((name (mapcar #'symbol-name (datum node))))
     (cond ((member name '(("scheme" "base") ("scheme" "write") ("scheme" "read")) :test #'equal))
@@ -158,6 +166,11 @@
                  (gethash (identifier "stack-depth") *globals*) (list #'stack-depth)
                  (gethash (identifier "continuation-depth") *globals*)
                  (list (lambda () (length *continuation*)))
+                 (gethash (identifier "stack-mapping-kib") *globals*) (list #'stack-mapping-kib)
+                 (gethash (identifier "start-depth-measurement") *globals*)
+                 (list (lambda () (setf *continuation-peak* 0) +unspecified+))
+                 (gethash (identifier "finish-depth-measurement") *globals*)
+                 (list (lambda () (prog1 *continuation-peak* (setf *continuation-peak* nil))))
                  (gethash (identifier "live-bytes") *globals*)
                  (list (lambda () (getf (egcl-ext:memory-snapshot) :live-at-last-major-bytes)))))
           (t (fail node "unsupported library")))))

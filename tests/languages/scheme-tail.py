@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
-"""Compare the live stack and heap at the bottom of two tail chains."""
+"""Compare peak pending work, stack mapping growth and post-GC live data."""
 from pathlib import Path
 import resource
 import subprocess
@@ -24,11 +24,21 @@ source = """
         #f)))
 (define (grow n)
   (if (= n 0) (continuation-depth) (+ 0 (grow (- n 1)))))
+(start-depth-measurement)
 (grow 1)
+(finish-depth-measurement)
+(start-depth-measurement)
 (grow 64)
+(finish-depth-measurement)
 (procedure-tier ping)
+(start-depth-measurement)
 (ping 10000)
+(finish-depth-measurement)
+(stack-mapping-kib)
+(start-depth-measurement)
 (ping 10000000)
+(finish-depth-measurement)
+(stack-mapping-kib)
 (procedure-tier ping)
 """
 
@@ -43,7 +53,11 @@ for tier in ("t1", "t2", "auto"):
                             capture_output=True, text=True,
                             timeout=180, preexec_fn=small_stack)
     assert result.returncode == 0 and not result.stderr, result
-    low, high, before, short, long, after = result.stdout.splitlines()
+    (low, low_peak, high, high_peak, before, short, short_peak, short_stack,
+     long, long_peak, long_stack, after) = result.stdout.splitlines()
+    assert int(high_peak) >= int(low_peak) + 63, (low_peak, high_peak)
+    assert 0 < int(short_peak) == int(long_peak) < 10, (short_peak, long_peak)
+    assert 0 < int(long_stack) <= int(short_stack) + 64, (short_stack, long_stack)
     assert int(high) >= int(low) + 63, (low, high)
     a, b = [list(map(int, row.strip("()").split())) for row in (short, long)]
     assert a[0] == b[0] == 42, (a, b)
@@ -56,5 +70,7 @@ for tier in ("t1", "t2", "auto"):
         assert (before, after) == ("1", "2"), (before, after)
     if tier == "t1":
         assert (before, after) == ("1", "1"), (before, after)
+    print(f"{tier}: non-tail peak {low_peak} -> {high_peak}, "
+          f"tail peak {short_peak} -> {long_peak}, stack mapping KiB {short_stack} -> {long_stack}")
     print(f"{tier}: non-tail continuation depth {low} -> {high}, "
           f"tail [answer, frames, continuations, live bytes] {a} -> {b}")

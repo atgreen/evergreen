@@ -161,3 +161,16 @@ two-argument `=` and `hash`. Native hashes preserve equality for supported
 collection keys. Exact hash numbers and iteration order can differ from
 the JVM. The native test verifies that "Aa" and "BB" have identical
 hashes and can still be updated independently.
+
+### Tail-chain measurements
+
+`python3 tests/languages/scheme-tail.py` enables a diagnostic counter
+only around the calls under test. The counter observes every extension
+and restoration of the continuation chain. The negative control grew
+from 2 to 65 pending calls. Alternating one and seven arguments through
+10,000 and 10,000,000 tail calls peaked at one pending call in both
+runs, with eight native frames at the final sample. Linux reported
+132 KiB for the main stack mapping after both runs under a 2 MiB stack
+limit. This page-level measurement detects mapping growth and cannot
+resolve the exact highest byte touched. The live heap after GC grew by
+50,704 bytes. All three modes agreed on this Linux x86-64 run.
