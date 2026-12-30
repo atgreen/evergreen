@@ -339,19 +339,21 @@
             ((is "DEFPACKAGE" "IN-PACKAGE") (list (find-package (second form))))
             (t values)))))
 
+(defvar *loading-form-start* nil)
+
 (defun load-forms (s input)
   (call-with-source-reader
    s (lambda ()
-       (let ((w (session-world s)) (end (gensym)))
+       (let ((w (session-world s)) (end (gensym)) (*loading-form-start* (list nil)))
          (when (world-resident w) (prepare-resident-input s))
-         (loop with start = (list nil)
-               for number from 0
-               for form = (let ((*form-start* start))
+         (loop for number from 0
+               for form = (let ((*form-start* *loading-form-start*))
+                            (setf (car *loading-form-start*) nil)
                             (when *source-offsets* (clrhash *source-offsets*))
                             (read-target w input nil end))
                for before = *package*
                until (eq form end) do
-                 (let ((values (let ((*top-level-offset* (car start))
+                 (let ((values (let ((*top-level-offset* (car *loading-form-start*))
                                      (*form-path* (list number)))
                                  (multiple-value-list (process-read-form s form t nil)))))
                    ;; :PRINT T (*LOAD-PRINT*) shows each top-level form's values.
@@ -610,27 +612,45 @@
       (progv (list variable) (list nil)
         (funcall hook condition hook)))))
 
+(defun load-error-location ()
+  ;; The reader records the form's first character before parsing it.
+  ;; This also locates a form that never finished reading.
+  (let ((offset (car *loading-form-start*)))
+    (when (and *definition-file* offset *debug-source* (<= 0 offset (length *debug-source*)))
+      (format nil "~A:~D:~D: " *definition-file*
+              (1+ (count #\Newline *debug-source* :end offset))
+              (- offset (or (position #\Newline *debug-source* :end offset :from-end t) -1))))))
+
 (defun resident-batch (s inputs reporter)
+  ;; Capture the innermost file before unwinding restores the caller's
+  ;; source context. Print only if the condition reaches the batch exit.
+  (let ((location nil))
+    (handler-case
+        (handler-bind ((error (lambda (c)
+                                (call-debugger-hooks c)
+                                (setf location (load-error-location)))))
+          (run-batch-inputs s inputs))
+      (error (c)
+        (when location (write-string location *error-output*))
+        (write-line (condition-text c reporter) *error-output*)
+        (finish-output *error-output*)
+        (egcl::%exit 1)))))
+
+(defun run-batch-inputs (s inputs)
   ;; Earlier actions may install packages and macros needed by the
   ;; next reader. Pass paths directly to LOAD, including quotes and spaces.
-  (handler-case
-      (handler-bind ((error #'call-debugger-hooks))
-       (loop for (action . source) in inputs do
-        (ecase action
-          (:load (load-in-session s source))
-          (:eval
-           (with-input-from-string (in source)
-             (let ((end (gensym)) (results nil))
-               (loop
-                 (prepare-resident-input s)
-                 (let ((item (read-target (session-world s) in nil end)))
-                   (when (eq item end) (return))
-                   (setf results (resident-eval s item))))
-               (when results (fresh-line) (print-resident-results results))))))))
-    (error (c)
-      (write-line (condition-text c reporter) *error-output*)
-      (finish-output *error-output*)
-      (egcl::%exit 1))))
+  (loop for (action . source) in inputs do
+    (ecase action
+      (:load (load-in-session s source))
+      (:eval
+       (with-input-from-string (in source)
+         (let ((end (gensym)) (results nil))
+           (loop
+             (prepare-resident-input s)
+             (let ((item (read-target (session-world s) in nil end)))
+               (when (eq item end) (return))
+               (setf results (resident-eval s item))))
+           (when results (fresh-line) (print-resident-results results))))))))
 
 (defun repl-paint (style text)
   ;; Colour, when the bundle's EGCL-EXT::%REPL-PAINT exists and allows it.
