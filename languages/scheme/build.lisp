@@ -4,6 +4,7 @@
 (load "languages/scheme/reader.lisp")
 (load "languages/scheme/compiler.lisp")
 (load "languages/scheme/rules.lisp")
+(load "languages/scheme/definitions.lisp")
 (load "languages/scheme/expand.lisp")
 (load "languages/scheme/sequences.lisp")
 (load "languages/scheme/ports.lisp")

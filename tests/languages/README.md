@@ -64,12 +64,13 @@ revision. The test reads the committed file with `git show`. For one mode
 use `python3 tests/languages/r7rs.py --tier auto`. The default runs T1,
 assigned T2 and automatic tiering separately.
 
-The runner selects 299 checks in nine complete groups.
+The runner selects 314 checks in ten complete groups.
 
 | Section | Checks |
 | --- | ---: |
 | 4.1 Primitive expression types | 27 |
 | 4.3 Macros | 26 |
+| 5 Program structure | 15 |
 | 6.3 Booleans | 18 |
 | 6.4 Lists | 65 |
 | 6.5 Symbols | 17 |

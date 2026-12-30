@@ -14,6 +14,7 @@ FILE = "tests/r7rs-tests.scm"
 SECTIONS = {
     "4.1 Primitive expression types": 27,
     "4.3 Macros": 26,
+    "5 Program structure": 15,
     "6.3 Booleans": 18,
     "6.4 Lists": 65,
     "6.5 Symbols": 17,

@@ -51,6 +51,12 @@
         (cond
           ((eq op (identifier "begin"))
            (setf pending (append (cdr (proper-items node)) pending)))
+          ((eq op (identifier "define-values"))
+           (let ((parts (proper-items node)))
+             (unless (= 3 (length parts)) (fail node "expected formals and initializer"))
+             (setf pending (append (value-definitions node (second parts) (third parts)) pending))))
+          ((eq op (identifier "define-record-type"))
+           (setf pending (append (record-definitions node (cdr (proper-items node))) pending)))
           ((eq op (identifier "define-syntax"))
            (let ((items (proper-items node)))
              (unless (= 3 (length items)) (fail node "expected macro name and transformer"))
