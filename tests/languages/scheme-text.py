@@ -28,3 +28,29 @@ for tier in ("t1", "t2", "auto"):
     assert p.stderr.count("<stdin>:") == 3 and p.stderr.count("invalid character") == 2, p
     assert "invalid Unicode scalar" in p.stderr, p
     print(f"{tier}: Unicode properties, character round trips and scalar errors passed")
+
+strings = r"""
+(define text "Hi\x0;\"\n\\\a\b\t\r\x03BB;")
+(define out (open-output-string))
+(write text out)
+(collect-garbage)
+(string=? text (read (open-input-string (get-output-string out))))
+(string-ci=? "Straße" "STRASSE")
+(string-ci<? "a" "c" "b")
+(string-length "A\x1f700;B")
+"one\
+   two"
+(define s (string-copy "abcd"))
+(string-copy! s 0 s 1 4)
+s
+(guard (ex (else (error-object? ex))) (string-copy! s 3 "xyz"))
+(guard (ex (else (read-error? ex))) (read (open-input-string "\"\\x110000;\"")))
+(guard (ex (else (error-object? ex))) (string-ref "abc" 3))
+s
+"""
+for tier in ("t1", "t2", "auto"):
+    p = subprocess.run([binary, "--tier", tier], input=strings, text=True,
+                       capture_output=True, timeout=30)
+    assert (p.returncode, p.stderr, p.stdout.splitlines()) == (0, "", [
+        "#t", "#t", "#f", "3", '"onetwo"', '"bcdd"', "#t", "#t", "#t", '"bcdd"']), p
+    print(f"{tier}: string escapes, folding, overlap and invalid bounds passed")

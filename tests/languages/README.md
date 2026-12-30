@@ -64,7 +64,7 @@ revision. The test reads the committed file with `git show`. For one mode
 use `python3 tests/languages/r7rs.py --tier auto`. The default runs T1,
 assigned T2 and automatic tiering separately.
 
-The runner selects 492 checks in thirteen complete groups.
+The runner selects 622 checks in fourteen complete groups.
 
 | Section | Checks |
 | --- | ---: |
@@ -77,6 +77,7 @@ The runner selects 492 checks in thirteen complete groups.
 | 6.4 Lists | 65 |
 | 6.5 Symbols | 17 |
 | 6.6 Characters | 79 |
+| 6.7 Strings | 130 |
 | 6.8 Vectors | 43 |
 | 6.9 Bytevectors | 39 |
 | 6.10 Control Features | 34 |
@@ -114,7 +115,9 @@ on the SBCL build (tested with SBCL 2.6.11). See the
 
 `python3 tests/languages/scheme-text.py` checks named and hexadecimal
 characters, delimiter round trips, non-ASCII properties, comparison
-chains and rejection of invalid scalar values.
+chains, string escapes, overlapping copies and invalid scalar values.
+String case conversion uses per-character full mappings. Lowercasing
+Greek sigma uses the ordinary form even at the end of a word.
 
 ## Scheme macros
 

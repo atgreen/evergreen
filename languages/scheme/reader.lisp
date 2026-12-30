@@ -66,6 +66,23 @@
                 (return ch)))))
           (t (return ch)))))
 
+(defun hexadecimal-escape (input location)
+  (loop with value = 0
+        for count from 0 for ch = (take input)
+        for digit = (and ch (digit-char-p ch 16))
+        do (cond ((and (eql ch #\;) (plusp count))
+                  (return (or (ignore-errors (scalar-character value))
+                              (error "~A: invalid scalar escape" location))))
+                 ((and digit (<= value #x10ffff)) (setf value (+ (* 16 value) digit)))
+                 (t (error "~A: invalid hexadecimal escape" location)))))
+
+(defun continued-line (input first location)
+  (let ((end first))
+    (loop while (member end '(#\Tab #\Space)) do (setf end (take input)))
+    (unless (member end '(#\Return #\Newline)) (error "~A: expected line ending" location))
+    (when (and (eql end #\Return) (eql (ahead input) #\Newline)) (take input))
+    (loop while (member (ahead input) '(#\Tab #\Space)) do (take input))))
+
 (defun delimited-text (input end location)
   (with-output-to-string (out)
     (loop for ch = (take input) do
@@ -73,11 +90,15 @@
             ((char= ch end) (return))
             ((char= ch #\\)
              (let ((escape (take input)))
-               (write-char (case escape
-                             (#\n #\Newline) (#\t #\Tab) (#\r #\Return)
-                             ((#\" #\| #\\) escape)
-                             (otherwise (error "~A: invalid escape" location)))
-                           out)))
+               (if (and (char= end #\") (space-p escape))
+                   (continued-line input escape location)
+                   (write-char (case escape
+                                 (#\a (code-char 7)) (#\b (code-char 8))
+                                 (#\n #\Newline) (#\t #\Tab) (#\r #\Return)
+                                 (#\x (hexadecimal-escape input location))
+                                 ((#\" #\| #\\) escape)
+                                 (otherwise (error "~A: invalid escape" location)))
+                               out))))
             (t (write-char ch out))))))
 
 (defparameter *character-names*

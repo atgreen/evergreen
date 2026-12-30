@@ -23,6 +23,7 @@ SECTIONS = {
     "6.4 Lists": 65,
     "6.5 Symbols": 17,
     "6.6 Characters": 79,
+    "6.7 Strings": 130,
     "6.8 Vectors": 43,
     "6.9 Bytevectors": 39,
     "6.10 Control Features": 34,
