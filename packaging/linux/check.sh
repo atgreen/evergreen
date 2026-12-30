@@ -29,15 +29,15 @@ for distro in "${distros[@]}"; do
         if command -v dpkg >/dev/null; then
             # The minimal Ubuntu image excludes manual pages by default.
             dpkg --path-include="/usr/share/man/*" --path-include="/usr/share/doc/*" \
-                -i /packages/egscm_*.deb /packages/egclj_*.deb /packages/egpy_*.deb </dev/null
+                -i /packages/egscm_*.deb </dev/null
             sh -s
             dpkg --path-include="/usr/share/man/*" -i /packages/egcl_*.deb
             echo "$1  /usr/bin/egcl" | sha256sum -c -
         else
-            rpm -i /packages/egscm-*.x86_64.rpm /packages/egclj-*.x86_64.rpm /packages/egpy-*.x86_64.rpm </dev/null
+            rpm -i /packages/egscm-*.x86_64.rpm </dev/null
             sh -s
             rpm -i /packages/egcl-[0-9]*.x86_64.rpm
-            rpm -V egcl egscm egclj egpy
+            rpm -V egcl egscm
         fi
         egcl --version
         test -s /usr/share/man/man1/egclctl.1.gz

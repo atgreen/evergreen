@@ -22,5 +22,3 @@ env -i HOME="$home" PATH=/nonexistent "$prefix/bin/egscm" --build "$home/escape"
     "$prefix/share/doc/egscm/escape.scm"
 test "$(env -i HOME="$home" PATH=/nonexistent "$home/escape")" = '(42 100)'
 echo "egscm built and ran a standalone application"
-check_example egclj vector.clj '[40 42 :ok]'
-check_example egpy adder.py '42 43'

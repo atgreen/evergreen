@@ -7,15 +7,13 @@ The unsigned artifacts expire after 30 days. A checksum detects a damaged
 download. It does not authenticate the publisher.
 
 A push of a version tag matching the workspace version, such as `v0.4.0`,
-builds release packages. The x86-64 artifact contains the four rows
+builds release packages. The x86-64 artifact contains the two rows
 below, one shared `egcl-0.4.0-1.src.rpm` and `SHA256SUMS`.
 
 | Language | Fedora 44 | Ubuntu 24.04 | Linux archive |
 | --- | --- | --- | --- |
 | Common Lisp | `egcl-*.x86_64.rpm` | `egcl_*_amd64.deb` | `egcl-linux-x86_64-*.tar.gz` |
 | Scheme | `egscm-*.x86_64.rpm` | `egscm_*_amd64.deb` | `egscm-linux-x86_64-*.tar.gz` |
-| Clojure | `egclj-*.x86_64.rpm` | `egclj_*_amd64.deb` | `egclj-linux-x86_64-*.tar.gz` |
-| Python preview | `egpy-*.x86_64.rpm` | `egpy_*_amd64.deb` | `egpy-linux-x86_64-*.tar.gz` |
 
 Each package works independently. After checking the hashes, install
 Scheme with `sudo dnf install ./egscm-*.x86_64.rpm` or
@@ -28,10 +26,10 @@ cd egscm-linux-x86_64
 usr/bin/egscm usr/share/doc/egscm/escape.scm
 ```
 
-Expect `(42 100)`. The Clojure example `egclj /usr/share/doc/egclj/vector.clj`
-prints `[40 42 :ok]`. The [Python preview](../../tests/languages/README.md#native-python)
-example `egpy /usr/share/doc/egpy/adder.py` prints `42 43`.
-See the [Lisp guide](../../docs/user/lisps.md) for REPLs and compatibility.
+Expect `(42 100)`. See the [Scheme guide](../../docs/user/scheme.md)
+for standalone applications and library imports. CI continues to test
+the Clojure and Python previews from the development checkout. The shared
+source RPM omits their compiler sources and example directories.
 
 Pushes to `eg-lisp` run the native x86-64 jobs. The workflow rejects mismatched
 tags. Branch and pull request builds include `~test`, a timestamp and
@@ -95,8 +93,8 @@ packaging/linux/check.sh
 ```
 
 The x86-64 DEBs and archives use a verified T2 release image.
-The shared source RPM rebuilds that image offline, then saves each
-frontend as a separate executable. Cross-target packages keep
+The shared source RPM rebuilds that image offline, then saves Scheme
+as a separate executable. Cross-target packages keep
 their existing build policies.
 
 The SRPM contains the spec, exported sources and locked Cargo dependencies.
@@ -112,9 +110,9 @@ rpmbuild --rebuild ./egcl-*.src.rpm
 ```
 
 Set `CONTAINER_ENGINE=podman` to use Podman. The check installs each
-format in a fresh container with networking disabled. It runs the three
-new examples before installing Common Lisp, verifies the installed RPM
-files and evaluates Lisp with ASDF. Run `packaging/linux/check-archives.sh`
+format in a fresh container with networking disabled. It runs Scheme examples
+and builds a standalone application before installing Common Lisp. It then
+verifies the installed RPM files and evaluates Lisp with ASDF. Run `packaging/linux/check-archives.sh`
 to compare each extracted DEB with its archive and the original executable.
 
 Cargo strips native debug information from the release launcher before

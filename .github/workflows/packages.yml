@@ -56,8 +56,10 @@ jobs:
         with:
           name: deb-x86_64
           path: |
-            target/packages/*.deb
-            target/packages/*.tar.gz
+            target/packages/egcl_*_amd64.deb
+            target/packages/egscm_*_amd64.deb
+            target/packages/egcl-linux-x86_64-*.tar.gz
+            target/packages/egscm-linux-x86_64-*.tar.gz
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -95,7 +97,10 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rpm-x86_64
-          path: target/packages/*.rpm
+          path: |
+            target/packages/egcl-*.src.rpm
+            target/packages/egcl-*.x86_64.rpm
+            target/packages/egscm-*.x86_64.rpm
           if-no-files-found: error
           compression-level: 0
           retention-days: 1

@@ -34,16 +34,6 @@ License: (GPL-3.0-or-later WITH Classpath-exception-2.0) AND MIT
 %description -n egscm
 Standalone native Scheme compiler and REPL targeting R7RS-small.
 
-%package -n egclj
-Summary: Evergreen Clojure
-%description -n egclj
-Standalone compiler and REPL for Evergreen's native Clojure dialect.
-
-%package -n egpy
-Summary: Evergreen Python preview
-%description -n egpy
-Standalone native compiler for a subset of Python.
-
 %prep
 %setup -q
 mkdir -p .cargo
@@ -60,7 +50,7 @@ export CARGO_BUILD_JOBS=%{_smp_build_ncpus}
 # Strip at link time, before the Lisp image is appended to the launcher.
 export RUSTFLAGS="${RUSTFLAGS:-} -Cdebuginfo=0 -Cstrip=debuginfo"
 compiler/bootstrap/build-cold.sh --bundle --release
-make egscm egclj egpy
+make egscm
 
 %install
 install -Dm755 target/release/egclctl %{buildroot}%{_bindir}/egclctl
@@ -68,21 +58,15 @@ install -Dm755 target/release/egcl %{buildroot}%{_bindir}/egcl
 install -Dm644 packaging/linux/egclctl.1 %{buildroot}%{_mandir}/man1/egclctl.1
 gzip -9n %{buildroot}%{_mandir}/man1/egclctl.1
 install -Dm644 -t %{buildroot}%{_datadir}/common-lisp/source/egcl-embed lib/egcl-embed/egcl-embed-asdf.asd lib/egcl-embed/asdf-integration.lisp
-for name in egcl egscm egclj egpy; do
+for name in egcl egscm; do
     install -Dm644 -t %{buildroot}%{_datadir}/licenses/$name LICENSE LICENSE.classpath-exception lisp/UNICODE-LICENSE.txt
 done
-for name in egscm egclj egpy; do
-    install -Dm755 target/release/$name %{buildroot}%{_bindir}/$name
-done
+install -Dm755 target/release/egscm %{buildroot}%{_bindir}/egscm
 install -Dm644 -t %{buildroot}%{_docdir}/egscm docs/user/scheme.md examples/scheme/escape.scm examples/scheme/srfi.scm
 install -Dm644 -t %{buildroot}%{_datadir}/licenses/egscm languages/scheme/srfi/SRFI-NOTICES.txt
-install -Dm644 examples/clojure/vector.clj %{buildroot}%{_docdir}/egclj/vector.clj
-install -Dm644 examples/python/adder.py %{buildroot}%{_docdir}/egpy/adder.py
 
 %check
-for name in egscm egclj egpy; do
-    cmp target/release/$name %{buildroot}%{_bindir}/$name
-done
+cmp target/release/egscm %{buildroot}%{_bindir}/egscm
 sh packaging/linux/check-languages.sh %{buildroot}/usr
 cmp target/release/egclctl %{buildroot}%{_bindir}/egclctl
 env PATH=/nonexistent %{buildroot}%{_bindir}/egclctl --version
@@ -106,13 +90,3 @@ grep -Fx '(42 T)' result
 %{_bindir}/egscm
 %doc %{_docdir}/egscm
 %license %{_datadir}/licenses/egscm
-
-%files -n egclj
-%{_bindir}/egclj
-%doc %{_docdir}/egclj
-%license %{_datadir}/licenses/egclj
-
-%files -n egpy
-%{_bindir}/egpy
-%doc %{_docdir}/egpy
-%license %{_datadir}/licenses/egpy

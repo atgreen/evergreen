@@ -20,15 +20,14 @@ trap 'rm -rf -- "$tmp"' EXIT
 if [[ $part != srpm ]]; then
     compiler/bootstrap/check-release.sh "$bin"
     # Stage each frontend separately. The saved image is part of its ELF.
-    make egscm egclj egpy
-    for name in egcl egscm egclj egpy; do
+    make egscm
+    for name in egcl egscm; do
         tree="$tmp/$name-linux-x86_64"
         doc="$tree/usr/share/doc/$name"
         mkdir -p "$tree/DEBIAN"
         install -Dm755 "target/release/$name" "$tree/usr/bin/$name"
         install -Dm644 LICENSE "$doc/copyright"
         install -Dm644 -t "$doc" LICENSE.classpath-exception lisp/UNICODE-LICENSE.txt
-        section=lisp
         case $name in
             egcl)
                 title="Common Lisp"
@@ -44,17 +43,6 @@ if [[ $part != srpm ]]; then
                 detail="Native Scheme compiler and REPL targeting R7RS-small."
                 install -m644 docs/user/scheme.md examples/scheme/{escape,srfi}.scm languages/scheme/srfi/SRFI-NOTICES.txt "$doc/"
                 ;;
-            egclj)
-                title=Clojure
-                detail="Native Clojure dialect with a compiler and REPL."
-                install -m644 examples/clojure/vector.clj "$doc/"
-                ;;
-            egpy)
-                section=python
-                title="Python preview"
-                detail="Native compiler for a subset of Python."
-                install -m644 examples/python/adder.py "$doc/"
-                ;;
         esac
         glibc=$(readelf --version-info "$tree"/usr/bin/* | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
         [[ $glibc ]]
@@ -62,7 +50,7 @@ if [[ $part != srpm ]]; then
 Package: $name
 Version: $version-1
 Architecture: amd64
-Section: $section
+Section: lisp
 Priority: optional
 Maintainer: Anthony Green <green@moxielogic.com>
 Homepage: https://github.com/atgreen/evergreen
@@ -81,7 +69,9 @@ if [[ $part != deb ]]; then
     # No prebuilt EGCL in the SRPM. Include all locked crates for offline builds.
     src="egcl-$version"
     mkdir -p "$tmp/SOURCES" "$tmp/$src"
-    git archive HEAD | tar -xf - -C "$tmp/$src"
+    # Keep the preview frontends in the development checkout only.
+    git archive HEAD -- . ':(exclude)languages/clojure' ':(exclude)languages/python' \
+        ':(exclude)examples/clojure' ':(exclude)examples/python' | tar -xf - -C "$tmp/$src"
     (cd "$tmp/$src" && cargo vendor --offline --locked vendor >cargo-config.toml)
     # Cargo indexes even upstream editor settings. Keep checksums for every
     # distributed file and restore Cargo's hidden filenames in RPM %prep.

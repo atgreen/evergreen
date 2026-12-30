@@ -153,10 +153,16 @@ jobs:
         run: |
           packaging/wasm/package.sh
           packaging/wasm/package-scheme.sh
+          cd target/packages
+          cat egscm-wasm64-*.tar.gz.sha256 >> SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: egcl-wasm64
-          path: target/packages/
+          path: |
+            target/packages/egcl-wasm64-*.tar.gz
+            target/packages/egscm-wasm64-*.tar.gz
+            target/packages/SHA256SUMS
           if-no-files-found: error
           retention-days: 30

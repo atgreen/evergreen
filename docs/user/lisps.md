@@ -1,7 +1,8 @@
 # Three standalone Lisps
 
-Download an individual [Linux RPM, DEB or archive](../../packaging/linux/README.md)
-from a successful Linux packages run. To build on Linux x86-64,
+[Linux RPMs, DEBs and archives](../../packaging/linux/README.md) are
+available for Common Lisp and Scheme. Build the Clojure and Python
+previews from source. To build on Linux x86-64,
 install the [source build prerequisites](../../README.md#getting-egcl).
 From an `eg-lisp` checkout, run
 
