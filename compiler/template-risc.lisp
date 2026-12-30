@@ -1014,6 +1014,14 @@ rotated run of ones; all-zero and all-one words are not encodable."
                    :load-home (lambda (reg home) (r-home c t reg home homes))
                    :store-home (lambda (home reg) (r-home c nil reg home homes))))
 
+(defun risc-body-control (c body action &optional key landing (index 0) (literal 0))
+  ;; Landing numbers never escape their owning body. The key is the
+  ;; fifth C argument.
+  (let ((reg (fifth (risc-port-args *risc*))))
+    (risc-control c action (if landing (length (push landing (rb-landings body))) index)
+                  (cond (key (lambda () (funcall (rb-load-home body) reg key)))
+                        ((plusp literal) (lambda () (r-load-constant c reg literal)))))))
+
 (defun risc-operation (c body id op operands)
   "Emit the operation ID, OP with OPERANDS of BODY, and return true.
 Return NIL for an operation the port emits itself."
@@ -1026,7 +1034,8 @@ Return NIL for an operation the port emits itself."
       (flet ((load-home (reg home) (funcall load-home reg home))
              (store-home (home reg) (funcall store-home home reg))
              (shuffle (step &rest more)
-               (and shuffle (apply shuffle step id c load-home store-home more))))
+               (and shuffle (apply shuffle step id c load-home store-home more)))
+             (control (action &rest more) (apply #'risc-body-control c body action more)))
         (case op
           (:label
            (destructuring-bind (name) operands
@@ -1233,5 +1242,59 @@ Return NIL for an operation the port emits itself."
              (risc-buffer-call c +exec-instance+ +callable-layout+ (list entry env) homes transfer)
              (store-home dst obj)))
           (:cell-store (risc-buffer-call c +exec-store-slot+ 0 operands homes transfer))
+          ((:pack-arguments :extend-values)
+           ;; pack(exec, groups) and extend_values(exec, cursor) return
+           ;; zero when they leave a pending transfer.
+           (destructuring-bind (dst value) operands
+             (if (eq op :pack-arguments)
+                 (r-load-constant c arg value)
+                 (load-home arg value))
+             (r-mov c obj exec)
+             (r-call-helper c (if (eq op :pack-arguments) +exec-pack+ +exec-extend-values+))
+             (r-cbz c obj transfer)
+             (store-home dst obj)))
+          ((:bind-special :write-special :read-special)
+           (destructuring-bind (home index) operands
+             (risc-special c op index (lambda () (load-home (fifth args) home)) transfer)
+             (when (eq op :read-special) (store-home home obj))))
+          (:bind-progv
+           (control +ctrl-progv+ (first operands))
+           (risc-pending c transfer))
+          (:end-progv (control +ctrl-end-progv+))
+          (:unbind-special (control +ctrl-unbind+))
+          ((:push-block :push-tags)
+           (destructuring-bind (dst &rest targets) operands
+             (assert (and targets (or (eq op :push-tags) (null (cdr targets)))))
+             (let ((base (1+ (length (rb-landings body)))))
+               (dolist (target targets) (push target (rb-landings body)))
+               (control +ctrl-target+ nil nil base (if (eq op :push-tags) (length targets) 0)))
+             (r-cbz c obj transfer)
+             (store-home dst obj)))
+          (:return-from
+           (destructuring-bind (key) operands
+             (control +ctrl-return+ key)
+             (r-branch c :al transfer)))
+          (:go
+           (destructuring-bind (key index) operands
+             (check-type index (unsigned-byte 31))
+             (control +ctrl-go+ key nil index)
+             (r-branch c :al transfer)))
+          (:push-catch
+           (destructuring-bind (tag landing) operands
+             (control +ctrl-catch+ tag landing)
+             (r-cbnz c obj transfer)))
+          ((:pop-catch :pop-target) (control +ctrl-pop+))
+          (:push-cleanup
+           (destructuring-bind (landing) operands
+             (control +ctrl-protect+ nil landing)
+             (r-cbnz c obj transfer)))
+          (:begin-cleanup (control +ctrl-begin+))
+          (:end-cleanup
+           (control +ctrl-end+)
+           (r-cbnz c obj transfer))
+          (:throw
+           (destructuring-bind (tag) operands
+             (control +ctrl-throw+ tag)
+             (r-branch c :al transfer)))
           (t (return-from risc-operation nil)))
         t))))

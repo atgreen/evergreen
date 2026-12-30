@@ -1464,14 +1464,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (store-home (index reg) (a64-home c nil reg index homes))
              (resume (id phase)
                (push (list id phase (pc c)) (body-code-resumes c)))
-             (control (action &optional key landing (index 0) (literal 0))
-               ;; Landing numbers never escape their owning body.
-               (risc-control c action (if landing (length (push landing (rb-landings body))) index)
-                            (cond (key (lambda () (load-home 4 key)))
-                                  ((plusp literal) (lambda () (a64-load-constant c 4 literal))))))
-             (control-status (condition)
-               ;; Branch to the transfer exit on the helper's result.
-               (if (eq condition :eq) (a64-cbz c 0 transfer) (a64-cbnz c 0 transfer)))
              (prepare (tail) (risc-prepare c tail exhausted))
              (invoke (target cleanup &optional site)
                ;; X7 is the callable register and X9 scratch, so X6 and
@@ -1859,17 +1851,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (a64-ldr c 0 0 8)
              (store-home dst 0)))
           (:bind-values (risc-bind-values c operands #'store-home))
-          ((:pack-arguments :extend-values)
-           ;; pack(exec, groups) and extend_values(exec, cursor) return
-           ;; zero when they leave a pending transfer.
-           (destructuring-bind (dst arg) operands
-             (if (eq op :pack-arguments)
-                 (a64-load-constant c 1 arg)
-                 (load-home 1 arg))
-             (a64-mov c 0 +a64-exec+)
-             (a64-call-helper c (if (eq op :pack-arguments) +exec-pack+ +exec-extend-values+))
-             (a64-cbz c 0 transfer)
-             (store-home dst 0)))
           (:nth-value
            (destructuring-bind (dst index) operands
              (risc-nth-value c (lambda (r) (load-home r index)) bad-list)
@@ -1881,49 +1862,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
           (:combine-values
            (destructuring-bind (groups slot) operands
              (a64-combine-values c groups slot transfer frame (and (eq t *profile-t1*) id))))
-          ((:bind-special :write-special :read-special)
-           (destructuring-bind (home index) operands
-             (risc-special c op index (lambda () (load-home 4 home)) transfer)
-             (when (eq op :read-special) (store-home home 0))))
-          (:bind-progv
-           (control +ctrl-progv+ (first operands))
-           (risc-pending c transfer))
-          (:end-progv (control +ctrl-end-progv+))
-          (:unbind-special (control +ctrl-unbind+))
-          ((:push-block :push-tags)
-           (destructuring-bind (dst &rest targets) operands
-             (assert (and targets (or (eq op :push-tags) (null (cdr targets)))))
-             (let ((base (1+ (length (rb-landings body)))))
-               (dolist (target targets) (push target (rb-landings body)))
-               (control +ctrl-target+ nil nil base (if (eq op :push-tags) (length targets) 0)))
-             (control-status :eq)
-             (store-home dst 0)))
-          (:return-from
-           (destructuring-bind (key) operands
-             (control +ctrl-return+ key)
-             (a64-branch c :al transfer)))
-          (:go
-           (destructuring-bind (key index) operands
-             (check-type index (unsigned-byte 31))
-             (control +ctrl-go+ key nil index)
-             (a64-branch c :al transfer)))
-          (:push-catch
-           (destructuring-bind (tag landing) operands
-             (control +ctrl-catch+ tag landing)
-             (control-status :ne)))
-          ((:pop-catch :pop-target) (control +ctrl-pop+))
-          (:push-cleanup
-           (destructuring-bind (landing) operands
-             (control +ctrl-protect+ nil landing)
-             (control-status :ne)))
-          (:begin-cleanup (control +ctrl-begin+))
-          (:end-cleanup
-           (control +ctrl-end+)
-           (control-status :ne))
-          (:throw
-           (destructuring-bind (tag) operands
-             (control +ctrl-throw+ tag)
-             (a64-branch c :al transfer)))
           (:aref
            (destructuring-bind (dst array index &optional slot) operands
              (load-home 0 array)
@@ -2053,7 +1991,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
       ;; state and packet before it returns a landing number.
       (when (dynamic-frame-p operations (rb-landings body))
         (a64-pending-conversion c transfer)
-        (control +ctrl-unwind+)
+        (risc-body-control c body +ctrl-unwind+)
         (loop for target in (reverse (rb-landings body)) for i from 1
               do (a64-cmp-imm c 0 i)
                  (a64-branch c :eq target)))
