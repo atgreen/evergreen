@@ -242,7 +242,7 @@
          (hashes (define-package w "EGCL-HASH" :use '("CL")))
          (literal-edges nil) (root-count 0)
          (user-cores (make-hash-table))
-         (exports nil) (observations (make-hash-table))
+         (exports nil)
          (slots (make-hash-table :test #'equal)) (definitions (make-hash-table :test #'equal))
          (names (make-array 16 :adjustable t :fill-pointer 0)))
     ;; Keep private constructors outside the source reader's package map.
@@ -365,13 +365,10 @@
                        (gethash (standard-name s "*COMPILE-FILE-TRUENAME*") (session-compile-values s))
                        (read-physical-path w source-true)))
                (if package (setf (world-current w) package) (select-package w "CL-USER"))
-               (let ((local nil) (pending nil)
-                     (imports
-                       (loop for export in exports
-                             for name = (core-function-name (inline-export-body export))
-                             for observation = (import-inline s export (cdr (slot name)) 1
-                                                              (gethash name definitions))
-                             when observation collect observation)))
+               (let ((pending nil))
+                 (dolist (export exports)
+                   (let ((name (core-function-name (inline-export-body export))))
+                     (import-inline s export (cdr (slot name)) 1 (gethash name definitions))))
                  (setf (session-load-initializer s)
                        (lambda (body id) (initializer body ordinal id))
                        (session-on-action s)
@@ -394,7 +391,6 @@
                                                      :lift #'lift :resolve-symbols (unless package definitions)))
                                     (export (retain-inline s core index (list ordinal id) 1)))
                                (setf (gethash name definitions) core)
-                               (push (list index (1+ index) core) local)
                                (when export (push export pending)))))))
                  (if expression
                      (let ((form (read-target w input)) (end (gensym)))
@@ -427,9 +423,6 @@
                             (,(standard-name s "CATCH") ',(condition-symbol s "%UNHANDLED")
                               (,(standard-name s "APPLY") (function ,entry) ,args)))) nil t)
                      (setf entry run)))
-                 (let ((visible (append local imports)))
-                   (dolist (record local)
-                     (setf (gethash (third record) observations) visible)))
                  (setf exports (append pending exports)))))
       (flet ((fresh-session ()
                ;; Keep the unit's literal indices but discard compile-time bindings.
@@ -516,7 +509,7 @@
         (values s (cdr index)
                 (map 'vector (lambda (n) (or (gethash n definitions)
                                              (error "Undefined function ~A" (if (symbolp n) (symbol-name n) n))))
-                     names) observations edges user-cores (cdr (gethash requested slots)))))))
+                     names) edges user-cores (cdr (gethash requested slots)))))))
 
 (defun lower-closed-returns (cores)
   ;; Only the private preview unit has immutable definitions. A general
@@ -538,22 +531,7 @@
                changed)))
     (loop while (some #'simplify cores))))
 
-(defun reachable-preview-core (core)
-  ;; The legacy T2 builder needs an incoming packet depth at every
-  ;; label. A nonlocal exit in an expanded sequence loop can leave
-  ;; unreachable labels. Keep the original order and T1 recovery IDs.
-  (let ((live (make-hash-table)) (ops (core-function-operations core)))
-    (dolist (block (cfg-blocks (build-cfg core)))
-      (dolist (inst (bb-instructions block))
-        (setf (gethash (instruction-id inst) live) t)))
-    (if (= (hash-table-count live) (length ops))
-        core
-        (let ((copy (copy-core-function core)))
-          (setf (core-function-operations copy)
-                (remove-if-not (lambda (op) (gethash (first op) live)) ops))
-          copy))))
-
-(defun preview-output (session entry cores observations edges user-cores tier out &optional requested)
+(defun preview-output (session entry cores edges user-cores tier out &optional requested)
   (let* ((world (session-world session))
          (osr (equal tier "T2-osr"))
          (live (equal tier "T1-live"))
@@ -572,14 +550,11 @@
           when (> (core-function-homes core) egcl.abi::+home-limit+) do (pack-local-homes core))
     ;; Forced T2 is all-or-nothing. Decline before the first output byte.
     (when all-hot
-      (when *graph-check*
-        (loop for core across cores for id from 1
-              for preview = (and (equal tier "T2") (gethash core user-cores)
-                                 (check-t2-support core :general-numbers t))
-              do (let ((machine (funcall *graph-check* core id 1
-                                         :guard-fixnums (and (equal tier "T2-assigned") :assigned))))
-                   (unless preview (setf (aref machines (1- id)) machine))))
-        (format *error-output* "verified pruned SSA for ~D definitions~%" (length cores))))
+      (loop for core across cores for id from 1
+            do (setf (aref machines (1- id))
+                     (funcall *graph-check* core id 1
+                              :guard-fixnums (and (equal tier "T2-assigned") :assigned))))
+      (format *error-output* "verified pruned SSA for ~D definitions~%" (length cores)))
     (labels ((word (n)
                (check-type n (unsigned-byte 32))
                (if (functionp out) (funcall out n)
@@ -652,22 +627,19 @@
                      (when live (if *helper-osr* (blob data) (word 0)))))
                (when all-hot
                  (handler-case
-                     (blob (if (aref machines (1- id))
-                               (or (and (equal tier "T2-assigned")
-                                        (fboundp 'emit-assigned-x64)
-                                        (eq *graph-emitter* (symbol-function 'emit-assigned-x64))
-                                        (guarded-aggregate-reader core id
-                                          (lambda (def rev)
-                                            (declare (ignore rev))
-                                            (aref cores (1- def)))))
-                                   (funcall *graph-emitter* (aref machines (1- id))))
-                               (funcall (or egcl.abi::*specializer* #'specialize)
-                                        (reachable-preview-core core) id 1 (gethash core observations))))
+                     (blob (or (and (equal tier "T2-assigned")
+                                    (fboundp 'emit-assigned-x64)
+                                    (eq *graph-emitter* (symbol-function 'emit-assigned-x64))
+                                    (guarded-aggregate-reader core id
+                                      (lambda (def rev)
+                                        (declare (ignore rev))
+                                        (aref cores (1- def)))))
+                               (funcall *graph-emitter* (aref machines (1- id)))))
                    (error (e)
                      (error "Cannot compile ~A with ~A: ~A"
                             (core-function-name core) tier e))))))))
 
-(defun preview-adaptive (session entry cores observations edges user-cores tier out)
+(defun preview-adaptive (session entry cores edges user-cores tier out)
   ;; Frame the baseline so stdout stays open for subsequent native bodies.
   ;; Collect references to blobs without copying their contents.
   (let ((size 0) chunks
@@ -679,7 +651,7 @@
            (word (n)
              (check-type n (unsigned-byte 32))
              (dotimes (i 4) (write-byte (ldb (byte 8 (* 8 i)) n) out))))
-      (preview-output session entry cores observations edges user-cores "T1" #'collect-chunk)
+      (preview-output session entry cores edges user-cores "T1" #'collect-chunk)
       (word size)
       (dolist (x (nreverse chunks))
         (if (integerp x) (word x) (write-sequence x out)))
@@ -696,13 +668,13 @@
         (destructuring-bind (program mode input entry tier &rest providers) (host-argv)
           (declare (ignore program))
           (flet ((compile-input (stream)
-                   (multiple-value-bind (s index cores observations edges user-cores requested)
+                   (multiple-value-bind (s index cores edges user-cores requested)
                        (preview-unit stream entry (member mode '("--eval" "--list-eval") :test #'equal)
                                      providers (member mode '("--list-eval" "--list-script") :test #'equal) input)
                      (if (member tier '("auto" "auto-generic") :test #'equal)
-                         (preview-adaptive s index cores observations edges user-cores tier out)
+                         (preview-adaptive s index cores edges user-cores tier out)
                          (progn
-                           (preview-output s index cores observations edges user-cores tier out requested)
+                           (preview-output s index cores edges user-cores tier out requested)
                            (finish-output out)
                            (when *profile-receiver*
                              (host-close-binary-output out)

@@ -5,7 +5,7 @@
 (load (second sb-ext:*posix-argv*))
 (dolist (file '("core" "template" "bootstrap/world" "bootstrap/literals" "bootstrap/reader"
                 "bootstrap/expand" "bootstrap/environment" "bootstrap/places" "bootstrap/cltl2"
-                "front" "optimize" "regalloc" "facts" "x64" "cfg" "pruned" "loops" "ranges" "select"
+                "front" "regalloc" "facts" "cfg" "pruned" "loops" "ranges" "select"
                 "live" "assign" "assigned-x64"))
   (load (format nil "../compiler/~A.lisp" file)))
 (in-package #:egcl.xc)
@@ -18,22 +18,22 @@
                (with-open-file (out file :direction :output :element-type '(unsigned-byte 8))
                  (write-sequence bytes out)))))
       (save "base" (egcl.abi::emit-baseline id 1 arity homes ops))
-      ;; No observations, so no inlining or dependency guards.
-      (save "O" (specialize core id 1 nil))
-      (when (string= name "loop")
-        (let ((machine (build-selected-ssa core id 1)))
-          (save "G" (emit-selected-stack machine :layout nil))
-          (save "D0" (specialize core id 1 nil :layout (x64-entry-layout machine)))
-          (save "E28" (emit-selected-stack machine :layout (x64-entry-layout machine 28)))
-          (dolist (origin '(0 1 8 16 32 48 64))
-            (let ((layout (x64-loop-layout machine :origin origin)))
-              (save (format nil "A~D" origin) (specialize core id 1 nil :layout layout))
-              (save (format nil "L~D" origin) (emit-selected-stack machine :layout layout))))))
-      (when (string= name "pressure")
-        (save "N" (emit-assigned-x64 (build-assigned-machine core id 1)))
-        (save "H" (specialize core id 1 nil :bank (subseq (register-bank :x64) 0 2))))
-      (let ((*register-arguments* nil))
-        (save "B" (specialize core id 1 nil))))))
+      ;; Assigned T2 without profile feedback, so no inlining or guards.
+      (let ((assigned (build-assigned-machine core id 1)))
+        (save "O" (emit-assigned-x64 assigned))
+        (when (string= name "loop")
+          (let ((machine (build-selected-ssa core id 1)))
+            (save "G" (emit-selected-stack machine :layout nil))
+            (save "D0" (emit-assigned-x64 assigned :layout (x64-entry-layout assigned)))
+            (save "E28" (emit-selected-stack machine :layout (x64-entry-layout machine 28)))
+            (dolist (origin '(0 1 8 16 32 48 64))
+              (save (format nil "A~D" origin)
+                    (emit-assigned-x64 assigned :layout (x64-loop-layout assigned :origin origin)))
+              (save (format nil "L~D" origin)
+                    (emit-selected-stack machine :layout (x64-loop-layout machine :origin origin))))))
+        (when (string= name "pressure")
+          (save "N" (emit-assigned-x64 assigned))
+          (save "H" (emit-assigned-x64 (build-assigned-machine core id 1 :bank (subseq (register-bank :x64) 0 2)))))))))
 
 (emit-pair "loop" 1 2 '((1 :label head) (2 :exit-ge 0 1 done) (3 :call 0 0 0)
                         (4 :jump head) (5 :label done) (6 :return 0)))

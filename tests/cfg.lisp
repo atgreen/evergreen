@@ -180,22 +180,18 @@
             (unless terminal (follow (edge b :next))))))
       (values (nreverse ops) next))))
 
-(defun save-comparison (name operations &optional (canonical operations))
+(defun save-comparison (name operations)
   (let* ((core (test-core 2 4 operations))
-         (cfg (build-analyzed-ssa core 11 1))
-         (reference (test-core 2 4 canonical)))
+         (cfg (build-analyzed-ssa core 11 1)))
     (egcl.abi::save-test (concatenate 'string name "-T1") 11 1 2 4 operations)
-    (egcl.abi::save-test (concatenate 'string name "-ORACLE") 11 1 2 4
-                         (allocated-core (build-ssa reference 11 1)))
     (multiple-value-bind (ops homes) (project-test-graph cfg)
       (egcl.abi::save-test name 11 1 2 homes ops))))
 
-;; The old linear builder rejects unreachable unlabeled operations.
-;; Compare its equivalent live-only input against the full T1 source.
-(let ((ops '((1 :branch-eq 0 1 equal) (2 :constant 2 7) (3 :jump done)
-             (4 :constant 2 99) (5 :jump done)
-             (6 :label equal) (7 :constant 2 8) (8 :label done) (9 :return 2))))
-  (save-comparison "DIAMOND" ops (remove-if (lambda (op) (member (first op) '(4 5))) ops)))
+;; Operations 4 and 5 are unreachable.
+(save-comparison "DIAMOND"
+                 '((1 :branch-eq 0 1 equal) (2 :constant 2 7) (3 :jump done)
+                   (4 :constant 2 99) (5 :jump done)
+                   (6 :label equal) (7 :constant 2 8) (8 :label done) (9 :return 2)))
 (save-comparison "IRREDUCIBLE"
                  '((1 :constant 2 1) (2 :constant 3 0) (3 :branch-eq 0 3 b)
                    (4 :label a) (5 :exit-ge 0 1 done) (6 :add 0 0 2) (7 :jump b)

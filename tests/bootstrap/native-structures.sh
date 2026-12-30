@@ -20,19 +20,16 @@ for tier in T1 T2; do
     target/release/egcl-bootstrap --tier "$tier" --trace --entry pressure --script "$out/records.lisp" \
         >"$out/$tier.gc" 2>"$out/$tier.gc.trace" || { cat "$out/$tier.gc.trace" >&2; exit 1; }
     diff -u "$out/pressure" "$out/$tier.gc"
-    if [[ $tier == T2 ]]; then
-        grep -Eq '^deoptimizations=[1-9][0-9]* ' "$out/$tier.gc.trace"
-    fi
 done
 echo "Native compiler structure declarations matched SBCL in both tiers."
 
-# Immutable compiler frame states must expose no writer.
-echo '(defun mutate (state) (setf (frame-state-key state) 0))' >>"$out/records.lisp"
+# A read-only slot must expose no writer.
+echo '(defstruct frozen (key 0 :read-only t)) (defun mutate (x) (setf (frozen-key x) 0))' >>"$out/records.lisp"
 if target/release/egcl-bootstrap --script "$out/records.lisp" >"$out/stdout" 2>"$out/error"; then
-    echo "Compiled a write to read-only frame-state-key" >&2
+    echo "Compiled a write to read-only frozen-key" >&2
     exit 1
 fi
-grep -q 'No writer for .*FRAME-STATE-KEY' "$out/error"
+grep -q 'No writer for .*FROZEN-KEY' "$out/error"
 
 cat >"$out/widen.lisp" <<'LISP'
 (defstruct parent (x 0 :type (integer 0 5)))

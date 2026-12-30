@@ -5,7 +5,7 @@
 (load (second sb-ext:*posix-argv*))
 (dolist (file '("core" "template" "template-s390x" "bootstrap/world" "bootstrap/literals"
                 "bootstrap/reader" "bootstrap/expand" "bootstrap/environment" "bootstrap/places"
-                "bootstrap/cltl2" "front" "optimize" "regalloc" "facts" "cfg" "pruned"
+                "bootstrap/cltl2" "front" "regalloc" "facts" "cfg" "pruned"
                 "loops" "ranges" "select" "live" "assign" "assigned-s390x"))
   (load (format nil "../../compiler/~A.lisp" file)))
 (in-package #:egcl.xc)

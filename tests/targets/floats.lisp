@@ -14,11 +14,10 @@
                 "bootstrap/expand" "bootstrap/environment" "bootstrap/places" "bootstrap/cltl2"
                 "bootstrap/structures" "bootstrap/conditions" "bootstrap/generics"
                 "bootstrap/loop" "bootstrap/control" "bootstrap/packages" "front" "interface"
-                "optimize" "regalloc" "facts" "x64"))
+                "regalloc" "facts"))
   (load (merge-pathnames (format nil "compiler/~A.lisp" file) *root*)))
 (when (eq *target* :s390x)
-  (load (merge-pathnames "compiler/template-s390x.lisp" *root*))
-  (load (merge-pathnames "compiler/s390x.lisp" *root*)))
+  (load (merge-pathnames "compiler/template-s390x.lisp" *root*)))
 (dolist (file '("cfg" "pruned" "loops" "ranges" "select" "live" "assign"))
   (load (merge-pathnames (format nil "compiler/~A.lisp" file) *root*)))
 (load (merge-pathnames (if (eq *target* :s390x)
@@ -46,7 +45,6 @@
 (let ((target cl-user::*target*))
   (save-assigned "GENERIC" (build-assigned-machine (generic-sum-core) 923 1 :target target))
   (save-t1 "F32-TEMPLATE" 43 (single-core))
-  (save "F32-SSA" (optimize-body (single-core) 43 1))
   (save-assigned "F32-ASSIGNED" (build-assigned-machine (single-core) 43 1 :target target))
   (save-t1 "F32-EXIT-T1" 365 (single-exit-core))
   (save-assigned "F32-EXIT-T2" (build-assigned-machine (single-exit-core) 365 1

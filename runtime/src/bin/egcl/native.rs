@@ -57,10 +57,8 @@ const COMPILER: &str = compiler!(
     "bootstrap/packages",
     "front",
     "interface",
-    "optimize",
     "regalloc",
-    "facts",
-    "x64"
+    "facts"
 );
 const GRAPH_CHECK: &str = concat!(
     include_str!("../../../../compiler/cfg.lisp"),
@@ -125,7 +123,7 @@ EGCL_T2_OFFSET selects a byte offset within the page for promotion experiments.
 EGCL_T2_PAIR=ABBA selects configured (A) or default (B) T2 for each --next.
 --disassemble prints installed code for the requested entry without invoking it.
 EGCL_DUMP_PROMOTIONS=1 prints newly installed automatic T2 code to stderr.
-Use --tier ssa for fixed homes or --tier allocated for global register assignment.
+T2 (alias allocated) uses global register assignment. --tier ssa keeps stack homes.
 Use --tier osr to enter assigned T2 on the third visit to a loop header.
 Default entry MAIN. Bundled Linux x86-64 scripts start in T1 and can enter T2
 in a hot loop. Use --tier T1 to stay in T1. Cold modes run without SBCL.
@@ -182,21 +180,17 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
     }
     let port = compiler_port(save);
     match port {
-        // Each replaces the x86-64 T1 templates, object target and
-        // specializer. The world's features follow the target setting, so
-        // target code read here (#+x86-64, #+arm64, #+big-endian) matches
-        // the image.
+        // Each replaces the x86-64 T1 templates and object target. The
+        // world's features follow the target setting, so target code read
+        // here (#+x86-64, #+arm64, #+big-endian) matches the image.
         Port::S390x => program.extend_from_slice(concat!(
             include_str!("../../../../compiler/template-s390x.lisp"), "\n",
-            include_str!("../../../../compiler/s390x.lisp"), "\n",
             "(setf egcl.abi::*target-architecture* :s390x)\n").as_bytes()),
         Port::Aarch64 => program.extend_from_slice(concat!(
             include_str!("../../../../compiler/template-arm64.lisp"), "\n",
-            include_str!("../../../../compiler/aarch64.lisp"), "\n",
             "(setf egcl.abi::*target-architecture* :aarch64)\n").as_bytes()),
         Port::Ppc64le => program.extend_from_slice(concat!(
             include_str!("../../../../compiler/template-ppc64le.lisp"), "\n",
-            include_str!("../../../../compiler/ppc64le.lisp"), "\n",
             "(setf egcl.abi::*target-architecture* :ppc64le)\n").as_bytes()),
         // Any host builds the unit. The WebAssembly runtime has no SBCL.
         Port::Wasm64 => program.extend_from_slice(concat!(
@@ -227,7 +221,7 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         Port::Ppc64le => "ppc64le",
         Port::X64 | Port::Wasm64 => "x64",
     };
-    if matches!(tier, "T2" | "T2-stack" | "T2-assigned" | "T2-osr") {
+    if matches!(tier, "T2-stack" | "T2-assigned" | "T2-osr") {
         program.extend_from_slice(GRAPH_CHECK.as_bytes());
         let selected: Option<&[u8]> = match port {
             Port::S390x => Some(include_bytes!("../../../../compiler/select-s390x.lisp")),
@@ -242,7 +236,7 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
             );
         }
     }
-    if matches!(tier, "T2" | "T2-assigned" | "T2-osr") {
+    if matches!(tier, "T2-assigned" | "T2-osr") {
         program.extend_from_slice(assigned);
         program.extend_from_slice(format!("\n(setf *graph-emitter* #'emit-assigned-{emitter})\n").as_bytes());
     }
@@ -1833,9 +1827,8 @@ pub(super) fn run() -> Completion {
                 let name = args.next().ok_or("missing tier")?;
                 tier = match name.to_ascii_lowercase().as_str() {
                     "t1" | "template" => "T1",
-                    "t2" | "optimized" => "T2",
+                    "t2" | "optimized" | "allocated" => "T2-assigned",
                     "ssa" => "T2-stack",
-                    "allocated" => "T2-assigned",
                     "auto" => "auto",
                     "auto-generic" => "auto-generic",
                     "osr" => "T2-osr",

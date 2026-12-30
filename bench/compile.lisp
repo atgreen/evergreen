@@ -26,6 +26,11 @@
                        :element-type '(unsigned-byte 8) :if-exists :supersede)
     (write-sequence bytes out)))
 
+(defun forced-t2 (core definition revision &rest keys)
+  "x86-64 code as --tier T2 emits it: assigned, with every fixnum guard forced."
+  (emit-assigned-x64 (apply #'build-assigned-machine core definition revision
+                            (append keys '(:target :x64 :guard-fixnums :assigned)))))
+
 (defun compile-kernels (path)
   (let ((cores (benchmark-cores)))
     (loop for core in cores for definition from 100
@@ -34,12 +39,10 @@
                         (egcl.abi::emit-baseline definition 1 (core-function-arity core)
                                                  (core-function-homes core)
                                                  (core-function-operations core)))
-             (save-body path (concatenate 'string name "-SSA")
-                        (optimize-body core definition 1))
+             (save-body path (concatenate 'string name "-T2") (forced-t2 core definition 1))
+             ;; Two registers force spills around every call.
              (save-body path (concatenate 'string name "-SPLIT")
-                        (specialize core definition 1 nil :bank '(7 6)))
-             (save-body path (concatenate 'string name "-SPEC")
-                        (specialize core definition 1 (list (list 0 100 (first cores))))))))
+                        (forced-t2 core definition 1 :bank '(7 6))))))
 
 (defun sentinel-exit (core)
   ;; Exit before adding -1. Timed vectors contain only octets. The
@@ -119,8 +122,7 @@
     (let* ((start (now)) (s (new-session)) (w (session-world s))
            (named (equal workload "NAMED"))
            (slots (list (cons (target-symbol w nil "BENCH-INC") 0)))
-           (forms (with-open-file (in (if (equal tier "EGCL") "../bench/declared.lisp"
-                                         "../bench/kernels.lisp"))
+           (forms (with-open-file (in "../bench/kernels.lisp")
                     (loop repeat 3 collect (read-target w in))))
            (inc (lower-seed s (first forms) slots))
            (source (lower-seed s (if named (second forms) (third forms)) slots))
@@ -156,10 +158,6 @@
                             (assert (eq group (not (null (cfg-origins cfg)))))
                             (assert (eq (or rotate group) (not (eq core (cfg-core cfg)))))
                             (emit-assigned-x64 machine)))
-                         ((equal tier "SSA") (optimize-body core id 1))
-                         ((equal tier "REG") (specialize core id 1 nil))
-                         ((member tier '("SPEC" "EGCL") :test #'equal)
-                          (specialize core id 1 (list (list 0 100 inc))))
                          (t (error "Unknown tier ~S" tier)))))
       (format t "COMPILE ~D~%" (- (now) start))
       (save-body path "BENCH-INC-BASE" callee)

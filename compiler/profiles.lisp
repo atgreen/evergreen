@@ -118,6 +118,13 @@ denominator until it ages out, so dropping it cannot manufacture dominance."
            (values (list (first (first bins)) (first (second bins))) :bimorphic))
           (t (values nil :diffuse)))))
 
+(defun check-t2-support (core)
+  "Signal T2-DECLINE unless every operation in CORE has a T2 lowering."
+  (loop for (site op) in (core-function-operations core)
+        unless (eq :both (egcl.abi::core-contract-support (egcl.abi::core-contract op)))
+          do (error 't2-decline :name (core-function-name core) :site site :operation op))
+  t)
+
 (defun candidate-cost (tokens ancestry resolve)
   ;; Charge slow path once, then identity guard and two recovery points per
   ;; candidate. Resolve the exact version again before code publication.

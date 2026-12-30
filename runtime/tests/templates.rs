@@ -319,13 +319,12 @@ fn native_pipeline() {
     check_assigned_guards(&files);
     check_guard_chain(&files);
     check_reader_exit(&files);
-    check_ssa(&files["SSA"], &files["ADD"]);
-    check_offset(&files["SSA"], &files["ADD"]);
+    check_call_sum(&files["CALL-SUM"], &files["ADD"]);
+    check_offset(&files["CALL-SUM"], &files["ADD"]);
     check_library(&files["WHEN"], &files["UNLESS"]);
     check_kernels(&files);
     check_declared(&files);
     check_loop_codegen(&files);
-    check_unroll(&files);
     let mut floats = Window::reserve(1).unwrap();
     let mut bindings = Window::with_symbols(1, 1).unwrap();
     let scopes =
@@ -594,7 +593,7 @@ fn native_pipeline() {
     let casts = ["F32-CAST-T1", "F32-CAST-T2"]
         .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
     single::casts(&mut floats, &casts);
-    let ids = ["F32-TEMPLATE", "F32-SSA", "F32-ASSIGNED"]
+    let ids = ["F32-TEMPLATE", "F32-ASSIGNED"]
         .map(|key| floats.install(verify(&files[key]).unwrap()).unwrap());
     let base = floats
         .install(verify(&files["F32-EXIT-T1"]).unwrap())
@@ -1058,7 +1057,7 @@ fn check_offset(bytes: &[u8], add: &[u8]) {
         .install_at_offset(verify(bytes).unwrap(), Some(base), &[], 17)
         .unwrap();
     assert_eq!(w.entry(id).unwrap() - w.entry(base).unwrap(), 4096 + 17);
-    // The same trusted caller and callee as check_ssa, crossing an RX page.
+    // The same trusted caller and callee as check_call_sum, crossing an RX page.
     assert_eq!(unsafe { w.invoke(id, &[8]) }.unwrap()[1], 18);
 }
 
@@ -3741,7 +3740,7 @@ fn check_pruned_ssa(files: &HashMap<String, Vec<u8>>) {
     }
     for case in ["DIAMOND", "IRREDUCIBLE", "PREHEADER"] {
         let mut window = Window::reserve(1).unwrap();
-        for suffix in ["-T1", "-ORACLE", ""] {
+        for suffix in ["-T1", ""] {
             let body = window
                 .install(verify(&files[&format!("{case}{suffix}")]).unwrap())
                 .unwrap();
@@ -3766,7 +3765,7 @@ fn check_pruned_ssa(files: &HashMap<String, Vec<u8>>) {
     }
 }
 
-fn check_ssa(bytes: &[u8], add: &[u8]) {
+fn check_call_sum(bytes: &[u8], add: &[u8]) {
     let mut w = Window::reserve(1).unwrap();
     let add = w.install(verify(add).unwrap()).unwrap();
     w.bind(0, add).unwrap();
@@ -3794,9 +3793,8 @@ fn check_ssa(bytes: &[u8], add: &[u8]) {
 fn check_moving_gc(files: &HashMap<String, Vec<u8>>) {
     for (name, caller) in [
         ("POLL-BASE", "POLL-OUTER"),
-        ("POLL-SSA", "POLL-OUTER"),
         ("POLL-BASE", "POLL-INVOKE-T2"),
-        ("POLL-SSA", "POLL-INVOKE"),
+        ("POLL-BASE", "POLL-INVOKE"),
     ] {
         let bytes = &files[name];
         let mut w = Window::reserve(1).unwrap();
@@ -3846,7 +3844,7 @@ fn check_allocation_poll(bytes: &[u8], optimized: Option<&[u8]>) {
     // Only one live argument, exclusively in the mapped native frame.
     // No external root can keep it alive or supply a corrected address.
     let [n, pair, moved, _] = unsafe { w.invoke_with_gc(id, &[old], Some(&mut [])) }.unwrap();
-    assert_eq!(w.last_deopts, usize::from(optimized.is_some()));
+    assert_eq!(w.last_deopts, 0);
     assert_eq!(n, 2);
     assert_ne!(moved, old);
     assert_eq!(w.conses.fields(old), None);
@@ -3880,14 +3878,14 @@ fn check_allocation_poll(bytes: &[u8], optimized: Option<&[u8]>) {
 
 fn check_kernels(files: &HashMap<String, Vec<u8>>) {
     use egcl_runtime::data::rational_parts;
-    for tier in ["BASE", "SSA", "SPLIT", "SPEC"] {
+    for tier in ["BASE", "T2", "SPLIT"] {
         let mut w = Window::reserve(1).unwrap();
         let body = |name: &str, suffix: &str| verify(&files[&format!("{name}-{suffix}")]).unwrap();
         let inc = w.install(body("BENCH-INC", "BASE")).unwrap();
         w.bind(0, inc).unwrap();
         let replacement = w.install(body("REPLACEMENT", "BASE")).unwrap();
         let install = |w: &mut Window, name: &str| {
-            if matches!(tier, "BASE" | "SSA") {
+            if tier == "BASE" {
                 return w.install(body(name, tier)).unwrap();
             }
             let baseline = w.install(body(name, "BASE")).unwrap();
@@ -3914,24 +3912,13 @@ fn check_kernels(files: &HashMap<String, Vec<u8>>) {
             assert_eq!(w.invoke(named, &[0, v]).unwrap()[1], 0);
             assert_eq!(w.invoke(named, &[32768, v]).unwrap()[1], 49152);
             assert_eq!(w.last_deopts, 0);
-            if tier == "SPEC" {
-                assert!(w.metadata(named).unwrap().returns.is_empty());
-            }
-            if tier == "SPLIT" {
-                assert_eq!(w.metadata(named).unwrap().returns.len(), 1);
-            }
             assert_eq!(w.invoke(arith, &[32768, v, 8]).unwrap()[1], 49160);
             assert_eq!(w.invoke(named, &[2, 0]), Err(2));
             let empty = w.conses.vector(0, 0).unwrap();
             assert_eq!(w.invoke(named, &[2, empty]), Err(2));
-            // A speculative length check may fail even for a legal access.
-            // Resume at entry, before any effect, including on a zero-trip loop.
             let tiny = w.conses.vector(1, 0).unwrap();
             assert!(w.conses.store_element(tiny, 0, 12));
             assert_eq!(w.invoke(named, &[2, tiny]).unwrap()[1], 12);
-            if matches!(tier, "SPEC" | "SPLIT") {
-                assert_eq!(w.last_deopts, 1);
-            }
             assert_eq!(w.invoke(named, &[0, 0]).unwrap()[1], 0);
             assert_eq!(w.invoke(named, &[4, tiny]), Err(2));
             let half = w.numbers.rational(1, 2).unwrap();
@@ -3939,9 +3926,6 @@ fn check_kernels(files: &HashMap<String, Vec<u8>>) {
             assert_eq!(rational_parts(result), Some((3, 2)));
             // The counter increment is proven safe. The running sum is not.
             assert!(w.invoke(arith, &[4, v, isize::MAX as usize - 1]).is_ok());
-            if tier == "SPEC" {
-                assert_eq!(w.last_deopts, 1);
-            }
             assert!(
                 w.conses
                     .store_element(v, 777, w.numbers.rational(3, 2).unwrap())
@@ -3952,16 +3936,10 @@ fn check_kernels(files: &HashMap<String, Vec<u8>>) {
                     .invoke(id, &args[..if id == named { 2 } else { 3 }])
                     .unwrap()[1];
                 assert_eq!(rational_parts(val), Some((24577, 2)));
-                if tier == "SPEC" {
-                    assert_eq!(w.last_deopts, 1);
-                }
             }
             w.bind(0, replacement).unwrap();
             let val = w.invoke(named, &[16384, v]).unwrap()[1];
             assert_eq!(rational_parts(val), Some((-24577, 2)));
-            if tier == "SPEC" {
-                assert_eq!(w.last_deopts, 1);
-            }
         }
     }
 }
@@ -4063,14 +4041,7 @@ fn check_argument_vectors(files: &HashMap<String, Vec<u8>>) {
                     assert_eq!(result[6] != cell, force);
                     assert_eq!(result[6], result[256]);
                     assert_eq!(w.conses.fields(result[6]), Some((8, 12)));
-                    assert_eq!(
-                        w.last_deopts,
-                        if force {
-                            usize::from(id == fast) + usize::from(target == opt)
-                        } else {
-                            0
-                        }
-                    );
+                    assert_eq!(w.last_deopts, 0);
                     for (i, &v) in result.iter().enumerate() {
                         if i != 6 && i != 256 {
                             assert_eq!(v, 2 * i);
@@ -4195,7 +4166,7 @@ fn check_stack_arguments(files: &HashMap<String, Vec<u8>>) {
         let targets = install("WIDE");
         let direct = install("DIRECT");
         let packed = install("PACKED");
-        for (tier, target) in targets.into_iter().enumerate() {
+        for target in targets {
             w.bind(0, target).unwrap();
             for caller in direct.into_iter().chain(packed) {
                 for force in [false, true] {
@@ -4205,7 +4176,8 @@ fn check_stack_arguments(files: &HashMap<String, Vec<u8>>) {
                     args[n - 1] = cell;
                     let roots: Option<&mut [usize]> = if force { Some(&mut []) } else { None };
                     let result = unsafe { w.invoke_values(caller, &args, roots) }.unwrap();
-                    assert_eq!(w.last_deopts, if force { tier } else { 0 });
+                    // Assigned T2 keeps its frame across the collection.
+                    assert_eq!(w.last_deopts, 0);
                     assert_eq!(result.len(), n);
                     assert_eq!(result[0] != cell, force);
                     assert_eq!(w.conses.fields(result[0]), Some((18, 20)));
@@ -4347,7 +4319,7 @@ fn check_apply(files: &HashMap<String, Vec<u8>>) {
             assert_eq!(values[0], values[3]);
             assert_eq!(w.conses.fields(values[0]), Some((42, 44)));
             assert_eq!(values[0] != old, force && count > 36);
-            assert_eq!(w.last_deopts, usize::from(optimized && force && count > 36));
+            assert_eq!(w.last_deopts, 0);
             for (i, value) in values.iter().enumerate() {
                 if i != 0 && i != 3 {
                     assert_eq!(*value, i * 2);
@@ -4372,7 +4344,7 @@ fn check_values_list(files: &HashMap<String, Vec<u8>>) {
         }
         let roots: Option<&mut [usize]> = if force { Some(&mut []) } else { None };
         let values = unsafe { w.invoke_values(caller, &[list], roots) }.unwrap();
-        assert_eq!(w.last_deopts, usize::from(force));
+        assert_eq!(w.last_deopts, 0);
         assert_eq!(values.len(), 130);
         assert_eq!(values[5] != original, force);
         assert_eq!(w.conses.fields(values[5]), Some((14, 16)));
@@ -4408,7 +4380,7 @@ fn check_values_list(files: &HashMap<String, Vec<u8>>) {
 }
 
 fn check_result_list(files: &HashMap<String, Vec<u8>>) {
-    // Deopt either at the loop poll or on the first allocation after
+    // Collect either at the loop poll or on the first allocation after
     // removing an item but before adding it to the partial list.
     for (force, full) in [(false, false), (true, false), (true, true)] {
         let mut w = Window::reserve(1).unwrap();
@@ -4426,7 +4398,7 @@ fn check_result_list(files: &HashMap<String, Vec<u8>>) {
         let roots: Option<&mut [usize]> = if force { Some(&mut []) } else { None };
         let [count, mut list, _, _] = unsafe { w.invoke_with_gc(caller, &[old], roots) }.unwrap();
         assert_eq!(count, 1);
-        assert_eq!(w.last_deopts, usize::from(force));
+        assert_eq!(w.last_deopts, 0);
         let item = w.conses.fields(list).unwrap().0;
         assert_eq!(item != old, force);
         assert_eq!(w.conses.fields(item), Some((4, 6)));
@@ -4591,7 +4563,7 @@ fn check_declared(files: &HashMap<String, Vec<u8>>) {
     let padded = w
         .install(verify(&files["BOUNDED-PADDED"]).unwrap())
         .unwrap();
-    // The legacy entry guard jumps into T1 without adjusting SP.
+    // T2 recovery needs a baseline with the same frame.
     assert_eq!(
         w.install_specialized(verify(&files["BOUNDED-SPEC"]).unwrap(), padded, &[]),
         Err(LoadError::Resume)
@@ -4604,17 +4576,15 @@ fn check_declared(files: &HashMap<String, Vec<u8>>) {
         assert!(w.conses.store_element(v, i, 2 * i + 10));
     }
     // These calls run without collection. Pass values outside the
-    // declared domain to test both cold edges against the checked baseline.
+    // declared domain and compare against the checked baseline.
     unsafe {
         for x in -3isize..=3 {
             let args = [(2 * x) as usize, v];
             let expected = w.invoke_values(base, &args, None);
             assert_eq!(w.invoke_values(id, &args, None), expected);
-            assert_eq!(w.last_deopts, usize::from(x.abs() > 2));
         }
         let short = w.conses.vector(3, 0).unwrap();
         assert_eq!(w.invoke(id, &[0, short]).unwrap()[1], 0);
-        assert_eq!(w.last_deopts, 1);
     }
 }
 
@@ -4754,50 +4724,7 @@ fn check_loop_codegen(files: &HashMap<String, Vec<u8>>) {
             unsafe { w.invoke_values(nested, &[n * 2], Some(&mut [])) }.unwrap(),
             answer
         );
-        assert_eq!(w.last_deopts, 1);
-    }
-}
-
-fn check_unroll(files: &HashMap<String, Vec<u8>>) {
-    use egcl_runtime::data::rational_parts;
-    let mut w = Window::reserve(1).unwrap();
-    let base = w
-        .install(verify(&files["BENCH-ARITHMETIC-BASE"]).unwrap())
-        .unwrap();
-    let mut v = w.conses.vector(8192, 0).unwrap();
-    for i in 0..32 {
-        assert!(w.conses.store_element(v, i, 2));
-    }
-    let half = w.numbers.rational(1, 2).unwrap();
-    for copies in [1, 2, 4, 8] {
-        let name = format!("UNROLL-{copies}");
-        let id = w
-            .install_specialized(verify(&files[&name]).unwrap(), base, &[])
-            .unwrap();
-        // All tests use the same baseline for
-        // recovery. Exercise every exit and every duplicated guard.
-        unsafe {
-            for n in 0..=2 * copies + 1 {
-                assert_eq!(w.invoke(id, &[2 * n, v, 10]).unwrap()[1], 2 * n + 10);
-                assert_eq!(w.last_deopts, 0);
-            }
-            for lane in 0..copies {
-                let index = copies + lane;
-                assert!(w.conses.store_element(v, index, half));
-                let result = w.invoke(id, &[34, v, 0]).unwrap()[1];
-                assert_eq!(rational_parts(result), Some((33, 2)));
-                assert_eq!(w.last_deopts, 1);
-                assert!(w.conses.store_element(v, index, 2));
-                let seed = isize::MAX as usize - 1 - 2 * index;
-                assert!(w.invoke(id, &[34, v, seed]).is_ok());
-                assert_eq!(w.last_deopts, 1);
-            }
-            let answer = w
-                .invoke_with_gc(id, &[34, v, 0], Some(std::slice::from_mut(&mut v)))
-                .unwrap();
-            assert_eq!(answer[1], 34);
-            assert_eq!(w.last_deopts, 1);
-        }
+        assert_eq!(w.last_deopts, 0);
     }
 }
 
@@ -5193,7 +5120,6 @@ fn check_structure_guard(files: &HashMap<String, Vec<u8>>) {
         let obj = w.conses.instance(FIRST_INSTANCE_LAYOUT, &[2]).unwrap();
         for bad in [12, usize::MAX - 1, w.conses.nil()] {
             assert_eq!(unsafe { w.invoke(target, &[obj, bad]) }, Err(2));
-            assert_eq!(w.last_deopts, usize::from(target == hot));
             assert_eq!(w.conses.slot(obj, 0), Some(2));
         }
         assert_eq!(unsafe { w.invoke(target, &[obj, 0]) }.unwrap()[1], 0);
@@ -5479,7 +5405,7 @@ fn check_octet_guard(files: &HashMap<String, Vec<u8>>) {
             (1, 10),
         ] {
             assert_eq!(unsafe { w.invoke(target, &[bytes, index, bad]) }, Err(2));
-            assert_eq!(w.last_deopts, usize::from(target == hot || target == guarded));
+            assert_eq!(w.last_deopts, usize::from(target == guarded));
             for i in [0, 2] {
                 assert_eq!(unsafe { w.invoke(read, &[bytes, i]) }.unwrap()[1], 14);
             }

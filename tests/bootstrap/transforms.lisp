@@ -249,8 +249,7 @@
       (assert (= 1 count (count :fixnum-test ops :key #'second)))
       (assert (not (find :call ops :key #'second)))
       (egcl.abi::emit-baseline 1 1 1 (core-function-homes core) ops)
-      (optimize-body core 1 1)
-      (specialize core 1 1 nil)
+      (emit-assigned-x64 (build-assigned-machine core 1 1 :target :x64))
       (assert (= 1 count)))))
 
 ;; A single predicate site serves both traversal paths. Neither backend
@@ -265,8 +264,7 @@
       (assert (= 1 calls (count :logand ops :key #'second)))
       (assert (not (find :call ops :key #'second)))
       (egcl.abi::emit-baseline 1 1 1 (core-function-homes core) ops)
-      (optimize-body core 1 1)
-      (specialize core 1 1 nil)
+      (emit-assigned-x64 (build-assigned-machine core 1 1 :target :x64))
       (assert (= 1 calls)))))
 
 ;; Simulate a unit that has already installed both arithmetic adapters.

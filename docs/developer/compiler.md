@@ -32,7 +32,7 @@ Paths below describe the intended implementation. Rust signatures omit module qu
 | runtime/src/control.rs | `select_exit(exec: &mut Execution, target: TargetId, packet: PacketId) -> Result<(), Fault>` validates and roots a transfer. Generated Lisp landing blocks own cleanup calls. |
 | compiler/front.lisp | `(lower form environment source) → core-function, diagnostics` resolves namespace and binding IDs, annotates value context and effects. |
 | compiler/template.lisp | `(emit-baseline core target) → code-object` emits bytes and side tables together. |
-| compiler/optimize.lisp | `(optimize-body core profile target) → code-object or decline-reason` uses the identical installer. |
+| compiler/assign.lisp | `(build-assigned-machine core definition revision) → machine`. The target bridge in compiler/assigned-*.lisp emits its code object for the identical installer. |
 | lisp/control.lisp and lisp/conditions.lisp | Dynamic binding operators, condition hierarchy, handler search, restarts, debugger and retry macros. Expose the standard Common Lisp interface. |
 | runtime/src/policy.rs | `publish(definition: DefinitionId, expected: Version, body: CodeId) -> PublishResult` checks definition and version atomically under the installation lock. |
 
