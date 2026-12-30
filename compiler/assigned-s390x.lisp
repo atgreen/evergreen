@@ -47,7 +47,8 @@
 
 (defun s390x-home (slot) (- (* egcl.abi::+word+ (1+ slot))))
 
-(defun encode-assigned-single-s390x (machine choice c homes load store bad-number)
+(defun encode-assigned-single-s390x (target machine choice c homes load store bad-number)
+  (declare (ignore target))
   ;; Unboxed singles live in FPRs 2-15. A short BFP value is the high
   ;; word of its FPR, which is where a tagged single keeps its bits.
   (multiple-value-bind (inputs dst) (single-locations machine choice)
@@ -319,7 +320,8 @@
     (assigned-guard-exit e c recipe id load store
                          (when helper-backoff (lambda (c) (s390x-helper-miss c id))))))
 
-(defun encode-s390x-leaf (leaf context c homes load store)
+(defun encode-s390x-leaf (target leaf context c homes load store)
+  (declare (ignore target))
   (destructuring-bind (op args bad-list bad-arity bad-number &optional past) context
     (let ((inputs (assigned-leaf-inputs leaf)) (dst (assigned-leaf-output leaf)))
       (flet ((input (reg src)

@@ -13,34 +13,24 @@
   (register-t2-target
    (make-t2-target
     :target :aarch64 :work 0 :scratch 9 :operand 16
-    :load-tagged (lambda (c r n) (egcl.abi::a64-load-tagged c r n))
-    :copy (lambda (c d s) (egcl.abi::a64-mov c d s))
+    :load-tagged 'egcl.abi::r-load-tagged :copy 'egcl.abi::r-mov
     :resize 'resize-assigned-frame-aarch64
     :exit (lambda (c homes entry id)
             (egcl.abi::risc-count-deopt c)
             (egcl.abi::a64-movz c 0 homes)
             (egcl.abi::a64-far-branch c entry id))
-    :branch (lambda (c label) (egcl.abi::a64-branch c :al label))
-    :test-fixnum 'aarch64-test-fixnum
-    :check-length (lambda (c length fail)
-                    (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ fail)
-                    (egcl.abi::a64-layout c 0 egcl.abi::+heap-tag+)
-                    (egcl.abi::a64-cmp-w-imm c 9 egcl.abi::+simple-vector-layout+)
-                    (egcl.abi::a64-branch c :ne fail)
-                    (egcl.abi::a64-ldr c 9 0 (- 8 egcl.abi::+heap-tag+))
-                    (egcl.abi::a64-load-constant c 16 (ash length 1))
-                    (egcl.abi::a64-cmp c 9 16)
-                    (egcl.abi::a64-branch c :lo fail))
-    :compare (lambda (c phase a b)
-               (if (eq phase :distance)
-                   (progn (egcl.abi::a64-sub c b b a)
-                          (egcl.abi::a64-cmp-imm c b 8))
-                   (egcl.abi::a64-cmp c a b)))
-    :compare-immediate (lambda (c a n) (egcl.abi::a64-cmp-imm c a n))  ; CMP or CMN
-    :leaf 'encode-aarch64-leaf :single 'encode-assigned-single-aarch64
+    :branch 'risc-branch :test-fixnum 'risc-test-fixnum :check-length 'risc-check-length
+    :compare 'risc-compare
+    :compare-immediate 'egcl.abi::r-cmp-imm  ; CMP or CMN
+    :leaf 'encode-risc-leaf :single 'encode-risc-single
     :arithmetic (lambda (c op r a b) (egcl.abi::a64-arithmetic c op r a b))
     :arithmetic-immediate 'aarch64-arithmetic-immediate
     :vector-read 'aarch64-vector-read
+    :single-load (lambda (c reg) (egcl.abi::a64 c (logior #x1e270200 reg))) ; FMOV Sreg,W16
+    :single-arithmetic 'aarch64-single-arithmetic
+    :numeric (lambda (e id c load store bad-number)
+               (encode-risc-numeric e id c load store bad-number 'aarch64-numeric))
+    :numeric-stub 'emit-risc-numeric-stub
     :emit 'emit-assigned-aarch64 :linked 'aarch64-linked-t2
     ;; X0 and X9 are the OSR transition registers; XZR initializes spills.
     :osr-prologue (lambda (c homes depth)
@@ -54,46 +44,47 @@
 
 (defun aarch64-assigned-register (loc) (assigned-register *aarch64-t2* loc))
 
-(defun encode-assigned-single-aarch64 (machine choice c homes load store bad-number)
-  ;; Unboxed singles live in S2-S31. A tagged single keeps its bits in
-  ;; the high word and the immediate tag in the entire low word.
-  (multiple-value-bind (inputs dst) (single-locations machine choice)
-    (let* ((op (instruction-op (machine-op-source (single-placement-op choice))))
-           (output (single-placement-result choice))
-           (r (or output 0)))
-      (flet ((input (i)
-               (let ((reg (nth i (single-placement-inputs choice))))
-                 (when (logbitp i (single-placement-loads choice))
-                   (aarch64-move c homes load store '(:reg 0) (nth i inputs))
-                   (egcl.abi::a64-cmp-w-imm c 0 egcl.abi::+single-tag+)
-                   (egcl.abi::a64-branch c :ne bad-number)
-                   (egcl.abi::a64-lsr c 16 0 32)
-                   (egcl.abi::a64 c (logior #x1e270200 reg)))       ; FMOV Sreg,W16
-                 reg)))
-        (let ((a (input 0)) (b (input 1)) (number (gensym)))
-          (egcl.abi::a64 c (logior (ecase op (:single-add #x1e202800) (:single-mul #x1e200800))
-                                   (ash b 16) (ash a 5) r))
-          ;; Only further ADD/MUL operations consume the raw register.
-          ;; Canonicalize each tagged result, including recovery copies.
-          (egcl.abi::a64 c (logior #x1e260010 (ash r 5)))           ; FMOV W16,Sr
-          (egcl.abi::a64 c (logior #x1e202000 (ash r 16) (ash r 5))) ; FCMP Sr,Sr
-          (egcl.abi::a64-branch c :vc number)
-          (egcl.abi::a64-movz c 16 #x7fc0 1)
-          (egcl.abi::mark-label c number)
-          (egcl.abi::a64-lsl c 0 16 32)
-          (egcl.abi::a64-movk c 0 egcl.abi::+single-tag+ 0)
-          (aarch64-move c homes load store dst '(:reg 0))
-          t)))))
+(defun aarch64-single-arithmetic (c op r a b bad-number number)
+  ;; Sr = Sa op Sb, its bits in W16. Branch to NUMBER unless Sr is a NaN.
+  (declare (ignore bad-number))
+  (egcl.abi::a64 c (logior (ecase op (:single-add #x1e202800) (:single-mul #x1e200800))
+                           (ash b 16) (ash a 5) r))
+  (egcl.abi::a64 c (logior #x1e260010 (ash r 5)))           ; FMOV W16,Sr
+  (egcl.abi::a64 c (logior #x1e202000 (ash r 16) (ash r 5))) ; FCMP Sr,Sr
+  (egcl.abi::a64-branch c :vc number))
+
+(defun aarch64-numeric (c kind leaf miss move)
+  ;; Overflow recovers LHS and joins the helper. A literal right operand
+  ;; is an ADDS or SUBS immediate.
+  (let ((undo (gensym)) (mask (assigned-leaf-fixnum-mask leaf)) (count nil))
+    (destructuring-bind (lhs rhs) (assigned-leaf-inputs leaf)
+      (funcall move '(:reg 0) lhs)
+      (if (eq (first rhs) :immediate)
+          (setf count (second rhs))
+          (funcall move '(:reg 9) rhs)))
+    ;; An earlier check on every path can prove a tag.
+    (unless (logbitp 0 mask) (risc-test-fixnum c 0 miss))
+    (unless (or count (logbitp 1 mask)) (risc-test-fixnum c 9 miss))
+    (cond (count (egcl.abi::a64-add-imm c 0 0 (* (if (eq kind :add) 2 -2) count) t))
+          ((eq kind :add) (egcl.abi::a64-adds c 0 0 9))
+          (t (egcl.abi::a64-subs c 0 0 9)))
+    (egcl.abi::a64-branch c :vs undo)
+    (lambda (c)
+      ;; Invert the wrapped add/sub modulo 2^64. X9 still holds RHS, so
+      ;; the tag-miss path sees both originals. A literal RHS is loaded
+      ;; only here.
+      (egcl.abi::mark-label c undo)
+      (cond (count (egcl.abi::a64-add-imm c 0 0 (* (if (eq kind :add) -2 2) count)))
+            ((eq kind :add) (egcl.abi::a64-sub c 0 0 9))
+            (t (egcl.abi::a64-add c 0 0 9)))
+      (egcl.abi::mark-label c miss)
+      (when count (egcl.abi::a64-load-tagged c 9 count)))))
 
 (defun aarch64-vector-read (c owner index result)
   ;; LDR result,[owner+16-tag, index*4] with the tagged index scaled in X9.
   (egcl.abi::a64-lsl c 9 index 2)
   (egcl.abi::a64-add-imm c 16 owner (- 16 egcl.abi::+heap-tag+))
   (egcl.abi::a64-load-indexed c 3 result 16 9))
-
-(defun aarch64-test-fixnum (c reg failure)
-  (egcl.abi::a64-tst-imm c reg 1)
-  (egcl.abi::a64-branch c :ne failure))
 
 (defun aarch64-arithmetic-immediate (c op r n imm)
   ;; R = N op IMM. ADD and SUB take a 12-bit immediate, optionally shifted
@@ -149,7 +140,7 @@
         (funcall move '(:reg 0) lhs)
         (if bounds
             (egcl.abi::risc-fixnum-guard c (first bounds) (second bounds) fail)
-            (aarch64-test-fixnum c 0 fail)))
+            (risc-test-fixnum c 0 fail)))
       (funcall move '(:reg 0) (if writer rhs lhs))
       (unless (eq check :checked)
         (egcl.abi::risc-check-tag c egcl.abi::+instance-tag+ fail)
@@ -195,7 +186,7 @@
              ;; A miss resumes before the multiply, after earlier stores.
              (move '(:reg 0) lhs)
              (unless (logbitp 0 (machine-op-fixnum-mask op))
-               (aarch64-test-fixnum c 0 fail))
+               (risc-test-fixnum c 0 fail))
              (egcl.abi::a64-load-constant c 9 (machine-op-immediate op))
              (egcl.abi::a64-checked-product c 9 fail)
              (egcl.abi::a64-branch c :al commit))
@@ -238,7 +229,7 @@
                         (b (or (and *direct-operands* (aarch64-assigned-register rhs)) 9)))
                     (setf result (list :reg out))
                     (move (list :reg a) lhs)
-                    (unless (logbitp 0 (machine-op-fixnum-mask op)) (aarch64-test-fixnum c a fail))
+                    (unless (logbitp 0 (machine-op-fixnum-mask op)) (risc-test-fixnum c a fail))
                     (cond ((and delta (egcl.abi::a64-add-immediate-p delta))
                            (egcl.abi::a64-add-imm c out a delta t))
                           (delta
@@ -246,7 +237,7 @@
                            (egcl.abi::a64-adds c out a b))
                           (t
                            (move (list :reg b) rhs)
-                           (unless (logbitp 1 (machine-op-fixnum-mask op)) (aarch64-test-fixnum c b fail))
+                           (unless (logbitp 1 (machine-op-fixnum-mask op)) (risc-test-fixnum c b fail))
                            (if (eq kind :guard-add)
                                (egcl.abi::a64-adds c out a b)
                                (egcl.abi::a64-subs c out a b))))
@@ -287,74 +278,6 @@
              (egcl.abi::a64-call-helper c egcl.abi::+exec-install-code+)))))
       (egcl.abi::mark-label c commit)
       (when dst (move dst result)))))
-
-(defun encode-aarch64-leaf (leaf context c homes load store)
-  ;; Leaves clobber only X0, X6, X9, X16, X17 and the flags.
-  (destructuring-bind (op args bad-list bad-arity bad-number) context
-    (let ((inputs (assigned-leaf-inputs leaf)) (dst (assigned-leaf-output leaf)))
-      (flet ((input (reg src)
-               (aarch64-move c homes load store (list :reg reg) src)))
-        (when inputs (input 0 (first inputs)))
-        (ecase op
-          (:nil (egcl.abi::a64-load-nil c 0))
-          ((:symbol :string :literal)
-           (let ((r (or (aarch64-assigned-register dst) 0)))
-             (egcl.abi::a64-root-load c r (ecase op (:symbol 2) (:string 9) (:literal 10))
-                                      (second args)))
-           (when (aarch64-assigned-register dst) (return-from encode-aarch64-leaf)))
-          (:character
-           (egcl.abi::a64-load-constant c 0 (logior (ash (second args) 4) egcl.abi::+character-tag+)))
-          ((:car :cdr :require-cons)
-           (egcl.abi::risc-check-tag c egcl.abi::+list-tag+
-                                    (egcl.abi::unary-failure-label c 0 (third args) bad-list))
-           (if (eq op :require-cons)
-               (progn (egcl.abi::a64-compare-nil c 0) (egcl.abi::a64-branch c :eq bad-arity))
-               (egcl.abi::a64-ldr c 0 0 (- (if (eq op :car) egcl.abi::+car-offset+
-                                               egcl.abi::+cdr-offset+)
-                                           egcl.abi::+list-tag+))))
-          ((:check-end :branch-nil)
-           (egcl.abi::a64-compare-nil c 0)
-           (if (eq op :branch-nil) (egcl.abi::a64-branch c :eq (second args))
-               (egcl.abi::a64-branch c :ne bad-arity)))
-          (:tag-test (egcl.abi::risc-tag-test c (fourth args) (lambda () (input 0 (second inputs)))))
-          (:fixnum-test (egcl.abi::risc-fixnum-test c (fourth args) (fifth args)
-                                                   (lambda () (input 0 (second inputs)))))
-          (:char-code
-           (egcl.abi::risc-char-code c (egcl.abi::unary-failure-label c 0 (third args) bad-list)))
-          (:code-char
-           (egcl.abi::risc-code-char c (egcl.abi::unary-failure-label c 0 (third args) bad-list)))
-          ((:single-bits :bits-single) (egcl.abi::risc-single-cast c op bad-list))
-          (:try-ash
-           (input 9 (second inputs))
-           (egcl.abi::a64-try-ash c (assigned-leaf-interval-proof leaf)))
-          ((:logand :ash-right)
-           (input 9 (second inputs))
-           (aarch64-test-fixnum c 0 bad-number)
-           (aarch64-test-fixnum c 9 bad-number)
-           (if (eq op :logand)
-               (egcl.abi::a64-and c 0 0 9)
-               (progn
-                 (egcl.abi::a64-cmp-imm c 9 124)
-                 (egcl.abi::a64-branch c :hi bad-number)
-                 (egcl.abi::a64-lsr c 9 9 1)
-                 (egcl.abi::a64-asrv c 0 0 9)
-                 (egcl.abi::a64-and-imm c 0 0 :not-1))))
-          ((:complex-real :complex-imag :double-low :double-high)
-           (let ((double (member op '(:double-low :double-high))))
-             (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ bad-list)
-             (egcl.abi::a64-layout c 0 egcl.abi::+heap-tag+)
-             (egcl.abi::a64-cmp-w-imm c 9 (if double egcl.abi::+double-layout+
-                                               egcl.abi::+complex-layout+))
-             (egcl.abi::a64-branch c :ne bad-list)
-             (if double
-                 (progn
-                   ;; The binary64 word is little-endian: low half first.
-                   (egcl.abi::a64-ldr-w c 0 0 (- (if (eq op :double-low) 8 12)
-                                                 egcl.abi::+heap-tag+))
-                   (egcl.abi::a64-lsl c 0 0 1))
-                 (egcl.abi::a64-ldr c 0 0 (- (if (eq op :complex-real) 8 16)
-                                             egcl.abi::+heap-tag+))))))
-        (when dst (aarch64-move c homes load store dst '(:reg 0)))))))
 
 (defun aarch64-widen-bias (tree)
   ;; Accept one byte and one code point per trip. A high-bit test may
@@ -417,7 +340,7 @@
       ;; home accesses, which may need it to address a distant slot.
       (fetch 17 :i)
       (dolist (reg '(17 8 9))
-        (aarch64-test-fixnum c reg scalar)
+        (risc-test-fixnum c reg scalar)
         (egcl.abi::a64-lsr c 16 reg 31)
         (egcl.abi::a64-cbnz c 16 scalar))
       (egcl.abi::a64-ldr c 16 0 (- 8 egcl.abi::+heap-tag+))
@@ -472,7 +395,7 @@
 
 (defun aarch64-bounded-argument (c load r home bound miss)
   (funcall load r home)
-  (aarch64-test-fixnum c r miss)
+  (risc-test-fixnum c r miss)
   (egcl.abi::a64-load-constant c 16 (* 2 bound))
   (egcl.abi::a64-cmp c r 16)
   (egcl.abi::a64-branch c :hi miss))
@@ -680,7 +603,7 @@
           ;; fits. Bounding all operands to 30 bits also proves no wrap.
           (move '(:reg 9) (fifth args))
           (dolist (r (list index counter 9))
-            (aarch64-test-fixnum c r scalar)
+            (risc-test-fixnum c r scalar)
             (egcl.abi::a64-lsr c 16 r 31)
             (egcl.abi::a64-cbnz c 16 scalar))
           (egcl.abi::a64-subs c 9 9 counter)
@@ -710,7 +633,7 @@
           (egcl.abi::a64-sp-adjust c frame)
           ;; NIL declines the block without effects. Otherwise unpack
           ;; (progress << 33) | (high << 17) | (low << 1).
-          (aarch64-test-fixnum c 0 scalar)
+          (risc-test-fixnum c 0 scalar)
           (egcl.abi::a64-lsr c 9 0 33)
           (egcl.abi::a64-lsl c 9 9 1)
           (egcl.abi::a64-add c index index 9)
@@ -730,7 +653,7 @@
                                      :frame-limit t))
          (cfg (machine-function-cfg machine)) (core (cfg-core cfg))
          (homes (core-function-homes core))
-         (schedule (emission-schedule e)) (numeric-stubs nil)
+         (schedule (emission-schedule e))
          (scan-p (and helper (not (or osr-entries force-exit inline-encoder
                                       (machine-function-osr-headers machine)
                                       (cfg-origins cfg) egcl.abi::*profile-t1*))))
@@ -751,30 +674,6 @@
            (phases (phase id c load store bad-number)
              (flet ((moves (pairs) (emission-moves e c load store pairs)))
                (case phase
-                 (:numeric
-                  (destructuring-bind (kind overflow transfer failure) bad-number
-                    (declare (ignore overflow))
-                    (let ((leaf (gethash id (move-schedule-leaves schedule))))
-                      ;; Overflow recovers LHS and joins the helper,
-                      ;; which returns a bignum instead of failing. A
-                      ;; literal right operand is an ADDS or SUBS immediate.
-                      (let ((miss (gensym)) (done (gensym)) (undo (gensym))
-                            (mask (assigned-leaf-fixnum-mask leaf)) (count nil))
-                        (destructuring-bind (lhs rhs) (assigned-leaf-inputs leaf)
-                          (moves (list (list '(:reg 0) lhs)))
-                          (if (eq (first rhs) :immediate)
-                              (setf count (second rhs))
-                              (moves (list (list '(:reg 9) rhs)))))
-                        ;; An earlier check on every path can prove a tag.
-                        (unless (logbitp 0 mask) (aarch64-test-fixnum c 0 miss))
-                        (unless (or count (logbitp 1 mask)) (aarch64-test-fixnum c 9 miss))
-                        (cond (count (egcl.abi::a64-add-imm c 0 0 (* (if (eq kind :add) 2 -2) count) t))
-                              ((eq kind :add) (egcl.abi::a64-adds c 0 0 9))
-                              (t (egcl.abi::a64-subs c 0 0 9)))
-                        (egcl.abi::a64-branch c :vs undo)
-                        (egcl.abi::mark-label c done)
-                        (moves (list (list (assigned-leaf-output leaf) '(:reg 0))))
-                        (push (list miss done id kind transfer undo failure count) numeric-stubs)))))
                  (:entry
                   (when octets (emit-aarch64-octet-scan c octets load))
                   (when slice (emit-aarch64-octet-slice c slice load))
@@ -786,40 +685,6 @@
                   (moves (gethash id (move-schedule-before schedule)))
                   (when (and xor-loop (eql id (first xor-loop)))
                     (emit-aarch64-xor-loop c homes load store xor-loop)))
-                 (:stubs
-                  (loop for (miss done site kind transfer undo failure count) in numeric-stubs
-                        for saves = (gethash site (move-schedule-numeric-saves schedule)) do
-                    ;; Invert the wrapped add/sub modulo 2^64. X9 still
-                    ;; holds RHS, so the tag-miss path sees both originals.
-                    ;; A literal RHS is loaded only here.
-                    (egcl.abi::mark-label c undo)
-                    (cond (count (egcl.abi::a64-add-imm c 0 0 (* (if (eq kind :add) -2 2) count)))
-                          ((eq kind :add) (egcl.abi::a64-sub c 0 0 9))
-                          (t (egcl.abi::a64-add c 0 0 9)))
-                    (egcl.abi::mark-label c miss)
-                    (when count (egcl.abi::a64-load-tagged c 9 count))
-                    (moves saves)
-                    ;; Noncollecting arithmetic(exec, lhs, rhs, op). The
-                    ;; host helper clobbers its inputs, so a failure edge
-                    ;; keeps them below SP for the Lisp call.
-                    (when failure (egcl.abi::a64 c #xa9bf27e0))      ; STP X0,X9,[SP,#-16]!
-                    (egcl.abi::a64-mov c 2 9)
-                    (egcl.abi::a64-mov c 1 0)
-                    (egcl.abi::a64-mov c 0 egcl.abi::+a64-exec+)
-                    (egcl.abi::a64-movz c 3 (if (eq kind :add) 0 1))
-                    (egcl.abi::a64-call-helper c egcl.abi::+exec-arithmetic+)
-                    (if failure
-                        (let ((ok (gensym)))
-                          (egcl.abi::a64-ldr c 16 egcl.abi::+a64-exec+ egcl.abi::+exec-pending+)
-                          (egcl.abi::a64-cbz c 16 ok)
-                          (egcl.abi::a64 c #xa8c107e0)                ; LDP X0,X1,[SP],#16
-                          (egcl.abi::a64-branch c :al failure)
-                          (egcl.abi::mark-label c ok)
-                          (egcl.abi::a64-add-imm c egcl.abi::+a64-sp+ egcl.abi::+a64-sp+ 16))
-                        (egcl.abi::risc-pending c transfer))
-                    (moves (loop for (slot reg) in saves collect (list reg slot)))
-                    (egcl.abi::a64-branch c :al done))
-                  (assigned-stubs e c load store))
                  (t :common)))))
       (emit-assigned e #'encode #'phases))))
 
