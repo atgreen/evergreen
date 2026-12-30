@@ -1110,40 +1110,36 @@ slots. Assign each ID before following any edge, including backedges."
 
 (defvar *reuse-loop-values* t "Compute costly invariant expressions once per loop.")
 
-;; Standard functions whose value depends only on their arguments, when
-;; those are numbers or characters, with a rough cost. Results are
-;; numbers, characters or booleans, so a kept value has no identity. Only
-;; the length and total size of a simple array are fixed. (:SHAPE . COST)
-;; functions take a variable, and their values are kept only while it
-;; holds a simple vector.
-(defparameter *pure-functions*
+;; This is a cost model for candidates, not a proof of purity. Restrict
+;; arithmetic to operations closed over exact numbers. EXP and EXPT can
+;; signal a continuable underflow even on identical arguments. Generic
+;; arithmetic also observes float traps, so guard its inputs at run time.
+(defparameter *loop-value-costs*
   (let ((table (make-hash-table :test 'equal)))
     (loop for (cost . names) in
           '((4 "/" "TRUNCATE" "FLOOR" "CEILING" "ROUND" "MOD" "REM" "GCD" "LCM" "ISQRT"
-             "FTRUNCATE" "FFLOOR" "FCEILING" "FROUND" "EXPT" "SQRT" "EXP" "LOG" "SIN" "COS" "TAN"
-             "ASIN" "ACOS" "ATAN" "SINH" "COSH" "TANH" "ASINH" "ACOSH" "ATANH" "CIS" "PHASE"
-             "RATIONAL" "RATIONALIZE" "NUMERATOR" "DENOMINATOR" "COMPLEX" "CONJUGATE" "SIGNUM"
-             "FLOAT" "SCALE-FLOAT" "FLOAT-SIGN" "CHAR-UPCASE" "CHAR-DOWNCASE" "DIGIT-CHAR-P"
-             "DIGIT-CHAR" "ALPHA-CHAR-P" "ALPHANUMERICP" "UPPER-CASE-P" "LOWER-CASE-P" "BOTH-CASE-P")
-            (3 "*" "ASH" "LOGCOUNT" "INTEGER-LENGTH" "REALPART" "IMAGPART")
+             "NUMERATOR" "DENOMINATOR")
+            (3 "*" "ASH" "LOGCOUNT" "INTEGER-LENGTH")
             (1 "+" "-" "1+" "1-" "ABS" "MIN" "MAX" "LOGAND" "LOGIOR" "LOGXOR" "LOGNOT" "LOGEQV"
-             "LOGNAND" "LOGNOR" "LOGANDC1" "LOGANDC2" "LOGORC1" "LOGORC2" "LOGTEST" "LOGBITP"
-             "CHAR-CODE" "CODE-CHAR" "=" "/=" "<" ">" "<=" ">=" "ZEROP" "PLUSP" "MINUSP" "EVENP" "ODDP")
+             "LOGNAND" "LOGNOR" "LOGANDC1" "LOGANDC2" "LOGORC1" "LOGORC2")
+            ;; These unary operations require a direct variable. A
+            ;; successful case conversion already proves CHARACTER.
+            ((:character . 4) "CHAR-UPCASE" "CHAR-DOWNCASE")
             ((:shape . 4) "LENGTH" "ARRAY-TOTAL-SIZE"))
           do (dolist (name names) (setf (gethash name table) cost)))
     table))
 
-(defun pure-value-cost (s form vars env)
-  "The rough cost of FORM when it is pure, else NIL. The second value lists
-variables that must hold simple vectors."
-  (let ((cl (world-cl-package (session-world s))) (total 0) (simple nil))
+(defun loop-value-cost (s form vars env)
+  "Return a candidate cost and the non-arithmetic uses of input variables.
+The lowered operations and input guards must still establish reuse."
+  (let ((cl (world-cl-package (session-world s))) (total 0) (uses nil))
     (labels ((variable-p (x)
                ;; An inherited variable is a thunk. Its reads are checked
                ;; in the final operations.
                (and x (symbolp x)
                     (let ((place (cdr (assoc x vars)))) (or (integerp place) (functionp place)))))
              (walk (x)
-               (cond ((or (numberp x) (characterp x)) t)
+               (cond ((rationalp x) t)
                      ((symbolp x) (variable-p x))
                      ((consp x)
                       (let* ((name (car x))
@@ -1151,12 +1147,12 @@ variables that must hold simple vectors."
                                         ;; A host may spell + with its own symbol.
                                         (eq name (find-symbol (symbol-name name) cl))
                                         (inlinable-p name env)
-                                        (gethash (symbol-name name) *pure-functions*))))
+                                        (gethash (symbol-name name) *loop-value-costs*))))
                         (cond ((null cost) nil)
                               ((consp cost)
                                (when (and (consp (cdr x)) (null (cddr x)) (variable-p (second x)))
                                  (incf total (cdr cost))
-                                 (pushnew (second x) simple)
+                                 (pushnew (cons (second x) (car cost)) uses :test #'equal)
                                  t))
                               ((consp (cdr x))
                                (incf total cost)
@@ -1169,7 +1165,7 @@ variables that must hold simple vectors."
                                      while (consp tail) always (walk (car tail))
                                      finally (return (null tail))))))))))
       (when (and (consp form) (walk form))
-        (values total simple)))))
+        (values total uses)))))
 
 (defun core-labels (op)
   ;; Every label that OP can transfer to, in any operand position.
@@ -1180,12 +1176,12 @@ variables that must hold simple vectors."
       (unless (member (second op) '(:label :literal :symbol :constant)) (walk (cddr op))))
     labels))
 
-(defun reuse-loop-values (ops homes arity spans fresh truth)
+(defun reuse-loop-values (ops homes arity spans calls fresh truth)
   "Return new operations and the home count. Each span is
-(FIRST LAST COST RESULTS . SIMPLE): the operation IDs of one pure
-expression, its cost, the homes of its values and the homes that must hold
-simple vectors. FRESH makes an operation ID and TRUTH an operation that
-loads T into a home."
+(FIRST LAST COST RESULTS . USES): the operation IDs of one candidate
+expression, its cost, the homes of its values and non-arithmetic input
+uses. CALLS identifies approved direct calls. FRESH makes an operation ID
+and TRUTH an operation that loads T into a home."
   (let* ((code (coerce ops 'simple-vector)) (n (length code))
          (reads (make-array n)) (writes (make-array n)) (targets (make-hash-table))
          (positions (make-hash-table)) (places (make-hash-table)) (loops nil) (chosen nil)
@@ -1210,26 +1206,16 @@ loads T into a home."
                                 (loop for from in (gethash (third op) targets)
                                       always (or (<= start from end)
                                                  (and header (= i start) (> from end)))))))
-             (pure-p (op start end sized several)
-               ;; List what may appear. A variable that some closure sets
-               ;; is read from memory by :CAR, which is not here.
-               (and (or (member (second op)
-                                '(:copy :constant :nil :symbol :literal :character
-                                  :fixnum-test :tag-test :char-code :code-char
-                                  :add :sub :logand :logior :logxor :ash-right :try-ash
-                                  :divide-immediate :bit-measure :fixnum-divide :real-compare
-                                  :rational-product :integer-product :rational-divide
-                                  :rational-numerator :rational-denominator
-                                  :single-bits :bits-single :double-low :double-high :words-double
-                                  :make-complex :complex-real :complex-imag
-                                  :label :jump :branch-nil :branch-eq :branch-real-ge :exit-ge :exit-lt
-                                  :call :numeric-failure))
-                        ;; The packet of a call for several values.
-                        (and several (member (second op) '(:save-call :save-values :bind-values)))
-                        ;; LENGTH walks a list, but only a vector's is kept.
-                        (and sized (or (member (second op) '(:array-size :cdr :poll))
-                                       (and (eq (second op) :vector-call)
-                                            (egcl.abi::vector-length-mode-p (fourth op))))))
+             (reusable-p (op start end sized span)
+               ;; Only a complete, checked source span can justify calls,
+               ;; packets and arithmetic. A lone writer needs a proof from
+               ;; the operation itself, even when its result looks constant.
+               (and (case (egcl.abi::core-contract-reuse (egcl.abi::core-contract (second op)))
+                      (:stable t)
+                      ((:exact :packet) span)
+                      (:call (and span (member (first op) calls)))
+                      (:shape sized)
+                      (:length (and sized (egcl.abi::vector-length-mode-p (fourth op)))))
                     (loop for label in (core-labels op)
                           for at = (gethash label places)
                           always (and at (<= start at end)))))
@@ -1264,29 +1250,27 @@ loads T into a home."
                ;; the loop never writes it, or one pure operation or
                ;; expression of such values does, on every path to USE.
                ;; That writer comes first, so this recursion ends. The
-               ;; second value lists homes that must hold simple vectors.
+               ;; second value lists the guards the user of HOME inherits.
                (let ((at (loop for i in (svref writers home)
                                when (<= (car region) i (cdr region)) collect i)))
                  (if (null at) (values t nil)
                      (let ((value (gethash home known)))
-                       (destructuring-bind (start end inputs simple)
+                       (destructuring-bind (start end inputs guards)
                            (cond (value (list (first value) (second value) (fourth value) (fifth value)))
                                  ((and (null (cdr at))
-                                       (not (member (second (aref code (car at)))
-                                                    '(:call :numeric-failure :label)))
-                                       (pure-p (aref code (car at)) (car at) (car at) nil nil))
+                                       (reusable-p (aref code (car at)) (car at) (car at) nil nil))
                                   (list (car at) (car at) (aref reads (car at)) nil))
                                  (t '(nil nil nil nil)))
                          (when (and start (<= (car region) start) (<= end (cdr region))
                                     (always-passes-p region start use))
                            (multiple-value-bind (same more) (same-inputs-p inputs region start)
-                             (when same (values t (union simple more))))))))))
+                             (when same (values t (union guards more :test #'equal))))))))))
              (same-inputs-p (inputs region use)
-               (let ((simple nil))
-                 (dolist (home inputs (values t simple))
+               (let ((guards nil))
+                 (dolist (home inputs (values t guards))
                    (multiple-value-bind (same more) (same-each-time-p home region use)
                      (unless same (return nil))
-                     (setf simple (union more simple))))))
+                     (setf guards (union more guards :test #'equal))))))
              (inside-loop-p (start end)
                (some (lambda (region) (and (<= (car region) start) (<= end (cdr region)))) loops))
              (only-within-p (positions start end)
@@ -1301,45 +1285,51 @@ loads T into a home."
       (setf loops (nreverse loops))
       (when loops
         ;; Find the expressions that depend only on their inputs.
-        (loop for (first last cost results . simple) in spans
+        (loop for (first last cost results . uses) in spans
               for start = (gethash first positions) for end = (gethash last positions)
               when (and start end (<= start end)
                         ;; Most spans are in no loop.
                         (inside-loop-p start end)
-                        (loop for i from start to end
-                              always (pure-p (aref code i) start end simple t))
+                        (let ((sized (rassoc :shape uses)))
+                          (loop for i from start to end
+                                always (reusable-p (aref code i) start end sized t)))
                         (entered-within-p start end))
                 do (let* ((inside (remove-duplicates
                                    (loop for i from start to end append (aref writes i))))
                           (inputs (remove-duplicates
                                    (loop for i from start to end
                                          append (set-difference (aref reads i) inside)))))
-                     (when (and (subsetp results inside) (null (intersection simple inside))
+                     (when (and (subsetp results inside)
+                                (every (lambda (use) (member (car use) inputs)) uses)
                                 ;; Nothing else sees the temporaries or
                                 ;; writes any home of the expression.
                                 (loop for home in inside
                                       always (and (only-within-p (svref writers home) start end)
                                                   (or (member home results)
                                                       (only-within-p (svref readers home) start end)))))
-                       (dolist (home results)
-                         (setf (gethash home known) (list start end cost inputs simple))))))
+                       (let ((guards (loop for home in inputs
+                                           for kind = (cdr (assoc home uses))
+                                           unless (eq kind :character)
+                                             collect (cons home (or kind :fixnum)))))
+                         (dolist (home results)
+                           (setf (gethash home known) (list start end cost inputs guards)))))))
         (loop for (first nil cost results) in spans
               for value = (gethash (car results) known)
               when (and value (>= cost 3) (eql (first value) (gethash first positions))
                         (< (length chosen) 16)
                         (notany (lambda (c) (<= (second c) (first value) (third c))) chosen))
-                do (destructuring-bind (start end cost inputs simple) value
+                do (destructuring-bind (start end cost inputs guards) value
                      (declare (ignore cost))
-                     (unless (and simple (leading-length-p start end))
+                     (unless (and (rassoc :shape guards) (leading-length-p start end))
                        (dolist (region loops)
                          (when (and (<= (car region) start) (<= end (cdr region)))
                            (multiple-value-bind (same more) (same-inputs-p inputs region start)
                              (when same
-                               (push (list (car region) start end results (union simple more)) chosen)
+                               (push (list (car region) start end results (union guards more :test #'equal)) chosen)
                                (return))))))))))
     (if (null chosen) (values ops homes)
         (let ((before (make-hash-table)) (after (make-hash-table)))
-          (loop for (head start end results simple) in (reverse chosen)
+          (loop for (head start end results guards) in (reverse chosen)
                 for pending = homes for done = (gensym "REUSE") do
                   (incf homes)
                   (flet ((new (&rest op) (cons (funcall fresh) op)))
@@ -1350,12 +1340,20 @@ loads T into a home."
                                   (list (new :constant pending 1)))
                           (gethash start before) (list (new :branch-nil pending done))
                           (gethash end after)
-                          (append (when simple
+                          ;; Evaluate in place first. Only successful
+                          ;; exact arithmetic and fixed shapes may set
+                          ;; PENDING to NIL. A miss repeats the original
+                          ;; computation, including signals, next time.
+                          (append (when guards
                                     (let ((true homes) (test (1+ homes)))
                                       (incf homes 2)
                                       (cons (funcall truth true)
-                                            (loop for home in simple
-                                                  collect (new :tag-test test home true :heap)
+                                            (loop for (home . kind) in guards
+                                                  collect (ecase kind
+                                                            (:shape (new :tag-test test home true :heap))
+                                                            (:fixnum (new :fixnum-test test home true
+                                                                          -4611686018427387904
+                                                                          4611686018427387903)))
                                                   collect (new :branch-nil test done)))))
                                   (list (new :nil pending) (new :label done))))))
           (values (loop for i below n
@@ -1466,7 +1464,7 @@ loads T into a home."
            (vector-functions (operator-groups-vector-functions groups))
            (array-operators (operator-groups-array-operators groups))
            (control-operators (operator-groups-control-operators groups))
-           (double-arrays nil) (notinline nil) (tail-calls nil) (spans nil)
+           (double-arrays nil) (notinline nil) (tail-calls nil) (spans nil) (reuse-calls nil)
            ;; Not for COMPILE-FILE: FASLs do not keep source forms.
            (source-conses (or *core-source-conses*
                               (when (and (world-resident (session-world s)) (not file-body))
@@ -2411,10 +2409,11 @@ loads T into a home."
            (record-span (source vars start homes)
              ;; Enclosing expressions finish last and come first.
              (when (and *reuse-loop-values* (consp source) (<= start id))
-               (multiple-value-bind (cost simple) (pure-value-cost s source vars env)
+               (multiple-value-bind (cost uses) (loop-value-cost s source vars env)
                  (when cost
                    (push (list* start id cost homes
-                                (loop for x in simple collect (resolve (cdr (assoc x vars)))))
+                                (loop for (x . kind) in uses
+                                      collect (cons (resolve (cdr (assoc x vars))) kind)))
                          spans)))))
            (expr (source vars)
              (let* ((start (1+ id)) (home (expanded-expr (expand-source source env) vars)))
@@ -3424,6 +3423,14 @@ loads T into a home."
                              (unless save (new :bind-values)))
                             (save (apply #'emit :save-call nil (cdr slot) (inputs actuals vars)))
                             (t (apply #'new :call (cdr slot) (inputs actuals vars))))
+                 ;; Record the actual approved call, not just the source
+                 ;; spelling of a containing expression.
+                 (when (and *reuse-loop-values* (symbolp (car x))
+                            (gethash (symbol-name (car x)) *loop-value-costs*)
+                            (eq (car x) (standard-name s (symbol-name (car x))))
+                            (inlinable-p (car x) env)
+                            (member (second (car ops)) '(:call :save-call)))
+                   (push id reuse-calls))
                  (when (and save (eq (second (car ops)) :save-call)
                             (replaceable-callee-p (call-name s x) (environment-policy env)))
                    (push id tail-calls))
@@ -3921,7 +3928,7 @@ loads T into a home."
         ;; Kept values need homes. Do not push a wide frame past T2's limit.
         (when (and spans (< next (- egcl.abi::+home-limit+ 64)))
           (multiple-value-setq (ops next)
-            (reuse-loop-values ops next arity spans (lambda () (incf id))
+            (reuse-loop-values ops next arity spans reuse-calls (lambda () (incf id))
                                (lambda (home) (list (incf id) :symbol home (symbol-index s t))))))
         (let ((core (make-core-function :name name :arity arity :minimum minimum
                                         :rest-p (not (null (or keys rest-tail))) :homes next

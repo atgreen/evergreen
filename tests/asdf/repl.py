@@ -1468,6 +1468,56 @@ egcl-ext:*loop-final-index*
   (list (typep v 'double-float) (= (rational v) (/ 1 (ash 1 1024)))))
 """) == ["(T T)"]
 
+        # A resumed signal is observable on every iteration. The
+        # NOTINLINE call is a control for both the count and the result.
+        assert run("""
+(defun loop-exp (x)
+  (let ((total 0d0))
+    (dotimes (i 4 total) (incf total (exp x)))))
+(defun loop-exp-control (x)
+  (declare (notinline exp))
+  (let ((total 0d0))
+    (dotimes (i 4 total) (incf total (exp x)))))
+(defun loop-late (x)
+  (let ((total 0d0))
+    (dotimes (i 4 total)
+      (egcl-ext:set-float-traps (unless (zerop i) '(:underflow)))
+      (incf total (exp x)))))
+(defun loop-power (x)
+  (let ((total 0d0))
+    (dotimes (i 4 total) (incf total (expt x 2000)))))
+(defun loop-signals (fn x)
+  (let ((saved (egcl-ext:float-traps)) (count 0))
+    (unwind-protect
+         (progn
+           (egcl-ext:set-float-traps '(:underflow))
+           (handler-bind ((floating-point-underflow
+                            (lambda (c) (incf count) (continue c))))
+             (list (zerop (funcall fn x)) count)))
+      (egcl-ext:set-float-traps saved))))
+(defun loop-check ()
+  (list (loop-signals 'loop-exp -1000d0) (loop-signals 'loop-exp-control -1000d0)
+        (loop-signals 'loop-late -1000d0) (loop-signals 'loop-power 0.5d0)))
+(loop-check)
+""") == ["LOOP-EXP", "LOOP-EXP-CONTROL", "LOOP-LATE", "LOOP-POWER",
+         "LOOP-SIGNALS", "LOOP-CHECK", "((T 4) (T 4) (T 3) (T 4))"]
+
+        # The very same multiplication can be exact or trap on the
+        # second pass. An argument that is a float must fail the guard.
+        assert run("""
+(defun loop-multiply (x y)
+  (let ((result nil))
+    (dotimes (i 2 result)
+      (egcl-ext:set-float-traps (unless (zerop i) '(:overflow)))
+      (setq result (* x y)))))
+(let ((saved (egcl-ext:float-traps)))
+  (unwind-protect
+       (list (loop-multiply 21 2)
+             (handler-case (progn (loop-multiply 1d308 2d0) :miss)
+               (floating-point-overflow () :trapped)))
+    (egcl-ext:set-float-traps saved)))
+""") == ["LOOP-MULTIPLY", "(42 :TRAPPED)"]
+
         # The underflow bit controls EXP and EXPT only. The CONTINUE
         # restart must preserve the sign of a negative rounded zero.
         assert run("""
