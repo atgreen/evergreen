@@ -17,7 +17,14 @@
            (marker (items)
              (when (consp items)
                (let ((head (syntax-value (car items))))
-                 (and (name-p head) (resolved head env)))))
+                 (when (name-p head)
+                   ;; R5RS exports quasiquote without separate comma
+                   ;; keywords. Recognize them here unless shadowed.
+                   (let ((binding (resolved head env)))
+                     (if (and (eq binding :unavailable)
+                              (member head (list (identifier "unquote")
+                                                 (identifier "unquote-splicing"))))
+                         head binding))))))
            (items-form (form items depth vector)
              (cond
                ((null items) (quoted (at form nil)))

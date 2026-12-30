@@ -234,9 +234,14 @@ expands an empty sequence. Use a final `else` for a portable fallback.
 from library import sets. The latter can select, exclude, prefix or
 rename bindings. The compiled procedure runs on the caller's current
 continuation. The tests invoke a saved continuation twice after GC.
-The version-5 report and null environments currently use the implemented
-Scheme procedures and syntax, respectively. Exact R5RS export
-restrictions remain incomplete. Cyclic input to `eval` is rejected.
+Cyclic input to `eval` is rejected.
+
+[R5RS tests](scheme-r5rs.py) exercise the compatibility library in
+[R7RS Appendix A](https://standards.scheme.org/corrected-r7rs/r7rs-Z-H-10.html).
+`(scheme-report-environment 5)` exposes its 222 bindings, including
+`exact->inexact` and `inexact->exact`. The syntax-only `(null-environment 5)`
+can compile a lambda that accepts a procedure as an argument. The caller
+must supply the procedure, even for arithmetic like `+`.
 
 [Load tests](scheme-load.py) exercise `(load "app/defs.scm")` in the
 interaction environment and with an explicit environment. The loader

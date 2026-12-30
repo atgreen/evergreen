@@ -39,7 +39,7 @@
                  "base")))))
 
 (defparameter *primitive-syntax*
-  '("and" "begin" "case-lambda" "cond" "cond-expand" "define" "define-record-type" "define-syntax"
+  '("..." "_" "and" "begin" "case-lambda" "cond" "cond-expand" "define" "define-record-type" "define-syntax"
     "define-values" "delay" "delay-force" "guard" "if" "include" "include-ci" "lambda" "let" "let*"
     "let-syntax" "letrec" "letrec*" "letrec-syntax" "or" "parameterize" "quasiquote"
     "quote" "set!" "syntax-rules" "unquote" "unquote-splicing" "else" "=>"))
@@ -59,13 +59,51 @@
                      (gethash name frame) private)))
            globals))
 
+;; R7RS Appendix A. Re-export these bindings by identity so importing
+;; both the current and compatibility libraries never creates a conflict.
+;; The two conversion aliases and report environments are added separately.
+(defparameter *r5rs-shared*
+  (mapcar #'identifier
+    '("*" "+" "-" "..." "/" "<" "<=" "=" "=>" ">" ">=" "_" "abs" "acos" "and" "angle" "append"
+      "apply" "asin" "assoc" "assq" "assv" "atan" "begin" "boolean?" "caaaar" "caaadr" "caaar"
+      "caadar" "caaddr" "caadr" "caar" "cadaar" "cadadr" "cadar" "caddar" "cadddr" "caddr"
+      "cadr" "call-with-current-continuation" "call-with-input-file" "call-with-output-file"
+      "call-with-values" "car" "case" "cdaaar" "cdaadr" "cdaar" "cdadar" "cdaddr" "cdadr" "cdar"
+      "cddaar" "cddadr" "cddar" "cdddar" "cddddr" "cdddr" "cddr" "cdr" "ceiling" "char->integer"
+      "char-alphabetic?" "char-ci<=?" "char-ci<?" "char-ci=?" "char-ci>=?" "char-ci>?"
+      "char-downcase" "char-lower-case?" "char-numeric?" "char-ready?" "char-upcase"
+      "char-upper-case?" "char-whitespace?" "char<=?" "char<?" "char=?" "char>=?" "char>?"
+      "char?" "close-input-port" "close-output-port" "complex?" "cond" "cons" "cos"
+      "current-input-port" "current-output-port" "define" "define-syntax" "delay" "denominator"
+      "display" "do" "dynamic-wind" "else" "eof-object?" "eq?" "equal?" "eqv?" "eval" "even?"
+      "exact?" "exp" "expt" "floor" "for-each" "force" "gcd" "if" "imag-part" "inexact?"
+      "input-port?" "integer->char" "integer?" "interaction-environment" "lambda" "lcm" "length"
+      "let" "let*" "let-syntax" "letrec" "letrec-syntax" "list" "list->string" "list->vector"
+      "list-ref" "list-tail" "list?" "load" "log" "magnitude" "make-polar" "make-rectangular"
+      "make-string" "make-vector" "map" "max" "member" "memq" "memv" "min" "modulo" "negative?"
+      "newline" "not" "null?" "number->string" "number?" "numerator" "odd?" "open-input-file"
+      "open-output-file" "or" "output-port?" "pair?" "peek-char" "positive?" "procedure?"
+      "quasiquote" "quote" "quotient" "rational?" "rationalize" "read" "read-char" "real-part"
+      "real?" "remainder" "reverse" "round" "set!" "set-car!" "set-cdr!" "sin" "sqrt" "string"
+      "string->list" "string->number" "string->symbol" "string-append" "string-ci<=?"
+      "string-ci<?" "string-ci=?" "string-ci>=?" "string-ci>?" "string-copy" "string-fill!"
+      "string-length" "string-ref" "string-set!" "string<=?" "string<?" "string=?" "string>=?"
+      "string>?" "string?" "substring" "symbol->string" "symbol?" "syntax-rules" "tan"
+      "truncate" "values" "vector" "vector->list" "vector-fill!" "vector-length" "vector-ref"
+      "vector-set!" "vector?" "with-input-from-file" "with-output-to-file" "write" "write-char"
+      "zero?")))
+
 (defun standard-libraries ()
-  (let ((catalog (make-hash-table :test 'equal)))
+  (let ((catalog (make-hash-table :test 'equal))
+        (r5rs (list (identifier "scheme") (identifier "r5rs"))))
     (flet ((add (library name binding)
-             (push (cons name binding)
-                   (gethash (list (identifier "scheme") (identifier library)) catalog))))
+             (let ((entry (cons name binding)))
+               (push entry (gethash (list (identifier "scheme") (identifier library)) catalog))
+               (when (member name *r5rs-shared*) (push entry (gethash r5rs catalog))))))
       (let ((globals (initial-globals)))
         (retain-library-bindings globals *standard-definitions*)
+        (add "r5rs" (identifier "inexact->exact") (gethash (identifier "exact") globals))
+        (add "r5rs" (identifier "exact->inexact") (gethash (identifier "inexact") globals))
         (maphash (lambda (name cell) (add (procedure-library name) name cell)) globals))
       (dolist (word *primitive-syntax*)
         (add (syntax-library word) (identifier word) (identifier word)))
@@ -132,8 +170,9 @@
 
 (defun report-environment (version &optional syntax-only)
   (unless (eql version 5) (error "expected report version 5"))
-  (scheme-env (if syntax-only (make-hash-table :test 'eq) (initial-globals))
-              (scope *standard-syntax*)))
+  (let ((exports (gethash (list (identifier "scheme") (identifier "r5rs")) *libraries*)))
+    (import-bindings (empty-environment)
+                     (if syntax-only (remove-if #'consp exports :key #'cdr) exports))))
 
 (defun eval-source (datum)
   (let ((active (make-hash-table :test 'eq)))
