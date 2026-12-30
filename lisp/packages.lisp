@@ -180,9 +180,9 @@
   (let ((thunk (if (symbolp function) (symbol-function function) function)))
     (unless (functionp thunk)
       (error 'type-error :datum function :expected-type '(or function symbol)))
-    ;; An unhandled error in the thread throws to this keyword (see
-    ;; %INVOKE-DEBUGGER); its join then reports a failed thread.
-    (let ((id (%thread-op 1 (lambda () (catch :egcl-thread-unhandled (funcall thunk))) name)))
+    ;; Only a normal return builds a result packet. Even NIL and the
+    ;; catch tag itself are legitimate primary values.
+    (let ((id (%thread-op 1 (lambda () (catch :egcl-thread-unhandled (list (funcall thunk)))) name)))
       (unless id (error "Could not start native thread"))
       (%thread-handle id))))
 
@@ -198,7 +198,9 @@
   ;; As on SBCL, DEFAULT is returned instead of signalling when THREAD
   ;; did not return normally.
   (when (eq thread (%current-thread)) (error "Cannot join the current thread"))
-  (%join-execution (%registered-key thread) timeout default defaultp))
+  (multiple-value-bind (packet success)
+      (%join-execution (%registered-key thread) timeout default defaultp)
+    (values (if success (car packet) packet) success)))
 
 (defun %join-execution (thread timeout &optional default defaultp)
   (let ((start (%timeout-start timeout)))
@@ -206,14 +208,13 @@
       (let* ((seen (%thread-events))
              (status (%thread-op 2 thread)))
         (cond ((null status) (error "Unknown or already joined thread"))
-              ((eq status 1)
-               (let ((value (%thread-op 5 thread)))
-                 (when (eq value :egcl-thread-unhandled)
-                   (if defaultp (return (values default nil)) (error "Native thread failed")))
-                 (return (values value t))))
-              ((eq status 2)
-               (%thread-op 5 thread)
-               (if defaultp (return (values default nil)) (error "Native thread failed")))
+              ((or (eq status 1) (eq status 2))
+               ;; Both threads and fibers return a cons on normal exit.
+               ;; Consume the native record exactly once, even on failure.
+               (let ((packet (%thread-op 5 thread)))
+                 (cond ((and (eq status 1) (consp packet)) (return (values packet t)))
+                       (defaultp (return (values default nil)))
+                       (t (error "Native thread failed")))))
               ((%expired start timeout)
                (return (values nil nil)))
               (t (%thread-op 25 seen thread timeout start)))))))
