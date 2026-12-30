@@ -8,7 +8,7 @@
 (defstruct (seq-pair (:constructor seq-pair (first rest))) first rest)
 
 (defun seq-p (x)
-  (or (persistent-list-p x) (view-p x) (seq-pair-p x)))
+  (or (persistent-list-p x) (deferred-p x) (view-p x) (seq-pair-p x)))
 
 (defun sequential-p (x)
   (or (seq-p x) (pvec-p x)))
@@ -20,6 +20,7 @@
   (if (pvec-p x) (vec-nth x i) (char x i)))
 
 (defun as-seq (x)
+  (loop while (deferred-p x) do (setf x (realize-one x)))
   (cond ((or (null x) (eq x :empty)) nil)
         ((seq-p x) x)
         ((or (pvec-p x) (stringp x)) (when (plusp (indexed-size x)) (view x 0)))

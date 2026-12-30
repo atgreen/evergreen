@@ -266,6 +266,13 @@ shares storage and advances by index. Map and set traversal materializes
 the entries. An exhausted `rest` is the empty list. An exhausted `next`
 is `nil`.
 
+The same tests exercise `lazy-seq`, `range`, `iterate`, `filter`,
+`map`, `take`, `drop` and `concat`. A lazy step saves a function until
+the first request and caches its result. EGS and EGCL are unnecessary
+when running these programs with `egclj`. The native dialect realizes
+elements one at a time and does not support transducer arities. Programs
+should avoid depending on how far ahead the JVM realizes chunks.
+
 ### Tail-chain measurements
 
 `python3 tests/languages/scheme-tail.py` enables a diagnostic counter

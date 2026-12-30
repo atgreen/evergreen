@@ -1,0 +1,84 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package :evergreen.clojure)
+
+(defstruct (deferred (:constructor deferred (thunk)))
+  thunk result running (lock (egcl-thread:make-mutex :recursive t)))
+
+(defun realize-one (item)
+  ;; Publish the value before clearing the function and its captures.
+  ;; Failures leave the function available for another attempt.
+  (egcl-thread:with-mutex ((deferred-lock item))
+    (when (deferred-running item) (error "recursive lazy sequence"))
+    (when (deferred-thunk item)
+      (setf (deferred-running item) t)
+      (unwind-protect
+           (let ((value (funcall (deferred-thunk item))))
+             (when (eq item value) (error "lazy sequence returned itself"))
+             (setf (deferred-result item) value (deferred-thunk item) nil))
+        (setf (deferred-running item) nil)))
+    (deferred-result item)))
+
+(defun lazy-take (count xs)
+  (deferred
+   (lambda ()
+     (let ((s (and (plusp count) (as-seq xs))))
+       (when s (seq-pair (seq-head s) (lazy-take (1- count) (seq-tail s))))))))
+
+(defun lazy-drop (count xs)
+  (deferred
+   (lambda ()
+     (loop with s = (as-seq xs) repeat (max count 0) while s do (setf s (seq-next s))
+           finally (return s)))))
+
+(defun lazy-map (fn xs &rest more)
+  (deferred
+   (lambda ()
+     (let ((inputs (mapcar #'as-seq (cons xs more))))
+       (when (every #'identity inputs)
+         (seq-pair (apply fn (mapcar #'seq-head inputs))
+                   (apply #'lazy-map fn (mapcar #'seq-tail inputs))))))))
+
+(defun lazy-filter (pred xs)
+  (deferred
+   (lambda ()
+     ;; A long run of rejected items must not nest thunks or native calls.
+     (loop for s = (as-seq xs) then (seq-next s) while s
+           for value = (seq-head s)
+           unless (member (funcall pred value) '(nil :false))
+             return (seq-pair value (lazy-filter pred (seq-tail s)))))))
+
+(defun lazy-concat (&rest inputs)
+  (deferred
+   (lambda ()
+     (loop for (xs . more) on inputs for s = (as-seq xs)
+           when s return (seq-pair (seq-head s) (apply #'lazy-concat (seq-tail s) more))))))
+
+(defun range-from (start end step)
+  (deferred
+   (lambda ()
+     (when (or (null end) (cond ((plusp step) (< start end))
+                                ((minusp step) (> start end))
+                                (t (/= start end))))
+       (seq-pair start (range-from (+ start step) end step))))))
+
+(defun lazy-range (&optional (a nil first) (b nil second) (step 1))
+  (cond (second (range-from a b step))
+        (first (range-from 0 a 1))
+        (t (range-from 0 nil 1))))
+
+(defun lazy-iterate (fn value)
+  (seq-pair value (deferred (lambda () (lazy-iterate fn (funcall fn value))))))
+
+(defun lazy-procedures (bind)
+  (funcall bind "take" #'lazy-take)
+  (funcall bind "drop" #'lazy-drop)
+  (funcall bind "map" #'lazy-map)
+  (funcall bind "filter" #'lazy-filter)
+  (funcall bind "concat" #'lazy-concat)
+  (funcall bind "range" #'lazy-range)
+  (funcall bind "iterate" #'lazy-iterate)
+  (funcall bind "inc" #'1+)
+  (funcall bind "dec" #'1-)
+  (funcall bind "even?" (lambda (x) (if (evenp x) :true :false)))
+  (funcall bind "odd?" (lambda (x) (if (oddp x) :true :false))))

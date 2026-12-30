@@ -64,6 +64,7 @@
                           (let ((absent (gensym)))
                             (if (eq (lookup v key absent) absent) :false :true))))
       (bind "assoc" #'put)
+      (lazy-procedures #'bind)
       (sequence-procedures #'bind)
       (bind "conj" #'conj-one)
       (bind "println" #'println)
