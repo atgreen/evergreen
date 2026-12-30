@@ -130,16 +130,60 @@ fn bit_length(m: &[u64]) -> usize {
         .map_or(0, |top| 64 * m.len() - top.leading_zeros() as usize)
 }
 
+/// A one-limb divisor with its reciprocal, so that each step of a long
+/// division multiplies instead of calling the 128-by-64-bit divide.
+/// This is the multiply-high idea of Hacker's Delight chapter 10 in the
+/// two-word form of Moller and Granlund, "Improved division by
+/// invariant integers" (2011).
+struct LimbDivisor {
+    /// The divisor shifted left until its top bit is set.
+    d: u64,
+    shift: u32,
+    /// floor((2^128 - 1) / d) - 2^64.
+    v: u64,
+}
+
+impl LimbDivisor {
+    fn new(divisor: u64) -> Self {
+        debug_assert!(divisor != 0);
+        let shift = divisor.leading_zeros();
+        let d = divisor << shift;
+        let v = ((((!d) as u128) << 64) | u64::MAX as u128) / d as u128;
+        Self { d, shift, v: v as u64 }
+    }
+
+    /// Divide the two-limb value (HIGH, LOW) by the normalized divisor.
+    /// HIGH must be below it, so the quotient fits one limb.
+    #[inline]
+    fn divide(&self, high: u64, low: u64) -> (u64, u64) {
+        debug_assert!(high < self.d);
+        let product = (self.v as u128 * high as u128)
+            .wrapping_add(((high as u128 + 1) << 64) | low as u128);
+        let mut q = (product >> 64) as u64;
+        let mut r = low.wrapping_sub(q.wrapping_mul(self.d));
+        if r > product as u64 {
+            q = q.wrapping_sub(1);
+            r = r.wrapping_add(self.d);
+        }
+        if r >= self.d {
+            q += 1;
+            r -= self.d;
+        }
+        (q, r)
+    }
+}
+
 /// Divide by one nonzero limb: (quotient, remainder).
 fn mag_divrem_limb(a: &[u64], d: u64) -> (Vec<u64>, u64) {
-    let mut q = vec![0u64; a.len()];
-    let mut rem = 0u128;
-    for i in (0..a.len()).rev() {
-        let cur = (rem << 64) | a[i] as u128;
-        q[i] = (cur / d as u128) as u64;
-        rem = cur % d as u128;
+    let divisor = LimbDivisor::new(d);
+    // Shifting the dividend as far as the divisor keeps the quotient.
+    let u = shl_exact(a, divisor.shift, a.len() + 1);
+    let mut q = vec![0u64; u.len()];
+    let mut rem = 0u64;
+    for i in (0..u.len()).rev() {
+        (q[i], rem) = divisor.divide(rem, u[i]);
     }
-    (trim(q), rem as u64)
+    (trim(q), rem >> divisor.shift)
 }
 
 /// Truncating division of magnitudes with a nonzero, trimmed divisor.
@@ -160,11 +204,18 @@ fn mag_divrem(a: &[u64], b: &[u64]) -> (Vec<u64>, Vec<u64>) {
     let m = a.len() - n;
     let mut q = vec![0u64; m + 1];
     const BASE: u128 = 1 << 64;
+    let leading = LimbDivisor::new(v[n - 1]);
     for j in (0..=m).rev() {
-        // D3. Estimate the quotient limb from the top two limbs.
-        let top = ((u[j + n] as u128) << 64) | u[j + n - 1] as u128;
-        let mut qhat = top / v[n - 1] as u128;
-        let mut rhat = top % v[n - 1] as u128;
+        // D3. Estimate the quotient limb from the top two limbs. The top
+        // limb never exceeds the divisor's, and only equality can give
+        // an estimate of BASE or more.
+        let (mut qhat, mut rhat) = if u[j + n] < v[n - 1] {
+            let (q, r) = leading.divide(u[j + n], u[j + n - 1]);
+            (q as u128, r as u128)
+        } else {
+            let top = ((u[j + n] as u128) << 64) | u[j + n - 1] as u128;
+            (top / v[n - 1] as u128, top % v[n - 1] as u128)
+        };
         while qhat >= BASE || qhat * v[n - 2] as u128 > (rhat << 64) | u[j + n - 2] as u128 {
             qhat -= 1;
             rhat += v[n - 1] as u128;
@@ -472,13 +523,22 @@ impl Int {
         }
         let digit = |d: u64| std::char::from_digit(d as u32, radix).unwrap().to_ascii_uppercase();
         let mut out = String::from(if self.neg { "-" } else { "" });
-        for (i, &group) in groups.iter().rev().enumerate() {
-            let mut digits = Vec::with_capacity(width);
-            let mut g = group;
+        // A constant radix lets the compiler divide by multiplication.
+        #[inline(always)]
+        fn split(mut g: u64, radix: u64, digits: &mut Vec<u64>) {
             while g != 0 {
-                digits.push(digit(g % radix as u64));
-                g /= radix as u64;
+                digits.push(g % radix);
+                g /= radix;
             }
+        }
+        for (i, &group) in groups.iter().rev().enumerate() {
+            let mut values = Vec::with_capacity(width);
+            if radix == 10 {
+                split(group, 10, &mut values);
+            } else {
+                split(group, radix as u64, &mut values);
+            }
+            let mut digits: Vec<char> = values.into_iter().map(digit).collect();
             if i != 0 {
                 digits.resize(width, '0');
             }
@@ -676,6 +736,43 @@ impl Rat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn limb_divisor_matches_u128_division() {
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let mut check = |d: u64, high: u64, low: u64| {
+            let divisor = LimbDivisor::new(d);
+            let high = high % divisor.d;
+            let n = ((high as u128) << 64) | low as u128;
+            let expected = ((n / divisor.d as u128) as u64, (n % divisor.d as u128) as u64);
+            assert_eq!(divisor.divide(high, low), expected, "{d} {high} {low}");
+        };
+        for d in [1, 2, 3, 10, 10_000_000_000_000_000_000, u64::MAX, 1 << 63, (1 << 63) + 1] {
+            for (high, low) in [(0, 0), (0, u64::MAX), (u64::MAX, u64::MAX), (u64::MAX, 0)] {
+                check(d, high, low);
+            }
+        }
+        for i in 0..200_000 {
+            let d = (next() >> (i % 64)).max(1);
+            check(d, next(), next());
+        }
+        // Whole dividends against the reference long division.
+        for len in 1..6 {
+            for _ in 0..200 {
+                let a: Vec<u64> = (0..len).map(|_| next()).collect();
+                let d = (next() >> (len * 9)).max(1);
+                let (q, r) = mag_divrem_limb(&a, d);
+                let (eq, er) = reference_divrem(&trim(a.clone()), &[d]);
+                assert_eq!((q, trim(vec![r])), (eq, er));
+            }
+        }
+    }
 
     #[test]
     fn binary_gcd_matches_euclid() {
