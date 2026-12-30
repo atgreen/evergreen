@@ -55,8 +55,11 @@
             (error (e) (search "Undefined label" (princ-to-string e))))))
 
 ;; Include both endpoint parities and both transitions in the entry
-;; clear. An optional argument and its tagged count precede the locals.
-(loop for n in '(7 8 9 382 383 384 385 1021) do
+;; clear. The odd case includes an optional argument and its tagged count.
+(loop for n in '(3 4 5) do
+  (save-test (format nil "EVEN-CLEAR-~D" n) 599 1 2 (+ 2 n)
+             `((1 :poll) (2 :return 0 1 2 ,(+ 1 n)))))
+(loop for n in '(4 5 6 7 8 9 382 383 384 385 1021) do
   (save-test (format nil "CLEAR-~D" n) 600 1 3 (+ 3 n)
              `((1 :poll) (2 :return 0 1 2 3 ,(+ 2 n))) 1))
 (save-test "THREAD-RETURN" 602 1 0 2
