@@ -57,6 +57,15 @@ test-egclj: egclj ## Run standalone Clojure checks
 	python3 tests/languages/clojure-concurrency.py
 	python3 tests/languages/clojure-agents.py
 
+.PHONY: egpy test-egpy
+egpy: target/release/egpy ## Build the standalone Python executable
+
+target/release/egpy: $(EGCL) languages/core.lisp $(wildcard languages/python/*.lisp)
+	EGCL_SAVE_LANGUAGE=1 $(EGCL) --no-init --load languages/python/build.lisp
+
+test-egpy: egpy ## Run standalone Python checks against CPython where available
+	python3 tests/languages/python.py
+
 .PHONY: egscm test-egscm test-r7rs
 egscm: target/release/egscm ## Build the standalone Scheme executable
 

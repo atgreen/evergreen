@@ -1,0 +1,201 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package :evergreen.python)
+
+;;; Exceptions
+
+(defvar *handling* nil "The exception an except clause is handling, for bare raise and __context__.")
+
+(defun exception-class-p (x)
+  (and (py-type-p x) (subtype-p x (builtin-type "BaseException"))))
+
+(defun as-exception (x)
+  (cond ((py-exception-p x) x)
+        ((exception-class-p x)
+         (let ((e (instantiate x nil nil)))
+           (unless (py-exception-p e)
+             (type-fail "calling ~A should have returned an instance of BaseException" (py-repr x)))
+           e))
+        (t (type-fail "exceptions must derive from BaseException"))))
+
+(defun raise-statement (exception cause)
+  (let ((e (as-exception exception)))
+    (unless (eq cause +unbound+)
+      (setf (py-exception-cause e) (if (null cause) nil (as-exception cause))
+            (py-exception-suppress-context e) t))
+    (when (and *handling* (not (eq *handling* e)) (null (py-exception-context e)))
+      (setf (py-exception-context e) *handling*))
+    ;; A new raise reports the new location.
+    (setf (py-exception-location e) nil)
+    (raise e)))
+
+(defun reraise ()
+  (unless *handling* (py-error "RuntimeError" "No active exception to reraise"))
+  (error 'py-raised :exception *handling*))
+
+(defun assertion-failed (message)
+  (raise (if (eq message +unbound+) (make-exception "AssertionError")
+             (let ((e (make-exception "AssertionError"))) (setf (py-exception-args e) (vector message)) e))))
+
+(defun exception-matches (exception type)
+  (flet ((check (class)
+           (unless (exception-class-p class)
+             (type-fail "catching classes that do not inherit from BaseException is not allowed"))
+           (instancep exception class)))
+    (bool (if (simple-vector-p type) (some #'check type) (check type)))))
+
+(defun run-region (code)
+  (with-python-errors (funcall code)))
+
+(defun run-try (body handler orelse final)
+  ;; Runs try/except/else/finally. Returns the marker of whichever part
+  ;; decided the outcome. A marker from finally overrides everything.
+  (let ((pending nil) (outcome +normal+))
+    (handler-case
+        (progn
+          (setf outcome
+                (handler-case (run-region body)
+                  (py-raised (c)
+                    (if handler
+                        (let* ((e (raised-exception c))
+                               (answer (let ((*handling* e)) (run-region (lambda () (funcall handler e))))))
+                          (if (eq answer +unhandled+) (error c) answer))
+                        (error c)))))
+          (when (and orelse (eq outcome +normal+))
+            (setf outcome (run-region orelse))))
+      (py-raised (c) (setf pending c)))
+    (when final
+      (let ((answer (let ((*handling* (and pending (raised-exception pending)))) (run-region final))))
+        (unless (eq answer +normal+)
+          (return-from run-try answer))))
+    (when pending (error pending))
+    outcome))
+
+(defun run-with (manager body)
+  (let* ((type (py-type-of manager))
+         (enter (type-lookup type "__enter__"))
+         (exit (type-lookup type "__exit__")))
+    (when (or (eq enter +unbound+) (eq exit +unbound+))
+      (type-fail "'~A' object does not support the context manager protocol" (type-name manager)))
+    (let ((value (call-method enter manager)) (outcome +normal+))
+      (handler-case (setf outcome (run-region (lambda () (funcall body value))))
+        (py-raised (c)
+          (let* ((e (raised-exception c))
+                 (suppress (let ((*handling* e))
+                             (run-region (lambda () (call-method exit manager (py-type-of e) e nil))))))
+            (unless (truthy suppress) (error c))
+            (return-from run-with +normal+))))
+      (call-method exit manager nil nil nil)
+      outcome)))
+
+;;; Classes
+
+(defun build-class (name namespace cell spec &rest values)
+  (let ((bases nil) (metaclass nil) (keywords nil))
+    (loop for kind in spec for value in values do
+      (cond ((eq kind :positional) (push value bases))
+            ((eq kind :star) (dolist (b (iterate-list value)) (push b bases)))
+            ((equal kind "metaclass") (setf metaclass value))
+            ((stringp kind) (push (cons kind value) keywords))
+            (t (type-fail "unsupported class argument"))))
+    (setf bases (nreverse bases))
+    (dolist (b bases)
+      (unless (py-type-p b) (type-fail "bases must be types"))
+      (when (eq (py-type-native b) :final)
+        (type-fail "type '~A' is not an acceptable base type" (py-type-name b))))
+    (let ((class (if (and metaclass (not (eq metaclass (builtin-type "type"))))
+                     (call-general metaclass (list name (coerce bases 'simple-vector) (dict-from-table namespace))
+                                   nil)
+                     (create-class name bases namespace))))
+      (setf (car cell) class)
+      (when (py-type-p class) (initialize-subclass class keywords))
+      class)))
+
+(defun create-class (name bases namespace)
+  (let* ((bases (or bases (list (builtin-type "object"))))
+         (class (make-type name bases :module (or (gethash "__module__" namespace) "__main__"))))
+    (when (some (lambda (b) (eq (py-type-native b) :builtin-only)) bases)
+      (type-fail "subclassing ~A is not supported yet"
+                  (py-type-name (find :builtin-only bases :key #'py-type-native))))
+    (maphash (lambda (k v)
+               ;; __new__ and __init_subclass__ are implicitly static/class methods.
+               (setf (gethash k (py-type-dict class))
+                     (cond ((and (equal k "__new__") (py-function-p v)) (py-staticmethod v))
+                           ((and (member k '("__init_subclass__" "__class_getitem__") :test #'equal)
+                                 (py-function-p v))
+                            (py-classmethod v))
+                           (t v))))
+             namespace)
+    ;; A class that defines __eq__ without __hash__ becomes unhashable.
+    (when (and (nth-value 1 (gethash "__eq__" namespace))
+               (not (nth-value 1 (gethash "__hash__" namespace))))
+      (setf (gethash "__hash__" (py-type-dict class)) nil))
+    (maphash (lambda (k v)
+               (let ((hook (and (py-object-p v) (special-method v "__set_name__"))))
+                 (when hook (call-method hook v class k))))
+             namespace)
+    class))
+
+(defun initialize-subclass (class keywords)
+  ;; super().__init_subclass__ along the parent's MRO. object's version
+  ;; accepts no keywords.
+  (loop for c in (cdr (py-type-mro class))
+        for hook = (gethash "__init_subclass__" (py-type-dict c) +unbound+)
+        unless (eq hook +unbound+)
+          do (call-general (if (py-classmethod-p hook) (py-classmethod-function hook) hook)
+                           (list class) keywords)
+             (return)
+        finally (when keywords
+                  (type-fail "~A.__init_subclass__() takes no keyword arguments" (py-type-name class)))))
+
+;;; Modules
+
+(defvar *modules* (make-hash-table :test 'equal))
+(defvar *search-path* nil)
+(defvar *native-modules* (make-hash-table :test 'equal) "name -> function building the module")
+
+(defun module-globals-table (module) (py-module-globals module))
+
+(defun make-module (name &optional (globals (make-hash-table :test 'equal)))
+  (let ((m (%make-py-module name globals)))
+    (setf (gethash "__name__" globals) (cons name "__name__"))
+    m))
+
+(defun module-set (module name value)
+  (let ((cell (gethash name (py-module-globals module))))
+    (if cell (setf (car cell) value)
+        (setf (gethash name (py-module-globals module)) (cons value name)))
+    value))
+
+(defun import-module (dotted)
+  (or (gethash dotted *modules*)
+      (let ((builder (gethash dotted *native-modules*)))
+        (if builder
+            (setf (gethash dotted *modules*) (funcall builder))
+            (let ((file (find-module-file dotted)))
+              (unless file (py-error "ModuleNotFoundError" "No module named '~A'" dotted))
+              (load-module-file dotted file))))))
+
+(defun find-module-file (dotted)
+  (let ((relative (substitute #\/ #\. dotted)))
+    (dolist (dir *search-path*)
+      (dolist (candidate (list (format nil "~A~A.py" dir relative)
+                               (format nil "~A~A/__init__.py" dir relative)))
+        (when (probe-file candidate) (return-from find-module-file candidate))))))
+
+(defun import-submodule (module dotted)
+  (declare (ignore module))
+  (import-module dotted))
+
+(defun import-from (module name)
+  (let ((value (lookup-attribute module name)))
+    (if (eq value +unbound+)
+        (py-error "ImportError" "cannot import name '~A' from '~A'" name (py-module-name module))
+        value)))
+
+(defun import-all (module globals)
+  (maphash (lambda (k cell)
+             (unless (or (eql 0 (position #\_ k)) (eq (car cell) +unbound+))
+               (let ((target (global-cell k globals))) (setf (car target) (car cell)))))
+           (py-module-globals module))
+  nil)
