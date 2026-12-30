@@ -227,14 +227,11 @@
            (cons (ash (car value) (- (if (minusp (car value)) (car count) (cdr count))))
                  (ash (cdr value) (- (if (minusp (cdr value)) (cdr count) (car count))))))))
       ((:logior :logxor)
-       ;; Neither operation can introduce a bit above both operands.
-       ;; Negative fixnums stay in the signed domain. An unknown operand
-       ;; might be a bignum, so require both tags even for a literal mask.
+       ;; An unknown operand might be a bignum, so require both tags even
+       ;; for a literal mask. Then the bounds are exact.
        (let ((a (first inputs)) (b (second inputs)))
          (when (and (integer-fact-p a) (integer-fact-p b))
-           (if (or (minusp (car a)) (minusp (car b)))
-               (fix-range)
-               (fix-range 0 (ash +fix-high+ (- (integer-length (max (cdr a) (cdr b))) 62)))))))
+           (bitwise-range op a b))))
       ((:add :sub :logand)
        (multiple-value-bind (range safe)
            (arithmetic-proof op (first inputs) (second inputs))

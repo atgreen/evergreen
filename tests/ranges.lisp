@@ -50,10 +50,11 @@
 (dolist (op '(:logior :logxor))
   (flet ((bits (a b)
            (instruction-range (make-instruction :op op) (list a b) nil)))
-    (assert (equal '(0 . 255) (bits '(0 . 80) '(0 . 128))))
+    ;; Exact bounds: 128 OR 80 is 208, and only LOGXOR can clear the 1.
+    (assert (equal '(0 . 208) (bits '(0 . 80) '(0 . 128))))
     (assert (equal '(0 . 0) (bits '(0 . 0) '(0 . 0))))
-    (assert (equal (fix-range 0 +fix-high+) (bits '(1 . 1) (fix-range 0 +fix-high+))))
-    (assert (equal (fix-range) (bits (fix-range +fix-low+ -1) '(0 . 255))))
+    (assert (equal (fix-range (if (eq op :logior) 1 0) +fix-high+) (bits '(1 . 1) (fix-range 0 +fix-high+))))
+    (assert (equal (fix-range +fix-low+ -1) (bits (fix-range +fix-low+ -1) '(0 . 255))))
     (assert (null (bits nil '(0 . 255))))))
 
 ;; The strict bound proves room for one increment on the successful
@@ -547,3 +548,29 @@
   (assert (equal '(0 . 8) (range :mod '(-7 . 3) '(1 . 9))))
   (assert (equal '(0 . 3) (range :mod '(0 . 3) nil)))
   (assert (equal (fix-range +fix-low+ +fix-high+) (range :floor nil nil))))
+
+;; LOGAND, LOGIOR and LOGXOR bounds are exact (Hacker's Delight 4-3),
+;; for either sign and across zero.
+(flet ((brute (op x y)
+         (let (lo hi)
+           (loop for i from (car x) to (cdr x) do
+             (loop for j from (car y) to (cdr y) do
+               (let ((v (ecase op (:logand (logand i j)) (:logior (logior i j)) (:logxor (logxor i j)))))
+                 (setf lo (min (or lo v) v) hi (max (or hi v) v)))))
+           (cons lo hi))))
+  ;; The least OR can be below both A OR C and the larger minimum:
+  ;; 9 OR 8 = 9 although 9 OR 4 = 13.
+  (assert (equal (bitwise-range :logior '(9 . 12) '(4 . 13)) '(9 . 15)))
+  (loop for a from -6 to 6 do
+    (loop for b from a to 6 do
+      (loop for c from -6 to 6 do
+        (loop for d from c to 6 do
+          (dolist (op '(:logand :logior :logxor))
+            (assert (equal (bitwise-range op (cons a b) (cons c d)) (brute op (cons a b) (cons c d)))))))))
+  (dolist (x (list (cons +fix-low+ (+ +fix-low+ 3)) (cons (- +fix-high+ 3) +fix-high+) '(-2 . 1)))
+    (dolist (y (list (cons +fix-low+ (+ +fix-low+ 2)) (cons (- +fix-high+ 2) +fix-high+) '(-1 . 2)))
+      (dolist (op '(:logand :logior :logxor))
+        (assert (equal (bitwise-range op x y) (brute op x y))))))
+  ;; A literal mask and a nonnegative input, and two negative inputs.
+  (assert (equal (car (multiple-value-list (numeric-range :logand '(-100 . -1) '(-8 . -8)))) '(-104 . -8)))
+  (assert (equal (car (multiple-value-list (numeric-range :logand '(0 . 1000) '(-16 . -16)))) '(0 . 992))))
