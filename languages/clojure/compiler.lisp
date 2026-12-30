@@ -39,10 +39,12 @@
             finally (return dst))
       (literal nil)))
 
-(defun loop-body (forms slots)
+(defun loop-body (forms slots &optional patterns)
   (let ((header (gensym)))
     (emit :label header)
     (emit :poll)
+    ;; Recompute the local names from the current iteration's slots.
+    (loop for pattern in patterns for slot in slots do (bind-pattern pattern slot))
     (body-forms forms (cons header slots))))
 
 (defun recur-form (node args target)
@@ -64,8 +66,9 @@
         (when loop-p
           (setf dst (result :copy dst))
           (push dst slots))
-        (push (cons (identifier name) dst) (builder-locals *body*))))
-    (prog1 (if loop-p (loop-body (rest args) (nreverse slots))
+        (bind-pattern name dst)))
+    (prog1 (if loop-p (loop-body (rest args) (nreverse slots)
+                                (loop for (name) on pairs by #'cddr collect name))
                (body-forms (rest args) target))
       (setf (builder-locals *body*) outer))))
 
@@ -93,10 +96,10 @@
     (closure (+ start (length params))
       (lambda ()
         (when self (push (cons self 0) (builder-locals *body*)))
-        (loop for param in params for i from start for name = (identifier param) do
-          (when (assoc name (builder-locals *body*)) (fail param "duplicate parameter"))
-          (push (cons name i) (builder-locals *body*)))
-        (loop-body body (loop repeat (length params) for i from start collect i))))))
+        (loop for (param . more) on params for name = (form-value param)
+              when (and (name-p name) (find name more :key #'form-value))
+                do (fail param "duplicate parameter"))
+        (loop-body body (loop repeat (length params) for i from start collect i) params)))))
 
 (defun fn-form (node args)
   (let* ((self (when (and args (name-p (form-value (car args)))) (identifier (pop args))))

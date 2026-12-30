@@ -289,6 +289,12 @@ Other Java class names are rejected. A `recur` cannot cross a `try`
 boundary. `println` displays strings without quotes even inside
 collections. `prn` and the REPL retain quotes.
 
+[Binding tests](clojure-bindings.py) exercise nested vector and map
+destructuring in `let`, `loop` and function arguments. They cover `&`,
+`:as`, `:or`, `:keys`, `:strs`, `:syms`, explicit key expressions and a
+trailing keyword argument map. A loop has one slot per argument pattern.
+Each iteration binds names from the new slot values.
+
 ### Tail-chain measurements
 
 `python3 tests/languages/scheme-tail.py` enables a diagnostic counter
