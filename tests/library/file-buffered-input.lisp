@@ -1,7 +1,7 @@
 (defparameter *lines* (loop for i below 3000 collect (format nil "~D ~A ~A" i (make-string (mod (* i 7) 61) :initial-element (code-char (+ 945 (mod i 20)))) (if (evenp i) "é" "ascii"))))
 (with-open-file (o "buffered.txt" :direction :output :if-exists :supersede) (dolist (l *lines*) (write-line l o)) (write-string "last line without newline" o) nil)
 (with-open-file (s "buffered.txt") (equal (loop for l = (read-line s nil) while l collect l) (append *lines* (list "last line without newline"))))
-(with-open-file (s "buffered.txt") (loop for l = (read-line s nil) for i from 0 while l count (multiple-value-bind (x missing) (values l nil) (declare (ignore x)) missing)))
+(with-open-file (s "buffered.txt") (loop for (line missing) = (multiple-value-list (read-line s nil)) while line count missing))
 (with-open-file (s "buffered.txt") (loop repeat 3000 do (read-line s)) (multiple-value-list (read-line s)))
 (with-open-file (s "buffered.txt") (loop repeat 3001 do (read-line s nil)) (multiple-value-list (read-line s nil :eof)))
 (with-open-file (s "buffered.txt") (let ((n 0)) (loop for c = (read-char s nil) while c do (incf n)) n))
@@ -19,3 +19,7 @@
 (with-open-file (s "buffered.txt") (let ((e (make-echo-stream s (make-string-output-stream)))) (list (read-line e) (get-output-stream-string (echo-stream-output-stream e)))))
 (with-open-file (s "buffered.txt") (read-line s) (with-open-file (s2 "buffered.txt") (list (read-line s) (read-line s2))))
 (progn (delete-file "buffered.txt") (delete-file "crlf.txt") (delete-file "empty.txt"))
+;; Split a multibyte character across the 8192-byte refill boundary.
+(with-open-file (out "split.txt" :direction :output :if-exists :supersede) (write-line "a" out) (write-string (make-string 8189 :initial-element #\x) out) (write-line "λend" out) (write-line "" out) (write-line "next" out) (write-string "tail" out) nil)
+(with-open-file (in "split.txt") (let* ((first (read-line in)) (offset (file-position in)) (long (read-line in))) (setf (char first 0) #\λ) (list first offset (length long) (subseq long 8189) (multiple-value-list (read-line in)) (peek-char nil in) (read-line in) (multiple-value-list (read-line in)) (multiple-value-list (read-line in nil :end)))))
+(delete-file "split.txt")

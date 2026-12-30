@@ -139,11 +139,15 @@ impl Inputs {
         Some((ch as usize) << 1)
     }
 
-    /// The next run of whole UTF-8 characters already in the read buffer,
-    /// refilling it when empty. Ok(None) is end of file. Err(true) asks
-    /// for the per-character path: a character split across refills or
-    /// an invalid sequence. Err(false) is an I/O error.
-    pub(super) fn chunk(&mut self, id: usize) -> Result<Option<String>, bool> {
+    /// Decode directly from one buffer. Err(true) leaves the bytes for the
+    /// caller when a line or character is incomplete or invalid. Ok(None)
+    /// means EOF and Err(false) means an I/O error.
+    pub(super) fn chunk<T>(
+        &mut self,
+        id: usize,
+        line: bool,
+        copy: impl FnOnce(&str) -> T,
+    ) -> Result<Option<T>, bool> {
         let stream = self.open.get_mut(&id).ok_or(false)?;
         let bytes = loop {
             match stream.fill_buf() {
@@ -155,18 +159,20 @@ impl Inputs {
         if bytes.is_empty() {
             return Ok(None);
         }
-        let valid = match std::str::from_utf8(bytes) {
-            Ok(text) => text.len(),
-            Err(e) => e.valid_up_to(),
+        let (text, consumed) = if line {
+            let end = bytes.iter().position(|&b| b == b'\n').ok_or(true)?;
+            (std::str::from_utf8(&bytes[..end]).map_err(|_| true)?, end + 1)
+        } else {
+            let text = match std::str::from_utf8(bytes) {
+                Ok(text) => text,
+                Err(e) if e.valid_up_to() == 0 => return Err(true),
+                Err(e) => std::str::from_utf8(&bytes[..e.valid_up_to()]).map_err(|_| false)?,
+            };
+            (text, text.len())
         };
-        if valid == 0 {
-            return Err(true);
-        }
-        let text = std::str::from_utf8(&bytes[..valid])
-            .map_err(|_| false)?
-            .to_owned();
-        stream.consume(valid);
-        Ok(Some(text))
+        let result = copy(text);
+        stream.consume(consumed);
+        Ok(Some(result))
     }
 
     pub(super) fn embedded(&mut self, data: &[u8]) -> Option<usize> {
@@ -218,6 +224,22 @@ mod tests {
     use std::fs::File;
     #[cfg(target_family = "wasm")]
     use crate::host as std;
+
+    #[test]
+    fn buffered_lines_consume_only_complete_utf8_through_newline() {
+        let mut inputs = super::Inputs::default();
+        let id = inputs.embedded(b"\n\xc3\xa9\r\nlast").unwrap();
+        assert_eq!(inputs.chunk(id, true, str::len), Ok(Some(0)));
+        assert_eq!(inputs.chunk(id, true, str::to_owned), Ok(Some("é\r".into())));
+        assert_eq!(inputs.chunk(id, true, str::len), Err(true));
+        assert_eq!(inputs.chunk(id, false, str::to_owned), Ok(Some("last".into())));
+        assert_eq!(inputs.chunk(id, true, str::len), Ok(None));
+        let id = inputs.embedded(b"ok\nnext\xff\n").unwrap();
+        assert_eq!(inputs.chunk(id, true, str::to_owned), Ok(Some("ok".into())));
+        assert_eq!(inputs.chunk(id, true, str::len), Err(true));
+        assert_eq!(inputs.chunk(id, false, str::to_owned), Ok(Some("next".into())));
+        assert_eq!(inputs.chunk(id, false, str::len), Err(true));
+    }
 
     #[test]
     fn append_and_overwrite_can_require_an_existing_file() {
