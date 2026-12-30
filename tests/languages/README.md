@@ -224,7 +224,8 @@ make test-egclj
 ```
 
 This early dialect accepts integers, strings, keywords, booleans, nil,
-vector, map and set literals, simple `ns`, `def`, `defn`, fixed-arity `fn`,
+quoted data (apostrophe and `quote`), vector, map and set literals,
+simple `ns`, `def`, `defn`, fixed-arity `fn`,
 `let`, `do`, `if`, `loop` and tail-position `recur`. Its vector operations
 are `vector`, `count`, `nth`, single-update
 `assoc` and single-element `conj`. Other initial functions include
@@ -244,6 +245,12 @@ two-argument `=` and `hash`. Native hashes preserve equality for supported
 collection keys. Exact hash numbers and iteration order can differ from
 the JVM. The native test verifies that "Aa" and "BB" have identical
 hashes and can still be updated independently.
+
+The [list tests](clojure-lists.py) compare `list`, `list?`, `symbol?`,
+`sequential?`, `count` and `conj` with Clojure 1.12.5. Prepending one
+element shares the old list as the tail. Lists and vectors compare
+element by element and have matching hashes even as nested map keys.
+The empty list equals the empty vector and differs from `nil`.
 
 ### Tail-chain measurements
 

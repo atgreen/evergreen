@@ -3,6 +3,7 @@
 (load "languages/core.lisp")
 (load "languages/clojure/reader.lisp")
 (load "languages/clojure/vector.lisp")
+(load "languages/clojure/list.lisp")
 (load "languages/clojure/map.lisp")
 (load "languages/clojure/compiler.lisp")
 (load "languages/clojure/application.lisp")

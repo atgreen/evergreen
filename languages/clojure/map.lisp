@@ -16,10 +16,10 @@
 
 (defun value-hash (x)
   (flet ((mix (h n) (logand #x3fffffff (+ (* 31 h) n))))
-    (cond ((pvec-p x)
-           (let ((h 1))
-             (dotimes (i (pvec-size x) h)
-               (setf h (mix h (value-hash (vec-nth x i)))))))
+    (cond ((sequential-p x)
+           (let ((h 1) (next (ordered-cursor x)))
+             (loop repeat (ordered-size x) do (setf h (mix h (value-hash (funcall next)))))
+             h))
           ((pmap-p x)
            ;; Equality ignores iteration order. Combine entries by addition.
            (let ((h (if (pmap-set-p x) 7 11)))
@@ -44,10 +44,7 @@
 
 (defun value-equal (x y)
   (cond ((eq x y) t)
-        ((pvec-p x)
-         (and (pvec-p y) (= (pvec-size x) (pvec-size y))
-              (loop for i below (pvec-size x)
-                    always (value-equal (vec-nth x i) (vec-nth y i)))))
+        ((sequential-p x) (ordered-equal x y))
         ((pmap-p x)
          (and (pmap-p y) (eq (pmap-set-p x) (pmap-set-p y)) (= (pmap-size x) (pmap-size y))
               (progn
@@ -105,7 +102,9 @@
         (t (error "assoc expects a map or vector"))))
 
 (defun conj-one (collection x)
-  (cond ((pvec-p collection) (vec-assoc collection (pvec-size collection) x))
+  (cond ((null collection) (prepend x :empty))
+        ((persistent-list-p collection) (prepend x collection))
+        ((pvec-p collection) (vec-assoc collection (pvec-size collection) x))
         ((and (pmap-p collection) (pmap-set-p collection)) (map-put collection x x))
         ((and (pmap-p collection) (pvec-p x) (= 2 (pvec-size x)))
          (map-put collection (vec-nth x 0) (vec-nth x 1)))

@@ -110,7 +110,10 @@
           (t
            (let* ((head (form-value (car value))) (args (cdr value))
                   (op (and (name-p head) (symbol-name head))))
-             (cond ((equal op "if") (if-form node args target))
+             (cond ((equal op "quote")
+                    (unless (= (length args) 1) (fail node "quote takes one argument"))
+                    (literal (quoted-data (first args))))
+                   ((equal op "if") (if-form node args target))
                    ((equal op "do") (body-forms args target))
                    ((equal op "let") (let-form node args target nil))
                    ((equal op "loop") (let-form node args nil t))

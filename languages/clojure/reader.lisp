@@ -69,6 +69,8 @@
       (let* ((where (location in)) (ch (take in)))
         (form (case ch
                 (#\( (or (items #\) where) :empty))
+                (#\' (list (form (intern "quote" :evergreen.clojure.names) where)
+                           (or (read-form in) (error "~A: missing quoted form" where))))
                 (#\[ (vector-form (items #\] where)))
                 (#\" (read-text in where))
                 (#\{ (let ((entries (items #\} where)))
