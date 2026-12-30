@@ -3262,6 +3262,15 @@ loads T into a home."
                         (if (member op '(:rational-numerator :rational-denominator))
                             (checked-access op (expr arg vars))
                             (new op (expr arg vars)))))))
+               ;; CLHS 3.3.4: NOTINLINE forbids open coding. Every standard
+               ;; operator the clauses below inline is an ordinary call then.
+               ((and (member (car x) (environment-notinline env))
+                     (member (car x) (list 'car 'cdr 'cons 'list '+ '-
+                                           (standard-name s "LIST*") (standard-name s "AREF")
+                                           (standard-name s "CHAR") (standard-name s "SCHAR")
+                                           (standard-name s "LOGAND") (standard-name s "CODE-CHAR")
+                                           (standard-name s "CHAR-CODE"))))
+                (named-call x vars nil))
                ((eq (car x) (standard-name s "CODE-CHAR"))
                 (destructuring-bind (arg) (cdr x)
                   (checked-access :code-char (expr arg vars))))
@@ -3318,8 +3327,7 @@ loads T into a home."
                   (let ((home (apply #'new :cons (inputs (list a d) vars))))
                     (push home pairs)
                     home)))
-               ((and (cdr x) (eq (car x) (standard-name s "LIST*"))
-                     (not (member (car x) (environment-notinline env))))
+               ((and (cdr x) (eq (car x) (standard-name s "LIST*")))
                 ;; Evaluate and snapshot left to right. The last input is
                 ;; the shared tail, including for the one-argument case.
                 (reduce (lambda (a d) (new :cons a d)) (inputs (cdr x) vars)
