@@ -1392,19 +1392,31 @@ macro_rules! float_operation {
     };
 }
 
-#[inline(always)]
-unsafe fn box_double(
-    ctx: &mut Execution,
-    objects: &mut crate::heap::objects::Objects,
-    bits: u64,
-) -> usize {
-    // While threads run, box privately without the heap lock.
-    let local = ctx.local_objects.cast::<crate::heap::objects::LocalObjects>();
-    if let Some(local) = unsafe { local.as_mut() } {
-        let due = local.due();
-        return allocation_result(ctx, local.double(bits), due);
+/// A worker can box doubles privately. Only a lone mutator or a caller
+/// holding the heap lock can supply the tables needed by other results.
+enum ArithmeticStorage<'a> {
+    Worker(&'a mut crate::heap::objects::LocalObjects),
+    Exclusive(&'a mut crate::heap::objects::Objects),
+}
+
+impl<'a> ArithmeticStorage<'a> {
+    fn exclusive(self) -> Option<&'a mut crate::heap::objects::Objects> {
+        match self {
+            Self::Exclusive(objects) => Some(objects),
+            Self::Worker(_) => None,
+        }
     }
-    allocation_result(ctx, objects.double(bits), objects.due())
+
+    #[inline(always)]
+    fn box_double(self, ctx: &mut Execution, bits: u64) -> usize {
+        match self {
+            Self::Worker(local) => {
+                let due = local.due();
+                allocation_result(ctx, local.double(bits), due)
+            }
+            Self::Exclusive(objects) => allocation_result(ctx, objects.double(bits), objects.due()),
+        }
+    }
 }
 
 // Noncollecting helper. The managed frame has spilled all live operands.
@@ -1416,8 +1428,29 @@ unsafe fn arithmetic(
     r: usize,
     operation: usize,
 ) -> usize {
-    // All arguments come from the active trusted template invocation.
+    // SAFETY: the single-thread entry is replaced on entering parallel
+    // execution. Its only parallel caller holds the team heap lock.
     let ctx = unsafe { &mut *exec };
+    let objects = unsafe { &mut (*ctx.heap.cast::<ConsSpace>()).objects };
+    unsafe { try_arithmetic(ctx, ArithmeticStorage::Exclusive(objects), l, r, operation) }
+        .expect("exclusive arithmetic needs no retry")
+}
+}
+
+/// None requests a retry under the heap lock, before any allocation.
+/// A Lisp error is a completed operation with a pending condition.
+///
+/// # Safety
+/// Both words are live tagged values. The caller owns the execution
+/// record and the supplied storage until this noncollecting call returns.
+#[inline(always)]
+unsafe fn try_arithmetic(
+    ctx: &mut Execution,
+    out: ArithmeticStorage<'_>,
+    l: usize,
+    r: usize,
+    operation: usize,
+) -> Option<usize> {
     ctx.fp_fault = 0;
     // EGCL_ENTER installs masked nearest-even arithmetic. Keep finite
     // float operations out of the general rational and complex decoder.
@@ -1442,12 +1475,12 @@ unsafe fn arithmetic(
             if let (Some(a), Some(b)) = (operand(l), operand(r)) {
                 if operation == 6 {
                     if let Some(order) = a.partial_cmp(&b) {
-                        return (order as isize * 2) as usize;
+                        return Some((order as isize * 2) as usize);
                     }
                 } else {
                     let value = float_operation!(a, b, operation);
                     if value.is_finite() {
-                        return ((value.to_bits() as usize) << 32) | SINGLE_TAG as usize;
+                        return Some(((value.to_bits() as usize) << 32) | SINGLE_TAG as usize);
                     }
                 }
             }
@@ -1462,27 +1495,29 @@ unsafe fn arithmetic(
             if let (Some(a), Some(b)) = (operand(l), operand(r)) {
                 if operation == 6 {
                     if let Some(order) = a.partial_cmp(&b) {
-                        return (order as isize * 2) as usize;
+                        return Some((order as isize * 2) as usize);
                     }
                 } else {
                     let value = float_operation!(a, b, operation);
                     if value.is_finite() {
-                        let objects = unsafe { &mut (*ctx.heap.cast::<ConsSpace>()).objects };
-                        return unsafe { box_double(ctx, objects, value.to_bits()) };
+                        return Some(out.box_double(ctx, value.to_bits()));
                     }
                 }
             }
         }
     }
-    unsafe { general_arithmetic(exec, l, r, operation) }
-}
+    unsafe { general_arithmetic(ctx, out, l, r, operation) }
 }
 
 // Keep the larger stack frame for exact arithmetic off the float path.
 #[cfg_attr(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x")), inline(never))]
-unsafe fn general_arithmetic(exec: *mut Execution, l: usize, r: usize, operation: usize) -> usize {
-    let ctx = unsafe { &mut *exec };
-    let objects = unsafe { &mut (*ctx.heap.cast::<ConsSpace>()).objects };
+unsafe fn general_arithmetic(
+    ctx: &mut Execution,
+    out: ArithmeticStorage<'_>,
+    l: usize,
+    r: usize,
+    operation: usize,
+) -> Option<usize> {
     // Fixnum overflow re-enters here. A 63-bit sum or product fits i128,
     // so only a result outside the fixnum range allocates limbs.
     if l & 1 == 0 && r & 1 == 0 && matches!(operation, 0 | 1 | 5 | 11) {
@@ -1492,8 +1527,9 @@ unsafe fn general_arithmetic(exec: *mut Execution, l: usize, r: usize, operation
             1 => a - b,
             _ => a * b,
         };
+        let objects = out.exclusive()?;
         let result = integer_value(objects, &Int::from_i128(n));
-        return allocation_result(ctx, result, objects.due());
+        return Some(allocation_result(ctx, result, objects.due()));
     }
     // Integer products, bitwise operations and arithmetic right shifts. Either
     // operand may be a bignum. Anything else is a type error.
@@ -1514,31 +1550,33 @@ unsafe fn general_arithmetic(exec: *mut Execution, l: usize, r: usize, operation
         })();
         let Some(value) = value else {
             ctx.pending = ctx.type_error;
-            return 0;
+            return Some(0);
         };
+        let objects = out.exclusive()?;
         let result = integer_value(objects, &value);
-        return allocation_result(ctx, result, objects.due());
+        return Some(allocation_result(ctx, result, objects.due()));
     }
     // A fixnum or short ratio already contains the requested integer.
     if matches!(operation, 3 | 4)
         && let Some((n, d)) = unsafe { crate::data::small_parts(l) }
     {
-        return ((if operation == 3 { n } else { d }) as usize) << 1;
+        return Some(((if operation == 3 { n } else { d }) as usize) << 1);
     }
     if operation == 6
         && let Some((a, b)) = unsafe { crate::data::small_parts(l) }
         && let Some((c, d)) = unsafe { crate::data::small_parts(r) }
     {
         // Cross products of fixnum components fit in i128.
-        return ((a * d).cmp(&(b * c)) as isize * 2) as usize;
+        return Some(((a * d).cmp(&(b * c)) as isize * 2) as usize);
     }
     if matches!(operation, 0..=2 | 5)
         && let Some((num, den)) = unsafe { crate::data::small_ratio_op(l, r, operation) }
     {
         if den == 2 {
-            return num;
+            return Some(num);
         }
-        return allocation_result(ctx, objects.ratio(num, den), objects.due());
+        let objects = out.exclusive()?;
+        return Some(allocation_result(ctx, objects.ratio(num, den), objects.due()));
     }
     let result = if matches!(operation, 0..=2 | 5 | 6) {
         // Comparisons need the exact rational even if it rounds to its peer.
@@ -1554,23 +1592,23 @@ unsafe fn general_arithmetic(exec: *mut Execution, l: usize, r: usize, operation
         let Some((x, y)) = pair else {
             if operation != 6 {
                 // SAFETY: as above, both words are live managed values.
-                return unsafe { complex::arithmetic(ctx, objects, l, r, operation) };
+                return Some(unsafe { complex::arithmetic(ctx, out.exclusive()?, l, r, operation) });
             }
             ctx.pending = ctx.type_error;
-            return 0;
+            return Some(0);
         };
         if operation == 6 {
-            return match x.compare(&y) {
+            return Some(match x.compare(&y) {
                 Some(order) => (order as isize * 2) as usize,
                 None => {
                     ctx.pending = ctx.number_error;
                     0
                 }
-            };
+            });
         }
         match real_arithmetic(&x, &y, operation, ctx.fp_traps & HARDWARE_FP_TRAPS) {
-            Ok(Real::Double(bits)) => return unsafe { box_double(ctx, objects, bits) },
-            Ok(Real::Single(bits)) => return ((bits as usize) << 32) | SINGLE_TAG as usize,
+            Ok(Real::Double(bits)) => return Some(out.box_double(ctx, bits)),
+            Ok(Real::Single(bits)) => return Some(((bits as usize) << 32) | SINGLE_TAG as usize),
             Ok(Real::Rational(value)) => Some(value),
             Err(fault) => {
                 ctx.fp_fault = fault;
@@ -1584,8 +1622,9 @@ unsafe fn general_arithmetic(exec: *mut Execution, l: usize, r: usize, operation
             _ => None,
         })
     };
-    match result {
+    Some(match result {
         Some(value) => {
+            let objects = out.exclusive()?;
             let word = rational_value(objects, None, &value);
             allocation_result(ctx, word, objects.due())
         }
@@ -1593,7 +1632,7 @@ unsafe fn general_arithmetic(exec: *mut Execution, l: usize, r: usize, operation
             ctx.pending = ctx.number_error;
             0
         }
-    }
+    })
 }
 
 // Keep intermediate components unboxed when composing complex results.
