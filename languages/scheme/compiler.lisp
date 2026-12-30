@@ -88,6 +88,10 @@
 (defun with-exception-handler (handler thunk)
   (with-handlers (cons handler *handlers*) thunk))
 
+(defstruct (scheme-error (:constructor scheme-error (message irritants &optional kind)))
+  message irritants kind)
+(defstruct (uncaught (:constructor uncaught (object))) object)
+
 (defun signal-exception (object continuable)
   (cond (*handlers*
          (let ((handler (car *handlers*)))
@@ -96,13 +100,14 @@
                (unless continuable
                  (push-next (lambda (ignored)
                               (declare (ignore ignored))
-                              (signal-exception "handler returned from raise" nil))))
+                              (signal-exception
+                               (scheme-error "handler returned from raise" (list object)) nil))))
                (tail-call handler object)))))
         (t
          (setf *continuation* nil)
          (push-next (lambda (ignored)
                       (declare (ignore ignored))
-                      (error "uncaught Scheme exception ~A" object)))
+                      (uncaught object)))
          (switch-winds nil +unspecified+))))
 
 (defun call/cc (procedure)
@@ -112,7 +117,7 @@
                  (setf *continuation* saved)
                  (switch-winds winds (apply #'scheme-values answers))))))
 
-(defun finish-call (value)
+(defun dispatch (value)
   (loop
     (cond ((transfer-p value)
            (unless (functionp (transfer-procedure value))
@@ -120,6 +125,22 @@
            (setf value (apply (transfer-procedure value) (transfer-arguments value))))
           (*continuation* (setf value (funcall (pop *continuation*) value)))
           (t (return value)))))
+
+;; Catch failures outside the dispatch loop. A primitive can fail while
+;; winds and handlers are still active. Keep them until Scheme has had
+;; a chance to handle the error or run every applicable cleanup.
+(defun finish-call (value)
+  (loop
+    (handler-case
+        (progn (setf value (dispatch value)) (return))
+      (error (condition)
+        (setf value (signal-exception (scheme-error (princ-to-string condition) nil) nil)))))
+  (when (uncaught-p value)
+    (let ((object (uncaught-object value)))
+      (if (scheme-error-p object)
+          (error "~A" (scheme-error-message object))
+          (error "uncaught Scheme exception ~A" object))))
+  value)
 
 (defun fail (node message &rest args)
   (error "~A: ~A" (syntax-location node) (apply #'format nil message args)))

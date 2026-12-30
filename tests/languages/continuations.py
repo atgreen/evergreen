@@ -141,3 +141,33 @@ p = subprocess.run([binary, "--tier", "auto"], input=promotion, text=True,
 assert (p.returncode, p.stderr, p.stdout.splitlines()) == (
     0, "", ["1", "42", "40", "2", "43", "44"]), p
 print("auto: resumed after count-down promoted from T1 to T2 and full GC")
+
+failures = """
+(define log '())
+(define (record x) (set! log (cons x log)))
+(define (probe thunk)
+  (call/cc (lambda (exit)
+    (with-exception-handler (lambda (e) (exit (error-object? e)))
+      (lambda () (dynamic-wind (lambda () (record 'before))
+                    thunk (lambda () (record 'after))))))))
+(probe (lambda () (apply + 3)))
+log
+(probe (lambda () (apply +)))
+(probe (lambda () (apply + '(1 . 2))))
+(call/cc (lambda (exit)
+ (with-exception-handler
+  (lambda (e) (exit (list (error-object-message e) (error-object-irritants e))))
+  (lambda () (error "broken" 1 2)))))
+(set! log '())
+(dynamic-wind (lambda () (record 'before)) (lambda () (car 3))
+              (lambda () (record 'after)))
+log
+(+ 40 2)
+"""
+for tier in ("t1", "t2", "auto"):
+    p = subprocess.run([binary, "--tier", tier], input=failures, text=True,
+                       capture_output=True, timeout=60)
+    assert p.returncode == 0 and p.stdout.splitlines() == [
+        "#t", "(after before)", "#t", "#t", '("broken" (1 2))', "(after before)", "42"], p
+    assert p.stderr.count("<stdin>:") == 1 and "car needs a pair" in p.stderr, p
+    print(f"{tier}: primitive errors, handler exits, unwinding and REPL recovery passed")

@@ -105,8 +105,8 @@ stack addresses or copies of native frames are stored. Once neither the
 active computation nor a reachable procedure retains a chain, the GC can
 reclaim it. The automatic test saves a computation that will call
 `count-down`, promotes that function to T2, collects garbage and resumes
-twice. The exception tests cover explicit Scheme raises. Mapping native
-primitive errors to standard Scheme error objects remains separate.
+twice. The exception tests cover explicit Scheme raises and primitive
+errors. An uncaught error runs pending cleanup before REPL recovery.
 
 ## Native Clojure
 
