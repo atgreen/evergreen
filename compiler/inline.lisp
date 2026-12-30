@@ -201,12 +201,7 @@
 
 (defun emit-assigned-for (machine &rest keys)
   "Emit an assigned machine through its target's bridge."
-  (apply (ecase (machine-function-target machine)
-           (:x64 'emit-assigned-x64)
-           (:s390x 'emit-assigned-s390x)
-           (:aarch64 'emit-assigned-aarch64)
-           (:ppc64le 'emit-assigned-ppc64le))
-         machine keys))
+  (apply (t2-target-emit (t2-target (machine-function-target machine))) machine keys))
 
 (defstruct inline-job path sites guards machine)
 
@@ -310,12 +305,12 @@
                (let ((recipe (gethash (list definition 1 id :before) recipes))
                      (frames (gethash (original id) sites)))
                  (check-inline-recipe frames recipe)
+                 ;; Spill sources still use the full physical frame.
+                 (restore-assigned-homes (t2-target (machine-function-target machine))
+                                         c core recipe load store)
                  (if s390x
-                     (progn (restore-assigned-homes (t2-target :s390x) c core recipe load store)
-                            (funcall 'emit-inline-exit-s390x c (core-function-homes core) frames))
+                     (funcall 'emit-inline-exit-s390x c (core-function-homes core) frames)
                      (let ((total (inline-exit-words frames)))
-                       ;; Spill sources still use the full physical frame.
-                       (restore-tagged-homes c core recipe load store)
                        (when roots (x64-clear-recovery-holes c total recipe))
                        ;; A persistent miss retires this exact helper.
                        ;; Child operation numbers are not caller sites.

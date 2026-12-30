@@ -39,7 +39,8 @@
     :leaf 'encode-aarch64-leaf :single 'encode-assigned-single-aarch64
     :arithmetic (lambda (c op r a b) (egcl.abi::a64-arithmetic c op r a b))
     :arithmetic-immediate 'aarch64-arithmetic-immediate
-    :vector-read 'aarch64-vector-read)))
+    :vector-read 'aarch64-vector-read
+    :emit 'emit-assigned-aarch64 :linked 'aarch64-linked-t2)))
 
 (defun aarch64-move (c homes load store dst src)
   (assigned-move *aarch64-t2* c homes load store dst src))
@@ -811,29 +812,22 @@
 ;;; describe the original Core and never prove a tag or an arithmetic
 ;;; result. A failed check resumes at that operation in T1.
 #+egcl
-(defun compile-linked-t2 (definition revision observations)
-  (let ((core (linked-core definition revision)))
-    (when core
-      (flet ((emit (body site)
-               (multiple-value-bind (cfg regions analysis)
-                   (build-analyzed-ssa body definition revision)
-                 (let* ((sites (apply-operand-observations cfg observations))
-                        (machine (select-machine-function cfg regions analysis :aarch64
-                                                          (and sites :profile))))
-                   (attach-assignment (attach-liveness machine) (register-bank :aarch64))
-                   (let* ((words (+ (core-function-homes body)
-                                    (assignment-spill-count (machine-function-assignment machine))))
-                          (egcl.abi::*a64-stack-rest-site*
-                            (and site (<= (+ words (mod words 2) (* 2 egcl.abi::+stack-rest-limit+))
-                                          egcl.abi::+home-limit+) site)))
-                     (coerce (emit-assigned-aarch64 machine) 'simple-vector))))))
-        ;; An exit shrinks the frame to T1's size. Never publish a body
-        ;; that might leave live pointers into the discarded rest area.
-        (let ((site (core-function-stack-rest-site core)))
-          (or (and site
-                   (let* ((*frame-exits* 0) (code (emit core site)))
-                     (and (zerop *frame-exits*) code)))
-              (emit (if site (linked-core definition revision) core) nil)))))))
+(defun aarch64-linked-t2 (core definition revision observations)
+  (emit-keeping-stack-rest
+   core definition revision
+   (lambda (body site)
+     (multiple-value-bind (cfg regions analysis)
+         (build-analyzed-ssa body definition revision)
+       (let* ((sites (apply-operand-observations cfg observations))
+              (machine (select-machine-function cfg regions analysis :aarch64
+                                                (and sites :profile))))
+         (attach-assignment (attach-liveness machine) (register-bank :aarch64))
+         (let* ((words (+ (core-function-homes body)
+                          (assignment-spill-count (machine-function-assignment machine))))
+                (egcl.abi::*a64-stack-rest-site*
+                  (and site (<= (+ words (mod words 2) (* 2 egcl.abi::+stack-rest-limit+))
+                                egcl.abi::+home-limit+) site)))
+           (coerce (emit-assigned-aarch64 machine) 'simple-vector)))))))
 
 #+egcl
 (defun aarch64-unary-step (ops input)

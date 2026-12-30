@@ -184,7 +184,7 @@
         (destructuring-bind ((dst src)) prefix
           (assert (equal dst '(:reg 6)))
           (assert (member (first src) '(:slot :spill)))
-          (assert (= (gethash 2 roots) (ash 1 (x64-assigned-slot src 3)))))
+          (assert (= (gethash 2 roots) (ash 1 (assigned-slot src 3)))))
         (assert (and (null prefix) (zerop (gethash 2 roots)))))
     (assert (null (gethash 1 (x64-call-prefixes m schedule ops roots nil))))
     (assert (null (gethash 1 (x64-call-prefixes m schedule ops roots '(2)))))

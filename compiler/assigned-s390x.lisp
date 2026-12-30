@@ -32,7 +32,8 @@
                     (egcl.abi::s390-lg c 8 (- 8 egcl.abi::+heap-tag+) 2)
                     (egcl.abi::s390-ril c #xc2e 8 (ash length 1))   ; CLGFI
                     (egcl.abi::s390-branch c 4 fail))
-    :leaf 'encode-s390x-leaf :single 'encode-assigned-single-s390x)))
+    :leaf 'encode-s390x-leaf :single 'encode-assigned-single-s390x
+    :emit 'emit-assigned-s390x :linked 's390x-linked-t2)))
 
 (defun s390x-assigned-register (loc) (assigned-register *s390x-t2* loc))
 
@@ -544,17 +545,13 @@
                  (t :common)))))
       (emit-assigned e #'encode #'phases))))
 
-;;; The automatic tier's entry compiler (application.rs COMPILER-SLOT).
 ;;; s390x has no linked readers, aggregate lowerings or operand-specialized
-;;; selection yet, so it compiles the assigned body as the helper tier
-;;; does on this target. A body it cannot compile stays in T1.
+;;; selection yet, so COMPILE-LINKED-T2 compiles the assigned body as the
+;;; helper tier does on this target. A body it cannot compile stays in T1.
 #+egcl
-(defun compile-linked-t2 (definition revision observations)
+(defun s390x-linked-t2 (core definition revision observations)
   (declare (ignore observations))
-  (let ((core (linked-core definition revision)))
-    (when core
-      (handler-case
-          (coerce (emit-assigned-s390x
-                   (build-assigned-machine core definition revision :guard-fixnums :helper))
-                  'simple-vector)
-        (error () nil)))))
+  (handler-case
+      (emit-assigned-s390x (build-assigned-machine core definition revision
+                                                   :guard-fixnums :helper))
+    (error () nil)))

@@ -12,11 +12,24 @@
     (let ((rex (if (> reg 7) #x49 #x48)) (low (mod reg 8)))
       (egcl.abi::octets c rex #xc1 (+ #xf8 low) amount rex #x83 (+ #xe0 low) #xfe))))
 
-(defun x64-assigned-register (loc)
-  (case (first loc) (:reg (second loc)) (:scratch 11)))
+(defparameter *x64-t2*
+  (register-t2-target
+   (make-t2-target
+    :target :x64 :work 0 :scratch 11
+    :load-tagged 'x64-load-fixnum
+    :copy (lambda (c d s) (x64-rr c #x89 d s))
+    :resize 'resize-assigned-frame
+    :exit (lambda (c homes entry id &optional results)
+            ;; Preserve the exact tagged extent even when alignment hides a word.
+            (egcl.abi::octets c #x49 #xff #x47 egcl.abi::+exec-deopts+
+                              #x4d #x8d #x5f egcl.abi::+exec-deopts+ (if results #xbe #xb8))
+            (egcl.abi::little c homes 4)
+            (egcl.abi::octets c #xe9)
+            (egcl.abi::reference c entry id))
+    :branch (lambda (c label) (egcl.abi::octets c #xe9) (egcl.abi::reference c 0 label))
+    :emit 'emit-assigned-x64 :linked 'x64-linked-t2)))
 
-(defun x64-assigned-slot (loc homes)
-  (ecase (first loc) (:slot (second loc)) (:spill (+ homes (second loc)))))
+(defun x64-assigned-register (loc) (assigned-register *x64-t2* loc))
 
 (defun x64-rr (c opcode dst src)
   (egcl.abi::octets c (+ #x48 (if (> src 7) 4 0) (if (> dst 7) 1 0))
@@ -46,22 +59,14 @@
     ;; Debugging aid for elided edge stores: trap unless the slot
     ;; already holds the source value.
     (let ((s (x64-assigned-register src))
-          (slot (x64-assigned-slot (second dst) homes)))
+          (slot (assigned-slot (second dst) homes)))
       (unless s (encode-assigned-move c homes load store '(:reg 0) src) (setf s 0))
       (egcl.abi::octets c #x41 #xbb) (egcl.abi::little c (third dst) 4)
       (egcl.abi::octets c (if (< s 8) #x48 #x4c) #x39 (+ #x85 (* 8 (mod s 8))))
       (egcl.abi::little c (- (* 8 (1+ slot))) 4)
       (egcl.abi::octets c #x74 #x02 #x0f #x0b))
     (return-from encode-assigned-move nil))
-  (unless (equal dst src)
-    (let ((d (x64-assigned-register dst)) (s (x64-assigned-register src)))
-      (cond ((eq (first src) :immediate)
-             (x64-load-fixnum c (or d 0) (second src))
-             (unless d (funcall store (x64-assigned-slot dst homes) 0)))
-            ((and d s) (x64-rr c #x89 d s))
-            (d (funcall load d (x64-assigned-slot src homes)))
-            (t (unless s (funcall load 0 (x64-assigned-slot src homes)))
-               (funcall store (x64-assigned-slot dst homes) (or s 0)))))))
+  (assigned-move *x64-t2* c homes load store dst src))
 
 (defun encode-assigned-single (machine choice c homes load store bad-number)
   (multiple-value-bind (inputs dst) (single-locations machine choice)
@@ -304,7 +309,7 @@
                 (t
                  (egcl.abi::emit-home-operand
                   c (ecase code (:add #x03) (:sub #x2b) (:logand #x23) (:logior #x0b) (:logxor #x33))
-                  r (x64-assigned-slot rhs homes) (+ homes (assignment-spill-count plan)))))))
+                  r (assigned-slot rhs homes) (+ homes (assignment-spill-count plan)))))))
     (encode-assigned-move c homes load store dst result)))
 
 (defun resize-assigned-frame (c homes minimum &optional results)
@@ -313,30 +318,6 @@
   (when minimum (egcl.abi::octets c #x48 #x8b (if results #x34 #x04) #x24))
   (egcl.abi::emit-rsp-below-fp c (egcl.abi::entry-frame-size homes minimum))
   (when minimum (egcl.abi::octets c #x48 #x89 (if results #x34 #x04) #x24)))
-
-(defun emit-frame-exit (c homes minimum id phase &optional results)
-  (incf *frame-exits*)
-  (resize-assigned-frame c homes minimum results)
-  ;; Preserve the exact tagged extent even when alignment hides a word.
-  (egcl.abi::octets c #x49 #xff #x47 egcl.abi::+exec-deopts+
-                      #x4d #x8d #x5f egcl.abi::+exec-deopts+ (if results #xbe #xb8))
-  (egcl.abi::little c homes 4)
-  (egcl.abi::octets c #xe9)
-  (egcl.abi::reference c (ecase phase
-                            (:before egcl.abi::+exit-before+)
-                            (:after-call egcl.abi::+exit-after-call+)
-                            (:after-poll egcl.abi::+exit-after-poll+)) id))
-
-(defun restore-tagged-homes (c core recipe load store)
-  (let ((homes (core-function-homes core)))
-    (loop for (dst src) in
-          (parallel-moves (loop for (home loc) in (frame-recipe-sources recipe)
-                                collect (list (list :slot home) loc)))
-          do (encode-assigned-move c homes load store dst src))))
-
-(defun emit-recipe-exit (c core recipe id phase load store)
-  (restore-tagged-homes c core recipe load store)
-  (emit-frame-exit c (core-function-homes core) (core-function-minimum core) id phase))
 
 (defun x64-array-assumption (op)
   (let ((layout (machine-op-immediate op)))
@@ -702,22 +683,23 @@ before that constant, which then reloads the literal itself.")
       (cond (inline-encoder (funcall inline-encoder :exit id c load store))
             (source
              ;; Clones share the original exit after restoring their homes.
-             (restore-tagged-homes c core recipe load store)
+             (restore-assigned-homes *x64-t2* c core recipe load store)
              (egcl.abi::octets c #xe9)
              (egcl.abi::reference c 0 (gethash source exits)))
             (t
              ;; A shared exit label must resume at the guard itself.
              (let* ((shared (gethash id exits))
                     (recipe (if (and resume (not shared)) (cdr resume) recipe)))
-               (restore-tagged-homes c core recipe load store)
+               (restore-assigned-homes *x64-t2* c core recipe load store)
                ;; The T1 walker scans every home. Fill holes only after
                ;; restoring all sources (including spills and registers).
                (when return-roots
                  (x64-clear-recovery-holes c (core-function-homes core) recipe))
                (when shared (egcl.abi::mark-label c shared))
                (when helper-backoff (x64-helper-miss c id assumption))
-               (emit-frame-exit c (core-function-homes core) (core-function-minimum core)
-                                (if (and resume (not shared)) (car resume) id) :before)))))))
+               (assigned-frame-exit *x64-t2* c (core-function-homes core)
+                                    (core-function-minimum core)
+                                    (if (and resume (not shared)) (car resume) id) :before)))))))
 
 (defun emit-return-barrier (c core recipe id phase load store &optional results)
   ;; A successful poll or managed call may have invalidated this body.
@@ -728,8 +710,9 @@ before that constant, which then reloads the literal itself.")
     (egcl.abi::octets c #x4d #x85 #xdb #x0f #x84)
     (egcl.abi::reference c 0 valid)
     (if results
-        (emit-frame-exit c (core-function-homes core) (core-function-minimum core) id phase t)
-        (emit-recipe-exit c core recipe id phase load store))
+        (assigned-frame-exit *x64-t2* c (core-function-homes core)
+                             (core-function-minimum core) id phase t)
+        (assigned-recipe-exit *x64-t2* c core recipe id phase load store))
     (egcl.abi::mark-label c valid)))
 
 (defun x64-entry-checks (c core checks load id inline-encoder helper-backoff)
@@ -773,7 +756,7 @@ before that constant, which then reloads the literal itself.")
         (funcall inline-encoder :entry id c load nil)
         (progn
           (when helper-backoff (x64-helper-miss c (fourth sampled) (second sampled)))
-          (emit-frame-exit c (core-function-homes core) nil id :before)))
+          (assigned-frame-exit *x64-t2* c (core-function-homes core) nil id :before)))
     (egcl.abi::mark-label c pass)))
 
 (defun x64-reader-entry (c layouts load fail minimum sizes)
@@ -2249,7 +2232,7 @@ before that constant, which then reloads the literal itself.")
         (when (and op (eq (machine-op-opcode op) :copy)
                    (member (first slot) '(:slot :spill))
                    (not (member home (list (third call) (fifth call))))
-                   (logbitp (x64-assigned-slot slot (core-function-homes
+                   (logbitp (assigned-slot slot (core-function-homes
                                                      (cfg-core (machine-function-cfg machine))))
                             (gethash id roots 0))
                    reload (eq (caar reload) :reg) (not (member reg '(0 7 11)))
@@ -2327,7 +2310,7 @@ before that constant, which then reloads the literal itself.")
                    (loop for (name . segment) in
                          (live-block-segments (aref (live-plan-blocks live) index))
                          when (< (live-segment-start segment) point (live-segment-end segment))
-                           do (let ((slot (x64-assigned-slot (assigned-location plan name point)
+                           do (let ((slot (assigned-slot (assigned-location plan name point)
                                                              homes)))
                                 (assert (not (eql slot (and forwards (gethash id forwards)))))
                                 (mark slot))))
@@ -2348,7 +2331,7 @@ before that constant, which then reloads the literal itself.")
                                                     :key #'caadr)))))
                      (return-from x64-return-roots nil))
                    (loop for (home src) in (frame-recipe-sources recipe)
-                         do (mark (if (eq :reg (first src)) home (x64-assigned-slot src homes)))))
+                         do (mark (if (eq :reg (first src)) home (assigned-slot src homes)))))
                  (setf (gethash id roots) mask)))))))
       ;; Core may retain unreachable calls that have no SSA block.
       ;; The object directory still needs an entry for each emitted PC.
@@ -2379,7 +2362,7 @@ before that constant, which then reloads the literal itself.")
           when (and recipe fixed (null (fixed-transfer-tail fixed))
                     (progn
                       (loop for (home src) in (frame-recipe-sources recipe)
-                            for slot = (if (eq :reg (first src)) home (x64-assigned-slot src homes))
+                            for slot = (if (eq :reg (first src)) home (assigned-slot src homes))
                             when slot do (setf mask (logior mask (ash 1 slot))))
                       ;; The poll keeps only what the snapshot names. Every
                       ;; argument must still be there when the call reads it.
@@ -2387,7 +2370,7 @@ before that constant, which then reloads the literal itself.")
                             always (case (first src)
                                      (:reg (find src saves :key #'second :test #'equal))
                                      (:immediate t)
-                                     (t (let ((slot (x64-assigned-slot src homes)))
+                                     (t (let ((slot (assigned-slot src homes)))
                                           (and slot (logbitp slot mask)))))))
                     (< mask (ash 1 64)))
             collect (cons id mask))))
@@ -2508,7 +2491,7 @@ before that constant, which then reloads the literal itself.")
               (assert (null slot))
               (x64-leave-fp-region c)
               (x64-helper-miss c site :double)
-              (emit-frame-exit c homes nil entry :before))
+              (assigned-frame-exit *x64-t2* c homes nil entry :before))
             (progn
               (when slot
                 (x64-leave-fp-region c)
@@ -3916,7 +3899,7 @@ before that constant, which then reloads the literal itself.")
                  ;; precede normal edge moves and follow result publication.
                  (when (eq phase :before)
                    (moves (gethash id (move-schedule-before schedule))))
-                 (emit-recipe-exit c core recipe id (fourth force-exit) load store)
+                 (assigned-recipe-exit *x64-t2* c core recipe id (fourth force-exit) load store)
                  (return-from shuffle t))
                (ecase phase
                  (:svstore
@@ -4192,7 +4175,8 @@ before that constant, which then reloads the literal itself.")
                         (egcl.abi::octets c #xe9)
                         (egcl.abi::reference c 0 skip)
                         (egcl.abi::mark-label c exit)
-                        (emit-frame-exit c homes (core-function-minimum core) id :before)
+                        (assigned-frame-exit *x64-t2* c homes
+                                             (core-function-minimum core) id :before)
                         (egcl.abi::mark-label c skip))))
                   (moves (gethash id (move-schedule-before schedule)))
                   (when (and loop-vector (eql id (first loop-vector)))
@@ -4453,7 +4437,8 @@ before that constant, which then reloads the literal itself.")
                                                      (core-function-minimum core) t)))
                     (cond (fixnum-entry (x64-helper-miss c))
                           ((and reader-layouts helper-backoff) (x64-helper-miss c 0 :structure)))
-                    (emit-frame-exit c homes (core-function-minimum core) (caar ops) :before))
+                    (assigned-frame-exit *x64-t2* c homes
+                                         (core-function-minimum core) (caar ops) :before))
                   (dolist (stub retries)
                     (destructuring-bind (label kind out other) (second stub)
                       (egcl.abi::mark-label c label)
@@ -4854,9 +4839,10 @@ before that constant, which then reloads the literal itself.")
                     (egcl.abi::octets c #xe9)
                     (egcl.abi::reference c 0 hit)
                     (egcl.abi::mark-label c miss)
-                    (restore-tagged-homes c core recipe load store)
+                    (restore-assigned-homes *x64-t2* c core recipe load store)
                     (when helper (x64-helper-miss c))
-                    (emit-frame-exit c (core-function-homes core) (core-function-minimum core) site :before)
+                    (assigned-frame-exit *x64-t2* c (core-function-homes core)
+                                         (core-function-minimum core) site :before)
                     (egcl.abi::mark-label c hit))
                   ;; Use the checked callable even if the slot changes.
                   (when borrow (funcall store (core-function-homes core) 11))
@@ -5071,14 +5057,15 @@ before that constant, which then reloads the literal itself.")
                  (:exit
                   (let ((state (gethash (list definition 1 id :before) (assignment-recipes plan))))
                     (assert state)
-                    (emit-recipe-exit c core state id :before load store)))
+                    (assigned-recipe-exit *x64-t2* c core state id :before load store)))
                  (:stubs nil)))
              (recover (c load store emit)
                (egcl.abi::mark-label c miss)
-               (restore-tagged-homes c core recipe load store)
+               (restore-assigned-homes *x64-t2* c core recipe load store)
                (dolist (step (materialization-steps graph)) (funcall emit step))
                (funcall emit (list (first call) :resume))
-               (emit-frame-exit c (core-function-homes core) nil (first call) :before)))
+               (assigned-frame-exit *x64-t2* c (core-function-homes core) nil (first call)
+                                    :before)))
         (if osr
             (let ((edges (osr-edges machine)))
               (values (emit-osr-target machine edges :inline-encoder #'guard :recovery #'recover)
@@ -5835,30 +5822,20 @@ before that constant, which then reloads the literal itself.")
                          :helper-backoff (not (null imports)) :stack-rest-site stack-rest-site))))
 
 #+egcl
-(defun compile-linked-t2 (definition revision observations)
+(defun x64-linked-t2 (core definition revision observations)
   ;; Each triple contains a Core operation ID, fixnum-pair hits and
   ;; total samples (including all other bins). A hint selects a guarded
   ;; operation. It cannot discharge the guard or prove a result range.
-  (let ((core (linked-core definition revision)))
-    (when core
-      (when (= revision 1)
-        (let ((special (guarded-aggregate-reader core definition #'linked-core)))
-          (when special (return-from compile-linked-t2 (coerce special 'simple-vector)))))
-      (flet ((emit (core stack-rest-site)
-               (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision)
-                 (let ((sites (apply-operand-observations cfg observations)))
-                   (let ((machine (select-machine-function cfg regions analysis :x64 (and sites :profile))))
-                     ;; Check loop-invariant argument tags once before the first
-                     ;; effect. Liveness accounts for the new recovery edges.
-                     (when sites (hoist-loop-guards machine analysis sites))
-                     (let ((*prefer-ties* t))
-                       (attach-assignment (attach-liveness machine) (register-bank :x64)))
-                     (coerce (emit-reader-t2 machine nil nil nil stack-rest-site) 'simple-vector))))))
-        ;; An exit to T1 shrinks the frame to T1's size and would drop a
-        ;; stack rest area that live homes still point into. Keep the
-        ;; stack list only when the body has no such exit.
-        (let ((site (core-function-stack-rest-site core)))
-          (or (and site
-                   (let* ((*frame-exits* 0) (code (emit core site)))
-                     (and (zerop *frame-exits*) code)))
-              (emit (if site (linked-core definition revision) core) nil)))))))
+  (or (and (= revision 1) (guarded-aggregate-reader core definition #'linked-core))
+      (emit-keeping-stack-rest
+       core definition revision
+       (lambda (core stack-rest-site)
+         (multiple-value-bind (cfg regions analysis) (build-analyzed-ssa core definition revision)
+           (let ((sites (apply-operand-observations cfg observations)))
+             (let ((machine (select-machine-function cfg regions analysis :x64 (and sites :profile))))
+               ;; Check loop-invariant argument tags once before the first
+               ;; effect. Liveness accounts for the new recovery edges.
+               (when sites (hoist-loop-guards machine analysis sites))
+               (let ((*prefer-ties* t))
+                 (attach-assignment (attach-liveness machine) (register-bank :x64)))
+               (coerce (emit-reader-t2 machine nil nil nil stack-rest-site) 'simple-vector))))))))

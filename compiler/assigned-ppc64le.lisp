@@ -58,7 +58,8 @@
     :leaf 'encode-ppc64le-leaf :single 'encode-assigned-single-ppc64le
     :arithmetic (lambda (c op r a b) (egcl.abi::ppc-arithmetic c op r a b))
     :arithmetic-immediate 'ppc64le-arithmetic-immediate
-    :vector-read 'ppc64le-vector-read)))
+    :vector-read 'ppc64le-vector-read
+    :emit 'emit-assigned-ppc64le)))
 
 (defun ppc64le-move (c homes load store dst src)
   (assigned-move *ppc64le-t2* c homes load store dst src))

@@ -27,9 +27,14 @@
 ;;;   LEAF, SINGLE             the port's leaf and unboxed-single encoders
 ;;;   ARITHMETIC (c op r a b), ARITHMETIC-IMMEDIATE (c op r a imm) and
 ;;;   VECTOR-READ (c owner index result) serve ENCODE-REGISTER-OPERATION.
+;;;   EMIT (machine &rest keys) the port's EMIT-ASSIGNED-<port>
+;;;   LINKED (core definition revision observations)
+;;;                            the resident COMPILE-LINKED-T2 of a linked
+;;;                            body, or NIL to leave it in T1
 (defstruct t2-target
   target work scratch operand load-tagged copy resize exit branch test-fixnum
-  check-length compare leaf single arithmetic arithmetic-immediate vector-read)
+  check-length compare leaf single arithmetic arithmetic-immediate vector-read
+  emit linked)
 
 (defvar *t2-targets* nil)
 
@@ -332,3 +337,24 @@ own shuffle phases and returns :COMMON for the rest."
        (emission-frame-words e) (emission-ops e)
        (core-function-minimum core) (core-function-rest-p core)
        (machine-function-sites machine) encode nil #'shuffle (move-schedule-leaves schedule)))))
+
+;;; The automatic tier's entry compiler (application.rs COMPILER-SLOT).
+#+egcl
+(defun compile-linked-t2 (definition revision observations)
+  (let ((core (linked-core definition revision))
+        (linked (t2-target-linked (t2-target egcl.abi::*machine-target*))))
+    (when (and core linked)
+      (let ((code (funcall linked core definition revision observations)))
+        (and code (coerce code 'simple-vector))))))
+
+#+egcl
+(defun emit-keeping-stack-rest (core definition revision emit)
+  "EMIT (core stack-rest-site) with CORE's stack rest list, unless that
+body can exit to T1; otherwise EMIT the heap-rest Core."
+  ;; An exit shrinks the frame to T1's size. Never publish a body that
+  ;; might leave live pointers into the discarded rest area.
+  (let ((site (core-function-stack-rest-site core)))
+    (or (and site
+             (let* ((*frame-exits* 0) (code (funcall emit core site)))
+               (and (zerop *frame-exits*) code)))
+        (funcall emit (if site (linked-core definition revision) core) nil))))
