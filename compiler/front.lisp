@@ -486,6 +486,18 @@ slots. Assign each ID before following any edge, including backedges."
     ("AREF" . :aref) ("CHAR" . :char) ("SCHAR" . :schar)
     ("CONS" . :cons) ("LIST" . :list) ("LIST*" . :list*)))
 
+;;; :PROCESS-ENV modes. ENV-OPS (LOWERING-OPERATORS) take the modes
+;;; below these by position, and *PRIMITIVE-OPERATIONS* names the others.
+(defparameter *process-env-modes*
+  '((:stage-worker . 31) (:worker-result . 32) (:thread . 33) (:request-gc . 41)))
+
+(defun process-env-mode (name)
+  (or (cdr (assoc name *process-env-modes*)) (error "Unknown process environment mode ~S" name)))
+
+;;; %THREAD-OP operations that yield, sleep, wait or request a thread
+;;; snapshot. A mapped poll follows each.
+(defparameter *polling-thread-operations* '(6 17 25 40))
+
 ;; The private library packages and standard CL operator identities
 ;; are fixed for a file. Never cache user bindings or macro expansions.
 (defstruct operator-groups
@@ -544,6 +556,7 @@ slots. Assign each ID before following any edge, including backedges."
                                         (world-number-package world) (world-condition-package world)
                                         packages)
                        when pkg collect (intern "%REQUIRE" pkg))))
+         ;; Positions are :PROCESS-ENV modes, below *PROCESS-ENV-MODES*.
          (env-ops (when packages
                     (append (loop for op in '("%ENV-READ" "%ENV-WRITE" "%ENV-REMOVE" "%BUILD-ID" "%RUNTIME-VERSION" "%CURRENT-DIRECTORY" "%CHANGE-DIRECTORY")
                                   collect (intern op packages))
@@ -597,6 +610,7 @@ slots. Assign each ID before following any edge, including backedges."
                      "UNWIND-PROTECT" "MULTIPLE-VALUE-PROG1" "MULTIPLE-VALUE-CALL")))
          (array-operators (mapcar (lambda (name) (standard-name s name))
                                   '("VECTOR" "MAKE-ARRAY" "MAKE-STRING" "LENGTH" "ARRAY-TOTAL-SIZE" "SVREF" "ROW-MAJOR-AREF"))))
+    (assert (<= (length env-ops) (process-env-mode :stage-worker)))
     (make-operator-groups :pinned-index pinned-index :numeric-primitives numeric-primitives
                           :require-ops require-ops :env-ops env-ops :cell-ops cell-ops
                           :key-ops key-ops :vector-functions vector-functions
@@ -2856,7 +2870,7 @@ loads T into a home."
                     (error "~S takes ~{~D~^ or ~} arguments" (car x) arities))
                   (apply #'new op mode (inputs (cdr x) vars))))
                ((and request-gc (eq (car x) request-gc))
-                (new :process-env 41 (expr (second x) vars))
+                (new :process-env (process-env-mode :request-gc) (expr (second x) vars))
                 (emit :poll)
                 (constant nil))
                ((and make-packed (eq (car x) make-packed))
@@ -2875,8 +2889,8 @@ loads T into a home."
                   (emit :poll)
                   (apply #'new :vector-call :base-string args)))
                ((member (car x) thread-ops)
-                (let ((result (apply #'new :process-env 33 (inputs (cdr x) vars))))
-                  (when (member (second x) '(6 17 25 40)) (emit :poll))
+                (let ((result (apply #'new :process-env (process-env-mode :thread) (inputs (cdr x) vars))))
+                  (when (member (second x) *polling-thread-operations*) (emit :poll))
                   result))
                ((and (eq (car x) run-worker) (null (cddr x)) (world-condition-package (session-world s)))
                 ;; The worker has its own dynamic environment, so an
@@ -2899,9 +2913,9 @@ loads T into a home."
                 ;; heap at the mapped poll and consume the rooted result.
                 (destructuring-bind (thunk &optional raw) (cdr x)
                   (declare (ignore raw))
-                  (new :process-env 31 (expr thunk vars))
+                  (new :process-env (process-env-mode :stage-worker) (expr thunk vars))
                   (emit :poll)
-                  (new :process-env 32)))
+                  (new :process-env (process-env-mode :worker-result))))
                ((member (car x) env-ops)
                 (apply #'new :process-env (position (car x) env-ops) (inputs (cdr x) vars)))
                ((member (car x) cell-ops)
