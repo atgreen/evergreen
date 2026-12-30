@@ -402,7 +402,7 @@
        :add #'a64-add :sub #'a64-sub :or #'a64-orr :and #'a64-and :xor #'a64-eor
        :add-imm #'a64-add-imm
        :and-imm #'a64-and-imm :lsl #'a64-lsl :lsr #'a64-lsr :lsr-reg #'a64-lsrv
-       :insert-low (lambda (c rd imm) (a64-movk c rd imm 0))
+       :asr-reg #'a64-asrv :insert-low (lambda (c rd imm) (a64-movk c rd imm 0))
        :cmp #'a64-cmp :cmp-signed #'a64-cmp :cmp-imm #'a64-cmp-imm :cmpl-imm #'a64-cmp-imm
        :cmp-w-imm #'a64-cmp-w-imm :test-bits #'a64-tst-imm
        :branch #'a64-branch :cbz #'a64-cbz :cbnz #'a64-cbnz
@@ -443,7 +443,8 @@
                     ;; Shift the tagged dividend and clear the discarded bit.
                     (a64-lsr c 1 1 1)
                     (a64-asrv c 0 0 1)
-                    (a64-and-imm c 0 0 :not-1))))
+                    (a64-and-imm c 0 0 :not-1))
+       :try-ash 'a64-try-ash))
 
 (defun a64-checked-product (c rhs overflow)
   ;; Exactly one operand carries the fixnum tag factor. The full

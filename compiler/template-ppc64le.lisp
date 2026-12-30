@@ -438,7 +438,9 @@
                       (ppc-addi c rd ra imm)
                       (progn (assert (zerop (ldb (byte 16 0) imm)))
                              (ppc c (ppc-d-form 15 rd ra (ldb (byte 16 16) imm)))))) ; ADDIS
-       :and-imm #'ppc-andi. :lsl #'ppc-sldi :lsr #'ppc-srdi :lsr-reg #'ppc-srd
+       :and-imm (lambda (c rd rs mask)
+                  (if (eq mask :not-1) (ppc-clrrdi c rd rs 1) (ppc-andi. c rd rs mask)))
+       :lsl #'ppc-sldi :lsr #'ppc-srdi :lsr-reg #'ppc-srd :asr-reg #'ppc-srad
        :insert-low (lambda (c rd imm) (ppc-ori c rd rd imm))
        :cmp #'ppc-cmpld :cmp-signed #'ppc-cmpd :cmp-imm #'ppc-cmp-imm :cmpl-imm #'ppc-cmpl-imm
        :cmp-w-imm #'ppc-cmpl-w-imm :test-bits #'ppc-test-bits

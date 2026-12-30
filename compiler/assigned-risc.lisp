@@ -1,0 +1,88 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+;;; Assigned-graph encoders shared by the AArch64 and ppc64le bridges.
+;;; Load after assigned.lisp and the port's T1 templates, and before
+;;; assigned-aarch64.lisp or assigned-ppc64le.lisp. They are written over
+;;; the T2-TARGET registers and the T1 primitives of the loaded RISC-PORT
+;;; (template-risc.lisp). The T2-TARGET's WORK, SCRATCH and OPERAND are
+;;; the RISC-PORT's OBJ, IDX and TMP.
+(in-package #:egcl.xc)
+
+(defun risc-test-fixnum (c reg failure)
+  (egcl.abi::r-test-bits c reg 1)
+  (egcl.abi::r-branch c :ne failure))
+
+(defun encode-risc-leaf (target leaf context c homes load store)
+  ;; Leaves clobber only WORK, SCRATCH, OPERAND, AUX, the far-home and
+  ;; zero registers (X17, or r15 and r0) and the flags.
+  (destructuring-bind (op args bad-list bad-arity bad-number) context
+    (let ((inputs (assigned-leaf-inputs leaf)) (dst (assigned-leaf-output leaf))
+          (work (t2-target-work target)) (scratch (t2-target-scratch target)))
+      (flet ((input (reg src)
+               (assigned-move target c homes load store (list :reg reg) src)))
+        (when inputs (input work (first inputs)))
+        (ecase op
+          (:nil (egcl.abi::r-load-nil c work))
+          ((:symbol :string :literal)
+           (let ((r (or (assigned-register target dst) work)))
+             (egcl.abi::r-root-load c r (ecase op (:symbol 2) (:string 9) (:literal 10))
+                                    (second args)))
+           (when (assigned-register target dst) (return-from encode-risc-leaf)))
+          (:character
+           (egcl.abi::r-load-constant c work (logior (ash (second args) 4)
+                                                     egcl.abi::+character-tag+)))
+          ((:car :cdr :require-cons)
+           (egcl.abi::risc-check-tag c egcl.abi::+list-tag+
+                                    (egcl.abi::unary-failure-label c work (third args) bad-list))
+           (if (eq op :require-cons)
+               (progn (egcl.abi::r-compare-nil c work) (egcl.abi::r-branch c :eq bad-arity))
+               (egcl.abi::r-ld c work work (- (if (eq op :car) egcl.abi::+car-offset+
+                                                  egcl.abi::+cdr-offset+)
+                                              egcl.abi::+list-tag+))))
+          ((:check-end :branch-nil)
+           (egcl.abi::r-compare-nil c work)
+           (if (eq op :branch-nil) (egcl.abi::r-branch c :eq (second args))
+               (egcl.abi::r-branch c :ne bad-arity)))
+          (:tag-test
+           (egcl.abi::risc-tag-test c (fourth args) (lambda () (input work (second inputs)))))
+          (:fixnum-test (egcl.abi::risc-fixnum-test c (fourth args) (fifth args)
+                                                   (lambda () (input work (second inputs)))))
+          (:char-code
+           (egcl.abi::risc-char-code c (egcl.abi::unary-failure-label c work (third args) bad-list)))
+          (:code-char
+           (egcl.abi::risc-code-char c (egcl.abi::unary-failure-label c work (third args) bad-list)))
+          ((:single-bits :bits-single) (egcl.abi::risc-single-cast c op bad-list))
+          (:try-ash
+           (input scratch (second inputs))
+           (funcall (egcl.abi::risc-port-try-ash egcl.abi::*risc*) c
+                    (assigned-leaf-interval-proof leaf)))
+          ((:logand :ash-right)
+           (input scratch (second inputs))
+           (risc-test-fixnum c work bad-number)
+           (risc-test-fixnum c scratch bad-number)
+           (if (eq op :logand)
+               (egcl.abi::r-and c work work scratch)
+               (progn
+                 ;; A negative or oversized count takes the slow path.
+                 (egcl.abi::r-cmpl-imm c scratch 124)
+                 (egcl.abi::r-branch c :hi bad-number)
+                 (egcl.abi::r-lsr c scratch scratch 1)
+                 (egcl.abi::r-asr-reg c work work scratch)
+                 (egcl.abi::r-and-imm c work work :not-1))))
+          ((:complex-real :complex-imag :double-low :double-high)
+           (let ((double (member op '(:double-low :double-high))))
+             (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ bad-list)
+             (egcl.abi::r-layout c work egcl.abi::+heap-tag+)
+             (egcl.abi::r-cmp-w-imm c scratch (if double egcl.abi::+double-layout+
+                                                  egcl.abi::+complex-layout+))
+             (egcl.abi::r-branch c :ne bad-list)
+             (if double
+                 (progn
+                   ;; The binary64 word is little-endian: low half first.
+                   (egcl.abi::r-ld-w c work work (- (if (eq op :double-low) 8 12)
+                                                    egcl.abi::+heap-tag+))
+                   (egcl.abi::r-lsl c work work 1))
+                 (egcl.abi::r-ld c work work (- (if (eq op :complex-real) 8 16)
+                                                egcl.abi::+heap-tag+))))))
+        (when dst (assigned-move target c homes load store dst (list :reg work)))))))

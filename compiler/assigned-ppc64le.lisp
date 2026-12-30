@@ -39,7 +39,7 @@
             (egcl.abi::ppc-li c 3 homes)
             (egcl.abi::ppc-far-branch c entry id))
     :branch (lambda (c label) (egcl.abi::ppc-branch c :al label))
-    :test-fixnum 'ppc64le-test-fixnum
+    :test-fixnum 'risc-test-fixnum
     :check-length (lambda (c length fail)
                     (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ fail)
                     (egcl.abi::ppc-layout c 3 egcl.abi::+heap-tag+)
@@ -56,7 +56,7 @@
                           (egcl.abi::ppc-cmpl-imm c b 8))
                    (egcl.abi::ppc-cmpd c a b)))
     :compare-immediate (lambda (c a n) (egcl.abi::ppc-cmp-imm c a n))  ; CMPDI
-    :leaf 'encode-ppc64le-leaf :single 'encode-assigned-single-ppc64le
+    :leaf 'encode-risc-leaf :single 'encode-assigned-single-ppc64le
     :arithmetic (lambda (c op r a b) (egcl.abi::ppc-arithmetic c op r a b))
     :arithmetic-immediate 'ppc64le-arithmetic-immediate
     :vector-read 'ppc64le-vector-read
@@ -130,10 +130,6 @@
   (egcl.abi::ppc-addi c 14 owner (- 16 egcl.abi::+heap-tag+))
   (egcl.abi::ppc-load-indexed c 3 result 14 12))
 
-(defun ppc64le-test-fixnum (c reg failure)
-  (egcl.abi::ppc-test-bits c reg 1)
-  (egcl.abi::ppc-branch c :ne failure))
-
 (defun resize-assigned-frame-ppc64le (c homes minimum)
   ;; OSR and recovery both move the raw count before any spill or
   ;; safepoint can touch its former address. r15 is free here.
@@ -174,8 +170,8 @@
                 (setf result (list :reg out))
                 (move (list :reg a) lhs)
                 (move (list :reg b) rhs)
-                (unless (logbitp 0 (machine-op-fixnum-mask op)) (ppc64le-test-fixnum c a fail))
-                (unless (logbitp 1 (machine-op-fixnum-mask op)) (ppc64le-test-fixnum c b fail))
+                (unless (logbitp 0 (machine-op-fixnum-mask op)) (risc-test-fixnum c a fail))
+                (unless (logbitp 1 (machine-op-fixnum-mask op)) (risc-test-fixnum c b fail))
                 (egcl.abi::ppc-overflow-check c (if (eq kind :guard-add) :add :sub) a b fail)
                 (egcl.abi::ppc-mr c out 14)
                 (egcl.abi::ppc-branch c :al commit)))))
@@ -183,72 +179,6 @@
       (assigned-guard-exit e c recipe (third key) load store)
       (egcl.abi::mark-label c commit)
       (move dst result))))
-
-(defun encode-ppc64le-leaf (leaf context c homes load store)
-  ;; Leaves clobber only r0, r3, r9, r12, r14, r15 and CR0.
-  (destructuring-bind (op args bad-list bad-arity bad-number) context
-    (let ((inputs (assigned-leaf-inputs leaf)) (dst (assigned-leaf-output leaf)))
-      (flet ((input (reg src)
-               (ppc64le-move c homes load store (list :reg reg) src)))
-        (when inputs (input 3 (first inputs)))
-        (ecase op
-          (:nil (egcl.abi::ppc-load-nil c 3))
-          ((:symbol :string :literal)
-           (let ((r (or (assigned-register *ppc64le-t2* dst) 3)))
-             (egcl.abi::ppc-root-load c r (ecase op (:symbol 2) (:string 9) (:literal 10))
-                                      (second args)))
-           (when (assigned-register *ppc64le-t2* dst) (return-from encode-ppc64le-leaf)))
-          (:character
-           (egcl.abi::ppc-load-constant c 3 (logior (ash (second args) 4) egcl.abi::+character-tag+)))
-          ((:car :cdr :require-cons)
-           (egcl.abi::risc-check-tag c egcl.abi::+list-tag+
-                                    (egcl.abi::unary-failure-label c 3 (third args) bad-list))
-           (if (eq op :require-cons)
-               (progn (egcl.abi::ppc-compare-nil c 3) (egcl.abi::ppc-branch c :eq bad-arity))
-               (egcl.abi::ppc-ld c 3 3 (- (if (eq op :car) egcl.abi::+car-offset+
-                                              egcl.abi::+cdr-offset+)
-                                          egcl.abi::+list-tag+))))
-          ((:check-end :branch-nil)
-           (egcl.abi::ppc-compare-nil c 3)
-           (if (eq op :branch-nil) (egcl.abi::ppc-branch c :eq (second args))
-               (egcl.abi::ppc-branch c :ne bad-arity)))
-          (:tag-test (egcl.abi::risc-tag-test c (fourth args) (lambda () (input 3 (second inputs)))))
-          (:fixnum-test (egcl.abi::risc-fixnum-test c (fourth args) (fifth args)
-                                                   (lambda () (input 3 (second inputs)))))
-          (:char-code
-           (egcl.abi::risc-char-code c (egcl.abi::unary-failure-label c 3 (third args) bad-list)))
-          (:code-char
-           (egcl.abi::risc-code-char c (egcl.abi::unary-failure-label c 3 (third args) bad-list)))
-          ((:single-bits :bits-single) (egcl.abi::risc-single-cast c op bad-list))
-          ((:logand :ash-right)
-           (input 12 (second inputs))
-           (ppc64le-test-fixnum c 3 bad-number)
-           (ppc64le-test-fixnum c 12 bad-number)
-           (if (eq op :logand)
-               (egcl.abi::ppc-and c 3 3 12)
-               (progn
-                 ;; A negative or oversized count takes the slow path.
-                 (egcl.abi::ppc-cmpl-imm c 12 124)
-                 (egcl.abi::ppc-branch c :hi bad-number)
-                 (egcl.abi::ppc-srdi c 12 12 1)
-                 (egcl.abi::ppc-srad c 3 3 12)
-                 (egcl.abi::ppc-clrrdi c 3 3 1))))
-          ((:complex-real :complex-imag :double-low :double-high)
-           (let ((double (member op '(:double-low :double-high))))
-             (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ bad-list)
-             (egcl.abi::ppc-layout c 3 egcl.abi::+heap-tag+)
-             (egcl.abi::ppc-cmpl-w-imm c 12 (if double egcl.abi::+double-layout+
-                                                 egcl.abi::+complex-layout+))
-             (egcl.abi::ppc-branch c :ne bad-list)
-             (if double
-                 (progn
-                   ;; The binary64 word is little-endian: low half first.
-                   (egcl.abi::ppc-lwz c 3 3 (- (if (eq op :double-low) 8 12)
-                                               egcl.abi::+heap-tag+))
-                   (egcl.abi::ppc-sldi c 3 3 1))
-                 (egcl.abi::ppc-ld c 3 3 (- (if (eq op :complex-real) 8 16)
-                                            egcl.abi::+heap-tag+))))))
-        (when dst (ppc64le-move c homes load store dst '(:reg 3)))))))
 
 (defun emit-assigned-ppc64le (machine &key force-exit inline-encoder osr-entries)
   (let ((e (begin-assigned-emission *ppc64le-t2* machine :force-exit force-exit
@@ -270,8 +200,8 @@
                       (let ((miss (gensym)) (done (gensym)))
                         (destructuring-bind (lhs rhs) (assigned-leaf-inputs leaf)
                           (moves (list (list '(:reg 3) lhs) (list '(:reg 12) rhs))))
-                        (ppc64le-test-fixnum c 3 miss)
-                        (ppc64le-test-fixnum c 12 miss)
+                        (risc-test-fixnum c 3 miss)
+                        (risc-test-fixnum c 12 miss)
                         (egcl.abi::ppc-overflow-check c kind 3 12 miss)
                         (egcl.abi::ppc-mr c 3 14)
                         (egcl.abi::mark-label c done)

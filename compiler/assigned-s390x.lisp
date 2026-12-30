@@ -319,7 +319,8 @@
     (assigned-guard-exit e c recipe id load store
                          (when helper-backoff (lambda (c) (s390x-helper-miss c id))))))
 
-(defun encode-s390x-leaf (leaf context c homes load store)
+(defun encode-s390x-leaf (target leaf context c homes load store)
+  (declare (ignore target))
   (destructuring-bind (op args bad-list bad-arity bad-number &optional past) context
     (let ((inputs (assigned-leaf-inputs leaf)) (dst (assigned-leaf-output leaf)))
       (flet ((input (reg src)

@@ -43,9 +43,11 @@
 ;;;   ADD, SUB, OR, AND, XOR (rd ra rb)  RD = RA op RB
 ;;;   ADD-IMM (rd ra imm)        RD = RA + IMM, IMM a 16-bit signed value
 ;;;                              or a multiple of 65536 that fits 32 bits
-;;;   AND-IMM (rd rs mask)       RD = RS & MASK, for the masks steps use
+;;;   AND-IMM (rd rs mask)       RD = RS & MASK, for the masks steps use;
+;;;                              :NOT-1 clears the fixnum tag bit
 ;;;   LSL, LSR (rd rs n)         shift by a constant
 ;;;   LSR-REG (rd rs rb)         shift right by a register
+;;;   ASR-REG (rd rs rb)         arithmetic shift right by a register
 ;;;   INSERT-LOW (rd imm)        set the low halfword of RD, known zero
 ;;;   CMP, CMP-SIGNED (ra rb)    unsigned or signed full-word compare
 ;;;   CMP-IMM, CMPL-IMM (ra imm) signed or unsigned compare with IMM
@@ -123,6 +125,8 @@
 ;;;                              register that holds it
 ;;;   ASH-RIGHT ()               OBJ = OBJ shifted right by the tagged count
 ;;;                              in ARG, below 63, with the tag bit clear
+;;;   TRY-ASH (&optional proof)  NIL, or ASH of the tagged OBJ by the tagged
+;;;                              count in IDX (the assigned :TRY-ASH leaf)
 ;;;   FRAME-TO-SP (frame)        SP = FP - FRAME, keeping the flags
 ;;;   PENDING-CONVERSION (transfer)  signal a pending error code as a
 ;;;                              condition in this frame's handlers
@@ -143,13 +147,14 @@
   name obj idx arg aux tmp exec callable fp sp args link
   load-tagged root-load ld-w profile heat decision results epilogue invoke combine-values
   vector-call structure listed-sites named-dispatch inline-call helper mapped-call
-  jump-register store-barrier cons-prefix checked ash-right frame-to-sp pending-conversion
+  jump-register store-barrier cons-prefix checked ash-right try-ash frame-to-sp
+  pending-conversion
   key st-w mul32 add32 add32-imm lsr32 cmp32 load-reserved store-conditional stub-save
   stub-return
   ld st load-constant call-helper sp-adjust home store-indexed lsl-reg and-not low-half
   double-address store-double st-pair zero entry
   cmp-mem cmp-mem-imm branch-nonzero-mem add-if-fixnum add-tag remove-tag add-w-imm
-  test-sign layout mov add sub or and xor add-imm and-imm lsl lsr lsr-reg insert-low
+  test-sign layout mov add sub or and xor add-imm and-imm lsl lsr lsr-reg asr-reg insert-low
   cmp cmp-signed cmp-imm cmpl-imm cmp-w-imm test-bits branch cbz cbnz
   load-tagged-difference load-indexed load-nil compare-nil)
 
@@ -214,6 +219,7 @@
 (defun r-lsl (c rd rs n) (funcall (risc-port-lsl *risc*) c rd rs n))
 (defun r-lsr (c rd rs n) (funcall (risc-port-lsr *risc*) c rd rs n))
 (defun r-lsr-reg (c rd rs rb) (funcall (risc-port-lsr-reg *risc*) c rd rs rb))
+(defun r-asr-reg (c rd rs rb) (funcall (risc-port-asr-reg *risc*) c rd rs rb))
 (defun r-insert-low (c rd imm) (funcall (risc-port-insert-low *risc*) c rd imm))
 (defun r-cmp (c ra rb) (funcall (risc-port-cmp *risc*) c ra rb))
 (defun r-cmp-signed (c ra rb) (funcall (risc-port-cmp-signed *risc*) c ra rb))

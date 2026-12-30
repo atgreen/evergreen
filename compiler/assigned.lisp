@@ -27,7 +27,8 @@
 ;;;   COMPARE (c phase a b)    :distance or :compare of two registers
 ;;;   COMPARE-IMMEDIATE (c a n) :compare of A with the tagged fixnum N, which
 ;;;                            IMMEDIATE-OPERAND-P accepted
-;;;   LEAF, SINGLE             the port's leaf and unboxed-single encoders
+;;;   LEAF, SINGLE             the port's leaf and unboxed-single encoders,
+;;;                            which take this T2-TARGET first
 ;;;   ARITHMETIC (c op r a b), ARITHMETIC-IMMEDIATE (c op r a imm) and
 ;;;   VECTOR-READ (c owner index result) serve ENCODE-REGISTER-OPERATION.
 ;;; A port that encodes a phase itself (x64 everything past the moves
@@ -276,7 +277,7 @@
     (flet ((moves (pairs) (emission-moves e c load store pairs)))
       (ecase phase
         (:leaf
-         (funcall (t2-target-leaf target) (gethash id (move-schedule-leaves schedule))
+         (funcall (t2-target-leaf target) target (gethash id (move-schedule-leaves schedule))
                   bad-number c homes load store))
         (:single
          (let ((choice (and (assignment-singles plan) (gethash id (assignment-singles plan)))))
