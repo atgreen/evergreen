@@ -33,23 +33,93 @@
               (when (eq (first loc) :slot) (assert (= home (second loc))))
            unless (eq (first loc) :slot) collect (list loc home)))))
 
-(defun emit-osr-entry (c load store edge homes spills minimum)
+;;; What an OSR entry stub needs from a port. osr-<port>.lisp defines one;
+;;; the x86-64 port is below.
+;;;   PROLOGUE (c homes depth)  load the frame extent and packet depth
+;;;   RESIZE (c words minimum)  grow the T1 frame to the assigned one
+;;;   ZERO (c spills)           a register holding zero for fresh spills
+;;;   SCRATCH                   the register that carries a spilled import
+;;;   BRANCH (c label)          enter the loop header
+;;;   EMIT (machine &rest keys) the port's assigned emitter
+(defstruct osr-port target prologue resize zero scratch branch emit)
+
+(defvar *osr-ports* nil)
+
+(defun register-osr-port (port)
+  (setf *osr-ports* (cons port (remove (osr-port-target port) *osr-ports* :key #'osr-port-target)))
+  port)
+
+(defun osr-port (target)
+  (or (find target *osr-ports* :key #'osr-port-target)
+      (error "No OSR port for ~S" target)))
+
+(defun emit-osr-entry-for (port c load store edge homes spills minimum)
   ;; All copies read canonical homes and write disjoint registers or
   ;; fresh spills. Initialize even dead spill slots for the next poll.
   (push (list (osr-edge-site edge) 4 (egcl.abi::pc c)) (egcl.abi::body-code-resumes c))
-  (egcl.abi::octets c #xb8)
-  (egcl.abi::little c homes 4)
-  (egcl.abi::octets c #x41 #xbb)
-  (egcl.abi::little c (osr-edge-depth edge) 4)
-  (resize-assigned-frame c (+ homes spills) minimum)
-  (egcl.abi::octets c #x31 #xc0)
-  (dotimes (i spills) (funcall store (+ homes i) 0))
-  (loop for ((kind dest) home) in (osr-edge-imports edge) do
-    (ecase kind
-      (:reg (funcall load dest home))
-      (:spill (funcall load 0 home) (funcall store (+ homes dest) 0))))
-  (egcl.abi::octets c #xe9)
-  (egcl.abi::reference c 0 (osr-edge-label edge)))
+  (funcall (osr-port-prologue port) c homes (osr-edge-depth edge))
+  (funcall (osr-port-resize port) c (+ homes spills) minimum)
+  (let ((zero (funcall (osr-port-zero port) c spills))
+        (scratch (osr-port-scratch port)))
+    (dotimes (i spills) (funcall store (+ homes i) zero))
+    (loop for ((kind dest) home) in (osr-edge-imports edge) do
+      (ecase kind
+        (:reg (funcall load dest home))
+        (:spill (funcall load scratch home) (funcall store (+ homes dest) scratch)))))
+  (funcall (osr-port-branch port) c (osr-edge-label edge)))
+
+(defun emit-osr-target-for (port machine edges &rest keys)
+  ;; The caller can compile this entry after T1 has started. Use the
+  ;; original Core home count even when the target needs extra spills.
+  (let* ((core (cfg-core (machine-function-cfg machine)))
+         (homes (core-function-homes core))
+         (minimum (core-function-minimum core))
+         (spills (assignment-spill-count (machine-function-assignment machine))))
+    (apply (osr-port-emit port) machine
+           :osr-entries (lambda (c load store)
+                          (dolist (edge edges)
+                            (emit-osr-entry-for port c load store edge homes spills minimum)))
+           keys)))
+
+(defun osr-baseline (core definition revision edges)
+  "The T1 body with a checkpoint at entry and at each OSR loop header."
+  (egcl.abi::emit-baseline
+   definition revision (core-function-arity core) (core-function-homes core)
+   ;; Observe caller-owned packets before any local effect. Operation
+   ;; zero is the synthetic entry site, as in T1 profiling.
+   (cons '(0 :checkpoint :before)
+         (loop for op in (core-function-operations core)
+               for edge = (find (first op) edges :key #'osr-edge-site)
+               collect (if edge
+                           (list (first op) :osr-header (osr-edge-label edge)
+                                 (osr-edge-depth edge))
+                           op)))
+   (core-function-minimum core) (core-function-rest-p core)))
+
+(defun compile-osr-pair-for (target core definition revision bank)
+  "The OSR baseline, the assigned target with its entry stubs, and the edges."
+  (let* ((machine (build-osr-machine core definition revision target bank))
+         (edges (osr-edges machine)))
+    (values (osr-baseline core definition revision edges)
+            (emit-osr-target-for (osr-port target) machine edges)
+            edges)))
+
+(defun port-osr-compiler (target)
+  "An *OSR-COMPILER* for TARGET, which has no x86-64 graph readers."
+  (lambda (core definition revision &key (bank (register-bank target)))
+    (compile-osr-pair-for target core definition revision bank)))
+
+(register-osr-port
+ (make-osr-port
+  :target :x64
+  :prologue (lambda (c homes depth)
+              (egcl.abi::octets c #xb8) (egcl.abi::little c homes 4)          ; MOV EAX,HOMES
+              (egcl.abi::octets c #x41 #xbb) (egcl.abi::little c depth 4))    ; MOV R11D,DEPTH
+  :resize (lambda (c words minimum) (resize-assigned-frame c words minimum))
+  :zero (lambda (c spills) (declare (ignore spills)) (egcl.abi::octets c #x31 #xc0) 0) ; XOR EAX,EAX
+  :scratch 0
+  :branch (lambda (c label) (egcl.abi::octets c #xe9) (egcl.abi::reference c 0 label))
+  :emit (lambda (machine &rest keys) (apply #'emit-assigned-x64 machine keys))))
 
 (defun build-osr-machine (core definition revision target bank &optional observations)
   (multiple-value-bind (cfg regions) (build-loop-ssa core definition revision)
@@ -65,16 +135,8 @@
       (attach-assignment (attach-liveness machine) bank))))
 
 (defun emit-osr-target (machine edges &key inline-encoder recovery)
-  ;; The caller can compile this entry after T1 has started. Use the
-  ;; original Core home count even when the target needs extra spills.
-  (let* ((core (cfg-core (machine-function-cfg machine)))
-         (homes (core-function-homes core))
-         (minimum (core-function-minimum core))
-         (spills (assignment-spill-count (machine-function-assignment machine))))
-    (emit-assigned-x64 machine :inline-encoder inline-encoder :recovery recovery :osr-entries
-                       (lambda (c load store)
-                         (dolist (edge edges)
-                           (emit-osr-entry c load store edge homes spills minimum))))))
+  (emit-osr-target-for (osr-port :x64) machine edges
+                       :inline-encoder inline-encoder :recovery recovery))
 
 (defun osr-edges (machine)
   (loop for region in (machine-function-regions machine)
@@ -83,11 +145,7 @@
 #+egcl
 (defun resident-osr-body (machine target)
   (let ((edges (osr-edges machine)))
-    (coerce (ecase target
-              (:s390x (funcall 'emit-osr-target-s390x machine edges))
-              (:aarch64 (funcall 'emit-osr-target-aarch64 machine edges))
-              (:ppc64le (funcall 'emit-osr-target-ppc64le machine edges))
-              (:x64 (emit-osr-target machine edges)))
+    (coerce (emit-osr-target-for (osr-port target) machine edges)
             'simple-vector)))
 
 #+egcl
@@ -133,21 +191,8 @@
       (when (and resolve (= revision 1))
         (guarded-graph-reader core definition resolve :osr t :bank bank))
     (let* ((machine (unless special (build-osr-machine core definition revision :x64 bank)))
-           (homes (core-function-homes core))
-           (minimum (core-function-minimum core))
            (edges (if special imports (osr-edges machine))))
       (values
-       (egcl.abi::emit-baseline
-        definition revision (core-function-arity core) homes
-        ;; Observe caller-owned packets before any local effect. Operation
-        ;; zero is the synthetic entry site, as in T1 profiling.
-        (cons '(0 :checkpoint :before)
-              (loop for op in (core-function-operations core)
-                    for edge = (find (first op) edges :key #'osr-edge-site)
-                    collect (if edge
-                                (list (first op) :osr-header (osr-edge-label edge)
-                                      (osr-edge-depth edge))
-                                op)))
-        minimum (core-function-rest-p core))
+       (osr-baseline core definition revision edges)
        (or special (emit-osr-target machine edges))
        edges))))

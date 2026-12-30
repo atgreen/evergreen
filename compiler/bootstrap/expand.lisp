@@ -691,6 +691,10 @@
              (second fn))))
         ((symbolp (car form)) (car form))))
 
+(defun call-arguments (s form)
+  "The argument forms of a call FORM, past FUNCALL's function."
+  (if (eq (car form) (standard-name s "FUNCALL")) (cddr form) (cdr form)))
+
 (defun record-action (s form)
   (let ((index (vector-push-extend form (session-actions s))))
     (when (session-on-action s)
