@@ -1457,6 +1457,11 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
   (when *a64-stack-rest-site*
     (assert (and rest-p minimum shuffle))
     (incf homes (+ (mod homes 2) (* 2 +stack-rest-limit+))))
+  ;; x86-64, ppc64le and s390x also let a stack-assigned (SELECTED)
+  ;; body report through runtime stubs. AArch64 has kept the generic
+  ;; failure there since its stubs were added. Allowing it changes the
+  ;; T2-stack objects and needs a check that every selected encoder
+  ;; leaves the tagged homes current (eg2-xj59.48).
   (let* ((c (make-body-code :runtime-ok (not (or shuffle selected))))
          (frame (entry-frame-size homes minimum))
          (body (make-risc-body c arity homes frame operations shuffle))

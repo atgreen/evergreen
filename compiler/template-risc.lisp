@@ -1574,9 +1574,13 @@ Return NIL for an operation the port emits itself."
                (let ((cleanup (and tail frame))
                      (hit (let ((inline (risc-port-inline-call *risc*)))
                             (and inline (funcall inline c body op id slot inputs)))))
-                 (if (member op '(:invoke :save-invoke))
-                     (r-invoke c body slot cleanup (and (risc-listed-site-p id) id))
-                     (r-named-dispatch c slot transfer cleanup (and (risc-sampled-site-p id) id)))
+                 ;; Sample the callable as x86-64 INVOKE-SAMPLE-SITE does:
+                 ;; at every site under T, else at a listed one. Only
+                 ;; AArch64's INVOKE records it.
+                 (let ((site (and (risc-sampled-site-p id) id)))
+                   (if (member op '(:invoke :save-invoke))
+                       (r-invoke c body slot cleanup site)
+                       (r-named-dispatch c slot transfer cleanup site)))
                  (when hit (mark-label c hit))))
              (ecase op
                (:forward-call (assert (null dst)) (r-epilogue c +status-normal+))
