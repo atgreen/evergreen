@@ -15,12 +15,29 @@ python3 bench/g1.py
 The legacy selectors `g1` and `g1-verify` remain aliases for `grove` and
 `grove-verify`. Concurrent trace lines now start with `grove`.
 
-Both Grove modes run an old-generation marker on a separate OS
+The two selectors above run an old-generation marker on a separate OS
 thread while Lisp executes. The verify mode also traces the current roots
 with the paused collector and asserts that no reachable old object is missing
 before sweeping. It also checks every live slot for stale forwarding keys
 before releasing an evacuated region. Expect extra pauses in this mode.
 Other platforms use Timber.
+
+### Experimental controls
+
+| Environment | Behavior |
+| --- | --- |
+| `EGCL_GC=grove-mark` | Capture and trace the graph on the usual worker, omitting the incoming index and old evacuation. |
+| `EGCL_GC=grove-live` | Incrementally trace reachable old objects directly at polls on the Lisp thread. No graph, marker thread, incoming index or old evacuation. |
+| `EGCL_GROVE_POLICY=adaptive` | Use observed promotion rate, capture and worker duration, heap headroom and measured evacuation costs. The original policy remains the control. |
+| `EGCL_GROVE_PAUSE_US=50000` | Under adaptive scheduling, skip an optional move if it is expected to take the collection to 50 ms or more. The first move has no cost sample. Mandatory work can exceed this soft target. |
+| `EGCL_GC_WORKERS=4` | Use up to four participants including the caller for large exact paused marks and eligible sweep phases. The default is one and the maximum is 16. |
+| `EGCL_GC_VERIFY_PARALLEL=1` | Compare each parallel mark and required survivor reserve against the serial traversal before reclaiming. |
+
+Append `-verify` to either experimental selector for the same paused
+liveness check. All variants use the ordinary copying nursery and precise
+root machinery. Running parallel Lisp mutators permanently switches the
+affected heap to paused collection. GC workers are separate from Lisp
+mutators. Selection happens at heap construction or restore.
 
 ### How one image supports both collectors
 
@@ -32,7 +49,7 @@ CLOS writer loads it through `[X28 + 424]`. General tagged vector and
 structure writes on AArch64 use the runtime barrier. Direct fixnum
 structure stores check that the displaced value is also a fixnum.
 Timber leaves the log cursor at zero, which skips logging.
-Grove enables logging during incremental snapshot capture. Both collectors
+Grove enables logging during graph capture or direct live tracing. Both collectors
 still mark cards for new old-to-young references. The execution context
 supplies the log address, so native FASLs and saved images do not need
 collector-specific machine code.
@@ -40,8 +57,8 @@ collector-specific machine code.
 Like [HotSpot G1](https://docs.oracle.com/en/java/javase/26/gctuning/garbage-first-g1-garbage-collector1.html),
 EGCL uses snapshot-at-the-beginning marking and moves selected old objects
 during pauses. EGCL splits graph capture across safepoints and traces
-the published graph on a worker. There is no pause target. Only one
-Lisp mutator executes at a time per heap.
+the published graph on a worker. Only one Lisp mutator runs per heap
+while Grove is active.
 
 ## What happens during a cycle
 
@@ -60,12 +77,19 @@ resuming Lisp. Root capture, nursery scanning and the membership catalog
 still run during this pause.
 
 **Incremental capture.** The heap owner scans up to 262,144 units of
-old data per slice. Each cons costs two units, each headered object one
+old data per slice. Each cons position costs two units, each headered object one
 plus the number of tagged fields scanned. A vector can span slices.
 Only integer cursors and owned data survive a poll. Objects already in
 the old generation retain their addresses until the epoch finishes.
 Intervening minors can append promotions. Incoming cards are recorded
 as the corresponding fields are visited.
+
+An occupied cons contributes one graph node with a separate ordinal
+used to set the original mark bit. Empty positions consume no nodes.
+A bitmap excludes later promotions into unscanned holes. Remark still
+traces those promotions. Two recent targets per slot scan suppress
+duplicate edges, including alternating aliases. Card recording precedes
+this filter. A cache hit cannot suppress a required incoming card.
 
 **Deletion barrier.** Suppose the scan has yet to reach V when Lisp
 executes `(setf (svref v 0) 42)`.
@@ -91,8 +115,9 @@ garbage for one epoch. A saturated 65,536-word log, a failed publication
 or an unfinished scan at the nursery deferral limit forces an exact
 paused trace before reclamation. A forced full collection also cancels
 capture. The graph budget estimates 128 bytes per node and twice the
-edge payload for vector capacity with a 256 MiB limit. This estimate
-excludes incoming lists, the log and other runtime storage.
+edge payload for vector capacity, plus the ordinal array, reuse bitmap
+and high-water result bits, with a 256 MiB estimate limit. Incoming lists,
+the log and other runtime storage are additional.
 
 **While marking.** The compiler heap estimates how many bytes it can
 allocate during the previous mark duration and starts up to half a
@@ -116,14 +141,63 @@ and use the exact paused trace. Snapshot budget, reservation, thread startup
 or worker failure also select paused tracing. An outstanding worker joins
 on heap destruction. Saved images contain no thread or graph state.
 The prototype follows the existing collector's strong-slot semantics.
-It introduces no weak-reference or finalizer processing.
+Existing weak handles follow moves and are pruned on reclamation. These
+modes add no general weak table or finalizer semantics.
 
 **Mixed evacuation.** Promoted simple vectors and ordinary instances up to
 512 KiB share 1 MiB anonymous mappings. A full mapping seals when the next
 object will not fit. Empty sealed mappings disappear when their last owner
-drops. Choose at most one sealed region below half occupancy, preferring the
-fewest live bytes. Mapped image objects, large objects, old conses and other
+drops. Choose at most one sealed region below half occupancy. The fixed
+policy prefers the fewest live bytes. Mapped image objects, large objects, old conses and other
 layouts remain outside this evacuation policy.
+
+### Graph-free tracing and adaptive scheduling
+
+[Live tracing](../../runtime/src/heap/grove/live.rs) starts from roots and
+outgoing nursery edges at a minor boundary. A discovery claims an old cons
+position or indexed owner before pushing its ordinal. The only unfinished
+object retained at a poll is an owner ordinal and the next tagged field
+index. Old descriptors remain append-only. No borrow into the nursery
+survives the poll. Each slice consumes displaced references from the
+previous interval and rearms an empty log before resuming Lisp. Overflow
+or failed reservation invalidates the entire attempt. Once the stack and
+partial scan are empty, the deletion log is disarmed. Dirty cards,
+promotions, roots and newly appended owners are still handled at remark.
+An explicit full collection supersedes even a finished result.
+
+The [adaptive policy](../../runtime/src/heap/grove/policy.rs) measures
+promotions per unit of wall time since the previous sweep. It projects
+that rate across the wall time to finish capture plus worker time, or
+the duration of the complete live trace. It smooths the lead, caps it at
+half the promotion budget and advances the trigger under tight limits to
+reserve a nursery. Compiler and program heaps use their own nursery sizes. Logical heap
+headroom excludes native metadata and is separate from process RSS.
+
+Rank moves by recoverable capacity divided by expected time. Before
+the first sample, charge copied bytes, a card per incoming entry and a
+cache line per owner needing reindexing. Then smooth measured time per
+byte, per source entry and per owner in the suffix. Refresh the cost
+after the closing minor. Veto a move that exceeds the remaining budget
+or lacks copy headroom. Neither forecast overrides the exact-trace
+fallback or incoming-index checks.
+
+### Parallel work during a stop
+
+[Paused workers](../../runtime/src/heap/paused.rs) share immutable heap
+views only after the mutators have stopped. They claim conses and old
+owners using atomic flags and share additional roots in packets. Other
+objects use sharded discovery sets. An empty queue terminates only when
+no worker owns a packet. Thread creation failure leaves the work with the
+remaining workers. The running collector joins all workers before sweep.
+
+For at least 32,768 positions, cons sweep partitions on card boundaries
+and concatenates free lists in address order. Headered heaps with at
+least 32,768 owners compact surviving descriptors within independent
+chunks, then merge the chunks in allocation order. Hash cleanup,
+destruction, index repair and young forwarding remain serial. The mark
+threshold counts old positions, old owners and young conses together.
+Small heaps use the serial paths. See the [multi-mutator protocol](grove-parallel.md)
+for what would be required to keep Grove enabled during parallel Lisp.
 
 ### Incoming references
 
@@ -170,6 +244,53 @@ The benchmark counts them in total pause time and all-pause percentiles,
 and reports an ordinary-collection p99 without them. Snapshot time is
 cumulative across slices. The combined `remark_sweep_us` includes verification when enabled. The separate
 `sweep_us` excludes `reindex_us` and includes destruction of dead storage.
+
+The public `:gc-pause-us` counter includes standalone slices, failed
+promotion preflights and shutting down Grove on parallel entry. The
+`:collections` counter counts completed collections. A slice nested in a
+collection is charged once. `start_us` and `duration_ns` describe ordinary
+collections, standalone polls and shutdown on a process-relative timeline. The
+separate `grove_shutdown=1` line includes joining a discarded worker.
+`prepare_us` and `poll_us` measure native root preparation and the enclosing
+collection poll respectively. These timings overlap. Use
+`EGCL_SAFEPOINT_TRACE=1` to see time waiting for other Lisp threads.
+
+Each Grove event identifies its heap and epoch. Treat a forced major
+without an active epoch as a paused collection, even when no snapshot was
+cancelled. Read `event=fallback` for the reason. A simultaneous capture
+or worker failure is reported as `capture_failure` or `worker_failure`.
+
+| Reasons | Interpretation |
+| --- | --- |
+| `explicit_full`, `heap_limit`, `cons_reserve` | A full trace was required independently of epoch progress. |
+| `node_budget`, `seed_budget`, `edge_budget`, `deletion_budget` | Snapshot admission, seeding, scanning or publication exceeded the estimate. |
+| `graph_reserve`, `live_reserve`, `log_full`, `slice_deadline` | Storage was unavailable, the log saturated or the slice deferral limit was reached. |
+| `worker_spawn`, `worker_reserve`, `worker_panic` | The marker could not start or failed to return a result. |
+
+`event=no_move` identifies a veto or absent candidate after marking. It
+does not imply an exact fallback. `event=disabled` records parallel entry.
+`event=discard` records an unfinished epoch when the collector is dropped.
+Unsupported platforms and unknown selectors report the effective Timber
+mode when tracing is enabled.
+
+Run [the comparison](../../bench/grove.py) to compare the two controls with
+Timber, ordinary Grove and adaptive Grove. It verifies each experimental
+mode separately, reverses process order on alternating trials and rejects
+runs without completed marks except for the pure list admission test.
+That test also accepts a graph plan if every start hit `node_budget`.
+See the [results and interpretation](grove-results.md). `mmu50` and `mmu100` report the minimum
+fraction of a sliding 50 or 100 ms window outside traced collector pauses
+on a single Lisp heap. They do not include safepoint rendezvous or the
+surrounding poll. Repeat with `--no-trace` for process timing without the
+trace stream. The separate verification processes always use tracing.
+
+```sh
+taskset -c 6,7 python3 bench/grove.py --runs 4
+taskset -c 6,7 python3 bench/grove.py --runs 4 --no-trace
+EGCL_GC_WORKERS=4 EGCL_GC_VERIFY_PARALLEL=1 cargo test --release --offline --lib heap::
+```
+
+### Earlier two-collector measurements
 
 The [pressure probe](../../bench/g1.py) rotates 8,000 self-referencing vectors
 through 1,024 live slots, checks the final cycle and payload, and requires

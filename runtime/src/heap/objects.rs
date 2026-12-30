@@ -198,7 +198,7 @@ pub(super) type AddressSet = HashSet<usize, BuildHasherDefault<AddressHasher>>;
 const BUDGET: usize = 64 * 1024;
 // A program already reserves two of these budgets in eden. Use one
 // before collecting, leaving the other for allocation between polls.
-const PROGRAM_NURSERY: usize = 4 << 20;
+pub(super) const PROGRAM_NURSERY: usize = 4 << 20;
 pub(super) const SMALL_NURSERY: usize = 8 << 20;
 const MEDIUM_NURSERY: usize = 128 << 20;
 const LARGE_NURSERY: usize = 384 << 20;
@@ -2419,21 +2419,63 @@ impl Objects {
         // owners die instead of looking up every dead address.
         let rebuild = marked.len() < self.old.owners.len() / 2;
         let mut compacting = false;
-        self.old.owners.retain(|object| {
-            let key = object.tagged();
-            if marked.contains(&key) {
-                if !compacting {
-                    prefix += 1;
+        let workers = super::paused::workers(self.old.owners.len());
+        if workers > 1 {
+            // Stable local compaction puts the dead descriptors at the end
+            // of each chunk. Join before retiring storage or changing any
+            // address index. The final retain preserves allocation order.
+            let length = self.old.owners.len();
+            let size = length.div_ceil(workers);
+            let groups = super::paused::chunks(&mut self.old.owners, size, |base, owners| {
+                let mut bytes = 0;
+                let mut kept = 0;
+                let mut first_dead = length;
+                for i in 0..owners.len() {
+                    if marked.contains(&owners[i].tagged()) {
+                        bytes += owners[i].bytes();
+                        owners.swap(kept, i);
+                        kept += 1;
+                    } else if first_dead == length {
+                        first_dead = base + i;
+                    }
                 }
-                live += object.bytes();
-                return true;
-            }
-            compacting = true;
-            if !rebuild {
-                self.old.index.remove(&key);
-            }
-            false
-        });
+                (kept, bytes, first_dead)
+            });
+            // Local swaps already changed ordinals in the first chunk
+            // with a deletion. Repair from its original gap.
+            prefix = groups.iter().map(|g| g.2).min().unwrap();
+            live += groups.iter().map(|g| g.1).sum::<usize>();
+            let mut position = 0;
+            self.old.owners.retain(|object| {
+                let i = position;
+                position += 1;
+                if i % size < groups[i / size].0 {
+                    true
+                } else {
+                    compacting = true;
+                    if !rebuild {
+                        self.old.index.remove(&object.tagged());
+                    }
+                    false
+                }
+            });
+        } else {
+            self.old.owners.retain(|object| {
+                let key = object.tagged();
+                if marked.contains(&key) {
+                    if !compacting {
+                        prefix += 1;
+                    }
+                    live += object.bytes();
+                    return true;
+                }
+                compacting = true;
+                if !rebuild {
+                    self.old.index.remove(&key);
+                }
+                false
+            });
+        }
         self.dirty.retain(|(word, _)| marked.contains(word));
         // Only owners after the first deletion have changed ordinals.
         let started = trace.then(crate::time::Instant::now);

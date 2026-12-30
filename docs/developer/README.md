@@ -23,6 +23,8 @@ programmers should start with the [end-user documentation](../user/README.md).
 - [Object representation](representation.md)
 - [Threads, fibers, and GC safepoints](concurrency.md)
 - [Garbage collection](concurrent-gc.md)
+- [Grove collector review and runtime survey](grove-review.md)
+- [Grove experiments and results](grove-results.md)
 - [Native FASLs](fasl.md)
 - [Backend and target requirements](targets.md)
 

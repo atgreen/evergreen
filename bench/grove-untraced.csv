@@ -1,0 +1,13 @@
+workload,plan,heap,workers,runs,wall_s,cpu_s,rss_mib
+integers,grove,1G,1,2,2.3814,2.32,332.5254
+integers,grove-mark,1G,1,2,2.497,2.215,340.8223
+integers,grove-live,1G,1,2,1.9644,1.81,281.5859
+aliases,grove,1G,1,2,1.711,1.655,218.3652
+aliases,grove-mark,1G,1,2,1.5894,1.555,222.084
+aliases,grove-live,1G,1,2,1.3749,1.34,198.2949
+lists,grove,1G,1,2,1.7807,1.615,357.2715
+lists,grove-mark,1G,1,2,1.6588,1.605,357.1328
+lists,grove-live,1G,1,2,1.6498,1.59,357.1055
+clos,grove,1G,1,2,4.0906,4.015,370.0371
+clos,grove-mark,1G,1,2,3.7735,3.63,351.7617
+clos,grove-live,1G,1,2,3.8684,3.355,336.6738
