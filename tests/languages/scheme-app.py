@@ -46,6 +46,8 @@ with TemporaryDirectory() as tmp:
         (define (answer) (call/cc (lambda (k) (k (+ 36 (total))))))
         (write (list (answer) (cdr (command-line)) (read-line)
                      (cdr (assoc "RUN" (get-environment-variables))) (eval '(total) (interaction-environment))))
+        (when (get-environment-variable "PLUGIN")
+          (write (eval 'value (environment '(tool extension)))))
         (exit 17)""")
     invoke(compiler, "--build", "sources/entry.scm", script, code=2)
     output = work / "my program"
@@ -55,6 +57,18 @@ with TemporaryDirectory() as tmp:
     for token in ["yes", "again"]:
         p = invoke(output, "--tier", "arg", code=17, data="hello\n", env={"RUN": token})
         assert p.stdout == f'initialized (42 ("--tier" "arg") "hello" "{token}" 6)', p
+
+    # This library did not exist at build time. Resolve it from each
+    # launcher's package environment, even after deleting the build tree.
+    plugins = work / "plugins"
+    (plugins / "tool").mkdir(parents=True)
+    (plugins / "tool/extension.sld").write_text("""
+        (define-library (tool extension) (import (scheme base))
+          (export value) (begin (define value 'loaded)))""")
+    for variable in ["EGSCM_LIBRARY_PATH", "CHIBI_MODULE_PATH"]:
+        p = invoke(output, code=17, data="hello\n",
+                   env={"RUN": "test", "PLUGIN": "1", variable: str(plugins)})
+        assert p.stdout == 'initialized (42 () "hello" "test" 6)loaded', p
 
     bad = work / "bad"
     p = invoke(compiler, "--build", bad, "-", code=1, data="(undefined 9)")

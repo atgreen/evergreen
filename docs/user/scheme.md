@@ -60,7 +60,10 @@ The build compiles the program, imported libraries and included source.
 Top-level effects such as opening files or reading arguments happen when
 the application starts. Each invocation gets its own input, arguments
 and environment. Files read at runtime, including code opened with
-`load`, still need to be deployed. Use a fresh output name. A successful
+`load`, still need to be deployed. A library requested dynamically via
+`environment` can be supplied through `EGSCM_LIBRARY_PATH` or
+`CHIBI_MODULE_PATH` at launch. The executable does not search the original
+build directories for new libraries. Use a fresh output name. A successful
 build can replace an existing file. Place arguments after the executable
 when running it.
 

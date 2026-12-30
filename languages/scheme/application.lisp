@@ -273,6 +273,11 @@
               (format *error-output* "~A~%" text))
             (unless repl (egcl-ext:exit :code 1))))))))
 
+(defun installed-library-roots ()
+  ;; Activated Akku projects set CHIBI_MODULE_PATH for R7RS libraries.
+  (append (environment-path "EGSCM_LIBRARY_PATH")
+          (environment-path "CHIBI_MODULE_PATH")))
+
 (defun program-entry ()
   ;; These are the exact cells and parameter objects referenced by the
   ;; compiled code. Restore their dynamic bindings for eval and load.
@@ -283,6 +288,9 @@
       (egcl.xc::enter-compiler-step)
       (egcl-ext:set-float-traps nil)
       (let* ((*command-line* (egcl-ext:raw-command-line-arguments))
+             ;; Resolve dynamic imports at launch without inheriting the
+             ;; build machine's source directory or package paths.
+             (*library-roots* (installed-library-roots))
              (*interaction* interaction) (*libraries* libraries)
              (*globals* (scheme-env-globals interaction))
              (*imported-bindings* (scheme-env-imports interaction))
@@ -369,10 +377,7 @@
     (let ((slash (and file (position #\/ file :from-end t))))
       (setf *library-roots*
             (cons (if slash (subseq file 0 (1+ slash)) "")
-                  (append (reverse *library-roots*)
-                          (environment-path "EGSCM_LIBRARY_PATH")
-                          ;; Exported by .akku/bin/activate for R7RS libraries.
-                          (environment-path "CHIBI_MODULE_PATH")))))
+                  (append (reverse *library-roots*) (installed-library-roots)))))
     (if file
         (handler-case
             (progn
