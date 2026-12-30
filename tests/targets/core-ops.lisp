@@ -4,12 +4,15 @@
 ;;; Emit T1 bodies for Core operations that source code does not reach,
 ;;; with their argument words, for runtime/examples/core_ops.rs.
 ;;; sbcl --script core-ops.lisp ABI.LISP TARGET-FILE OUTPUT
-;;; TARGET-FILE is template-s390x.lisp for s390x, or - for x86-64.
+;;; TARGET-FILE is a port's template file, such as template-s390x.lisp,
+;;; or - for x86-64.
 (load (second sb-ext:*posix-argv*))
 (load "../../compiler/core.lisp")
 (load "../../compiler/template.lisp")
 (let ((target (third sb-ext:*posix-argv*)))
   (when (search "wasm64" target) (load "../../compiler/wasm.lisp"))
+  (when (or (search "arm64" target) (search "ppc64le" target) (search "s390x" target))
+    (load "../../compiler/template-risc.lisp"))
   (unless (string= target "-") (load target)))
 (in-package #:egcl.abi)
 

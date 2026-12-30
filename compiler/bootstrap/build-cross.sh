@@ -34,17 +34,17 @@ target=${1:-}
 case "$target" in
     s390x)
         loader=ld64.so.1
-        template=(template-s390x)
+        template=(template-risc template-s390x)
         resident=(select select-s390x regalloc live assign assigned-s390x osr osr-s390x)
         ;;
     aarch64|android)
         loader=ld-linux-aarch64.so.1
-        template=(template-arm64)
+        template=(template-risc template-arm64)
         resident=(select select-aarch64 regalloc live assign assigned-aarch64 osr osr-aarch64)
         ;;
     ppc64le)
         loader=ld64.so.2
-        template=(template-ppc64le)
+        template=(template-risc template-ppc64le)
         # ppc64le has T1 only, so the image carries no optimizing tier.
         resident=(select regalloc live assign)
         ;;

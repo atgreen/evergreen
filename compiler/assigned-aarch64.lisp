@@ -138,7 +138,7 @@
   (resize-assigned-frame-aarch64 c homes minimum)
   ;; Count the exit and name the exact tagged extent, even when
   ;; alignment hides a word, before resuming the pinned T1 body.
-  (egcl.abi::a64-count-deopt c)
+  (egcl.abi::risc-count-deopt c)
   (egcl.abi::a64-movz c 0 homes)
   (egcl.abi::a64-far-branch c (ecase phase
                           (:before egcl.abi::+exit-before+)
@@ -192,11 +192,11 @@
       (when writer
         (funcall move '(:reg 0) lhs)
         (if bounds
-            (egcl.abi::a64-fixnum-guard c (first bounds) (second bounds) fail)
+            (egcl.abi::risc-fixnum-guard c (first bounds) (second bounds) fail)
             (aarch64-test-fixnum c 0 fail)))
       (funcall move '(:reg 0) (if writer rhs lhs))
       (unless (eq check :checked)
-        (egcl.abi::a64-check-tag c egcl.abi::+instance-tag+ fail)
+        (egcl.abi::risc-check-tag c egcl.abi::+instance-tag+ fail)
         (egcl.abi::a64-layout c 0 egcl.abi::+instance-tag+)
         (egcl.abi::a64-cmp-w-imm c 9 layout)
         (egcl.abi::a64-branch c :ne fail)
@@ -216,7 +216,7 @@
             (egcl.abi::a64-ldr c 0 0 offset)
             (when bounds
               (assert (zerop (first bounds)))
-              (egcl.abi::a64-fixnum-guard c 0 (second bounds) fail)))))))
+              (egcl.abi::risc-fixnum-guard c 0 (second bounds) fail)))))))
 
 (defun encode-guarded-operation-aarch64 (machine op c load store inline-encoder exits helper field-checks)
   (let* ((plan (machine-function-assignment machine))
@@ -253,14 +253,14 @@
                 ;; A miss replays the original store, including its errors.
                 (when value
                   (move '(:reg 0) (assigned-location plan value at))
-                  (egcl.abi::a64-fixnum-guard c 0 (if wide 65535 255) fail)
+                  (egcl.abi::risc-fixnum-guard c 0 (if wide 65535 255) fail)
                   (egcl.abi::a64-mov c 6 0))
                 (move '(:reg 0) lhs)
-                (egcl.abi::a64-check-tag c egcl.abi::+heap-tag+ fail)
+                (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ fail)
                 (egcl.abi::a64-layout c 0 egcl.abi::+heap-tag+)
                 (egcl.abi::a64-cmp-w-imm c 9 layout)
                 (egcl.abi::a64-branch c :ne fail)
-                (egcl.abi::a64-check-array-index c (lambda () (move '(:reg 9) rhs)) fail)
+                (egcl.abi::risc-check-array-index c (lambda () (move '(:reg 9) rhs)) fail)
                 (if value
                     (progn
                       ;; Packed lanes contain no GC edges. A tagged index
@@ -271,8 +271,8 @@
                       (egcl.abi::a64-store-indexed c (if wide 1 0) 16 0 9)
                       (egcl.abi::a64-mov c 0 6))
                     (progn
-                      (egcl.abi::a64-array-payload c layout)
-                      (egcl.abi::a64-array-tag c layout)))
+                      (egcl.abi::risc-array-payload c layout)
+                      (egcl.abi::risc-array-tag c layout)))
                 (egcl.abi::a64-branch c :al commit)))
             (otherwise
               (let* ((imm (machine-op-immediate op))
@@ -349,7 +349,7 @@
       (funcall load 0 home)
       (if length
           (progn
-            (egcl.abi::a64-check-tag c egcl.abi::+heap-tag+ fail)
+            (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ fail)
             (egcl.abi::a64-layout c 0 egcl.abi::+heap-tag+)
             (egcl.abi::a64-cmp-w-imm c 9 egcl.abi::+simple-vector-layout+)
             (egcl.abi::a64-branch c :ne fail)
@@ -382,7 +382,7 @@
           (:character
            (egcl.abi::a64-load-constant c 0 (logior (ash (second args) 4) egcl.abi::+character-tag+)))
           ((:car :cdr :require-cons)
-           (egcl.abi::a64-check-tag c egcl.abi::+list-tag+
+           (egcl.abi::risc-check-tag c egcl.abi::+list-tag+
                                     (egcl.abi::unary-failure-label c 0 (third args) bad-list))
            (if (eq op :require-cons)
                (progn (egcl.abi::a64-compare-nil c 0) (egcl.abi::a64-branch c :eq bad-arity))
@@ -393,14 +393,14 @@
            (egcl.abi::a64-compare-nil c 0)
            (if (eq op :branch-nil) (egcl.abi::a64-branch c :eq (second args))
                (egcl.abi::a64-branch c :ne bad-arity)))
-          (:tag-test (egcl.abi::a64-tag-test c (fourth args) (lambda () (input 0 (second inputs)))))
-          (:fixnum-test (egcl.abi::a64-fixnum-test c (fourth args) (fifth args)
+          (:tag-test (egcl.abi::risc-tag-test c (fourth args) (lambda () (input 0 (second inputs)))))
+          (:fixnum-test (egcl.abi::risc-fixnum-test c (fourth args) (fifth args)
                                                    (lambda () (input 0 (second inputs)))))
           (:char-code
-           (egcl.abi::a64-char-code c (egcl.abi::unary-failure-label c 0 (third args) bad-list)))
+           (egcl.abi::risc-char-code c (egcl.abi::unary-failure-label c 0 (third args) bad-list)))
           (:code-char
-           (egcl.abi::a64-code-char c (egcl.abi::unary-failure-label c 0 (third args) bad-list)))
-          ((:single-bits :bits-single) (egcl.abi::a64-single-cast c op bad-list))
+           (egcl.abi::risc-code-char c (egcl.abi::unary-failure-label c 0 (third args) bad-list)))
+          ((:single-bits :bits-single) (egcl.abi::risc-single-cast c op bad-list))
           (:try-ash
            (input 9 (second inputs))
            (egcl.abi::a64-try-ash c (assigned-leaf-interval-proof leaf)))
@@ -418,7 +418,7 @@
                  (egcl.abi::a64-and-imm c 0 0 :not-1))))
           ((:complex-real :complex-imag :double-low :double-high)
            (let ((double (member op '(:double-low :double-high))))
-             (egcl.abi::a64-check-tag c egcl.abi::+heap-tag+ bad-list)
+             (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ bad-list)
              (egcl.abi::a64-layout c 0 egcl.abi::+heap-tag+)
              (egcl.abi::a64-cmp-w-imm c 9 (if double egcl.abi::+double-layout+
                                                egcl.abi::+complex-layout+))
@@ -476,7 +476,7 @@
              (encode-assigned-move-aarch64 c homes load store (cdr (assoc key roles))
                                            (list :reg reg)))
            (layout (kind)
-             (egcl.abi::a64-check-tag c egcl.abi::+heap-tag+ scalar)
+             (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ scalar)
              (egcl.abi::a64-layout c 0 egcl.abi::+heap-tag+)
              (egcl.abi::a64-cmp-w-imm c 9 kind)
              (egcl.abi::a64-branch c :ne scalar)))
@@ -542,7 +542,7 @@
   (egcl.abi::a64-ldrb c 16 egcl.abi::+a64-exec+ egcl.abi::+exec-poll-requested+)
   (egcl.abi::a64-cbnz c 16 miss)
   (funcall load 0 vec)
-  (egcl.abi::a64-check-tag c egcl.abi::+heap-tag+ miss)
+  (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ miss)
   (egcl.abi::a64-layout c 0 egcl.abi::+heap-tag+)
   (egcl.abi::a64-cmp-w-imm c 9 egcl.abi::+octet-vector-layout+)
   (egcl.abi::a64-branch c :ne miss))
@@ -601,7 +601,7 @@
       (egcl.abi::a64-cmp c 9 6)
       (egcl.abi::a64 c #x9a869120) ; CSEL X0,X9,X6,LS
       (egcl.abi::a64-lsl c 0 0 1)
-      (egcl.abi::a64-count c 1)
+      (egcl.abi::risc-count c 1)
       (egcl.abi::a64-epilogue c egcl.abi::+status-normal+)
       (egcl.abi::mark-label c miss))))
 
@@ -709,7 +709,7 @@
       (egcl.abi::a64-cbnz c 8 step)
       (egcl.abi::mark-label c done)
       (egcl.abi::a64-add c 0 7 7)
-      (egcl.abi::a64-count c 1)
+      (egcl.abi::risc-count c 1)
       (egcl.abi::a64-epilogue c egcl.abi::+status-normal+)
       (egcl.abi::mark-label c miss))))
 
@@ -971,7 +971,7 @@
                           (egcl.abi::a64-branch c :al failure)
                           (egcl.abi::mark-label c ok)
                           (egcl.abi::a64-add-imm c egcl.abi::+a64-sp+ egcl.abi::+a64-sp+ 16))
-                        (egcl.abi::a64-pending c transfer))
+                        (egcl.abi::risc-pending c transfer))
                     (loop for (slot reg) in saves
                           do (encode-assigned-move-aarch64 c homes load store reg slot))
                     (egcl.abi::a64-branch c :al done))

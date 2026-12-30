@@ -3,7 +3,7 @@
 
 ;;; Link only local BRCL relocations for a freestanding execution probe.
 (load (second sb-ext:*posix-argv*))
-(dolist (file '("core" "template" "template-s390x" "bootstrap/world" "bootstrap/literals"
+(dolist (file '("core" "template" "template-risc" "template-s390x" "bootstrap/world" "bootstrap/literals"
                 "bootstrap/reader" "bootstrap/expand" "bootstrap/environment" "bootstrap/places"
                 "bootstrap/cltl2" "front" "regalloc" "facts" "cfg" "pruned"
                 "loops" "ranges" "select" "live" "assign" "assigned-s390x"))

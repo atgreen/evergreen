@@ -16,9 +16,9 @@ sbcl --noinform --no-sysinit --no-userinit --script abi/generate.lisp "$out"
 # backend just as build-cold.sh does for the bundled compiler.
 templates=(compiler/{core,template}.lisp)
 case $(uname -m) in
-    aarch64|arm64) templates+=(compiler/template-arm64.lisp) ;;
-    s390x) templates+=(compiler/template-s390x.lisp) ;;
-    ppc64le) templates+=(compiler/template-ppc64le.lisp) ;;
+    aarch64|arm64) templates+=(compiler/template-risc.lisp compiler/template-arm64.lisp) ;;
+    s390x) templates+=(compiler/template-risc.lisp compiler/template-s390x.lisp) ;;
+    ppc64le) templates+=(compiler/template-risc.lisp compiler/template-ppc64le.lisp) ;;
 esac
 cat "$out/abi.lisp" "${templates[@]}" tests/selfhost/helper-roots.lisp >"$out/roots.lisp"
 "$bin" --build-cold "$out/roots.lisp" "$out/roots"
