@@ -225,149 +225,45 @@ slots. Assign each ID before following any edge, including backedges."
         (and home (not (member home '("COMMON-LISP" "KEYWORD" "EGCL-PRIM" "EGCL" "EGCL-EXT" "EGCL-THREAD" "EGCL-FIBER" "EGCL-CLTL2" "EGCL-MOP")
                                :test #'equal))))))
 
+(defvar *library-route-index* nil)
+
+(defun library-routes (op)
+  ;; Each route is (SOURCE ENTRY . KEY), in table order. Index the rows
+  ;; on first use, like LIBRARY-FUNCTION-ENTRY. The list accessors and
+  ;; sequence scans are defined after world.lisp.
+  (unless (and *library-route-index* (eq (car *library-route-index*) *library-routes*))
+    (let ((table (make-hash-table :test #'equal))
+          (lists (list* :standard :sequence
+                        (append (mapcar #'symbol-name (append *ordinal-accessors* *composed-accessors*))
+                                (mapcar #'car *sequence-scans*)))))
+      (dolist (row (append *library-routes* (list lists)))
+        (dolist (entry (cddr row))
+          (let ((name (library-entry-name entry)))
+            (setf (gethash name table)
+                  (append (gethash name table) (list (list* (first row) entry (second row))))))))
+      (setf *library-route-index* (cons *library-routes* table))))
+  (gethash op (cdr *library-route-index*)))
+
 (defun library-binding (s name)
   ;; Static calls and first-class symbol designators must share a slot.
-  (let ((w (session-world s)))
-    (when (and (symbolp name) (world-condition-package w)
-               (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
-               (equal (symbol-name name) "EXIT"))
-      (return-from library-binding (condition-symbol s "%EXIT-WITH-CODE")))
-    (when (and (symbolp name) (world-condition-package w)
-               (eq (symbol-package name) (gethash "EGCL" (world-packages w)))
-               (member (symbol-name name) '("%EXIT" "%SAVE-IMAGE") :test #'equal))
-      (return-from library-binding (condition-symbol s (symbol-name name))))
-    (when (and (symbolp name) (world-package-library w)
-               (eq (symbol-package name) (gethash "EGCL-FIBER" (world-packages w)))
-               (member (symbol-name name) '("LIST-ALL-FIBERS" "PRINT-FIBER-BACKTRACE"
-                                             "FIBER-PIN" "FIBER-UNPIN" "FIBER-CAN-YIELD-P"
-                                             "CANCEL-FIBER" "FIBER-CANCELLATION-REQUESTED-P" "CHECK-FIBER-CANCELLATION" "FIBER-SLEEP" "FIBER-PARK"
-                                             "FIBER-ERROR-FIBER" "FIBER-ERROR-CAUSE"
-                                             "MAKE-FIBER" "FIBER-P" "CURRENT-FIBER" "FIBER-NAME"
-                                             "FIBER-STATE" "FIBER-ALIVE-P" "FIBER-CARRIER-THREAD" "FIBER-YIELD"
-                                             "FIBER-JOIN" "FIBER-RESULT" "FIBER-ERROR-P" "SCHEDULER-GROUP-P"
-                                             "SCHEDULER-GROUP-CARRIERS" "START-FIBERS" "SUBMIT-FIBER" "FINISH-FIBERS"
-                                             "RUN-FIBERS" "FIBER-GROUP-DONE-P") :test #'equal))
-      (return-from library-binding
-        (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w))))
-    (when (and (symbolp name) (world-package-library w)
-               (eq (symbol-package name) (gethash "EGCL-THREAD" (world-packages w)))
-               (member (symbol-name name) '("MAKE-THREAD" "JOIN-THREAD" "CURRENT-THREAD" "THREAD-NAME" "THREAD-ALIVE-P" "ALL-THREADS" "THREAD-YIELD" "INTERRUPT-THREAD" "PRINT-THREAD-BACKTRACE"
-                                             "MAKE-MUTEX" "MUTEX-P" "GRAB-MUTEX" "RELEASE-MUTEX" "MAKE-CONDITION-VARIABLE" "CONDITION-VARIABLE-P" "CONDITION-WAIT" "CONDITION-NOTIFY" "CONDITION-BROADCAST" "THREAD-P") :test #'equal))
-      (return-from library-binding
-        (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w))))
-    (when (and (symbolp name) (world-package-library w)
-               (eq (symbol-package name) (gethash "EGCL-FFI" (world-packages w)))
-               (member (symbol-name name) '("EMBED-FOREIGN-LIBRARY" "EMBEDDED-FOREIGN-LIBRARIES" "EMBEDDED-FOREIGN-LIBRARY-P" "LOAD-EMBEDDED-LIBRARY") :test #'equal))
-      (return-from library-binding
-        (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w))))
-    (when (and (symbolp name) (world-package-library w)
-               (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
-               (member (symbol-name name) '("MAP-READTABLE-MACRO-CHARACTERS" "READTABLE-BASE-CHAR-PREFERENCE")
-                       :test #'equal))
-      (return-from library-binding
-        (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w))))
-    (when (and (symbolp name) (world-hash-package w)
-               (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
-               (equal (symbol-name name) "HASH-TABLE-WEAKNESS"))
-      (return-from library-binding (intern "%HASH-TABLE-WEAKNESS" (world-hash-package w))))
-    (when (and (symbolp name) (world-package-library w)
-               (eq (symbol-package name) (gethash "EGCL" (world-packages w)))
-               (equal (symbol-name name) "%STORE-DOCUMENTATION"))
-      (return-from library-binding (intern "%STORE-DOCUMENTATION" (world-package-library w))))
-    ;; EGCL::FILE-STREAM-PATHNAME is the input library's, for PATHNAME.
-    (when (and (symbolp name) (world-input-package w)
-               (eq (symbol-package name) (gethash "EGCL" (world-packages w)))
-               (equal (symbol-name name) "FILE-STREAM-PATHNAME"))
-      (return-from library-binding (intern "%FILE-STREAM-PATHNAME" (world-input-package w))))
-    ;; The MOP's functions are %-named in the MOP library.
-    (when (and (symbolp name) (world-mop-package w)
-               (eq (symbol-package name) (gethash "EGCL-MOP" (world-packages w)))
-               (member (symbol-name name) *mop-library-functions* :test #'equal))
-      (return-from library-binding
-        (intern (concatenate 'string "%" (symbol-name name)) (world-mop-package w))))
-    (when (and (symbolp name) (world-mop-package w)
-               (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
-               (member (symbol-name name) (quote ("FUNCALLABLE-INSTANCE-FUNCTION" "SET-FUNCALLABLE-INSTANCE-FUNCTION")) :test (function equal)))
-      (return-from library-binding
-        (intern (concatenate (quote string) "%" (symbol-name name)) (world-mop-package w))))
-    (when (and (symbolp name) (world-package-library w)
-               (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
-               (member (symbol-name name) '("SAVE-LISP-AND-DIE" "RAW-COMMAND-LINE-ARGUMENTS" "RUN-PROGRAM" "EMBED-FILE" "EMBEDDED-FILE-P" "EMBEDDED-FILES" "EVENTS-START" "EVENTS-STOP" "EVENTS-COUNT" "EVENTS-RESET" "EVENTS-REPORT" "EVENTS-JSON" "EVENTS-SUMMARY" "DUMP-THREADS" "RETAINING-PATH" "DIAGNOSTIC-REPORT" "FLIGHT-JSON" "WATCHDOG-KICK" "MEMORY-SNAPSHOT" "MEMORY-DIFF" "ADD-PACKAGE-LOCAL-NICKNAME" "REMOVE-PACKAGE-LOCAL-NICKNAME" "PACKAGE-LOCAL-NICKNAMES" "PACKAGE-LOCALLY-NICKNAMED-BY-LIST" "FLOAT-TRAPS" "SET-FLOAT-TRAPS" "FUNCTION-TIER" "FUNCTION-INVOKE-COUNT" "EXPLAIN-OPTIMIZATION" "GENERIC-METHOD-PROFILE" "GENERIC-RECEIVER-PROFILE" "GENERIC-RECEIVER-PROFILE-COUNT" "GENERIC-RECEIVER-PROFILE-DISTINCT-COUNT" "GETENV" "SETENV" "UNSETENV" "GETCWD" "CHDIR" "DELETE-DIRECTORY" "%BUILD-FINGERPRINT") :test #'equal))
-      (return-from library-binding
-        (intern (concatenate 'string "%" (symbol-name name))
-                (if (member (symbol-name name) '("GENERIC-METHOD-PROFILE" "GENERIC-RECEIVER-PROFILE" "GENERIC-RECEIVER-PROFILE-COUNT" "GENERIC-RECEIVER-PROFILE-DISTINCT-COUNT") :test #'equal)
-                    (world-mop-package w) (world-package-library w))))))
-  (when (standard-function-name-p s name)
-    (when (and (eq name (standard-name s "COMPILE-FILE")) (world-package-library (session-world s)))
-      (return-from library-binding (intern "%COMPILE-SOURCE" (world-package-library (session-world s)))))
-    (when (and (eq name (standard-name s "LOAD")) (world-package-library (session-world s)))
-      (return-from library-binding (intern "%LOAD-SOURCE" (world-package-library (session-world s)))))
-    ;; The resident compiler implements COMPILE itself.
-    (let ((xc (and (eq name (standard-name s "COMPILE")) (world-resident (session-world s))
-                   (registered-package (session-world s) "EGCL.XC"))))
-      (when xc
-        (return-from library-binding (intern "COMPILE-FUNCTION" xc))))
-    (let ((w (session-world s)) (op (symbol-name name)))
-      (multiple-value-bind (entry key) (library-function-entry op)
-        (let ((pkg (cond (key (library-function-package w key))
-                      ((member op '("READ-FROM-STRING" "READ-PRESERVING-WHITESPACE") :test #'equal) (world-reader-package w))
-                      ((equal op "ARRAY-DISPLACEMENT") (world-vector-package w))
-                      ((member op '("MAKE-CONCATENATED-STREAM" "CONCATENATED-STREAM-STREAMS"
-                                    "MAKE-BROADCAST-STREAM" "BROADCAST-STREAM-STREAMS"
-                                    "OPEN-STREAM-P" "FINISH-OUTPUT"
-                                    "FORCE-OUTPUT"
-                                    "MAKE-TWO-WAY-STREAM" "TWO-WAY-STREAM-INPUT-STREAM"
-                                    "TWO-WAY-STREAM-OUTPUT-STREAM" "MAKE-SYNONYM-STREAM" "SYNONYM-STREAM-SYMBOL"
-                                    "INPUT-STREAM-P" "OUTPUT-STREAM-P"
-                                    "STREAMP" "COPY-READTABLE" "READTABLEP" "READTABLE-CASE"
-                                    "LISP-IMPLEMENTATION-VERSION" "PROVIDE" "TYPE-OF" "PATHNAMEP" "PATHNAME"
-                                    "USER-HOMEDIR-PATHNAME" "TRANSLATE-LOGICAL-PATHNAME" "ENSURE-DIRECTORIES-EXIST" "DELETE-FILE" "RENAME-FILE" "TRUENAME" "PROBE-FILE" "DIRECTORY" "FILE-WRITE-DATE"
-                                    "COMPILE-FILE-PATHNAME" "MAKE-PATHNAME" "PATHNAME-HOST" "PATHNAME-DEVICE" "PATHNAME-DIRECTORY" "PATHNAME-NAME" "PATHNAME-TYPE" "PATHNAME-VERSION" "WILD-PATHNAME-P" "PATHNAME-MATCH-P" "TRANSLATE-PATHNAME"
-                                    "PARSE-NAMESTRING" "NAMESTRING" "DIRECTORY-NAMESTRING" "FILE-NAMESTRING"
-                                    "MAKE-PACKAGE" "UNEXPORT" "RENAME-PACKAGE" "DELETE-PACKAGE" "PACKAGE-USE-LIST" "PACKAGE-USED-BY-LIST" "USE-PACKAGE" "UNUSE-PACKAGE"
-                                    "LIST-ALL-PACKAGES" "FIND-PACKAGE" "PACKAGEP" "PACKAGE-NAME" "PACKAGE-NICKNAMES"
-                                    "FIND-SYMBOL" "SYMBOL-PACKAGE" "INTERN" "MAKE-SYMBOL" "GENSYM"
-                                    "SYMBOL-NAME" "KEYWORDP"
-                                    "COPY-SYMBOL" "EXPORT" "IMPORT" "UNINTERN"
-                                    "SHADOW" "SHADOWING-IMPORT" "PACKAGE-SHADOWING-SYMBOLS"
-                                    "GET" "GETF" "REMPROP" "SYMBOL-PLIST"
-                                    "SET" "SYMBOL-VALUE" "FDEFINITION" "FBOUNDP" "FMAKUNBOUND" "SYMBOL-FUNCTION" "BOUNDP" "MAKUNBOUND") :test #'equal)
-                       (world-package-library w))
-                      ((member op '("INTEGERP" "ABS" "GCD" "INTEGER-LENGTH" "MINUSP" "*" "/" "NUMERATOR" "DENOMINATOR" "BYTE" "LOGAND" "LOGIOR" "LOGXOR" "LOGANDC2" "ASH" "EXPT" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
-                      ((member op '("PRINT-OBJECT" "SLOT-UNBOUND" "NO-APPLICABLE-METHOD" "UPDATE-INSTANCE-FOR-REDEFINED-CLASS" "MAKE-INSTANCES-OBSOLETE" "COMPUTE-APPLICABLE-METHODS" "DESCRIBE-OBJECT" "SHARED-INITIALIZE" "UPDATE-INSTANCE-FOR-DIFFERENT-CLASS" "SLOT-MISSING" "NO-NEXT-METHOD" "FUNCTION-KEYWORDS" "MAKE-LOAD-FORM" "DOCUMENTATION" "FIND-METHOD" "REMOVE-METHOD" "ADD-METHOD" "ALLOCATE-INSTANCE" "METHOD-QUALIFIERS" "SUBTYPEP" "MAKE-INSTANCE" "INITIALIZE-INSTANCE" "CHANGE-CLASS" "REINITIALIZE-INSTANCE" "TYPEP"
-                                    "SLOT-EXISTS-P" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND" "FIND-CLASS" "CLASS-NAME" "CLASS-OF") :test #'equal)
-                       (world-mop-package w))
-                      ((member op '("MAKE-STRING-INPUT-STREAM" "OPEN" "CLOSE" "READ-SEQUENCE" "PEEK-CHAR" "WRITE-BYTE" "READ-BYTE" "READ-CHAR"
-                                    "READ-LINE" "FILE-POSITION") :test #'equal)
-                       (world-input-package w))
-                      ((member op '("MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING"
-                                    "WRITE-STRING" "WRITE-LINE" "WRITE-SEQUENCE" "FRESH-LINE" "TERPRI" "PRINC" "WRITE-CHAR" "STRING" "FORMAT") :test #'equal)
-                       (world-stream-package w))
-                      ((member op '("PRINT-NOT-READABLE-OBJECT" "STREAM-ERROR-STREAM" "CELL-ERROR-NAME" "PACKAGE-ERROR-PACKAGE" "FILE-ERROR-PATHNAME"
-                                    "RESTART-NAME" "FIND-RESTART" "COMPUTE-RESTARTS" "INVOKE-RESTART"
-                                    "INVOKE-RESTART-INTERACTIVELY" "STORE-VALUE" "USE-VALUE"
-                                    "CONTINUE" "ABORT" "MUFFLE-WARNING"
-                                    "MAKE-CONDITION" "WARN" "SIGNAL" "ERROR" "TYPE-ERROR-DATUM"
-                                    "ARITHMETIC-ERROR-OPERATION" "ARITHMETIC-ERROR-OPERANDS"
-                                    "TYPE-ERROR-EXPECTED-TYPE" "SIMPLE-CONDITION-FORMAT-CONTROL"
-                                    "SIMPLE-CONDITION-FORMAT-ARGUMENTS") :test #'equal)
-                       (world-condition-package w))
-                      ((or (member name *ordinal-accessors*) (member name *composed-accessors*)
-                           (member name '(rest nth nthcdr))
-                           (assoc op *sequence-scans* :test #'equal)
-                           (member op '("ENDP" "ACONS" "CONSTANTLY" "COPY-TREE" "MAKE-LIST" "PAIRLIS" "BUTLAST" "MEMBER-IF"
-                                        "REDUCE" "SUBSTITUTE" "SUBSTITUTE-IF" "SUBSTITUTE-IF-NOT" "STRING=" "CHAR=" "ELT" "REVERSE" "MAPC" "LIST*" "APPLY" "EVERY" "SUBSEQ" "MAPHASH" "MAP-INTO" "COPY-SEQ" "SOME" "NRECONC" "REPLACE" "ASSOC" "NREVERSE" "MAP" "COERCE" "CONCATENATE" "MEMBER" "ADJOIN"
-                                        "MAPCAR" "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT"
-                                        "SET-DIFFERENCE" "INTERSECTION" "SET-EXCLUSIVE-OR" "MAKE-SEQUENCE"
-                                        "LIST-LENGTH" "DELETE-DUPLICATES" "REMOVE-DUPLICATES"
-                                        "SORT" "STABLE-SORT" "EQUALP" "STRING-EQUAL" "STRING-UPCASE" "CHAR-UPCASE" "STRING-TRIM" "STRING-LEFT-TRIM" "STRING-RIGHT-TRIM"
-                                        "STRING-DOWNCASE" "CHAR-DOWNCASE" "STRING<" "COPY-LIST" "NCONC" "LDIFF" "LAST" "APPEND" "SEARCH") :test #'equal))
-                       (world-sequence-package w))
-                      ((member op '("MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH"
-                                    "HASH-TABLE-COUNT" "HASH-TABLE-SIZE" "HASH-TABLE-TEST"
-                                    "HASH-TABLE-P" "EQL" "EQUAL") :test #'equal)
-                       (world-hash-package w)))))
-          (when pkg (intern (library-private-name op entry) pkg)))))))
+  (when (symbolp name)
+    (let* ((w (session-world s)) (op (symbol-name name)) (routes (library-routes op)))
+      (dolist (route routes)
+        (let ((target (library-function-package w (cddr route))))
+          (when (and target (stringp (car route))
+                     (eq (symbol-package name) (gethash (car route) (world-packages w))))
+            (return-from library-binding (intern (library-private-name op (cadr route)) target)))))
+      (when (standard-function-name-p s name)
+        ;; The resident compiler implements COMPILE itself.
+        (let ((xc (and (equal op "COMPILE") (world-resident w) (registered-package w "EGCL.XC"))))
+          (when xc
+            (return-from library-binding (intern "COMPILE-FUNCTION" xc))))
+        (multiple-value-bind (entry key) (library-function-entry op)
+          (unless key
+            (let ((route (assoc :standard routes)))
+              (when route (setf entry (cadr route) key (cddr route)))))
+          (let ((pkg (and key (library-function-package w key))))
+            (when pkg (intern (library-private-name op entry) pkg))))))))
 
 (defun guard-error-name (s op)
   (condition-symbol s (ecase op
