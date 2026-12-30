@@ -757,7 +757,17 @@ fn check_thread_entry(files: &HashMap<String, Vec<u8>>) {
 
 fn check_entry_clear(files: &HashMap<String, Vec<u8>>) {
     let mut w = Window::reserve(1).unwrap();
-    for n in [7, 8, 9, 382, 383, 384, 385, 1021] {
+    // Two aligned pairs pay for XORPS. An odd start needs a scalar store first.
+    for n in [3, 4, 5] {
+        let id = w
+            .install(verify(&files[&format!("EVEN-CLEAR-{n}")]).unwrap())
+            .unwrap();
+        let code = w.text(id).unwrap();
+        assert_eq!(code.windows(3).any(|b| b == [0x0f, 0x57, 0xc0]), n >= 4);
+        let result = unsafe { w.invoke_values(id, &[42, 84], Some(&mut [])) }.unwrap();
+        assert_eq!(result, [42, 84, 0, 0]);
+    }
+    for n in [4, 5, 6, 7, 8, 9, 382, 383, 384, 385, 1021] {
         let id = w
             .install(verify(&files[&format!("CLEAR-{n}")]).unwrap())
             .unwrap();
@@ -765,7 +775,7 @@ fn check_entry_clear(files: &HashMap<String, Vec<u8>>) {
         assert_eq!(code.windows(3).any(|b| b == [0xf3, 0x48, 0xab]), n >= 384);
         assert_eq!(
             code.windows(3).any(|b| b == [0x0f, 0x57, 0xc0]),
-            (8..384).contains(&n)
+            (5..384).contains(&n)
         );
         for args in [&[42, 84][..], &[42][..]] {
             // The poll walks all tagged homes including the unused ones.
