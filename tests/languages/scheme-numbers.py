@@ -1,0 +1,51 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+"""Check exact arithmetic, inexact propagation and two-valued division."""
+from pathlib import Path
+import subprocess
+
+binary = Path(__file__).resolve().parents[2] / "target/release/egscm"
+program = """
+(import (scheme base) (scheme write))
+(define (show x) (write x) (newline))
+(define (pair f n d) (call-with-values (lambda () (f n d)) list))
+(show (list (pair floor/ -5 2) (pair truncate/ -5 2)
+            (pair floor/ 5 -2) (pair truncate/ 5 -2)
+            (pair truncate/ -5.0 -2)))
+(show (list (quotient -13 4) (remainder -13 4) (modulo -13 4)
+            (floor-quotient 13 -4) (floor-remainder 13 -4)
+            (truncate-quotient 13 -4) (truncate-remainder 13 -4)))
+(show (list (gcd) (lcm) (gcd 32 -36) (lcm 32.0 -36) (lcm 0 0)
+            (gcd 18446744073709551616 4611686018427387904)))
+(show (list (numerator 5.5) (denominator 5.5)
+            (numerator -6/4) (denominator -6/4)))
+(show (list (floor -4.3) (ceiling -4.3) (truncate -4.3) (round -4.3)
+            (floor -7/2) (ceiling -7/2) (truncate -7/2) (round -7/2)
+            (round 5/2) (round 7/2)))
+(show (list (max 5 3.9 4) (min 3 3.1) (= 1 1.0 1) (= 1 1 2)
+            (exact-integer? 3) (exact-integer? 3.0)
+            (odd? -3.0) (even? 6.0) (rational? 3.5)))
+(show (list (rationalize (exact .3) 1/10) (rationalize -3/10 1/10)
+            (rationalize 1/7 1/3) (rationalize 12/19 0)
+            (rationalize 314159/100000 1/1000)
+            (inexact? (rationalize .3 1/10))))
+"""
+expected = """((-3 1) (-2 -1) (-3 -1) (-2 1) (2.0 -1.0))
+(-3 -1 3 -4 -3 -3 1)
+(0 1 4 288.0 0 4611686018427387904)
+(11.0 2.0 -3 2)
+(-5.0 -4.0 -4.0 -4.0 -4 -3 -3 -4 2 4)
+(5.0 3.0 #t #f #t #f #t #t #t)
+(1/3 -1/3 0 12/19 201/64 #t)
+"""
+for n in (-12345678901234567890123456789, -11, 0, 11, 12345678901234567890123456789):
+    for d in (-17, -2, 2, 17):
+        floor_q, floor_r = divmod(n, d)
+        trunc_q = abs(n) // abs(d) * (-1 if n * d < 0 else 1)
+        program += f"(show (list (pair floor/ {n} {d}) (pair truncate/ {n} {d})))\n"
+        expected += f"(({floor_q} {floor_r}) ({trunc_q} {n - d * trunc_q}))\n"
+
+for tier in ("t1", "t2", "auto"):
+    p = subprocess.run([binary, "--tier", tier, "-"], text=True, input=program,
+                       capture_output=True, timeout=45)
+    assert (p.returncode, p.stdout, p.stderr) == (0, expected, ""), p
+    print(f"{tier}: exact and inexact integer operations and rationalize passed")

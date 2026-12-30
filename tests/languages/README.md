@@ -139,6 +139,16 @@ checks in 18 groups at this revision. EGSCM runs the selected sections only.
 Keep the full suite as the destination. It assumes the full numeric
 tower, Unicode and all standard libraries.
 
+## Scheme numbers
+
+[Arithmetic tests](scheme-numbers.py) compare both results of `floor/`
+and `truncate/` with Python integer arithmetic across signs and large
+integers. Dividing −5 by 2 gives −3 with remainder 1 for `floor/` and
+−2 with remainder −1 for `truncate/`. The same tests check inexact
+results, rounding ties to even, numerators, denominators, `gcd`, `lcm`
+and `rationalize`. The latter finds the simplest fraction within the
+requested tolerance using continued fractions.
+
 ## Scheme imports and evaluation
 
 A file starting with `import` or `define-library` gets only the requested bindings.
