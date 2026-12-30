@@ -7,7 +7,8 @@ import tempfile
 
 binary = Path(__file__).resolve().parents[2] / "target/release/egscm"
 script = """
-(import (scheme base) (scheme write) (scheme process-context) (scheme time) (scheme file))
+(import (scheme base) (scheme write) (scheme process-context) (scheme time) (scheme file)
+        (only (evergreen diagnostics) collect-garbage))
 (write (command-line))
 (newline)
 (write (list (get-environment-variable "NO_SUCH_KEY")

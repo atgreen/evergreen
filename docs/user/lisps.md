@@ -69,6 +69,8 @@ describes the 1,325 Chibi checks, the test adapter and its limits.
 | Tail calls | [Alternating arities](../../tests/languages/scheme-tail.py) | Ten million calls fit a small stack. |
 | Continuations | [Re-entry](../../tests/languages/continuations.py) | Resume more than once across garbage collection, with `dynamic-wind` cleanup. |
 | Libraries | [Imports](../../examples/scheme/library.scm) | Local `.sld` files resolve relative to the program. |
+| Standard names | [Export checks](../../tests/languages/scheme-exports.py) | All 16 library lists match R7RS Appendix A, including the R5RS compatibility library. |
+| Loading source | [Load tests](../../tests/languages/scheme-load.py) | `(load "defs.scm")` runs in the interaction environment by default. A continuation can resume after the file closes. |
 | Conditional code and includes | [File tests](../../tests/languages/scheme-includes.py) | `cond-expand` selects code before compilation. Includes resolve relative to the file containing the directive. |
 | Ports | [I/O tests](../../tests/languages/scheme-ports.py) | Text and binary streams, bytevectors and files. |
 

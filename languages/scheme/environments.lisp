@@ -102,6 +102,11 @@
                (when (member name *r5rs-shared*) (push entry (gethash r5rs catalog))))))
       (let ((globals (initial-globals)))
         (retain-library-bindings globals *standard-definitions*)
+        ;; Keep the REPL shortcut out of (scheme base).
+        (let ((gc (identifier "collect-garbage")))
+          (setf (gethash (list (identifier "evergreen") (identifier "diagnostics")) catalog)
+                (acons gc (gethash gc globals) (diagnostics-library)))
+          (remhash gc globals))
         (add "r5rs" (identifier "inexact->exact") (gethash (identifier "exact") globals))
         (add "r5rs" (identifier "exact->inexact") (gethash (identifier "inexact") globals))
         (maphash (lambda (name cell) (add (procedure-library name) name cell)) globals))
@@ -109,8 +114,6 @@
         (add (syntax-library word) (identifier word) (identifier word)))
       (maphash (lambda (name transformer) (add "base" name transformer))
                (car *standard-syntax*)))
-    (setf (gethash (list (identifier "evergreen") (identifier "diagnostics")) catalog)
-          (diagnostics-library))
     catalog))
 
 (defun resolve-import (spec catalog)

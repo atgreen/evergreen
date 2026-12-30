@@ -175,6 +175,15 @@ arguments to `sqrt` and NaN propagation. EGCL retains its own
 
 ## Scheme imports and evaluation
 
+[Export tests](scheme-exports.py) import all 557 entries across 16
+libraries in [R7RS Appendix A](https://standards.scheme.org/corrected-r7rs/r7rs-Z-H-10.html).
+The [expected names](r7rs-exports.txt) include shared names once per
+library. The tests compare each library's public names in both directions.
+They check availability and scope. The behavior of individual operations
+is covered separately. For Evergreen extensions such as `collect-garbage`
+and `library-export-names`, import `(evergreen diagnostics)`. The REPL
+also provides `collect-garbage` at startup.
+
 A file starting with `import` or `define-library` gets only the requested bindings.
 The REPL and scripts with no import declaration start with the interactive
 prelude. Use `only`, `except`, `prefix` or `rename` to adapt an import.

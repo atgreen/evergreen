@@ -196,6 +196,8 @@
 
 (defun diagnostics-library ()
   (list (list (identifier "procedure-tier") #'egcl-ext:function-tier)
+        (list (identifier "library-export-names")
+              (lambda (name) (mapcar #'car (library-exports name *libraries*))))
         (list (identifier "stack-depth") #'stack-depth)
         (list (identifier "continuation-depth") (lambda () (length *continuation*)))
         (list (identifier "stack-mapping-kib") #'stack-mapping-kib)
