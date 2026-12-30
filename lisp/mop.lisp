@@ -58,10 +58,14 @@
 
 ;;; A structure's type and slot values, (NAME VALUE ...), for EQUALP; NIL
 ;;; for anything else.
-(defun %structure-parts (object)
+(defun %structure-parts (object &optional limit)
   (let ((row (%structure-row object)))
     (when row
-      (cons (car row) (mapcar (lambda (slot) (funcall (second slot) object)) (fifth row))))))
+      (cons (car row)
+            (loop for slot in (fifth row)
+                  while (or (null limit) (plusp limit))
+                  collect (funcall (second slot) object)
+                  do (when limit (decf limit)))))))
 
 ;;; (SETF CLASS-NAME): the class's own name. FIND-CLASS is unchanged
 ;;; (CLHS CLASS-NAME, AMOP REINITIALIZE-INSTANCE :NAME).
