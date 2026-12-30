@@ -91,7 +91,7 @@
              (error "invalid library rename")))
          (loop for (name . binding) in original
                collect (cons (or (second (assoc name args)) name) binding))))
-      (t (or (gethash spec catalog) (error "unsupported library ~A" spec))))))
+      (t (library-exports spec catalog)))))
 
 (defun empty-environment ()
   (let ((syntax (scope nil)))

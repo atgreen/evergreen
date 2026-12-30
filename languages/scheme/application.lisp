@@ -217,13 +217,17 @@
         (list (identifier "live-bytes")
               (lambda () (getf (egcl-ext:memory-snapshot) :live-at-last-major-bytes)))))
 
-(defun top-level (node)
+(defun source-operator (node)
   (let ((value (syntax-value node)))
-    (if (and (consp value) (eq (syntax-value (car value)) (identifier "import")))
-        (progn
-          (import-sets *interaction* (mapcar #'datum (cdr (proper-items node))) *libraries*)
-          +unspecified+)
-        (execute-form (expand-program-form node)))))
+    (when (consp value) (syntax-value (car value)))))
+
+(defun top-level (node)
+  (let ((op (source-operator node)))
+    (cond ((eq op (identifier "import"))
+           (import-sets *interaction* (mapcar #'datum (cdr (proper-items node))) *libraries*)
+           +unspecified+)
+          ((eq op (identifier "define-library")) (define-library node))
+          (t (execute-form (expand-program-form node))))))
 
 (defun banner ()
   (format t "Evergreen Scheme ~A (~A, ~A)~%"
@@ -258,8 +262,8 @@
                 ;; A program with explicit imports starts from an empty
                 ;; environment. The REPL and scripts without imports keep
                 ;; the interactive prelude.
-                (when (and (consp (syntax-value node))
-                           (eq (syntax-value (car (syntax-value node))) (identifier "import")))
+                (when (member (source-operator node)
+                              (list (identifier "import") (identifier "define-library")))
                   (setf *interaction* (empty-environment)
                         *globals* (scheme-env-globals *interaction*)
                         *syntax-environment* (scheme-env-syntax *interaction*))))
@@ -288,7 +292,8 @@
          (*syntax-environment* (scope *standard-syntax*))
          (file nil) (noinform nil) (*globals* (initial-globals))
          (*interaction* (scheme-env *globals* *syntax-environment*))
-         (*libraries* (standard-libraries)))
+         (*libraries* (standard-libraries))
+         (*library-root* ""))
     (loop while args for arg = (pop args) do
       (cond ((equal arg "--noinform") (setf noinform t))
             ((equal arg "--no-color"))
@@ -297,6 +302,9 @@
             ((equal arg "--") (setf file (pop args)) (return))
             (t (setf file arg) (return))))
     (setf *command-line* (cons (or file (car raw)) args))
+    (when file
+      (let ((slash (position #\/ file :from-end t)))
+        (when slash (setf *library-root* (subseq file 0 (1+ slash))))))
     (if file
         (handler-case
             (with-open-file (stream file) (run-source stream file nil))

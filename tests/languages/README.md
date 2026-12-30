@@ -111,7 +111,7 @@ tower, Unicode and all standard libraries.
 
 ## Scheme imports and evaluation
 
-A file starting with `import` gets only the requested bindings.
+A file starting with `import` or `define-library` gets only the requested bindings.
 The REPL and scripts with no import declaration start with the interactive
 prelude. Use `only`, `except`, `prefix` or `rename` to adapt an import.
 For instance this file prints 42 while keeping the other arithmetic
@@ -125,6 +125,16 @@ procedures out of scope.
 An imported macro can still reference its own private helpers. Conflicting
 names in the same import declaration cause an error before that
 declaration installs any bindings.
+
+Run `target/release/egscm examples/scheme/library.scm` to see
+`(42 42 1)`. The import of `(demo sum)` looks for
+[`demo/sum.sld`](../../examples/scheme/demo/sum.sld) relative to the
+script directory (the working directory at the REPL). One matching
+`define-library` per file is supported. A program can also declare
+libraries inline before importing them. Use `import`, `export` (including
+`rename`) and `begin` declarations. [Library tests](scheme-libraries.py)
+check that two imports share private state across GC, that exported
+macros see their private helpers and that import cycles fail.
 
 [Environment tests](scheme-environments.py) check `eval` with an
 `interaction-environment` and with an immutable `environment` created

@@ -14,6 +14,7 @@
 (load "languages/scheme/system.lisp")
 (load "languages/scheme/ports.lisp")
 (load "languages/scheme/environments.lisp")
+(load "languages/scheme/libraries.lisp")
 (load "languages/scheme/application.lisp")
 (evergreen.scheme::load-standard-syntax "languages/scheme/derived.scm")
 (egcl-ext:save-lisp-and-die "target/release/egscm" :application t :executable t
