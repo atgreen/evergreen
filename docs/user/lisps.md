@@ -53,7 +53,8 @@ Use `--` after the file name to pass arguments. The list returned by
 `(egcl-ext:raw-command-line-arguments)` includes the separator. A load
 error gives the starting line and column of the failing top-level form.
 
-**Scheme.** Run `target/release/egscm examples/scheme/escape.scm`.
+**Scheme.** See the [Evergreen Scheme guide](scheme.md) for application builds,
+packages, SRFIs and WebAssembly. Run `target/release/egscm examples/scheme/escape.scm`.
 The [macro](../../examples/scheme/escape.scm) uses `call/cc` to return
 early when it finds an even number. The output `(42 100)` shows that
 the macro left the caller's variable named `found` alone. At `EGSCM>`,

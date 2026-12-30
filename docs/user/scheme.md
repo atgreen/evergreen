@@ -1,0 +1,190 @@
+# 🌲 Evergreen Scheme
+
+`egscm` is a standalone Scheme compiler and interactive prompt built on
+Evergreen. It targets R7RS-small. Pick a starting point below. Use trusted
+programs, libraries and saved applications. Native and Node programs have
+access to the files and environment of the account running them.
+
+## Run Scheme on Linux x86-64
+
+Install the Scheme package or use a checkout with the Evergreen build
+prerequisites. From the repository root, run
+
+```sh
+cargo fetch --locked
+make egscm
+export PATH="$PWD/target/release:$PATH"
+egscm --version
+egscm
+```
+
+At the `EGSCM>` prompt, enter these forms one at a time.
+
+```scheme
+(import (scheme base) (srfi 1))
+(define (sum xs) (fold + 0 xs))
+(sum (iota 10))
+```
+
+The answer is `45`. The first form brings in the base language and a
+list library. The last one sums the integers from zero through nine.
+Type `:quit` on a line by itself to leave. To run a file, use
+`egscm examples/scheme/escape.scm`. It prints `(42 100)`. The macro
+uses `call/cc` to leave a search early without overwriting the caller's
+variable. Use `egscm -` to read a script from standard input. Only explicit
+output is printed in script mode.
+
+## Build an executable
+
+Save this program as `hello.scm`.
+
+```scheme
+(import (scheme base) (scheme process-context) (scheme write))
+(define args (cdr (command-line)))
+(display "Hello, ")
+(display (if (null? args) "world" (car args)))
+(newline)
+```
+
+```sh
+egscm --build hello hello.scm
+./hello Evergreen
+```
+
+The second command prints `Hello, Evergreen`. Copy just `hello` to a
+compatible Linux x86-64 machine. It uses the system loader, libc and
+libgcc. It carries the Evergreen runtime and compiler, so even a small
+application takes tens of megabytes.
+
+The build compiles the program, imported libraries and included source.
+Top-level effects such as opening files or reading arguments happen when
+the application starts. Each invocation gets its own input, arguments
+and environment. Files read at runtime, including code opened with
+`load`, still need to be deployed. Use a fresh output name. A successful
+build can replace an existing file. Place arguments after the executable
+when running it.
+
+Run `egscm --help` for options. Place options before the script name.
+Use `--` to end options, and `--tier t1` or `--tier t2` to force the
+baseline or optimizing compiler. The default `--tier auto` starts with
+the baseline and can optimize frequently called functions.
+
+## Find libraries
+
+For an import such as `(tool calc)`, install `tool/calc.sld` under a
+library directory. Standard and bundled libraries are available inside
+the executable. For external libraries the first match wins.
+
+1. The directory containing the script, or the current directory for standard input.
+2. Each command-line directory, in order. Repeat `-I DIR` as needed.
+   `--snow PREFIX` adds `PREFIX/share/snow/chibi` and `--akku PROJECT`
+   adds `PROJECT/.akku/lib`.
+3. The colon-separated directories in `EGSCM_LIBRARY_PATH`, then
+   `CHIBI_MODULE_PATH`. Empty entries are ignored.
+
+An include inside a library resolves relative to the including file.
+Use the package manager to install dependencies first. For example, run
+these commands in a project containing an Akku manifest and lockfile.
+
+```sh
+akku install
+egscm --akku . main.scm
+egscm --akku . --build my-app main.scm
+```
+
+For libraries installed by Snow into Chibi's layout, use
+`egscm --snow "$HOME/.local" main.scm` with your install prefix.
+Use `-I` for a different layout. These options locate portable R7RS
+source. Packages requiring another implementation's native extensions,
+R6RS libraries or private modules may need porting.
+
+## Use SRFIs and run tests
+
+A Scheme Request for Implementation (SRFI) describes a reusable Scheme
+extension. Implementations choose which ones to supply. This build ships
+16 numbered imports. No package installation is needed for these.
+
+| Import numbers | What they provide, in order |
+| --- | --- |
+| 0, 1, 2 | Feature selection, lists, conditional binding |
+| 6, 8, 9 | String ports, receiving multiple values, records |
+| 11, 16, 23 | Multiple-value bindings, case-lambda, error reporting |
+| 26, 34, 39 | Partial application, exceptions, parameters |
+| 64, 98, 111, 112 | Tests, environment variables, boxes, system information |
+
+Some of these interfaces are also part of R7RS. Use
+`(cond-expand ((library (srfi 1)) 'available) (else 'missing))` to
+check for a library before relying on it. For an example test suite run
+`egscm examples/scheme/srfi.scm`. To make a failed check fail a shell
+command, keep the runner and check its counters explicitly.
+
+```scheme
+(import (scheme base) (scheme process-context) (srfi 1) (srfi 64))
+(test-begin "lists" 2)
+(define runner (test-runner-current))
+(test-equal '(1 3) (filter odd? (iota 5)))
+(test-equal 45 (fold + 0 (iota 10)))
+(test-end "lists")
+(exit (and (= 2 (test-runner-pass-count runner))
+           (zero? (test-runner-fail-count runner))
+           (zero? (test-runner-xpass-count runner))))
+```
+
+## Run WebAssembly
+
+From an unpacked `egscm-wasm64` archive, use Node 24 with Memory64 support.
+The archive's examples live directly under `examples/`.
+
+```sh
+node egcl.mjs egscm examples/escape.scm
+node egcl.mjs egscm --build demo examples/library.scm
+node egcl.mjs demo
+```
+
+Expect `(42 100)` and `(42 42 1)`. The saved program contains a wasm64
+module and an Evergreen image. Keep the supplied JavaScript host files
+together and launch the program through `egcl.mjs`. A bare Wasm loader
+or WASI runtime cannot start this format. Each compiler builds for its
+own platform.
+
+For the browser prompt, run this command from the extracted archive.
+
+```sh
+python3 -m http.server 8000 --directory web --bind 127.0.0.1
+```
+
+Visit <http://127.0.0.1:8000/> in a recent Chrome or Firefox. Serve
+over localhost or HTTPS so the service worker can enable cross-origin
+isolation for shared memory. The worker has a browser-local filesystem
+and environment. Files outside `/tmp` can persist in browser storage.
+Use Shift-Enter for another line and Enter to submit.
+
+To build both versions from the repository root, install Rust nightly
+with rust-src, SBCL and Node 24, then run
+
+```sh
+RUSTUP_TOOLCHAIN=nightly runtime/wasm/build.sh
+runtime/wasm/build-scheme.sh
+node runtime/wasm/egcl.mjs target/wasm64-unknown-unknown/release/egscm examples/scheme/escape.scm
+python3 tests/languages/scheme-app.py --wasm
+packaging/wasm/package-scheme.sh
+```
+
+The browser files are under `build/wasm64/scheme/`. The archive and
+checksum are in `target/packages/`.
+
+## What has been checked
+
+The native tests cover the export lists of all 16 R7RS-small libraries,
+tail calls, re-entering continuations, macros, ports, packages and
+source-free applications. The pinned Chibi R7RS suite runs 1,325 checks
+per compiler mode through an Evergreen adapter. The WebAssembly workflow
+uses automatic tiering for that suite under Node and separate interactive
+checks in Chrome and Firefox. These are regression checks. They cannot
+establish conformance for every program or every SRFI.
+
+From a checkout run `make test-egscm` for focused tests and
+`make test-lisps` for the pinned reference comparisons. After the latter
+has built Chibi, run `make test-scheme-packages` with Akku installed and
+network access. It checks the upstream SRFI 64 tests and suites from
+Snow Fort and Akku, including expected failures and skips.

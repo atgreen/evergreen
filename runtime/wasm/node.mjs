@@ -58,7 +58,7 @@ export function nodeSystem(executable, args) {
     realpath: (path) => fs.realpathSync(at(path)),
     entries: (path) => fs.readdirSync(at(path)),
     cwd: () => directory,
-    arguments: () => ['egcl', ...args],
+    arguments: () => [executable, ...args],
     environment: () => Object.entries(process.env).map(([k, v]) => `${k}=${v}`),
     executable: () => executable,
     temporary: () => os.tmpdir(),

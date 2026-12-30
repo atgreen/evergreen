@@ -26,15 +26,21 @@
                          :heat)))
          (bytes (case *tier*
                   (:t2
-                   (unless (eq egcl.abi::*machine-target* :x64)
-                     (error "Forced language T2 requires x86-64"))
-                   (egcl.xc::emit-assigned-x64
-                    (egcl.xc::build-assigned-machine core 1 1 :target :x64)))
+                   (case egcl.abi::*machine-target*
+                     (:x64 (egcl.xc::emit-assigned-x64
+                            (egcl.xc::build-assigned-machine core 1 1 :target :x64)))
+                     (:wasm64 (egcl.xc::emit-assigned-wasm64
+                               (egcl.xc::build-assigned-machine core 1 1 :target :wasm64)))
+                     (otherwise (error "Forced language T2 requires x86-64 or wasm64"))))
                   (otherwise (egcl.xc::emit-core-t1 core 1 1))))
          (input (if auto
                     (egcl.xc::live-helper-pools pools (egcl.xc::packed-core-fields core))
                     pools)))
-    (egcl-prim:install-code (coerce bytes 'simple-vector) input)))
+    ;; The Wasm emitter produces an octet buffer. Pass its bounds directly,
+    ;; as the resident compiler does, without boxing every byte.
+    (if (eq egcl.abi::*machine-target* :wasm64)
+        (egcl-prim:install-code bytes input 0 (length bytes))
+        (egcl-prim:install-code (coerce bytes 'simple-vector) input))))
 
 ;; Each home is a numbered temporary holding one tagged value. The
 ;; frontend decides whether a binding holds a cell or the value itself.

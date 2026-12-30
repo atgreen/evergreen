@@ -29,7 +29,7 @@ async function load(url) {
   return new Uint8Array(await new Response(plain).arrayBuffer());
 }
 
-onmessage = async ({ data: { control, input, url, saved, args } }) => {
+onmessage = async ({ data: { control, input, url, saved, args, program = "egcl" } }) => {
   try {
     const file = await load(url);
     const module = await WebAssembly.compile(moduleBytes(file));
@@ -62,7 +62,7 @@ onmessage = async ({ data: { control, input, url, saved, args } }) => {
       },
     };
     const system = memorySystem({
-      executable: { path: '/usr/bin/egcl', data: file },
+      executable: { path: '/usr/bin/' + program, data: file },
       args,
       environment: { HOME, TERM: 'dumb', LANG: 'C.UTF-8', PATH: '/usr/bin', USER: 'web' },
       home: HOME,

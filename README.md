@@ -32,6 +32,8 @@ Exception. It is built with AI assistance, and comes with no warranty.
 
 On `eg-lisp`, see [Three standalone Lisps](docs/user/lisps.md) to build
 and try Common Lisp, Scheme and native Clojure on Linux x86-64.
+The [Evergreen Scheme guide](docs/user/scheme.md) covers building an
+executable, using SRFIs and running in Node or a browser.
 
 The latest release is
 [EGCL 0.4.0](https://github.com/atgreen/evergreen/releases/tag/v0.4.0), and

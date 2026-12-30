@@ -22,5 +22,6 @@
 (load "languages/scheme/libraries.lisp")
 (load "languages/scheme/application.lisp")
 (evergreen.scheme::load-standard-syntax "languages/scheme/derived.scm")
-(egcl-ext:save-lisp-and-die "target/release/egscm" :application t :executable t
+(egcl-ext:save-lisp-and-die (or (egcl-ext:getenv "EGSCM_OUTPUT") "target/release/egscm")
+                           :application t :executable t
                            :toplevel #'evergreen.scheme::start)
