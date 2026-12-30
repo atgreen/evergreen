@@ -278,7 +278,9 @@
          (guards (inline-job-guards job))
          (redundant (redundant-binding-guards machine))
          (misses nil)
-         (s390x (eq :s390x (machine-function-target machine)))
+         (s390x (ecase (machine-function-target machine)
+                  ;; Only x86-64 and s390x verify inline exits.
+                  (:x64 nil) (:s390x t)))
          ;; Leaf paths have no collection point. Restore all live words,
          ;; then initialize the remaining T1 homes only on a miss.
          (roots (and helper (eq :x64 (machine-function-target machine))

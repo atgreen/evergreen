@@ -199,6 +199,7 @@
   (when minimum (egcl.abi::s390-stg c 0 0 egcl.abi::+s390-sp+)))
 
 (defun emit-frame-exit-s390x (c homes minimum id phase)
+  (incf *frame-exits*)
   (resize-assigned-frame-s390x c homes minimum)
   ;; Count the exit and preserve the exact tagged extent, even when
   ;; alignment hides a word, before resuming the pinned T1 body.

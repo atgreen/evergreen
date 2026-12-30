@@ -152,6 +152,7 @@
   (when minimum (egcl.abi::ppc-std c 15 egcl.abi::+ppc-sp+ 0)))
 
 (defun emit-frame-exit-ppc64le (c homes minimum id phase)
+  (incf *frame-exits*)
   (resize-assigned-frame-ppc64le c homes minimum)
   ;; Count the exit and name the exact tagged extent, even when
   ;; alignment hides a word, before resuming the pinned T1 body.
