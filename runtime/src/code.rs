@@ -2091,7 +2091,8 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
             let packet_start = roots.len();
             let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
             let chain = unsafe { &mut *exec.chain.cast::<control::Chain>() };
-            roots.extend(packets.roots().chain(chain.roots()).map(|v| *v));
+            roots.extend(packets.roots().chain(chain.local_roots()).map(|v| *v));
+            roots.extend(chain.shared_roots().map(|v| v.load(Ordering::Relaxed)));
             if gc_trace() {
                 eprintln!(
                     "gc trigger thread={} req={} force={} cons={} objects={:?} due={}",
@@ -2158,9 +2159,13 @@ unsafe fn collect_at_poll(exec: &mut Execution, fp: usize, pc: usize, dispatch: 
                     context.packet_moves += usize::from(*root != *moved);
                     *root = *moved;
                 }
-                for (root, moved) in chain.roots().zip(rewritten) {
+                for (root, moved) in chain.local_roots().zip(&mut rewritten) {
                     *root = *moved;
                 }
+                for (root, moved) in chain.shared_roots().zip(&mut rewritten) {
+                    root.store(*moved, Ordering::Relaxed);
+                }
+                debug_assert!(rewritten.next().is_none());
                 #[cfg(any(target_os = "linux", target_os = "macos"))]
                 team::diagnostics::report::collected(heap);
                 events::finish("gc-moved", context.moved, started);
@@ -2355,7 +2360,7 @@ pub struct Window {
     text_state: text::TextState,
     keyword_adoption: AtomicUsize,
     globals: Box<[AtomicUsize]>,
-    plists: Box<[usize]>,
+    plists: Box<[AtomicUsize]>,
     pub conses: ConsSpace,
     pub numbers: Numbers,
     pub last_deopts: usize,
@@ -2515,7 +2520,7 @@ impl Window {
                     linkage: AtomicUsize::new(0),
                 })
                 .collect(),
-            plists: vec![conses.nil(); symbols + 1].into_boxed_slice(),
+            plists: (0..=symbols).map(|_| AtomicUsize::new(conses.nil())).collect(),
             conses,
             numbers: Numbers::default(),
             last_deopts: 0,
@@ -3909,9 +3914,9 @@ impl Window {
         let mut prefix = [0; 4];
         let mut chain = control::Chain::new(
             &self.keyword_adoption,
-            &mut self.globals,
+            &self.globals,
             &self.symbols,
-            &mut self.plists,
+            &self.plists,
             &self.writers,
         );
         // An armed allocation slow path alone requires no loop exit.

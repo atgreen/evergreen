@@ -79,8 +79,7 @@ forms = """
                                   '(3 :add 0 0 1) '(4 :return 0))))
          (machine (egcl.xc::build-selected-ssa core 1 1))
          (sites (egcl.xc::machine-function-sites machine))
-         (bytes (coerce (#+arm64 egcl.xc::emit-selected-stack-aarch64
-                         #-arm64 egcl.xc::emit-selected-stack machine) 'simple-vector)))
+         (bytes (coerce (egcl.xc::emit-selected-stack machine) 'simple-vector)))
     (assert (eq (egcl.xc::machine-op-opcode (gethash 3 sites)) :literal))
     (funcall (egcl-prim:install-code bytes (vector #() #() #() #())))))
 """

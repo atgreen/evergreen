@@ -229,36 +229,16 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         Port::X64 | Port::Wasm64 => "x64",
     };
     if matches!(tier, "T2-stack" | "T2-assigned" | "T2-osr") {
+        // GRAPH_CHECK's EMIT-SELECTED-STACK serves every port.
         program.extend_from_slice(GRAPH_CHECK.as_bytes());
-        let selected: Option<&[u8]> = match port {
-            Port::S390x => Some(include_bytes!("../../../../compiler/select-s390x.lisp")),
-            Port::Aarch64 => Some(include_bytes!("../../../../compiler/select-aarch64.lisp")),
-            Port::Ppc64le => Some(include_bytes!("../../../../compiler/select-ppc64le.lisp")),
-            Port::X64 | Port::Wasm64 => None,
-        };
-        if let Some(source) = selected {
-            program.extend_from_slice(source);
-            program.extend_from_slice(
-                format!("\n(setf *graph-emitter* #'emit-selected-stack-{emitter})\n").as_bytes(),
-            );
-        }
     }
     if matches!(tier, "T2-assigned" | "T2-osr") {
         program.extend_from_slice(assigned);
         program.extend_from_slice(format!("\n(setf *graph-emitter* #'emit-assigned-{emitter})\n").as_bytes());
     }
     if tier == "T2-osr" {
+        // osr.lisp sets *osr-compiler* from the port's T2-TARGET.
         program.extend_from_slice(include_bytes!("../../../../compiler/osr.lisp"));
-        let osr: Option<&[u8]> = match port {
-            Port::S390x => Some(include_bytes!("../../../../compiler/osr-s390x.lisp")),
-            Port::Aarch64 => Some(include_bytes!("../../../../compiler/osr-aarch64.lisp")),
-            Port::Ppc64le => Some(include_bytes!("../../../../compiler/osr-ppc64le.lisp")),
-            Port::X64 | Port::Wasm64 => None,
-        };
-        if let Some(source) = osr {
-            program.push(b'\n');
-            program.extend_from_slice(source);
-        }
     }
     if profile || adaptive(tier) {
         program.extend_from_slice(GRAPH_CHECK.as_bytes());

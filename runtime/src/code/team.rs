@@ -1018,11 +1018,13 @@ unsafe fn homes(exec: &Execution, fp: usize, pc: usize, frame: impl FnMut(usize)
     unsafe { crate::walk::suspend(fp, pc, exec.host_fp, exec.boundary, registry, lookup, frame) }
 }
 
-struct Worker(Execution);
-// SAFETY: The scope joins all workers before the owning entry returns.
-// Shared pointers are dereferenced only by State::active. Every transfer
-// of that right passes through the same mutex. No live compiler callback
-// can run on a worker, and its stack, packet buffer and cursor are private.
+// The stack queue erases the window lifetime. The worker owns its chain
+// from creation, including while it waits to run for the first time.
+struct Worker(Execution, Box<Chain<'static>>);
+// SAFETY: enter joins all workers and drains fiber stacks before the
+// window tables can move or expire. Each worker has private control
+// records, packets and allocation cursors. Only immutable and atomic
+// session tables are shared by the chains.
 unsafe impl Send for Worker {}
 
 impl Worker {
@@ -1060,9 +1062,7 @@ impl Worker {
         let mut packets = Packets::default();
         exec.packets = std::ptr::from_mut(&mut packets).cast();
         exec.scratch = packets.scratch.as_mut_ptr();
-        // Private dynamic bindings and control records. Only the global
-        // values and property lists stay shared with the parent's chain.
-        let mut chain = unsafe { &mut *exec.chain.cast::<Chain>() }.child();
+        let chain = &mut *self.1;
         // Inline deoptimization stages at most HOME_LIMIT words per exit.
         let kit = if fiber { KITS.with(|k| k.borrow_mut().pop()) } else { None };
         let mut inline_data = match kit {
@@ -1075,7 +1075,7 @@ impl Worker {
             }
             None => vec![0usize; crate::abi::HOME_LIMIT as usize],
         };
-        exec.chain = std::ptr::from_mut(&mut chain).cast();
+        exec.chain = std::ptr::from_mut(chain).cast();
         exec.inline_data = inline_data.as_mut_ptr();
         let mut local = crate::heap::objects::LocalObjects::default();
         if !fiber {
@@ -1787,7 +1787,13 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
             }
             state.last += 2;
             let id = state.last;
+            // SAFETY: the spawner still owns its chain here. child copies
+            // references only to the window tables, valid until enter has
+            // joined every worker. A nested spawner may exit immediately.
+            let chain = unsafe { &*exec.chain.cast::<Chain<'static>>() }.child();
             let worker = Worker(Execution {
+                chain: std::ptr::null_mut(),
+                local_objects: std::ptr::null_mut(),
                 thread_id: id,
                 fiber: std::ptr::null_mut(),
                 yield_now: false,
@@ -1808,7 +1814,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 stack_request: Default::default(),
                 foreign_errno: 0,
                 ..*exec
-            });
+            }, Box::new(chain));
             #[cfg_attr(not(any(target_arch = "x86_64", all(target_os = "linux", target_env = "gnu"), target_os = "macos")), allow(unused_mut))]
             let mut record = Record {
                 stack_bytes: if fiber { args[3] >> 1 } else { WORKER_STACK },
@@ -1826,7 +1832,7 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
                 if fiber && args[3] & 1 != 0 {
                     return exec.nil;
                 }
-                let Some(task) = tasks::Task::new(worker.0, size) else {
+                let Some(task) = tasks::Task::new(worker, size) else {
                     return exec.nil;
                 };
                 record.stack = Some(task);

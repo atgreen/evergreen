@@ -1082,13 +1082,27 @@ All incoming values of a phi must qualify, including every backedge."
               (setf (gethash (instruction-id body) layout) (list origin 16 15)))))))
     layout))
 
-(defun emit-selected-stack (machine &key (layout (x64-entry-layout machine)))
-  (assert (eq :x64 (machine-function-target machine)))
-  (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg)))
+(defun encode-stack-operation-risc (selected c load-home store-home)
+  ;; AArch64, ppc64le and s390x share their template registers and
+  ;; primitives (template-risc.lisp).
+  (let ((inputs (machine-op-inputs selected)))
+    (funcall store-home (ssa-name-variable (first (machine-op-outputs selected)))
+             (egcl.abi::risc-stack-operation
+              c (machine-op-opcode selected) load-home
+              (and (first inputs) (ssa-name-variable (first inputs)))
+              (and (second inputs) (ssa-name-variable (second inputs)))
+              (machine-op-immediate selected)))))
+
+(defun emit-selected-stack (machine &key (layout (when (eq :x64 (machine-function-target machine))
+                                                   (x64-entry-layout machine))))
+  (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
+         (encoder (ecase (machine-function-target machine)
+                    (:x64 #'encode-stack-operation)
+                    ((:aarch64 :s390x :ppc64le) #'encode-stack-operation-risc))))
     ;; Identity home assignment makes all phi shuffles and synthetic
     ;; preheaders empty. Retain original source order and resume keys.
     (egcl.abi::emit-baseline
      (cfg-definition cfg) (cfg-revision cfg)
      (core-function-arity core) (core-function-homes core)
      (core-function-operations core) (core-function-minimum core) (core-function-rest-p core)
-     (machine-function-sites machine) #'encode-stack-operation layout)))
+     (machine-function-sites machine) encoder layout)))

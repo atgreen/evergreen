@@ -124,7 +124,7 @@ impl Window {
             .iter()
             .map(|v| v.load(Ordering::Relaxed))
             .collect();
-        roots.extend_from_slice(&self.plists);
+        roots.extend(self.plists.iter().map(|v| v.load(Ordering::Relaxed)));
         roots.extend_from_slice(unsafe { &*self.literal_roots });
         let build = Self::build_fingerprint(self.compiler_id).ok_or("missing build id")?;
         if let Some(helpers) = self.helpers.as_ref() {
@@ -384,7 +384,9 @@ impl Window {
         for (slot, &v) in self.globals.iter_mut().zip(globals) {
             *slot.get_mut() = v;
         }
-        self.plists.copy_from_slice(plists);
+        for (slot, &v) in self.plists.iter_mut().zip(plists) {
+            *slot.get_mut() = v;
+        }
         unsafe { &mut *self.literal_roots }.copy_from_slice(literals);
         Ok(unit)
     }

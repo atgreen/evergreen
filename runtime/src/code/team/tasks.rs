@@ -30,7 +30,7 @@ pub(super) struct Task {
     stack: wasm::Stack,
     packets: Packets,
     // Borrows only the tables that outlive every task.
-    chain: Option<Chain<'static>>,
+    chain: Box<Chain<'static>>,
     /// The dynamic bindings and control records while other tasks run.
     local: Local,
     inline_data: Vec<usize>,
@@ -49,12 +49,12 @@ impl Drop for Task {
 }
 
 impl Task {
-    pub(super) fn new(exec: Execution, size: usize) -> Option<Box<Self>> {
+    pub(super) fn new(super::Worker(exec, chain): super::Worker, size: usize) -> Option<Box<Self>> {
         let mut task = Box::new(Task {
             stack: wasm::Stack::new(size.next_multiple_of(64 << 10))?,
             exec,
             packets: Packets::default(),
-            chain: None,
+            chain,
             local: Local::default(),
             inline_data: vec![0; crate::abi::HOME_LIMIT as usize],
             prefix: [0; 4],
@@ -66,11 +66,7 @@ impl Task {
         exec.fiber = this.cast();
         exec.packets = unsafe { &raw mut (*this).packets }.cast();
         exec.scratch = unsafe { (*this).packets.scratch.as_mut_ptr() };
-        // SAFETY: the parent's chain borrows the window's tables, and the
-        // entry that owns them ends only after every task.
-        let chain = unsafe { &mut *exec.chain.cast::<Chain<'static>>() }.child();
-        task.chain = Some(chain);
-        task.exec.chain = std::ptr::from_mut(task.chain.as_mut().unwrap()).cast();
+        exec.chain = std::ptr::from_mut(&mut *task.chain).cast();
         task.exec.inline_data = task.inline_data.as_mut_ptr();
         task.exec.local_objects = null_mut();
         task.exec.wasm_reset();

@@ -477,10 +477,45 @@ slots. Assign each ID before following any edge, including backedges."
       (forward-local-results (split-scalar-cleanups (delete-if-not #'second ops) fresh-id notinline)
                              fresh-id))))
 
+;;; Standard functions open-coded unless NOTINLINE: (NAME . OP). OP is
+;;; a checked Core operation, whose contract gives its one or two :SRC
+;;; operands, or :CONS, :LIST or :LIST* for fresh conses.
+(defparameter *open-coded-functions*
+  '(("CAR" . :car) ("CDR" . :cdr) ("CHAR-CODE" . :char-code) ("CODE-CHAR" . :code-char)
+    ("+" . :add) ("-" . :sub) ("LOGAND" . :logand)
+    ("AREF" . :aref) ("CHAR" . :char) ("SCHAR" . :schar)
+    ("CONS" . :cons) ("LIST" . :list) ("LIST*" . :list*)))
+
+;;; :PROCESS-ENV modes. ENV-OPS (LOWERING-OPERATORS) take the modes
+;;; below these by position, and *PRIMITIVE-OPERATIONS* names the others.
+(defparameter *process-env-modes*
+  '((:stage-worker . 31) (:worker-result . 32) (:thread . 33) (:request-gc . 41)))
+
+(defun process-env-mode (name)
+  (or (cdr (assoc name *process-env-modes*)) (error "Unknown process environment mode ~S" name)))
+
+;;; %THREAD-OP operations that yield, sleep, wait or request a thread
+;;; snapshot. A mapped poll follows each.
+(defparameter *polling-thread-operations* '(6 17 25 40))
+
 ;; The private library packages and standard CL operator identities
 ;; are fixed for a file. Never cache user bindings or macro expansions.
 (defstruct operator-groups
-  pinned-index numeric-primitives require-ops env-ops cell-ops key-ops vector-functions array-operators control-operators)
+  pinned-index numeric-primitives require-ops env-ops cell-ops key-ops vector-functions array-operators control-operators
+  ;; Symbol -> (OP . SOURCES) from *OPEN-CODED-FUNCTIONS*. SOURCES is
+  ;; NIL for a constructor.
+  open-coded)
+
+(defun open-coded-functions (s)
+  (let ((table (make-hash-table :test #'eq)))
+    (loop for (name . op) in *open-coded-functions*
+          do (setf (gethash (standard-name s name) table)
+                   (cons op (unless (member op '(:cons :list :list*))
+                              (let ((contract (egcl.abi::core-contract op)))
+                                (assert (and (eq (egcl.abi::core-contract-effect contract) :checked)
+                                             (egcl.abi::core-failure-linked-p op)))
+                                (count :src (egcl.abi::core-contract-roles contract)))))))
+    table))
 
 (defun lowering-operators (s pinned-index)
   (let ((groups (session-operator-groups s)))
@@ -521,6 +556,7 @@ slots. Assign each ID before following any edge, including backedges."
                                         (world-number-package world) (world-condition-package world)
                                         packages)
                        when pkg collect (intern "%REQUIRE" pkg))))
+         ;; Positions are :PROCESS-ENV modes, below *PROCESS-ENV-MODES*.
          (env-ops (when packages
                     (append (loop for op in '("%ENV-READ" "%ENV-WRITE" "%ENV-REMOVE" "%BUILD-ID" "%RUNTIME-VERSION" "%CURRENT-DIRECTORY" "%CHANGE-DIRECTORY")
                                   collect (intern op packages))
@@ -574,10 +610,12 @@ slots. Assign each ID before following any edge, including backedges."
                      "UNWIND-PROTECT" "MULTIPLE-VALUE-PROG1" "MULTIPLE-VALUE-CALL")))
          (array-operators (mapcar (lambda (name) (standard-name s name))
                                   '("VECTOR" "MAKE-ARRAY" "MAKE-STRING" "LENGTH" "ARRAY-TOTAL-SIZE" "SVREF" "ROW-MAJOR-AREF"))))
+    (assert (<= (length env-ops) (process-env-mode :stage-worker)))
     (make-operator-groups :pinned-index pinned-index :numeric-primitives numeric-primitives
                           :require-ops require-ops :env-ops env-ops :cell-ops cell-ops
                           :key-ops key-ops :vector-functions vector-functions
-                          :array-operators array-operators :control-operators control-operators)))
+                          :array-operators array-operators :control-operators control-operators
+                          :open-coded (open-coded-functions s))))
 
 ;; Index resolved homes before packing or assigning recovery locations.
 ;; Copies link two homes even at joins. An unknown input or an observable
@@ -1466,6 +1504,7 @@ loads T into a home."
            (vector-functions (operator-groups-vector-functions groups))
            (array-operators (operator-groups-array-operators groups))
            (control-operators (operator-groups-control-operators groups))
+           (open-coded (operator-groups-open-coded groups))
            (double-arrays nil) (notinline nil) (tail-calls nil) (spans nil)
            ;; Not for COMPILE-FILE: FASLs do not keep source forms.
            (source-conses (or *core-source-conses*
@@ -2831,7 +2870,7 @@ loads T into a home."
                     (error "~S takes ~{~D~^ or ~} arguments" (car x) arities))
                   (apply #'new op mode (inputs (cdr x) vars))))
                ((and request-gc (eq (car x) request-gc))
-                (new :process-env 41 (expr (second x) vars))
+                (new :process-env (process-env-mode :request-gc) (expr (second x) vars))
                 (emit :poll)
                 (constant nil))
                ((and make-packed (eq (car x) make-packed))
@@ -2850,8 +2889,8 @@ loads T into a home."
                   (emit :poll)
                   (apply #'new :vector-call :base-string args)))
                ((member (car x) thread-ops)
-                (let ((result (apply #'new :process-env 33 (inputs (cdr x) vars))))
-                  (when (member (second x) '(6 17 25 40)) (emit :poll))
+                (let ((result (apply #'new :process-env (process-env-mode :thread) (inputs (cdr x) vars))))
+                  (when (member (second x) *polling-thread-operations*) (emit :poll))
                   result))
                ((and (eq (car x) run-worker) (null (cddr x)) (world-condition-package (session-world s)))
                 ;; The worker has its own dynamic environment, so an
@@ -2874,9 +2913,9 @@ loads T into a home."
                 ;; heap at the mapped poll and consume the rooted result.
                 (destructuring-bind (thunk &optional raw) (cdr x)
                   (declare (ignore raw))
-                  (new :process-env 31 (expr thunk vars))
+                  (new :process-env (process-env-mode :stage-worker) (expr thunk vars))
                   (emit :poll)
-                  (new :process-env 32)))
+                  (new :process-env (process-env-mode :worker-result))))
                ((member (car x) env-ops)
                 (apply #'new :process-env (position (car x) env-ops) (inputs (cdr x) vars)))
                ((member (car x) cell-ops)
@@ -3125,80 +3164,61 @@ loads T into a home."
                         (if (member op '(:rational-numerator :rational-denominator))
                             (checked-access op (expr arg vars))
                             (new op (expr arg vars)))))))
-               ;; CLHS 3.3.4: NOTINLINE forbids open coding. Every standard
-               ;; operator the clauses below inline is an ordinary call then.
-               ((and (member (car x) (environment-notinline env))
-                     (member (car x) (list 'car 'cdr 'cons 'list '+ '-
-                                           (standard-name s "LIST*") (standard-name s "AREF")
-                                           (standard-name s "CHAR") (standard-name s "SCHAR")
-                                           (standard-name s "LOGAND") (standard-name s "CODE-CHAR")
-                                           (standard-name s "CHAR-CODE"))))
-                (named-call x vars nil))
-               ((eq (car x) (standard-name s "CODE-CHAR"))
-                (destructuring-bind (arg) (cdr x)
-                  (checked-access :code-char (expr arg vars))))
-               ((eq (car x) (standard-name s "CHAR-CODE"))
-                (destructuring-bind (arg) (cdr x)
-                  (checked-access :char-code (expr arg vars))))
-               ((and (eq (car x) (standard-name s "LOGAND")) (/= (length x) 3))
-                (named-call x vars nil))
-               ((and (member (car x) '(+ -)) (/= (length x) 3))
-                ;; Evaluate every argument before arithmetic, preserving
-                ;; earlier reads when a later argument writes their homes.
-                (let ((args (inputs (cdr x) vars))
-                      (op (if (eq (car x) '+) :add :sub)))
-                  (cond ((null args)
-                         ;; Let the ordinary arity check signal PROGRAM-ERROR
-                         ;; when a nullary subtraction actually runs.
-                         (if (eq op :add) (constant 0) (named-call x vars nil)))
-                        ;; Adding to or subtracting from integer zero loses
-                        ;; the sign of floating zero. Keep the numeric check
-                        ;; and put the factor where range analysis expects it.
-                        ((null (cdr args))
-                         (checked-access :rational-product
-                                         (first args) (constant (if (eq op :add) 1 -1))))
-                        (t (reduce (lambda (a b) (checked-access op a b)) args)))))
-               ((member (car x) (list '+ '- (standard-name s "AREF")
-                                      (standard-name s "CHAR") (standard-name s "SCHAR")
-                                      (standard-name s "LOGAND")))
-                (destructuring-bind (a b) (cdr x)
-                  (let* ((lhs (expr a vars))
-                         (save (and (consp b) (not *elide-snapshots*) (new :copy lhs)))
-                         (prior ops)
-                         (rhs (expr b vars)))
-                    ;; A lexical SETF writes a preexisting home with :COPY.
-                    ;; Only snapshot an operand when lowering the RHS actually
-                    ;; emitted such a write. Never expand the RHS twice.
-                    (when (and *elide-snapshots*
-                               (loop for tail on ops until (eq tail prior)
-                                     thereis (and (eq :copy (second (car tail)))
-                                                  (eql (operand lhs) (third (car tail))))))
-                      (let ((later (ldiff ops prior)))
-                        (setf ops prior save (new :copy lhs) ops (nconc later ops))))
-                    (let ((left (or save lhs)))
-                      (cond ((eq (car x) '+) (checked-access :add left rhs))
-                            ((eq (car x) '-) (checked-access :sub left rhs))
-                            ((eq (car x) (standard-name s "LOGAND")) (checked-access :logand left rhs))
-                            ((eq (car x) (standard-name s "AREF")) (checked-access :aref left rhs))
-                            ((eq (car x) (standard-name s "SCHAR")) (checked-access :schar left rhs))
-                            (t (checked-access :char left rhs)))))))
-               ((member (car x) '(car cdr))
-                (destructuring-bind (src) (cdr x)
-                  (checked-access (if (eq (car x) 'car) :car :cdr) (expr src vars))))
-               ((eq (car x) 'cons)
-                (destructuring-bind (a d) (cdr x)
-                  (let ((home (apply #'new :cons (inputs (list a d) vars))))
-                    (push home pairs)
-                    home)))
-               ((and (cdr x) (eq (car x) (standard-name s "LIST*")))
-                ;; Evaluate and snapshot left to right. The last input is
-                ;; the shared tail, including for the one-argument case.
-                (reduce (lambda (a d) (new :cons a d)) (inputs (cdr x) vars)
-                        :from-end t))
-               ((eq (car x) 'list)
-                (let ((inputs (inputs (cdr x) vars)))
-                  (reduce (lambda (a d) (new :cons a d)) inputs
-                          :from-end t :initial-value (constant nil))))
+               ((gethash (car x) open-coded)
+                (destructuring-bind (op . sources) (gethash (car x) open-coded)
+                  (cond
+                    ;; CLHS 3.3.4: NOTINLINE forbids open coding.
+                    ((member (car x) (environment-notinline env)) (named-call x vars nil))
+                    ((eq op :cons)
+                     (destructuring-bind (a d) (cdr x)
+                       (let ((home (apply #'new :cons (inputs (list a d) vars))))
+                         (push home pairs)
+                         home)))
+                    ;; Evaluate and snapshot left to right. The last input is
+                    ;; the shared tail, including for the one-argument case.
+                    ((eq op :list*)
+                     (if (cdr x)
+                         (reduce (lambda (a d) (new :cons a d)) (inputs (cdr x) vars)
+                                 :from-end t)
+                         (named-call x vars nil)))
+                    ((eq op :list)
+                     (reduce (lambda (a d) (new :cons a d)) (inputs (cdr x) vars)
+                             :from-end t :initial-value (constant nil)))
+                    ((= sources 1)
+                     (destructuring-bind (arg) (cdr x)
+                       (checked-access op (expr arg vars))))
+                    ((and (eq op :logand) (/= (length x) 3)) (named-call x vars nil))
+                    ((and (member op '(:add :sub)) (/= (length x) 3))
+                     ;; Evaluate every argument before arithmetic, preserving
+                     ;; earlier reads when a later argument writes their homes.
+                     (let ((args (inputs (cdr x) vars)))
+                       (cond ((null args)
+                              ;; Let the ordinary arity check signal PROGRAM-ERROR
+                              ;; when a nullary subtraction actually runs.
+                              (if (eq op :add) (constant 0) (named-call x vars nil)))
+                             ;; Adding to or subtracting from integer zero loses
+                             ;; the sign of floating zero. Keep the numeric check
+                             ;; and put the factor where range analysis expects it.
+                             ((null (cdr args))
+                              (checked-access :rational-product
+                                              (first args) (constant (if (eq op :add) 1 -1))))
+                             (t (reduce (lambda (a b) (checked-access op a b)) args)))))
+                    (t
+                     (destructuring-bind (a b) (cdr x)
+                       (let* ((lhs (expr a vars))
+                              (save (and (consp b) (not *elide-snapshots*) (new :copy lhs)))
+                              (prior ops)
+                              (rhs (expr b vars)))
+                         ;; A lexical SETF writes a preexisting home with :COPY.
+                         ;; Only snapshot an operand when lowering the RHS actually
+                         ;; emitted such a write. Never expand the RHS twice.
+                         (when (and *elide-snapshots*
+                                    (loop for tail on ops until (eq tail prior)
+                                          thereis (and (eq :copy (second (car tail)))
+                                                       (eql (operand lhs) (third (car tail))))))
+                           (let ((later (ldiff ops prior)))
+                             (setf ops prior save (new :copy lhs) ops (nconc later ops))))
+                         (checked-access op (or save lhs) rhs)))))))
                ((computed-call-p x) (computed-call x vars nil))
                (t (named-call x vars nil))))
            (inputs (actuals vars)
@@ -3212,12 +3232,11 @@ loads T into a home."
              (unless (and (consp form)
                           (or (binary-order-p form)
                               (and (inline-eq-p (car form)) (= (length form) 3))
-                              (member (car form) '(+ - car cdr))
-                              (and (cdr form) (eq (car form) (standard-name s "LIST*")))
-                              (member (car form) array-operators)
-                              (and (or (eq (car form) (standard-name s "LOGAND"))
-                                       (eq (car form) (standard-name s "AREF")))
-                                   (= (length form) 3)))
+                              (let ((op (car (gethash (car form) open-coded))))
+                                (or (member op '(:add :sub :car :cdr))
+                                    (and (eq op :list*) (cdr form))
+                                    (and (member op '(:logand :aref)) (= (length form) 3))))
+                              (member (car form) array-operators))
                           (not (member (car form) (environment-notinline env))))
                (slot-for form)))
            (slot-for (x)
