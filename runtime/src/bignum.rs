@@ -232,6 +232,26 @@ fn from_twos(mut v: Vec<u64>) -> Int {
     Int::new(neg, v)
 }
 
+/// GCD of two machine words by shifts and subtraction (Stein's
+/// algorithm, with Hacker's Delight 5-4 for the trailing zeros).
+pub fn binary_gcd(mut a: u64, mut b: u64) -> u64 {
+    if a == 0 || b == 0 {
+        return a | b;
+    }
+    let shift = (a | b).trailing_zeros();
+    a >>= a.trailing_zeros();
+    loop {
+        b >>= b.trailing_zeros();
+        if a > b {
+            std::mem::swap(&mut a, &mut b);
+        }
+        b -= a;
+        if b == 0 {
+            return a << shift;
+        }
+    }
+}
+
 /// Divide machine integers as `Int::divide` does, without allocating.
 /// `b` is nonzero. Fixnum operands cannot overflow i128.
 pub fn divide_small(a: i128, b: i128, mode: Round) -> (i128, i128) {
@@ -656,6 +676,30 @@ impl Rat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn binary_gcd_matches_euclid() {
+        fn euclid(mut a: u64, mut b: u64) -> u64 {
+            while b != 0 {
+                (a, b) = (b, a % b);
+            }
+            a
+        }
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for (a, b) in [(0, 0), (0, 9), (9, 0), (1 << 62, 1 << 62), (u64::MAX, 3), (48, 1 << 40)] {
+            assert_eq!(binary_gcd(a, b), euclid(a, b));
+        }
+        for i in 0..100_000 {
+            let (a, b) = (next() >> (i % 64), next() >> (i % 61));
+            assert_eq!(binary_gcd(a, b), euclid(a, b), "{a} {b}");
+        }
+    }
 
     #[test]
     fn small_division_matches_int() {
