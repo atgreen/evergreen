@@ -18,6 +18,13 @@
 
 (defvar *ids* (make-hash-table :test 'eq :weakness :key :synchronized t))
 (defvar *next-id* 4096)
+(defun nan-p (x)
+  ;; Compare bits: an ordered comparison with a NaN traps.
+  (and (typep x 'double-float)
+       (let ((high (egcl-prim:double-high x)))
+         (and (= (ldb (byte 11 20) high) #x7ff)
+              (or (plusp (ldb (byte 20 0) high)) (plusp (egcl-prim:double-low x)))))))
+
 (defun object-id (x)
   (or (gethash x *ids*) (setf (gethash x *ids*) (incf *next-id* 16))))
 
@@ -201,6 +208,7 @@
     (native-method (apply (native-method-fn method) self args))
     (py-staticmethod (apply #'py-call (py-staticmethod-function method) args))
     (py-classmethod (apply #'py-call (py-classmethod-function method) (py-type-of self) args))
+    (function (apply method self args))
     (t (apply #'py-call (bind-descriptor method self (py-type-of self)) args))))
 
 ;;; Attributes
@@ -539,7 +547,7 @@
 (defun py-eq (x y)
   "Python ==, as a Lisp generalized boolean."
   (cond
-    ((eq x y) (not (and (floatp x) (/= x x))))
+    ((eq x y) (not (and (floatp x) (nan-p x))))
     ((and (number-p x) (number-p y)) (= (numeric x) (numeric y)))
     ((and (stringp x) (stringp y)) (string= x y))
     ((and (simple-vector-p x) (simple-vector-p y))
@@ -593,7 +601,7 @@
     (symbol (case x (:true 1) (:false 0) (t (object-id x))))
     (integer (hash-integer x))
     (double-float
-     (cond ((/= x x) (object-id x))
+     (cond ((nan-p x) (object-id x))
            ((> (abs x) most-positive-double-float) (if (plusp x) 314159 -314159))
            (t (let ((r (rational x)))
                 (if (integerp r) (hash-integer r)
@@ -812,7 +820,7 @@
 
 (defun float-text (x)
   ;; Shortest round-tripping digits, laid out as CPython's repr.
-  (cond ((/= x x) "nan")
+  (cond ((nan-p x) "nan")
         ((> x most-positive-double-float) "inf")
         ((< x most-negative-double-float) "-inf")
         ((zerop x) (if (minusp (float-sign x)) "-0.0" "0.0"))

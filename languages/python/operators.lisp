@@ -19,7 +19,9 @@
 (defun float-result (thunk sign)
   ;; Floating overflow gives an infinity in Python, not an error.
   (handler-case (funcall thunk)
-    (floating-point-overflow () (if (minusp sign) (- +infinity+) +infinity+))))
+    (floating-point-overflow () (if (minusp sign) (- +infinity+) +infinity+))
+    (division-by-zero (c) (error c))
+    (arithmetic-error () +nan+)))
 
 (defun int-p (x) (or (integerp x) (eq x :true) (eq x :false)))
 
@@ -56,14 +58,14 @@
 
 (defun float-floor (x y)
   (let ((x (float x 1d0)) (y (float y 1d0)))
-    (if (or (/= x x) (/= y y) (> (abs x) most-positive-double-float)) +nan+
+    (if (or (nan-p x) (nan-p y) (> (abs x) most-positive-double-float)) +nan+
         (if (> (abs y) most-positive-double-float)
             (if (or (zerop x) (eq (plusp x) (plusp y))) (if (plusp (* x y)) 0d0 (* x y 0d0)) -1d0)
             (ffloor x y)))))
 
 (defun float-mod (x y)
   (let ((x (float x 1d0)) (y (float y 1d0)))
-    (cond ((or (/= x x) (/= y y) (> (abs x) most-positive-double-float)) +nan+)
+    (cond ((or (nan-p x) (nan-p y) (> (abs x) most-positive-double-float)) +nan+)
           ((> (abs y) most-positive-double-float)
            (if (or (zerop x) (eq (plusp x) (plusp y))) x y))
           (t (let ((r (- x (* y (ffloor x y)))))
@@ -265,7 +267,7 @@
   "Return -1, 0 or 1, or NIL when builtin ordering does not apply."
   (cond ((and (number-p x) (number-p y))
          (let ((a (numeric x)) (b (numeric y)))
-           (cond ((or (and (floatp a) (/= a a)) (and (floatp b) (/= b b))) :unordered)
+           (cond ((or (and (floatp a) (nan-p a)) (and (floatp b) (nan-p b))) :unordered)
                  ((< a b) -1) ((> a b) 1) (t 0))))
         ((and (stringp x) (stringp y))
          (cond ((string< x y) -1) ((string> x y) 1) (t 0)))

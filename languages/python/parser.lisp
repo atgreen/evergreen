@@ -686,7 +686,7 @@
                         (expression-text (if self-doc
                                              (subseq source 0 (position #\= source :from-end t))
                                              source))
-                        (expr (let ((*tokens* (handler-case (tokenize expression-text)
+                        (expr (let ((*tokens* (handler-case (tokenize (format nil "(~A)" expression-text))
                                                 (incomplete-source () (fail "invalid expression"))))
                                     (*position* 0))
                                 (prog1 (p-star-expressions)

@@ -15,7 +15,7 @@ if sys.argv[1:]:
     programs = [p for p in programs if p.stem in sys.argv[1:]]
 failures = 0
 for program in programs:
-    expected = subprocess.run([sys.executable, program.name], cwd=program.parent,
+    expected = subprocess.run([sys.executable, "-I", program.name], cwd=program.parent,
                               capture_output=True, text=True, timeout=120)
     for tier in ("t1", "t2", "auto"):
         actual = subprocess.run([egpy, "--tier", tier, program.name], cwd=program.parent,

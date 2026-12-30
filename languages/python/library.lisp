@@ -111,7 +111,7 @@
          (upper (and type (upper-case-p type)))
          (body
            (cond
-             ((/= x x) "nan")
+             ((nan-p x) "nan")
              ((> (abs x) most-positive-double-float) "inf")
              (t
               (let ((r (rational (abs x))))
@@ -218,8 +218,9 @@
                                                 (items (pop items))
                                                 (t (type-fail "not enough arguments for format string"))))
                                    (spec (make-spec :width width :precision precision
-                                                    :align (cond ((find #\- flags) #\<) (t nil))
+                                                    :align (cond ((find #\- flags) #\<) (t #\>))
                                                     :zero (and (find #\0 flags) (not (find #\- flags)))
+                                                    :fill (if (and (find #\0 flags) (not (find #\- flags))) #\0 #\Space)
                                                     :sign (cond ((find #\+ flags) #\+) ((find #\Space flags) #\Space))
                                                     :alternate (and (find #\# flags) t))))
                               (write-string
@@ -230,17 +231,17 @@
                                  ((#\d #\i #\u)
                                   (unless (number-p value) (type-fail "%~A format: a real number is required, not ~A" conversion (type-name value)))
                                   (setf (spec-type spec) #\d (spec-precision spec) nil)
-                                  (unless (spec-align spec) (setf (spec-align spec) (if (spec-zero spec) #\= #\>)))
+                                  (when (spec-zero spec) (setf (spec-align spec) #\=))
                                   (format-integer (to-int (if (floatp value) (ftruncate value) value)) spec))
                                  ((#\x #\X #\o)
                                   (setf (spec-type spec) conversion)
-                                  (unless (spec-align spec) (setf (spec-align spec) (if (spec-zero spec) #\= #\>)))
+                                  (when (spec-zero spec) (setf (spec-align spec) #\=))
                                   (format-integer (check-index value) spec))
                                  ((#\c) (format-string (if (integerp value) (string (code-char value)) value) spec))
                                  ((#\f #\F #\e #\E #\g #\G)
                                   (setf (spec-type spec) conversion)
                                   (unless (spec-precision spec) (setf (spec-precision spec) 6))
-                                  (unless (spec-align spec) (setf (spec-align spec) (if (spec-zero spec) #\= #\>)))
+                                  (when (spec-zero spec) (setf (spec-align spec) #\=))
                                   (format-float (to-float value) spec))
                                  (t (py-error "ValueError" "unsupported format character '~A' (0x~(~X~)) at index ~D"
                                               conversion (char-code conversion) (1- i))))
@@ -456,9 +457,9 @@
     ("degrees" (lambda (x) (* (real-arg x) (/ 180d0 pi-double))))
     ("radians" (lambda (x) (* (real-arg x) (/ pi-double 180d0))))
     ("copysign" (lambda (x y) (float-sign (real-arg y) (abs (real-arg x)))))
-    ("isnan" (lambda (x) (let ((f (real-arg x))) (bool (/= f f)))))
-    ("isinf" (lambda (x) (let ((f (real-arg x))) (bool (and (= f f) (> (abs f) most-positive-double-float))))))
-    ("isfinite" (lambda (x) (let ((f (real-arg x))) (bool (and (= f f) (<= (abs f) most-positive-double-float))))))
+    ("isnan" (lambda (x) (let ((f (real-arg x))) (bool (nan-p f)))))
+    ("isinf" (lambda (x) (let ((f (real-arg x))) (bool (and (not (nan-p f)) (> (abs f) most-positive-double-float))))))
+    ("isfinite" (lambda (x) (let ((f (real-arg x))) (bool (and (not (nan-p f)) (<= (abs f) most-positive-double-float))))))
     ("gcd" (lambda (&rest xs) (apply #'gcd (mapcar #'check-index xs))))
     ("lcm" (lambda (&rest xs) (apply #'lcm (mapcar #'check-index xs))))
     ("factorial" (lambda (n) (let ((n (check-index n)))

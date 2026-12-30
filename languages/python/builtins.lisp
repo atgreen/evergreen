@@ -223,7 +223,7 @@
         ((integerp x) x)
         ((member x '(:true :false)) (numeric x))
         ((floatp x)
-         (cond ((/= x x) (py-error "ValueError" "cannot convert float NaN to integer"))
+         (cond ((nan-p x) (py-error "ValueError" "cannot convert float NaN to integer"))
                ((> (abs x) most-positive-double-float) (py-error "OverflowError" "cannot convert float infinity to integer"))
                (t (truncate x))))
         ((stringp x) (parse-int-text x 10))
@@ -745,7 +745,7 @@
                                 (when (string= order "little") (setf items (reverse items)))
                                 (reduce (lambda (acc b) (+ (* acc 256) b)) items :initial-value 0)))))))
   (define-methods "float"
-    ("is_integer" (self) (bool (and (= self self) (< (abs self) most-positive-double-float) (= self (ffloor self)))))
+    ("is_integer" (self) (bool (and (not (nan-p self)) (< (abs self) most-positive-double-float) (= self (ffloor self)))))
     ("as_integer_ratio" (self) (let ((r (rational self))) (vector (numerator r) (denominator r))))
     ("conjugate" (self) self)
     ("hex" (self) (float-hex self))
@@ -766,7 +766,7 @@
 
 (defun float-hex (x)
   (cond ((zerop x) (if (minusp (float-sign x)) "-0x0.0p+0" "0x0.0p+0"))
-        ((/= x x) "nan")
+        ((nan-p x) "nan")
         ((> (abs x) most-positive-double-float) (if (plusp x) "inf" "-inf"))
         (t (multiple-value-bind (significand exponent sign) (integer-decode-float x)
              (let* ((shift (- 53 (integer-length significand)))
@@ -833,7 +833,7 @@
     ((py-object-p x) (multiple-value-bind (r found) (if ndigits (call-special x "__round__" ndigits) (call-special x "__round__"))
                        (if found r (type-fail "type ~A doesn't define __round__ method" (type-name x)))))
     ((null ndigits) (if (floatp x)
-                        (progn (when (/= x x) (py-error "ValueError" "cannot convert float NaN to integer"))
+                        (progn (when (nan-p x) (py-error "ValueError" "cannot convert float NaN to integer"))
                                (when (> (abs x) most-positive-double-float) (py-error "OverflowError" "cannot convert float infinity to integer"))
                                (round (rational x)))
                         (numeric x)))
@@ -841,7 +841,7 @@
      (let ((x (numeric x)))
        (if (>= ndigits 0) x
            (let ((scale (expt 10 (- ndigits)))) (* scale (round x scale))))))
-    (t (if (or (/= x x) (> (abs x) most-positive-double-float)) x
+    (t (if (or (nan-p x) (> (abs x) most-positive-double-float)) x
            (let ((scale (expt 10 ndigits)))
              (float (/ (round (* (rational x) scale)) scale) 1d0))))))
 
@@ -893,7 +893,24 @@
   (let ((start (keyword-value keywords "start" (if (cdr args) (second args) 0)))
         (items (iterate-list (first args))))
     (when (stringp start) (type-fail "sum() can't sum strings [use ''.join(seq) instead]"))
-    (reduce #'add items :initial-value start)))
+    (if (and (number-p start) (every #'number-p items) (some #'floatp (cons start items)))
+        (neumaier-sum (cons start items))
+        (reduce #'add items :initial-value start))))
+
+(defun neumaier-sum (items)
+  ;; CPython 3.12 and later compensate for rounding when summing floats.
+  (let ((sum 0d0) (compensation 0d0) (exact 0) (all-int t))
+    (dolist (x items)
+      (let ((x (numeric x)))
+        (if (and all-int (integerp x)) (incf exact x)
+            (progn
+              (when all-int (setf all-int nil sum (to-float exact)))
+              (let* ((x (to-float x)) (s (+ sum x)))
+                (if (>= (abs sum) (abs x))
+                    (incf compensation (+ (- sum s) x))
+                    (incf compensation (+ (- x s) sum)))
+                (setf sum s))))))
+    (if all-int exact (+ sum compensation))))
 
 (defun py-enumerate (args keywords)
   (let ((it (py-iter (first args)))
