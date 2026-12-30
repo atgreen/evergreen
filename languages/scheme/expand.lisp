@@ -138,6 +138,7 @@
            (at node name)))
         ((atom value) node)
         ((eq op (identifier "quote")) (at node (cons (at node op) args)))
+        ((eq op (identifier "quasiquote")) (expand-quasiquote node args env))
         ((eq op (identifier "parameterize")) (expand-parameterize node args env))
         ((eq op (identifier "delay")) (expand-delay node args env :delay))
         ((eq op (identifier "delay-force")) (expand-delay node args env :chain))

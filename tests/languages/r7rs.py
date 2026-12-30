@@ -15,8 +15,10 @@ FILE = "tests/r7rs-tests.scm"
 # Never infer success from the number of checks that happened to run.
 SECTIONS = {
     "4.1 Primitive expression types": 27,
+    "4.2 Derived expression types": 74,
     "4.3 Macros": 26,
     "5 Program structure": 15,
+    "6.1 Equivalence Predicates": 25,
     "6.3 Booleans": 18,
     "6.4 Lists": 65,
     "6.5 Symbols": 17,

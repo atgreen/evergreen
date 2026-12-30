@@ -64,13 +64,15 @@ revision. The test reads the committed file with `git show`. For one mode
 use `python3 tests/languages/r7rs.py --tier auto`. The default runs T1,
 assigned T2 and automatic tiering separately.
 
-The runner selects 314 checks in ten complete groups.
+The runner selects 413 checks in twelve complete groups.
 
 | Section | Checks |
 | --- | ---: |
 | 4.1 Primitive expression types | 27 |
+| 4.2 Derived expression types | 74 |
 | 4.3 Macros | 26 |
 | 5 Program structure | 15 |
+| 6.1 Equivalence Predicates | 25 |
 | 6.3 Booleans | 18 |
 | 6.4 Lists | 65 |
 | 6.5 Symbols | 17 |
@@ -114,7 +116,12 @@ the same Core compiler as handwritten expressions.
 `make test-egs` includes direct pattern tests and standalone checks for
 `define-syntax`, `let-syntax`, `letrec-syntax`, shadowing, local macro scope,
 nested and empty repetitions, dotted tails, escaped ellipses, invalid
-macro calls and REPL recovery.
+macro calls and REPL recovery. [The standard Scheme macros](../../languages/scheme/derived.scm)
+are read at build time and travel in the executable. The derived form
+checks cover the scope of named `let`, parallel and sequential multiple
+values, `case-lambda` dispatch and nested quasiquotation. A comma
+evaluates one expression. A comma followed by `@` inserts a list of
+elements into the surrounding list or vector.
 
 ## Scheme control flow
 
