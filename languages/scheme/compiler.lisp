@@ -475,9 +475,22 @@
                                (when (and (equal op "+") (= (length args) 2))
                                  (syntax-location node))))))))))
 
+(defvar *building-program* nil)
+(defvar *program-forms* nil)
+
+(defun run-compiled-form (entry)
+  (let ((*continuation* nil) (*winds* nil) (*handlers* nil))
+    (finish-call (funcall entry))))
+
 (defun execute-form (node)
-  (let ((*core-name* 'scheme) (*continuation* nil) (*winds* nil) (*handlers* nil))
-    (finish-call (funcall (compile-body 0 (lambda () (expression node nil)))))))
+  (let* ((*core-name* 'scheme)
+         (entry (compile-body 0 (lambda () (expression node nil)))))
+    ;; The same path handles library initializers and program forms.
+    ;; Save their compiled closures in dependency order without running
+    ;; the user's code, even for libraries imported through other libraries.
+    (if *building-program*
+        (progn (push (cons (syntax-location node) entry) *program-forms*) +unspecified+)
+        (run-compiled-form entry))))
 
 (defun arity-dispatcher (arities)
   (lambda (&rest procedures)
