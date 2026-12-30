@@ -91,6 +91,13 @@
   (lambda (core definition revision &key (bank (register-bank target)))
     (compile-osr-pair-for target core definition revision bank)))
 
+;;; x86-64 compiles its pairs with COMPILE-OSR-PAIR, which also has the
+;;; graph readers. Every other port whose assigned bridge registered a
+;;; T2-TARGET gets the generic pair compiler. Load after that bridge.
+(let ((port egcl.abi::*machine-target*))
+  (when (and (not (eq port :x64)) (find port *t2-targets* :key #'t2-target-target))
+    (setf egcl.abi::*osr-compiler* (port-osr-compiler port))))
+
 (defun build-osr-machine (core definition revision target bank &optional observations)
   (multiple-value-bind (cfg regions) (build-loop-ssa core definition revision)
     (unless regions (error "OSR requires a natural loop in the selected entry"))

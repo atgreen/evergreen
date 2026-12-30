@@ -248,17 +248,8 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
         program.extend_from_slice(format!("\n(setf *graph-emitter* #'emit-assigned-{emitter})\n").as_bytes());
     }
     if tier == "T2-osr" {
+        // osr.lisp sets *osr-compiler* from the port's T2-TARGET.
         program.extend_from_slice(include_bytes!("../../../../compiler/osr.lisp"));
-        let osr: Option<&[u8]> = match port {
-            Port::S390x => Some(include_bytes!("../../../../compiler/osr-s390x.lisp")),
-            Port::Aarch64 => Some(include_bytes!("../../../../compiler/osr-aarch64.lisp")),
-            Port::Ppc64le => Some(include_bytes!("../../../../compiler/osr-ppc64le.lisp")),
-            Port::X64 | Port::Wasm64 => None,
-        };
-        if let Some(source) = osr {
-            program.push(b'\n');
-            program.extend_from_slice(source);
-        }
     }
     if profile || adaptive(tier) {
         program.extend_from_slice(GRAPH_CHECK.as_bytes());
