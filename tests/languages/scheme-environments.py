@@ -42,3 +42,33 @@ for tier in ("t1", "t2", "auto"):
     assert p.stderr.count("<stdin>:") == 2, p
     assert "missing library export" in p.stderr and "cyclic vector" in p.stderr, p
     print(f"{tier}: eval isolation, import sets, closure, exception and call/cc passed")
+
+script = """
+(import (prefix (only (scheme base) + if) s:)
+        (rename (only (scheme write) write) (write put))
+        (only (scheme base) case let-values values newline))
+(put (s:if #t (s:+ 40 2) 0))
+(newline)
+(put (case 2 ((2) 42)))
+(newline)
+(put (let-values (((a b) (values 20 22))) (s:+ a b)))
+(newline)
+"""
+invalid = [
+    ("(only (scheme base) +)", "(- 2 1)", "unbound variable -"),
+    ("(only (scheme base) +)", "(if #t 1 2)", "unimported syntax if"),
+    ("(only (scheme base) case)", "(memv 1 2)", "unbound variable memv"),
+    ("(except (scheme base) +)", "(+ 2 1)", "unbound variable +"),
+    ("(scheme base) (rename (only (scheme base) -) (- +))", "", "conflicting imports"),
+]
+for tier in ("t1", "t2", "auto"):
+    def run(source):
+        return subprocess.run([binary, "--tier", tier, "/dev/stdin"], input=source,
+                              text=True, capture_output=True, timeout=30)
+
+    p = run(script)
+    assert (p.returncode, p.stdout, p.stderr) == (0, "42\n42\n42\n", ""), p
+    for spec, use, text in invalid:
+        p = run(f"(import {spec})\n{use}\n")
+        assert p.returncode == 1 and text in p.stderr and "/dev/stdin:" in p.stderr, p
+    print(f"{tier}: file imports, renamed syntax, hidden helpers and conflicts passed")

@@ -32,7 +32,9 @@ SECTIONS = {
     "Read syntax": 94,
     "6.14 System interface": 13,
 }
-ADAPTER = """(import (scheme base) (scheme write))
+ADAPTER = """(import (scheme base) (scheme char) (scheme lazy) (scheme inexact)
+        (scheme time) (scheme file) (scheme read) (scheme write) (scheme eval)
+        (scheme process-context) (scheme case-lambda) (scheme r5rs))
 (define (test-begin name) (write name) (newline))
 (define (test expected actual)
   (write expected) (newline)

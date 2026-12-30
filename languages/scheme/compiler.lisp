@@ -221,7 +221,8 @@
 (defun cell (node)
   (let ((name (variable-name node)))
     (or (lexical-home name)
-        (let ((binding (gethash name *globals*)))
+        (let ((binding (or (gethash name *globals*)
+                           (and (null (symbol-package name)) (get name 'library-cell)))))
           (unless binding (fail node "unbound variable ~A" (symbol-name name)))
           (literal binding)))))
 

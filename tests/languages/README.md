@@ -109,7 +109,22 @@ checks in 18 groups at this revision. EGSCM runs the selected sections only.
 Keep the full suite as the destination. It assumes the full numeric
 tower, Unicode and all standard libraries.
 
-## Scheme evaluation
+## Scheme imports and evaluation
+
+A file starting with `import` gets only the requested bindings.
+The REPL and scripts with no import declaration start with the interactive
+prelude. Use `only`, `except`, `prefix` or `rename` to adapt an import.
+For instance this file prints 42 while keeping the other arithmetic
+procedures out of scope.
+
+```scheme
+(import (rename (only (scheme base) +) (+ add)) (scheme write))
+(write (add 40 2))
+```
+
+An imported macro can still reference its own private helpers. Conflicting
+names in the same import declaration cause an error before that
+declaration installs any bindings.
 
 [Environment tests](scheme-environments.py) check `eval` with an
 `interaction-environment` and with an immutable `environment` created

@@ -4,6 +4,7 @@
 
 (defstruct (scheme-env (:constructor scheme-env (globals syntax))) globals syntax)
 (defvar *interaction*)
+(defvar *libraries*)
 
 ;; Each procedure has a home library. Names outside these satellite
 ;; libraries belong to (scheme base).
@@ -41,17 +42,30 @@
         ((member name '("delay" "delay-force") :test #'equal) "lazy")
         (t "base")))
 
+(defun retain-library-bindings (globals frame)
+  ;; Macro templates resolve in this frame even when the importing
+  ;; program excludes or shadows the library's procedures. A fresh
+  ;; symbol holds its cell without publishing another source name.
+  (maphash (lambda (name cell)
+             (let ((private (make-symbol (symbol-name name))))
+               (setf (get private 'library-cell) cell
+                     (gethash name frame) private)))
+           globals))
+
 (defun standard-libraries ()
   (let ((catalog (make-hash-table :test 'equal)))
     (flet ((add (library name binding)
              (push (cons name binding)
                    (gethash (list (identifier "scheme") (identifier library)) catalog))))
-      (maphash (lambda (name cell) (add (procedure-library name) name cell))
-               (initial-globals))
+      (let ((globals (initial-globals)))
+        (retain-library-bindings globals *standard-definitions*)
+        (maphash (lambda (name cell) (add (procedure-library name) name cell)) globals))
       (dolist (word *primitive-syntax*)
         (add (syntax-library word) (identifier word) (identifier word)))
       (maphash (lambda (name transformer) (add "base" name transformer))
                (car *standard-syntax*)))
+    (setf (gethash (list (identifier "evergreen") (identifier "diagnostics")) catalog)
+          (diagnostics-library))
     catalog))
 
 (defun resolve-import (spec catalog)
@@ -92,9 +106,20 @@
           (setf (gethash name frame) binding))))
   env)
 
+(defun import-sets (env specs catalog)
+  ;; Check the whole request before publishing any new binding.
+  (let ((seen (make-hash-table :test 'eq)) (exports nil))
+    (dolist (spec specs)
+      (loop for pair in (resolve-import spec catalog)
+            for prior = (gethash (car pair) seen)
+            do (when (and prior (not (eq prior (cdr pair))))
+                 (error "conflicting imports for ~A" (car pair)))
+               (setf (gethash (car pair) seen) (cdr pair))
+               (push pair exports)))
+    (import-bindings env exports)))
+
 (defun scheme-environment (&rest specs)
-  (let ((catalog (standard-libraries)) (env (empty-environment)))
-    (dolist (spec specs env) (import-bindings env (resolve-import spec catalog)))))
+  (import-sets (empty-environment) specs *libraries*))
 
 (defun report-environment (version &optional syntax-only)
   (unless (eql version 5) (error "expected report version 5"))

@@ -193,6 +193,7 @@
     (apply #'call-at node (arity-dispatcher (nreverse arities)) (nreverse functions))))
 
 (defvar *standard-syntax* nil)
+(defvar *standard-definitions* nil)
 
 (defun load-standard-syntax (path)
   ;; Keep helper macros in the definition environment only.
@@ -205,4 +206,4 @@
                (unless (char= #\% (char (symbol-name name) 0))
                  (setf (gethash name (car exports)) transformer)))
              (car *syntax-environment*))
-    (setf *standard-syntax* exports)))
+    (setf *standard-syntax* exports *standard-definitions* (car *syntax-environment*))))
