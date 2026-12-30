@@ -318,112 +318,6 @@
         (a64 c #x54000043)                               ; B.LO over the call
         (a64-reference c +profile-sample+ (cdr stub) #x94000000))))) ; BL stub
 
-(defun a64-profile-stubs (c)
-  ;; Private, non-collecting leaf entries reached with BL. Keys go in
-  ;; X8. Each stub saves X0 and X1 below SP for scratch; no pointer
-  ;; escapes into the profile page.
-  (when (body-code-profile-stubs c)
-    (let ((record (gensym)) (histogram (gensym)) (done (gensym)) (hits nil))
-      (flet ((jump (condition label) (a64-branch c condition label))
-             (advance (warm)
-               ;; The same 32-bit LCG and interval as x86-64.
-               (multiple-value-bind (shift minimum) (sample-spacing warm)
-                 (a64 c (logior #xb9400209 (ash (/ +profile-seed+ 4) 10))) ; LDR W9,seed
-                 (a64-load-constant c 0 +sample-multiplier+)
-                 (a64 c #x1b007d29)                      ; MUL W9,W9,W0
-                 (a64-load-constant c 0 +sample-increment+)
-                 (a64 c #x0b000129)                      ; ADD W9,W9,W0
-                 (a64 c (logior #xb9000209 (ash (/ +profile-seed+ 4) 10))) ; STR W9,seed
-                 (a64 c (logior #x53007d29 (ash shift 16))) ; LSR W9,W9,#shift
-                 (a64 c #x0b110129)                      ; ADD W9,W9,W17
-                 (a64 c (logior #x11000129 (ash minimum 10))) ; ADD W9,W9,#minimum
-                 (a64 c #xb9000609)))                    ; STR W9,[X16,#4]
-             (bump (offset)
-               (a64 c (logior #xb9400209 (ash (/ offset 4) 10))) ; LDR W9
-               (a64 c #x11000529)                        ; ADD W9,W9,#1
-               (a64 c (logior #xb9000209 (ash (/ offset 4) 10))))) ; STR W9
-        (loop for (kind . label) in (body-code-profile-stubs c) do
-          (mark-label c label)
-          (a64 c #xa9bf07e0)                             ; STP X0,X1,[SP,#-16]!
-          (cond
-            ((or (= kind +profile-call+) (= kind +profile-invoke+))
-             ;; The callable is in X7 between its slot load and the call.
-             (a64-ldr c 8 7 (- +callable-version-offset+ +callable-tag+)))
-            ((= kind +profile-layout+)
-             ;; Token one denotes a non-heap operand. Read only the layout
-             ;; half of the header after checking the tag.
-             (a64-movz c 8 1)
-             (a64-and-imm c 9 0 15)
-             (a64-cmp-imm c 9 +heap-tag+)
-             (jump :ne record)
-             (a64-layout c 0 +heap-tag+ 8)
-             (a64-add-imm c 8 8 1))
-            ((= kind +profile-trips+)
-             ;; X0 is the tagged completed count at the taken exit. Keys
-             ;; are 1 (zero), 2 (1..3), 3 (4..15) and 4 (16 or more).
-             (a64-movz c 8 4)
-             (dolist (threshold (trip-thresholds))
-               (let ((reached (gensym)))
-                 (a64-cmp-imm c 0 (* 2 threshold))
-                 (jump :hs reached)
-                 (a64-add-imm c 8 8 -1)
-                 (mark-label c reached))))
-            ((= kind +profile-tags+)
-             ;; Normalize every even low nibble to fixnum tag zero.
-             (flet ((nibble (reg from)
-                      (let ((odd (gensym)))
-                        (a64-and-imm c reg from 15)
-                        (a64-tst-imm c reg 1)
-                        (jump :ne odd)
-                        (a64-movz c reg 0)
-                        (mark-label c odd))))
-               (nibble 8 0)
-               (nibble 9 1)
-               (a64-lsl c 8 8 4)
-               (a64-orr c 8 8 9)
-               (a64-add-imm c 8 8 1)))
-            (t
-             (assert (= kind +profile-branch+))
-             ;; Only the branch sampler pays for the warmup test.
-             (a64-load-constant c 0 +branch-warm-visits+)
-             (a64 c #x6b00023f)                          ; CMP W17,W0
-             (jump :hs record)
-             (advance t)
-             (jump :al histogram)))
-          (unless (= kind +profile-branch+) (jump :al record)))
-        (mark-label c record)
-        (advance nil)
-        (mark-label c histogram)
-        (dotimes (i 4)
-          (let ((hit (gensym)) (next (gensym)) (retry (gensym)) (claimed (gensym))
-                (key (+ +profile-keys+ (* i 8))))
-            (push (cons hit (+ +profile-counts+ (* i 4))) hits)
-            (a64-ldr c 9 16 key)
-            (a64-cmp c 9 8)
-            (jump :eq hit)
-            (a64-cbnz c 9 next)
-            ;; Only a first observation competes to claim a zero key.
-            (a64-add-imm c 0 16 key)
-            (mark-label c retry)
-            (a64 c #xc85f7c09)                           ; LDXR X9,[X0]
-            (a64-cbnz c 9 claimed)
-            (a64 c #xc8017c08)                           ; STXR W1,X8,[X0]
-            (a64-cbnz c 1 retry)
-            (jump :al hit)
-            (mark-label c claimed)
-            (a64-cmp c 9 8)
-            (jump :eq hit)
-            (mark-label c next)))
-        (bump +profile-other+)
-        (jump :al done)
-        (loop for (label . count) in hits do
-          (mark-label c label)
-          (bump count)
-          (jump :al done))
-        (mark-label c done)
-        (a64 c #xa8c107e0)                               ; LDP X0,X1,[SP],#16
-        (a64 c #xd65f03c0)))))                           ; RET
-
 (defun a64-epilogue (c status)
   (a64-movz c 8 status)
   (a64-mov c +a64-sp+ +a64-fp+)
@@ -527,6 +421,23 @@
        :helper 16 :mapped-call #'a64-mapped-call
        :jump-register (lambda (c reg) (a64 c (logior #xd61f0000 (ash reg 5)))) ; BR
        :frame-to-sp #'a64-frame-to-sp :pending-conversion 'a64-pending-conversion
+       :key 8 :st-w #'a64-str-w
+       :mul32 (lambda (c rd rn rm) (a64 c (logior #x1b007c00 (ash rm 16) (ash rn 5) rd))) ; MUL Wd
+       :add32 (lambda (c rd rn rm) (a64 c (logior #x0b000000 (ash rm 16) (ash rn 5) rd))) ; ADD Wd
+       :add32-imm (lambda (c rd rn imm)
+                    (check-type imm (unsigned-byte 12))
+                    (a64 c (logior #x11000000 (ash imm 10) (ash rn 5) rd))) ; ADD Wd,Wn,#imm
+       :lsr32 (lambda (c rd rn n) (a64 c (logior #x53007c00 (ash n 16) (ash rn 5) rd))) ; LSR Wd
+       :cmp32 (lambda (c rn rm) (a64 c (logior #x6b00001f (ash rm 16) (ash rn 5)))) ; CMP Wn,Wm
+       :load-reserved (lambda (c rt rn) (a64 c (logior #xc85f7c00 (ash rn 5) rt))) ; LDXR
+       :store-conditional (lambda (c rt rn retry)
+                            ;; STXR W1,Xt,[Xn]. The stub saved X1.
+                            (a64 c (logior #xc8017c00 (ash rn 5) rt))
+                            (a64-cbnz c 1 retry))
+       :stub-save (lambda (c) (a64 c #xa9bf07e0))              ; STP X0,X1,[SP,#-16]!
+       :stub-return (lambda (c)
+                      (a64 c #xa8c107e0)                         ; LDP X0,X1,[SP],#16
+                      (a64 c #xd65f03c0))                        ; RET
        :store-barrier #'a64-store-barrier :cons-prefix 'a64-cons-prefix :checked 'a64-checked
        :ash-right (lambda (c)
                     ;; Shift the tagged dividend and clear the discarded bit.
@@ -1691,7 +1602,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                  (a64-str c 0 +a64-exec+ +exec-pending+)
                  (a64-branch c :al transfer))
       (risc-transfer-exit c body)
-      (a64-profile-stubs c)
+      (risc-profile-stubs c)
       (finish-object c definition revision frame homes arity minimum rest-p))))
 
 (setf *object-target* +linux-arm64+

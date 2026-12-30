@@ -305,115 +305,6 @@
         (ppc c #x41800008)                               ; BLT over the call
         (ppc-reference c +profile-sample+ (cdr stub) #x48000001))))) ; BL stub
 
-(defun ppc-profile-stubs (c)
-  ;; Private, non-collecting leaf entries reached with BL. Keys go in
-  ;; r11. Each stub saves r3 and r4 in the protected zone below SP for
-  ;; scratch; no pointer escapes into the profile page.
-  (when (body-code-profile-stubs c)
-    (let ((record (gensym)) (histogram (gensym)) (done (gensym)) (hits nil))
-      (flet ((jump (condition label) (ppc-branch c condition label))
-             (advance (warm)
-               ;; The same 32-bit LCG and interval as x86-64.
-               (multiple-value-bind (shift minimum) (sample-spacing warm)
-                 (ppc-lwz c 12 14 +profile-seed+)
-                 (ppc-load-constant c 3 +sample-multiplier+)
-                 (ppc c (ppc-x-form 12 12 3 235))        ; MULLW r12,r12,r3
-                 (ppc-load-constant c 3 +sample-increment+)
-                 (ppc-add c 12 12 3)
-                 (ppc-stw c 12 14 +profile-seed+)
-                 ;; RLWINM r12,r12,32-SHIFT,SHIFT,31: a word shift right.
-                 (ppc c (logior (ppc-d-form 21 12 12 0) (ash (- 32 shift) 11)
-                                (ash shift 6) (ash 31 1)))
-                 (ppc-add c 12 12 15)
-                 (ppc-addi c 12 12 minimum)
-                 (ppc-stw c 12 14 4)))
-             (bump (offset)
-               (ppc-lwz c 12 14 offset)
-               (ppc-addi c 12 12 1)
-               (ppc-stw c 12 14 offset)))
-        (loop for (kind . label) in (body-code-profile-stubs c) do
-          (mark-label c label)
-          (ppc-std c 3 +ppc-sp+ -8)
-          (ppc-std c 4 +ppc-sp+ -16)
-          (cond
-            ((= kind +profile-call+)
-             ;; The callable is in r10 between its slot load and the call.
-             (ppc-ld c 11 10 (- +callable-version-offset+ +callable-tag+)))
-            ((= kind +profile-layout+)
-             ;; Token one denotes a non-heap operand. Read only the layout
-             ;; half of the header after checking the tag.
-             (ppc-li c 11 1)
-             (risc-check-tag c +heap-tag+ record)
-             (ppc-layout c 3 +heap-tag+ 11)
-             (ppc-addi c 11 11 1))
-            ((= kind +profile-trips+)
-             ;; r3 is the tagged completed count at the taken exit. Keys
-             ;; are 1 (zero), 2 (1..3), 3 (4..15) and 4 (16 or more).
-             (ppc-li c 11 4)
-             (dolist (threshold (trip-thresholds))
-               (let ((reached (gensym)))
-                 (check-type threshold (unsigned-byte 15))
-                 (ppc-cmpl-imm c 3 (* 2 threshold))
-                 (jump :hs reached)
-                 (ppc-addi c 11 11 -1)
-                 (mark-label c reached))))
-            ((= kind +profile-tags+)
-             ;; Normalize every even low nibble to fixnum tag zero.
-             (flet ((nibble (reg from)
-                      (let ((odd (gensym)))
-                        (ppc-andi. c reg from 15)
-                        (ppc-test-bits c reg 1)
-                        (jump :ne odd)
-                        (ppc-li c reg 0)
-                        (mark-label c odd))))
-               (nibble 11 3)
-               (nibble 12 4)
-               (ppc-sldi c 11 11 4)
-               (ppc-or c 11 11 12)
-               (ppc-addi c 11 11 1)))
-            (t
-             (assert (= kind +profile-branch+))
-             ;; Only the branch sampler pays for the warmup test.
-             (ppc-load-constant c 3 +branch-warm-visits+)
-             (ppc-cmplw c 15 3)
-             (jump :hs record)
-             (advance t)
-             (jump :al histogram)))
-          (unless (= kind +profile-branch+) (jump :al record)))
-        (mark-label c record)
-        (advance nil)
-        (mark-label c histogram)
-        (dotimes (i 4)
-          (let ((hit (gensym)) (next (gensym)) (retry (gensym)) (claimed (gensym))
-                (key (+ +profile-keys+ (* i 8))))
-            (push (cons hit (+ +profile-counts+ (* i 4))) hits)
-            (ppc-ld c 12 14 key)
-            (ppc-cmpd c 12 11)
-            (jump :eq hit)
-            (ppc-cbnz c 12 next)
-            ;; Only a first observation competes to claim a zero key.
-            (ppc-addi c 3 14 key)
-            (mark-label c retry)
-            (ppc c (ppc-x-form 12 0 3 84))               ; LDARX r12,0,r3
-            (ppc-cbnz c 12 claimed)
-            (ppc c (ppc-x-form 11 0 3 214 1))            ; STDCX. r11,0,r3
-            (jump :ne retry)
-            (jump :al hit)
-            (mark-label c claimed)
-            (ppc-cmpd c 12 11)
-            (jump :eq hit)
-            (mark-label c next)))
-        (bump +profile-other+)
-        (jump :al done)
-        (loop for (label . count) in hits do
-          (mark-label c label)
-          (bump count)
-          (jump :al done))
-        (mark-label c done)
-        (ppc-ld c 3 +ppc-sp+ -8)
-        (ppc-ld c 4 +ppc-sp+ -16)
-        (ppc c #x4e800020)))))                           ; BLR
-
 (defun ppc-epilogue (c status)
   (ppc-li c 11 status)
   (ppc-ld c 0 +ppc-fp+ 8)
@@ -567,6 +458,24 @@
        :helper 12 :mapped-call #'ppc-mapped-call
        :jump-register (lambda (c reg) (ppc-mtctr c reg) (ppc c #x4e800420)) ; BCTR
        :frame-to-sp #'ppc-frame-to-sp :pending-conversion 'ppc-pending-conversion
+       :key 11 :st-w #'ppc-stw
+       :mul32 (lambda (c rd ra rb) (ppc c (ppc-x-form rd ra rb 235))) ; MULLW
+       :add32 #'ppc-add :add32-imm #'ppc-addi
+       :lsr32 (lambda (c rd rs n)                                 ; RLWINM RD,RS,32-N,N,31
+                (ppc c (logior (ppc-d-form 21 rs rd 0) (ash (- 32 n) 11) (ash n 6) (ash 31 1))))
+       :cmp32 #'ppc-cmplw
+       :load-reserved (lambda (c rt ra) (ppc c (ppc-x-form rt 0 ra 84))) ; LDARX RT,0,RA
+       :store-conditional (lambda (c rs ra retry)
+                            (ppc c (ppc-x-form rs 0 ra 214 1))      ; STDCX. RS,0,RA
+                            (ppc-branch c :ne retry))
+       :stub-save (lambda (c)
+                    ;; The protected zone below SP.
+                    (ppc-std c 3 +ppc-sp+ -8)
+                    (ppc-std c 4 +ppc-sp+ -16))
+       :stub-return (lambda (c)
+                      (ppc-ld c 3 +ppc-sp+ -8)
+                      (ppc-ld c 4 +ppc-sp+ -16)
+                      (ppc c #x4e800020))                        ; BLR
        :store-barrier (lambda (c) (ppc c #x7c2004ac))         ; LWSYNC
        :checked 'ppc-checked
        :ash-right (lambda (c)
@@ -1017,7 +926,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
         (risc-count c (if value 3 2))
         (ppc-named-dispatch c slot transfer nil)
         (ppc-epilogue c +status-normal+))
-      (ppc-profile-stubs c)
+      (risc-profile-stubs c)
       (risc-limit-stubs c)
       (ppc-runtime-failure-stubs c transfer)
       (loop for label in (list bad-number bad-list exhausted bad-arity)

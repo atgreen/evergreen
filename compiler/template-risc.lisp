@@ -126,11 +126,26 @@
 ;;;   FRAME-TO-SP (frame)        SP = FP - FRAME, keeping the flags
 ;;;   PENDING-CONVERSION (transfer)  signal a pending error code as a
 ;;;                              condition in this frame's handlers
+;;;
+;;; Steps of the profile samplers (see RISC-PROFILE-STUBS):
+;;;   KEY                        the register a sampler leaves its key in
+;;;   ST-W (rs base disp)        store the low 32 bits of RS
+;;;   MUL32, ADD32 (rd ra rb)    RD = RA op RB in the low 32 bits
+;;;   ADD32-IMM (rd ra imm)      RD = RA + IMM in the low 32 bits
+;;;   LSR32 (rd rs n)            RD = the low 32 bits of RS shifted right
+;;;   CMP32 (ra rb)              unsigned compare of the low 32 bits
+;;;   LOAD-RESERVED (rt base)    load the word at BASE and reserve it
+;;;   STORE-CONDITIONAL (rs base retry)  store RS at BASE if still
+;;;                              reserved, else branch to RETRY
+;;;   STUB-SAVE (), STUB-RETURN ()  save OBJ and ARG below SP; restore
+;;;                              them and return from the stub
 (defstruct risc-port
   name obj idx arg aux tmp exec callable fp sp args link
   load-tagged root-load ld-w profile heat decision results epilogue invoke combine-values
   vector-call structure listed-sites named-dispatch inline-call helper mapped-call
   jump-register store-barrier cons-prefix checked ash-right frame-to-sp pending-conversion
+  key st-w mul32 add32 add32-imm lsr32 cmp32 load-reserved store-conditional stub-save
+  stub-return
   ld st load-constant call-helper sp-adjust home store-indexed lsl-reg and-not low-half
   double-address store-double st-pair zero entry
   cmp-mem cmp-mem-imm branch-nonzero-mem add-if-fixnum add-tag remove-tag add-w-imm
@@ -212,6 +227,12 @@
 (defun r-mapped-call (c kind return) (funcall (risc-port-mapped-call *risc*) c kind return))
 (defun r-jump-register (c reg) (funcall (risc-port-jump-register *risc*) c reg))
 (defun r-checked (c op overflow) (funcall (risc-port-checked *risc*) c op overflow))
+(defun r-st-w (c rs base disp) (funcall (risc-port-st-w *risc*) c rs base disp))
+(defun r-mul32 (c rd ra rb) (funcall (risc-port-mul32 *risc*) c rd ra rb))
+(defun r-add32 (c rd ra rb) (funcall (risc-port-add32 *risc*) c rd ra rb))
+(defun r-add32-imm (c rd ra imm) (funcall (risc-port-add32-imm *risc*) c rd ra imm))
+(defun r-lsr32 (c rd rs n) (funcall (risc-port-lsr32 *risc*) c rd rs n))
+(defun r-cmp32 (c ra rb) (funcall (risc-port-cmp32 *risc*) c ra rb))
 (defun r-load-nil (c reg) (funcall (risc-port-load-nil *risc*) c reg))
 (defun r-compare-nil (c reg) (funcall (risc-port-compare-nil *risc*) c reg))
 
@@ -1706,3 +1727,112 @@ emits what OWN does not."
                  (r-branch c :eq target)))
       (r-epilogue c +status-transfer+)
       (when shuffle (funcall shuffle :stubs nil c (rb-load-home body) (rb-store-home body))))))
+
+;;; Profile samplers. RISC-PORT PROFILE counts an event in the site's
+;;; record and, for a sampled kind, branches and links to the kind's
+;;; stub here once the count passes the record's next sample. TMP then
+;;; points at the record and HEAT holds the count. Each stub is a
+;;; private, non-collecting leaf entry. It leaves the key in KEY, saves
+;;; OBJ and ARG below SP for scratch, and lets no pointer escape into
+;;; the profile page.
+(defun risc-profile-stubs (c)
+  (when (body-code-profile-stubs c)
+    (with-risc-registers
+      (let ((key (risc-port-key *risc*)) (heat (risc-port-heat *risc*)) (page tmp)
+            (record (gensym)) (histogram (gensym)) (done (gensym)) (hits nil))
+        (flet ((jump (condition label) (r-branch c condition label))
+               (advance (warm)
+                 ;; The same 32-bit LCG and interval as x86-64.
+                 (multiple-value-bind (shift minimum) (sample-spacing warm)
+                   (r-ld-w c idx page +profile-seed+)
+                   (r-load-constant c obj +sample-multiplier+)
+                   (r-mul32 c idx idx obj)
+                   (r-load-constant c obj +sample-increment+)
+                   (r-add32 c idx idx obj)
+                   (r-st-w c idx page +profile-seed+)
+                   (r-lsr32 c idx idx shift)
+                   (r-add32 c idx idx heat)
+                   (r-add32-imm c idx idx minimum)
+                   (r-st-w c idx page 4)))
+               (bump (offset)
+                 (r-ld-w c idx page offset)
+                 (r-add32-imm c idx idx 1)
+                 (r-st-w c idx page offset)))
+          (loop for (kind . label) in (body-code-profile-stubs c) do
+            (mark-label c label)
+            (funcall (risc-port-stub-save *risc*) c)
+            (cond
+              ((or (= kind +profile-call+) (= kind +profile-invoke+))
+               ;; The callable is in CALLABLE between its slot load and the call.
+               (r-ld c key callable (- +callable-version-offset+ +callable-tag+)))
+              ((= kind +profile-layout+)
+               ;; Token one denotes a non-heap operand. Read only the layout
+               ;; half of the header after checking the tag.
+               (r-load-constant c key 1)
+               (risc-check-tag c +heap-tag+ record)
+               (r-layout c obj +heap-tag+ key)
+               (r-add-imm c key key 1))
+              ((= kind +profile-trips+)
+               ;; OBJ is the tagged completed count at the taken exit. Keys
+               ;; are 1 (zero), 2 (1..3), 3 (4..15) and 4 (16 or more).
+               (r-load-constant c key 4)
+               (dolist (threshold (trip-thresholds))
+                 (let ((reached (gensym)))
+                   (check-type threshold (unsigned-byte 15))
+                   (r-cmpl-imm c obj (* 2 threshold))
+                   (jump :hs reached)
+                   (r-add-imm c key key -1)
+                   (mark-label c reached))))
+              ((= kind +profile-tags+)
+               ;; Normalize every even low nibble to fixnum tag zero.
+               (flet ((nibble (reg from)
+                        (let ((odd (gensym)))
+                          (r-and-imm c reg from 15)
+                          (r-test-bits c reg 1)
+                          (jump :ne odd)
+                          (r-load-constant c reg 0)
+                          (mark-label c odd))))
+                 (nibble key obj)
+                 (nibble idx arg)
+                 (r-lsl c key key 4)
+                 (r-or c key key idx)
+                 (r-add-imm c key key 1)))
+              (t
+               (assert (= kind +profile-branch+))
+               ;; Only the branch sampler pays for the warmup test.
+               (r-load-constant c obj +branch-warm-visits+)
+               (r-cmp32 c heat obj)
+               (jump :hs record)
+               (advance t)
+               (jump :al histogram)))
+            (unless (= kind +profile-branch+) (jump :al record)))
+          (mark-label c record)
+          (advance nil)
+          (mark-label c histogram)
+          (dotimes (i 4)
+            (let ((hit (gensym)) (next (gensym)) (retry (gensym)) (claimed (gensym))
+                  (slot (+ +profile-keys+ (* i 8))))
+              (push (cons hit (+ +profile-counts+ (* i 4))) hits)
+              (r-ld c idx page slot)
+              (r-cmp-signed c idx key)
+              (jump :eq hit)
+              (r-cbnz c idx next)
+              ;; Only a first observation competes to claim a zero key.
+              (r-add-imm c obj page slot)
+              (mark-label c retry)
+              (funcall (risc-port-load-reserved *risc*) c idx obj)
+              (r-cbnz c idx claimed)
+              (funcall (risc-port-store-conditional *risc*) c key obj retry)
+              (jump :al hit)
+              (mark-label c claimed)
+              (r-cmp-signed c idx key)
+              (jump :eq hit)
+              (mark-label c next)))
+          (bump +profile-other+)
+          (jump :al done)
+          (loop for (label . count) in hits do
+            (mark-label c label)
+            (bump count)
+            (jump :al done))
+          (mark-label c done)
+          (funcall (risc-port-stub-return *risc*) c))))))
