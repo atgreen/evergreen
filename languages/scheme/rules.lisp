@@ -28,7 +28,7 @@
   (let* ((parts (proper-items node))
          (args (cdr parts))
          (custom (and args (name-p (syntax-value (car args)))))
-         (dots (if custom (variable-name (pop args)) (identifier "..."))))
+         (dots (and custom (variable-name (pop args)))))
     (unless (and parts (cdr args)
                  (eq (resolved (variable-name (car parts)) env) (identifier "syntax-rules")))
       (fail node "expected syntax-rules"))
@@ -37,8 +37,7 @@
         (let ((pair (proper-items rule)))
           (unless (and (= (length pair) 2) (consp (syntax-value (car pair))))
             (fail rule "expected a macro pattern and template"))))
-      (make-transformer :literals literals :environment env :rules args
-                        :dots (unless (member dots literals) dots)))))
+      (make-transformer :literals literals :environment env :rules args :dots dots))))
 
 (defun identifiers-in (node)
   (let ((names nil))
@@ -55,10 +54,12 @@
 
 (defun dots-p (macro node)
   (let ((name (and node (syntax-value node))))
-    (and (transformer-dots macro) (name-p name)
-         (or (eq name (transformer-dots macro))
-             (and (eq (transformer-dots macro) (identifier "..."))
-                  (equal (symbol-name name) "..."))))))
+    ;; An explicit ellipsis belongs to this rule. The default is syntax
+    ;; imported at the definition site and may be renamed or shadowed.
+    (and (name-p name) (not (member name (transformer-literals macro)))
+         (if (transformer-dots macro)
+             (eq name (transformer-dots macro))
+             (eq (resolved name (transformer-environment macro)) (identifier "..."))))))
 
 (defun match-rule (macro pattern use env)
   ;; A variable under N ellipses holds an N-level tree of repetitions.
@@ -66,7 +67,7 @@
   (let ((literals (transformer-literals macro))
         (definition (transformer-environment macro)))
     (labels ((miss () (throw 'mismatch nil))
-             (wild (name) (and (name-p name) (equal (symbol-name name) "_")))
+             (wild (name) (and (name-p name) (eq (resolved name definition) (identifier "_"))))
              (match-one (p input)
                (let ((x (syntax-value p)) (y (syntax-value input)))
                  (cond

@@ -49,4 +49,22 @@ for tier in ("t1", "t2", "auto"):
     assert (p.returncode, p.stdout) == (0, "42\n43\n"), p
     assert "<stdin>:5:8: expected one (missing #f)" in p.stderr, p
     assert "<stdin>:6:1: syntax-error requires a literal string" in p.stderr, p
+    renamed = """
+(import (rename (scheme base) (_ any) (... more)) (scheme write))
+(define-syntax add (syntax-rules () ((any any x more) (+ x more))))
+(write (add missing 10 12 20))
+(define-syntax pick (syntax-rules () ((any any any x) x)))
+(write (pick a b 43))
+(define-syntax literal (syntax-rules (more) ((any x more) x) ((any . any) #f)))
+(write (literal 44 more))
+(write (literal 44 0))
+(write (let ((any 1) (more 2))
+         (let-syntax ((pair (syntax-rules () ((m any more) (list any more)))))
+           (pair 20 22))))
+(define-syntax explicit (syntax-rules dots () ((m x dots) (list x dots))))
+(write (explicit 45 46))
+"""
+    p = subprocess.run([binary, "--tier", tier, "-"], input=renamed, text=True,
+                       capture_output=True, timeout=30)
+    assert (p.returncode, p.stdout, p.stderr) == (0, "424344#f(20 22)(45 46)", ""), p
     print(f"{tier}: hygienic scope, nested ellipses, continuation macro and recovery passed")
