@@ -51,9 +51,8 @@
                     collect (cons id op)))
          (core (egcl.xc::make-core-function :name 'scheme :arity arity
                   :homes (builder-homes *body*) :operations ops))
-         (bytes (egcl.xc::emit-core-t1 core 1 1))
          (pool (coerce (nreverse (builder-literals *body*)) 'simple-vector)))
-    (egcl-prim:install-code (coerce bytes 'simple-vector) (vector #() #() #() pool))))
+    (evergreen.core:install core pool)))
 
 (defun fail (node message &rest args)
   (error "~A: ~A" (syntax-location node) (apply #'format nil message args)))

@@ -637,9 +637,13 @@
   (let ((paint (find-symbol "%REPL-PAINT" "EGCL-EXT")))
     (if (and paint (fboundp paint)) (funcall paint style text) text)))
 
+;; Every compiler step is a new invocation. Resolve the private package
+;; helper during bootstrap so separately saved frontends can also use it.
+(defun enter-compiler-step ()
+  (egcl-prim::library-helper "%INSTALL-ARITY-SIGNALLER"))
+
 (defun resident-repl (interactive reporter step)
-  ;; Every step is a new invocation; register the arity signaller in each.
-  (egcl-prim::library-helper "%INSTALL-ARITY-SIGNALLER")
+  (enter-compiler-step)
   ;; WebAssembly has no second thread to compile on. The runtime calls
   ;; this when T1 code gets hot.
   (when (and (eq egcl.abi::*target-architecture* :wasm64)

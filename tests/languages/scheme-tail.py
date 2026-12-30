@@ -26,8 +26,10 @@ source = """
   (if (= n 0) (stack-depth) (+ 0 (grow (- n 1)))))
 (grow 1)
 (grow 64)
+(procedure-tier ping)
 (ping 10000)
 (ping 10000000)
+(procedure-tier ping)
 """
 
 
@@ -36,13 +38,22 @@ def small_stack():
     resource.setrlimit(resource.RLIMIT_STACK, (2 * 1024 * 1024, hard))
 
 
-result = subprocess.run([binary], input=source, capture_output=True, text=True,
-                        timeout=180, preexec_fn=small_stack)
-assert result.returncode == 0 and not result.stderr, result
-low, high, short, long = result.stdout.splitlines()
-assert int(high) >= int(low) + 63, (low, high)
-a, b = [list(map(int, row.strip("()").split())) for row in (short, long)]
-assert a[0] == b[0] == 42, (a, b)
-assert a[1] == b[1] and a[1] < 64, (a, b)
-assert 0 < b[2] <= a[2] + 1024 * 1024, (a, b)
-print(f"Non-tail depth {low} -> {high}, tail [answer, frames, live bytes] {a} -> {b}")
+for tier in ("t1", "t2", "auto"):
+    result = subprocess.run([binary, "--tier", tier], input=source,
+                            capture_output=True, text=True,
+                            timeout=180, preexec_fn=small_stack)
+    assert result.returncode == 0 and not result.stderr, result
+    low, high, before, short, long, after = result.stdout.splitlines()
+    assert int(high) >= int(low) + 63, (low, high)
+    a, b = [list(map(int, row.strip("()").split())) for row in (short, long)]
+    assert a[0] == b[0] == 42, (a, b)
+    assert a[1] == b[1] and a[1] < 64, (a, b)
+    assert 0 < b[2] <= a[2] + 1024 * 1024, (a, b)
+    # The runtime tracks promotion from the initial installation. Forced
+    # assigned code bypasses the automatic publication path.
+    if tier == "auto":
+        assert (before, after) == ("1", "2"), (before, after)
+    if tier == "t1":
+        assert (before, after) == ("1", "1"), (before, after)
+    print(f"{tier}: non-tail depth {low} -> {high}, "
+          f"tail [answer, frames, live bytes] {a} -> {b}")

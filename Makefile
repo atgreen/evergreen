@@ -32,8 +32,8 @@ build: $(EGCL) $(EGCLCTL) ## Build egcl with ASDF and UIOP, plus egclctl on Linu
 .PHONY: egs test-egs
 egs: target/release/egs ## Build the standalone Scheme executable
 
-target/release/egs: $(EGCL) $(wildcard languages/scheme/*.lisp)
-	$(EGCL) --no-init --load languages/scheme/build.lisp
+target/release/egs: $(EGCL) languages/core.lisp $(wildcard languages/scheme/*.lisp)
+	EGCL_SAVE_LANGUAGE=1 $(EGCL) --no-init --load languages/scheme/build.lisp
 
 test-egs: egs ## Run Scheme reader and standalone application checks
 	$(EGCL) --no-init --load tests/languages/scheme-reader.lisp
