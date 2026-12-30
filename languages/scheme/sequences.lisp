@@ -48,3 +48,23 @@
   (funcall bind "vector-ref" #'svref)
   (funcall bind "vector-set!" (lambda (xs i v)
                                 (setf (svref xs i) v) +unspecified+)))
+
+(defun datum-equal (x y)
+  ;; Record pairs of subgraphs, since a cycle can lead back to the
+  ;; same left-hand object with a different right-hand counterpart.
+  (let ((seen (make-hash-table :test 'eq)))
+    (labels ((known (a b)
+               (or (member b (gethash a seen) :test #'eq)
+                   (progn (push b (gethash a seen)) nil)))
+             (same (a b)
+               (cond ((eql a b) t)
+                     ((consp a)
+                      (and (consp b)
+                           (or (known a b)
+                               (and (same (car a) (car b)) (same (cdr a) (cdr b))))))
+                     ((simple-vector-p a)
+                      (and (simple-vector-p b) (= (length a) (length b))
+                           (or (known a b)
+                               (loop for x across a for y across b always (same x y)))))
+                     (t (and (stringp a) (stringp b) (string= a b))))))
+      (same x y))))

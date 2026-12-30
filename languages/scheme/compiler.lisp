@@ -251,21 +251,67 @@
     (result :invoke (literal #'push-next)
             (closure 1 (lambda () (funcall next 0))))))
 
+(defun branch (test next yes no)
+  ;; Both branches share a single continuation. Never duplicate the
+  ;; rest of the enclosing program for each path through a conditional.
+  (save-next next)
+  (let ((dst (home)) (otherwise (gensym)) (done (gensym)))
+    (emit :branch-eq test (literal +false+) otherwise)
+    (emit :copy dst (funcall yes))
+    (emit :jump done)
+    (emit :label otherwise)
+    (emit :copy dst (funcall no))
+    (emit :label done)
+    dst))
+
 (defun conditional (node args next)
   (unless (<= 2 (length args) 3) (fail node "expected two or three operands for if"))
   (expression (first args)
     (lambda (test)
-      ;; Both branches share a single continuation. Never duplicate
-      ;; the rest of the enclosing program for each path through IF.
-      (save-next next)
-      (let ((dst (home)) (no (gensym)) (done (gensym)))
-        (emit :branch-eq test (literal +false+) no)
-        (emit :copy dst (expression (second args) nil))
-        (emit :jump done)
-        (emit :label no)
-        (emit :copy dst (if (third args) (expression (third args) nil) (literal +unspecified+)))
-        (emit :label done)
-        dst))))
+      (branch test next
+              (lambda () (expression (second args) nil))
+              (lambda () (if (third args) (expression (third args) nil) (literal +unspecified+)))))))
+
+(defun short-circuit (args next and-p)
+  (cond ((null args) (deliver (literal (if and-p +true+ +false+)) next))
+        ((null (cdr args)) (expression (first args) next))
+        (t
+         (expression (first args)
+           (lambda (test)
+             (let ((keep (lambda () test))
+                   (more (lambda () (short-circuit (rest args) nil and-p))))
+               (branch test next (if and-p more keep) (if and-p keep more))))))))
+
+(defun clauses (args next)
+  (unless args (return-from clauses (deliver (literal +unspecified+) next)))
+  (let ((clause (proper-items (first args))))
+    (unless clause (fail (first args) "empty cond clause"))
+    (cond ((and (eq (syntax-value (car clause)) (identifier "else"))
+                (not (lexical-home (identifier "else"))))
+           (when (cdr args) (fail (first args) "else must come last"))
+           (compile-sequence (cdr clause) next))
+          (t
+           (expression (car clause)
+             (lambda (test)
+               (branch test next
+                       (lambda () (if (cdr clause) (compile-sequence (cdr clause) nil) test))
+                       (lambda () (clauses (cdr args) nil)))))))))
+
+(defun recursive-let (node args next)
+  ;; Leading internal definitions already provide the shared cells
+  ;; and left-to-right initialization needed by letrec*.
+  (unless (cdr args) (fail node "missing letrec body"))
+  (let ((definitions
+          (loop for binding in (proper-items (first args))
+                for pair = (proper-items binding)
+                for loc = (syntax-location binding)
+                do (unless (= (length pair) 2) (fail binding "invalid recursive binding"))
+                collect (make-syntax :location loc
+                          :value (cons (make-syntax :location loc :value (identifier "define"))
+                                       pair))))
+        (key (gensym)))
+    (push (cons key (procedure node nil (append definitions (cdr args)))) (builder-locals *body*))
+    (application nil next (list key))))
 
 (defun define-binding (node args next)
   (unless (and args (cdr args)) (fail node "missing definition"))
@@ -316,6 +362,10 @@
                 (deliver (literal (datum (first args))) next))
                ((equal op "if") (conditional node args next))
                ((equal op "begin") (compile-sequence args next))
+               ((equal op "cond") (clauses args next))
+               ((equal op "and") (short-circuit args next t))
+               ((equal op "or") (short-circuit args next nil))
+               ((member op '("letrec" "letrec*") :test #'equal) (recursive-let node args next))
                ((equal op "let") (parallel-let node args next))
                ((equal op "lambda")
                 (unless args (fail node "missing lambda parameters"))

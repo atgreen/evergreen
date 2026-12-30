@@ -64,15 +64,18 @@ revision. The test reads the committed file with `git show`. For one mode
 use `python3 tests/languages/r7rs.py --tier auto`. The default runs T1,
 assigned T2 and automatic tiering separately.
 
-The selection covers all 27 Primitive expression types checks (4.1),
-18 Booleans checks (6.3) and 17 Symbols checks (6.5). The runner copies the selected section text verbatim.
-It supplies a small Scheme procedure for each test operation in place of
-the full suite's imports and framework. These sections use two-argument
-tests with single-line expected and actual values. The driver compares
-their printed representations and rejects missing results, extra output,
-diagnostics and unsuccessful exits. This adapter cannot establish general
-object equality or run tests needing macros, exceptions or approximate
-numeric comparisons.
+The 96 selected checks cover all of Primitive expression types (4.1,
+27 checks), Booleans (6.3, 18), Symbols (6.5, 17) and Control Features
+(6.10, 34). The runner supplies small Scheme procedures in place of the
+full suite's imports and framework. In 6.10 it wraps the four single-line
+`test-error` operands in zero-argument procedures. This delays execution
+until a handler is active. The handler must receive an error object.
+The other test forms are copied verbatim.
+
+The driver compares single-line printed expected and actual values.
+It rejects missing results, extra output, diagnostics and unsuccessful
+exits. This adapter cannot establish general object equality or handle
+approximate numeric comparisons.
 
 For a reference run, use `make -C build/chibi-scheme` followed by
 `make -C build/chibi-scheme test-r7rs`. Chibi on Linux x86-64 ran 1,325

@@ -69,7 +69,10 @@
 
 (defun token-value (text location)
   (let ((start (if (find (char text 0) "+-") 1 0)))
-    (cond ((member text '("#f" "#false") :test #'string-equal) +false+)
+    (cond ((and (= (length text) 3) (char= (char text 0) #\#)
+                (char= (char text 1) #\\))
+           (char text 2))
+          ((member text '("#f" "#false") :test #'string-equal) +false+)
           ((member text '("#t" "#true") :test #'string-equal) +true+)
           ((char= (char text 0) #\#) (error "~A: unknown literal ~A" location text))
           ((and (< start (length text))

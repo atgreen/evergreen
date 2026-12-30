@@ -3,6 +3,7 @@
 """Run complete, independently runnable sections of Chibi's R7RS-small suite."""
 import argparse
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -10,14 +11,22 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 PIN = "56295fae015e25f790f6a71b8ae64643ec663df0"
 FILE = "tests/r7rs-tests.scm"
-# Every check in these sections has two arguments and a one-line printed
-# answer. Never infer success from the number of checks that happened to run.
-SECTIONS = {"4.1 Primitive expression types": 27, "6.3 Booleans": 18, "6.5 Symbols": 17}
+# Never infer success from the number of checks that happened to run.
+SECTIONS = {
+    "4.1 Primitive expression types": 27,
+    "6.3 Booleans": 18,
+    "6.5 Symbols": 17,
+    "6.10 Control Features": 34,
+}
 ADAPTER = """(import (scheme base) (scheme write))
 (define (test-begin name) (write name) (newline))
 (define (test expected actual)
   (write expected) (newline)
   (write actual) (newline))
+(define (expect-error thunk)
+  (test #t (call/cc (lambda (exit)
+    (with-exception-handler (lambda (e) (exit (error-object? e)))
+      (lambda () (thunk) #f))))))
 (define (test-end) (write 'end) (newline))
 """
 
@@ -25,7 +34,15 @@ ADAPTER = """(import (scheme base) (scheme write))
 def section(source, name):
     start = source.index(f'(test-begin "{name}")')
     end = source.index("\n(test-end)", start) + len("\n(test-end)")
-    return source[start:end] + "\n"
+    body = source[start:end]
+    if name == "6.10 Control Features":
+        # Chibi's test-error is syntax. Delay each single-line operand
+        # until our Scheme exception handler has been installed.
+        body, wrapped = re.subn(r"^\(test-error (\(apply .*\))\)",
+                                r"(expect-error (lambda () \1))", body, flags=re.M)
+        if wrapped != 4:
+            raise ValueError("unexpected control error checks")
+    return body + "\n"
 
 
 def check(binary, tier, path, name, count):
