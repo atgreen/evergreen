@@ -4,6 +4,19 @@
 (in-package #:egcl.abi)
 
 (defun main ()
+  ;; Exercise extension bits, the SIB byte for R12, signed displacement
+  ;; boundaries, a fixed-width helper offset and an indirect register call.
+  (let ((code (make-body-code)))
+    (x64 code (:mov :rdi :r15)
+              (:lea :r9 (:disp8 :r12 -128))
+              (:mov :rax (:disp32 :r15 176))
+              (:call :r11)
+              (:call (:disp8 :rsp 127)))
+    (assert (= (pc code) 22))
+    (loop for byte in '(#x4c #x89 #xff #x4d #x8d #x4c #x24 #x80
+                        #x49 #x8b #x87 #xb0 0 0 0 #x41 #xff #xd3
+                        #xff #x54 #x24 #x7f)
+          for i from 0 do (assert (= byte (aref (body-code-bytes code) i)))))
   ;; Offset zero is bound. Grow the index with numeric labels and
   ;; preserve the identity of two symbols with the same spelling.
   (let* ((*gensym-counter* 42)
