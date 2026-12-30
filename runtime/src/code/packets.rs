@@ -222,14 +222,14 @@ pub(super) unsafe fn extend_values(exec: *mut Execution, cursor: usize) -> usize
 lisp_entry! {
 /// EXTEND_VALUES while threads run, without the heap lock. The packet is
 /// this thread's own, and the conses it reads are found by the heap's
-/// fixed bounds (`ConsSpace::fields_unlocked`). Every cons this thread
+/// published spans. Every cons this thread
 /// can reach lies in a grant below the shared cursor, so nothing needs
 /// publishing.
 pub(super) unsafe fn extend_values_unlocked(exec: *mut Execution, cursor: usize) -> usize {
     let exec = unsafe { &mut *exec };
     let packets = unsafe { &mut *exec.packets.cast::<Packets>() };
-    let heap = unsafe { &*exec.heap.cast::<super::ConsSpace>() };
-    match packets.slots[packets.depth - 1].extend_list_with(heap.nil(), |v| heap.fields_unlocked(v), cursor) {
+    let conses = unsafe { super::team::cons_view(exec) };
+    match packets.slots[packets.depth - 1].extend_list_with(exec.nil, |v| conses.fields(v), cursor) {
         Ok(next) => next,
         Err(error) => {
             exec.pending = match error {
