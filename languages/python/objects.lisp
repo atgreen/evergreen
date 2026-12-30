@@ -49,6 +49,12 @@
 (defstruct (py-range (:constructor py-range (start stop step))) start stop step)
 (defstruct (py-slice (:constructor py-slice (start stop step))) start stop step)
 (defstruct (py-iterator (:constructor py-iterator (next &optional (kind "iterator")))) next kind)
+(defstruct (py-generator (:include py-iterator) (:constructor %make-py-generator))
+  name code arguments thread
+  (state :created)                ; :created :suspended :running :done
+  (resume (egcl-thread:make-semaphore :name "generator resume"))
+  (reply (egcl-thread:make-semaphore :name "generator reply"))
+  mailbox)                        ; (kind . value) in either direction
 (defstruct (py-module (:constructor %make-py-module (name globals))) name globals)
 (defstruct (py-super (:constructor py-super (type self))) type self)
 (defstruct (dict-view (:constructor dict-view (dict kind))) dict kind)
@@ -177,6 +183,7 @@
       (function (bt "builtin_function_or_method"))
       (py-range (bt "range"))
       (py-slice (bt "slice"))
+      (py-generator (bt "generator"))
       (py-iterator (bt "iterator"))
       (py-module (bt "module"))
       (py-property (bt "property"))
@@ -909,6 +916,7 @@
     (py-slice (format nil "slice(~A, ~A, ~A)" (py-repr (py-slice-start x)) (py-repr (py-slice-stop x))
                       (py-repr (py-slice-step x))))
     (py-module (format nil "<module '~A'>" (py-module-name x)))
+    (py-generator (format nil "<generator object ~A at ~A>" (py-generator-name x) (address x)))
     (py-iterator (format nil "<~A object at ~A>" (py-iterator-kind x) (address x)))
     (dict-view (format nil "~A(~A)" (type-name x)
                        (py-repr (make-list-from (iterate-list x)))))

@@ -86,7 +86,7 @@
 (defparameter +unsubclassable+
   '("bool" "NoneType" "function" "builtin_function_or_method" "method" "range" "slice"
     "NotImplementedType" "ellipsis" "iterator" "int" "float" "str" "bytes" "list" "tuple"
-    "dict" "set" "frozenset" "module" "property" "staticmethod" "classmethod" "super" "type"))
+    "dict" "set" "frozenset" "generator" "module" "property" "staticmethod" "classmethod" "super" "type"))
 
 (defun define-types ()
   (clrhash *builtin-types*)
@@ -95,7 +95,7 @@
   (dolist (name '("int" "float" "str" "bytes" "list" "tuple" "dict" "set" "frozenset"
                   "NoneType" "function" "builtin_function_or_method" "method" "range" "slice"
                   "iterator" "module" "property" "staticmethod" "classmethod" "super" "TextIOWrapper"
-                  "NotImplementedType" "ellipsis" "dict_keys" "dict_values" "dict_items"))
+                  "NotImplementedType" "ellipsis" "dict_keys" "dict_values" "dict_items" "generator"))
     (define-builtin-type name '("object")))
   (define-builtin-type "bool" '("int"))
   (loop for (name parent) in +exception-tree+
@@ -882,6 +882,14 @@
       (py-iterator (lambda () (let ((v (call0 x))) (if (py-eq v sentinel) +stop+ v))) "callable_iterator")))
 
 (defun py-next-builtin (it &optional (default +unbound+))
+  (when (py-generator-p it)
+    ;; Keep the generator's own StopIteration, which carries its return value.
+    (return-from py-next-builtin
+      (if (eq default +unbound+)
+          (resume-generator it :next nil)
+          (handler-case (resume-generator it :next nil)
+            (py-raised (c)
+              (if (instancep (raised-exception c) (builtin-type "StopIteration")) default (error c)))))))
   (unless (or (py-iterator-p it) (special-method it "__next__"))
     (type-fail "'~A' object is not an iterator" (type-name it)))
   (let ((v (py-next it)))
@@ -1086,6 +1094,7 @@
   (container-methods)
   (view-methods)
   (file-methods)
+  (generator-methods)
   (clrhash *builtins*)
   (define-builtins)
   (define-native-modules))

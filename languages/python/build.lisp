@@ -10,6 +10,7 @@
 (load "languages/python/runtime.lisp")
 (load "languages/python/builtins.lisp")
 (load "languages/python/library.lisp")
+(load "languages/python/generators.lisp")
 (load "languages/python/application.lisp")
 (evergreen.python::initialize-python)
 (egcl-ext:save-lisp-and-die "target/release/egpy" :application t :executable t

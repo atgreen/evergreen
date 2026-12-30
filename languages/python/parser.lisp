@@ -170,7 +170,7 @@
   '("+=" "-=" "*=" "/=" "//=" "%=" "**=" ">>=" "<<=" "&=" "|=" "^=" "@="))
 
 (defun p-expression-statement ()
-  (let* ((loc (p-here)) (first (p-star-expressions t)))
+  (let* ((loc (p-here)) (first (if (p-keyword-p "yield") (p-yield-expression) (p-star-expressions t))))
     (cond
       ((and (eq (token-kind (p-peek)) :op) (member (token-value (p-peek)) +augmented+ :test #'string=))
        (let ((op (token-value (p-next-token))))

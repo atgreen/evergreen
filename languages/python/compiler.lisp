@@ -269,7 +269,8 @@
       (:walrus (let ((value (copy-home (expression (second fields)))))
                  (store-name (first fields) value node)
                  value))
-      ((:yield :yield-from) (fail-at node "generators are not supported yet")))))
+      (:yield (invoke #'generator-yield (if (first fields) (expression (first fields)) (result :nil))))
+      (:yield-from (invoke #'yield-from (expression (first fields)))))))
 
 (defun concatenate-strings (&rest parts) (apply #'concatenate 'string parts))
 
@@ -650,6 +651,8 @@
           (py-function-defaults f) (when (plusp ndefaults) (coerce (subseq values 0 ndefaults) 'simple-vector))
           (py-function-kwdefaults f) (mapcar #'cons kw-names (nthcdr ndefaults values))
           (py-function-dict f) nil)
+    (when (py-function-generator f)
+      (setf (py-function-code f) (generator-wrapper code (py-function-qualname f))))
     f))
 
 (defun function-body (scope params body)
