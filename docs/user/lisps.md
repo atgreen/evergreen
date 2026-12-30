@@ -5,13 +5,20 @@ From an `eg-lisp` checkout, run
 
 ```sh
 cargo fetch --locked
-make egscm egclj
+make lisps
 ```
 
 This also builds `target/release/egcl`. The three files in
 `target/release` each contain a native compiler and runtime. Copy the
 one you want to a compatible system. Keep any source libraries your
 program imports alongside the program.
+
+On Linux x86-64 the binaries use the system loader `ld-linux-x86-64.so.2`,
+`libc.so.6` and `libgcc_s.so.1`. Run `make test-lisps-standalone` to
+inspect the linked libraries with `readelf` and test each copied binary
+with a fresh home and no tools on its search path. This exercises a
+terminal session, a source file, command-line arguments and a failing
+program's exit status and location.
 
 ## Try the REPL
 
@@ -34,6 +41,9 @@ terminal, insert `(break "pause")` in a function and call it. The
 [debugger](manual.md#the-debugger-and-break) shows the stack before
 the calls unwind. Type `abort` to return to the REPL. See the
 [ANSI status](ansi.md) for implementation gaps.
+Use `--` after the file name to pass arguments. The list returned by
+`(egcl-ext:raw-command-line-arguments)` includes the separator. A load
+error gives the starting line and column of the failing top-level form.
 
 **Scheme.** Run `target/release/egscm examples/scheme/escape.scm`.
 The [macro](../../examples/scheme/escape.scm) uses `call/cc` to return

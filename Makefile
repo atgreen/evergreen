@@ -29,6 +29,12 @@ endif
 
 build: $(EGCL) $(EGCLCTL) ## Build egcl with ASDF and UIOP, plus egclctl on Linux and macOS
 
+.PHONY: lisps test-lisps-standalone
+lisps: $(EGCL) egscm egclj ## Build the three standalone Lisps
+
+test-lisps-standalone: lisps ## Check each Lisp with no other executables or tools on PATH
+	python3 tests/languages/standalone.py
+
 .PHONY: test-language-recovery test-language-words
 test-language-words: $(EGCL) egscm egclj egpy ## Compare four standalone UTF-8 word counters with Python
 	python3 tests/languages/words.py
