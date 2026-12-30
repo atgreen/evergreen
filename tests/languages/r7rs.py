@@ -2,7 +2,9 @@
 
 """Run complete, independently runnable sections of Chibi's R7RS-small suite."""
 import argparse
+from fractions import Fraction
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -45,6 +47,24 @@ def section(source, name):
     return source[start:end] + "\n"
 
 
+INEXACT = re.compile(r"[+-]?(?:(?:[0-9]+\.[0-9]*|\.[0-9]+)(?:e[+-]?[0-9]+)?|[0-9]+e[+-]?[0-9]+)", re.I)
+EXACT = re.compile(r"[+-]?[0-9]+(?:/[0-9]+)?")
+
+
+def matches(want, got):
+    if want == got:
+        return True
+    # Mirror Chibi's test-equal? and approx-equal? for scalar reals.
+    if not INEXACT.fullmatch(want) or not (INEXACT.fullmatch(got) or EXACT.fullmatch(got)):
+        return False
+    try:
+        a, b = Fraction(want), Fraction(got)
+    except (ValueError, ZeroDivisionError):
+        return False
+    scale = max(abs(a), abs(b)) if a and b else 1
+    return abs(a - b) * 100000 < scale
+
+
 def check(binary, tier, path, name, count):
     p = subprocess.run([binary, "--tier", tier, path], cwd=path.parent, text=True,
                        capture_output=True, timeout=90)
@@ -56,7 +76,7 @@ def check(binary, tier, path, name, count):
         return False
     failures = 0
     for i, (want, got) in enumerate(zip(rows[1:-1:2], rows[2:-1:2]), 1):
-        if want != got:
+        if not matches(want, got):
             failures += 1
             print(f"{tier} {name} #{i}: expected {want}, got {got}")
     print(f"{tier} {name}: {count - failures}/{count} passed")

@@ -5,6 +5,9 @@ import subprocess
 
 binary = Path(__file__).resolve().parents[2] / "target/release/egs"
 program = """
+(list 1800/497 #e9.728 #e1e10 (integer? 3.0) (integer? 3/2) (number? 'x))
+(list (number->string 12 2) (number->string 255 16) (string->number "#x#i1/10")
+      (string->number "1/0") (string->number "1 2") (string->number "1e2"))
 (let ((loop 41)) (let loop ((x loop)) (+ x 1)))
 (let ((value 0) (memv 0) (let 10))
   (case (begin (set! value (+ 1 value)) 41)
@@ -31,7 +34,8 @@ for tier in ("t1", "t2", "auto"):
     p = subprocess.run([binary, "--tier", tier], input=program, text=True,
                        capture_output=True, timeout=30)
     assert (p.returncode, p.stdout.splitlines()) == (
-        0, ["42", "42", "(1 2 42 (5 6))", "(1 2 1 (5 6))", "42", "42",
+        0, ["(1800/497 1216/125 10000000000 #t #f #f)", '("1100" "ff" 0.0625 #f #f 100.0)',
+            "42", "42", "(1 2 42 (5 6))", "(1 2 1 (5 6))", "42", "42",
             "(0 (1 ()) (1 (2)))", "42", "42"]), p
     assert p.stderr.count("<stdin>:") == 3, p
     for text in ("no case-lambda clause", "expected a name", "no matching syntax-rules"):

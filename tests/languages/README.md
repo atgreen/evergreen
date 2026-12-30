@@ -86,8 +86,13 @@ until a handler is active. The handler must receive an error object.
 
 The driver compares single-line printed expected and actual values.
 It rejects missing results, extra output, diagnostics and unsuccessful
-exits. This adapter cannot establish general object equality or handle
-approximate numeric comparisons.
+exits. For a scalar inexact real expectation it uses the pinned Chibi
+tolerance of 1e-5 relative to the larger magnitude, or absolute if
+either side is zero. This adapter cannot establish general object equality.
+
+The reader handles integers and ratios in bases 2, 8, 10 and 16, decimal
+exponents up to 100,000 in magnitude and exactness prefixes. Complex
+syntax, infinities and NaNs still need coverage.
 
 For a reference run, use `make -C build/chibi-scheme` followed by
 `make -C build/chibi-scheme test-r7rs`. Chibi on Linux x86-64 ran 1,325
