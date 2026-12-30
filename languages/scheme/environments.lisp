@@ -31,7 +31,8 @@
 
 (defun procedure-library (symbol)
   (let ((name (symbol-name symbol)))
-    (cond ((or (eql 0 (search "char-ci" name)) (eql 0 (search "string-ci" name))) "char")
+    (cond ((member name *cxr-names* :test #'equal) "cxr")
+          ((or (eql 0 (search "char-ci" name)) (eql 0 (search "string-ci" name))) "char")
           (t (or (loop for (lib . names) in *procedure-libraries*
                        when (member name names :test #'equal) return lib)
                  "base")))))

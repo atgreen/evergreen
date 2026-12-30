@@ -186,6 +186,11 @@ procedures out of scope.
 (write (add 40 2))
 ```
 
+The four two-step operations such as `cadr` belong to `(scheme base)`.
+Import `(scheme cxr)` for the 24 three- and four-step operations.
+For example, `(caddr '(0 1 42))` returns 42. Each step requires a pair.
+[Path tests](scheme-cxr.py) check all 28 operations and invalid inputs.
+
 An imported macro can still reference its own private helpers. Conflicting
 names across import declarations cause an error before the conflicting
 declaration installs any bindings. A program can shadow imports with

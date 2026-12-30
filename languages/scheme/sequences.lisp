@@ -36,6 +36,23 @@
                      (tail-call compare key (if association-p (caar tail) (car tail)))))))
       (scan items))))
 
+(defparameter *cxr-names*
+  (loop for depth in '(3 4) append
+    (loop for mask below (ash 1 depth) collect
+      (with-output-to-string (out)
+        (write-char #\c out)
+        (dotimes (i depth) (write-char (if (logbitp i mask) #\d #\a) out))
+        (write-char #\r out)))))
+
+(defun pair-selector (name)
+  ;; Read the path from right to left. Unlike Common Lisp's CAR and
+  ;; CDR, Scheme's operations require a pair even at intermediate steps.
+  (lambda (x)
+    (loop for i downfrom (- (length name) 2) to 1 do
+      (unless (consp x) (error "~A needs a pair" name))
+      (setf x (if (char= (char name i) #\a) (car x) (cdr x))))
+    x))
+
 (defun sequence-procedures (bind)
   (dolist (entry '(("map" "for-each" list)
                    ("vector-map" "vector-for-each" simple-vector)
@@ -58,12 +75,10 @@
   (let ((equal (lambda (x y) (boolean-value (datum-equal x y)))))
     (funcall bind "member" (list-search nil equal))
     (funcall bind "assoc" (list-search t equal)))
-  (funcall bind "caar" #'caar)
-  (funcall bind "cdar" #'cdar)
+  (dolist (name (append '("caar" "cadr" "cdar" "cddr") *cxr-names*))
+    (funcall bind name (pair-selector name)))
   (funcall bind "length" #'length)
   (funcall bind "reverse" #'reverse)
-  (funcall bind "cadr" #'cadr)
-  (funcall bind "cddr" #'cddr)
   (funcall bind "null?" (lambda (x) (boolean-value (null x))))
   (funcall bind "pair?" (lambda (x) (boolean-value (consp x))))
   (funcall bind "set-cdr!" (lambda (x v) (rplacd x v) +unspecified+))
