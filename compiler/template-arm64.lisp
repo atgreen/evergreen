@@ -483,7 +483,8 @@
        :zero (lambda (c) (declare (ignore c)) +a64-zr+)
        :entry (lambda (c) (a64-entry-slot-writer c))
        :layout #'a64-layout :mov #'a64-mov
-       :add #'a64-add :sub #'a64-sub :or #'a64-orr :add-imm #'a64-add-imm
+       :add #'a64-add :sub #'a64-sub :or #'a64-orr :and #'a64-and :xor #'a64-eor
+       :add-imm #'a64-add-imm
        :and-imm #'a64-and-imm :lsl #'a64-lsl :lsr #'a64-lsr :lsr-reg #'a64-lsrv
        :insert-low (lambda (c rd imm) (a64-movk c rd imm 0))
        :cmp #'a64-cmp :cmp-signed #'a64-cmp :cmp-imm #'a64-cmp-imm :cmpl-imm #'a64-cmp-imm
@@ -1666,31 +1667,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (a64-add-imm c 0 0 +list-tag+)
                (mark-label c done))
              (store-home dst 0)))
-          (:branch-real-ge
-           (destructuring-bind (a b done &optional slot) operands
-             (load-home 1 a)
-             (load-home 2 b)
-             (a64-mov c 0 +a64-exec+)
-             (a64-movz c 3 6)
-             (a64-call-helper c +exec-arithmetic+)
-             (risc-pending c (numeric-miss c transfer slot a b +exec-type-error+))
-             (a64-cmp-imm c 0 0)
-             (r-decision c :ge done id)))
-          ((:logand :logior :logxor)
-           (destructuring-bind (dst a b &optional slot) operands
-             (let ((slow (gensym)) (done (gensym)))
-               (load-home 0 a)
-               (load-home 1 b)
-               (risc-fixnum-pair c slow)
-               (ecase op
-                 (:logand (a64-and c 0 0 1))
-                 (:logior (a64-orr c 0 0 1))
-                 (:logxor (a64-eor c 0 0 1)))
-               (a64-branch c :al done)
-               (mark-label c slow)
-               (risc-integer-helper c (bit-operation-code op) (numeric-miss c transfer slot a b +exec-type-error+))
-               (mark-label c done)
-               (store-home dst 0))))
           (:fixnum-add
            ;; Both tag failures and overflow branch before committing DST.
            (destructuring-bind (dst lhs rhs slow) operands
@@ -2000,35 +1976,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                                   (:install-code +exec-install-code+)
                                   (:symbol-cell +exec-symbol-cell+))
                               plan inputs homes transfer)
-             (store-home dst 0)))
-          ((:real-compare :rational-divide :rational-numerator :rational-denominator)
-           (destructuring-bind (dst lhs &optional rhs slot) operands
-             ;; Unary forms carry the slot in RHS's position.
-             (unless (member op '(:real-compare :rational-divide))
-               (setf slot rhs rhs nil))
-             ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
-             (load-home 1 lhs)
-             (if (member op '(:real-compare :rational-divide))
-                 (load-home 2 rhs)
-                 (a64-movz c 2 0))
-             (a64-mov c 0 +a64-exec+)
-             (a64-movz c 3 (ecase op (:real-compare 6) (:rational-divide 2)
-                             (:rational-numerator 3) (:rational-denominator 4)))
-             (a64-call-helper c +exec-arithmetic+)
-             (risc-pending c (numeric-miss c transfer slot lhs rhs
-                                          (if (eq op :real-compare) +exec-type-error+
-                                              +exec-number-error+)))
-             (store-home dst 0)))
-          ((:words-double :make-complex)
-           (destructuring-bind (dst a b) operands
-             (risc-buffer-call c +exec-instance+
-                              (if (eq op :words-double) +double-layout+ +complex-layout+)
-                              (list a b) homes transfer)
-             (store-home dst 0)))
-          (:cell-store (risc-buffer-call c +exec-store-slot+ 0 operands homes transfer))
-          (:closure
-           (destructuring-bind (dst body env) operands
-             (risc-buffer-call c +exec-instance+ +callable-layout+ (list body env) homes transfer)
              (store-home dst 0)))
           (:pop-value
            (destructuring-bind (item present) operands

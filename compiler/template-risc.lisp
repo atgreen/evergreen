@@ -38,7 +38,7 @@
 ;;;   LD, ST (rt base disp)      load or store a word
 ;;;   LAYOUT (reg tag into)      the 32-bit layout of the header at REG-TAG
 ;;;   MOV (rd rs)
-;;;   ADD, SUB, OR (rd ra rb)    RD = RA op RB
+;;;   ADD, SUB, OR, AND, XOR (rd ra rb)  RD = RA op RB
 ;;;   ADD-IMM (rd ra imm)        RD = RA + IMM, IMM a 16-bit signed value
 ;;;                              or a multiple of 65536 that fits 32 bits
 ;;;   AND-IMM (rd rs mask)       RD = RS & MASK, for the masks steps use
@@ -97,7 +97,7 @@
   ld st load-constant call-helper sp-adjust home store-indexed lsl-reg and-not low-half
   double-address store-double st-pair zero entry
   cmp-mem cmp-mem-imm branch-nonzero-mem add-if-fixnum add-tag remove-tag add-w-imm
-  test-sign layout mov add sub or add-imm and-imm lsl lsr lsr-reg insert-low
+  test-sign layout mov add sub or and xor add-imm and-imm lsl lsr lsr-reg insert-low
   cmp cmp-signed cmp-imm cmpl-imm cmp-w-imm test-bits branch cbz cbnz
   load-tagged-difference load-indexed load-nil compare-nil)
 
@@ -134,6 +134,8 @@
 (defun r-add (c rd ra rb) (funcall (risc-port-add *risc*) c rd ra rb))
 (defun r-sub (c rd ra rb) (funcall (risc-port-sub *risc*) c rd ra rb))
 (defun r-or (c rd ra rb) (funcall (risc-port-or *risc*) c rd ra rb))
+(defun r-and (c rd ra rb) (funcall (risc-port-and *risc*) c rd ra rb))
+(defun r-xor (c rd ra rb) (funcall (risc-port-xor *risc*) c rd ra rb))
 (defun r-add-imm (c rd ra imm) (funcall (risc-port-add-imm *risc*) c rd ra imm))
 (defun r-and-imm (c rd rs mask) (funcall (risc-port-and-imm *risc*) c rd rs mask))
 (defun r-lsl (c rd rs n) (funcall (risc-port-lsl *risc*) c rd rs n))
@@ -1019,7 +1021,8 @@ Return NIL for an operation the port emits itself."
     (let ((shuffle (rb-shuffle body)) (load-home (rb-load-home body))
           (store-home (rb-store-home body))
           (bad-arity (rb-bad-arity body)) (bad-number (rb-bad-number body))
-          (bad-list (rb-bad-list body)))
+          (bad-list (rb-bad-list body)) (transfer (rb-transfer body))
+          (homes (rb-homes body)))
       (flet ((load-home (reg home) (funcall load-home reg home))
              (store-home (home reg) (funcall store-home home reg))
              (shuffle (step &rest more)
@@ -1176,5 +1179,59 @@ Return NIL for an operation the port emits itself."
                 (r-ld-w c obj obj (- (if (eq op :double-low) 8 12) +heap-tag+))
                 (r-lsl c obj obj 1)))
              (store-home dst obj)))
+          ((:logand :logior :logxor)
+           (destructuring-bind (dst a b &optional slot) operands
+             (let ((slow (gensym)) (done (gensym)))
+               (load-home obj a)
+               (load-home arg b)
+               (risc-fixnum-pair c slow)
+               (ecase op
+                 (:logand (r-and c obj obj arg))
+                 (:logior (r-or c obj obj arg))
+                 (:logxor (r-xor c obj obj arg)))
+               (r-branch c :al done)
+               (mark-label c slow)
+               (risc-integer-helper c (bit-operation-code op)
+                                    (numeric-miss c transfer slot a b +exec-type-error+))
+               (mark-label c done)
+               (store-home dst obj))))
+          (:branch-real-ge
+           (destructuring-bind (a b done &optional slot) operands
+             (load-home (second args) a)
+             (load-home (third args) b)
+             (r-mov c obj exec)
+             (r-load-constant c (fourth args) 6)
+             (r-call-helper c +exec-arithmetic+)
+             (risc-pending c (numeric-miss c transfer slot a b +exec-type-error+))
+             (r-cmp-imm c obj 0)
+             (r-decision c :ge done id)))
+          ((:real-compare :rational-divide :rational-numerator :rational-denominator)
+           (destructuring-bind (dst lhs &optional third fourth) operands
+             ;; Binary operations carry RHS then the error slot, unary
+             ;; ones only the slot. A linked slot reports the operands.
+             (let* ((binary (member op '(:real-compare :rational-divide)))
+                    (rhs (and binary third))
+                    (slot (if binary fourth third)))
+               ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
+               (load-home (second args) lhs)
+               (if rhs (load-home (third args) rhs) (r-load-constant c (third args) 0))
+               (r-mov c obj exec)
+               (r-load-constant c (fourth args) (ecase op (:real-compare 6) (:rational-divide 2)
+                                                  (:rational-numerator 3) (:rational-denominator 4)))
+               (r-call-helper c +exec-arithmetic+)
+               (risc-pending c (numeric-miss c transfer slot lhs rhs
+                                            (if (eq op :real-compare) +exec-type-error+ +exec-number-error+)))
+               (store-home dst obj))))
+          ((:words-double :make-complex)
+           (destructuring-bind (dst a b) operands
+             (risc-buffer-call c +exec-instance+
+                               (if (eq op :words-double) +double-layout+ +complex-layout+)
+                               (list a b) homes transfer)
+             (store-home dst obj)))
+          (:closure
+           (destructuring-bind (dst entry env) operands
+             (risc-buffer-call c +exec-instance+ +callable-layout+ (list entry env) homes transfer)
+             (store-home dst obj)))
+          (:cell-store (risc-buffer-call c +exec-store-slot+ 0 operands homes transfer))
           (t (return-from risc-operation nil)))
         t))))

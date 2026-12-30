@@ -514,6 +514,7 @@
        :zero (lambda (c) (ppc-li c 0 0) 0)
        :layout #'ppc-layout :mov #'ppc-mr
        :add #'ppc-add :sub (lambda (c rd ra rb) (ppc-subf c rd rb ra)) :or #'ppc-or
+       :and #'ppc-and :xor #'ppc-xor
        :add-imm (lambda (c rd ra imm)
                   (if (typep imm '(signed-byte 16))
                       (ppc-addi c rd ra imm)
@@ -1011,32 +1012,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (ppc-std c 12 +ppc-exec+ +exec-cons-next+)
              (ppc-addi c 3 3 +list-tag+)
              (store-home dst 3)))
-          (:branch-real-ge
-           (destructuring-bind (a b done &optional slot) operands
-             (load-home 4 a)
-             (load-home 5 b)
-             (ppc-mr c 3 +ppc-exec+)
-             (ppc-li c 6 6)
-             (ppc-call-helper c +exec-arithmetic+)
-             (risc-pending c (numeric-miss c transfer slot a b +exec-type-error+))
-             (ppc-cmp-imm c 3 0)
-             (r-decision c :ge done id)))
-          ((:logand :logior :logxor)
-           (destructuring-bind (dst a b &optional slot) operands
-             (let ((slow (gensym)) (done (gensym)))
-               (load-home 3 a)
-               (load-home 4 b)
-               (risc-fixnum-pair c slow)
-               (ecase op
-                 (:logand (ppc-and c 3 3 4))
-                 (:logior (ppc-or c 3 3 4))
-                 (:logxor (ppc-xor c 3 3 4)))
-               (ppc-branch c :al done)
-               (mark-label c slow)
-               (risc-integer-helper c (bit-operation-code op)
-                                   (numeric-miss c transfer slot a b +exec-type-error+))
-               (mark-label c done)
-               (store-home dst 3))))
           (:fixnum-add
            ;; Both tag failures and overflow branch before committing DST.
            (destructuring-bind (dst lhs rhs slow) operands
@@ -1324,34 +1299,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                                   (:install-code +exec-install-code+)
                                   (:symbol-cell +exec-symbol-cell+))
                               plan inputs homes transfer)
-             (store-home dst 3)))
-          ((:real-compare :rational-divide :rational-numerator :rational-denominator)
-           (destructuring-bind (dst lhs &optional third fourth) operands
-             ;; Binary operations carry RHS then the error slot, unary
-             ;; ones only the slot. A linked slot reports the operands.
-             (let* ((binary (member op '(:real-compare :rational-divide)))
-                    (rhs (and binary third))
-                    (slot (if binary fourth third)))
-               ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
-               (load-home 4 lhs)
-               (if rhs (load-home 5 rhs) (ppc-li c 5 0))
-               (ppc-mr c 3 +ppc-exec+)
-               (ppc-li c 6 (ecase op (:real-compare 6) (:rational-divide 2)
-                             (:rational-numerator 3) (:rational-denominator 4)))
-               (ppc-call-helper c +exec-arithmetic+)
-               (risc-pending c (numeric-miss c transfer slot lhs rhs
-                                            (if (eq op :real-compare) +exec-type-error+ +exec-number-error+)))
-               (store-home dst 3))))
-          ((:words-double :make-complex)
-           (destructuring-bind (dst a b) operands
-             (risc-buffer-call c +exec-instance+
-                              (if (eq op :words-double) +double-layout+ +complex-layout+)
-                              (list a b) homes transfer)
-             (store-home dst 3)))
-          (:cell-store (risc-buffer-call c +exec-store-slot+ 0 operands homes transfer))
-          (:closure
-           (destructuring-bind (dst body env) operands
-             (risc-buffer-call c +exec-instance+ +callable-layout+ (list body env) homes transfer)
              (store-home dst 3)))
           (:pop-value
            (destructuring-bind (item present) operands
