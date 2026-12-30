@@ -29,7 +29,7 @@ endif
 
 build: $(EGCL) $(EGCLCTL) ## Build egcl with ASDF and UIOP, plus egclctl on Linux and macOS
 
-.PHONY: egs test-egs
+.PHONY: egs test-egs test-r7rs
 egs: target/release/egs ## Build the standalone Scheme executable
 
 target/release/egs: $(EGCL) languages/core.lisp $(wildcard languages/scheme/*.lisp)
@@ -40,6 +40,9 @@ test-egs: egs ## Run Scheme reader and standalone application checks
 	python3 tests/languages/scheme.py
 	python3 tests/languages/scheme-terminal.py
 	python3 tests/languages/scheme-tail.py
+
+test-r7rs: egs ## Run the supported Chibi R7RS sections (see tests/languages/README.md)
+	python3 tests/languages/r7rs.py
 
 release: ## Compile the bundled x86-64, AArch64 or s390x REPL and all linked Lisp definitions with T2
 	compiler/bootstrap/build-cold.sh --bundle --release

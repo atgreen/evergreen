@@ -39,3 +39,38 @@ completed all 24 chapters with 21,942 passes and 12 failures. The default
 command returns nonzero. All four iteration and eight numbers differences
 match [the documented choices](../../docs/user/ansi.md). The second command
 for those chapters passed all 2,287 cases.
+
+## R7RS-small tests
+
+Use the [Chibi suite](https://github.com/ashinn/chibi-scheme/blob/56295fae015e25f790f6a71b8ae64643ec663df0/tests/r7rs-tests.scm)
+at the revision below. The checkout and its
+[license](https://github.com/ashinn/chibi-scheme/blob/56295fae015e25f790f6a71b8ae64643ec663df0/COPYING)
+stay together outside the tracked source.
+
+```sh
+git clone https://github.com/ashinn/chibi-scheme.git build/chibi-scheme
+git -C build/chibi-scheme checkout --detach 56295fae015e25f790f6a71b8ae64643ec663df0
+make test-r7rs
+```
+
+Set `CHIBI_SCHEME` to use another local Git checkout containing that
+revision. The test reads the committed file with `git show`. For one mode
+use `python3 tests/languages/r7rs.py --tier auto`. The default runs T1,
+assigned T2 and automatic tiering separately.
+
+The initial selection covers all 18 Booleans checks (6.3) and all 17
+Symbols checks (6.5). The runner copies the selected section text verbatim.
+It supplies a small Scheme procedure for each test operation in place of
+the full suite's imports and framework. These sections use two-argument
+tests with single-line expected and actual values. The driver compares
+their printed representations and rejects missing results, extra output,
+diagnostics and unsuccessful exits. This adapter cannot establish general
+object equality or run tests needing macros, exceptions or approximate
+numeric comparisons.
+
+For a reference run, use `make -C build/chibi-scheme` followed by
+`make -C build/chibi-scheme test-r7rs`. Chibi on Linux x86-64 ran 1,325
+checks in 18 groups at this revision. EGS runs the selected sections only.
+Keep the full suite as the destination. It assumes the full numeric
+tower, Unicode and all standard libraries and explicitly omits
+`delete-file`.

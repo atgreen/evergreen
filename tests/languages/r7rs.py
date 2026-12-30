@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+"""Run complete, independently runnable sections of Chibi's R7RS-small suite."""
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+PIN = "56295fae015e25f790f6a71b8ae64643ec663df0"
+FILE = "tests/r7rs-tests.scm"
+# Every check in these sections has two arguments and a one-line printed
+# answer. Never infer success from the number of checks that happened to run.
+SECTIONS = {"6.3 Booleans": 18, "6.5 Symbols": 17}
+ADAPTER = """(import (scheme base) (scheme write))
+(define (test-begin name) (write name) (newline))
+(define (test expected actual)
+  (write expected) (newline)
+  (write actual) (newline))
+(define (test-end) (write 'end) (newline))
+"""
+
+
+def section(source, name):
+    start = source.index(f'(test-begin "{name}")')
+    end = source.index("\n(test-end)", start) + len("\n(test-end)")
+    return source[start:end] + "\n"
+
+
+def check(binary, tier, path, name, count):
+    p = subprocess.run([binary, "--tier", tier, path], cwd=path.parent, text=True,
+                       capture_output=True, timeout=90)
+    rows = p.stdout.splitlines()
+    if (p.returncode or p.stderr or len(rows) != count * 2 + 2
+            or rows[0] != f'"{name}"' or rows[-1] != "end"):
+        print(f"{tier} {name}: INCOMPLETE ({max(0, len(rows)-1)//2} pairs, "
+              f"exit {p.returncode})\n{p.stderr}")
+        return False
+    failures = 0
+    for i, (want, got) in enumerate(zip(rows[1:-1:2], rows[2:-1:2]), 1):
+        if want != got:
+            failures += 1
+            print(f"{tier} {name} #{i}: expected {want}, got {got}")
+    print(f"{tier} {name}: {count - failures}/{count} passed")
+    return failures == 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--suite", type=Path,
+                        default=os.environ.get("CHIBI_SCHEME", ROOT / "build/chibi-scheme"))
+    parser.add_argument("--egs", type=Path, default=ROOT / "target/release/egs")
+    parser.add_argument("--tier", choices=("auto", "t1", "t2"), action="append")
+    args = parser.parse_args()
+    blob = subprocess.run(["git", "-C", args.suite, "show", f"{PIN}:{FILE}"],
+                          capture_output=True, text=True)
+    if blob.returncode:
+        parser.error(f"Missing Chibi {PIN} in {args.suite}. See tests/languages/README.md")
+    print(f"Chibi {PIN} selected sections only, using a two-argument test adapter")
+    ok = True
+    with tempfile.TemporaryDirectory() as work:
+        for name, count in SECTIONS.items():
+            path = Path(work) / (name.split()[0] + ".scm")
+            path.write_text(ADAPTER + section(blob.stdout, name))
+            for tier in args.tier or ["t1", "t2", "auto"]:
+                ok &= check(args.egs.resolve(), tier, path, name, count)
+    return int(not ok)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
