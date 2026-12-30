@@ -526,7 +526,12 @@
        :named-dispatch 'a64-named-dispatch :inline-call 'a64-inline-call
        :helper 16 :mapped-call #'a64-mapped-call
        :jump-register (lambda (c reg) (a64 c (logior #xd61f0000 (ash reg 5)))) ; BR
-       :store-barrier #'a64-store-barrier :cons-prefix 'a64-cons-prefix))
+       :store-barrier #'a64-store-barrier :cons-prefix 'a64-cons-prefix :checked 'a64-checked
+       :ash-right (lambda (c)
+                    ;; Shift the tagged dividend and clear the discarded bit.
+                    (a64-lsr c 1 1 1)
+                    (a64-asrv c 0 0 1)
+                    (a64-and-imm c 0 0 :not-1))))
 
 (defun a64-checked-product (c rhs overflow)
   ;; Exactly one operand carries the fixnum tag factor. The full
@@ -536,6 +541,18 @@
   (a64 c #xeb90fe3f)                      ; CMP X17,X16,ASR #63
   (a64-branch c :ne overflow)
   (a64-mov c 0 16))
+
+(defun a64-checked (c op overflow)
+  (if (eq op :rational-product)
+      (progn
+        ;; Remove one tag factor. The tagged product is representable
+        ;; when SMULH is the sign of MUL.
+        (a64-asr c 0 0 1)
+        (a64-checked-product c 1 overflow))
+      (progn
+        (if (eq op :add) (a64-adds c 0 0 1) (a64-subs c 0 0 1))
+        (a64-branch c :vs overflow)))
+  0)
 
 (defun a64-try-ash (c &optional proof)
   ;; X0 and X9 are tagged operands. A NIL result asks Lisp to handle
@@ -1613,18 +1630,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
            ;; The assigned encoder emits the operation and any guards.
            (assert (and (not *profile-t1*) (member op '(:add :sub :rational-product :logand :aref :store :copy :constant :field-inline))))
            (funcall encoder replacement c #'load-home #'store-home))
-          (:fixnum-add
-           ;; Both tag failures and overflow branch before committing DST.
-           (destructuring-bind (dst lhs rhs slow) operands
-             (load-home 0 lhs)
-             (load-home 1 rhs)
-             (a64-tst-imm c 0 1)
-             (a64-branch c :ne slow)
-             (a64-tst-imm c 1 1)
-             (a64-branch c :ne slow)
-             (a64-adds c 0 0 1)
-             (a64-branch c :vs slow)
-             (store-home dst 0)))
           ((:single-add :single-mul)
            (unless (and shuffle (funcall shuffle :single id c #'load-home #'store-home bad-number))
              (destructuring-bind (dst lhs rhs) operands
@@ -1652,68 +1657,12 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                  (a64-lsl c 0 16 32)
                  (a64-movk c 0 +single-tag+ 0)
                  (store-home dst 0)))))
-          ((:add :sub :rational-product)
-           (destructuring-bind (dst lhs rhs &optional slot) operands
-             (let ((slow (gensym)) (done (gensym)) (overflow (gensym))
-                   (miss (numeric-miss c nil slot lhs rhs +exec-number-error+)))
-               (load-home 0 lhs)
-               (load-home 1 rhs)
-               ;; A guarded T2 exit resumes here. The owner uses the
-               ;; advancing T1 counter to identify which body to demote.
-               (when (or (member *profile-t1* '(t :arithmetic))
-                         (and (consp *profile-t1*) (member id *profile-t1*)))
-                 (a64-profile c +profile-tags+ id))
-               ;; Both tags clear in the low bit means two fixnums.
-               (risc-fixnum-pair c slow)
-               (if (eq op :rational-product)
-                   (progn
-                     ;; Remove one tag factor. The tagged product is
-                     ;; representable when SMULH is the sign of MUL.
-                     (a64-asr c 0 0 1)
-                     (a64-checked-product c 1 overflow))
-                   (progn
-                     (if (eq op :add) (a64-adds c 0 0 1) (a64-subs c 0 0 1))
-                     (a64-branch c :vs overflow)))
-               (a64-branch c :al done)
-               ;; X1 still holds RHS. Reload LHS, and the exact helper
-               ;; returns the bignum result so execution resumes.
-               (mark-label c overflow)
-               (load-home 0 lhs)
-               (mark-label c slow)
-               ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
-               (a64-mov c 2 1)
-               (a64-mov c 1 0)
-               (a64-mov c 0 +a64-exec+)
-               (a64-movz c 3 (ecase op (:add 0) (:sub 1) (:rational-product 5)))
-               (a64-call-helper c +exec-arithmetic+)
-               (risc-pending c (or miss transfer))
-               (mark-label c done)
-               (store-home dst 0))))
           (:try-ash
            (destructuring-bind (dst value count) operands
              (load-home 0 value)
              (load-home 9 count)
              (a64-try-ash c)
              (store-home dst 0)))
-          (:ash-right
-           (destructuring-bind (dst value count) operands
-             (let ((slow (gensym)) (done (gensym)))
-               (load-home 0 value)
-               (load-home 1 count)
-               ;; A bignum dividend, or a negative or oversized count,
-               ;; takes the exact helper.
-               (risc-fixnum-pair c slow)
-               (a64-cmp-imm c 1 124)
-               (a64-branch c :hi slow)
-               ;; Shift the tagged dividend and clear the discarded bit.
-               (a64-lsr c 1 1 1)
-               (a64-asrv c 0 0 1)
-               (a64-and-imm c 0 0 :not-1)
-               (a64-branch c :al done)
-               (mark-label c slow)
-               (risc-integer-helper c 8 transfer)
-               (mark-label c done)
-               (store-home dst 0))))
           ((:array-size :svref)
            (destructuring-bind (dst owner &optional index slot) operands
              (load-home 0 owner)

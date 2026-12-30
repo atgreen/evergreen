@@ -566,7 +566,13 @@
        :named-dispatch 'ppc-named-dispatch
        :helper 12 :mapped-call #'ppc-mapped-call
        :jump-register (lambda (c reg) (ppc-mtctr c reg) (ppc c #x4e800420)) ; BCTR
-       :store-barrier (lambda (c) (ppc c #x7c2004ac))))      ; LWSYNC
+       :store-barrier (lambda (c) (ppc c #x7c2004ac))         ; LWSYNC
+       :checked 'ppc-checked
+       :ash-right (lambda (c)
+                    ;; Shift the tagged dividend and clear the discarded bit.
+                    (ppc-srdi c 14 4 1)
+                    (ppc-srad c 3 3 14)
+                    (ppc-clrrdi c 3 3 1))))
 
 ;;; Arrays and structures. r3 carries the object and result, r12 the
 ;;; tagged index and r4 a second value. Payloads start 16 bytes into
@@ -789,6 +795,20 @@
   (ppc-and. c 0 15 0)
   (ppc-branch c :lt overflow))
 
+(defun ppc-checked (c op overflow)
+  (if (eq op :rational-product)
+      (progn
+        ;; Remove one tag factor. The tagged product is representable
+        ;; when MULHD is the sign of MULLD.
+        (ppc-sradi c 3 3 1)
+        (ppc-mulld c 14 3 4)
+        (ppc-mulhd c 15 3 4)
+        (ppc-sradi c 0 14 63)
+        (ppc-cmpd c 15 0)
+        (ppc-branch c :ne overflow))
+      (ppc-overflow-check c op 3 4 overflow))
+  14)
+
 ;;; r3 failed a type check. Run the Lisp signaller nested at this frame
 ;;; through runtime_error(exec, fp, pc, kind, datum), a poll-shaped site
 ;;; whose map covers every home: only dense T1 frames use it. A handler's
@@ -930,17 +950,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
            ;; guard. The encoder reads and writes the same homes.
            (assert (and (not *profile-t1*) (member op '(:add :sub :logand :aref :copy :constant))))
            (funcall encoder replacement c #'load-home #'store-home))
-          (:fixnum-add
-           ;; Both tag failures and overflow branch before committing DST.
-           (destructuring-bind (dst lhs rhs slow) operands
-             (load-home 3 lhs)
-             (load-home 4 rhs)
-             (ppc-test-bits c 3 1)
-             (ppc-branch c :ne slow)
-             (ppc-test-bits c 4 1)
-             (ppc-branch c :ne slow)
-             (ppc-overflow-check c :add 3 4 slow)
-             (store-home dst 14)))
           ((:single-add :single-mul)
            (unless (and shuffle (funcall shuffle :single id c #'load-home #'store-home bad-number))
              (destructuring-bind (dst lhs rhs) operands
@@ -975,65 +984,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                  (ppc-sldi c 3 14 32)
                  (ppc-ori c 3 3 +single-tag+)
                  (store-home dst 3)))))
-          ((:add :sub :rational-product)
-           (destructuring-bind (dst lhs rhs &optional slot) operands
-             (let ((slow (gensym)) (done (gensym)) (overflow (gensym))
-                   (miss (numeric-miss c transfer slot lhs rhs +exec-number-error+)))
-               (load-home 3 lhs)
-               (load-home 4 rhs)
-               ;; A guarded T2 exit resumes here. The owner uses the
-               ;; advancing T1 counter to identify which body to demote.
-               (when (or (member *profile-t1* '(t :arithmetic))
-                         (and (consp *profile-t1*) (member id *profile-t1*)))
-                 (ppc-profile c +profile-tags+ id))
-               ;; Both tags clear in the low bit means two fixnums.
-               (risc-fixnum-pair c slow)
-               (if (eq op :rational-product)
-                   (progn
-                     ;; Remove one tag factor. The tagged product is
-                     ;; representable when MULHD is the sign of MULLD.
-                     (ppc-sradi c 3 3 1)
-                     (ppc-mulld c 14 3 4)
-                     (ppc-mulhd c 15 3 4)
-                     (ppc-sradi c 0 14 63)
-                     (ppc-cmpd c 15 0)
-                     (ppc-branch c :ne overflow))
-                   (ppc-overflow-check c op 3 4 overflow))
-               (ppc-mr c 3 14)
-               (ppc-branch c :al done)
-               ;; r4 still holds RHS. Reload LHS, and the exact helper
-               ;; returns the bignum result so execution resumes.
-               (mark-label c overflow)
-               (load-home 3 lhs)
-               (mark-label c slow)
-               ;; Noncollecting helper: arithmetic(exec, lhs, rhs, op).
-               (ppc-mr c 5 4)
-               (ppc-mr c 4 3)
-               (ppc-mr c 3 +ppc-exec+)
-               (ppc-li c 6 (ecase op (:add 0) (:sub 1) (:rational-product 5)))
-               (ppc-call-helper c +exec-arithmetic+)
-               (risc-pending c miss)
-               (mark-label c done)
-               (store-home dst 3))))
-          (:ash-right
-           (destructuring-bind (dst value count) operands
-             (let ((slow (gensym)) (done (gensym)))
-               (load-home 3 value)
-               (load-home 4 count)
-               ;; A bignum dividend, or a negative or oversized count,
-               ;; takes the exact helper.
-               (risc-fixnum-pair c slow)
-               (ppc-cmpl-imm c 4 124)
-               (ppc-branch c :hi slow)
-               ;; Shift the tagged dividend and clear the discarded bit.
-               (ppc-srdi c 14 4 1)
-               (ppc-srad c 3 3 14)
-               (ppc-clrrdi c 3 3 1)
-               (ppc-branch c :al done)
-               (mark-label c slow)
-               (risc-integer-helper c 8 transfer)
-               (mark-label c done)
-               (store-home dst 3))))
           ((:array-size :svref)
            (destructuring-bind (dst owner &optional index failure) operands
              (load-home 3 owner)

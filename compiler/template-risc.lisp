@@ -115,11 +115,17 @@
 ;;;                              store that publishes it
 ;;;   CONS-PREFIX (body id car cdr)  NIL, or emit a fast path before a
 ;;;                              CONS and return the label that follows it
+;;;   CHECKED (op overflow)      OBJ op ARG for tagged fixnums, OP :ADD, :SUB
+;;;                              or :RATIONAL-PRODUCT; branch to OVERFLOW
+;;;                              unless the result fits, else return the
+;;;                              register that holds it
+;;;   ASH-RIGHT ()               OBJ = OBJ shifted right by the tagged count
+;;;                              in ARG, below 63, with the tag bit clear
 (defstruct risc-port
   obj idx arg aux tmp exec callable fp sp args link
   load-tagged root-load ld-w profile heat decision results epilogue invoke combine-values
   vector-call structure listed-sites named-dispatch inline-call helper mapped-call
-  jump-register store-barrier cons-prefix
+  jump-register store-barrier cons-prefix checked ash-right
   ld st load-constant call-helper sp-adjust home store-indexed lsl-reg and-not low-half
   double-address store-double st-pair zero entry
   cmp-mem cmp-mem-imm branch-nonzero-mem add-if-fixnum add-tag remove-tag add-w-imm
@@ -200,6 +206,7 @@
   (funcall (risc-port-named-dispatch *risc*) c slot transfer frame site))
 (defun r-mapped-call (c kind return) (funcall (risc-port-mapped-call *risc*) c kind return))
 (defun r-jump-register (c reg) (funcall (risc-port-jump-register *risc*) c reg))
+(defun r-checked (c op overflow) (funcall (risc-port-checked *risc*) c op overflow))
 (defun r-load-nil (c reg) (funcall (risc-port-load-nil *risc*) c reg))
 (defun r-compare-nil (c reg) (funcall (risc-port-compare-nil *risc*) c reg))
 
@@ -1557,6 +1564,56 @@ Return NIL for an operation the port emits itself."
                (r-st c idx exec +exec-cons-next+)
                (r-add-imm c obj obj +list-tag+)
                (when done (mark-label c done))
+               (store-home dst obj))))
+          (:fixnum-add
+           ;; Both tag failures and overflow branch before committing DST.
+           (destructuring-bind (dst lhs rhs slow) operands
+             (load-home obj lhs)
+             (load-home arg rhs)
+             (r-test-bits c obj 1)
+             (r-branch c :ne slow)
+             (r-test-bits c arg 1)
+             (r-branch c :ne slow)
+             (store-home dst (r-checked c :add slow))))
+          ((:add :sub :rational-product)
+           (destructuring-bind (dst lhs rhs &optional slot) operands
+             (let ((slow (gensym)) (done (gensym)) (overflow (gensym))
+                   (miss (numeric-miss c transfer slot lhs rhs +exec-number-error+)))
+               (load-home obj lhs)
+               (load-home arg rhs)
+               ;; A guarded T2 exit resumes here. The owner uses the
+               ;; advancing T1 counter to identify which body to demote.
+               (when (or (member *profile-t1* '(t :arithmetic))
+                         (and (consp *profile-t1*) (member id *profile-t1*)))
+                 (r-profile c +profile-tags+ id))
+               ;; Both tags clear in the low bit means two fixnums.
+               (risc-fixnum-pair c slow)
+               (let ((result (r-checked c op overflow)))
+                 (unless (= result obj) (r-mov c obj result)))
+               (r-branch c :al done)
+               ;; ARG still holds RHS. Reload LHS, and the exact helper
+               ;; returns the bignum result so execution resumes.
+               (mark-label c overflow)
+               (load-home obj lhs)
+               (mark-label c slow)
+               (risc-integer-helper c (ecase op (:add 0) (:sub 1) (:rational-product 5)) miss)
+               (mark-label c done)
+               (store-home dst obj))))
+          (:ash-right
+           (destructuring-bind (dst value count) operands
+             (let ((slow (gensym)) (done (gensym)))
+               (load-home obj value)
+               (load-home arg count)
+               ;; A bignum dividend, or a negative or oversized count,
+               ;; takes the exact helper.
+               (risc-fixnum-pair c slow)
+               (r-cmpl-imm c arg 124)
+               (r-branch c :hi slow)
+               (funcall (risc-port-ash-right *risc*) c)
+               (r-branch c :al done)
+               (mark-label c slow)
+               (risc-integer-helper c 8 transfer)
+               (mark-label c done)
                (store-home dst obj))))
           (t (return-from risc-operation nil)))
         t))))
