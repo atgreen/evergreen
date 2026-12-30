@@ -5,12 +5,17 @@
 //! The text holds big-endian z/Architecture instructions. A fixup names
 //! the 32-bit immediate of a RIL instruction, two bytes after its start.
 //! Anything outside the accepted subset is rejected, never guessed.
-use super::{Checkpoint, Destination, LoadError, Metadata, Phase, Reader, Resume, Verified};
+use super::{
+    Destination, Header, LoadError, Phase, Resume, Verified, fixup,
+    risc::{self, Fixups, Isa},
+};
 use crate::{
     abi::*,
-    verify::{self, Frame, Location, Map, Site, Target},
+    osr::Entry,
+    verify::{Site, Target},
 };
 use std::collections::HashSet;
+use std::ops::RangeInclusive;
 
 /// AGHI R15,-16; STG R11,0(R15); STG R14,8(R15); LGR R11,R15.
 const LINK: [u8; 20] = [
@@ -36,9 +41,9 @@ fn returns_between(text: &[u8]) -> bool {
     false
 }
 
-/// LGRL from a pinned root. Templates materialize a home through R2.
-/// Register-selected code targets an allocatable tagged register.
-fn root_load(text: &[u8], pos: usize) -> bool {
+/// LGRL from a pinned root. Templates materialize one of HOMES through
+/// R2. Register-selected code targets an allocatable tagged register.
+fn root_load(text: &[u8], pos: usize, homes: u32) -> bool {
     let Some(&[0xc4, b]) = text.get(pos.wrapping_sub(2)..pos) else {
         return false;
     };
@@ -47,7 +52,8 @@ fn root_load(text: &[u8], pos: usize) -> bool {
         return false;
     }
     if reg == 2 {
-        matches!(text.get(pos + 4..pos + 10), Some([0xe3, 0x20, b, _, _, 0x24]) if b >> 4 == 0xb)
+        text.get(pos + 4..pos + 10)
+            .is_some_and(|store| home_store(store, homes))
     } else {
         S390X_ROOT_MASK & (1 << reg) != 0
     }
@@ -110,9 +116,10 @@ const PROFILE_SAMPLE_FIELD: u32 = 32;
 /// A complete sampled site, LARL included.
 const PROFILE_SITE: u32 = 42;
 
-/// STG R2 to a home below FP.
-fn home_store(code: &[u8]) -> bool {
+/// STG R2 to one of HOMES below FP.
+fn home_store(code: &[u8], homes: u32) -> bool {
     matches!(code, [0xe3, 0x20, b, _, _, 0x24] if b >> 4 == 0xb)
+        && rxy_home(code).is_some_and(|home| home < homes)
 }
 
 /// capture(exec, a, b, n, c) publishing R2, R3, R4 and the count in R0:
@@ -490,560 +497,347 @@ fn osr_target(
     })
 }
 
-pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
-    let mut r = Reader(bytes);
-    if r.word()? != OBJECT_MAGIC {
-        return Err(LoadError::Format);
-    }
-    let target = r.word()?;
-    let versions = [r.word()?, r.word()?, r.word()?, r.word()?, r.word()?];
-    Target::LinuxS390x
-        .check_versions(target, versions)
-        .map_err(LoadError::Abi)?;
-    let definition = r.word()?;
-    let revision = r.word()?;
-    let size = r.word()?;
-    let layout = r.word()?;
-    let homes = layout & 0xffff;
-    let ranged = layout & 0x8000_0000 != 0;
-    let width = (layout >> 16) & 0x7fff;
-    let incoming_words = if ranged { 0 } else { width };
-    let rest_start = if ranged { width.checked_sub(1) } else { None };
-    let storage = (homes + u32::from(ranged)) * WORD;
-    let len = r.word()?;
-    let fixes = r.word()?;
-    let calls = r.word()?;
-    let states = r.word()?;
-    if definition == 0
-        || revision == 0
-        || homes > HOME_LIMIT
-        || incoming_words > STACK_ARGUMENT_LIMIT - 6
-        || (incoming_words != 0 && incoming_words + 6 > homes)
-        || states == 0
-        || size != storage.next_multiple_of(ALIGNMENT)
-        || !len.is_multiple_of(2)
-    {
-        return Err(LoadError::Format);
-    }
-    let required =
-        12 * u64::from(fixes) + 4 * u64::from(calls) + 12 * u64::from(states) + u64::from(len);
-    if required != r.0.len() as u64 {
-        return Err(LoadError::Bounds);
-    }
-    let text = &bytes[bytes.len() - len as usize..];
-    // The walker relies on the exact link sequence and frame size. Both
-    // precede the full count check and any access to incoming words.
-    if !text.starts_with(&LINK)
-        || text.get(20..22) != Some(&[0xc2, 0xf8])
-        || text.get(22..26) != Some((-(size as i32)).to_be_bytes().as_slice())
-    {
-        return Err(LoadError::Format);
-    }
-    let arity = if ranged {
-        // CLGFI R0,MIN and BRCL low; CLGFI R0,MAX and BRCL high; then
-        // STG R0,0(R15) spills the raw count at the frame bottom.
-        let code = text.get(26..56).ok_or(LoadError::Format)?;
-        if code[..2] != [0xc2, 0x0e]
-            || code[6..8] != [0xc0, 0x44]
-            || code[12..14] != [0xc2, 0x0e]
-            || code[18..20] != [0xc0, 0x24]
-            || code[24..30] != [0xe3, 0x00, 0xf0, 0x00, 0x00, 0x24]
-        {
-            return Err(LoadError::Format);
-        }
-        let min = u32::from_be_bytes(code[2..6].try_into().unwrap());
-        let max = u32::from_be_bytes(code[14..18].try_into().unwrap());
-        if let Some(start) = rest_start {
-            if start < min || start >= homes || max != COUNT_LIMIT - 1 {
-                return Err(LoadError::Format);
-            }
-        } else if min >= max || max >= homes {
-            return Err(LoadError::Format);
-        }
-        min..=max
-    } else {
-        let arity = match text.get(26..) {
-            Some([0xa7, 0x0f, a, b, 0xc0, 0x74, ..]) => {
-                u32::try_from(i16::from_be_bytes([*a, *b])).map_err(|_| LoadError::Format)?
-            }
-            Some([0xc2, 0x0c, a, b, c, d, 0xc0, 0x74, ..]) => u32::from_be_bytes([*a, *b, *c, *d]),
-            _ => return Err(LoadError::Format),
-        };
-        // Beyond the stack argument limit one word holds the packed vector.
-        let expected = if arity > STACK_ARGUMENT_LIMIT {
-            1
+struct S390x<'a> {
+    text: &'a [u8],
+    size: u32,
+    /// The mapped return and the slot field end of each sampled call.
+    sampled_calls: Vec<(u32, u32)>,
+}
+
+impl S390x<'_> {
+    /// LAY R15,-SIZE(R11): a call that passed stack words restores SP
+    /// from FP before testing the status.
+    fn status_end(&self, pc: usize) -> Option<usize> {
+        let tail = self.text.get(pc..)?;
+        let restore = lay(self.size);
+        let cleanup = if tail.starts_with(&restore) {
+            restore.len()
         } else {
-            arity.saturating_sub(6)
+            0
         };
-        if arity > homes || expected != incoming_words {
-            return Err(LoadError::Format);
-        }
-        arity..=arity
-    };
-    // A call that passed stack words restores SP with LAY from FP before
-    // testing the status. Require exactly the fixed frame displacement.
-    let lay = {
-        let d = (-(size as i32)) as u32 & 0xf_ffff;
-        [
-            0xe3,
-            0xf0,
-            0xb0 | (d >> 8 & 0xf) as u8,
-            d as u8,
-            (d >> 12) as u8,
-            0x71,
-        ]
-    };
-    let result_start = |pc: usize| -> Option<usize> {
-        let tail = text.get(pc..)?;
-        let cleanup = if tail.starts_with(&lay) { lay.len() } else { 0 };
         tail.get(cleanup..)?
             .starts_with(&CALL_STATUS)
             .then_some(pc + cleanup + CALL_STATUS.len() + 4)
-    };
-    let mut patches = Vec::new();
-    let mut sites = Vec::new();
-    let mut checkpoints = Vec::new();
-    let mut profile_sites = Vec::new();
-    let mut profile_keys = HashSet::new();
-    let mut sampled_calls = Vec::new();
-    let mut symbol_calls = Vec::new();
-    let mut required_patch = None;
-    let mut end = 0;
-    for _ in 0..fixes {
-        let pos = r.word()?;
-        let kind = r.word()?;
-        let value = r.word()?;
-        if pos < end || pos.checked_add(4).is_none_or(|p| p > len) {
-            return Err(LoadError::Fixup);
+    }
+
+    /// The entry's argument counts and the fields of its count branches.
+    /// The walker relies on the exact link sequence and frame size. Both
+    /// precede the full count check and any access to incoming words.
+    fn entry(&self, h: &Header) -> Result<(RangeInclusive<u32>, Vec<u32>), LoadError> {
+        let text = self.text;
+        if !text.starts_with(&LINK)
+            || text.get(20..22) != Some(&[0xc2, 0xf8])
+            || text.get(22..26) != Some((-(h.size as i32)).to_be_bytes().as_slice())
+        {
+            return Err(LoadError::Format);
         }
-        end = pos + 4;
+        if h.ranged {
+            // CLGFI R0,MIN and BRCL low; CLGFI R0,MAX and BRCL high; then
+            // STG R0,0(R15) spills the raw count at the frame bottom.
+            let code = text.get(26..56).ok_or(LoadError::Format)?;
+            if code[..2] != [0xc2, 0x0e]
+                || code[6..8] != [0xc0, 0x44]
+                || code[12..14] != [0xc2, 0x0e]
+                || code[18..20] != [0xc0, 0x24]
+                || code[24..30] != [0xe3, 0x00, 0xf0, 0x00, 0x00, 0x24]
+            {
+                return Err(LoadError::Format);
+            }
+            let min = u32::from_be_bytes(code[2..6].try_into().unwrap());
+            let max = u32::from_be_bytes(code[14..18].try_into().unwrap());
+            Ok((h.ranged_arity(min, max)?, vec![34, 46]))
+        } else {
+            // CGHI or CGFI R0, then BRCL 7.
+            let (arity, field) = match text.get(26..) {
+                Some([0xa7, 0x0f, a, b, 0xc0, 0x74, ..]) => (
+                    u32::try_from(i16::from_be_bytes([*a, *b])).map_err(|_| LoadError::Format)?,
+                    32,
+                ),
+                Some([0xc2, 0x0c, a, b, c, d, 0xc0, 0x74, ..]) => {
+                    (u32::from_be_bytes([*a, *b, *c, *d]), 34)
+                }
+                _ => return Err(LoadError::Format),
+            };
+            Ok((h.fixed_arity(arity)?, vec![field]))
+        }
+    }
+}
+
+impl Isa for S390x<'_> {
+    const TARGET: Target = Target::LinuxS390x;
+    const ALIGN: u32 = 2;
+    // LAY takes a signed 20-bit displacement.
+    const FRAME_LIMIT: u32 = 0x8_0000;
+    const POLL_STATUS: u32 = POLL_STATUS.len() as u32;
+    const POLL_LANDING: u32 = POLL_LANDING;
+    // The far BRCL's field.
+    const EXIT_TAIL: u32 = 4;
+    const CHECKPOINT_RETURN: u32 = CHECKPOINT_RETURN;
+    // BRCL 8,landing, then BRCL 8,transfer and BRCL 4,landing.
+    const CHECKPOINT_SKIP: u32 = 12;
+    const CHECKPOINT_TRANSFER: u32 = 12;
+    const CHECKPOINT_CONTINUE: u32 = 18;
+
+    fn exit_span(ranged: bool) -> u32 {
+        exit_span(ranged)
+    }
+
+    fn result_start(&self, ret: u32) -> Option<u32> {
+        self.status_end(ret as usize).map(|start| start as u32)
+    }
+
+    fn forwards(&self, start: u32) -> bool {
+        let start = start as usize;
+        self.text.get(start..start + RETURN.len()) == Some(&RETURN)
+    }
+
+    fn poll_branches(&self, ret: u32) -> [u32; 2] {
+        [ret + POLL_STATUS.len() as u32; 2]
+    }
+
+    fn symbol_dispatch(&self, patches: &[(u32, Destination)], start: u32, call: u32) -> Option<()> {
+        symbol_dispatch(self.text, patches, start, call, self.size)
+    }
+
+    // A direct site set the count in R0 just before the slot load.
+    fn result(
+        &self,
+        call: u32,
+        start: u32,
+        pc: u32,
+        homes: u32,
+    ) -> Option<(bool, Option<(u32, u32)>)> {
+        let text = self.text;
+        let result = text.get(start as usize..pc as usize)?;
+        let packet = packet_capture(result);
+        if !(packet || home_store(result, homes)) {
+            return None;
+        }
+        // A sampled call has its profile site between the slot load and
+        // the call. Find the count before the slot load.
+        let slot_end = self
+            .sampled_calls
+            .iter()
+            .find(|&&(pc, _)| pc == call)
+            .map_or(call as usize - CALL.len(), |&(_, end)| end as usize);
+        let load = slot_end - 6;
+        let direct = match text.get(load.wrapping_sub(4)..load) {
+            Some([0xa7, 0x09, a, b]) => Some((
+                call - CALL.len() as u32,
+                u32::from(u16::from_be_bytes([*a, *b])),
+            )),
+            _ => None,
+        };
+        Some((packet, direct))
+    }
+
+    fn osr_source(&self, operation: u32, pc: u32, homes: u32) -> Result<Entry, LoadError> {
+        osr_source(operation, pc, homes, self.text)
+    }
+
+    fn osr_target(
+        &self,
+        operation: u32,
+        pc: u32,
+        total: u32,
+        ranged: bool,
+        patches: &[(u32, Destination)],
+        states: &[Resume],
+    ) -> Option<Entry> {
+        osr_target(operation, pc, total, ranged, self.text, patches, states)
+    }
+
+    // A guard's exit can lie after every resume state, out of the hot
+    // path. Each conditional branch into it must then come from the Before
+    // interval of the operation it resumes, and must reach the exit before
+    // its first instruction. Repairs, home moves and the miss log that
+    // precede the exit contain no relocations.
+    fn cold_exits(
+        &self,
+        patches: &[(u32, Destination)],
+        resumes: &[Resume],
+        ranged: bool,
+    ) -> Result<HashSet<u32>, LoadError> {
+        let text = self.text;
+        let mut cold = HashSet::new();
+        let last_state = resumes.last().map_or(u32::MAX, |r| r.pc);
+        for (pos, dest) in patches {
+            let Destination::Local(target) = dest else {
+                continue;
+            };
+            if *target <= last_state {
+                continue;
+            }
+            let next = patches.partition_point(|(at, _)| at < target);
+            let Some((jump, Destination::Resume(op, phase, Some(_)))) = patches.get(next) else {
+                continue;
+            };
+            // An unrelated tail before the exit ends in BR R14. A target
+            // inside the exit is rejected below.
+            if text
+                .get(*target as usize..*jump as usize - 2)
+                .is_some_and(returns_between)
+            {
+                continue;
+            }
+            let at = *pos as usize;
+            let conditional = match text[at - 2..at] {
+                // A clone's own cold exit joins the original after its moves.
+                [0xc0, 0xf4] if *pos > last_state => continue,
+                [0xc0, m] => m & 0xf == 4 && !matches!(m >> 4, 0 | 15),
+                _ => false,
+            };
+            let i = resumes.partition_point(|r| r.pc + 2 <= *pos);
+            if i == 0
+                || !conditional
+                || *phase != Phase::Before
+                || resumes[i - 1].phase != Phase::Before
+                || resumes[i - 1].operation != *op
+                || resumes.get(i).is_some_and(|r| r.pc < pos + 4)
+                || jump - target < exit_span(ranged)
+            {
+                return Err(LoadError::Resume);
+            }
+            cold.insert(*jump);
+        }
+        Ok(cold)
+    }
+}
+
+pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
+    let mut envelope = risc::envelope::<S390x>(bytes)?;
+    let text = envelope.text;
+    let mut isa = S390x {
+        text,
+        size: envelope.header.size,
+        sampled_calls: Vec::new(),
+    };
+    let (arity, arity_fields) = isa.entry(&envelope.header)?;
+    let Header {
+        homes, ranged, len, ..
+    } = envelope.header;
+    let mut sampled_calls = Vec::new();
+    let mut fx = Fixups::default();
+    for _ in 0..envelope.fixes {
+        let (pos, kind, value, expected) = fx.next(&mut envelope.r, len, 2)?;
+        let end = pos + 4;
         if text[pos as usize..end as usize] != [0; 4] {
             return Err(LoadError::Fixup);
         }
-        // An inline guard is a slot load immediately followed by the
-        // comparison with the pinned expected callable.
-        let expected = required_patch.take();
-        if expected.is_some_and(|pair| pair != (pos, kind))
-            || (matches!(kind, PROFILE_CALL | PROFILE_SAMPLE) && expected.is_none())
-        {
-            return Err(LoadError::Fixup);
-        }
+        // The opcode and register byte of the RIL instruction, and what
+        // follows it.
+        let before = &text[..pos as usize];
+        let after = &text[end as usize..];
+        let from = |at: u32| text.get(at as usize..).unwrap_or(&[]);
+        let local = value < len && value.is_multiple_of(2);
         let destination = match kind {
-            0 if value < len && value.is_multiple_of(2) && relative_branch(text, pos as usize) => {
+            fixup::LOCAL if local && relative_branch(text, pos as usize) => {
                 Destination::Local(value)
             }
-            2 if root_load(text, pos as usize) => Destination::Symbol(value),
-            9 if root_load(text, pos as usize) => Destination::String(value),
-            10 if root_load(text, pos as usize) => Destination::Literal(value),
+            fixup::SYMBOL | fixup::STRING | fixup::LITERAL
+                if root_load(text, pos as usize, homes) =>
+            {
+                super::root(kind, value)
+            }
             // A sampled call profiles the loaded callable, then calls it.
             PROFILE_SLOT
-                if text.get(pos as usize - 2..pos as usize) == Some(&[0xc4, 0x18])
-                    && text[(end + PROFILE_SITE) as usize..].starts_with(&CALL)
-                    && result_start((end + PROFILE_SITE) as usize + CALL.len()).is_some() =>
+                if before.ends_with(&[0xc4, 0x18])
+                    && from(end + PROFILE_SITE).starts_with(&CALL)
+                    && isa
+                        .status_end((end + PROFILE_SITE) as usize + CALL.len())
+                        .is_some() =>
             {
                 let pc = end + PROFILE_SITE + CALL.len() as u32;
                 sampled_calls.push((pc, end));
-                required_patch = Some((end + 2, PROFILE_CALL));
-                sites.push((pc, Site::Return));
+                fx.required = Some((end + 2, PROFILE_CALL));
+                fx.sites.push((pc, Site::Return));
                 Destination::Slot(value)
             }
             PROFILE_ENTRY | PROFILE_BACKEDGE | PROFILE_CALL | PROFILE_BRANCH | PROFILE_TAGS
             | PROFILE_LAYOUT | PROFILE_TRIPS
-                if text.get(pos as usize - 2..pos as usize) == Some(&[0xc0, 0x80]) =>
+                if before.ends_with(&[0xc0, 0x80]) =>
             {
-                let sampled = !matches!(kind, PROFILE_ENTRY | PROFILE_BACKEDGE);
-                if !profile_site(&text[end as usize..], sampled)
-                    || !profile_keys.insert((kind, value))
-                {
-                    return Err(LoadError::Fixup);
-                }
-                if sampled {
-                    required_patch = Some((end + PROFILE_SAMPLE_FIELD, PROFILE_SAMPLE));
-                }
-                profile_sites.push((pos, kind, value));
-                Destination::Profile {
-                    kind,
-                    operation: value,
-                }
+                let shaped = |sampled| profile_site(after, sampled);
+                fx.profile(pos, kind, value, shaped, 4 + PROFILE_SAMPLE_FIELD)?
             }
-            PROFILE_SAMPLE if value < len && value.is_multiple_of(2) => Destination::Local(value),
+            PROFILE_SAMPLE if local => Destination::Local(value),
             // A named call loads the callable from its slot into R1 and
             // calls the entry it holds.
-            1 if text.get(pos as usize - 2..pos as usize) == Some(&[0xc4, 0x18])
-                && text[end as usize..].starts_with(&CALL)
-                && result_start(end as usize + CALL.len()).is_some() =>
+            fixup::CALL_SLOT
+                if before.ends_with(&[0xc4, 0x18])
+                    && after.starts_with(&CALL)
+                    && isa.status_end(end as usize + CALL.len()).is_some() =>
             {
-                sites.push((end + CALL.len() as u32, Site::Return));
+                fx.sites.push((end + CALL.len() as u32, Site::Return));
                 Destination::Slot(value)
             }
             // A function object loads into R2 and goes straight to a home.
             FUNCTION_SLOT
-                if text.get(pos as usize - 2..pos as usize) == Some(&[0xc4, 0x28])
-                    && text
-                        .get(end as usize..end as usize + 6)
-                        .is_some_and(home_store) =>
+                if before.ends_with(&[0xc4, 0x28])
+                    && after.get(..6).is_some_and(|store| home_store(store, homes)) =>
             {
                 Destination::Slot(value)
             }
             // A computed call tests the callable it loaded into R1. A miss
             // resolves a symbol designator in the fallback stub.
             INVOKE_GUARD
-                if value < len
-                    && value.is_multiple_of(2)
-                    && invoke_guard(&text[..pos as usize], homes)
-                    && text[end as usize..].starts_with(&CALL)
-                    && result_start(end as usize + CALL.len()).is_some() =>
+                if local
+                    && invoke_guard(before, homes)
+                    && after.starts_with(&CALL)
+                    && isa.status_end(end as usize + CALL.len()).is_some() =>
             {
-                sites.push((end + CALL.len() as u32, Site::Return));
-                symbol_calls.push((value, end));
+                fx.sites.push((end + CALL.len() as u32, Site::Return));
+                fx.symbol_calls.push((value, end));
                 Destination::Local(value)
             }
             // poll(exec, fp, pc) receives the exact mapped return address.
-            3 if text.get(pos as usize - 2..pos as usize) == Some(&[0xc0, 0x40])
-                && value == end + POLL_CALL.len() as u32
-                && text[end as usize..].starts_with(&POLL_CALL)
-                && text[value as usize..].starts_with(&POLL_STATUS) =>
+            fixup::POLL_RETURN
+                if before.ends_with(&[0xc0, 0x40])
+                    && value == end + POLL_CALL.len() as u32
+                    && after.starts_with(&POLL_CALL)
+                    && from(value).starts_with(&POLL_STATUS) =>
             {
-                sites.push((value, Site::Poll));
+                fx.sites.push((value, Site::Poll));
                 Destination::Local(value)
             }
             // Specialized exits restore canonical homes, count the
             // deoptimization and resume the pinned T1 body.
-            4 if deopt_exit(text, pos as usize) => Destination::Resume(value, Phase::Before, None),
-            // A checkpoint probe passes the exact mapped return. Both local
-            // skips land just beyond the indirect branch.
-            7 | 8
-                if text.get(pos as usize - 2..pos as usize) == Some(&[0xc0, 0x40])
+            fixup::DEOPT if deopt_exit(text, pos as usize) => {
+                Destination::Resume(value, Phase::Before, None)
+            }
+            // A checkpoint probe passes the exact mapped return.
+            fixup::CHECKPOINT_BEFORE | fixup::CHECKPOINT_AFTER_CALL
+                if before.ends_with(&[0xc0, 0x40])
                     && value == end + POLL_CALL.len() as u32
                     && checkpoint_block(text, value) =>
             {
-                checkpoints.push(Checkpoint {
-                    operation: 0,
-                    phase: if kind == 7 {
-                        Phase::Before
-                    } else {
-                        Phase::AfterCall
-                    },
-                    return_pc: value,
-                    landing: value + CHECKPOINT_LANDING,
-                });
-                sites.push((value, Site::Poll));
-                Destination::Local(value)
+                fx.checkpoint(kind, value, CHECKPOINT_LANDING)
             }
             EXIT_BEFORE | EXIT_AFTER_CALL | EXIT_AFTER_POLL => {
-                let phase = match kind {
-                    EXIT_BEFORE => Phase::Before,
-                    EXIT_AFTER_CALL => Phase::AfterCall,
-                    _ => Phase::AfterPoll,
-                };
                 let extent = exit_extent(text, pos as usize, ranged, homes)?;
-                Destination::Resume(value, phase, Some(extent))
+                Destination::Resume(value, risc::exit_phase(kind), Some(extent))
             }
-            5 if text.get(pos as usize - 2..pos as usize) == Some(&[0xc4, 0x88])
-                && text[end as usize..].starts_with(&[0xc6, 0x88]) =>
+            // An inline guard is a slot load immediately followed by the
+            // comparison with the pinned expected callable.
+            fixup::GUARD_SLOT
+                if before.ends_with(&[0xc4, 0x88]) && after.starts_with(&[0xc6, 0x88]) =>
             {
-                required_patch = Some((end + 2, 6));
+                fx.required = Some((end + 2, fixup::GUARD_EXPECTED));
                 Destination::Slot(value)
             }
-            6 if expected.is_some()
-                && text.get(pos as usize - 2..pos as usize) == Some(&[0xc6, 0x88])
-                && text[end as usize..].starts_with(&[0xc0, 0x74]) =>
+            fixup::GUARD_EXPECTED
+                if expected
+                    && before.ends_with(&[0xc6, 0x88])
+                    && after.starts_with(&[0xc0, 0x74]) =>
             {
-                let Some((_, Destination::Slot(slot))) = patches.last() else {
-                    return Err(LoadError::Fixup);
-                };
-                Destination::Expected(value, *slot)
+                fx.expected(value)?
             }
             _ => return Err(LoadError::Fixup),
         };
-        patches.push((pos, destination));
+        fx.patches.push((pos, destination));
     }
-    let frame = Frame {
-        tagged_end: homes * WORD,
-        scalar_end: if ranged { size } else { storage },
-        control_end: if ranged { size } else { storage },
-        size,
-        outgoing_bytes: 0,
-        incoming_words,
-    };
-    if required_patch.is_some() {
-        return Err(LoadError::Fixup);
-    }
-    for (start, call) in symbol_calls {
-        symbol_dispatch(text, &patches, start, call, size).ok_or(LoadError::Fixup)?;
-    }
-    // Every home is tagged at every safepoint.
-    let live: Vec<_> = (1..=homes)
-        .map(|n| (Location::Stack(-((n * WORD) as i32)), MAP_TAGGED))
-        .collect();
-    let mut returns = Vec::new();
-    let mut polls = Vec::new();
-    let mut maps = Vec::new();
-    for _ in 0..calls {
-        let word = r.word()?;
-        let pc = word & 0x7fff_ffff;
-        let site = if word == pc {
-            returns.push(pc);
-            Site::Return
-        } else {
-            polls.push(pc);
-            Site::Poll
-        };
-        maps.push(Map {
-            pc,
-            site,
-            live: &live,
-        });
-    }
-    // A forwarding call falls from its status test into the normal
-    // epilogue with the callee's results. It has no after-call point.
-    let mut pending = returns.iter().filter(|&&pc| {
-        result_start(pc as usize)
-            .is_none_or(|start| text.get(start..start + RETURN.len()) != Some(&RETURN))
-    });
-    verify::maps(Target::LinuxS390x, frame, len, &sites, &maps).map_err(LoadError::Abi)?;
-    let mut resumes = Vec::new();
-    let mut keys = HashSet::new();
-    let mut prev: Option<(u32, u32)> = None;
-    let mut osr_sources: Vec<crate::osr::Entry> = Vec::new();
-    let mut osr_entries: Vec<crate::osr::Entry> = Vec::new();
-    for _ in 0..states {
-        let operation = r.word()?;
-        let kind = r.word()?;
-        let pc = r.word()?;
-        if matches!(kind, 3 | 4) {
-            if kind == 3 {
-                // A T1 loop header shares its Before state's PC.
-                if prev != Some((operation, pc))
-                    || !osr_entries.is_empty()
-                    || osr_sources.iter().any(|e| e.operation == operation)
-                {
-                    return Err(LoadError::Resume);
-                }
-                osr_sources.push(osr_source(operation, pc, homes, text)?);
-            } else {
-                // Assigned entry stubs follow every ordinary state.
-                if !osr_sources.is_empty()
-                    || prev.is_none_or(|(_, p)| p >= pc)
-                    || osr_entries
-                        .iter()
-                        .any(|e| e.operation == operation || e.pc >= pc)
-                {
-                    return Err(LoadError::Resume);
-                }
-                osr_entries.push(
-                    osr_target(operation, pc, homes, ranged, text, &patches, &resumes)
-                        .ok_or(LoadError::Resume)?,
-                );
-            }
-            continue;
-        }
-        if !osr_entries.is_empty() {
-            return Err(LoadError::Resume);
-        }
-        let phase = match kind {
-            0 => Phase::Before,
-            1 => Phase::AfterCall,
-            2 => Phase::AfterPoll,
-            _ => return Err(LoadError::Resume),
-        };
-        if pc >= len
-            || !pc.is_multiple_of(2)
-            || prev.is_some_and(|(_, p)| pc < p)
-            || !keys.insert((operation, phase))
-        {
-            return Err(LoadError::Resume);
-        }
-        if phase == Phase::AfterPoll {
-            // The landing follows the status test of a mapped poll in
-            // the same operation, and that test branches locally.
-            let ret = pc.checked_sub(POLL_LANDING).ok_or(LoadError::Resume)?;
-            let status = ret + POLL_STATUS.len() as u32;
-            if prev.is_none_or(|(op, start)| op != operation || start >= ret)
-                || polls.binary_search(&ret).is_err()
-                || !matches!(
-                    patches
-                        .binary_search_by_key(&status, |(p, _)| *p)
-                        .map(|i| &patches[i].1),
-                    Ok(Destination::Local(_))
-                )
-            {
-                return Err(LoadError::Resume);
-            }
-        }
-        let mut direct_call = None;
-        let mut packet = false;
-        if phase == Phase::AfterCall {
-            // After the status branch the primary result store completes
-            // before the landing. A direct site set R0 just before LGRL.
-            let call = *pending.next().ok_or(LoadError::Resume)?;
-            let start = result_start(call as usize).ok_or(LoadError::Resume)?;
-            let result = text.get(start..pc as usize).ok_or(LoadError::Resume)?;
-            packet = packet_capture(result);
-            if prev.is_none_or(|(op, p)| op != operation || p >= call)
-                || !(home_store(result) || packet)
-            {
-                return Err(LoadError::Resume);
-            }
-            // A sampled call has its profile site between the slot load
-            // and the call. Find the count before the slot load.
-            let slot_end = sampled_calls
-                .iter()
-                .find(|&&(pc, _)| pc == call)
-                .map_or(call as usize - CALL.len(), |&(_, end)| end as usize);
-            let load = slot_end - 6;
-            if let Some([0xa7, 0x09, a, b]) = text.get(load.wrapping_sub(4)..load) {
-                let count = u16::from_be_bytes([*a, *b]);
-                direct_call = Some((call - CALL.len() as u32, u32::from(count)));
-            }
-        }
-        resumes.push(Resume {
-            operation,
-            primary_register: None,
-            phase,
-            pc,
-            packet,
-            direct_bind: false,
-            live_results: false,
-            direct_call,
-            #[cfg(target_arch = "aarch64")]
-            slot: None,
-        });
-        prev = Some((operation, pc));
-    }
-    if pending.next().is_some() {
-        return Err(LoadError::Resume);
-    }
-    for (pos, kind, operation) in profile_sites {
-        // The entry site precedes every state. Others belong to their
-        // operation's Before interval.
-        let index = resumes.partition_point(|r| r.pc <= pos);
-        if kind == PROFILE_ENTRY {
-            if operation != 0 || index != 0 {
-                return Err(LoadError::Resume);
-            }
-        } else if index == 0
-            || resumes[index - 1].operation != operation
-            || resumes[index - 1].phase != Phase::Before
-        {
-            return Err(LoadError::Resume);
-        }
-    }
-    for point in &mut checkpoints {
-        // The block starts at its resume state. Its local skips reach
-        // the landing, and the transfer test branches locally.
-        let start = point.return_pc - CHECKPOINT_RETURN;
-        let local = |at: u32, to: Option<u32>| {
-            patches.iter().any(|(p, d)| {
-                *p == at && matches!(d, Destination::Local(t) if to.is_none_or(|to| *t == to))
-            })
-        };
-        if !local(start + 12, Some(point.landing))
-            || !local(start + 54, Some(point.landing))
-            || !local(start + 48, None)
-        {
-            return Err(LoadError::Resume);
-        }
-        let r = resumes
-            .iter()
-            .rev()
-            .find(|r| r.phase == point.phase && r.pc == start)
-            .ok_or(LoadError::Resume)?;
-        if point.phase == Phase::AfterCall && !r.packet {
-            return Err(LoadError::Resume);
-        }
-        point.operation = r.operation;
-    }
-    for source in &osr_sources {
-        if !checkpoints.iter().any(|c| {
-            c.operation == source.operation
-                && c.phase == Phase::Before
-                && c.return_pc == source.pc + CHECKPOINT_RETURN
-        }) {
-            return Err(LoadError::Resume);
-        }
-    }
-    // A guard's exit can lie after every resume state, out of the hot
-    // path. Each conditional branch into it must then come from the Before
-    // interval of the operation it resumes, and must reach the exit before
-    // its first instruction. Repairs, home moves and the miss log that
-    // precede the exit contain no relocations.
-    let mut cold_exits = HashSet::new();
-    let last_state = resumes.last().map_or(u32::MAX, |r| r.pc);
-    for (pos, dest) in &patches {
-        let Destination::Local(target) = dest else {
-            continue;
-        };
-        if *target <= last_state {
-            continue;
-        }
-        let next = patches.partition_point(|(at, _)| at < target);
-        let Some((jump, Destination::Resume(op, phase, Some(_)))) = patches.get(next) else {
-            continue;
-        };
-        // An unrelated tail before the exit ends in BR R14.
-        if returns_between(&text[*target as usize..*jump as usize - 2]) {
-            continue;
-        }
-        let at = *pos as usize;
-        let conditional = match text[at - 2..at] {
-            // A clone's own cold exit joins the original after its moves.
-            [0xc0, 0xf4] if *pos > last_state => continue,
-            [0xc0, m] => m & 0xf == 4 && !matches!(m >> 4, 0 | 15),
-            _ => false,
-        };
-        let i = resumes.partition_point(|r| r.pc + 2 <= *pos);
-        if i == 0
-            || !conditional
-            || *phase != Phase::Before
-            || resumes[i - 1].phase != Phase::Before
-            || resumes[i - 1].operation != *op
-            || resumes.get(i).is_some_and(|r| r.pc < pos + 4)
-            || jump - target < exit_span(ranged)
-        {
-            return Err(LoadError::Resume);
-        }
-        cold_exits.insert(*jump);
-    }
-    // Any other frame exit belongs to the latest resume state before it,
-    // which must precede the complete exit sequence.
-    for (pos, dest) in &patches {
-        if let Destination::Resume(op, phase, Some(_)) = dest {
-            if cold_exits.contains(pos) {
-                continue;
-            }
-            let i = resumes.partition_point(|r| r.pc <= *pos);
-            if i == 0
-                || resumes[i - 1].operation != *op
-                || resumes[i - 1].phase != *phase
-                || resumes[i - 1].pc > pos - exit_span(ranged)
-                || resumes.get(i).is_some_and(|r| r.pc < pos + 4)
-            {
-                return Err(LoadError::Resume);
-            }
-        }
-    }
-    Ok(Verified {
-        target: Target::LinuxS390x,
-        metadata: Metadata {
-            inline_polls: Vec::new(),
-            osr_sources,
-            osr_entries,
-            checkpoints,
-            definition,
-            revision,
-            arity,
-            rest_start,
-            frame,
-            returns,
-            return_masks: vec![],
-            poll_masks: vec![],
-            polls,
-            resumes,
-        },
-        text,
-        patches,
-    })
+    isa.sampled_calls = sampled_calls;
+    risc::finish(&isa, envelope, arity, &arity_fields, fx)
 }
 
 #[cfg(test)]
@@ -1552,6 +1346,12 @@ mod tests {
         assert!(verify(&object(&bad, &fixups(1), &states)).is_err());
         let inside = [[32, 0, 46], [42, 0, exit + 6], [field, EXIT_BEFORE, 1]];
         assert!(verify(&object(&t, &inside, &states)).is_err());
+        // A branch to the exit's own field.
+        let into = [[32, 0, 46], [42, 0, field], [field, EXIT_BEFORE, 1]];
+        assert!(matches!(
+            verify(&object(&t, &into, &states)),
+            Err(LoadError::Resume)
+        ));
     }
 
     #[test]
@@ -1680,5 +1480,77 @@ mod tests {
         // Only Before states, at even and ordered PCs.
         assert!(verify(&object(&text, &[[32, 0, 36]], &[[1, 1, 36]])).is_err());
         assert!(verify(&object(&text, &[[32, 0, 36]], &[[1, 0, 37]])).is_err());
+    }
+
+    #[test]
+    fn arity_and_status_branches_are_local() {
+        assert!(matches!(
+            verify(&object(&body(), &[], &[[1, 0, 36]])),
+            Err(LoadError::Fixup)
+        ));
+        let mut ranged = object(&ranged_body(), &[[34, 0, 56]], &[[1, 0, 56]]);
+        ranged[40..44].copy_from_slice(&(3u32 | 0x8000_0000).to_le_bytes());
+        assert!(matches!(verify(&ranged), Err(LoadError::Fixup)));
+        // A call's status branch, and a poll's with or without its
+        // AfterPoll landing.
+        let (text, fixups, states, ret) = called();
+        let unpatched: Records = fixups.iter().copied().filter(|f| f[0] != ret + 6).collect();
+        let bytes = called_object(&text, &unpatched, &states[..1], ret);
+        assert!(matches!(verify(&bytes), Err(LoadError::Fixup)));
+        let (text, fixups, states) = polled();
+        let ret = fixups[2][2];
+        let unpatched: Records = fixups
+            .iter()
+            .copied()
+            .filter(|f| f[0] != ret + 10)
+            .collect();
+        for states in [&states[..], &states[..1]] {
+            let bytes = polled_object(&text, &unpatched, states, ret);
+            assert!(matches!(verify(&bytes), Err(LoadError::Fixup)));
+        }
+    }
+
+    #[test]
+    fn home_stores_stay_within_the_homes() {
+        // STG R2,-32(R11) is home 3 of three.
+        let beyond = [0xbf, 0xe0, 0xff];
+        let (mut text, fixups, states, ret) = called();
+        let store = ret as usize + CALL_STATUS.len() + 4;
+        text[store + 2..store + 5].copy_from_slice(&beyond);
+        let bytes = called_object(&text, &fixups, &states, ret);
+        assert!(matches!(verify(&bytes), Err(LoadError::Resume)));
+        let mut text = body();
+        text.truncate(36);
+        let load = text.len() as u32 + 2;
+        text.extend_from_slice(&[0xc4, 0x28, 0, 0, 0, 0, 0xe3, 0x20, 0xbf, 0xe0, 0xff, 0x24]);
+        text.extend_from_slice(&[0x07, 0xfe]);
+        for kind in [fixup::SYMBOL, FUNCTION_SLOT] {
+            let bytes = object(&text, &[[32, 0, 36], [load, kind, 7]], &[[1, 0, 36]]);
+            assert!(matches!(verify(&bytes), Err(LoadError::Fixup)));
+        }
+    }
+
+    #[test]
+    fn short_or_misplaced_fields_are_rejected() {
+        // A sampled slot load whose site would run past the text.
+        let mut text = body();
+        text.truncate(36);
+        let slot = text.len() as u32 + 2;
+        text.extend_from_slice(&[0xc4, 0x18, 0, 0, 0, 0, 0x07, 0xfe]);
+        let fixups = [[32, 0, 36], [slot, PROFILE_SLOT, 1]];
+        assert!(matches!(
+            verify(&object(&text, &fixups, &[[1, 0, 36]])),
+            Err(LoadError::Fixup)
+        ));
+        // A root load into a home, one byte off the instruction grid.
+        let mut text = body();
+        text.truncate(36);
+        text.extend_from_slice(&[0x07, 0xc4, 0x28, 0, 0, 0, 0]);
+        text.extend_from_slice(&[0xe3, 0x20, 0xbf, 0xf8, 0xff, 0x24, 0x07, 0xfe, 0]);
+        let fixups = [[32, 0, 36], [39, fixup::SYMBOL, 1]];
+        assert!(matches!(
+            verify(&object(&text, &fixups, &[[1, 0, 36]])),
+            Err(LoadError::Fixup)
+        ));
     }
 }

@@ -113,10 +113,7 @@ fn words(bytes: &[u8]) -> Result<Vec<u32>, LoadError> {
     if !bytes.len().is_multiple_of(4) {
         return Err(LoadError::Format);
     }
-    Ok(bytes
-        .chunks_exact(4)
-        .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
-        .collect())
+    Ok(crate::object::words(bytes))
 }
 
 const fn helper_load(offset: u32) -> u32 {

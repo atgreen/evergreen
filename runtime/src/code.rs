@@ -131,6 +131,25 @@ unsafe extern "C" {
     fn egcl_sync_text(begin: *mut u8, end: *mut u8);
 }
 
+/// Make text written from BEGIN to END visible to instruction fetch. Run
+/// it after the last write and before any entry that reaches the text is
+/// published. x86-64 and s390x keep instruction fetch coherent.
+///
+/// # Safety
+/// BEGIN to END must be mapped.
+pub(crate) unsafe fn sync_text(begin: *mut u8, end: *mut u8) {
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        arm64::sync_text(begin, end)
+    };
+    #[cfg(target_arch = "powerpc64")]
+    unsafe {
+        egcl_sync_text(begin, end)
+    };
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "powerpc64")))]
+    let _ = (begin, end);
+}
+
 #[cfg(target_arch = "x86_64")]
 unsafe extern "C" {
     fn egcl_shared_arity();
@@ -2869,7 +2888,7 @@ impl Window {
             }
             copy.copy_from_nonoverlapping(target, granule);
             copy.add(start - page).copy_from_nonoverlapping(text.as_ptr(), text.len());
-            egcl_sync_text(copy, copy.add(granule));
+            sync_text(copy, copy.add(granule));
             let flags = libc::MREMAP_MAYMOVE | libc::MREMAP_FIXED;
             if mprotect(copy, granule, RX) != 0
                 || libc::mremap(copy.cast(), granule, granule, flags, target) == libc::MAP_FAILED
@@ -3483,10 +3502,7 @@ impl Window {
                 dest.copy_from_nonoverlapping(text.as_ptr(), text.len());
             }
             // No entry can be observed until after cache maintenance.
-            #[cfg(target_arch = "aarch64")]
-            arm64::sync_text(dest, dest.add(text.len()));
-            #[cfg(target_arch = "powerpc64")]
-            egcl_sync_text(dest, dest.add(text.len()));
+            sync_text(dest, dest.add(text.len()));
             dest
         };
         #[cfg(windows)]

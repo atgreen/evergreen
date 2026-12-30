@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 mod arm64;
 pub(crate) use arm64::relative_branch as arm64_branch;
 mod ppc64le;
+mod risc;
 mod s390x;
 #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
 pub(crate) mod wasm64;
@@ -191,6 +192,139 @@ impl Reader<'_> {
         let (word, rest) = self.0.split_first_chunk().ok_or(LoadError::Bounds)?;
         self.0 = rest;
         Ok(u32::from_le_bytes(*word))
+    }
+}
+
+/// Little-endian instruction words. A trailing partial word is dropped.
+pub(crate) fn words(text: &[u8]) -> Vec<u32> {
+    text.chunks_exact(4)
+        .map(|w| u32::from_le_bytes(w.try_into().unwrap()))
+        .collect()
+}
+
+/// Fixup kinds below those abi/schema.sexp names.
+mod fixup {
+    /// A PC-relative branch to a local label.
+    pub const LOCAL: u32 = 0;
+    /// The callable slot of a named call.
+    pub const CALL_SLOT: u32 = 1;
+    pub const SYMBOL: u32 = 2;
+    /// The exact return address passed to poll or runtime_error.
+    pub const POLL_RETURN: u32 = 3;
+    /// A specialized exit to the Before state of the pinned T1 body.
+    pub const DEOPT: u32 = 4;
+    /// An inline guard's callee slot, and the expected callable that
+    /// must follow it.
+    pub const GUARD_SLOT: u32 = 5;
+    pub const GUARD_EXPECTED: u32 = 6;
+    /// The exact return address passed to a checkpoint probe at a Before
+    /// or an AfterCall state.
+    pub const CHECKPOINT_BEFORE: u32 = 7;
+    pub const CHECKPOINT_AFTER_CALL: u32 = 8;
+    pub const STRING: u32 = 9;
+    pub const LITERAL: u32 = 10;
+}
+
+/// The destination of a root load of KIND.
+fn root(kind: u32, value: u32) -> Destination {
+    match kind {
+        fixup::SYMBOL => Destination::Symbol(value),
+        fixup::STRING => Destination::String(value),
+        fixup::LITERAL => Destination::Literal(value),
+        _ => Destination::Slot(value),
+    }
+}
+
+/// Resume state kinds.
+mod state {
+    pub const BEFORE: u32 = 0;
+    pub const AFTER_CALL: u32 = 1;
+    pub const AFTER_POLL: u32 = 2;
+    /// A T1 loop header, an OSR source at its Before state's PC.
+    pub const LOOP_HEADER: u32 = 3;
+    /// An assigned body's OSR import stub.
+    pub const OSR_ENTRY: u32 = 4;
+    /// An x86-64 AfterCall whose results stay in registers.
+    pub const AFTER_CALL_LIVE: u32 = 32;
+}
+
+/// The envelope fields every target shares, through the text length.
+struct Header {
+    definition: u32,
+    revision: u32,
+    size: u32,
+    homes: u32,
+    ranged: bool,
+    incoming_words: u32,
+    rest_start: Option<u32>,
+    /// Bytes of homes, plus the raw count of a ranged entry.
+    storage: u32,
+    len: u32,
+}
+
+impl Header {
+    fn read(r: &mut Reader<'_>, target: Target) -> Result<Self, LoadError> {
+        if r.word()? != OBJECT_MAGIC {
+            return Err(LoadError::Format);
+        }
+        let named = r.word()?;
+        let versions = [r.word()?, r.word()?, r.word()?, r.word()?, r.word()?];
+        target
+            .check_versions(named, versions)
+            .map_err(LoadError::Abi)?;
+        let definition = r.word()?;
+        let revision = r.word()?;
+        let size = r.word()?;
+        let layout = r.word()?;
+        let homes = layout & 0xffff;
+        let ranged = layout & 0x8000_0000 != 0;
+        let width = (layout >> 16) & 0x7fff;
+        Ok(Self {
+            definition,
+            revision,
+            size,
+            homes,
+            ranged,
+            incoming_words: if ranged { 0 } else { width },
+            rest_start: if ranged { width.checked_sub(1) } else { None },
+            storage: (homes + u32::from(ranged)) * WORD,
+            len: r.word()?,
+        })
+    }
+
+    /// Whether the identity, homes, incoming words, state count and frame
+    /// size agree. A frame reserves EXTRA bytes beyond its storage.
+    fn consistent(&self, states: u32, extra: u32) -> bool {
+        self.definition != 0
+            && self.revision != 0
+            && self.homes <= HOME_LIMIT
+            && self.incoming_words <= STACK_ARGUMENT_LIMIT - 6
+            && (self.incoming_words == 0 || self.incoming_words + 6 <= self.homes)
+            && states != 0
+            && self.size == self.storage.next_multiple_of(ALIGNMENT) + extra
+    }
+
+    /// The counts an entry checking MIN and MAX accepts. The walker finds
+    /// a frame's extent from these.
+    fn ranged_arity(&self, min: u32, max: u32) -> Result<std::ops::RangeInclusive<u32>, LoadError> {
+        let valid = match self.rest_start {
+            Some(start) => min <= start && start < self.homes && max == COUNT_LIMIT - 1,
+            None => min < max && max < self.homes,
+        };
+        valid.then_some(min..=max).ok_or(LoadError::Format)
+    }
+
+    /// The one count a fixed entry accepts. Beyond the stack argument
+    /// limit one word holds the packed vector.
+    fn fixed_arity(&self, arity: u32) -> Result<std::ops::RangeInclusive<u32>, LoadError> {
+        let stacked = if arity > STACK_ARGUMENT_LIMIT {
+            1
+        } else {
+            arity.saturating_sub(6)
+        };
+        (arity <= self.homes && stacked == self.incoming_words)
+            .then_some(arity..=arity)
+            .ok_or(LoadError::Format)
     }
 }
 
@@ -763,25 +897,18 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         return wasm64::verify(bytes);
     }
     let mut r = Reader(bytes);
-    if r.word()? != OBJECT_MAGIC {
-        return Err(LoadError::Format);
-    }
-    let target = r.word()?;
-    let versions = [r.word()?, r.word()?, r.word()?, r.word()?, r.word()?];
-    Target::X64
-        .check_versions(target, versions)
-        .map_err(LoadError::Abi)?;
-    let definition = r.word()?;
-    let revision = r.word()?;
-    let size = r.word()?;
-    let layout = r.word()?;
-    let homes = layout & 0xffff;
-    let ranged = layout & 0x8000_0000 != 0;
-    let width = (layout >> 16) & 0x7fff;
-    let incoming_words = if ranged { 0 } else { width };
-    let rest_start = if ranged { width.checked_sub(1) } else { None };
-    let storage = (homes + u32::from(ranged)) * WORD;
-    let len = r.word()?;
+    let header = Header::read(&mut r, Target::X64)?;
+    let Header {
+        definition,
+        revision,
+        size,
+        homes,
+        ranged,
+        incoming_words,
+        rest_start,
+        storage,
+        len,
+    } = header;
     let encoded = r.word()?;
     let compact = encoded & 0x8000_0000 != 0;
     let fixes = encoded & 0x7fff_ffff;
@@ -795,14 +922,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let state_header = r.word()?;
     let states = state_header & 0x7fff_ffff;
     let has_inline_polls = state_header != states;
-    if definition == 0
-        || revision == 0
-        || homes > HOME_LIMIT
-        || incoming_words > STACK_ARGUMENT_LIMIT - 6
-        || (incoming_words != 0 && incoming_words + 6 > homes)
-        || states == 0
-        || size != storage.next_multiple_of(ALIGNMENT)
-    {
+    if !header.consistent(states, 0) {
         return Err(LoadError::Format);
     }
     let stride = if compact { 5 } else { 12 };
@@ -816,7 +936,9 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let required = stride * (u64::from(fixes) + u64::from(states))
         + map_bytes * u64::from(calls)
         + u64::from(len);
-    let extra = (r.0.len() as u64).checked_sub(required).ok_or(LoadError::Bounds)?;
+    let extra = (r.0.len() as u64)
+        .checked_sub(required)
+        .ok_or(LoadError::Bounds)?;
     if has_inline_polls != (extra != 0) || extra % 12 != 0 || extra / 12 > 16 * u64::from(calls) {
         return Err(LoadError::Bounds);
     }
@@ -828,7 +950,10 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     let body = &body[prefix..];
     let prologue = (text.len() - body.len()) as u32;
     // PUSH RBP; MOV RBP,RSP; SUB RSP,size (imm32 or imm8).
-    let frame_prologue = match body.strip_prefix(&[0x55, 0x48, 0x89, 0xe5]).and_then(frame_reservation) {
+    let frame_prologue = match body
+        .strip_prefix(&[0x55, 0x48, 0x89, 0xe5])
+        .and_then(frame_reservation)
+    {
         Some((reserved, len)) if reserved == size => 4 + len as u32,
         _ => return Err(LoadError::Format),
     };
@@ -844,14 +969,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         if upper != 0x87 || !spill.starts_with(&[0x48, 0x89, 0x0c, 0x24]) {
             return Err(LoadError::Format);
         }
-        if let Some(start) = rest_start {
-            if start < min || start >= homes || max != COUNT_LIMIT - 1 {
-                return Err(LoadError::Format);
-            }
-        } else if min >= max || max >= homes {
-            return Err(LoadError::Format);
-        }
-        min..=max
+        header.ranged_arity(min, max)?
     } else {
         // JNE to the arity stub, or, behind a frameless prefix whose framed
         // operation can only miss, JE to that miss with the arity stub
@@ -863,16 +981,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         if condition != 0x85 && !covered {
             return Err(LoadError::Format);
         }
-        let arity = first;
-        let expected = if arity > STACK_ARGUMENT_LIMIT {
-            1
-        } else {
-            arity.saturating_sub(6)
-        };
-        if arity > homes || expected != incoming_words {
-            return Err(LoadError::Format);
-        }
-        arity..=arity
+        header.fixed_arity(first)?
     };
     if early_arity.is_some_and(|n| ranged || n != *arity.start()) {
         return Err(LoadError::Format);
@@ -1020,16 +1129,18 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             PROFILE_SAMPLE if value < len => Destination::Local(value),
             // RIP-relative addresses for the landing and start of a
             // floating-point region, stored into the TLS descriptor.
-            0 if value < len
-                && before.ends_with(&[0x4c, 0x8d, 0x1d])
-                && (text[end as usize..].starts_with(&[0x4d, 0x89, 0x5a, 8])
-                    || text[end as usize..].starts_with(&[0x4d, 0x89, 0x1a])) =>
+            fixup::LOCAL
+                if value < len
+                    && before.ends_with(&[0x4c, 0x8d, 0x1d])
+                    && (text[end as usize..].starts_with(&[0x4d, 0x89, 0x5a, 8])
+                        || text[end as usize..].starts_with(&[0x4d, 0x89, 0x1a])) =>
             {
                 Destination::Local(value)
             }
-            0 if value < len
-                && (before.ends_with(&[0xe9])
-                    || matches!(before, [.., 0x0f, 0x80..=0x87 | 0x8c | 0x8d | 0x8f])) =>
+            fixup::LOCAL
+                if value < len
+                    && (before.ends_with(&[0xe9])
+                        || matches!(before, [.., 0x0f, 0x80..=0x87 | 0x8c | 0x8d | 0x8f])) =>
             {
                 Destination::Local(value)
             }
@@ -1072,19 +1183,21 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 sites.push((end + 22, Site::Return));
                 Destination::Slot(value)
             }
-            1 if before.ends_with(&[0x48, 0x8b, 0x05])
-                && text[end as usize..].starts_with(&[
-                    0xff,
-                    0x50,
-                    (ENTRY_OFFSET - CALLABLE_TAG) as u8,
-                ])
-                && result_start(end as usize + 3).is_some() =>
+            fixup::CALL_SLOT
+                if before.ends_with(&[0x48, 0x8b, 0x05])
+                    && text[end as usize..].starts_with(&[
+                        0xff,
+                        0x50,
+                        (ENTRY_OFFSET - CALLABLE_TAG) as u8,
+                    ])
+                    && result_start(end as usize + 3).is_some() =>
             {
                 sites.push((end + 3, Site::Return));
                 Destination::Slot(value)
             }
-            1 if before.ends_with(&[0x48, 0x8b, 0x05])
-                && named_tail(end as usize, before) != 0 =>
+            fixup::CALL_SLOT
+                if before.ends_with(&[0x48, 0x8b, 0x05])
+                    && named_tail(end as usize, before) != 0 =>
             {
                 let call = end + named_tail(end as usize, before) as u32;
                 let pc = call + 3;
@@ -1172,22 +1285,23 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 symbol_calls.push((value, end));
                 Destination::Local(value)
             }
-            10 if literal_load(before, &text[end as usize..]) => Destination::Literal(value),
-            2 | 9 if literal_load(before, &text[end as usize..]) => {
-                if kind == 2 {
-                    Destination::Symbol(value)
-                } else {
-                    Destination::String(value)
-                }
+            fixup::LITERAL if literal_load(before, &text[end as usize..]) => {
+                Destination::Literal(value)
             }
-            3 if before.ends_with(&[0x48, 0x8d, 0x15])
-                && text[end as usize..].starts_with(&[0xff, 0xd0, 0x85, 0xc0, 0x0f, 0x85])
-                && value == end + 2 =>
+            fixup::SYMBOL | fixup::STRING if literal_load(before, &text[end as usize..]) => {
+                root(kind, value)
+            }
+            fixup::POLL_RETURN
+                if before.ends_with(&[0x48, 0x8d, 0x15])
+                    && text[end as usize..].starts_with(&[0xff, 0xd0, 0x85, 0xc0, 0x0f, 0x85])
+                    && value == end + 2 =>
             {
                 sites.push((value, Site::Poll));
                 Destination::Local(value)
             }
-            7 | 8 if value == end + 2 && before.ends_with(&[0x48, 0x8d, 0x15]) => {
+            fixup::CHECKPOINT_BEFORE | fixup::CHECKPOINT_AFTER_CALL
+                if value == end + 2 && before.ends_with(&[0x48, 0x8d, 0x15]) =>
+            {
                 // Verify the complete checkpoint template. The local skips
                 // both land just beyond the indirect jump.
                 let start = value.checked_sub(31).ok_or(LoadError::Resume)?;
@@ -1206,7 +1320,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 {
                     return Err(LoadError::Resume);
                 }
-                let phase = if kind == 7 {
+                let phase = if kind == fixup::CHECKPOINT_BEFORE {
                     Phase::Before
                 } else {
                     Phase::AfterCall
@@ -1220,7 +1334,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 sites.push((value, Site::Poll));
                 Destination::Local(value)
             }
-            4 if before.ends_with(&[0x4d, 0x8d, 0x5f, EXEC_DEOPTS as u8, 0xe9]) => {
+            fixup::DEOPT if before.ends_with(&[0x4d, 0x8d, 0x5f, EXEC_DEOPTS as u8, 0xe9]) => {
                 Destination::Resume(value, Phase::Before, None)
             }
             RETURN_BARRIER
@@ -1237,14 +1351,16 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 };
                 Destination::Resume(value, phase, Some(exit_extent(before, ranged, homes)?))
             }
-            5 if before.ends_with(&[0x4c, 0x8b, 0x1d])
-                && text[end as usize..].starts_with(&[0x4c, 0x3b, 0x1d]) =>
+            fixup::GUARD_SLOT
+                if before.ends_with(&[0x4c, 0x8b, 0x1d])
+                    && text[end as usize..].starts_with(&[0x4c, 0x3b, 0x1d]) =>
             {
-                required_patch = Some((end + 3, 6));
+                required_patch = Some((end + 3, fixup::GUARD_EXPECTED));
                 Destination::Slot(value)
             }
-            6 if before.ends_with(&[0x4c, 0x3b, 0x1d])
-                && text[end as usize..].starts_with(&[0x0f, 0x85]) =>
+            fixup::GUARD_EXPECTED
+                if before.ends_with(&[0x4c, 0x3b, 0x1d])
+                    && text[end as usize..].starts_with(&[0x0f, 0x85]) =>
             {
                 let Some((_, Destination::Slot(slot))) = patches.last() else {
                     return Err(LoadError::Fixup);
@@ -1346,8 +1462,8 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         if prefix != 0 && pc < prologue + frame_prologue {
             return Err(LoadError::Resume);
         }
-        if matches!(kind, 3 | 4) {
-            if kind == 3 {
+        if matches!(kind, state::LOOP_HEADER | state::OSR_ENTRY) {
+            if kind == state::LOOP_HEADER {
                 if prev != Some((operation, pc))
                     || !osr_entries.is_empty()
                     || osr_sources.iter().any(|e| e.operation == operation)
@@ -1375,14 +1491,13 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             return Err(LoadError::Resume);
         }
         let phase = match kind {
-            0 => Phase::Before,
-            1 => Phase::AfterCall,
-            32 => Phase::AfterCall,
-            2 => Phase::AfterPoll,
+            state::BEFORE => Phase::Before,
+            state::AFTER_CALL | state::AFTER_CALL_LIVE => Phase::AfterCall,
+            state::AFTER_POLL => Phase::AfterPoll,
             17..=31 if X64_ROOT_MASK & (1 << (kind - 16)) != 0 => Phase::AfterCall,
             _ => return Err(LoadError::Resume),
         };
-        let live_results = kind == 32;
+        let live_results = kind == state::AFTER_CALL_LIVE;
         let primary_register = (17..=31).contains(&kind).then(|| (kind - 16) as u8);
         if pc >= len || prev.is_some_and(|(_, p)| pc < p) || !keys.insert(operation, phase) {
             return Err(LoadError::Resume);
