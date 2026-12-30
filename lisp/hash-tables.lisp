@@ -339,7 +339,7 @@
     (equalp (%equalp-hash key 6))
     (otherwise (%key-hash key))))
 
-(defun %matches (test a b)
+(defun %same-key (test a b)
   (if (eq test 'eq) (eq a b)
       (if (eq test 'eql) (%eql a b)
           (if (eq test 'equal) (%equal a b) (equalp a b)))))
@@ -406,7 +406,7 @@
 (defmacro %strong-match (key candidate hash page at table)
   `(or (eq ,key ,candidate)
        (and (eq ,hash (svref ,page ,at))
-            (%matches (%table-test ,table) ,key ,candidate))))
+            (%same-key (%table-test ,table) ,key ,candidate))))
 
 (defun %find-entry (table key hash)
   (let ((previous nil))
@@ -414,7 +414,7 @@
       (progn
         (if (%table-weakness table)
             (multiple-value-bind (live k v) (%weak-entry (%table-weakness table) page at)
-              (when (and live (%matches (%table-test table) key k))
+              (when (and live (%same-key (%table-test table) key k))
                 (return-from %find-entry (values page entry previous v))))
             (when (%strong-match key candidate hash page at table)
               (return-from %find-entry (values page entry previous))))
@@ -489,7 +489,7 @@
               (return-from %probe (values nil nil nil)))
             (let ((candidate (svref page (+ at 1))))
               (when (or (eq key candidate)
-                        (and (eq hash (svref page at)) (%matches test key candidate)))
+                        (and (eq hash (svref page at)) (%same-key test key candidate)))
                 (return-from %probe (values (svref page (+ at 2)) t t)))
               (setf entry (svref page (+ at 3)))
               (when (> (setf steps (+ steps 1)) (+ capacity 1))
