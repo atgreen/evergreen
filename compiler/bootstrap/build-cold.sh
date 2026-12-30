@@ -91,7 +91,7 @@ fi
 templates=()
 if (( arm64 )); then
     printf '(setf egcl.abi::*target-architecture* :aarch64 egcl.abi::*target-os* :%s)\n' "$os" >>"$out/abi.lisp"
-    templates=(compiler/template-arm64.lisp)
+    templates=(compiler/template-risc.lisp compiler/template-arm64.lisp)
 fi
 if (( s390x )); then
     printf '(setf egcl.abi::*target-architecture* :s390x egcl.abi::*target-os* :linux)\n' >>"$out/abi.lisp"

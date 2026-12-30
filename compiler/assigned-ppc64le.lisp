@@ -202,13 +202,13 @@
           (if (eq kind :guard-aref)
               (let ((layout (machine-op-immediate op)))
                 (move '(:reg 3) lhs)
-                (egcl.abi::ppc-check-tag c egcl.abi::+heap-tag+ fail)
+                (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ fail)
                 (egcl.abi::ppc-layout c 3 egcl.abi::+heap-tag+)
                 (egcl.abi::ppc-cmpl-w-imm c 12 layout)
                 (egcl.abi::ppc-branch c :ne fail)
-                (egcl.abi::ppc-check-array-index c (lambda () (move '(:reg 12) rhs)) fail)
-                (egcl.abi::ppc-array-payload c layout)
-                (egcl.abi::ppc-array-tag c layout)
+                (egcl.abi::risc-check-array-index c (lambda () (move '(:reg 12) rhs)) fail)
+                (egcl.abi::risc-array-payload c layout)
+                (egcl.abi::risc-array-tag c layout)
                 (egcl.abi::ppc-branch c :al commit))
               ;; Register 0 there names the working register, r3. The
               ;; inputs survive, so no overflow edge undoes anything.
@@ -249,7 +249,7 @@
       (funcall load 3 home)
       (if length
           (progn
-            (egcl.abi::ppc-check-tag c egcl.abi::+heap-tag+ fail)
+            (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ fail)
             (egcl.abi::ppc-layout c 3 egcl.abi::+heap-tag+)
             (egcl.abi::ppc-cmpl-w-imm c 12 egcl.abi::+simple-vector-layout+)
             (egcl.abi::ppc-branch c :ne fail)
@@ -282,7 +282,7 @@
           (:character
            (egcl.abi::ppc-load-constant c 3 (logior (ash (second args) 4) egcl.abi::+character-tag+)))
           ((:car :cdr :require-cons)
-           (egcl.abi::ppc-check-tag c egcl.abi::+list-tag+
+           (egcl.abi::risc-check-tag c egcl.abi::+list-tag+
                                     (egcl.abi::unary-failure-label c 3 (third args) bad-list))
            (if (eq op :require-cons)
                (progn (egcl.abi::ppc-compare-nil c 3) (egcl.abi::ppc-branch c :eq bad-arity))
@@ -297,10 +297,10 @@
           (:fixnum-test (egcl.abi::ppc-fixnum-test c (fourth args) (fifth args)
                                                    (lambda () (input 3 (second inputs)))))
           (:char-code
-           (egcl.abi::ppc-char-code c (egcl.abi::unary-failure-label c 3 (third args) bad-list)))
+           (egcl.abi::risc-char-code c (egcl.abi::unary-failure-label c 3 (third args) bad-list)))
           (:code-char
-           (egcl.abi::ppc-code-char c (egcl.abi::unary-failure-label c 3 (third args) bad-list)))
-          ((:single-bits :bits-single) (egcl.abi::ppc-single-cast c op bad-list))
+           (egcl.abi::risc-code-char c (egcl.abi::unary-failure-label c 3 (third args) bad-list)))
+          ((:single-bits :bits-single) (egcl.abi::risc-single-cast c op bad-list))
           ((:logand :ash-right)
            (input 12 (second inputs))
            (ppc64le-test-fixnum c 3 bad-number)
@@ -316,7 +316,7 @@
                  (egcl.abi::ppc-clrrdi c 3 3 1))))
           ((:complex-real :complex-imag :double-low :double-high)
            (let ((double (member op '(:double-low :double-high))))
-             (egcl.abi::ppc-check-tag c egcl.abi::+heap-tag+ bad-list)
+             (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ bad-list)
              (egcl.abi::ppc-layout c 3 egcl.abi::+heap-tag+)
              (egcl.abi::ppc-cmpl-w-imm c 12 (if double egcl.abi::+double-layout+
                                                  egcl.abi::+complex-layout+))

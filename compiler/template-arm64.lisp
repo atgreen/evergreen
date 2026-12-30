@@ -1,7 +1,8 @@
 ;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-;;; Bootstrap T1 emitter for Linux AArch64. Load after template.lisp.
+;;; Bootstrap T1 emitter for Linux AArch64. Load after template.lisp and
+;;; template-risc.lisp, whose steps it shares with ppc64le.
 ;;;
 ;;; The frame contract matches the other targets: X29 holds FP, the
 ;;; caller's FP is at 0(FP), the return address at 8(FP), home I at
@@ -272,7 +273,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
       (a64-tst-imm c 1 +fixnum-mask+)
       (a64-branch c :eq bad-number)
       (a64-mov c 0 1)
-      (a64-check-tag c +heap-tag+ other)
+      (risc-check-tag c +heap-tag+ other)
       (a64-layout c 0 +heap-tag+)
       (a64-cmp-w-imm c 9 +bignum-layout+)
       (a64-branch c :ne other)
@@ -483,12 +484,6 @@ rotated run of ones; all-zero and all-one words are not encodable."
   (a64 c #xa8c17bfd)                                     ; LDP X29,X30,[SP],#16
   (a64 c #xd65f03c0))                                    ; RET
 
-(defun a64-check-tag (c tag failure)
-  ;; X9 = X0 & tag mask. Branch to FAILURE unless it equals TAG.
-  (a64-and-imm c 9 0 15)
-  (a64-cmp-imm c 9 tag)
-  (a64-branch c :ne failure))
-
 (defun a64-layout (c reg tag &optional (into 9))
   ;; Headers are WORDS<<32 | LAYOUT, so the layout is the low word.
   (a64-ldr-w c into reg (- tag)))
@@ -499,36 +494,24 @@ rotated run of ones; all-zero and all-one words are not encodable."
 
 (defun a64-load-nil (c reg) (a64-ldr c reg +a64-exec+ +exec-nil+))
 
-(defun a64-single-cast (c op failure)
-  ;; X0 holds the operand. A tagged unsigned word is in [0, 2^33) and
-  ;; even. Integer shifts preserve every NaN payload, signaling ones too.
-  (ecase op
-    (:bits-single
-     (a64-tst-imm c 0 1)
-     (a64-branch c :ne failure)
-     (a64-lsr c 9 0 33)
-     (a64-cbnz c 9 failure)
-     (a64-lsl c 0 0 31)
-     (a64-movk c 0 +single-tag+ 0))
-    (:single-bits
-     (a64-cmp-w-imm c 0 +single-tag+)
-     (a64-branch c :ne failure)
-     (a64-lsr c 0 0 31))))
-
-(defun a64-bit-address (c)
-  ;; X9 holds the tagged index 2I. Leave the byte offset I/8 in X9 and
-  ;; the bit number I mod 8 in X6.
-  (a64-lsr c 9 9 1)
-  (a64-and-imm c 6 9 7)
-  (a64-lsr c 9 9 3))
-
-(defun a64-check-simple-string (c failure)
-  (a64-check-tag c +heap-tag+ failure)
-  (assert (= (1+ +string-layout+) +latin1-string-layout+ (1- +bmp-string-layout+)))
-  (a64-layout c 0 +heap-tag+)
-  (a64-add-imm c 9 9 (- +string-layout+))
-  (a64-cmp-w-imm c 9 3)
-  (a64-branch c :hs failure))
+;;; The steps in template-risc.lisp. A64 compares set flags for both
+;;; signed and unsigned branches.
+(setf *risc*
+      (make-risc-port
+       :obj 0 :idx 9 :arg 1 :aux 6 :tmp 16 :exec +a64-exec+
+       :ld #'a64-ldr :layout #'a64-layout :mov #'a64-mov
+       :add #'a64-add :sub #'a64-sub :or #'a64-orr :add-imm #'a64-add-imm
+       :and-imm #'a64-and-imm :lsl #'a64-lsl :lsr #'a64-lsr :lsr-reg #'a64-lsrv
+       :insert-low (lambda (c rd imm) (a64-movk c rd imm 0))
+       :cmp #'a64-cmp :cmp-signed #'a64-cmp :cmp-imm #'a64-cmp-imm :cmpl-imm #'a64-cmp-imm
+       :cmp-w-imm #'a64-cmp-w-imm :test-bits #'a64-tst-imm
+       :branch #'a64-branch :cbz #'a64-cbz :cbnz #'a64-cbnz
+       :load-tagged-difference #'a64-load-tagged-difference
+       :load-indexed (lambda (c size rt rn rm)
+                       (if (eq size :s16)
+                           (a64 c (logior #x78a06800 (ash rm 16) (ash rn 5) rt)) ; LDRSH
+                           (a64-load-indexed c size rt rn rm)))
+       :load-nil #'a64-load-nil :compare-nil #'a64-compare-nil))
 
 (defun a64-integer-helper (c operation transfer)
   ;; Noncollecting arithmetic(exec, X0, X1, OPERATION) with the original
@@ -540,12 +523,6 @@ rotated run of ones; all-zero and all-one words are not encodable."
   (a64-movz c 3 operation)
   (a64-call-helper c +exec-arithmetic+)
   (a64-pending c transfer))
-
-(defun a64-fixnum-pair (c failure)
-  ;; Both X0 and X1 are fixnums when neither low tag bit is set.
-  (a64-orr c 9 0 1)
-  (a64-tst-imm c 9 1)
-  (a64-branch c :ne failure))
 
 (defun a64-checked-product (c rhs overflow)
   ;; Exactly one operand carries the fixnum tag factor. The full
@@ -599,154 +576,9 @@ rotated run of ones; all-zero and all-one words are not encodable."
              (a64-load-nil c 0)
              (mark-label c done))))))
 
-(defun a64-fixnum-guard (c low high miss)
-  ;; X0 carries the operand. After the tag check an unsigned range
-  ;; test of the offset value also rejects values below LOW.
-  (check-type low (signed-byte 63))
-  (check-type high (signed-byte 63))
-  (assert (<= low high))
-  (a64-tst-imm c 0 1)
-  (a64-branch c :ne miss)
-  (unless (and (= low -4611686018427387904) (= high 4611686018427387903))
-    (unless (zerop low)
-      (a64-load-tagged-difference c 9 low)
-      (a64-sub c 0 0 9))
-    (a64-load-tagged-difference c 9 high low)
-    (a64-cmp c 9 0)
-    (a64-branch c :lo miss)))
-
 ;;; Arrays and structures. X0 carries the object and result, X9 the
 ;;; tagged index and X1 a second value. Payloads start 16 bytes into
 ;;; the object. Elements load at their natural width.
-
-(defun a64-unwrap-vector (c &optional size-done logical)
-  ;; Type predicates follow the entire descriptor chain. Size queries
-  ;; stop at the first descriptor: its fill pointer when LOGICAL and
-  ;; active, otherwise its size, regardless of any parent's fill.
-  (let ((again (gensym)) (plain (gensym)) (capacity (gensym)))
-    (mark-label c again)
-    (a64-check-tag c +instance-tag+ plain)
-    (a64-layout c 0 +instance-tag+)
-    (a64-cmp-w-imm c 9 +adjustable-vector-layout+)
-    (a64-branch c :ne plain)
-    (cond (size-done
-           (when logical
-             (a64-ldr c 9 0 (- 16 +instance-tag+))
-             (a64-compare-nil c 9)
-             (a64-branch c :eq capacity)
-             (a64-mov c 0 9)
-             (a64-branch c :al size-done)
-             (mark-label c capacity))
-           (a64-ldr c 0 0 (- 32 +instance-tag+))
-           (a64-branch c :al size-done))
-          (t (a64-ldr c 0 0 (- 8 +instance-tag+))
-             (a64-branch c :al again)))
-    (mark-label c plain)))
-
-(defun a64-resolve-array-index (c load-index failure)
-  ;; Leave the physical owner in X0 and a tagged index in X9. Each
-  ;; descriptor bounds the index by its size and may add a displaced
-  ;; fixnum offset. X6 and X16 are scratch, so the index survives.
-  (let ((wrapper (gensym)) (again (gensym)) (owned (gensym)) (done (gensym)))
-    (a64-check-tag c +heap-tag+ wrapper)                 ; X9 = low tag
-    (funcall load-index)
-    (a64-branch c :al done)
-    (mark-label c wrapper)
-    (a64-cmp-imm c 9 +instance-tag+)
-    (a64-branch c :ne failure)
-    (funcall load-index)
-    (mark-label c again)
-    (a64-layout c 0 +instance-tag+ 6)
-    (a64-cmp-w-imm c 6 +adjustable-vector-layout+)
-    (a64-branch c :ne failure)
-    (a64-ldr c 16 0 (- 32 +instance-tag+))
-    (a64-cmp c 9 16)
-    (a64-branch c :hs failure)
-    ;; NIL is odd. Only displaced descriptors hold a fixnum offset.
-    (a64-ldr c 16 0 (- 40 +instance-tag+))
-    (a64-tst-imm c 16 1)
-    (a64-branch c :ne owned)
-    (a64-add c 9 9 16)
-    (mark-label c owned)
-    (assert (and (= 0 (logand 2 +instance-tag+)) (= 2 (logand 2 +heap-tag+))))
-    (a64-ldr c 0 0 (- 8 +instance-tag+))                 ; storage link
-    (a64-tst-imm c 0 2)
-    (a64-branch c :eq again)                             ; another descriptor
-    (mark-label c done)))
-
-(defun a64-check-string-layout (c failure)
-  ;; The heap tag is already checked. X6 is scratch; X9 keeps the index.
-  (a64-layout c 0 +heap-tag+ 6)
-  (a64-cmp-w-imm c 6 +string-layout+)
-  (a64-branch c :lo failure)
-  (a64-cmp-w-imm c 6 +bmp-string-layout+)
-  (a64-branch c :hi failure))
-
-(defun a64-check-octet-vector (c failure)
-  (a64-unwrap-vector c)
-  (a64-check-tag c +heap-tag+ failure)
-  (a64-layout c 0 +heap-tag+)
-  (a64-cmp-w-imm c 9 +octet-vector-layout+)
-  (a64-branch c :ne failure))
-
-(defun a64-check-array-index (c load-index failure)
-  (funcall load-index)                                   ; X9 = tagged index
-  (a64-tst-imm c 9 1)
-  (a64-branch c :ne failure)
-  ;; Unsigned comparison with the tagged length rejects negatives too.
-  (a64-ldr c 16 0 (- 8 +heap-tag+))
-  (a64-cmp c 9 16)
-  (a64-branch c :hs failure))
-
-(defun a64-array-payload (c layout)
-  ;; X0 is the checked owner and X9 the tagged index 2I. The element
-  ;; replaces X0 before any safepoint can see an interior address.
-  (a64-add-imm c 16 0 (- 16 +heap-tag+))
-  (cond ((= layout +simple-vector-layout+)
-         (a64-lsl c 9 9 2)
-         (a64-load-indexed c 3 0 16 9))
-        ((= layout +string-layout+)
-         (a64-lsl c 9 9 1)
-         (a64-load-indexed c 2 0 16 9))
-        ((= layout +i16-vector-layout+) (a64 c #x78a96a00)) ; LDRSH X0,[X16,X9]
-        ((or (= layout +bmp-string-layout+) (= layout +u16-vector-layout+))
-         (a64-load-indexed c 1 0 16 9))
-        ((= layout +bit-vector-layout+)
-         (a64-bit-address c)
-         (a64-load-indexed c 0 0 16 9)
-         (a64-lsrv c 0 0 6)
-         (a64-and-imm c 0 0 1))
-        (t (assert (or (= layout +latin1-string-layout+) (= layout +octet-vector-layout+)))
-           (a64-lsr c 9 9 1)
-           (a64-load-indexed c 0 0 16 9))))
-
-(defun a64-array-tag (c layout)
-  (cond ((or (= layout +octet-vector-layout+) (= layout +u16-vector-layout+) (= layout +i16-vector-layout+) (= layout +bit-vector-layout+))
-         (a64-lsl c 0 0 1))
-        ((/= layout +simple-vector-layout+)
-         (a64-lsl c 0 0 4)
-         (a64-add-imm c 0 0 +character-tag+))))
-
-(defun a64-string-ref (c load-index failure &optional unwrapped)
-  (unless unwrapped (a64-resolve-array-index c load-index failure))
-  (let ((narrow (gensym)) (medium (gensym)) (tag (gensym)))
-    (flet ((if-layout (layout label)
-             (a64-layout c 0 +heap-tag+ 6)
-             (a64-cmp-w-imm c 6 layout)
-             (a64-branch c :eq label)))
-      (a64-check-string-layout c failure)
-      (a64-check-array-index c (lambda ()) failure)
-      (if-layout +latin1-string-layout+ narrow)
-      (if-layout +bmp-string-layout+ medium)
-      (a64-array-payload c +string-layout+)
-      (a64-branch c :al tag)
-      (mark-label c medium)
-      (a64-array-payload c +bmp-string-layout+)
-      (a64-branch c :al tag)
-      (mark-label c narrow)
-      (a64-array-payload c +latin1-string-layout+)
-      (mark-label c tag)
-      (a64-array-tag c +string-layout+))))
 
 (defun a64-buffer-call (c helper plan inputs homes transfer &key owner-in-x0)
   ;; Noncollecting helper(exec, plan, words, count). Live words are in
@@ -823,7 +655,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
       (funcall load 3 sum)
       (funcall load 1 limit)
       (funcall load 0 array)
-      (a64-check-tag c +heap-tag+ slow)
+      (risc-check-tag c +heap-tag+ slow)
       (a64-layout c 0 +heap-tag+)
       (a64-cmp-w-imm c 9 +octet-vector-layout+)
       (a64-branch c :ne slow)
@@ -880,7 +712,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
            (slow (gensym)) (step (gensym)) (fault (gensym)) (save (gensym)))
       (flet ((base (reg home)
                (funcall load 0 home)
-               (a64-check-tag c +heap-tag+ slow)
+               (risc-check-tag c +heap-tag+ slow)
                (a64-layout c 0 +heap-tag+)
                (a64-cmp-w-imm c 9 +double-vector-layout+)
                (a64-branch c :ne slow)
@@ -977,12 +809,12 @@ rotated run of ones; all-zero and all-one words are not encodable."
                (a64-layout c 0 +heap-tag+ 6)
                (a64-cmp-w-imm c 6 layout)
                (a64-branch c :eq label))
-             (index () (a64-check-array-index c (lambda ()) index-failure)))
+             (index () (risc-check-array-index c (lambda ()) index-failure)))
       (case op
-        (:array-size (a64-unwrap-vector c done logical) (a64-check-tag c +heap-tag+ failure))
-        ((:svref :svstore) (a64-check-tag c +heap-tag+ failure) (funcall load-index))
-        (otherwise (a64-resolve-array-index c load-index failure)))
-      (when (eq op :char-store) (a64-check-string-layout c failure))
+        (:array-size (risc-unwrap-vector c done logical) (risc-check-tag c +heap-tag+ failure))
+        ((:svref :svstore) (risc-check-tag c +heap-tag+ failure) (funcall load-index))
+        (otherwise (risc-resolve-array-index c load-index failure)))
+      (when (eq op :char-store) (risc-check-string-layout c failure))
       (if-layout +simple-vector-layout+ words)
       (case op
         (:array-size
@@ -992,7 +824,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
          (if-layout +i16-vector-layout+ words)
          (if-layout +packed-vector-layout+ words)
          (if-layout +double-vector-layout+ words)
-         (a64-check-simple-string c failure))
+         (risc-check-simple-string c failure))
         ((:svref :svstore) (a64-branch c :al failure))
         (otherwise
          (let ((octets (gensym)) (u16s (gensym)) (i16s (gensym)) (packed (gensym)) (bits (gensym)) (doubles (gensym)))
@@ -1003,9 +835,9 @@ rotated run of ones; all-zero and all-one words are not encodable."
            (if-layout +i16-vector-layout+ i16s)
            (when (member op '(:aref :store))
              (if-layout +packed-vector-layout+ packed))
-           (cond (strings (a64-string-ref c load-index failure t) (a64-branch c :al done))
+           (cond (strings (risc-string-ref c load-index failure t) (a64-branch c :al done))
                  (store-character
-                  (a64-check-string-layout c failure)
+                  (risc-check-string-layout c failure)
                   (index)
                   (funcall store-character)
                   (a64-branch c :al done))
@@ -1035,7 +867,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
                  (a64-branch c :eq write)
                  (a64-cbnz c 1 failure)
                  (mark-label c write)
-                 (a64-bit-address c)
+                 (risc-bit-address c)
                  (a64-add-imm c 16 0 (- 16 +heap-tag+))
                  (a64-load-indexed c 0 3 16 9)
                  (a64-movz c 2 1)
@@ -1048,8 +880,8 @@ rotated run of ones; all-zero and all-one words are not encodable."
                  (a64-bic c 3 3 2)
                  (a64-store-indexed c 0 3 16 9))
                (progn
-                 (a64-array-payload c +bit-vector-layout+)
-                 (a64-array-tag c +bit-vector-layout+)))
+                 (risc-array-payload c +bit-vector-layout+)
+                 (risc-array-tag c +bit-vector-layout+)))
            (a64-branch c :al done)
            (dolist (layout (list +u16-vector-layout+ +i16-vector-layout+))
              (let ((signed (= layout +i16-vector-layout+)))
@@ -1070,8 +902,8 @@ rotated run of ones; all-zero and all-one words are not encodable."
                      (a64-add-imm c 16 0 (- 16 +heap-tag+))
                      (a64-store-indexed c 1 1 16 9))
                    (progn
-                     (a64-array-payload c layout)
-                     (a64-array-tag c layout)))
+                     (risc-array-payload c layout)
+                     (risc-array-tag c layout)))
                (a64-branch c :al done)))
            (mark-label c octets)
            (index)
@@ -1087,8 +919,8 @@ rotated run of ones; all-zero and all-one words are not encodable."
                  (a64-add-imm c 16 0 (- 16 +heap-tag+))
                  (a64-store-indexed c 0 1 16 9))
                (progn
-                 (a64-array-payload c +octet-vector-layout+)
-                 (a64-array-tag c +octet-vector-layout+)))
+                 (risc-array-payload c +octet-vector-layout+)
+                 (risc-array-tag c +octet-vector-layout+)))
            (a64-branch c :al done)
            ;; Packed binary64 elements, eight bytes each. X9 is the
            ;; tagged index 2I, so the byte offset is X9*4.
@@ -1113,7 +945,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
             (index)
             (if store-word
                 (funcall store-word)
-                (a64-array-payload c +simple-vector-layout+))))
+                (risc-array-payload c +simple-vector-layout+))))
       (mark-label c done))))
 
 (defun a64-alist-probe (c mode)
@@ -1133,7 +965,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
     (a64-ldr c 1 1 (- +cdr-offset+ +list-tag+))
     (a64-cmp c 0 4)
     (a64-branch c :eq miss)
-    (a64-check-tag c +list-tag+ miss)
+    (risc-check-tag c +list-tag+ miss)
     (a64-ldr c 9 0 (- (if (eq mode :try-assoc) +car-offset+ +cdr-offset+) +list-tag+))
     (a64-cmp c 9 2)
     (a64-branch c :eq done)
@@ -1181,24 +1013,24 @@ rotated run of ones; all-zero and all-one words are not encodable."
       ((:fill :octets :u16s :i16s :bits :string :base-string :doubles)
        (assert (= 2 (length inputs)))
        (load-input 0 (first inputs))
-       (a64-fixnum-guard c 0 (- #xffffffff 2) (reported +runtime-size-error+))
+       (risc-fixnum-guard c 0 (- #xffffffff 2) (reported +runtime-size-error+))
        (when (eq mode :doubles)
          (load-input 1 (second inputs))
          (a64-check-double c 1 failure))
        (when (member mode '(:octets :u16s :i16s :bits :base-string))
          (load-input 0 (second inputs))
-         (a64-fixnum-guard c (if (eq mode :i16s) -32768 0)
+         (risc-fixnum-guard c (if (eq mode :i16s) -32768 0)
                            (ecase mode (:bits 1) ((:octets :base-string) 255) (:u16s 65535) (:i16s 32767)) failure))
        (when (eq mode :string)
          (load-input 0 (second inputs))
-         (a64-check-tag c +character-tag+ failure))
+         (risc-check-tag c +character-tag+ failure))
        (a64-buffer-call c +exec-vector+ (ecase mode (:fill 1) (:octets 2) (:string 3) (:bits 4) (:doubles 5) (:u16s 6) (:base-string 7) (:i16s 8))
                         inputs homes transfer))
       ((:store :svstore :char-store :schar-store)
        (destructuring-bind (owner index value) inputs
          (load-input 0 owner)
          (when (eq mode :schar-store)
-           (a64-check-simple-string c failure)
+           (risc-check-simple-string c failure)
            (setf mode :char-store))
          (a64-vector-access
           c mode (lambda () (load-input 9 index)) failure
@@ -1309,12 +1141,12 @@ rotated run of ones; all-zero and all-one words are not encodable."
                    (let ((bad (guard-error home id index)))
                      (load-argument home)
                      (case bounds
-                       (:octet-vector (a64-check-octet-vector c bad))
+                       (:octet-vector (risc-check-octet-vector c bad))
                        (:boxed-double (a64-check-double c 0 bad))
-                       (otherwise (a64-fixnum-guard c (first bounds) (second bounds) bad))))))
+                       (otherwise (risc-fixnum-guard c (first bounds) (second bounds) bad))))))
                (dispatch (miss)
                  (load-argument (first inputs))
-                 (a64-check-tag c +instance-tag+ miss)
+                 (risc-check-tag c +instance-tag+ miss)
                  (a64-layout c 0 +instance-tag+)         ; W9 = layout id
                  (let ((handlers nil))
                    (loop for (id payload) in variants
@@ -1408,25 +1240,25 @@ rotated run of ones; all-zero and all-one words are not encodable."
              (a64-branch c :eq label)))
       (ecase kind
         (:null (if-nil hit) (a64-branch c :al miss))
-        (:list (a64-check-tag c +list-tag+ miss))
-        (:cons (if-nil miss) (a64-check-tag c +list-tag+ miss))
+        (:list (risc-check-tag c +list-tag+ miss))
+        (:cons (if-nil miss) (risc-check-tag c +list-tag+ miss))
         (:atom (if-nil hit)
-               (a64-check-tag c +list-tag+ hit)
+               (risc-check-tag c +list-tag+ hit)
                (a64-branch c :al miss))
-        (:character (a64-check-tag c +character-tag+ miss))
-        (:function (a64-check-tag c +callable-tag+ miss))
-        (:heap (a64-check-tag c +heap-tag+ miss))
+        (:character (risc-check-tag c +character-tag+ miss))
+        (:function (risc-check-tag c +callable-tag+ miss))
+        (:heap (risc-check-tag c +heap-tag+ miss))
         (:single-float (a64-cmp-w-imm c 0 +single-tag+)
                        (a64-branch c :ne miss))
-        (:octet-vector (a64-check-octet-vector c miss))
-        (:string (a64-unwrap-vector c) (a64-check-simple-string c miss))
+        (:octet-vector (risc-check-octet-vector c miss))
+        (:string (risc-unwrap-vector c) (risc-check-simple-string c miss))
         (:simple-string
          ;; Only a simple NIL vector has a zero adjustable flag.
          (let ((descriptor (gensym)))
-           (a64-check-simple-string c descriptor)
+           (risc-check-simple-string c descriptor)
            (a64-branch c :al hit)
            (mark-label c descriptor)
-           (a64-check-tag c +instance-tag+ miss)
+           (risc-check-tag c +instance-tag+ miss)
            (a64-layout c 0 +instance-tag+)
            (a64-cmp-w-imm c 9 +adjustable-vector-layout+)
            (a64-branch c :ne miss)
@@ -1435,9 +1267,9 @@ rotated run of ones; all-zero and all-one words are not encodable."
            (a64-branch c :ne miss)))
         ((:symbol :simple-vector :ratio :bignum :double-float :complex :bit-vector :simple-bit-vector
           :u16-vector :i16-vector :double-vector)
-         (when (member kind '(:bit-vector :u16-vector :i16-vector :double-vector)) (a64-unwrap-vector c))
+         (when (member kind '(:bit-vector :u16-vector :i16-vector :double-vector)) (risc-unwrap-vector c))
          (when (eq kind :symbol) (if-nil hit))
-         (a64-check-tag c +heap-tag+ miss)
+         (risc-check-tag c +heap-tag+ miss)
          (a64-layout c 0 +heap-tag+)
          (a64-cmp-w-imm c 9 (ecase kind
                               (:symbol +symbol-layout+)
@@ -1460,34 +1292,12 @@ rotated run of ones; all-zero and all-one words are not encodable."
 
 (defun a64-fixnum-test (c low high load-truth)
   (let ((miss (gensym)) (done (gensym)))
-    (a64-fixnum-guard c low high miss)
+    (risc-fixnum-guard c low high miss)
     (funcall load-truth)
     (a64-branch c :al done)
     (mark-label c miss)
     (a64-load-nil c 0)
     (mark-label c done)))
-
-(defun a64-code-char (c failure)
-  ;; X0 holds a tagged fixnum. Leave its character, or NIL for a
-  ;; surrogate, in X0. X9 is scratch.
-  (let ((scalar (gensym)) (done (gensym)))
-    (a64-fixnum-guard c 0 #x10ffff failure)
-    ;; All surrogate code points share the same high bits.
-    (a64-lsr c 9 0 12)
-    (a64-cmp-imm c 9 27)
-    (a64-branch c :ne scalar)
-    (a64-load-nil c 0)
-    (a64-branch c :al done)
-    (mark-label c scalar)
-    (a64-lsl c 0 0 3)
-    (a64-add-imm c 0 0 +character-tag+)
-    (mark-label c done)))
-
-(defun a64-char-code (c failure)
-  (a64-check-tag c +character-tag+ failure)
-  ;; Remove the low tag and leave the scalar shifted once.
-  (a64-add-imm c 0 0 (- +character-tag+))
-  (a64-lsr c 0 0 3))
 
 (defun a64-prepare (c tail exhausted)
   ;; prepare(exec, tail) is zero once the packet can hold TAIL.
@@ -1946,7 +1756,7 @@ rotated run of ones; all-zero and all-one words are not encodable."
           (declare (ignore kind))
           ;; LOW is zero, so a failed range guard preserves the argument.
           ;; Shift away the fixnum tag and restore it after truncation.
-          (a64-fixnum-guard c 0 high miss)
+          (risc-fixnum-guard c 0 high miss)
           (a64-lsr c 9 0 (1+ shift))
           (a64-lsl c 9 9 1)
           (a64-load-tagged c 16 mask)
@@ -2349,7 +2159,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
            (destructuring-bind (dst src &optional failure)
                (if (eq op :require-cons) (cons nil operands) operands)
              (load-home 0 src)
-             (a64-check-tag c +list-tag+ (unary-failure-label c 0 failure bad-list))
+             (risc-check-tag c +list-tag+ (unary-failure-label c 0 failure bad-list))
              (cond ((eq op :require-cons)
                     (a64-compare-nil c 0)
                     (a64-branch c :eq bad-arity))
@@ -2423,7 +2233,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                  (setf limit (gensym))
                  (load-home 0 a)
                  (load-home 1 b)
-                 (a64-fixnum-pair c limit)
+                 (risc-fixnum-pair c limit)
                  (a64-cmp c 0 1))
                (decision (if (eq op :exit-ge) :ge :lt) done id)
                (when limit
@@ -2436,7 +2246,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
              (let ((slow (gensym)) (done (gensym)))
                (load-home 0 a)
                (load-home 1 b)
-               (a64-fixnum-pair c slow)
+               (risc-fixnum-pair c slow)
                (ecase op
                  (:logand (a64-and c 0 0 1))
                  (:logior (a64-orr c 0 0 1))
@@ -2454,14 +2264,14 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
           (:char-code
            (destructuring-bind (dst value &optional failure) operands
              (load-home 0 value)
-             (a64-char-code c (unary-failure-label c 0 failure bad-list))
+             (risc-char-code c (unary-failure-label c 0 failure bad-list))
              (store-home dst 0)))
           (:cons-ref
            ;; Only materialize a derived address inside the final load.
            ;; The byte offset is a tagged fixnum, either 0 or 8.
            (destructuring-bind (dst owner offset) operands
              (load-home 0 owner)
-             (a64-check-tag c +list-tag+ bad-list)
+             (risc-check-tag c +list-tag+ bad-list)
              (load-home 9 offset)
              (a64-cmp-imm c 9 (* 2 +cdr-offset+))
              (a64-branch c :hi bad-list)
@@ -2520,7 +2330,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                          (and (consp *profile-t1*) (member id *profile-t1*)))
                  (a64-profile c +profile-tags+ id))
                ;; Both tags clear in the low bit means two fixnums.
-               (a64-fixnum-pair c slow)
+               (risc-fixnum-pair c slow)
                (if (eq op :rational-product)
                    (progn
                      ;; Remove one tag factor. The tagged product is
@@ -2558,7 +2368,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
                (load-home 1 count)
                ;; A bignum dividend, or a negative or oversized count,
                ;; takes the exact helper.
-               (a64-fixnum-pair c slow)
+               (risc-fixnum-pair c slow)
                (a64-cmp-imm c 1 124)
                (a64-branch c :hi slow)
                ;; Shift the tagged dividend and clear the discarded bit.
@@ -2574,13 +2384,13 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
            (destructuring-bind (dst array index) operands
              (let ((miss (gensym)) (done (gensym)))
                (load-home 0 array)
-               (a64-check-tag c +heap-tag+ miss)
+               (risc-check-tag c +heap-tag+ miss)
                (a64-layout c 0 +heap-tag+)
                (a64-cmp-w-imm c 9 +octet-vector-layout+)
                (a64-branch c :ne miss)
                ;; Reject negative indices before advancing to the second
                ;; byte. Neither byte may come from allocation padding.
-               (a64-check-array-index c (lambda () (load-home 9 index)) miss)
+               (risc-check-array-index c (lambda () (load-home 9 index)) miss)
                (a64-add-imm c 9 9 2)
                (a64-ldr c 16 0 (- 8 +heap-tag+))
                (a64-cmp c 9 16)
@@ -2744,8 +2554,8 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
            (destructuring-bind (dst owner index &optional slot) operands
              (let ((miss (indexed-miss c bad-list slot owner index)))
                (load-home 0 owner)
-               (when (eq op :schar) (a64-check-simple-string c miss))
-               (a64-string-ref c (lambda () (load-home 9 index)) miss))
+               (when (eq op :schar) (risc-check-simple-string c miss))
+               (risc-string-ref c (lambda () (load-home 9 index)) miss))
              (store-home dst 0)))
           ((:array-size :svref)
            (destructuring-bind (dst owner &optional index slot) operands
@@ -2811,7 +2621,7 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
           ((:complex-real :complex-imag :double-low :double-high)
            (destructuring-bind (dst value) operands
              (load-home 0 value)
-             (a64-check-tag c +heap-tag+ bad-list)
+             (risc-check-tag c +heap-tag+ bad-list)
              (a64-layout c 0 +heap-tag+)
              (a64-cmp-w-imm c 9 (if (member op '(:complex-real :complex-imag))
                                     +complex-layout+ +double-layout+))
@@ -2827,12 +2637,12 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
           ((:bits-single :single-bits)
            (destructuring-bind (dst value) operands
              (load-home 0 value)
-             (a64-single-cast c op bad-list)
+             (risc-single-cast c op bad-list)
              (store-home dst 0)))
           (:code-char
            (destructuring-bind (dst value &optional failure) operands
              (load-home 0 value)
-             (a64-code-char c (unary-failure-label c 0 failure bad-list))
+             (risc-code-char c (unary-failure-label c 0 failure bad-list))
              (store-home dst 0)))
           (:cell-store (a64-buffer-call c +exec-store-slot+ 0 operands homes transfer))
           (:closure

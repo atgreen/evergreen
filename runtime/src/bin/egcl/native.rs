@@ -187,9 +187,11 @@ fn compiler_program(tier: &str, profile: bool, save: bool) -> Vec<u8> {
             include_str!("../../../../compiler/template-s390x.lisp"), "\n",
             "(setf egcl.abi::*target-architecture* :s390x)\n").as_bytes()),
         Port::Aarch64 => program.extend_from_slice(concat!(
+            include_str!("../../../../compiler/template-risc.lisp"), "\n",
             include_str!("../../../../compiler/template-arm64.lisp"), "\n",
             "(setf egcl.abi::*target-architecture* :aarch64)\n").as_bytes()),
         Port::Ppc64le => program.extend_from_slice(concat!(
+            include_str!("../../../../compiler/template-risc.lisp"), "\n",
             include_str!("../../../../compiler/template-ppc64le.lisp"), "\n",
             "(setf egcl.abi::*target-architecture* :ppc64le)\n").as_bytes()),
         // Any host builds the unit. The WebAssembly runtime has no SBCL.
