@@ -3250,6 +3250,23 @@ false.")
       ((:truncate :rem) (values (1+ (floor (ash 1 (+ 62 length)) divisor)) (1- length)))
       ((:floor :mod) (values (1+ (floor (ash 1 (+ 63 length)) divisor)) length)))))
 
+;;; Divisibility without a remainder (Hacker's Delight 10-17, theorem
+;;; ZRS). X divides by D exactly when the tagged word N = 2x divides by
+;;; 2D = ODD * 2^K, with K >= 1. Let INV be ODD's inverse modulo 2^64
+;;; and A = floor((2^63-1)/ODD) with its low K bits cleared. Then
+;;; ROTR(N*INV + A, K) <= 2A/2^K, unsigned, exactly for multiples of 2D.
+;;; ODD = 1 breaks the bound, so D must not be a power of two.
+(defun divisible-constants (divisor)
+  "Return the inverse, the bias, the rotation and the bound for DIVISOR."
+  (let* ((k (integer-length (logand divisor (- divisor))))
+         (odd (ash divisor (- 1 k)))
+         (inverse odd))
+    (assert (> odd 1))
+    ;; Each Newton step doubles the correct low bits: 3, 6, ..., 96.
+    (dotimes (i 5) (setf inverse (ldb (byte 64 0) (* inverse (- 2 (* odd inverse))))))
+    (let ((bias (logand (floor (1- (ash 1 63)) odd) (- (ash 1 k)))))
+      (values inverse bias k (ash (* 2 bias) (- k))))))
+
 (defun emit-divide-immediate (c kind divisor dst src &optional nonnegative)
   ;; Write only RAX, RCX, R11, the flags and DST. The product needs RDX,
   ;; so R11 holds it. SRC may be RDX and may equal DST, but cannot be
@@ -3267,7 +3284,27 @@ false.")
                          opcode (+ #xc0 (* 8 (mod from 8)) (mod to 8))))
              (subtract-from-source ()
                ;; The remainder is N - RAX.
-               (rr #x89 1 src) (rr #x29 1 0) (rr #x89 dst 1)))
+               (rr #x89 1 src) (rr #x29 1 0) (rr #x89 dst 1))
+             (r11 (value)                         ; movabs r11, value
+               (octets-2 c #x49 #xbb) (little c (ldb (byte 32 0) value) 4) (little c (ash value -32) 4)))
+      (when (eq kind :divisible)
+        ;; The tagged result is 0 for a multiple of DIVISOR, else 1.
+        (assert (not power))
+        (multiple-value-bind (inverse bias k bound) (divisible-constants divisor)
+          (octets-2 c #x48 #xb8)                  ; movabs rax, inverse
+          (little c (ldb (byte 32 0) inverse) 4)
+          (little c (ash inverse -32) 4)
+          (octets c (if (> src 7) #x49 #x48) #x0f #xaf (+ #xc0 (mod src 8))) ; imul rax, src
+          (r11 bias)
+          (octets c #x4c #x01 #xd8                ; add rax, r11
+                  #x48 #xc1 #xc8 k)               ; ror rax, k
+          (r11 bound)
+          (octets c #x4c #x39 #xd8                ; cmp rax, r11
+                  #x0f #x97 #xc0                  ; seta al
+                  #x0f #xb6 #xc0                  ; movzx eax, al
+                  #x01 #xc0)                      ; add eax, eax
+          (rr #x89 dst 0))
+        (return-from emit-divide-immediate))
       (if power
           (let ((bits (1- (integer-length divisor))))
             (cond
