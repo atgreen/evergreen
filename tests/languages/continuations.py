@@ -219,3 +219,24 @@ for tier in ("t1", "t2", "auto"):
     assert (p.returncode, p.stderr, p.stdout.splitlines()) == (
         0, "", ["42", "(caught after before)", "42", '"abc"', '"abcd"']), p
     print(f"{tier}: guard cleanup order, continuable re-raise and retained output passed")
+
+search = """
+(define k #f)
+(define (compare key x)
+  (if (= x 2)
+      (call/cc (lambda (resume) (set! k resume) #f))
+      (= key x)))
+(member 3 '(1 2 3 4) compare)
+(collect-garbage)
+(k #t)
+(k #f)
+(assoc 3 '((1 a) (2 b) (3 c)) compare)
+(k #t)
+(k #f)
+"""
+for tier in ("t1", "t2", "auto"):
+    p = subprocess.run([binary, "--tier", tier], input=search, text=True,
+                       capture_output=True, timeout=60)
+    assert (p.returncode, p.stderr, p.stdout.splitlines()) == (
+        0, "", ["(3 4)", "(2 3 4)", "(3 4)", "(3 c)", "(2 b)", "(3 c)"]), p
+    print(f"{tier}: member and assoc resume a saved predicate passed")

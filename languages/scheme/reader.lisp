@@ -78,6 +78,12 @@
           ((and (< start (length text))
                 (loop for i from start below (length text) always (digit-char-p (char text i))))
            (parse-integer text))
+          ((and (> (- (length text) start) 1)
+                (= (count #\. text) 1)
+                (loop for i from start below (length text)
+                      always (or (digit-char-p (char text i)) (char= (char text i) #\.))))
+           (float (/ (parse-integer (remove #\. text))
+                     (expt 10 (- (length text) (position #\. text) 1))) 1d0))
           ((equal text ".") :dot)
           (t (identifier text)))))
 
