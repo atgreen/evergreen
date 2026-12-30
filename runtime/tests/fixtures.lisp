@@ -203,6 +203,8 @@
 (load "../compiler/select.lisp")
 (load "../compiler/live.lisp")
 (load "../compiler/assign.lisp")
+(load "../compiler/assigned.lisp")
+(load "../compiler/rewrites.lisp")
 (load "../compiler/assigned-x64.lisp")
 (load "../compiler/osr.lisp")
 (load "../compiler/inline.lisp")

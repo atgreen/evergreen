@@ -2,14 +2,12 @@
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 ;;; Bridge the assigned graph to the EGC1 ppc64le object and map writer.
-;;; Load after assign.lisp and template-ppc64le.lisp. This follows
+;;; Load after assigned.lisp and template-ppc64le.lisp. This follows
 ;;; assigned-aarch64.lisp register for register: r3 is the reserved
 ;;; working register like X0 and r12 the cycle and index scratch like
 ;;; X9. r14 and r15 sit outside the register bank; r14 holds a second
 ;;; operand loaded from a slot or an arithmetic result, and r15 carries
-;;; a ranged frame's raw count. Template operations still see canonical
-;;; homes. Values stay in registers only across selected operations and
-;;; the moves between them.
+;;; a ranged frame's raw count.
 ;;;
 ;;; Power has no overflow flag that a later branch can test without
 ;;; clearing the sticky summary bit first, so checked sums and
@@ -29,26 +27,48 @@
           (t (egcl.abi::ppc-load-constant c 14 (ldb (byte 64 0) imm))
              (egcl.abi::ppc-arithmetic c op r n 14)))))
 
-(defun ppc64le-assigned-register (loc)
-  (case (first loc) (:reg (second loc)) (:scratch 12)))
+(defparameter *ppc64le-t2*
+  (register-t2-target
+   (make-t2-target
+    :target :ppc64le :work 3 :scratch 12 :operand 14
+    :load-tagged (lambda (c r n) (egcl.abi::ppc-load-tagged c r n))
+    :copy (lambda (c d s) (egcl.abi::ppc-mr c d s))
+    :resize 'resize-assigned-frame-ppc64le
+    :exit (lambda (c homes entry id)
+            (egcl.abi::risc-count-deopt c)
+            (egcl.abi::ppc-li c 3 homes)
+            (egcl.abi::ppc-far-branch c entry id))
+    :branch (lambda (c label) (egcl.abi::ppc-branch c :al label))
+    :test-fixnum 'ppc64le-test-fixnum
+    :check-length (lambda (c length fail)
+                    (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ fail)
+                    (egcl.abi::ppc-layout c 3 egcl.abi::+heap-tag+)
+                    (egcl.abi::ppc-cmpl-w-imm c 12 egcl.abi::+simple-vector-layout+)
+                    (egcl.abi::ppc-branch c :ne fail)
+                    (egcl.abi::ppc-ld c 12 3 (- 8 egcl.abi::+heap-tag+))
+                    (egcl.abi::ppc-load-constant c 14 (ash length 1))
+                    (egcl.abi::ppc-cmpld c 12 14)
+                    (egcl.abi::ppc-branch c :lo fail))
+    :compare (lambda (c phase a b)
+               (if (eq phase :distance)
+                   ;; Unsigned, as the group branches expect.
+                   (progn (egcl.abi::ppc-subf c b a b)
+                          (egcl.abi::ppc-cmpl-imm c b 8))
+                   (egcl.abi::ppc-cmpd c a b)))
+    :leaf 'encode-ppc64le-leaf :single 'encode-assigned-single-ppc64le
+    :arithmetic (lambda (c op r a b) (egcl.abi::ppc-arithmetic c op r a b))
+    :arithmetic-immediate 'ppc64le-arithmetic-immediate
+    :vector-read 'ppc64le-vector-read
+    :emit 'emit-assigned-ppc64le
+    ;; r3 and r12 are the OSR transition registers; r0 initializes spills.
+    :osr-prologue (lambda (c homes depth)
+                    (egcl.abi::ppc-li c 3 homes)                   ; LI r3,HOMES
+                    (check-type depth (unsigned-byte 15))
+                    (egcl.abi::ppc-li c 12 depth))                 ; LI r12,DEPTH
+    :osr-zero (lambda (c spills) (when (plusp spills) (egcl.abi::ppc-li c 0 0)) 0))))
 
-(defun ppc64le-assigned-slot (loc homes)
-  (ecase (first loc) (:slot (second loc)) (:spill (+ homes (second loc)))))
-
-(defun encode-assigned-move-ppc64le (c homes load store dst src)
-  ;; r12 may be holding the saved side of a parallel copy cycle. Use the
-  ;; separately reserved r3 for a memory-to-memory copy.
-  (unless (equal dst src)
-    (let ((d (ppc64le-assigned-register dst)) (s (ppc64le-assigned-register src)))
-      (cond ((eq (first src) :immediate)
-             (let ((r (or d 3)))
-               ;; Immediate sources are mathematical; add the tag here.
-               (egcl.abi::ppc-load-tagged c r (second src))
-               (unless d (funcall store (ppc64le-assigned-slot dst homes) r))))
-            ((and d s) (egcl.abi::ppc-mr c d s))
-            (d (funcall load d (ppc64le-assigned-slot src homes)))
-            (t (unless s (funcall load 3 (ppc64le-assigned-slot src homes)))
-               (funcall store (ppc64le-assigned-slot dst homes) (or s 3)))))))
+(defun ppc64le-move (c homes load store dst src)
+  (assigned-move *ppc64le-t2* c homes load store dst src))
 
 (defun encode-assigned-single-ppc64le (machine choice c homes load store bad-number)
   ;; Unboxed singles live in f2-f31 in the double format Power keeps
@@ -62,7 +82,7 @@
       (flet ((input (i)
                (let ((reg (nth i (single-placement-inputs choice))))
                  (when (logbitp i (single-placement-loads choice))
-                   (encode-assigned-move-ppc64le c homes load store '(:reg 3) (nth i inputs))
+                   (ppc64le-move c homes load store '(:reg 3) (nth i inputs))
                    (egcl.abi::ppc-cmpl-w-imm c 3 egcl.abi::+single-tag+)
                    (egcl.abi::ppc-branch c :ne bad-number)
                    (egcl.abi::ppc-srdi c 14 3 32)
@@ -100,7 +120,7 @@
           (egcl.abi::mark-label c number)
           (egcl.abi::ppc-sldi c 3 14 32)
           (egcl.abi::ppc-ori c 3 3 egcl.abi::+single-tag+)
-          (encode-assigned-move-ppc64le c homes load store dst '(:reg 3))
+          (ppc64le-move c homes load store dst '(:reg 3))
           t)))))
 
 (defun ppc64le-vector-read (c owner index result)
@@ -113,48 +133,6 @@
   (egcl.abi::ppc-test-bits c reg 1)
   (egcl.abi::ppc-branch c :ne failure))
 
-(defun encode-assigned-operation-ppc64le (machine op c load store)
-  ;; Pruning keeps a dead site for recovery but removes its operands.
-  (when (eq (machine-op-opcode op) :dead)
-    (return-from encode-assigned-operation-ppc64le))
-  (let* ((plan (machine-function-assignment machine))
-         (homes (core-function-homes (cfg-core (machine-function-cfg machine))))
-         (point (gethash op (live-plan-positions (machine-function-liveness machine))))
-         (dst (assigned-location plan (first (machine-op-outputs op)) (+ point 2)))
-         (inputs (loop for name in (machine-op-inputs op)
-                       collect (assigned-location plan name point)))
-         (lhs (first inputs)) (rhs (second inputs))
-         (code (machine-op-opcode op)) (imm (machine-op-immediate op))
-         ;; Three-operand forms read both inputs before writing the result,
-         ;; so the result may share a register with either dying input.
-         (result (if (ppc64le-assigned-register dst) dst '(:reg 3)))
-         (r (ppc64le-assigned-register result)))
-    (flet ((move (to from) (encode-assigned-move-ppc64le c homes load store to from)))
-      (when (eq (first dst) :immediate)
-        (assert (and (eq code :literal) (= imm (second dst))))
-        (return-from encode-assigned-operation-ppc64le))
-      (when (eq code :vector-read)
-        (let ((owner (or (and *direct-operands* (ppc64le-assigned-register lhs)) 3))
-              (index (or (and *direct-operands* (ppc64le-assigned-register rhs)) 12))
-              (out (or (and *direct-operands* (ppc64le-assigned-register dst)) 3)))
-          (move (list :reg owner) lhs)
-          (move (list :reg index) rhs)
-          (ppc64le-vector-read c owner index out)
-          (return-from encode-assigned-operation-ppc64le (move dst (list :reg out)))))
-      (when (eq code :copy)
-        (return-from encode-assigned-operation-ppc64le (move dst lhs)))
-      (if (eq code :literal)
-          (egcl.abi::ppc-load-tagged c r imm)
-          (let ((left (or (ppc64le-assigned-register lhs) (progn (move '(:reg 3) lhs) 3))))
-            (assert (null (machine-op-tie op)))
-            (cond (imm (ppc64le-arithmetic-immediate c code r left imm))
-                  ((ppc64le-assigned-register rhs)
-                   (egcl.abi::ppc-arithmetic c code r left (ppc64le-assigned-register rhs)))
-                  (t
-                   (funcall load 14 (ppc64le-assigned-slot rhs homes))
-                   (egcl.abi::ppc-arithmetic c code r left 14)))))
-      (move dst result))))
-
 (defun resize-assigned-frame-ppc64le (c homes minimum)
   ;; OSR and recovery both move the raw count before any spill or
   ;; safepoint can touch its former address. r15 is free here.
@@ -162,32 +140,8 @@
   (egcl.abi::ppc-frame-to-sp c (egcl.abi::ppc-frame-size homes minimum))
   (when minimum (egcl.abi::ppc-std c 15 egcl.abi::+ppc-sp+ 0)))
 
-(defun emit-frame-exit-ppc64le (c homes minimum id phase)
-  (incf *frame-exits*)
-  (resize-assigned-frame-ppc64le c homes minimum)
-  ;; Count the exit and name the exact tagged extent, even when
-  ;; alignment hides a word, before resuming the pinned T1 body.
-  (egcl.abi::risc-count-deopt c)
-  (egcl.abi::ppc-li c 3 homes)
-  (egcl.abi::ppc-far-branch c (ecase phase
-                                (:before egcl.abi::+exit-before+)
-                                (:after-call egcl.abi::+exit-after-call+)
-                                (:after-poll egcl.abi::+exit-after-poll+))
-                            id))
-
-(defun restore-tagged-homes-ppc64le (c core recipe load store)
-  (let ((homes (core-function-homes core)))
-    (loop for (dst src) in
-          (parallel-moves (loop for (home loc) in (frame-recipe-sources recipe)
-                                collect (list (list :slot home) loc)))
-          do (encode-assigned-move-ppc64le c homes load store dst src))))
-
-(defun emit-recipe-exit-ppc64le (c core recipe id phase load store)
-  (restore-tagged-homes-ppc64le c core recipe load store)
-  (emit-frame-exit-ppc64le c (core-function-homes core) (core-function-minimum core) id phase))
-
-(defun encode-guarded-operation-ppc64le (machine op c load store inline-encoder exits)
-  (let* ((plan (machine-function-assignment machine))
+(defun encode-guarded-operation-ppc64le (e op c load store)
+  (let* ((machine (emission-machine e)) (plan (machine-function-assignment machine))
          (core (cfg-core (machine-function-cfg machine)))
          (key (resume-state-key (instruction-before (machine-op-source op))))
          (recipe (gethash key (assignment-recipes plan)))
@@ -195,7 +149,7 @@
          (dst (assigned-location plan (first (machine-op-outputs op)) (+ at 2)))
          (result '(:reg 3)) (fail (gensym)) (commit (gensym)))
     (flet ((move (dst src)
-             (encode-assigned-move-ppc64le c (core-function-homes core) load store dst src)))
+             (ppc64le-move c (core-function-homes core) load store dst src)))
       (destructuring-bind (left right) (machine-op-inputs op)
         (let* ((lhs (assigned-location plan left at)) (rhs (assigned-location plan right at))
                (kind (machine-op-opcode op)))
@@ -214,8 +168,8 @@
               ;; inputs survive, so no overflow edge undoes anything.
               (let* ((out (guard-result-register :ppc64le kind dst lhs rhs recipe))
                      (out (if (eql out 0) 3 out))
-                     (a (or (and *direct-operands* (ppc64le-assigned-register lhs)) 3))
-                     (b (or (and *direct-operands* (ppc64le-assigned-register rhs)) 12)))
+                     (a (or (and *direct-operands* (assigned-register *ppc64le-t2* lhs)) 3))
+                     (b (or (and *direct-operands* (assigned-register *ppc64le-t2* rhs)) 12)))
                 (setf result (list :reg out))
                 (move (list :reg a) lhs)
                 (move (list :reg b) rhs)
@@ -225,60 +179,24 @@
                 (egcl.abi::ppc-mr c out 14)
                 (egcl.abi::ppc-branch c :al commit)))))
       (egcl.abi::mark-label c fail)
-      (let* ((origins (cfg-origins (machine-function-cfg machine)))
-             (id (third key)) (source (and origins (gethash id origins))))
-        (cond (inline-encoder (funcall inline-encoder :exit id c load store))
-              (source
-               ;; Restore this copy's locations before entering the
-               ;; original operation's single verified frame exit.
-               (restore-tagged-homes-ppc64le c core recipe load store)
-               (egcl.abi::ppc-branch c :al (gethash source exits)))
-              (t
-               (restore-tagged-homes-ppc64le c core recipe load store)
-               (when (gethash id exits) (egcl.abi::mark-label c (gethash id exits)))
-               (emit-frame-exit-ppc64le c (core-function-homes core) (core-function-minimum core)
-                                        id :before))))
+      (assigned-guard-exit e c recipe (third key) load store)
       (egcl.abi::mark-label c commit)
       (move dst result))))
-
-(defun ppc64le-entry-checks (c core checks load id inline-encoder)
-  ;; The first :before PC owns this exit. All arguments still occupy
-  ;; their canonical homes and the body has performed no effects.
-  (let ((fail (gensym)) (pass (gensym)))
-    (loop for (home . length) in checks do
-      (funcall load 3 home)
-      (if length
-          (progn
-            (egcl.abi::risc-check-tag c egcl.abi::+heap-tag+ fail)
-            (egcl.abi::ppc-layout c 3 egcl.abi::+heap-tag+)
-            (egcl.abi::ppc-cmpl-w-imm c 12 egcl.abi::+simple-vector-layout+)
-            (egcl.abi::ppc-branch c :ne fail)
-            (egcl.abi::ppc-ld c 12 3 (- 8 egcl.abi::+heap-tag+))
-            (egcl.abi::ppc-load-constant c 14 (ash length 1))
-            (egcl.abi::ppc-cmpld c 12 14)
-            (egcl.abi::ppc-branch c :lo fail))
-          (ppc64le-test-fixnum c 3 fail)))
-    (egcl.abi::ppc-branch c :al pass)
-    (egcl.abi::mark-label c fail)
-    (if inline-encoder
-        (funcall inline-encoder :entry id c load nil)
-        (emit-frame-exit-ppc64le c (core-function-homes core) nil id :before))
-    (egcl.abi::mark-label c pass)))
 
 (defun encode-ppc64le-leaf (leaf context c homes load store)
   ;; Leaves clobber only r0, r3, r9, r12, r14, r15 and CR0.
   (destructuring-bind (op args bad-list bad-arity bad-number) context
     (let ((inputs (assigned-leaf-inputs leaf)) (dst (assigned-leaf-output leaf)))
       (flet ((input (reg src)
-               (encode-assigned-move-ppc64le c homes load store (list :reg reg) src)))
+               (ppc64le-move c homes load store (list :reg reg) src)))
         (when inputs (input 3 (first inputs)))
         (ecase op
           (:nil (egcl.abi::ppc-load-nil c 3))
           ((:symbol :string :literal)
-           (let ((r (or (ppc64le-assigned-register dst) 3)))
+           (let ((r (or (assigned-register *ppc64le-t2* dst) 3)))
              (egcl.abi::ppc-root-load c r (ecase op (:symbol 2) (:string 9) (:literal 10))
                                       (second args)))
-           (when (ppc64le-assigned-register dst) (return-from encode-ppc64le-leaf)))
+           (when (assigned-register *ppc64le-t2* dst) (return-from encode-ppc64le-leaf)))
           (:character
            (egcl.abi::ppc-load-constant c 3 (logior (ash (second args) 4) egcl.abi::+character-tag+)))
           ((:car :cdr :require-cons)
@@ -329,59 +247,23 @@
                    (egcl.abi::ppc-sldi c 3 3 1))
                  (egcl.abi::ppc-ld c 3 3 (- (if (eq op :complex-real) 8 16)
                                             egcl.abi::+heap-tag+))))))
-        (when dst (encode-assigned-move-ppc64le c homes load store dst '(:reg 3)))))))
+        (when dst (ppc64le-move c homes load store dst '(:reg 3)))))))
 
 (defun emit-assigned-ppc64le (machine &key force-exit inline-encoder osr-entries)
-  (assert (eq :ppc64le (machine-function-target machine)))
-  (assert (<= (count-if #'identity (list force-exit inline-encoder)) 1))
-  (let* ((cfg (machine-function-cfg machine)) (core (cfg-core cfg))
-         (homes (core-function-homes core))
-         (plan (verify-assignment machine (machine-function-assignment machine)))
-         (schedule (schedule-assignment machine)) (numeric-stubs nil)
-         (checks (machine-function-entry-checks machine))
-         (exits (make-hash-table))
-         (recipe (when force-exit
-                   (or (gethash force-exit (assignment-recipes plan))
-                       (error "Unknown assigned exit ~S" force-exit))))
-         (ops (loop for form in (core-function-operations core)
-                    for target = (gethash (first form) (move-schedule-targets schedule))
-                    collect (if target (retarget-branch form target) form))))
-    (when (or checks (cfg-origins cfg))
-      (assert (not (or osr-entries force-exit))))
-    ;; Inline misses reconstruct logical frames directly for each copy.
-    (when (and (cfg-origins cfg) (not inline-encoder))
-      (maphash (lambda (id op)
-                 (let ((source (gethash id (cfg-origins cfg))))
-                   (when (and source (guarded-operation-p op))
-                     (setf (gethash source exits) (gensym)))))
-               (machine-function-sites machine)))
-    (when (and recipe (eq (fourth force-exit) :before)
-               (not (gethash (third force-exit) (machine-function-sites machine))))
-      (error "Pre-commit exit needs selected arithmetic"))
+  (let ((e (begin-assigned-emission *ppc64le-t2* machine :force-exit force-exit
+                                    :inline-encoder inline-encoder :osr-entries osr-entries))
+        (numeric-stubs nil))
     (flet ((encode (op c load store)
              (if (guarded-operation-p op)
-                 (encode-guarded-operation-ppc64le machine op c load store inline-encoder exits)
-                 (encode-assigned-operation-ppc64le machine op c load store)))
-           (shuffle (phase id c load store &optional bad-number)
-             (flet ((moves (pairs)
-                      (loop for (dst src) in pairs
-                            do (encode-assigned-move-ppc64le c homes load store dst src))))
-               (when (and recipe (eql id (third force-exit))
-                          (eq phase (if (eq (fourth force-exit) :before) :before :after)))
-                 ;; Before snapshots follow input splits. After snapshots
-                 ;; precede normal edge moves and follow result publication.
-                 (when (eq phase :before)
-                   (moves (gethash id (move-schedule-before schedule))))
-                 (emit-recipe-exit-ppc64le c core recipe id (fourth force-exit) load store)
-                 (return-from shuffle t))
-               (ecase phase
-                 (:leaf
-                  (encode-ppc64le-leaf (gethash id (move-schedule-leaves schedule))
-                                       bad-number c homes load store))
+                 (encode-guarded-operation-ppc64le e op c load store)
+                 (encode-register-operation *ppc64le-t2* machine op c load store)))
+           (phases (phase id c load store bad-number)
+             (flet ((moves (pairs) (emission-moves e c load store pairs)))
+               (case phase
                  (:numeric
                   (destructuring-bind (kind overflow transfer failure) bad-number
                     (declare (ignore overflow))
-                    (let ((leaf (gethash id (move-schedule-leaves schedule))))
+                    (let ((leaf (gethash id (move-schedule-leaves (emission-schedule e)))))
                       ;; A tag miss or overflow joins the helper with both
                       ;; inputs intact; it returns a bignum instead of failing.
                       (let ((miss (gensym)) (done (gensym)))
@@ -394,61 +276,10 @@
                         (egcl.abi::mark-label c done)
                         (moves (list (list (assigned-leaf-output leaf) '(:reg 3))))
                         (push (list miss done id kind transfer failure) numeric-stubs)))))
-                 (:single
-                  (let ((choice (and (assignment-singles plan) (gethash id (assignment-singles plan)))))
-                    (when choice
-                      (encode-assigned-single-ppc64le machine choice c homes load store bad-number))))
-                 (:inline-guard (funcall inline-encoder :guard id c load store) t)
-                 ((:prefix :result)
-                  (let ((fixed (gethash id (assignment-fixed plan))))
-                    (when fixed
-                      (moves (if (eq phase :prefix) (fixed-transfer-prefix fixed)
-                                 (list (fixed-transfer-result fixed))))
-                      t)))
-                 (:landing nil)
-                 (:entry (unless checks (moves (move-schedule-entry schedule))))
-                 (:before
-                  (when (and checks (= id (caar ops)))
-                    (ppc64le-entry-checks c core checks load id inline-encoder)
-                    (moves (move-schedule-entry schedule)))
-                  (let ((exit (gethash id exits))
-                        (op (gethash id (machine-function-sites machine))))
-                    ;; A stronger scalar proof can remove the last guard.
-                    (when (and exit (not (and op (guarded-operation-p op))))
-                      (let ((skip (gensym)))
-                        (egcl.abi::ppc-branch c :al skip)
-                        (egcl.abi::mark-label c exit)
-                        (emit-frame-exit-ppc64le c homes (core-function-minimum core) id :before)
-                        (egcl.abi::mark-label c skip))))
-                  (moves (gethash id (move-schedule-before schedule))))
-                 ((:distance :compare)
-                  (let ((test (gethash id (move-schedule-comparisons schedule))))
-                    (when test
-                      (let* ((left (assigned-comparison-left test))
-                             (right (assigned-comparison-right test))
-                             (a (or (ppc64le-assigned-register left) 12))
-                             (b (or (and (eq phase :compare) (ppc64le-assigned-register right)) 3)))
-                        (moves (list (list (list :reg a) left) (list (list :reg b) right)))
-                        (when bad-number
-                          (loop for r in (list a b) for bit from 0
-                                unless (logbitp bit (assigned-comparison-fixnum-mask test))
-                                  do (ppc64le-test-fixnum c r bad-number)))
-                        (if (eq phase :distance)
-                            ;; Unsigned, as the group branches expect.
-                            (progn (egcl.abi::ppc-subf c b a b)
-                                   (egcl.abi::ppc-cmpl-imm c b 8))
-                            (egcl.abi::ppc-cmpd c a b)))
-                      t)))
-                 (:save-poll
-                  ;; Only register-to-slot stores before the helper call.
-                  (moves (gethash id (move-schedule-poll-saves schedule))))
-                 (:after-poll
-                  (loop for (slot reg) in (gethash id (move-schedule-poll-saves schedule))
-                        do (encode-assigned-move-ppc64le c homes load store reg slot)))
-                 (:after (moves (gethash id (move-schedule-after schedule))))
                  (:stubs
                   (loop for (miss done site kind transfer failure) in numeric-stubs
-                        for saves = (gethash site (move-schedule-numeric-saves schedule)) do
+                        for saves = (gethash site (move-schedule-numeric-saves (emission-schedule e)))
+                        do
                     ;; r3 and r12 still hold both original operands.
                     (egcl.abi::mark-label c miss)
                     (moves saves)
@@ -475,17 +306,8 @@
                           (egcl.abi::mark-label c ok)
                           (egcl.abi::ppc-sp-adjust c 48))
                         (egcl.abi::risc-pending c transfer))
-                    (loop for (slot reg) in saves
-                          do (encode-assigned-move-ppc64le c homes load store reg slot))
+                    (moves (loop for (slot reg) in saves collect (list reg slot)))
                     (egcl.abi::ppc-branch c :al done))
-                  (when inline-encoder (funcall inline-encoder :stubs nil c load store))
-                  (when osr-entries (funcall osr-entries c load store))
-                  (loop for (label pairs target) in (move-schedule-stubs schedule) do
-                    (egcl.abi::mark-label c label)
-                    (moves pairs)
-                    (egcl.abi::ppc-branch c :al target)))))))
-      (egcl.abi::emit-baseline
-       (cfg-definition cfg) (cfg-revision cfg) (core-function-arity core)
-       (+ homes (assignment-spill-count plan)) ops
-       (core-function-minimum core) (core-function-rest-p core)
-       (machine-function-sites machine) #'encode nil #'shuffle (move-schedule-leaves schedule)))))
+                  (assigned-stubs e c load store))
+                 (t :common)))))
+      (emit-assigned e #'encode #'phases))))

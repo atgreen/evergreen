@@ -4,7 +4,7 @@
 ;;; Write binary and assembly comparison streams, one per backend.
 (load "bench/allocator/setup.lisp")
 (in-package #:egcl.xc)
-(dolist (file '("assigned-x64" "inline" "profiles" "osr" "template-risc" "a64" "assigned-arm64"))
+(dolist (file '("assigned" "rewrites" "assigned-x64" "inline" "profiles" "osr" "a64" "assigned-arm64"))
   (let ((path (format nil "~A/compiler/~A.lisp" (third sb-ext:*posix-argv*) file)))
     ;; Historical baselines returned assembly directly.
     (when (or (not (member file '("template-risc" "a64") :test #'equal)) (probe-file path))
