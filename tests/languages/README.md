@@ -315,8 +315,12 @@ files use exclusive creation. If the path exists, opening it raises a
 procedures](https://standards.scheme.org/corrected-r7rs/r7rs-Z-H-8.html)
 leave that choice to the implementation. The test compares actual file
 bytes with Python and checks that redirected ports close on normal return.
-Readiness checks assume ordinary disk files or memory buffers. Named
-pipes and devices are outside this test.
+[Readiness tests](scheme-readiness.py) feed Linux named pipes one
+fragment at a time. An idle pipe or a partial UTF-8 character returns
+`#f`. A complete character, a pending byte or end of file returns `#t`.
+The tests also check that a peek leaves the next read intact, that
+reading can resume after an invalid lead byte, and that `/dev/null`
+reports immediate end of file.
 
 ## Scheme process interface
 

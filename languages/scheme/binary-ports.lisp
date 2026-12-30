@@ -67,8 +67,11 @@
   (funcall bind "peek-u8" (lambda (&optional (port (funcall *current-input*)))
                             (require-binary port :input)
                             (setf (port-pending port) (next-u8 port))))
-  (funcall bind "u8-ready?" (lambda (&optional (port (funcall *current-input*)))
-                              (require-binary port :input) +true+))
+  (funcall bind "u8-ready?"
+           (lambda (&optional (port (funcall *current-input*)))
+             (let ((stream (port-stream (require-binary port :input))))
+               (boolean-value (or (port-pending port) (not (typep stream 'binary-device))
+                                  (device-ready-p stream))))))
   (funcall bind "read-bytevector!" #'read-into)
   (funcall bind "read-bytevector" #'read-bytes)
   (funcall bind "write-bytevector" #'write-bytes)

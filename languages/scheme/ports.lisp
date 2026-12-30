@@ -38,7 +38,9 @@
   (when (and direction (not (direction-p port direction))) (error "expected ~A port" direction))
   (when (port-open port)
     (when (stringp (port-buffer port)) (drain-text port))
-    (when (port-stream port) (close (port-stream port)))
+    (let ((stream (port-stream port)))
+      (when (typep stream 'device-input) (egcl-posix:close (device-fd stream)))
+      (when stream (close stream)))
     (setf (port-open port) nil))
   +unspecified+)
 
@@ -66,9 +68,11 @@
 (defun file-port (name direction &optional binary)
   ;; Choose exclusive creation when the destination already exists.
   (handler-case
-      (let ((stream (open (require-string name) :direction direction
-                          :element-type (if binary '(unsigned-byte 8) 'character)
-                          :if-exists :error)))
+      (let ((stream (if (and (eq direction :input) (device-input-p (require-string name)))
+                        (open-device name binary)
+                        (open (require-string name) :direction direction
+                              :element-type (if binary '(unsigned-byte 8) 'character)
+                              :if-exists :error))))
         (if (and (not binary) (eq direction :input))
             (text-input stream name)
             (make-port :direction direction :stream stream :binary binary)))
@@ -149,13 +153,15 @@
   (funcall bind "eof-object?" (lambda (x) (boolean-value (eq x :eof))))
   (funcall bind "char-ready?"
            (lambda (&optional (port (funcall *current-input*)))
-             (let ((source (input-source port)))
-               (boolean-value (or (source-pending-sharp source)
-                                  (not (eq (source-stream source) *standard-input*))
-                                  (let* ((in (source-stream source))
-                                         (ch (read-char-no-hang in nil :eof)))
-                                    (when (characterp ch) (unread-char ch in))
-                                    ch))))))
+             (let* ((source (input-source port)) (in (source-stream source)))
+               (boolean-value
+                (cond ((source-pending-sharp source))
+                      ((typep in 'text-device) (device-ready-p in))
+                      ((eq in *standard-input*)
+                       (let ((ch (read-char-no-hang in nil :eof)))
+                         (when (characterp ch) (unread-char ch in))
+                         ch))
+                      (t t))))))
   (funcall bind "peek-char" (lambda (&optional (port (funcall *current-input*)))
                               (or (ahead (input-source port)) :eof)))
   (funcall bind "read-char" (lambda (&optional (port (funcall *current-input*)))
