@@ -53,6 +53,7 @@ with tempfile.TemporaryDirectory() as directory:
         "import evergreen\ncollect = evergreen.collect_garbage\n" + portable)
     (work / "bad.py").write_text("x = 1\n\n  missing\n")
     (work / "unbound.py").write_text("print(1)\nprint(missing)\n")
+    (work / "deep.py").write_text("def f(x):\n    y = 1\n    return x + 'a'\nf(1)\n")
     (work / "argv.py").write_text("import sys\nprint(sys.argv[1:])\nsys.exit(3)\n")
     for tier in ("t1", "t2", "auto"):
         def run(*args, source=""):
@@ -69,6 +70,11 @@ with tempfile.TemporaryDirectory() as directory:
         p = run("unbound.py")
         assert p.returncode == 1 and p.stdout == "1\n", p
         assert "unbound.py:2:1: NameError: name 'missing' is not defined" in p.stderr, p
+        # The innermost statement that failed, not the call site.
+        p = run("deep.py")
+        assert p.returncode == 1, p
+        assert ("deep.py:3:5: TypeError: unsupported operand type(s) for +: 'int' and 'str'"
+                in p.stderr), p
         p = run("argv.py", "a", "b")
         assert (p.returncode, p.stdout) == (3, "['a', 'b']\n"), p
         p = run("-c", "print(6 * 7)")

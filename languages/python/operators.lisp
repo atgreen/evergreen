@@ -46,7 +46,7 @@
 (defun sequence-p (x) (or (stringp x) (simple-vector-p x) (py-list-p x) (typep x '(vector (unsigned-byte 8)))))
 
 (defun true-divide (x y)
-  (when (zerop y) (py-error "ZeroDivisionError" (if (and (integerp x) (integerp y)) "division by zero" "float division by zero")))
+  (when (zerop y) (py-error "ZeroDivisionError" "division by zero"))
   (if (and (integerp x) (integerp y))
       (let ((q (/ x y)))
         (if (> (abs q) most-positive-double-float)
@@ -116,10 +116,10 @@
               ((string= op "*") (guarded (* a b) (* (signum a) (signum b))))
               ((string= op "/") (true-divide a b))
               ((string= op "//")
-               (when (zerop b) (py-error "ZeroDivisionError" (if floats "float floor division by zero" "integer division or modulo by zero")))
+               (when (zerop b) (py-error "ZeroDivisionError" "division by zero"))
                (if floats (float-floor a b) (floor a b)))
               ((string= op "%")
-               (when (zerop b) (py-error "ZeroDivisionError" (if floats "float modulo by zero" "integer modulo by zero")))
+               (when (zerop b) (py-error "ZeroDivisionError" "division by zero"))
                (if floats (float-mod a b) (mod a b)))
               ((string= op "**") (power a b))
               ((and floats (member op '("<<" ">>" "&" "|" "^") :test #'string=)) :not-implemented)
@@ -189,10 +189,14 @@
           (let ((r (left))) (if (eq r :not-implemented) (right) r))))))
 
 (defun unsupported (op x y)
-  (if (and (string= op "+") (stringp x))
-      (type-fail "can only concatenate str (not \"~A\") to str" (type-name y))
-      (type-fail "unsupported operand type(s) for ~A: '~A' and '~A'"
-                  (if (string= op "**") "** or pow()" op) (type-name x) (type-name y))))
+  (cond
+    ((and (string= op "+") (or (stringp x) (simple-vector-p x) (py-list-p x)))
+     (type-fail "can only concatenate ~A (not \"~A\") to ~A" (type-name x) (type-name y) (type-name x)))
+    ((and (string= op "*") (or (sequence-p x) (sequence-p y)))
+     (type-fail "can't multiply sequence by non-int of type '~A'" (type-name (if (sequence-p x) y x))))
+    (t
+     (type-fail "unsupported operand type(s) for ~A: '~A' and '~A'"
+                (if (string= op "**") "** or pow()" op) (type-name x) (type-name y)))))
 
 (defun add (x y) (binary-operation "+" x y))
 (defun subtract (x y) (binary-operation "-" x y))
