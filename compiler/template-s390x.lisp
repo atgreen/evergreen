@@ -367,7 +367,9 @@
        :load-constant #'s390-load-constant :call-helper #'s390-call-helper
        :sp-adjust (lambda (c bytes) (unless (zerop bytes) (s390-aghi c +s390-sp+ bytes)))
        :layout #'s390-layout :mov #'s390-lgr
+       :add (lambda (c rd ra rb) (assert (= rd ra)) (s390-rre c #xb908 rd rb)) ; AGR
        :sub (lambda (c rd ra rb) (assert (= rd ra)) (s390-rre c #xb909 rd rb)) ; SGR
+       :and (lambda (c rd ra rb) (assert (= rd ra)) (s390-rre c #xb980 rd rb)) ; NGR
        :or (lambda (c rd ra rb)
              (assert (/= rd rb))
              (unless (= rd ra) (s390-lgr c rd ra))
