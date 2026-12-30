@@ -382,6 +382,21 @@ Nested transactions share the outer attempt. An escaping error discards
 all staged values. The concurrency tests check 2,000 transfers, a
 concurrent reader, rollback and a deliberately forced retry.
 
+Use `(agent initial-value)` and `(send a f arg)` to queue a change.
+The worker replaces the value with `(f old-value arg)` on success.
+Read it with `@a`. Use `(await a)` before program exit or `(await-for
+milliseconds a)` for a bounded wait. Both `send` and `send-off` use
+one native worker per active agent. A worker exits when its queue
+empties. Evergreen has no JVM executor pools to shut down.
+
+[Agent tests](clojure-agents.py) exercise four concurrent senders,
+per-action dynamic bindings, `*agent*`, deferred sends inside actions
+and transactions, a forced retry and rollback. A failure in `:fail`
+mode preserves the last value and pauses the queue. Inspect it with
+`agent-error`, then use `restart-agent` to supply a value and resume.
+The `:continue` mode skips the failed action. The implementation supports
+the `:error-handler` and `:error-mode` constructor options.
+
 ### Tail-chain measurements
 
 `python3 tests/languages/scheme-tail.py` enables a diagnostic counter

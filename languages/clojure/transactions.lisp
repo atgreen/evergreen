@@ -6,7 +6,7 @@
 ;; back still invalidates readers of the earlier version.
 (defstruct (tx-ref (:constructor tx-ref (version))) version)
 (defstruct (observation (:constructor observation (ref before after))) ref before after)
-(defstruct transaction reads)
+(defstruct transaction reads actions)
 (defvar *transaction* nil)
 (defvar *commit-lock* (egcl-thread:make-mutex :name "egclj ref commit"))
 
@@ -49,7 +49,10 @@
   (loop
     (catch 'retry-transaction
       (let* ((*transaction* (make-transaction)) (answer (funcall body)))
-        (when (commit-transaction *transaction*) (return answer))))
+        (when (commit-transaction *transaction*)
+          ;; Retry and rollback discard their private send lists.
+          (dolist (job (nreverse (transaction-actions *transaction*))) (dispatch-action job))
+          (return answer))))
     (egcl-thread:thread-yield)))
 
 (defun transaction-procedures (bind)

@@ -55,6 +55,7 @@
   (when (and options (or (not (completion-p x)) (/= (length options) 2)))
     (error "timed deref expects a future or promise, milliseconds and a default"))
   (cond ((consp x) (var-value x))
+        ((agent-p x) (agent-read x))
         ((tx-ref-p x) (ref-read x))
         ((atomic-ref-p x) (car (atomic-ref-cell x)))
         ((completion-p x) (apply #'wait-result x options))
