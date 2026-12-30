@@ -1381,6 +1381,24 @@ loads T into a home."
     ("EQUAL-OCTETS" :install-code 7 (4 6))
     ("BASE-STRING-STORAGE-P" :install-code 9 (1))))
 
+;;; SETF of these standard places calls WRITER with the place's
+;;; arguments, optional ones defaulting to NIL, then the new value:
+;;; (PLACE KEY WRITER REQUIRED OPTIONAL). KEY names the writer's library
+;;; as in LIBRARY-FUNCTION-PACKAGE, or is :STANDARD for a COMMON-LISP
+;;; writer. A world without that library uses the general writer.
+(defparameter *setf-writers*
+  '(("GET" :package "%PUTPROP" 2 1)
+    ("SYMBOL-PLIST" :package "%SET-PLIST" 1 0)
+    ("SYMBOL-VALUE" :standard "SET" 1 0)
+    ("GETHASH" :hash "%PUT" 2 1)
+    ("ELT" :sequence "%SET-ELT" 2 0)))
+
+;;; SETF of (PLACE ARRAY INDEX) stores through the vector operation OP:
+;;; (PLACE . OP).
+(defparameter *setf-vector-stores*
+  '(("CHAR" . :char-store) ("SCHAR" . :schar-store) ("AREF" . :store)
+    ("ROW-MAJOR-AREF" . :store) ("SVREF" . :svstore)))
+
 (defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot resolve-symbols defer-pack local-links
                                       outer-vars outer-blocks outer-tags local-name file-body generic-entry)
   "SLOTS is an alist or an interning function returning a (name . index) pair."
@@ -2950,20 +2968,24 @@ loads T into a home."
                                                              :datum c :expected-type
                                                              (list (standard-name s "QUOTE") (standard-name s "CONS"))))))
                                          (list (intern writer packages) cell rhs))
-                                     vars))))
-                          ((eq (car place) (standard-name s "GET"))
-                           (destructuring-bind (symbol key &optional default) (cdr place)
-                             (return-from expanded-expr-1
-                               (named-call (list (intern "%PUTPROP" packages) symbol key default rhs)
-                                           vars nil))))
-                          ((eq (car place) (standard-name s "SYMBOL-PLIST"))
-                           (destructuring-bind (symbol) (cdr place)
-                             (return-from expanded-expr-1
-                               (named-call (list (intern "%SET-PLIST" packages) symbol rhs) vars nil))))))
-                  (when (and (consp place) (eq (car place) (standard-name s "SYMBOL-VALUE")))
-                    (destructuring-bind (symbol) (cdr place)
-                      (return-from expanded-expr-1
-                        (named-call (list (standard-name s "SET") symbol rhs) vars nil))))
+                                     vars))))))
+                  (let ((row (and (consp place) (symbolp (car place))
+                                  (assoc (symbol-name (car place)) *setf-writers* :test #'equal))))
+                    (when (and row (eq (car place) (standard-name s (first row))))
+                      (destructuring-bind (name key writer required optional) row
+                        (let ((args (cdr place))
+                              (writer (if (eq key :standard)
+                                          (standard-name s writer)
+                                          (let ((pkg (library-function-package (session-world s) key)))
+                                            (and pkg (intern writer pkg))))))
+                          (when writer
+                            (unless (<= required (length args) (+ required optional))
+                              (error "Invalid ~A place ~S" name place))
+                            (return-from expanded-expr-1
+                              (named-call (append (list writer) args
+                                                  (make-list (- (+ required optional) (length args)))
+                                                  (list rhs))
+                                          vars nil)))))))
                   (when (and (consp place) (eq (car place) (standard-name s "SLOT-VALUE")))
                     (destructuring-bind (object name) (cdr place)
                       (return-from expanded-expr-1
@@ -2983,10 +3005,6 @@ loads T into a home."
                         (named-call (list (mop-symbol s "%SET-FIND-CLASS") name
                                           (list (standard-name s "PROGN") errorp environment rhs))
                                     vars nil))))
-                  (when (and hashes (consp place) (eq (car place) (standard-name s "GETHASH")))
-                    (destructuring-bind (key table &optional default) (cdr place)
-                      (return-from expanded-expr-1
-                        (named-call (list (intern "%PUT" hashes) key table default rhs) vars nil))))
                   (when (and (consp place)
                              (member (car place) (list (standard-name s "BIT") (standard-name s "SBIT"))))
                     ;; Snapshot even the last subscript before evaluating RHS.
@@ -2994,20 +3012,9 @@ loads T into a home."
                       (return-from expanded-expr-1
                         (bit-access (if (eq (car place) (standard-name s "BIT")) "%SET-BIT" "%SET-SBIT")
                                     args t))))
-                  (when (and sequences (consp place) (eq (car place) (standard-name s "ELT")))
-                    (destructuring-bind (seq index) (cdr place)
-                      (return-from expanded-expr-1
-                        (named-call (list (intern "%SET-ELT" sequences) seq index rhs) vars nil))))
                   (when (and (consp place) (eq (car place) (standard-name s "FILL-POINTER")))
                     (destructuring-bind (v) (cdr place)
                       (return-from expanded-expr-1 (library-call "%SET-FILL" (inputs (list v rhs) vars)))))
-                  (when (and (consp place)
-                             (member (car place) (list (standard-name s "CHAR")
-                                                       (standard-name s "SCHAR"))))
-                    (destructuring-bind (array index) (cdr place)
-                      (return-from expanded-expr-1
-                        (vector-call (if (eq (car place) (standard-name s "SCHAR")) :schar-store :char-store)
-                                     (list array index rhs) vars))))
                   (when (and (consp place) (eq (car place) (standard-name s "ROW-MAJOR-AREF"))
                              (md-array-library))
                     (destructuring-bind (array index) (cdr place)
@@ -3028,14 +3035,12 @@ loads T into a home."
                                           (md-array-library))
                                  ,(first temps) ,value ,@(rest temps)))
                               vars))))
-                  (when (and (consp place)
-                             (member (car place) (list (standard-name s "AREF")
-                                                       (standard-name s "ROW-MAJOR-AREF")
-                                                       (standard-name s "SVREF"))))
-                    (destructuring-bind (array index) (cdr place)
-                      (return-from expanded-expr-1
-                        (vector-call (if (eq (car place) (standard-name s "SVREF")) :svstore :store)
-                                     (list array index rhs) vars))))
+                  (let ((store (and (consp place) (symbolp (car place))
+                                    (assoc (symbol-name (car place)) *setf-vector-stores* :test #'equal))))
+                    (when (and store (eq (car place) (standard-name s (car store))))
+                      (destructuring-bind (array index) (cdr place)
+                        (return-from expanded-expr-1
+                          (vector-call (cdr store) (list array index rhs) vars)))))
                   (when (and (consp place) (symbolp (car place)))
                     (let* ((writer (list (standard-name s "SETF") (car place)))
                            (slot (and (or (gethash writer (session-functions s))
