@@ -225,149 +225,51 @@ slots. Assign each ID before following any edge, including backedges."
         (and home (not (member home '("COMMON-LISP" "KEYWORD" "EGCL-PRIM" "EGCL" "EGCL-EXT" "EGCL-THREAD" "EGCL-FIBER" "EGCL-CLTL2" "EGCL-MOP")
                                :test #'equal))))))
 
+(defvar *library-route-index* nil)
+
+(defun library-routes (op)
+  ;; Each route is (SOURCE ENTRY . KEY), in table order. Index the rows
+  ;; on first use, like LIBRARY-FUNCTION-ENTRY. The list accessors and
+  ;; sequence scans are defined after world.lisp.
+  (unless (and *library-route-index* (eq (car *library-route-index*) *library-routes*))
+    (let ((table (make-hash-table :test #'equal))
+          (lists (list* :standard :sequence
+                        (append (mapcar #'symbol-name (append *ordinal-accessors* *composed-accessors*))
+                                (mapcar #'car *sequence-scans*)))))
+      (dolist (row (append *library-routes* (list lists)))
+        (dolist (entry (cddr row))
+          (let ((name (library-entry-name entry)))
+            (setf (gethash name table)
+                  (append (gethash name table) (list (list* (first row) entry (second row))))))))
+      (setf *library-route-index* (cons *library-routes* table))))
+  (gethash op (cdr *library-route-index*)))
+
+;; No local function shadows NAME and ENV does not declare it NOTINLINE,
+;; so the compiler may open-code the standard function.
+(defun inlinable-p (name env)
+  (not (or (member name (environment-shadowed env))
+           (member name (environment-notinline env)))))
+
 (defun library-binding (s name)
   ;; Static calls and first-class symbol designators must share a slot.
-  (let ((w (session-world s)))
-    (when (and (symbolp name) (world-condition-package w)
-               (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
-               (equal (symbol-name name) "EXIT"))
-      (return-from library-binding (condition-symbol s "%EXIT-WITH-CODE")))
-    (when (and (symbolp name) (world-condition-package w)
-               (eq (symbol-package name) (gethash "EGCL" (world-packages w)))
-               (member (symbol-name name) '("%EXIT" "%SAVE-IMAGE") :test #'equal))
-      (return-from library-binding (condition-symbol s (symbol-name name))))
-    (when (and (symbolp name) (world-package-library w)
-               (eq (symbol-package name) (gethash "EGCL-FIBER" (world-packages w)))
-               (member (symbol-name name) '("LIST-ALL-FIBERS" "PRINT-FIBER-BACKTRACE"
-                                             "FIBER-PIN" "FIBER-UNPIN" "FIBER-CAN-YIELD-P"
-                                             "CANCEL-FIBER" "FIBER-CANCELLATION-REQUESTED-P" "CHECK-FIBER-CANCELLATION" "FIBER-SLEEP" "FIBER-PARK"
-                                             "FIBER-ERROR-FIBER" "FIBER-ERROR-CAUSE"
-                                             "MAKE-FIBER" "FIBER-P" "CURRENT-FIBER" "FIBER-NAME"
-                                             "FIBER-STATE" "FIBER-ALIVE-P" "FIBER-CARRIER-THREAD" "FIBER-YIELD"
-                                             "FIBER-JOIN" "FIBER-RESULT" "FIBER-ERROR-P" "SCHEDULER-GROUP-P"
-                                             "SCHEDULER-GROUP-CARRIERS" "START-FIBERS" "SUBMIT-FIBER" "FINISH-FIBERS"
-                                             "RUN-FIBERS" "FIBER-GROUP-DONE-P") :test #'equal))
-      (return-from library-binding
-        (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w))))
-    (when (and (symbolp name) (world-package-library w)
-               (eq (symbol-package name) (gethash "EGCL-THREAD" (world-packages w)))
-               (member (symbol-name name) '("MAKE-THREAD" "JOIN-THREAD" "CURRENT-THREAD" "THREAD-NAME" "THREAD-ALIVE-P" "ALL-THREADS" "THREAD-YIELD" "INTERRUPT-THREAD" "PRINT-THREAD-BACKTRACE"
-                                             "MAKE-MUTEX" "MUTEX-P" "GRAB-MUTEX" "RELEASE-MUTEX" "MAKE-CONDITION-VARIABLE" "CONDITION-VARIABLE-P" "CONDITION-WAIT" "CONDITION-NOTIFY" "CONDITION-BROADCAST" "THREAD-P") :test #'equal))
-      (return-from library-binding
-        (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w))))
-    (when (and (symbolp name) (world-package-library w)
-               (eq (symbol-package name) (gethash "EGCL-FFI" (world-packages w)))
-               (member (symbol-name name) '("EMBED-FOREIGN-LIBRARY" "EMBEDDED-FOREIGN-LIBRARIES" "EMBEDDED-FOREIGN-LIBRARY-P" "LOAD-EMBEDDED-LIBRARY") :test #'equal))
-      (return-from library-binding
-        (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w))))
-    (when (and (symbolp name) (world-package-library w)
-               (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
-               (member (symbol-name name) '("MAP-READTABLE-MACRO-CHARACTERS" "READTABLE-BASE-CHAR-PREFERENCE")
-                       :test #'equal))
-      (return-from library-binding
-        (intern (concatenate 'string "%" (symbol-name name)) (world-package-library w))))
-    (when (and (symbolp name) (world-hash-package w)
-               (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
-               (equal (symbol-name name) "HASH-TABLE-WEAKNESS"))
-      (return-from library-binding (intern "%HASH-TABLE-WEAKNESS" (world-hash-package w))))
-    (when (and (symbolp name) (world-package-library w)
-               (eq (symbol-package name) (gethash "EGCL" (world-packages w)))
-               (equal (symbol-name name) "%STORE-DOCUMENTATION"))
-      (return-from library-binding (intern "%STORE-DOCUMENTATION" (world-package-library w))))
-    ;; EGCL::FILE-STREAM-PATHNAME is the input library's, for PATHNAME.
-    (when (and (symbolp name) (world-input-package w)
-               (eq (symbol-package name) (gethash "EGCL" (world-packages w)))
-               (equal (symbol-name name) "FILE-STREAM-PATHNAME"))
-      (return-from library-binding (intern "%FILE-STREAM-PATHNAME" (world-input-package w))))
-    ;; The MOP's functions are %-named in the MOP library.
-    (when (and (symbolp name) (world-mop-package w)
-               (eq (symbol-package name) (gethash "EGCL-MOP" (world-packages w)))
-               (member (symbol-name name) *mop-library-functions* :test #'equal))
-      (return-from library-binding
-        (intern (concatenate 'string "%" (symbol-name name)) (world-mop-package w))))
-    (when (and (symbolp name) (world-mop-package w)
-               (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
-               (member (symbol-name name) (quote ("FUNCALLABLE-INSTANCE-FUNCTION" "SET-FUNCALLABLE-INSTANCE-FUNCTION")) :test (function equal)))
-      (return-from library-binding
-        (intern (concatenate (quote string) "%" (symbol-name name)) (world-mop-package w))))
-    (when (and (symbolp name) (world-package-library w)
-               (eq (symbol-package name) (gethash "EGCL-EXT" (world-packages w)))
-               (member (symbol-name name) '("SAVE-LISP-AND-DIE" "RAW-COMMAND-LINE-ARGUMENTS" "RUN-PROGRAM" "EMBED-FILE" "EMBEDDED-FILE-P" "EMBEDDED-FILES" "EVENTS-START" "EVENTS-STOP" "EVENTS-COUNT" "EVENTS-RESET" "EVENTS-REPORT" "EVENTS-JSON" "EVENTS-SUMMARY" "DUMP-THREADS" "RETAINING-PATH" "DIAGNOSTIC-REPORT" "FLIGHT-JSON" "WATCHDOG-KICK" "MEMORY-SNAPSHOT" "MEMORY-DIFF" "ADD-PACKAGE-LOCAL-NICKNAME" "REMOVE-PACKAGE-LOCAL-NICKNAME" "PACKAGE-LOCAL-NICKNAMES" "PACKAGE-LOCALLY-NICKNAMED-BY-LIST" "FLOAT-TRAPS" "SET-FLOAT-TRAPS" "FUNCTION-TIER" "FUNCTION-INVOKE-COUNT" "EXPLAIN-OPTIMIZATION" "GENERIC-METHOD-PROFILE" "GENERIC-RECEIVER-PROFILE" "GENERIC-RECEIVER-PROFILE-COUNT" "GENERIC-RECEIVER-PROFILE-DISTINCT-COUNT" "GETENV" "SETENV" "UNSETENV" "GETCWD" "CHDIR" "DELETE-DIRECTORY" "%BUILD-FINGERPRINT") :test #'equal))
-      (return-from library-binding
-        (intern (concatenate 'string "%" (symbol-name name))
-                (if (member (symbol-name name) '("GENERIC-METHOD-PROFILE" "GENERIC-RECEIVER-PROFILE" "GENERIC-RECEIVER-PROFILE-COUNT" "GENERIC-RECEIVER-PROFILE-DISTINCT-COUNT") :test #'equal)
-                    (world-mop-package w) (world-package-library w))))))
-  (when (standard-function-name-p s name)
-    (when (and (eq name (standard-name s "COMPILE-FILE")) (world-package-library (session-world s)))
-      (return-from library-binding (intern "%COMPILE-SOURCE" (world-package-library (session-world s)))))
-    (when (and (eq name (standard-name s "LOAD")) (world-package-library (session-world s)))
-      (return-from library-binding (intern "%LOAD-SOURCE" (world-package-library (session-world s)))))
-    ;; The resident compiler implements COMPILE itself.
-    (let ((xc (and (eq name (standard-name s "COMPILE")) (world-resident (session-world s))
-                   (registered-package (session-world s) "EGCL.XC"))))
-      (when xc
-        (return-from library-binding (intern "COMPILE-FUNCTION" xc))))
-    (let ((w (session-world s)) (op (symbol-name name)))
-      (multiple-value-bind (entry key) (library-function-entry op)
-        (let ((pkg (cond (key (library-function-package w key))
-                      ((member op '("READ-FROM-STRING" "READ-PRESERVING-WHITESPACE") :test #'equal) (world-reader-package w))
-                      ((equal op "ARRAY-DISPLACEMENT") (world-vector-package w))
-                      ((member op '("MAKE-CONCATENATED-STREAM" "CONCATENATED-STREAM-STREAMS"
-                                    "MAKE-BROADCAST-STREAM" "BROADCAST-STREAM-STREAMS"
-                                    "OPEN-STREAM-P" "FINISH-OUTPUT"
-                                    "FORCE-OUTPUT"
-                                    "MAKE-TWO-WAY-STREAM" "TWO-WAY-STREAM-INPUT-STREAM"
-                                    "TWO-WAY-STREAM-OUTPUT-STREAM" "MAKE-SYNONYM-STREAM" "SYNONYM-STREAM-SYMBOL"
-                                    "INPUT-STREAM-P" "OUTPUT-STREAM-P"
-                                    "STREAMP" "COPY-READTABLE" "READTABLEP" "READTABLE-CASE"
-                                    "LISP-IMPLEMENTATION-VERSION" "PROVIDE" "TYPE-OF" "PATHNAMEP" "PATHNAME"
-                                    "USER-HOMEDIR-PATHNAME" "TRANSLATE-LOGICAL-PATHNAME" "ENSURE-DIRECTORIES-EXIST" "DELETE-FILE" "RENAME-FILE" "TRUENAME" "PROBE-FILE" "DIRECTORY" "FILE-WRITE-DATE"
-                                    "COMPILE-FILE-PATHNAME" "MAKE-PATHNAME" "PATHNAME-HOST" "PATHNAME-DEVICE" "PATHNAME-DIRECTORY" "PATHNAME-NAME" "PATHNAME-TYPE" "PATHNAME-VERSION" "WILD-PATHNAME-P" "PATHNAME-MATCH-P" "TRANSLATE-PATHNAME"
-                                    "PARSE-NAMESTRING" "NAMESTRING" "DIRECTORY-NAMESTRING" "FILE-NAMESTRING"
-                                    "MAKE-PACKAGE" "UNEXPORT" "RENAME-PACKAGE" "DELETE-PACKAGE" "PACKAGE-USE-LIST" "PACKAGE-USED-BY-LIST" "USE-PACKAGE" "UNUSE-PACKAGE"
-                                    "LIST-ALL-PACKAGES" "FIND-PACKAGE" "PACKAGEP" "PACKAGE-NAME" "PACKAGE-NICKNAMES"
-                                    "FIND-SYMBOL" "SYMBOL-PACKAGE" "INTERN" "MAKE-SYMBOL" "GENSYM"
-                                    "SYMBOL-NAME" "KEYWORDP"
-                                    "COPY-SYMBOL" "EXPORT" "IMPORT" "UNINTERN"
-                                    "SHADOW" "SHADOWING-IMPORT" "PACKAGE-SHADOWING-SYMBOLS"
-                                    "GET" "GETF" "REMPROP" "SYMBOL-PLIST"
-                                    "SET" "SYMBOL-VALUE" "FDEFINITION" "FBOUNDP" "FMAKUNBOUND" "SYMBOL-FUNCTION" "BOUNDP" "MAKUNBOUND") :test #'equal)
-                       (world-package-library w))
-                      ((member op '("INTEGERP" "ABS" "GCD" "INTEGER-LENGTH" "MINUSP" "*" "/" "NUMERATOR" "DENOMINATOR" "BYTE" "LOGAND" "LOGIOR" "LOGXOR" "LOGANDC2" "ASH" "EXPT" "CEILING" "MAX" "MOD" "MIN" "LOGNOT" "LOGBITP" "LDB" "COMPLEX" "COMPLEXP" "REALPART" "IMAGPART" "RANDOM" "PARSE-INTEGER" "DIGIT-CHAR-P" "1+" "1-" "PLUSP" "ZEROP" "/=" "=" "<" ">" "<=" ">=") :test #'equal) (world-number-package w))
-                      ((member op '("PRINT-OBJECT" "SLOT-UNBOUND" "NO-APPLICABLE-METHOD" "UPDATE-INSTANCE-FOR-REDEFINED-CLASS" "MAKE-INSTANCES-OBSOLETE" "COMPUTE-APPLICABLE-METHODS" "DESCRIBE-OBJECT" "SHARED-INITIALIZE" "UPDATE-INSTANCE-FOR-DIFFERENT-CLASS" "SLOT-MISSING" "NO-NEXT-METHOD" "FUNCTION-KEYWORDS" "MAKE-LOAD-FORM" "DOCUMENTATION" "FIND-METHOD" "REMOVE-METHOD" "ADD-METHOD" "ALLOCATE-INSTANCE" "METHOD-QUALIFIERS" "SUBTYPEP" "MAKE-INSTANCE" "INITIALIZE-INSTANCE" "CHANGE-CLASS" "REINITIALIZE-INSTANCE" "TYPEP"
-                                    "SLOT-EXISTS-P" "SLOT-VALUE" "SLOT-BOUNDP" "SLOT-MAKUNBOUND" "FIND-CLASS" "CLASS-NAME" "CLASS-OF") :test #'equal)
-                       (world-mop-package w))
-                      ((member op '("MAKE-STRING-INPUT-STREAM" "OPEN" "CLOSE" "READ-SEQUENCE" "PEEK-CHAR" "WRITE-BYTE" "READ-BYTE" "READ-CHAR"
-                                    "READ-LINE" "FILE-POSITION") :test #'equal)
-                       (world-input-package w))
-                      ((member op '("MAKE-STRING-OUTPUT-STREAM" "GET-OUTPUT-STREAM-STRING"
-                                    "WRITE-STRING" "WRITE-LINE" "WRITE-SEQUENCE" "FRESH-LINE" "TERPRI" "PRINC" "WRITE-CHAR" "STRING" "FORMAT") :test #'equal)
-                       (world-stream-package w))
-                      ((member op '("PRINT-NOT-READABLE-OBJECT" "STREAM-ERROR-STREAM" "CELL-ERROR-NAME" "PACKAGE-ERROR-PACKAGE" "FILE-ERROR-PATHNAME"
-                                    "RESTART-NAME" "FIND-RESTART" "COMPUTE-RESTARTS" "INVOKE-RESTART"
-                                    "INVOKE-RESTART-INTERACTIVELY" "STORE-VALUE" "USE-VALUE"
-                                    "CONTINUE" "ABORT" "MUFFLE-WARNING"
-                                    "MAKE-CONDITION" "WARN" "SIGNAL" "ERROR" "TYPE-ERROR-DATUM"
-                                    "ARITHMETIC-ERROR-OPERATION" "ARITHMETIC-ERROR-OPERANDS"
-                                    "TYPE-ERROR-EXPECTED-TYPE" "SIMPLE-CONDITION-FORMAT-CONTROL"
-                                    "SIMPLE-CONDITION-FORMAT-ARGUMENTS") :test #'equal)
-                       (world-condition-package w))
-                      ((or (member name *ordinal-accessors*) (member name *composed-accessors*)
-                           (member name '(rest nth nthcdr))
-                           (assoc op *sequence-scans* :test #'equal)
-                           (member op '("ENDP" "ACONS" "CONSTANTLY" "COPY-TREE" "MAKE-LIST" "PAIRLIS" "BUTLAST" "MEMBER-IF"
-                                        "REDUCE" "SUBSTITUTE" "SUBSTITUTE-IF" "SUBSTITUTE-IF-NOT" "STRING=" "CHAR=" "ELT" "REVERSE" "MAPC" "LIST*" "APPLY" "EVERY" "SUBSEQ" "MAPHASH" "MAP-INTO" "COPY-SEQ" "SOME" "NRECONC" "REPLACE" "ASSOC" "NREVERSE" "MAP" "COERCE" "CONCATENATE" "MEMBER" "ADJOIN"
-                                        "MAPCAR" "REMOVE" "REMOVE-IF" "REMOVE-IF-NOT"
-                                        "SET-DIFFERENCE" "INTERSECTION" "SET-EXCLUSIVE-OR" "MAKE-SEQUENCE"
-                                        "LIST-LENGTH" "DELETE-DUPLICATES" "REMOVE-DUPLICATES"
-                                        "SORT" "STABLE-SORT" "EQUALP" "STRING-EQUAL" "STRING-UPCASE" "CHAR-UPCASE" "STRING-TRIM" "STRING-LEFT-TRIM" "STRING-RIGHT-TRIM"
-                                        "STRING-DOWNCASE" "CHAR-DOWNCASE" "STRING<" "COPY-LIST" "NCONC" "LDIFF" "LAST" "APPEND" "SEARCH") :test #'equal))
-                       (world-sequence-package w))
-                      ((member op '("MAKE-HASH-TABLE" "GETHASH" "REMHASH" "CLRHASH"
-                                    "HASH-TABLE-COUNT" "HASH-TABLE-SIZE" "HASH-TABLE-TEST"
-                                    "HASH-TABLE-P" "EQL" "EQUAL") :test #'equal)
-                       (world-hash-package w)))))
-          (when pkg (intern (library-private-name op entry) pkg)))))))
+  (when (symbolp name)
+    (let* ((w (session-world s)) (op (symbol-name name)) (routes (library-routes op)))
+      (dolist (route routes)
+        (let ((target (library-function-package w (cddr route))))
+          (when (and target (stringp (car route))
+                     (eq (symbol-package name) (gethash (car route) (world-packages w))))
+            (return-from library-binding (intern (library-private-name op (cadr route)) target)))))
+      (when (standard-function-name-p s name)
+        ;; The resident compiler implements COMPILE itself.
+        (let ((xc (and (equal op "COMPILE") (world-resident w) (registered-package w "EGCL.XC"))))
+          (when xc
+            (return-from library-binding (intern "COMPILE-FUNCTION" xc))))
+        (multiple-value-bind (entry key) (library-function-entry op)
+          (unless key
+            (let ((route (assoc :standard routes)))
+              (when route (setf entry (cadr route) key (cddr route)))))
+          (let ((pkg (and key (library-function-package w key))))
+            (when pkg (intern (library-private-name op entry) pkg))))))))
 
 (defun guard-error-name (s op)
   (condition-symbol s (ecase op
@@ -1248,8 +1150,7 @@ variables that must hold simple vectors."
                              (cost (and name (symbolp name)
                                         ;; A host may spell + with its own symbol.
                                         (eq name (find-symbol (symbol-name name) cl))
-                                        (not (member name (environment-notinline env)))
-                                        (not (member name (environment-shadowed env)))
+                                        (inlinable-p name env)
                                         (gethash (symbol-name name) *pure-functions*))))
                         (cond ((null cost) nil)
                               ((consp cost)
@@ -1484,6 +1385,24 @@ loads T into a home."
     ("HASH-CHARACTERS" :install-code 6 (2))
     ("EQUAL-OCTETS" :install-code 7 (4 6))
     ("BASE-STRING-STORAGE-P" :install-code 9 (1))))
+
+;;; SETF of these standard places calls WRITER with the place's
+;;; arguments, optional ones defaulting to NIL, then the new value:
+;;; (PLACE KEY WRITER REQUIRED OPTIONAL). KEY names the writer's library
+;;; as in LIBRARY-FUNCTION-PACKAGE, or is :STANDARD for a COMMON-LISP
+;;; writer. A world without that library uses the general writer.
+(defparameter *setf-writers*
+  '(("GET" :package "%PUTPROP" 2 1)
+    ("SYMBOL-PLIST" :package "%SET-PLIST" 1 0)
+    ("SYMBOL-VALUE" :standard "SET" 1 0)
+    ("GETHASH" :hash "%PUT" 2 1)
+    ("ELT" :sequence "%SET-ELT" 2 0)))
+
+;;; SETF of (PLACE ARRAY INDEX) stores through the vector operation OP:
+;;; (PLACE . OP).
+(defparameter *setf-vector-stores*
+  '(("CHAR" . :char-store) ("SCHAR" . :schar-store) ("AREF" . :store)
+    ("ROW-MAJOR-AREF" . :store) ("SVREF" . :svstore)))
 
 (defun lower-seed (s definition slots &key primitive-slot lift nested helper-slot resolve-symbols defer-pack local-links
                                       outer-vars outer-blocks outer-tags local-name file-body generic-entry)
@@ -2092,8 +2011,7 @@ loads T into a home."
                                                        collect (car rest))))))
                                 (t (let ((all (loop for nil in names collect (gensym))))
                                      (list (standard-name s "MULTIPLE-VALUE-BIND") all form (assign all)))))))
-                 (unless (or (member values (environment-shadowed env))
-                             (member values (environment-notinline env)))
+                 (when (inlinable-p values env)
                    (let ((form (walk producer))) (and split found form))))))
            (value-binding (form vars context)
              (destructuring-bind (names producer &rest body) (cdr form)
@@ -2268,8 +2186,7 @@ loads T into a home."
            (binary-order-p (x)
              (and (consp x) (member (car x) '(< > <= >=))
                   (consp (cdr x)) (consp (cddr x)) (null (cdddr x))
-                  (not (member (car x) (environment-shadowed env)))
-                  (not (member (car x) (environment-notinline env)))))
+                  (inlinable-p (car x) env)))
            (order-branch (x vars else)
              ;; Compare only after both operands have run in source order.
              ;; Swapping the resulting homes implements > and <=. For a
@@ -2293,8 +2210,7 @@ loads T into a home."
                  (emit :label yes))))
            (inline-eq-p (name)
              (and (eq name 'eq)
-                  (not (member name (environment-shadowed env)))
-                  (not (member name (environment-notinline env)))))
+                  (inlinable-p name env)))
            (branch-eq-true (x vars yes)
              (destructuring-bind (left right) (cdr x)
                ;; Reading a lexical variable or an immediate literal
@@ -2329,8 +2245,7 @@ loads T into a home."
                  ;; primary-value evaluation and expand the operand once.
                  ((and (consp x) (consp (cdr x)) (null (cddr x))
                        (or (eq (car x) 'not) (eq (car x) (standard-name s "NULL")))
-                       (not (member (car x) (environment-shadowed env)))
-                       (not (member (car x) (environment-notinline env))))
+                       (inlinable-p (car x) env))
                   (let ((yes (gensym)))
                     (branch-if-false (second x) vars yes)
                     (emit :jump else)
@@ -2364,8 +2279,7 @@ loads T into a home."
                  ((and (consp x) (consp (cdr x)) (null (cddr x))
                        (or (eq (car x) (standard-name s "PLUSP"))
                            (eq (car x) (standard-name s "MINUSP")))
-                       (not (member (car x) (environment-shadowed env)))
-                       (not (member (car x) (environment-notinline env)))
+                       (inlinable-p (car x) env)
                        (world-number-package (session-world s)))
                   (let ((value (expr (second x) vars)) (zero (constant 0)))
                     (if (eq (car x) (standard-name s "PLUSP"))
@@ -2376,8 +2290,7 @@ loads T into a home."
                  ;; on floats, bignums, ratios, complex values and errors.
                  ((and (consp x) (eq (car x) (standard-name s "ZEROP"))
                        (consp (cdr x)) (null (cddr x))
-                       (not (member (car x) (environment-shadowed env)))
-                       (not (member (car x) (environment-notinline env)))
+                       (inlinable-p (car x) env)
                        (world-number-package (session-world s)))
                   (let ((value (expr (second x) vars))
                         (yes (gensym)) (slow (gensym)))
@@ -3054,20 +2967,24 @@ loads T into a home."
                                                              :datum c :expected-type
                                                              (list (standard-name s "QUOTE") (standard-name s "CONS"))))))
                                          (list (intern writer packages) cell rhs))
-                                     vars))))
-                          ((eq (car place) (standard-name s "GET"))
-                           (destructuring-bind (symbol key &optional default) (cdr place)
-                             (return-from expanded-expr-1
-                               (named-call (list (intern "%PUTPROP" packages) symbol key default rhs)
-                                           vars nil))))
-                          ((eq (car place) (standard-name s "SYMBOL-PLIST"))
-                           (destructuring-bind (symbol) (cdr place)
-                             (return-from expanded-expr-1
-                               (named-call (list (intern "%SET-PLIST" packages) symbol rhs) vars nil))))))
-                  (when (and (consp place) (eq (car place) (standard-name s "SYMBOL-VALUE")))
-                    (destructuring-bind (symbol) (cdr place)
-                      (return-from expanded-expr-1
-                        (named-call (list (standard-name s "SET") symbol rhs) vars nil))))
+                                     vars))))))
+                  (let ((row (and (consp place) (symbolp (car place))
+                                  (assoc (symbol-name (car place)) *setf-writers* :test #'equal))))
+                    (when (and row (eq (car place) (standard-name s (first row))))
+                      (destructuring-bind (name key writer required optional) row
+                        (let ((args (cdr place))
+                              (writer (if (eq key :standard)
+                                          (standard-name s writer)
+                                          (let ((pkg (library-function-package (session-world s) key)))
+                                            (and pkg (intern writer pkg))))))
+                          (when writer
+                            (unless (<= required (length args) (+ required optional))
+                              (error "Invalid ~A place ~S" name place))
+                            (return-from expanded-expr-1
+                              (named-call (append (list writer) args
+                                                  (make-list (- (+ required optional) (length args)))
+                                                  (list rhs))
+                                          vars nil)))))))
                   (when (and (consp place) (eq (car place) (standard-name s "SLOT-VALUE")))
                     (destructuring-bind (object name) (cdr place)
                       (return-from expanded-expr-1
@@ -3087,10 +3004,6 @@ loads T into a home."
                         (named-call (list (mop-symbol s "%SET-FIND-CLASS") name
                                           (list (standard-name s "PROGN") errorp environment rhs))
                                     vars nil))))
-                  (when (and hashes (consp place) (eq (car place) (standard-name s "GETHASH")))
-                    (destructuring-bind (key table &optional default) (cdr place)
-                      (return-from expanded-expr-1
-                        (named-call (list (intern "%PUT" hashes) key table default rhs) vars nil))))
                   (when (and (consp place)
                              (member (car place) (list (standard-name s "BIT") (standard-name s "SBIT"))))
                     ;; Snapshot even the last subscript before evaluating RHS.
@@ -3098,20 +3011,9 @@ loads T into a home."
                       (return-from expanded-expr-1
                         (bit-access (if (eq (car place) (standard-name s "BIT")) "%SET-BIT" "%SET-SBIT")
                                     args t))))
-                  (when (and sequences (consp place) (eq (car place) (standard-name s "ELT")))
-                    (destructuring-bind (seq index) (cdr place)
-                      (return-from expanded-expr-1
-                        (named-call (list (intern "%SET-ELT" sequences) seq index rhs) vars nil))))
                   (when (and (consp place) (eq (car place) (standard-name s "FILL-POINTER")))
                     (destructuring-bind (v) (cdr place)
                       (return-from expanded-expr-1 (library-call "%SET-FILL" (inputs (list v rhs) vars)))))
-                  (when (and (consp place)
-                             (member (car place) (list (standard-name s "CHAR")
-                                                       (standard-name s "SCHAR"))))
-                    (destructuring-bind (array index) (cdr place)
-                      (return-from expanded-expr-1
-                        (vector-call (if (eq (car place) (standard-name s "SCHAR")) :schar-store :char-store)
-                                     (list array index rhs) vars))))
                   (when (and (consp place) (eq (car place) (standard-name s "ROW-MAJOR-AREF"))
                              (md-array-library))
                     (destructuring-bind (array index) (cdr place)
@@ -3132,14 +3034,12 @@ loads T into a home."
                                           (md-array-library))
                                  ,(first temps) ,value ,@(rest temps)))
                               vars))))
-                  (when (and (consp place)
-                             (member (car place) (list (standard-name s "AREF")
-                                                       (standard-name s "ROW-MAJOR-AREF")
-                                                       (standard-name s "SVREF"))))
-                    (destructuring-bind (array index) (cdr place)
-                      (return-from expanded-expr-1
-                        (vector-call (if (eq (car place) (standard-name s "SVREF")) :svstore :store)
-                                     (list array index rhs) vars))))
+                  (let ((store (and (consp place) (symbolp (car place))
+                                    (assoc (symbol-name (car place)) *setf-vector-stores* :test #'equal))))
+                    (when (and store (eq (car place) (standard-name s (car store))))
+                      (destructuring-bind (array index) (cdr place)
+                        (return-from expanded-expr-1
+                          (vector-call (cdr store) (list array index rhs) vars)))))
                   (when (and (consp place) (symbolp (car place)))
                     (let* ((writer (list (standard-name s "SETF") (car place)))
                            (slot (and (or (gethash writer (session-functions s))
@@ -3187,8 +3087,7 @@ loads T into a home."
                ;; Expose the checked primitive for declared integer operands
                ;; and double array reads. Keep generic overflow handling.
                ((and (or types double-arrays) (eq (car x) (standard-name s "*"))
-                     (= (length x) 3) (not (member (car x) (environment-notinline env)))
-                     (not (member (car x) (environment-shadowed env)))
+                     (= (length x) 3) (inlinable-p (car x) env)
                      (or (and types (simple-fixnum-p (second x) vars)
                               (simple-fixnum-p (third x) vars))
                          (and double-arrays
@@ -3502,8 +3401,7 @@ loads T into a home."
                ;; low-bit mask before a signed shift. The checked range
                ;; keeps that sum a fixnum, even for negative dividends.
                (when (and (not save) (eq (car x) (standard-name s "CEILING"))
-                          (not (member (car x) (environment-notinline env)))
-                          (not (member (car x) (environment-shadowed env)))
+                          (inlinable-p (car x) env)
                           (= (length actuals) 2)
                           (typep (second actuals) '(integer 2 4611686018427387903))
                           (zerop (logand (second actuals) (1- (second actuals)))))
