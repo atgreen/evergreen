@@ -489,7 +489,11 @@
              (dict-each value (lambda (k v)
                                 (unless (stringp k) (type-fail "keywords must be strings"))
                                 (when (assoc k keywords :test #'string=)
-                                  (type-fail "got multiple values for keyword argument '~A'" k))
+                                  (type-fail "~A() got multiple values for keyword argument '~A'"
+                                             (if (py-function-p f)
+                                                 (format nil "~A.~A" (py-function-module f) (py-function-qualname f))
+                                                 (py-getattr f "__name__" "function"))
+                                             k))
                                 (push (cons k v) keywords))))
             (t (push (cons kind value) keywords))))
     (call-general f (nreverse positional) (nreverse keywords))))

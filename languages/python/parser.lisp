@@ -292,7 +292,7 @@
          (when (or seen-star (null params)) (p-parse-fail "invalid syntax")))
         ((p-accept-op "**")
          (push (list :double-star (p-expect-name) nil) params)
-         (when (p-op-p ":") (p-next-token) (p-expression))
+         (when (and (string= closer ")") (p-op-p ":")) (p-next-token) (p-expression))
          (p-accept-op ",")
          (unless (p-op-p closer) (p-parse-fail "arguments cannot follow var-keyword argument"))
          (return))

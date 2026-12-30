@@ -431,12 +431,16 @@
          (nkw (length (py-function-kwonly f)))
          (slots (make-array (+ npos nkw) :initial-element +unbound+))
          (extra nil) (extra-keywords nil)
-         (fname (py-function-name f)))
+         (fname (py-function-qualname f)))
     (loop for arg in args for i from 0
           do (if (< i npos) (setf (aref slots i) arg) (push arg extra)))
     (when (and extra (not (py-function-star f)))
-      (type-fail "~A() takes ~D positional argument~:P but ~D ~:*~[were~;was~:;were~] given"
-                  fname npos (length args)))
+      (let ((given (+ npos (length extra))) (optional (length (py-function-defaults f))))
+        (if (plusp optional)
+            (type-fail "~A() takes from ~D to ~D positional arguments but ~D ~:[were~;was~] given"
+                       fname (- npos optional) npos given (= given 1))
+            (type-fail "~A() takes ~D positional argument~:P but ~D ~:[were~;was~] given"
+                       fname npos given (= given 1)))))
     (loop for (name . value) in keywords do
       (let ((index (position name names :test #'string=)))
         (cond ((and index (< index (+ npos nkw)))
