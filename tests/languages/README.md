@@ -369,6 +369,9 @@ loads once per process. Use `box/plus` or `plus` to call the same Var.
 Top-level `(require '[demo.fruit-box :as box])` also works. The
 [namespace tests](clojure-namespaces.py) cover `:rename`, referred
 macros, record factories, failure cleanup, alias scope and cycles.
+`:refer :all` brings in public Vars. `::fruit` belongs to the current
+namespace, while `::box/fruit` resolves through the alias to
+`:demo.fruit-box/fruit`.
 
 This loader reads local `.clj` sources. It has no dependency resolver or
 JVM classpath. Java imports, method calls and constructors produce a

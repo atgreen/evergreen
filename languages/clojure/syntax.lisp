@@ -115,8 +115,10 @@
   (let* ((items (form-value node))
          (head (and (consp items) (form-value (car items)))))
     (if (and (macro-function-for head) (not (member head (lexical-names))))
-        (source-form (expand-data (quoted-data node) nil (expansion-environment))
-                     (form-location node))
+        (progn
+          (check-visibility (car items) (var-cell (car items)))
+          (source-form (expand-data (quoted-data node) nil (expansion-environment))
+                       (form-location node)))
         node)))
 
 (defun install-macro (node args)

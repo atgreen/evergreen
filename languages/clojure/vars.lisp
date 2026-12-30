@@ -28,6 +28,7 @@
 
 (defun read-var (node)
   (let ((cell (var-cell node)))
+    (check-visibility node cell)
     (if (dynamic-var-p cell)
         (result :invoke (literal #'var-value) (literal cell))
         (result :car (literal cell)))))

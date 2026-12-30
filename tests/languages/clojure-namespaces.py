@@ -17,7 +17,8 @@ with TemporaryDirectory() as directory:
     (lib / "fruit_box.clj").write_text("""
 (ns demo.fruit-box)
 (println :loaded)
-(def n 20)
+(def ^:private secret 20)
+(def n secret)
 (defn plus [x] (+ n x))
 (defmacro twice [x] `(+ ~x ~x))
 (defrecord Box [count])
@@ -35,8 +36,11 @@ with TemporaryDirectory() as directory:
 (println (r/make-report 22))
 (println [(f/plus 22) (add 22) (twice 21) (box/value (f/->Box 42))])
 (println [(= #'add #'f/plus) (demo.fruit-box/plus 22)])
+(println [::fruit ::f/fruit])
+(ns demo.all (:require [demo.fruit-box :refer :all]))
+(println [(plus 22) (twice 21) (value (->Box 42))])
 """)
-    expected = ":loaded\n[42 42 42]\n[42 42 42 42]\n[true 42]\n"
+    expected = ":loaded\n[42 42 42]\n[42 42 42 42]\n[true 42]\n[:demo.main/fruit :demo.fruit-box/fruit]\n[42 42 42]\n"
     reference = os.environ.get("CLOJURE_REFERENCE")
     if reference:
         p = subprocess.run(["java", "-cp", reference + os.pathsep + str(app), "clojure.main", main],
@@ -66,9 +70,12 @@ demo.broken/leaked
 (f/plus 22)
 (require '[demo.fruit-box :as f])
 (f/plus 22)
-(ns different)
+(ns different (:require [demo.fruit-box :refer :all]))
+secret
 (f/plus 22)
 (ns user)
+demo.fruit-box/secret
+::unknown/fruit
 (f/plus 22)
 """
     for tier in ("t1", "t2", "auto"):
@@ -78,7 +85,8 @@ demo.broken/leaked
         assert p.stderr.count("unbound name f/plus") == 2, p
         for message in ("circular require", "must start with", "broken.clj:3:1",
                         "unbound name demo.broken/leaked", "cannot load demo.unknown",
-                        "no public Var", "conflicting import"):
+                        "no public Var", "private Var", "unbound name secret",
+                        "invalid namespace keyword", "conflicting import"):
             assert message in p.stderr, p
         print(f"{tier}: cycles, rollback, missing files, aliases and namespace isolation passed")
 

@@ -43,7 +43,7 @@
                            (otherwise (error "~A: invalid escape" where))) out))
             (t (write-char ch out))))))
 
-(defun read-token (in first)
+(defun read-token (in first where)
   (let* ((text (with-output-to-string (out)
                  (write-char first out)
                  (loop for c = (ahead in)
@@ -53,6 +53,7 @@
     (cond ((equal text "nil") nil)
           ((equal text "true") :true)
           ((equal text "false") :false)
+          ((eql 0 (search "::" text)) (namespace-keyword text where))
           ((char= first #\:) (intern (subseq text 1) :evergreen.clojure.keywords))
           ((and (< start (length text))
                 (loop for i from start below (length text) always (digit-char-p (char text i))))
@@ -91,5 +92,5 @@
                        (#\' (return-from read-form (prefixed-form where "var" (required where))))
                        (otherwise (error "~A: expected a set or Var" where))))
                 ((#\) #\] #\}) (error "~A: unexpected ~C" where ch))
-                (otherwise (read-token in ch)))
+                (otherwise (read-token in ch where)))
               where)))))

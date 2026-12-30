@@ -19,6 +19,36 @@
           (t (or (and links (cdr (assoc name (imports-refers links) :test #'equal)))
                  (qualify name))))))
 
+(defun namespace-keyword (text where)
+  (let* ((slash (position #\/ text :start 2))
+         (links (gethash *namespace* *namespaces*))
+         (name (if slash (subseq text (1+ slash)) (subseq text 2)))
+         (prefix (if slash
+                     (and links (cdr (assoc (subseq text 2 slash) (imports-aliases links)
+                                            :test #'equal)))
+                     *namespace*)))
+    (unless (and prefix (plusp (length name)) (not (find #\/ name)))
+      (error "~A: invalid namespace keyword ~A" where text))
+    (keyword-name (concatenate 'string prefix "/" name))))
+
+(defun public-var-p (cell)
+  (and cell (not (eq :true (lookup (third cell) (keyword-name "private"))))))
+
+(defun check-visibility (node cell)
+  (unless (or (public-var-p cell)
+              (eql 0 (search (concatenate 'string *namespace* "/") (second cell))))
+    (fail node "private Var ~A" (second cell))))
+
+(defun public-names (library)
+  (let ((prefix (concatenate 'string library "/")) (names nil))
+    (maphash (lambda (name cell)
+               (when (and (eql 0 (search prefix name)) (public-var-p cell)
+                          (not (native-class-p (car cell)))
+                          (not (char= (char name (1- (length name))) #\.)))
+                 (push (clojure-name (subseq name (length prefix))) names)))
+             *vars*)
+    names))
+
 (defun unavailable-host (node)
   (fail node "Java interop is unavailable in native egclj"))
 
@@ -89,7 +119,9 @@
     (loop for (option arg) on (cdr parts) by #'cddr for key = (form-value option) do
       (unless arg (fail option "missing require option value"))
       (cond ((eq key (keyword-name "as")) (setf alias (symbol-name (identifier arg))))
-            ((eq key (keyword-name "refer")) (setf refers (mapcar #'identifier (bindings arg))))
+            ((eq key (keyword-name "refer"))
+             (setf refers (if (eq (form-value arg) (keyword-name "all")) :all
+                              (mapcar #'identifier (bindings arg)))))
             ((eq key (keyword-name "rename"))
              (let ((map (form-value arg)))
                (unless (and (map-form-p map) (not (map-form-set-p map)))
@@ -100,11 +132,11 @@
     (require-library spec name)
     (when alias
       (setf (imports-aliases links) (add-link spec alias name (imports-aliases links))))
-    (dolist (item refers)
+    (dolist (item (if (eq refers :all) (public-names name) refers))
       (let* ((target (concatenate 'string name "/" (symbol-name item)))
              (local (symbol-name (or (cdr (assoc item renames)) item)))
              (cell (gethash target *vars*)))
-        (unless (and cell (not (eq :true (lookup (third cell) (keyword-name "private")))))
+        (unless (public-var-p cell)
           (fail spec "no public Var ~A" target))
         (when (and (gethash (qualify local) *vars*) (not (equal (qualify local) target)))
           (fail spec "conflicting definition for ~A" local))
