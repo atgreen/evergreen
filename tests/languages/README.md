@@ -149,7 +149,7 @@ are `vector`, `count`, `nth`, single-update
 
 The vector test retains four versions across GC at sizes 32, 33, 1,024,
 1,025, 32,768 and 32,769. On Linux x86-64 the mean bytes allocated per
-index-zero update were 497, 769, 769, 1,041, 1,041 and 1,313 respectively
+index-zero update were 465, 737, 737, 1,009, 1,009 and 1,281 respectively
 in all three modes. Each result includes loop and snapshot overhead over
 1,000 updates. Each additional tree level costs 272 bytes in this test.
 The diagnostic function `evergreen/allocated-bytes` reads the runtime's
@@ -174,3 +174,24 @@ runs, with eight native frames at the final sample. Linux reported
 limit. This page-level measurement detects mapping growth and cannot
 resolve the exact highest byte touched. The live heap after GC grew by
 50,704 bytes. All three modes agreed on this Linux x86-64 run.
+
+## Automatic recovery
+
+`make test-language-recovery` runs [three source programs](recovery.py).
+Each stores the old input, updates the current input and adds a captured
+40. EGCL calls a closure from a named function. EGS and EGCLJ run the
+closure directly. Each test checks the tier before and after integer
+warmup, forces a full GC, and switches to eight distinct large integers.
+The result and recorded previous input are checked on every call.
+Replaying the stores during recovery would report the current input.
+
+The live runtime's [eight-entry miss log](../../runtime/src/code/helpers.rs)
+demotes the function on the eighth failed assumption. The test requires
+that transition and checks a final small input on T1. The shared Core
+builder samples addition operands. Each frontend evaluates the binding
+and arguments once before the fast path. A redefined or shadowed `+`
+still uses the language's ordinary calling convention.
+
+The EGCL test exercises the named caller's tier changes. An exploratory
+EGCL test promoting an anonymous closure directly stayed in T1. The
+suite does not yet verify source locations at the recovery point.

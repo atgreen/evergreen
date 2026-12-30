@@ -118,6 +118,9 @@
                    ((equal op "fn") (fn-form args))
                    ((equal op "def") (def-form node args nil))
                    ((equal op "defn") (def-form node args t))
+                   ((and (equal op "+") (= (length args) 2))
+                    (let ((homes (mapcar #'expression value)))
+                      (binary-add homes (lambda () (apply #'result :invoke homes)))))
                    (t (apply #'result :invoke (mapcar #'expression value)))))))))
 
 (defun top-level (node)

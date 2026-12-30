@@ -29,6 +29,10 @@ endif
 
 build: $(EGCL) $(EGCLCTL) ## Build egcl with ASDF and UIOP, plus egclctl on Linux and macOS
 
+.PHONY: test-language-recovery
+test-language-recovery: egs egclj ## Check automatic T1 to T2 promotion and fallback in all three Lisps
+	python3 tests/languages/recovery.py
+
 .PHONY: egclj test-egclj
 egclj: target/release/egclj ## Build the standalone Clojure executable
 

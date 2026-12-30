@@ -412,7 +412,7 @@
       (if signature (store (procedure node (cdr signature) (cdr args)))
           (expression (second args) #'store)))))
 
-(defun application (forms next &optional ready)
+(defun application (forms next &optional ready add-p)
   ;; A later operand may capture the current continuation. Bind each
   ;; computed operand to a private name so the ordinary closure machinery
   ;; can carry the value across that call without re-evaluating it.
@@ -421,11 +421,12 @@
         (lambda (home)
           (let ((key (gensym)))
             (push (cons key home) (builder-locals *body*))
-            (application (cdr forms) next (cons key ready)))))
+            (application (cdr forms) next (cons key ready) add-p))))
       (progn
         (save-next next)
-        (apply #'result :invoke (literal #'tail-call)
-               (mapcar #'lexical-home (reverse ready))))))
+        (let ((homes (mapcar #'lexical-home (reverse ready))))
+          (flet ((call () (apply #'result :invoke (literal #'tail-call) homes)))
+            (if add-p (binary-add homes #'call) (call)))))))
 
 (defun expression (node next)
   (let ((value (syntax-value node)))
@@ -464,7 +465,7 @@
                   (lambda (value)
                     (emit :cell-store (cell (first args)) value)
                     (deliver (literal +unspecified+) next))))
-               (t (application items next))))))))
+               (t (application items next nil (and (equal op "+") (= (length args) 2))))))))))
 
 (defun execute-form (node)
   (let ((*core-name* 'scheme) (*continuation* nil) (*winds* nil) (*handlers* nil))

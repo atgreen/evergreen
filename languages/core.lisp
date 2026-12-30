@@ -4,7 +4,7 @@
   (:use :cl)
   (:export #:install #:*tier* #:parse-tier
            #:*body* #:*core-name* #:builder-locals #:home #:emit #:result #:literal
-           #:lexical-home #:compile-body #:closure))
+           #:lexical-home #:compile-body #:closure #:binary-add))
 (in-package :evergreen.core)
 
 (defvar *tier* :auto)
@@ -20,7 +20,10 @@
   ;; already resolved every binding, so it only needs literal roots.
   (let* ((auto (eq *tier* :auto))
          (pools (vector #() #() #() literals))
-         (egcl.abi::*profile-t1* (and auto :heat))
+         (egcl.abi::*profile-t1*
+           (and auto (or (loop for (id op) in (egcl.xc::core-function-operations core)
+                               when (eq op :add) collect id)
+                         :heat)))
          (bytes (case *tier*
                   (:t2
                    (unless (eq egcl.abi::*machine-target* :x64)
@@ -105,3 +108,20 @@
               (setf env (result :cons (car capture) env)))
             (emit :poll)
             (result :closure fn env))))))
+
+(defun builtin-add-p (function x y)
+  (and (eq function #'+) (numberp x) (numberp y)))
+
+(defun binary-add (homes fallback)
+  ;; Operands and the binding were evaluated once in source order. The
+  ;; binding can be replaced even after the caller was compiled. Keep
+  ;; user-defined functions and type errors on the frontend's call path.
+  (destructuring-bind (fn x y) homes
+    (let ((other (gensym)) (done (gensym)) (dst (home)))
+      (emit :branch-nil (result :invoke (literal #'builtin-add-p) fn x y) other)
+      (emit :add dst x y)
+      (emit :jump done)
+      (emit :label other)
+      (emit :copy dst (funcall fallback))
+      (emit :label done)
+      dst)))
