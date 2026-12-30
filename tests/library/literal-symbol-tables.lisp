@@ -15,7 +15,7 @@
 (lt-rows (lt-table eql :a b car nil t))
 (list (hash-table-test (lt-table equal x y)) (lt-rows (lt-table equal x y)))
 (lt-rows (lt-table equalp :k q))
-(let ((path #p"/tmp/egcl-literal-symbol-tables-test.lisp"))
+(let ((path (merge-pathnames "egcl-literal-symbol-tables-test.lisp")))
   (with-open-file (out path :direction :output :if-exists :supersede)
     (write-string "(defun lt-file-cl () (lt-table eq &optional &rest &key &aux &body))
 (defun lt-file-mixed () (lt-table eql :z :a zz aa car nil t))

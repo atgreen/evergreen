@@ -38,7 +38,7 @@
 (fo-supers (egcl-mop:ensure-class 'fo-ensured-plain))
 (progn (defmethod fo-kind ((x egcl-mop:funcallable-standard-object)) :fso) (defmethod fo-kind ((x t)) :other)
        (list (fo-kind (make-instance 'fo-counter)) (fo-kind #'car) (fo-kind 1)))
-(let ((path #p"/tmp/egcl-mop-funcallable-object-test.lisp"))
+(let ((path (merge-pathnames "egcl-mop-funcallable-object-test.lisp")))
   (with-open-file (out path :direction :output :if-exists :supersede)
     (write-string "(defclass fo-file (egcl-mop:funcallable-standard-object) ((v :initform 7 :reader fo-v)) (:metaclass egcl-mop:funcallable-standard-class)) (defclass fo-file-sub (fo-file) () (:metaclass egcl-mop:funcallable-standard-class))" out))
   (load (compile-file path :verbose nil :print nil))

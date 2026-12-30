@@ -15,7 +15,7 @@
 (progn (egcl-ext:without-package-locks (defun cl:ed (&optional x) (list :ed x))) (funcall (quote ed) "a"))
 (progn (egcl-ext:with-unlocked-packages ("COMMON-LISP") (defun cl:ed (&optional x) (list :again x))) (funcall (quote ed) "b"))
 (handler-case (progn (eval '(egcl-ext:with-unlocked-packages ("CL-USER") (defun cl:ed (&optional x) x))) :defined) (error () :locked))
-(let ((path #p"/tmp/egcl-package-unlock-test.lisp"))
+(let ((path (merge-pathnames "egcl-package-unlock-test.lisp")))
   (with-open-file (out path :direction :output :if-exists :supersede)
     (write-string "(egcl-ext:without-package-locks (defun cl:ed (&optional x) (list :file x)))" out))
   (load (compile-file path :verbose nil :print nil))

@@ -44,7 +44,7 @@
               (egcl-mop:compute-applicable-methods-using-classes #'mg-g (list (find-class 'mg-k2))))
       (nth-value 1 (egcl-mop:compute-applicable-methods-using-classes #'mg-h2 (list (find-class 'symbol))))
       (handler-case (egcl-mop:generic-function-methods #'car) (error () :error)))
-(let ((path #p"/tmp/egcl-mop-generics-test.lisp"))
+(let ((path (merge-pathnames "egcl-mop-generics-test.lisp")))
   (with-open-file (out path :direction :output :if-exists :supersede)
     (write-string "(defclass mf-k () ())
 (defgeneric mf-g (x &key tol) (declare (optimize speed)))
