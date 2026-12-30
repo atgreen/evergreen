@@ -31,7 +31,9 @@
 (defun p-parse-fail (message &rest args)
   (let ((tok (p-peek)))
     ;; Running out of input inside a block means the REPL should read more.
-    (when (eq (token-kind tok) :eof) (error 'incomplete-source))
+    (when (loop for i from *position* below (length *tokens*)
+                always (member (token-kind (aref *tokens* i)) '(:dedent :newline :eof)))
+      (error 'incomplete-source))
     (apply #'syntax-fail (token-line tok) (token-column tok) message args)))
 
 (defun p-expect-op (text)

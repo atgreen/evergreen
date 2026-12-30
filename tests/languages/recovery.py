@@ -57,10 +57,41 @@ cases = {
 """, "[(step {}) previous]", "(evergreen/function-tier step)",
               ["#'user/previous", "#'user/current", "#'user/make-step", "#'user/step",
                "1", "0", "2", "nil", "42"]),
+    # Warm until the background compiler has published T2. A fast loop
+    # can otherwise finish before the worker has even started.
+    "egpy": ("""
+import evergreen, time
+previous = None
+current = None
+def make_step(offset):
+    def step(x):
+        global previous, current
+        previous = current
+        current = x
+        return x + offset
+    return step
+
+step = make_step(40)
+step(2)
+evergreen.function_tier(step)
+step("bad")
+for attempt in range(400):
+    if evergreen.function_tier(step) == 2:
+        break
+    for i in range(100000):
+        step(2)
+    time.sleep(0.01)
+
+evergreen.function_tier(step)
+evergreen.collect_garbage()
+step("bad")
+step(2)
+""", "print(step({}), previous)", "evergreen.function_tier(step)", ["42", "1", "2", "42"]),
 }
 
 for name, (source, call, tier, expected) in cases.items():
-    left, right = "[]" if name == "egclj" else "()"
+    left, right = {"egclj": "[]", "egpy": ""}.get(name, "()"), {"egclj": "]", "egpy": ""}.get(name, ")")
+    left = left[:1]
     previous = 2
     for i, x in enumerate(inputs):
         source += call.format(x) + "\n" + tier + "\n"
@@ -72,11 +103,16 @@ for name, (source, call, tier, expected) in cases.items():
         source += cl_site + "\n"
         expected.append("T")
         errors = []
+    elif name == "egpy":
+        source += 'step("bad")\n'
+        row = source.splitlines().index("        return x + offset") + 1
+        errors = [f'<stdin>:{row}:9: TypeError: can only concatenate str (not "int") to str'] * 3
     else:
         source += '(step "bad")\n'
         row = source.splitlines().index("    (+ x offset)))") + 1
         errors = [f"<stdin>:{row}:5: + requires numeric operands"] * 3
-    options = ["--no-init", "--noinform"] if name == "egcl" else ["--tier", "auto"]
+    options = {"egcl": ["--no-init", "--noinform"], "egpy": ["--tier", "auto", "-i"]}.get(
+        name, ["--tier", "auto"])
     p = subprocess.run([root / "target/release" / name, *options], input=source, text=True,
                        capture_output=True, env={k: v for k, v in os.environ.items()
                                                  if k != "EGCL_AUTO_T2"}, timeout=90)
@@ -84,6 +120,7 @@ for name, (source, call, tier, expected) in cases.items():
     print(f"{name}: T1 -> T2 -> GC -> eight misses -> T1, previous values preserved")
 
 # A variable named + may change after the body using it was compiled.
+# Python has no such binding, but a user class may define __add__ late.
 for name, source in [
     ("egscm", "(define (sum x) (+ x 2))\n(sum 40)\n(set! + -)\n(sum 40)\n"),
     ("egclj", "(def sum (let [+ -] (fn [x] (+ x 2))))\n(sum 40)\n"),

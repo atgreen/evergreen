@@ -178,12 +178,24 @@
   (dolist (h homes)
     (emit :branch-nil (result :fixnum-test h (constant :t) most-negative-fixnum most-positive-fixnum) slow)))
 
+(defun integer-guard (homes slow)
+  ;; Fixnum or bignum. Lisp integer arithmetic is exactly Python's, so
+  ;; both reach the inline operation. T2 speculates on the profiled
+  ;; fixnum case and a bignum then takes a recorded miss back to T1.
+  (dolist (h homes)
+    (let ((ok (label)) (big (label)))
+      (emit :branch-nil (result :fixnum-test h (constant :t) most-negative-fixnum most-positive-fixnum) big)
+      (emit :jump ok)
+      (emit :label big)
+      (emit :branch-nil (result :tag-test h (constant :t) :bignum) slow)
+      (emit :label ok))))
+
 (defun arithmetic (op x y fallback)
   ;; X and Y are already evaluated. The inline :ADD or :SUB is what T2
   ;; profiles and specializes. Anything other than two small integers
   ;; takes the general path.
   (let ((dst (home)) (slow (label)) (done (label)))
-    (fixnum-guard (list x y) slow)
+    (integer-guard (list x y) slow)
     (emit op dst x y)
     (emit :jump done)
     (emit :label slow)
@@ -325,6 +337,7 @@
   (cond
     ((ordered-op-p op)
      (let ((slow (label)) (done (label)))
+       ;; FIXNUM-COMPARISON tests == by identity, valid only for fixnums.
        (fixnum-guard (list x y) slow)
        (fixnum-comparison op x y false-target)
        (emit :jump done)
@@ -462,6 +475,26 @@
 
 (define-fixed-calls 8)
 
+(defun direct-code (f n)
+  "The native code of F when a call with N positional arguments needs no binding."
+  (and (py-function-p f) (py-function-simple f) (= n (py-function-positional f))
+       (py-function-code f)))
+
+(defun direct-call (homes)
+  ;; Call a plain Python function's native code from this call site, so
+  ;; the runtime samples it here, profiles the callee and promotes it.
+  ;; Everything else takes the general call path.
+  (let* ((n (length (cdr homes)))
+         (code (invoke #'direct-code (car homes) (literal n)))
+         (dst (home)) (slow (label)) (done (label)))
+    (emit :branch-nil code slow)
+    (emit :copy dst (apply #'result :invoke code (cdr homes)))
+    (emit :jump done)
+    (emit :label slow)
+    (emit :copy dst (apply #'invoke (svref +fixed-calls+ n) homes))
+    (emit :label done)
+    dst))
+
 (defun call-attribute (object name &rest args)
   ;; obj.m(args) without allocating a bound method in the common case.
   (if (or (py-object-p object) (stringp object) (py-list-p object) (py-dict-p object))
@@ -516,7 +549,7 @@
         (simple
          (let ((homes (operands (cons function (mapcar #'second args)))))
            (if (< (length args) (length +fixed-calls+))
-               (apply #'invoke (svref +fixed-calls+ (length args)) homes)
+               (direct-call homes)
                (apply #'invoke #'py-call homes))))
         (t
          (let ((homes (operands (cons function (mapcar (lambda (a) (car (last a))) args)))))

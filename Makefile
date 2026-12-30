@@ -33,7 +33,7 @@ build: $(EGCL) $(EGCLCTL) ## Build egcl with ASDF and UIOP, plus egclctl on Linu
 test-language-words: $(EGCL) egscm egclj ## Compare three standalone UTF-8 word counters with Python
 	python3 tests/languages/words.py
 
-test-language-recovery: egscm egclj ## Check automatic T1 to T2 promotion and fallback in all three Lisps
+test-language-recovery: egscm egclj egpy ## Check automatic T1 to T2 promotion and fallback in all three Lisps
 	python3 tests/languages/recovery.py
 
 .PHONY: egclj test-egclj
