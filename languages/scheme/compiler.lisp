@@ -77,6 +77,36 @@
                           (switch-winds target answer)))
              (tail-call (cdr leaving)))))))
 
+;; A handler is active only inside its dynamic extent. Reuse the same
+;; entry and exit machinery for normal returns and continuation jumps.
+(defvar *handlers*)
+
+(defun with-handlers (handlers thunk)
+  (let ((outer *handlers*))
+    (dynamic-wind (lambda () (setf *handlers* handlers))
+                  thunk
+                  (lambda () (setf *handlers* outer)))))
+
+(defun with-exception-handler (handler thunk)
+  (with-handlers (cons handler *handlers*) thunk))
+
+(defun signal-exception (object continuable)
+  (cond (*handlers*
+         (let ((handler (car *handlers*)))
+           (with-handlers (cdr *handlers*)
+             (lambda ()
+               (unless continuable
+                 (push-next (lambda (ignored)
+                              (declare (ignore ignored))
+                              (signal-exception "handler returned from raise" nil))))
+               (tail-call handler object)))))
+        (t
+         (setf *continuation* nil)
+         (push-next (lambda (ignored)
+                      (declare (ignore ignored))
+                      (error "uncaught Scheme exception ~A" object)))
+         (switch-winds nil +unspecified+))))
+
 (defun call/cc (procedure)
   (let ((saved *continuation*) (winds *winds*))
     (tail-call procedure
@@ -300,5 +330,5 @@
                (t (application items next))))))))
 
 (defun execute-form (node)
-  (let ((*body* nil) (*continuation* nil) (*winds* nil))
+  (let ((*body* nil) (*continuation* nil) (*winds* nil) (*handlers* nil))
     (finish-call (funcall (compile-body 0 (lambda () (expression node nil)))))))

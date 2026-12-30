@@ -95,3 +95,49 @@ for tier in ("t1", "t2", "auto"):
     assert (p.returncode, p.stderr, p.stdout.splitlines()) == (
         0, "", ["42", "(out end-a a end-b b end-a a in)"]), p
     print(f"{tier}: sibling jump preserves the common outer wind")
+
+exceptions = """
+(define saved #f)
+(with-exception-handler (lambda (x) (+ 2 x))
+  (lambda () (raise-continuable (call/cc (lambda (k) (set! saved k) 40)))))
+(collect-garbage)
+(with-exception-handler (lambda (x) 99) (lambda () (saved 41)))
+(saved 42)
+(define log '())
+(define (record x) (set! log (cons x log)))
+(call/cc (lambda (escape)
+  (with-exception-handler (lambda (x) (record x) (escape 42))
+    (lambda ()
+      (dynamic-wind (lambda () (record 'before))
+        (lambda () (raise 'error))
+        (lambda () (record 'after)))))))
+log
+(with-exception-handler (lambda (x) (+ x 1))
+  (lambda () (with-exception-handler (lambda (x) (raise-continuable (+ x 1)))
+               (lambda () (raise-continuable 40)))))
+"""
+for tier in ("t1", "t2", "auto"):
+    p = subprocess.run([binary, "--tier", tier], input=exceptions, text=True,
+                       capture_output=True, timeout=60)
+    assert (p.returncode, p.stderr, p.stdout.splitlines()) == (
+        0, "", ["42", "43", "44", "42", "(after error before)", "42"]), p
+    print(f"{tier}: saved handlers, exception escape and handler nesting passed")
+
+promotion = """
+(import (evergreen diagnostics))
+(define saved #f)
+(define (count-down n)
+  (if (= n 0) 40 (count-down (- n 1))))
+(procedure-tier count-down)
+(+ (call/cc (lambda (k) (set! saved k) 2)) (count-down 1))
+(count-down 1000000)
+(procedure-tier count-down)
+(collect-garbage)
+(saved 3)
+(saved 4)
+"""
+p = subprocess.run([binary, "--tier", "auto"], input=promotion, text=True,
+                   capture_output=True, timeout=60)
+assert (p.returncode, p.stderr, p.stdout.splitlines()) == (
+    0, "", ["1", "42", "40", "2", "43", "44"]), p
+print("auto: resumed after count-down promoted from T1 to T2 and full GC")

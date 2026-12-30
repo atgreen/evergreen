@@ -80,3 +80,30 @@ checks in 18 groups at this revision. EGS runs the selected sections only.
 Keep the full suite as the destination. It assumes the full numeric
 tower, Unicode and all standard libraries and explicitly omits
 `delete-file`.
+
+## Scheme control flow
+
+Run `python3 tests/languages/continuations.py` after `make egs`. Each
+non-tail call saves a compiled, single-argument procedure for the work
+that follows. The procedure captures variable cells and already computed
+operands. A tail call hands a procedure and argument list back to the
+dispatch loop without extending that chain. Zero or several values travel
+in one internal packet until a consumer unpacks them.
+
+`call/cc` returns control through a procedure holding two list heads.
+One points at the remaining work. The other points at active
+`dynamic-wind` extents, including the exception handler bindings.
+Jumping replaces the current work, leaves the old extents up to their
+common tail and enters the new ones in reverse order. Popping a list
+changes only the active head. A second invocation can use the same
+saved lists and sees the current contents of shared mutable cells.
+
+The active heads live in dynamically bound Lisp variables. Escaped heads
+remain reachable through the saved procedure's environment, like other
+heap references traced and updated by Evergreen's collector. No machine
+stack addresses or copies of native frames are stored. Once neither the
+active computation nor a reachable procedure retains a chain, the GC can
+reclaim it. The automatic test saves a computation that will call
+`count-down`, promotes that function to T2, collects garbage and resumes
+twice. The exception tests cover explicit Scheme raises. Mapping native
+primitive errors to standard Scheme error objects remains separate.
