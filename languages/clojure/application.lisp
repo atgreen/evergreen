@@ -82,6 +82,7 @@
                             (if (eq (lookup v key absent) absent) :false :true))))
       (bind "assoc" #'put)
       (lazy-procedures #'bind)
+      (callable-procedures #'bind)
       (agent-procedures #'bind)
       (setf (gethash "clojure.core/*agent*" table) *agent-var*)
       (transaction-procedures #'bind)

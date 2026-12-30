@@ -218,8 +218,8 @@
                    ((equal op "defn") (def-form node args t))
                    ((and (equal op "+") (= (length args) 2))
                     (let ((homes (mapcar #'expression value)))
-                      (binary-add homes (form-location node) (lambda () (apply #'result :invoke homes)))))
-                   (t (apply #'result :invoke (mapcar #'expression value)))))))))
+                      (binary-add homes (form-location node) (lambda () (emit-call homes)))))
+                   (t (emit-call (mapcar #'expression value)))))))))
 
 (defun top-level (node)
   (let* ((*core-name* 'clojure) (node (expand-use node))

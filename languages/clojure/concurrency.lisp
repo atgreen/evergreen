@@ -12,7 +12,7 @@
   ;; Evaluate outside a lock. If a competing update won, run the function
   ;; again against the newly published value.
   (loop with cell = (atomic-ref-cell ref)
-        for old = (car cell) for new = (apply fn old args)
+        for old = (car cell) for new = (apply (call-target fn) old args)
         when (eq old (egcl-ext:cas (car cell) old new)) return new))
 
 (defstruct (completion (:constructor completion (future-p)))
@@ -30,7 +30,7 @@
     (egcl-thread:make-thread
      (lambda ()
        (let ((*dynamic-bindings* bindings))
-         (handler-case (deliver-answer target t (funcall thunk))
+         (handler-case (deliver-answer target t (funcall (call-target thunk)))
            (error (cause) (deliver-answer target nil cause))))
        nil)
      :name "egclj future")

@@ -35,7 +35,7 @@
 
 (defun ref-alter (ref fn &rest args)
   (let ((entry (observe ref)))
-    (ref-write ref (apply fn (car (observation-after entry)) args))))
+    (ref-write ref (apply (call-target fn) (car (observation-after entry)) args))))
 
 (defun commit-transaction (tx)
   (egcl-thread:with-mutex (*commit-lock*)

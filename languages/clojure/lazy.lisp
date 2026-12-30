@@ -36,7 +36,7 @@
    (lambda ()
      (let ((inputs (mapcar #'as-seq (cons xs more))))
        (when (every #'identity inputs)
-         (seq-pair (apply fn (mapcar #'seq-head inputs))
+         (seq-pair (apply (call-target fn) (mapcar #'seq-head inputs))
                    (apply #'lazy-map fn (mapcar #'seq-tail inputs))))))))
 
 (defun lazy-filter (pred xs)
@@ -45,7 +45,7 @@
      ;; A long run of rejected items must not nest thunks or native calls.
      (loop for s = (as-seq xs) then (seq-next s) while s
            for value = (seq-head s)
-           unless (member (funcall pred value) '(nil :false))
+           unless (member (funcall (call-target pred) value) '(nil :false))
              return (seq-pair value (lazy-filter pred (seq-tail s)))))))
 
 (defun lazy-concat (&rest inputs)
@@ -68,7 +68,7 @@
         (t (range-from 0 nil 1))))
 
 (defun lazy-iterate (fn value)
-  (seq-pair value (deferred (lambda () (lazy-iterate fn (funcall fn value))))))
+  (seq-pair value (deferred (lambda () (lazy-iterate fn (funcall (call-target fn) value))))))
 
 (defun lazy-procedures (bind)
   (funcall bind "take" #'lazy-take)

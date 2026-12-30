@@ -6,7 +6,7 @@
 
 (defun metadata-map (node)
   (let ((x (form-value node)))
-    (cond ((and (symbolp x) (eq (symbol-package x) (find-package :evergreen.clojure.keywords)))
+    (cond ((keyword-value-p x)
            (map-literal x :true))
           ((or (name-p x) (stringp x)) (map-literal (keyword-name "tag") x))
           ((and (map-form-p x) (not (map-form-set-p x))) (quoted-data node))
@@ -68,4 +68,4 @@
   (funcall bind "meta" #'metadata)
   (funcall bind "with-meta" #'with-meta)
   (funcall bind "vary-meta" (lambda (x fn &rest args)
-                              (with-meta x (apply fn (metadata x) args)))))
+                              (with-meta x (apply (call-target fn) (metadata x) args)))))

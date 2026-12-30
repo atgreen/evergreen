@@ -29,12 +29,12 @@
          (*nested-actions* nil)
          (*dynamic-bindings* (acons *agent-var* agent (action-bindings job))))
     (handler-case
-        (let ((value (apply (action-fn job) (agent-read agent) (action-args job))))
+        (let ((value (apply (call-target (action-fn job)) (agent-read agent) (action-args job))))
           (egcl-thread:with-mutex ((agent-lock agent)) (setf (agent-state agent) value))
           (dolist (pending (nreverse *nested-actions*)) (queue-action pending)))
       (error (cause)
         (when (agent-handler agent)
-          (ignore-errors (funcall (agent-handler agent) agent cause)))
+          (ignore-errors (funcall (call-target (agent-handler agent)) agent cause)))
         (when (eq (agent-mode agent) (keyword-name "fail"))
           (egcl-thread:with-mutex ((agent-lock agent)) (setf (agent-failure agent) cause)))))))
 

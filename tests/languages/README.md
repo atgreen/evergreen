@@ -298,7 +298,7 @@ the variadic branch supplies the rest binding as one value.
 
 The vector test retains four versions across GC at sizes 32, 33, 1,024,
 1,025, 32,768 and 32,769. On Linux x86-64 the mean bytes allocated per
-index-zero update were 481, 753, 753, 1,025, 1,025 and 1,297 respectively
+index-zero update were 513, 785, 785, 1,057, 1,057 and 1,329 respectively
 in all three modes. Each result includes loop and snapshot overhead over
 1,000 updates. Each additional tree level costs 272 bytes in this test.
 The diagnostic function `evergreen/allocated-bytes` reads the runtime's
@@ -310,6 +310,12 @@ two-argument `=` and `hash`. Native hashes preserve equality for supported
 collection keys. Exact hash numbers and iteration order can differ from
 the JVM. The native test verifies that "Aa" and "BB" have identical
 hashes and can still be updated independently.
+
+[Callable value tests](clojure-callables.py) cover lookup by keyword
+or symbol, `(my-map key default)`, vector indexing and set membership.
+These values also work as arguments to `map`, `filter`, `apply` and
+state updates. A callable Var resolves its current binding on each
+call. Use `ifn?` for callable values and `fn?` for functions.
 
 The [list tests](clojure-lists.py) compare `list`, `list?`, `symbol?`,
 `sequential?`, `count` and `conj` with Clojure 1.12.5. Prepending one

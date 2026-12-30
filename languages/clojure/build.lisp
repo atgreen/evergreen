@@ -7,6 +7,7 @@
 (load "languages/clojure/map.lisp")
 (load "languages/clojure/lazy.lisp")
 (load "languages/clojure/sequence.lisp")
+(load "languages/clojure/callables.lisp")
 (load "languages/clojure/compiler.lisp")
 (load "languages/clojure/syntax.lisp")
 (load "languages/clojure/bindings.lisp")

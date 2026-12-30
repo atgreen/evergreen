@@ -82,14 +82,14 @@
 
 (defun seq-apply (fn first &rest more)
   (let ((args (cons first more)))
-    (apply fn (append (butlast args) (collect-items (car (last args)))))))
+    (apply (call-target fn) (append (butlast args) (collect-items (car (last args)))))))
 
 (defun seq-reduce (fn initial &optional (xs nil supplied))
   (let ((s (as-seq (if supplied xs initial))))
     (unless supplied
-      (unless s (return-from seq-reduce (funcall fn)))
+      (unless s (return-from seq-reduce (funcall (call-target fn))))
       (setf initial (seq-head s) s (seq-next s)))
-    (loop while s do (setf initial (funcall fn initial (seq-head s)) s (seq-next s)))
+    (loop while s do (setf initial (funcall (call-target fn) initial (seq-head s)) s (seq-next s)))
     initial))
 
 (defun sequence-procedures (bind)
