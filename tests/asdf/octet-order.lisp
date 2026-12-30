@@ -1,0 +1,28 @@
+;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+;;; Feed to the REPL so both definitions can be promoted between forms.
+
+(defun plus-left (a)
+  (declare (type (simple-array (unsigned-byte 8) (*)) a) (optimize (speed 3) (safety 1)))
+  (let ((s 0)) (dotimes (i (length a) s) (setf s (+ s (aref a i))))))
+(defun plus-right (a)
+  (declare (type (simple-array (unsigned-byte 8) (*)) a) (optimize (speed 3) (safety 1)))
+  (let ((s 0)) (dotimes (i (length a) s) (setf s (+ (aref a i) s)))))
+(defun measure-variant (fn a n)
+  (let ((start (get-internal-real-time)) (sum 0))
+    (dotimes (i n) (incf sum (funcall fn a)))
+    (let ((elapsed (- (get-internal-real-time) start)))
+      (assert (= (egcl-ext:function-tier fn) 2))
+      (assert (= sum 32768000))
+      (format t "~S ~S ~S ~S~%" fn (egcl-ext:function-tier fn) sum elapsed))))
+(defparameter *data* (make-array 4096 :element-type '(unsigned-byte 8) :initial-element 2))
+(dotimes (i 24000) (plus-left *data*) (plus-right *data*))
+(loop repeat 40000000 sum 1)
+(sleep 1)
+(dotimes (i 24000) (plus-left *data*) (plus-right *data*))
+(loop repeat 40000000 sum 1)
+(sleep 1)
+(disassemble 'plus-left)
+(disassemble 'plus-right)
+(print internal-time-units-per-second)
+(dotimes (i 3) (dolist (f '(plus-left plus-right plus-right plus-left)) (measure-variant f *data* 4000)))
