@@ -1,37 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-use super::{install, unit};
+use super::install;
 use egcl_runtime::code::Window;
-
-fn reject_corruption(w: &mut Window, id: usize) {
-    let (text, maps) = unit(id);
-    let word = |bytes: &[u8]| u32::from_le_bytes(bytes[..4].try_into().unwrap());
-    let site = |kind| {
-        (44..maps.len())
-            .step_by(12)
-            .find(|&i| word(&maps[i + 4..]) == kind)
-            .unwrap()
-    };
-    let load = site(26);
-    let store = word(&maps[load..]) as usize + 8;
-    let ret = site(5);
-    let pc = word(&maps[ret..]) as usize;
-    for at in [store, pc - 24, pc - 20, pc - 16, pc - 12, pc - 8, pc - 4] {
-        let mut bad = text.clone();
-        bad[at] ^= 1;
-        assert!(w.install_arm64(&bad, &maps).is_err(), "instruction at {at}");
-    }
-    // A B.NE with the right opcode must still reach the error path.
-    let mut bad = text.clone();
-    bad[pc - 12] ^= 0x20;
-    assert!(w.install_arm64(&bad, &maps).is_err());
-    for at in [load, ret] {
-        let mut bad = maps.clone();
-        bad.drain(at..at + 12);
-        assert!(w.install_arm64(&text, &bad).is_err());
-    }
-}
 
 pub fn check() {
     for (factory, closure) in [(560, 570), (570, 560)] {
@@ -72,7 +43,6 @@ pub fn check() {
             w.bind(i as u32, body).unwrap();
             functions.push(body);
         }
-        reject_corruption(&mut w, caller + 3);
         // DELIVER calls the symbol argument at run time. Rebinding
         // must redirect the old symbol without recompiling DELIVER.
         let symbol = w.symbol(3).unwrap();

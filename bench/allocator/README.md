@@ -146,8 +146,13 @@ To compare emitted code using the same temporary directory, run
 sbcl --script bench/allocator/emit.lisp "$dir/abi.lisp" "$dir" "$dir/base"
 sbcl --script bench/allocator/emit.lisp "$dir/abi.lisp" . "$dir/new"
 cmp "$dir/base.bin" "$dir/new.bin"
-cmp "$dir/base.s" "$dir/new.s"
+cmp "$dir/base-aarch64.bin" "$dir/new-aarch64.bin"
 ```
+
+These results compared AArch64 assembly from the test-only `:arm64`
+emitter, since deleted. The AArch64 stream is now the production
+assigned bridge's objects, so the base tree must have
+`compiler/assigned-risc.lisp`.
 
 ## Reusing checked single-float inputs
 
@@ -203,9 +208,9 @@ taskset -c 0 python3 bench/allocator/run.py "$dir/cost.csv" \
     --reuse --base "$dir" --abi "$dir/abi.lisp"
 sbcl --script bench/allocator/emit.lisp "$dir/abi.lisp" "$dir" "$dir/base" reuse
 sbcl --script bench/allocator/emit.lisp "$dir/abi.lisp" . "$dir/new" reuse
-for f in "$dir"/{base,new}-*.text; do
+for f in "$dir"/{base,new}-?.text; do
     wc -c "$f"
     objdump -D -b binary -mi386:x86-64 "$f" | grep -c 'cmp.*%eax'
-    grep -c '^cmp w9,#' "${f%.text}.s"
+    aarch64-linux-gnu-objdump -D -b binary -maarch64 "${f%.text}-aarch64.text" | grep -c 'cmp'
 done
 ```

@@ -1615,6 +1615,6 @@ stack-assigned or register-assigned T2 through SELECTED and SHUFFLE."
 
 (setf *object-target* +linux-arm64+
       *target-feature* :arm64
-      ;; The EGC1 graph target. :ARM64 remains the A64-unit backend.
+      ;; The EGC1 graph target.
       *machine-target* :aarch64
       *baseline-emitter* #'emit-baseline-arm64)
