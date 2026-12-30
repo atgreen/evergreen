@@ -31,7 +31,9 @@ list library. The last one sums the integers from zero through nine.
 Type `:quit` on a line by itself to leave. To run a file, use
 `egscm examples/scheme/escape.scm`. It prints `(42 100)`. The macro
 uses `call/cc` to leave a search early without overwriting the caller's
-variable. Use `egscm -` to read a script from standard input. Only explicit
+variable. Linux packages put
+the example files next to this guide in `/usr/share/doc/egscm/`.
+Use `egscm -` to read a script from standard input. Only explicit
 output is printed in script mode.
 
 ## Build an executable

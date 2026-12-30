@@ -74,7 +74,7 @@ done
 for name in egscm egclj egpy; do
     install -Dm755 target/release/$name %{buildroot}%{_bindir}/$name
 done
-install -Dm644 -t %{buildroot}%{_docdir}/egscm examples/scheme/escape.scm examples/scheme/srfi.scm
+install -Dm644 -t %{buildroot}%{_docdir}/egscm docs/user/scheme.md examples/scheme/escape.scm examples/scheme/srfi.scm
 install -Dm644 -t %{buildroot}%{_datadir}/licenses/egscm languages/scheme/srfi/SRFI-NOTICES.txt
 install -Dm644 examples/clojure/vector.clj %{buildroot}%{_docdir}/egclj/vector.clj
 install -Dm644 examples/python/adder.py %{buildroot}%{_docdir}/egpy/adder.py

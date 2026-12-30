@@ -17,5 +17,10 @@ check_example() {
 check_example egscm escape.scm '(42 100)'
 check_example egscm srfi.scm '%%%% Starting test lists
 # of expected passes      2'
+test -s "$prefix/share/doc/egscm/scheme.md"
+env -i HOME="$home" PATH=/nonexistent "$prefix/bin/egscm" --build "$home/escape" \
+    "$prefix/share/doc/egscm/escape.scm"
+test "$(env -i HOME="$home" PATH=/nonexistent "$home/escape")" = '(42 100)'
+echo "egscm built and ran a standalone application"
 check_example egclj vector.clj '[40 42 :ok]'
 check_example egpy adder.py '42 43'

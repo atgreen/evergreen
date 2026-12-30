@@ -42,7 +42,7 @@ if [[ $part != srpm ]]; then
             egscm)
                 title=Scheme
                 detail="Native Scheme compiler and REPL targeting R7RS-small."
-                install -m644 examples/scheme/{escape,srfi}.scm languages/scheme/srfi/SRFI-NOTICES.txt "$doc/"
+                install -m644 docs/user/scheme.md examples/scheme/{escape,srfi}.scm languages/scheme/srfi/SRFI-NOTICES.txt "$doc/"
                 ;;
             egclj)
                 title=Clojure
