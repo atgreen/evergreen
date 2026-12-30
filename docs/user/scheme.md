@@ -193,3 +193,26 @@ From a checkout run `make test-egscm` for focused tests and
 has built Chibi, run `make test-scheme-packages` with Akku installed and
 network access. It checks the upstream SRFI 64 tests and suites from
 Snow Fort and Akku, including expected failures and skips.
+
+## Inspect an optimized loop
+
+On Linux x86-64, [try the loop probe](../../bench/scheme/loops.scm).
+A named let that uses only its parameters, numeric constants, immutable
+binary arithmetic, conditionals and tail calls to itself can run as a
+native loop. In automatic mode a long loop can switch to T2 while it
+runs. If a procedure captures an iteration or calls other Scheme code,
+the usual continuation machinery keeps the variables alive.
+
+Import `(evergreen diagnostics)` to inspect scripts or the REPL.
+
+* Call `(start-loop-measurement)` before the definitions you want to
+  compile. `(loop-tiers)` returns pairs of source location and runtime
+  tier for live native loops. `(stop-loop-measurement)` clears the list.
+  Use automatic mode to track promotion. Forced compilation bypasses
+  the automatic publication counter.
+* `(memory-counts)` returns allocated Lisp bytes, collection count and
+  cumulative GC pause microseconds as a three-element list. Subtract two
+  snapshots with `(map - after before)`. This includes measurement costs.
+* `(start-events)` resets and starts the calling thread's runtime log.
+  `(finish-events)` stops it and returns a JSON string. See the
+  [event reference](runtime-tools.md) for units, limits and event names.

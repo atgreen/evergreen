@@ -49,43 +49,57 @@
       (if (member op '("*" "/") :test #'equal) (general)
           (guarded-fixnum-operation x y #'small #'general)))))
 
+(defvar *loop-observer* nil)
+
+(defun record-loop (body fn)
+  ;; Eligible loops have no free variables. Keep only weak references
+  ;; while tracing so compiling a transient program need not retain it.
+  (when *loop-observer*
+    (setf (gethash fn *loop-observer*) (syntax-location body)))
+  (literal fn))
+
+(defun emit-loop (name params body)
+  (let ((start (gensym)) (done (gensym)) (answer (home))
+        (slots (loop for param in params for i from 0
+                     collect (cons param (result :copy i)))))
+    (labels ((value (node)
+               (let ((form (syntax-value node)))
+                 (cond ((numberp form) (literal form))
+                       ((name-p form) (cdr (assoc form slots)))
+                       (t (loop-numeric-result node form (value (second form))
+                                               (value (third form)))))))
+             (tail (node)
+               (let* ((form (syntax-value node))
+                      (head (and (consp form) (syntax-value (car form)))))
+                 (cond
+                   ((eq head (identifier "if"))
+                    (let ((other (gensym)))
+                      (emit :branch-eq (value (second form)) (literal +false+) other)
+                      (tail (third form))
+                      (emit :label other)
+                      (tail (fourth form))))
+                   ((eq head name)
+                    ;; Snapshot before overwriting any slot, including for
+                    ;; permutations like (rotate b a).
+                    (let ((args (loop for arg in (cdr form)
+                                      collect (result :copy (value arg)))))
+                      (loop for slot in slots for arg in args do
+                        (emit :copy (cdr slot) arg)))
+                    (emit :jump start))
+                   (t (emit :copy answer (value node))
+                      (emit :jump done))))))
+      (emit :label start)
+      (emit :poll)
+      (tail body)
+      (emit :label done)
+      answer)))
+
 (defun loop-procedure (name params body)
-  (closure (length params)
-    (lambda ()
-      (let ((start (gensym)) (done (gensym)) (answer (home))
-            (slots (loop for param in params for i from 0
-                         collect (cons param (result :copy i)))))
-        (labels ((value (node)
-                   (let ((form (syntax-value node)))
-                     (cond ((numberp form) (literal form))
-                           ((name-p form) (cdr (assoc form slots)))
-                           (t (loop-numeric-result node form (value (second form))
-                                                   (value (third form)))))))
-                 (tail (node)
-                   (let* ((form (syntax-value node))
-                          (head (and (consp form) (syntax-value (car form)))))
-                     (cond
-                       ((eq head (identifier "if"))
-                        (let ((other (gensym)))
-                          (emit :branch-eq (value (second form)) (literal +false+) other)
-                          (tail (third form))
-                          (emit :label other)
-                          (tail (fourth form))))
-                       ((eq head name)
-                        ;; Snapshot before overwriting any slot, including for
-                        ;; permutations like (rotate b a).
-                        (let ((args (loop for arg in (cdr form)
-                                          collect (result :copy (value arg)))))
-                          (loop for slot in slots for arg in args do
-                            (emit :copy (cdr slot) arg)))
-                        (emit :jump start))
-                       (t (emit :copy answer (value node))
-                          (emit :jump done))))))
-          (emit :label start)
-          (emit :poll)
-          (tail body)
-          (emit :label done)
-          answer)))))
+  ;; A single call can do enough work for promotion. Let the runtime
+  ;; import the current iteration into a newly optimized native body.
+  (let ((egcl.xc::*helper-osr* (eq *tier* :auto)))
+    (record-loop body
+                 (compile-body (length params) (lambda () (emit-loop name params body))))))
 
 (defun numeric-loop (head args next)
   (when (and (eq (syntax-value (first head)) (identifier "letrec"))

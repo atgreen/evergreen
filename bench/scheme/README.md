@@ -95,3 +95,45 @@ The compiler recognizes the specific immutable numeric procedure
 imported from (scheme base). Its arguments can still save a continuation.
 The primitive itself cannot, so the caller uses its answer directly.
 All modes benefit. These exploratory results do not establish a T2 win.
+
+## 🌲 Integer sums at 3ed46b2b4
+
+[Raw samples](loop-sum.jsonl) from ten processes per cell on the same
+Intel Core Ultra 7 255H. Reproduce with the command below. Times are
+median milliseconds for five sums from zero through 10,000. Each
+calibration and timed batch passed the upstream check for 50,005,000
+or its floating-point equivalent.
+
+```sh
+python3 bench/scheme/run.py --cases sum sumfp --samples 10 --out loop.jsonl
+python3 bench/scheme/report.py loop.jsonl
+```
+
+| Program | T1 | T2 | Auto | Chibi | Chez | Guile | Racket |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| sum | 0.4190 | 0.1198 | 0.4531 | 1.7675 | 0.0696 | 0.0794 | 0.0615 |
+| sumfp | 20.382 | 20.094 | 20.387 | 7.6324 | 0.3218 | 4.3752 | 0.3055 |
+
+The compiler turns eligible named lets into a loop in shared Core.
+Assignments snapshot all new arguments before replacing the old values.
+Small integers use a checked machine operation. Other values use Scheme
+arithmetic. Automatic mode beat Chibi on the integer case in this local
+run. It trailed T1 by 8% and lost every other comparison with another
+Scheme. These measurements overlapped regression testing on an
+uncontrolled host. The suite gate remains open.
+
+The new [diagnostic probe](loops.scm) checks the inner procedure across
+one long call or a batch of shorter calls. It runs separately from the
+timing harness. On Linux x86-64 use
+
+```sh
+echo '100000000 1' | EGCL_TRACE_ENTRY_COST=1 target/release/egscm bench/scheme/loops.scm
+echo '10000 12000' | EGCL_TRACE_ENTRY_COST=1 target/release/egscm bench/scheme/loops.scm
+```
+
+The long call with loop checkpoints returned 5000000050000000. The
+runtime reported a 290381 microsecond worker restore, promotion at
+323.76 ms and entry into optimized code at 323.78 ms. Across 12000
+short calls the procedure stayed at tier 1. Each input still returned
+50005000. Changing the tier during a call requires an OSR checkpoint
+where the new code can import the current values of the loop variables.
