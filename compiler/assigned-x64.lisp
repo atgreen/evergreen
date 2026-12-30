@@ -675,8 +675,7 @@ before that constant, which then reloads the literal itself.")
             (list fail repair id recipe (cons (instruction-id constant) copy))))
         stub)))
 
-(defun emit-guard-exit (stub cfg c load store inline-encoder exits return-roots
-                        &optional helper-backoff assumption)
+(defun emit-guard-exit (stub e c load store return-roots &optional helper-backoff assumption)
   (destructuring-bind (fail repair id recipe &optional resume) stub
     ;; Only overflow can have destroyed a live input. Tag misses
     ;; arrive with both originals intact and must skip this repair.
@@ -687,28 +686,15 @@ before that constant, which then reloads the literal itself.")
             (egcl.abi::octets c (if (> out 7) #x49 #x48) #xd1 (+ #xd8 (mod out 8)))
             (x64-add-sub c kind out other))))
     (egcl.abi::mark-label c fail)
-    (let* ((core (cfg-core cfg)) (origins (cfg-origins cfg))
-           (source (and origins (gethash id origins))))
-      (cond (inline-encoder (funcall inline-encoder :exit id c load store))
-            (source
-             ;; Clones share the original exit after restoring their homes.
-             (restore-assigned-homes *x64-t2* c core recipe load store)
-             (egcl.abi::octets c #xe9)
-             (egcl.abi::reference c 0 (gethash source exits)))
-            (t
-             ;; A shared exit label must resume at the guard itself.
-             (let* ((shared (gethash id exits))
-                    (recipe (if (and resume (not shared)) (cdr resume) recipe)))
-               (restore-assigned-homes *x64-t2* c core recipe load store)
-               ;; The T1 walker scans every home. Fill holes only after
-               ;; restoring all sources (including spills and registers).
-               (when return-roots
-                 (x64-clear-recovery-holes c (core-function-homes core) recipe))
-               (when shared (egcl.abi::mark-label c shared))
-               (when helper-backoff (x64-helper-miss c id assumption))
-               (assigned-frame-exit *x64-t2* c (core-function-homes core)
-                                    (core-function-minimum core)
-                                    (if (and resume (not shared)) (car resume) id) :before)))))))
+    (assigned-guard-exit
+     e c recipe id load store
+     (when helper-backoff (lambda (c) (x64-helper-miss c id assumption)))
+     resume
+     ;; The T1 walker scans every home. Fill holes only after restoring
+     ;; all sources (including spills and registers).
+     (when return-roots
+       (lambda (c recipe)
+         (x64-clear-recovery-holes c (core-function-homes (emission-core e)) recipe))))))
 
 (defun emit-return-barrier (c core recipe id phase load store &optional results)
   ;; A successful poll or managed call may have invalidated this body.
@@ -724,49 +710,40 @@ before that constant, which then reloads the literal itself.")
         (assigned-recipe-exit *x64-t2* c core recipe id phase load store))
     (egcl.abi::mark-label c valid)))
 
-(defun x64-entry-checks (c core checks load id inline-encoder helper-backoff)
-  ;; The first :before PC owns this exit. All arguments still occupy
-  ;; their canonical homes and the body has performed no effects.
-  (let ((fail (gensym)) (pass (gensym))
-        ;; Existing guards use (home . minimum) or (home). The sampled
-        ;; array guard carries (home kind minimum original-site).
-        (sampled (and (consp (cdar checks)) (first checks))))
+(defun x64-entry-checks (e c checks load id helper-backoff)
+  ;; Existing guards use (home . minimum) or (home). The sampled array
+  ;; guard carries (home kind minimum original-site).
+  (let ((sampled (and (consp (cdar checks)) (first checks))))
     (when sampled
       (assert (member (second sampled) '(:octets :u16s :vector)))
       ;; Give every sampled layout a distinct miss site so only
       ;; that assumption is suppressed on the next compilation.
       (when (rest checks)
-        (x64-entry-checks c core (rest checks) load id inline-encoder helper-backoff)
+        (x64-entry-checks e c (rest checks) load id helper-backoff)
         (setf checks (list sampled))))
-    (flet ((reject (cc)
-             (egcl.abi::octets c #x0f cc)
-             (egcl.abi::reference c 0 fail)))
-      (loop for (home . bound) in checks
-            for length = (if sampled (third sampled) bound) do
-        (funcall load 0 home)
-        (if length
-            (progn
-              (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ fail)
-              (egcl.abi::octets c #x83 #x78 (ldb (byte 8 0) (- egcl.abi::+heap-tag+))
-                                (case (second sampled)
-                                  (:octets egcl.abi::+octet-vector-layout+)
-                                  (:u16s egcl.abi::+u16-vector-layout+)
-                                  (otherwise egcl.abi::+simple-vector-layout+)))
-              (reject #x85)
-              (when (plusp length)
-                (egcl.abi::octets c #x48 #x81 #x78 (- 8 egcl.abi::+heap-tag+))
-                (egcl.abi::little c (ash length 1) 4)
-                (reject #x82)))
-            (progn (egcl.abi::octets c #xa8 1) (reject #x85)))))
-    (egcl.abi::octets c #xe9)
-    (egcl.abi::reference c 0 pass)
-    (egcl.abi::mark-label c fail)
-    (if inline-encoder
-        (funcall inline-encoder :entry id c load nil)
-        (progn
-          (when helper-backoff (x64-helper-miss c (fourth sampled) (second sampled)))
-          (assigned-frame-exit *x64-t2* c (core-function-homes core) nil id :before)))
-    (egcl.abi::mark-label c pass)))
+    (assigned-entry-checks
+     e c id load checks
+     (lambda (c check fail)
+       (flet ((reject (cc)
+                (egcl.abi::octets c #x0f cc)
+                (egcl.abi::reference c 0 fail)))
+         (let ((length (if sampled (third sampled) (cdr check))))
+           (if length
+               (progn
+                 (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ fail)
+                 (egcl.abi::octets c #x83 #x78 (ldb (byte 8 0) (- egcl.abi::+heap-tag+))
+                                   (case (second sampled)
+                                     (:octets egcl.abi::+octet-vector-layout+)
+                                     (:u16s egcl.abi::+u16-vector-layout+)
+                                     (otherwise egcl.abi::+simple-vector-layout+)))
+                 (reject #x85)
+                 (when (plusp length)
+                   (egcl.abi::octets c #x48 #x81 #x78 (- 8 egcl.abi::+heap-tag+))
+                   (egcl.abi::little c (ash length 1) 4)
+                   (reject #x82)))
+               (progn (egcl.abi::octets c #xa8 1) (reject #x85))))))
+     (when helper-backoff
+       (lambda (c) (x64-helper-miss c (fourth sampled) (second sampled)))))))
 
 (defun x64-reader-entry (c layouts load fail minimum sizes)
   ;; Only RAX and R11 are scratch before the argument shuffle. The
@@ -3593,7 +3570,7 @@ before that constant, which then reloads the literal itself.")
                        (let ((done (gensym)))
                          (egcl.abi::octets c #xe9)
                          (egcl.abi::reference c 0 done)
-                         (emit-guard-exit stub cfg c load store inline-encoder exits return-roots
+                         (emit-guard-exit stub e c load store return-roots
                                           helper-backoff
                                           (x64-array-assumption op))
                          (egcl.abi::mark-label c done))
@@ -3910,7 +3887,7 @@ before that constant, which then reloads the literal itself.")
                         (x64-reader-entry c reader-layouts load entry-exit (core-function-minimum core) reader-sizes))
                     (moves (move-schedule-entry schedule)))
                   (when (and checks (not fixnum-entry) (= id (caar ops)))
-                    (x64-entry-checks c core checks load id inline-encoder helper-backoff)
+                    (x64-entry-checks e c checks load id helper-backoff)
                     (moves (move-schedule-entry schedule)))
                   (let ((exit (gethash id exits))
                         (op (gethash id (machine-function-sites machine))))
@@ -3931,7 +3908,7 @@ before that constant, which then reloads the literal itself.")
                               (site (instruction-id (machine-op-source (first slice)))))
                           (x64-check-loop-slice c homes load store slice fail pass)
                           (emit-guard-exit (list fail nil site frame (cons label frame))
-                                           cfg c load store nil exits return-roots t)
+                                           e c load store return-roots t)
                           (egcl.abi::mark-label c pass)))
                       (when reads
                         (let ((fail (gensym)) (pass (gensym))
@@ -3948,7 +3925,7 @@ before that constant, which then reloads the literal itself.")
                           ;; Charge the sampled read but resume before the
                           ;; loop. No effect from an iteration has run yet.
                           (emit-guard-exit (list fail nil site frame (cons label frame))
-                                           cfg c load store nil exits return-roots t
+                                           e c load store return-roots t
                                            (x64-array-assumption (first reads)))
                           (egcl.abi::mark-label c pass)))))
                   (when (and xor-loop (eql id (first loop-vector)))
@@ -4192,7 +4169,7 @@ before that constant, which then reloads the literal itself.")
                       (egcl.abi::reference c 0 (first stub))))
                   (dolist (stub (nreverse guard-stubs))
                     (let ((op (gethash (third stub) (machine-function-sites machine))))
-                      (emit-guard-exit stub cfg c load store inline-encoder exits return-roots helper-backoff
+                      (emit-guard-exit stub e c load store return-roots helper-backoff
                                        (when op
                                          (case (machine-op-opcode op)
                                            (:guard-field :structure)

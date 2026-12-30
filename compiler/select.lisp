@@ -370,11 +370,27 @@ a first attempt. A failed guess is logged, and the retry guesses nowhere.")
               ((:ppc64le :wasm64) (typep value '(signed-byte 31))))
         (ash value 1)))))
 
+;;; What a port's T2 code can do, for selection, liveness and assignment.
+;;; These run before any assigned bridge is loaded (T2-stack has none),
+;;; so the set is keyed by target here rather than kept in a T2-TARGET.
+;;;   :TWO-ADDRESS      ALU instructions overwrite their left input, so
+;;;                     the result prefers that input's register and SUB
+;;;                     cannot reuse its right input as the result
+;;;   :REAL-COMPARE     :BRANCH-REAL-GE compares proven fixnums inline and
+;;;                     reaches the numeric helper from a cold stub
+;;;   :ENTRY-CHECKS     the entry of a plain loop body can test the tags
+;;;                     of declared and loop-bound arguments once
+(defparameter *target-capabilities*
+  '((:x64 :two-address :real-compare :entry-checks)
+    (:s390x :two-address :real-compare :entry-checks)))
+
+(defun target-capable-p (target capability)
+  (member capability (cdr (assoc target *target-capabilities*))))
+
 (defun two-address-tie (target)
-  ;; x86-64 and s390x ALU instructions overwrite their left input, so the
-  ;; result prefers that input's register. AArch64 encodes a separate
-  ;; destination; tying it there would only cost a move.
-  (when (member target '(:x64 :s390x)) 0))
+  ;; AArch64 encodes a separate destination; tying it there would only
+  ;; cost a move.
+  (when (target-capable-p target :two-address) 0))
 
 ;;; Properties of selected opcodes. Analyses ask MACHINE-OPCODE-P rather
 ;;; than keeping their own lists.
@@ -1090,8 +1106,6 @@ All incoming values of a phi must qualify, including every backedge."
   (let ((op (machine-op-opcode selected))
         (inputs (machine-op-inputs selected))
         (imm (machine-op-immediate selected)))
-    ;; Pruning retains the Core site for recovery but removes its operands.
-    (when (eq op :dead) (return-from encode-stack-operation))
     (when (eq op :copy)
       (funcall load-home 0 (ssa-name-variable (first inputs)))
       (funcall store-home (ssa-name-variable (first (machine-op-outputs selected))) 0)
@@ -1175,4 +1189,9 @@ All incoming values of a phi must qualify, including every backedge."
      (cfg-definition cfg) (cfg-revision cfg)
      (core-function-arity core) (core-function-homes core)
      (core-function-operations core) (core-function-minimum core) (core-function-rest-p core)
-     (machine-function-sites machine) encoder layout)))
+     (machine-function-sites machine)
+     (lambda (selected c load-home store-home)
+       ;; Pruning retains the Core site for recovery but removes its operands.
+       (unless (eq (machine-op-opcode selected) :dead)
+         (funcall encoder selected c load-home store-home)))
+     layout)))
