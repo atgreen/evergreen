@@ -1165,7 +1165,10 @@ impl Arena {
         }
         // SAFETY: the sole owner stopped at this pinned entry counter.
         let heat = unsafe { (*body.counter?.as_ptr()).heat };
-        if heat < 65536 {
+        // T1 stops here every 16,384 calls. Ask at the first stop: a
+        // body that waits for the fourth is still in T1 when a short
+        // program has finished.
+        if heat < 16384 {
             return None;
         }
         let ticket = self.code.body_ticket(id).ok()?;
