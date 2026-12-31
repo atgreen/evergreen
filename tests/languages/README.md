@@ -652,7 +652,7 @@ are required. Nested shorthand functions are rejected.
 
 The vector test retains four versions across GC at sizes 32, 33, 1,024,
 1,025, 32,768 and 32,769. On Linux x86-64 the mean bytes allocated per
-index-zero update were 513, 785, 785, 1,057, 1,057 and 1,329 respectively
+index-zero update were 465, 737, 737, 1,009, 1,009 and 1,281 respectively
 in all three modes. Each result includes loop and snapshot overhead over
 1,000 updates. Each additional tree level costs 272 bytes in this test.
 The diagnostic function `evergreen/allocated-bytes` reads the runtime's
@@ -664,6 +664,12 @@ two-argument `=` and `hash`. Native hashes preserve equality for supported
 collection keys. Exact hash numbers and iteration order can differ from
 the JVM. The native test verifies that "Aa" and "BB" have identical
 hashes and can still be updated independently.
+
+Map traversal yields entries. Use `key` and `val` to read them, and
+`map-entry?` to distinguish them from ordinary two-element vectors.
+`(find {:a nil} :a)` returns `[:a nil]`, while an absent key returns
+`nil`. Entries compare and hash like vectors. Converting an entry with
+`vec` or modifying one with `assoc` produces an ordinary vector.
 
 The [map tests](clojure-maps.py) also cover `get-in`, `assoc-in`, `update`
 and `update-in`. Paths can mix map keys and vector indices. For example,

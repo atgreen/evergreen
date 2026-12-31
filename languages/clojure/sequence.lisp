@@ -26,7 +26,7 @@
         ((or (pvec-p x) (stringp x)) (when (plusp (indexed-size x)) (view x 0)))
         ((pmap-p x)
          (let ((items nil))
-           (each-entry x (lambda (k v) (push (if (pmap-set-p x) k (make-vec k v)) items)))
+           (each-entry x (lambda (k v) (push (if (pmap-set-p x) k (entry-vector k v)) items)))
            (when items (persistent-list (nreverse items)))))
         (t (error "expected a sequence or collection"))))
 
@@ -167,5 +167,8 @@
                          (seq-reduce #'conj-one (make-vec) (apply #'lazy-map fn xs more))))
   (funcall bind "filterv" (lambda (pred xs)
                             (seq-reduce #'conj-one (make-vec) (lazy-filter pred xs))))
-  (funcall bind "vec" (lambda (x) (if (pvec-p x) (with-meta x nil) (seq-reduce #'conj-one (make-vec) x))))
+  (funcall bind "vec" (lambda (x)
+                        (if (and (pvec-p x) (not (map-entry-p x)))
+                            (with-meta x nil)
+                            (seq-reduce #'conj-one (make-vec) x))))
   (funcall bind "reverse" (lambda (xs) (seq-reduce #'conj-one :empty xs))))

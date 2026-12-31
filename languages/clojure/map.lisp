@@ -85,7 +85,8 @@
                     (when old
                       (when reject-duplicate (error "duplicate literal key"))
                       (setf added nil))
-                    (bucket hash (cons (cons key value) (if old (remove old entries) entries)))))
+                    (bucket hash (cons (cons (if old (car old) key) value)
+                                       (if old (remove old entries) entries)))))
                  (t
                   (let ((copy (if (simple-vector-p node) (copy-seq node)
                                   (make-array 32 :initial-element nil)))
@@ -120,6 +121,18 @@
               (integerp key) (<= 0 key) (< key (indexed-size collection)))
          (indexed-read collection key))
         (t default)))
+
+(defun find-entry (collection key)
+  (cond ((null collection) nil)
+        ((and (pmap-p collection) (not (pmap-set-p collection)))
+         (let ((entry (entry-at collection key (value-hash key))))
+           (when entry (entry-vector (car entry) (cdr entry)))))
+        ((pvec-p collection)
+         (when (or (integerp key) (big-int-p key))
+           (let ((index (exact-value key)))
+             (when (<= 0 index (1- (pvec-size collection)))
+               (entry-vector key (vec-nth collection index))))))
+        (t (error "find expects a map, vector or nil"))))
 
 (defun get-in (collection keys &optional default)
   (let ((absent (gensym)))

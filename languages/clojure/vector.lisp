@@ -4,8 +4,8 @@
 
 ;; Each level consumes five bits of the index. An update copies only
 ;; the path down to the changed leaf, including when the root grows.
-(defstruct (pvec (:constructor pvec (size shift root &optional metadata)))
-  size shift root metadata)
+(defstruct (pvec (:constructor pvec (size shift root &optional metadata entry-p)))
+  size shift root metadata entry-p)
 
 (defun slot-index (index shift)
   (logand 31 (ash index (- shift))))
@@ -38,3 +38,17 @@
   (let ((v (pvec 0 0 nil)))
     (dolist (item items v)
       (setf v (vec-assoc v (pvec-size v) item)))))
+
+;; Entries compare and hash like vectors. Updating one produces an
+;; ordinary vector through vec-assoc, without the entry marker.
+(defun entry-vector (key value)
+  (let ((root (make-array 32 :initial-element nil)))
+    (setf (svref root 0) key (svref root 1) value)
+    (pvec 2 0 root nil t)))
+
+(defun map-entry-p (x)
+  (and (pvec-p x) (pvec-entry-p x)))
+
+(defun entry-item (x index)
+  (unless (map-entry-p x) (error "expected a map entry"))
+  (vec-nth x index))

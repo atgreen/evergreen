@@ -77,3 +77,24 @@ b
 :once
 {:a [2]}
 """, "nested lookup, path creation, persistent updates and callable values")
+
+compare("""
+(def item (first {:a nil}))
+(prn [(map-entry? item) (vector? item) (key item) (val item) (map-entry? [:a nil])])
+(prn [(find {:a nil} :a) (find {} :a) (find nil :a) (find [:a :b] 1) (find [:a] 7)])
+(prn [(find [:a] 0N) (find [:a] 0.0) (find {1 :hi} 1N) (find {1N :hi} 1)])
+(prn [(map-entry? (assoc item 0 :b)) (map-entry? (conj item 7)) (= [:a nil] item)
+      (get {item :ok} [:a nil]) (item 0)])
+(prn [(try (key [1 2]) (catch Exception e :invalid))
+      (try (val nil) (catch Exception e :invalid))
+      (try (find #{:a} :a) (catch Exception e :invalid))
+      (try (find "ab" 0) (catch Exception e :invalid))])
+(prn [(map-entry? (vec item)) (try (with-meta item {}) (catch Exception e :throws))
+      (map-entry? (find [1] 0)) (find (assoc {1 :a} 1N :b) 1N)])
+""", """[true true :a nil false]
+[[:a nil] nil nil [1 :b] nil]
+[[0N :a] nil [1 :hi] [1N :hi]]
+[false false true :ok :a]
+[:invalid :invalid :invalid :invalid]
+[false :throws true [1 :b]]
+""", "map entry identity, vector operations, find and invalid key and val inputs")

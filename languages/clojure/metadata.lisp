@@ -63,6 +63,7 @@
     (error "expected a metadata map or nil"))
   (cond ((name-p x) (tagged-name x m))
         ((functionp x) (tagged-function x m))
+        ((map-entry-p x) (error "map entries do not support metadata"))
         ((pvec-p x)
          (if (eq m (pvec-metadata x)) x (pvec (pvec-size x) (pvec-shift x) (pvec-root x) m)))
         ((pmap-p x) (pmap (pmap-size x) (pmap-root x) (pmap-set-p x) m (pmap-record x)))

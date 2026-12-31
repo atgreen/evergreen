@@ -49,6 +49,7 @@ REQUIRED = {
     "clojure.core-test.even-qmark",
     "clojure.core-test.ex-data",
     "clojure.core-test.false-qmark",
+    "clojure.core-test.find",
     "clojure.core-test.float-qmark",
     "clojure.core-test.fn",
     "clojure.core-test.for",
