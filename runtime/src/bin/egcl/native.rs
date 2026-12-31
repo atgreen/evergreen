@@ -137,6 +137,10 @@ Use trusted sources and images only.";
 // None means normal completion. An explicit zero must also stop a REPL.
 type Completion = Result<Option<u8>, String>;
 
+// Under the 1 GiB bound the stack guard accepts for a thread's stack.
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+const LANGUAGE_STACK: usize = 512 << 20;
+
 fn exit_status(window: &Window, boundary: Option<usize>, values: &[usize]) -> Option<u8> {
     if let [tag, code] = values
         && window.symbol(boundary?) == Some(*tag)
@@ -1716,6 +1720,21 @@ pub(super) fn run() -> Completion {
         // the same two-step compiler startup as the bundled REPL.
         if kind == ImageKind::Language {
             egcl_runtime::heap::prefer_small_nursery();
+            // A language may keep its continuations on the native stack,
+            // where a deep recursion needs room. Run it on a thread with
+            // a large stack. The kernel commits only the pages it touches.
+            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+            if std::env::var_os("EGCL_MAIN_STACK").is_none_or(|v| v != "process") {
+                let run = move || application::start(runtime, offset, true);
+                return match std::thread::Builder::new()
+                    .name("egcl-main".into())
+                    .stack_size(LANGUAGE_STACK)
+                    .spawn(run)
+                {
+                    Ok(thread) => thread.join().unwrap_or_else(|_| Err("the program thread panicked".into())),
+                    Err(e) => Err(format!("cannot start the program thread: {e}")),
+                };
+            }
         }
         return application::start(runtime, offset, kind == ImageKind::Language);
     }
