@@ -276,8 +276,10 @@ The files in `languages/python/lib` are Python and are saved in the
   makes to it is not seen in `egpy`, and the other way round. A list
   handed to C and returned is an equal list, not the same one.
 - **Subclassing a C type in Python** is not supported. NumPy's own
-  subclasses of `ndarray` that are written in Python (`matrix`,
-  `recarray`, `memmap`, masked arrays) are therefore untested.
+  subclasses of `ndarray` that are written in Python are defined when
+  NumPy is imported but cannot be used: `numpy.matrix(...)` and
+  `array.view(Subclass)` raise `TypeError`. `recarray`, `memmap` and
+  masked arrays are the same kind of class and were not tried.
 - **`datetime` objects and NumPy.** `datetime.date` and its relatives
   are `egpy` objects without CPython's C layout. The C API's
   constructors return them, but `PyDate_Check` and its relatives are
