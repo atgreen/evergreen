@@ -5,6 +5,24 @@ Evergreen. It targets R7RS-small. Pick a starting point below. Use trusted
 programs, libraries and saved applications. Native and Node programs have
 access to the files and environment of the account running them.
 
+## How Scheme runs
+
+The [Scheme compiler](../../languages/scheme/compiler.lisp) expands
+forms and translates them to Evergreen's shared compiler operations.
+The [code generator](../../languages/core.lisp) emits native code on
+Linux x86-64 and WebAssembly on wasm64. The REPL compiles each new
+form. [`eval`](../../languages/scheme/environments.lisp) also compiles
+the expression in its requested environment. A saved application
+stores compiled entry points and runs them at launch.
+
+T1 is a quick compiler. T2 spends more time optimizing. In automatic
+mode the runtime can switch a running loop to T2. Both tiers may call
+a dispatcher to start another compiled procedure or resume a saved
+continuation. That supports proper tail calls and `call/cc`. The
+dispatcher handles calls and returned values without reading Scheme
+syntax. The benchmark named `scheme` is itself an interpreter written
+in Scheme, which Evergreen compiles like any other program.
+
 ## Run Scheme on Linux x86-64
 
 Install the Scheme package or use a checkout with the Evergreen build

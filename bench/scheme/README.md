@@ -338,6 +338,48 @@ Chez and Racket remained faster. On divrec Evergreen still lost to
 all four. It saves pending work for the recursive calls. These focused
 trials do not change the 20-program aggregate.
 
+## When does automatic T2 start helping?
+
+[Diagnostic traces](tiers.jsonl) at c091834bb use one fresh process
+per program and tier. Each process runs the original calibrated driver
+four times, verifying every pass. This isolates repeated execution in
+one process. Keep these observations separate from independent samples
+and scores. From the root of a built checkout run
+
+```sh
+python3 -B bench/scheme/trace.py --tiers auto t1 t2 --out tiers.jsonl
+```
+
+Each sample records the number of input batches, timer ticks, timer
+frequency, allocated bytes, collection count and pause microseconds.
+Divide ticks by frequency and by units for seconds per input batch.
+The memory interval includes the driver's validation and snapshot
+overhead. Events include calibration. Event clocks restart per pass.
+Loop locations refer to the generated script or its macro source.
+`loops` covers only the procedures recorded by the loop compiler.
+Other procedures can also promote. See [runtime events](../../docs/user/runtime-tools.md).
+The linked code compiler reports selected compile costs on stderr.
+Worker restoration overlaps execution. Its wall time is separate
+from time spent waiting synchronously.
+
+| Automatic ms per input | Pass 1 | Pass 2 | Pass 3 | Pass 4 |
+| --- | ---: | ---: | ---: | ---: |
+| sum | 0.455 | 0.263 | 0.121 | 0.121 |
+| sumfp | 0.079 | 0.078 | 0.078 | 0.078 |
+| diviter | 0.556 | 0.413 | 0.150 | 0.149 |
+| divrec | 3.206 | 2.813 | 1.823 | 1.754 |
+| parsing | 250.613 | 228.515 | 210.365 | 162.824 |
+
+On the same Intel laptop, 19 automatic processes reported a worker
+restore, with a median of 283 ms. No automatic process reported a
+promotion during the first pass. There were 87 promotions and seven
+switches inside running loops over the next three passes. No recorded
+events were dropped. Both sum and diviter switched during pass two.
+The parsing loop stayed in T1 while other code promoted. Parsing
+still allocated about 106 MB per input. These observations explain
+why a fast forced T2 time can be hard to reproduce on a short run.
+They do not establish how much time any single promotion saved.
+
 ## Measuring native applications
 
 The [deployment harness](deploy.py) uses Linux x86-64 automatic mode.
@@ -378,7 +420,7 @@ builds and six launches.
 
 [Clean install results](deployment.jsonl) at 5b12d1f97 on the same
 Intel laptop. Medians from ten processes per cell. Each time in
-milliseconds is followed by peak RSS in KiB. The egscm interpreter
+milliseconds is followed by peak RSS in KiB. The egscm executable
 itself was 62,024,480 bytes. Tests and other benchmarks were running.
 
 | Program | Script ms / KiB | Build ms / KiB | Saved ms / KiB | Saved bytes |
