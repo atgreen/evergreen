@@ -568,8 +568,9 @@
     (emit :jump target)
     (emit :label skip)))
 
-(defun compare-branch (op fn x y negate otherwise)
+(defun compare-branch (op library x y negate otherwise)
   ;; Jump to OTHERWISE when the comparison is false, or true if NEGATE.
+  ;; LIBRARY emits the library call for operands that are not both fixnums.
   (let ((slow (gensym)) (join (gensym)))
     (fixnum-guard x slow)
     (fixnum-guard y slow)
@@ -592,10 +593,10 @@
     ;; Two finite doubles compare inline. Anything else asks the library.
     (let ((value (if (or (fixnum-home-p x) (fixnum-home-p y))
                      ;; A fixnum literal is never a double.
-                     (result :invoke (literal fn) x y)
+                     (funcall library)
                      (guarded-double-operation x y t
                        (lambda () (loop-predicate op (result :real-compare x y) (literal 0)))
-                       (lambda () (result :invoke (literal fn) x y))))))
+                       library))))
       (if negate
           (jump-unless-false value otherwise)
           (emit :branch-eq value (literal +false+) otherwise)))
@@ -620,7 +621,20 @@
              (test-form (first args) (not negate) k))
             ((and standard (= 2 (length args)) (standard-binary head op)
                   (member op '("=" "<" ">" "<=" ">=") :test #'equal))
-             (binary (lambda (x y otherwise) (compare-branch op standard x y negate otherwise))))
+             (binary (lambda (x y otherwise)
+                       (compare-branch op (lambda () (result :invoke (literal standard) x y))
+                                       x y negate otherwise))))
+            ((and standard (= 1 (length args))
+                  (member op '("zero?" "positive?" "negative?") :test #'equal))
+             ;; Compare with a literal zero. Other numbers ask the library.
+             (unary (lambda (x otherwise)
+                      (let ((zero (literal 0)))
+                        (push (cons *body* zero) *fixnum-homes*)
+                        (compare-branch (cond ((equal op "zero?") "=")
+                                              ((equal op "positive?") ">")
+                                              (t "<"))
+                                        (lambda () (result :invoke (literal standard) x))
+                                        x zero negate otherwise)))))
             ((and standard (equal op "eq?") (= 2 (length args)))
              (binary (lambda (x y otherwise)
                        (if negate
@@ -1037,6 +1051,20 @@
                     (direct-binary args next (lambda (x y) (result :cons x y)))
                     (expression (first args)
                       (lambda (x) (deliver (pair-result items path x) next)))))
+               ((and *direct* op (loop-vector-op items))
+                ;; The checked vector operations report a bad vector or
+                ;; index themselves.
+                (let ((vector-op (loop-vector-op items)))
+                  (labels ((collect (rest homes)
+                             (if rest
+                                 (expression (car rest)
+                                   (lambda (home) (collect (cdr rest) (cons home homes))))
+                                 (let ((value (apply #'result vector-op (reverse homes))))
+                                   (deliver (if (eq vector-op :svstore)
+                                                (literal +unspecified+)
+                                                value)
+                                            next)))))
+                    (collect args nil))))
                ((direct-local-p head args) (application items next :direct t))
                ((self-call-p head args next) (self-jump args))
                ((and (consp head) (not *direct*) (closed-loop head args next)))
