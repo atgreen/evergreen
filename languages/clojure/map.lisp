@@ -150,6 +150,13 @@
         ((and (pmap-p collection) (not (pmap-set-p collection))) (map-put collection key value))
         (t (error "assoc expects a map or vector"))))
 
+(defun assoc-items (collection key value &rest pairs)
+  (setf collection (put collection key value))
+  (loop for rest on pairs by #'cddr do
+    (unless (cdr rest) (error "assoc expects an even number of key/value arguments"))
+    (setf collection (put collection (car rest) (second rest))))
+  collection)
+
 (defun update-key (collection key fn &rest args)
   (put collection key (apply (call-target fn) (lookup collection key) args)))
 
@@ -179,8 +186,17 @@
         ((pvec-p collection) (vec-assoc collection (pvec-size collection) x))
         ((and (pmap-p collection) (pmap-set-p collection))
          (if (entry-at collection x (value-hash x)) collection (map-put collection x x)))
-        ((and (pmap-p collection) (pvec-p x) (= 2 (pvec-size x)))
+        ((and (pmap-p collection) (pvec-p x))
+         (unless (= 2 (pvec-size x)) (error "map conj expects a pair"))
          (map-put collection (vec-nth x 0) (vec-nth x 1)))
+        ((pmap-p collection)
+         ;; A single vector may be a pair. A sequence must contain actual
+         ;; map entries, including the entries produced by traversing a map.
+         (loop for s = (as-seq x) then (seq-next s) while s
+               for item = (seq-head s) do
+                 (unless (map-entry-p item) (error "expected a map entry"))
+                 (setf collection (map-put collection (vec-nth item 0) (vec-nth item 1))))
+         collection)
         (t (error "invalid conj operands"))))
 
 (defun without-key (map key &optional set-p)

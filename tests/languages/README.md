@@ -690,7 +690,10 @@ the keys `"ab"` and `"zz"` occupy one position. A second insertion updates
 the original key's value. [Ordered collection tests](clojure-ordered.py)
 check these rules and retain old versions through 520 generated updates.
 
-Map traversal yields entries. Use `key` and `val` to read them, and
+`assoc` accepts multiple key and value pairs, applying them from left
+to right. `conj` on a map accepts a two-element vector, another map,
+or a sequence of map entries. Map traversal yields entries.
+Use `key` and `val` to read them, and
 `map-entry?` to distinguish them from ordinary two-element vectors.
 `(find {:a nil} :a)` returns `[:a nil]`, while an absent key returns
 `nil`. Entries compare and hash like vectors. Converting an entry with

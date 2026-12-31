@@ -98,3 +98,14 @@ compare("""
 [:invalid :invalid :invalid :invalid]
 [false :throws true [1 :b]]
 """, "map entry identity, vector operations, find and invalid key and val inputs")
+
+compare("""
+(prn [(assoc nil :x 1 :x 2) (assoc [] 0 :a 1 :b 0 :c)
+      (assoc (sorted-map) 3 1 2 2 1 3)])
+(prn [(conj {:x 1} {:x 2} nil) (conj {} (seq {:a 1})) (conj {} [:x 3])
+      (try (conj {} '([:x 1])) (catch Exception e :bad))
+      (try (conj {} []) (catch Exception e :bad))
+      (try (assoc {} :x 1 :y) (catch Exception e :bad))])
+""", """[{:x 2} [:c :b] {1 3, 2 2, 3 1}]
+[{:x 2} {:a 1} {:x 3} :bad :bad :bad]
+""", "variadic assoc and map conj with entries and invalid pairs")

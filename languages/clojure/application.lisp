@@ -155,7 +155,7 @@
       (bind "contains?" (lambda (v key)
                           (let ((absent (gensym)))
                             (if (eq (lookup v key absent) absent) :false :true))))
-      (bind "assoc" #'put)
+      (bind "assoc" #'assoc-items)
       (bind "assoc-in" #'assoc-in)
       (bind "update" #'update-key)
       (bind "update-in" #'update-in)
