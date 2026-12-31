@@ -5,7 +5,7 @@
   (:export #:install #:*tier* #:parse-tier
            #:*body* #:*core-name* #:builder-locals #:home #:emit #:result #:literal
            #:lexical-home #:lexical-names #:compile-body #:closure #:binary-add
-           #:guarded-fixnum-operation))
+           #:guarded-fixnum-operation #:guarded-double-operation))
 (in-package :evergreen.core)
 
 (defvar *tier* :auto)
@@ -142,16 +142,31 @@
       (emit :label done)
       dst)))
 
-(defun guarded-fixnum-operation (x y fast slow)
-  ;; Both paths consume the same evaluated operands. Arithmetic must
-  ;; still handle overflow even when both inputs fit in a tagged word.
+(defun guarded-pair (x y check fast slow)
+  ;; Both paths consume the same evaluated operands.
   (let ((other (gensym)) (done (gensym)) (dst (home)) (truth (literal t)))
-    (dolist (value (list x y))
-      (emit :branch-nil (result :fixnum-test value truth most-negative-fixnum
-                                most-positive-fixnum) other))
+    (funcall check x truth other)
+    (funcall check y truth other)
     (emit :copy dst (funcall fast))
     (emit :jump done)
     (emit :label other)
     (emit :copy dst (funcall slow))
     (emit :label done)
     dst))
+
+(defun guarded-fixnum-operation (x y fast slow)
+  ;; Arithmetic must still handle overflow when both inputs fit in a word.
+  (flet ((check (value truth other)
+           (emit :branch-nil (result :fixnum-test value truth most-negative-fixnum
+                                     most-positive-fixnum) other)))
+    (guarded-pair x y #'check fast slow)))
+
+(defun guarded-double-operation (x y finite fast slow)
+  ;; Some frontends handle unordered comparisons in their own numeric
+  ;; library. Reject the all-ones exponent before comparing in that case.
+  (let ((mask (and finite (literal #x7ff00000))))
+    (flet ((check (value truth other)
+             (emit :branch-nil (result :tag-test value truth :double-float) other)
+             (when finite
+               (emit :branch-eq (result :logand (result :double-high value) mask) mask other))))
+      (guarded-pair x y #'check fast slow))))
