@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "ec4cce18cd9583549d22a73c1543afab41b4a6547a83694fd15c80b49a587c68"
+PROBE_DIGEST = "e9325b9169ee2aa1a761b2600c6cb74d3ea6b2eb7a458b141842109f3956df8c"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -251,6 +251,12 @@ PROBES = [
     ("clojure.core/prefers", "1", "(do (defmulti choose identity) (prefer-method choose :a :b) (prefers choose))"),
     ("clojure.core/remove-method", "2", "(do (defmulti show identity) (defmethod show nil [_] 1) (remove-method show nil) (get-method show nil))"),
     ("clojure.core/remove-all-methods", "1", "(do (defmulti all identity) (defmethod all :k [_] 1) (remove-all-methods all) (methods all))"),
+    ("clojure.core/interleave", "0", "(interleave)"),
+    ("clojure.core/interleave", "1", "(interleave [1 2])"),
+    ("clojure.core/interleave", "2", "(interleave (range) [:a :b])"),
+    ("clojure.core/interleave", "2+", "(interleave [:a] [nil 2] [false])"),
+    ("clojure.core/interpose", "1", "(into [] (comp (interpose :sep) (take 2)) [1 2 3])"),
+    ("clojure.core/interpose", "2", "(interpose nil [1 2 3])"),
 ]
 
 

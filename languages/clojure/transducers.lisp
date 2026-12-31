@@ -131,6 +131,17 @@
           (let ((keep (not (member (funcall (call-target pred) x) '(nil :false)))))
             (if (eq keep keep-p) (funcall next acc x) acc)))))))
 
+(defun interpose-xf (separator)
+  (lambda (rf)
+    (let ((next (call-target rf)) (started nil))
+      (reducing-function next
+        (lambda (acc x)
+          (if started
+              (setf acc (funcall next acc separator))
+              (setf started t))
+          ;; The separator itself may have satisfied a downstream take.
+          (if (reduced-p acc) acc (funcall next acc x)))))))
+
 (defun take-while-xf (pred)
   (lambda (rf)
     (let ((next (call-target rf)))

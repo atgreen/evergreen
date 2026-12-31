@@ -162,6 +162,8 @@ REQUIRED = {
     "clojure.core-test.inc",
     "clojure.core-test.int-qmark",
     "clojure.core-test.integer-qmark",
+    "clojure.core-test.interleave",
+    "clojure.core-test.interpose",
     "clojure.core-test.into",
     "clojure.core-test.into-array",
     "clojure.core-test.isa-qmark",

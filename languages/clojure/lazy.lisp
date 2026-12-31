@@ -103,6 +103,25 @@
              (seq-pair (apply (call-target fn) (mapcar #'seq-head inputs))
                        (apply #'lazy-map fn (mapcar #'seq-tail inputs)))))))))
 
+(defun interleave-round (inputs)
+  (deferred
+   (lambda ()
+     (let ((sources (mapcar #'as-seq inputs)))
+       (when (every #'identity sources)
+         (let ((result (interleave-round (mapcar #'seq-tail sources))))
+           (dolist (s (reverse sources) result)
+             (setf result (seq-pair (seq-head s) result)))))))))
+
+(defun interleave (&rest inputs)
+  (cond ((null inputs) :empty)
+        ((null (rest inputs)) (deferred (lambda () (as-seq (first inputs)))))
+        (t (interleave-round inputs))))
+
+(defun interpose (separator &optional (xs nil supplied))
+  (if supplied
+      (lazy-drop 1 (interleave (lazy-repeat separator) xs))
+      (interpose-xf separator)))
+
 (defun drop-last (n &optional (xs nil supplied))
   (unless supplied (setf xs n n 1))
   ;; Emit an item only when a second cursor can see n items ahead.
@@ -278,6 +297,8 @@
   (funcall bind "drop-last" #'drop-last)
   (funcall bind "drop-while" #'drop-while)
   (funcall bind "distinct" #'distinct-values)
+  (funcall bind "interleave" #'interleave)
+  (funcall bind "interpose" #'interpose)
   (funcall bind "map" (lambda (fn &rest inputs)
                         (if inputs (apply #'lazy-map fn inputs) (map-xf fn))))
   (funcall bind "map-indexed" (mapping-function :map t))

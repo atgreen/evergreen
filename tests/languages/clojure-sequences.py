@@ -3,6 +3,19 @@
 from clojure_reference import compare
 
 compare("""
+(prn (list? (interleave)) (interleave nil) (take 5 (interleave (range) (repeat :x))))
+(let [calls (atom 0) xs (repeatedly #(swap! calls inc))
+      ys (interpose false xs)]
+  (prn @calls (first ys) @calls (second ys) @calls (nth ys 2) @calls))
+(let [xf (interpose nil)]
+  (prn (into [] xf [1 2 3]) (into [] xf [4 5])
+       (into [] (comp xf (take 2)) [1 2 3])))
+""", """true () (0 :x 1 :x 2)
+0 1 1 false 2 2 2
+[1 nil 2 nil 3] [4 nil 5] [1 nil]
+""", "lazy interleaving, separator lookahead and early termination")
+
+compare("""
 (def seen (atom []))
 (defn pairs [i] (lazy-seq (swap! seen conj i) (cons (quot i 2) (pairs (inc i)))))
 (let [xs (distinct (pairs 0))]

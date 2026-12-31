@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 231 example programs, and compares each example's output
+inventory and 237 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1021,6 +1021,11 @@ and `keep-indexed` give the function the zero-based input position and
 the item. Skipping a result leaves later positions unchanged, so
 `(keep-indexed #(when %2 %1) [nil :a false :b])` returns `(1 3)`.
 Omit the collection to get a transducer. Each reduction starts at zero.
+
+`interleave` takes one item from each input per round until any input
+runs out. For example, `(interleave (range) [:a :b])` yields `(0 :a 1 :b)`.
+`(interpose :sep [1 2 3])` yields `(1 :sep 2 :sep 3)`. Omit the input
+to get a transducer. A downstream `take` can stop on a separator.
 
 Use `repeat` to reuse one value and `repeatedly` to call a function as
 each element is requested. Both support a count or an unbounded sequence.
