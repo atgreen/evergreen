@@ -40,6 +40,7 @@
         ((volatile-ref-p x) (write-string "#<volatile>"))
         ((completion-p x) (write-string (if (completion-future-p x) "#<future>" "#<promise>")))
         ((native-array-p x) (write-string "#<array>"))
+        ((namespace-ref-p x) (write-string (symbol-name (namespace-ref-name x))))
         ((typed-instance-p x) (format t "#<~A>" (native-class-name (typed-instance-class x))))
         ((reified-p x)
          (if (implementation *object-protocol* (reified-class x))
@@ -144,6 +145,9 @@
       ;; Compile data as a fresh top-level form in the active namespace.
       ;; The caller's lexical slots are not part of the evaluated form.
       (bind "eval" (lambda (data) (top-level (source-form data "<eval>:1:1"))))
+      (bind "find-ns" #'find-namespace)
+      (bind "the-ns" #'require-namespace)
+      (bind "ns-name" (lambda (x) (namespace-ref-name (require-namespace x))))
       (bind "macroexpand" (lambda (x) (expand-data x)))
       (bind "macroexpand-1" (lambda (x) (expand-data x t)))
       (bind "hash-map" (lambda (&rest items) (build-map items nil)))
@@ -244,7 +248,7 @@
   (egcl-ext:exit :code 2))
 
 (defun install-library (name procedures)
-  (setf (gethash name *namespaces*) (make-imports))
+  (setf (gethash name *namespaces*) (make-imports name))
   (funcall procedures
            (lambda (symbol fn)
              (let ((key (concatenate 'string name "/" symbol)))
@@ -263,7 +267,7 @@
         (args (cdr (egcl-ext:raw-command-line-arguments)))
         (file nil) (noinform nil))
     (dolist (name '("user" "clojure.core"))
-      (setf (gethash name *namespaces*) (make-imports)))
+      (setf (gethash name *namespaces*) (make-imports name)))
     (install-core-macros)
     (install-library "clojure.string" #'string-procedures)
     (install-library "clojure.set" #'set-procedures)

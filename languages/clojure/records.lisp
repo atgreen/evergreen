@@ -118,10 +118,10 @@
           (with-meta record (nth n values)))
         (record-from-values class values))))
 
-(defun publish-name (name value)
+(defun publish-name (name value &optional doc)
   (let* ((key (qualify name))
          (cell (or (gethash key *vars*) (setf (gethash key *vars*) (list nil key)))))
-    (setf (car cell) value (cddr cell) nil)
+    (setf (car cell) value (cddr cell) (when doc (list (map-literal (keyword-name "doc") doc))))
     (remhash key *macros*)))
 
 (defun construct-type (class values)

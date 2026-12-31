@@ -168,6 +168,22 @@ compare(r"""
 """, r"""[["ab" nil] ["cd" nil] ["ab" 5] true true "ab" [\a \b]]
 """, "reify instances share a class and retain their own captures through metadata changes")
 
+compare("""
+(ns precedence)
+(defprotocol Reader "Read one value."
+  :extend-via-metadata true
+  (fetch [x] "Read x."))
+(defrecord Direct [] Reader (fetch [_] :direct))
+(defrecord Extra [])
+(extend-type Extra Reader (fetch [_] :external))
+(defn tag [x] (with-meta x {`fetch (fn [_] :local)}))
+(prn [(fetch (tag (->Direct))) (fetch (->Extra)) (fetch (tag (->Extra)))
+      (fetch (tag [])) (satisfies? Reader (tag []))
+      (:doc (meta #'Reader)) (:doc (meta #'fetch)) (ns-name (:ns (meta #'fetch)))
+      (= (find-ns 'precedence) (:ns (meta #'Reader)))])
+""", '[:direct :external :local :local false "Read one value." "Read x." precedence true]\n',
+        "protocol dispatch precedence, docstrings and namespace identity")
+
 bad = """(defprotocol Sized (size [x]))
 (defrecord Bag [x] Sized (size [this] x))
 (def b (->Bag 42))

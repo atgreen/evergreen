@@ -982,6 +982,13 @@ For example, given `(defprotocol Label (label [x]))`, the expression
 Native `reify` also recognizes `Object`'s `toString` and
 `clojure.lang.Seqable`'s `seq` method.
 
+With `:extend-via-metadata true`, a protocol method first uses a direct
+implementation on the type. Otherwise it looks for the fully qualified
+method symbol in the value's metadata before trying external extensions.
+Use `(:doc (meta #'label))` to read a method's documentation and
+`(ns-name (:ns (meta #'label)))` to find its defining namespace.
+`find-ns` returns nil for a missing namespace and `the-ns` throws.
+
 ### Clojure metadata
 
 `(with-meta [1 2] {:label :a})` attaches a map to a new vector sharing

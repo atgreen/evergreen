@@ -4,10 +4,22 @@
 
 ;; Aliases and referred names are local to one namespace. Keep fully
 ;; qualified Var names as destinations so redefinitions remain visible.
-(defstruct imports aliases refers)
+(defstruct (namespace-ref (:constructor namespace-ref (name))) name)
+(defstruct (imports (:constructor imports (identity))) identity aliases refers)
 (defvar *namespaces*)
 (defvar *source-root* "")
 (defvar *loading* nil)
+
+(defun make-imports (name)
+  (imports (namespace-ref (clojure-name name))))
+
+(defun find-namespace (symbol)
+  (unless (name-p symbol) (error "expected a namespace symbol"))
+  (let ((links (gethash (symbol-name symbol) *namespaces*)))
+    (and links (imports-identity links))))
+
+(defun require-namespace (x)
+  (if (namespace-ref-p x) x (or (find-namespace x) (error "unknown namespace"))))
 
 (defun resolve-name (name)
   (let* ((links (gethash *namespace* *namespaces*))
@@ -159,7 +171,7 @@
   (unless args (fail node "expected a namespace name"))
   (let* ((name (symbol-name (identifier (pop args))))
          (previous (gethash name *namespaces*))
-         (links (if previous (copy-imports previous) (make-imports))))
+         (links (if previous (copy-imports previous) (make-imports name))))
     (when (and args (stringp (form-value (car args)))) (pop args))
     (let ((*namespace* name))
       (dolist (clause args)

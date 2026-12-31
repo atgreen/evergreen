@@ -81,12 +81,17 @@ compare("""
 (def ^{:name 'wrong :label :kept} value 42)
 (prn (map (fn [v] (:name (meta v))) [#'inc #'/ #'s/trim #'when #'value]))
 (prn (:label (meta #'value)))
+(prn [(ns-name (:ns (meta #'s/trim))) (ns-name (:ns (meta #'/)))
+      (identical? (the-ns 'clojure.string) (:ns (meta #'s/trim)))
+      (ns-name 'clojure.core) (find-ns 'missing.namespace)
+      (try (the-ns 'missing.namespace) (catch Throwable e :missing))])
 (prn [(keyword nil) (keyword nil "abc") (keyword "abc" "name")])
 (prn [(try (keyword "abc" nil) (catch Exception e :invalid))
       (try (keyword nil nil) (catch Exception e :invalid))
       (try (keyword 1 "abc") (catch Exception e :invalid))])
 """, """(inc / trim when value)
 :kept
+[clojure.string clojure.core true clojure.core nil :missing]
 [nil :abc :abc/name]
 [:invalid :invalid :invalid]
 """, "Var names, namespace aliases and invalid keyword names")

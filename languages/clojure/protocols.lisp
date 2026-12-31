@@ -19,12 +19,16 @@
         (loop for key = class then (native-class-parent key)
               while key thereis (or (direct-implementation protocol key) (assoc key entries))))))
 
-(defun method-function (protocol name)
+(defun method-function (protocol name &optional metadata-key)
   (lambda (&rest args)
     (let* ((signature (cons name (length args)))
            (class (value-class (first args)))
            (methods (cdr (implementation protocol class)))
-           (fn (cdr (assoc signature methods :test #'equal))))
+           (override (and metadata-key (not (direct-implementation protocol class))
+                          (lookup (metadata (first args)) metadata-key)))
+           (fn (if (and override (not (eq override :false)))
+                   (call-target override)
+                   (cdr (assoc signature methods :test #'equal)))))
       (unless (member signature (protocol-signatures protocol) :test #'equal)
         (error "wrong argument count for ~A" name))
       (unless fn
@@ -50,23 +54,30 @@
 (defun install-protocol (node args)
   (unless args (fail node "missing protocol name"))
   (let* ((symbol (identifier (pop args))) (name (symbol-name symbol))
-         (protocol (make-protocol :name name)) (methods nil))
-    (when (and args (stringp (form-value (car args)))) (pop args))
+         (protocol (make-protocol :name name)) (methods nil) (via-metadata nil)
+         (doc (when (and args (stringp (form-value (car args)))) (form-value (pop args)))))
+    (when (and args (eq (form-value (first args)) (keyword-name "extend-via-metadata")))
+      (unless (cdr args) (fail node "missing :extend-via-metadata value"))
+      (setf via-metadata (eq :true (form-value (second args)))
+            args (cddr args)))
     (dolist (declaration args)
       (let* ((parts (method-parts declaration))
              (method (symbol-name (identifier (car parts))))
-             (headers (cdr parts)))
-        (when (stringp (form-value (car (last headers)))) (setf headers (butlast headers)))
+             (headers (cdr parts))
+             (last (form-value (car (last headers)))))
+        (when (stringp last) (setf headers (butlast headers)))
         (unless headers (fail declaration "missing method parameters"))
-        (when (member method methods :test #'equal) (fail declaration "duplicate protocol method"))
-        (push method methods)
+        (when (assoc method methods :test #'equal) (fail declaration "duplicate protocol method"))
+        (push (cons method (when (stringp last) last)) methods)
         (dolist (header headers)
           (let ((sig (method-signature method header)))
             (when (member sig (protocol-signatures protocol) :test #'equal)
               (fail header "duplicate method arity"))
             (push sig (protocol-signatures protocol))))))
-    (publish-name name protocol)
-    (dolist (method methods) (publish-name method (method-function protocol method)))
+    (publish-name name protocol doc)
+    (loop for (method . description) in methods
+          for key = (when via-metadata (clojure-name (qualify method)))
+          do (publish-name method (method-function protocol method key) description))
     symbol))
 
 (defun compile-method-body (params body class runtime)
@@ -164,12 +175,13 @@
     (loop for (protocol class methods) in (nreverse pending) do
       ;; An extension inside a function takes effect only when executed.
       ;; Each call supplies fresh closures with that invocation's locals.
-      (if runtime
-          (setf answer
-                (apply #'result :invoke
-                       (literal (method-installer protocol class (mapcar #'car methods)))
-                       (mapcar #'cdr methods)))
-          (publish-methods protocol class methods)))
+      (cond (owner (push (cons protocol methods) (native-class-direct owner)))
+            (runtime
+             (setf answer
+                   (apply #'result :invoke
+                          (literal (method-installer protocol class (mapcar #'car methods)))
+                          (mapcar #'cdr methods))))
+            (t (publish-methods protocol class methods))))
     answer))
 
 (defun protocol-procedures (bind)
