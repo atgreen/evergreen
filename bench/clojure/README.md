@@ -52,6 +52,48 @@ and EDN). No example passed only on ClojureNative or failed on both.
 These programs guided the changes. Use independent suites to measure
 how well the behavior generalizes.
 
+## Independent cross-dialect suite
+
+The [per-namespace results](results/b2078a285-suite.tsv) compare egclj
+`b2078a285` with the same jank package as the measurements below. The
+[upstream suite](https://github.com/jank-lang/clojure-test-suite/tree/190712e94e1b5c8d26dc11229817a0e759b97831)
+has 369 test namespaces and two support files at this pin. JVM Clojure
+1.12.5 ran all 373 tests and 10,466 assertions. To repeat the comparison
+on the current checkout, run the following after `make egclj`.
+
+```sh
+python3 tests/languages/clojure-suite.py --all --cljn jank
+```
+
+The command writes diagnostics to `build/clojure/suite.jsonl` and exits
+nonzero for any incomplete result. The table combines two runs with
+identical namespace lists and JVM counts. ClojureNative ran with its own
+test library. Evergreen ran separately after fixing its
+[test adapter](../../tests/languages/README.md#native-clojure).
+The adapter forces guarded tests to run, so missing names produce errors.
+It supports only a subset of the upstream portability helpers. These
+results measure the ability to run whole test namespaces. A single
+unsupported helper can block many assertions.
+
+| Outcome across the same 369 namespaces | Both | Evergreen only | ClojureNative only | Neither |
+| --- | ---: | ---: | ---: | ---: |
+| Passed with matching JVM counts | 30 | 7 | 227 | 105 |
+
+| Runtime | Passed | Errors | Failed checks or reported errors | Count differences | Skipped | Timed out |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Evergreen (each of auto, t1, t2) | 37 | 330 | 2 | 0 | 0 | 0 |
+| ClojureNative | 257 | 44 | 42 | 15 | 11 | 0 |
+
+The three Evergreen modes agreed on every status. The passing namespaces
+contain 862 reference assertions for Evergreen and 6,056 for ClojureNative.
+No partial namespace gets credit. Reader conditionals can select different
+checks even with equal counts. Errors include unsuccessful processes,
+diagnostics and missing summaries. The next column counts completed
+summaries that report failed checks or errors. For example, Evergreen
+accepted `(keyword "abc" nil)` and omitted the name in `(meta #'inc)`.
+ClojureNative failed the empty namespace check in `(symbol "" "hi")`.
+Its `future` test missed a five-second deadline on this shared machine.
+
 ## First whole-script measurements
 
 [Raw samples](results/689480452-scripts.jsonl) use Evergreen `689480452`
