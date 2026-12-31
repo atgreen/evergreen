@@ -94,6 +94,40 @@ accepted `(keyword "abc" nil)` and omitted the name in `(meta #'inc)`.
 ClojureNative failed the empty namespace check in `(symbol "" "hi")`.
 Its `future` test missed a five-second deadline on this shared machine.
 
+### Paired rerun at `f7c942bc4`
+
+The [new matrix](results/f7c942bc4-suite.tsv) records one paired run at
+`f7c942bc4` with four workers, the same upstream revision, JVM jars and
+ClojureNative binary. Each Evergreen mode passed 118 namespaces with
+4,250 reference assertions, retaining all 37 earlier passes. All modes
+agreed on every status. The forced T2 trace reported no fallback.
+ClojureNative matched its earlier status for each namespace.
+
+| Outcome across the same 369 namespaces | Both | Evergreen only | ClojureNative only | Neither |
+| --- | ---: | ---: | ---: | ---: |
+| Passed with matching JVM counts | 94 | 24 | 163 | 88 |
+
+| Runtime | Passed | Errors | Failed checks or reported errors | Count differences | Skipped | Timed out |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Evergreen (each of auto, t1, t2) | 118 | 247 | 0 | 4 | 0 | 0 |
+| ClojureNative | 257 | 44 | 42 | 15 | 11 | 0 |
+
+Evergreen completed the `letfn`, `loop`, `+` and `-` namespaces.
+ClojureNative exited on signal 11 in both arithmetic namespaces on this
+machine. Evergreen still lacked `find` and `sorted-map` at this revision.
+The native tests for `boolean?`, `double`, `int` and `long` ran fewer
+assertions than the JVM. None counted as passes. Namespace totals
+measure end-to-end test execution, not the fraction of public APIs implemented.
+
+Run these commands separately. The first returns nonzero while gaps
+remain. The second checks each namespace and its JVM counts against
+the frozen baseline before producing the table.
+
+```sh
+python3 tests/languages/clojure-suite.py --all --jobs 4 --cljn jank
+python3 bench/clojure/suite_table.py build/clojure/suite.jsonl --out build/clojure/suite.tsv
+```
+
 ## First whole-script measurements
 
 [Raw samples](results/689480452-scripts.jsonl) use Evergreen `689480452`
