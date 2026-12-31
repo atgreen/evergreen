@@ -1086,7 +1086,14 @@ impl Arena {
         let bytes = worker.check_helper_loop(request, &input.bytes, calls, &|| {
             self.code.operand_rows(local, meta.revision, Some(&body.version))
         })?;
-        let mut obj = crate::object::verify(&bytes).ok()?;
+        use super::live::trace_live;
+        let mut obj = match crate::object::verify(&bytes) {
+            Ok(obj) => obj,
+            Err(error) => {
+                trace_live(format_args!("loop body {id} failed verification: {error:?}"));
+                return None;
+            }
+        };
         let m = &obj.metadata;
         if Some(obj.target) != super::host_target()
             || m.definition != meta.definition
@@ -1095,17 +1102,35 @@ impl Arena {
             || m.rest_start != meta.rest_start
             || !super::recovery::import_fits(fp, m.frame.size)
         {
+            trace_live(format_args!("loop body {id} does not fit the running T1 frame"));
             return None;
         }
-        let landing = m.osr_entries.iter().find(|e| {
+        let Some(landing) = m.osr_entries.iter().find(|e| {
             e.operation == source.operation && e.depth == source.depth && e.homes == source.homes
-        })?.pc as usize;
+        }) else {
+            trace_live(format_args!("loop body {id} has no entry for the running loop"));
+            return None;
+        };
+        let landing = landing.pc as usize;
         input.relocate(&mut obj.patches, meta.frame.tagged_end, false)?;
-        self.code.validate_compilation(&ticket).ok()?;
-        let candidate = self.code
+        if let Err(error) = self.code.validate_compilation(&ticket) {
+            trace_live(format_args!("loop body {id} is no longer valid: {error:?}"));
+            return None;
+        }
+        let candidate = match self.code
             .install_body(obj, Some(id), &[], super::LinkMode::Helper(None), 0)
-            .ok()?;
-        self.code.promote(ticket, candidate).ok()?;
+        {
+            Ok(candidate) => candidate,
+            Err(error) => {
+                trace_live(format_args!("loop body {id} install refused: {error:?}"));
+                return None;
+            }
+        };
+        if let Err(error) = self.code.promote(ticket, candidate) {
+            trace_live(format_args!("loop body {id} promotion refused: {error:?}"));
+            return None;
+        }
+        trace_live(format_args!("entered T2 in the middle of a loop in body {id}"));
         self.retire_input(id);
         super::events::record("osr", id);
         Some(base + self.code.bodies[candidate].start + landing)
