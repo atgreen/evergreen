@@ -50,6 +50,17 @@ fewer than ten samples. Values above one favor Evergreen automatic mode.
 Repeat in a second session on a different day. Run on an otherwise idle
 machine with fixed power settings for claims. Keep diagnostics separate.
 
+## Check the Fourier transform on nonzero inputs
+
+The fixed FFT workload uses zero-filled data. Keep that workload
+unchanged for comparisons. Run `python3 -B bench/scheme/check-fft.py`
+to check the same pinned transform separately with signed complex
+inputs of lengths 2, 4, 8, 32 and 128. Python computes each frequency
+directly by summing the weighted samples. Require all 348 real and
+imaginary components to be finite and within 1e-9 of the reference.
+At f8d13022b the largest absolute difference was 8.26e-12 in each
+of the three native modes.
+
 ## Baseline before tuning
 
 [Raw survey](baseline.jsonl) and [focused samples](baseline-sum.jsonl)
