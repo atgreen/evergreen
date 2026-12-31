@@ -30,6 +30,9 @@ The @TARGET@ build of the Evergreen Common Lisp,
 with ASDF and UIOP bundled. The egcl-@TARGET@ command runs it on this
 host under QEMU user-mode emulation, @LIBRARIES@. This build is
 intended for use with trusted code.
+%if "@TARGET@" == "aarch64-android"
+Also includes egscm-@TARGET@ and egclj-@TARGET@ for Scheme and Clojure.
+%endif
 
 %install
 mkdir -p %{buildroot}
@@ -39,6 +42,8 @@ tar -xf %{SOURCE0} -C %{buildroot}
 %{_bindir}/egcl-@TARGET@
 %if "@TARGET@" == "aarch64-android"
 %{_bindir}/egcl-android-new
+%{_bindir}/egscm-@TARGET@
+%{_bindir}/egclj-@TARGET@
 %endif
 %{_libexecdir}/egcl/@TARGET@
 %license %{_datadir}/licenses/egcl-target-@TARGET@

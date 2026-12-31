@@ -7,8 +7,13 @@
 # /usr/libexec/egcl/s390x-linux/egcl with its bundled sysroot.
 # Arguments pass through unchanged.
 set -eu
-target=${0##*/}
-target=${target#egcl-}
+command_name=${0##*/}
+language=${command_name%%-*}
+target=${command_name#*-}
+case "$command_name" in
+    egcl-*|egscm-aarch64-android|egclj-aarch64-android) ;;
+    *) echo "Unknown Evergreen launcher: $command_name" >&2; exit 2 ;;
+esac
 root=${EGCL_CROSS_ROOT:-/usr/libexec/egcl}
 directory=$root/$target
 case "$target" in
@@ -17,17 +22,17 @@ case "$target" in
     ppc64le-linux) arch=ppc64le ;;
     *) echo "Unknown EGCL cross target: $target" >&2; exit 2 ;;
 esac
-if [ ! -f "$directory/egcl" ]; then
-    echo "Missing EGCL runtime $directory/egcl; reinstall egcl-target-$target." >&2
+if [ ! -f "$directory/$language" ]; then
+    echo "Missing $directory/$language; reinstall egcl-target-$target." >&2
     exit 1
 fi
 for runner in "qemu-$arch" "qemu-$arch-static"; do
     if command -v "$runner" >/dev/null 2>&1; then
         # Static executables, such as Android's, have no sysroot.
         if [ -d "$directory/sysroot" ]; then
-            exec "$runner" -L "$directory/sysroot" "$directory/egcl" "$@"
+            exec "$runner" -L "$directory/sysroot" "$directory/$language" "$@"
         fi
-        exec "$runner" "$directory/egcl" "$@"
+        exec "$runner" "$directory/$language" "$@"
     fi
 done
 echo "Missing qemu-$arch; install QEMU user-mode emulation for $arch." >&2

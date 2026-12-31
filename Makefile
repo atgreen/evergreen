@@ -6,6 +6,9 @@
 # Run `make help` for the list.
 
 EGCL := target/release/egcl
+ANDROID_BIN := target/aarch64-linux-android/release
+CLJ_SOURCES := languages/core.lisp $(wildcard languages/clojure/*.lisp)
+SCM_SOURCES := languages/scheme/unicode.sexp languages/core.lisp $(wildcard languages/scheme/*.lisp languages/scheme/*.scm languages/scheme/srfi/*.sld)
 IMAGE := build/compiler.cold
 SOURCES := $(shell find abi compiler lisp runtime/src -type f \( -name "*.lisp" -o -name "*.rs" -o -name "*.S" \)) \
            abi/schema.sexp compiler/bootstrap/build-cold.sh Cargo.toml Cargo.lock runtime/Cargo.toml runtime/build.rs
@@ -50,7 +53,7 @@ test-language-recovery: egscm egclj ## Check automatic T1 to T2 promotion and fa
 .PHONY: egclj test-egclj test-egclj-suite test-egclj-compatibility
 egclj: target/release/egclj ## Build the standalone Clojure executable
 
-target/release/egclj: $(EGCL) languages/core.lisp $(wildcard languages/clojure/*.lisp)
+target/release/egclj: $(EGCL) $(CLJ_SOURCES)
 	EGCL_SAVE_LANGUAGE=1 $(EGCL) --no-init --load languages/clojure/build.lisp
 
 test-egclj-suite: egclj ## Check pinned cross-dialect Clojure tests
@@ -93,11 +96,11 @@ test-egclj: egclj ## Run standalone Clojure checks
 .PHONY: egscm test-egscm test-egscm-direct test-r7rs test-scheme-packages
 egscm: target/release/egscm ## Build the standalone Scheme executable
 
-target/release/egscm: $(EGCL) languages/scheme/unicode.sexp languages/core.lisp $(wildcard languages/scheme/*.lisp languages/scheme/*.scm languages/scheme/srfi/*.sld)
+target/release/egscm: $(EGCL) $(SCM_SOURCES)
 	EGCL_SAVE_LANGUAGE=1 $(EGCL) --no-init --load languages/scheme/build.lisp
 
 # Native calls for Scheme (eg2-qt2r). Not shipped while continuations can only escape.
-target/release/egscm-direct: $(EGCL) languages/scheme/unicode.sexp languages/core.lisp $(wildcard languages/scheme/*.lisp languages/scheme/*.scm languages/scheme/srfi/*.sld)
+target/release/egscm-direct: $(EGCL) $(SCM_SOURCES)
 	EGSCM_DIRECT=1 EGSCM_OUTPUT=$@ EGCL_SAVE_LANGUAGE=1 $(EGCL) --no-init --load languages/scheme/build.lisp
 
 test-egscm-direct: egscm target/release/egscm-direct ## Compare the native-call Scheme build with the shipped one
@@ -247,15 +250,25 @@ ppc64le: ## Cross-build target/powerpc64le-unknown-linux-gnu/release/egcl (needs
 packages-ppc64le: ## Package the ppc64le build, and egcl-target-ppc64le-linux for x86-64
 	packaging/linux/build-cross.sh ppc64le
 
-android: ## Cross-build static target/aarch64-linux-android/release/egcl (needs ANDROID_NDK_HOME, QEMU)
+android: $(ANDROID_BIN)/egcl $(ANDROID_BIN)/egscm $(ANDROID_BIN)/egclj ## Build the three static ARM64 Android CLIs with the NDK and QEMU
+
+$(ANDROID_BIN)/egcl: $(SOURCES) compiler/bootstrap/build-cross.sh
 	compiler/bootstrap/build-cross.sh android
 
-android-runtime: ## Build the API 4 app runtime in build/android-runtime from release and android builds (needs ANDROID_NDK_HOME)
+# Save each frontend under the target runtime so its launcher and image
+# both belong to Android. With binfmt the runner can be left empty.
+$(ANDROID_BIN)/egscm: $(ANDROID_BIN)/egcl $(SCM_SOURCES)
+	EGCL_SAVE_LANGUAGE=1 EGSCM_OUTPUT=$@ $(EGCL_CROSS_RUNNER) $< --no-init --load languages/scheme/build.lisp
+
+$(ANDROID_BIN)/egclj: $(ANDROID_BIN)/egcl $(CLJ_SOURCES)
+	EGCL_SAVE_LANGUAGE=1 EGCLJ_OUTPUT=$@ $(EGCL_CROSS_RUNNER) $< --no-init --load languages/clojure/build.lisp
+
+android-runtime: $(EGCL) $(ANDROID_BIN)/egcl ## Build the API 4 app runtime in build/android-runtime from release and android builds (needs ANDROID_NDK_HOME)
 	python3 packaging/android/build-runtime.py --ndk "$$ANDROID_NDK_HOME" --output build/android-runtime \
 	    --image x86_64-linux-android=target/release/egcl \
 	    --image aarch64-linux-android=target/aarch64-linux-android/release/egcl
 
-packages-android: android-runtime ## Package the Android build as a tarball, egcl-target-aarch64-android, and egcl-target-android
+packages-android: android android-runtime ## Package three Android CLI archives, QEMU launchers and the APK runtime
 	packaging/linux/build-cross.sh android
 	packaging/android/package-runtime.sh build/android-runtime
 
