@@ -164,3 +164,24 @@ for tier in ("t1", "t2", "auto"):
                     "conditional threading requires test", "recur must be in tail position"):
         assert message in p.stderr, p
     print(f"{tier}: invalid core macro calls and recovery passed")
+
+compare("""
+(def x 41)
+(def ^:dynamic *n* 41)
+(prn [(eval (list '+ 40 2)) (eval "(+ 1 2)") (eval '(when true :ok))])
+(prn [(let [x 12] (eval '(inc x))) (binding [*n* 0] (eval '(inc *n*)))])
+(prn [(eval '[x (+ 1 2)]) (eval '{:a (inc x)}) (eval '#{(+ 20 22)})])
+(prn [(fn? (eval (fn [] 42))) ((eval '(fn [x] (+ x 1))) 41)])
+(prn [(try (eval '(let [x] x)) (catch Throwable e :invalid))
+      (try (let [y 42] (eval 'y)) (catch Throwable e :unbound))
+      (eval '(loop [x 0] (if (< x 42) (recur (inc x)) x)))])
+(prn (var? (eval '(def answer 42))))
+(prn answer)
+""", """[42 "(+ 1 2)" :ok]
+[42 1]
+[[41 3] {:a 42} #{42}]
+[true 42]
+[:invalid :unbound 42]
+true
+42
+""", "evaluating data, independent lexical scope, dynamic bindings and recovery")

@@ -132,6 +132,9 @@
       (bind "list?" (lambda (x) (if (persistent-list-p x) :true :false)))
       (bind "sequential?" (lambda (x) (if (sequential-p x) :true :false)))
       (bind "symbol?" (lambda (x) (if (name-p x) :true :false)))
+      ;; Compile data as a fresh top-level form in the active namespace.
+      ;; The caller's lexical slots are not part of the evaluated form.
+      (bind "eval" (lambda (data) (top-level (source-form data "<eval>:1:1"))))
       (bind "macroexpand" (lambda (x) (expand-data x)))
       (bind "macroexpand-1" (lambda (x) (expand-data x t)))
       (bind "hash-map" (lambda (&rest items) (build-map items nil)))

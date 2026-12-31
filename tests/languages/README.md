@@ -749,6 +749,12 @@ them the original call in `&form` and a map of visible local names in
 `&env` (values are presence flags). The result is compiled at the source
 location of the call. A lexical function binding can shadow a macro.
 
+`eval` compiles a Clojure value as a top-level form in the current
+namespace. For example, `(eval (list '+ 20 22))` returns `42`. Strings
+remain strings. Evaluated forms see dynamic bindings and global Vars,
+but cannot access lexical locals in the caller. Only evaluate trusted
+data. Use `clojure.edn/read-string` to read data without executing it.
+
 Core conditionals include `and`, `or`, `cond`, `when`, `when-not` and
 `if-not`. Only `nil` and `false` are false in a test. `if-let` and
 `when-let` bind a truthy result, while `if-some` and `when-some` also bind
