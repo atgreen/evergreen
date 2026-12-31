@@ -42,6 +42,9 @@
                (protocol-name protocol) name (if class (native-class-name class) "nil")))
       (apply fn args))))
 
+(defun reified-seqable-p (object)
+  (direct-implementation *seqable-protocol* (reified-class object)))
+
 (defun reified-seq (object)
   (funcall (method-function *seqable-protocol* "seq") object))
 

@@ -3,6 +3,23 @@
 from clojure_reference import compare
 
 compare("""
+(let [calls (atom 0)
+      xs (lazy-seq (swap! calls inc) (list 1))
+      items [nil "hi" [] (seq [1]) (subvec [1 2] 1) (seq (subvec [1 2] 1))
+             (list) (cons 1 [2]) (range 3) (range 0 3 0.5) (range) (repeat 3 1) xs
+             (object-array 1) (seq (object-array 1)) (seq "abc") (transient [1])
+             (sorted-map :x 1) (reify clojure.lang.Seqable (seq [_] (seq [1])))]]
+  (prn (mapv counted? items))
+  (prn (mapv reversible? items))
+  (prn (mapv seqable? items))
+  (prn @calls))
+""", """[false false true true true true true false true false false false false false true true true true false]
+[false false true false true false false false false false false false false false false false false true false]
+[true true true true true true true true true true true true true true true true false true true]
+0
+""", "collection predicates without realizing lazy or unbounded inputs")
+
+compare("""
 (prn (list? (interleave)) (interleave nil) (take 5 (interleave (range) (repeat :x))))
 (let [calls (atom 0) xs (repeatedly #(swap! calls inc))
       ys (interpose false xs)]

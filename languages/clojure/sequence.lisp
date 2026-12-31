@@ -44,6 +44,11 @@
         ((native-array-p x) (svref (native-array-data x) i))
         (t (char x i))))
 
+(defun seqable-p (x)
+  ;; Probing by invoking seq would realize lazy inputs and call user code.
+  (or (null x) (seq-p x) (indexed-source-p x) (pmap-p x)
+      (and (reified-p x) (reified-seqable-p x))))
+
 (defun as-seq (x)
   (loop while (deferred-p x) do (setf x (realize-one x)))
   (cond ((or (null x) (and (persistent-list-p x) (zerop (list-size x)))) nil)
@@ -96,6 +101,11 @@
                 (let ((distance (- (unbox-small b) (unbox-small a))))
                   (and (fixed-integer-p distance)
                        (<= (ceiling distance (unbox-small step)) 2147483647))))))))
+
+(defun counted-p (x)
+  (or (persistent-list-p x) (pvec-p x) (pmap-p x) (view-p x) (editable-p x)
+      ;; A finite range can still exceed the JVM Counted interface's int.
+      (and (bounded-range-p x) (direct-drop-p x))))
 
 (defun drop-count (count)
   ;; IDrop rounds a positive count up before narrowing it to an int.
@@ -300,6 +310,8 @@
   (funcall bind "group-by" #'seq-group-by)
   (funcall bind "seq" #'as-seq)
   (funcall bind "seq?" (lambda (x) (if (seq-p x) :true :false)))
+  (funcall bind "seqable?" (lambda (x) (if (seqable-p x) :true :false)))
+  (funcall bind "counted?" (lambda (x) (if (counted-p x) :true :false)))
   (funcall bind "chunked-seq?" (lambda (x) (if (chunk-limit x) :true :false)))
   (funcall bind "empty?" (lambda (x) (if (as-seq x) :false :true)))
   (funcall bind "doall" (realize-sequence t))

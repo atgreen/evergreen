@@ -156,13 +156,17 @@
   (let ((set (pmap 0 (ordered compare nil) t)))
     (dolist (x items set) (setf set (map-put set x x)))))
 
+(defun reversible-p (coll)
+  (or (pvec-p coll) (sorted-collection-p coll)))
+
 (defun reverse-sequence (coll)
-  (unless (or (pvec-p coll) (sorted-collection-p coll)) (error "collection is not reversible"))
+  (unless (reversible-p coll) (error "collection is not reversible"))
   (seq-reduce #'traversal-step nil coll))
 
 (defun ordered-procedures (bind)
   (funcall bind "compare" #'compare-values-in-order)
   (funcall bind "rseq" #'reverse-sequence)
+  (funcall bind "reversible?" (lambda (x) (if (reversible-p x) :true :false)))
   (funcall bind "sorted?" (lambda (x) (if (sorted-collection-p x) :true :false)))
   (funcall bind "array-map" (lambda (&rest items) (ordered-map nil items)))
   (funcall bind "sorted-map" (lambda (&rest items) (ordered-map #'compare-values-in-order items)))

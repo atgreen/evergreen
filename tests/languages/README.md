@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 239 example programs, and compares each example's output
+inventory and 242 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -946,6 +946,13 @@ The empty list equals the empty vector and differs from `nil`.
 shares storage and advances by index. Map and set traversal materializes
 the entries. An exhausted `rest` is the empty list. An exhausted `next`
 is `nil`.
+
+`seqable?` checks whether a value supports `seq` without reading it.
+`reversible?` recognizes vectors and sorted collections. `counted?`
+distinguishes values such as vectors and finite integer ranges with
+32-bit counts from lazy sequences. For example, `nil` is seqable but
+neither counted nor reversible. Some map entry and reverse sequences
+still report false for `counted?` where JVM Clojure reports true.
 
 `list*` prepends its leading arguments and treats the last one as
 a sequence. For example, `(list* :a :b [1 2])` gives `(:a :b 1 2)`.
