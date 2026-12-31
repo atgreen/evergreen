@@ -15,6 +15,7 @@
 
 (defparameter *object-protocol* (make-protocol :name "Object" :signatures '(("toString" . 1))))
 (defparameter *seqable-protocol* (make-protocol :name "Seqable" :signatures '(("seq" . 1))))
+(defparameter *closeable-protocol* (make-protocol :name "Closeable" :signatures '(("close" . 1))))
 
 (defun direct-implementation (protocol class)
   (and class (assoc protocol (native-class-direct class))))
@@ -144,6 +145,7 @@
           for name = (symbol-name (identifier header))
           for protocol = (cond ((equal name "Object") *object-protocol*)
                                ((equal name "clojure.lang.Seqable") *seqable-protocol*)
+                               ((equal name "java.io.Closeable") *closeable-protocol*)
                                (t (protocol-at header)))
           for nodes = (loop while (and groups (consp (form-value (car groups)))) collect (pop groups))
           for methods = (compile-methods protocol nodes nil :reify)

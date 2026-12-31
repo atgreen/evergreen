@@ -273,6 +273,8 @@
             (gethash "evergreen/string-reader" table)
             (list (lambda (text) (make-string-input-stream (require-text text)))
                   "evergreen/string-reader")
+            (gethash "evergreen/close" table)
+            (list #'close-resource "evergreen/close")
             (gethash "evergreen/capture-output" table)
             (list #'capture-output "evergreen/capture-output"))
       (bind-printer #'bind "pr" t nil)

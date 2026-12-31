@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 286 example programs, and compares each example's output
+inventory and 293 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1143,6 +1143,20 @@ accept `:encoding "UTF-8"`. Other encodings and URLs are unsupported.
 After `(require '[clojure.java.io :as io])`, use
 `(io/delete-file "log.txt")` for cleanup. A second argument of `true`
 suppresses file errors.
+
+Use `with-open` to close readers and writers in reverse order, even
+when an initializer or the body throws. For example, after importing
+`io` as above, read all the lines while the file is open.
+
+```clojure
+(with-open [in (io/reader "input.txt")]
+  (vec (line-seq in)))
+```
+
+`line-seq` reads the first line immediately and the rest on demand.
+For output, use `(with-open [w (io/writer "out.txt")] (binding [*out* w] (println 42)))`.
+Native `reify` supports the single `close` method of `java.io.Closeable`
+for custom resources. This does not load Java classes.
 
 `read-line` reads one line from `*in*` and strips LF, CR or CRLF. It
 returns `""` for a blank line and `nil` at end of input. For example,

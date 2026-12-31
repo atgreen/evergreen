@@ -22,28 +22,51 @@
       (error "only UTF-8 text encoding is supported"))
     args))
 
-(defun slurp-text (source &rest options)
+(defun text-reader (source &rest options)
   (text-options options)
-  (flet ((contents (stream)
-           (with-output-to-string (out)
-             (loop for ch = (read-char stream nil) while ch do (write-char ch out)))))
-    (cond ((stringp source)
-           (with-open-file (in source :external-format :utf-8) (contents in)))
-          ((and (streamp source) (input-stream-p source))
-           (unwind-protect (contents source)
-             (unless (eq source *standard-input*) (close source))))
-          (t (error "slurp expects a UTF-8 file name or input stream")))))
+  (cond ((stringp source) (open source :external-format :utf-8))
+        ((and (streamp source) (input-stream-p source)) source)
+        (t (error "expected a UTF-8 file name or input stream"))))
 
-(defun spit-text (path content &rest options)
+(defun text-writer (path &rest options)
   (let* ((args (text-options options))
          (append-p (lookup args (keyword-name "append"))))
-    (with-open-file (out (require-text path) :external-format :utf-8
-                         :direction :output :if-does-not-exist :create
-                         :if-exists (if (member append-p '(nil :false)) :supersede :append))
-      (write-string (str content) out)))
+    (if (and (streamp path) (output-stream-p path)) path
+        (open (require-text path) :external-format :utf-8
+              :direction :output :if-does-not-exist :create
+              :if-exists (if (member append-p '(nil :false)) :supersede :append)))))
+
+(defun close-resource (resource)
+  (cond ((not (streamp resource))
+         (funcall (method-function *closeable-protocol* "close") resource))
+        ((or (eq resource *standard-output*) (eq resource *error-output*))
+         (finish-output resource))
+        ((not (eq resource *standard-input*)) (close resource)))
   nil)
 
+(defun slurp-text (source &rest options)
+  (let ((in (apply #'text-reader source options)))
+    (unwind-protect
+         (with-output-to-string (out)
+           (loop for ch = (read-char in nil) while ch do (write-char ch out)))
+      (close-resource in))))
+
+(defun spit-text (path content &rest options)
+  (let ((out (apply #'text-writer path options)))
+    (unwind-protect (write-string (str content) out)
+      (close-resource out)))
+  nil)
+
+(defun line-sequence (stream)
+  ;; Read the head immediately. The tail keeps the same stream even if
+  ;; the caller changes the binding of *in* before asking for more.
+  (let ((line (input-line stream)))
+    (when line
+      (seq-pair line (deferred (lambda () (line-sequence stream)))))))
+
 (defun io-procedures (bind)
+  (funcall bind "reader" #'text-reader)
+  (funcall bind "writer" #'text-writer)
   (funcall bind "delete-file"
            (lambda (path &optional silently)
              (handler-case (delete-file (require-text path))
@@ -59,6 +82,7 @@
       (reduce #'traversal-step (nreverse ordered) :initial-value :empty))))
 
 (defun text-procedures (bind)
+  (funcall bind "line-seq" #'line-sequence)
   (funcall bind "read-line" (lambda () (input-line (var-value (gethash "clojure.core/*in*" *vars*)))))
   (funcall bind "slurp" #'slurp-text)
   (funcall bind "spit" #'spit-text)

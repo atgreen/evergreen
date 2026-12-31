@@ -210,6 +210,20 @@
                 (apply #'macro-call "clojure.core/hash-map" args)
                 (apply #'macro-call "fn*" (make-vec) body))))
 
+(defun expand-with-open (bindings &rest body)
+  (unless (and (pvec-p bindings) (evenp (pvec-size bindings)))
+    (error "with-open expects a vector of name and resource pairs"))
+  ;; Nest each subsequent initializer inside the earlier cleanup boundary.
+  (let ((form (apply #'macro-call "do" body)))
+    (loop for i from (- (pvec-size bindings) 2) downto 0 by 2
+          for name = (vec-nth bindings i) do
+      (unless (name-p name) (error "with-open requires a symbol"))
+      (setf form
+            (macro-call "clojure.core/let" (make-vec name (vec-nth bindings (1+ i)))
+                        (macro-call "try" form
+                                    (macro-call "finally" (macro-call "evergreen/close" name))))))
+    form))
+
 (defun install-core-macros ()
   (flet ((register (name expander)
            (let ((key (concatenate 'string "clojure.core/" name))
@@ -221,6 +235,7 @@
     (register "letfn" #'expand-letfn)
     (register "defonce" #'expand-defonce)
     (register "with-redefs" #'expand-with-redefs)
+    (register "with-open" #'expand-with-open)
     (register "pvalues" (lambda (&rest expressions)
                           (apply #'macro-call "clojure.core/pcalls"
                                  (loop for expr in expressions

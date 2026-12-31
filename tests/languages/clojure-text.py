@@ -234,6 +234,47 @@ true
         assert not (Path(tmp) / "roundtrip-雪.txt").exists()
         print(f"{command[-1]}: UTF-8 overwrite, append, errors and cleanup passed")
 
+    source.write_text(r"""
+(require '[clojure.java.io :as io])
+(defn resource [events x]
+  (reify java.io.Closeable (close [_] (swap! events conj x))))
+(let [events (atom [])]
+  (prn (with-open [a (resource events :a) b (resource events :b)]
+         (swap! events conj :body) :ok) @events)
+  (prn (try (with-open [c (resource events :c) d (throw (ex-info "x" {}))] nil)
+            (catch Throwable e (ex-message e))) @events)
+  (prn (try (with-open [x (resource events :x)] (throw (ex-info "y" {})))
+            (catch Throwable e (ex-message e))) @events)
+  (prn (with-open []) (with-open [] 1 2)))
+(let [p "open.txt"]
+ (with-open [out (io/writer p)] (binding [*out* out] (print "a\r\nb\rc\nd")))
+ (with-open [in (io/reader p :encoding "UTF-8")]
+   (binding [*in* in]
+     (let [xs (line-seq in)]
+       (prn [(read-line) (first xs) (first xs) (read-line) (vec xs) (read-line)]))))
+ (with-open [out (io/writer p :append true)] (binding [*out* out] (println "雪")))
+ (prn (with-open [in (io/reader p)] (vec (line-seq in))))
+ (let [xs (with-open [in (io/reader p)] (line-seq in))]
+   (prn (first xs) (try (second xs) (catch Throwable e :closed))))
+ (spit p "")
+ (prn (with-open [in (io/reader p)] (line-seq in)))
+ (io/delete-file p))
+""")
+    expected = """:ok [:body :b :a]
+"x" [:body :b :a :c]
+"y" [:body :b :a :c :x]
+nil 2
+["b" "a" "a" "c" ["a" "d"] nil]
+["a" "b" "c" "d雪"]
+"a" :closed
+nil
+""".encode()
+    for command in commands:
+        p = subprocess.run([*command, source], cwd=tmp, capture_output=True, timeout=30)
+        assert (p.returncode, p.stdout, p.stderr) == (0, expected, b""), p
+        assert not (Path(tmp) / "open.txt").exists()
+        print(f"{command[-1]}: resource cleanup and lazy line reads passed")
+
 compare(r"""
 (require '[clojure.string :as str])
 (println (->> [" Ada " "" "Ada" "Grace"]
