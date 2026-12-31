@@ -52,7 +52,7 @@ if args.assign:
 elif args.select:
     x64, arm64, size = a, b, c
     assert x64 > 0 and arm64 > 0 and size > count
-    passes.append("EMIT-SELECTED-STACK-AARCH64" if target == "aarch64" else "EMIT-SELECTED-STACK")
+    passes.append("EMIT-SELECTED-STACK")
     assert f'\tentry\t{2 * count}\t"EGCL.XC::SELECT-MACHINE-FUNCTION"\n' in p.stderr
     summary = f"{x64} x64 and {arm64} arm64 selected sites, {size} verified {target} object bytes"
 elif args.ranges:

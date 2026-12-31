@@ -1,7 +1,9 @@
 # Three standalone Lisps
 
 [Linux RPMs, DEBs and archives](../../packaging/linux/README.md) are
-available for Common Lisp, Scheme and the Clojure preview. To build on
+available for Common Lisp, Scheme and the Clojure preview.
+[Android ARM64 archives](../../packaging/linux/README.md#android) provide
+all three command-line programs for API 28 or later. To build on
 Linux x86-64, install the
 [source build prerequisites](../../README.md#getting-egcl). From a
 checkout, run

@@ -6,9 +6,9 @@ Choose a trusted revision and unzip the artifact in a fresh directory.
 The unsigned artifacts expire after 30 days. A checksum detects a damaged
 download. It does not authenticate the publisher.
 
-A push of a version tag matching the workspace version, such as `v0.5.0`,
+A push of a version tag matching the workspace version, such as `v0.5.1`,
 builds release packages. The x86-64 artifact contains the three rows
-below, one shared `egcl-0.5.0-1.src.rpm` and `SHA256SUMS`.
+below, one shared `egcl-0.5.1-1.src.rpm` and `SHA256SUMS`.
 
 | Language | Fedora 44 | Ubuntu 24.04 | Linux archive |
 | --- | --- | --- | --- |
@@ -42,8 +42,8 @@ the run. Publishing is a separate step.
 To publish, create a draft release with notes for the tag. When the tag's
 Standalone Lisps, Linux packages, Windows x64 and WebAssembly runs pass, start the Publish release workflow with the tag:
 
-    gh release create v0.5.0 --draft --verify-tag --title "EGCL v0.5.0" --notes-file NOTES
-    gh workflow run release.yml -f tag=v0.5.0
+    gh release create v0.5.1 --draft --verify-tag --title "EGCL v0.5.1" --notes-file NOTES
+    gh workflow run release.yml -f tag=v0.5.1
 
 It runs `packaging/publish-release.sh`, which checks the packages against
 the expected list, attaches them with a combined `SHA256SUMS` and then
@@ -126,10 +126,47 @@ Do not strip the binary after bundling. Its appended image is essential.
 
 ## Android
 
-The x86-64 `egcl-target-aarch64-android` DEB and RPM provide the
-`egcl-aarch64-android` CLI launcher, `egcl-android-new` project generator,
-`egcl-apk-asdf` builder and EGL example. The device tarball contains the
-CLI and licenses. To build APKs, also install `egcl-target-android`,
+### Run a script on a device
+
+Choose the archive for your language. Each contains a static ARM64
+executable for Android API 28 or newer. Scheme and Clojure run directly
+without installing Common Lisp or a JVM on the device.
+
+| Language | Device archive | Linux host launcher under QEMU |
+| --- | --- | --- |
+| Common Lisp | `egcl-aarch64-android-0.5.1.tar.gz` | `egcl-aarch64-android` |
+| Scheme | `egscm-aarch64-android-0.5.1.tar.gz` | `egscm-aarch64-android` |
+| Clojure preview | `egclj-aarch64-android-0.5.1.tar.gz` | `egclj-aarch64-android` |
+
+For example, connect a device with USB debugging enabled and use
+`adb` from the Android platform tools. The ABI list must include
+`arm64-v8a`. From the directory containing the two downloaded archives,
+run these commands in Bash on the host.
+
+```bash
+adb shell getprop ro.product.cpu.abilist
+tar -xzf egclj-aarch64-android-0.5.1.tar.gz
+tar -xzf egscm-aarch64-android-0.5.1.tar.gz
+adb shell mkdir -p /data/local/tmp/evergreen
+adb push egclj-aarch64-android/{egclj,vector.clj} /data/local/tmp/evergreen/
+adb push egscm-aarch64-android/{egscm,escape.scm} /data/local/tmp/evergreen/
+adb shell 'cd /data/local/tmp/evergreen && chmod 755 egclj egscm'
+adb shell 'cd /data/local/tmp/evergreen && ./egclj vector.clj'
+adb shell 'cd /data/local/tmp/evergreen && ./egscm escape.scm'
+```
+
+The examples print `[40 42 :ok]` and `(42 100)`. To start a REPL, run
+`adb shell -t /data/local/tmp/evergreen/egclj` or substitute `egscm`.
+Use the default tier or `--tier t1`. Forced language T2 is unavailable
+on ARM64. Keep the executable intact, including its appended image.
+
+### Linux host tools and APKs
+
+The x86-64 `egcl-target-aarch64-android` DEB and RPM provide the three
+launchers above, the `egcl-android-new` project generator,
+`egcl-apk-asdf` builder and EGL example. The launchers run the Android
+executables under QEMU on Linux. The APK builder starts a Common Lisp
+application. To build APKs, also install `egcl-target-android`,
 the API 4 NativeActivity runtime built by `make packages-android`; see
 [Running EGCL inside Android apps](../../docs/developer/android-runtime.md). Copy the tools to a writable directory for the ASDF example.
 
@@ -139,8 +176,23 @@ cp -Rf /usr/libexec/egcl/aarch64-android/{lib,examples,packaging} .
 cat lib/egcl-apk/README.md
 ```
 
-Build the Android host packages from a Git checkout with
-`make android packages-android`. General source archives omit APK tooling.
+To build from a Git checkout on Linux x86-64, install the native build
+prerequisites, QEMU user emulation, an Android NDK and RPM build tools.
+Set `ANDROID_NDK_HOME` to the NDK directory. General source archives
+omit APK tooling.
+
+```sh
+rustup target add aarch64-linux-android x86_64-linux-android
+cargo fetch --locked
+# Omit this export if binfmt already runs ARM64 executables.
+export EGCL_CROSS_RUNNER="$(command -v qemu-aarch64)"
+make release android packages-android
+packaging/android/check-cli.sh
+```
+
+The check extracts each archive from `target/packages` and runs the
+examples under QEMU with an empty tool search path. Local builds have
+a `~test` suffix in their archive names.
 
 ## Cross-build the s390x packages
 

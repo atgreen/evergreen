@@ -182,7 +182,8 @@ for JSON reports, live counters and flight recordings.
 
 Both are built on the Common Lisp compiler and runtime described
 above, and each is one executable with its own REPL. They are
-developed on Linux x86-64.
+developed on Linux x86-64. [ARM64 Android archives](packaging/linux/README.md#android)
+include command-line executables and examples for both languages.
 
 ```sh
 egscm examples/scheme/escape.scm     # prints (42 100)
@@ -321,9 +322,8 @@ and runtime contributors should use the developer section.
 
 ## Releases and history
 
-The latest release is
-[EGCL 0.5.0](https://github.com/atgreen/evergreen/releases/tag/v0.5.0), and
-the `main` branch develops the next one. The previous implementation is on
+See the [latest published release](https://github.com/atgreen/evergreen/releases/latest)
+and the [changelog](CHANGELOG.md). The previous implementation is on
 [`legacy`](https://github.com/atgreen/evergreen/tree/legacy), and its last
 release is [Evergreen 0.0.11](https://github.com/atgreen/evergreen/releases/tag/v0.0.11).
 The [`egcl` branch](https://github.com/atgreen/evergreen/tree/egcl) holds
