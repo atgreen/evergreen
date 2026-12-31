@@ -4,7 +4,8 @@
 
 ;; Each definition has its own identity. Instances share the ordinary
 ;; map tree and keep the descriptor through updates to fields or extras.
-(defstruct (native-class (:constructor native-class (name parent &optional keys))) name parent keys)
+(defstruct (native-class (:constructor native-class (name parent &optional keys primitive)))
+  name parent keys primitive)
 
 ;; Class tokens describe native values. Names like String enable portable
 ;; source tests and protocol extensions without loading host JVM classes.
@@ -21,8 +22,36 @@
 
 (setf (gethash "LazySeq" *classes*) (native-class "LazySeq" (builtin-class "Seq")))
 
+(loop for (name kind) in '(("Integer" :int) ("Long" :long) ("Byte" :byte) ("Short" :short)
+                           ("Double" :double) ("Float" :float) ("Boolean" :boolean) ("Character" :char))
+      do (setf (gethash (concatenate 'string name "/TYPE") *classes*)
+               (native-class (string-downcase (symbol-name kind)) nil nil kind)))
+
+(defun component-kind (class)
+  (unless (native-class-p class) (error "expected an array component class"))
+  (if (eq class (builtin-class "Object")) :object
+      (or (native-class-primitive class) class)))
+
+;; Intern descriptors by component identity. String[] is an Object[],
+;; whereas int[] is an Object but cannot hold arbitrary references.
+(defvar *array-classes* (make-hash-table :test 'eq))
+(defvar *array-class-lock* (egcl-thread:make-mutex :recursive t))
+
+(defun array-class (kind)
+  (egcl-thread:with-mutex (*array-class-lock*)
+    (or (gethash kind *array-classes*)
+        (let* ((typed (native-class-p kind))
+               (name (cond (typed (native-class-name kind))
+                           ((eq kind :object) "Object")
+                           (t (string-downcase (symbol-name kind)))))
+               (parent (if typed (array-class (component-kind (native-class-parent kind)))
+                           (builtin-class "Object"))))
+          (setf (gethash kind *array-classes*)
+                (native-class (concatenate 'string name "[]") parent))))))
+
 (defun value-class (x)
   (cond ((null x) nil)
+        ((native-array-p x) (array-class (native-array-kind x)))
         ((record-type-of x))
         (t (builtin-class
             (cond ((stringp x) "String") ((characterp x) "Character")

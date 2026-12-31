@@ -74,3 +74,27 @@ compare("""
         (try (aset a 0 (identity 2.0)) (catch Throwable e :boxed))
         (let [aset (fn [arr i v] (double? v))] (aset a 0 2.0))]))
 """, "[[1.0 2.0 3.0 4.0] :boxed :boxed true]\n", "direct and boxed float array writes")
+
+compare(r"""
+(def grid (make-array String 2 2))
+(aset grid 0 1 "x")
+(def row (aget grid 0))
+(def view (vec row))
+(aset row 0 "y")
+;;gc
+(prn [view (vec (aget grid 1)) (identical? (to-array row) row)
+      (instance? (class row) (aclone row)) (instance? (class (object-array 0)) row)
+      (= (class grid) (class (into-array [row])))])
+(prn [(vec (into-array [nil "a" 3])) (vec (make-array Integer/TYPE 2))
+      (vec (into-array Byte/TYPE [1 2.5])) (vec (into-array Character/TYPE [65 \b]))
+      (vec (into-array Boolean/TYPE [false true])) (vec (into-array Double/TYPE [1 2]))])
+(prn [(try (aset grid 0 (object-array 2)) (catch Throwable e :row))
+      (try (aset (aclone row) 0 42) (catch Throwable e :element))
+      (try (into-array ["a" 1]) (catch Throwable e :mixed))
+      (try (into-array Byte/TYPE [128]) (catch Throwable e :overflow))
+      (try (make-array Object 0 -1) (catch Throwable e :size))
+      (try (into-array Long/TYPE [nil]) (catch Throwable e :nil))])
+""", r"""[["y" "x"] [nil nil] true true true true]
+[[nil "a" 3] [0 0] [1 2] [\A \b] [false true] [1.0 2.0]]
+[:row :element :mixed :overflow :size :nil]
+""", "typed arrays, independent rows, casts and checked writes")

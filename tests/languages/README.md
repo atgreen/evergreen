@@ -695,6 +695,14 @@ underlying array. Like JVM Clojure 1.12.5, `vec` shares an object array
 of up to 32 elements. Use `(into [] a)` for a snapshot. `(Object.)` creates a
 fresh identity token in the native runtime.
 
+`(make-array String 2 3)` creates two independent rows with three
+initially nil slots each. Writes check the component type, including
+when replacing a whole row. `(into-array ["a" "b"])` infers String from
+the first value. A missing or nil first value selects Object. Supply
+`Object` explicitly for mixed values or use a primitive type token,
+as in `(into-array Integer/TYPE [1 2])`. These tokens describe native
+values and arrays. They do not load Java classes.
+
 The eight primitive array constructors (`byte-array`, `short-array`,
 `int-array`, `long-array`, `float-array`, `double-array`, `boolean-array`
 and `char-array`) accept a size, a sequence, or a size and initializer.
