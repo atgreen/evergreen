@@ -664,6 +664,8 @@ but foreign tags such as `#cpp` consume their data without calling a reader.
 The reader supports decimal, octal and hexadecimal integers, ratios such as
 `-3/6`, and `##Inf`, `##-Inf` and `##NaN`. The latter three print in reader
 syntax. `str` converts them to `Infinity`, `-Infinity` and `NaN`.
+Both source and EDN read `5.` as `5.0`, `5.e2` as `500.0` and
+`1e400` as `##Inf`. An exponent can have only one sign.
 Use bases 2 through 36 in literals such as `2r101` or `-16Rff`. A suffix
 such as `N` counts as a digit in radix notation. `(char 65)` returns
 `\A`. Numeric conversion accepts values from 0 through 65535 where the
@@ -674,8 +676,8 @@ Explicit BigInt (`N`) and BigDecimal (`M`) literals preserve their types
 and decimal scale. For example, `1.20M` prints with its trailing zero and
 `(str 1.20M)` returns `"1.20"`. Integer keys such as `1N` and `1` compare
 equal. Decimal keys with different scales compare equal when their values
-match. Use `bigint` and `bigdec` to convert values. Converting a fraction
-like `1/3` to a decimal raises an error because it has no terminating
+match. Use `bigint` and `bigdec` to convert values. By default, converting
+a fraction like `1/3` to a decimal raises an error because it has no terminating
 decimal expansion. Materializing a decimal as an exact ratio currently
 requires an absolute scale of at most 100,000.
 

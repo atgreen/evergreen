@@ -5,6 +5,16 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare(r"""
+(require '[clojure.edn :as edn])
+(prn [5. -5.e2 1e400 -1e400 1e-400 -0.0 01.0 5.M])
+(prn (mapv #(try (edn/read-string %) (catch Throwable e :bad))
+           ["5." "-5.e2" "1e400" "-1e400" "1e-400" "-0.0" "01.0" "5.M"
+            "1e++2" "1e+-2" "1e-" "2.2.2" "1e2D" "2.0f"]))
+""", """[5.0 -500.0 ##Inf ##-Inf 0.0 -0.0 1.0 5M]
+[5.0 -500.0 ##Inf ##-Inf 0.0 -0.0 1.0 5M :bad :bad :bad :bad :bad :bad]
+""", "float literals, exponent signs, overflow and underflow in source and EDN")
+
+compare(r"""
 #_(println :ignored)
 (prn [1 #_2 3 #_4] (#_1) {:k #_1 2} [#_#_1 2 3])
 (prn '#_ignored :kept)
@@ -19,7 +29,8 @@ compare(r"""
 a λ
 """, "discard at boundaries, named characters, Unicode and octal literals")
 
-for src in ("#_", r"\unknown", r"\u123", r"\ud800", r"\o400", r'"\u0xyz"', r'"\400"'):
+for src in ("#_", r"\unknown", r"\u123", r"\ud800", r"\o400", r'"\u0xyz"', r'"\400"',
+            "1e++2", "1e+-2", "1e-", "2.2.2", "1e2D", "2.0f"):
     p = subprocess.run([binary, "-"], input=src, capture_output=True, text=True, timeout=20)
     assert p.returncode == 1 and "<stdin>:1:1" in p.stderr, (src, p)
 

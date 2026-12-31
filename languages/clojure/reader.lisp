@@ -148,21 +148,7 @@
           (#\o (escaped-character (subseq text 1) 8 where))
           (otherwise (error "~A: unknown character ~A" where text))))))
 
-(defun float-text-p (text start)
-  ;; digits, then a fraction, an exponent or both: 1.5, 1e9, 2.5e-3.
-  (let* ((mark (position-if (lambda (c) (find c "eE")) text))
-         (mantissa (subseq text start (or mark (length text))))
-         (dot (position #\. mantissa))
-         (whole (subseq mantissa 0 (or dot (length mantissa))))
-         (fraction (and dot (subseq mantissa (1+ dot))))
-         (exponent (and mark (string-left-trim "+-" (subseq text (1+ mark))))))
-    (flet ((digits-p (part) (and (plusp (length part)) (every #'digit-char-p part))))
-      (and (or dot mark) (digits-p whole)
-           (or (null dot) (digits-p fraction))
-           (or (null mark) (digits-p exponent))))))
-
 (defun numeric-token (text start where)
-  ;; Only call the host reader after checking the entire decimal syntax.
   (let* ((sign (if (char= (char text 0) #\-) -1 1))
          (slash (position #\/ text))
          (radix-mark (position #\r text :test #'char-equal))
@@ -190,8 +176,12 @@
             (slash (let ((denom (digits (1+ slash) (length text) 10)))
                      (when (zerop denom) (error "~A: zero denominator" where))
                      (/ (* sign (digits start slash 10)) denom)))
-            ((float-text-p text start)
-             (let ((*read-default-float-format* 'double-float)) (read-from-string text)))
+            ((find-if (lambda (c) (find c ".Ee")) text)
+             ;; Read the entire decimal token without accepting host reader
+             ;; syntax or parse-double's optional Java type suffixes.
+             (let ((value (unsigned-double text start (length text))))
+               (unless value (error "~A: invalid number ~A" where text))
+               (if (minusp sign) (- value) value)))
             (t (* sign (digits start (length text) (if (char= #\0 (char text start)) 8 10))))))))
 
 (defun symbolic-number (in where)
