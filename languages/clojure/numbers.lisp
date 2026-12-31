@@ -96,8 +96,24 @@
               (setf best x score next))))))
     best))
 
+(defvar *draw-lock* (egcl-thread:make-mutex :name "egclj random draws"))
+(defvar *draw-state* nil)
+
+(defun random-double (&optional (limit 1))
+  ;; Seed on first use so standalone processes do not replay the saved image.
+  (let ((scale (float (require-number limit) 1d0)))
+    (egcl-thread:with-mutex (*draw-lock*)
+      (unless *draw-state* (setf *draw-state* (make-random-state t)))
+      (* scale (random 1d0 *draw-state*)))))
+
+(defun random-int (limit)
+  (checked-integer (random-double limit) -2147483648 2147483647))
+
 (defun numeric-procedures (bind)
   (bit-procedures bind)
+  (funcall bind "rand" #'random-double)
+  (funcall bind "rand-int" #'random-int)
+  (funcall bind "rand-nth" (lambda (xs) (item-at xs (random-int (collection-size xs)))))
   (funcall bind "min" (numeric-extremum #'<))
   (funcall bind "max" (numeric-extremum #'>))
   (funcall bind "min-key" (keyed-extremum #'< #'<=))

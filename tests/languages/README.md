@@ -672,6 +672,11 @@ follow direct JVM casts. Boxed JVM conversions can differ at the limits.
 `range` validates explicit bounds and steps when called. Only the
 zero-argument form omits the end bound.
 
+`(rand)` returns a double from zero inclusive to one exclusive.
+`(rand n)` scales that draw by `n`, and `rand-int` truncates toward zero.
+`rand-nth` chooses an element by index. It returns `nil` for `nil` and
+throws on an empty vector.
+
 Bit operations accept fixed-width integers. `bit-and`, `bit-or`,
 `bit-xor` and `bit-and-not` combine two or more operands. Shifts and
 bit positions use the low six bits of the distance, so

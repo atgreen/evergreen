@@ -7,6 +7,21 @@ import subprocess
 from clojure_reference import compare
 
 compare("""
+(prn [(rand 0) (rand-int 0) (rand-int 1) (rand-int -1) (rand-int 1/2)
+      (rand-nth nil) (rand-nth [false]) (rand-nth (list :ok)) (rand-nth "x")])
+(prn [(every? #(and (double? %) (<= 0 %) (< % 1)) (repeatedly 32 rand))
+      (every? #(< -5 % 1) (repeatedly 32 #(rand-int -5)))
+      (every? #(and (double? %) (<= 0 %) (< % 1/2)) (repeatedly 32 #(rand 1/2)))])
+(prn [(try (rand nil) (catch Throwable e :type))
+      (try (rand-int "1") (catch Throwable e :type))
+      (try (rand-nth []) (catch Throwable e :empty))
+      (try (rand-nth #{:x}) (catch Throwable e :unordered))])
+""", r"""[0.0 0 0 0 0 nil false :ok \x]
+[true true true]
+[:type :type :empty :unordered]
+""", "random bounds, types, singleton selections and invalid inputs")
+
+compare("""
 (prn (mapv abs [-9223372036854775808 -1.00M -0.0 -3N -1/2 (byte -7) ##-Inf ##NaN]))
 (defn parts [x y] [(quot x y) (rem x y) (mod x y)])
 (prn [(parts -10 3) (parts 10 -3N) (parts 3 4/3) (parts -5.0 2)
