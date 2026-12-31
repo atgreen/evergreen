@@ -1081,7 +1081,8 @@
   ;; Fixnum operands stay inline. Everything else calls the library procedure.
   (let* ((head (syntax-value (first items))) (op (symbol-name head))
          (fn (standard-binary head op))
-         (kind (cond ((equal op "+") :add) ((equal op "-") :sub))))
+         (kind (cond ((equal op "+") :add) ((equal op "-") :sub)
+                     ((equal op "*") :rational-product))))
     (if kind
         ;; A plain generic operation. The code generators keep fixnums
         ;; and doubles in line, T1 records what it sees and T2
