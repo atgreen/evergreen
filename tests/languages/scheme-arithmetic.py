@@ -45,7 +45,18 @@ loops = """(import (scheme base) (scheme write) (evergreen diagnostics))
 (write (let loop ((i +nan.0)) (if (>= i 1) 0 1)))
 """
 
+recursive = """(import (scheme base) (scheme write))
+(define (run n)
+  (define (sum i acc) (if (> i 0) (sum (- i 1) (+ i acc)) acc))
+  (sum n 0))
+(define (rebind)
+  (define (step x) (if (= x 0) 0 (step (- x 1))))
+  (define (replace) (set! step (lambda (x) (+ x 10))))
+  (let ((old step)) (replace) (old 2)))
+(write (list (run 1000000) (rebind)))
+"""
 cases = [
+    (recursive, "(500000500000 11)"),
     (loops, "11" "4611686018427387911" "25/2" "0ok2510" "551"),
     (program, "101112179223372036854775808#t#fcaught2"),
     ("""(import (except (scheme base) +) (scheme write))

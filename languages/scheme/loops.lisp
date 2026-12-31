@@ -17,10 +17,11 @@
           ((consp form)
            (let ((head (syntax-value (first form))) (args (cdr form)))
              (cond ((eq head (identifier "if"))
-                    (and tail (= 3 (length args))
+                    (and tail (<= 2 (length args) 3)
                          (loop-safe-p (first args) name params nil)
                          (loop-safe-p (second args) name params t)
-                         (loop-safe-p (third args) name params t)))
+                         (or (null (third args))
+                             (loop-safe-p (third args) name params t))))
                    ((or (and tail (eq head name) (= (length params) (length args)))
                         (loop-primitive form))
                     (every (lambda (arg) (loop-safe-p arg name params nil)) args))))))))
@@ -77,7 +78,10 @@
                       (emit :branch-eq (value (second form)) (literal +false+) other)
                       (tail (third form))
                       (emit :label other)
-                      (tail (fourth form))))
+                      (if (fourth form)
+                        (tail (fourth form))
+                        (progn (emit :copy answer (literal +unspecified+))
+                               (emit :jump done)))))
                    ((eq head name)
                     ;; Snapshot before overwriting any slot, including for
                     ;; permutations like (rotate b a).
@@ -100,6 +104,20 @@
   (let ((egcl.xc::*helper-osr* (eq *tier* :auto)))
     (record-loop body
                  (compile-body (length params) (lambda () (emit-loop name params body))))))
+
+(defun internal-loop (name formals forms)
+  ;; The caller proved no SET! targets this local procedure. Only a
+  ;; direct tail call may refer to it in the body.
+  (when (and (null (last-tail formals)) (= 1 (length forms)))
+    (let* ((body (car forms)) (params (mapcar #'variable-name formals)))
+      (labels ((recursive-p (node)
+                 (let ((form (syntax-value node)))
+                   (when (consp form)
+                     (or (eq (syntax-value (first form)) name)
+                         (and (eq (syntax-value (first form)) (identifier "if"))
+                              (some #'recursive-p (cddr form))))))))
+        (when (and (loop-safe-p body name params t) (recursive-p body))
+          (loop-procedure name params body))))))
 
 (defun numeric-loop (head args next)
   (when (and (eq (syntax-value (first head)) (identifier "letrec"))

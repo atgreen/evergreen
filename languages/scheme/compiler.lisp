@@ -235,6 +235,23 @@
       (if forms (expression (car forms) next) (deliver (literal +unspecified+) next))))
 
 (defvar *internal-definitions* :top-level)
+(defvar *assigned-locals* nil)
+
+(defun assigned-locals (body)
+  ;; Expansion has given each local a unique symbol. Include assignments
+  ;; in nested closures, even if we cannot tell whether they will run.
+  (let ((names nil))
+    (labels ((walk (node)
+               (let ((form (syntax-value node)))
+                 (when (consp form)
+                   (let ((op (syntax-value (first form))))
+                     (unless (eq op (identifier "quote"))
+                       (when (and (eq op (identifier "set!")) (consp (cdr form)))
+                         (pushnew (syntax-value (second form)) names))
+                       (loop for tail = form then (cdr tail) while (consp tail)
+                             do (walk (car tail)))))))))
+      (mapc #'walk body))
+    names))
 
 (defun definition-name (header)
   (let ((value (syntax-value header)))
@@ -253,7 +270,8 @@
                (push form *internal-definitions*)
                (push (cons name (result :cons (literal +unspecified+) (literal nil)))
                      (builder-locals *body*))))
-    (compile-sequence body nil)))
+    (let ((*assigned-locals* (and names (assigned-locals body))))
+      (compile-sequence body nil))))
 
 (defun variadic (function required)
   (lambda (&rest args)
@@ -415,7 +433,10 @@
     (flet ((store (value)
              (emit :cell-store (if global (literal (gethash name *globals*)) (lexical-home name)) value)
              (deliver (literal +unspecified+) next)))
-      (if signature (store (procedure node (cdr signature) (cdr args)))
+      (if signature
+          (store (or (and (not global) (not (member name *assigned-locals*))
+                          (internal-loop name (cdr signature) (cdr args)))
+                     (procedure node (cdr signature) (cdr args))))
           (expression (second args) #'store)))))
 
 (defvar *standard-definitions* nil)

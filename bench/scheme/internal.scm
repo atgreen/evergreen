@@ -1,0 +1,10 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+(import (scheme base) (scheme write) (scheme time))
+(define (run n)
+  (define (sweep k total)
+    (if (> k 0) (sweep (- k 1) (+ k total)) total))
+  (let ((t (current-jiffy)))
+    (let ((answer (sweep n 0)))
+      (write (list answer (- (current-jiffy) t) (jiffies-per-second)))
+      (newline))))
+(run 1000000)

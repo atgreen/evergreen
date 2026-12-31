@@ -145,3 +145,14 @@ including 284 ms restoring the background compiler. The result stayed
 Keep that window fixed for the original comparison. Run
 `python3 tests/languages/scheme-loop-tier.py` to verify short, long and
 repeated loops and to bound their allocation separately from timing.
+
+## Internal recursion
+
+Run `target/release/egscm bench/scheme/internal.scm` in a fresh process
+for each sample. The output gives the sum, elapsed ticks and ticks per
+second. Three automatic-mode runs at 4fc789c77 took 521280, 523591 and
+511473 microseconds. After lowering unmodified local tail-recursive
+procedures they took 9782, 9755 and 9730 microseconds. All six results
+were 500000500000. The [adversarial test](../../tests/languages/scheme-arithmetic.py)
+replaces a local procedure through a nested closure and calls the old
+procedure. Its recursive call must still use the new binding.
