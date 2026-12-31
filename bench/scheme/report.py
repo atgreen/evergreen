@@ -32,6 +32,8 @@ def read(path, launch=None):
             groups[key][trial] = row
 
     def values(case, engine):
+        if engine in info.get("invalid_engines", {}):
+            return []
         samples = groups[case, engine]
         if set(samples) != set(range(len(samples))) or any("error" in r for r in samples.values()):
             return []
@@ -84,12 +86,19 @@ def report(path, by_case=False, launch=None):
     else:
         print(f"## {info['revision'][:12]}, input multiplier {info['scale']}")
         print("Median milliseconds per input batch (median absolute deviation in parentheses).")
+    engines = info.get("engines", ENGINES)
+    invalid = info.get("invalid_engines", {})
+    for engine, reason in invalid.items():
+        print(f"\n**Invalid {engine} comparison.** {reason}")
     print()
-    print("| Program |", " | ".join(ENGINES), "|")
-    print("| --- |" + " ---: |" * len(ENGINES))
+    print("| Program |", " | ".join(engines), "|")
+    print("| --- |" + " ---: |" * len(engines))
     for case in SPEC["cases"]:
         row = []
-        for engine in ENGINES:
+        for engine in engines:
+            if engine in invalid:
+                row.append("invalid")
+                continue
             times = values(case, engine)
             if not times:
                 row.append("missing/failed")
@@ -106,6 +115,8 @@ def report(path, by_case=False, launch=None):
         scopes.update({case: [case] for case in SPEC["cases"]})
     for label, cases in scopes.items():
         for engine, tier, result in comparisons(values, cases, info["seed"]):
+            if tier not in engines or engine not in engines:
+                continue
             if result is None:
                 if len(cases) > 1:
                     print(f"| {label} | {engine}/{tier} | insufficient complete samples | | | |")

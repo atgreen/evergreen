@@ -81,6 +81,38 @@ input, loading, compilation, execution, verification and process exit.
 Record peak RSS in KiB. This measures script latency, not a reboot or
 the startup of a saved executable.
 
+### First and repeat measurements
+
+The [raw records](script-launches.jsonl) and [case report](script-launches.md)
+use the same hardware, versions and conditions as the vector experiment.
+The driver at 49d79c3c4 used the f8d13022b executable. The intervening
+changes only touched tests and benchmark tooling. Run the commands above
+with seed 816. All 2,800 launches checked their answers. One engine's
+library installation changed during the run, invalidating its timings.
+
+| Rival | Auto time / rival on first launch | Auto wins | Auto time / rival on repeat | Auto wins |
+| --- | ---: | ---: | ---: | ---: |
+| Chibi | 1.048 | 4/20 | 1.053 | 3/20 |
+| Chez | 3.255 | 0/20 | 3.246 | 0/20 |
+| Guile | 1.424 | 2/20 | 5.982 | 0/20 |
+| Racket | Invalid | — | Invalid | — |
+
+The ratios are geometric means over programs. For example, the sum
+script took 352.93 ms in automatic mode, then 353.79 ms. With Guile
+it took 198.30 ms then 65.33 ms. Median first-launch peak RSS was
+156,774 KiB for Evergreen and 41,666 KiB for Guile. The latter fell
+to 19,138 KiB on repeat. Guile's [compiled file cache](https://www.gnu.org/software/guile/manual/guile.pdf#page=81)
+is an important advantage for repeated scripts. [Chez](https://cisco.github.io/ChezScheme/csug/use.html)
+can also accept precompiled files. Our command always passed source.
+
+The separate disassembly build installed 14 Racket R5RS and compatibility
+library .zo files in the local reference installation partway through.
+The median across the 20 first launches fell from 773 ms in round 4 to
+313 ms in round 6. All original rows are retained. The header marks
+Racket invalid so the report refuses to pool the two conditions.
+[See the replacement experiment](racket.md#script-launches). Prepare
+dependencies before a run and keep the installation fixed throughout.
+
 ## Check the Fourier transform on nonzero inputs
 
 The fixed FFT workload uses zero-filled data. Keep that workload

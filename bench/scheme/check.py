@@ -50,6 +50,13 @@ def check(directory):
         pass
     else:
         raise AssertionError("treated a script launch as a warmed timing")
+    lines = data.read_text().splitlines()
+    header = json.loads(lines[0])
+    header["invalid_engines"] = {"t1": "library changed"}
+    lines[0] = json.dumps(header)
+    data.write_text("\n".join(lines) + "\n")
+    _, values = read(data, "first")
+    assert next(comparisons(values, cases, 1)) == ("t1", "auto", None)
     del paired[0]["repeat"]
     assert evaluate(paired, "first") == ("t1", "auto", None)
 

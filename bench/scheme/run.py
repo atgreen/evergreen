@@ -136,7 +136,7 @@ def main():
     errors = 0
     with TemporaryDirectory() as d, a.out.open("x") as out:
         print(json.dumps(dict(revision=rev, suite=SPEC["commit"], platform=platform.platform(),
-                              seed=a.seed, scale=a.scale, argv=sys.argv[1:])), file=out)
+                              seed=a.seed, scale=a.scale, engines=a.engines, argv=sys.argv[1:])), file=out)
         for index in range(a.samples):
             pairs = [(e, c) for c in a.cases for e in a.engines]
             rng.shuffle(pairs)

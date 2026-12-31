@@ -1,5 +1,39 @@
 # Where Racket CS gets ahead
 
+## Latest warmed results at 602bc27e8
+
+All 600 processes in the [rerun](racket20.jsonl) verified their answers.
+Racket CS 9.2 was faster on 19 of 20. Evergreen's time divided by
+Racket's was **17.97** in automatic mode and **14.78** in forced T2,
+using geometric means of the 20 median ratios. The [full results](racket20.md)
+give every median, spread, inverse ratio and 95% bootstrap interval.
+The two compiler improvements below help, especially on queens and
+primes. This run used precompiled Racket dependencies throughout.
+Session conditions also changed, so use the focused experiments to
+evaluate individual changes.
+
+| Median ms per v1 input | Evergreen auto | Forced T2 | Racket CS |
+| --- | ---: | ---: | ---: |
+| Floating-point sum | 0.0796 | 0.0783 | 0.3185 |
+| Integer sum | 0.4614 | 0.1208 | 0.0620 |
+| Seven queens | 1.698 | 1.606 | 0.0232 |
+| Prime sieve | 34.773 | 34.461 | 0.2564 |
+| Parsing | 247.96 | 151.18 | 2.605 |
+| Continuation-passing Takeuchi | 20.308 | 19.952 | 0.1141 |
+
+The biggest remaining ratio is cpstak. It passes the next step as a
+procedure. This costs 47,646 transfers and 17,350 resumes per input in
+both the original and revised diagnostic builds. Speeding up just the
+arithmetic or promoting these same operations earlier leaves most of
+the work in place.
+
+```sh
+python3 -B bench/scheme/run.py --engines auto t2 racket --samples 10 --seed 823 --out warm.jsonl
+python3 -B bench/scheme/report.py --by-case warm.jsonl
+```
+
+## Earlier baseline
+
 The [full seven-engine comparison](vectors-full.md) at f8d13022b put
 Racket CS 9.2 ahead on 19 of 20 warmed programs. The geometric mean of
 the egscm auto/Racket time ratios was 22.77. Even with T2 forced, it
@@ -182,3 +216,43 @@ python3 -B bench/scheme/run.py --cases deriv primes parsing scheme nqueens --sam
 python3 -B bench/scheme/trace.py --cases nqueens deriv primes parsing scheme --tiers auto t1 t2 --out pairs-trace.jsonl
 python3 -B bench/scheme/dispatch.py --cases nqueens sum sumfp fib deriv primes cpstak scheme parsing --revisions 7f00c82ed f56db97e8 602bc27e8 --out counts.jsonl
 ```
+
+## Script launches
+
+The [first experiment](README.md#first-and-repeat-measurements) mixed two
+states of the shared Racket installation. We retained those samples and
+excluded that engine from its summary. For the [replacement](racket-launches.jsonl)
+at 9dbec530d, all R5RS and mutable-pair compatibility libraries were
+already built. We checked the library timestamps after the run. The
+application input was a fresh source file on every trial. No program
+was precompiled. Each trial started two independent processes in order,
+running one checked v1 input each. The [timing report](racket-launches.md)
+covers ten trials per program in both engines.
+
+To prepare the same dependencies, compile a separate minimal module in
+a writable Racket installation before benchmarking. Use Racket CS 9.2
+and keep the installation unchanged until the last sample.
+
+```sh
+work=$(mktemp -d)
+printf '#lang r5rs\n(#%%require (only racket/base when unless error current-inexact-monotonic-milliseconds))\n' > "$work/imports.rkt"
+racket -l raco -- make "$work/imports.rkt"
+python3 -B bench/scheme/scripts.py --engines auto racket --samples 10 --seed 825 --out launches.jsonl
+python3 -B bench/scheme/report.py --launch first --by-case launches.jsonl
+python3 -B bench/scheme/report.py --launch repeat --by-case launches.jsonl
+```
+
+All 800 processes verified their outputs. No .zo timestamp in the
+reference installation changed. Racket had lower median latency on
+20 of 20 programs in each phase. Evergreen's geometric mean time ratio
+was 1.223 on first launch and 1.225 on repeat.
+
+| First launch | Evergreen ms | Racket ms | Evergreen peak KiB | Racket peak KiB |
+| --- | ---: | ---: | ---: | ---: |
+| sum | 350.30 | 300.43 | 157,032 | 85,432 |
+| array1 | 354.09 | 299.61 | 157,830 | 85,422 |
+| nqueens | 354.42 | 300.44 | 158,410 | 85,262 |
+| parsing | 846.95 | 428.09 | 287,196 | 97,298 |
+
+Startup dominates short scripts. The separate warmed measurements
+expose a much larger gap when a program performs the same work repeatedly.
