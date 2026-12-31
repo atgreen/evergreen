@@ -118,6 +118,11 @@
       (bind "macroexpand-1" (lambda (x) (expand-data x t)))
       (bind "hash-map" (lambda (&rest items) (build-map items nil)))
       (bind "hash-set" (lambda (&rest items) (build-set items nil)))
+      (bind "set?" (lambda (x) (if (and (pmap-p x) (pmap-set-p x)) :true :false)))
+      (bind "disj" #'disj-items)
+      (bind "keys" #'map-keys)
+      (bind "vals" #'map-vals)
+      (bind "select-keys" #'select-keys)
       (bind "vector" #'make-vec)
       (bind "hash" #'value-hash)
       (bind "get" #'lookup)
@@ -187,6 +192,13 @@
   (format *error-output* "egclj: invalid option ~A~%Usage: egclj [--noinform] [--tier t1|t2|auto] [--] [FILE|- [ARG...]]~%" arg)
   (egcl-ext:exit :code 2))
 
+(defun install-library (name procedures)
+  (setf (gethash name *namespaces*) (make-imports))
+  (funcall procedures
+           (lambda (symbol fn)
+             (let ((key (concatenate 'string name "/" symbol)))
+               (setf (gethash key *vars*) (list fn key))))))
+
 (defun start (&optional step)
   (egcl.xc::enter-compiler-step)
   (when (eql step 1) (return-from start 1))
@@ -202,11 +214,8 @@
     (dolist (name '("user" "clojure.core"))
       (setf (gethash name *namespaces*) (make-imports)))
     (install-core-macros)
-    (setf (gethash "clojure.string" *namespaces*) (make-imports))
-    (string-procedures
-     (lambda (name fn)
-       (let ((key (concatenate 'string "clojure.string/" name)))
-         (setf (gethash key *vars*) (list fn key)))))
+    (install-library "clojure.string" #'string-procedures)
+    (install-library "clojure.set" #'set-procedures)
     (loop while args for arg = (pop args) do
       (cond ((equal arg "--noinform") (setf noinform t))
             ((equal arg "--tier")

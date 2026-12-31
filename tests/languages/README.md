@@ -572,6 +572,14 @@ value (or `nil` for a missing key), followed by any extra arguments.
 `get-in` returns its optional default only when a key is missing. An empty
 path reads the whole value and writes at the key `nil`.
 
+The [set tests](clojure-set.py) exercise `set?`, `disj`, `keys`, `vals`
+and `select-keys` along with the twelve public functions in `clojure.set`.
+Use `union`, `intersection`, `difference`, `select`, `subset?` and
+`superset?` on sets. For sets of maps, `project` keeps selected keys,
+`index` groups rows by them and `join` matches shared keys or a supplied
+key mapping. `rename` changes the keys across a relation, `rename-keys`
+works on a single map and `map-invert` swaps the keys and values.
+
 [Callable value tests](clojure-callables.py) cover lookup by keyword
 or symbol, `(my-map key default)`, vector indexing and set membership.
 These values also work as arguments to `map`, `filter`, `apply` and

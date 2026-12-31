@@ -156,10 +156,11 @@
          (map-put collection (vec-nth x 0) (vec-nth x 1)))
         (t (error "invalid conj operands"))))
 
-(defun without-key (map key)
+(defun without-key (map key &optional set-p)
   ;; Copy only the search path. A missing key keeps its original root.
   (unless map (return-from without-key nil))
-  (unless (and (pmap-p map) (not (pmap-set-p map))) (error "dissoc expects a map"))
+  (unless (and (pmap-p map) (eq set-p (pmap-set-p map)))
+    (error (if set-p "disj expects a set" "dissoc expects a map")))
   (let ((hash (value-hash key)) (record (pmap-record map)))
     (labels ((drop-key (node shift)
                (cond ((null node) nil)
@@ -179,5 +180,5 @@
                               (when (some #'identity copy) copy))))))))
       (let ((root (drop-key (pmap-root map) 0)))
         (if (eq root (pmap-root map)) map
-            (pmap (1- (pmap-size map)) root nil (pmap-metadata map)
+            (pmap (1- (pmap-size map)) root set-p (pmap-metadata map)
                   (unless (and record (member key (native-class-keys record))) record)))))))
