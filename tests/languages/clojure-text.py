@@ -7,6 +7,46 @@ from tempfile import TemporaryDirectory
 from clojure_reference import binary, compare
 
 compare(r"""
+(require '[clojure.string :as s])
+(prn (mapv #(s/split "a::b::" #":" %) [-1 0 1 2 3 4 10]))
+(prn (mapv #(s/split "ab" #"" %) [-1 0 1 2 3]))
+(prn (s/split "" #"") (s/split "ab" #"(?=b)") (s/split "b" #"b"))
+(prn (s/split ":a::" #"(:)" -1) (s/split "ab" #"(.)" 2) (s/split "abc" #"^"))
+(prn (mapv (fn [n] (try (s/split "a:b:c" #":" n) (catch Throwable e :err)))
+           [1.99 2N 2147483648 nil \a]))
+(prn (try (s/split :a #":") (catch Throwable e :err))
+     (try (s/split "a:b" ":") (catch Throwable e :err)))
+""", r"""[["a" "" "b" "" ""] ["a" "" "b"] ["a::b::"] ["a" ":b::"] ["a" "" "b::"] ["a" "" "b" ":"] ["a" "" "b" "" ""]]
+[["a" "b" ""] ["a" "b"] ["ab"] ["a" "b"] ["a" "b" ""]]
+[""] ["a" "b"] []
+["" "a" "" ""] ["" "b"] ["abc"]
+[["a:b:c"] ["a" "b:c"] :err :err :err]
+:err :err
+""", "split limits, empty fields and zero-width delimiters")
+
+compare(r"""
+(require '[clojure.string :as s])
+(doseq [f [s/replace s/replace-first]]
+  (prn (f "b ab" #"(a)?b" "<$1>") (f "a" #"(a)" "$12") (f "abc" #"" "_"))
+  (prn (f "a b" #"." (constantly "$0")) (f "abc" #"(a)" (s/re-quote-replacement "$1\\")))
+  (prn (f [:a] "a" "b") (f :a #"a" "b") (f "aba" #"(a)(b)" (fn [[_ a b]] (str b a))))
+  (prn (mapv (fn [r] (try (f "abc" #"(a)" r) (catch Throwable e :bad)))
+             ["$00" "$01" "$0" "$" "$x" "$2" "a\\" "\\a" "\\$0" (constantly \a)])))
+(prn (s/replace "a b a" #"[ab]" {"a" "1" "b" "2"}))
+(prn (s/replace "x" #"z" "$") (s/replace "ab" "a" "$1"))
+""", r""""<> <a>" "a2" "_a_b_c_"
+"$0$0$0" "$1\\bc"
+"[:b]" ":b" "baa"
+["abc" "abc" "abc" :bad :bad :bad :bad "abc" "$0bc" :bad]
+"<> ab" "a2" "_abc"
+"$0 b" "$1\\bc"
+"[:b]" ":b" "baa"
+["abc" "abc" "abc" :bad :bad :bad :bad "abc" "$0bc" :bad]
+"1 2 1"
+"x" "$1b"
+""", "regex replacement templates, callbacks and object conversion")
+
+compare(r"""
 (prn (re-matches #"([a-z]+)-(\d+)" "abc-42") (re-matches #"ab" "abcd"))
 (prn (re-find #"(a)?b" "xb") (re-find #"^x" "ab") (re-find #"(?i)abc" "-ABC"))
 (prn (vec (re-seq #"(cat)|(dog)" "catdog")) (vec (re-seq #"" "abc")))

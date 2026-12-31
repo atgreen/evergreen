@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "2b6c9e53aa962a64ff2f2633a4f90681a04caf69b471b6216dbdb45ff097f1cc"
+PROBE_DIGEST = "107e34da2390a982944138565dc3491320fde0e89beec304176f600374f71123"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -185,6 +185,12 @@ PROBES = [
     ("clojure.core/re-find", "2", r'(re-find #"<(.+?)>" "<a><b>")'),
     ("clojure.core/re-matches", "2", r'(re-matches #"a|ab" "ab")'),
     ("clojure.core/re-seq", "2", r'(vec (re-seq #"(\d+)" "a21b42"))'),
+    ("clojure.string/split", "2", r'(clojure.string/split "CamelCase" #"(?=[A-Z])")'),
+    ("clojure.string/split", "3", r'(clojure.string/split "a::b:" #":" -1)'),
+    ("clojure.string/replace", "3", r'(clojure.string/replace "a1 b2" #"(\w)(\d)" "$2$1")'),
+    ("clojure.string/replace-first", "3", r'(clojure.string/replace-first "aba" #"a" (constantly "$0"))'),
+    ("clojure.string/escape", "2", r'(clojure.string/escape "a&b" {\& "&amp;"})'),
+    ("clojure.string/re-quote-replacement", "1", r'(clojure.string/re-quote-replacement "$1\\")'),
 ]
 
 

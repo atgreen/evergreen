@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 165 example programs, and compares each example's output
+inventory and 171 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1088,12 +1088,21 @@ intersections remain unsupported. Regex literals are not EDN.
 The built-in `clojure.string` namespace provides `blank?`, `trim`, `triml`,
 `trimr`, `trim-newline`, `join`, `reverse`, `upper-case`, `lower-case`,
 `capitalize`, `index-of`, `last-index-of`, `includes?`, `starts-with?`,
-`ends-with?`, `split-lines`, `escape` and `re-quote-replacement`.
-`replace` and `replace-first` accept literal strings and characters.
-Case conversion and prefix, suffix and substring tests convert the
+`ends-with?`, `split`, `split-lines`, `escape` and `re-quote-replacement`.
+`split` takes a regular expression. By default it drops trailing empty
+fields. A negative limit keeps them and a positive limit caps the number
+of fields, leaving the remainder in the last one.
+
+`replace` and `replace-first` accept literal strings, characters and
+regular expressions. With a regex, a replacement string can reference
+the whole match as `$0` and captures as `$1`, `$2` and so on. A replacement
+function receives the same string or vector as `re-find` and must return
+a string, which is inserted literally.
+
+Replacement, case conversion and prefix, suffix and substring tests convert the
 first argument to text and reject `nil`. For example,
 `(clojure.string/upper-case :a/b)` returns `":A/B"`. The search term
-must be a string. Replacement still requires a literal match.
+for `includes?`, `starts-with?` and `ends-with?` must be a string.
 Search offsets count Unicode code points.
 Case conversion uses the native character mappings and can differ for
 locale-sensitive or multi-character conversions. This example prints `2`.
