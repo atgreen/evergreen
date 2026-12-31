@@ -107,7 +107,8 @@
 
 ;;; Classes
 
-(defun build-class (name namespace cell spec &rest values)
+(defun class-arguments (spec values)
+  "The bases, metaclass keyword and other keywords of a class statement."
   (let ((bases nil) (metaclass nil) (keywords nil))
     (loop for kind in spec for value in values do
       (cond ((eq kind :positional) (push value bases))
@@ -115,22 +116,75 @@
             ((equal kind "metaclass") (setf metaclass value))
             ((stringp kind) (push (cons kind value) keywords))
             (t (type-fail "unsupported class argument"))))
-    (setf bases (nreverse bases))
+    (values (nreverse bases) metaclass (nreverse keywords))))
+
+(defun effective-metaclass (bases metaclass)
+  "The class of a new class: the most derived of the given metaclass and
+the bases' classes. NIL means TYPE."
+  (let ((winner (and metaclass (not (eq metaclass (builtin-type "type"))) metaclass)))
+    (when (and winner (not (py-type-p winner))) (return-from effective-metaclass winner))
+    (dolist (b bases winner)
+      (let ((m (and (py-type-p b) (py-type-metaclass b))))
+        (when m
+          (cond ((or (null winner) (subtype-p m winner)) (setf winner m))
+                ((subtype-p winner m))
+                (t (type-fail "metaclass conflict: the metaclass of a derived class must be a (non-strict) subclass of the metaclasses of all its bases"))))))))
+
+(defun prepare-namespace (qualname module name spec &rest values)
+  "The namespace a class body runs in: a table, or the mapping the
+metaclass's __prepare__ returns."
+  (multiple-value-bind (bases metaclass keywords) (class-arguments spec values)
+    (let* ((meta (effective-metaclass bases metaclass))
+           (prepare (and meta (lookup-attribute meta "__prepare__"))))
+      (if (or (null prepare) (eq prepare +unbound+))
+          (let ((ns (make-hash-table :test 'equal)))
+            (setf (gethash "__module__" ns) module (gethash "__qualname__" ns) qualname)
+            ns)
+          (let ((ns (call-general prepare (list name (coerce bases 'simple-vector)) keywords)))
+            (if (py-dict-p ns)
+                ;; A plain dict needs no special handling.
+                (let ((table (make-hash-table :test 'equal)))
+                  (dict-each ns (lambda (k v) (setf (gethash k table) v)))
+                  (setf (gethash "__module__" table) module (gethash "__qualname__" table) qualname)
+                  table)
+                (progn (set-item ns "__module__" module)
+                       (set-item ns "__qualname__" qualname)
+                       ns)))))))
+
+(defun namespace-table (namespace)
+  "The names a class body defined, as a table."
+  (if (hash-table-p namespace) namespace
+      (let ((table (make-hash-table :test 'equal)) (source (native-value namespace)))
+        (if (py-dict-p source)
+            (dict-each source (lambda (k v) (when (stringp k) (setf (gethash k table) v))))
+            (iterate (call-attribute namespace "keys")
+                     (lambda (k) (when (stringp k) (setf (gethash k table) (get-item namespace k))))))
+        table)))
+
+(defun build-class (name namespace cell spec &rest values)
+  (multiple-value-bind (bases metaclass keywords) (class-arguments spec values)
     (dolist (b bases)
       (unless (py-type-p b) (type-fail "bases must be types"))
       (when (eq (py-type-native b) :final)
         (type-fail "type '~A' is not an acceptable base type" (py-type-name b))))
-    (let ((class (if (and metaclass (not (eq metaclass (builtin-type "type"))))
-                     (call-general metaclass (list name (coerce bases 'simple-vector) (dict-from-table namespace))
-                                   nil)
-                     (create-class name bases namespace))))
+    (let* ((meta (effective-metaclass bases metaclass))
+           (class (if meta
+                      ;; The metaclass makes the class. type.__new__ runs
+                      ;; __init_subclass__ and __set_name__.
+                      (call-general meta
+                                    (list name (coerce bases 'simple-vector)
+                                          (if (hash-table-p namespace) (dict-from-table namespace) namespace))
+                                    keywords)
+                      (let ((class (create-class name bases namespace)))
+                        (initialize-subclass class keywords)
+                        class))))
       (setf (car cell) class)
-      (when (py-type-p class) (initialize-subclass class keywords))
       class)))
 
-(defun create-class (name bases namespace)
+(defun create-class (name bases namespace &optional metaclass)
   (let* ((bases (or bases (list (builtin-type "object"))))
          (class (make-type name bases :module (or (gethash "__module__" namespace) "__main__"))))
+    (setf (py-type-metaclass class) (effective-metaclass bases metaclass))
     (when (some (lambda (b) (eq (py-type-native b) :builtin-only)) bases)
       (type-fail "subclassing ~A is not supported yet"
                   (py-type-name (find :builtin-only bases :key #'py-type-native))))

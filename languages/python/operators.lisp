@@ -476,8 +476,12 @@
                   (+ (py-range-start x)
                      (* (py-range-step x) (normalize-index (sequence-key key "range") (range-length x) "range object")))))
     (py-type
-     (let ((method (type-lookup x "__class_getitem__")))
-       (if (eq method +unbound+) x (py-call (bind-descriptor method nil x) key))))
+     (let ((meta (and (py-type-metaclass x) (special-method x "__getitem__"))))
+       (if meta
+           ;; The metaclass defines subscription of its classes.
+           (call-method meta x key)
+           (let ((method (type-lookup x "__class_getitem__")))
+             (if (eq method +unbound+) x (py-call (bind-descriptor method nil x) key))))))
     (t (let ((method (special-method x "__getitem__")))
          (if method (call-method method x key)
              (type-fail "'~A' object is not subscriptable" (type-name x)))))))

@@ -44,7 +44,8 @@
 ;;; The type hierarchy
 
 ;; Builtin types whose values an instance of a subclass can carry.
-(defparameter +value-types+ '("int" "float" "str" "bytes" "tuple" "frozenset" "list" "dict" "set"))
+(defparameter +value-types+ '("int" "float" "str" "bytes" "tuple" "frozenset" "list" "dict" "set"
+                              "property" "staticmethod" "classmethod"))
 (defparameter +mutable-value-types+ '("list" "dict" "set"))
 
 (defun define-builtin-type (name bases &key (native :builtin))
@@ -103,7 +104,7 @@
 (defparameter +unsubclassable+
   '("bool" "NoneType" "function" "builtin_function_or_method" "method" "range" "slice"
     "NotImplementedType" "ellipsis" "iterator" "generator" "coroutine" "async_generator"
-    "module" "property" "staticmethod" "classmethod" "super" "type"))
+    "module" "super"))
 
 (defun define-types ()
   (clrhash *builtin-types*)
@@ -173,17 +174,29 @@
     ("mro" (self) (make-list-from (py-type-mro self)))
     ("__subclasses__" (self) (declare (ignore self)) (py-list))
     ("__repr__" (self) (py-repr self)))
+  ;; type(x) is the class of x. type(name, bases, namespace), also as
+  ;; M.__new__(M, name, bases, namespace) from a metaclass, makes a class.
   (setf (gethash "__new__" (py-type-dict (builtin-type "type")))
         (py-staticmethod
-         (lambda (meta &rest args)
-           (declare (ignore meta))
-           (case (length args)
-             (1 (py-type-of (first args)))
-             (3 (destructuring-bind (name bases namespace) args
-                  (let ((table (make-hash-table :test 'equal)))
-                    (dict-each namespace (lambda (k v) (setf (gethash k table) v)))
-                    (create-class name (coerce bases 'list) table))))
-             (t (type-fail "type() takes 1 or 3 arguments"))))))
+         (builtin-lambda "__new__" (args keywords)
+           (destructuring-bind (meta &rest args) args
+             (case (length args)
+               (1 (py-type-of (first args)))
+               (3 (destructuring-bind (name bases namespace) args
+                    (let ((class (create-class name (iterate-list bases) (namespace-table namespace)
+                                               (and (py-type-p meta) (not (eq meta (builtin-type "type"))) meta))))
+                      (initialize-subclass class keywords)
+                      class)))
+               (t (type-fail "type() takes 1 or 3 arguments")))))))
+  (let ((dict (py-type-dict (builtin-type "type"))))
+    (setf (gethash "__init__" dict)
+          (native-method "__init__" (builtin-lambda "__init__" (args keywords) nil))
+          ;; Calling a class makes an instance, unless its metaclass says otherwise.
+          (gethash "__call__" dict)
+          (native-method "__call__" (builtin-lambda "__call__" (args keywords)
+                                      (instantiate (first args) (rest args) keywords)))
+          (gethash "__prepare__" dict)
+          (py-classmethod (builtin-lambda "__prepare__" (args keywords) (make-dict)))))
   (define-methods "BaseException"
     ("__init__" (self &rest args) (setf (py-exception-args self) (coerce args 'simple-vector)) nil)
     ("__str__" (self) (exception-str self))
@@ -355,6 +368,27 @@ up, in terms of the generic operations, so a subclass inherits them."
         (when (member type-name '("int" "bool") :test #'equal)
           (method "__index__" #'numeric)
           (method "__invert__" #'invert)))))
+  ;; An instance of a subclass of property, classmethod or staticmethod
+  ;; is a descriptor through these.
+  (dolist (type-name '("property" "classmethod" "staticmethod"))
+    (let ((m (native-method "__get__" (lambda (self instance &optional owner)
+                                        (bind-descriptor self instance owner)))))
+      (setf (native-method-value-type m) t
+            (gethash "__get__" (py-type-dict (builtin-type type-name))) m)))
+  (let ((dict (py-type-dict (builtin-type "property"))))
+    (flet ((method (name fn)
+             (let ((m (native-method name fn)))
+               (setf (native-method-value-type m) t (gethash name dict) m))))
+      (method "__set__" (lambda (self instance value)
+                          (py-call (or (py-property-fset self)
+                                       (py-error "AttributeError" "property has no setter"))
+                                   instance value)
+                          nil))
+      (method "__delete__" (lambda (self instance)
+                             (py-call (or (py-property-fdel self)
+                                          (py-error "AttributeError" "property has no deleter"))
+                                      instance)
+                             nil))))
   ;; A subclass of a mutable type starts empty. Its __init__ fills it.
   (flet ((init (type-name fn)
            (let ((m (native-method "__init__" fn)))

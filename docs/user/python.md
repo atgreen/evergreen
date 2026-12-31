@@ -115,6 +115,7 @@ prints, in T1, T2 and automatic mode (`make test-egpy`).
 | Exception sources | [generator_sources.py](../../tests/languages/python/generator_sources.py) | A generator's `try` catches errors from arithmetic, builtins, imports, nested generators and called functions, after any nearer handler |
 | Suspended handlers | [generator_handlers.py](../../tests/languages/python/generator_handlers.py) | `yield` inside `try`, `except`, `else`, `finally` and `with`; `break`, `continue` and `return` through cleanups; `close()` running `finally` and `__exit__`; `sys.exc_info()` |
 | Builtin subclasses | [subclasses.py](../../tests/languages/python/subclasses.py) | Classes derived from `list`, `dict`, `float`, `int`, `str`, `tuple` and `set`: inherited methods and operators, `super()`, `__new__`, hashing and comparison with plain values |
+| Metaclasses | [metaclasses.py](../../tests/languages/python/metaclasses.py) | Classes derived from `type`: `__prepare__` with a namespace object, `__new__`, `__init__`, `__call__`, special methods and properties on the metaclass, `type(name, bases, dict)`, subclasses of `property` and `classmethod` |
 | Namespaces | [namespaces.py](../../tests/languages/python/namespaces.py) | Live `globals()`, class-body `locals()`, `vars()` and `__dict__`; `import builtins` |
 | Standalone use | [python.py](../../tests/languages/python.py) | Empty directory, no PATH, closures across GC, REPL recovery, exit codes |
 
@@ -138,8 +139,7 @@ environment variable are searched after the program's own.
 - A class can derive from `int`, `float`, `str`, `bytes`, `tuple`,
   `frozenset`, `list`, `dict` or `set`. Builtin functions that insist on
   an exact builtin value, rather than using its methods, may still
-  reject such an instance. `type` cannot be subclassed, so there are no
-  metaclasses written in Python.
+  reject such an instance.
 - There is no `match`, complex numbers, `except*` or annotation
   evaluation. Annotations are parsed and ignored. `async def` and
   `await` work, but `async for`, `async with` and an event loop do not.

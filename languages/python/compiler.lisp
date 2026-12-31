@@ -131,14 +131,31 @@
      (invoke #'class-load (variable-home ".ns" node) (literal name) (literal (global-cell name))
              (literal (gethash name *builtins*))))))
 
+;; A class body's namespace is a table, or the mapping a metaclass's
+;; __prepare__ returned, which sees every name the body binds.
+
 (defun class-load (namespace name cell builtin)
-  (multiple-value-bind (value found) (gethash name namespace)
+  (multiple-value-bind (value found)
+      (if (hash-table-p namespace)
+          (gethash name namespace)
+          (python-handler-case (values (get-item namespace name) t)
+            (py-raised (c)
+              (if (instancep (delivered (raised-exception c)) (builtin-type "KeyError"))
+                  (values nil nil)
+                  (resignal c)))))
     (cond (found value)
           ((not (eq (car cell) +unbound+)) (car cell))
           ((and builtin (not (eq (car builtin) +unbound+))) (car builtin))
           (t (unbound-error name :global)))))
 
-(defun class-store (namespace name value) (setf (gethash name namespace) value) nil)
+(defun class-store (namespace name value)
+  (if (hash-table-p namespace)
+      (setf (gethash name namespace) value)
+      (set-item namespace name value))
+  nil)
+
+(defun class-locals (namespace)
+  (if (hash-table-p namespace) (namespace-proxy namespace nil) namespace))
 
 (defun store-name (name value node)
   (ecase (name-kind *scope* name)
@@ -162,7 +179,9 @@
   nil)
 
 (defun class-delete (namespace name)
-  (unless (remhash name namespace) (unbound-error name :global))
+  (if (hash-table-p namespace)
+      (unless (remhash name namespace) (unbound-error name :global))
+      (delete-item namespace name))
   nil)
 
 ;;; Expressions
@@ -576,7 +595,7 @@ is this call site's vector of a type, the epoch and the answer."
     (if (and (eq (svref cache 0) type) (eql (svref cache 1) *method-epoch*))
         (svref cache 2)
         ;; Classes, modules and super objects look attributes up elsewhere.
-        (let ((attr (if (or (eq type (bt "type")) (eq type (bt "module")) (eq type (bt "super")))
+        (let ((attr (if (or (subtype-p type (bt "type")) (eq type (bt "module")) (eq type (bt "super")))
                         +unbound+
                         (type-lookup type name))))
           ;; On an instance of a class derived from a builtin type, a
@@ -662,7 +681,7 @@ is this call site's vector of a type, the epoch and the answer."
               (eq (name-kind *scope* (third function)) :global)
               (or (string= (third function) "globals") (member (scope-kind *scope*) '(:module :class))))
          (if (and (eq (scope-kind *scope*) :class) (string/= (third function) "globals"))
-             (invoke #'namespace-proxy (variable-home ".ns" node) (result :nil))
+             (invoke #'class-locals (variable-home ".ns" node))
              (invoke #'namespace-proxy (literal *globals*) (constant :t))))
         ((and simple (eq (car function) :attr))
          (let* ((object (expression (second (cdr function))))
@@ -1467,7 +1486,8 @@ is this call site's vector of a type, the epoch and the answer."
            (spec (mapcar (lambda (a) (if (eq (car a) :keyword) (second a) (car a))) bases))
            (scope (node-scope node))
            (qualname (qualify-name name))
-           (namespace (invoke #'make-namespace (literal qualname) (literal *module-name*)))
+           (namespace (apply #'invoke #'prepare-namespace (literal qualname) (literal *module-name*)
+                             (literal name) (literal spec) base-homes))
            (code (let ((*scope* scope) (*qualname* qualname) (*parameters* nil)
                        (*core-name* (intern qualname :keyword)))
                    (closure 1 (lambda ()

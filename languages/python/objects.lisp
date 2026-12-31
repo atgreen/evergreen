@@ -29,8 +29,9 @@
   (or (gethash x *ids*) (setf (gethash x *ids*) (incf *next-id* 16))))
 
 ;; FOREIGN is the address of the C type this type mirrors, see capi.lisp.
+;; METACLASS is the class of this class when that is not TYPE itself.
 (defstruct (py-type (:constructor %make-py-type)) name (module "builtins") bases mro
-  (dict (make-hash-table :test 'equal)) native foreign)
+  (dict (make-hash-table :test 'equal)) native foreign metaclass)
 ;; VALUE is the builtin value an instance of a class derived from int,
 ;; str, dict and the like stands for. See NATIVE-VALUE.
 (defstruct (py-object (:constructor %make-py-object (type))) type (dict nil) (value nil))
@@ -274,7 +275,7 @@ left one becomes a RuntimeError (PEP 479)."
                 (:not-implemented (bt "NotImplementedType"))
                 (:ellipsis (bt "ellipsis"))
                 (t (bt "object"))))
-      (py-type (bt "type"))
+      (py-type (or (py-type-metaclass x) (bt "type")))
       (py-set (if (py-set-frozen x) (bt "frozenset") (bt "set")))
       (py-function (bt "function"))
       (bound-method (bt "method"))
@@ -389,10 +390,16 @@ method they found for a type until it does, see SITE-METHOD.")
            ((equal name "__mro__") (coerce (py-type-mro x) 'simple-vector))
            ((equal name "__bases__") (coerce (py-type-bases x) 'simple-vector))
            ((equal name "__dict__") (namespace-proxy (py-type-dict x) nil t))
-           (t (let ((attr (type-lookup x name)))
+           (t (let* ((metatype (or (py-type-metaclass x) (builtin-type "type")))
+                     (meta (if (py-type-metaclass x) (type-lookup metatype name) +unbound+))
+                     ;; A data descriptor of the metaclass, such as a
+                     ;; property, comes before the class's own attributes.
+                     (attr (if (and (not (eq meta +unbound+)) (data-descriptor-p meta))
+                               +unbound+
+                               (type-lookup x name))))
                 (if (eq attr +unbound+)
-                    (let ((meta (type-lookup (builtin-type "type") name)))
-                      (cond ((not (eq meta +unbound+)) (bind-descriptor meta x (builtin-type "type")))
+                    (let ((meta (if (eq meta +unbound+) (type-lookup metatype name) meta)))
+                      (cond ((not (eq meta +unbound+)) (bind-descriptor meta x metatype))
                             ;; A type made in C answers for its own attributes.
                             ((py-type-foreign x) (foreign-type-attribute x name))
                             (t +unbound+)))
@@ -460,21 +467,29 @@ method they found for a type until it does, see SITE-METHOD.")
         (t +unbound+)))
 
 (defun super-lookup (s name)
+  ;; super(T, x): when x is an instance of T, which includes a class
+  ;; whose metaclass is T, search the class of x after T and bind to x.
+  ;; Otherwise x is a subclass of T: search x's own order, as a
+  ;; classmethod's super() does.
   (let* ((self (py-super-self s))
-         (start (if (py-type-p self) self (py-type-of self)))
-         (mro (cdr (member (py-super-type s) (py-type-mro start)))))
+         (type (py-super-type s))
+         (class-of-self (py-type-of self))
+         (as-instance (member type (py-type-mro class-of-self)))
+         (start (if as-instance class-of-self self))
+         (mro (cdr (if as-instance as-instance (and (py-type-p self) (member type (py-type-mro self)))))))
     (dolist (class mro (py-error "AttributeError" "'super' object has no attribute '~A'" name))
       (multiple-value-bind (value found) (gethash name (py-type-dict class))
         (when found
-          (return (if (py-type-p self)
+          (return (if as-instance
+                      (bind-descriptor value self start)
                       (typecase value
                         (py-classmethod (bound-method self (py-classmethod-function value)))
                         (py-staticmethod (py-staticmethod-function value))
-                        (t value))
-                      (bind-descriptor value self start))))))))
+                        (t value)))))))))
 
 (defun py-setattr (x name value)
-  (let ((hook (and (py-object-p x) (special-method x "__setattr__"))))
+  (let ((hook (and (or (py-object-p x) (and (py-type-p x) (py-type-metaclass x)))
+                   (special-method x "__setattr__"))))
     (if (and hook (not (eq hook (type-lookup (builtin-type "object") "__setattr__"))))
         (call-method hook x name value)
         (generic-setattr x name value)))
@@ -556,7 +571,11 @@ method they found for a type until it does, see SITE-METHOD.")
                                      args)
                                  keywords))
     (function (call-lisp-function f args keywords))
-    (py-type (instantiate f args keywords))
+    (py-type (let ((meta (py-type-metaclass f)))
+               ;; A metaclass decides what calling its classes does.
+               (if meta
+                   (call-general (type-lookup meta "__call__") (cons f args) keywords)
+                   (instantiate f args keywords))))
     (t (if (and (py-object-p f) (py-type-foreign (py-object-type f)))
            ;; An object from a C extension: let its own call slot decide.
            (foreign-call f args keywords)
@@ -1110,7 +1129,11 @@ method they found for a type until it does, see SITE-METHOD.")
     (string (string-repr x))
     ((or simple-vector py-list py-dict py-set) (container-repr x))
     ((vector (unsigned-byte 8)) (bytes-repr x))
-    (py-type (format nil "<class '~A'>" (qualified-name x)))
+    (py-type (let ((method (and (py-type-metaclass x) (special-method x "__repr__"))))
+               ;; A metaclass can define how its classes print.
+               (if (and method (not (eq method (type-lookup (builtin-type "type") "__repr__"))))
+                   (str-result (call-method method x))
+                   (format nil "<class '~A'>" (qualified-name x)))))
     (py-function (format nil "<function ~A at ~A>" (py-function-qualname x) (address x)))
     (bound-method (format nil "<bound method ~A of ~A>"
                           (let ((f (bound-method-function x)))
@@ -1178,6 +1201,10 @@ method they found for a type until it does, see SITE-METHOD.")
 (defun py-str (x)
   (typecase x
     (string x)
+    (py-type (let ((method (and (py-type-metaclass x) (special-method x "__str__"))))
+               (if (and method (not (eq method (type-lookup (builtin-type "object") "__str__"))))
+                   (str-result (call-method method x))
+                   (py-repr x))))
     (py-exception
      (let ((method (special-method x "__str__")))
        (if (eq method (type-lookup (builtin-type "BaseException") "__str__"))
