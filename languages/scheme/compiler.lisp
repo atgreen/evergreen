@@ -602,6 +602,19 @@
           (emit :branch-eq value (literal +false+) otherwise)))
     (emit :label join)))
 
+(defun constant-choices (node)
+  ;; The elements of a quoted list that all compare by identity, or NIL.
+  (let ((form (syntax-value node)))
+    (when (and (consp form) (eq (syntax-value (first form)) (identifier "quote"))
+               (not (lexical-home (identifier "quote")))
+               (= 2 (length form)))
+      (let ((items (datum (second form))))
+        (and (consp items) (null (last-tail items)) (<= (length items) 64)
+             (every (lambda (item)
+                      (or (symbolp item) (characterp item) (typep item 'fixnum)))
+                    items)
+             items)))))
+
 (defun test-form (node negate k)
   ;; K receives a function that emits the jump taken when the test fails.
   (let* ((form (syntax-value node))
@@ -643,6 +656,32 @@
                              (emit :branch-eq x y same)
                              (emit :jump otherwise)
                              (emit :label same))))))
+            ((and standard (member op '("memv" "memq") :test #'equal) (= 2 (length args))
+                  (constant-choices (second args)))
+             ;; CASE tests membership in a constant list. Symbols, fixnums,
+             ;; characters, booleans and the empty list compare by identity.
+             (let ((choices (constant-choices (second args))))
+               (unary (lambda (x otherwise)
+                        (if negate
+                            (dolist (choice choices) (emit :branch-eq x (literal choice) otherwise))
+                            (let ((found (gensym)))
+                              (dolist (choice choices) (emit :branch-eq x (literal choice) found))
+                              (emit :jump otherwise)
+                              (emit :label found)))))))
+            ((and standard (member op '("eqv?" "char=?") :test #'equal) (= 2 (length args)))
+             ;; Identical operands are equal. Any other pair asks the
+             ;; library, which also reports a wrong type.
+             (binary (lambda (x y otherwise)
+                       (let ((same (gensym)) (done (gensym)))
+                         (emit :branch-eq x y same)
+                         (let ((value (result :invoke (literal standard) x y)))
+                           (if negate
+                               (jump-unless-false value otherwise)
+                               (emit :branch-eq value (literal +false+) otherwise)))
+                         (emit :jump done)
+                         (emit :label same)
+                         (when negate (emit :jump otherwise))
+                         (emit :label done)))))
             ((and standard (equal op "null?") (= 1 (length args)))
              (unary (lambda (x otherwise)
                       (if negate
@@ -877,12 +916,19 @@
 (defun standard-procedure (name)
   ;; Match the immutable library cell, not just its spelling. In particular,
   ;; an import can rename subtraction to +, or the REPL can redefine +.
-  (when (and *imported-bindings* *standard-definitions*)
-    (let ((binding (gethash name *imported-bindings*))
-          (private (gethash name *standard-definitions*)))
-      (when (and binding private (eq binding (gethash name *globals*))
-                 (eq binding (get private 'library-cell)))
-        (car binding)))))
+  (cond ((and *direct* *standard-definitions* (symbolp name) (null (symbol-package name)))
+         ;; A macro template refers to the library through a private
+         ;; symbol that holds the cell. The program cannot rebind it.
+         (let ((binding (get name 'library-cell))
+               (private (gethash (identifier (symbol-name name)) *standard-definitions*)))
+           (when (and binding private (eq binding (get private 'library-cell)))
+             (car binding))))
+        ((and *imported-bindings* *standard-definitions*)
+         (let ((binding (gethash name *imported-bindings*))
+               (private (gethash name *standard-definitions*)))
+           (when (and binding private (eq binding (gethash name *globals*))
+                      (eq binding (get private 'library-cell)))
+             (car binding))))))
 
 (defun standard-binary (name op)
   (and (member op '("+" "-" "*" "/" "=" "<" ">" "<=" ">=") :test #'equal)
@@ -1051,6 +1097,9 @@
                     (direct-binary args next (lambda (x y) (result :cons x y)))
                     (expression (first args)
                       (lambda (x) (deliver (pair-result items path x) next)))))
+               ((and *direct* (equal op "string-ref") (= 2 (length args)) (standard-procedure head))
+                ;; The checked character read reports a bad string or index.
+                (direct-binary args next (lambda (x y) (result :char x y))))
                ((and *direct* op (loop-vector-op items))
                 ;; The checked vector operations report a bad vector or
                 ;; index themselves.

@@ -104,7 +104,39 @@
 (defun bytevector-p (x)
   (typep x '(simple-array (unsigned-byte 8) (*))))
 
+;; Most data has no cycles. Compare it directly, following the cdr in a
+;; loop and the car by recursion, within a budget of visits and of
+;; nesting. Data that exhausts either may be cyclic or very deep, and
+;; goes to the table below.
+(defparameter *equal-visits* 2000000)
+(defparameter *equal-nesting* 2000)
+
 (defun datum-equal (x y)
+  (let ((visits *equal-visits*))
+    (labels ((same (a b nesting)
+               (loop
+                 (cond ((eql a b) (return t))
+                       ((or (< (decf visits) 0) (> nesting *equal-nesting*))
+                        (return :unknown))
+                       ((consp a)
+                        (unless (consp b) (return nil))
+                        (let ((first (same (car a) (car b) (1+ nesting))))
+                          (unless (eq first t) (return first)))
+                        (setf a (cdr a) b (cdr b)))
+                       ((bytevector-p a)
+                        (return (and (bytevector-p b) (equalp a b))))
+                       ((simple-vector-p a)
+                        (unless (and (simple-vector-p b) (= (length a) (length b)))
+                          (return nil))
+                        (return
+                          (dotimes (i (length a) t)
+                            (let ((item (same (svref a i) (svref b i) (1+ nesting))))
+                              (unless (eq item t) (return item))))))
+                       (t (return (and (stringp a) (stringp b) (string= a b) t)))))))
+      (let ((answer (same x y 0)))
+        (if (eq answer :unknown) (datum-equal-graph x y) answer)))))
+
+(defun datum-equal-graph (x y)
   ;; Remember pairs of subgraphs. A cycle can revisit one object with
   ;; a different counterpart. Keep unfinished comparisons off the native
   ;; stack, including when the input is a long list or nested vectors.
@@ -120,21 +152,21 @@
       (loop while pending do
         (let* ((b (pop pending)) (a (pop pending)))
           (cond ((consp a)
-                 (unless (consp b) (return-from datum-equal nil))
+                 (unless (consp b) (return-from datum-equal-graph nil))
                  (unless (known a b)
                    (schedule (cdr a) (cdr b))
                    (schedule (car a) (car b))))
                 ((bytevector-p a)
                  (unless (and (bytevector-p b) (equalp a b))
-                   (return-from datum-equal nil)))
+                   (return-from datum-equal-graph nil)))
                 ((simple-vector-p a)
                  (unless (and (simple-vector-p b) (= (length a) (length b)))
-                   (return-from datum-equal nil))
+                   (return-from datum-equal-graph nil))
                  (unless (known a b)
                    (loop for i downfrom (1- (length a)) to 0
                          do (schedule (svref a i) (svref b i)))))
                 ((not (and (stringp a) (stringp b) (string= a b)))
-                 (return-from datum-equal nil)))))
+                 (return-from datum-equal-graph nil)))))
       t)))
 
 (defun copy-range (to at from &optional (start 0) (end (length from)))

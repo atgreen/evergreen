@@ -93,6 +93,27 @@ source = """(import (scheme base) (scheme write))
                         (if (zero? x) 'z 'n) (if (not (positive? x)) 'np 'p)))
 (show "signs " (signs 0) (signs 5) (signs -5) (signs 0.0) (signs -0.5) (signs 1/2)
       (signs 100000000000000000000) (probe (lambda () (zero? 'a))))
+(define ring (list 1 2 3)) (set-cdr! (cddr ring) ring)
+(define ring2 (list 1 2 3)) (set-cdr! (cddr ring2) ring2)
+(define long (make-list 300000 'a))
+(show "equal " (equal? '(1 (2 #(3 "x")) . 4) (list 1 (list 2 (vector 3 "x")) 4))
+      (equal? '(1 2) '(1 3)) (equal? "a" "a") (equal? 2 2.0) (equal? ring ring2)
+      (equal? long (make-list 300000 'a)) (equal? long (cons 'b (cdr long)))
+      (equal? (vector 1 (vector 2)) (vector 1 (vector 3))) (equal? '() '()))
+(define (kind x)
+  (case x ((#\\a #\\e #\\i) 'vowel) ((1 2 3) 'small) ((a b) 'letter) ((#t ()) 'special)
+          ((1.5 100000000000000000000 "s") 'other) (else 'none)))
+(show "case " (map kind (list #\\a #\\z 2 4 'b 'c #t '() #f 1.5 100000000000000000000 "s")))
+(show "member " (if (memv 3 '(1 2 3)) 'y 'n) (if (not (memq 'q '(a b))) 'y 'n) (memv 2 '(1 2 3))
+      (if (eqv? 2 2) 'y 'n) (if (eqv? 2.0 2.0) 'y 'n) (if (eqv? 2 2.0) 'y 'n) (if (eqv? "a" "a") 'y 'n)
+      (if (char=? #\\a #\\a) 'y 'n) (if (not (char=? #\\a #\\b)) 'y 'n)
+      (probe (lambda () (if (char=? #\\a 1) 'y 'n))))
+(define text (string-copy "aλ😀z"))
+(show "string-ref " (string-ref text 0) (string-ref text 1) (string-ref text 2) (string-ref "abc" 2)
+      (probe (lambda () (string-ref text 4))) (probe (lambda () (string-ref text -1)))
+      (probe (lambda () (string-ref 'a 0))) (probe (lambda () (string-ref text 1.0)))
+      (probe (lambda () (string-ref (vector 1 2) 0))) (string-ref (make-string 3 #\\q) 1)
+      (string-ref (symbol->string 'hello) 4) (string-ref (number->string 42) 1))
 (define (plus a b) (+ a b))
 (show "redefine " (plus 1 2) (begin (set! plus (lambda (a b) (* a b))) (plus 3 4)))
 """
@@ -157,7 +178,7 @@ def run(binary, tier, text):
 
 
 want = run(reference, "t2", source)
-assert want.returncode == 0 and not want.stderr and want.stdout.count("\n") == 39, want
+assert want.returncode == 0 and not want.stderr and want.stdout.count("\n") == 43, want
 kept = run(reference, "t2", continuations)
 assert kept.returncode == 0 and not kept.stderr, kept
 assert kept.stdout.startswith("4(1 2 3 4 5 6)") and kept.stdout.endswith("(0 0 0 0 0 0 0 0 0)"), kept
@@ -179,5 +200,5 @@ for tier in ("t1", "t2", "auto"):
         failed = True
         print(tier, "continuations failed:", got.returncode, got.stdout[-120:], got.stderr[-300:])
     if not failed:
-        print(tier, "39 semantic lines match and 18,000,000 tail calls ran in constant stack, and nested and resumed continuations were all captured")
+        print(tier, "43 semantic lines match and 18,000,000 tail calls ran in constant stack, and nested and resumed continuations were all captured")
 sys.exit(failed)
