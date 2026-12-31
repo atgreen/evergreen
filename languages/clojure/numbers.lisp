@@ -73,8 +73,35 @@
              (let ((value (bit-operand x)) (distance (bit-distance n)))
                (if (zerop distance) value (ash (ldb (byte 64 0) value) (- distance)))))))
 
+(defun numeric-extremum (test)
+  (lambda (best &rest more)
+    (dolist (x more best)
+      ;; Preserve the selected operand's type. NaN propagates in either position.
+      (unless (or (eq (float-special best) :nan)
+                  (and (not (eq (float-special x) :nan)) (numeric-compare test best x)))
+        (setf best x)))))
+
+(defun keyed-extremum (strict inclusive)
+  (lambda (key best &rest more)
+    (when more
+      ;; Clojure tests the first pair strictly, then asks whether each
+      ;; challenger is at least as good. NaN makes the direction observable.
+      (let* ((fn (call-target key)) (score (funcall fn best))
+             (second (pop more)) (other (funcall fn second)))
+        (unless (numeric-compare strict score other)
+          (setf best second score other))
+        (dolist (x more)
+          (let ((next (funcall fn x)))
+            (when (numeric-compare inclusive next score)
+              (setf best x score next))))))
+    best))
+
 (defun numeric-procedures (bind)
   (bit-procedures bind)
+  (funcall bind "min" (numeric-extremum #'<))
+  (funcall bind "max" (numeric-extremum #'>))
+  (funcall bind "min-key" (keyed-extremum #'< #'<=))
+  (funcall bind "max-key" (keyed-extremum #'> #'>=))
   (flet ((predicate (name test)
            (funcall bind name (lambda (x) (if (funcall test x) :true :false))))
          (sign-test (name test)

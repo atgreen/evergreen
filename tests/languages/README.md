@@ -626,6 +626,10 @@ Arithmetic keeps exact values when possible. For example,
 Division of two integers can return a ratio. Decimal division requires
 a terminating result. Floating-point operands select double arithmetic.
 Use `==` for numeric comparisons across types, so `(== 1N 1.0 1M)` is true.
+`min` and `max` preserve the selected argument and propagate NaN.
+`min-key` and `max-key` compare numeric scores and choose the last
+item on a tie. For example, `(min-key count "ab" "a" "c")` returns
+`"c"`. A single item is returned without calling the key function.
 For fixed-width integers, `+`, `-`, `*`, `inc` and `dec` check for signed
 64-bit overflow. Use `+'`, `-'`, `*'`, `inc'` and `dec'` to promote to BigInt
 instead. For example, `(inc' 9223372036854775807)` yields `9223372036854775808N`.

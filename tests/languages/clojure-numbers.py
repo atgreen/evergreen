@@ -5,6 +5,29 @@ import subprocess
 
 from clojure_reference import compare
 
+compare("""
+(prn [(min "only") (max 1/2 1/3 -1) (min 1N 1.0) (max 1M 1N)
+      (min ##Inf 3 ##-Inf) (max ##NaN 4) (min 1 ##NaN 0)])
+(prn [(min-key count "ab" "a" "c") (max-key count "ab" "a" "cd")
+      (min-key nil :only) (max-key :v {:v 1} {:v 2})
+      (min-key identity ##NaN 1) (max-key identity 2 ##NaN)])
+(prn [(min-key identity ##-Inf 1 ##NaN) (min-key identity ##-Inf ##NaN 1)
+      (max-key identity 1 2 ##NaN) (max-key identity 2 ##NaN 1)])
+(prn [((juxt min max) 4 1 3 2) (try ((juxt nil)) (catch Throwable e :error))])
+(let [calls (atom []) keyfn (fn [x] (swap! calls conj x) x)]
+  (prn [(min-key keyfn 3 2 4 5 1) @calls]))
+(prn [(try (apply max []) (catch Throwable e :arity))
+      (try (apply min-key [identity]) (catch Throwable e :arity))
+      (try (min nil 2) (catch Throwable e :invalid))
+      (try (max-key identity "a" "b") (catch Throwable e :invalid))])
+""", """["only" 1/2 1.0 1N ##-Inf ##NaN ##NaN]
+["c" "cd" :only {:v 2} 1 ##NaN]
+[##-Inf ##NaN 2 ##NaN]
+[[1 4] :error]
+[1 [3 2 4 5 1]]
+[:arity :arity :invalid :invalid]
+""", "min/max and keyed selection, tie order, NaN, effects and invalid calls")
+
 binary = Path(__file__).resolve().parents[2] / "target/release/egclj"
 program = """
 (defn tests [a b] [(< a b) (> a b) (<= a b) (>= a b) (= a b)])
