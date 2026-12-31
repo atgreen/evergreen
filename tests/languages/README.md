@@ -976,6 +976,8 @@ identity per template. Macros are native functions. The compiler passes
 them the original call in `&form` and a map of visible local names in
 `&env` (values are presence flags). The result is compiled at the source
 location of the call. A lexical function binding can shadow a macro.
+`comment` reads its body and expands to `nil`. Names in that body
+need no definitions, and expressions inside it never run.
 
 `eval` compiles a Clojure value as a top-level form in the current
 namespace. For example, `(eval (list '+ 20 22))` returns `42`. Strings

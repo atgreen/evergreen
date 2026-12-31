@@ -208,6 +208,7 @@
     (register "and" (lambda (&rest args) (expand-logic t args)))
     (register "or" (lambda (&rest args) (expand-logic nil args)))
     (register "cond" #'expand-cond)
+    (register "comment" (lambda (&rest body) (declare (ignore body)) nil))
     (register "assert" #'expand-assert)
     (register "case" #'expand-case)
     (register "when" (lambda (test &rest body)

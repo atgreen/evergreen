@@ -69,6 +69,7 @@ REQUIRED = {
     "clojure.core-test.char-qmark",
     "clojure.core-test.class",
     "clojure.core-test.coll-qmark",
+    "clojure.core-test.comment",
     "clojure.core-test.comp",
     "clojure.core-test.compare",
     "clojure.core-test.complement",

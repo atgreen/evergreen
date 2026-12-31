@@ -5,6 +5,12 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(prn [(comment) (comment missing (throw (ex-info "unused" {})))
+      (macroexpand-1 '(comment (println :unused)))
+      (let [comment inc] (comment 41))])
+""", "[nil nil nil 42]\n", "comment ignores its body and can be shadowed")
+
+compare("""
 (let [calls (atom []) sym :shadow]
   (prn [(case (do (swap! calls conj :once) :b)
           (:a :b) (do (swap! calls conj :chosen) :hit)
