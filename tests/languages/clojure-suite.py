@@ -21,6 +21,14 @@ URL = "https://github.com/jank-lang/clojure-test-suite.git"
 PIN = "190712e94e1b5c8d26dc11229817a0e759b97831"
 ADAPTER = Path(__file__).resolve().with_name("cts")
 TIERS = ("auto", "t1", "t2")
+BACKGROUND_TRACE = re.compile(
+    r"^(?:T2-(?:admitted|declined|refused)\t[^\n]*"
+    r"|live: a hot body was not registered for promotion \(counter 0x[0-9a-f]+\)"
+    r"|live: body [0-9]+ is hot but cannot be promoted at an entry: "
+    r"(?:kept only for inlining|rest parameter without a dispatcher)"
+    r"|live: body [0-9]+ went back to T1 after guesses missed at Core sites [^\n]*)\n",
+    re.M,
+)
 REQUIRED = {
     "clojure.core-test.and",
     "clojure.core-test.any-qmark",
@@ -178,7 +186,7 @@ def execute(command, work, expected, *, trace_t2=False):
     if trace_t2:
         # The trace also reports ordinary background compilation of the
         # host library. Keep all diagnostics from the forced frontend.
-        p.stderr = re.sub(r"^T2-(?:admitted|declined|refused)\t[^\n]*\n", "", p.stderr, flags=re.M)
+        p.stderr = BACKGROUND_TRACE.sub("", p.stderr)
         if "live: forced T2 kept a body in T1:" in p.stderr:
             return {"status": "fallback", "exit": p.returncode, "detail": p.stderr[:500]}
     output = (p.stderr + p.stdout).replace(str(work), ".").strip()
