@@ -2237,6 +2237,10 @@ pub(super) unsafe fn install(
         Ok(installed)
     })();
     result.unwrap_or_else(|error| {
+        // EGCL_TRACE_INSTALL=1 says why the installer refused an object.
+        if std::env::var_os("EGCL_TRACE_INSTALL").is_some() {
+            eprintln!("egcl: install refused: {error:?}");
+        }
         exec.pending = if error == LoadError::Memory {
             exec.storage_error
         } else {
