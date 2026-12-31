@@ -73,6 +73,13 @@
           (t (or (and links (cdr (assoc name (imports-refers links) :test #'equal)))
                  (qualify name))))))
 
+(defun map-namespace-alias (prefix where)
+  (if prefix
+      (let ((links (gethash *namespace* *namespaces*)))
+        (or (and links (cdr (assoc (symbol-name prefix) (imports-aliases links) :test #'equal)))
+            (error "~A: unknown map namespace alias ~A" where prefix)))
+      *namespace*))
+
 (defun namespace-keyword (text where)
   (let* ((slash (position #\/ text :start 2))
          (links (gethash *namespace* *namespaces*))

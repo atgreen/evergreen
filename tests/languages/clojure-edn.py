@@ -9,6 +9,34 @@ from tempfile import TemporaryDirectory
 from clojure_reference import binary, compare
 
 compare(r"""
+(require '[clojure.edn :as e] '[clojure.string :as s])
+(prn (mapv (fn [v] (mapv #(try (e/read-string % v) (catch Throwable e :bad))
+                           [{} nil {:eof :end} {:eof nil}])) ["" nil " " "nil" "#_1" ";comment"]))
+(prn (mapv #(try (e/read-string %) (catch Throwable e :bad))
+           ["#_ ^String \"\"" "^:t 1" "^:ok nil" "#_ ^:t {}" "-1/2" "+02/03" "#:foo{:x 1 :foo/x 2}"
+            "#::alias{:x 1}" "#:foo/bar{}" "#:foo[]" "#:foo{:x}" "#:nil{}" "#:foo ;note\n{}"]))
+(let [m (e/read-string "#:foo{:a 1 :_/b 2 :other/c 3 d 4 _/e 5 :f {:x 6} 7 8}")]
+  (prn (mapv m [:foo/a :b :other/c 'foo/d 'e :foo/f 7])))
+(prn (= #:foo{:x 1} {:foo/x 1}) (= #::{:x 1} {:user/x 1})
+     (= #::s{:x 1} {:clojure.string/x 1}) (= '#:foo{a 2} '{foo/a 2}))
+(prn (mapv #(try (e/read-string %) (catch Throwable e :bad))
+   [":" ":/" "/" "foo/" "/foo" ":/foo" ":foo/" "a//" "foo/bar/baz" ":foo/bar/baz" "x:" ":x:" "x::y" "a:/b" ":b/3" "x/2" "a//b" ":9" "a/b/"]))
+(prn (mapv #(try (e/read-string %) (catch Throwable e :bad))
+   ["5." "5.e2" "5.M" ".5" "1e++2" "1e+-2" "-1e400" "1.0e-400" "01.0" "9223372036854775808" ";hello\r42" ";abc\r\n7"]))
+(prn (mapv #(try (e/read-string %) (catch Throwable e :bad))
+    ["'foo" "foo@bar" "foo~bar" "foo^bar" "foo#bar" "a::" ":a::b" ":foo/1a" "a/-12" "a/+" "a/::b" "foo//bar" "a/b//c" "a///"]))
+(prn (.getTime #inst "1970") (. #inst "1969-12-31T23:59:59.999Z" getTime))
+""", r"""[[:bad :bad :end nil] [nil nil nil nil] [:bad :bad :end nil] [nil :bad nil nil] [:bad :bad :end nil] [:bad :bad :end nil]]
+[:bad :bad :bad nil -1/2 2/3 :bad :bad :bad :bad :bad :bad :bad]
+[1 2 3 4 5 {:x 6} 8]
+true true true true
+[:bad :/ / :bad :bad :bad :bad a// foo/bar/baz :foo/bar/baz :bad :bad :bad :bad :bad :bad a//b :9 :bad]
+[5.0 500.0 5M .5 :bad :bad ##-Inf 0.0 1.0 9223372036854775808N 42 7]
+['foo :bad :bad foo foo#bar :bad :bad :bad a/-12 a/+ :bad foo//bar a/b//c a///]
+0 -1
+""", "EDN namespaced keys, signed numbers, tokens, explicit EOF, discard and date accessors")
+
+compare(r"""
 (require '[clojure.edn :as e])
 (let [x #inst "2010-11-12T13:14:15.666-05:00" y #inst "2010-11-12T18:14:15.666Z"]
   (prn x (= x y) (inst? x) (inst? "today") (inst-ms x) (inst-ms* x))

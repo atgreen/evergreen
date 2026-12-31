@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "74f9f9ff6944e83c68a0ed5f2e2e0341ce338f980257168a44b4feb5f5763bc7"
+PROBE_DIGEST = "68544aadccf1e160fe5d2c8d455536cc4a3831a1bccde01e85b50a37cf372b82"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -322,6 +322,13 @@ PROBES = [
     ("clojure.core/with-precision", "1+", "(with-precision 3 (/ 1M 3M))"),
     ("clojure.core/with-precision", "1+", "(with-precision 2 :rounding HALF_EVEN [(* 1.25M 1M) (* 1.35M 1M)])"),
     ("clojure.core/*math-context*", "-", "[(nil? *math-context*) (with-precision 4 (str *math-context*)) (nil? *math-context*)]"),
+    ("clojure.edn/read-string", "2", "(clojure.edn/read-string {:eof :done} \" ;empty\")"),
+    ("clojure.edn/read-string", "2", "(try (clojure.edn/read-string {} \" \") (catch Throwable e :bad))"),
+    ("clojure.edn/read-string", "1", "(let [m (clojure.edn/read-string \"#:demo{:k 42 :_/x 1}\")] [(:demo/k m) (:x m)])"),
+    ("reader/namespaced-map", "-", "(= #::{:k 42} {:user/k 42})"),
+    ("clojure.edn/read", "0", "(with-in-str \"42\" (clojure.edn/read))"),
+    ("clojure.edn/read", "1", "(with-in-str \"false\" (clojure.edn/read *in*))"),
+    ("clojure.edn/read", "2", "(with-in-str \"\" (clojure.edn/read {:eof :end} *in*))"),
 ]
 
 

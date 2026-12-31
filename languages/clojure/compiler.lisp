@@ -486,6 +486,12 @@
                     (unless (= 1 (length args)) (fail node "expected one assertion message"))
                     (result :invoke (literal #'assertion-failed) (literal (form-location node))
                             (expression (first args))))
+                   ;; Date's zero-argument accessor is the same operation
+                   ;; as inst-ms on a native instant.
+                   ((or (and (equal op ".getTime") (= 1 (length args)))
+                        (and (equal op ".") (= 2 (length args))
+                             (eq (form-value (second args)) (clojure-name "getTime"))))
+                    (result :invoke (literal #'instant-milliseconds) (expression (first args))))
                    ((member op '("import" "new" "." "..") :test #'equal)
                     (unavailable-host node))
                    ((equal op "var") (compile-var node args))

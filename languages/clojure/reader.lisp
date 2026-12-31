@@ -43,7 +43,7 @@
 (defun skip-space (in)
   (loop for c = (ahead in) do
     (cond ((space-p c) (take in))
-          ((eql c #\;) (loop for x = (take in) until (or (null x) (eql x #\Newline))))
+          ((eql c #\;) (loop for x = (take in) until (member x '(nil #\Newline #\Return))))
           (t (return c)))))
 
 (defun escaped-character (digits radix where)
@@ -192,6 +192,22 @@
           ((equal name "NaN") (egcl-prim:words-double 0 #x7ff80000))
           (t (error "~A: invalid symbolic number ~A" where name)))))
 
+(defun validate-edn-name (in text where)
+  (let* ((name (if (char= (char text 0) #\:) (subseq text 1) text))
+         (slash (position #\/ name :from-end t)))
+    ;; The last slash controls token validity. The first one still
+    ;; separates the namespace from the name in the resulting value.
+    (when (or (zerop (length name)) (search "::" text)
+              (char= (char name (1- (length name))) #\:)
+              (and (> (length name) 1) (char= (char name 0) #\/))
+              (and slash (plusp slash)
+                   (or (char= (char name (1- slash)) #\:)
+                       (if (= slash (1- (length name)))
+                           (char/= (char name (1- slash)) #\/)
+                           (digit-char-p (char name (1+ slash))))))
+              (and (ahead in) (find (ahead in) "@~`")))
+      (error "~A: invalid EDN token ~A" where text))))
+
 (defun read-token (in first where)
   (let* ((text (token-text in first))
          (start (if (find first "+-") 1 0)))
@@ -202,13 +218,41 @@
           ((eql 0 (search "::" text))
            (when (source-edn-p in) (error "~A: invalid EDN keyword" where))
            (namespace-keyword text where))
-          ((char= first #\:) (intern (subseq text 1) :evergreen.clojure.keywords))
           ((and (< start (length text)) (digit-char-p (char text start)))
            (numeric-token text start where))
-          (t (intern text :evergreen.clojure.names)))))
+          (t
+           (when (source-edn-p in) (validate-edn-name in text where))
+           (if (char= first #\:) (keyword-name (subseq text 1)) (clojure-name text))))))
 
 (defun read-form (in)
   (loop for node = (read-one in) unless (eq node :discard) return node))
+
+(defun read-map-prefix (in where)
+  (let ((auto (eql (ahead in) #\:)))
+    (when auto
+      (when (source-edn-p in) (error "~A: automatic namespaces are not EDN" where))
+      (take in))
+    (loop while (space-p (ahead in)) do (take in))
+    (let* ((implicit (eql (ahead in) #\{))
+           (prefix (unless implicit
+                    (let ((first (or (take in) (error "~A: missing map namespace" where))))
+                      (read-token in first where)))))
+      (unless (or (and auto implicit)
+                  (and (name-p prefix) (not (name-namespace prefix))))
+        (error "~A: invalid map namespace" where))
+      (loop while (space-p (ahead in)) do (take in))
+      (unless (eql (take in) #\{) (error "~A: expected a map" where))
+      (if auto (map-namespace-alias prefix where) (symbol-name prefix)))))
+
+(defun qualified-map (prefix entries where)
+  (when (oddp (length entries)) (error "~A: missing map value" where))
+  (loop for (key) on entries by #'cddr for item = (form-value key)
+        when (ident-p item) do
+    (let ((ns (name-namespace item)))
+      (when (or (null ns) (equal ns "_"))
+        (setf (form-value key)
+              (make-name (keyword-value-p item) (unless ns prefix) (unqualified-name item))))))
+  (map-form entries nil))
 
 (defvar *suppress-tags* nil)
 
@@ -259,7 +303,7 @@
         (when (source-edn-p in)
           (cond ((char= ch #\') (return-from read-one (form (read-token in ch where) where)))
                 ((find ch "@`~") (error "~A: invalid EDN character ~C" where ch))
-                ((and (char= ch #\#) (not (member (ahead in) '(#\{ #\_ #\#))))
+                ((and (char= ch #\#) (not (member (ahead in) '(#\{ #\_ #\# #\:))))
                  (return-from read-one (read-edn-tag in where)))))
         (form (case ch
                 (#\( (or (items #\) where) :empty))
@@ -275,8 +319,14 @@
                 (#\{ (let ((entries (items #\} where)))
                        (when (oddp (length entries)) (error "~A: missing map value" where))
                        (map-form entries nil)))
-                (#\^ (let ((metadata (required where)))
-                       (return-from read-one (annotate metadata (required where)))))
+                (#\^ (let* ((metadata (required where)) (target (required where))
+                            (value (form-value target)))
+                       (when (and (source-edn-p in)
+                                  (not (or (name-p value) (consp value) (eq value :empty)
+                                           (vector-form-p value) (map-form-p value)
+                                           (pvec-p value) (pmap-p value) (seq-p value))))
+                         (error "~A: EDN value cannot carry metadata" where))
+                       (return-from read-one (annotate metadata target))))
                 (#\@ (return-from read-one
                        (prefixed-form where "clojure.core/deref" (required where))))
                 (#\# (when (and *suppress-tags* (ahead in) (alpha-char-p (ahead in)))
@@ -290,8 +340,12 @@
                               (error "~A: unknown reader tag" where))
                             (uuid-literal (form-value (required where))))
                        (#\# (symbolic-number in where))
+                       (#\: (let ((prefix (read-map-prefix in where)))
+                              (qualified-map prefix (items #\} where) where)))
                        (#\" (read-regex in where))
-                       (#\_ (required where) (return-from read-one :discard))
+                       (#\_ (let ((discarded (required where)))
+                              (when (source-edn-p in) (quoted-data discarded))
+                              (return-from read-one :discard)))
                        (#\? (let ((splicing (eql (ahead in) #\@)))
                               (when splicing
                                 (unless in-collection (error "~A: top-level splice" where))

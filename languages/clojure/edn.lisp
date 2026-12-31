@@ -30,8 +30,10 @@
   (let ((value (if supplied text options-or-text)))
     (when value
       (unless (stringp value) (error "expected an EDN string"))
+      (when (and supplied (not (and (pmap-p options-or-text) (not (pmap-set-p options-or-text)))))
+        (error "expected an EDN options map"))
       (with-input-from-string (in value)
-        (edn-value in (when supplied options-or-text) nil)))))
+        (edn-value in (when supplied options-or-text) supplied)))))
 
 (defun edn-read (&optional (options-or-stream (var-value (gethash "clojure.core/*in*" *vars*)))
                            (stream nil supplied))

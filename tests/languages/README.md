@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 302 example programs, and compares each example's output
+inventory and 309 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -760,9 +760,24 @@ end of a stream from a literal `nil`. Supply tag handlers under
 readers override the built-in conversions. The reader rejects executable dispatch
 forms and auto-resolved keywords.
 
+With one argument, `(clojure.edn/read-string " ")` returns `nil`. With
+an explicit options map, empty input throws unless `:eof` is present.
+Discarded forms are still read and checked. Both source and EDN expand
+`#:demo{:a 1 :_/b 2}` to `{:demo/a 1 :b 2}`. Only unqualified symbol
+and keyword keys get the prefix. The namespace `_` removes a prefix.
+In source, `#::{:a 1}` uses the current namespace and
+`#::alias{:a 1}` uses a namespace alias.
+
+The upstream EDN group selects 296 assertions on Evergreen and 297
+on the JVM. The portable branch expects `foo/bar/baz` and `:foo/bar/baz`
+to throw. Evergreen accepts both like JVM Clojure. The JVM branch
+also checks integer overflow. The group stays outside the required
+set even when a diagnostic build selecting `:clj` passes all 297 checks.
+
 `#inst "2010-11-12T13:14:15.666-05:00"` reads a timestamp and prints
 in UTC as `#inst "2010-11-12T18:14:15.666-00:00"`. `inst?` recognizes
-these values. `inst-ms` and `inst-ms*` return signed milliseconds since
+these values. `inst-ms`, `inst-ms*` and the native date accessor
+`(.getTime x)` return signed milliseconds since
 1970-01-01 UTC. Fractional seconds beyond three digits are truncated.
 As on the JVM, a compiled year-zero literal loses its era when printed
 and read back, while the EDN reader preserves the original timestamp.
