@@ -2,7 +2,7 @@
 
 (defpackage :evergreen.core
   (:use :cl)
-  (:export #:install #:*tier* #:parse-tier
+  (:export #:install #:*tier* #:parse-tier #:*eager-t2-budget*
            #:*body* #:*core-name* #:builder-locals #:home #:emit #:result #:literal
            #:lexical-home #:lexical-names #:compile-body #:close-body #:closure #:binary-add
            #:guarded-fixnum-operation #:guarded-double-operation #:*pack-homes*))
@@ -21,19 +21,39 @@
         ((string-equal argument "auto") :auto)
         (t (error "Expected --tier t1, t2 or auto"))))
 
+;; In automatic mode, compile with T2 at once until this much compiler
+;; time, in internal time units, has been spent. A short program then
+;; never runs T1 code. A long one starts quickly and is promoted in the
+;; background as before. NIL leaves every body to T1 first.
+(defvar *eager-t2-budget* nil)
+
+(defun eager-t2 (core)
+  (when (and *eager-t2-budget* (plusp *eager-t2-budget*)
+             (eq egcl.abi::*machine-target* :x64))
+    (let* ((start (get-internal-real-time))
+           (bytes (handler-case
+                      (let ((egcl.abi::*profile-t1* nil) (egcl.xc::*helper-osr* nil))
+                        (egcl.xc::emit-assigned-x64
+                         (egcl.xc::build-assigned-machine core 1 1 :target :x64)))
+                    (error () nil))))
+      (decf *eager-t2-budget* (- (get-internal-real-time) start))
+      bytes)))
+
 (defvar *installed-bodies* -1)
 (defvar *core-name*)
 
 (defun install (core literals)
   ;; Use the same four link pools as resident EGCL. The frontend has
   ;; already resolved every binding, so it only needs literal roots.
-  (let* ((auto (eq *tier* :auto))
+  (let* ((eager (and (eq *tier* :auto) (eager-t2 core)))
+         (auto (and (eq *tier* :auto) (not eager)))
          (pools (vector #() #() #() literals))
          (egcl.abi::*profile-t1*
            (and auto (or (loop for (id op) in (egcl.xc::core-function-operations core)
                                when (eq op :add) collect id)
                          :heat)))
-         (bytes (case *tier*
+         (bytes (case (if eager :eager *tier*)
+                  (:eager eager)
                   (:t2
                    (case egcl.abi::*machine-target*
                      (:x64 (egcl.xc::emit-assigned-x64

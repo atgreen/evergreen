@@ -438,6 +438,14 @@
             ((equal arg "--") (setf file (pop args)) (return))
             ((and (> (length arg) 1) (char= (char arg 0) #\-)) (option-error arg))
             (t (setf file arg) (return))))
+    ;; The native-call build runs a short program in T2 from its first
+    ;; call. EGSCM_EAGER_T2_MS sets the compiler time allowed for that in
+    ;; milliseconds, and 0 turns it off.
+    (when (and *direct* (eq evergreen.core:*tier* :auto) (not *building-program*))
+      (let* ((text (egcl-ext:getenv "EGSCM_EAGER_T2_MS"))
+             (ms (or (and text (ignore-errors (parse-integer text))) 200)))
+        (setf evergreen.core:*eager-t2-budget*
+              (floor (* ms internal-time-units-per-second) 1000))))
     (when (and *building-program*
                (or (not file) args (equal file *building-program*)
                    (and (probe-file *building-program*) (probe-file file)
