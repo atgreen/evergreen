@@ -552,3 +552,37 @@ Precompiling the external libraries saved about 480 ms per egcase
 invocation. Even the smaller saved workloads took over 330 ms and
 used more than 150 MiB of resident memory. This makes program startup
 a separate performance priority.
+
+## Local helper calls
+
+[helpers.scm](helpers.scm) walks 100,000 pairs, calling a local procedure
+to compute the inclusive width of each interval. The input list is built
+before timing. Each process checks the sum 5,000,150,000. In
+[60 interleaved runs](helpers.jsonl) with seed 714, the old executable
+was 16bdbf1e4 and /tmp/eg-direct was 0f7921c26. Median milliseconds
+for ten samples per cell were as follows.
+
+| Mode | Before | Direct calls |
+| --- | ---: | ---: |
+| T1 | 47.505 | 2.151 |
+| T2 | 48.341 | 1.224 |
+| Auto | 48.055 | 2.542 |
+
+Measured allocation fell from 28,802,784 to 2,480 bytes in every mode.
+The compiler can call the immutable local width procedure directly
+because its body cannot capture the caller's continuation.
+
+The [seven-engine follow-up](helpers-focus.jsonl) at 0f7921c26 checks
+three existing programs, ten samples each. Auto medians were 1.2763 ms
+for nqueens, 19.850 ms for cpstak and 0.80427 ms for array1. Racket CS
+took 0.022166, 0.11303 and 0.16465 ms respectively. Compared with the
+[earlier survey](racket20.md), nqueens improved and the other two moved
+little. These are separate surveys on a shared Fedora 44 x86-64 laptop
+(Core Ultra 7 255H, powersave, concurrent build/test activity). Only the
+width probe interleaves old and new binaries. Neither run qualifies
+for the dedicated performance gate.
+
+```sh
+python3 bench/scheme/reverse.py --probe helpers /tmp/eg-16bdbf1e4 /tmp/eg-direct --out widths.jsonl
+EGSCM=/tmp/eg-direct python3 bench/scheme/run.py --cases nqueens cpstak array1 --samples 10 --seed 827 --out focus.jsonl
+```
