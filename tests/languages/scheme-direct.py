@@ -276,6 +276,53 @@ known = """(import (scheme base) (scheme write))
   (show v " " hits))
 """
 
+# A continuation that is only called while its call/cc runs copies no
+# frames. One that is stored, closed over or handed to an unknown
+# procedure still does, and a continuation captured inside an escaping
+# one can be entered after both have returned.
+escapes = """(import (scheme base) (scheme write) (evergreen diagnostics))
+(define (show . xs) (for-each display xs) (newline))
+(define (first-even xs) (call/cc (lambda (return) (for-each (lambda (x) (if (even? x) (return x))) xs) 'none)))
+(define (down k n) (if (= n 0) (k 'bottom) (down k (- n 1))))
+(define (other k n) (if (= n 0) (k 'other) (down k n)))
+(define (swap a k) (if (eq? a 'go) (k 'swapped) (swap 'go k)))
+(define kept #f)
+(define (keeps k n) (set! kept k) (k n))
+(define (returns k) k)
+(define (tests k) (cond (k => (lambda (v) v)) (else 'no)))
+(define inner #f)
+(define count 0)
+(define (walk k) (+ 1 (call/cc (lambda (c) (set! inner c) (k 10)))))
+(show (first-even '(1 3 4 5)) " " (first-even '(1 3)) " " (call/cc (lambda (k) (down k 5))) " "
+      (call/cc (lambda (k) (other k 0))) " " (call/cc (lambda (k) (swap 'no k))) " "
+      (+ 1 (call/cc (lambda (k) (+ 100 (k 1))))) " " (call/cc (lambda (k) 'unused)))
+(show (call/cc (lambda (k) (keeps k 7))) " " (procedure? (call/cc (lambda (k) (returns k)))) " "
+      (procedure? (call/cc (lambda (k) (tests k)))) " " (call/cc (lambda (k) (if k (k 'truthy) 'no))) " "
+      (call/cc (lambda (k) ((lambda (f) (f 'through)) k))) " " (call/cc (lambda (k) (map k '(1 2)))))
+(let ((v (call/cc (lambda (k) (walk k)))))
+  (set! count (+ count 1))
+  (if (< count 3) (inner count))
+  (show v " " count))
+(define (ctak x y z) (call/cc (lambda (k) (ctak-aux k x y z))))
+(define (ctak-aux k x y z)
+  (if (not (< y x)) (k z)
+      (call/cc (lambda (k) (ctak-aux k (call/cc (lambda (k) (ctak-aux k (- x 1) y z)))
+                                       (call/cc (lambda (k) (ctak-aux k (- y 1) z x)))
+                                       (call/cc (lambda (k) (ctak-aux k (- z 1) x y))))))))
+(show (ctak 12 6 3) " " (continuation-refusals))
+(define later #f)
+(define rounds 0)
+(define (grab) (call/cc (lambda (c) (set! later c) 0)))
+(define (through k) (k (+ 5 (grab))))
+(let ((v (+ 1000 (call/cc (lambda (k) (through k))))))
+  (set! rounds (+ rounds 1))
+  (if (< rounds 4) (later (* rounds 10)))
+  (show v " " rounds))
+(define (deep k n) (if (= n 0) (k 'deep) (+ 1 (deep k (- n 1)))))
+(show (call/cc (lambda (k) (deep k 100000))) " "
+      (call/cc (lambda (k) (dynamic-wind (lambda () (display "[in]")) (lambda () (down k 3)) (lambda () (display "[out]"))))))
+"""
+
 # An assignment, a second definition or a macro that could assign takes
 # a procedure, or the whole program, out of that analysis.
 rebound = """(import (scheme base) (scheme write))
@@ -320,7 +367,7 @@ kept = run(reference, "t2", continuations)
 assert kept.returncode == 0 and not kept.stderr, kept
 assert kept.stdout.startswith("4(1 2 3 4 5 6)") and kept.stdout.endswith("(0 0 0 0 0 0 0 0 0)"), kept
 programs = {name: run(reference, "t2", text) for name, text in
-            (("known", known), ("rebound", rebound), ("redefined", redefined))}
+            (("known", known), ("rebound", rebound), ("redefined", redefined), ("escapes", escapes))}
 for name, expected in programs.items():
     assert expected.returncode == 0 and not expected.stderr and expected.stdout, (name, expected)
 failed = False
@@ -342,7 +389,8 @@ for tier in ("t1", "t2", "auto"):
         if (got.returncode, got.stdout, got.stderr) != (0, kept.stdout, ""):
             failed = True
             print(tier, where, "continuations failed:", got.returncode, got.stdout[-120:], got.stderr[-300:])
-        for name, text in (("known", known), ("rebound", rebound), ("redefined", redefined)):
+        for name, text in (("known", known), ("rebound", rebound), ("redefined", redefined),
+                           ("escapes", escapes)):
             got = run(direct, tier, text, file)
             expected = programs[name]
             if (got.returncode, got.stdout, got.stderr) != (0, expected.stdout, ""):
@@ -352,5 +400,5 @@ for tier in ("t1", "t2", "auto"):
                     if a != b:
                         print("  want", a, "\n  got ", b)
     if not failed:
-        print(tier, "49 semantic lines match and 18,000,000 tail calls ran in constant stack, nested and resumed continuations were all captured, and known, assigned and redefined procedures agree, from standard input and from a file")
+        print(tier, "49 semantic lines match and 18,000,000 tail calls ran in constant stack, nested and resumed continuations were all captured, and known, assigned and redefined procedures and escaping continuations agree, from standard input and from a file")
 sys.exit(failed)

@@ -437,6 +437,79 @@
 ;; compiled that are never assigned. Expansion gave each a unique name.
 (defvar *local-procedures* nil)
 
+;; For a known procedure, the positions of the parameters it only ever
+;; calls, or passes in such a position to a known procedure. A
+;; continuation passed there is not kept past the call.
+(defvar *called-parameters* (make-hash-table :test 'eq :weakness :key))
+
+(defun mentions-p (name node)
+  (let ((form (if (syntax-p node) (syntax-value node) node)))
+    (cond ((eq form name) t)
+          ((consp form) (or (mentions-p name (car form)) (mentions-p name (cdr form))))
+          ((simple-vector-p form) (some (lambda (item) (mentions-p name item)) form)))))
+
+(defun kept-p (name node)
+  ;; Whether evaluating NODE can keep the value of NAME: store it, return
+  ;; it, close over it, or hand it to a procedure not known to only call
+  ;; it. Any form this does not understand counts as keeping it.
+  (let ((form (syntax-value node)))
+    (cond ((eq form name) t)
+          ((atom form) nil)
+          ((last-tail form) (mentions-p name node))
+          (t
+           (let* ((head (syntax-value (first form)))
+                  (op (and (name-p head) (not (lexical-home head)) (symbol-name head))))
+             (cond ((equal op "quote") nil)
+                   ((equal op "cond")
+                    ;; A clause is a list of expressions, not a call.
+                    (loop for clause in (rest form)
+                          for items = (syntax-value clause)
+                          thereis (or (not (listp items)) (last-tail items)
+                                      (some (lambda (item) (kept-p name item)) items))))
+                   ((member op '("if" "begin" "and" "or" "when" "unless") :test #'equal)
+                    (some (lambda (item) (kept-p name item)) (rest form)))
+                   ;; The other forms the compiler itself takes apart bind,
+                   ;; assign or close over names.
+                   ((member op '("lambda" "define" "let" "let*" "letrec" "letrec*" "set!" "guard")
+                            :test #'equal)
+                    (mentions-p name node))
+                   (t
+                    (or (and (not (name-p head)) (kept-p name (first form)))
+                        (loop for arg in (rest form) for i from 0
+                              thereis (if (eq (syntax-value arg) name)
+                                          (not (and (name-p head) (not (eq head name))
+                                                    (known-callee head)
+                                                    (member i (gethash head *called-parameters*))))
+                                          (kept-p name arg)))))))))))
+
+(defun note-called-parameters (self params body)
+  ;; Start from every parameter and drop those the body may keep, until
+  ;; none drops. A parameter passed back to SELF is judged by the
+  ;; position it lands in.
+  (let ((names (mapcar #'syntax-value params)))
+    (setf (gethash self *called-parameters*)
+          (loop for name in names for i from 0
+                unless (and (listp *assigned*) (member name *assigned*)) collect i))
+    (loop
+      (let ((kept (loop for name in names for i from 0
+                        when (and (member i (gethash self *called-parameters*))
+                                  (some (lambda (form) (kept-p name form)) body))
+                          collect i)))
+        (unless kept (return))
+        (setf (gethash self *called-parameters*)
+              (set-difference (gethash self *called-parameters*) kept))))))
+
+(defun escaping-continuation (args)
+  ;; (call/cc (lambda (k) body ...)) whose K the body only calls.
+  (let* ((form (and args (null (cdr args)) (syntax-value (first args))))
+         (items (and (consp form) (null (last-tail form)) form))
+         (head (and items (syntax-value (first items))))
+         (params (and (cddr items) (syntax-value (second items)))))
+    (and (name-p head) (equal (symbol-name head) "lambda") (not (lexical-home head))
+         (consp params) (null (cdr params)) (name-p (syntax-value (car params)))
+         (listp *assigned*) (not (member (syntax-value (car params)) *assigned*))
+         (notany (lambda (form) (kept-p (syntax-value (car params)) form)) (cddr items)))))
+
 (defun known-callee (head)
   (and *direct* (name-p head)
        (if (lexical-home head)
@@ -598,7 +671,8 @@
                                      (list self *body* start (length all)))))
                    (when (and *open-procedure* self (eq self (first *open-procedure*))
                               (null (second *open-procedure*)))
-                     (setf (second *open-procedure*) *body*))
+                     (setf (second *open-procedure*) *body*)
+                     (unless rest (note-called-parameters self fixed body)))
                    (when *self*
                      (emit :label start)
                      ;; Never-assigned parameters hold plain values, so a
@@ -1360,6 +1434,14 @@
                     (direct-binary args next (lambda (x y) (result :cons x y)))
                     (expression (first args)
                       (lambda (x) (deliver (pair-result items path x) next)))))
+               ((and *direct* (member op '("call/cc" "call-with-current-continuation")
+                                      :test #'equal)
+                     (standard-procedure head) (escaping-continuation args))
+                ;; The continuation cannot outlive this call, so no frame
+                ;; needs copying for it.
+                (expression (first args)
+                  (lambda (procedure)
+                    (call-homes (list (literal #'direct-call/ec) procedure) next))))
                ((and *direct* (equal op "vector") args (<= (length args) 8) (standard-procedure head))
                 (labels ((collect (rest homes)
                            (if rest

@@ -74,18 +74,27 @@
       (setf value (apply #'scheme-values (and supplied (cons value more)))))
     (continue-kont k value)))
 
-(defun direct-call/cc (procedure &optional raw)
-  ;; Copy the frames between here and the enclosing live continuation,
-  ;; or the base. CAPTURE-FRAMES returns a second time, with a marked
-  ;; value, each time the continuation is entered after this call
-  ;; returned.
+(defun direct-call/cc (procedure &optional raw escape)
+  ;; Copy the frames between here and the nearest live continuation that
+  ;; has its own copy, or the base. CAPTURE-FRAMES returns a second
+  ;; time, with a marked value, each time the continuation is entered
+  ;; after this call returned.
+  ;;
+  ;; ESCAPE says the compiler has shown the continuation is only ever
+  ;; entered while this call is running, so it copies nothing. Its frame
+  ;; is still inside the copy any continuation captured within it takes,
+  ;; and is live again whenever that one is put back.
   (let* ((chain *live-konts*)
-         (parent (car chain))
-         (limit (cond ((null parent) *base-limit*)
+         (parent (loop for k in chain
+                       unless (eq (kont-segment k) :escape) return k))
+         (limit (cond (escape nil)
+                      ((null parent) *base-limit*)
                       ((simple-vector-p (kont-segment parent)) (svref (kont-segment parent) 2))))
          (below (if (and parent limit) (svref (kont-segment parent) 4) *base-depth*))
          (winds *winds*)
-         (captured (if limit (egcl-thread:capture-frames limit below) 0)))
+         (captured (cond (escape :escape)
+                         (limit (egcl-thread:capture-frames limit below))
+                         (t 0))))
     (when (typep captured '(integer 0 8)) (incf (svref *refusals* captured)))
     (if (and (consp captured) (eq (car captured) +resumed+))
         (cdr captured)
@@ -95,6 +104,9 @@
           (let ((value (catch tag (funcall procedure (if raw k (kont-procedure k))))))
             (setf *live-konts* chain)
             value)))))
+
+(defun direct-call/ec (procedure)
+  (direct-call/cc procedure nil t))
 
 (defun reinstate-kont (k value)
   (let ((segments (kont-segments k)))
