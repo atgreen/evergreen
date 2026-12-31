@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "aff6282d16fb0cf07276a55e4d45281b43dda739afbe940f8f10a83483fd8512"
+PROBE_DIGEST = "b9174e5bb9fbdf7cc771a0d41679fd62db4ba4ef97d0527d56bebfeb0ab2611b"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -310,7 +310,7 @@ PROBES = [
     ("clojure.core/with-open", "1+", "(let [xs (atom []) f (fn [n] (reify java.io.Closeable (close [_] (swap! xs conj n))))] [(with-open [a (f 1) b (f 2)] :ok) @xs])"),
     ("clojure.java.io/reader", "1+", "(do (spit \"lines\" \"1\\n\\n雪\") (with-open [r (clojure.java.io/reader \"lines\")] (vec (line-seq r))))"),
     ("clojure.java.io/writer", "1+", "(do (with-open [w (clojure.java.io/writer \"out\" :encoding \"UTF-8\")] (binding [*out* w] (print \"雪\"))) (slurp \"out\"))"),
-    ("clojure.core/line-seq", "1+", "(do (require 'clojure.java.io) (spit \"lines\" \"a\\r\\nb\\rc\") (with-open [r (clojure.java.io/reader \"lines\")] (vec (line-seq r))))"),
+    ("clojure.core/line-seq", "1", "(do (require 'clojure.java.io) (spit \"lines\" \"a\\r\\nb\\rc\") (with-open [r (clojure.java.io/reader \"lines\")] (vec (line-seq r))))"),
     ("clojure.core/require", "0+", "(try (require) (catch Throwable e :missing))"),
     ("clojure.core/require", "0+", "(let [library 'clojure.string] (require library 'clojure.set))"),
 ]
