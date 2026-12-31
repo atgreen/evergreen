@@ -177,6 +177,24 @@
 (defun update-key (collection key fn &rest args)
   (put collection key (apply (call-target fn) (lookup collection key) args)))
 
+(defun update-keys (collection fn)
+  (with-meta
+   (reduce-kv (lambda (out k v) (map-put out (funcall (call-target fn) k) v))
+              (map-literal) collection)
+   (metadata collection)))
+
+(defun update-vals (collection fn)
+  ;; Editable vectors keep their indices. A slice, record or sorted map
+  ;; supplies entries for a new plain map instead.
+  (let ((base (if (or (and (vector-tree-p collection) (not (map-entry-p collection)))
+                      (and (pmap-p collection) (not (pmap-set-p collection))
+                           (not (pmap-record collection)) (not (sorted-collection-p collection))))
+                  collection (map-literal))))
+    (with-meta
+     (reduce-kv (lambda (out k v) (put out k (funcall (call-target fn) v)))
+                base collection)
+     (metadata collection))))
+
 (defun change-in (collection keys change)
   ;; An empty path binds the first key to nil, as in Clojure's [k & ks].
   ;; Save each parent so we can rebuild the path from the leaf up.

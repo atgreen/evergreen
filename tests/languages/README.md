@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 247 example programs, and compares each example's output
+inventory and 249 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -888,6 +888,12 @@ Missing levels become maps on write. An update function receives the old
 value (or `nil` for a missing key), followed by any extra arguments.
 `get-in` returns its optional default only when a key is missing. An empty
 path reads the whole value and writes at the key `nil`.
+
+`update-keys` and `update-vals` transform each key or value once.
+`(update-keys {:a 1} name)` returns `{"a" 1}` and
+`(update-vals {:a 1} inc)` returns `{:a 2}`. Choose a key function
+that produces distinct keys. Both functions preserve map metadata
+and return an ordinary map for sorted input.
 
 `zipmap` pairs keys and values until either input runs out. Later
 occurrences of a key win. `merge` combines maps from left to right

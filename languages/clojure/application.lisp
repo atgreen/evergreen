@@ -210,6 +210,8 @@
       (bind "assoc" #'assoc-items)
       (bind "assoc-in" #'assoc-in)
       (bind "update" #'update-key)
+      (bind "update-keys" #'update-keys)
+      (bind "update-vals" #'update-vals)
       (bind "update-in" #'update-in)
       (ordered-procedures #'bind)
       (array-procedures #'bind)

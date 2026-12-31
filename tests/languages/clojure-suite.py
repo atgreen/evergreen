@@ -324,6 +324,7 @@ REQUIRED = {
     "clojure.core-test.unsigned-bit-shift-right",
     "clojure.core-test.update",
     "clojure.core-test.update-in",
+    "clojure.core-test.update-vals",
     "clojure.core-test.val",
     "clojure.core-test.vals",
     "clojure.core-test.var-qmark",
