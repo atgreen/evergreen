@@ -34,6 +34,12 @@ License: (GPL-3.0-or-later WITH Classpath-exception-2.0) AND MIT
 %description -n egscm
 Standalone native Scheme compiler and REPL targeting R7RS-small.
 
+%package -n egclj
+Summary: Evergreen Clojure
+%description -n egclj
+Standalone native compiler and REPL for a Clojure dialect. A preview:
+see the guide for what it covers.
+
 %prep
 %setup -q
 mkdir -p .cargo
@@ -50,7 +56,7 @@ export CARGO_BUILD_JOBS=%{_smp_build_ncpus}
 # Strip at link time, before the Lisp image is appended to the launcher.
 export RUSTFLAGS="${RUSTFLAGS:-} -Cdebuginfo=0 -Cstrip=debuginfo"
 compiler/bootstrap/build-cold.sh --bundle --release
-make egscm
+make egscm egclj
 
 %install
 install -Dm755 target/release/egclctl %{buildroot}%{_bindir}/egclctl
@@ -58,15 +64,18 @@ install -Dm755 target/release/egcl %{buildroot}%{_bindir}/egcl
 install -Dm644 packaging/linux/egclctl.1 %{buildroot}%{_mandir}/man1/egclctl.1
 gzip -9n %{buildroot}%{_mandir}/man1/egclctl.1
 install -Dm644 -t %{buildroot}%{_datadir}/common-lisp/source/egcl-embed lib/egcl-embed/egcl-embed-asdf.asd lib/egcl-embed/asdf-integration.lisp
-for name in egcl egscm; do
+for name in egcl egscm egclj; do
     install -Dm644 -t %{buildroot}%{_datadir}/licenses/$name LICENSE LICENSE.classpath-exception lisp/UNICODE-LICENSE.txt
 done
 install -Dm755 target/release/egscm %{buildroot}%{_bindir}/egscm
 install -Dm644 -t %{buildroot}%{_docdir}/egscm docs/user/scheme.md examples/scheme/escape.scm examples/scheme/srfi.scm
 install -Dm644 -t %{buildroot}%{_datadir}/licenses/egscm languages/scheme/srfi/SRFI-NOTICES.txt
+install -Dm755 target/release/egclj %{buildroot}%{_bindir}/egclj
+install -Dm644 -t %{buildroot}%{_docdir}/egclj docs/user/lisps.md examples/clojure/vector.clj examples/clojure/histogram.clj
 
 %check
 cmp target/release/egscm %{buildroot}%{_bindir}/egscm
+cmp target/release/egclj %{buildroot}%{_bindir}/egclj
 sh packaging/linux/check-languages.sh %{buildroot}/usr
 cmp target/release/egclctl %{buildroot}%{_bindir}/egclctl
 env PATH=/nonexistent %{buildroot}%{_bindir}/egclctl --version
@@ -90,3 +99,8 @@ grep -Fx '(42 T)' result
 %{_bindir}/egscm
 %doc %{_docdir}/egscm
 %license %{_datadir}/licenses/egscm
+
+%files -n egclj
+%{_bindir}/egclj
+%doc %{_docdir}/egclj
+%license %{_datadir}/licenses/egclj

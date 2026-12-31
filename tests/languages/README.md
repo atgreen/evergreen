@@ -503,7 +503,7 @@ forces return the cached result.
 ## Native Clojure
 
 Run `make egclj`, then `target/release/egclj examples/clojure/vector.clj`.
-Expect `[40 42 :ok]`. With no filename, evaluate forms at the `user=>`
+Expect `[40 42 :ok]`. With no filename, evaluate forms at the `user>`
 prompt. Use `:quit` to leave. Pass `--tier t1`, `--tier t2` or `--tier auto`
 before the filename to select the compiler mode. A single `-` reads
 a program from standard input without echoing expression results.

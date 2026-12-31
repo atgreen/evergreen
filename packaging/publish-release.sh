@@ -49,8 +49,8 @@ done
 {
     printf '%s\n' "egcl-$version-1."{src,x86_64,aarch64,s390x,ppc64le}.rpm \
         "egcl_$version-1_"{amd64,arm64,s390x,ppc64el}.deb
-    printf '%s\n' "egscm-$version-1.x86_64.rpm" "egscm_$version-1_amd64.deb" \
-        {egcl,egscm}"-linux-x86_64-$version.tar.gz"
+    printf '%s\n' {egscm,egclj}"-$version-1.x86_64.rpm" {egscm,egclj}"_$version-1_amd64.deb" \
+        {egcl,egscm,egclj}"-linux-x86_64-$version.tar.gz"
     for target in {aarch64,s390x,ppc64le}-linux aarch64-android; do
         printf '%s\n' "egcl-target-$target-$version-1.x86_64.rpm" \
             "egcl-target-${target}_$version-1_amd64.deb"
@@ -58,7 +58,7 @@ done
     printf '%s\n' "egcl-target-android-$version-1.noarch.rpm" \
         "egcl-target-android_$version-1_all.deb" \
         "egcl-aarch64-android-$version.tar.gz" \
-        {egcl,egscm}"-wasm64-$version.tar.gz" \
+        {egcl,egscm,egclj}"-wasm64-$version.tar.gz" \
         "egcl-$version-windows-x64-setup.exe"
 } | LC_ALL=C sort >"$work/expected"
 cd "$work/out"

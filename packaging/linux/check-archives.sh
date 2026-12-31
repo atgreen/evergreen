@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.."
 source packaging/linux/version.sh
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
-for name in egcl egscm; do
+for name in egcl egscm egclj; do
     tree="$name-linux-x86_64"
     tar -C "$tmp" -xzf "target/packages/$tree-$version.tar.gz"
     dpkg-deb -x "target/packages/${name}_${version}-1_amd64.deb" "$tmp/deb-$name"

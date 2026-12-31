@@ -7,13 +7,14 @@ The unsigned artifacts expire after 30 days. A checksum detects a damaged
 download. It does not authenticate the publisher.
 
 A push of a version tag matching the workspace version, such as `v0.4.0`,
-builds release packages. The x86-64 artifact contains the two rows
+builds release packages. The x86-64 artifact contains the three rows
 below, one shared `egcl-0.4.0-1.src.rpm` and `SHA256SUMS`.
 
 | Language | Fedora 44 | Ubuntu 24.04 | Linux archive |
 | --- | --- | --- | --- |
 | Common Lisp | `egcl-*.x86_64.rpm` | `egcl_*_amd64.deb` | `egcl-linux-x86_64-*.tar.gz` |
 | Scheme | `egscm-*.x86_64.rpm` | `egscm_*_amd64.deb` | `egscm-linux-x86_64-*.tar.gz` |
+| Clojure (preview) | `egclj-*.x86_64.rpm` | `egclj_*_amd64.deb` | `egclj-linux-x86_64-*.tar.gz` |
 
 Each package works independently. After checking the hashes, install
 Scheme with `sudo dnf install ./egscm-*.x86_64.rpm` or
@@ -27,9 +28,11 @@ usr/bin/egscm usr/share/doc/egscm/escape.scm
 ```
 
 Expect `(42 100)`. See the [Scheme guide](../../docs/user/scheme.md)
-for standalone applications and library imports. CI continues to test
-the Clojure preview from the development checkout. The shared
-source RPM omits its compiler sources and example directory.
+for standalone applications and library imports. The Clojure package
+installs the same way: `usr/bin/egclj usr/share/doc/egclj/vector.clj`
+prints `[40 42 :ok]`. It is a preview of a native dialect, and
+[The three Lisps](../../docs/user/lisps.md) says what it covers. The
+shared source RPM builds all three.
 
 Pushes to `eg-lisp` run the native x86-64 jobs. The workflow rejects mismatched
 tags. Branch and pull request builds include `~test`, a timestamp and

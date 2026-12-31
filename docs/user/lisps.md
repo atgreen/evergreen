@@ -1,10 +1,10 @@
 # Three standalone Lisps
 
 [Linux RPMs, DEBs and archives](../../packaging/linux/README.md) are
-available for Common Lisp and Scheme. Build the Clojure
-preview from source. To build on Linux x86-64,
-install the [source build prerequisites](../../README.md#getting-egcl).
-From an `eg-lisp` checkout, run
+available for Common Lisp, Scheme and the Clojure preview. To build on
+Linux x86-64, install the
+[source build prerequisites](../../README.md#getting-egcl). From a
+checkout, run
 
 ```sh
 cargo fetch --locked
@@ -65,7 +65,7 @@ try `(missing 1)`, read the line and column in the diagnostic, define
 
 **Clojure.** Run `target/release/egclj examples/clojure/histogram.clj`.
 Three [workers](../../examples/clojure/histogram.clj) update a shared
-count and print `[[cedar 2] [fir 4] [pine 2]]`. At `user=>`, use
+count and print `[[cedar 2] [fir 4] [pine 2]]`. At `user>`, use
 `(prn *command-line-args*)` to see the script arguments or `nil` when
 there are none. A missing name reports the source location. Define it
 and retry. For failures inside a future, dereference it with `@` to

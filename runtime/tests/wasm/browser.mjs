@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-// node browser.mjs WEB_DIRECTORY chrome|firefox BROWSER [scheme]
+// node browser.mjs WEB_DIRECTORY chrome|firefox BROWSER [scheme|clojure]
 //
 // Serve the page that runtime/wasm/build.sh makes, without the headers that
 // shared memory needs, and use it as a person would. Needs puppeteer-core.
@@ -11,7 +11,7 @@ import { extname, join, normalize } from 'node:path';
 import puppeteer from 'puppeteer-core';
 
 const [directory, browserName, executablePath] = process.argv.slice(2);
-const types = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript' };
+const types = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.css': 'text/css' };
 const requests = [];
 const server = createServer((request, response) => {
   requests.push(request.url);
@@ -42,7 +42,8 @@ const watch = (next) => {
 };
 watch(await browser.newPage());
 
-const text = () => page.evaluate(() => document.getElementById('output')?.textContent ?? '');
+// Everything the terminal has shown, as plain text.
+const text = () => page.evaluate(() => globalThis.repl?.text() ?? '');
 const status = () => page.evaluate(() => document.getElementById('state')?.textContent ?? '');
 // What a page that never gets ready is waiting for.
 const diagnose = () => page.evaluate(async () => {
@@ -81,23 +82,22 @@ const until = async (what, test, seconds = 60) => {
   }
 };
 const ready = () => until('prompt', async () => (await status()) === 'Ready', 120);
+// Paste FORM at the prompt and press Enter in the terminal.
 const type = async (form) => {
-  await page.evaluate((value) => { document.getElementById('input').value = value; }, form);
-  await page.focus('#input');
+  await until('editor', () => page.evaluate(() => globalThis.repl.editor.active));
+  await page.focus('#screen textarea');
+  if (form) await page.evaluate((value) => globalThis.repl.paste(value), form);
   await page.keyboard.press('Enter');
 };
 let failed = 0;
 const check = async (name, form, expected, act) => {
   // Positions in the text change, because the page drops its oldest output.
-  await page.evaluate(() => {
-    for (const e of document.getElementById('output').children) e.dataset.seen = '';
-  });
   const began = performance.now();
+  const before = await page.evaluate(() => globalThis.repl.total());
   await type(form);
   try {
     await act?.();
-    await until(expected, async () => (await page.evaluate(() =>
-      [...document.querySelectorAll('#output > :not([data-seen])')].map((e) => e.textContent).join('')))
+    await until(expected, async () => (await page.evaluate((from) => globalThis.repl.since(from), before))
       .replace(form, '').includes(expected));
     await ready();
     console.log(`ok   ${name} (${Math.round(performance.now() - began)} ms)`);
@@ -126,6 +126,15 @@ if (process.argv[5] === 'scheme') {
   await check('browser environment', '(cdr (assoc "USER" (get-environment-variables)))', '"web"');
   await check('Scheme library', '(import (srfi 1)) (filter odd? (iota 8))', '(1 3 5 7)');
   await check('test runner', '(import (srfi 64)) (test-begin "browser") (test-equal 6 (fold + 0 (iota 4))) (test-end)', '# of expected passes      1');
+  await finish();
+}
+
+if (process.argv[5] === 'clojure') {
+  await check('Clojure arithmetic', '(+ 40 2)', '42');
+  await check('definition', '(defn add2 [x] (+ x 2))', "#'user/add2");
+  await check('call', '(add2 40)', '42');
+  await check('vector', '(conj [40 42] :ok)', '[40 42 :ok]');
+  await check('loop', '(loop [i 0 s 0] (if (= i 10) s (recur (+ i 1) (+ s i))))', '45');
   await finish();
 }
 

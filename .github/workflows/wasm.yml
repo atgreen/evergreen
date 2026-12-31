@@ -57,6 +57,9 @@ jobs:
       - name: Test the runtime as WebAssembly
         run: runtime/tests/wasm/run.sh
 
+      - name: Test the page's line editor
+        run: node runtime/tests/wasm/editor.mjs
+
       - name: Build egcl and the page
         run: runtime/wasm/build.sh
 
@@ -64,6 +67,11 @@ jobs:
         run: |
           runtime/wasm/build-scheme.sh
           python3 tests/languages/scheme-app.py --wasm
+
+      - name: Build Evergreen Clojure and run an example
+        run: |
+          runtime/wasm/build-clojure.sh
+          test "$(node runtime/wasm/egcl.mjs target/wasm64-unknown-unknown/release/egclj examples/clojure/vector.clj)" = '[40 42 :ok]'
 
       - name: Check R7RS-small under Node
         run: |
@@ -149,12 +157,19 @@ jobs:
           node browser.mjs ../build/wasm64/scheme chrome "$(command -v google-chrome)" scheme
           node browser.mjs ../build/wasm64/scheme firefox "$(command -v firefox)" scheme
 
+      - name: Test Clojure in Chrome and Firefox
+        run: |
+          cd driver
+          node browser.mjs ../build/wasm64/clojure chrome "$(command -v google-chrome)" clojure
+          node browser.mjs ../build/wasm64/clojure firefox "$(command -v firefox)" clojure
+
       - name: Package the page and the Node program
         run: |
           packaging/wasm/package.sh
           packaging/wasm/package-scheme.sh
+          packaging/wasm/package-clojure.sh
           cd target/packages
-          cat egscm-wasm64-*.tar.gz.sha256 >> SHA256SUMS
+          cat egscm-wasm64-*.tar.gz.sha256 egclj-wasm64-*.tar.gz.sha256 >> SHA256SUMS
           sha256sum --check --strict SHA256SUMS
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -163,6 +178,7 @@ jobs:
           path: |
             target/packages/egcl-wasm64-*.tar.gz
             target/packages/egscm-wasm64-*.tar.gz
+            target/packages/egclj-wasm64-*.tar.gz
             target/packages/SHA256SUMS
           if-no-files-found: error
           retention-days: 30

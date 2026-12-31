@@ -34,5 +34,8 @@
 (load "languages/clojure/walk.lisp")
 (load "languages/clojure/edn.lisp")
 (load "languages/clojure/application.lisp")
-(egcl-ext:save-lisp-and-die "target/release/egclj" :application t :executable t
+;; EGCLJ_OUTPUT names the executable for a build that is not the
+;; native one, such as the WebAssembly image.
+(egcl-ext:save-lisp-and-die (or (egcl-ext:getenv "EGCLJ_OUTPUT") "target/release/egclj")
+                           :application t :executable t
                            :toplevel #'evergreen.clojure::start)
