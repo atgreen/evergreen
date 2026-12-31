@@ -1,0 +1,90 @@
+# Comparing egclj and ClojureNative
+
+Run the following from the repository root with Python 3, Java and a
+[ClojureNative installation](https://book.jank-lang.org/getting-started/01-installation.html).
+Both scripts accept `--cljn PATH` and look for `cljn` or `jank` by default.
+The JVM reference comes from the checksummed jars in
+[accept.py](../../tests/languages/accept.py).
+
+```sh
+make egclj
+python3 tests/languages/clojure-coverage.py --out build/clojure
+python3 bench/clojure/compare.py --out build/clojure/scripts.jsonl
+python3 bench/clojure/compare.py --report build/clojure/scripts.jsonl
+```
+
+Use `--inventory-only` on the first Python command to run without a native
+competitor. It regenerates the pinned inventory of namespaces, names,
+kinds and argument counts. A plus means a variadic signature and a dash
+means no signature metadata. These counts include host-specific entries.
+The 11 functions in the deprecated `clojure.parallel` come from top-level
+source declarations because loading that namespace requires jsr166y.
+An inventory change fails the checksum check and needs review.
+
+## First sample of behavior
+
+[Raw cases](results/689480452-cases.jsonl) at `689480452` compare the same
+28 programs with JVM Clojure 1.12.5. Each program runs in a fresh process.
+Evergreen has to match on all three tiers. The cases cover 23 public
+names at 24 signatures plus four reader or control-flow checks. The
+full inventory contains 1,092 public entries across 36 namespaces and
+1,275 declared signatures. A passing example checks only that example.
+
+| Outcome | Count | Examples |
+| --- | ---: | --- |
+| Both passed | 15 | Threading, nested updates, string joining |
+| Evergreen alone passed | 2 | Addition across the signed 32-bit boundary, Unicode ideographic space in `blank?` |
+| ClojureNative alone passed | 10 | Character and discard syntax, `for`, three-argument `into`, set union |
+| Neither passed | 1 | `clojure.edn/read-string` |
+
+Each JSON record includes the source, expected output and actual results.
+The probe command reports all disagreements. It fails on a broken reference
+or inventory. Use the named Evergreen regression tests for the required
+behavior of implemented features.
+
+## First whole-script measurements
+
+[Raw samples](results/689480452-scripts.jsonl) use Evergreen `689480452`
+in automatic mode and the December 29 jank 0.1 alpha Ubuntu Noble amd64
+package on a shared Fedora 44 machine with an Intel Core Ultra 7 255H.
+Package SHA-256 is
+`ab614020ae577f5c156cb860e5499c49f80751d50ab49c9590b71b9c2c242d7f`.
+The first JSON record pins both executables and the workload digest.
+For this unpacked Ubuntu package on Fedora, the precompiled header was
+built with the redundant explicit `/usr/include` search path removed
+from the bundled Clang invocation so GCC 16 headers were searched first.
+The header was already cached at the start of every timed run.
+
+Each script first passed a JVM check. Each native runtime then ran an
+untimed correctness check. Only successful combinations entered ten
+randomly interleaved rounds with seed 291. Each timing spans process
+launch through exit, including compilation and output. Any wrong answer,
+diagnostic, timeout or nonzero exit disqualifies that comparison and
+makes the benchmark command exit nonzero after writing the report.
+
+Times are medians in milliseconds ± median absolute deviation. Ratios
+divide ClojureNative time by Evergreen time. The 95% intervals resample
+paired rounds 5,000 times with seed 42. These results describe one
+shared-machine session. They include startup and say little about
+long-running programs. Repeat on a quiet host before drawing conclusions.
+
+| Script | Evergreen | ClojureNative | Ratio [95% interval] |
+| --- | ---: | ---: | ---: |
+| Minimal script | 334.2 ± 7.8 | 824.9 ± 8.2 | 2.47 [2.42, 2.56] |
+| Fibonacci | 682.5 ± 7.1 | 2474.5 ± 27.5 | 3.63 [3.58, 3.69] |
+| Sum | 607.9 ± 5.7 | Wrong result | — |
+| Higher-order calls | 665.8 ± 7.4 | 3137.4 ± 27.3 | 4.71 [4.61, 4.80] |
+| Vector | 911.7 ± 9.2 | Wrong result | — |
+| Map | 821.4 ± 5.8 | Wrong result | — |
+| Lazy sequence | 385.4 ± 6.4 | 837.2 ± 19.1 | 2.17 [2.10, 2.26] |
+| Strings | 432.0 ± 6.1 | 2129.6 ± 79.7 | 4.93 [4.74, 5.21] |
+| Grouping | 457.6 ± 3.7 | 940.1 ± 24.6 | 2.05 [1.99, 2.11] |
+| Macro | 337.8 ± 7.9 | 946.2 ± 16.3 | 2.80 [2.69, 2.88] |
+| Integer boundary | 333.4 ± 6.0 | Wrong result | — |
+
+The geometric mean ratio was 3.19 across the six shared, correct workloads,
+excluding the minimal script. The three sums and the integer boundary
+case all produced results consistent with signed 32-bit wraparound on
+this build of ClojureNative. For example, `(+ 2147483647 1)` produced
+`-2147483648` instead of `2147483648`. No timings from those four cases
+contribute to the ratio.
