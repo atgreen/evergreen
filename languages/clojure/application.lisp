@@ -145,7 +145,7 @@
         (setf (gethash name table)
               (list *standard-input* name (map-literal (keyword-name "dynamic") :true))))
       (bind "str" #'str)
-      (bind "conj" #'conj-one)
+      (transducer-procedures #'bind)
       (bind "prn" #'prn)
       (bind "println" #'println)
       (bind "collect-garbage" (lambda () (egcl-ext:gc :full t) nil)))

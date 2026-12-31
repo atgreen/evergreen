@@ -5,6 +5,7 @@
 (load "languages/clojure/vector.lisp")
 (load "languages/clojure/list.lisp")
 (load "languages/clojure/map.lisp")
+(load "languages/clojure/transducers.lisp")
 (load "languages/clojure/lazy.lisp")
 (load "languages/clojure/sequence.lisp")
 (load "languages/clojure/callables.lisp")

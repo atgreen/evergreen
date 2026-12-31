@@ -528,7 +528,7 @@ quoted data (apostrophe and `quote`), vector, map and set literals,
 `ns`, `require`, `def`, `defn`, named and anonymous `fn`,
 `let`, `do`, `if`, `loop` and tail-position `recur`. Its vector operations
 are `vector`, `count`, `nth`, single-update
-`assoc` and single-element `conj`. Other initial functions include
+`assoc` and variadic `conj`. Other initial functions include
 `+`, `-`, `*`, `/`, `println` and the native `collect-garbage` extension.
 
 [Reader tests](clojure-reader.py) check that `#_` reads and discards the
@@ -595,7 +595,7 @@ The same tests exercise `lazy-seq`, `range`, `iterate`, `filter`,
 `map`, `take`, `drop` and `concat`. A lazy step saves a function until
 the first request and caches its result. EGSCM and EGCL are unnecessary
 when running these programs with `egclj`. The native dialect realizes
-elements one at a time and does not support transducer arities. Programs
+elements one at a time. Programs
 should avoid depending on how far ahead the JVM realizes chunks.
 
 `some` returns the first truthy result. `every?`, `not-every?` and
@@ -608,6 +608,16 @@ step and padding. The collection forms of `partition-all` and
 Both accept nested bindings, destructuring, `:let`, `:when` and `:while`.
 For example, `(take 3 (for [i (range) :when (odd? i)] i))` yields
 `(1 3 5)` even though the input never ends.
+
+[Transducer tests](clojure-transducers.py) cover `comp`, `identity`,
+`completing`, `transduce` and all four arities of `into`. A transducer
+describes a transformation independently of its input. For example,
+`(into [] (comp (filter odd?) (map inc) (take 3)) (range))` returns
+`[2 4 6]`. The single-argument forms of `map`, `filter`, `remove`, `take`,
+`drop`, `partition-all`, `partitionv-all` and `partition-by` produce
+transducers. Each reduction has its own counters and buffers.
+`reduced` signals early completion. `reduced?`, `ensure-reduced`,
+`unreduced` and `deref` let reducing functions handle that signal.
 
 [Text tests](clojure-text.py) compare `str`, `set`, `remove`,
 `partition-by`, `frequencies`, `sort-by` and `run!` with Clojure

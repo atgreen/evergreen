@@ -34,12 +34,16 @@
 (defun text-procedures (bind)
   (funcall bind "slurp" #'slurp-text)
   (funcall bind "set" (lambda (xs) (seq-reduce #'conj-one (set-literal) xs)))
-  (funcall bind "partition-by" #'lazy-partition-by)
+  (funcall bind "partition-by"
+           (lambda (fn &optional (xs nil supplied))
+             (if supplied (lazy-partition-by fn xs) (partition-xf nil fn))))
   (funcall bind "remove"
-           (lambda (pred xs)
-             (lazy-filter (lambda (x) (if (member (funcall (call-target pred) x) '(nil :false))
-                                          :true :false))
-                          xs)))
+           (lambda (pred &optional (xs nil supplied))
+             (if supplied
+                 (lazy-filter (lambda (x) (if (member (funcall (call-target pred) x) '(nil :false))
+                                              :true :false))
+                              xs)
+                 (filter-xf pred nil))))
   (funcall bind "frequencies"
            (lambda (xs)
              (seq-reduce (lambda (counts x) (map-put counts x (1+ (lookup counts x 0))))

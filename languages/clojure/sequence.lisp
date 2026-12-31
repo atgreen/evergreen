@@ -89,7 +89,10 @@
     (unless supplied
       (unless s (return-from seq-reduce (funcall (call-target fn))))
       (setf initial (seq-head s) s (seq-next s)))
-    (loop while s do (setf initial (funcall (call-target fn) initial (seq-head s)) s (seq-next s)))
+    (loop while s do
+      (setf initial (funcall (call-target fn) initial (seq-head s)))
+      (when (reduced-p initial) (return-from seq-reduce (reduced-value initial)))
+      (setf s (seq-next s)))
     initial))
 
 (defun seq-some (pred xs)
@@ -127,5 +130,4 @@
   (funcall bind "apply" #'seq-apply)
   (funcall bind "reduce" #'seq-reduce)
   (funcall bind "vec" (lambda (x) (if (pvec-p x) (with-meta x nil) (seq-reduce #'conj-one (make-vec) x))))
-  (funcall bind "into" (lambda (to xs) (seq-reduce #'conj-one to xs)))
   (funcall bind "reverse" (lambda (xs) (seq-reduce #'conj-one :empty xs))))
