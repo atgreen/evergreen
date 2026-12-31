@@ -655,6 +655,10 @@ Use `#(+ % 1)` for a short anonymous function. Inside `#(...)`, `%` and
 arguments. The highest numbered argument determines how many positions
 are required. Nested shorthand functions are rejected.
 
+`peek` and `pop` operate on the last element of a vector and the first
+element of a list. Both return `nil` for `nil`. An empty list or vector
+returns `nil` for `peek` and raises an error for `pop`.
+
 Vector literals are built in groups of 32 so they can exceed the native
 call argument limit. Elements are evaluated once in source order.
 

@@ -58,3 +58,20 @@ compare("""
 ;;gc
 (prn [(= big (range 300)) (= @visits big) (nth big 256) (count big)])
 """, "[true true 256 300]\n", "large vector literals evaluate each element once in order")
+
+compare("""
+(prn [(peek nil) (pop nil) (peek []) (peek '()) (peek '(1 2)) (pop '(1 2))
+      (peek [1 2]) (pop [1 2]) (pop (first {:a 1}))])
+(prn [(meta (pop (with-meta [1] {:v 1}))) (meta (pop (with-meta '(1) {:l 2})))
+      (try (pop []) (catch Exception e :empty))
+      (try (pop '()) (catch Exception e :empty))
+      (try (peek (range 3)) (catch Exception e :wrong))])
+(defn shrink [n]
+  (let [original (vec (range n)) shorter (pop original) again (conj shorter :new)]
+    ;;gc
+    (prn [(peek original) (count shorter) (peek shorter) (peek again)
+          (= original (conj shorter (dec n)))])))
+""" + "".join(f"(shrink {n})\n" for n in sizes),
+        "[nil nil nil nil 1 (2) 2 [1] [:a]]\n[{:v 1} {:l 2} :empty :empty :wrong]\n"
+        + "".join(f"[{n-1} {n-1} {n-2} :new true]\n" for n in sizes),
+        "stack operations and retained vectors across root shrinkage")
