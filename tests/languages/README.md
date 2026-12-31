@@ -781,7 +781,8 @@ its counters before exiting if you need a nonzero process status.
 
 With a built Chibi tree from `make test-lisps` and Akku 1.2.0 on PATH,
 `make test-scheme-packages` downloads pinned sources, verifies digests,
-installs them in isolated directories and runs the authors' tests. The
+installs them in isolated directories and runs the authors' tests. See the
+[package matrix](packages.md) for passing suites and exclusions. The
 SRFI 64 meta-suite declares two expected failures. The TAP package
 declares four skips. Missing tests, different counts, unexpected failures
 and unexpected passes fail the gate. The [workflow](../../.github/workflows/lisps.yml)

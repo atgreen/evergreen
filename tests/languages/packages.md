@@ -29,3 +29,37 @@ library names. SRFI 125 in turn requires SRFI 128 comparators. These
 imports, plus the Red Edition suites, provide independent test cases
 for library work. A package is credited only after running its tests
 from a clean installation and checking the output.
+
+## Results on egscm at af6f2204c
+
+Run `make test-scheme-packages` with Chibi and Akku as described in
+[the test guide](README.md). The 11 additional passing suites account for
+156 passes and two expected failures. All counts are checked individually.
+The four TAP skips in the original selection are unchanged.
+
+| Installer | Package | Pass | Expected failures | Notes |
+| --- | --- | ---: | ---: | --- |
+| Snow | nytpu-getopt | 55 | 0 | Original Unix launcher line |
+| Snow | nytpu-contracts | 25 | 0 | Tests include the installed body by relative path |
+| Snow | rapid-test | 51 | 2 | Test runner checks its own failure handling |
+| Snow | rapid-box | 3 | 0 | Uses the installed Rapid runner |
+| Akku | alist-util | 8 | 0 | |
+| Akku | memoize | 5 | 0 | |
+| Akku | vector-keys | 3 | 0 | |
+| Akku | assert | 2 | 0 | |
+| Akku | write-util | 2 | 0 | Redirect four references to a shared scratch file into the temporary directory |
+| Akku | vector2 | 1 | 0 | |
+| Akku | vector3 | 1 | 0 | |
+
+Seven remain outside the passing count. Iteration-util exports an
+undefined `range`. String-util uses an invalid string escape and requires
+a fixture. Read-util is installed as a dependency but its overlapping
+test requires shell-util. The two Lassik packages, pipe and voting still
+need the dependencies listed above.
+
+Snow runs Chibi from the installer's current directory. For contracts
+the runner stages the verified include there, checks that Snow installed
+the same bytes, then points Evergreen at the installed file. Both Rapid
+packages ship separate test libraries which the runner stages from
+their verified archives. Snow's automatic yes option can continue after
+a failed test, so CI also requires the Chibi success message.
