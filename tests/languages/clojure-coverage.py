@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "950b3633a1b37d7069da19aa0fa688438588ebae092db1eaea27912c86279525"
+PROBE_DIGEST = "21cc81cea462ff8b2cd532b3bd262001af2d8a1d2e2ca9c9660b10f8aaf05f8e"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -282,6 +282,8 @@ PROBES = [
     ("clojure.core/create-ns", "1", "(ns-name (create-ns 'trial.runtime))"),
     ("clojure.core/intern", "2", "(bound? (intern (create-ns 'trial.runtime) 'answer))"),
     ("clojure.core/intern", "3", "(var-get (intern (create-ns 'trial.runtime) 'answer 42))"),
+    ("clojure.core/locking", "1+", "(locking (atom nil))"),
+    ("clojure.core/locking", "1+", "(let [lock (atom nil)] (locking lock (locking lock :ok)))"),
 ]
 
 

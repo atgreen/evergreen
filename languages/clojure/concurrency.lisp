@@ -99,6 +99,19 @@
 (defstruct (completion (:constructor completion (future-p)))
   future-p worker (gate (egcl-concurrency:make-gate)) (answer (list nil)))
 
+(defvar *monitors* (make-hash-table :test 'eq :weakness :key))
+(defvar *monitor-lock* (egcl-thread:make-mutex :name "egclj monitor table"))
+
+(defun call-with-monitor (object body)
+  (unless object (error "locking requires a non-nil object"))
+  ;; Hold the table mutex only for lookup. Nested locking on the same
+  ;; object is recursive, and unrelated objects can proceed independently.
+  (let ((monitor (egcl-thread:with-mutex (*monitor-lock*)
+                   (or (gethash object *monitors*)
+                       (setf (gethash object *monitors*)
+                             (egcl-thread:make-mutex :recursive t))))))
+    (egcl-thread:with-mutex (monitor) (funcall body))))
+
 (defvar *running-future* nil)
 
 (defun promise-p (x)

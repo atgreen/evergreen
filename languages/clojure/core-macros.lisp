@@ -221,6 +221,9 @@
     (register "letfn" #'expand-letfn)
     (register "defonce" #'expand-defonce)
     (register "with-redefs" #'expand-with-redefs)
+    (register "locking" (lambda (object &rest body)
+                          (macro-call "evergreen/call-with-monitor" object
+                                      (apply #'macro-call "fn*" (make-vec) body))))
     (register "bound-fn" (lambda (&rest body)
                            (macro-call "clojure.core/bound-fn*"
                                        (apply #'macro-call "clojure.core/fn" body))))

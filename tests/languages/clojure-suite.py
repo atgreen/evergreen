@@ -186,6 +186,7 @@ REQUIRED = {
     "clojure.core-test.list",
     "clojure.core-test.list-qmark",
     "clojure.core-test.list-star",
+    "clojure.core-test.locking",
     "clojure.core-test.loop",
     "clojure.core-test.lt",
     "clojure.core-test.lt-eq",

@@ -3,6 +3,19 @@
 from clojure_reference import binary, compare
 
 compare("""
+(let [calls (atom 0) lock (atom :x) a (vector 1) b (vector 1)]
+  (prn (locking (do (swap! calls inc) lock) (locking lock :nested)) @calls)
+  (prn (locking a (deref (future (locking b :different)) 5000 :timeout)))
+  (prn (try (locking nil :oops) (catch Throwable e :bad)))
+  (prn (try (locking lock (throw (ex-info "boom" {}))) (catch Throwable e :caught))
+       (deref (future (locking lock :released)) 5000 :timeout)))
+""", """:nested 1
+:different
+:bad
+:caught :released
+""", "locking by identity, recursive acquisition and exception cleanup")
+
+compare("""
 (def a (atom 0 :validator even?))
 (def seen (atom []))
 (defn log-change [k r old new] (swap! seen conj [k (= a r) old new @r]))

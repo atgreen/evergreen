@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 262 example programs, and compares each example's output
+inventory and 264 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1511,6 +1511,11 @@ copy of the captured bindings, even on a worker thread. Bindings for
 other Vars still come from the caller. For example, after defining
 `(def ^:dynamic *id* 0)`, the function returned by
 `(binding [*id* 42] (bound-fn [] *id*))` returns `42` outside the binding.
+
+`locking` evaluates its lock object once and holds a recursive lock
+while its body runs. Threads using the same object wait for release.
+Distinct objects with equal contents have separate locks. Exiting
+the body releases the lock even when an exception propagates.
 
 `with-redefs` evaluates the replacement expressions first, then changes
 the shared roots for the duration of the body. For example,

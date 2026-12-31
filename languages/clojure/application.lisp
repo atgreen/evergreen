@@ -260,6 +260,8 @@
                   "evergreen/has-root")
             (gethash "evergreen/no-matching-clause" table)
             (list #'no-matching-clause "evergreen/no-matching-clause")
+            (gethash "evergreen/call-with-monitor" table)
+            (list #'call-with-monitor "evergreen/call-with-monitor")
             (gethash "evergreen/capture-output" table)
             (list #'capture-output "evergreen/capture-output"))
       (bind-printer #'bind "pr" t nil)
