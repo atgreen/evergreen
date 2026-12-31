@@ -20,7 +20,10 @@
 (defun prompt-line (in)
   (when (and (source-prompt in) (/= (source-prompted in) (source-line in)))
     (setf (source-prompted in) (source-line in))
-    (funcall (source-prompt in) (source-started in))))
+    ;; The rest of an entry that was pasted, or sent whole by an editor,
+    ;; is already waiting. Asking for each of its lines would be noise.
+    (unless (and (source-started in) (listen (source-stream in)))
+      (funcall (source-prompt in) (source-started in)))))
 
 (defun ahead (in)
   (prompt-line in)

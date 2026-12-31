@@ -706,7 +706,9 @@
       (when (and (eql step 1) (not (egcl-prim::library-helper "%LIVE-TEAM-P")))
         (return-from resident-repl 1)))
     (loop
-      (when interactive
+      ;; The rest of an entry that was pasted, or sent whole by an editor,
+      ;; is already waiting. Asking for each of its lines would be noise.
+      (when (and interactive (not (and pending (listen *standard-input*))))
         (write-string (if pending (repl-paint :dim "... ")
                           (repl-paint :prompt
                                       (concatenate 'string

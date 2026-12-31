@@ -14,7 +14,10 @@
 (defun prompt-line (input)
   (when (and (source-prompt input) (/= (source-prompted input) (source-line input)))
     (setf (source-prompted input) (source-line input))
-    (funcall (source-prompt input) *reading-datum*)))
+    ;; The rest of an entry that was pasted, or sent whole by an editor,
+    ;; is already waiting. Asking for each of its lines would be noise.
+    (unless (and *reading-datum* (listen (source-stream input)))
+      (funcall (source-prompt input) *reading-datum*))))
 (defstruct syntax value location paths)
 
 (defun identifier (name)
