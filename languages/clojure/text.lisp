@@ -52,5 +52,5 @@
   (funcall bind "run!"
            (lambda (proc xs)
              (loop for s = (as-seq xs) then (seq-next s) while s
-                   do (funcall (call-target proc) (seq-head s)))
+                   when (reduced-p (funcall (call-target proc) (seq-head s))) do (return))
              nil)))

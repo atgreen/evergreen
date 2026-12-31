@@ -697,8 +697,10 @@ transducers. Each reduction has its own counters and buffers.
 
 [Text tests](clojure-text.py) compare `str`, `set`, `remove`,
 `partition-by`, `frequencies`, `sort-by` and `run!` with Clojure
-1.12.5. Both the sequence of groups and each individual group are
-lazy. Sorting is stable. Use numbers, strings, characters or booleans
+1.12.5. When its callback returns a reduced value, `run!` stops before
+fetching the next item and returns `nil`. Both the sequence of groups
+and each group are lazy. Sorting is stable. Use numbers, strings,
+characters or booleans
 of the same kind as keys, with `nil` first, or supply a comparator
 returning a boolean or a signed number. Native strings use Unicode
 code points, so ordering above U+FFFF can differ from JVM UTF-16

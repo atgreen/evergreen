@@ -120,3 +120,12 @@ compare("""
 (:rejected :rejected :rejected :rejected :rejected :rejected)
 [:rejected :rejected :rejected :rejected]
 """, "string coercion for case and search, nil and invalid argument errors")
+
+compare("""
+(def calls (atom []))
+(defn stop [x] (swap! calls conj x) (reduced :done))
+(prn [(run! stop (range 2)) @calls])
+(prn [(run! stop (cons 42 (lazy-seq (throw (ex-info "read past stop" {}))))) @calls])
+""", """[nil [0]]
+[nil [0 42]]
+""", "run! honors reduced before fetching the next item")

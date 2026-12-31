@@ -51,6 +51,7 @@ REQUIRED = {
     "clojure.core-test.promise",
     "clojure.core-test.range",
     "clojure.core-test.reverse",
+    "clojure.core-test.run-bang",
     "clojure.core-test.send",
     "clojure.core-test.set",
     "clojure.core-test.some-minus-gt",
