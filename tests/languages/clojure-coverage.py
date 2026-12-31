@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "61a66a3cdd9b4ddcff06b905c35cc69a133764969ce524a9ed6447a25518909b"
+PROBE_DIGEST = "8174b4300e9cb76a0b09e0852fc064eb7327ba99beeb58081c7586ff7bec34e9"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -298,6 +298,10 @@ PROBES = [
     ("clojure.core/format", "1+", "(format \"%2$s %1$04d %<x %3$.2f\" 42 \"Ada\" 1.25)"),
     ("clojure.core/printf", "1+", "(with-out-str (printf \"OK\"))"),
     ("clojure.core/printf", "1+", "(with-out-str (prn (printf \"%s=%d%n\" \"answer\" 42)))"),
+    ("clojure.core/with-in-str", "1+", "(with-in-str \"\")"),
+    ("clojure.core/with-in-str", "1+", "(with-in-str \"outer\" [(with-in-str \"inner\" (read-line)) (read-line)])"),
+    ("clojure.core/read-line", "0", "(with-in-str \"雪\\r\\n\\nlast\" (vec (repeatedly 4 read-line)))"),
+    ("clojure.core/slurp", "1+", "(with-in-str \"雪\\r\\nlast\" (slurp *in*))"),
 ]
 
 

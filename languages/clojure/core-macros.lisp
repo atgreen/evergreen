@@ -240,6 +240,12 @@
                              for tags = (put (metadata name) (keyword-name "declared") :true)
                              collect (macro-call "def" (with-meta name tags))))))
     (register "dotimes" #'expand-dotimes)
+    (register "with-in-str"
+              (lambda (text &rest body)
+                (apply #'macro-call "clojure.core/binding"
+                       (make-vec (clojure-name "clojure.core/*in*")
+                                 (macro-call "evergreen/string-reader" text))
+                       body)))
     (register "with-out-str" (lambda (&rest body)
                                (macro-call "evergreen/capture-output"
                                            (apply #'macro-call "fn*" (make-vec) body))))

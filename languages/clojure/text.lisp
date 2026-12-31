@@ -2,6 +2,18 @@
 
 (in-package :evergreen.clojure)
 
+(defun input-line (stream)
+  ;; A blank line is the empty string. Only EOF before any input is nil.
+  (with-output-to-string (out)
+    (loop for ch = (read-char stream nil) for i from 0 do
+      (case ch
+        ((nil) (when (zerop i) (return-from input-line nil)) (return))
+        (#\Newline (return))
+        (#\Return
+         (when (eql #\Newline (peek-char nil stream nil)) (read-char stream))
+         (return))
+        (t (write-char ch out))))))
+
 (defun slurp-text (source)
   (flet ((contents (stream)
            (with-output-to-string (out)
@@ -19,6 +31,7 @@
       (reduce #'traversal-step (nreverse ordered) :initial-value :empty))))
 
 (defun text-procedures (bind)
+  (funcall bind "read-line" (lambda () (input-line (var-value (gethash "clojure.core/*in*" *vars*)))))
   (funcall bind "slurp" #'slurp-text)
   (funcall bind "set" (lambda (xs) (seq-reduce #'conj-one (set-literal) xs)))
   (funcall bind "partition-by"

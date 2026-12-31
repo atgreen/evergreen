@@ -303,3 +303,21 @@ compare(r"""
 "oknil\n"
 [:bad :bad :bad :bad :bad "null" :bad "%" "\n" :bad "" " null"]
 """, "format indexing, padding, rounding, nil, invalid fields and printf capture")
+
+compare(r"""
+(prn (with-in-str "a\r\nb\rc\n\nlast" (vec (repeatedly 6 read-line))))
+(prn (with-in-str "outer" [(with-in-str "inner" (read-line)) (read-line)]))
+(prn (with-in-str "" (read-line)) (with-in-str "x"))
+(prn (with-in-str "tail\nmore" [(read-line) (slurp *in*)]))
+(prn (with-in-str "back" [(try (with-in-str "inner" (throw (ex-info "oops" {})))
+                              (catch Throwable e :ok)) (read-line)]))
+(prn (let [xs (atom 0)] [(with-in-str (do (swap! xs inc) "x\n") [(read-line) (read-line)]) @xs]))
+(prn (with-in-str "11\r\n22\r33" (slurp *in*)))
+""", r"""["a" "b" "c" "" "last" nil]
+["inner" "outer"]
+nil nil
+["tail" "more"]
+[:ok "back"]
+[["x" nil] 1]
+"11\r\n22\r33"
+""", "line terminators, EOF and nested or unwound input bindings")
