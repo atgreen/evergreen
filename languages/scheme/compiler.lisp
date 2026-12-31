@@ -605,15 +605,34 @@
 (defun constant-choices (node)
   ;; The elements of a quoted list that all compare by identity, or NIL.
   (let ((form (syntax-value node)))
-    (when (and (consp form) (eq (syntax-value (first form)) (identifier "quote"))
-               (not (lexical-home (identifier "quote")))
-               (= 2 (length form)))
+    ;; A macro template spells QUOTE with a private symbol of that name.
+    (when (and (consp form) (= 2 (length form))
+               (let ((head (syntax-value (first form))))
+                 (and (name-p head) (equal (symbol-name head) "quote")
+                      (not (lexical-home head)))))
       (let ((items (datum (second form))))
-        (and (consp items) (null (last-tail items)) (<= (length items) 64)
+        (and (consp items) (null (last-tail items)) (<= (length items) 256)
              (every (lambda (item)
                       (or (symbolp item) (characterp item) (typep item 'fixnum)))
                     items)
              items)))))
+
+(defun choice-ranges (x choices found missing)
+  ;; Many characters: sort their codes into runs and test each run with
+  ;; two comparisons. A code below a run is below every later one too.
+  (let* ((codes (sort (remove-duplicates (mapcar #'char-code choices)) #'<))
+         (runs (loop with start = (first codes) with end = (first codes)
+                     for code in (rest codes)
+                     if (= code (1+ end)) do (setf end code)
+                     else collect (cons start end) into done
+                          and do (setf start code end code)
+                     finally (return (append done (list (cons start end)))))))
+    (emit :branch-nil (result :tag-test x (literal t) :character) missing)
+    (let ((code (result :char-code x)))
+      (loop for (low . high) in runs do
+        (emit :exit-lt code (literal low) missing)
+        (emit :exit-lt code (literal (1+ high)) found))
+      (emit :jump missing))))
 
 (defun test-form (node negate k)
   ;; K receives a function that emits the jump taken when the test fails.
@@ -662,12 +681,20 @@
              ;; characters, booleans and the empty list compare by identity.
              (let ((choices (constant-choices (second args))))
                (unary (lambda (x otherwise)
-                        (if negate
-                            (dolist (choice choices) (emit :branch-eq x (literal choice) otherwise))
-                            (let ((found (gensym)))
-                              (dolist (choice choices) (emit :branch-eq x (literal choice) found))
-                              (emit :jump otherwise)
-                              (emit :label found)))))))
+                        (let ((found (gensym)) (missing (gensym)))
+                          (if (and (cddddr choices) (every #'characterp choices))
+                              (choice-ranges x choices found missing)
+                              (progn
+                                (dolist (choice choices) (emit :branch-eq x (literal choice) found))
+                                (emit :jump missing)))
+                          ;; FOUND and MISSING lead to the two outcomes.
+                          (emit :label found)
+                          (when negate (emit :jump otherwise))
+                          (let ((done (gensym)))
+                            (emit :jump done)
+                            (emit :label missing)
+                            (unless negate (emit :jump otherwise))
+                            (emit :label done)))))))
             ((and standard (member op '("eqv?" "char=?") :test #'equal) (= 2 (length args)))
              ;; Identical operands are equal. Any other pair asks the
              ;; library, which also reports a wrong type.

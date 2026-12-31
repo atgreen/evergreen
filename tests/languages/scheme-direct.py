@@ -114,6 +114,11 @@ source = """(import (scheme base) (scheme write))
       (probe (lambda () (string-ref 'a 0))) (probe (lambda () (string-ref text 1.0)))
       (probe (lambda () (string-ref (vector 1 2) 0))) (string-ref (make-string 3 #\\q) 1)
       (string-ref (symbol->string 'hello) 4) (string-ref (number->string 42) 1))
+(define (class c)
+  (case c ((#\\a #\\b #\\c #\\d #\\e #\\x #\\y #\\z #\\A #\\B #\\0 #\\1 #\\2 #\\_ #\\λ) 'word)
+          ((#\\space #\\newline #\\tab #\\return #\\() 'gap) (else 'other)))
+(show "ranges " (map class (list #\\a #\\e #\\f #\\w #\\x #\\z #\\A #\\C #\\0 #\\3 #\\_ #\\λ #\\μ #\\space #\\( #\\)
+                                    #\\` 97 'a "a" 1.5 '())))
 (define (plus a b) (+ a b))
 (show "redefine " (plus 1 2) (begin (set! plus (lambda (a b) (* a b))) (plus 3 4)))
 """
@@ -178,7 +183,7 @@ def run(binary, tier, text):
 
 
 want = run(reference, "t2", source)
-assert want.returncode == 0 and not want.stderr and want.stdout.count("\n") == 43, want
+assert want.returncode == 0 and not want.stderr and want.stdout.count("\n") == 44, want
 kept = run(reference, "t2", continuations)
 assert kept.returncode == 0 and not kept.stderr, kept
 assert kept.stdout.startswith("4(1 2 3 4 5 6)") and kept.stdout.endswith("(0 0 0 0 0 0 0 0 0)"), kept
@@ -200,5 +205,5 @@ for tier in ("t1", "t2", "auto"):
         failed = True
         print(tier, "continuations failed:", got.returncode, got.stdout[-120:], got.stderr[-300:])
     if not failed:
-        print(tier, "43 semantic lines match and 18,000,000 tail calls ran in constant stack, and nested and resumed continuations were all captured")
+        print(tier, "44 semantic lines match and 18,000,000 tail calls ran in constant stack, and nested and resumed continuations were all captured")
 sys.exit(failed)
