@@ -19,8 +19,10 @@ from run import KERNELS, ROOT
 sys.path.insert(0, str(ROOT / "tests/languages"))
 from accept import jars, reference_jar
 
+# Keep this comparison stable as the standalone performance suite grows.
+BASELINE = ("empty", "fib", "count", "calls", "vector", "map")
 CASES = {
-    **KERNELS,
+    **{name: KERNELS[name] for name in BASELINE},
     "lazy": ("""(println (->> (range) (filter odd?) (map inc) (take 10000) (reduce +)))""",
              "100010000"),
     "strings": ("""(require '[clojure.string :as s])
