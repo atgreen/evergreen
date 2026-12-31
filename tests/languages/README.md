@@ -520,10 +520,22 @@ the locked Cargo dependencies available, run the same command as CI.
 make test-egclj-compatibility
 ```
 
-This builds `egclj`, verifies the reference jars and inventory checksum,
-then runs the required tests. Look in `build/clojure/` for the public
-API inventory (`inventory.tsv`), native results and diagnostics
-(`suite.jsonl`), and the per-namespace comparison (`suite.tsv`).
+This builds `egclj`, verifies the reference jars and checksums for the
+inventory and 71 example programs, and compares each example's output
+with JVM Clojure on all three native modes. A mismatch, error or timeout
+fails the command. The independent suite runs after those checks.
+
+Look in `build/clojure/` for the public API inventory (`inventory.tsv`),
+example sources, expected output and diagnostics (`cases.jsonl`), and
+an index by public name and argument count (`evidence.tsv`). Each row
+lists the number of examples and the observed results for each host.
+`untested` means the example set has no evidence for that row. A
+`pass` covers only those examples. A trailing `+` marks a variadic
+signature, and `-` means no argument counts were declared. Reader
+syntax and special forms have separate rows outside the API totals.
+
+Independent results and diagnostics are in `suite.jsonl` and the
+per-namespace comparison is in `suite.tsv`.
 The table includes all 369 reference namespaces. An `untested` cell
 means the current run did not select that namespace. Each selected
 namespace must match its own JVM test and assertion counts in all

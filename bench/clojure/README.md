@@ -13,8 +13,10 @@ python3 bench/clojure/compare.py --out build/clojure/scripts.jsonl
 python3 bench/clojure/compare.py --report build/clojure/scripts.jsonl
 ```
 
-Use `--inventory-only` on the first Python command to run without a native
-competitor. It regenerates the pinned inventory of namespaces, names,
+Use `--evergreen-only` on the first Python command to require all probes
+to match the JVM in all three Evergreen modes without installing
+ClojureNative. Use `--inventory-only` to regenerate just the pinned
+inventory of namespaces, names,
 kinds and argument counts. A plus means a variadic signature and a dash
 means no signature metadata. These counts include host-specific entries.
 The 11 functions in the deprecated `clojure.parallel` come from top-level
@@ -51,6 +53,48 @@ Evergreen passed the other three (integer addition, Unicode whitespace
 and EDN). No example passed only on ClojureNative or failed on both.
 These programs guided the changes. Use independent suites to measure
 how well the behavior generalizes.
+
+## Expanded examples at `b6b909717`
+
+The [71 programs and outputs](results/b6b909717-cases.jsonl) retain
+the original 28 and add 43. The [evidence index](results/b6b909717-evidence.tsv)
+covers every public name in the inventory. The programs exercise 46 of
+1,092 names and 62 of 1,275 declared argument counts. Five more programs
+exercise reader syntax or special forms. The index shows `untested`
+where these programs provide no evidence. A row with two outcomes
+has multiple examples with different results. Even a passing row
+only establishes the behavior of its listed examples.
+
+| Comparison with JVM Clojure 1.12.5 | Programs |
+| --- | ---: |
+| Both passed | 62 |
+| Evergreen alone passed on all three tiers | 9 |
+| ClojureNative alone passed | 0 |
+| Neither passed | 0 |
+
+Three ClojureNative results differed in value. The previous integer
+addition and Unicode whitespace differences remain. For
+`(abs -9223372036854775808)` it printed `9223372036854775808N`.
+JVM Clojure and Evergreen returned the original signed long.
+
+Three programs could not use `clojure.edn`, `var-set` or `set!` on
+this ClojureNative build. Three more could not resolve `Throwable` in
+a catch clause. Those programs leave the underlying failure behavior
+of `case`, `juxt` and `assert` on ClojureNative undetermined. The
+successful calls to all three matched.
+
+The table and raw files cover the first run. A repeat with improved
+error capture gave the same outcomes except for one 30-second timeout
+on ClojureNative's `get-in` example during high machine load. The same
+program returned `nil` when rerun alone under the original limit.
+The repeat also showed that ClojureNative's exit 1 for `var-set`
+reported an unimplemented function on standard output.
+
+Use the probe command at the top with the runner in this revision.
+The tested executable came from `b6b909717` and has SHA-256
+`5161bea76d300ce5b83d74fb9b02cd8f780dc246fd67cd9cfb3f6e7a8ef4fbf1`.
+The ClojureNative executable is the same build as the original 28 cases.
+The independent suite below covers a much broader set of programs.
 
 ## Independent cross-dialect suite
 
