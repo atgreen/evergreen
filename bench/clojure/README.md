@@ -260,6 +260,37 @@ the exception separately. No forced T2 fallback was recorded.
 The tested egclj SHA-256 was
 `fa5c3d25d566fc69d629f347a1abd25d125d6d7635237b1da4049254f72e3b1b`.
 
+### Evergreen rerun at `ed5b9dbc2`
+
+The [full Evergreen sweep](results/ed5b9dbc2-evergreen.tsv) retained
+every pass from `2394bc97b` and added 25. All three modes matched each
+other on all 369 namespaces. Complete groups cover 7,210 of 10,466
+reference assertions. Partial groups earn no credit in this total.
+
+| Upstream group | Passed | Execution errors | Count differences | Assertions in passing groups | JVM assertions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| clojure.core | 226 | 118 | 7 | 6,921 | 9,800 |
+| clojure.string | 12 | 2 | 0 | 217 | 297 |
+| clojure.set | 3 | 0 | 0 | 72 | 72 |
+| clojure.edn | 0 | 1 | 0 | 0 | 297 |
+| Total | 241 | 121 | 7 | 7,210 | 10,466 |
+
+Of the 121 errors, 90 reported an unbound name. Some are dependencies
+of the test. For example, adding `assert` unlocked all 31 assertions
+for `lazy-seq`. The seven count differences were `boolean?`, `byte`,
+`double`, `int`, `juxt`, `long` and `merge`. There were no timeouts,
+skips or forced T2 fallbacks.
+
+Comparing these rows with the ClojureNative column from `3e68e86f8`
+gives 177 passes in common, 64 for Evergreen alone, 80 for
+ClojureNative alone and 48 for neither. ClojureNative was last run
+in that paired comparison. The two sets exercise different subsets
+of the suite, so matching the total of 257 would still leave gaps.
+
+To reproduce this sweep, use the Evergreen commands above with
+`--jobs 5`. The egclj SHA-256 was
+`cb09324300dfaad5960228ed963323c0c3315c7daa8c87a0d9cddbcfdefc8531`.
+
 ## First whole-script measurements
 
 [Raw samples](results/689480452-scripts.jsonl) use Evergreen `689480452`

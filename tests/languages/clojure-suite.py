@@ -144,6 +144,7 @@ REQUIRED = {
     "clojure.core-test.keyword",
     "clojure.core-test.keyword-qmark",
     "clojure.core-test.last",
+    "clojure.core-test.lazy-seq",
     "clojure.core-test.let",
     "clojure.core-test.letfn",
     "clojure.core-test.list",
