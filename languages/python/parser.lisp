@@ -337,12 +337,82 @@
         (when (p-accept-op "->") (p-expression))
         (list :def loc name params (p-block-body) decorators)))))
 
+;; async with and async for are rewritten here into statements the
+;; compiler already has: try, while and await.
+
+(defvar *hidden-names* 0)
+
+(defun p-hidden-name (loc)
+  (list :name loc (format nil ".async~D" (incf *hidden-names*))))
+
+(defun p-method-call (loc object name &rest arguments)
+  (list :call loc (list :attr loc object name)
+        (mapcar (lambda (a) (list :positional a)) arguments)))
+
+(defun p-async-with (loc items body)
+  "async with A as T: BODY, for the first of ITEMS, the rest nested."
+  (destructuring-bind ((context . target) &rest more) items
+    (let* ((manager (p-hidden-name loc)) (ok (p-hidden-name loc))
+           (error (p-hidden-name loc))
+           (none (list :const loc nil))
+           (enter (list :await loc (p-method-call loc manager "__aenter__")))
+           (body (if more (list (p-async-with loc more body)) body)))
+      (list :if loc (list :const loc :true)
+            (list (list :assign loc (list manager) context)
+                  (list :assign loc (list ok) (list :const loc :true))
+                  (if target (list :assign loc (list target) enter) (list :expr loc enter))
+                  (list :try loc body
+                        (list (list loc (list :name loc "BaseException") (third error)
+                                    (list (list :assign loc (list ok) (list :const loc :false))
+                                          (list :if loc
+                                                (list :unary loc "not"
+                                                      (list :await loc
+                                                            (p-method-call loc manager "__aexit__"
+                                                                           (list :attr loc error "__class__")
+                                                                           error none)))
+                                                (list (list :raise loc nil nil))
+                                                nil))))
+                        nil
+                        (list (list :if loc ok
+                                    (list (list :expr loc
+                                                (list :await loc
+                                                      (p-method-call loc manager "__aexit__" none none none))))
+                                    nil))))
+            nil))))
+
+(defun p-async-for (loc target iterable body orelse)
+  (let ((iterator (p-hidden-name loc)) (value (p-hidden-name loc)) (broke (p-hidden-name loc)))
+    (list :if loc (list :const loc :true)
+          (append
+           (list (list :assign loc (list iterator) (p-method-call loc iterable "__aiter__"))
+                 (list :assign loc (list broke) (list :const loc :true))
+                 (list :while loc (list :const loc :true)
+                       (append
+                        (list (list :try loc
+                                    (list (list :assign loc (list value)
+                                                (list :await loc (p-method-call loc iterator "__anext__"))))
+                                    (list (list loc (list :name loc "StopAsyncIteration") nil
+                                                (list (list :assign loc (list broke) (list :const loc :false))
+                                                      (list :break loc))))
+                                    nil nil)
+                              (list :assign loc (list target) value))
+                        body)
+                       nil))
+           (when orelse (list (list :if loc (list :unary loc "not" broke) orelse nil))))
+          nil)))
+
 (defun p-async-statement (decorators)
   ;; async def is a def whose node ends in :ASYNC. Calling it makes a
-  ;; coroutine. async for and async with are not supported yet.
+  ;; coroutine.
   (p-next-token)
-  (unless (p-keyword-p "def") (p-parse-fail "async for and async with are not supported"))
-  (append (p-def-statement decorators) (list :async)))
+  (cond ((p-keyword-p "def") (append (p-def-statement decorators) (list :async)))
+        ((p-keyword-p "with")
+         (destructuring-bind (loc items body) (cdr (p-with-statement))
+           (p-async-with loc items body)))
+        ((p-keyword-p "for")
+         (destructuring-bind (loc target iterable body orelse) (cdr (p-for-statement))
+           (p-async-for loc target iterable body orelse)))
+        (t (p-parse-fail "expected def, with or for after async"))))
 
 (defun p-class-statement (decorators)
   (let ((loc (p-here)))

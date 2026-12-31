@@ -179,6 +179,9 @@
 ;;; printf-style formatting: "%5.2f" % x
 
 (defun percent-format (template args)
+  ;; An instance of a subclass of tuple gives the arguments, as a tuple does.
+  (when (and (py-object-p args) (simple-vector-p (py-object-value args)))
+    (setf args (py-object-value args)))
   (let* ((mapping (and (or (py-dict-p args) (and (py-object-p args) (special-method args "__getitem__")))
                        (not (simple-vector-p args)) args))
          (items (cond (mapping nil) ((simple-vector-p args) (coerce args 'list)) (t (list args))))
@@ -432,6 +435,7 @@
 (defun define-native-modules ()
   (clrhash *native-modules*)
   (clrhash *modules*)
+  (define-stdlib-modules)
   ;; The builtin names themselves, as a module.
   (setf (gethash "builtins" *native-modules*) (lambda () (make-module "builtins" *builtins*)))
   ;; CPython's types module takes these from _types when it exists.

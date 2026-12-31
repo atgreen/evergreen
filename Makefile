@@ -75,7 +75,7 @@ test-egclj: egclj ## Run standalone Clojure checks
 .PHONY: egpy test-egpy
 egpy: target/release/egpy ## Build the standalone Python executable
 
-target/release/egpy: $(EGCL) languages/core.lisp $(wildcard languages/python/*.lisp)
+target/release/egpy: $(EGCL) languages/core.lisp $(wildcard languages/python/*.lisp languages/python/lib/*.py)
 	EGCL_SAVE_LANGUAGE=1 $(EGCL) --no-init --load languages/python/build.lisp
 
 # The C-API adapter is compiled against an installed CPython 3.14's headers.

@@ -95,6 +95,7 @@
     ("SystemError" "Exception") ("TypeError" "Exception") ("ValueError" "Exception")
     ("UnicodeError" "ValueError") ("UnicodeDecodeError" "UnicodeError")
     ("UnicodeEncodeError" "UnicodeError") ("UnicodeTranslateError" "UnicodeError")
+    ("BaseExceptionGroup" "BaseException") ("ExceptionGroup" "BaseExceptionGroup")
     ("Warning" "Exception") ("UserWarning" "Warning") ("DeprecationWarning" "Warning")
     ("RuntimeWarning" "Warning") ("BytesWarning" "Warning") ("EncodingWarning" "Warning")
     ("FutureWarning" "Warning") ("ImportWarning" "Warning") ("PendingDeprecationWarning" "Warning")
@@ -114,7 +115,7 @@
                   "NoneType" "function" "builtin_function_or_method" "method" "range" "slice"
                   "iterator" "module" "property" "staticmethod" "classmethod" "super" "TextIOWrapper"
                   "NotImplementedType" "ellipsis" "dict_keys" "dict_values" "dict_items" "generator"
-                  "coroutine" "async_generator"
+                  "coroutine" "async_generator" "complex" "bytearray" "memoryview" "frame" "UnionType"
                   ;; Types CPython's types module names. Most have no instances here.
                   "code" "mappingproxy" "SimpleNamespace" "cell" "wrapper_descriptor"
                   "method-wrapper" "method_descriptor" "classmethod_descriptor" "traceback"
@@ -139,6 +140,12 @@
       (type-fail "object.__new__(~A) is not safe, use ~A.__new__()" (py-type-name class) (py-type-name class))))
   (when (member (py-type-native class) '(:builtin-only))
     (type-fail "object.__new__(~A) is not safe, use ~A.__new__()" (py-type-name class) (py-type-name class)))
+  ;; A class with abstract methods left, as abc records them, has no instances.
+  (multiple-value-bind (abstract found) (gethash "__abstractmethods__" (py-type-dict class))
+    (when (and found abstract (truthy abstract))
+      (let ((names (sort (mapcar #'py-str (iterate-list abstract)) #'string<)))
+        (type-fail "Can't instantiate abstract class ~A without an implementation for abstract method~P ~{'~A'~^, ~}"
+                   (py-type-name class) (length names) names))))
   (if (subtype-p class (builtin-type "BaseException"))
       (%make-py-exception class)
       (%make-py-object class)))
@@ -172,7 +179,7 @@
     ("__dir__" (self) (make-list-from (directory-of self))))
   (define-methods "type"
     ("mro" (self) (make-list-from (py-type-mro self)))
-    ("__subclasses__" (self) (declare (ignore self)) (py-list))
+    ("__subclasses__" (self) (make-list-from (direct-subclasses self)))
     ("__repr__" (self) (py-repr self)))
   ;; type(x) is the class of x. type(name, bases, namespace), also as
   ;; M.__new__(M, name, bases, namespace) from a metaclass, makes a class.
@@ -183,6 +190,19 @@
              (case (length args)
                (1 (py-type-of (first args)))
                (3 (destructuring-bind (name bases namespace) args
+                    ;; The most derived metaclass of the bases makes the
+                    ;; class, when that is not the one asked.
+                    (let* ((given (and (py-type-p meta) (not (eq meta (builtin-type "type"))) meta))
+                           (winner (effective-metaclass (iterate-list bases) given)))
+                      (when (and winner (not (eq winner given)))
+                        (let ((new (type-lookup winner "__new__")))
+                          (unless (eq new (type-lookup (builtin-type "type") "__new__"))
+                            (let ((class (call-general (py-staticmethod-function new)
+                                                       (list winner name bases namespace) keywords))
+                                  (init (type-lookup winner "__init__")))
+                              (when (and (null given) (not (native-method-p init)))
+                                (call-general init (list class name bases namespace) keywords))
+                              (return class))))))
                     (let ((class (create-class name (iterate-list bases) (namespace-table namespace)
                                                (and (py-type-p meta) (not (eq meta (builtin-type "type"))) meta))))
                       (initialize-subclass class keywords)
@@ -271,7 +291,9 @@
 
 (defun directory-of (x)
   (let ((names nil))
-    (flet ((add (table) (maphash (lambda (k v) (declare (ignore v)) (pushnew k names :test #'string=)) table)))
+    (flet ((add (table) (maphash (lambda (k v) (declare (ignore v))
+                                   (when (stringp k) (pushnew k names :test #'string=)))
+                                 table)))
       (let ((dict (instance-dict x))) (when (hash-table-p dict) (add dict)))
       (when (py-module-p x)
         (maphash (lambda (k cell) (unless (eq (car cell) +unbound+) (pushnew k names :test #'string=)))
@@ -474,9 +496,8 @@ up, in terms of the generic operations, so a subclass inherits them."
                  (type-fail "float() argument must be a string or a real number, not '~A'" (type-name x)))))))
 
 (defun to-str (&optional (x "") encoding errors)
-  (declare (ignore errors))
-  (if (and encoding (typep x '(vector (unsigned-byte 8))))
-      (decode-bytes x encoding)
+  (if (or encoding errors)
+      (py-decode (octets-of x) (or encoding "utf-8") errors)
       (py-str x)))
 
 (defun decode-bytes (bytes &optional (encoding "utf-8"))
@@ -499,17 +520,33 @@ up, in terms of the generic operations, so a subclass inherits them."
                                       (to-int x (numeric b))))))))
   (constructor "bool" (lambda (cls &optional (x :false)) (declare (ignore cls)) (truth x)))
   (constructor "float" (lambda (cls &optional (x 0d0)) (declare (ignore cls)) (to-float x)))
+  (constructor "complex" (lambda (cls &optional (real 0) (imag 0))
+                           (declare (ignore cls))
+                           (if (stringp real)
+                               (parse-complex-text real)
+                               (let ((a (if (complexp real) real (to-float real)))
+                                     (b (if (complexp imag) imag (to-float imag))))
+                                 (complex-result (+ a (* b (complex 0d0 1d0))))))))
   (constructor "str" (builtin-lambda "str" (args keywords)
                        (destructuring-bind (cls &optional (x "") encoding errors) args
                          (declare (ignore cls))
-                         (to-str x (or encoding (keyword-value keywords "encoding")) errors))))
-  (constructor "bytes" (lambda (cls &optional (x #()) encoding)
+                         (to-str x (or encoding (keyword-value keywords "encoding"))
+                                 (or errors (keyword-value keywords "errors"))))))
+  (constructor "bytes" (lambda (cls &optional (x #()) encoding errors)
                          (declare (ignore cls))
-                         (cond ((stringp x)
-                                (unless encoding (type-fail "string argument without an encoding"))
-                                (encode-string x encoding))
-                               ((integerp x) (make-array x :element-type '(unsigned-byte 8) :initial-element 0))
-                               (t (coerce (iterate-list x) '(vector (unsigned-byte 8)))))))
+                         (let ((v (native-value x)))
+                           (cond ((stringp v)
+                                  (unless encoding (type-fail "string argument without an encoding"))
+                                  (py-encode v encoding errors))
+                                 ((integerp v) (make-array v :element-type '(unsigned-byte 8) :initial-element 0))
+                                 ((typep v '(vector (unsigned-byte 8)))
+                                  (coerce v '(simple-array (unsigned-byte 8) (*))))
+                                 ((and (py-object-p x) (special-method x "__bytes__"))
+                                  (call-method (special-method x "__bytes__") x))
+                                 ((and (py-object-p x) (instance-slot x "obj"))   ; a memoryview
+                                  (coerce (octets-of x) '(simple-array (unsigned-byte 8) (*))))
+                                 (t (coerce (mapcar #'check-index (iterate-list x))
+                                            '(simple-array (unsigned-byte 8) (*))))))))
   (constructor "list" (lambda (cls &optional (x #())) (declare (ignore cls)) (list-from-iterable x)))
   (constructor "tuple" (lambda (cls &optional (x #()))
                          (declare (ignore cls))
@@ -747,7 +784,11 @@ up, in terms of the generic operations, so a subclass inherits them."
                     (dotimes (i n) (write-char #\Space out)) (incf column n)))
                  ((member c '(#\Newline #\Return)) (write-char c out) (setf column 0))
                  (t (write-char c out) (incf column)))))))
-    ("encode" (self &optional (encoding "utf-8") errors) (declare (ignore errors)) (encode-string self encoding))
+    ("encode" :keywords (args keywords)
+     (destructuring-bind (self &optional (encoding (keyword-value keywords "encoding" "utf-8"))
+                                 (errors (keyword-value keywords "errors")))
+         args
+       (py-encode self encoding errors)))
     ("translate" (self table)
      (with-output-to-string (out)
        (loop for c across self do
@@ -777,7 +818,11 @@ up, in terms of the generic operations, so a subclass inherits them."
              (when z (loop for c across z do (dict-set d (char-code c) nil)))
              d))))
   (define-methods "bytes"
-    ("decode" (self &optional (encoding "utf-8") errors) (declare (ignore errors)) (decode-bytes self encoding))
+    ("decode" :keywords (args keywords)
+     (destructuring-bind (self &optional (encoding (keyword-value keywords "encoding" "utf-8"))
+                                 (errors (keyword-value keywords "errors")))
+         args
+       (py-decode self encoding errors)))
     ("hex" (self) (format nil "~(~{~2,'0X~}~)" (coerce self 'list)))
     ("__len__" (self) (length self))
     ;; Case and classification are ASCII only, as in CPython.
@@ -855,6 +900,11 @@ up, in terms of the generic operations, so a subclass inherits them."
 
 (defun octets-arg (x)
   (let ((x (native-value x)))
+    ;; find, index and count also take one byte as an int.
+    (when (and (integerp x) (<= 0 x 255))
+      (return-from octets-arg (make-array 1 :element-type '(unsigned-byte 8) :initial-element x)))
+    (when (and (py-object-p x) (instance-slot x "obj"))   ; a memoryview
+      (return-from octets-arg (octets-arg (instance-slot x "obj"))))
     (unless (typep x '(vector (unsigned-byte 8)))
       (type-fail "a bytes-like object is required, not '~A'" (type-name x)))
     x))
@@ -1199,16 +1249,26 @@ up, in terms of the generic operations, so a subclass inherits them."
   (bool (if (simple-vector-p types)
             (some (lambda (type) (truthy (py-isinstance x type))) types)
             (progn
+              (when (union-p types)
+                (return-from py-isinstance (py-isinstance x (instance-slot types "__args__"))))
               (unless (py-type-p types)
                 (type-fail "isinstance() arg 2 must be a type, a tuple of types, or a union"))
-              (let ((hook (type-lookup (py-type-of types) "__instancecheck__")))
-                (if (eq hook +unbound+) (instancep x types) (truthy (call-method hook types x))))))))
+              (let ((hook (and (py-type-metaclass types)
+                               (type-lookup (py-type-metaclass types) "__instancecheck__"))))
+                (if (or (null hook) (eq hook +unbound+) (native-method-p hook) (instancep x types))
+                    (instancep x types)
+                    (truthy (call-method hook types x))))))))
 
 (defun py-issubclass (x types)
   (unless (py-type-p x) (type-fail "issubclass() arg 1 must be a class"))
+  (when (union-p types) (setf types (instance-slot types "__args__")))
   (bool (if (simple-vector-p types)
-            (some (lambda (type) (subtype-p x type)) types)
-            (subtype-p x types))))
+            (some (lambda (type) (truthy (py-issubclass x type))) types)
+            (let ((hook (and (py-type-p types) (py-type-metaclass types)
+                             (type-lookup (py-type-metaclass types) "__subclasscheck__"))))
+              (if (or (null hook) (eq hook +unbound+) (native-method-p hook))
+                  (subtype-p x types)
+                  (truthy (call-method hook types x)))))))
 
 (defun callable-p (x)
   (or (functionp x) (py-function-p x) (bound-method-p x) (native-method-p x) (py-type-p x)
@@ -1330,6 +1390,7 @@ value. Return the sum and +STOP+, or the sum and that value."
 
 (defun py-abs (x)
   (cond ((number-p x) (abs (numeric x)))
+        ((complexp x) (abs x))
         (t (multiple-value-bind (r found) (call-special x "__abs__")
              (if found r (type-fail "bad operand type for abs(): '~A'" (type-name x)))))))
 
@@ -1379,6 +1440,14 @@ value. Return the sum and +STOP+, or the sum and that value."
 
 (defun namespace-ref (ns key)
   "The value of KEY in the namespace, or the unbound marker."
+  (unless (hash-table-p (py-namespace-table ns))
+    ;; A read-only view of a Python mapping.
+    (let ((mapping (py-namespace-table ns)))
+      (return-from namespace-ref
+        (if (py-dict-p (native-value mapping))
+            (multiple-value-bind (v found) (dict-get (native-value mapping) key)
+              (if found v +unbound+))
+            (if (truthy (py-call (py-getattr mapping "__contains__") key)) (get-item mapping key) +unbound+)))))
   (if (not (stringp key)) +unbound+
       (multiple-value-bind (entry found) (gethash key (py-namespace-table ns))
         (cond ((not found) +unbound+)
@@ -1393,7 +1462,8 @@ value. Return the sum and +STOP+, or the sum and that value."
     (if (py-namespace-cells ns)
         (let ((cell (gethash key table)))
           (if cell (setf (car cell) value) (setf (gethash key table) (cons value key))))
-        (setf (gethash key table) value)))
+        (progn (note-order table key)
+               (setf (gethash key table) value))))
   nil)
 
 (defun namespace-remove (ns key)
@@ -1406,11 +1476,14 @@ value. Return the sum and +STOP+, or the sum and that value."
   nil)
 
 (defun namespace-keys (ns)
-  (let ((keys nil))
-    (maphash (lambda (k v)
-               (unless (and (py-namespace-cells ns) (eq (car v) +unbound+)) (push k keys)))
-             (py-namespace-table ns))
-    (nreverse keys)))
+  (let ((table (py-namespace-table ns)))
+    (unless (hash-table-p table)
+      (return-from namespace-keys (copy-list (iterate-list (call-attribute table "keys")))))
+    (if (py-namespace-cells ns)
+        (let ((keys nil))
+          (maphash (lambda (k v) (unless (eq (car v) +unbound+) (push k keys))) table)
+          (nreverse keys))
+        (ordered-names table))))
 
 (defun key-error (key)
   (raise (let ((e (make-exception "KeyError"))) (setf (py-exception-args e) (vector key)) e)))
@@ -1548,4 +1621,5 @@ value. Return the sum and +STOP+, or the sum and that value."
   (value-type-dunders)
   (clrhash *builtins*)
   (define-builtins)
+  (define-more-builtins)
   (define-native-modules))

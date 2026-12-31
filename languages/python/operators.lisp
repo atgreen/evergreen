@@ -105,8 +105,35 @@
              (t (handler-case (let ((r (expt x y))) (if (complexp r) (realpart r) r))
                   (floating-point-overflow () (py-error "OverflowError" "(34, 'Numerical result out of range')")))))))))
 
+(defun complex-binary (op x y)
+  (let ((a (numeric x)) (b (numeric y)))
+    (cond ((string= op "+") (complex-result (+ a b)))
+          ((string= op "-") (complex-result (- a b)))
+          ((string= op "*") (complex-result (* a b)))
+          ((string= op "/")
+           (when (zerop b) (py-error "ZeroDivisionError" "division by zero"))
+           (complex-result (/ a b)))
+          ((string= op "**")
+           (cond ((zerop b) (complex 1d0 0d0))
+                 ((zerop a)
+                  (when (or (complexp b) (minusp b))
+                    (py-error "ZeroDivisionError" "zero to a negative or complex power"))
+                  (complex 0d0 0d0))
+                 (t (complex-result (expt (coerce a '(complex double-float)) b)))))
+          ((member op '("//" "%") :test #'string=)
+           (type-fail "unsupported operand type(s) for ~A: 'complex' and 'complex'" op))
+          (t :not-implemented))))
+
+(defun complex-result (z)
+  "A Python complex: Lisp gives a real back when it can."
+  (if (complexp z)
+      (complex (float (realpart z) 1d0) (float (imagpart z) 1d0))
+      (complex (float z 1d0) 0d0)))
+
 (defun native-binary (op x y)
   "Compute OP on builtin values, or return :NOT-IMPLEMENTED."
+  (when (and (or (complexp x) (complexp y)) (or (complexp x) (number-p x)) (or (complexp y) (number-p y)))
+    (return-from native-binary (complex-binary op x y)))
   (let ((nx (number-p x)) (ny (number-p y)))
     (if (and nx ny)
         (let* ((a (numeric x)) (b (numeric y)) (floats (or (floatp a) (floatp b))))
@@ -171,7 +198,7 @@
 
 (defun binary-operation (op x y)
   (let ((entry (assoc op +operator-methods+ :test #'string=)))
-    (if (or (py-object-p x) (py-object-p y))
+    (if (or (py-object-p x) (py-object-p y) (py-type-p x) (py-type-p y))
         (let ((answer (rich-binary x y (second entry) (third entry))))
           (if (eq answer :not-implemented)
               ;; Instances of classes derived from builtin types.
@@ -242,8 +269,12 @@
 
 (defun update-dict (d other)
   (cond ((py-dict-p other) (dict-each other (lambda (k v) (dict-set d k v))))
-        ((and (py-object-p other) (special-method other "keys"))
-         (iterate (call-special other "keys") (lambda (k) (dict-set d k (get-item other k)))))
+        ((py-dict-p (native-value other))
+         (dict-each (native-value other) (lambda (k v) (dict-set d k v))))
+        ;; Any mapping: an object with keys().
+        ((and (not (stringp other)) (not (vectorp other)) (not (py-list-p other))
+              (not (eq (lookup-attribute other "keys") +unbound+)))
+         (iterate (call-attribute other "keys") (lambda (k) (dict-set d k (get-item other k)))))
         (t (iterate other
                     (lambda (pair)
                       (let ((items (iterate-list pair)))
@@ -256,6 +287,7 @@
 
 (defun negate (x)
   (cond ((number-p x) (- (numeric x)))
+        ((complexp x) (- x))
         ((py-object-p x) (multiple-value-bind (r found) (call-special x "__neg__")
                            (if found r (type-fail "bad operand type for unary -: '~A'" (type-name x)))))
         (t (type-fail "bad operand type for unary -: '~A'" (type-name x)))))

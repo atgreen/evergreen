@@ -44,6 +44,14 @@ It returns the value of an expression statement, otherwise None."
          (module (make-module name globals)))
     (setf (gethash name *modules*) module)
     (module-set module "__file__" (namestring file))
+    (let* ((path (namestring file)) (n (length path))
+           (package-p (and (>= n 11) (string= path "__init__.py" :start1 (- n 11))))
+           (dot (position #\. name :from-end t)))
+      (module-set module "__package__" (cond (package-p name) (dot (subseq name 0 dot)) (t "")))
+      (when package-p (module-set module "__path__" (py-list (subseq path 0 (- n 12)))))
+      (module-set module "__spec__" nil)
+      (module-set module "__loader__" nil)
+      (module-set module "__doc__" nil))
     (python-handler-case
         (let ((*globals* globals) (*module-name* name) (*source-name* (namestring file)))
           (run-compiled (compile-module (read-file-text file))))
@@ -262,6 +270,7 @@ It returns the value of an expression statement, otherwise None."
           ;; Compiled code holds this very cons. Update it, never replace it.
           (car *location*) "<unknown>")
     (define-native-modules)
+    (finish-native-modules)
     (cond (command (run-text command "<string>"))
           (module (run-module module))
           ((and file (not (equal file "-")))

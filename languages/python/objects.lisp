@@ -31,7 +31,8 @@
 ;; FOREIGN is the address of the C type this type mirrors, see capi.lisp.
 ;; METACLASS is the class of this class when that is not TYPE itself.
 (defstruct (py-type (:constructor %make-py-type)) name (module "builtins") bases mro
-  (dict (make-hash-table :test 'equal)) native foreign metaclass)
+  (dict (make-hash-table :test 'equal)) native foreign metaclass
+  subclasses)                           ; weak references to the direct subclasses
 ;; VALUE is the builtin value an instance of a class derived from int,
 ;; str, dict and the like stands for. See NATIVE-VALUE.
 (defstruct (py-object (:constructor %make-py-object (type))) type (dict nil) (value nil))
@@ -236,7 +237,21 @@ left one becomes a RuntimeError (PEP 479)."
 (defun make-type (name bases &key (module "builtins") native)
   (let ((type (%make-py-type :name name :module module :bases bases :native native)))
     (setf (py-type-mro type) (compute-mro type bases))
+    ;; Classes made by a program are listed by __subclasses__.
+    (unless native
+      (dolist (base bases)
+        (push (egcl-prim:weak-reference (cons nil nil) type) (py-type-subclasses base))))
     type))
+
+(defun direct-subclasses (type)
+  "The live direct subclasses of TYPE, oldest first."
+  ;; The primitive is compiled in line: it has no function to pass.
+  (let ((live nil) (classes nil))
+    (dolist (token (reverse (py-type-subclasses type)))
+      (let ((class (egcl-prim:weak-reference token)))
+        (when class (push token live) (setf classes (nconc classes (list class))))))
+    (setf (py-type-subclasses type) live)
+    classes))
 
 (defun type-lookup (type name)
   ;; Search the method resolution order. Class dictionaries are live,
@@ -265,6 +280,7 @@ left one becomes a RuntimeError (PEP 479)."
       (string (bt "str"))
       (integer (bt "int"))
       (double-float (bt "float"))
+      (complex (bt "complex"))
       (simple-vector (bt "tuple"))
       ((vector (unsigned-byte 8)) (bt "bytes"))
       (py-list (bt "list"))
@@ -401,8 +417,10 @@ method they found for a type until it does, see SITE-METHOD.")
                     (let ((meta (if (eq meta +unbound+) (type-lookup metatype name) meta)))
                       (cond ((not (eq meta +unbound+)) (bind-descriptor meta x metatype))
                             ;; A type made in C answers for its own attributes.
-                            ((py-type-foreign x) (foreign-type-attribute x name))
-                            (t +unbound+)))
+                            ((py-type-foreign x)
+                             (let ((value (foreign-type-attribute x name)))
+                               (if (eq value +unbound+) (type-intrinsic x name) value)))
+                            (t (type-intrinsic x name))))
                     (typecase attr
                       (py-classmethod (bound-method x (py-classmethod-function attr)))
                       (py-staticmethod (py-staticmethod-function attr))
@@ -442,14 +460,22 @@ method they found for a type until it does, see SITE-METHOD.")
                ((equal name "__module__") (py-function-module x))
                ((equal name "__defaults__")
                 (and (py-function-defaults x) (coerce (py-function-defaults x) 'simple-vector)))
-               (t +unbound+)))
+               (t (function-attribute x name))))
         ((bound-method-p x)
          (cond ((equal name "__self__") (bound-method-self x))
                ((equal name "__func__") (bound-method-function x))
-               ((equal name "__name__") (py-getattr (bound-method-function x) "__name__"))
+               ((member name '("__name__" "__qualname__" "__doc__" "__module__" "__code__"
+                               "__defaults__" "__kwdefaults__" "__annotations__" "__wrapped__")
+                        :test #'equal)
+                (lookup-attribute (bound-method-function x) name))
                (t +unbound+)))
-        ((and (native-method-p x) (equal name "__name__")) (native-method-name x))
-        ((and (functionp x) (equal name "__name__")) (builtin-name x))
+        ((and (native-method-p x) (member name '("__name__" "__qualname__") :test #'equal))
+         (native-method-name x))
+        ((and (functionp x) (member name '("__name__" "__qualname__") :test #'equal)) (builtin-name x))
+        ((and (or (functionp x) (native-method-p x)) (equal name "__module__")) "builtins")
+        ((and (or (functionp x) (native-method-p x)) (equal name "__self__")) nil)
+        ((and (or (functionp x) (native-method-p x)) (equal name "__text_signature__")) nil)
+        ((and (equal name "__doc__") (not (py-property-p x)) (not (py-function-p x))) nil)
         ((py-slice-p x)
          (cond ((equal name "start") (py-slice-start x))
                ((equal name "stop") (py-slice-stop x))
@@ -462,9 +488,26 @@ method they found for a type until it does, see SITE-METHOD.")
                (t +unbound+)))
         ((py-property-p x)
          (cond ((equal name "fget") (py-property-fget x))
+               ((equal name "fset") (py-property-fset x))
+               ((equal name "fdel") (py-property-fdel x))
                ((equal name "__doc__") (py-property-doc x))
+               ((equal name "__isabstractmethod__") (abstract-p (py-property-fget x)))
                (t +unbound+)))
+        ((or (py-staticmethod-p x) (py-classmethod-p x))
+         (let ((f (if (py-staticmethod-p x) (py-staticmethod-function x) (py-classmethod-function x))))
+           (cond ((member name '("__func__" "__wrapped__") :test #'equal) f)
+                 ((equal name "__isabstractmethod__") (abstract-p f))
+                 ((member name '("__name__" "__qualname__" "__doc__" "__module__") :test #'equal)
+                  (lookup-attribute f name))
+                 (t +unbound+))))
+        ;; An instance of a subclass of a builtin type has what its value has.
+        ((and (py-object-p x) (py-object-value x) (not (eq (py-object-value x) x)))
+         (intrinsic-attribute (py-object-value x) name))
         (t +unbound+)))
+
+(defun abstract-p (f)
+  (let ((flag (and f (lookup-attribute f "__isabstractmethod__"))))
+    (bool (and flag (not (eq flag +unbound+)) (truthy flag)))))
 
 (defun super-lookup (s name)
   ;; super(T, x): when x is an instance of T, which includes a class
@@ -666,6 +709,7 @@ method they found for a type until it does, see SITE-METHOD.")
     (symbol (if (eq x :false) :false :true))
     (integer (if (zerop x) :false :true))
     (double-float (if (zerop x) :false :true))
+    (complex (if (zerop x) :false :true))
     (string (if (zerop (length x)) :false :true))
     (py-list (if (zerop (length (py-list-items x))) :false :true))
     (vector (if (zerop (length x)) :false :true))
@@ -708,6 +752,8 @@ method they found for a type until it does, see SITE-METHOD.")
     ((eq x y) (not (and (floatp x) (nan-p x))))
     ((and (stringp x) (stringp y)) (string-equal-p x y))
     ((and (number-p x) (number-p y)) (= (numeric x) (numeric y)))
+    ((or (complexp x) (complexp y))
+     (and (or (complexp x) (number-p x)) (or (complexp y) (number-p y)) (= (numeric x) (numeric y))))
     ((and (simple-vector-p x) (simple-vector-p y))
      (and (= (length x) (length y)) (every #'py-eq x y)))
     ((and (py-list-p x) (py-list-p y))
@@ -776,6 +822,8 @@ method they found for a type until it does, see SITE-METHOD.")
                            (h (mod (* (numerator (abs r)) (mod-inverse (denominator r) p)) p)))
                       (when (minusp r) (setf h (- h)))
                       (if (= h -1) -2 h)))))))
+    (complex (if (zerop (imagpart x)) (py-hash (realpart x))
+                 (logand (+ (py-hash (realpart x)) (* 1000003 (py-hash (imagpart x)))) #.(1- (expt 2 60)))))
     (string (string-hash x))
     (simple-vector
      (let ((h #x345678))
@@ -908,9 +956,36 @@ method they found for a type until it does, see SITE-METHOD.")
                (return (ecase kind (:keys k) (:values v) (:items (vector k v)))))))))
      "dict_keyiterator")))
 
+;; EGCL's hash tables do not keep insertion order, and a class body
+;; must. A table that needs its order has the names, oldest first, in a
+;; vector under the key :ORDER. Every other key is a string.
+
+(defun note-order (table name)
+  "Record that NAME is about to be added to TABLE."
+  (unless (nth-value 1 (gethash name table))
+    (let ((order (or (gethash :order table)
+                     (setf (gethash :order table) (make-array 8 :adjustable t :fill-pointer 0)))))
+      (vector-push-extend name order))))
+
+(defun ordered-names (table)
+  "The string keys of TABLE: those with a recorded order first."
+  (let ((order (gethash :order table)) (names nil))
+    (if (null order)
+        (maphash (lambda (k v) (declare (ignore v)) (when (stringp k) (push k names))) table)
+        (let ((seen (make-hash-table :test 'equal)))
+          (loop for name across order
+                do (when (and (nth-value 1 (gethash name table)) (not (gethash name seen)))
+                     (setf (gethash name seen) t)
+                     (push name names)))
+          (when (< (hash-table-count seen) (1- (hash-table-count table)))
+            (maphash (lambda (k v) (declare (ignore v))
+                       (when (and (stringp k) (not (gethash k seen))) (push k names)))
+                     table))))
+    (nreverse names)))
+
 (defun dict-from-table (table)
   (let ((d (make-dict)))
-    (maphash (lambda (k v) (dict-set d k v)) table)
+    (dolist (k (ordered-names table)) (dict-set d k (gethash k table)))
     d))
 
 (defun make-set (&optional items frozen)
@@ -1119,6 +1194,19 @@ method they found for a type until it does, see SITE-METHOD.")
 
 (defun address (x) (format nil "0x~(~12,'0X~)" (object-id x)))
 
+(defun complex-text (z)
+  ;; CPython: (1+2j), 1j when the real part is positive zero. A part
+  ;; that is a whole number prints without ".0".
+  (flet ((part (x)
+           (let ((text (float-text x)))
+             (if (and (> (length text) 2) (string= text ".0" :start1 (- (length text) 2)))
+                 (subseq text 0 (- (length text) 2))
+                 text))))
+    (let ((re (realpart z)) (im (imagpart z)))
+      (if (and (zerop re) (plusp (float-sign re)))
+          (format nil "~Aj" (part im))
+          (format nil "(~A~:[+~;~]~Aj)" (part re) (or (minusp (float-sign im)) (nan-p im)) (part im))))))
+
 (defun py-repr (x)
   (typecase x
     (null "None")
@@ -1126,6 +1214,7 @@ method they found for a type until it does, see SITE-METHOD.")
               (:ellipsis "Ellipsis") (t (symbol-name x))))
     (integer (format nil "~D" x))
     (double-float (float-text x))
+    (complex (complex-text x))
     (string (string-repr x))
     ((or simple-vector py-list py-dict py-set) (container-repr x))
     ((vector (unsigned-byte 8)) (bytes-repr x))

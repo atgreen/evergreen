@@ -150,7 +150,8 @@
 
 (defun class-store (namespace name value)
   (if (hash-table-p namespace)
-      (setf (gethash name namespace) value)
+      (progn (note-order namespace name)
+             (setf (gethash name namespace) value))
       (set-item namespace name value))
   nil)
 
@@ -683,6 +684,13 @@ is this call site's vector of a type, the epoch and the answer."
          (if (and (eq (scope-kind *scope*) :class) (string/= (third function) "globals"))
              (invoke #'class-locals (variable-home ".ns" node))
              (invoke #'namespace-proxy (literal *globals*) (constant :t))))
+        ;; exec(x) and eval(x) with no namespace use this module's.
+        ((and simple (eq (car function) :name) (= (length args) 1)
+              (member (third function) '("exec" "eval") :test #'string=)
+              (eq (name-kind *scope* (third function)) :global))
+         (invoke (if (string= (third function) "exec") #'py-exec #'py-eval)
+                 (expression (second (first args)))
+                 (invoke #'namespace-proxy (literal *globals*) (constant :t))))
         ((and simple (eq (car function) :attr))
          (let* ((object (expression (second (cdr function))))
                 (values (operands (mapcar #'second args))))
@@ -1085,12 +1093,33 @@ is this call site's vector of a type, the epoch and the answer."
                               (store-name top (invoke #'import-module (literal top)) node)))
                            (t (store-name dotted module node)))))))
       (:from (destructuring-bind (module names level) fields
-               (declare (ignore level))
-               (let ((m (invoke #'import-module (literal module))))
+               (let ((m (invoke #'import-module (literal (absolute-module-name module level)))))
                  (if (eq names :all)
                      (invoke #'import-all m (literal *globals*))
                      (loop for (name . alias) in names
                            do (store-name (or alias name) (invoke #'import-from m (literal name)) node)))))))))
+
+(defun absolute-module-name (module level)
+  "The module that from .MODULE import names, LEVEL dots deep, in the
+module being compiled."
+  (if (zerop level)
+      module
+      (let* ((package-p (let ((n (length *source-name*)))
+                          (and (>= n 11) (string= *source-name* "__init__.py" :start1 (- n 11)))))
+             (parts (loop with start = 0
+                          for dot = (position #\. *module-name* :start start)
+                          collect (subseq *module-name* start dot)
+                          while dot do (setf start (1+ dot))))
+             (drop (+ (1- level) (if package-p 0 1))))
+        (when (> drop (length parts))
+          (syntax-fail 0 0 "attempted relative import beyond top-level package"))
+        (let ((base (format nil "~{~A~^.~}" (butlast parts drop))))
+          (cond ((zerop (length module))
+                 (when (zerop (length base))
+                   (syntax-fail 0 0 "attempted relative import with no known parent package"))
+                 base)
+                ((zerop (length base)) module)
+                (t (format nil "~A.~A" base module)))))))
 
 (defun delete-target (target)
   (ecase (car target)
@@ -1507,6 +1536,6 @@ is this call site's vector of a type, the epoch and the answer."
 
 (defun make-namespace (qualname module)
   (let ((ns (make-hash-table :test 'equal)))
-    (setf (gethash "__module__" ns) module
-          (gethash "__qualname__" ns) qualname)
+    (class-store ns "__module__" module)
+    (class-store ns "__qualname__" qualname)
     ns))

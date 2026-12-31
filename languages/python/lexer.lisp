@@ -76,7 +76,13 @@
           (let ((sign (if (find (char text i) "+-") (string (char text (prog1 i (incf i)))) "")))
             (setf exponent (concatenate 'string sign (digits 10)))))
         (when (and (< i n) (char-equal (char text i) #\j))
-          (syntax-fail line column "complex literals are not supported"))
+          ;; An imaginary literal.
+          (return-from read-number
+            (values (complex 0d0 (if (or fraction exponent)
+                                     (parse-float (if (zerop (length whole)) "0" whole) (or fraction "")
+                                                  (or exponent "0"))
+                                     (float (parse-integer whole) 1d0)))
+                    (1+ i))))
         (when (and (< i n) (identifier-char-p (char text i)))
           (syntax-fail line column "invalid decimal literal"))
         (if (or fraction exponent)

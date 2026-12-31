@@ -80,6 +80,11 @@ with tempfile.TemporaryDirectory() as directory:
     shutil.copy(root / "tests/languages/capi/socket_echo.py", work)
     same_as_cpython("CPython's _socket and select", "socket_echo.py", work, [dynload])
 
+    # CPython's own library, written in Python, on egpy's builtin modules.
+    for program in sorted((root / "tests/languages/stdlib").glob("*.py")):
+        shutil.copy(program, work)
+        same_as_cpython(f"CPython's library, {program.stem}", program.name, work, [stdlib, dynload])
+
     # Memory: C objects are freed when their wrappers are collected.
     (work / "memory.py").write_text('''
 import demo, evergreen, time
