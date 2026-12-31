@@ -2238,6 +2238,7 @@ pub(super) unsafe fn install(
     })();
     result.unwrap_or_else(|error| {
         // EGCL_TRACE_INSTALL=1 says why the installer refused an object.
+        #[cfg(not(target_family = "wasm"))]
         if std::env::var_os("EGCL_TRACE_INSTALL").is_some() {
             eprintln!("egcl: install refused: {error:?}");
         }
