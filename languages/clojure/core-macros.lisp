@@ -51,6 +51,12 @@
   (dolist (step steps value)
     (setf value (thread-step value step last-p))))
 
+(defun expand-doto (value &rest steps)
+  ;; Every step receives the same object, regardless of earlier results.
+  (let ((x (gensym)))
+    (apply #'macro-call "clojure.core/let" (make-vec x value)
+           (append (loop for step in steps collect (thread-step x step nil)) (list x)))))
+
 (defun expand-as-thread (value name &rest steps)
   ;; Leave the last expression in the body so it inherits tail position.
   (let ((bindings (make-vec name value)))
@@ -180,6 +186,7 @@
     (register "->" (lambda (value &rest steps) (expand-thread nil value steps)))
     (register "->>" (lambda (value &rest steps) (expand-thread t value steps)))
     (register "as->" #'expand-as-thread)
+    (register "doto" #'expand-doto)
     (register "some->" (lambda (value &rest steps)
                          (expand-guarded-thread "clojure.core/->" nil value steps)))
     (register "some->>" (lambda (value &rest steps)

@@ -532,6 +532,7 @@ Evergreen uses a [test-only adapter](cts/clojure/test.clj) for `deftest`,
 `testing`, `is`, `are` and reporting. The portability adapter checks for
 any thrown exception, identifies big integers with the upstream default
 integer predicates, recognizes native lazy sequences with `instance?`,
+implements `sleep` with a timed wait on a fresh promise,
 selects JVM string indexing expectations and always
 attempts guarded tests so missing functions surface as errors. Other
 portability helpers may still be unavailable. ClojureNative uses its
@@ -849,6 +850,9 @@ first element. All five support destructuring. The predicates `nil?`,
 the last. Use `as->` to name the intermediate value. `some->` and
 `some->>` stop at `nil`. `cond->` and `cond->>` test each clause in order
 and skip individual steps when their tests fail.
+`doto` evaluates its first expression once, supplies the same object
+to each step in order, and returns it. For example,
+`@(doto (promise) (deliver 42))` returns `42`.
 
 [Exception tests](clojure-exceptions.py) cover `try`, ordered `catch`
 clauses, `throw`, `finally`, `ex-info`, `ex-data`, `ex-cause` and

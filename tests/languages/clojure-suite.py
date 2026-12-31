@@ -57,6 +57,7 @@ REQUIRED = {
     "clojure.core-test.defn",
     "clojure.core-test.delay",
     "clojure.core-test.delay-qmark",
+    "clojure.core-test.deref",
     "clojure.core-test.disj",
     "clojure.core-test.disj-bang",
     "clojure.core-test.dissoc",

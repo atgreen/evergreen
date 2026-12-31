@@ -185,3 +185,23 @@ compare("""
 true
 42
 """, "evaluating data, independent lexical scope, dynamic bindings and recovery")
+
+compare("""
+(def calls (atom []))
+(def target (atom []))
+(def result (doto (do (swap! calls conj :start) target)
+              (swap! conj 1)
+              (swap! conj 2)))
+(prn [(identical? result target) @result @calls])
+(prn [(doto 1 inc inc) (doto nil) (doto {:a 1} :a) @(doto (promise) (deliver 42))])
+(prn (try (doto target
+            (swap! conj 3)
+            (as-> v (throw (ex-info "stop" {})))
+            (swap! conj 4))
+          (catch Throwable e @target)))
+(prn [(let [doto inc] (doto 2)) (try (eval '(doto)) (catch Throwable e :missing))])
+""", """[true [1 2] [:start]]
+[1 nil {:a 1} 42]
+[1 2 3]
+[3 :missing]
+""", "doto evaluation order, identity, shadowing and exception propagation")
