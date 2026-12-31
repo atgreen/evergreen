@@ -16,7 +16,7 @@
                (setf (gethash name fresh)
                      (gensym (concatenate 'string (subseq text 0 (1- length)) "__")))))
           ((member text '("if" "do" "def" "quote" "recur" "throw" "try" "var"
-                          "new" "set!" "let*" "fn*" "loop*" ".") :test #'equal)
+                          "new" "set!" "let*" "letfn*" "fn*" "loop*" ".") :test #'equal)
            name)
           ((find-var-cell (resolve-name text)) (clojure-name (resolve-name text)))
           (t
@@ -88,7 +88,7 @@
   ;; Report lexical names, without exposing compiler temporaries as values.
   (let ((names nil))
     (dolist (name (lexical-names) names)
-      (setf names (put names name :true)))))
+      (when (name-p name) (setf names (put names name :true))))))
 
 (defun expand-data (x &optional once env)
   ;; A threaded call can expose a new operator that names a local.

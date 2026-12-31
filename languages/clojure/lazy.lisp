@@ -22,8 +22,8 @@
 (defun lazy-take (count xs)
   (deferred
    (lambda ()
-     (let ((s (and (plusp count) (as-seq xs))))
-       (when s (seq-pair (seq-head s) (lazy-take (1- count) (seq-tail s))))))))
+     (let ((s (and (plusp (require-number count)) (as-seq xs))))
+       (when s (seq-pair (seq-head s) (lazy-take (1- (exact-value count)) (seq-tail s))))))))
 
 (defun lazy-drop (count xs)
   (deferred
@@ -70,6 +70,22 @@
         (first (range-from 0 a 1))
         (t (range-from 0 nil 1))))
 
+(defun repeat-value (value remaining)
+  (if (eql remaining 0) :empty
+      (seq-pair value (deferred (lambda ()
+                                  (repeat-value value (and remaining (1- remaining))))))))
+
+(defun lazy-repeat (x &optional (value nil counted))
+  (if counted
+      (repeat-value value (max 0 (checked-integer x -9223372036854775808 9223372036854775807)))
+      (repeat-value x nil)))
+
+(defun repeat-call (fn)
+  (deferred (lambda () (seq-pair (funcall (call-target fn)) (repeat-call fn)))))
+
+(defun lazy-repeatedly (x &optional (fn nil counted))
+  (if counted (lazy-take x (repeat-call fn)) (repeat-call x)))
+
 (defun lazy-iterate (fn value)
   (seq-pair value (deferred (lambda () (lazy-iterate fn (funcall (call-target fn) value))))))
 
@@ -113,6 +129,8 @@
                            (if supplied (lazy-filter pred xs) (filter-xf pred t))))
   (funcall bind "concat" #'lazy-concat)
   (funcall bind "range" #'lazy-range)
+  (funcall bind "repeat" #'lazy-repeat)
+  (funcall bind "repeatedly" #'lazy-repeatedly)
   (funcall bind "iterate" #'lazy-iterate)
   (funcall bind "even?" (lambda (x) (if (evenp (if (big-int-p x) (big-int-value x) x)) :true :false)))
   (funcall bind "odd?" (lambda (x) (if (oddp (if (big-int-p x) (big-int-value x) x)) :true :false))))

@@ -531,7 +531,8 @@ Every native run starts a fresh process for one unchanged test namespace.
 Evergreen uses a [test-only adapter](cts/clojure/test.clj) for `deftest`,
 `testing`, `is`, `are` and reporting. The portability adapter checks for
 any thrown exception, identifies big integers with the upstream default
-integer predicates, selects JVM string indexing expectations and always
+integer predicates, recognizes native lazy sequences with `instance?`,
+selects JVM string indexing expectations and always
 attempts guarded tests so missing functions surface as errors. Other
 portability helpers may still be unavailable. ClojureNative uses its
 own test library and the upstream portability file. See
@@ -623,6 +624,16 @@ For user-defined variadic functions, `apply` inspects a bounded prefix
 and passes the remaining sequence through. For example,
 `(apply (fn [& xs] (first xs)) (range))` returns `0`.
 
+Use `letfn` to declare local functions that refer to one another. Each
+evaluation creates a fresh group of closures. For example, the following
+returns `[2 4 6]` even though `twice` is declared after `scale`.
+
+```clojure
+(letfn [(scale [xs] (mapv twice xs))
+        (twice [n] (* n 2))]
+  (scale [1 2 3]))
+```
+
 A `defn` can include a documentation string and attribute maps. Read
 `:doc` and `:arglists` from the Var's metadata. Each function arity
 can check arguments before the body runs with `:pre` and check the result
@@ -706,6 +717,14 @@ the first request and caches its result. EGSCM and EGCL are unnecessary
 when running these programs with `egclj`. The native dialect realizes
 elements one at a time. Programs
 should avoid depending on how far ahead the JVM realizes chunks.
+
+Use `repeat` to reuse one value and `repeatedly` to call a function as
+each element is requested. Both support a count or an unbounded sequence.
+`(take 3 (repeat :a))` yields `(:a :a :a)`. Use `last` on finite inputs.
+`doall` forces a sequence and returns the input, while `dorun` returns
+`nil`. A leading count limits traversal, which may request one element
+past the bound. `mapv` and `filterv` eagerly build vectors. With several
+collections `mapv` stops at the shortest one.
 
 `some` returns the first truthy result. `every?`, `not-every?` and
 `not-any?` return booleans. `group-by` keeps input order within each

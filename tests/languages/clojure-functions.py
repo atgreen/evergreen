@@ -114,3 +114,27 @@ compare("""
 [3 3 :pre :post [3 [4 1] [2 3]]]
 [{:answer 42} false 0]
 """, "defn documentation, attributes, argument lists and per-arity contracts")
+
+compare("""
+(defmacro env-count [] (count &env))
+(prn (letfn [(f [x] (env-count)) (g [] (env-count))] [(env-count) (f 1) (g)]))
+(prn (macroexpand-1 '(letfn [(f [x] (g x)) (g [x] x)] (f :ok))))
+(defn pair [tag]
+  (letfn [(left [n] (if (zero? n) [:left tag] (right (dec n))))
+          (right [n] (if (zero? n) [:right tag] (left (dec n))))]
+    [left right]))
+(def p (pair 7))
+(def q (pair 9))
+;;gc
+(prn [((first p) 5) ((second q) 5) ((second p) 4)])
+(prn (letfn [(self [] self) (other [] self)] [(identical? self (self)) (identical? self (other))]))
+(prn (letfn [(f [f] f) (g ([] :zero) ([n] (if (zero? n) (g) (recur (dec n)))))]
+       [(f :arg) (g 5000) (letfn [(f [] (g))] (f))]))
+(prn (letfn [(foo [x & xs] [x (first xs)])] (apply foo (range))))
+""", """[2 3 2]
+(letfn* [f (clojure.core/fn f [x] (g x)) g (clojure.core/fn g [x] x)] (f :ok))
+[[:right 7] [:left 9] [:right 7]]
+[true true]
+[:arg :zero :zero]
+[0 1]
+""", "letfn expansion, forward references, captured siblings, shadowing and variadic apply")

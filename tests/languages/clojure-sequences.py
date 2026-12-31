@@ -126,3 +126,46 @@ compare("""
 """, """(:error :error :error :error :error :error :ok)
 [(0 1 2) (0 0 0) () (5 3 1)]
 """, "eager range validation and absent versus explicit nil bounds")
+
+compare("""
+(prn [(take 3 (repeat nil)) (repeat 3.9 :a) (repeat -1 :b) (repeat 2N [42])])
+(prn [(try (repeat true :a) (catch Exception e :invalid))
+      (try (repeat nil :a) (catch Exception e :invalid))])
+(def counter (atom 0))
+(def xs (repeatedly #(swap! counter inc)))
+(prn [(realized? xs) @counter (first xs) (realized? xs) @counter])
+;;gc
+(prn [(first xs) (vec (take 3 xs)) @counter (vec (take 2 xs)) @counter])
+(prn [(vec (repeatedly 1.5 #(swap! counter inc))) @counter
+      (vec (repeatedly 0 #(swap! counter inc))) @counter])
+(prn [(instance? clojure.lang.LazySeq xs) (instance? clojure.lang.LazySeq (repeat 1))])
+(prn [(try (first (repeatedly 42)) (catch Exception e :invalid))
+      (try (first (repeatedly nil +)) (catch Exception e :invalid))])
+(prn [(last []) (last nil) (last (repeat 2 :end)) (last "abc")])
+(def calls (atom 0))
+(def counted (repeatedly #(swap! calls inc)))
+(prn [(identical? counted (doall 0 counted)) @calls (dorun 2 counted) @calls])
+(prn [(vec (doall (take 3 counted))) @calls (dorun (take 2 counted)) @calls])
+""", r"""[(nil nil nil) (:a :a :a) () ([42] [42])]
+[:invalid :invalid]
+[false 0 1 true 1]
+[1 [1 2 3] 3 [1 2] 3]
+[[4 5] 5 [] 5]
+[true false]
+[:invalid :invalid]
+[nil nil :end \c]
+[true 1 nil 3]
+[[1 2 3] 3 nil 3]
+""", "repeat, repeatedly, last and bounded realization with effects")
+
+compare("""
+(def visits (atom []))
+(def result (mapv (fn [x] (swap! visits conj x) x) '(nil 2 3)))
+(prn [@visits result (filterv identity [nil false 0 1])])
+(prn [(mapv + (range) [10 20]) (mapv + [1] [2] [3]) (mapv + [1] [2] [3] [4] [5])])
+(prn [(vector? (mapv inc nil)) (vector? (filterv odd? []))
+      (try (mapv inc 4) (catch Exception e :invalid))])
+""", """[[nil 2 3] [nil 2 3] [0 1]]
+[[10 21] [6] [15]]
+[true true :invalid]
+""", "eager mapv and filterv, shortest collection and invalid input")

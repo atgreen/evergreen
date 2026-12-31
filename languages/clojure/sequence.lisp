@@ -112,6 +112,20 @@
       (setf s (seq-next s)))
     initial))
 
+(defun realize-sequence (retain)
+  (lambda (x &optional (xs nil bounded))
+    ;; The JVM checks for another element before testing the bound.
+    ;; Even a bound of zero can realize the first element.
+    (let* ((items (if bounded xs x)) (s (as-seq items)))
+      (loop while (and s (or (not bounded) (plusp (require-number x))))
+            do (setf s (seq-next s))
+               (when bounded (setf x (1- (exact-value x)))))
+      (when retain items))))
+
+(defun seq-last (xs)
+  (loop for s = (as-seq xs) then (seq-next s) while s
+        for value = (seq-head s) finally (return value)))
+
 (defun seq-some (pred xs)
   (loop for s = (as-seq xs) then (seq-next s) while s
         for value = (funcall (call-target pred) (seq-head s))
@@ -137,6 +151,9 @@
   (funcall bind "seq" #'as-seq)
   (funcall bind "seq?" (lambda (x) (if (seq-p x) :true :false)))
   (funcall bind "empty?" (lambda (x) (if (as-seq x) :false :true)))
+  (funcall bind "doall" (realize-sequence t))
+  (funcall bind "dorun" (realize-sequence nil))
+  (funcall bind "last" #'seq-last)
   (funcall bind "first" (lambda (x) (seq-head (as-seq x))))
   (funcall bind "second" (lambda (x) (seq-head (seq-next (as-seq x)))))
   (funcall bind "rest" (lambda (x) (seq-tail (as-seq x))))
@@ -146,5 +163,9 @@
   (funcall bind "nth" #'item-at)
   (funcall bind "apply" #'seq-apply)
   (funcall bind "reduce" #'seq-reduce)
+  (funcall bind "mapv" (lambda (fn xs &rest more)
+                         (seq-reduce #'conj-one (make-vec) (apply #'lazy-map fn xs more))))
+  (funcall bind "filterv" (lambda (pred xs)
+                            (seq-reduce #'conj-one (make-vec) (lazy-filter pred xs))))
   (funcall bind "vec" (lambda (x) (if (pvec-p x) (with-meta x nil) (seq-reduce #'conj-one (make-vec) x))))
   (funcall bind "reverse" (lambda (xs) (seq-reduce #'conj-one :empty xs))))

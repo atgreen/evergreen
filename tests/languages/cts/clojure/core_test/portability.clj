@@ -10,3 +10,5 @@
 (defn string-encoding [] :utf16)
 
 (defn big-int? [n] (and (integer? n) (not (int? n))))
+
+(defn lazy-seq? [xs] (instance? clojure.lang.LazySeq xs))

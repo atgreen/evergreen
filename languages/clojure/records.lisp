@@ -19,6 +19,8 @@
 (dolist (name '("Long" "BigInt" "BigDecimal" "Ratio" "Float" "Double"))
   (setf (gethash name *classes*) (native-class name (builtin-class "Number"))))
 
+(setf (gethash "LazySeq" *classes*) (native-class "LazySeq" (builtin-class "Seq")))
+
 (defun value-class (x)
   (cond ((null x) nil)
         ((record-type-of x))
@@ -30,7 +32,7 @@
                   ((rationalp x) "Ratio") ((typep x 'single-float) "Float") ((floatp x) "Double")
                   ((keyword-value-p x) "Keyword") ((name-p x) "Symbol")
                   ((pvec-p x) "Vector") ((pmap-p x) (if (pmap-set-p x) "Set" "Map"))
-                  ((persistent-list-p x) "List") ((seq-p x) "Seq")
+                  ((persistent-list-p x) "List") ((deferred-p x) "LazySeq") ((seq-p x) "Seq")
                   ((consp x) "Var") ((functionp x) "Function")
                   ((atomic-ref-p x) "Atom") ((tx-ref-p x) "Ref") ((agent-p x) "Agent")
                   ((completion-p x) (if (completion-future-p x) "Future" "Promise"))
@@ -98,6 +100,8 @@
   (funcall bind "record?" (lambda (x) (if (record-type-of x) :true :false)))
   (funcall bind "map?" (lambda (x) (if (and (pmap-p x) (not (pmap-set-p x))) :true :false)))
   (maphash (lambda (name class) (funcall bind name class)) *classes*)
+  (funcall bind "clojure.lang.LazySeq" (builtin-class "LazySeq"))
+  (funcall bind "clojure.lang.BigInt" (builtin-class "BigInt"))
   (funcall bind "type" (lambda (x)
                          (let ((tag (lookup (metadata x) (keyword-name "type"))))
                            (if (member tag '(nil :false)) (value-class x) tag))))

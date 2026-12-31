@@ -132,10 +132,14 @@
             (register-variadic #'invoke (car variadic) named rest-fn)
             #'invoke)))))
 
-(defun fn-branch (self params body)
+(defun fn-branch (self params body group)
   (let ((start (if self 1 0)))
     (closure (+ start (length params))
       (lambda ()
+        ;; By the time a branch runs all its siblings are installed.
+        ;; Read the closures themselves so identity and variadic apply work.
+        (loop for (name . cell) in group unless (eq name self) do
+          (push (cons name (result :car (lexical-home cell))) (builder-locals *body*)))
         (when self (push (cons self 0) (builder-locals *body*)))
         (loop for (param . more) on params for name = (form-value param)
               when (and (name-p name) (find name more :key #'form-value))
@@ -145,7 +149,7 @@
           (loop-body body (loop repeat (length params) for i from start collect i)
                      params conditions))))))
 
-(defun fn-form (node args)
+(defun fn-form (node args &optional group)
   (let* ((self (when (and args (name-p (form-value (car args)))) (identifier (pop args))))
          (branches (if (and args (vector-form-p (form-value (first args))))
                        (list args)
@@ -169,12 +173,32 @@
                  (progn
                    (when (assoc (length params) fixed) (fail header "duplicate function arity"))
                    (push (cons (length params) index) fixed)))
-             (push (fn-branch self params body) bodies))
+             (push (fn-branch self params body group) bodies))
     (when (and variadic (some (lambda (entry) (> (car entry) (car variadic))) fixed))
       (fail node "fixed arity exceeds variadic minimum"))
     (if (or self variadic (cdr bodies))
         (apply #'result :invoke (literal (function-dispatch fixed variadic self)) (nreverse bodies))
         (car bodies))))
+
+(defun letfn-form (node args target)
+  (let ((pairs (bindings (first args))) (outer (builder-locals *body*)) (group nil))
+    (unless (evenp (length pairs)) (fail node "incomplete letfn binding"))
+    ;; Allocate a fresh set of cells at each evaluation. A closure can
+    ;; capture a later sibling before that sibling has been constructed.
+    (loop for (key) on pairs by #'cddr for name = (identifier key) for cell = (list name) do
+      (when (assoc name group) (fail key "duplicate letfn binding"))
+      (push (cons name cell) group)
+      (push (cons cell (result :cons (literal nil) (literal nil))) (builder-locals *body*)))
+    (setf group (nreverse group))
+    (loop for (nil value) on pairs by #'cddr for (name . cell) in group
+          for form = (form-value value) do
+      (unless (member (operator-name form) '("fn" "fn*") :test #'equal)
+        (fail value "expected a function in letfn"))
+      (let ((fn (fn-form value (rest form) group)))
+        (emit :cell-store (lexical-home cell) fn)
+        (push (cons name fn) (builder-locals *body*))))
+    (prog1 (body-forms (rest args) target)
+      (setf (builder-locals *body*) outer))))
 
 (defun defn-declaration (node signature metadata)
   (flet ((attributes (entry)
@@ -333,6 +357,7 @@
                    ((equal op "throw") (compile-throw node args))
                    ((equal op "if") (if-form node args target))
                    ((equal op "do") (body-forms args target))
+                   ((equal op "letfn*") (letfn-form node args target))
                    ((equal op "let") (let-form node args target nil))
                    ((equal op "loop") (let-form node args nil t))
                    ((equal op "recur") (recur-form node args target))
