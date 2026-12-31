@@ -6,6 +6,27 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(prn [(zipmap [:a :a] (range)) (zipmap (range) [false])
+      (= {nil 1 :x nil} (zipmap [nil :x :ignored] [1 nil]))])
+(prn [(merge) (merge nil nil) (merge nil [:k 42]) (merge {:a {:x 1}} {:a {:y 2}})
+      (try (merge {} [:x 1 2]) (catch Throwable e :bad-entry))])
+(let [calls (atom [])
+      f (fn [x y] (swap! calls conj [x y]) y)
+      m (merge-with f {:k nil} {:k false} {:k 2} {:k nil} {:new 3})]
+  (prn [@calls (contains? m :k) (:k m) (:new m)]))
+(let [a (with-meta (sorted-map 2 4) {:tag :first})
+      b (merge-with + a {1 3 2 5})]
+  (prn [(sorted? b) (meta b) (vec b) (vec a)]))
+(prn [(merge-with +) (merge-with + nil nil) (merge-with nil nil {:k 42})
+      (try (merge-with + {} [[:a 1]]) (catch Throwable e :bad-entry))])
+""", """[{:a 1} {0 false} true]
+[nil nil {:k 42} {:a {:y 2}} :bad-entry]
+[[[nil false] [false 2] [2 nil]] true nil 3]
+[true {:tag :first} [[1 3] [2 9]] [[2 4]]]
+[nil nil {:k 42} :bad-entry]
+""", "zipmap bounds and duplicate keys, merge precedence and merge-with effects and metadata")
+
+compare("""
 (defn membership [x]
   (mapv (fn [k] (try (contains? x k) (catch Throwable _ :invalid)))
         [nil 0 1.2 4294967296 0N -1 :key]))

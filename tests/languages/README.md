@@ -824,6 +824,12 @@ value (or `nil` for a missing key), followed by any extra arguments.
 `get-in` returns its optional default only when a key is missing. An empty
 path reads the whole value and writes at the key `nil`.
 
+`zipmap` pairs keys and values until either input runs out. Later
+occurrences of a key win. `merge` combines maps from left to right
+and replaces the whole value at a duplicate key. `merge-with` calls
+its function on the old and new values, even if one is `nil`.
+For example, `(merge-with + {:n 40} {:n 2})` returns `{:n 42}`.
+
 The [set tests](clojure-set.py) exercise `set?`, `disj`, `keys`, `vals`
 and `select-keys` along with the twelve public functions in `clojure.set`.
 Use `union`, `intersection`, `difference`, `select`, `subset?` and
