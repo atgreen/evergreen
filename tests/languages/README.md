@@ -1004,6 +1004,9 @@ identity per template. Macros are native functions. The compiler passes
 them the original call in `&form` and a map of visible local names in
 `&env` (values are presence flags). The result is compiled at the source
 location of the call. A lexical function binding can shadow a macro.
+The macro Var records `:macro true`, its documentation and any
+attribute maps. Its `:arglists` contain the declared parameters.
+The compiler supplies `&form` and `&env` automatically.
 `comment` reads its body and expands to `nil`. Names in that body
 need no definitions, and expressions inside it never run.
 

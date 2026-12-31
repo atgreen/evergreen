@@ -128,23 +128,24 @@
                        (form-location node)))
         node)))
 
-(defun install-macro (node args)
+(defun macro-parameters (node clauses)
   ;; The first two parameters receive the invocation and lexical names.
   ;; The remaining parameters use the same arity checking as defn.
-  (let* ((where (form-location node)) (clauses (cdr args))
+  (let* ((where (form-location node))
          (implicit (list (form (clojure-name "&form") where)
                          (form (clojure-name "&env") where))))
-    (when (and clauses (stringp (form-value (car clauses)))) (pop clauses))
     (unless clauses (fail node "missing macro body"))
     (labels ((augment (parts)
                (unless (consp parts) (fail node "expected a macro signature"))
                (let* ((params (car parts)) (names (append implicit (bindings params))))
                  (cons (form (vector-form names) (form-location params)) (cdr parts)))))
-      (let* ((bodies (if (vector-form-p (form-value (car clauses)))
-                         (augment clauses)
-                         (loop for branch in clauses collect
-                           (form (augment (form-value branch)) (form-location branch)))))
-             (signature (cons (car args) bodies))
-             (var (funcall (compile-form (lambda () (def-form node signature t))))))
-        (setf (gethash (second var) *macros*) (car var))
-        var))))
+      (if (vector-form-p (form-value (car clauses)))
+          (augment clauses)
+          (loop for branch in clauses collect
+            (form (augment (form-value branch)) (form-location branch)))))))
+
+(defun install-macro (node args)
+  (unless (cdr args) (fail node "missing macro body"))
+  (let ((var (funcall (compile-form (lambda () (def-form node args :macro))))))
+    (setf (gethash (second var) *macros*) (car var))
+    var))

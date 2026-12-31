@@ -252,16 +252,20 @@
         (values signature (put metadata (keyword-name "arglists")
                                (persistent-list (mapcar #'quoted-data params))))))))
 
-(defun def-form (node args functionp)
+(defun def-form (node args kind)
   (let* ((name (qualify (symbol-name (identifier (first args)))))
          (cell (or (find-var-cell name) (list nil name)))
          (metadata (form-metadata (first args)))
          (body (rest args)))
-    (unless (or functionp (= (length args) 2)) (fail node "expected a name and value"))
-    (when functionp
+    (unless (or kind (= (length args) 2)) (fail node "expected a name and value"))
+    (when kind
       (multiple-value-setq (body metadata) (defn-declaration node body metadata)))
+    (when (eq kind :macro)
+      ;; Record the public argument lists before adding the hidden arguments.
+      (setf metadata (put metadata (keyword-name "macro") :true)
+            body (macro-parameters node body)))
     (push (cons cell metadata) *pending-definitions*)
-    (let ((dst (if functionp (fn-form node body) (expression (second args)))))
+    (let ((dst (if kind (fn-form node body) (expression (second args)))))
       (result :invoke (literal #'update-root) (literal cell) dst)
       (literal cell))))
 
@@ -489,7 +493,7 @@
                             (field-closure 0 (lambda () (loop-body args nil)))))
                    ((member op '("fn" "fn*") :test #'equal) (fn-form node args))
                    ((equal op "def") (def-form node args nil))
-                   ((equal op "defn") (def-form node args t))
+                   ((equal op "defn") (def-form node args :function))
                    ((and (equal op "aset") (= (length args) 3) (primitive-double-p (third args)))
                     (let ((homes (mapcar #'expression value)))
                       (guarded-binding (car homes) #'array-set

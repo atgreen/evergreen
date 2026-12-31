@@ -5,6 +5,22 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(defmacro ^:featured plus
+  "Add several forms."
+  {:leading 1}
+  ([x] x)
+  ([x y & more] (list* '+ x y more))
+  {:trailing 2})
+(defmacro described "One form." {:example :kept} [x] x)
+(prn (mapv (meta #'plus) [:name :macro :doc :featured :leading :trailing :arglists]))
+(prn (mapv (meta #'described) [:macro :doc :example :arglists]))
+(prn [(plus 1) (plus 10 20 12) (described :ok)])
+""", """[plus true "Add several forms." true 1 2 ([x] [x y & more])]
+[true "One form." :kept ([x])]
+[1 42 :ok]
+""", "macro documentation, attribute maps and explicit argument lists")
+
+compare("""
 (prn [(comment) (comment missing (throw (ex-info "unused" {})))
       (macroexpand-1 '(comment (println :unused)))
       (let [comment inc] (comment 41))])
