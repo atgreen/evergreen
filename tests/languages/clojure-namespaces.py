@@ -32,7 +32,7 @@ with TemporaryDirectory() as directory:
     (lib / "shared.cljc").write_text("""
 (ns demo.shared (:require [demo.fruit-box #?(:cljs :refer-macros :default :refer) [twice]]))
 #?(:cljs (println :unreachable))
-(def result [#?(:cljs unknown :default (twice 21))
+(def result [#?(:jank (#cpp (:member foreign)) :default (twice 21) :cljs #js {})
              #?@(:default [1 2]) #?@(:default (3 4))
              #?(:cljs 0) #?(:default nil) #?(:default false)
              #?(:egclj :portable :clj :portable)

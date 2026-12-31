@@ -23,7 +23,7 @@ program = """
 """
 want = """[true false true false false] [false false true true true] [false true false true false] [true false true false false] [false false true true false]
 [true false true false false] [false true false true false]
-NaN Infinity -Infinity 1.5 3.5 5.0 0.5 1000.0 0.0025
+##NaN ##Inf ##-Inf 1.5 3.5 5.0 0.5 1000.0 0.0025
 [false false false false false] [false false false false false] [false false false false false] [false false false false false] [false true false true false] [true false true false false]
 true false true true false true
 false :mine

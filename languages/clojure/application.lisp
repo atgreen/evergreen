@@ -15,8 +15,8 @@
         ((eq x :empty) (write-string "()"))
         ((floatp x)
          (case (float-special x)
-           (:nan (write-string "NaN"))
-           (:infinity (write-string (if (plusp x) "Infinity" "-Infinity")))
+           (:nan (write-string "##NaN"))
+           (:infinity (write-string (if (plusp x) "##Inf" "##-Inf")))
            (t (let ((*read-default-float-format* 'double-float)) (prin1 x)))))
         ((seq-p x)
          (write-char #\()
@@ -71,8 +71,11 @@
   (with-output-to-string (*standard-output*)
     (dolist (x xs)
       (when x
-        (let ((*readable-output* (not (or (stringp x) (characterp x)))))
-          (write-value x))))))
+        (case (float-special x)
+          (:nan (write-string "NaN"))
+          (:infinity (write-string (if (plusp x) "Infinity" "-Infinity")))
+          (t (let ((*readable-output* (not (or (stringp x) (characterp x)))))
+               (write-value x))))))))
 
 (defun equal-values (x &rest others)
   ;; Unary equality is always true. NaN fails any actual comparison.
