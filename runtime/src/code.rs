@@ -559,6 +559,10 @@ struct Execution {
     // fills in without a call. It points into this thread's heap, or at
     // NO_DOUBLE_CHUNK while threads run. Last, so the WebAssembly
     // fields above keep their offsets.
+    // x86-64 code reads it at one offset on every system, and only
+    // Linux has fp_region above.
+    #[cfg(all(target_arch = "x86_64", not(target_os = "linux")))]
+    double_chunk_pad: usize,
     double_chunk: *mut [usize; 2],
 }
 
@@ -4090,6 +4094,8 @@ impl Window {
             stack_request: Default::default(),
             foreign_errno: 0,
             helper_fp: 0,
+            #[cfg(all(target_arch = "x86_64", not(target_os = "linux")))]
+            double_chunk_pad: 0,
             double_chunk: &raw mut self.conses.objects.double_chunk,
             #[cfg(target_family = "wasm")]
             lisp_sp: 0,

@@ -1197,7 +1197,9 @@ fn check_double_arithmetic(files: &HashMap<String, Vec<u8>>) {
         .into_iter()
         .map(|i| i.mnemonic())
         .collect::<Vec<_>>();
-    assert_eq!(ops.iter().filter(|&&op| op == Mnemonic::Addsd).count(), 2);
+    // Two in the unboxed chain, and one in each generic add, which now
+    // adds two boxed doubles without a call when the chain's guard fails.
+    assert_eq!(ops.iter().filter(|&&op| op == Mnemonic::Addsd).count(), 4);
     for (x, y) in [
         (1.5, 2.25),
         (-0.0, -0.0),
