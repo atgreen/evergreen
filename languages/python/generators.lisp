@@ -55,9 +55,16 @@
   ;; CONTROL is present when the body has yield from or can suspend in a
   ;; try or with. It holds the state cell and, for the latter, the cells
   ;; of GUARDED-STEP.
-  (let ((g (%make-py-generator :name name :step step :kind "generator" :control control)))
+  (let ((g (%make-py-generator :name name :step step :kind "generator" :control control
+                               :plain (and (not (and control (svref control 1))) step))))
     (setf (py-iterator-next g) (lambda () (fast-next g)))
     g))
+
+(defun finish-generator (value)
+  "The last value a state machine's code returns: +STOP+, with VALUE,
+what the generator returned, left in its mailbox."
+  (setf (py-generator-mailbox *running*) value)
+  +stop+)
 
 (defun guarded-step (g sent thrown control)
   ;; Deliver an exception from the body to its inline handler by
@@ -87,50 +94,40 @@
   (setf (car handling) prior *handling* (or prior (cdr handling)))
   nil)
 
-(defun finish-with-error (g c)
-  (setf (py-generator-state g) :done)
-  (let ((e (raised-exception c)))
-    ;; PEP 479: StopIteration escaping a generator body.
-    (if (instancep e (builtin-type "StopIteration"))
-        (let ((r (make-exception "RuntimeError" "generator raised StopIteration")))
-          (setf (py-exception-cause r) e (py-exception-suppress-context r) t)
-          (raise r))
-        (resignal c))))
-
 (defun run-step (g sent thrown)
-  ;; A cleanup is much cheaper than a handler on every resumption. If the
-  ;; body exits abnormally the generator is finished, and a StopIteration
-  ;; leaving it is replaced by RuntimeError for its receiver (PEP 479).
-  (setf (py-generator-state g) :running)
-  (let ((r +unbound+))
-    (unwind-protect
-         (setf r (let ((control (py-generator-control g)))
-                   (if (and control (svref control 1))
-                       (guarded-step g sent thrown control)
-                       (funcall (py-generator-step g) sent thrown))))
-      (if (eq r +unbound+)
-          (progn (setf (py-generator-state g) :done) (mark-escaped))
-          (setf (py-generator-state g) (if (return-signal-p r) :done :suspended))))
+  ;; No cleanup runs if the body raises: a cleanup costs several times a
+  ;; special binding and keeps this function in T1. The generator is
+  ;; left :RUNNING, and LIVE-STATE sees it is no longer on the stack.
+  (setf (py-generator-state g) :running (py-generator-outer g) *running*)
+  (let ((r (let ((*running* g) (control (py-generator-control g)))
+             (if (and control (svref control 1))
+                 (guarded-step g sent thrown control)
+                 (funcall (py-generator-step g) sent thrown)))))
+    (setf (py-generator-state g) (if (eq r +stop+) :done :suspended))
     r))
 
-(defun mark-escaped ()
-  (let* ((c *in-flight*) (e (and c (raised-exception c))))
-    (when (and (py-exception-p e) (stop-iteration-p e))
-      (let ((r (make-exception "RuntimeError" "generator raised StopIteration")))
-        (setf (py-exception-cause r) e (py-exception-suppress-context r) t
-              (py-exception-location r) (py-exception-location e)
-              (py-exception-escaped e) r)))))
+(defun live-state (g)
+  "The state of a state machine. One that raised is finished."
+  (let ((state (py-generator-state g)))
+    (if (and (eq state :running)
+             (loop for x = *running* then (py-generator-outer x) while x never (eq x g)))
+        (setf (py-generator-state g) :done)
+        state)))
+
+(defun generator-next (g)
+  "The next value of a generator, or +STOP+ when it finishes."
+  (if (py-generator-step g) (fast-next g) (funcall (py-iterator-next g))))
 
 (defun fast-next (g)
-  "The next value of a state machine, or +STOP+ when it finishes."
-  (case (py-generator-state g)
-    (:done +stop+)
-    (:running (py-error "ValueError" "generator already executing"))
-    (t (let ((r (run-step g nil nil)))
-         (if (return-signal-p r) +stop+ r)))))
+  (let ((state (py-generator-state g)))
+    (if (or (eq state :suspended) (eq state :created))
+        (run-step g nil nil)
+        (case (live-state g)
+          (:running (py-error "ValueError" "generator already executing"))
+          (t +stop+)))))
 
 (defun resume-fast (g kind value)
-  (ecase (py-generator-state g)
+  (ecase (live-state g)
     (:running (py-error "ValueError" "generator already executing"))
     (:done (case kind
              (:throw (signal-exception value))
@@ -149,10 +146,9 @@
         (when (and (eq kind :send) value (eq (py-generator-state g) :created))
           (type-fail "can't send non-None value to a just-started generator"))
         (let ((r (run-step g (if (eq kind :send) value nil) nil)))
-          (if (return-signal-p r)
-              (let ((e (make-exception "StopIteration")))
-                (when (return-signal-value r)
-                  (setf (py-exception-args e) (vector (return-signal-value r))))
+          (if (eq r +stop+)
+              (let ((e (make-exception "StopIteration")) (value (py-generator-mailbox g)))
+                (when value (setf (py-exception-args e) (vector value)))
                 (raise e))
               r)))))))
 
@@ -165,8 +161,8 @@
                  (if (or (instancep e (builtin-type "GeneratorExit")) (stop-iteration-p e))
                      (return-from close-suspended nil)
                      (resignal c)))))))
-    (if (return-signal-p r)
-        (return-signal-value r)
+    (if (eq r +stop+)
+        (py-generator-mailbox g)
         (py-error "RuntimeError" "generator ignored GeneratorExit"))))
 
 (defun delegate-step (iterator sent thrown first)

@@ -504,7 +504,14 @@
     ("monotonic" (lambda () (float (/ (get-internal-real-time) internal-time-units-per-second) 1d0)))
     ("sleep" (lambda (s) (sleep (real-arg s)) nil)))
   (define-native-module "evergreen"
-    ("function_tier" (lambda (f) (egcl-ext:function-tier (if (py-function-p f) (py-function-code f) f))))
+    ;; A string names a runtime function, such as "py-next".
+    ("function_tier" (lambda (f)
+                       (egcl-ext:function-tier
+                        (cond ((py-function-p f) (py-function-code f))
+                              ((stringp f) (let ((s (find-symbol (string-upcase f) :evergreen.python)))
+                                             (unless (and s (fboundp s)) (py-error "ValueError" "no runtime function ~A" f))
+                                             (fdefinition s)))
+                              (t f)))))
     ("allocated_bytes" (lambda () (getf (egcl-ext:memory-snapshot) :allocated-bytes)))
     ("collect_garbage" (lambda () (egcl-ext:gc :full t) nil))
     ("generator_kind" (lambda (g)

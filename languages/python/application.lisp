@@ -236,3 +236,19 @@ It returns the value of an expression statement, otherwise None."
                        "<stdin>")))
     (finish-output)
     (egcl-ext:exit :code 0)))
+
+(defun compile-runtime-t2 ()
+  "Replace each function of this package with T2 code compiled from the
+Core EGCL kept when it was loaded. Run before INITIALIZE-PYTHON, which
+captures function objects in the builtins."
+  (when (eq egcl.abi::*machine-target* :x64)
+    (do-symbols (s :evergreen.python)
+      (when (and (eq (symbol-package s) (find-package :evergreen.python))
+                 (fboundp s) (not (macro-function s)) (not (special-operator-p s)))
+        (multiple-value-bind (core pools) (egcl.xc::loaded-core (fdefinition s))
+          (when core
+            (setf (fdefinition s)
+                  (egcl-prim:install-code
+                   (coerce (egcl.xc::emit-assigned-x64 (egcl.xc::build-assigned-machine core 1 1 :target :x64))
+                           'simple-vector)
+                   pools))))))))

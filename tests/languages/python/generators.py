@@ -267,3 +267,83 @@ def inner_catch():
         pass
     yield "caught inside"
 print(list(inner_catch()))
+
+# Counted loops inside generators keep their counter across suspension.
+def counted(a, b):
+    for i in range(a, b):
+        if i == 3:
+            continue
+        if i == 6:
+            break
+        yield i
+    else:
+        yield "else"
+    yield "end"
+print(list(counted(0, 5)), list(counted(0, 9)), list(counted(5, 5)))
+big = 10 ** 30
+def huge():
+    for i in range(big, big + 3):
+        yield i - big
+print(list(huge()))
+def floats():
+    try:
+        for i in range(2.5):
+            yield i
+    except TypeError as e:
+        yield str(e)
+print(list(floats()))
+def nested(n):
+    for i in range(n):
+        for j in range(i):
+            yield (i, j)
+print(list(nested(4)))
+def rebinding():
+    total = 0
+    for i in range(3):
+        i += 10
+        total += yield i
+    yield total
+g = rebinding()
+print(next(g), g.send(1), g.send(2), g.send(3))
+def shadowed():
+    range = lambda n: "ab"
+    for c in range(2):
+        yield c
+print(list(shadowed()))
+def stop_changes():
+    n = 3
+    for i in range(n):
+        n = 100
+        yield i
+print(list(stop_changes()))
+def returns_value():
+    for i in range(2):
+        yield i
+    return "result"
+def delegator():
+    got = yield from returns_value()
+    yield got
+print(list(delegator()))
+g = returns_value()
+next(g); next(g)
+try:
+    next(g)
+except StopIteration as e:
+    print("value", e.value)
+print(next(g, "exhausted"), list(g))
+def reenter():
+    yield next(me)
+me = reenter()
+try:
+    next(me)
+except ValueError as e:
+    print(e)
+def raises():
+    yield 1
+    raise KeyError("x")
+g = raises()
+next(g)
+try:
+    next(g)
+except KeyError:
+    print("raised", next(g, "then finished"))

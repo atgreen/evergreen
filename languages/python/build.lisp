@@ -12,6 +12,10 @@
 (load "languages/python/library.lisp")
 (load "languages/python/generators.lisp")
 (load "languages/python/application.lisp")
+;; Saved applications run loaded code in T1, and code promoted while
+;; loading is saved as T1. Compile the runtime with T2 before saving,
+;; as make release does for EGCL's own library.
+(evergreen.python::compile-runtime-t2)
 (evergreen.python::initialize-python)
 (egcl-ext:save-lisp-and-die "target/release/egpy" :application t :executable t
                            :toplevel #'evergreen.python::start)

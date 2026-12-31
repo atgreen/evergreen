@@ -33,8 +33,9 @@
 (defstruct (py-object (:constructor %make-py-object (type))) type (dict nil))
 (defstruct (py-exception (:include py-object) (:constructor %make-py-exception (type)))
   (args #()) location cause context (suppress-context nil) traceback
-  ;; The RuntimeError that replaces a StopIteration escaping a generator.
-  (escaped nil))
+  ;; The state machine running where it was raised, and the RuntimeError
+  ;; that replaces it once it has escaped that generator (PEP 479).
+  (origin :unknown) (escaped nil))
 
 (defstruct py-function name qualname code (positional 0) names defaults kwonly kwdefaults
   star dstar dict module doc generator simple closure-p)
@@ -54,7 +55,9 @@
 (defstruct (py-generator (:include py-iterator) (:constructor %make-py-generator))
   name code arguments thread
   step                            ; native resume function of a state machine
+  plain                           ; STEP again, unless it needs GUARDED-STEP
   control                         ; its cells, see MAKE-FAST-GENERATOR
+  outer                           ; *RUNNING* when it was last resumed
   (state :created)                ; :created :suspended :running :done
   (resume nil)                    ; semaphores, for a generator on a thread
   (reply nil)
@@ -87,13 +90,14 @@
               #()))
     e))
 
-(defvar *in-flight* nil "The Python exception condition most recently signalled.")
+(defun resignal (condition) (error condition))
 
-(defun resignal (condition)
-  (setf *in-flight* condition)
-  (error condition))
+(defvar *running* nil
+  "The innermost state machine generator running on this thread. Each one
+links to the one that resumed it, see RUN-STEP.")
 
 (defun signal-exception (exception)
+  (setf (py-exception-origin exception) *running*)
   (resignal (make-condition 'py-raised :exception exception)))
 
 (defun raise (exception)
@@ -102,12 +106,25 @@
   (signal-exception exception))
 
 (defun stop-iteration-p (e)
-  "True for a StopIteration that ends an iteration, not one PEP 479 replaced."
-  (and (py-exception-p e) (instancep e (builtin-type "StopIteration")) (null (py-exception-escaped e))))
+  "True for a StopIteration that ends an iteration, not one PEP 479 replaced.
+Call it where the exception is caught, after unwinding."
+  (and (py-exception-p e) (instancep e (builtin-type "StopIteration"))
+       (eq (delivered e) e)))
 
 (defun delivered (e)
-  "The exception Python code receives for E."
-  (or (and (py-exception-p e) (py-exception-escaped e)) e))
+  "The exception Python code receives for E where it is caught. A
+StopIteration raised inside a generator that it has since left becomes
+a RuntimeError (PEP 479)."
+  (cond ((not (py-exception-p e)) e)
+        ((py-exception-escaped e))
+        ((let ((origin (py-exception-origin e)))
+           (and origin (not (eq origin :unknown)) (not (eq origin *running*))
+                (instancep e (builtin-type "StopIteration"))))
+         (let ((r (make-exception "RuntimeError" "generator raised StopIteration")))
+           (setf (py-exception-cause r) e (py-exception-suppress-context r) t
+                 (py-exception-location r) (py-exception-location e)
+                 (py-exception-escaped e) r)))
+        (t e)))
 
 (defun py-error (type-name format &rest args)
   (raise (apply #'make-exception type-name format args)))
@@ -822,25 +839,47 @@
 
 (defun py-next (it)
   "Return the next item or +STOP+."
-  (if (py-iterator-p it)
-      (funcall (py-iterator-next it))
-      (let ((method (special-method it "__next__")))
-        (unless method (type-fail "'~A' object is not an iterator" (type-name it)))
-        (handler-case (call-method method it)
-          (py-raised (c)
-            (if (stop-iteration-p (raised-exception c)) +stop+ (resignal c)))))))
+  (cond ((py-generator-p it)
+         ;; The common resumption of a state machine, as in RUN-STEP. Every
+         ;; function between a loop and the generator's code costs about
+         ;; as much as that code, so there are none.
+         (let ((plain (py-generator-plain it)) (state (py-generator-state it)))
+           (if (and plain (or (eq state :suspended) (eq state :created)))
+               (progn
+                 (setf (py-generator-state it) :running (py-generator-outer it) *running*)
+                 (let ((r (let ((*running* it)) (funcall plain nil nil))))
+                   (setf (py-generator-state it) (if (eq r +stop+) :done :suspended))
+                   r))
+               (generator-next it))))
+        ((py-iterator-p it) (funcall (py-iterator-next it)))
+        (t (let ((method (special-method it "__next__")))
+             (unless method (type-fail "'~A' object is not an iterator" (type-name it)))
+             (handler-case (call-method method it)
+               (py-raised (c)
+                 (if (stop-iteration-p (raised-exception c)) +stop+ (resignal c))))))))
 
 (defun iterate (x fn)
   (typecase x
     (py-list (let ((items (py-list-items x)))
                (loop for i from 0 while (< i (length items)) do (funcall fn (aref items i)))))
     (simple-vector (loop for item across x do (funcall fn item)))
-    (t (let ((it (py-iter x)))
-         (loop for item = (py-next it) until (eq item +stop+) do (funcall fn item))))))
+    (t (iterate-iterator (py-iter x) fn))))
+
+;;; Hot loops over iterators live in small named functions. EGCL promotes
+;;; those to T2, also in the middle of a long call (OSR), but runs local
+;;; closures and large bodies in T1.
+
+(defun iterate-iterator (it fn)
+  (loop for item = (py-next it) until (eq item +stop+) do (funcall fn item)))
+
+(defun collect-iterator (it)
+  (loop for item = (py-next it) until (eq item +stop+) collect item))
 
 (defun iterate-list (x)
-  (if (listp x) x
-      (let ((out nil)) (iterate x (lambda (item) (push item out))) (nreverse out))))
+  (typecase x
+    (list x)
+    ((or py-list simple-vector) (let ((out nil)) (iterate x (lambda (item) (push item out))) (nreverse out)))
+    (t (collect-iterator (py-iter x)))))
 
 ;;; Text forms
 
