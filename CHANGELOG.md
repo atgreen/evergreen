@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.5.1 (2026-12-31)
+
+### Android
+
+- Run Scheme and Clojure scripts or start a REPL on ARM64 Android
+  (API 28 or later). The new `egscm-aarch64-android` and
+  `egclj-aarch64-android` archives each contain a standalone executable,
+  examples and license notices. Clojure runs without a JVM.
+- The x86-64 Linux `egcl-target-aarch64-android` DEB and RPM now include
+  QEMU launchers for all three Lisps. See the
+  [Android installation and smoke tests](packaging/linux/README.md#android).
+  The separate NativeActivity APK runtime still starts Common Lisp.
+
+### Clojure preview
+
+- Added records, typed arrays, protocol operations, numeric and string
+  conversions, output capture and more reader and macro support.
+- Added forward declarations, Var bindings, watches and validators.
+  Lazy sequences and transducers now support `sequence`, `cat`, `mapcat`,
+  `drop-last` and `drop-while`. Single-input `map` and `filter` process
+  chunks on vectors and bounded ranges, so callbacks may run ahead.
+- The [compatibility checks](tests/languages/README.md#native-clojure)
+  now require 267 of 369 cross-dialect test namespaces, up from 168 in
+  0.5.0. These cover 7,897 assertions per execution mode on Linux x86-64.
+  The runner also checks 132 example programs against JVM Clojure 1.12.5.
+
+### Browser and build fixes
+
+- The browser REPL retries a page load that missed the service worker.
+  The documentation site can pick up newer released REPL images.
+- The AArch64 instruction selection test checks the shared stack emitter
+  after the architecture-specific emitter was removed.
+
 ## 0.5.0 (2026-12-31)
 
 Two more Lisps now build on the Common Lisp compiler and runtime:

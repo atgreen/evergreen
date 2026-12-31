@@ -12,6 +12,8 @@ on:
     # Paths do not limit tags.
     tags: ['v*']
     paths: &paths
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'abi/**'
       - 'compiler/**'
       - 'lisp/**'
