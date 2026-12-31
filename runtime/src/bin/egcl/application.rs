@@ -735,8 +735,19 @@ impl LiveWorker for AutomaticHelpers {
         })
     }
 
-    fn declined_entry(&mut self, _: &str, _: egcl_runtime::object::LoadError) {}
+    fn declined_entry(&mut self, name: &str, error: egcl_runtime::object::LoadError) {
+        #[cfg(not(target_family = "wasm"))]
+        if trace_live() {
+            eprintln!("T2-refused\t{name:?}\t{error:?}");
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = (name, error);
+    }
     fn admitted(&mut self, request: LiveRequest, name: &str) {
+        #[cfg(not(target_family = "wasm"))]
+        if trace_live() {
+            eprintln!("T2-admitted\t{}\t{name:?}", request.definition);
+        }
         if self.trace && let Some(site) = request.operation {
             eprintln!("osr-site={site} osr-entries=1 osr-body={name}");
         }
@@ -815,6 +826,13 @@ impl AutomaticHelpers {
                 self.attempted_loops.insert(request.definition);
             } else {
                 self.attempted.insert(key);
+            }
+            // EGCL_TRACE_LIVE=1 says why the compiler declined a body.
+            #[cfg(not(target_family = "wasm"))]
+            if let Err(reason) = &result
+                && trace_live()
+            {
+                eprintln!("T2-declined\t{}\t{reason}", request.definition);
             }
             return result.ok();
         }
@@ -952,6 +970,12 @@ pub(super) struct ResidentTiering {
     attempted: std::collections::BTreeSet<u32>,
     helper_input: Option<usize>,
     attempted_helpers: std::collections::BTreeSet<(u32, Origin)>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn trace_live() -> bool {
+    static TRACE: ::std::sync::OnceLock<bool> = ::std::sync::OnceLock::new();
+    *TRACE.get_or_init(|| ::std::env::var_os("EGCL_TRACE_LIVE").is_some())
 }
 
 fn eligible(name: &str) -> bool {

@@ -3823,8 +3823,13 @@ false.")
       (when (and (not (aref shared (third truth))) (not (aref shared (third test)))
                  (eql (gethash (first truth) uses) 1) (eql (gethash (first test) uses) 1))
         (unless pairs (setf pairs (make-hash-table)))
-        (setf (gethash (first truth) pairs) :skip-truth
-              (gethash (first test) pairs) :direct-test
+        ;; A frontend's truth literal is still loaded, so the body links
+        ;; it. The T2 body that replaces this one loads it too, and its
+        ;; literals are matched to the ones this body linked: a promotion
+        ;; whose literal T1 never linked is refused.
+        (when (eq (second truth) :symbol)
+          (setf (gethash (first truth) pairs) :skip-truth))
+        (setf (gethash (first test) pairs) :direct-test
               (gethash (first branch) pairs) :resume-test)))
     pairs))
 

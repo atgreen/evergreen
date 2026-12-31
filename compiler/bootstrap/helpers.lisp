@@ -300,7 +300,11 @@
                       (localp
                        (vector (aref pools 0) (aref pools 1) (aref pools 2) (aref pools 3) nil bytes))
                       (t (vector (aref pools 0) (aref pools 1) (aref pools 2) (aref pools 3) bytes)))))))
-      (error () nil)))
+      (error (condition)
+        ;; EGCL_TRACE_LIVE=1 says why a body will never be promoted.
+        (when (egcl-ext:getenv "EGCL_TRACE_LIVE")
+          (format *error-output* "live helper refused: ~A~%" condition))
+        nil)))
   pools)
 
 #+egcl

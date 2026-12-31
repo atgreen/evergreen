@@ -302,9 +302,19 @@ impl LiveInput {
                 Destination::Symbol(i) => (1, i),
                 Destination::String(i) => (2, i),
                 Destination::Literal(i) => (3, i),
-                _ => return None,
+                _ => {
+                    super::live::trace_live(format_args!("T2 body has a reference that cannot be relocated"));
+                    return None;
+                }
             };
-            *patch = Destination::Slot(*self.slots.get(&key)?);
+            let Some(slot) = self.slots.get(&key) else {
+                super::live::trace_live(format_args!(
+                    "T2 body uses pool {} entry {}, which the T1 body never linked",
+                    key.0, key.1
+                ));
+                return None;
+            };
+            *patch = Destination::Slot(*slot);
         }
         Some(())
     }
@@ -1193,7 +1203,14 @@ impl Arena {
             }
             self.code.validate_compilation(&dep).ok()?;
         }
-        let mut obj = crate::object::verify(&bytes).ok()?;
+        use super::live::trace_live;
+        let mut obj = match crate::object::verify(&bytes) {
+            Ok(obj) => obj,
+            Err(error) => {
+                trace_live(format_args!("T2 body failed verification: {error:?}"));
+                return None;
+            }
+        };
         let m = &obj.metadata;
         if Some(obj.target) != super::host_target()
             || m.definition != meta.definition
@@ -1202,6 +1219,7 @@ impl Arena {
             || m.rest_start != meta.rest_start
             || !m.osr_entries.is_empty()
         {
+            trace_live(format_args!("T2 body does not match the T1 body it replaces"));
             return None;
         }
         let mut text = None;
@@ -1251,13 +1269,27 @@ impl Arena {
             obj.patches.retain(|(pos, _)| !guards.contains(pos));
             obj.text = text.as_deref()?;
         }
-        input.relocate(&mut obj.patches, meta.frame.tagged_end, !children.is_empty())?;
-        self.code.validate_compilation(&ticket).ok()?;
-        let candidate = self
+        if input.relocate(&mut obj.patches, meta.frame.tagged_end, !children.is_empty()).is_none() {
+            return None;
+        }
+        if let Err(error) = self.code.validate_compilation(&ticket) {
+            trace_live(format_args!("compilation is no longer valid: {error:?}"));
+            return None;
+        }
+        let candidate = match self
             .code
             .install_body(obj, Some(id), &children, super::LinkMode::Helper(None), 0)
-            .ok()?;
-        self.code.promote(ticket, candidate).ok()?;
+        {
+            Ok(candidate) => candidate,
+            Err(error) => {
+                trace_live(format_args!("install refused: {error:?}"));
+                return None;
+            }
+        };
+        if let Err(error) = self.code.promote(ticket, candidate) {
+            trace_live(format_args!("promotion refused: {error:?}"));
+            return None;
+        }
         self.published_entry(id, candidate);
         Some(())
     }

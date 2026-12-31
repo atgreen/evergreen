@@ -27,6 +27,19 @@ pub struct LiveCallee {
     pub total: usize,
 }
 
+/// EGCL_TRACE_LIVE=1 reports on standard error why a promoted body was
+/// not installed. Every such exit is otherwise silent, and the body just
+/// stays in T1.
+pub(crate) fn trace_live(reason: std::fmt::Arguments<'_>) {
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *TRACE.get_or_init(|| std::env::var_os("EGCL_TRACE_LIVE").is_some()) {
+        #[cfg(not(target_family = "wasm"))]
+        eprintln!("live: {reason}");
+        #[cfg(target_family = "wasm")]
+        let _ = reason;
+    }
+}
+
 pub trait LiveWorker {
     /// A lazy compiler is loading its image and cannot accept entry jobs yet.
     fn restoring(&self) -> bool {
