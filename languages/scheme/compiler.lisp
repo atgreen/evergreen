@@ -904,11 +904,17 @@
                             (unless negate (emit :jump otherwise))
                             (emit :label done)))))))
             ((and standard (member op '("eqv?" "char=?") :test #'equal) (= 2 (length args)))
-             ;; Identical operands are equal. Any other pair asks the
-             ;; library, which also reports a wrong type.
+             ;; Identical operands are equal: for CHAR=? only if they are
+             ;; characters. Any other pair asks the library, which also
+             ;; reports a wrong type.
              (binary (lambda (x y otherwise)
-                       (let ((same (gensym)) (done (gensym)))
+                       (let ((same (gensym)) (done (gensym)) (ask (gensym)))
+                         ;; CHAR=? must still reject two identical operands
+                         ;; that are not characters.
+                         (when (equal op "char=?")
+                           (emit :branch-nil (result :tag-test x (literal t) :character) ask))
                          (emit :branch-eq x y same)
+                         (emit :label ask)
                          (let ((value (result :invoke (literal standard) x y)))
                            (if negate
                                (jump-unless-false value otherwise)

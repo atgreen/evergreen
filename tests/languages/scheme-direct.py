@@ -152,6 +152,10 @@ source = """(import (scheme base) (scheme write))
       (let ((p '(1))) (if (and (pair? p) (= (car p) 1) (null? (cdr p))) 'one 'other))
       (if (and (call/cc (lambda (k) (k #f))) (car '())) 'bad 'escaped)
       (let loop ((i 0) (n 0)) (if (and (< i 10) (or (even? i) (= i 7) #t)) (loop (+ i 1) (+ n i)) n)))
+(show "same operands " (probe (lambda () (if (char=? 1 1) 'yes 'no))) (probe (lambda () (if (char=? 'a 'a) 'yes 'no)))
+      (if (char=? #\\a #\\a) 'yes 'no) (if (eqv? 1 1) 'yes 'no) (if (eqv? "a" "a") 'yes 'no)
+      (let ((s "a")) (if (eqv? s s) 'yes 'no)) (if (not (char=? #\\a #\\b)) 'differ 'same)
+      (probe (lambda () (if (not (char=? "x" "x")) 'differ 'same))))
 (define (plus a b) (+ a b))
 (show "redefine " (plus 1 2) (begin (set! plus (lambda (a b) (* a b))) (plus 3 4)))
 """
@@ -311,7 +315,7 @@ def run(binary, tier, text, file=False):
 
 
 want = run(reference, "t2", source)
-assert want.returncode == 0 and not want.stderr and want.stdout.count("\n") == 48, want
+assert want.returncode == 0 and not want.stderr and want.stdout.count("\n") == 49, want
 kept = run(reference, "t2", continuations)
 assert kept.returncode == 0 and not kept.stderr, kept
 assert kept.stdout.startswith("4(1 2 3 4 5 6)") and kept.stdout.endswith("(0 0 0 0 0 0 0 0 0)"), kept
@@ -348,5 +352,5 @@ for tier in ("t1", "t2", "auto"):
                     if a != b:
                         print("  want", a, "\n  got ", b)
     if not failed:
-        print(tier, "48 semantic lines match and 18,000,000 tail calls ran in constant stack, nested and resumed continuations were all captured, and known, assigned and redefined procedures agree, from standard input and from a file")
+        print(tier, "49 semantic lines match and 18,000,000 tail calls ran in constant stack, nested and resumed continuations were all captured, and known, assigned and redefined procedures agree, from standard input and from a file")
 sys.exit(failed)
