@@ -544,9 +544,12 @@
     (emit :jump join)
     (emit :label slow)
     ;; Two finite doubles compare inline. Anything else asks the library.
-    (let ((value (guarded-double-operation x y t
-                   (lambda () (loop-predicate op (result :real-compare x y) (literal 0)))
-                   (lambda () (result :invoke (literal fn) x y)))))
+    (let ((value (if (or (fixnum-home-p x) (fixnum-home-p y))
+                     ;; A fixnum literal is never a double.
+                     (result :invoke (literal fn) x y)
+                     (guarded-double-operation x y t
+                       (lambda () (loop-predicate op (result :real-compare x y) (literal 0)))
+                       (lambda () (result :invoke (literal fn) x y))))))
       (if negate
           (jump-unless-false value otherwise)
           (emit :branch-eq value (literal +false+) otherwise)))
@@ -636,9 +639,11 @@
           (emit :jump join)
           (emit :label slow)
           ;; Doubles stay inline too. Other numbers ask the library.
-          (emit :copy dst (guarded-double-operation x y nil
-                            (lambda () (result kind x y))
-                            (lambda () (result :invoke (literal fn) x y))))
+          (if (or (fixnum-home-p x) (fixnum-home-p y))
+              (emit :invoke dst (literal fn) x y)
+              (emit :copy dst (guarded-double-operation x y nil
+                                (lambda () (result kind x y))
+                                (lambda () (result :invoke (literal fn) x y)))))
           (emit :label join)
           dst)
         (loop-numeric-result node items x y))))
@@ -994,6 +999,9 @@
   (let* ((*core-name* 'scheme)
          (*assigned* (if *direct* (assigned-locals (list node)) :unknown))
          (*unboxed* nil) (*fixnum-homes* nil)
+         ;; Let a hot in-frame loop enter T2 in the middle of a call.
+         (egcl.xc::*helper-osr* (if *direct* (eq *tier* :auto) egcl.xc::*helper-osr*))
+         (*pack-homes* *direct*)
          (entry (compile-body 0 (lambda () (expression node nil)))))
     ;; The same path handles library initializers and program forms.
     ;; Save their compiled closures in dependency order without running

@@ -72,6 +72,13 @@ source = """(import (scheme base) (scheme write))
       (divs 100000000000000000000 7) (divs 7 100000000000000000000) (divs 17.0 5)
       (divs -4611686018427387904 1) (divs -4611686018427387904 -1)
       (guard (e (#t 'zero)) (divs 1 0)))
+(define (id g x) x)
+(define (pass f n) (+ 1 (f f n)))
+(define (pass-tail f n) (f f n))
+(show "callee-argument " (pass id 6) (pass-tail id 7))
+(define (ping a b n) (if (= n 0) (list a b) (pong b a (- n 1))))
+(define (pong a b n) (if (= n 0) (list a b) (ping b a (- n 1))))
+(show "swap-tail " (ping 1 2 5) (ping 1 2 6) (ping 'x "y" 100001))
 (define (plus a b) (+ a b))
 (show "redefine " (plus 1 2) (begin (set! plus (lambda (a b) (* a b))) (plus 3 4)))
 """
@@ -94,7 +101,7 @@ def run(binary, tier, text):
 
 
 want = run(reference, "t2", source)
-assert want.returncode == 0 and not want.stderr and want.stdout.count("\n") == 33, want
+assert want.returncode == 0 and not want.stderr and want.stdout.count("\n") == 35, want
 failed = False
 for tier in ("t1", "t2", "auto"):
     got = run(direct, tier, source)
@@ -109,5 +116,5 @@ for tier in ("t1", "t2", "auto"):
         failed = True
         print(tier, "tail calls failed:", got.returncode, got.stdout[-80:], got.stderr[-300:])
     if not failed:
-        print(tier, "33 semantic lines match and 12,000,000 tail calls ran in constant stack")
+        print(tier, "35 semantic lines match and 12,000,000 tail calls ran in constant stack")
 sys.exit(failed)

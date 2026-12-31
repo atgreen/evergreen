@@ -208,7 +208,10 @@
          (*core-name* 'scheme)
          (node (expand-program-form form))
          (*assigned* (if *direct* (assigned-locals (list node)) :unknown))
-         (*unboxed* nil) (*fixnum-homes* nil))
+         (*unboxed* nil) (*fixnum-homes* nil)
+         ;; Let a hot in-frame loop enter T2 in the middle of a call.
+         (egcl.xc::*helper-osr* (if *direct* (eq *tier* :auto) egcl.xc::*helper-osr*))
+         (*pack-homes* *direct*))
     (tail-call (compile-body 0 (lambda () (expression node nil))))))
 
 (defun scheme-eval (datum env)

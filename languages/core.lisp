@@ -5,10 +5,15 @@
   (:export #:install #:*tier* #:parse-tier
            #:*body* #:*core-name* #:builder-locals #:home #:emit #:result #:literal
            #:lexical-home #:lexical-names #:compile-body #:close-body #:closure #:binary-add
-           #:guarded-fixnum-operation #:guarded-double-operation))
+           #:guarded-fixnum-operation #:guarded-double-operation #:*pack-homes*))
 (in-package :evergreen.core)
 
 (defvar *tier* :auto)
+
+;; A frontend that makes many short-lived temporaries can ask for every
+;; frame to be packed. Entry clears each tagged slot, so a smaller frame
+;; is cheaper to enter.
+(defvar *pack-homes* nil)
 
 (defun parse-tier (argument)
   (cond ((string-equal argument "T1") :t1)
@@ -37,6 +42,14 @@
          (input (if auto
                     (egcl.xc::live-helper-pools pools (egcl.xc::packed-core-fields core))
                     pools)))
+    ;; EGCL_DUMP_CORE=1 prints each body's Core and object for inspection.
+    (when (egcl-ext:getenv "EGCL_DUMP_CORE")
+      (format t "CORE arity ~D homes ~D~%" (egcl.xc::core-function-arity core)
+              (egcl.xc::core-function-homes core))
+      (dolist (op (egcl.xc::core-function-operations core)) (format t "  ~S~%" op))
+      (format t "OBJECT ")
+      (loop for byte across bytes do (format t "~D " byte))
+      (terpri))
     ;; The Wasm emitter produces an octet buffer. Pass its bounds directly,
     ;; as the resident compiler does, without boxing every byte.
     (if (eq egcl.abi::*machine-target* :wasm64)
@@ -80,7 +93,7 @@
     ;; A sparse x64 root mask can describe the first 64 slots. Try
     ;; EGCL's local packing pass for larger frames after capture lifting.
     ;; Pack before installation so T1 and T2 agree on slots during OSR.
-    (when (> (builder-homes *body*) 64)
+    (when (or *pack-homes* (> (builder-homes *body*) 64))
       (egcl.xc::pack-local-homes core))
     (evergreen.core:install core pool)))
 
