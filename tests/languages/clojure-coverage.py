@@ -1,18 +1,21 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Inventory pinned Clojure and run portable behavioral probes on native hosts."""
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
+import csv
 from hashlib import sha256
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from zipfile import ZipFile
 
 from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
+PROBE_DIGEST = "5b856465cdff5e8ca20d6e68234ab3c04faf7608f54d914728a11ea9a08a001d"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -45,6 +48,110 @@ PROBES = [
     ("clojure.set/union", "2", "(= #{1 2 3} (clojure.set/union #{1 2} #{2 3}))"),
     ("clojure.walk/keywordize-keys", "1", '(clojure.walk/keywordize-keys {"a" 42})'),
     ("clojure.edn/read-string", "1", '(clojure.edn/read-string "[1 :ok]")'),
+    ("clojure.core/dotimes", "1+", "(dotimes [i 0])"),
+    ("clojure.core/dotimes", "1+", "(let [a (atom [])] (dotimes [i 3] (swap! a conj i)) @a)"),
+    ("clojure.core/case", "1+", "(try (case :x) (catch Throwable e :missing))"),
+    ("clojure.core/case", "1+", "(case :b (:a :b) :found :other)"),
+    ("clojure.core/every?", "2", "(every? even? [2 4 6])"),
+    ("clojure.core/not-every?", "2", "(not-every? even? [2 3])"),
+    ("clojure.core/complement", "1", "(mapv (complement :done) [{} {:done 0}])"),
+    ("clojure.core/partial", "1", "(partial :key)"),
+    ("clojure.core/partial", "2", "((partial + 40) 2)"),
+    ("clojure.core/partial", "3", "((partial vector 1 2) 3)"),
+    ("clojure.core/partial", "4", "((partial vector 1 2 3))"),
+    ("clojure.core/partial", "4+", "((partial vector 1 2 3 4) 5 6)"),
+    ("clojure.core/juxt", "1", "((juxt inc) 41)"),
+    ("clojure.core/juxt", "2", "((juxt :x :y) {:x 42})"),
+    ("clojure.core/juxt", "3", "((juxt str min max) 4 2 1 3)"),
+    ("clojure.core/juxt", "3+", "((juxt + * min max) 1 2 3 4)"),
+    ("clojure.core/juxt", "1", "(try ((juxt nil)) (catch Throwable e :invalid))"),
+    ("clojure.core/min", "1", "(min :only)"),
+    ("clojure.core/min", "2", "(min 4 4.0)"),
+    ("clojure.core/min", "2+", "(min 2 1 3)"),
+    ("clojure.core/max", "1", "(max 42)"),
+    ("clojure.core/max", "2", "(max 3 4)"),
+    ("clojure.core/max", "2+", "(max 1 4 2 3)"),
+    ("clojure.core/min-key", "2", "(min-key nil 42)"),
+    ("clojure.core/min-key", "3", '(min-key count "a" "b")'),
+    ("clojure.core/min-key", "3+", '(min-key count "aa" "b" "c")'),
+    ("clojure.core/max-key", "2", "(max-key nil 42)"),
+    ("clojure.core/max-key", "3", '(max-key count "a" "bb")'),
+    ("clojure.core/max-key", "3+", '(max-key count "aa" "bb" "c")'),
+    ("clojure.core/promise", "0", "(let [p (promise)] [(ifn? p) (fn? p)])"),
+    ("clojure.core/deliver", "2", "(let [p (promise)] (deliver p nil) (deliver p 2) @p)"),
+    ("clojure.core/assert", "1", "(assert 0)"),
+    ("clojure.core/assert", "2", '(try (assert false "oops") (catch Throwable e :failed))'),
+    ("clojure.core/*assert*", "-", "(binding [*assert* false] *assert*)"),
+    ("clojure.core/var-set", "2", "(binding [*assert* true] (var-set #'*assert* false) *assert*)"),
+    ("special/set!", "-", "(binding [*assert* true] (set! *assert* false) *assert*)"),
+    ("clojure.core/parse-boolean", "1", '(mapv parse-boolean ["true" "false" "False"])'),
+    ("clojure.core/parse-long", "1", '(mapv parse-long ["-42" "007" "9223372036854775808"])'),
+    ("clojure.core/parse-double", "1", '(mapv parse-double ["1e3" "0x1.8p1" "0.2.3"])'),
+    ("clojure.core/abs", "1", "(abs -9223372036854775808)"),
+    ("clojure.core/quot", "2", "(quot -10 3)"),
+    ("clojure.core/rem", "2", "(rem -10 3)"),
+    ("clojure.core/mod", "2", "(mod -10 3)"),
+    ("clojure.core/fnil", "2", "(update-in {} [:counts :pear] (fnil inc 0))"),
+    ("clojure.core/fnil", "3", "((fnil vector 1 2) false nil nil)"),
+    ("clojure.core/fnil", "4", "((fnil vector 1 2 3) nil false nil nil)"),
+    ("clojure.core/some-fn", "1", "((some-fn :x) {:x false})"),
+    ("clojure.core/some-fn", "2", "((some-fn :x :y) {:y 1} {:x 2})"),
+    ("clojure.core/some-fn", "3", "((some-fn #{0} #{1} #{2}) 4 5 6 2)"),
+    ("clojure.core/some-fn", "3+", "((some-fn :a :b :c :d) {} {} {} {:d 1} {:a 2})"),
+    ("clojure.core/every-pred", "1", "((every-pred nil))"),
+    ("clojure.core/every-pred", "2", "((every-pred number? pos?) 2 3 5)"),
+    ("clojure.core/every-pred", "3", "((every-pred number? pos? even?) 2 4 6 7)"),
+    ("clojure.core/every-pred", "3+", "((every-pred :a :b :c :d) {:a 0 :b 1 :c 2 :d false})"),
+    ("clojure.core/constantly", "1", "(apply (constantly :ok) (range 1000))"),
+    ("clojure.core/cycle", "1", "(take 5 (cycle [nil false]))"),
+    ("clojure.core/reduce-kv", "3", "(reduce-kv (fn [a k v] (conj a [k v])) [] [false nil :x])"),
+    ("clojure.core/comment", "0+", "(comment (inc missing-name))"),
+    ("clojure.core/list*", "1", "(list* [[1] [2]])"),
+    ("clojure.core/list*", "2", "(list* nil [1 2])"),
+    ("clojure.core/list*", "3", "(list* :a :b nil)"),
+    ("clojure.core/list*", "4", "(list* 1 2 3 [4 5])"),
+    ("clojure.core/list*", "4+", "(list* 1 2 3 4 5 [6 7])"),
+    ("clojure.core/tree-seq", "3", "(tree-seq vector? seq [1 [2 3]])"),
+    ("clojure.core/flatten", "1", "(flatten [nil [] [1 false] {:k 1}])"),
+    ("clojure.core/rand", "0", "(let [n (rand)] (and (double? n) (<= 0 n) (< n 1)))"),
+    ("clojure.core/rand", "1", "(rand 0)"),
+    ("clojure.core/rand-int", "1", "(rand-int 1)"),
+    ("clojure.core/rand-nth", "1", "(rand-nth [false])"),
+    ("clojure.core/random-sample", "1", "(into [] (random-sample 0) [1 2])"),
+    ("clojure.core/random-sample", "2", "(random-sample 1 [nil 0 false])"),
+    ("clojure.core/atom", "1", "@(atom false)"),
+    ("clojure.core/atom", "1+", "(meta (atom 2 :meta {:id 1} :validator even?))"),
+    ("clojure.core/swap!", "2", "(swap! (atom 41) inc)"),
+    ("clojure.core/swap!", "3", "(swap! (atom 40) + 2)"),
+    ("clojure.core/swap!", "4", "(swap! (atom 37) + 2 3)"),
+    ("clojure.core/swap!", "4+", "(swap! (atom 1) + 2 3 4 5)"),
+    ("clojure.core/swap-vals!", "2", "(swap-vals! (atom 41) inc)"),
+    ("clojure.core/swap-vals!", "3", "(swap-vals! (atom 40) + 2)"),
+    ("clojure.core/swap-vals!", "4", "(swap-vals! (atom 37) + 2 3)"),
+    ("clojure.core/swap-vals!", "4+", "(swap-vals! (atom 1) + 2 3 4 5)"),
+    ("clojure.core/reset!", "2", "(reset! (atom 0) nil)"),
+    ("clojure.core/reset-vals!", "2", "(reset-vals! (atom nil) false)"),
+    ("clojure.core/compare-and-set!", "3", "(let [a (atom nil)] [(compare-and-set! a nil false) (compare-and-set! a nil 2) @a])"),
+    ("clojure.core/set-validator!", "2", "(let [a (atom 2)] (set-validator! a even?) (= even? (get-validator a)))"),
+    ("clojure.core/get-validator", "1", "(get-validator (atom 42))"),
+    ("clojure.core/add-watch", "3", "(let [a (atom 1) b (atom nil)] (add-watch a :k (fn [k _ x y] (reset! b [k x y]))) (swap! a inc) @b)"),
+    ("clojure.core/remove-watch", "2", "(let [a (atom 1)] (= a (remove-watch a :missing)))"),
+    ("clojure.core/ref", "1", "@(ref 42)"),
+    ("clojure.core/ref", "1+", "(meta (ref 2 :meta {:id 1} :validator even?))"),
+    ("clojure.core/ref-set", "2", "(let [r (ref 1)] (dosync (ref-set r 42)) @r)"),
+    ("clojure.core/alter", "2+", "(let [r (ref 40)] (dosync (alter r + 2)))"),
+    ("clojure.core/ensure", "1", "(let [r (ref :v)] (dosync (ensure r)))"),
+    ("clojure.core/dosync", "0+", "(dosync (dosync :nested))"),
+    ("clojure.core/agent", "1+", "@(agent 42 :validator even?)"),
+    ("clojure.core/apply", "2", "(apply vector [1 2])"),
+    ("clojure.core/apply", "3", "(apply vector 1 [2 3])"),
+    ("clojure.core/apply", "4", "(apply vector 1 2 [3])"),
+    ("clojure.core/apply", "5", "(apply vector 1 2 3 [4])"),
+    ("clojure.core/apply", "5+", "(apply vector 1 2 3 4 5 [6 7])"),
+    ("clojure.core/reduced", "1", "@(reduced false)"),
+    ("clojure.core/reduced?", "1", "(reduced? (reduced nil))"),
+    ("clojure.core/ensure-reduced", "1", "(let [r (reduced 1)] (identical? r (ensure-reduced r)))"),
+    ("clojure.core/unreduced", "1", "(unreduced (reduced :done))"),
 ]
 
 
@@ -75,18 +182,102 @@ def check(cmd, path, expected=None):
     except subprocess.TimeoutExpired:
         return "timeout", ""
     if p.returncode or p.stderr:
-        return "error", (p.stderr or f"exit {p.returncode}")[:300]
+        return "error", (p.stderr or p.stdout or f"exit {p.returncode}")[:300]
     if not p.stdout.strip() or (expected is not None and p.stdout != expected):
         return "wrong", p.stdout
     return "pass", p.stdout
 
 
+def write_evidence(output, entries, cases, hosts):
+    # This is an index of observed examples. Even a passing row can have
+    # untested inputs, especially for variadic functions.
+    signatures = {(name, arity): kind for name, (kind, arities) in entries.items()
+                  if kind != "namespace" for arity in arities}
+    grouped = defaultdict(list)
+    for case in cases:
+        key = case["name"], case["arity"]
+        if key not in signatures:
+            signatures[key] = key[0].split("/")[0]
+        grouped[key].append(case["results"])
+    with output.open("w", newline="") as stream:
+        writer = csv.writer(stream, delimiter="\t", lineterminator="\n")
+        writer.writerow(["name", "kind", "arity", "cases", *hosts])
+        for (name, arity), kind in sorted(signatures.items()):
+            rows = grouped.get((name, arity), [])
+            outcomes = []
+            for host in hosts:
+                statuses = {r[host][0] for r in rows}
+                outcomes.append(",".join(sorted(statuses)) or "untested")
+            writer.writerow([name, kind, arity, len(rows), *outcomes])
+    names = {name for name, arity in grouped if name in entries}
+    arities = sum(name in entries and arity != "-" for name, arity in grouped)
+    print(len(names), "public names exercised,", arities, "declared arities exercised")
+
+
+def load_sources(jar_path, entries, output):
+    """Measure direct loads separately from tests of the installed native APIs."""
+    loaded = set()
+    failures = []
+    with (tempfile.TemporaryDirectory(dir=output.parent.resolve()) as tmp,
+          ZipFile(jar_path) as jar, output.open("w") as out):
+        root = Path(tmp)
+        exe = Path(shutil.copy2(binary, root))
+        print("egclj", sha256(exe.read_bytes()).hexdigest())
+        for path in jar.namelist():
+            if path.startswith("clojure/") and path.endswith((".clj", ".cljc")):
+                jar.extract(path, root)
+        writer = csv.writer(out, delimiter="\t", lineterminator="\n")
+        writer.writerow(["namespace", "tier", "status", "diagnostic"])
+        for name, (kind, _) in entries.items():
+            if kind != "namespace":
+                continue
+            path = name.replace(".", "/").replace("-", "_") + ".clj"
+            # Run as a script at the source root so require can find siblings.
+            # Requiring the target by name could select a built-in instead.
+            script = root / (name + ".clj")
+            script.write_bytes(jar.read(path))
+            outcomes = set()
+            for tier in ("auto", "t1", "t2"):
+                p = subprocess.run([exe, "--tier", tier, script.name], cwd=root, timeout=30,
+                                   text=True, capture_output=True)
+                detail = p.stderr.strip().replace(str(root) + "/", "")
+                if p.returncode == 0 and not p.stderr:
+                    status = "loaded"
+                elif p.returncode == 1 and p.stderr:
+                    status = "blocked"
+                else:
+                    status = f"unexpected exit {p.returncode}"
+                    failures.append((name, tier, status))
+                writer.writerow([name, tier, status, detail])
+                outcomes.add((status, detail))
+            if len(outcomes) != 1:
+                failures.append((name, "tiers disagree"))
+                continue
+            status, detail = outcomes.pop()
+            if status == "loaded":
+                loaded.add(name)
+            print(name, status, detail, flush=True)
+    print(len(loaded), "sources loaded on all three tiers")
+    missing = {"clojure.template", "clojure.set"} - loaded
+    if failures or missing:
+        raise SystemExit(f"Source load regressions: {failures}, missing {sorted(missing)}")
+
+
 def compare(args, cp, entries):
     import json
-    cljn = Path(shutil.which(args.cljn) or args.cljn).resolve(strict=True)
-    version = subprocess.check_output([cljn, "print-binary-version"], text=True).strip()
+    manifest = "".join("\t".join(case) + "\n" for case in PROBES)
+    digest = sha256(manifest.encode()).hexdigest()
+    if digest != PROBE_DIGEST:
+        raise SystemExit(f"Probe inputs changed ({digest}), review before updating the pin")
     tiers = ("auto", "t1", "t2")
+    hosts = list(tiers)
+    version = None
+    if not args.evergreen_only:
+        cljn = Path(shutil.which(args.cljn) or args.cljn).resolve(strict=True)
+        version = subprocess.check_output([cljn, "print-binary-version"], text=True).strip()
+        hosts.append("cljn")
     totals = Counter()
+    cases = []
     seen = set()
     for name, arity, expr in PROBES:
         if not name.startswith(("reader/", "special/")) and arity not in entries[name][1]:
@@ -107,27 +298,40 @@ def compare(args, cp, entries):
             if status != "pass":
                 raise SystemExit(f"Reference error on {expr}: {expected}")
             results = {tier: check([exe, "--tier", tier], script, expected) for tier in tiers}
-            results["cljn"] = check([cljn, "run"], script, expected)
             evergreen = all(results[t][0] == "pass" for t in tiers)
-            native = results["cljn"][0] == "pass"
-            group = {(True, True): "both", (False, True): "ClojureNative only",
-                     (True, False): "Evergreen only", (False, False): "neither"}[evergreen, native]
+            if args.evergreen_only:
+                group = "pass" if evergreen else "fail"
+            else:
+                results["cljn"] = check([cljn, "run"], script, expected)
+                native = results["cljn"][0] == "pass"
+                group = {(True, True): "both", (False, True): "ClojureNative only",
+                         (True, False): "Evergreen only", (False, False): "neither"}[evergreen, native]
             totals[group] += 1
             print(name, arity, group, flush=True)
-            print(json.dumps(dict(name=name, arity=arity, source=script.read_text(),
-                                  expected=expected, results=results, group=group),
-                             ensure_ascii=False), file=out, flush=True)
+            case = dict(name=name, arity=arity, source=script.read_text(),
+                        expected=expected, results=results, group=group)
+            cases.append(case)
+            print(json.dumps(case, ensure_ascii=False), file=out, flush=True)
+    write_evidence(args.out / "evidence.tsv", entries, cases, hosts)
     print(len(seen), "cases", dict(totals))
+    if totals["fail"]:
+        raise SystemExit(f"Evergreen probe mismatch, see {args.out / 'cases.jsonl'}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cljn", default=shutil.which("cljn") or "jank")
-    parser.add_argument("--inventory-only", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--cljn", default=shutil.which("cljn") or "jank")
+    mode.add_argument("--inventory-only", action="store_true")
+    mode.add_argument("--load-sources", action="store_true",
+                      help="report direct loads of unmodified library sources on all native tiers")
+    mode.add_argument("--evergreen-only", action="store_true", help="require all native probes to pass")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     cp = os.pathsep.join(reference_jar(*jar) for jar in jars)
     entries = inventory(cp, args.out / "inventory.tsv")
-    if not args.inventory_only:
+    if args.load_sources:
+        load_sources(cp.split(os.pathsep)[0], entries, args.out / "sources.tsv")
+    elif not args.inventory_only:
         compare(args, cp, entries)

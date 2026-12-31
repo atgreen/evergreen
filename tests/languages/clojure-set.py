@@ -1,8 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Sets and joins, including keys whose values are nil or false."""
-from clojure_reference import compare
+import argparse
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
-compare("""
+from clojure_reference import binary, compare
+
+program = """
 (ns orchard (:require [clojure.set :as s]))
 (def a ^:kept #{nil false "Aa" "BB" 1})
 (def b #{nil "BB" 2})
@@ -35,7 +42,8 @@ compare("""
 (println [(= (select-keys {:a nil :b false} [:a :c]) {:a nil})
           (= (set (keys {:a 1 :b 2})) #{:a :b}) (= (set (vals {:a 1 :b 2})) #{1 2})
           (keys {}) (vals nil)])
-""", """[true false true true true true nil]
+"""
+expected = """[true false true true true true nil]
 [#{} true true true]
 [true true true]
 [true true true]
@@ -44,4 +52,45 @@ compare("""
 [true 2]
 [true true true 6 #{}]
 [true true true nil nil]
-""", "clojure.set operations, nil and false keys, joins and cartesian products")
+"""
+
+
+def upstream():
+    from accept import jars, reference_jar
+
+    classpath = [reference_jar(*jar) for jar in jars]
+    os.environ["CLOJURE_REFERENCE"] = os.pathsep.join(classpath)
+    template = """(require '[clojure.template :as t])
+(prn (t/apply-template '[x] '(+ x 1) [41]))
+(t/do-template [n] (prn (inc n)) 1 41)
+"""
+    output = "(+ 41 1)\n2\n42\n"
+    jvm = subprocess.run(["java", "-cp", os.environ["CLOJURE_REFERENCE"], "clojure.main", "-"],
+                         input=template, capture_output=True, text=True, timeout=60, check=True)
+    assert (jvm.stdout, jvm.stderr) == (output, ""), jvm
+    with TemporaryDirectory() as directory, ZipFile(classpath[0]) as jar:
+        root = Path(directory)
+        jar.extract("clojure/template.clj", root)
+        source = jar.read("clojure/set.clj")
+        (root / "set.clj").write_bytes(source)
+        # require would otherwise resolve Evergreen's preinstalled clojure.set.
+        assert source.count(b"clojure.set") == 1
+        (root / "pinned_set.clj").write_bytes(source.replace(b"clojure.set", b"pinned-set"))
+        (root / "check.clj").write_text(program.replace("clojure.set", "pinned-set"))
+        (root / "template.clj").write_text(template)
+        for tier in ("auto", "t1", "t2"):
+            for file, want in (("set.clj", ""), ("check.clj", expected), ("template.clj", output)):
+                p = subprocess.run([binary, "--tier", tier, root / file], text=True,
+                                   capture_output=True, timeout=60)
+                assert (p.returncode, p.stdout, p.stderr) == (0, want, ""), p
+            print(f"{tier}: upstream clojure.set and clojure.template passed")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--upstream", action="store_true", help="also run the pinned jar sources")
+    if parser.parse_args().upstream:
+        if not __debug__:
+            raise SystemExit("Upstream comparisons require Python assertions")
+        upstream()
+    compare(program, expected, "clojure.set operations, nil and false keys, joins and cartesian products")

@@ -5,6 +5,75 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(defmacro ^:featured plus
+  "Add several forms."
+  {:leading 1}
+  ([x] x)
+  ([x y & more] (list* '+ x y more))
+  {:trailing 2})
+(defmacro described "One form." {:example :kept} [x] x)
+(prn (mapv (meta #'plus) [:name :macro :doc :featured :leading :trailing :arglists]))
+(prn (mapv (meta #'described) [:macro :doc :example :arglists]))
+(prn [(plus 1) (plus 10 20 12) (described :ok)])
+""", """[plus true "Add several forms." true 1 2 ([x] [x y & more])]
+[true "One form." :kept ([x])]
+[1 42 :ok]
+""", "macro documentation, attribute maps and explicit argument lists")
+
+compare("""
+(prn [(comment) (comment missing (throw (ex-info "unused" {})))
+      (macroexpand-1 '(comment (println :unused)))
+      (let [comment inc] (comment 41))])
+""", "[nil nil nil 42]\n", "comment ignores its body and can be shadowed")
+
+compare("""
+(let [calls (atom []) sym :shadow]
+  (prn [(case (do (swap! calls conj :once) :b)
+          (:a :b) (do (swap! calls conj :chosen) :hit)
+          :x (throw (ex-info "unused" {}))
+          (swap! calls conj :miss))
+        @calls (case 'sym sym :literal :other)
+        (case false nil :absent false :falsey) (case 0 nil)]))
+(defn collide [x] (case x "Aa" :a "BB" :b :other))
+(prn (mapv collide ["BB" "Aa" "cc"]))
+(defn unread [] (lazy-seq (throw (ex-info "forced" {}))))
+(prn [(case (unread) (0 1N) :hit :miss)
+      (case (unread) :default)
+      (case 1N 1 :hit :miss)
+      (case 1 () :ignored 1 :hit :miss)
+      (try (eval '(case 1 () :ignored :miss)) (catch Throwable e :empty))
+      (try (case (unread) :x :hit :miss) (catch Throwable e :forced))])
+(prn [(case '(1 2) [1 2] :sequential :no)
+      (case 5 5N :integer :no) (case 5.0 5 :integer :other)
+      (case ##NaN ##NaN :bad :nan)
+      (loop [n 10000] (case n 0 :done (recur (dec n))))
+      (let [case (fn [x y] (+ x y))] (case 2 3))])
+(prn [(try (eval '(case 1 (1 2) :a 2 :b)) (catch Throwable e :duplicate))
+      (try (eval '(case 1 1 :a 1N :b)) (catch Throwable e :duplicate))
+      (try (case :unknown 1 :one) (catch IllegalArgumentException e (ex-message e)))])
+""", """[:hit [:once :chosen] :literal :falsey nil]
+[:b :a :other]
+[:miss :default :hit :hit :empty :forced]
+[:sequential :integer :other :nan :done 5]
+[:duplicate :duplicate "No matching clause: :unknown"]
+""", "case dispatch, grouped literals, collisions, errors, shadowing and tail recursion")
+
+compare("""
+(let [calls (atom []) fs (atom []) i 3.8
+      inc (fn [_] 99) long (fn [_] 0)]
+  (prn [(dotimes [i (do (swap! calls conj :count) i)]
+          (swap! calls conj i)
+          (swap! fs conj (fn [] i)))
+        @calls (mapv (fn [f] (f)) @fs) i]))
+(prn [(dotimes [_ -1] (throw (ex-info "never" {}))) (dotimes [i 5])
+      (let [dotimes (fn [a b] [a b])] (dotimes 1 2))
+      (try (eval '(dotimes [i 2 3] i)) (catch Throwable e :bad))
+      (try (eval '(dotimes [i] i)) (catch Throwable e :bad))])
+""", """[nil [:count 0 1 2] [0 1 2] 3.8]
+[nil nil [1 2] :bad :bad]
+""", "dotimes count evaluation, closures, shadowing and malformed bindings")
+
+compare("""
 (println `[if let fn def do quote + foo bar/baz :ok])
 (let [x 42 more [2 3]] (println `(a ~x ~@more)))
 (println `{:value ~(+ 40 2)})

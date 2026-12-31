@@ -5,6 +5,14 @@ import subprocess
 
 from clojure_reference import binary, compare
 
+compare("""
+(prn [((fn [_ _ _] _) 1 2 3)
+      ((fn [x x] x) 1 false)
+      (apply (fn [x & x] x) [1 2 3])
+      (((fn [x x] (fn [] x)) 1 2))
+      ((fn [x x] (if (pos? x) (recur 42 (dec x)) x)) 9 2)])
+""", "[3 false (2 3) 2 0]\n", "repeated parameter names shadow earlier positions")
+
 program = """
 (defn choose ([x & xs] [:more x xs]) ([] :zero) ([x] [:one x]))
 (println [(choose) (choose 1) (choose 1 2 3)])

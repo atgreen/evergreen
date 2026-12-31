@@ -73,8 +73,51 @@
              (let ((value (bit-operand x)) (distance (bit-distance n)))
                (if (zerop distance) value (ash (ldb (byte 64 0) value) (- distance)))))))
 
+(defun numeric-extremum (test)
+  (lambda (best &rest more)
+    (dolist (x more best)
+      ;; Preserve the selected operand's type. NaN propagates in either position.
+      (unless (or (eq (float-special best) :nan)
+                  (and (not (eq (float-special x) :nan)) (numeric-compare test best x)))
+        (setf best x)))))
+
+(defun keyed-extremum (strict inclusive)
+  (lambda (key best &rest more)
+    (when more
+      ;; Clojure tests the first pair strictly, then asks whether each
+      ;; challenger is at least as good. NaN makes the direction observable.
+      (let* ((fn (call-target key)) (score (funcall fn best))
+             (second (pop more)) (other (funcall fn second)))
+        (unless (numeric-compare strict score other)
+          (setf best second score other))
+        (dolist (x more)
+          (let ((next (funcall fn x)))
+            (when (numeric-compare inclusive next score)
+              (setf best x score next))))))
+    best))
+
+(defvar *draw-lock* (egcl-thread:make-mutex :name "egclj random draws"))
+(defvar *draw-state* nil)
+
+(defun random-double (&optional (limit 1))
+  ;; Seed on first use so standalone processes do not replay the saved image.
+  (let ((scale (float (require-number limit) 1d0)))
+    (egcl-thread:with-mutex (*draw-lock*)
+      (unless *draw-state* (setf *draw-state* (make-random-state t)))
+      (* scale (random 1d0 *draw-state*)))))
+
+(defun random-int (limit)
+  (checked-integer (random-double limit) -2147483648 2147483647))
+
 (defun numeric-procedures (bind)
   (bit-procedures bind)
+  (funcall bind "rand" #'random-double)
+  (funcall bind "rand-int" #'random-int)
+  (funcall bind "rand-nth" (lambda (xs) (item-at xs (random-int (collection-size xs)))))
+  (funcall bind "min" (numeric-extremum #'<))
+  (funcall bind "max" (numeric-extremum #'>))
+  (funcall bind "min-key" (keyed-extremum #'< #'<=))
+  (funcall bind "max-key" (keyed-extremum #'> #'>=))
   (flet ((predicate (name test)
            (funcall bind name (lambda (x) (if (funcall test x) :true :false))))
          (sign-test (name test)

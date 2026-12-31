@@ -3,6 +3,64 @@
 from clojure_reference import binary, compare
 
 compare("""
+(def a (atom 0 :validator even?))
+(def seen (atom []))
+(defn log-change [k r old new] (swap! seen conj [k (= a r) old new @r]))
+(prn [(= a (add-watch a :k (fn [& args] (throw (ex-info "replaced" {})))))
+      (= a (add-watch a :k log-change))
+      (compare-and-set! a 4 2) (compare-and-set! a 0 2)
+      (try (reset! a 3) (catch Throwable e :rejected))
+      (reset-vals! a 2) (swap-vals! a + 2)
+      (= a (remove-watch a :k)) (reset! a 6) @seen])
+(add-watch a :once (fn [k ref old new] (remove-watch ref k) (reset! ref 10)))
+(prn [(reset! a 8) @a])
+(add-watch a nil (fn [_ _ _ v] (throw (ex-info "published" {:v v}))))
+(prn [(try (swap! a + 2) (catch Throwable e (ex-data e))) @a])
+""", """[true true false true :rejected [2 2] [2 4] true 6 [[:k true 0 2 2] [:k true 2 2 2] [:k true 2 4 4]]]
+[8 10]
+[{:v 12} 12]
+""", "watch replacement, failed writes, reentrant removal and throwing callbacks")
+
+compare("""
+(def events (atom []))
+(defn valid [v] (swap! events conj v) (when (even? v) :ok))
+(def a (atom 2 :unknown 9 :meta {} :meta {:source :test} :validator valid))
+(prn [(meta a) (= valid (get-validator a)) @events])
+(prn [(try (set-validator! a odd?) (catch IllegalStateException e (ex-message e)))
+      (= valid (get-validator a))
+      (try (reset! a 3) (catch IllegalStateException e :invalid))
+      (try (compare-and-set! a 99 5) (catch IllegalStateException e :invalid))
+      (compare-and-set! a 99 4) @a @events])
+(prn [(swap-vals! a + 2 4 6 8) (reset-vals! a 0)
+      (set-validator! a nil) (get-validator a) (swap! a inc) @events])
+(prn [(try (atom nil :meta []) (catch Throwable e :meta))
+      (try (atom 0 :validator) (catch Throwable e :arity))
+      (try (atom nil :validator identity) (catch IllegalStateException e :invalid))
+      (meta (atom 1 :meta false)) (get-validator (atom 1 :validator false))])
+(def b (atom 0 :validator #(or (zero? %) (throw (ex-info "boom" {:v %})))))
+(prn [(try (swap! b inc) (catch clojure.lang.ExceptionInfo e (ex-data e))) @b])
+""", """[{:source :test} true [2]]
+["Invalid reference state" true :invalid :invalid false 2 [2 3 5 4]]
+[[2 22] [22 0] nil nil 1 [2 3 5 4 22 0]]
+[:meta :arity :invalid nil nil]
+[{:v 1} 0]
+""", "atom options, validation before publication, validator replacement and old/new values")
+
+compare("""
+(let [p (promise) q (promise) f (future :ready)]
+  (prn [(ifn? p) (fn? p) (ifn? f) @f
+        (= p (p nil)) @p (p :late) (deliver p :later) @p
+        (= q (deliver q false)) (q 42) @q (deliver inc 7)]))
+(let [p (promise)]
+  (prn [(try (p) (catch Throwable e :arity))
+        (try (p 1 2) (catch Throwable e :arity))
+        (try (apply p [1]) (catch Throwable e :unsupported))
+        (realized? p)]))
+""", """[true false false :ready true nil nil nil nil true nil false 8]
+[:arity :arity :unsupported false]
+""", "direct promise calls share one delivery with deliver and reject invalid invocation")
+
+compare("""
 (def a (atom 0))
 (def ^:dynamic *request* :root)
 (def gate (promise))
@@ -19,6 +77,8 @@ compare("""
 (def resume (promise))
 (def count-calls (atom 0))
 (def total (atom 0))
+(def updates (atom []))
+(add-watch total :history (fn [_ _ old new] (swap! updates conj [old new])))
 (def slow (future
   (swap! total (fn [old]
                  (swap! count-calls inc)
@@ -29,7 +89,7 @@ compare("""
 (swap! total + 41)
 ;;gc
 (deliver resume true)
-(println [@slow @total @count-calls @slow])
+(println [@slow @total @count-calls @slow @updates])
 (println [(compare-and-set! total 2 0) (compare-and-set! total 42 8) @total])
 (println [(reset! total nil) @total (compare-and-set! total nil false) @total])
 (def p (promise))
@@ -44,7 +104,7 @@ compare("""
 [0 1 2 3]
 [4000 :root true true]
 {:n 42}
-[42 42 2 42]
+[42 42 2 42 [[0 41] [41 42]]]
 [false true 8]
 [nil nil true false]
 [true nil]
@@ -53,6 +113,27 @@ compare("""
 
 example = binary.parents[2] / "examples/clojure/histogram.clj"
 compare(example.read_text(), "[[cedar 2] [fir 4] [pine 2]]\n", "concurrent histogram example")
+
+compare("""
+(def a (ref 0 :meta {:m :one} :validator even?))
+(def b (ref :old))
+(def log (atom []))
+(add-watch a :w (fn [k r old new] (swap! log conj [old new @r @b])))
+(dosync (ref-set a 1) (alter a inc) (ref-set b :new))
+(prn [@a @b @log (meta a) (= even? (get-validator a))])
+(prn (try (dosync (ref-set a 3) (ref-set b :bad)) (catch IllegalStateException e :bad)))
+(dosync (ensure a))
+(dosync (ref-set a 2))
+(prn [@a @b @log])
+(remove-watch a :w)
+(add-watch a :second (fn [_ _ _ v] (dosync (ref-set b v))))
+(dosync (ref-set a 4))
+(prn [@a @b (try (ref 3 :validator even?) (catch IllegalStateException e :bad))])
+""", """[2 :new [[0 2 2 :new]] {:m :one} true]
+:bad
+[2 :new [[0 2 2 :new] [2 2 2 :new]]]
+[4 4 :bad]
+""", "ref validation at commit and watches outside the completed transaction")
 
 compare("""
 (def left (ref 2000))
@@ -76,18 +157,20 @@ compare("""
 (def seen (promise))
 (def resume (promise))
 (def tries (atom 0))
+(def changes (atom []))
+(add-watch left :history (fn [_ _ old new] (swap! changes conj [old new])))
 (def t1 (future (dosync (let [v @left] (swap! tries inc) (deliver seen true) @resume (ref-set left (inc v))))))
 @seen
 (dosync (ref-set left 41))
 (deliver resume true)
-(println [@t1 @left @tries])
+(println [@t1 @left @tries @changes])
 (println (dosync (ref-set left nil) [(ensure left) @left (dosync (ref-set left false)) @left]))
 """, """:consistent
 [:ok :ok :ok :ok]
 [0 2000]
 [0 2000]
 :outside
-[42 42 2]
+[42 42 2 [[0 41] [41 42]]]
 [nil nil false false]
 """, "two-ref snapshots, rollback, contention and forced transaction retry")
 

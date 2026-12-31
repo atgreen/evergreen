@@ -3,6 +3,31 @@
 from clojure_reference import compare
 
 compare("""
+(def log (atom []))
+(def rejected (promise))
+(def worker (agent 0 :meta {:id 7} :validator even? :error-mode :fail
+                   :error-handler (fn [_ e] (deliver rejected (ex-message e)))))
+(add-watch worker :log (fn [k a old new]
+                         (when (not= old new) (swap! log conj [k old new @a]))))
+(send worker + 2)
+(send worker inc)
+(prn [(deref rejected 5000 :timeout) (meta worker) (= even? (get-validator worker))])
+(loop [i 1000000]
+  (when (and (nil? (agent-error worker)) (pos? i)) (recur (dec i))))
+(prn [@worker @log (try (restart-agent worker 3) (catch IllegalStateException e :bad))
+      (restart-agent worker 4)])
+(send worker + 2)
+(await worker)
+(remove-watch worker :log)
+(send worker + 2)
+(await worker)
+(prn [@worker @log (try (agent 1 :validator even?) (catch IllegalStateException e :bad))])
+""", """["Invalid reference state" {:id 7} true]
+[2 [[:log 0 2 2]] :bad 4]
+[8 [[:log 0 2 2] [:log 4 6 6]] :bad]
+""", "agent validator failures, restart values and watch removal")
+
+compare("""
 (def ^:dynamic *trace* :root)
 (def a (agent []))
 (def gate (promise))

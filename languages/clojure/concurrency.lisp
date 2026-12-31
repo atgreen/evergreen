@@ -2,7 +2,62 @@
 
 (in-package :evergreen.clojure)
 
-(defstruct (atomic-ref (:constructor atomic-ref (cell))) cell)
+(defstruct ref-options metadata validator (watches (list nil)) root-lock)
+(defstruct (atomic-ref (:constructor atomic-ref (cell options))) cell options)
+
+(defun reference-options (ref)
+  (cond ((atomic-ref-p ref) (atomic-ref-options ref))
+        ((tx-ref-p ref) (tx-ref-options ref))
+        ((agent-p ref) (agent-options ref))
+        ((consp ref) (var-options ref))
+        (t (error "expected a reference"))))
+
+(defun validate-state (validator value)
+  (when (and validator (member (funcall (call-target validator) value) '(nil :false)))
+    (error 'invalid-reference-state :format-control "Invalid reference state")))
+
+(defun initial-ref-options (value options)
+  (let* ((args (when options (build-map options nil)))
+         (meta (lookup args (keyword-name "meta")))
+         (validator (lookup args (keyword-name "validator"))))
+    (when (eq meta :false) (setf meta nil))
+    (when (eq validator :false) (setf validator nil))
+    (unless (or (null meta) (and (pmap-p meta) (not (pmap-set-p meta))))
+      (error "expected a metadata map or nil"))
+    (validate-state validator value)
+    (make-ref-options :metadata meta :validator validator)))
+
+(defun new-atom (value &rest options)
+  (atomic-ref (list value) (initial-ref-options value options)))
+
+(defun get-validator (ref)
+  (ref-options-validator (reference-options ref)))
+
+(defun set-validator (ref validator)
+  (let ((options (reference-options ref)))
+    (flet ((install (value)
+             (unless (and (consp ref) (unbound-root-p value))
+               (validate-state validator value))
+             (setf (ref-options-validator options) validator)))
+      (if (consp ref)
+          (egcl-thread:with-mutex ((ref-options-root-lock options)) (install (car ref)))
+          (install (dereference ref)))))
+  nil)
+
+(defun change-watch (ref key &optional (fn nil add))
+  (when (and fn (not (callable-p fn))) (error "expected a watch function"))
+  (loop with cell = (ref-options-watches (reference-options ref))
+        for old = (car cell)
+        for new = (if add (put old key fn) (without-key old key))
+        when (eq old (egcl-ext:cas (car cell) old new)) return ref))
+
+(defun notify-watches (ref old new)
+  ;; Callbacks can remove themselves or update the same reference.
+  ;; Each publication visits a single immutable snapshot.
+  (let ((watches (car (ref-options-watches (reference-options ref)))))
+    (when watches
+      (each-entry watches
+        (lambda (key fn) (when fn (funcall (call-target fn) key ref old new)))))))
 
 ;; Reads and writes are visible between threads, but a read followed
 ;; by an update is not an atomic operation. Never retry the user's fn.
@@ -19,19 +74,35 @@
 
 (defun compare-and-set (ref old new)
   (let ((cell (atomic-ref-cell ref)))
-    (if (eq old (egcl-ext:cas (car cell) old new)) :true :false)))
+    (validate-state (get-validator ref) new)
+    (if (eq old (egcl-ext:cas (car cell) old new))
+        (progn (notify-watches ref old new) :true)
+        :false)))
 
-(defun swap-atom (ref fn &rest args)
+(defun swap-atom (ref fn args pair-p)
   ;; Evaluate outside a lock. If a competing update won, run the function
   ;; again against the newly published value.
   (loop with cell = (atomic-ref-cell ref)
         for old = (car cell) for new = (apply (call-target fn) old args)
-        when (eq old (egcl-ext:cas (car cell) old new)) return new))
+        when (eq :true (compare-and-set ref old new))
+          return (if pair-p (make-vec old new) new)))
+
+(defun reset-atom (ref new pair-p)
+  ;; A reset proposes a single value even if a writer races the exchange.
+  (let ((cell (atomic-ref-cell ref)))
+    (validate-state (get-validator ref) new)
+    (loop for old = (car cell)
+          when (eq old (egcl-ext:cas (car cell) old new)) do
+            (notify-watches ref old new)
+            (return (if pair-p (make-vec old new) new)))))
 
 (defstruct (completion (:constructor completion (future-p)))
   future-p worker (gate (egcl-concurrency:make-gate)) (answer (list nil)))
 
 (defvar *running-future* nil)
+
+(defun promise-p (x)
+  (and (completion-p x) (not (completion-future-p x))))
 
 (defun deliver-answer (target status value)
   ;; The enclosing pair distinguishes an unresolved result from nil.
@@ -112,10 +183,16 @@
   (funcall bind "volatile!" #'volatile-ref)
   (funcall bind "volatile?" (lambda (x) (if (volatile-ref-p x) :true :false)))
   (funcall bind "vreset!" #'volatile-reset)
-  (funcall bind "atom" (lambda (x) (atomic-ref (list x))))
+  (funcall bind "atom" #'new-atom)
+  (funcall bind "get-validator" #'get-validator)
+  (funcall bind "set-validator!" #'set-validator)
+  (funcall bind "add-watch" (lambda (ref key fn) (change-watch ref key fn)))
+  (funcall bind "remove-watch" (lambda (ref key) (change-watch ref key)))
   (funcall bind "compare-and-set!" #'compare-and-set)
-  (funcall bind "swap!" #'swap-atom)
-  (funcall bind "reset!" (lambda (ref x) (setf (car (atomic-ref-cell ref)) x)))
+  (funcall bind "swap!" (lambda (ref fn &rest args) (swap-atom ref fn args nil)))
+  (funcall bind "swap-vals!" (lambda (ref fn &rest args) (swap-atom ref fn args t)))
+  (funcall bind "reset!" (lambda (ref x) (reset-atom ref x nil)))
+  (funcall bind "reset-vals!" (lambda (ref x) (reset-atom ref x t)))
   (funcall bind "future-call" #'submit-future)
   (funcall bind "future-cancel" #'cancel-future)
   (funcall bind "future-cancelled?"
@@ -125,7 +202,5 @@
   (funcall bind "future?" (lambda (x)
                             (if (and (completion-p x) (completion-future-p x)) :true :false)))
   (funcall bind "promise" (lambda () (completion nil)))
-  (funcall bind "deliver" (lambda (p value)
-                           (when (completion-future-p p) (error "cannot deliver a future"))
-                           (deliver-answer p t value)))
+  (funcall bind "deliver" (lambda (p value) (funcall (call-target p) value)))
   (funcall bind "realized?" (lambda (x) (if (realized-p x) :true :false))))

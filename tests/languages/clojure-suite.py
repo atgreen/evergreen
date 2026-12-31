@@ -42,9 +42,11 @@ REQUIRED = {
     "clojure.core-test.array-map",
     "clojure.core-test.as-minus-gt",
     "clojure.core-test.aset",
+    "clojure.core-test.assert",
     "clojure.core-test.assoc",
     "clojure.core-test.assoc-bang",
     "clojure.core-test.assoc-in",
+    "clojure.core-test.await",
     "clojure.core-test.bigdec",
     "clojure.core-test.bigint",
     "clojure.core-test.binding",
@@ -62,22 +64,31 @@ REQUIRED = {
     "clojure.core-test.boolean",
     "clojure.core-test.byte-array",
     "clojure.core-test.bytes",
+    "clojure.core-test.case",
+    "clojure.core-test.cat",
     "clojure.core-test.char",
     "clojure.core-test.char-qmark",
     "clojure.core-test.class",
     "clojure.core-test.coll-qmark",
+    "clojure.core-test.comment",
     "clojure.core-test.comp",
     "clojure.core-test.compare",
+    "clojure.core-test.complement",
     "clojure.core-test.concat",
     "clojure.core-test.cond",
     "clojure.core-test.cond-minus-gt",
+    "clojure.core-test.cond-minus-gt-gt",
     "clojure.core-test.conj",
     "clojure.core-test.conj-bang",
     "clojure.core-test.cons",
+    "clojure.core-test.constantly",
     "clojure.core-test.contains-qmark",
     "clojure.core-test.count",
+    "clojure.core-test.cycle",
     "clojure.core-test.dec",
     "clojure.core-test.decimal-qmark",
+    "clojure.core-test.declare",
+    "clojure.core-test.defmacro",
     "clojure.core-test.defn",
     "clojure.core-test.defn-minus",
     "clojure.core-test.defprotocol",
@@ -85,6 +96,7 @@ REQUIRED = {
     "clojure.core-test.deftype",
     "clojure.core-test.delay",
     "clojure.core-test.delay-qmark",
+    "clojure.core-test.deliver",
     "clojure.core-test.deref",
     "clojure.core-test.disj",
     "clojure.core-test.disj-bang",
@@ -92,22 +104,31 @@ REQUIRED = {
     "clojure.core-test.dissoc-bang",
     "clojure.core-test.doall",
     "clojure.core-test.doseq",
+    "clojure.core-test.dotimes",
     "clojure.core-test.doto",
     "clojure.core-test.double-array",
     "clojure.core-test.double-qmark",
     "clojure.core-test.drop",
+    "clojure.core-test.drop-last",
+    "clojure.core-test.drop-while",
     "clojure.core-test.empty-qmark",
     "clojure.core-test.eq-eq",
     "clojure.core-test.eval",
     "clojure.core-test.even-qmark",
+    "clojure.core-test.every-pred",
+    "clojure.core-test.every-qmark",
     "clojure.core-test.ex-data",
     "clojure.core-test.extend-protocol",
     "clojure.core-test.false-qmark",
+    "clojure.core-test.filter",
     "clojure.core-test.filterv",
     "clojure.core-test.find",
     "clojure.core-test.first",
+    "clojure.core-test.flatten",
     "clojure.core-test.float-qmark",
     "clojure.core-test.fn",
+    "clojure.core-test.fn-qmark",
+    "clojure.core-test.fnil",
     "clojure.core-test.for",
     "clojure.core-test.force",
     "clojure.core-test.frequencies",
@@ -135,20 +156,29 @@ REQUIRED = {
     "clojure.core-test.keyword",
     "clojure.core-test.keyword-qmark",
     "clojure.core-test.last",
+    "clojure.core-test.lazy-seq",
     "clojure.core-test.let",
     "clojure.core-test.letfn",
     "clojure.core-test.list",
     "clojure.core-test.list-qmark",
+    "clojure.core-test.list-star",
     "clojure.core-test.loop",
     "clojure.core-test.lt",
     "clojure.core-test.lt-eq",
     "clojure.core-test.make-array",
     "clojure.core-test.map",
     "clojure.core-test.map-qmark",
+    "clojure.core-test.mapcat",
     "clojure.core-test.mapv",
+    "clojure.core-test.max",
+    "clojure.core-test.merge-with",
     "clojure.core-test.meta",
+    "clojure.core-test.min",
+    "clojure.core-test.min-key",
     "clojure.core-test.minus",
     "clojure.core-test.minus-gt",
+    "clojure.core-test.minus-gt-gt",
+    "clojure.core-test.mod",
     "clojure.core-test.name",
     "clojure.core-test.namespace",
     "clojure.core-test.nan-qmark",
@@ -158,10 +188,15 @@ REQUIRED = {
     "clojure.core-test.nil-qmark",
     "clojure.core-test.not",
     "clojure.core-test.not-any-qmark",
+    "clojure.core-test.not-every-qmark",
     "clojure.core-test.number-qmark",
     "clojure.core-test.object-array",
     "clojure.core-test.odd-qmark",
     "clojure.core-test.or",
+    "clojure.core-test.parse-boolean",
+    "clojure.core-test.parse-double",
+    "clojure.core-test.parse-long",
+    "clojure.core-test.partial",
     "clojure.core-test.peek",
     "clojure.core-test.persistent-bang",
     "clojure.core-test.plus",
@@ -178,12 +213,22 @@ REQUIRED = {
     "clojure.core-test.prn",
     "clojure.core-test.prn-str",
     "clojure.core-test.promise",
+    "clojure.core-test.quot",
+    "clojure.core-test.rand",
+    "clojure.core-test.rand-int",
+    "clojure.core-test.rand-nth",
+    "clojure.core-test.random-sample",
     "clojure.core-test.range",
     "clojure.core-test.ratio-qmark",
     "clojure.core-test.rational-qmark",
     "clojure.core-test.realized-qmark",
     "clojure.core-test.reduce",
+    "clojure.core-test.reduce-kv",
+    "clojure.core-test.reduced",
     "clojure.core-test.reify",
+    "clojure.core-test.rem",
+    "clojure.core-test.remove-watch",
+    "clojure.core-test.reset-bang",
     "clojure.core-test.rest",
     "clojure.core-test.reverse",
     "clojure.core-test.rseq",
@@ -199,6 +244,7 @@ REQUIRED = {
     "clojure.core-test.set-qmark",
     "clojure.core-test.slash",
     "clojure.core-test.some",
+    "clojure.core-test.some-fn",
     "clojure.core-test.some-minus-gt",
     "clojure.core-test.some-minus-gt-gt",
     "clojure.core-test.some-qmark",
@@ -210,14 +256,18 @@ REQUIRED = {
     "clojure.core-test.star-squote",
     "clojure.core-test.str",
     "clojure.core-test.string-qmark",
+    "clojure.core-test.swap-bang",
     "clojure.core-test.symbol",
     "clojure.core-test.symbol-qmark",
     "clojure.core-test.take",
     "clojure.core-test.to-array",
+    "clojure.core-test.transduce",
     "clojure.core-test.transient",
     "clojure.core-test.true-qmark",
     "clojure.core-test.type",
     "clojure.core-test.unsigned-bit-shift-right",
+    "clojure.core-test.update",
+    "clojure.core-test.update-in",
     "clojure.core-test.val",
     "clojure.core-test.vals",
     "clojure.core-test.vary-meta",
@@ -234,6 +284,7 @@ REQUIRED = {
     "clojure.core-test.when-some",
     "clojure.core-test.with-out-str",
     "clojure.core-test.zero-qmark",
+    "clojure.core-test.zipmap",
     "clojure.set-test.difference",
     "clojure.set-test.intersection",
     "clojure.set-test.union",
@@ -265,16 +316,26 @@ def reference(repo, work):
     cp = os.pathsep.join([*(reference_jar(*jar) for jar in jars), "test"])
     p = subprocess.run(["java", "-Xmx1g", "-cp", cp, "clojure.main", ADAPTER / "reference.clj"],
                        cwd=work, capture_output=True, text=True, timeout=180)
+    return verify_reference(p)
+
+
+def verify_reference(p):
+    # clojure.test reports assertion failures on stdout, even when the
+    # JVM process exits successfully. Preserve the failing rows for CI.
+    failures = [line for line in p.stdout.splitlines()
+                if line.startswith(("FAIL in ", "ERROR in "))
+                or (line.startswith("CTS ") and not line.endswith(" 0 0"))]
     rows = re.findall(r"^CTS (\S+) (\d+) (\d+) 0 0$", p.stdout, re.M)
     counts = {ns: (int(tests), int(checks)) for ns, tests, checks in rows if tests != "0"}
     totals = (len(rows), len(counts), sum(t for t, _ in counts.values()),
               sum(c for _, c in counts.values()))
     manifest = "".join(f"{ns}\t{tests}\t{checks}\n" for ns, (tests, checks) in sorted(counts.items()))
     digest = sha256(manifest.encode()).hexdigest()
-    if digest != REFERENCE_COUNTS:
-        raise SystemExit(f"JVM namespace counts changed or incomplete ({digest})\n{p.stderr[-1000:]}")
-    if p.returncode or p.stderr or "SKIP -" in p.stdout or totals != (371, 369, 373, 10466):
-        raise SystemExit(f"Reference failed or changed {totals}\n{p.stderr}\n{p.stdout[-1000:]}")
+    if (digest != REFERENCE_COUNTS or failures or p.returncode or p.stderr
+            or "SKIP -" in p.stdout or totals != (371, 369, 373, 10466)):
+        details = "\n".join(failures) or p.stdout[-1000:]
+        raise SystemExit(f"JVM reference failed or changed {totals} ({digest})\n"
+                         f"{details}\n{p.stderr}")
     print("JVM reference: 369 test namespaces, 373 tests, 10466 assertions", flush=True)
     return counts
 
@@ -317,7 +378,9 @@ def check_adapter(native, hosts, work):
 (deftest probe
   (is (p/thrown? (throw (ex-info "expected" {}))))
   (is (p/thrown? true)))
-(clojure.test/run-tests)
+(ns adapter.other (:require [clojure.test :refer [deftest is]]))
+(deftest probe (is false))
+(clojure.test/run-tests 'user)
 """)
     for tier in TIERS:
         result = execute([*hosts[tier], script], work, (1, 2), trace_t2=tier == "t2")
@@ -366,7 +429,7 @@ def run(args, work):
 """
         else:
             script = native / f"{ns}-{host}.clj"
-            code = f"(require '{ns})\n(clojure.test/run-tests)\n"
+            code = f"(require '{ns})\n(clojure.test/run-tests '{ns})\n"
         script.write_text(code)
         return execute([*hosts[host], script], work, counts[ns], trace_t2=host == "t2")
 

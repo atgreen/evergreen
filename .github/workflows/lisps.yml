@@ -3,7 +3,7 @@ name: Standalone Lisps
 
 on:
   push:
-    branches: [main, clojure-coverage]
+    branches: [main, clojure-coverage, clojure-coverage-2]
     tags: ['v*']
   pull_request:
     branches: [main]

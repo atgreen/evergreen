@@ -63,9 +63,10 @@
   (and node (map-form-p (form-value node)) (not (map-form-set-p (form-value node)))))
 
 (defun check-conditions (checks)
-  (dolist (check checks)
-    (result :invoke (literal #'check-assertion) (expression check)
-            (literal (form-location check)))))
+  (when (and checks (assertions-enabled-p))
+    (dolist (check checks)
+      (result :invoke (literal #'check-assertion) (expression check)
+              (literal (form-location check))))))
 
 (defun loop-body (forms slots &optional patterns conditions)
   (let ((header (gensym)))
@@ -176,9 +177,6 @@
         (loop for (name . cell) in group unless (eq name self) do
           (push (cons name (result :car (lexical-home cell))) (builder-locals *body*)))
         (when self (push (cons self 0) (builder-locals *body*)))
-        (loop for (param . more) on params for name = (form-value param)
-              when (and (name-p name) (find name more :key #'form-value))
-                do (fail param "duplicate parameter"))
         ;; A lone map is the return value, even if it contains :pre.
         (let ((conditions (when (and (cdr body) (literal-map-p (car body))) (pop body))))
           (loop-body body (loop repeat (length params) for i from start collect i)
@@ -254,18 +252,23 @@
         (values signature (put metadata (keyword-name "arglists")
                                (persistent-list (mapcar #'quoted-data params))))))))
 
-(defun def-form (node args functionp)
+(defun def-form (node args kind)
   (let* ((name (qualify (symbol-name (identifier (first args)))))
-         (cell (or (find-var-cell name) (list nil name)))
+         (cell (or (find-var-cell name) (list (unbound-root name) name)))
          (metadata (form-metadata (first args)))
          (body (rest args)))
-    (unless (or functionp (= (length args) 2)) (fail node "expected a name and value"))
-    (when functionp
+    (unless (or kind (<= 1 (length args) 2)) (fail node "expected a name and optional value"))
+    (when kind
       (multiple-value-setq (body metadata) (defn-declaration node body metadata)))
+    (when (eq kind :macro)
+      ;; Record the public argument lists before adding the hidden arguments.
+      (setf metadata (put metadata (keyword-name "macro") :true)
+            body (macro-parameters node body)))
     (push (cons cell metadata) *pending-definitions*)
-    (let ((dst (if functionp (fn-form node body) (expression (second args)))))
-      (emit :cell-store (literal cell) dst)
-      (literal cell))))
+    (when body
+      (let ((dst (if kind (fn-form node body) (expression (first body)))))
+        (result :invoke (literal #'update-root) (literal cell) dst)))
+    (literal cell)))
 
 (defun if-form (node args target)
   (unless (<= 2 (length args) 3) (fail node "expected two or three operands"))
@@ -276,6 +279,44 @@
     (emit :jump done)
     (emit :label no)
     (emit :copy dst (if (third args) (expression (third args) target) (literal nil)))
+    (emit :label done)
+    dst))
+
+(defun case-index (table value)
+  (unless (eq (float-special value) :nan) (lookup table value)))
+
+(defun integer-case-index (table value)
+  ;; A type mismatch in an integer switch must not hash a lazy input.
+  (when (or (integerp value) (big-int-p value) (small-int-p value))
+    (lookup table value)))
+
+(defun case-dispatcher (table)
+  (each-entry table
+              (lambda (key index)
+                (declare (ignore index))
+                (unless (and (or (integerp key) (big-int-p key) (small-int-p key))
+                             (typep (exact-value key) '(signed-byte 32)))
+                  (return-from case-dispatcher #'case-index))))
+  #'integer-case-index)
+
+(defun case-form (node args target)
+  (unless (<= 3 (length args) 4) (fail node "invalid case* operands"))
+  (let* ((value (expression (first args)))
+         (table (quoted-data (second args)))
+         (index (result :invoke (literal (case-dispatcher table)) (literal table) value))
+         (branches (bindings (third args)))
+         (labels (loop repeat (length branches) collect (gensym)))
+         (dst (home)) (done (gensym)))
+    ;; Dispatch on small integers after one hash lookup. Keep all arms
+    ;; inside the enclosing function so a tail recur keeps its target.
+    (loop for label in labels for i from 0 do (emit :branch-eq index (literal i) label))
+    (emit :copy dst (if (fourth args) (expression (fourth args) target)
+                        (result :invoke (literal #'no-matching-clause) value)))
+    (emit :jump done)
+    (loop for label in labels for branch in branches do
+      (emit :label label)
+      (emit :copy dst (expression branch target))
+      (emit :jump done))
     (emit :label done)
     dst))
 
@@ -411,10 +452,19 @@
                     (result :invoke (literal #'public-field) (expression (car args))
                             (literal (keyword-name (subseq op 2)))))
                    ((equal op "set!")
-                    (unless (= (length args) 2) (fail node "set! requires a field and value"))
-                    (let ((field (mutable-field (identifier (first args)))))
-                      (unless field (fail node "expected a mutable field"))
-                      (result :invoke (literal #'volatile-reset) field (expression (second args)))))
+                    (unless (= (length args) 2) (fail node "set! requires a target and value"))
+                    (let* ((name (identifier (first args))) (field (mutable-field name)))
+                      (cond (field (result :invoke (literal #'volatile-reset) field
+                                           (expression (second args))))
+                            ((lexical-home name) (fail node "cannot assign an immutable local"))
+                            (t (let ((cell (var-cell (first args))))
+                                 (check-visibility node cell)
+                                 (result :invoke (literal #'set-var-value) (literal cell)
+                                         (expression (second args))))))))
+                   ((equal op "evergreen/assertion-failed")
+                    (unless (= 1 (length args)) (fail node "expected one assertion message"))
+                    (result :invoke (literal #'assertion-failed) (literal (form-location node))
+                            (expression (first args))))
                    ((member op '("import" "new" "." "..") :test #'equal)
                     (unavailable-host node))
                    ((equal op "var") (compile-var node args))
@@ -427,6 +477,7 @@
                    ((equal op "try") (compile-try args))
                    ((equal op "throw") (compile-throw node args))
                    ((equal op "if") (if-form node args target))
+                   ((equal op "case*") (case-form node args target))
                    ((equal op "do") (body-forms args target))
                    ((equal op "letfn*") (letfn-form node args target))
                    ((equal op "let") (let-form node args target nil))
@@ -443,7 +494,7 @@
                             (field-closure 0 (lambda () (loop-body args nil)))))
                    ((member op '("fn" "fn*") :test #'equal) (fn-form node args))
                    ((equal op "def") (def-form node args nil))
-                   ((equal op "defn") (def-form node args t))
+                   ((equal op "defn") (def-form node args :function))
                    ((and (equal op "aset") (= (length args) 3) (primitive-double-p (third args)))
                     (let ((homes (mapcar #'expression value)))
                       (guarded-binding (car homes) #'array-set

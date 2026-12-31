@@ -3,6 +3,12 @@
 (in-package :evergreen.clojure)
 
 (defvar *dynamic-bindings* nil)
+(defvar *assert-var* (list :true "clojure.core/*assert*"
+                          (map-literal (keyword-name "dynamic") :true)))
+
+(defun dynamic-binding (cell value)
+  ;; Workers inherit the binding for reads. Only its owner may write it.
+  (list cell (egcl-thread:current-thread) value))
 
 (defun metadata-map (node)
   (let ((x (form-value node)))
@@ -24,7 +30,41 @@
 
 (defun var-value (cell)
   (let ((binding (assoc cell *dynamic-bindings*)))
-    (if binding (cdr binding) (car cell))))
+    (if binding (third binding) (car cell))))
+
+;; A definition replaces the metadata on its cell. Keep the lock and
+;; reference options tied to the cell across those redefinitions.
+(defvar *var-options* (make-hash-table :test 'eq :weakness :key))
+(defvar *var-options-lock* (egcl-thread:make-mutex))
+
+(defun var-options (cell)
+  (unless (consp cell) (error "expected a Var"))
+  (egcl-thread:with-mutex (*var-options-lock*)
+    (or (gethash cell *var-options*)
+        (setf (gethash cell *var-options*)
+              (make-ref-options :root-lock (egcl-thread:make-mutex :recursive t))))))
+
+(defun update-root (cell value &optional (args nil alter))
+  (let ((options (var-options cell)))
+    ;; Serialize the entire computation. A root updater may have effects.
+    (egcl-thread:with-mutex ((ref-options-root-lock options))
+      (let* ((old (car cell))
+             (new (if alter (apply (call-target value) old args) value)))
+        (validate-state (ref-options-validator options) new)
+        (setf (car cell) new)
+        (notify-watches cell old new)
+        new))))
+
+(defun set-var-value (cell value)
+  (let ((binding (assoc cell *dynamic-bindings*)))
+    (unless binding (error "cannot change a Var root with set!"))
+    (unless (eq (second binding) (egcl-thread:current-thread))
+      (error "cannot set a Var bound by another thread"))
+    (validate-state (get-validator cell) value)
+    (setf (third binding) value)))
+
+(defun assertions-enabled-p ()
+  (not (member (var-value *assert-var*) '(nil :false))))
 
 (defun read-var (node)
   (let ((cell (var-cell node)))
@@ -37,7 +77,8 @@
   (let ((*dynamic-bindings* *dynamic-bindings*))
     (loop for (var value) on args by #'cddr do
       (unless (dynamic-var-p var) (error "cannot bind non-dynamic Var ~A" (second var)))
-      (push (cons var value) *dynamic-bindings*))
+      (validate-state (get-validator var) value)
+      (push (dynamic-binding var value) *dynamic-bindings*))
     (funcall body)))
 
 (defun compile-binding (node args)
@@ -66,7 +107,21 @@
         ((completion-p x) (apply #'wait-result x options))
         (t (error "expected a reference"))))
 
+(defun vars-bound (cells thread-only)
+  (dolist (cell cells :true)
+    (unless (consp cell) (error "expected a Var"))
+    (unless (or (assoc cell *dynamic-bindings*)
+                (and (not thread-only) (not (unbound-root-p (car cell)))))
+      (return :false))))
+
 (defun var-procedures (bind)
+  (funcall bind "bound?" (lambda (&rest cells) (vars-bound cells nil)))
+  (funcall bind "thread-bound?" (lambda (&rest cells) (vars-bound cells t)))
+  (funcall bind "var-get" (lambda (cell)
+                            (unless (consp cell) (error "expected a Var"))
+                            (var-value cell)))
+  (funcall bind "alter-var-root" (lambda (cell fn &rest args) (update-root cell fn args)))
+  (funcall bind "var-set" #'set-var-value)
   (funcall bind "var?" (lambda (x) (if (consp x) :true :false)))
   (funcall bind "deref" #'dereference)
   (funcall bind "meta" #'metadata)

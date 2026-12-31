@@ -1,9 +1,99 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Check ordering, float literals, NaN and Infinity, and a shadowed operator."""
 from pathlib import Path
+import random
 import subprocess
 
 from clojure_reference import compare
+
+compare("""
+(prn [(rand 0) (rand-int 0) (rand-int 1) (rand-int -1) (rand-int 1/2)
+      (rand-nth nil) (rand-nth [false]) (rand-nth (list :ok)) (rand-nth "x")])
+(prn [(every? #(and (double? %) (<= 0 %) (< % 1)) (repeatedly 32 rand))
+      (every? #(< -5 % 1) (repeatedly 32 #(rand-int -5)))
+      (every? #(and (double? %) (<= 0 %) (< % 1/2)) (repeatedly 32 #(rand 1/2)))])
+(prn [(try (rand nil) (catch Throwable e :type))
+      (try (rand-int "1") (catch Throwable e :type))
+      (try (rand-nth []) (catch Throwable e :empty))
+      (try (rand-nth #{:x}) (catch Throwable e :unordered))])
+""", r"""[0.0 0 0 0 0 nil false :ok \x]
+[true true true]
+[:type :type :empty :unordered]
+""", "random bounds, types, singleton selections and invalid inputs")
+
+compare("""
+(prn (mapv abs [-9223372036854775808 -1.00M -0.0 -3N -1/2 (byte -7) ##-Inf ##NaN]))
+(defn parts [x y] [(quot x y) (rem x y) (mod x y)])
+(prn [(parts -10 3) (parts 10 -3N) (parts 3 4/3) (parts -5.0 2)
+      (parts -9223372036854775808 -1)])
+(prn [(parts 10.00M 3) (parts 10 3.00M) (parts 1/2 1.0M)
+      (parts 1.0 0.1) (parts 1 ##Inf)])
+(prn (mapv (fn [f] (try (f 1 0.0) (catch ArithmeticException e :zero))) [quot rem mod]))
+(prn [(try (quot 1/3 1M) (catch Throwable e :nonterminating))
+      (try (abs :x) (catch Throwable e :invalid))])
+""", """[-9223372036854775808 1.00M 0.0 3N 1/2 7 ##Inf ##NaN]
+[[-3 -1 2] [-3N 1N -2N] [2N 1/3 1/3] [-2.0 -1.0 1.0] [-9223372036854775808 0 0]]
+[[3.00M 1.00M 1.00M] [3M 1.00M 1.00M] [0M 0.5M 0.5M] [10.0 0.0 0.0] [0.0 ##NaN ##NaN]]
+[:zero :zero :zero]
+[:nonterminating :invalid]
+""", "absolute value, truncated quotients, remainder signs, scales and division errors")
+
+compare("""
+(prn (mapv parse-boolean ["false" "true" "False" "true " "" "0"]))
+(prn (mapv parse-long ["+42" "-0" "008" "١۲" "０１２" " 1" "2 " "0x10" "+" "1.0"
+                       "9223372036854775807" "-9223372036854775808"
+                       "9223372036854775808" "-9223372036854775809"]))
+(prn (mapv parse-double ["  +.5 " "2." "1e3" "-4.5E-1f" "0x1.8p+1" "-0XAp-1D"
+                         "NaN" "-Infinity" "1e9999999999" "-0.0" "1e-99999999"]))
+(prn (mapv parse-double ["" "." "2e" "1.2.3" "2e3e4" "2d4" "1/2" "０１２" "0x1" "++3"]))
+(prn [(= (parse-double "0x1.00000000000008p0") 1.0)
+      (= (parse-double "0x1.00000000000009p0") 1.0000000000000002)
+      (pos? (parse-double "4.9e-324")) (zero? (parse-double "2e-324"))])
+(prn (mapv (fn [f] (try (f nil) (catch IllegalArgumentException e (ex-message e))))
+           [parse-boolean parse-long parse-double]))
+""", """[false true nil nil nil nil]
+[42 0 8 12 12 nil nil nil nil nil 9223372036854775807 -9223372036854775808 nil nil]
+[0.5 2.0 1000.0 -0.45 3.0 -5.0 ##NaN ##-Inf ##Inf -0.0 0.0]
+[nil nil nil nil nil nil nil nil nil nil]
+[true true true true]
+["Expected string, got nil" "Expected string, got nil" "Expected string, got nil"]
+""", "string parsers, Unicode decimal digits, overflow, hexadecimal and subnormal doubles")
+
+# Compare generated decimal and hexadecimal spellings to a separately
+# read binary64 literal. A mismatch prints the offending input strings.
+rng = random.Random(1729)
+rows = []
+for _ in range(64):
+    text = f"{rng.randrange(10**18, 10**19)}e{rng.randrange(-342, 289)}"
+    value = float(text)
+    rows.append(f'["{text}" "{value.hex()}" {value!r}]')
+compare("""
+(prn (filterv (fn [[dec-text hex-text expected]]
+                (not (= expected (parse-double dec-text) (parse-double hex-text))))
+              [""" + " ".join(rows) + "]))", "[]\n", "seeded decimal and hexadecimal rounding")
+
+compare("""
+(prn [(min "only") (max 1/2 1/3 -1) (min 1N 1.0) (max 1M 1N)
+      (min ##Inf 3 ##-Inf) (max ##NaN 4) (min 1 ##NaN 0)])
+(prn [(min-key count "ab" "a" "c") (max-key count "ab" "a" "cd")
+      (min-key nil :only) (max-key :v {:v 1} {:v 2})
+      (min-key identity ##NaN 1) (max-key identity 2 ##NaN)])
+(prn [(min-key identity ##-Inf 1 ##NaN) (min-key identity ##-Inf ##NaN 1)
+      (max-key identity 1 2 ##NaN) (max-key identity 2 ##NaN 1)])
+(prn [((juxt min max) 4 1 3 2) (try ((juxt nil)) (catch Throwable e :error))])
+(let [calls (atom []) keyfn (fn [x] (swap! calls conj x) x)]
+  (prn [(min-key keyfn 3 2 4 5 1) @calls]))
+(prn [(try (apply max []) (catch Throwable e :arity))
+      (try (apply min-key [identity]) (catch Throwable e :arity))
+      (try (min nil 2) (catch Throwable e :invalid))
+      (try (max-key identity "a" "b") (catch Throwable e :invalid))])
+""", """["only" 1/2 1.0 1N ##-Inf ##NaN ##NaN]
+["c" "cd" :only {:v 2} 1 ##NaN]
+[##-Inf ##NaN 2 ##NaN]
+[[1 4] :error]
+[1 [3 2 4 5 1]]
+[:arity :arity :invalid :invalid]
+""", "min/max and keyed selection, tie order, NaN, effects and invalid calls")
 
 binary = Path(__file__).resolve().parents[2] / "target/release/egclj"
 program = """

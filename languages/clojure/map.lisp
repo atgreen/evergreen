@@ -44,6 +44,8 @@
           ((floatp x)
            (let ((v (if (and (not (float-special x)) (zerop x)) 0d0 (float x 1d0))))
              (logand #x3fffffff (sxhash v))))
+          ;; Var cells have mutable roots and metadata but stable qualified names.
+          ((consp x) (value-hash (second x)))
           ((symbolp x) (value-hash (symbol-name x)))
           (t (logand #x3fffffff (sxhash x))))))
 
@@ -58,6 +60,7 @@
 
 (defun value-equal (x y)
   (cond ((eq x y) t)
+        ((or (consp x) (consp y)) nil)
         ((or (big-int-p x) (big-int-p y) (small-int-p x) (small-int-p y))
          (and (not (decimal-p x)) (not (decimal-p y)) (equal (exact-value x) (exact-value y))))
         ((and (decimal-p x) (decimal-p y)) (= (exact-value x) (exact-value y)))
@@ -212,6 +215,30 @@
                  (setf collection (map-put collection (vec-nth item 0) (vec-nth item 1))))
          collection)
         (t (error "invalid conj operands"))))
+
+(defun zip-map (keys values)
+  (let ((out (map-literal)))
+    (loop for ks = (as-seq keys) then (seq-next ks)
+          for vs = (as-seq values) then (seq-next vs)
+          while (and ks vs) do
+            (setf out (map-put out (seq-head ks) (seq-head vs))))
+    out))
+
+(defun merge-maps (maps &optional (fn nil combine-p))
+  (when (some (lambda (m) (not (member m '(nil :false)))) maps)
+    (let ((out (first maps)) (missing (gensym)))
+      (dolist (m (rest maps) out)
+        (when (member out '(nil :false)) (setf out (map-literal)))
+        (if combine-p
+            ;; Resolve the combiner only on a collision. A previous nil
+            ;; counts as a mapping, including one returned by the combiner.
+            (loop for s = (as-seq m) then (seq-next s) while s
+                  for entry = (seq-head s)
+                  for k = (entry-item entry 0) for v = (entry-item entry 1)
+                  for old = (lookup out k missing) do
+                    (setf out (put out k (if (eq old missing) v
+                                             (funcall (call-target fn) old v)))))
+            (setf out (conj-one out m)))))))
 
 (defun without-key (map key &optional set-p)
   ;; Copy only the search path. A missing key keeps its original root.

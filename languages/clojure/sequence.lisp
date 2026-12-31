@@ -5,10 +5,25 @@
 ;; A view remembers its starting index, sharing the original collection.
 ;; A cons may point at any sequence, including a view of a vector.
 (defstruct (view (:constructor view (source index &optional metadata))) source index metadata)
-(defstruct (seq-pair (:constructor seq-pair (first rest &optional metadata))) first rest metadata)
+(defstruct (seq-pair (:constructor seq-pair (first rest &optional metadata chunk-size)))
+  first rest metadata chunk-size)
+(defstruct (bounded-range (:constructor bounded-range (start end step &optional metadata)))
+  start end step metadata)
 
 (defun seq-p (x)
-  (or (persistent-list-p x) (deferred-p x) (view-p x) (seq-pair-p x)))
+  (or (persistent-list-p x) (deferred-p x) (view-p x) (seq-pair-p x) (bounded-range-p x)))
+
+(defun chunk-limit (s)
+  ;; A vector keeps its original block boundaries after rest. A numeric
+  ;; range starts a new block at the current value, possibly ending early.
+  (cond ((bounded-range-p s) 32)
+        ((and (view-p s) (pvec-p (view-source s))) (- 32 (mod (view-index s) 32)))
+        ((seq-pair-p s) (seq-pair-chunk-size s))))
+
+(defun prepend-chunk (reversed tail)
+  (let ((size 0))
+    (dolist (item reversed tail)
+      (setf tail (seq-pair item tail nil (incf size))))))
 
 (defun sequential-p (x)
   (or (seq-p x) (pvec-p x)))
@@ -41,6 +56,7 @@
 (defun seq-head (s)
   (cond ((null s) nil)
         ((view-p s) (indexed-read (view-source s) (view-index s)))
+        ((bounded-range-p s) (bounded-range-start s))
         ((seq-pair-p s) (seq-pair-first s))
         (t (list-node-first s))))
 
@@ -49,6 +65,10 @@
         ((view-p s)
          (let ((next (1+ (view-index s))) (source (view-source s)))
            (if (< next (indexed-size source)) (view source next) :empty)))
+        ((bounded-range-p s)
+         (let ((step (bounded-range-step s)))
+           (range-from (numeric-operation #'+ (bounded-range-start s) step t)
+                       (bounded-range-end s) step)))
         ((seq-pair-p s) (seq-pair-rest s))
         (t (list-node-rest s))))
 
@@ -59,6 +79,16 @@
   (cond ((null xs) (prepend item :empty))
         ((seq-p xs) (seq-pair item xs))
         (t (seq-pair item (or (as-seq xs) :empty)))))
+
+(defun spliced-list (first &rest more)
+  (if (null more)
+      (as-seq first)
+      (let* ((items (reverse more))
+             ;; The variadic form spreads its final argument with seq.
+             ;; Shorter forms use cons directly and can defer a lazy tail.
+             (tail (if (cdddr items) (as-seq (car items)) (car items))))
+        (dolist (item (cdr items) (seq-cons first tail))
+          (setf tail (seq-cons item tail))))))
 
 (defun traversal-step (tail item)
   (seq-pair item (or tail :empty)))
@@ -101,6 +131,8 @@
          (xs (car (last args)))
          (target (if (consp fn) (var-value fn) fn))
          (branch (and (functionp target) (variadic-branch target))))
+    ;; JVM promises implement direct unary invocation but lack IFn.applyTo.
+    (when (promise-p target) (error "apply is unsupported for a promise"))
     (unless branch
       (return-from seq-apply (apply (call-target target) (append prefix (collect-items xs)))))
     (destructuring-bind (minimum named body) branch
@@ -126,6 +158,19 @@
       (when (reduced-p initial) (return-from seq-reduce (reduced-value initial)))
       (setf s (seq-next s)))
     initial))
+
+(defun reduce-kv (fn initial xs)
+  (flet ((visit (key value)
+           (setf initial (funcall (call-target fn) initial key value))
+           (when (reduced-p initial) (return-from reduce-kv (reduced-value initial)))))
+    (cond ((and (pmap-p xs) (not (pmap-set-p xs))) (each-entry xs #'visit))
+          ((and (pvec-p xs) (not (map-entry-p xs)))
+           (dotimes (index (pvec-size xs)) (visit index (vec-nth xs index))))
+          ;; The fallback accepts a sequence of map entries, not arbitrary pairs.
+          (t (loop for s = (as-seq xs) then (seq-next s) while s
+                   for entry = (seq-head s)
+                   do (visit (entry-item entry 0) (entry-item entry 1))))))
+  initial)
 
 (defun realize-sequence (retain)
   (lambda (x &optional (xs nil bounded))
@@ -183,6 +228,7 @@
   (funcall bind "group-by" #'seq-group-by)
   (funcall bind "seq" #'as-seq)
   (funcall bind "seq?" (lambda (x) (if (seq-p x) :true :false)))
+  (funcall bind "chunked-seq?" (lambda (x) (if (chunk-limit x) :true :false)))
   (funcall bind "empty?" (lambda (x) (if (as-seq x) :false :true)))
   (funcall bind "doall" (realize-sequence t))
   (funcall bind "dorun" (realize-sequence nil))
@@ -192,10 +238,12 @@
   (funcall bind "rest" (lambda (x) (seq-tail (as-seq x))))
   (funcall bind "next" (lambda (x) (seq-next (as-seq x))))
   (funcall bind "cons" #'seq-cons)
+  (funcall bind "list*" #'spliced-list)
   (funcall bind "count" #'collection-size)
   (funcall bind "nth" #'item-at)
   (funcall bind "apply" #'seq-apply)
   (funcall bind "reduce" #'seq-reduce)
+  (funcall bind "reduce-kv" #'reduce-kv)
   (funcall bind "mapv" (lambda (fn xs &rest more)
                          (seq-reduce #'conj-one (make-vec) (apply #'lazy-map fn xs more))))
   (funcall bind "filterv" (lambda (pred xs)

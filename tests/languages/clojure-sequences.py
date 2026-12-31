@@ -2,6 +2,119 @@
 """Check traversal without confusing an empty sequence and a nil item."""
 from clojure_reference import compare
 
+compare(r"""
+(def xs (vec (range 70)))
+(defn audit [coll]
+  (let [seen (atom 0)
+        ys (map (fn [x] (swap! seen inc) x) coll)]
+    [(chunked-seq? coll) (chunked-seq? (seq coll))
+     (first ys) @seen (chunked-seq? (seq ys))]))
+(prn (mapv audit [xs (rest xs) (range 70) (rest (range 70)) (range) (range 0 5 0)]))
+(prn (mapv audit [(filter odd? xs) (concat [1 2] xs) (sequence (map inc) xs)
+                  (map + xs xs) '(3 2) "abc" []]))
+(def seen (atom []))
+(def ys (filter (fn [x] (swap! seen conj x) (> x 35)) xs))
+(prn [(count @seen) (first ys) (count @seen) (nth ys 28) (count @seen)])
+(prn (mapv (fn [coll]
+             (let [n (atom 0) s (mapcat (fn [x] (swap! n inc) [x]) coll)]
+               [@n (first s) @n]))
+           [xs (range 50) (range) (iterate inc 1)]))
+(prn (try (first (map #(if (= % 20) (throw (ex-info "boom" {})) %) xs))
+          (catch Throwable e :caught)))
+""", r"""[[false true 0 32 true] [true true 1 31 true] [true true 0 32 true] [true true 1 32 true] [false false 0 1 false] [false false 0 1 false]]
+[[false true 1 16 true] [false true 1 2 true] [false true 1 32 true] [false false 0 1 false] [false false 3 1 false] [false false \a 1 false] [false false nil 0 false]]
+[0 36 64 64 70]
+[[32 0 32] [32 0 32] [4 0 4] [4 1 4]]
+:caught
+""", "chunked map, filter, concat and mapcat callback timing")
+
+compare("""
+(prn (drop-last [nil false :a]) (drop-last nil) (drop-last 8 [1 2])
+     (drop-last -1 [1 2]) (drop-last 1.1M [1 2 3 4]) (drop-last 3N (range 5)))
+(def visits (atom []))
+(defn source [n] (lazy-seq (swap! visits conj n) (cons n (source (inc n)))))
+(def xs (drop-last 2 (source 10)))
+(prn @visits (first xs) @visits (take 3 xs))
+(prn (try (vec (drop-last :bad [1])) (catch Throwable e :error)))
+(def calls (atom []))
+(defn skip [x] (swap! calls conj x) x)
+(def ys (drop-while skip [1 2 false 3 nil]))
+(prn @calls (first ys) @calls (vec ys) @calls)
+(def xf (drop-while skip))
+(prn (into [] xf [1 nil 2]) (sequence xf [2 3 false 4]) (into [] xf []) (vec @calls))
+(prn (take 2 (drop-while #(< % 5000) (range))) (drop-while odd? [1 3 5]))
+""", """(nil false) () () (1 2) (1 2) (0 1)
+[] 10 [10 11 12] (10 11 12)
+:error
+[] false [1 2 false] [false 3 nil] [1 2 false]
+[nil 2] (false 4) [] [1 2 false 1 nil 2 3 false]
+(5000 5001) ()
+""", "drop-last lookahead and drop-while predicate lifetime and reuse")
+
+compare("""
+(doseq [n [3N 1.1M 3/2 -1 999999999999999999999N]]
+  (let [xs '(0 1 2 3 4 5)]
+    (prn (vec (drop n xs)) (into [] (drop n) xs)
+         (vec (take n xs)) (into [] (take n) xs))))
+(prn (into [] (drop nil) []) (try (vec (drop nil [])) (catch Throwable e :error)))
+""", """[3 4 5] [3 4 5] [0 1 2] [0 1 2]
+[2 3 4 5] [2 3 4 5] [0 1] [0 1]
+[2 3 4 5] [2 3 4 5] [0 1] [0 1]
+[0 1 2 3 4 5] [0 1 2 3 4 5] [] []
+[] [] [0 1 2 3 4 5] [0 1 2 3 4 5]
+[] :error
+""", "numeric counts in lazy and transducer take and drop")
+
+compare("""
+(def visits (atom []))
+(defn branch [x] (swap! visits conj [:branch x]) (vector? x))
+(defn children [x] (swap! visits conj [:children x]) x)
+(def tree (tree-seq branch children [[1] 2]))
+(prn [@visits (first tree) @visits])
+(prn [(vec tree) @visits])
+(def draws (atom 0))
+(defn stream [] (lazy-seq (cons (swap! draws inc) (stream))))
+(def many (tree-seq keyword? (fn [_] (stream)) :root))
+(prn [@draws (first many) @draws (nth many 5) @draws])
+(prn [(flatten [nil false [] [1 2] {:a 3}]) (flatten :leaf)
+      (first (flatten (loop [n 2000 x 42] (if (zero? n) x (recur (dec n) [x])))))
+      (take 4 (tree-seq number? #(list (inc %)) 0))])
+""", """[[] [[1] 2] [[:branch [[1] 2]] [:children [[1] 2]]]]
+[[[[1] 2] [1] 1 2] [[:branch [[1] 2]] [:children [[1] 2]] [:branch [1]] [:children [1]] [:branch 1] [:branch 2]]]
+[0 :root 4 5 6]
+[(nil false 1 2 {:a 3}) () 42 (0 1 2 3)]
+""", "tree-seq depth-first effects, bounded child lookahead and deep flatten")
+
+compare("""
+(defn observe [n]
+  (let [calls (atom 0) xs (lazy-seq (swap! calls inc) [:end])
+        result (apply list* (concat (range n) [xs]))]
+    [@calls (first result) (last result) @calls]))
+(prn (mapv observe (range 6)))
+(prn [(list* []) (list? (list* :x nil)) (list? (list* :x []))
+      (take 6 (list* 0 1 2 3 (range 4 20)))
+      (try (list*) (catch Throwable e :arity))
+      (try (list* :x :y :z :w 1) (catch Throwable e :tail))])
+""", """[[1 :end :end 1] [0 0 :end 1] [0 0 :end 1] [0 0 :end 1] [1 0 :end 1] [1 0 :end 1]]
+[nil true false (0 1 2 3 4 5) :arity :tail]
+""", "list* prefix lengths, lazy tail effects, empty input and bad arguments")
+
+compare("""
+(let [seen (atom [])
+      xs (cycle (lazy-seq (swap! seen conj :first)
+                          (cons 1 (lazy-seq (swap! seen conj :second) (list 2)))))]
+  (prn [@seen (first xs) @seen (vec (take 5 xs)) @seen]))
+(prn [(cycle nil) (list? (cycle [])) (vec (take 4 (cycle [false nil])))
+      (vec (take 3 (cycle (range)))) (try (cycle 42) (catch Throwable e :invalid))])
+(prn (apply (constantly :ok)
+            (concat [1 2 3 4 5 6] (lazy-seq (throw (ex-info "unused" {}))))))
+(prn (apply (with-meta (constantly false) {:flag true}) (take 1000 (cycle [1 2]))))
+""", """[[:first] 1 [:first] [1 2 1 2 1] [:first :second]]
+[() true [false nil false nil] [0 1 2] :invalid]
+:ok
+false
+""", "cycle replays its source and constantly ignores the lazy argument tail")
+
 compare("""
 (def a [nil 2 3])
 (def b (rest a))

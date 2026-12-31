@@ -28,39 +28,124 @@
 (defun lazy-drop (count xs)
   (deferred
    (lambda ()
-     (loop with s = (as-seq xs) repeat (max count 0) while s do (setf s (seq-next s))
+     (loop with s = (as-seq xs) with left = (require-number count)
+           while (and s (plusp left)) do (setf s (seq-next s)) (decf left)
            finally (return s)))))
 
-(defun lazy-map (fn xs &rest more)
+(defun transform-block (s limit fn mode)
+  ;; Leave the tail of the last item untouched. In particular, a lazy
+  ;; source must not be asked for the first element of its next block.
+  (let ((items nil))
+    (loop repeat limit while s
+          for x = (seq-head s) do
+            (ecase mode
+              (:copy (push x items))
+              (:map (push (funcall (call-target fn) x) items))
+              (:filter (unless (member (funcall (call-target fn) x) '(nil :false))
+                         (push x items))))
+            (setf s (seq-tail s))
+            (when (eq s :empty) (setf s nil)))
+    (values items s)))
+
+(defun lazy-transform (fn xs mode)
   (deferred
    (lambda ()
-     (let ((inputs (mapcar #'as-seq (cons xs more))))
-       (when (every #'identity inputs)
-         (seq-pair (apply (call-target fn) (mapcar #'seq-head inputs))
-                   (apply #'lazy-map fn (mapcar #'seq-tail inputs))))))))
+     ;; Skip runs of rejected items without nesting lazy calls.
+     (loop with source = xs for s = (as-seq source) while s
+           for width = (chunk-limit s) do
+             (multiple-value-bind (items rest) (transform-block s (or width 1) fn mode)
+               (when items
+                 (let ((tail (lazy-transform fn rest mode)))
+                   (return (if width (prepend-chunk items tail) (seq-pair (car items) tail)))))
+               (setf source rest))))))
+
+(defun lazy-map (fn xs &rest more)
+  (if (null more)
+      (lazy-transform fn xs :map)
+      (deferred
+       (lambda ()
+         (let ((inputs (mapcar #'as-seq (cons xs more))))
+           (when (every #'identity inputs)
+             (seq-pair (apply (call-target fn) (mapcar #'seq-head inputs))
+                       (apply #'lazy-map fn (mapcar #'seq-tail inputs)))))))))
+
+(defun drop-last (n &optional (xs nil supplied))
+  (unless supplied (setf xs n n 1))
+  ;; Emit an item only when a second cursor can see n items ahead.
+  (lazy-map (lambda (item ahead) (declare (ignore ahead)) item)
+            xs (lazy-drop n xs)))
+
+(defun drop-while (pred &optional (xs nil supplied))
+  (if supplied
+      (deferred
+       (lambda ()
+         (loop for s = (as-seq xs) then (seq-next s) while s
+               when (member (funcall (call-target pred) (seq-head s)) '(nil :false))
+                 return s)))
+      (drop-while-xf pred)))
 
 (defun lazy-filter (pred xs)
+  (lazy-transform pred xs :filter))
+
+(defun random-sample (probability &optional (xs nil supplied))
+  (flet ((draw (item)
+           (declare (ignore item))
+           (if (numeric-compare #'< (random-double) probability) :true :false)))
+    (if supplied (lazy-filter #'draw xs) (filter-xf #'draw t))))
+
+(defun tree-sequence (branch children root)
+  ;; Keep unvisited siblings in an explicit stack so deep trees do not
+  ;; need a native call frame per level.
+  (labels ((walk (pending)
+             (deferred
+              (lambda ()
+                (when pending
+                  (let* ((nodes (car pending)) (node (seq-head nodes))
+                         (siblings (seq-next nodes)) (rest (cdr pending)))
+                    (when siblings (push siblings rest))
+                    (unless (member (funcall (call-target branch) node) '(nil :false))
+                      (let ((kids (as-seq (funcall (call-target children) node))))
+                        ;; JVM mapcat reads up to four children while dispatching
+                        ;; concat. Their subtrees are still visited on demand.
+                        (when kids
+                          (loop with s = kids repeat 3 while s do (setf s (seq-next s)))
+                          (push kids rest))))
+                    (seq-pair node (walk rest))))))))
+    (walk (list (prepend root :empty)))))
+
+(defun flatten-sequence (root)
+  (flet ((branch (x) (if (sequential-p x) :true :false))
+         (leaf (x) (if (sequential-p x) :false :true)))
+    (lazy-filter #'leaf (seq-tail (as-seq (tree-sequence #'branch #'as-seq root))))))
+
+(defun concat-parts (current remaining)
   (deferred
    (lambda ()
-     ;; A long run of rejected items must not nest thunks or native calls.
-     (loop for s = (as-seq xs) then (seq-next s) while s
-           for value = (seq-head s)
-           unless (member (funcall (call-target pred) value) '(nil :false))
-             return (seq-pair value (lazy-filter pred (seq-tail s)))))))
+     (loop with s = (as-seq current) with more = remaining
+           while (and (null s) more)
+             do (setf s (as-seq (seq-head more)) more (seq-next more))
+           finally
+             (when s
+               (let ((width (chunk-limit s)))
+                 (unless width (return (seq-pair (seq-head s) (concat-parts (seq-tail s) more))))
+                 (multiple-value-bind (items rest) (transform-block s width nil :copy)
+                   (return (prepend-chunk items (concat-parts rest more))))))))))
 
 (defun lazy-concat (&rest inputs)
-  (deferred
-   (lambda ()
-     (loop for (xs . more) on inputs for s = (as-seq xs)
-           when s return (seq-pair (seq-head s) (apply #'lazy-concat (seq-tail s) more))))))
+  (concat-parts (first inputs) (when (rest inputs) (persistent-list (rest inputs)))))
+
+(defun spread-concat (first second more)
+  ;; Keep the variadic arguments as a sequence. The outer input may be infinite.
+  (concat-parts first (seq-pair second more)))
 
 (defun range-from (start end step)
-  (deferred
-   (lambda ()
-     (when (or (null end) (cond ((plusp (exact-value step)) (numeric-compare #'< start end))
-                                ((minusp (exact-value step)) (numeric-compare #'> start end))
-                                (t (not (numeric-compare #'= start end)))))
-       (seq-pair start (range-from (numeric-operation #'+ start step t) end step))))))
+  (cond ((null end)
+         (deferred (lambda () (seq-pair start (range-from (1+ start) nil 1)))))
+        ((zerop (exact-value step))
+         (if (numeric-compare #'= start end) :empty (repeat-value start nil)))
+        ((numeric-compare (if (plusp (exact-value step)) #'< #'>) start end)
+         (bounded-range start end step))
+        (t :empty)))
 
 (defun lazy-range (&optional (a nil first) (b nil second) (step 1))
   (when first (require-number a))
@@ -69,6 +154,15 @@
   (cond (second (range-from a b step))
         (first (range-from 0 a 1))
         (t (range-from 0 nil 1))))
+
+(defun cycle-from (start current)
+  (seq-pair (seq-head current)
+            (deferred (lambda () (cycle-from start (or (seq-next current) start))))))
+
+(defun lazy-cycle (xs)
+  ;; Keep the original sequence so subsequent passes reuse realized items.
+  (let ((start (as-seq xs)))
+    (if start (cycle-from start start) :empty)))
 
 (defun repeat-value (value remaining)
   (if (eql remaining 0) :empty
@@ -123,12 +217,22 @@
                            (if supplied (lazy-take n xs) (count-xf n t))))
   (funcall bind "drop" (lambda (n &optional (xs nil supplied))
                            (if supplied (lazy-drop n xs) (count-xf n nil))))
+  (funcall bind "drop-last" #'drop-last)
+  (funcall bind "drop-while" #'drop-while)
   (funcall bind "map" (lambda (fn &rest inputs)
                         (if inputs (apply #'lazy-map fn inputs) (map-xf fn))))
   (funcall bind "filter" (lambda (pred &optional (xs nil supplied))
                            (if supplied (lazy-filter pred xs) (filter-xf pred t))))
-  (funcall bind "concat" #'lazy-concat)
+  (let ((concat (register-variadic #'lazy-concat 2 nil #'spread-concat)))
+    (funcall bind "concat" concat)
+    (funcall bind "mapcat" (lambda (fn &rest inputs)
+                             (if inputs (seq-apply concat (apply #'lazy-map fn inputs))
+                                 (compose-functions (map-xf fn) #'cat-xf)))))
   (funcall bind "range" #'lazy-range)
+  (funcall bind "cycle" #'lazy-cycle)
+  (funcall bind "random-sample" #'random-sample)
+  (funcall bind "tree-seq" #'tree-sequence)
+  (funcall bind "flatten" #'flatten-sequence)
   (funcall bind "repeat" #'lazy-repeat)
   (funcall bind "repeatedly" #'lazy-repeatedly)
   (funcall bind "iterate" #'lazy-iterate)

@@ -49,6 +49,7 @@
          (unless (name-p x) (write-char #\:))
          (write-string (symbol-name x)))
         ((consp x) (format t "#'~A" (second x)))
+        ((unbound-root-p x) (format t "Unbound: #'~A" (unbound-root-name x)))
         ((agent-p x) (write-string "#<agent>"))
         ((tx-ref-p x) (write-string "#<ref>"))
         ((atomic-ref-p x) (write-string "#<atom>"))
@@ -147,7 +148,9 @@
       (bind "not=" (lambda (x &rest more)
                      (if (eq :true (apply #'equal-values x more)) :false :true)))
       (bind "any?" (lambda (x) (declare (ignore x)) :true))
-      (bind "constantly" (lambda (x) (lambda (&rest args) (declare (ignore args)) x)))
+      (bind "constantly" (lambda (x)
+                           ;; apply can pass the remaining sequence without collecting it.
+                           (register-variadic (constantly x) 0 nil (constantly x))))
       (bind "true?" (lambda (x) (if (eq x :true) :true :false)))
       (bind "false?" (lambda (x) (if (eq x :false) :true :false)))
       (bind "boolean?" (lambda (x) (if (member x '(:true :false)) :true :false)))
@@ -183,6 +186,9 @@
       (bind "keys" #'map-keys)
       (bind "vals" #'map-vals)
       (bind "select-keys" #'select-keys)
+      (bind "zipmap" #'zip-map)
+      (bind "merge" (lambda (&rest maps) (merge-maps maps)))
+      (bind "merge-with" (lambda (fn &rest maps) (merge-maps maps fn)))
       (bind "vector" #'make-vec)
       (bind "hash" #'value-hash)
       (bind "get" #'lookup)
@@ -197,6 +203,7 @@
       (transient-procedures #'bind)
       (lazy-procedures #'bind)
       (numeric-procedures #'bind)
+      (parsing-procedures #'bind)
       (arithmetic-procedures #'bind)
       (callable-procedures #'bind)
       (record-procedures #'bind)
@@ -216,6 +223,7 @@
       (bind "str" #'str)
       (transducer-procedures #'bind)
       (setf (car *out-var*) *standard-output*
+            (gethash (second *assert-var*) table) *assert-var*
             (gethash (second *out-var*) table) *out-var*
             (gethash (second *readably-var*) table) *readably-var*
             (gethash "evergreen/capture-output" table)
@@ -291,6 +299,7 @@
   ;; Overflow and invalid operations give Infinity and NaN, as on the JVM.
   (egcl-ext:set-float-traps nil)
   (let ((*tier* :auto) (*namespace* "user") (*vars* (initial-vars))
+        (*dynamic-bindings* (list (dynamic-binding *assert-var* :true)))
         (*macros* (make-hash-table :test 'equal))
         (*namespaces* (make-hash-table :test 'equal))
         (*source-root* "")

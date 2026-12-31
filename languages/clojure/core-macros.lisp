@@ -23,6 +23,45 @@
     (macro-call "if" (first clauses) (second clauses)
                 (apply #'macro-call "clojure.core/cond" (cddr clauses)))))
 
+(defun expand-assert (test &optional (message nil supplied))
+  (when (assertions-enabled-p)
+    (macro-call "if" test nil
+                (macro-call "evergreen/assertion-failed"
+                            (apply #'macro-call "clojure.core/str" "Assert failed: "
+                                   (append (when supplied (list message (string #\Newline)))
+                                           (list (macro-call "clojure.core/pr-str"
+                                                             (macro-call "quote" test)))))))))
+
+(defun expand-case (test &rest clauses)
+  ;; Constants are data. The outer list of a group supplies alternatives,
+  ;; all sharing one result expression, even when it expands another macro.
+  (let ((table (map-literal)) (results (make-vec)) (value (gensym))
+        (has-pairs (cdr clauses)))
+    (loop while (cdr clauses) for key = (pop clauses) for result = (pop clauses)
+          for keys = (if (seq-p key) (collect-items key) (list key))
+          when keys do
+            (dolist (constant keys)
+              (setf table (map-put table constant (pvec-size results) t)))
+            (setf results (conj-one results result)))
+    (when (and has-pairs (zerop (pmap-size table)))
+      (error "case has no constants in its groups"))
+    (macro-call "clojure.core/let" (make-vec value test)
+                (apply #'macro-call "case*" value table results clauses))))
+
+(defun expand-dotimes (binding &rest body)
+  (unless (and (pvec-p binding) (= (pvec-size binding) 2) (name-p (vec-nth binding 0)))
+    (error "dotimes expects [name count]"))
+  ;; Evaluate the bound in the outer scope, even if the index shadows
+  ;; a name in the count expression. The increment never exceeds limit.
+  (let ((index (vec-nth binding 0)) (limit (gensym)))
+    (macro-call "clojure.core/let"
+                (make-vec limit (macro-call "clojure.core/long" (vec-nth binding 1)))
+                (macro-call "clojure.core/loop" (make-vec index 0)
+                            (apply #'macro-call "clojure.core/when"
+                                   (macro-call "clojure.core/<" index limit)
+                                   (append body (list (macro-call "recur"
+                                                                  (macro-call "clojure.core/inc" index)))))))))
+
 (defun expand-conditional-binding (kind binding body &optional alternative)
   (unless (and (pvec-p binding) (= (pvec-size binding) 2))
     (error "expected a binding vector with two forms"))
@@ -146,6 +185,13 @@
              (setf (gethash key *vars*) (list fn key (map-literal (keyword-name "macro") :true))
                    (gethash key *macros*) fn))))
     (register "letfn" #'expand-letfn)
+    (register "declare"
+              (lambda (&rest names)
+                (apply #'macro-call "do"
+                       (loop for name in names
+                             for tags = (put (metadata name) (keyword-name "declared") :true)
+                             collect (macro-call "def" (with-meta name tags))))))
+    (register "dotimes" #'expand-dotimes)
     (register "with-out-str" (lambda (&rest body)
                                (macro-call "evergreen/capture-output"
                                            (apply #'macro-call "fn*" (make-vec) body))))
@@ -168,6 +214,9 @@
     (register "and" (lambda (&rest args) (expand-logic t args)))
     (register "or" (lambda (&rest args) (expand-logic nil args)))
     (register "cond" #'expand-cond)
+    (register "comment" (lambda (&rest body) (declare (ignore body)) nil))
+    (register "assert" #'expand-assert)
+    (register "case" #'expand-case)
     (register "when" (lambda (test &rest body)
                        (macro-call "if" test (apply #'macro-call "do" body))))
     (register "when-not" (lambda (test &rest body)

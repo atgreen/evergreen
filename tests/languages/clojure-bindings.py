@@ -4,6 +4,83 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(def x)
+(def y)
+(def p x)
+(prn (bound?) (bound? #'x) (thread-bound?) (thread-bound? #'x) (nil? x)
+     (identical? x (var-get #'x)) (identical? x y) (ifn? x) (fn? x) (str x))
+(prn (try (x 1) (catch IllegalStateException e (ex-message e))))
+(def v (def x nil))
+(prn (bound? #'x) (identical? v (def x)) (nil? x) (bound? #'x #'y) (str p))
+(prn (declare) (declare a b) (:declared (meta #'a)) (:declared (meta #'b)))
+(defn read-later [] (a))
+(defn a [] :ok)
+(prn (read-later) (:declared (meta #'a)))
+(def ^:dynamic *flag*)
+(prn (bound? #'*flag*) (binding [*flag* nil] [(bound? #'*flag*) (thread-bound? #'*flag*) (var-get #'*flag*)]) (bound? #'*flag*))
+(prn (try (bound? nil) (catch Throwable e :error)))
+(def z)
+(set-validator! #'z number?)
+(prn (bound? #'z) (try (alter-var-root #'z (constantly :oops)) (catch IllegalStateException e :bad))
+     (bound? #'z) (alter-var-root #'z (constantly 7)) (bound? #'z))
+(def watched (atom []))
+(add-watch #'z :k (fn [_ _ before after] (swap! watched conj [before after])))
+(declare z)
+(prn z @watched (macroexpand-1 '(declare one two)))
+""", """true false true false false true false true false "Unbound: #'user/x"
+"Attempting to call unbound fn: #'user/x"
+true true true false "Unbound: #'user/x"
+nil #'user/b true true
+:ok nil
+false [true true nil] false
+:error
+false :bad false 7 true
+7 [] (do (def one) (def two))
+""", "unbound Vars, forward declarations, dynamic bindings and validators")
+
+compare("""
+(def ^:dynamic *score* 2)
+(def scores {#'*score* :present})
+(def seen (atom []))
+(add-watch #'*score* :k (fn [k r old new] (swap! seen conj [k (= r #'*score*) old new])))
+(binding [*score* 3] (set-validator! #'*score* even?))
+(binding [*score* 10]
+  (prn [(alter-var-root #'*score* + 2 2) *score*
+        (try (set! *score* 3) (catch IllegalStateException e :bad))
+        (var-set #'*score* 8) *score*]))
+(prn [*score* @seen (try (binding [*score* 1] *score*) (catch IllegalStateException e :bad))
+      (try (alter-var-root #'*score* inc) (catch IllegalStateException e :bad))])
+(def ^:dynamic *score* 4)
+(prn [*score* @seen (= even? (get-validator #'*score*))])
+(remove-watch #'*score* :k)
+(def jobs (mapv (fn [_] (future (dotimes [_ 25] (alter-var-root #'*score* + 2)))) (range 4)))
+(run! deref jobs)
+(prn [*score* (count @seen) (get scores #'*score*)])
+""", """[6 10 :bad 8 8]
+[6 [[:k true 2 6]] :bad :bad]
+[4 [[:k true 2 6] [:k true 6 4]] true]
+[204 2 :present]
+""", "Var validators, root updates during binding, redefinition and concurrent writers")
+
+compare("""
+(def ^:dynamic *slot* :root)
+(def ^:dynamic *other* nil)
+(prn [(try (set! *slot* :bad) (catch Throwable e :root-protected))
+      (try (eval '(let [*slot* 1] (set! *slot* 4))) (catch Throwable e :local))
+      *slot*])
+(binding [*slot* :bound]
+  (prn [(binding [*other* 1] (set! *slot* 2)) *slot*
+        (binding [*slot* 3] (var-set #'*slot* 4)) *slot*])
+  (prn [@(future (try (set! *slot* :bad) (catch Throwable e :inherited)))
+        @(future (binding [*slot* 5] (set! *slot* 6))) *slot*]))
+(prn *slot*)
+""", """[:root-protected :local :root]
+[2 2 4 2]
+[:inherited 6 2]
+:root
+""", "set! and var-set respect local shadowing, binding ownership and restoration")
+
+compare("""
 (println (let [[a b] [20 22]] (+ a b)))
 (println (let [[a [b & more] :as all] [1 [2 3 4]]] [a b more all]))
 (println (let [[a b & more] '(1)] [a b more]))

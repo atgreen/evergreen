@@ -2,14 +2,25 @@
 
 (in-package :evergreen.clojure)
 
+(define-condition invalid-argument (simple-error) ())
+(define-condition invalid-reference-state (simple-error) ())
+
+(defun no-matching-clause (value)
+  (error 'invalid-argument :format-control "No matching clause: ~A"
+                           :format-arguments (list (str value))))
+
 (define-condition assertion-failure (error)
-  ((location :initarg :location :reader assertion-location))
+  ((location :initarg :location :reader assertion-location)
+   (message :initarg :message :reader assertion-message))
   (:report (lambda (condition out)
-             (format out "~A: Assert failed" (assertion-location condition)))))
+             (format out "~A: ~A" (assertion-location condition) (assertion-message condition)))))
+
+(defun assertion-failed (location message)
+  (error 'assertion-failure :location location :message message))
 
 (defun check-assertion (value location)
   (when (member value '(nil :false))
-    (error 'assertion-failure :location location)))
+    (assertion-failed location "Assert failed")))
 
 (define-condition exception-info (error)
   ((message :initarg :message :reader info-message)
@@ -26,7 +37,10 @@
   (funcall bind "ex-info" #'exception-info)
   (funcall bind "ex-data" (lambda (x) (when (typep x 'exception-info) (info-data x))))
   (funcall bind "ex-cause" (lambda (x) (when (typep x 'exception-info) (info-cause x))))
-  (funcall bind "ex-message" (lambda (x) (when (typep x 'error) (princ-to-string x)))))
+  (funcall bind "ex-message" (lambda (x)
+                               (typecase x
+                                 (assertion-failure (assertion-message x))
+                                 (error (princ-to-string x))))))
 
 (defun exception-category (node)
   ;; These names select native condition categories. No class loader
@@ -40,6 +54,10 @@
           ((member name '("AssertionError" "java.lang.AssertionError") :test #'equal)
            'assertion-failure)
           ((equal name "clojure.lang.ExceptionInfo") 'exception-info)
+          ((member name '("IllegalStateException" "java.lang.IllegalStateException") :test #'equal)
+           'invalid-reference-state)
+          ((member name '("IllegalArgumentException" "java.lang.IllegalArgumentException") :test #'equal)
+           'invalid-argument)
           ((member name '("ArithmeticException" "java.lang.ArithmeticException") :test #'equal)
            'arithmetic-error)
           (t (fail node "unsupported native catch type ~A" name)))))
