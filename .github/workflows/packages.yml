@@ -58,8 +58,10 @@ jobs:
           path: |
             target/packages/egcl_*_amd64.deb
             target/packages/egscm_*_amd64.deb
+            target/packages/egclj_*_amd64.deb
             target/packages/egcl-linux-x86_64-*.tar.gz
             target/packages/egscm-linux-x86_64-*.tar.gz
+            target/packages/egclj-linux-x86_64-*.tar.gz
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
@@ -101,6 +103,7 @@ jobs:
             target/packages/egcl-*.src.rpm
             target/packages/egcl-*.x86_64.rpm
             target/packages/egscm-*.x86_64.rpm
+            target/packages/egclj-*.x86_64.rpm
           if-no-files-found: error
           compression-level: 0
           retention-days: 1

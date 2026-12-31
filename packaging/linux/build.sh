@@ -20,8 +20,8 @@ trap 'rm -rf -- "$tmp"' EXIT
 if [[ $part != srpm ]]; then
     compiler/bootstrap/check-release.sh "$bin"
     # Stage each frontend separately. The saved image is part of its ELF.
-    make egscm
-    for name in egcl egscm; do
+    make egscm egclj
+    for name in egcl egscm egclj; do
         tree="$tmp/$name-linux-x86_64"
         doc="$tree/usr/share/doc/$name"
         mkdir -p "$tree/DEBIAN"
@@ -42,6 +42,11 @@ if [[ $part != srpm ]]; then
                 title=Scheme
                 detail="Native Scheme compiler and REPL targeting R7RS-small."
                 install -m644 docs/user/scheme.md examples/scheme/{escape,srfi}.scm languages/scheme/srfi/SRFI-NOTICES.txt "$doc/"
+                ;;
+            egclj)
+                title=Clojure
+                detail="Native compiler and REPL for a Clojure dialect. A preview: see the guide for what it covers."
+                install -m644 docs/user/lisps.md examples/clojure/{vector,histogram}.clj "$doc/"
                 ;;
         esac
         glibc=$(readelf --version-info "$tree"/usr/bin/* | grep -oE 'GLIBC_[0-9.]+' | sort -Vu | tail -1)
@@ -69,9 +74,7 @@ if [[ $part != deb ]]; then
     # No prebuilt EGCL in the SRPM. Include all locked crates for offline builds.
     src="egcl-$version"
     mkdir -p "$tmp/SOURCES" "$tmp/$src"
-    # Keep the preview frontend in the development checkout only.
-    git archive HEAD -- . ':(exclude)languages/clojure' \
-        ':(exclude)examples/clojure' | tar -xf - -C "$tmp/$src"
+    git archive HEAD | tar -xf - -C "$tmp/$src"
     (cd "$tmp/$src" && cargo vendor --offline --locked vendor >cargo-config.toml)
     # Cargo indexes even upstream editor settings. Keep checksums for every
     # distributed file and restore Cargo's hidden filenames in RPM %prep.
