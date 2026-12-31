@@ -23,7 +23,8 @@ enum {
     T_HANDLE,   /* an egpy object, by handle */
     T_TYPE,     /* a builtin type, by index into egpy_builtin_types */
     T_COMPLEX, T_BYTEARRAY, T_SET, T_FROZENSET, T_SLICE,
-    T_TYPEOBJ   /* a C type that is not builtin: its pointer */
+    T_TYPEOBJ,  /* a C type that is not builtin: its pointer */
+    T_VALUED    /* as T_OBJ, then the value the object carries as a builtin one */
 };
 
 /* Requests in either direction. */
@@ -62,6 +63,7 @@ PyObject *egpy_decode(const uint8_t **p);           /* wire to a new reference *
 /* Ask egpy. ARGS are borrowed and may be NULL. Returns a new reference,
    or NULL with the error indicator set. */
 PyObject *egpy_up(int op, int code, PyObject *a, PyObject *b, PyObject *c);
+PyObject *egpy_up_value(int op, int code, PyObject *a, PyObject *b, PyObject *c);
 int egpy_is_proxy(PyObject *o);
 extern PyTypeObject EgpyProxy_Type;
 
@@ -76,5 +78,9 @@ int egpy_long_fits_int64(PyObject *v, int64_t *out);
 PyObject *egpy_new_exception(PyObject *type, PyObject *args);
 void egpy_fatal(const char *what);
 PyObject *egpy_type_lookup(PyTypeObject *type, PyObject *name);  /* borrowed */
+
+void *egpy_builtin_capsule(const char *name);
+
+int egpy_extension_object(PyObject *o);
 
 #endif

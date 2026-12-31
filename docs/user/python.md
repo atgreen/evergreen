@@ -1,10 +1,12 @@
 # Evergreen Python
 
 `egpy` runs Python 3 source with the same native compilers, garbage
-collector and runtime as `egcl`, `egscm` and `egclj`. It is not CPython
-and it does not load CPython extension modules. It is a standalone
-executable with its own parser, object model and library, written in
-Common Lisp and compiled to Evergreen Core.
+collector and runtime as `egcl`, `egscm` and `egclj`. It is not
+CPython. It is a standalone executable with its own parser and object
+model, written in Common Lisp and compiled to Evergreen Core. It can
+run CPython 3.14's standard library from an installed CPython and,
+through an adapter library, load extension modules built for CPython
+3.14, NumPy among them.
 
 On Linux x86-64, install the [source build prerequisites](../../README.md#getting-egcl).
 From an `eg-lisp` checkout, run
@@ -116,13 +118,57 @@ prints, in T1, T2 and automatic mode (`make test-egpy`).
 | Suspended handlers | [generator_handlers.py](../../tests/languages/python/generator_handlers.py) | `yield` inside `try`, `except`, `else`, `finally` and `with`; `break`, `continue` and `return` through cleanups; `close()` running `finally` and `__exit__`; `sys.exc_info()` |
 | Builtin subclasses | [subclasses.py](../../tests/languages/python/subclasses.py) | Classes derived from `list`, `dict`, `float`, `int`, `str`, `tuple` and `set`: inherited methods and operators, `super()`, `__new__`, hashing and comparison with plain values |
 | Metaclasses | [metaclasses.py](../../tests/languages/python/metaclasses.py) | Classes derived from `type`: `__prepare__` with a namespace object, `__new__`, `__init__`, `__call__`, special methods and properties on the metaclass, `type(name, bases, dict)`, subclasses of `property` and `classmethod` |
+| Pattern matching | [match_statement.py](../../tests/languages/python/match_statement.py) | `match` with literal, capture, sequence, mapping, class, OR and AS patterns, guards and starred names |
+| Builtin types | [builtin_types.py](../../tests/languages/python/builtin_types.py) | `complex`, `bytearray`, `memoryview`, `exec`, `eval`, `compile`, class body order, the object protocol, `sys`, `itertools`, `posix` |
+| Library support | [library_support.py](../../tests/languages/python/library_support.py) | Text encodings and error handlers, `memoryview` as a window, `X \| Y`, annotations, `__subclasses__` |
+| Async statements | [async_statements.py](../../tests/languages/python/async_statements.py) | `async with` and `async for`, driven by hand |
+| Modern strings | [fstring_nesting.py](../../tests/languages/python/fstring_nesting.py) | f-strings that reuse their quotes (PEP 701), template strings `t"..."` (PEP 750) |
 | Namespaces | [namespaces.py](../../tests/languages/python/namespaces.py) | Live `globals()`, class-body `locals()`, `vars()` and `__dict__`; `import builtins` |
 | Standalone use | [python.py](../../tests/languages/python.py) | Empty directory, no PATH, closures across GC, REPL recovery, exit codes |
 
-The builtin modules are `math`, `sys`, `time` and `evergreen`. A
-`.py` file next to the program, or in a package directory with
-`__init__.py`, can be imported. Directories in the `PYTHONPATH`
-environment variable are searched after the program's own.
+A `.py` file next to the program, or in a package directory with
+`__init__.py`, can be imported, with relative imports. Directories in
+the `PYTHONPATH` environment variable are searched after the program's
+own.
+
+### The standard library
+
+`egpy` has no library of its own beyond a few modules: `math`, `sys`,
+`time`, `evergreen`, `itertools`, `errno`, `posix` and `atexit`. It
+runs CPython 3.14's library from an installed CPython instead. Put its
+directory on `PYTHONPATH`:
+
+```sh
+lib=$(python3.14 -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')
+PYTHONPATH=$lib:$lib/lib-dynload egpy -c 'import re, enum, collections; print(re.findall(r"\d+", "a1b22"))'
+```
+
+`make test-egpy-capi` compares these with CPython 3.14, program by
+program: `enum`, `os`, `os.path`, `stat`, `collections`, `functools`,
+`operator`, `contextlib`, `warnings`, `abc`, `copy`, `weakref`,
+`keyword`, `reprlib`, `types`, `re`, `io`, `typing` and `inspect`.
+Beyond those, these modules import but are not tested: `json`,
+`textwrap`, `datetime`, `pathlib`, `argparse`, `heapq`, `bisect`,
+`struct`, `shutil`, `glob`, `fnmatch`, `pickle`, `calendar`, `pprint`,
+`uuid`, `difflib`, `html`, `urllib.parse`, `socket`, `threading`,
+`queue`, `configparser` and `xml.etree.ElementTree`. These do not
+import yet: `random`, `string`, `fractions`, `decimal`, `logging`,
+`unittest`, `traceback`, `subprocess`, `asyncio`, `base64`, `hashlib`,
+`csv`, `gzip`, `zipfile`, `sqlite3` and `ctypes`. A module that needs
+a C module CPython compiles into its interpreter works only where
+`egpy` has its own version of it: the
+[C-API adapter page](../developer/python-capi.md) lists them.
+
+With the adapter built (`make egpy-capi`) and the installed CPython's
+`site-packages` on `PYTHONPATH` as well, `import numpy` works:
+
+```sh
+site=$(python3.14 -c 'import numpy, os; print(os.path.dirname(os.path.dirname(numpy.__file__)))')
+PYTHONPATH=$lib:$lib/lib-dynload:$site egpy -c 'import numpy; print(numpy.arange(6).reshape(2, 3).sum(axis=0))'
+```
+
+That takes about 14 seconds, nearly all of it compiling NumPy's and the
+library's Python modules from source: `egpy` keeps no compiled files.
 
 ## Known gaps
 
@@ -140,18 +186,27 @@ environment variable are searched after the program's own.
   `frozenset`, `list`, `dict` or `set`. Builtin functions that insist on
   an exact builtin value, rather than using its methods, may still
   reject such an instance.
-- There is no `match`, complex numbers, `except*` or annotation
-  evaluation. Annotations are parsed and ignored. `async def` and
-  `await` work, but `async for`, `async with` and an event loop do not.
-- Extension modules compiled for CPython 3.14 can be imported through
-  the [C-API adapter](../developer/python-capi.md) (`make egpy-capi`),
-  which is work in progress: a test extension and CPython's `_struct`,
-  `_socket` and `select` work.
-- CPython's own standard library does not run yet. Of the 80 Python
-  files `http.server` imports, all compile, and the first to fail when
-  run is `enum`, which needs a metaclass.
-- The standard library is limited to the modules above. `collections`,
-  `itertools`, `functools`, `re`, `json` and `os` are not available.
+- There is no `except*`. Annotations of a function are evaluated when
+  `__annotations__` is first read, and those of a class when its body
+  runs. One that names something not defined yet becomes that name as
+  a string. `async def`, `await`, `async for` and `async with` work,
+  but there is no event loop: `asyncio` is untested.
+- `egpy` always runs in UTF-8 mode, like `python -X utf8`. It cannot
+  hold a lone surrogate in a string, so the `surrogateescape` handler
+  keeps an undecodable byte as the character of the same number.
+- An instance's `__dict__` and a module's globals do not keep
+  insertion order. A class body does.
+- There are no frame, traceback or code objects. `sys._getframe()`
+  returns an object that says nothing about the caller, an error shows
+  one location and not a call chain, and `tokenize`, `ast.parse`,
+  `inspect.getsource` and `dis` can be imported but not used.
+- Extension modules compiled for CPython 3.14 are imported through the
+  [C-API adapter](../developer/python-capi.md) (`make egpy-capi`). Its
+  page lists what does not work, starting with Python subclasses of a
+  C type.
+- Start-up takes 0.4 s, and a program that imports much of CPython's
+  library waits while it is compiled: `import typing` takes about
+  2.6 s.
 - Python threads are not supported.
 
 ## Measurements
@@ -177,3 +232,15 @@ A method call on a builtin object, such as `d.get(w)`, costs about
 200 ns against CPython's 45 ns. Sorting and joining freshly made
 strings are about three times slower for the first second of a run,
 until the collector has tenured them.
+
+Importing is where `egpy` is far behind, because it compiles each
+module from source on every run (CPython 3.14, one run each):
+
+| Import | CPython | egpy |
+| --- | --- | --- |
+| Nothing: `-c pass` | 0.03 s | 0.45 s, 195 MB |
+| `enum` | 0.03 s | 1.4 s |
+| `typing` | 0.04 s | 2.6 s |
+| `re` | 0.04 s | 3.1 s |
+| `inspect` | 0.07 s | 6.3 s |
+| `numpy` | 0.13 s, 28 MB | 14 s, 864 MB |

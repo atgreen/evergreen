@@ -167,7 +167,7 @@ used. When FINAL is false, a sequence cut short at the end is left."
                                                (not (and (= b #xF4) (> c #x8F))))))
                                  (progn (setf code (logior (ash code 6) (logand c #x3F))) (incf j))
                                  (setf ok nil))))
-                  (cond ((not ok) (bad i (+ i j) (if (= j 1) "invalid start byte" "invalid continuation byte")))
+                  (cond ((not ok) (bad i (+ i j) "invalid continuation byte"))
                         ((<= j need)        ; the input ends inside the sequence
                          (if final
                              (bad i n "unexpected end of data")
@@ -255,7 +255,7 @@ used. When FINAL is false, a sequence cut short at the end is left."
 (defun octets-of (x)
   (let ((v (native-value x)))
     (cond ((typep v '(vector (unsigned-byte 8))) v)
-          ((and (py-object-p v) (instance-slot v "obj")) (octets-of (instance-slot v "obj")))
+          ((view-p v) (view-octets v))
           (t (type-fail "a bytes-like object is required, not '~A'" (type-name x))))))
 
 (defun define-codecs-module ()

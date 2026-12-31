@@ -1049,7 +1049,7 @@ PyObject *PyLong_FromDouble(double x)
 {
     if (x > -9.2e18 && x < 9.2e18) return PyLong_FromLongLong((long long)x);
     PyObject *f = PyFloat_FromDouble(x);
-    PyObject *r = f ? egpy_up(OP_UNARY, U_INT, f, NULL, NULL) : NULL;
+    PyObject *r = f ? egpy_up_value(OP_UNARY, U_INT, f, NULL, NULL) : NULL;
     Py_XDECREF(f);
     return r;
 }
@@ -1338,27 +1338,42 @@ static PyObject *compare_result(int c, int op)
 static PyObject *long_richcompare(PyObject *a, PyObject *b, int op)
 {
     if (!PyLong_Check(a) || !PyLong_Check(b)) {
-        if (PyFloat_Check(b) || PyFloat_Check(a)) return egpy_up(OP_COMPARE, op, a, b, NULL);
+        if (PyFloat_Check(b) || PyFloat_Check(a)) return egpy_up_value(OP_COMPARE, op, a, b, NULL);
         Py_RETURN_NOTIMPLEMENTED;
     }
     return compare_result(long_compare((PyLongObject *)a, (PyLongObject *)b), op);
 }
 
 /* Number slots of the builtin types ask egpy, with the operands by value. */
-#define UP_BINARY(name, code) static PyObject *name(PyObject *a, PyObject *b) { return egpy_up(OP_BINARY, code, a, b, NULL); }
-#define UP_UNARY(name, code) static PyObject *name(PyObject *a) { return egpy_up(OP_UNARY, code, a, NULL, NULL); }
+/* The builtin types ask egpy to do arithmetic. Not when an operand is an
+   object of an extension type: egpy would only ask that object, which
+   comes back here. Py_NotImplemented lets the caller try the other
+   operand's own slot, as int and float do in CPython. */
+int egpy_extension_object(PyObject *o)
+{
+    PyTypeObject *t = Py_TYPE(o);
+    return t != &EgpyProxy_Type && egpy_builtin_type_index(t) < 0;
+}
+#define UP_BINARY(name, code) static PyObject *name(PyObject *a, PyObject *b) { \
+    if (egpy_extension_object(a) || egpy_extension_object(b)) Py_RETURN_NOTIMPLEMENTED; \
+    return egpy_up_value(OP_BINARY, code, a, b, NULL); }
+#define UP_UNARY(name, code) static PyObject *name(PyObject *a) { return egpy_up_value(OP_UNARY, code, a, NULL, NULL); }
 UP_BINARY(up_add, B_ADD) UP_BINARY(up_sub, B_SUB) UP_BINARY(up_mul, B_MUL) UP_BINARY(up_rem, B_REM)
 UP_BINARY(up_divmod, B_DIVMOD) UP_BINARY(up_lshift, B_LSHIFT) UP_BINARY(up_rshift, B_RSHIFT)
 UP_BINARY(up_and, B_AND) UP_BINARY(up_xor, B_XOR) UP_BINARY(up_or, B_OR)
 UP_BINARY(up_floordiv, B_FLOORDIV) UP_BINARY(up_truediv, B_TRUEDIV)
 UP_UNARY(up_neg, U_NEG) UP_UNARY(up_pos, U_POS) UP_UNARY(up_abs, U_ABS) UP_UNARY(up_invert, U_INVERT)
 UP_UNARY(up_int, U_INT) UP_UNARY(up_float, U_FLOAT) UP_UNARY(up_repr, U_REPR) UP_UNARY(up_str, U_STR)
-static PyObject *up_pow(PyObject *a, PyObject *b, PyObject *c) { return egpy_up(OP_BINARY, B_POW, a, b, c == Py_None ? NULL : c); }
-static PyObject *up_richcompare(PyObject *a, PyObject *b, int op) { return egpy_up(OP_COMPARE, op, a, b, NULL); }
-static PyObject *up_getitem(PyObject *a, PyObject *k) { return egpy_up(OP_GETITEM, 0, a, k, NULL); }
+static PyObject *up_pow(PyObject *a, PyObject *b, PyObject *c)
+{
+    if (egpy_extension_object(a) || egpy_extension_object(b)) Py_RETURN_NOTIMPLEMENTED;
+    return egpy_up_value(OP_BINARY, B_POW, a, b, c == Py_None ? NULL : c);
+}
+static PyObject *up_richcompare(PyObject *a, PyObject *b, int op) { return egpy_up_value(OP_COMPARE, op, a, b, NULL); }
+static PyObject *up_getitem(PyObject *a, PyObject *k) { return egpy_up_value(OP_GETITEM, 0, a, k, NULL); }
 static int up_contains(PyObject *a, PyObject *x)
 {
-    PyObject *r = egpy_up(OP_CONTAINS, 0, a, x, NULL);
+    PyObject *r = egpy_up_value(OP_CONTAINS, 0, a, x, NULL);
     if (!r) return -1;
     int t = r == Py_True;
     Py_DECREF(r);
@@ -1366,7 +1381,7 @@ static int up_contains(PyObject *a, PyObject *x)
 }
 static Py_hash_t up_hash(PyObject *a)
 {
-    PyObject *r = egpy_up(OP_UNARY, U_HASH, a, NULL, NULL);
+    PyObject *r = egpy_up_value(OP_UNARY, U_HASH, a, NULL, NULL);
     if (!r) return -1;
     Py_hash_t h = (Py_hash_t)PyLong_AsUnsignedLongLongMask(r);
     Py_DECREF(r);
@@ -1400,7 +1415,7 @@ static PyObject *long_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
     (void)kwds;
     PyObject *x = PyTuple_GET_SIZE(args) ? PyTuple_GET_ITEM(args, 0) : NULL;
     PyObject *value = !x ? PyLong_FromLong(0) : PyTuple_GET_SIZE(args) > 1
-        ? egpy_up(OP_CALL, 0, (PyObject *)&PyLong_Type, args, NULL) : PyNumber_Long(x);
+        ? egpy_up_value(OP_CALL, 0, (PyObject *)&PyLong_Type, args, NULL) : PyNumber_Long(x);
     if (!value || type == &PyLong_Type) return value;
     /* A subclass instance with the same digits. */
     Py_ssize_t n = TAG_NDIGITS((PyLongObject *)value);
@@ -1500,7 +1515,7 @@ static PyObject *float_richcompare(PyObject *a, PyObject *b, int op)
               : op == Py_LE ? x <= y : op == Py_GT ? x > y : x >= y;
         return PyBool_FromLong(r);
     }
-    if (PyLong_Check(a) || PyLong_Check(b)) return egpy_up(OP_COMPARE, op, a, b, NULL);
+    if (PyLong_Check(a) || PyLong_Check(b)) return egpy_up_value(OP_COMPARE, op, a, b, NULL);
     Py_RETURN_NOTIMPLEMENTED;
 }
 
@@ -1553,12 +1568,26 @@ static PyNumberMethods complex_as_number = {
     .nb_add = up_add, .nb_subtract = up_sub, .nb_multiply = up_mul, .nb_power = up_pow,
     .nb_negative = up_neg, .nb_positive = up_pos, .nb_absolute = up_abs, .nb_true_divide = up_truediv,
 };
+/* tp_new of a builtin value type: egpy computes the value from the
+   arguments. An extension type derived from the builtin one, such as
+   numpy.complex128, calls this with itself as TYPE and gets an object
+   of its own with the value copied in. */
+static PyObject *complex_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
+{
+    PyObject *value = egpy_up_value(OP_CALL, 0, (PyObject *)&PyComplex_Type, args, kwds);
+    if (!value || type == &PyComplex_Type) return value;
+    PyComplexObject *c = (PyComplexObject *)type->tp_alloc(type, 0);
+    if (c) c->cval = ((PyComplexObject *)value)->cval;
+    Py_DECREF(value);
+    return (PyObject *)c;
+}
+
 PyTypeObject PyComplex_Type = {
     PyVarObject_HEAD_INIT(&PyType_Type, 0)
     .tp_name = "complex", .tp_basicsize = sizeof(PyComplexObject),
     .tp_dealloc = simple_dealloc, .tp_repr = up_repr, .tp_as_number = &complex_as_number, .tp_hash = up_hash,
     .tp_getattro = PyObject_GenericGetAttr, .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE,
-    .tp_richcompare = up_richcompare,
+    .tp_richcompare = up_richcompare, .tp_new = complex_new,
 };
 
 /* ---- bytes and bytearray ------------------------------------------ */
@@ -1691,6 +1720,20 @@ static PyMappingMethods bytes_as_mapping = { .mp_length = var_length, .mp_subscr
 static PyBufferProcs bytes_as_buffer = { .bf_getbuffer = bytes_getbuffer };
 static PyNumberMethods bytes_as_number = { .nb_remainder = up_rem };
 
+static PyObject *bytes_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
+{
+    PyObject *value = egpy_up_value(OP_CALL, 0, (PyObject *)&PyBytes_Type, args, kwds);
+    if (!value || type == &PyBytes_Type) return value;
+    Py_ssize_t n = PyBytes_GET_SIZE(value);
+    PyBytesObject *b = (PyBytesObject *)type->tp_alloc(type, n);
+    if (b) {
+        memcpy(b->ob_sval, PyBytes_AS_STRING(value), (size_t)n + 1);
+        b->ob_shash = -1;
+    }
+    Py_DECREF(value);
+    return (PyObject *)b;
+}
+
 PyTypeObject PyBytes_Type = {
     PyVarObject_HEAD_INIT(&PyType_Type, 0)
     .tp_name = "bytes", .tp_basicsize = offsetof(PyBytesObject, ob_sval) + 1, .tp_itemsize = 1,
@@ -1698,7 +1741,7 @@ PyTypeObject PyBytes_Type = {
     .tp_as_sequence = &bytes_as_sequence, .tp_as_mapping = &bytes_as_mapping, .tp_hash = bytes_hash,
     .tp_str = up_str, .tp_getattro = PyObject_GenericGetAttr, .tp_as_buffer = &bytes_as_buffer,
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_BYTES_SUBCLASS,
-    .tp_richcompare = bytes_richcompare,
+    .tp_richcompare = bytes_richcompare, .tp_new = bytes_new,
 };
 
 static void bytearray_dealloc(PyObject *o)
@@ -1814,7 +1857,16 @@ PyObject *PyUnicode_New(Py_ssize_t size, Py_UCS4 maxchar)
 
 static void unicode_dealloc(PyObject *o)
 {
-    if (!PyUnicode_IS_ASCII(o)) free(((PyCompactUnicodeObject *)o)->utf8);
+    PyCompactUnicodeObject *c = (PyCompactUnicodeObject *)o;
+    if (!PyUnicode_IS_COMPACT(o)) {
+        /* An object of a type derived from str: unicode_new made it. */
+        void *data = ((PyUnicodeObject *)o)->data.any;
+        if (c->utf8 && (void *)c->utf8 != data) free(c->utf8);
+        free(data);
+        Py_TYPE(o)->tp_free(o);
+        return;
+    }
+    if (!PyUnicode_IS_ASCII(o)) free(c->utf8);
     simple_dealloc(o);
 }
 
@@ -2072,6 +2124,32 @@ static PySequenceMethods unicode_as_sequence = { .sq_length = unicode_length, .s
 static PyMappingMethods unicode_as_mapping = { .mp_length = unicode_length, .mp_subscript = up_getitem };
 static PyNumberMethods unicode_as_number = { .nb_remainder = up_rem };
 
+/* A type derived from str gets CPython's non-compact layout: the
+   characters are in a block of their own, which data.any points to. */
+static PyObject *unicode_new(PyTypeObject *type, PyObject *args, PyObject *kwds)
+{
+    PyObject *value = egpy_up_value(OP_CALL, 0, (PyObject *)&PyUnicode_Type, args, kwds);
+    if (!value || type == &PyUnicode_Type) return value;
+    Py_ssize_t length = PyUnicode_GET_LENGTH(value);
+    int kind = PyUnicode_KIND(value), ascii = PyUnicode_IS_ASCII(value);
+    size_t size = (size_t)(length + 1) * (size_t)kind;
+    PyUnicodeObject *u = (PyUnicodeObject *)type->tp_alloc(type, 0);
+    void *data = u ? malloc(size) : NULL;
+    if (!data) { Py_XDECREF(u); Py_DECREF(value); return u ? PyErr_NoMemory() : NULL; }
+    memcpy(data, PyUnicode_DATA(value), size);
+    u->_base._base.length = length;
+    u->_base._base.hash = -1;
+    u->_base._base.state.kind = (unsigned)kind;
+    u->_base._base.state.compact = 0;
+    u->_base._base.state.ascii = (unsigned)ascii;
+    u->_base._base.state.statically_allocated = 0;
+    u->_base.utf8 = ascii ? data : NULL;
+    u->_base.utf8_length = ascii ? length : 0;
+    u->data.any = data;
+    Py_DECREF(value);
+    return (PyObject *)u;
+}
+
 PyTypeObject PyUnicode_Type = {
     PyVarObject_HEAD_INIT(&PyType_Type, 0)
     .tp_name = "str", .tp_basicsize = sizeof(PyUnicodeObject),
@@ -2079,10 +2157,10 @@ PyTypeObject PyUnicode_Type = {
     .tp_as_sequence = &unicode_as_sequence, .tp_as_mapping = &unicode_as_mapping, .tp_hash = unicode_hash,
     .tp_str = unicode_str, .tp_getattro = PyObject_GenericGetAttr,
     .tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_UNICODE_SUBCLASS,
-    .tp_richcompare = unicode_richcompare,
+    .tp_richcompare = unicode_richcompare, .tp_new = unicode_new,
 };
 
-PyObject *PyUnicode_Concat(PyObject *a, PyObject *b) { return egpy_up(OP_BINARY, B_ADD, a, b, NULL); }
+PyObject *PyUnicode_Concat(PyObject *a, PyObject *b) { return egpy_up_value(OP_BINARY, B_ADD, a, b, NULL); }
 void PyUnicode_Append(PyObject **p, PyObject *right)
 {
     if (!*p) return;
@@ -2090,7 +2168,7 @@ void PyUnicode_Append(PyObject **p, PyObject *right)
     Py_SETREF(*p, r);
 }
 void PyUnicode_AppendAndDel(PyObject **p, PyObject *right) { PyUnicode_Append(p, right); Py_XDECREF(right); }
-PyObject *PyUnicode_Format(PyObject *format, PyObject *args) { return egpy_up(OP_BINARY, B_REM, format, args, NULL); }
+PyObject *PyUnicode_Format(PyObject *format, PyObject *args) { return egpy_up_value(OP_BINARY, B_REM, format, args, NULL); }
 PyObject *PyUnicode_Substring(PyObject *o, Py_ssize_t start, Py_ssize_t end)
 {
     Py_ssize_t n = PyUnicode_GET_LENGTH(o);
@@ -2756,6 +2834,9 @@ int _PyCapsule_SetTraverse(PyObject *o, traverseproc traverse, inquiry clear) { 
 void *PyCapsule_Import(const char *name, int no_block)
 {
     (void)no_block;
+    /* A capsule of a C module that is part of CPython itself. */
+    void *builtin = egpy_builtin_capsule(name);
+    if (builtin || PyErr_Occurred()) return builtin;
     char *copy = strdup(name), *dot = strrchr(copy, '.');
     void *result = NULL;
     if (dot) {
@@ -2882,12 +2963,19 @@ static PyObject *cfunction_get_module(PyObject *o, void *closure)
     PyObject *m = ((PyCFunctionObject *)o)->m_module;
     return Py_NewRef(m ? m : Py_None);
 }
+static int cfunction_set_module(PyObject *o, PyObject *value, void *closure)
+{
+    (void)closure;
+    PyCFunctionObject *f = (PyCFunctionObject *)o;
+    Py_XSETREF(f->m_module, Py_XNewRef(value));
+    return 0;
+}
 static PyGetSetDef cfunction_getset[] = {
     { "__name__", cfunction_get_name, NULL, NULL, NULL },
     { "__qualname__", cfunction_get_name, NULL, NULL, NULL },
     { "__doc__", cfunction_get_doc, NULL, NULL, NULL },
     { "__self__", cfunction_get_self, NULL, NULL, NULL },
-    { "__module__", cfunction_get_module, NULL, NULL, NULL },
+    { "__module__", cfunction_get_module, cfunction_set_module, NULL, NULL },
     { NULL, NULL, NULL, NULL, NULL }
 };
 

@@ -94,6 +94,7 @@ test-egpy-capi: egpy-capi ## Load C extension modules through the adapter and co
 	python3 tests/languages/python-capi.py
 
 test-egpy: egpy ## Run standalone Python checks against CPython where available
+	python3 tests/languages/t2-indirect-calls.py
 	python3 tests/languages/python.py
 	python3 tests/languages/python-features.py
 	python3 tests/languages/python-generators.py

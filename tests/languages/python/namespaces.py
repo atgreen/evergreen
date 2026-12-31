@@ -32,3 +32,12 @@ print(builtins.len("abc"), builtins.__name__, hasattr(builtins, "print"))
 async def coro(): pass
 import sys
 print(type(sys).__name__, type(coro).__name__)
+def f(a, b=None, *rest, key=3, **more):
+    first = locals()
+    x = a + 1
+    def inner(): return x
+    later = None
+    del later
+    options = {k: v for k, v in list(locals().items()) if v is not None and k != "first"}
+    return sorted(first), sorted(options), vars()["x"], inner()
+print(f(1), f(2, "b", 9, key=None, z=1)[1])

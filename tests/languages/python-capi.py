@@ -34,7 +34,7 @@ tiers = ("t1", "t2", "auto")
 
 def run_cpython(script, cwd, path=()):
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(map(str, path)), PYTHONDONTWRITEBYTECODE="1")
-    p = subprocess.run([python, script], cwd=cwd, env=env, capture_output=True, text=True, timeout=300)
+    p = subprocess.run([python, script], cwd=cwd, env=env, capture_output=True, text=True, timeout=3600)
     assert p.returncode == 0, p
     return p.stdout
 
@@ -43,7 +43,7 @@ def run_egpy(script, cwd, tier, path=()):
     env = {"HOME": str(cwd), "PATH": "/nonexistent", "EGPY_CAPI": str(adapter),
            "PYTHONPATH": os.pathsep.join(map(str, path))}
     return subprocess.run([egpy, "--tier", tier, script], cwd=cwd, env=env,
-                          capture_output=True, text=True, timeout=300)
+                          capture_output=True, text=True, timeout=3600)
 
 
 def same_as_cpython(label, script, cwd, path=()):
@@ -80,6 +80,12 @@ with tempfile.TemporaryDirectory() as directory:
     shutil.copy(root / "tests/languages/capi/socket_echo.py", work)
     same_as_cpython("CPython's _socket and select", "socket_echo.py", work, [dynload])
 
+    # 2d. NumPy, an unmodified wheel from the installed CPython's site-packages.
+    site = subprocess.run([python, "-c", "import numpy, os; print(os.path.dirname(os.path.dirname(numpy.__file__)))"],
+                          capture_output=True, text=True, check=True).stdout.strip()
+    shutil.copy(root / "tests/languages/capi/numpy_smoke.py", work)
+    same_as_cpython("NumPy", "numpy_smoke.py", work, [stdlib, dynload, site])
+
     # CPython's own library, written in Python, on egpy's builtin modules.
     for program in sorted((root / "tests/languages/stdlib").glob("*.py")):
         shutil.copy(program, work)
@@ -113,3 +119,48 @@ print(peak, left, f"{elapsed / 100000 * 1e6:.1f}", f"{call * 1e6:.2f}")
         assert int(peak) < 20000 and int(left) <= 2, p.stdout
         print(f"{tier}: 100,000 extension objects made and dropped: at most {peak} alive at once, "
               f"{left} after a collection; {per_object} us per object, {per_call} us per call")
+
+    # The same for NumPy arrays, whose data is C memory, and what a few
+    # NumPy operations cost. One run: importing NumPy takes a while.
+    (work / "numpy_memory.py").write_text('''
+import evergreen, time
+import numpy as np
+
+def resident():
+    with open("/proc/self/status") as f:
+        for line in f:
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1]) / 1024
+
+def timed(count, f):
+    start = time.perf_counter()
+    for i in range(count):
+        f()
+    return (time.perf_counter() - start) / count
+
+for i in range(2000):
+    np.arange(100)
+evergreen.collect_garbage()
+base, before, peak = evergreen.capi_live_objects(), resident(), 0
+for i in range(100000):
+    a = np.arange(100)
+    if i % 1000 == 999:
+        peak = max(peak, evergreen.capi_live_objects() - base)
+del a
+evergreen.collect_garbage()
+left, after = evergreen.capi_live_objects() - base, resident()
+a, b = np.arange(5), np.arange(5)
+big = np.arange(1000000) * 0.5
+big.sum()
+print(peak, left, f"{after - before:.0f}",
+      f"{timed(20000, lambda: a + b) * 1e6:.1f}", f"{timed(20000, lambda: a[2]) * 1e6:.1f}",
+      f"{timed(2000, lambda: a.sum()) * 1e6:.0f}", f"{timed(50, lambda: big.sum()) * 1e3:.2f}")
+''')
+    p = run_egpy("numpy_memory.py", work, "auto", [stdlib, dynload, site])
+    assert p.returncode == 0, p
+    peak, left, grown, add, item, small, total = p.stdout.split()
+    assert int(peak) < 20000 and int(left) <= 2 and float(grown) < 200, p.stdout
+    print(f"auto: 100,000 NumPy arrays of 100 integers made and dropped: at most {peak} alive at once, "
+          f"{left} after a collection, resident memory grew by {grown} MB; "
+          f"a + b on 5 integers {add} us, a[2] {item} us, a.sum() on 5 integers {small} us, "
+          f"sum of 1,000,000 floats {total} ms")

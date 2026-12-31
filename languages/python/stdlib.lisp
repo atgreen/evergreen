@@ -2,9 +2,17 @@
 
 (in-package :evergreen.python)
 
-;;; Native versions of extension modules that are compiled into CPython
-;;; itself, so there is no shared object for the C-API adapter to load.
-;;; CPython's own Python library imports them by these names.
+;;; What CPython's own library needs from the interpreter beyond the
+;;; core language in builtins.lisp:
+;;;
+;;; - builtin types and functions: complex, bytearray, memoryview, the
+;;;   rest of bytes, exec and eval, unions, template strings;
+;;; - the object protocol the library introspects: annotations, the
+;;;   descriptors of type, the attributes of functions;
+;;; - modules CPython compiles into its interpreter, which have no
+;;;   shared object for the C-API adapter to load: _weakref here, and
+;;;   posix.lisp, sre.lisp and codecs.lisp. Those written in Python are
+;;;   in lib/ and are saved in the image by EMBED-LIBRARY.
 
 (defmacro define-module-functions (module &body functions)
   "Bind each (NAME LAMBDA-LIST . BODY) in MODULE as a builtin function."
@@ -151,8 +159,8 @@ CPython's sys.version_info and os.stat_result."
 
 (defun define-complex-type ()
   (let ((dict (py-type-dict (builtin-type "complex"))))
-    (setf (gethash "real" dict) (py-property #'realpart)
-          (gethash "imag" dict) (py-property #'imagpart)
+    (setf (gethash "real" dict) (py-property (lambda (self) (realpart (native-value self))))
+          (gethash "imag" dict) (py-property (lambda (self) (imagpart (native-value self))))
           (gethash "conjugate" dict) (native-method "conjugate" #'conjugate)
           (gethash "__abs__" dict) (native-method "__abs__" #'abs)))
   ;; Real numbers have the same attributes.
@@ -236,15 +244,44 @@ CPython's sys.version_info and os.stat_result."
                                         (check-index value)))
                               nil))
       (method "__delitem__" (lambda (self index)
-                              (let ((i (normalize-index (check-index index) (length self) "bytearray")))
-                                (replace self self :start1 i :start2 (1+ i))
-                                (decf (fill-pointer self)))
+                              (multiple-value-bind (start stop)
+                                  (if (py-slice-p index)
+                                      (multiple-value-bind (start stop step) (slice-indices index (length self))
+                                        (unless (= step 1)
+                                          (type-fail "deleting an extended slice of a bytearray is not supported"))
+                                        (values start (max start stop)))
+                                      (let ((i (normalize-index (check-index index) (length self) "bytearray")))
+                                        (values i (1+ i))))
+                                (replace self self :start1 start :start2 stop)
+                                (decf (fill-pointer self) (- stop start)))
                               nil))
       (method "append" (lambda (self value) (vector-push-extend (check-index value) self) nil))
       (method "extend" (lambda (self values)
                          (loop for b across (octets-from values) do (vector-push-extend b self))
                          nil))
       (method "clear" (lambda (self) (setf (fill-pointer self) 0) nil))
+      ;; resize(n): drop the bytes past n, or add zero bytes up to it.
+      (method "resize" (lambda (self size)
+                         (let ((size (check-index size)))
+                           (when (minusp size) (py-error "ValueError" "Can only resize to positive sizes, got ~D" size))
+                           (if (<= size (length self))
+                               (setf (fill-pointer self) size)
+                               (loop while (< (length self) size) do (vector-push-extend 0 self))))
+                         nil))
+      (method "insert" (lambda (self index value)
+                         (let* ((n (length self))
+                                (i (let ((i (check-index index))) (max 0 (min n (if (minusp i) (+ i n) i))))))
+                           (vector-push-extend 0 self)
+                           (replace self self :start1 (1+ i) :start2 i :end2 n)
+                           (setf (aref self i) (check-index value)))
+                         nil))
+      (method "remove" (lambda (self value)
+                         (let ((i (position (check-index value) self)))
+                           (unless i (py-error "ValueError" "value not found in bytearray"))
+                           (replace self self :start1 i :start2 (1+ i))
+                           (decf (fill-pointer self)))
+                         nil))
+      (method "reverse" (lambda (self) (replace self (reverse self)) nil))
       (method "pop" (lambda (self &optional (index -1))
                       (let* ((i (normalize-index (check-index index) (length self) "bytearray"))
                              (value (aref self i)))
@@ -257,55 +294,138 @@ CPython's sys.version_info and os.stat_result."
                                       (let ((octets (native-value self)))
                                         (loop for b across (octets-from values) do (vector-push-extend b octets)))
                                       self))))
-  ;; memoryview: a read-only view of the bytes of an object.
+  (define-memoryview-type))
+
+;;; memoryview: a window on the bytes of a bytes or bytearray object.
+;;; A slice of a view is a view of the same bytes, and writing through
+;;; a view of a bytearray changes the bytearray.
+
+(defun view-p (x)
+  (and (py-object-p x) (subtype-p (py-object-type x) (builtin-type "memoryview"))))
+
+(defun view-bounds (view)
+  "The vector a view looks at, and the start and end of its window."
+  (let* ((vector (native-value (instance-slot view "obj")))
+         (start (instance-slot view ".start" 0))
+         (end (min (length vector) (instance-slot view ".end" (length vector)))))
+    (values vector (min start end) end)))
+
+(defun view-octets (view)
+  "A copy of the bytes VIEW shows."
+  (multiple-value-bind (vector start end) (view-bounds view)
+    (let ((out (make-array (- end start) :element-type '(unsigned-byte 8))))
+      (replace out vector :start2 start :end2 end)
+      out)))
+
+(defun make-view (class object start end &optional (format "B") (size 1))
+  (let ((view (new-instance class)))
+    (setf (instance-slot view "obj") object
+          (instance-slot view ".start") start
+          (instance-slot view ".end") end
+          (instance-slot view ".format") format
+          (instance-slot view ".size") size)
+    view))
+
+(defun view-store (view position octets)
+  "Write OCTETS into what VIEW shows, from POSITION in the view."
+  (unless (py-object-p (instance-slot view "obj")) (type-fail "cannot modify read-only memory"))
+  (multiple-value-bind (vector start end) (view-bounds view)
+    (when (> (+ start position (length octets)) end)
+      (py-error "ValueError" "memoryview assignment: lvalue and rvalue have different structures"))
+    (replace vector octets :start1 (+ start position))
+    nil))
+
+(defun define-memoryview-type ()
   (let ((dict (py-type-dict (builtin-type "memoryview"))))
     (setf (py-type-native (builtin-type "memoryview")) nil)
     (setf (gethash "__new__" dict)
-          (py-staticmethod (lambda (class object)
-                             (let ((octets (native-value object)))
-                               (unless (typep octets '(vector (unsigned-byte 8)))
-                                 (type-fail "memoryview: a bytes-like object is required, not '~A'" (type-name object)))
-                               (let ((view (new-instance class)))
-                                 (setf (instance-slot view "obj") object)
-                                 view)))))
+          (py-staticmethod
+           (lambda (class object)
+             (cond ((view-p object)
+                    (multiple-value-bind (vector start end) (view-bounds object)
+                      (declare (ignore vector))
+                      (make-view class (instance-slot object "obj") start end
+                                 (instance-slot object ".format" "B") (instance-slot object ".size" 1))))
+                   ((typep (native-value object) '(vector (unsigned-byte 8)))
+                    (make-view class object 0 (length (native-value object))))
+                   (t (type-fail "memoryview: a bytes-like object is required, not '~A'" (type-name object)))))))
     (flet ((method (name fn) (setf (gethash name dict) (native-method name fn)))
-           (octets (self) (native-value (instance-slot self "obj"))))
-      (method "tobytes" (lambda (self) (copy-seq (coerce (octets self) '(simple-array (unsigned-byte 8) (*))))))
-      ;; cast(format) views the bytes as unsigned integers of 1, 2, 4 or 8 bytes.
+           (size (self) (instance-slot self ".size" 1))
+           (item (octets at size)
+             (loop for j from 0 below size sum (ash (aref octets (+ at j)) (* 8 j)))))
+      (method "tobytes" (lambda (self &rest ignored) (declare (ignore ignored)) (view-octets self)))
+      (method "__bytes__" #'view-octets)
+      (method "hex" (lambda (self) (format nil "~(~{~2,'0X~}~)" (coerce (view-octets self) 'list))))
+      ;; cast(format) shows the bytes as unsigned integers of 1, 2, 4 or 8 bytes.
       (method "cast" (lambda (self format &rest shape)
                        (declare (ignore shape))
-                       (let ((view (new-instance (py-type-of self)))
-                             (size (cond ((member format '("B" "b" "c") :test #'equal) 1)
-                                         ((member format '("H" "h") :test #'equal) 2)
-                                         ((member format '("I" "i") :test #'equal) 4)
-                                         ((member format '("L" "l" "Q" "q" "N" "n" "P") :test #'equal) 8)
-                                         (t (py-error "ValueError" "memoryview: destination format must be a native single character format")))))
-                         (setf (instance-slot view "obj") (instance-slot self "obj")
-                               (instance-slot view ".format") format
-                               (instance-slot view ".size") size)
-                         view)))
+                       (multiple-value-bind (vector start end) (view-bounds self)
+                         (declare (ignore vector))
+                         (make-view (py-type-of self) (instance-slot self "obj") start end format
+                                    (cond ((member format '("B" "b" "c") :test #'equal) 1)
+                                          ((member format '("H" "h") :test #'equal) 2)
+                                          ((member format '("I" "i") :test #'equal) 4)
+                                          ((member format '("L" "l" "Q" "q" "N" "n" "P") :test #'equal) 8)
+                                          (t (py-error "ValueError" "memoryview: destination format must be a native single character format")))))))
       (method "tolist" (lambda (self)
-                         (let ((size (instance-slot self ".size" 1)) (data (octets self)))
-                           (if (= size 1)
-                               (make-list-from (coerce data 'list))
-                               (make-list-from
-                                (loop for i from 0 below (length data) by size
-                                      collect (loop for j from 0 below size
-                                                    sum (ash (aref data (+ i j)) (* 8 j)))))))))
-      (method "__len__" (lambda (self) (floor (length (octets self)) (instance-slot self ".size" 1))))
-      (method "__getitem__" (lambda (self key) (get-item (octets self) key)))
-      (method "__iter__" (lambda (self) (py-iter (octets self))))
+                         (let ((size (size self)) (data (view-octets self)))
+                           (make-list-from
+                            (loop for i from 0 below (length data) by size collect (item data i size))))))
+      (method "__len__" (lambda (self)
+                          (multiple-value-bind (vector start end) (view-bounds self)
+                            (declare (ignore vector))
+                            (floor (- end start) (size self)))))
+      (method "__getitem__"
+              (lambda (self key)
+                (multiple-value-bind (vector start end) (view-bounds self)
+                  (let ((size (size self)) (count (- end start)))
+                    (if (py-slice-p key)
+                        (multiple-value-bind (from to step) (slice-indices key (floor count size))
+                          (unless (= step 1) (py-error "NotImplementedError" "memoryview slices with a step are not supported"))
+                          (make-view (py-type-of self) (instance-slot self "obj")
+                                     (+ start (* size from)) (+ start (* size (max from to)))
+                                     (instance-slot self ".format" "B") size))
+                        (item vector (+ start (* size (normalize-index (check-index key) (floor count size) "memoryview")))
+                              size))))))
+      (method "__setitem__"
+              (lambda (self key value)
+                (multiple-value-bind (vector start end) (view-bounds self)
+                  (declare (ignore vector))
+                  (if (py-slice-p key)
+                      (multiple-value-bind (from to step) (slice-indices key (- end start))
+                        (unless (= step 1) (py-error "NotImplementedError" "memoryview slices with a step are not supported"))
+                        (let ((octets (octets-of value)))
+                          (unless (= (length octets) (- (max from to) from))
+                            (py-error "ValueError" "memoryview assignment: lvalue and rvalue have different structures"))
+                          (view-store self from octets)))
+                      (view-store self (normalize-index (check-index key) (- end start) "memoryview")
+                                  (vector (check-index value)))))))
+      (method "__iter__" (lambda (self) (py-iter (view-octets self))))
       (method "__eq__" (lambda (self other)
-                         (bool (py-eq (octets self) (native-value (if (and (py-object-p other) (instance-slot other "obj"))
-                                                                    (instance-slot other "obj") other))))))
+                         (let ((theirs (native-value other)))
+                           (cond ((view-p other) (bool (equalp (view-octets self) (view-octets other))))
+                                 ((typep theirs '(vector (unsigned-byte 8)))
+                                  (bool (equalp (view-octets self) (coerce theirs '(simple-array (unsigned-byte 8) (*))))))
+                                 (t :not-implemented)))))
       (method "release" (lambda (self) (declare (ignore self)) nil))
+      (method "toreadonly" (lambda (self)
+                             (let ((copy (view-octets self)))
+                               (make-view (py-type-of self) copy 0 (length copy)))))
       (method "__enter__" (lambda (self) self))
       (method "__exit__" (lambda (self &rest ignored) (declare (ignore self ignored)) nil))
-      (setf (gethash "nbytes" dict) (py-property (lambda (self) (length (octets self))))
-            (gethash "readonly" dict) (py-property (lambda (self) (bool (not (py-object-p (instance-slot self "obj"))))))
-            (gethash "format" dict) (py-property (lambda (self) (instance-slot self ".format" "B")))
-            (gethash "itemsize" dict) (py-property (lambda (self) (instance-slot self ".size" 1)))
-            (gethash "ndim" dict) (py-property (lambda (self) (declare (ignore self)) 1))))))
+      (flet ((length-of (self)
+               (multiple-value-bind (vector start end) (view-bounds self)
+                 (declare (ignore vector))
+                 (- end start))))
+        (setf (gethash "nbytes" dict) (py-property #'length-of)
+              (gethash "readonly" dict) (py-property (lambda (self) (bool (not (py-object-p (instance-slot self "obj"))))))
+              (gethash "format" dict) (py-property (lambda (self) (instance-slot self ".format" "B")))
+              (gethash "itemsize" dict) (py-property (lambda (self) (size self)))
+              (gethash "ndim" dict) (py-property (lambda (self) (declare (ignore self)) 1))
+              (gethash "shape" dict) (py-property (lambda (self) (vector (floor (length-of self) (size self)))))
+              (gethash "strides" dict) (py-property (lambda (self) (vector (size self))))
+              (gethash "contiguous" dict) (py-property (lambda (self) (declare (ignore self)) :true))
+              (gethash "c_contiguous" dict) (py-property (lambda (self) (declare (ignore self)) :true)))))))
 
 ;;; ---- The rest of the methods of bytes ----------------------------------
 
@@ -561,10 +681,165 @@ the value of the expression."
       (error (c) (remhash name *modules*) (resignal c)))
     module))
 
+(defun typing-helper (name &rest arguments)
+  (apply #'py-call (py-getattr (import-module "_typing") name) arguments))
+
+(defun define-type-parameter-helpers ()
+  (bind-builtin ".type-parameter" (lambda (name kind bound default) (typing-helper "_type_parameter" name kind bound default)))
+  (bind-builtin ".type-alias" (lambda (name parameters value) (typing-helper "_type_alias" name parameters value)))
+  (bind-builtin ".generic-base"
+                (lambda (&rest parameters)
+                  (get-item (py-getattr (import-module "_typing") "Generic")
+                            (if (cdr parameters) (coerce parameters 'simple-vector) (first parameters))))))
+
+;;; Template strings: t"..." (PEP 750)
+
+(defun define-template-types ()
+  (let ((template (define-builtin-type "Template" '("object") :native nil))
+        (interpolation (define-builtin-type "Interpolation" '("object") :native nil)))
+    (setf (py-type-module template) "string.templatelib"
+          (py-type-module interpolation) "string.templatelib")
+    (flet ((method (type name fn) (setf (gethash name (py-type-dict type)) (native-method name fn))))
+      (setf (gethash "__match_args__" (py-type-dict interpolation))
+            (vector "value" "expression" "conversion" "format_spec"))
+      (method interpolation "__repr__"
+              (lambda (self)
+                (format nil "Interpolation(~A, ~A, ~A, ~A)"
+                        (py-repr (instance-slot self "value")) (py-repr (instance-slot self "expression"))
+                        (py-repr (instance-slot self "conversion")) (py-repr (instance-slot self "format_spec")))))
+      (setf (gethash "values" (py-type-dict template))
+            (py-property (lambda (self)
+                           (map 'simple-vector (lambda (i) (instance-slot i "value"))
+                                (instance-slot self "interpolations")))))
+      ;; The strings that are not empty and the interpolations, in order.
+      (method template "__iter__"
+              (lambda (self)
+                (let ((strings (instance-slot self "strings"))
+                      (fields (instance-slot self "interpolations")) (items nil))
+                  (loop for i from 0 below (length strings)
+                        do (when (plusp (length (svref strings i))) (push (svref strings i) items))
+                           (when (< i (length fields)) (push (svref fields i) items)))
+                  (py-iter (make-list-from (nreverse items))))))
+      (method template "__repr__"
+              (lambda (self)
+                (format nil "Template(strings=~A, interpolations=~A)"
+                        (py-repr (instance-slot self "strings")) (py-repr (instance-slot self "interpolations")))))
+      (bind-builtin ".template"
+                    (lambda (strings fields)
+                      (bag "Template" "strings" strings
+                           "interpolations"
+                           (map 'simple-vector
+                                (lambda (field)
+                                  (bag "Interpolation" "value" (svref field 0) "expression" (svref field 1)
+                                       "conversion" (svref field 2) "format_spec" (svref field 3)))
+                                fields)))))))
+
+;;; Annotations
+
+(defun evaluate-annotation (thunk)
+  "The value of an annotation. One that names something not defined yet
+is given as the name, a forward reference."
+  (python-handler-case (py-call thunk)
+    (py-raised (c)
+      (let ((e (raised-exception c)))
+        (if (instancep e (builtin-type "NameError"))
+            (let* ((text (py-str (delivered e)))
+                   (start (position #\' text))
+                   (end (and start (position #\' text :start (1+ start)))))
+              (if end (subseq text (1+ start) end) text))
+            (resignal c))))))
+
+(defun function-annotations (f)
+  "f.__annotations__: computed when first read, then kept."
+  (let ((dict (instance-dict f t)))
+    (multiple-value-bind (cached found) (gethash "__annotations__" dict)
+      (if found
+          cached
+          (setf (gethash "__annotations__" dict)
+                (let ((pairs (gethash ".annotate" dict))
+                      (annotate (gethash "__annotate__" dict)))
+                  (cond (pairs (let ((d (make-dict)))
+                                 (dolist (pair pairs d)
+                                   (dict-set d (svref pair 0) (evaluate-annotation (svref pair 1))))))
+                        (annotate (py-call annotate 1))
+                        (t (make-dict)))))))))
+
+(defun function-annotate (f)
+  "f.__annotate__: a function of the format wanted, or None."
+  (let ((dict (instance-dict f t)))
+    (multiple-value-bind (annotate found) (gethash "__annotate__" dict)
+      (cond (found annotate)
+            ((gethash ".annotate" dict)
+             (lambda (format)
+               (if (member format '(1 2))
+                   (function-annotations f)
+                   (py-error "NotImplementedError" "egpy computes annotations as values only"))))
+            (t nil)))))
+
+(defun class-annotations (class)
+  "cls.__annotations__: the class's own, never a base's."
+  (let ((dict (py-type-dict class)))
+    (multiple-value-bind (own found) (gethash "__annotations__" dict)
+      (cond (found own)
+            ((nth-value 1 (gethash "__annotations_cache__" dict)) (gethash "__annotations_cache__" dict))
+            ((eq (py-type-native class) :builtin)
+             (py-error "AttributeError" "type object '~A' has no attribute '__annotations__'" (py-type-name class)))
+            (t (let ((annotate (gethash "__annotate__" dict)))
+                 (setf (gethash "__annotations_cache__" dict)
+                       (if annotate (py-call annotate 1) (make-dict)))))))))
+
+(defun define-annotation-helpers ()
+  (bind-builtin ".annotated"
+                (lambda (&rest pairs)
+                  (lambda (f)
+                    (when (py-function-p f) (setf (gethash ".annotate" (instance-dict f t)) pairs))
+                    f)))
+  (bind-builtin ".annotation" #'evaluate-annotation)
+  ;; The descriptors of type itself, as getset_descriptor objects.
+  ;; inspect takes them from type.__dict__ to read a class without
+  ;; running its metaclass.
+  (let* ((type (builtin-type "type")) (dict (py-type-dict type))
+         (descriptor (builtin-type "getset_descriptor")) (methods (py-type-dict descriptor)))
+    (setf (gethash "__get__" methods)
+          (native-method "__get__" (lambda (self instance &optional owner)
+                                     (declare (ignore owner))
+                                     (if instance (funcall (instance-slot self ".get") instance) self)))
+          (gethash "__set__" methods)
+          (native-method "__set__" (lambda (self instance value)
+                                     (declare (ignore value))
+                                     (py-error "AttributeError" "attribute '~A' of '~A' objects is not writable"
+                                               (instance-slot self "__name__") (type-name instance))))
+          (gethash "__repr__" methods)
+          (native-method "__repr__" (lambda (self)
+                                      (format nil "<attribute '~A' of '~A' objects>"
+                                              (instance-slot self "__name__")
+                                              (py-type-name (instance-slot self "__objclass__"))))))
+    (flet ((getset (name get)
+             (setf (gethash name dict)
+                   (bag "getset_descriptor" "__name__" name "__objclass__" type ".get" get))))
+      ;; These names are answered before the class's dictionaries are searched.
+      (dolist (name '("__mro__" "__dict__" "__bases__" "__name__" "__qualname__" "__module__"))
+        (let ((name name))
+          (getset name (lambda (class) (lookup-attribute class name)))))
+      ;; These are found here when no class in the order defines them. The
+      ;; getter must not look the name up again: that search ends here.
+      (dolist (name '("__base__" "__flags__" "__basicsize__" "__itemsize__" "__dictoffset__"
+                      "__weakrefoffset__" "__text_signature__" "__type_params__"))
+        (let ((name name))
+          (getset name (lambda (class) (type-intrinsic class name)))))
+      (getset "__doc__" (lambda (class) (values (gethash "__doc__" (py-type-dict class)))))
+      (getset "__annotations__" #'class-annotations)
+      (getset "__annotate__" (lambda (class) (values (gethash "__annotate__" (py-type-dict class))))))))
+
 (defun define-more-builtins ()
+  (define-match-helpers)
+  (define-annotation-helpers)
+  (define-template-types)
+  (define-type-parameter-helpers)
   (define-object-protocol)
   (define-simple-namespace)
   (define-union-type)
+  (define-generic-aliases)
   (define-mapping-proxy)
   (define-complex-type)
   (define-bytes-extras)
@@ -574,7 +849,14 @@ the value of the expression."
   (bind-builtin "compile" #'py-compile)
   (bind-builtin "exec" #'py-exec)
   (bind-builtin "eval" #'py-eval)
-  (bind-builtin "__import__" #'py-import)
+  (bind-builtin "__import__"
+                (builtin-lambda "__import__" (args keywords)
+                  (destructuring-bind (name &optional (globals (keyword-value keywords "globals"))
+                                              (locals (keyword-value keywords "locals"))
+                                              (fromlist (keyword-value keywords "fromlist"))
+                                              (level (keyword-value keywords "level" 0)))
+                      args
+                    (py-import name globals locals fromlist level))))
   (bind-builtin "__debug__" :true)
   (bind-builtin "aiter" (lambda (x) (type-fail "'~A' object is not an async iterable" (type-name x))))
   (bind-builtin "anext" (lambda (x &optional default)
@@ -622,9 +904,8 @@ the value of the expression."
                 (let ((d (make-dict)))
                   (loop for (k . v) in defaults do (dict-set d k v))
                   d))))
-        ((equal name "__annotations__")
-         (or (gethash "__annotations__" (instance-dict f t))
-             (setf (gethash "__annotations__" (instance-dict f t)) (make-dict))))
+        ((equal name "__annotations__") (function-annotations f))
+        ((equal name "__annotate__") (function-annotate f))
         ((equal name "__type_params__") (vector))
         (t +unbound+)))
 
@@ -639,8 +920,6 @@ the value of the expression."
         ((equal name "__text_signature__") nil)
         ((equal name "__type_params__") (vector))
         ((equal name "__static_attributes__") (vector))
-        ((equal name "__annotations__")
-         (setf (gethash "__annotations__" (py-type-dict x)) (make-dict)))
         (t +unbound+)))
 
 (defun reduce-object (self protocol)
@@ -745,18 +1024,25 @@ the value of the expression."
         ((null x) (list (builtin-type "NoneType")))
         (t (list x))))
 
+(defun union-of (members)
+  "The union of MEMBERS: one of them when they are all the same."
+  (let ((distinct nil))
+    (dolist (m members)
+      (dolist (x (union-members m)) (pushnew x distinct :test #'py-eq)))
+    (if (null (cdr distinct))
+        (first distinct)
+        (bag "UnionType" "__args__" (coerce (nreverse distinct) 'simple-vector)))))
+
 (defun make-union (a b)
+  ;; X | Y: classes, None, other unions and objects that describe types.
   (if (notevery (lambda (x) (or (null x) (py-type-p x) (union-p x) (py-object-p x))) (list a b))
       :not-implemented
-      (let ((members nil))
-        (dolist (m (append (union-members a) (union-members b)))
-          (pushnew m members :test #'py-eq))
-        (if (null (cdr members))
-            (first members)
-            (bag "UnionType" "__args__" (coerce (nreverse members) 'simple-vector))))))
+      (union-of (list a b))))
 
 (defun define-union-type ()
-  (let ((dict (py-type-dict (builtin-type "UnionType"))))
+  (let* ((type (builtin-type "UnionType")) (dict (py-type-dict type)))
+    ;; typing.Union and types.UnionType are this class.
+    (setf (py-type-name type) "Union" (py-type-module type) "typing")
     (flet ((method (name fn) (setf (gethash name dict) (native-method name fn))))
       (method "__or__" #'make-union)
       (method "__ror__" (lambda (self other) (make-union other self)))
@@ -774,7 +1060,29 @@ the value of the expression."
                              :not-implemented)))
       (method "__hash__" (lambda (self)
                            (reduce #'logxor (mapcar #'py-hash (union-members self)))))
-      (method "__getitem__" (lambda (self item) (declare (ignore item)) self))
+      (method "__getitem__" (lambda (self item) (typing-helper "_union_getitem" self item)))
+      (method "__mro_entries__" (lambda (self bases)
+                                  (declare (ignore self bases))
+                                  (type-fail "Cannot subclass typing.Union")))
       (method "__instancecheck__" (lambda (self x) (py-isinstance x (instance-slot self "__args__"))))
       (method "__subclasscheck__" (lambda (self x) (py-issubclass x (instance-slot self "__args__")))))
-    (setf (gethash "__parameters__" dict) (vector))))
+    (setf (gethash "__parameters__" dict)
+          (py-property (lambda (self) (typing-helper "_parameters" (instance-slot self "__args__"))))
+          (gethash "__origin__" dict) (py-property (lambda (self) (py-type-of self)))
+          ;; Union[X, Y] and Optional[X].
+          (gethash "__class_getitem__" dict)
+          (py-classmethod (lambda (class items)
+                            (declare (ignore class))
+                            (union-of (if (simple-vector-p items) (coerce items 'list) (list items))))))))
+
+;;; list[int]: types.GenericAlias, which lib/_typing.py defines
+
+(defun generic-alias (class item)
+  (typing-helper "GenericAlias" class item))
+
+(defun define-generic-aliases ()
+  ;; type[int] is handled where classes are subscripted: every class is
+  ;; an instance of type and would inherit a method put there.
+  (dolist (name '("list" "tuple" "dict" "set" "frozenset"))
+    (setf (gethash "__class_getitem__" (py-type-dict (builtin-type name)))
+          (py-classmethod #'generic-alias))))

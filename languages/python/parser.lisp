@@ -9,6 +9,10 @@
 (defvar *tokens*)
 (defvar *position*)
 
+(defvar *p-annotations* :none "the (name . expression) pairs of the def being read")
+(defvar *p-context* :module ":MODULE, :CLASS or :FUNCTION: what the statements being read are in")
+(defvar *p-class-annotated* nil "whether the class body being read annotates a name")
+
 (defparameter +keywords+
   '("False" "None" "True" "and" "as" "assert" "async" "await" "break" "class"
     "continue" "def" "del" "elif" "else" "except" "finally" "for" "from" "global"
@@ -89,6 +93,9 @@
                 ((string= word "try") (list (p-try-statement)))
                 ((string= word "with") (list (p-with-statement)))
                 ((string= word "async") (list (p-async-statement nil)))
+                ;; match is a keyword only where a match statement starts.
+                ((and (string= word "match") (p-soft-keyword-statement-p "match"))
+                 (list (p-match-statement)))
                 (t (p-simple-statements))))
         (if (p-op-p "@") (list (p-decorated)) (p-simple-statements)))))
 
@@ -127,6 +134,7 @@
   (let* ((tok (p-peek)) (loc (p-here tok)) (word (and (eq (token-kind tok) :name) (token-value tok))))
     (flet ((ends-p () (or (p-op-p ";") (member (token-kind (p-peek)) '(:newline :eof)))))
       (cond
+        ((and (equal word "type") (p-type-alias-p)) (p-type-alias))
         ((equal word "pass") (p-next-token) (list :pass loc))
         ((equal word "break") (p-next-token) (list :break loc))
         ((equal word "continue") (p-next-token) (list :continue loc))
@@ -181,9 +189,22 @@
       ((p-op-p ":")
        (p-next-token)
        (p-check-target first t)
-       (let ((annotation (p-expression)))
-         (list :annassign loc first annotation
-               (when (p-accept-op "=") (if (p-keyword-p "yield") (p-yield-expression) (p-star-expressions))))))
+       (let* ((annotation (p-expression))
+              (statement (list :annassign loc first annotation
+                               (when (p-accept-op "=")
+                                 (if (p-keyword-p "yield") (p-yield-expression) (p-star-expressions))))))
+         (if (and (eq *p-context* :class) (eq (car first) :name))
+             ;; In a class body the annotation is recorded.
+             (progn
+               (setf *p-class-annotated* t)
+               (list :if loc (list :const loc :true)
+                     (list statement
+                           (list :assign loc
+                                 (list (list :subscript loc (list :name loc "__annotations__")
+                                             (list :const loc (third first))))
+                                 (p-helper-call loc ".annotation" (list :lambda loc nil annotation))))
+                     nil))
+             statement)))
       ((p-op-p "=")
        (let ((targets (list first)) value)
          (loop while (p-accept-op "=") do
@@ -285,6 +306,26 @@
       (unless (or handlers final) (p-parse-fail "expected 'except' or 'finally' block"))
       (list :try loc body handlers orelse final))))
 
+;;; Annotations
+;;;
+;;; def f(x: int) -> str keeps its annotations as functions that are
+;;; called when f.__annotations__ is first read, so they may name things
+;;; defined later, as in CPython 3.14. They ride on the definition as
+;;; one more decorator, the innermost, which records them and returns
+;;; the function unchanged.
+;;;
+;;; In a class body, x: int stores into the dict __annotations__ at once.
+
+(defun p-note-annotation (name expression)
+  (when (listp *p-annotations*) (push (cons name expression) *p-annotations*))
+  expression)
+
+(defun p-annotation-decorator (loc annotations)
+  (apply #'p-helper-call loc ".annotated"
+         (loop for (name . expression) in annotations
+               collect (list :tuple loc (list (list :const loc name)
+                                              (list :lambda loc nil expression))))))
+
 (defun p-parameters (closer)
   ;; Returns a list of (KIND NAME DEFAULT) with KIND one of :POSITIONAL,
   ;; :STAR, :KEYWORD and :DOUBLE-STAR.
@@ -295,7 +336,9 @@
          (when (or seen-star (null params)) (p-parse-fail "invalid syntax")))
         ((p-accept-op "**")
          (push (list :double-star (p-expect-name) nil) params)
-         (when (and (string= closer ")") (p-op-p ":")) (p-next-token) (p-expression))
+         (when (and (string= closer ")") (p-op-p ":"))
+           (p-next-token)
+           (p-note-annotation (second (first params)) (p-expression)))
          (p-accept-op ",")
          (unless (p-op-p closer) (p-parse-fail "arguments cannot follow var-keyword argument"))
          (return))
@@ -306,10 +349,18 @@
              (push (list :bare-star nil nil) params)
              (progn
                (push (list :star (p-expect-name) nil) params)
-               (when (and (string= closer ")") (p-accept-op ":")) (p-expression)))))
+               (when (and (string= closer ")") (p-accept-op ":"))
+                 ;; *args: *Ts is allowed here.
+                 (p-note-annotation (second (first params))
+                                    (if (p-accept-op "*")
+                                        (let ((loc (p-here)))
+                                          (list :subscript loc
+                                                (list :tuple loc (list (list :starred loc (p-expression))))
+                                                (list :const loc 0)))
+                                        (p-expression)))))))
         (t
          (let ((name (p-expect-name)) (default nil))
-           (when (and (string= closer ")") (p-accept-op ":")) (p-expression))
+           (when (and (string= closer ")") (p-accept-op ":")) (p-note-annotation name (p-expression)))
            (when (p-accept-op "=") (setf default (p-expression)))
            (cond (seen-star (push (list :keyword name default) params))
                  (t (when (and seen-default (not default))
@@ -327,15 +378,106 @@
               do (p-parse-fail "duplicate argument '~A' in function definition" name)))
     (remove :bare-star params :key #'car)))
 
+;;; Type parameters (PEP 695): def f[T](...), class C[T](...) and
+;;; type X[T] = .... A type parameter is in scope only inside the
+;;; statement, so the statement is wrapped in a hidden function that
+;;; takes the parameters and is called at once:
+;;;
+;;;   class C[T](B): ...     def .generic(T):
+;;;                              class C(B, Generic[T]): ...
+;;;                              C.__type_params__ = (T,)
+;;;                              return C
+;;;                          C = .generic(TypeVar("T"))
+;;;
+;;; Bounds, defaults and the value of a type alias are evaluated when
+;;; first asked for, as in CPython, so they may name things defined later.
+
+(defun p-type-parameters ()
+  "After [: a list of (NAME KIND BOUND DEFAULT), KIND 0 for T, 1 for *Ts, 2 for **P."
+  (let ((parameters nil))
+    (loop until (p-op-p "]")
+          do (let* ((kind (cond ((p-accept-op "*") 1) ((p-accept-op "**") 2) (t 0)))
+                    (name (p-expect-name))
+                    (bound (when (p-accept-op ":") (p-expression)))
+                    (default (when (p-accept-op "=") (p-expression))))
+               (push (list name kind bound default) parameters))
+             (unless (p-accept-op ",") (return)))
+    (p-expect-op "]")
+    (when (null parameters) (p-parse-fail "type parameter list cannot be empty"))
+    (nreverse parameters)))
+
+(defun p-type-parameter-values (loc parameters)
+  "The call arguments that make each type parameter."
+  (flet ((thunk (expression)
+           (if expression (list :lambda loc nil expression) (list :const loc nil))))
+    (loop for (name kind bound default) in parameters
+          collect (list :positional
+                        (p-helper-call loc ".type-parameter" (list :const loc name) (list :const loc kind)
+                                       (thunk bound) (thunk default))))))
+
+(defun p-with-type-parameters (loc name parameters statements)
+  "STATEMENTS, which define NAME, with PARAMETERS in scope."
+  (let ((wrapper (third (p-hidden-name loc)))
+        (names (mapcar #'first parameters)))
+    (list :if loc (list :const loc :true)
+          (list (list :def loc wrapper
+                      (mapcar (lambda (n) (list :positional n nil)) names)
+                      (append statements
+                              (list (list :assign loc
+                                          (list (list :attr loc (list :name loc name) "__type_params__"))
+                                          (list :tuple loc (mapcar (lambda (n) (list :name loc n)) names)))
+                                    (list :return loc (list :name loc name))))
+                      nil)
+                (list :assign loc (list (list :name loc name))
+                      (list :call loc (list :name loc wrapper) (p-type-parameter-values loc parameters))))
+          nil)))
+
+(defun p-type-alias-p ()
+  "Whether the statement at the cursor is type X = ... or type X[...] = ...."
+  (and (p-keyword-p "type")
+       (eq (token-kind (p-peek 1)) :name)
+       (not (member (token-value (p-peek 1)) +keywords+ :test #'string=))
+       (or (p-op-p "=" (p-peek 2)) (p-op-p "[" (p-peek 2)))))
+
+(defun p-type-alias ()
+  (let ((loc (p-here)))
+    (p-next-token)
+    (let* ((name (p-expect-name))
+           (parameters (when (p-accept-op "[") (p-type-parameters))))
+      (p-expect-op "=")
+      (let* ((value (p-expression))
+             (names (mapcar #'first parameters))
+             (alias (p-helper-call loc ".type-alias" (list :const loc name)
+                                   (list :tuple loc (mapcar (lambda (n) (list :name loc n)) names))
+                                   (list :lambda loc nil value))))
+        (list :assign loc (list (list :name loc name))
+              (if parameters
+                  ;; The value sees the parameters: bind them with a lambda.
+                  (list :call loc
+                        (list :lambda loc (mapcar (lambda (n) (list :positional n nil)) names) alias)
+                        (p-type-parameter-values loc parameters))
+                  alias))))))
+
 (defun p-def-statement (decorators)
   (let ((loc (p-here)))
     (p-next-token)
-    (let ((name (p-expect-name)))
+    (let* ((name (p-expect-name))
+           (type-parameters (when (p-accept-op "[") (p-type-parameters))))
       (p-expect-op "(")
-      (let ((params (p-parameters ")")))
-        (p-expect-op ")")
-        (when (p-accept-op "->") (p-expression))
-        (list :def loc name params (p-block-body) decorators)))))
+      (let* ((annotations nil)
+             (params (let ((*p-annotations* nil))
+                       (prog1 (p-parameters ")")
+                         (p-expect-op ")")
+                         (when (p-accept-op "->") (p-note-annotation "return" (p-expression)))
+                         (setf annotations (reverse *p-annotations*)))))
+             (body (let ((*p-context* :function)) (p-block-body)))
+             (definition (list :def loc name params body
+                               (if annotations
+                                   (append decorators (list (p-annotation-decorator loc annotations)))
+                                   decorators))))
+        (if type-parameters
+            (p-with-type-parameters loc name type-parameters (list definition))
+            definition)))))
 
 ;; async with and async for are rewritten here into statements the
 ;; compiler already has: try, while and await.
@@ -344,6 +486,11 @@
 
 (defun p-hidden-name (loc)
   (list :name loc (format nil ".async~D" (incf *hidden-names*))))
+
+(defun p-helper-call (loc name &rest arguments)
+  "A call of a runtime helper. Their names start with a dot, which no
+program can write."
+  (list :call loc (list :name loc name) (mapcar (lambda (a) (list :positional a)) arguments)))
 
 (defun p-method-call (loc object name &rest arguments)
   (list :call loc (list :attr loc object name)
@@ -417,11 +564,37 @@
 (defun p-class-statement (decorators)
   (let ((loc (p-here)))
     (p-next-token)
-    (let ((name (p-expect-name)) (bases nil))
+    (let* ((name (p-expect-name))
+           (type-parameters (when (p-accept-op "[") (p-type-parameters)))
+           (bases nil))
       (when (p-accept-op "(")
         (setf bases (p-call-arguments))
         (p-expect-op ")"))
-      (list :class loc name bases (p-block-body) decorators))))
+      (flet ((p-block-body ()
+               ;; A body that annotates names starts with an empty
+               ;; __annotations__, after its docstring.
+               (let* ((*p-context* :class) (*p-class-annotated* nil)
+                      (body (p-block-body)))
+                 (if *p-class-annotated*
+                     (let ((start (list :assign loc (list (list :name loc "__annotations__"))
+                                        (list :dict loc nil)))
+                           (first (first body)))
+                       (if (and (eq (car first) :expr) (eq (car (third first)) :const)
+                                (stringp (third (third first))))
+                           (list* first start (rest body))
+                           (cons start body)))
+                     body))))
+      (if type-parameters
+          ;; A generic class also derives from Generic[T, ...].
+          (let ((generic (list :positional
+                               (apply #'p-helper-call loc ".generic-base"
+                                      (mapcar (lambda (p) (list :name loc (first p))) type-parameters))))
+                (keywords (remove :positional bases :key #'car))
+                (positional (remove :positional bases :key #'car :test-not #'eq)))
+            (p-with-type-parameters
+             loc name type-parameters
+             (list (list :class loc name (append positional (list generic) keywords) (p-block-body) decorators))))
+          (list :class loc name bases (p-block-body) decorators))))))
 
 ;;; Expressions
 
@@ -633,6 +806,26 @@
   (let* ((tok (p-peek)) (loc (p-here tok)))
     (case (token-kind tok)
       (:number (p-next-token) (list :const loc (token-value tok)))
+      (:tstring
+       ;; A template string (PEP 750) keeps its text and values apart.
+       (p-next-token)
+       (let ((strings nil) (fields nil) (pending ""))
+         (dolist (part (parse-fstring (token-value tok) loc))
+           (if (stringp part)
+               (setf pending (concatenate 'string pending part))
+               (destructuring-bind (expression conversion spec &optional source) part
+                 (push pending strings)
+                 (setf pending "")
+                 (push (list :tuple loc
+                             (list expression
+                                   (list :const loc (or source ""))
+                                   (list :const loc (and conversion (string conversion)))
+                                   (if spec (list :fstring loc spec) (list :const loc ""))))
+                       fields))))
+         (push pending strings)
+         (p-helper-call loc ".template"
+                        (list :tuple loc (mapcar (lambda (s) (list :const loc s)) (nreverse strings)))
+                        (list :tuple loc (nreverse fields)))))
       ((:string :fstring)
        ;; Adjacent literals concatenate.
        (let ((parts nil) (fstring nil) (bytes nil))
@@ -753,7 +946,8 @@
                  (loop
                    (when (>= i n) (fail "expecting '}'"))
                    (let ((c (char text i)))
-                     (cond (quote-char (when (char= c quote-char) (setf quote-char nil)))
+                     (cond (quote-char (cond ((char= c #\\) (incf i))
+                                             ((char= c quote-char) (setf quote-char nil))))
                            ((find c "'\"") (setf quote-char c))
                            ((find c "([{") (incf depth))
                            ((and (find c ")]}") (plusp depth)) (decf depth))

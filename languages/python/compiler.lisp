@@ -155,6 +155,17 @@
       (set-item namespace name value))
   nil)
 
+(defun current-module-name (globals default)
+  (let ((cell (gethash "__name__" globals)))
+    (if (and cell (stringp (car cell))) (car cell) default)))
+
+(defun locals-dict (&rest names-and-values)
+  "What locals() returns in a function: the names that have a value."
+  (let ((d (make-dict)))
+    (loop for (name value) on names-and-values by #'cddr
+          do (unless (eq value +unbound+) (dict-set d name value)))
+    d))
+
 (defun class-locals (namespace)
   (if (hash-table-p namespace) (namespace-proxy namespace nil) namespace))
 
@@ -601,8 +612,10 @@ is this call site's vector of a type, the epoch and the answer."
                         (type-lookup type name))))
           ;; On an instance of a class derived from a builtin type, a
           ;; builtin method takes the value the instance carries.
+          ;; So does an object of a C type derived from one, which
+          ;; arrives with its value.
           (when (and (native-method-p attr) (native-method-value-type attr)
-                     (null (py-type-native type)))
+                     (or (null (py-type-native type)) (py-type-foreign type)))
             (let ((fn (native-method-fn attr)))
               (setf attr (native-method (native-method-name attr)
                                         (lambda (self &rest args) (apply fn (native-value self) args))))))
@@ -684,6 +697,25 @@ is this call site's vector of a type, the epoch and the answer."
          (if (and (eq (scope-kind *scope*) :class) (string/= (third function) "globals"))
              (invoke #'class-locals (variable-home ".ns" node))
              (invoke #'namespace-proxy (literal *globals*) (constant :t))))
+        ;; locals() or vars() in a function: a dict of the names bound now.
+        ((and (eq (car function) :name) (null args)
+              (member (third function) '("locals" "vars") :test #'string=)
+              (eq (name-kind *scope* (third function)) :global)
+              (not (member (scope-kind *scope*) '(:module :class))))
+         (let* ((bound (loop for name being the hash-keys of (scope-bound *scope*)
+                             when (and (char/= (char name 0) #\.)
+                                       (member (name-kind *scope* name) '(:local :cell)))
+                               collect name))
+                ;; Parameters first, in order, then the other names.
+                (names (append (remove-if-not (lambda (n) (member n bound :test #'string=)) *parameters*)
+                               (sort (remove-if (lambda (n) (member n *parameters* :test #'string=)) bound)
+                                     #'string<))))
+           (apply #'invoke #'locals-dict
+                  (loop for name in names
+                        collect (literal name)
+                        collect (if (eq (name-kind *scope* name) :cell)
+                                    (result :car (variable-home name node))
+                                    (variable-home name node))))))
         ;; exec(x) and eval(x) with no namespace use this module's.
         ((and simple (eq (car function) :name) (= (length args) 1)
               (member (third function) '("exec" "eval") :test #'string=)
@@ -771,7 +803,8 @@ is this call site's vector of a type, the epoch and the answer."
                          (if (and (not (eq (car node) :lambda)) (simple-yield-body-p body)) :fast :thread)))
          (flavor (and (eq (car node) :def) (eq (car (last node)) :async)
                       (if (contains-plain-yield-p body) :async-generator :coroutine)))
-         (code (let ((*scope* scope) (*qualname* qualname)
+         (code (let ((*qualname* (body-qualname name qualname))
+                     (*scope* scope)
                      (*first-parameter* (second (first params)))
                      (*parameters* (mapcar #'second params))
                      (*core-name* (intern qualname :keyword)))
@@ -785,7 +818,8 @@ is this call site's vector of a type, the epoch and the answer."
                     :name name :qualname qualname :positional (length positional)
                     :names (coerce (mapcar #'second (append positional kwonly)) 'simple-vector)
                     :kwonly (mapcar #'second kwonly)
-                    :star (and star t) :dstar (and dstar t)
+                    ;; True, and the names of *args and **kwargs for introspection.
+                    :star (and star (second star)) :dstar (and dstar (second dstar))
                     :simple (and (null kwonly) (null star) (null dstar) (null defaults))
                     :module *module-name* :doc (and (not (eq (car node) :lambda)) (docstring body))
                     :generator generator :flavor flavor))
@@ -796,11 +830,19 @@ is this call site's vector of a type, the epoch and the answer."
       (setf function (invoke #'call1 d function)))))
 
 (defun qualify-name (name)
-  (if *qualname*
-      (if (eq (scope-kind *scope*) :class)
-          (format nil "~A.~A" *qualname* name)
-          (format nil "~A.<locals>.~A" *qualname* name))
-      name))
+  (cond ((null *qualname*) name)
+        ;; Directly inside a hidden function that stands in a class body.
+        ((consp *qualname*) (format nil "~A.~A" (cdr *qualname*) name))
+        ((eq (scope-kind *scope*) :class) (format nil "~A.~A" *qualname* name))
+        (t (format nil "~A.<locals>.~A" *qualname* name))))
+
+(defun body-qualname (name qualname)
+  "What *QUALNAME* is inside the function NAME. A function the parser
+made up, whose name starts with a dot, does not show in the qualified
+names of what it defines."
+  (cond ((not (and (plusp (length name)) (char= (char name 0) #\.))) qualname)
+        ((and (stringp *qualname*) (eq (scope-kind *scope*) :class)) (cons :class *qualname*))
+        (t *qualname*)))
 
 (defun instantiate-function (template code kw-names ndefaults &rest values)
   (let ((f (copy-py-function template)))
@@ -1515,7 +1557,10 @@ module being compiled."
            (spec (mapcar (lambda (a) (if (eq (car a) :keyword) (second a) (car a))) bases))
            (scope (node-scope node))
            (qualname (qualify-name name))
-           (namespace (apply #'invoke #'prepare-namespace (literal qualname) (literal *module-name*)
+           ;; A class belongs to the module its globals name now: a
+           ;; module may rename itself, as _collections_abc does.
+           (namespace (apply #'invoke #'prepare-namespace (literal qualname)
+                             (invoke #'current-module-name (literal *globals*) (literal *module-name*))
                              (literal name) (literal spec) base-homes))
            (code (let ((*scope* scope) (*qualname* qualname) (*parameters* nil)
                        (*core-name* (intern qualname :keyword)))

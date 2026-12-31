@@ -461,6 +461,8 @@
                                        ("NotImplementedType" "NotImplementedType")
                                        ("CapsuleType" "PyCapsule"))
                   do (module-set m name (builtin-type type)))
+            ;; list[int] is an instance of a class written in Python.
+            (module-set m "GenericAlias" (py-getattr (import-module "_typing") "GenericAlias"))
             m)))
   (define-native-module "math"
     ("pi" pi-double) ("e" (exp 1d0)) ("tau" (* 2 pi-double)) ("inf" +infinity+) ("nan" +nan+)

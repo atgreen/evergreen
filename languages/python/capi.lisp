@@ -23,7 +23,7 @@
 (defconstant +t-tuple+ 11) (defconstant +t-list+ 12) (defconstant +t-dict+ 13) (defconstant +t-obj+ 14)
 (defconstant +t-handle+ 15) (defconstant +t-type+ 16) (defconstant +t-complex+ 17)
 (defconstant +t-bytearray+ 18) (defconstant +t-set+ 19) (defconstant +t-frozenset+ 20)
-(defconstant +t-slice+ 21) (defconstant +t-typeobj+ 22)
+(defconstant +t-slice+ 21) (defconstant +t-typeobj+ 22) (defconstant +t-valued+ 23)
 
 ;;; Requests, in either direction.
 (defconstant +op-release+ 1) (defconstant +op-call+ 2) (defconstant +op-getattr+ 3)
@@ -294,6 +294,9 @@ next sends a message, because the reply being decoded may still name them.")
     ((floatp value)
      (put-u64 (put-u8 at +t-float+)
               (logior (ash (egcl-prim:double-high value) 32) (egcl-prim:double-low value))))
+    ((complexp value)
+     (flet ((bits (x) (logior (ash (egcl-prim:double-high x) 32) (egcl-prim:double-low x))))
+       (put-u64 (put-u64 (put-u8 at +t-complex+) (bits (realpart value))) (bits (imagpart value)))))
     ((symbolp value)
      (put-u8 at (case value
                   (:true +t-true+) (:false +t-false+) (:not-implemented +t-notimplemented+)
@@ -354,6 +357,11 @@ next sends a message, because the reply being decoded may still name them.")
                               (+ at 4 n))))
       (#.+t-float+ (let ((bits (get-u64 at)))
                      (values (egcl-prim:words-double (ldb (byte 32 0) bits) (ash bits -32)) (+ at 8))))
+      (#.+t-complex+
+       (flet ((double (at)
+                (let ((bits (get-u64 at)))
+                  (egcl-prim:words-double (ldb (byte 32 0) bits) (ash bits -32)))))
+         (values (complex (double at) (double (+ at 8))) (+ at 16))))
       (#.+t-str+ (let ((n (get-u32 at))) (values (utf8-string (+ at 4) n) (+ at 4 n))))
       ((#.+t-bytes+ #.+t-bytearray+)
        (let ((n (get-u32 at))) (values (get-octets (+ at 4) n) (+ at 4 n))))
@@ -381,6 +389,13 @@ next sends a message, because the reply being decoded may still name them.")
                      (multiple-value-setq (step at) (get-object at))
                      (values (py-slice start stop step) at)))
       (#.+t-obj+ (values (foreign-object (get-u64 at) (get-u64 (+ at 8))) (+ at 16)))
+      ;; An object of a C type derived from float, str and the like
+      ;; carries its value, as an instance of a Python subclass does.
+      (#.+t-valued+
+       (let ((object (foreign-object (get-u64 at) (get-u64 (+ at 8)))))
+         (multiple-value-bind (value next) (get-object (+ at 16))
+           (setf (py-object-value object) value)
+           (values object next))))
       (#.+t-typeobj+ (let ((pointer (get-u64 at)))
                        ;; A mirror keeps the reference it was first sent with.
                        (when (gethash pointer *mirrors*) (push pointer *decrefs*))
@@ -401,9 +416,25 @@ next sends a message, because the reply being decoded may still name them.")
   "Fill in the mirror types that decoding created."
   (loop while *unfinished* do (fill-mirror (pop *unfinished*))))
 
+(defvar *trace-requests* nil)
+
+(defun trace-text (x)
+  "X for a trace line. It must not ask C or run Python: only values that
+print by themselves are shown."
+  (cond ((eq x +unbound+) "-")
+        ((or (stringp x) (numberp x) (null x) (symbolp x)) (py-repr x))
+        ((simple-vector-p x) (format nil "(~{~A~^, ~})" (map 'list #'trace-text x)))
+        ((py-type-p x) (format nil "<class ~A>" (py-type-name x)))
+        ((py-module-p x) (format nil "<module ~A>" (py-module-name x)))
+        (t (format nil "<~A>" (type-name x)))))
+
 (defun c-request (op code a b c)
   "Ask C. Return its answer, or raise the Python exception it raised."
   (drop-released)
+  ;; EGPY_TRACE_CAPI=1 lists each request sent to C.
+  (when *trace-requests*
+    (format *error-output* "to C: ~D/~D~{ ~A~}~%" op code
+            (mapcar #'trace-text (list a b c))))
   (let ((at (put-object (put-object (put-object (put-u32 (put-u8 0 op) code) a) b) c)))
     (declare (ignorable at))
     (let ((status (raw-call *call-address*)))
@@ -453,7 +484,7 @@ next sends a message, because the reply being decoded may still name them.")
   `(native-method ,name (builtin-lambda ,name (,args ,keywords) ,@body)))
 
 (defun fill-mirror (type)
-  (destructuring-bind (full-name bases slots)
+  (destructuring-bind (full-name bases slots special-names)
       (coerce (c-request +op-typeinfo+ 0 type +unbound+ +unbound+) 'list)
     (let* ((dot (position #\. full-name :from-end t))
            (bases (or (remove-if-not #'py-type-p (coerce bases 'list)) (list (builtin-type "object"))))
@@ -514,7 +545,16 @@ next sends a message, because the reply being decoded may still name them.")
             (when (logtest slots +s-bool+) (method "__bool__" (unary +u-bool+)))
             (when (logtest slots +s-int+) (method "__int__" (unary +u-int+)))
             (when (logtest slots +s-float+) (method "__float__" (unary +u-float+)))
-            (when (logtest slots +s-index+) (method "__index__" (unary +u-index+)))))
+            (when (logtest slots +s-index+) (method "__index__" (unary +u-index+)))
+            ;; Special methods with no slot, such as __format__, are
+            ;; looked up on the class: forward each one the type defines.
+            (dolist (name (iterate-list special-names))
+              (unless (nth-value 1 (gethash name dict))
+                (let ((name name))
+                  (setf (gethash name dict)
+                        (foreign-method name (args keywords)
+                          (call-general (c-request +op-getattr+ 0 (first args) name +unbound+)
+                                        (rest args) keywords))))))))
       (incf *method-epoch*)
       type)))
 
@@ -594,7 +634,10 @@ next sends a message, because the reply being decoded may still name them.")
            (python-handler-case
                (with-python-errors
                  (finish-unfinished)
-                 (setf result (perform op code a b c)))
+                 (when *trace-requests*
+                   (format *error-output* "from C: ~D/~D~{ ~A~}~%" op code
+                           (mapcar #'trace-text (list a b c))))
+                 (setf result (let ((*request* (list op code a b c))) (perform op code a b c))))
              (error (condition)
                (let* ((condition (translate-condition condition))
                       (e (delivered (raised-exception condition))))
@@ -615,6 +658,7 @@ next sends a message, because the reply being decoded may still name them.")
                               "libegpycapi.so")))))
 
 (defun ensure-capi ()
+  (setf *trace-requests* (and (egcl-ext:getenv "EGPY_TRACE_CAPI") t))
   (unless *capi*
     (let ((path (adapter-library)))
       (unless (and path (probe-file path))

@@ -122,7 +122,8 @@ class deque:
         return f"{type(self).__name__}({self._items!r}, maxlen={self._maxlen})"
 
     def __class_getitem__(cls, item):
-        return cls
+        import types
+        return types.GenericAlias(cls, item)
 
     __hash__ = None
 
@@ -154,6 +155,10 @@ class defaultdict(dict):
 
     def __repr__(self):
         return f"{type(self).__name__}({self.default_factory!r}, {dict.__repr__(self)})"
+
+
+deque.__module__ = "collections"
+defaultdict.__module__ = "collections"
 
 
 def _count_elements(mapping, iterable):

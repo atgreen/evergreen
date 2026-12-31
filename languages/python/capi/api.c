@@ -1368,7 +1368,13 @@ PyObject *PySys_GetObject(const char *name)
     if (!sys) { PyErr_Clear(); return NULL; }
     PyObject *v = PyObject_GetAttrString(sys, name);
     if (!v) { PyErr_Clear(); return NULL; }
-    Py_DECREF(v);          /* borrowed, as documented: sys keeps it alive */
+    /* The reference is borrowed: in CPython sys keeps the object alive.
+       Here the C object may exist only for this call, so a table holds
+       the last one returned for each name. */
+    static PyObject *held;
+    if (!held) held = PyDict_New();
+    if (!held || PyDict_SetItemString(held, name, v) < 0) PyErr_Clear();
+    else Py_DECREF(v);
     return v;
 }
 PyObject *PyEval_GetBuiltins(void)

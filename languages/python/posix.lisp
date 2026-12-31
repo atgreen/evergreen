@@ -335,7 +335,16 @@
                      (checked (libc "open" :int '(:pointer :int :uint32) c (logior flags #o2000000) mode) p)))))
               ("close" (fd) (checked (libc "close" :int '(:int) fd)) nil)
               ("read" (fd count) (os-read fd count))
-              ("write" (fd data) (os-write fd data))
+              ("write" (fd data) (os-write fd (octets-of data)))
+              ;; Read into a bytearray or a memoryview of one. The count read.
+              ("readinto" (fd buffer)
+               (let* ((view (view-p buffer))
+                      (room (if view (length (view-octets buffer)) (length (native-value buffer))))
+                      (data (os-read fd room)))
+                 (if view
+                     (view-store buffer 0 data)
+                     (replace (native-value buffer) data))
+                 (length data)))
               ("lseek" (fd position how) (checked (libc "lseek" :int64 '(:int :int64 :int) fd position how)))
               ("fsync" (fd) (checked (libc "fsync" :int '(:int) fd)) nil)
               ("ftruncate" (fd length) (checked (libc "ftruncate" :int '(:int :int64) fd length)) nil)

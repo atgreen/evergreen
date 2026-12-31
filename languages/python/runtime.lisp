@@ -116,7 +116,22 @@
             ((equal kind "metaclass") (setf metaclass value))
             ((stringp kind) (push (cons kind value) keywords))
             (t (type-fail "unsupported class argument"))))
-    (values (nreverse bases) metaclass (nreverse keywords))))
+    (setf bases (nreverse bases))
+    ;; A base that is not a class says which classes stand for it
+    ;; (PEP 560): Generic[T] gives Generic.
+    (let ((original nil))
+      (when (notevery #'py-type-p bases)
+        (let ((tuple (coerce bases 'simple-vector)) (resolved nil))
+          (dolist (b bases)
+            (let ((hook (if (py-type-p b) +unbound+ (lookup-attribute b "__mro_entries__"))))
+              (if (eq hook +unbound+)
+                  (push b resolved)
+                  (let ((entries (py-call hook tuple)))
+                    (unless (simple-vector-p entries) (type-fail "__mro_entries__ must return a tuple"))
+                    (setf original tuple)
+                    (loop for e across entries do (push e resolved))))))
+          (setf bases (nreverse resolved))))
+      (values bases metaclass (nreverse keywords) original))))
 
 (defun effective-metaclass (bases metaclass)
   "The class of a new class: the most derived of the given metaclass and
@@ -159,7 +174,8 @@ metaclass's __prepare__ returns."
         table)))
 
 (defun build-class (name namespace cell spec &rest values)
-  (multiple-value-bind (bases metaclass keywords) (class-arguments spec values)
+  (multiple-value-bind (bases metaclass keywords original) (class-arguments spec values)
+    (when original (class-store namespace "__orig_bases__" original))
     (dolist (b bases)
       (unless (py-type-p b) (type-fail "bases must be types"))
       (when (eq (py-type-native b) :final)
@@ -186,7 +202,9 @@ metaclass's __prepare__ returns."
       (type-fail "subclassing ~A is not supported yet"
                   (py-type-name (find :builtin-only bases :key #'py-type-native))))
     (dolist (k (ordered-names namespace))
-      (let ((v (gethash k namespace)))
+      (let ((v (gethash k namespace))
+            ;; The qualified name is the class's, not an attribute in its dict.
+            (k (if (string= k "__qualname__") ".qualname" k)))
         ;; __new__ and __init_subclass__ are implicitly static/class methods.
         (note-order (py-type-dict class) k)
         (setf (gethash k (py-type-dict class))
@@ -255,6 +273,9 @@ metaclass's __prepare__ returns."
         (import-single dotted))))
 
 (defun import-single (dotted)
+  ;; EGPY_TRACE_IMPORT=1 lists each module as it is first imported.
+  (when (and (not (gethash dotted *modules*)) (egcl-ext:getenv "EGPY_TRACE_IMPORT"))
+    (format *error-output* "import ~A~%" dotted))
   (or (gethash dotted *modules*)
       (let ((builder (gethash dotted *native-modules*)))
         (if builder

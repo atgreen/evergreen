@@ -289,13 +289,25 @@ PyObject *PyMemoryView_FromMemory(char *mem, Py_ssize_t size, int flags)
     return PyMemoryView_FromBuffer(&info);
 }
 
-/* ---- Context variables -------------------------------------------- */
+/* ---- Context variables ----------------------------------------------- */
 
-/* One context: a variable holds its value directly. */
+/* A variable made here, with PyContextVar_New, is a C object: NumPy
+   reads its error state from one on every ufunc call, and a read must
+   not cost a trip to egpy. A variable made in Python belongs to egpy's
+   contextvars, and each call on it is a method call there. Both have
+   get, set and reset, so either side can use the other's. There is one
+   context: egpy does not switch contexts. */
+
 typedef struct {
     PyObject_HEAD
     PyObject *name, *fallback, *value;
 } context_var;
+
+typedef struct {
+    PyObject_HEAD
+    PyObject *var, *old;
+    int used;
+} context_token;
 
 static void contextvar_dealloc(PyObject *o)
 {
@@ -303,36 +315,110 @@ static void contextvar_dealloc(PyObject *o)
     Py_XDECREF(v->name); Py_XDECREF(v->fallback); Py_XDECREF(v->value);
     Py_TYPE(o)->tp_free(o);
 }
+static void token_dealloc(PyObject *o)
+{
+    context_token *t = (context_token *)o;
+    Py_XDECREF(t->var); Py_XDECREF(t->old);
+    Py_TYPE(o)->tp_free(o);
+}
+static PyTypeObject context_token_type = {
+    PyVarObject_HEAD_INIT(&PyType_Type, 0)
+    .tp_name = "Token", .tp_basicsize = sizeof(context_token), .tp_dealloc = token_dealloc,
+    .tp_getattro = PyObject_GenericGetAttr, .tp_flags = Py_TPFLAGS_DEFAULT,
+};
+
+static PyObject *contextvar_get(PyObject *o, PyObject *args)
+{
+    PyObject *fallback = NULL, *value;
+    if (!PyArg_ParseTuple(args, "|O:get", &fallback)) return NULL;
+    if (PyContextVar_Get(o, fallback, &value) < 0) return NULL;
+    if (!value) PyErr_SetObject(PyExc_LookupError, o);
+    return value;
+}
+static PyObject *contextvar_set(PyObject *o, PyObject *value) { return PyContextVar_Set(o, value); }
+static PyObject *contextvar_reset(PyObject *o, PyObject *token)
+{
+    if (PyContextVar_Reset(o, token) < 0) return NULL;
+    Py_RETURN_NONE;
+}
+static PyObject *contextvar_name(PyObject *o, void *closure)
+{
+    (void)closure;
+    return Py_NewRef(((context_var *)o)->name);
+}
+static PyMethodDef contextvar_methods[] = {
+    { "get", contextvar_get, METH_VARARGS, NULL },
+    { "set", contextvar_set, METH_O, NULL },
+    { "reset", contextvar_reset, METH_O, NULL },
+    { NULL, NULL, 0, NULL },
+};
+static PyGetSetDef contextvar_getset[] = {
+    { "name", contextvar_name, NULL, NULL, NULL },
+    { NULL, NULL, NULL, NULL, NULL },
+};
 PyTypeObject PyContextVar_Type = {
     PyVarObject_HEAD_INIT(&PyType_Type, 0)
     .tp_name = "ContextVar", .tp_basicsize = sizeof(context_var), .tp_dealloc = contextvar_dealloc,
     .tp_getattro = PyObject_GenericGetAttr, .tp_flags = Py_TPFLAGS_DEFAULT,
+    .tp_methods = contextvar_methods, .tp_getset = contextvar_getset,
 };
+
 PyObject *PyContextVar_New(const char *name, PyObject *fallback)
 {
+    if (PyType_Ready(&PyContextVar_Type) < 0 || PyType_Ready(&context_token_type) < 0) return NULL;
     context_var *v = (context_var *)PyType_GenericAlloc(&PyContextVar_Type, 0);
     if (!v) return NULL;
     v->name = PyUnicode_FromString(name);
     v->fallback = Py_XNewRef(fallback);
+    v->value = NULL;
     return (PyObject *)v;
 }
 int PyContextVar_Get(PyObject *var, PyObject *fallback, PyObject **value)
 {
-    context_var *v = (context_var *)var;
-    PyObject *found = v->value ? v->value : fallback ? fallback : v->fallback;
-    *value = Py_XNewRef(found);
+    /* 0 with *value NULL means the variable has no value and no default. */
+    if (Py_TYPE(var) == &PyContextVar_Type) {
+        context_var *v = (context_var *)var;
+        *value = Py_XNewRef(v->value ? v->value : fallback ? fallback : v->fallback);
+        return 0;
+    }
+    PyObject *found = fallback ? PyObject_CallMethod(var, "get", "O", fallback)
+                               : PyObject_CallMethod(var, "get", NULL);
+    if (!found) {
+        if (!PyErr_ExceptionMatches(PyExc_LookupError)) { *value = NULL; return -1; }
+        PyErr_Clear();
+    }
+    *value = found;
     return 0;
 }
 PyObject *PyContextVar_Set(PyObject *var, PyObject *value)
 {
+    if (Py_TYPE(var) != &PyContextVar_Type) return PyObject_CallMethod(var, "set", "O", value);
     context_var *v = (context_var *)var;
-    Py_XSETREF(v->value, Py_NewRef(value));
-    Py_RETURN_NONE;       /* stands in for the token */
+    context_token *token = (context_token *)PyType_GenericAlloc(&context_token_type, 0);
+    if (!token) return NULL;
+    token->var = Py_NewRef(var);
+    token->old = v->value;              /* the token takes the old value's reference */
+    token->used = 0;
+    v->value = Py_NewRef(value);
+    return (PyObject *)token;
 }
 int PyContextVar_Reset(PyObject *var, PyObject *token)
 {
-    (void)token;
-    Py_CLEAR(((context_var *)var)->value);
+    if (Py_TYPE(var) != &PyContextVar_Type) {
+        PyObject *done = PyObject_CallMethod(var, "reset", "O", token);
+        if (!done) return -1;
+        Py_DECREF(done);
+        return 0;
+    }
+    if (Py_TYPE(token) != &context_token_type || ((context_token *)token)->var != var) {
+        PyErr_SetString(PyExc_ValueError, "the token was created by a different ContextVar");
+        return -1;
+    }
+    context_token *t = (context_token *)token;
+    if (t->used) { PyErr_SetString(PyExc_RuntimeError, "Token has already been used once"); return -1; }
+    t->used = 1;
+    context_var *v = (context_var *)var;
+    Py_XSETREF(v->value, Py_XNewRef(t->old));
     return 0;
 }
 
@@ -362,8 +448,11 @@ PyObject *PyObject_Format(PyObject *o, PyObject *spec)
         if (PyUnicode_CheckExact(o)) return Py_NewRef(o);
         if (PyLong_CheckExact(o) || PyFloat_CheckExact(o)) return PyObject_Str(o);
     }
+    /* format(o, spec), as the builtin does it. */
     PyObject *empty = spec ? NULL : PyUnicode_FromString("");
-    PyObject *r = PyObject_CallMethod(o, "__format__", "O", spec ? spec : empty);
+    PyObject *builtins = PyImport_ImportModule("builtins");
+    PyObject *r = builtins ? PyObject_CallMethod(builtins, "format", "OO", o, spec ? spec : empty) : NULL;
+    Py_XDECREF(builtins);
     Py_XDECREF(empty);
     return r;
 }
@@ -455,4 +544,136 @@ Py_ssize_t PyUnicode_Tailmatch(PyObject *text, PyObject *sub, Py_ssize_t start, 
     for (Py_ssize_t i = 0; i < m; i++)
         if (PyUnicode_READ_CHAR(text, at + i) != PyUnicode_READ_CHAR(sub, i)) return 0;
     return 1;
+}
+
+/* ---- The datetime C API ------------------------------------------------ */
+
+/* CPython's _datetime is compiled into the interpreter and exports this
+   table as the capsule datetime.datetime_CAPI. Here the constructors
+   call the datetime module egpy runs, so they return its objects. Those
+   are not laid out as PyDateTime_Date and the rest: the five types
+   below have no instances, PyDate_Check and its relatives are false for
+   every object, and the field macros are never reached. */
+
+#define _PY_DATETIME_IMPL
+#include "datetime.h"
+#define PyDateTime_CAPSULE_NAME_ "datetime.datetime_CAPI"
+
+static PyTypeObject datetime_types[5] = {
+    { PyVarObject_HEAD_INIT(&PyType_Type, 0) .tp_name = "datetime.date",
+      .tp_basicsize = sizeof(PyDateTime_Date), .tp_flags = Py_TPFLAGS_DEFAULT },
+    { PyVarObject_HEAD_INIT(&PyType_Type, 0) .tp_name = "datetime.datetime",
+      .tp_basicsize = sizeof(PyDateTime_DateTime), .tp_flags = Py_TPFLAGS_DEFAULT },
+    { PyVarObject_HEAD_INIT(&PyType_Type, 0) .tp_name = "datetime.time",
+      .tp_basicsize = sizeof(PyDateTime_Time), .tp_flags = Py_TPFLAGS_DEFAULT },
+    { PyVarObject_HEAD_INIT(&PyType_Type, 0) .tp_name = "datetime.timedelta",
+      .tp_basicsize = sizeof(PyDateTime_Delta), .tp_flags = Py_TPFLAGS_DEFAULT },
+    { PyVarObject_HEAD_INIT(&PyType_Type, 0) .tp_name = "datetime.tzinfo",
+      .tp_basicsize = sizeof(PyDateTime_TZInfo), .tp_flags = Py_TPFLAGS_DEFAULT },
+};
+
+static PyObject *datetime_call(const char *name, const char *format, ...)
+{
+    PyObject *module = PyImport_ImportModule("datetime");
+    if (!module) return NULL;
+    PyObject *callable = PyObject_GetAttrString(module, name);
+    Py_DECREF(module);
+    if (!callable) return NULL;
+    va_list va;
+    va_start(va, format);
+    PyObject *args = Py_VaBuildValue(format, va);
+    va_end(va);
+    PyObject *result = NULL;
+    if (args) {
+        result = PyObject_CallObject(callable, args);
+        Py_DECREF(args);
+    }
+    Py_DECREF(callable);
+    return result;
+}
+
+static PyObject *capi_date(int y, int m, int d, PyTypeObject *type)
+{
+    (void)type;
+    return datetime_call("date", "(iii)", y, m, d);
+}
+static PyObject *capi_datetime_fold(int y, int mo, int d, int h, int mi, int s, int us,
+                                    PyObject *tz, int fold, PyTypeObject *type)
+{
+    (void)type;
+    PyObject *value = datetime_call("datetime", "(iiiiiiiO)", y, mo, d, h, mi, s, us, tz ? tz : Py_None);
+    if (value && fold) {
+        PyObject *folded = PyObject_CallMethod(value, "replace", "{s:i}", "fold", fold);
+        if (!folded) {          /* replace(fold=1) takes the keyword */
+            PyErr_Clear();
+            return value;
+        }
+        Py_DECREF(value);
+        return folded;
+    }
+    return value;
+}
+static PyObject *capi_datetime(int y, int mo, int d, int h, int mi, int s, int us,
+                               PyObject *tz, PyTypeObject *type)
+{
+    return capi_datetime_fold(y, mo, d, h, mi, s, us, tz, 0, type);
+}
+static PyObject *capi_time_fold(int h, int mi, int s, int us, PyObject *tz, int fold, PyTypeObject *type)
+{
+    (void)type; (void)fold;
+    return datetime_call("time", "(iiiiO)", h, mi, s, us, tz ? tz : Py_None);
+}
+static PyObject *capi_time(int h, int mi, int s, int us, PyObject *tz, PyTypeObject *type)
+{
+    return capi_time_fold(h, mi, s, us, tz, 0, type);
+}
+static PyObject *capi_delta(int days, int seconds, int us, int normalize, PyTypeObject *type)
+{
+    (void)type; (void)normalize;
+    return datetime_call("timedelta", "(iii)", days, seconds, us);
+}
+static PyObject *capi_timezone(PyObject *offset, PyObject *name)
+{
+    return name ? datetime_call("timezone", "(OO)", offset, name) : datetime_call("timezone", "(O)", offset);
+}
+static PyObject *capi_from_timestamp(PyObject *cls, PyObject *args, PyObject *kwargs)
+{
+    PyObject *method = PyObject_GetAttrString(cls, "fromtimestamp");
+    if (!method) return NULL;
+    PyObject *result = PyObject_Call(method, args, kwargs);
+    Py_DECREF(method);
+    return result;
+}
+static PyObject *capi_date_from_timestamp(PyObject *cls, PyObject *args)
+{
+    return capi_from_timestamp(cls, args, NULL);
+}
+
+static PyDateTime_CAPI datetime_capi = {
+    &datetime_types[0], &datetime_types[1], &datetime_types[2], &datetime_types[3], &datetime_types[4],
+    NULL,
+    capi_date, capi_datetime, capi_time, capi_delta, capi_timezone,
+    capi_from_timestamp, capi_date_from_timestamp,
+    capi_datetime_fold, capi_time_fold,
+};
+
+/* Capsules that CPython's builtin C modules export, by full name. */
+void *egpy_builtin_capsule(const char *name)
+{
+    if (strcmp(name, PyDateTime_CAPSULE_NAME) == 0) {
+        if (!datetime_capi.TimeZone_UTC) {
+            for (int i = 0; i < 5; i++)
+                if (PyType_Ready(&datetime_types[i]) < 0) return NULL;
+            PyObject *module = PyImport_ImportModule("datetime");
+            if (!module) return NULL;
+            PyObject *timezone = PyObject_GetAttrString(module, "timezone");
+            Py_DECREF(module);
+            if (!timezone) return NULL;
+            datetime_capi.TimeZone_UTC = PyObject_GetAttrString(timezone, "utc");
+            Py_DECREF(timezone);
+            if (!datetime_capi.TimeZone_UTC) return NULL;
+        }
+        return &datetime_capi;
+    }
+    return NULL;
 }

@@ -178,6 +178,25 @@ left one becomes a RuntimeError (PEP 479)."
 
 (defun type-fail (format &rest args) (apply #'py-error "TypeError" format args))
 
+(defvar *request* nil "the request from C being answered, see capi.lisp")
+
+(defun show-lisp-backtrace (c)
+  "With EGPY_LISP_BACKTRACE set, print where a Lisp error in the runtime
+came from. Such an error is a bug in egpy, not in the program."
+  (when (egcl-ext:getenv "EGPY_LISP_BACKTRACE")
+    (when *request*
+      (format *error-output* "~&egpy: answering C: operation ~D, code ~D, on~{ ~A~}~%"
+              (first *request*) (second *request*)
+              (mapcar (lambda (x) (or (ignore-errors (py-repr x)) "?")) (cddr *request*))))
+    (format *error-output* "~&egpy: ~A~%~{  ~A~%~}" (lisp-message c)
+            (mapcar (lambda (frame)
+                      (or (ignore-errors
+                           (let ((*print-level* 2) (*print-length* 4) (*print-circle* t))
+                             (let ((text (with-output-to-string (out) (egcl-ext:print-frame frame out))))
+                               (subseq text 0 (min 160 (length text))))))
+                          "?"))
+                    (ignore-errors (egcl-ext:compute-backtrace 0 40))))))
+
 ;; Lisp conditions from helpers become Python exceptions at the first
 ;; boundary that can handle them.
 (defun translate-condition (c)
@@ -188,6 +207,7 @@ left one becomes a RuntimeError (PEP 479)."
                  (floating-point-invalid-operation (make-exception "ValueError" "math domain error"))
                  (storage-condition (make-exception "MemoryError"))
                  ((or type-error program-error)
+                  (show-lisp-backtrace c)
                   (make-exception "TypeError" "~A" (lisp-message c)))
                  (incomplete-source (make-exception "SyntaxError" "incomplete input"))
                  (python-syntax-error (make-exception "SyntaxError" "~A" (syntax-error-message c)))
@@ -401,11 +421,14 @@ method they found for a type until it does, see SITE-METHOD.")
   (cond
     ((py-type-p x)
      (cond ((equal name "__name__") (py-type-name x))
-           ((equal name "__qualname__") (py-type-name x))
+           ((equal name "__qualname__") (or (gethash ".qualname" (py-type-dict x)) (py-type-name x)))
            ((equal name "__module__") (py-type-module x))
            ((equal name "__mro__") (coerce (py-type-mro x) 'simple-vector))
            ((equal name "__bases__") (coerce (py-type-bases x) 'simple-vector))
            ((equal name "__dict__") (namespace-proxy (py-type-dict x) nil t))
+           ;; A class has its own annotations, never those of a base.
+           ((equal name "__annotations__") (class-annotations x))
+           ((equal name "__annotate__") (values (gethash "__annotate__" (py-type-dict x))))
            (t (let* ((metatype (or (py-type-metaclass x) (builtin-type "type")))
                      (meta (if (py-type-metaclass x) (type-lookup metatype name) +unbound+))
                      ;; A data descriptor of the metaclass, such as a
@@ -547,6 +570,7 @@ method they found for a type until it does, see SITE-METHOD.")
          (py-call setter x value)))
       ((and (py-object-p attr) (special-method attr "__set__"))
        (call-method (special-method attr "__set__") attr x value))
+      ((and (py-property-p x) (equal name "__doc__")) (setf (py-property-doc x) value))
       ((py-module-p x)
        (let ((cell (gethash name (py-module-globals x))))
          (if cell (setf (car cell) value)
@@ -562,6 +586,28 @@ method they found for a type until it does, see SITE-METHOD.")
        (type-fail "cannot set '~A' attribute of immutable type '~A'" name (py-type-name x)))
       ((or (py-object-p x) (py-function-p x) (py-type-p x))
        (cond ((and (py-function-p x) (equal name "__name__")) (setf (py-function-name x) value))
+             ;; f.__defaults__ = (...) changes what a call fills in.
+             ((and (py-function-p x) (equal name "__defaults__"))
+              (setf (py-function-defaults x)
+                    (and value (plusp (length (native-value value)))
+                         (coerce (iterate-list value) 'simple-vector))))
+             ((and (py-function-p x) (equal name "__kwdefaults__"))
+              (setf (py-function-kwdefaults x)
+                    (let ((pairs nil))
+                      (when value (dict-each (native-value value) (lambda (k v) (push (cons k v) pairs))))
+                      (nreverse pairs))))
+             ((and (py-function-p x) (equal name "__module__")) (setf (py-function-module x) value))
+             ((and (py-type-p x) (equal name "__name__")) (setf (py-type-name x) value))
+             ((and (py-type-p x) (equal name "__module__")) (setf (py-type-module x) value))
+             ((and (py-type-p x) (equal name "__qualname__"))
+              (setf (gethash ".qualname" (py-type-dict x)) value))
+             ;; A new __annotate__ replaces annotations computed from the old one.
+             ((and (or (py-function-p x) (py-type-p x)) (equal name "__annotate__"))
+              (let ((dict (instance-dict x t)))
+                (remhash "__annotations__" dict)
+                (remhash "__annotations_cache__" dict)
+                (remhash ".annotate" dict)
+                (setf (gethash name dict) value)))
              ((and (py-function-p x) (equal name "__qualname__")) (setf (py-function-qualname x) value))
              ((and (py-function-p x) (equal name "__doc__")) (setf (py-function-doc x) value))
              (t (setf (gethash name (instance-dict x t)) value))))
@@ -600,7 +646,13 @@ method they found for a type until it does, see SITE-METHOD.")
   (typecase f
     (function (apply f args))
     (py-function (apply #'call-function f args))
-    (bound-method (apply #'call-method (bound-method-function f) (bound-method-self f) args))
+    (bound-method
+     (let ((function (bound-method-function f)))
+       ;; A bound method always passes what it is bound to, also when
+       ;; it wraps a class, as classmethod(GenericAlias) does.
+       (if (or (py-function-p function) (native-method-p function) (functionp function))
+           (apply #'call-method function (bound-method-self f) args)
+           (call-general function (cons (bound-method-self f) args) nil))))
     (t (call-general f args nil))))
 
 (defun call-general (f args keywords)
@@ -614,6 +666,8 @@ method they found for a type until it does, see SITE-METHOD.")
                                      args)
                                  keywords))
     (function (call-lisp-function f args keywords))
+    ;; A staticmethod object calls the function it wraps.
+    (py-staticmethod (call-general (py-staticmethod-function f) args keywords))
     (py-type (let ((meta (py-type-metaclass f)))
                ;; A metaclass decides what calling its classes does.
                (if meta

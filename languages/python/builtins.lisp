@@ -292,7 +292,8 @@
 (defun directory-of (x)
   (let ((names nil))
     (flet ((add (table) (maphash (lambda (k v) (declare (ignore v))
-                                   (when (stringp k) (pushnew k names :test #'string=)))
+                                   (when (and (stringp k) (plusp (length k)) (char/= (char k 0) #\.))
+                                     (pushnew k names :test #'string=)))
                                  table)))
       (let ((dict (instance-dict x))) (when (hash-table-p dict) (add dict)))
       (when (py-module-p x)
@@ -347,6 +348,7 @@ up, in terms of the generic operations, so a subclass inherits them."
                  (let ((m (native-method name fn)))
                    (setf (native-method-value-type m) t (gethash name dict) m)))))
         (method "__repr__" #'py-repr)
+        (method "__format__" (lambda (self spec) (py-format self spec)))
         ;; Other types inherit object.__str__, which uses the class's __repr__.
         (when (equal type-name "str") (method "__str__" #'identity))
         (method "__bool__" #'truth)
@@ -447,6 +449,9 @@ up, in terms of the generic operations, so a subclass inherits them."
       (* sign value))))
 
 (defun to-int (x &optional (base nil base-p))
+  ;; A bytearray gives its bytes, as bytes does.
+  (when (and (py-object-p x) (typep (py-object-value x) '(vector (unsigned-byte 8))))
+    (setf x (py-object-value x)))
   (cond (base-p
          (unless (or (stringp x) (typep x '(vector (unsigned-byte 8))))
            (type-fail "int() can't convert non-string with explicit base"))
@@ -522,18 +527,28 @@ up, in terms of the generic operations, so a subclass inherits them."
   (constructor "float" (lambda (cls &optional (x 0d0)) (declare (ignore cls)) (to-float x)))
   (constructor "complex" (lambda (cls &optional (real 0) (imag 0))
                            (declare (ignore cls))
-                           (if (stringp real)
-                               (parse-complex-text real)
-                               (let ((a (if (complexp real) real (to-float real)))
-                                     (b (if (complexp imag) imag (to-float imag))))
-                                 (complex-result (+ a (* b (complex 0d0 1d0))))))))
+                           (flet ((part (x)
+                                    ;; A complex, an object that carries one or
+                                    ;; has __complex__, or a real number.
+                                    (let ((v (native-value x)))
+                                      (cond ((complexp v) v)
+                                            ((and (py-object-p x) (special-method x "__complex__"))
+                                             (call-method (special-method x "__complex__") x))
+                                            (t (to-float x))))))
+                             (if (stringp (native-value real))
+                                 (parse-complex-text (native-value real))
+                                 (complex-result (+ (part real) (* (part imag) (complex 0d0 1d0))))))))
   (constructor "str" (builtin-lambda "str" (args keywords)
                        (destructuring-bind (cls &optional (x "") encoding errors) args
                          (declare (ignore cls))
                          (to-str x (or encoding (keyword-value keywords "encoding"))
                                  (or errors (keyword-value keywords "errors"))))))
-  (constructor "bytes" (lambda (cls &optional (x #()) encoding errors)
-                         (declare (ignore cls))
+  (constructor "bytes" (builtin-lambda "bytes" (args keywords)
+                         (destructuring-bind (cls &optional (x #())
+                                                    (encoding (keyword-value keywords "encoding"))
+                                                    (errors (keyword-value keywords "errors")))
+                             args
+                           (declare (ignore cls))
                          (let ((v (native-value x)))
                            (cond ((stringp v)
                                   (unless encoding (type-fail "string argument without an encoding"))
@@ -543,10 +558,9 @@ up, in terms of the generic operations, so a subclass inherits them."
                                   (coerce v '(simple-array (unsigned-byte 8) (*))))
                                  ((and (py-object-p x) (special-method x "__bytes__"))
                                   (call-method (special-method x "__bytes__") x))
-                                 ((and (py-object-p x) (instance-slot x "obj"))   ; a memoryview
-                                  (coerce (octets-of x) '(simple-array (unsigned-byte 8) (*))))
+                                 ((view-p x) (view-octets x))
                                  (t (coerce (mapcar #'check-index (iterate-list x))
-                                            '(simple-array (unsigned-byte 8) (*))))))))
+                                            '(simple-array (unsigned-byte 8) (*)))))))))
   (constructor "list" (lambda (cls &optional (x #())) (declare (ignore cls)) (list-from-iterable x)))
   (constructor "tuple" (lambda (cls &optional (x #()))
                          (declare (ignore cls))
@@ -903,8 +917,7 @@ up, in terms of the generic operations, so a subclass inherits them."
     ;; find, index and count also take one byte as an int.
     (when (and (integerp x) (<= 0 x 255))
       (return-from octets-arg (make-array 1 :element-type '(unsigned-byte 8) :initial-element x)))
-    (when (and (py-object-p x) (instance-slot x "obj"))   ; a memoryview
-      (return-from octets-arg (octets-arg (instance-slot x "obj"))))
+    (when (view-p x) (return-from octets-arg (view-octets x)))
     (unless (typep x '(vector (unsigned-byte 8)))
       (type-fail "a bytes-like object is required, not '~A'" (type-name x)))
     x))
@@ -1252,6 +1265,9 @@ up, in terms of the generic operations, so a subclass inherits them."
               (when (union-p types)
                 (return-from py-isinstance (py-isinstance x (instance-slot types "__args__"))))
               (unless (py-type-p types)
+                ;; An object that is not a class may still say what its instances are.
+                (let ((hook (and (py-object-p types) (special-method types "__instancecheck__"))))
+                  (when hook (return-from py-isinstance (truth (call-method hook types x)))))
                 (type-fail "isinstance() arg 2 must be a type, a tuple of types, or a union"))
               (let ((hook (and (py-type-metaclass types)
                                (type-lookup (py-type-metaclass types) "__instancecheck__"))))
@@ -1262,6 +1278,8 @@ up, in terms of the generic operations, so a subclass inherits them."
 (defun py-issubclass (x types)
   (unless (py-type-p x) (type-fail "issubclass() arg 1 must be a class"))
   (when (union-p types) (setf types (instance-slot types "__args__")))
+  (let ((hook (and (py-object-p types) (not (simple-vector-p types)) (special-method types "__subclasscheck__"))))
+    (when hook (return-from py-issubclass (truth (call-method hook types x)))))
   (bool (if (simple-vector-p types)
             (some (lambda (type) (truthy (py-issubclass x type))) types)
             (let ((hook (and (py-type-p types) (py-type-metaclass types)
@@ -1272,6 +1290,7 @@ up, in terms of the generic operations, so a subclass inherits them."
 
 (defun callable-p (x)
   (or (functionp x) (py-function-p x) (bound-method-p x) (native-method-p x) (py-type-p x)
+      (py-staticmethod-p x)
       (and (py-object-p x) (special-method x "__call__") t)))
 
 (defun py-iter-builtin (x &optional (sentinel +unbound+))
@@ -1483,7 +1502,8 @@ value. Return the sum and +STOP+, or the sum and that value."
         (let ((keys nil))
           (maphash (lambda (k v) (unless (eq (car v) +unbound+) (push k keys))) table)
           (nreverse keys))
-        (ordered-names table))))
+        ;; Names that start with a dot are the runtime's own.
+        (remove-if (lambda (k) (char= (char k 0) #\.)) (ordered-names table)))))
 
 (defun key-error (key)
   (raise (let ((e (make-exception "KeyError"))) (setf (py-exception-args e) (vector key)) e)))

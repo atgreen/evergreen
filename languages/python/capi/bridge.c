@@ -89,15 +89,14 @@ static void proxy_dealloc(PyObject *o)
 
 /* ---- Encoding ----------------------------------------------------- */
 
-void egpy_encode(egpy_buf *b, PyObject *o)
+/* Set while the arguments of a request from a builtin type's slot are
+   encoded, see egpy_up_value. */
+static int value_arguments;
+
+/* The value of an int, float, complex, str or bytes object, taking it
+   as an object of the exact type T. Returns 0 when T is none of them. */
+static int encode_plain(egpy_buf *b, PyObject *o, PyTypeObject *t)
 {
-    if (!o) { egpy_buf_u8(b, T_NULL); return; }
-    if (o == Py_None) { egpy_buf_u8(b, T_NONE); return; }
-    if (o == Py_True) { egpy_buf_u8(b, T_TRUE); return; }
-    if (o == Py_False) { egpy_buf_u8(b, T_FALSE); return; }
-    if (o == Py_NotImplemented) { egpy_buf_u8(b, T_NOTIMPLEMENTED); return; }
-    if (o == Py_Ellipsis) { egpy_buf_u8(b, T_ELLIPSIS); return; }
-    PyTypeObject *t = Py_TYPE(o);
     if (t == &PyLong_Type) {
         int64_t v;
         if (egpy_long_fits_int64(o, &v)) { egpy_buf_u8(b, T_INT64); egpy_buf_u64(b, (uint64_t)v); }
@@ -107,21 +106,34 @@ void egpy_encode(egpy_buf *b, PyObject *o)
             egpy_buf_u8(b, T_BIGINT); egpy_buf_u32(b, (uint32_t)n); egpy_buf_put(b, hex, n);
             free(hex);
         }
-        return;
+        return 1;
     }
-    if (t == &PyFloat_Type) { egpy_buf_u8(b, T_FLOAT); egpy_buf_put(b, &((PyFloatObject *)o)->ob_fval, 8); return; }
-    if (t == &PyComplex_Type) { egpy_buf_u8(b, T_COMPLEX); egpy_buf_put(b, &((PyComplexObject *)o)->cval, 16); return; }
+    if (t == &PyFloat_Type) { egpy_buf_u8(b, T_FLOAT); egpy_buf_put(b, &((PyFloatObject *)o)->ob_fval, 8); return 1; }
+    if (t == &PyComplex_Type) { egpy_buf_u8(b, T_COMPLEX); egpy_buf_put(b, &((PyComplexObject *)o)->cval, 16); return 1; }
     if (t == &PyUnicode_Type) {
         Py_ssize_t n;
         const char *s = PyUnicode_AsUTF8AndSize(o, &n);
         egpy_buf_u8(b, T_STR); egpy_buf_u32(b, (uint32_t)n); egpy_buf_put(b, s, (size_t)n);
-        return;
+        return 1;
     }
     if (t == &PyBytes_Type) {
         egpy_buf_u8(b, T_BYTES); egpy_buf_u32(b, (uint32_t)PyBytes_GET_SIZE(o));
         egpy_buf_put(b, PyBytes_AS_STRING(o), (size_t)PyBytes_GET_SIZE(o));
-        return;
+        return 1;
     }
+    return 0;
+}
+
+void egpy_encode(egpy_buf *b, PyObject *o)
+{
+    if (!o) { egpy_buf_u8(b, T_NULL); return; }
+    if (o == Py_None) { egpy_buf_u8(b, T_NONE); return; }
+    if (o == Py_True) { egpy_buf_u8(b, T_TRUE); return; }
+    if (o == Py_False) { egpy_buf_u8(b, T_FALSE); return; }
+    if (o == Py_NotImplemented) { egpy_buf_u8(b, T_NOTIMPLEMENTED); return; }
+    if (o == Py_Ellipsis) { egpy_buf_u8(b, T_ELLIPSIS); return; }
+    PyTypeObject *t = Py_TYPE(o);
+    if (encode_plain(b, o, t)) return;
     if (t == &PyTuple_Type || t == &PyList_Type) {
         Py_ssize_t n = Py_SIZE(o);
         PyObject **items = t == &PyTuple_Type ? ((PyTupleObject *)o)->ob_item : ((PyListObject *)o)->ob_item;
@@ -160,7 +172,23 @@ void egpy_encode(egpy_buf *b, PyObject *o)
     }
     /* Any other object goes by reference. egpy now owns one reference. */
     Py_INCREF(o);
-    egpy_buf_u8(b, T_OBJ); egpy_buf_u64(b, (uint64_t)(uintptr_t)o); egpy_buf_u64(b, (uint64_t)(uintptr_t)t);
+    /* An object of an extension type derived from a builtin value type,
+       such as numpy.float64 from float, also sends its value, so that
+       the methods it inherits from the builtin type work in egpy. */
+    PyTypeObject *base = PyFloat_Check(o) ? &PyFloat_Type : PyComplex_Check(o) ? &PyComplex_Type
+                       : PyUnicode_Check(o) ? &PyUnicode_Type : PyBytes_Check(o) ? &PyBytes_Type
+                       : PyLong_Check(o) ? &PyLong_Type : NULL;
+    if (base && value_arguments) {
+        /* A slot of the builtin type is asking egpy about this object:
+           it means the value. Sent as the object, egpy would ask the
+           object's type, whose slot is the one asking. */
+        Py_DECREF(o);
+        encode_plain(b, o, base);
+        return;
+    }
+    egpy_buf_u8(b, base ? T_VALUED : T_OBJ);
+    egpy_buf_u64(b, (uint64_t)(uintptr_t)o); egpy_buf_u64(b, (uint64_t)(uintptr_t)t);
+    if (base) encode_plain(b, o, base);
 }
 
 PyObject *egpy_decode(const uint8_t **p)
@@ -239,9 +267,12 @@ PyObject *egpy_decode(const uint8_t **p)
     case T_TYPEOBJ: return Py_NewRef((PyObject *)(uintptr_t)get_u64(p));
     case T_HANDLE: return proxy_for(get_u64(p));
     case T_TYPE: return Py_NewRef((PyObject *)egpy_builtin_types[get_u32(p)]);
-    default:
-        egpy_fatal("bad tag in a message from egpy");
+    default: {
+        char text[80];
+        snprintf(text, sizeof text, "bad tag %d in a message from egpy", tag);
+        egpy_fatal(text);
         return NULL;
+    }
     }
 }
 
@@ -289,16 +320,18 @@ static void raise_decoded(const uint8_t **p)
     Py_XDECREF(args);
 }
 
-PyObject *egpy_up(int op, int code, PyObject *a, PyObject *b, PyObject *c)
+static PyObject *ask_egpy(int op, int code, PyObject *a, PyObject *b, PyObject *c, int values)
 {
     if (!upcall) egpy_fatal("the C API was used before egpy_init");
     flush_released();
     egpy_buf buf = { NULL, 0, 0 };
     egpy_buf_u8(&buf, (unsigned)op);
     egpy_buf_u32(&buf, (uint32_t)code);
+    value_arguments = values;
     egpy_encode(&buf, a);
     egpy_encode(&buf, b);
     egpy_encode(&buf, c);
+    value_arguments = 0;
     send_to_shared(&buf);
     free(buf.data);
     upcall();
@@ -311,6 +344,19 @@ PyObject *egpy_up(int op, int code, PyObject *a, PyObject *b, PyObject *c)
     }
     raise_decoded(&p);
     return NULL;
+}
+
+PyObject *egpy_up(int op, int code, PyObject *a, PyObject *b, PyObject *c)
+{
+    return ask_egpy(op, code, a, b, c, 0);
+}
+
+/* As egpy_up, from a slot of a builtin value type. An object of an
+   extension type that inherits the slot, such as numpy.float64 with
+   float's hash, is sent as its value. */
+PyObject *egpy_up_value(int op, int code, PyObject *a, PyObject *b, PyObject *c)
+{
+    return ask_egpy(op, code, a, b, c, 1);
 }
 
 /* The slots of a proxy all ask egpy. */
@@ -368,7 +414,9 @@ static int proxy_bool(PyObject *o)
     Py_DECREF(r);
     return t;
 }
-#define PROXY_BINARY(name, code) static PyObject *name(PyObject *a, PyObject *b) { return egpy_up(OP_BINARY, code, a, b, NULL); }
+#define PROXY_BINARY(name, code) static PyObject *name(PyObject *a, PyObject *b) { \
+    if (egpy_extension_object(a) || egpy_extension_object(b)) Py_RETURN_NOTIMPLEMENTED; \
+    return egpy_up(OP_BINARY, code, a, b, NULL); }
 #define PROXY_UNARY(name, code) static PyObject *name(PyObject *a) { return egpy_up(OP_UNARY, code, a, NULL, NULL); }
 PROXY_BINARY(proxy_add, B_ADD) PROXY_BINARY(proxy_sub, B_SUB) PROXY_BINARY(proxy_mul, B_MUL)
 PROXY_BINARY(proxy_rem, B_REM) PROXY_BINARY(proxy_divmod, B_DIVMOD) PROXY_BINARY(proxy_lshift, B_LSHIFT)
@@ -378,7 +426,11 @@ PROXY_BINARY(proxy_matmul, B_MATMUL)
 PROXY_UNARY(proxy_neg, U_NEG) PROXY_UNARY(proxy_pos, U_POS) PROXY_UNARY(proxy_abs, U_ABS)
 PROXY_UNARY(proxy_invert, U_INVERT) PROXY_UNARY(proxy_int, U_INT) PROXY_UNARY(proxy_float, U_FLOAT)
 PROXY_UNARY(proxy_index, U_INDEX)
-static PyObject *proxy_pow(PyObject *a, PyObject *b, PyObject *c) { return egpy_up(OP_BINARY, B_POW, a, b, c == Py_None ? NULL : c); }
+static PyObject *proxy_pow(PyObject *a, PyObject *b, PyObject *c)
+{
+    if (egpy_extension_object(a) || egpy_extension_object(b)) Py_RETURN_NOTIMPLEMENTED;
+    return egpy_up(OP_BINARY, B_POW, a, b, c == Py_None ? NULL : c);
+}
 
 static PyNumberMethods proxy_as_number = {
     .nb_add = proxy_add, .nb_subtract = proxy_sub, .nb_multiply = proxy_mul, .nb_remainder = proxy_rem,
@@ -463,7 +515,23 @@ static PyObject *type_info(PyObject *o)
     if (t->tp_flags & Py_TPFLAGS_TYPE_SUBCLASS) slots |= S_TYPE;
     if (t->tp_descr_get) slots |= S_GET;
     if (t->tp_descr_set) slots |= S_SET;
-    return Py_BuildValue("(sOl)", t->tp_name, t->tp_bases, slots);
+    /* The special methods the type defines as ordinary methods, such as
+       __format__ and __reduce__: no slot stands for them. */
+    PyObject *names = PyList_New(0);
+    if (!names) return NULL;
+    for (PyMethodDef *m = t->tp_methods; m && m->ml_name; m++) {
+        size_t n = strlen(m->ml_name);
+        if (n > 4 && m->ml_name[0] == '_' && m->ml_name[1] == '_'
+            && m->ml_name[n - 1] == '_' && m->ml_name[n - 2] == '_'
+            && !(m->ml_flags & (METH_CLASS | METH_STATIC))) {
+            PyObject *name = PyUnicode_FromString(m->ml_name);
+            if (!name || PyList_Append(names, name) < 0) { Py_XDECREF(name); Py_DECREF(names); return NULL; }
+            Py_DECREF(name);
+        }
+    }
+    PyObject *info = Py_BuildValue("(sOlO)", t->tp_name, t->tp_bases, slots, names);
+    Py_DECREF(names);
+    return info;
 }
 
 static binaryfunc binary_functions[] = {
