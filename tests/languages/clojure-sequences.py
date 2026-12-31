@@ -2,6 +2,32 @@
 """Check traversal without confusing an empty sequence and a nil item."""
 from clojure_reference import compare
 
+compare("""
+(prn (keep identity [nil false 42]) (keep :x [{:x false} {} {:x 0}]))
+(prn (keep-indexed (fn [i x] (when x i)) [nil :a false :b]))
+(prn (map-indexed vector [nil false]) (map-indexed (fn [i x] nil) [:a]))
+(def seen (atom []))
+(def ys (keep-indexed (fn [i x] (swap! seen conj i) (when (>= i 32) [i x]))
+                      (rest (vec (range 70)))))
+(prn [(count @seen) (first ys) (count @seen) (last ys) (count @seen) (first ys)])
+(prn (take 3 (map-indexed vector (filter odd? (range)))))
+(prn (first (keep #(when (= % 10000) %) (range))))
+(def xf (keep-indexed (fn [i x] (when (odd? i) x))))
+(prn (into [] xf [:a false :b]) (sequence xf [:x 7]))
+(def pairs (map-indexed vector))
+(prn (into [] pairs [nil false]) (transduce pairs conj [:a]))
+(prn (into [] (comp (keep identity) pairs (take 2)) [nil false nil :x :y]))
+""", """(false 42) (false 0)
+(1 3)
+([0 nil] [1 false]) (nil)
+[0 [32 33] 63 [68 69] 69 [32 33]]
+([0 1] [1 3] [2 5])
+10000
+[false] (7)
+[[0 nil] [1 false]] [[0 :a]]
+[[0 false] [1 :x]]
+""", "keep and indexed transformations preserve false, input positions and chunk boundaries")
+
 compare(r"""
 (def xs (vec (range 70)))
 (defn audit [coll]

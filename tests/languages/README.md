@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 132 example programs, and compares each example's output
+inventory and 138 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -972,6 +972,13 @@ behavior on JVM vectors and finite integer ranges.
 `(drop-while pred xs)` skips a prefix and keeps the rest, including the
 first item for which the predicate returns `nil` or `false`. It never
 tests later items. `(drop-while pred)` starts fresh on each reduction.
+
+`keep` applies a function and discards only `nil` results. For example,
+`(keep identity [nil false 42])` returns `(false 42)`. Both `map-indexed`
+and `keep-indexed` give the function the zero-based input position and
+the item. Skipping a result leaves later positions unchanged, so
+`(keep-indexed #(when %2 %1) [nil :a false :b])` returns `(1 3)`.
+Omit the collection to get a transducer. Each reduction starts at zero.
 
 Use `repeat` to reuse one value and `repeatedly` to call a function as
 each element is requested. Both support a count or an unbounded sequence.

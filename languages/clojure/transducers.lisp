@@ -104,6 +104,16 @@
         (lambda (acc &rest inputs)
           (funcall next acc (apply (call-target fn) inputs)))))))
 
+(defun mapping-xf (fn keep-p indexed-p)
+  (lambda (rf)
+    (let ((next (call-target rf)) (index -1))
+      (reducing-function next
+        (lambda (acc x)
+          (let ((value (if indexed-p
+                           (funcall (call-target fn) (incf index) x)
+                           (funcall (call-target fn) x))))
+            (if (and keep-p (null value)) acc (funcall next acc value))))))))
+
 (defun cat-xf (rf)
   (let ((next (call-target rf)))
     (flet ((forward (acc item)

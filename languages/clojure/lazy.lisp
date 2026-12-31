@@ -32,7 +32,7 @@
            while (and s (plusp left)) do (setf s (seq-next s)) (decf left)
            finally (return s)))))
 
-(defun transform-block (s limit fn mode)
+(defun transform-block (s limit fn mode &optional index)
   ;; Leave the tail of the last item untouched. In particular, a lazy
   ;; source must not be asked for the first element of its next block.
   (let ((items nil))
@@ -40,24 +40,34 @@
           for x = (seq-head s) do
             (ecase mode
               (:copy (push x items))
-              (:map (push (funcall (call-target fn) x) items))
+              ((:map :keep)
+               (let ((value (if index
+                                (prog1 (funcall (call-target fn) index x) (incf index))
+                                (funcall (call-target fn) x))))
+                 (when (or value (eq mode :map)) (push value items))))
               (:filter (unless (member (funcall (call-target fn) x) '(nil :false))
                          (push x items))))
             (setf s (seq-tail s))
             (when (eq s :empty) (setf s nil)))
-    (values items s)))
+    (values items s index)))
 
-(defun lazy-transform (fn xs mode)
+(defun lazy-transform (fn xs mode &optional start)
   (deferred
    (lambda ()
      ;; Skip runs of rejected items without nesting lazy calls.
-     (loop with source = xs for s = (as-seq source) while s
+     (loop with source = xs with index = start for s = (as-seq source) while s
            for width = (chunk-limit s) do
-             (multiple-value-bind (items rest) (transform-block s (or width 1) fn mode)
+             (multiple-value-bind (items rest next) (transform-block s (or width 1) fn mode index)
                (when items
-                 (let ((tail (lazy-transform fn rest mode)))
+                 (let ((tail (lazy-transform fn rest mode next)))
                    (return (if width (prepend-chunk items tail) (seq-pair (car items) tail)))))
-               (setf source rest))))))
+               (setf source rest index next))))))
+
+(defun mapping-function (mode indexed-p)
+  (lambda (fn &optional (xs nil supplied))
+    (if supplied
+        (lazy-transform fn xs mode (and indexed-p 0))
+        (mapping-xf fn (eq mode :keep) indexed-p))))
 
 (defun lazy-map (fn xs &rest more)
   (if (null more)
@@ -221,6 +231,9 @@
   (funcall bind "drop-while" #'drop-while)
   (funcall bind "map" (lambda (fn &rest inputs)
                         (if inputs (apply #'lazy-map fn inputs) (map-xf fn))))
+  (funcall bind "map-indexed" (mapping-function :map t))
+  (funcall bind "keep" (mapping-function :keep nil))
+  (funcall bind "keep-indexed" (mapping-function :keep t))
   (funcall bind "filter" (lambda (pred &optional (xs nil supplied))
                            (if supplied (lazy-filter pred xs) (filter-xf pred t))))
   (let ((concat (register-variadic #'lazy-concat 2 nil #'spread-concat)))

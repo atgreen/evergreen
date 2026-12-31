@@ -23,6 +23,21 @@ The 11 functions in the deprecated `clojure.parallel` come from top-level
 source declarations because loading that namespace requires jsr166y.
 An inventory change fails the checksum check and needs review.
 
+## Indexed sequence comparison
+
+Run the two groups against the same pinned suite as the full comparison.
+
+```sh
+python3 tests/languages/clojure-suite.py --cljn jank --names clojure.core-test.keep clojure.core-test.map-indexed
+```
+
+On Linux x86-64, Evergreen matched JVM Clojure 1.12.5 in all three
+modes. ClojureNative build `6dee92db4ee9` passed the 14 assertions in
+`map-indexed`. Its `keep` group reported an error at
+`(sequence xf [1 :drop 3])` because that build lacks the two-argument
+`sequence`. Evergreen passed all 52 assertions in that group. This
+comparison exits nonzero on the ClojureNative error.
+
 ## First sample of behavior
 
 [Raw cases](results/689480452-cases.jsonl) at `689480452` compare the same

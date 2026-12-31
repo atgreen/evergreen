@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "5b856465cdff5e8ca20d6e68234ab3c04faf7608f54d914728a11ea9a08a001d"
+PROBE_DIGEST = "10ca637277dbcb3d0dea95675d3fdabd74444dcc0d421bf8cf9662f257550d70"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -152,6 +152,12 @@ PROBES = [
     ("clojure.core/reduced?", "1", "(reduced? (reduced nil))"),
     ("clojure.core/ensure-reduced", "1", "(let [r (reduced 1)] (identical? r (ensure-reduced r)))"),
     ("clojure.core/unreduced", "1", "(unreduced (reduced :done))"),
+    ("clojure.core/keep", "1", "(into [] (keep :v) [{:v false} {} {:v 42}])"),
+    ("clojure.core/keep", "2", "(keep identity [nil false 42])"),
+    ("clojure.core/keep-indexed", "1", "(into [] (keep-indexed #(when %2 %1)) [nil :a false :b])"),
+    ("clojure.core/keep-indexed", "2", "(keep-indexed #(when (odd? %1) %2) [1 false 3 4])"),
+    ("clojure.core/map-indexed", "1", "(let [xf (map-indexed vector)] [(into [] xf [:a]) (into [] xf [:b])])"),
+    ("clojure.core/map-indexed", "2", "(map-indexed vector [nil false])"),
 ]
 
 
