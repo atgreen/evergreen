@@ -137,6 +137,7 @@
   ;; Only call the host reader after checking the entire decimal syntax.
   (let* ((sign (if (char= (char text 0) #\-) -1 1))
          (slash (position #\/ text))
+         (radix-mark (position #\r text :test #'char-equal))
          (hex (and (<= (+ start 2) (length text))
                    (string-equal "0x" text :start2 start :end2 (+ start 2)))))
     (flet ((digits (from to radix)
@@ -144,7 +145,13 @@
                           (loop for i from from below to always (digit-char-p (char text i) radix)))
                (error "~A: invalid number ~A" where text))
              (parse-integer text :start from :end to :radix radix)))
-      (cond ((char= (char text (1- (length text))) #\N)
+      (cond (radix-mark
+             ;; N and M are digits in sufficiently large bases.
+             (let ((base (digits start radix-mark 10)))
+               (unless (and (<= 2 base 36) (char/= (char text start) #\0))
+                 (error "~A: invalid radix ~A" where text))
+               (* sign (digits (1+ radix-mark) (length text) base))))
+            ((char= (char text (1- (length text))) #\N)
              (let ((n (numeric-token (subseq text 0 (1- (length text))) start where)))
                (unless (and (not slash) (integerp n)) (error "~A: invalid BigInt ~A" where text))
                (big-int n)))

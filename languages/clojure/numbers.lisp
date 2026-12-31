@@ -49,6 +49,10 @@
     (sign-test "neg?" #'minusp))
   (funcall bind "bigint" #'as-big-int)
   (funcall bind "bigdec" #'as-decimal)
+  (funcall bind "char" (lambda (x)
+                         (if (characterp x) x
+                             (or (code-char (checked-integer x 0 65535))
+                                 (error "unsupported character code")))))
   (funcall bind "int" (lambda (x) (checked-integer x -2147483648 2147483647)))
   (funcall bind "long" (lambda (x) (checked-integer x -9223372036854775808 9223372036854775807)))
   (funcall bind "double" (lambda (x) (float (require-number x) 1d0)))

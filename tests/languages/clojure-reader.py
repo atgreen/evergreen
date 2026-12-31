@@ -40,7 +40,8 @@ compare("""
 [##Inf ##-Inf ##NaN 42 1/2]
 """, "radices, exact ratios, symbolic floats and their string conversions")
 
-for src in ("#?(:default #foreign 42)", "1/0", "0x", "09", "##Unknown", "1/1N", "2.2N", "1.2.3M", "1eM"):
+for src in ("#?(:default #foreign 42)", "1/0", "0x", "09", "##Unknown", "1/1N", "2.2N", "1.2.3M", "1eM",
+            "1r0", "37r1", "02r10", "2r12", "2r-1", "16r", "16rffN"):
     p = subprocess.run([binary, "-"], input=src, capture_output=True, text=True, timeout=20)
     assert p.returncode == 1 and "<stdin>:1:" in p.stderr, (src, p)
 
@@ -61,3 +62,14 @@ compare("""
 [1N -3.4M 1E-10M]
 [12345678901234567890N -1N 1.23450M 0.125M]
 """, "exact integer and decimal tags, scale, hashing and EDN reading")
+
+compare(r"""
+(prn [2r0010 -2R11 +3r20 8r17 16rFF 36rN 36rAN 36rM 10r9223372036854775808])
+(prn [(char 65) (char 65N) (char 65.5) (char 65.2M) (char 131/2) (char \A)
+      (try (int (char -0.9)) (catch Exception e :range)) (int (char 65535))
+      (try (char 65536) (catch Exception e :range))
+      (try (char -1) (catch Exception e :range))
+      (try (char nil) (catch Exception e :type))])
+""", r"""[2 -3 6 15 255 23 383 22 9223372036854775808N]
+[\A \A \A \A \A \A :range 65535 :range :range :type]
+""", "radix literals, numeric character conversion and range checks")

@@ -30,6 +30,7 @@ REQUIRED = {
     "clojure.core-test.bigdec",
     "clojure.core-test.bigint",
     "clojure.core-test.boolean",
+    "clojure.core-test.char",
     "clojure.core-test.char-qmark",
     "clojure.core-test.comp",
     "clojure.core-test.concat",

@@ -580,6 +580,11 @@ but foreign tags such as `#cpp` consume their data without calling a reader.
 The reader supports decimal, octal and hexadecimal integers, ratios such as
 `-3/6`, and `##Inf`, `##-Inf` and `##NaN`. The latter three print in reader
 syntax. `str` converts them to `Infinity`, `-Infinity` and `NaN`.
+Use bases 2 through 36 in literals such as `2r101` or `-16Rff`. A suffix
+such as `N` counts as a digit in radix notation. `(char 65)` returns
+`\A`. Numeric conversion accepts values from 0 through 65535 where the
+native runtime can represent the character. Isolated UTF-16 surrogates
+are unsupported.
 
 Explicit BigInt (`N`) and BigDecimal (`M`) literals preserve their types
 and decimal scale. For example, `1.20M` prints with its trailing zero and
