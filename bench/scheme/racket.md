@@ -124,6 +124,30 @@ known, safe calls, while retaining full continuations wherever user
 code can capture them. Large stack frames and register spills also
 warrant investigation. Both improvements need separate measurements.
 
+### A confirmed first-batch regression in forced T2
+
+[Twenty interleaved processes per build](direct-pairs-recheck.jsonl)
+confirmed the slower forced-T2 `scheme` case. The median rose from
+6.891 to 7.135 ms, a 3.5% increase. The before/after ratio was 0.966
+with a 95% bootstrap interval of 0.960–0.976. Auto improved in the
+focused run above. Keep the regression in the published score.
+
+A [second diagnostic](direct-pairs-passes.jsonl) with ten processes per
+build repeated calibration and measurement four times inside each
+process. The old medians were 6.874, 6.857, 6.866 and 6.879 ms. The new
+medians were 7.152, 5.234, 5.219 and 5.381 ms. Thus the slowdown did
+not persist. Neither build recorded a collection pause in the first
+timed batch. The trace alone does not identify the cause of the initial
+regression. See eg2-fcm8.
+
+Save the executables built at f56db97e8 and 602bc27e8 under the names
+below, then run from the repository root.
+
+```sh
+python3 -B bench/scheme/interleave.py /tmp/eg-f56db97e8 /tmp/eg-602bc27e8 --case scheme --tier t2 --out recheck.jsonl
+python3 -B bench/scheme/interleave.py /tmp/eg-f56db97e8 /tmp/eg-602bc27e8 --case scheme --tier t2 --samples 10 --passes 4 --out passes.jsonl
+```
+
 ## Reproduce
 
 Use the [baseline toolchains](README.md#baseline-before-tuning) on
