@@ -9,9 +9,12 @@
   first rest metadata chunk-size)
 (defstruct (bounded-range (:constructor bounded-range (start end step &optional metadata)))
   start end step metadata)
+(defstruct (repetition (:constructor repetition (value remaining &optional metadata)))
+  value remaining metadata)
 
 (defun seq-p (x)
-  (or (persistent-list-p x) (deferred-p x) (view-p x) (seq-pair-p x) (bounded-range-p x)))
+  (or (persistent-list-p x) (deferred-p x) (view-p x) (seq-pair-p x)
+      (bounded-range-p x) (repetition-p x)))
 
 (defun chunk-limit (s)
   ;; A vector keeps its original block boundaries after rest. A numeric
@@ -57,6 +60,7 @@
   (cond ((null s) nil)
         ((view-p s) (indexed-read (view-source s) (view-index s)))
         ((bounded-range-p s) (bounded-range-start s))
+        ((repetition-p s) (repetition-value s))
         ((seq-pair-p s) (seq-pair-first s))
         (t (list-node-first s))))
 
@@ -70,10 +74,56 @@
            (range-from (numeric-operation #'+ (bounded-range-start s) step t)
                        (bounded-range-end s) step)))
         ((seq-pair-p s) (seq-pair-rest s))
+        ((repetition-p s)
+         (if (repetition-remaining s)
+             (repeat-value (repetition-value s) (1- (repetition-remaining s)))
+             s))
         (t (list-node-rest s))))
 
 (defun seq-next (s)
   (as-seq (seq-tail s)))
+
+(defun direct-drop-p (xs)
+  ;; Only a LongRange with a representable count implements IDrop.
+  ;; General numeric ranges still support chunked traversal.
+  (cond ((pvec-p xs) (not (map-entry-p xs)))
+        ((view-p xs) (pvec-p (view-source xs)))
+        ((repetition-p xs) t)
+        ((bounded-range-p xs)
+         (let ((a (bounded-range-start xs)) (b (bounded-range-end xs))
+               (step (bounded-range-step xs)))
+           (and (fixed-integer-p a) (fixed-integer-p b) (fixed-integer-p step)
+                (let ((distance (- (unbox-small b) (unbox-small a))))
+                  (and (fixed-integer-p distance)
+                       (<= (ceiling distance (unbox-small step)) 2147483647))))))))
+
+(defun drop-count (count)
+  ;; IDrop rounds a positive count up before narrowing it to an int.
+  (let* ((number (require-number count))
+         (value (if (and (not (floatp number)) (plusp number))
+                    (float (min number most-positive-double-float) 1d0)
+                    number)))
+    (cond ((or (eq (float-special value) :nan) (not (plusp value))) 0)
+          ((> value 9223372036854775808d0)
+           (error 'invalid-argument :format-control "drop count out of range for long"))
+          ((> value 2147483647) (error 'numeric-error :message "integer overflow"))
+          (t (ceiling value)))))
+
+(defun direct-drop (count xs)
+  (let ((n (drop-count count)) (s (as-seq xs)))
+    (cond ((null s) :empty)
+          ((zerop n) s)
+          ((view-p s)
+           (let ((i (+ n (view-index s))) (v (view-source s)))
+             (when (> i 2147483647) (error "vector index overflow"))
+             (if (< i (pvec-size v)) (view v i) :empty)))
+          ((repetition-p s)
+           (let ((left (repetition-remaining s)))
+             (if left (repeat-value (repetition-value s) (max 0 (- left n))) s)))
+          (t
+           (let ((step (unbox-small (bounded-range-step s))))
+             (range-from (+ (unbox-small (bounded-range-start s)) (* n step))
+                         (bounded-range-end s) step))))))
 
 (defun seq-cons (item xs)
   (cond ((null xs) (prepend item :empty))

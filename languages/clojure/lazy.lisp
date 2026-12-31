@@ -26,6 +26,7 @@
        (when s (seq-pair (seq-head s) (lazy-take (1- (exact-value count)) (seq-tail s))))))))
 
 (defun lazy-drop (count xs)
+  (when (direct-drop-p xs) (return-from lazy-drop (direct-drop count xs)))
   (deferred
    (lambda ()
      (loop with s = (as-seq xs) with left = (require-number count)
@@ -175,9 +176,7 @@
     (if start (cycle-from start start) :empty)))
 
 (defun repeat-value (value remaining)
-  (if (eql remaining 0) :empty
-      (seq-pair value (deferred (lambda ()
-                                  (repeat-value value (and remaining (1- remaining))))))))
+  (if (eql remaining 0) :empty (repetition value remaining)))
 
 (defun lazy-repeat (x &optional (value nil counted))
   (if counted

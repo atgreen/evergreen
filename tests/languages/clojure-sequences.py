@@ -3,6 +3,34 @@
 from clojure_reference import compare
 
 compare("""
+(defn direct? [xs] (try (drop 2147483648 xs) false (catch ArithmeticException e true)))
+(prn (mapv direct? [[1] (seq [1]) [] (range 3) (range 3N) (range 1.0 3)
+                    (range 3000000000) (repeat 1) (repeat 2 1) '(1) (map inc [1])]))
+(prn (mapv #(chunked-seq? (drop 1 %)) [[1 2] (range 3) (range 3N) '(1 2)]))
+(prn (drop 1.1M [1 2 3]) (drop 1/3 (range 8 -1 -2)) (drop 2 (repeat 4 false)))
+(prn (drop 999999999999999999N '(1 2)) (drop -999999999999999999999N [1 2]))
+(prn (let [s (seq [1 2])] (identical? s (drop 0 s)))
+     (let [s (repeat 5)] (identical? s (drop 99 s))))
+(prn (first (drop 2000000000 (range 2147483647))) (first (drop 1000000000 (repeat 9))))
+(prn (try (drop-last nil [1]) :ok (catch Throwable e :error))
+     (try (drop nil '(1)) :ok (catch Throwable e :error)))
+(def xs (with-meta (repeat 3 :x) {:label 1}))
+(prn (meta xs) (meta (drop 0 xs)) (meta (drop 1 xs)) (vec (rest xs)))
+(prn (mapv #(try (drop % [1 2]) :ok (catch IllegalArgumentException e :bad) (catch ArithmeticException e :overflow) (catch Throwable e :other)) [##NaN ##Inf 2147483647 2147483648 1.0e30 9223372036854775809N]))
+(prn (mapv #(try (first (drop 2147483647 %)) (catch Throwable e :overflow)) [(rest [1 2]) (seq [1 2]) (range 2)]))
+""", """[true true true true false false false true true false false]
+[true true false false]
+(3) (6 4 2 0) (false false)
+() (1 2)
+true true
+2000000000 9
+:error :ok
+{:label 1} {:label 1} nil [:x :x]
+[:ok :bad :ok :overflow :bad :overflow]
+[:overflow nil nil]
+""", "direct drop on vectors, fixed integer ranges and repeated values")
+
+compare("""
 (prn (keep identity [nil false 42]) (keep :x [{:x false} {} {:x 0}]))
 (prn (keep-indexed (fn [i x] (when x i)) [nil :a false :b]))
 (prn (map-indexed vector [nil false]) (map-indexed (fn [i x] nil) [:a]))

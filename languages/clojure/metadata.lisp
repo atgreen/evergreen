@@ -58,6 +58,7 @@
         ((list-node-p x) (list-node-metadata x))
         ((view-p x) (view-metadata x))
         ((bounded-range-p x) (bounded-range-metadata x))
+        ((repetition-p x) (repetition-metadata x))
         ((seq-pair-p x) (seq-pair-metadata x))
         ((deferred-p x) (deferred-metadata x))))
 
@@ -78,6 +79,7 @@
         ((view-p x) (view (view-source x) (view-index x) m))
         ((bounded-range-p x)
          (bounded-range (bounded-range-start x) (bounded-range-end x) (bounded-range-step x) m))
+        ((repetition-p x) (repetition (repetition-value x) (repetition-remaining x) m))
         ((seq-pair-p x)
          (seq-pair (seq-pair-first x) (seq-pair-rest x) m (seq-pair-chunk-size x)))
         ((deferred-p x)

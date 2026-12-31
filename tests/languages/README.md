@@ -964,8 +964,12 @@ can return a shorter chunk or skip a rejected batch entirely.
 `take` and `drop` accept big integer and decimal counts in both their
 sequence and transducer forms. For example, `(drop 1.1M [0 1 2 3])`
 returns `(2 3)`. A positive fraction still counts as one more step.
-Counts beyond the signed long range can produce different overflow
-behavior on JVM vectors and finite integer ranges.
+Vectors, vector sequences, repeated values and fixed-width integer
+ranges with a signed 32-bit count support direct skipping. For example,
+`(first (drop 2000000000 (range 2147483647)))` jumps to `2000000000`.
+On these inputs, `drop` checks the count immediately and reports
+overflow above 2,147,483,647. Lists and lazy inputs advance only as
+needed, so dropping a larger count from a short list just yields `()`.
 
 `(drop-last xs)` leaves off the last item. `(drop-last n xs)` looks
 `n` items ahead, so `(take 3 (drop-last 2 (range)))` yields `(0 1 2)`.
