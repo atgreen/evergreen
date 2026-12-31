@@ -121,8 +121,8 @@
     (let ((next (call-target rf)) (left n))
       (reducing-function next
         (lambda (acc x)
-          (let ((inside (plusp left)))
-            (decf left)
+          (let* ((count (require-number left)) (inside (plusp count)))
+            (setf left (1- count))
             (when (eq inside take-p) (setf acc (funcall next acc x)))
             (if (and take-p (not (plusp left))) (ensure-reduced acc) acc)))))))
 

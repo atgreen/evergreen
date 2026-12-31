@@ -3,6 +3,20 @@
 from clojure_reference import compare
 
 compare("""
+(doseq [n [3N 1.1M 3/2 -1 999999999999999999999N]]
+  (let [xs '(0 1 2 3 4 5)]
+    (prn (vec (drop n xs)) (into [] (drop n) xs)
+         (vec (take n xs)) (into [] (take n) xs))))
+(prn (into [] (drop nil) []) (try (vec (drop nil [])) (catch Throwable e :error)))
+""", """[3 4 5] [3 4 5] [0 1 2] [0 1 2]
+[2 3 4 5] [2 3 4 5] [0 1] [0 1]
+[2 3 4 5] [2 3 4 5] [0 1] [0 1]
+[0 1 2 3 4 5] [0 1 2 3 4 5] [] []
+[] [] [0 1 2 3 4 5] [0 1 2 3 4 5]
+[] :error
+""", "numeric counts in lazy and transducer take and drop")
+
+compare("""
 (def visits (atom []))
 (defn branch [x] (swap! visits conj [:branch x]) (vector? x))
 (defn children [x] (swap! visits conj [:children x]) x)

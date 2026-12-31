@@ -28,7 +28,8 @@
 (defun lazy-drop (count xs)
   (deferred
    (lambda ()
-     (loop with s = (as-seq xs) repeat (max count 0) while s do (setf s (seq-next s))
+     (loop with s = (as-seq xs) with left = (require-number count)
+           while (and s (plusp left)) do (setf s (seq-next s)) (decf left)
            finally (return s)))))
 
 (defun lazy-map (fn xs &rest more)

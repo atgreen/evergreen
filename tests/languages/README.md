@@ -917,9 +917,15 @@ also works. Returning `reduced` stops before reading the next entry.
 The same tests exercise `lazy-seq`, `range`, `iterate`, `filter`,
 `map`, `take`, `drop` and `concat`. A lazy step saves a function until
 the first request and caches its result. EGSCM and EGCL are unnecessary
-when running these programs with `egclj`. The native dialect realizes
-elements one at a time. Programs
+when running these programs with `egclj`. These lazy operations generally
+realize elements one at a time. Programs
 should avoid depending on how far ahead the JVM realizes chunks.
+
+`take` and `drop` accept big integer and decimal counts in both their
+sequence and transducer forms. For example, `(drop 1.1M [0 1 2 3])`
+returns `(2 3)`. A positive fraction still counts as one more step.
+Counts beyond the signed long range can produce different overflow
+behavior on JVM vectors and finite integer ranges.
 
 Use `repeat` to reuse one value and `repeatedly` to call a function as
 each element is requested. Both support a count or an unbounded sequence.
