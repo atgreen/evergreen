@@ -317,13 +317,18 @@ left one becomes a RuntimeError (PEP 479)."
   (or (py-property-p attr)
       (and (py-object-p attr) (special-method attr "__set__") t)))
 
+(defvar *method-epoch* 0
+  "Changes whenever a class dictionary may have. Call sites cache the
+method they found for a type until it does, see SITE-METHOD.")
+
 (defun instance-dict (x &optional create)
   (typecase x
     (py-object (or (py-object-dict x)
                    (and create (setf (py-object-dict x) (make-hash-table :test 'equal)))))
     (py-function (or (py-function-dict x)
                      (and create (setf (py-function-dict x) (make-hash-table :test 'equal)))))
-    (py-type (py-type-dict x))))
+    ;; Assigning and deleting class attributes come through here.
+    (py-type (incf *method-epoch*) (py-type-dict x))))
 
 (defun py-getattr (x name &optional (default +unbound+))
   (let ((value (lookup-attribute x name)))
@@ -496,8 +501,8 @@ left one becomes a RuntimeError (PEP 479)."
 
 (defun py-call (f &rest args)
   (typecase f
-    (py-function (apply #'call-function f args))
     (function (apply f args))
+    (py-function (apply #'call-function f args))
     (bound-method (apply #'call-method (bound-method-function f) (bound-method-self f) args))
     (t (call-general f args nil))))
 

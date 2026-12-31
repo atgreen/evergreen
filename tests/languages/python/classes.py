@@ -195,3 +195,28 @@ class Base:
 class Child(Base, tag="child"):
     pass
 print(Child.tag)
+
+# A call site sees methods replaced, added and removed after it first ran.
+class Base:
+    def m(self): return "Base.m"
+    def n(self): return "Base.n"
+class Derived(Base): pass
+def call(o): return o.m()
+d = Derived()
+print(call(d), call(Base()))
+Base.m = lambda self: "patched"
+print(call(d))
+Derived.m = lambda self: "Derived.m"
+print(call(d), call(Base()))
+d.m = lambda: "instance"
+print(call(d))
+del d.m
+del Derived.m
+print(call(d))
+class Other:
+    def m(self): return "Other.m"
+print(call(Other()), call(d), Base.n(d), super(Derived, d).m())
+try:
+    call(3)
+except AttributeError as e:
+    print(e)

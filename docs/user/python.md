@@ -155,8 +155,10 @@ best of three runs for the first two rows and of five for the rest):
 | `list(range(1_000_000))` | 0.050 s | 0.010 s |
 | `for` over a 300,000 item list with `%` and `+=` | 0.013 s | 0.012 s |
 | `sorted` of 200,000 strings | 0.017 s | 0.115 s |
-| Count 200,000 words with `d[w] = d.get(w, 0) + 1` | 0.015 s | 0.124 s |
+| Count 200,000 words with `d[w] = d.get(w, 0) + 1` | 0.015 s | 0.074 s |
 | `",".join` of 200,000 strings | 0.002 s | 0.009 s |
 
-Method calls on builtin objects, such as `d.get(w)`, cost about ten
-times CPython's. Each one looks the method up by name.
+A method call on a builtin object, such as `d.get(w)`, costs about
+200 ns against CPython's 45 ns. Sorting and joining freshly made
+strings are about three times slower for the first second of a run,
+until the collector has tenured them.

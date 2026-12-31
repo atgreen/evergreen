@@ -487,10 +487,13 @@
      ,@(loop for n from 0 to max
              for args = (loop for i below n collect (intern (format nil "A~D" i)))
              collect `(defun ,(intern (format nil "CALL~D" n)) (f ,@args)
-                        (if (and (py-function-p f) (py-function-simple f)
-                                 (= ,n (py-function-positional f)))
-                            (funcall (py-function-code f) ,@args)
-                            (py-call f ,@args))))
+                        ;; A builtin is a Lisp function. Test that first:
+                        ;; see PY-TYPE-OF on the cost of structure tests.
+                        (cond ((functionp f) (funcall f ,@args))
+                              ((and (py-function-p f) (py-function-simple f)
+                                    (= ,n (py-function-positional f)))
+                               (funcall (py-function-code f) ,@args))
+                              (t (py-call f ,@args)))))
      (defparameter +fixed-calls+
        (vector ,@(loop for n from 0 to max collect `#',(intern (format nil "CALL~D" n)))))))
 
@@ -498,7 +501,7 @@
 
 (defun direct-code (f n)
   "The native code of F when a call with N positional arguments needs no binding."
-  (and (py-function-p f) (py-function-simple f) (= n (py-function-positional f))
+  (and (not (functionp f)) (py-function-p f) (py-function-simple f) (= n (py-function-positional f))
        (py-function-code f)))
 
 (defun direct-call (homes)
@@ -516,18 +519,51 @@
     (emit :label done)
     dst))
 
+;;; obj.m(args) without allocating a bound method in the common case:
+;;; a method found on the type that the instance does not shadow. Each
+;;; call site remembers the method it found for the last type it saw.
+
+(defun site-method (object name cache)
+  "What the type of OBJECT has for NAME, or the unbound marker. CACHE
+is this call site's vector of a type, the epoch and the answer."
+  (let ((type (py-type-of object)))
+    (if (and (eq (svref cache 0) type) (eql (svref cache 1) *method-epoch*))
+        (svref cache 2)
+        ;; Classes, modules and super objects look attributes up elsewhere.
+        (let ((attr (if (or (eq type (bt "type")) (eq type (bt "module")) (eq type (bt "super")))
+                        +unbound+
+                        (type-lookup type name))))
+          (setf (svref cache 0) type (svref cache 1) *method-epoch* (svref cache 2) attr)
+          attr))))
+
+(defun shadowed-p (object name)
+  (and (py-object-p object) (py-object-dict object)
+       (nth-value 1 (gethash name (py-object-dict object)))))
+
+(defmacro define-attribute-calls (max)
+  `(progn
+     ,@(loop for n from 0 to max
+             for args = (loop for i below n collect (intern (format nil "A~D" i)))
+             collect `(defun ,(intern (format nil "CALL-ATTRIBUTE~D" n)) (object name cache ,@args)
+                        (let ((attr (site-method object name cache)))
+                          (cond ((native-method-p attr) (funcall (native-method-fn attr) object ,@args))
+                                ((and (py-function-p attr) (not (shadowed-p object name)))
+                                 (call-function attr object ,@args))
+                                (t (py-call (py-getattr object name) ,@args))))))
+     (defparameter +attribute-calls+
+       (vector ,@(loop for n from 0 to max
+                       collect `#',(intern (format nil "CALL-ATTRIBUTE~D" n)))))))
+
+(define-attribute-calls 4)
+
 (defun call-attribute (object name &rest args)
-  ;; obj.m(args) without allocating a bound method in the common case:
-  ;; a method found on the type that the instance does not shadow.
-  (let* ((type (py-type-of object))
-         ;; Classes, modules and super objects look attributes up elsewhere.
-         (attr (if (or (eq type (bt "type")) (eq type (bt "module")) (eq type (bt "super")))
-                   +unbound+
-                   (type-lookup type name))))
+  "Call a method by name from the runtime."
+  (apply #'py-call (py-getattr object name) args))
+
+(defun call-attribute-site (object name cache &rest args)
+  (let ((attr (site-method object name cache)))
     (cond ((native-method-p attr) (apply (native-method-fn attr) object args))
-          ((and (py-function-p attr)
-                (not (and (py-object-p object) (py-object-dict object)
-                          (nth-value 1 (gethash name (py-object-dict object))))))
+          ((and (py-function-p attr) (not (shadowed-p object name)))
            (apply #'call-function attr object args))
           (t (apply #'py-call (py-getattr object name) args)))))
 
@@ -569,7 +605,10 @@
         ((and simple (eq (car function) :attr))
          (let* ((object (expression (second (cdr function))))
                 (values (operands (mapcar #'second args))))
-           (apply #'invoke #'call-attribute object (literal (fourth function)) values)))
+           (apply #'invoke (if (< (length values) (length +attribute-calls+))
+                                   (svref +attribute-calls+ (length values))
+                                   #'call-attribute-site)
+                  object (literal (fourth function)) (literal (vector nil nil nil)) values)))
         (simple
          (let ((homes (operands (cons function (mapcar #'second args)))))
            (if (< (length args) (length +fixed-calls+))
