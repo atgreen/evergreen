@@ -5,7 +5,10 @@
 (defpackage :evergreen.clojure (:use :cl :evergreen.core))
 (in-package :evergreen.clojure)
 
-(defstruct source stream name (line 1) (column 1) edn-p options)
+(defstruct source stream name (line 1) (column 1) edn-p options
+  ;; An interactive session is prompted once for each line it reads.
+  ;; STARTED says the form being read already has text on earlier lines.
+  prompt (prompted 0) started)
 (defstruct (form (:constructor form (value location))) value location metadata)
 (defstruct (map-form (:constructor map-form (items set-p))) items set-p)
 (defstruct (vector-form (:constructor vector-form (items))) items)
@@ -14,13 +17,21 @@
 (defun location (in)
   (format nil "~A:~D:~D" (source-name in) (source-line in) (source-column in)))
 
+(defun prompt-line (in)
+  (when (and (source-prompt in) (/= (source-prompted in) (source-line in)))
+    (setf (source-prompted in) (source-line in))
+    (funcall (source-prompt in) (source-started in))))
+
 (defun ahead (in)
+  (prompt-line in)
   (peek-char nil (source-stream in) nil nil))
 
 (defun take (in)
+  (prompt-line in)
   (let ((c (read-char (source-stream in) nil nil)))
     (cond ((eql c #\Newline) (incf (source-line in)) (setf (source-column in) 1))
-          (c (incf (source-column in))))
+          (c (incf (source-column in))
+             (unless (member c '(#\Space #\Tab #\Return #\,)) (setf (source-started in) t))))
     c))
 
 (defun space-p (c)

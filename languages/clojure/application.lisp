@@ -195,20 +195,33 @@
                 "evergreen/allocated-bytes"))
     table))
 
+(defun banner ()
+  ;; The same shape as the Common Lisp and Scheme banners.
+  (format t "Evergreen Clojure ~A (~A, ~A)~%"
+          (lisp-implementation-version) (string-downcase (machine-type)) (software-type))
+  (write-line "Copyright (C) 2026 Anthony Green.")
+  (write-line "Licensed under the GNU GPL version 3 or later, with the Classpath Exception. No warranty.")
+  (terpri)
+  (write-line "Type :quit or press Ctrl-D to exit.")
+  (terpri)
+  (finish-output))
+
+(defun prompt (continuation)
+  ;; The current namespace, as the Lisp REPL shows its package.
+  (write-string (if continuation (egcl-ext::%repl-paint :dim "... ")
+                    (egcl-ext::%repl-paint :prompt (concatenate 'string *namespace* "> ")))
+                *error-output*)
+  (finish-output *error-output*))
+
 (defun run-source (stream name repl noinform)
-  (let ((in (make-source :stream stream :name name))
-        (interactive (and repl (interactive-stream-p stream))))
-    (when (and interactive (not noinform))
-      (format t "Evergreen Clojure ~A~%Type :quit or press Ctrl-D to exit.~%~%"
-              (lisp-implementation-version))
-      (finish-output))
+  (let* ((interactive (and repl (interactive-stream-p stream)))
+         (in (make-source :stream stream :name name :prompt (and interactive #'prompt))))
+    (when (and interactive (not noinform)) (banner))
     (loop
-      (when interactive
-        (format *error-output* "~A=> " *namespace*)
-        (finish-output *error-output*))
       (let ((node nil))
         (handler-case
             (progn
+              (setf (source-started in) nil)
               (setf node (read-form in))
               (unless node (return))
               (when (and repl (eq (form-value node) (intern "quit" :evergreen.clojure.keywords)))
