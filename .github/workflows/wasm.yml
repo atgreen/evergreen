@@ -17,6 +17,7 @@ on:
       - 'lisp/**'
       - 'languages/core.lisp'
       - 'languages/scheme/**'
+      - 'languages/clojure/**'
       - 'tests/languages/scheme-app.py'
       - 'tests/languages/r7rs.py'
       - 'runtime/**'
