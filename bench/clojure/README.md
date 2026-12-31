@@ -424,6 +424,36 @@ python3 tests/languages/clojure-suite.py --all --jobs 4 --cljn jank
 python3 bench/clojure/suite_table.py build/clojure/suite.jsonl --out build/clojure/paired.tsv
 ```
 
+## Strings, identifiers, numbers and hierarchies at `c7220e5fe`
+
+The [full comparison](results/c7220e5fe-suite.tsv) retained all 277
+previously passing groups and added 32. All three Evergreen modes agreed
+on every group. ClojureNative's outcomes were unchanged. The denominator
+is still 369 groups with 10,466 JVM assertions. Each group must pass
+with the same test and assertion counts as Clojure 1.12.5.
+
+| Outcome | Both | Evergreen only | ClojureNative only | Neither |
+| --- | ---: | ---: | ---: | ---: |
+| Passed with matching JVM counts | 233 | 76 | 24 | 36 |
+
+| Runtime | Passed | Assertions in passing groups | Execution errors | Failed checks or reported errors | Count differences | Skipped |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Evergreen (each mode) | 309 | 8,751 | 49 | 0 | 11 | 0 |
+| ClojureNative | 257 | 6,056 | 44 | 42 | 15 | 11 |
+
+Neither host timed out. The [221 separate examples](results/c7220e5fe-cases.jsonl)
+exercise [140 public names and 209 signatures](results/c7220e5fe-evidence.tsv).
+Both hosts matched 187 programs. Evergreen alone matched 34. For example,
+`(prn (subs "a😀b" 1 3))` printed the quoted emoji on the JVM and in all
+Evergreen modes. ClojureNative wrote just the first two UTF-8 bytes
+(`f0 9f`) inside the quotes. The harness records the invalid output as an
+error and continues with the remaining examples.
+
+To repeat, use the commands and ClojureNative binary above with Evergreen
+`c7220e5fe`. Both comparisons used egclj SHA-256
+`2ffc0b588b6003322c5bdedc943b49f9200ff861f2dd309848c51ece81af1cc2`
+and suite revision `190712e94e1b5c8d26dc11229817a0e759b97831`.
+
 ## First whole-script measurements
 
 [Raw samples](results/689480452-scripts.jsonl) use Evergreen `689480452`
