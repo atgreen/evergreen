@@ -4042,7 +4042,12 @@ false.")
               for direct = (and direct-tests (gethash id direct-tests))
               for prior-maps = (body-code-calls c)
               for forward = nil for tail-invoke = nil for early-guard = nil
-              for tail-call = (and tail-calls (eq op :forward-call) (member id tail-calls)) do
+              for tail-call = (and tail-calls (eq op :forward-call) (member id tail-calls))
+              ;; T1 replaces this frame for a listed indirect call whose
+              ;; results all return through an adjacent RETURN-SAVED.
+              for tail-jump = (and tail-calls (eq op :save-invoke) (member id tail-calls)
+                                   (not minimum) (not shuffle) (not selected)
+                                   (eq (second (car remaining)) :return-saved)) do
           (check-type id (unsigned-byte 32))
           (assert (not (gethash id seen)))
           (setf (gethash id seen) t)
@@ -4512,8 +4517,18 @@ false.")
                            (if shuffle :registers :recover)
                            (result-binding-mode remaining shuffle selected id c
                                                 #'load-home #'store-home (gethash id spread-sites))))
-                 (setf tail-invoke (tail-invoke-p op forward-joins register-bind forward remaining inputs))
-                 (when tail-invoke
+                 (setf tail-invoke (or (tail-invoke-p op forward-joins register-bind forward remaining inputs)
+                                       (and tail-jump (eq register-bind :recover)
+                                            (<= (length inputs) 6))))
+                 (when (and tail-invoke tail-jump)
+                   ;; As for a named tail call, key the poll's map apart
+                   ;; from the call. No return PC exists for this site.
+                   (request-poll id)
+                   (unless (eq prior-maps (body-code-calls c))
+                     (record-core-map c (core-contract :poll) nil prior-maps :poll
+                                      (tail-poll-key id) return-roots))
+                   (setf prior-maps (body-code-calls c)))
+                 (when (and tail-invoke (not tail-jump))
                    ;; Even mutually recursive indirect jumps must let a
                    ;; collector stop us before tearing down this frame.
                    (request-poll id)

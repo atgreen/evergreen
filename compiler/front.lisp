@@ -79,7 +79,10 @@
                                  '(:bind-special :bind-symbol :bind-symbols :bind-current :try-rebind
                                    :bind-lists :bind-progv :push-block :push-tags :push-catch :push-cleanup))))
     (loop for op in ops
-          when (and (eq (second op) :forward-call) (<= (length (cddddr op)) 6)
+          ;; A language frontend may also name an indirect SAVE-INVOKE
+          ;; that returns every result of its callee.
+          when (and (member (second op) '(:forward-call :save-invoke))
+                    (<= (length (cddddr op)) 6)
                     (member (first op) (core-function-tail-calls core)))
             collect (first op))))
 
