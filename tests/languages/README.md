@@ -944,6 +944,9 @@ describes a transformation independently of its input. For example,
 `[2 4 6]`. The single-argument forms of `map`, `filter`, `remove`, `take`,
 `drop`, `partition-all`, `partitionv-all` and `partition-by` produce
 transducers. Each reduction has its own counters and buffers.
+`(random-sample p xs)` lazily keeps each item with probability `p`,
+preserving order and duplicates. `(random-sample p)` returns a transducer
+that makes the same decision for each input.
 `reduced` signals early completion. `reduced?`, `ensure-reduced`,
 `unreduced` and `deref` let reducing functions handle that signal.
 

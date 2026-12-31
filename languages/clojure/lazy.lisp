@@ -48,6 +48,12 @@
            unless (member (funcall (call-target pred) value) '(nil :false))
              return (seq-pair value (lazy-filter pred (seq-tail s)))))))
 
+(defun random-sample (probability &optional (xs nil supplied))
+  (flet ((draw (item)
+           (declare (ignore item))
+           (if (numeric-compare #'< (random-double) probability) :true :false)))
+    (if supplied (lazy-filter #'draw xs) (filter-xf #'draw t))))
+
 (defun lazy-concat (&rest inputs)
   (deferred
    (lambda ()
@@ -139,6 +145,7 @@
   (funcall bind "concat" #'lazy-concat)
   (funcall bind "range" #'lazy-range)
   (funcall bind "cycle" #'lazy-cycle)
+  (funcall bind "random-sample" #'random-sample)
   (funcall bind "repeat" #'lazy-repeat)
   (funcall bind "repeatedly" #'lazy-repeatedly)
   (funcall bind "iterate" #'lazy-iterate)

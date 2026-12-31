@@ -3,6 +3,21 @@
 from clojure_reference import compare
 
 compare("""
+(def input [nil false :x :x])
+(prn [(random-sample 0 input) (random-sample 1 input)
+      (into [] (random-sample -1) input) (into [] (random-sample 2) input)])
+(prn [(take 3 (random-sample 1 (range)))
+      (into [] (comp (random-sample 1) (take 3)) (range))])
+(def pending (random-sample nil [:x]))
+(prn [(random-sample nil []) (into [] (random-sample nil) [])
+      (try (first pending) (catch Throwable e :bad))
+      (try (into [] (random-sample nil) input) (catch Throwable e :bad))])
+""", """[() (nil false :x :x) [] [nil false :x :x]]
+[(0 1 2) [0 1 2]]
+[() [] :bad :bad]
+""", "random-sample probability boundaries, deferred checks and bounded consumption")
+
+compare("""
 (println [(into) (into nil) (into [] (map inc) [1 2 3])])
 (println [(conj) (conj [1]) (conj [] 1 2 3) (conj () 1 2)])
 (println [(identity false) ((comp) :ok) ((comp inc +) 20 21)])

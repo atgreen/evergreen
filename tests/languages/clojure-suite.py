@@ -208,6 +208,7 @@ REQUIRED = {
     "clojure.core-test.rand",
     "clojure.core-test.rand-int",
     "clojure.core-test.rand-nth",
+    "clojure.core-test.random-sample",
     "clojure.core-test.range",
     "clojure.core-test.ratio-qmark",
     "clojure.core-test.rational-qmark",
