@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 256 example programs, and compares each example's output
+inventory and 259 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1506,6 +1506,13 @@ copy of the captured bindings, even on a worker thread. Bindings for
 other Vars still come from the caller. For example, after defining
 `(def ^:dynamic *id* 0)`, the function returned by
 `(binding [*id* 42] (bound-fn [] *id*))` returns `42` outside the binding.
+
+`with-redefs` evaluates the replacement expressions first, then changes
+the shared roots for the duration of the body. For example,
+`(with-redefs [fetch (fn [] :offline)] (fetch))` returns `:offline`.
+Other threads see these changes too. Existing thread bindings still take
+precedence. `with-redefs-fn` accepts a map from Vars to replacements and
+a zero-argument function. Both restore the original roots on exit.
 
 `alter-var-root` applies a function to the shared root and any extra
 arguments. Concurrent calls on a Var run one at a time. Var watches

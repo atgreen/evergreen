@@ -4,6 +4,22 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(def ^:dynamic *v* :root)
+(def n 2)
+(defn read-n [] n)
+(prn (with-redefs [n 5 *v* n] [(read-n) *v* (with-redefs [n 8] (read-n)) (read-n)]) n *v*)
+(prn (binding [*v* :thread]
+       (with-redefs-fn {#'*v* false} (fn [] *v*))) *v*)
+(prn (try (with-redefs [n nil] (throw (ex-info "x" {}))) (catch Throwable e (read-n))))
+(def unassigned)
+(prn (bound? #'unassigned) (with-redefs [unassigned false] unassigned) (bound? #'unassigned))
+""", """[5 2 8 5] 2 :root
+:thread :root
+2
+false false false
+""", "temporary Var roots, parallel initialization, nesting and restoration")
+
+compare("""
 (def ^:dynamic *a* :root)
 (def ^:dynamic *b* :base)
 (def f (binding [*a* :captured]

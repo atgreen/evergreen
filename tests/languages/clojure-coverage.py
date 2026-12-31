@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "dcd121bb62de25683ffd585a008e9e9c83c1f1f7306201417888f72123528324"
+PROBE_DIGEST = "43bd4243e50284bcd883d76543adadcac84c0e0947a6305d31a4a881822b0cdd"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -276,6 +276,9 @@ PROBES = [
     ("clojure.core/test", "1", "(do (defn checked {:test (fn [] 42)} []) (test #'checked))"),
     ("clojure.core/ns-interns", "1", "(do (def ^:private hidden 1) (identical? #'hidden (get (ns-interns *ns*) 'hidden)))"),
     ("clojure.core/ns-publics", "1", "(do (def ^:private hidden 1) (contains? (ns-publics 'user) 'hidden))"),
+    ("clojure.core/with-redefs", "1+", "(do (def answer 42) [(with-redefs [answer 0] answer) answer])"),
+    ("clojure.core/with-redefs", "1+", "(with-redefs [])"),
+    ("clojure.core/with-redefs-fn", "2", "(do (def answer 1) [(with-redefs-fn {#'answer nil} (fn [] answer)) answer])"),
 ]
 
 

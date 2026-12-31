@@ -81,6 +81,24 @@
       (push (dynamic-binding var value) *dynamic-bindings*))
     (funcall body)))
 
+(defun with-redefs-fn (replacements body)
+  ;; Snapshot every root before the first write. A thread-local binding
+  ;; can hide the root and must never become the restored value.
+  (let ((saved nil))
+    (when replacements
+      (unless (and (pmap-p replacements) (not (pmap-set-p replacements)))
+        (error "with-redefs-fn expects a map of Vars"))
+      (each-entry replacements
+        (lambda (cell value)
+          (declare (ignore value))
+          (unless (consp cell) (error "expected a Var"))
+          (push (cons cell (car cell)) saved))))
+    (unwind-protect
+         (progn
+           (when replacements (each-entry replacements #'update-root))
+           (funcall (call-target body)))
+      (dolist (entry saved) (update-root (car entry) (cdr entry))))))
+
 (defun bound-function (fn)
   ;; Save the visible value of each Var, not its mutable binding cell.
   ;; with-bindings installs fresh cells owned by the invoking thread.
@@ -139,6 +157,7 @@
 (defun var-procedures (bind)
   (funcall bind "test" #'run-metadata-test)
   (funcall bind "bound-fn*" #'bound-function)
+  (funcall bind "with-redefs-fn" #'with-redefs-fn)
   (funcall bind "bound?" (lambda (&rest cells) (vars-bound cells nil)))
   (funcall bind "thread-bound?" (lambda (&rest cells) (vars-bound cells t)))
   (funcall bind "var-get" (lambda (cell)

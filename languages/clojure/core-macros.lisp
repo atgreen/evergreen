@@ -201,6 +201,15 @@
                               (apply #'macro-call "clojure.core/fn" parts)))))
     (apply #'macro-call "letfn*" pairs body)))
 
+(defun expand-with-redefs (bindings &rest body)
+  (unless (and (pvec-p bindings) (evenp (pvec-size bindings)))
+    (error "with-redefs expects a vector of Var and value pairs"))
+  (let ((args (loop for (name value) on (collect-items bindings) by #'cddr
+                    append (list (macro-call "var" name) value))))
+    (macro-call "clojure.core/with-redefs-fn"
+                (apply #'macro-call "clojure.core/hash-map" args)
+                (apply #'macro-call "fn*" (make-vec) body))))
+
 (defun install-core-macros ()
   (flet ((register (name expander)
            (let ((key (concatenate 'string "clojure.core/" name))
@@ -211,6 +220,7 @@
                    (gethash key *macros*) fn))))
     (register "letfn" #'expand-letfn)
     (register "defonce" #'expand-defonce)
+    (register "with-redefs" #'expand-with-redefs)
     (register "bound-fn" (lambda (&rest body)
                            (macro-call "clojure.core/bound-fn*"
                                        (apply #'macro-call "clojure.core/fn" body))))
