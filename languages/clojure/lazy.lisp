@@ -195,7 +195,7 @@
      (let ((s (as-seq xs)))
        (when s
          (let* ((part (lazy-take n s))
-                (full (or (eq mode :all) (= (collection-size part) (unbox-small n)))))
+                (full (or (eq mode :all) (value-equal (collection-size part) n))))
            (when (or full (eq mode :pad))
              (unless full (setf part (lazy-take n (lazy-concat part pad))))
              (seq-pair (if vector-p (seq-reduce #'conj-one (make-vec) part) part)
@@ -212,7 +212,8 @@
   (lambda (n &optional (step-or-xs nil two) (xs nil three))
     (cond (three (partitions n step-or-xs xs :all nil vector-p))
           (two (partitions n n step-or-xs :all nil vector-p))
-          (t (partition-xf n nil)))))
+          (t (partition-xf (checked-integer n -9223372036854775808 9223372036854775807)
+                           nil)))))
 
 (defun lazy-procedures (bind)
   (funcall bind "partition" (partition-function nil))

@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "8d1d2da1d66426b686bae81eabe38161705b4588f1c845083c17c1d456e2adb6"
+PROBE_DIGEST = "5c0a687d0769c75d93e5da1bc87ab2bdc22153b73b5b314bcc3d90f33854cdc0"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -164,6 +164,19 @@ PROBES = [
     ("clojure.core/fnext", "1", "(fnext [nil false])"),
     ("clojure.core/nfirst", "1", "(nfirst {:a false})"),
     ("clojure.core/nnext", "1", "(take 3 (nnext (range)))"),
+    ("clojure.core/partition", "3", "(partition 2N 1N (range 4))"),
+    ("clojure.core/partition", "4", "(partition 3 2 [:pad] [1 2 3 4])"),
+    ("clojure.core/partition-all", "1", "(into [] (partition-all 2N) [1 2 3])"),
+    ("clojure.core/partition-all", "2", "(partition-all 2 [false nil 1])"),
+    ("clojure.core/partition-all", "3", "(partition-all 2 3 (range 5))"),
+    ("clojure.core/partition-by", "1", "(into [] (partition-by odd?) [1 3 4 5])"),
+    ("clojure.core/partition-by", "2", "(partition-by identity [nil nil false false nil])"),
+    ("clojure.core/partitionv", "2", "(partitionv 2N [1 2 3])"),
+    ("clojure.core/partitionv", "3", "(partitionv 2 1 [1 2 3])"),
+    ("clojure.core/partitionv", "4", "(partitionv 2 2 [false] [1 2 3])"),
+    ("clojure.core/partitionv-all", "1", "(into [] (partitionv-all 2) [1 2 3])"),
+    ("clojure.core/partitionv-all", "2", "(partitionv-all 2 (range 3))"),
+    ("clojure.core/partitionv-all", "3", "(partitionv-all 2 3 (range 4))"),
 ]
 
 

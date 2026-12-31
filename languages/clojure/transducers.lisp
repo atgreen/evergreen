@@ -154,6 +154,11 @@
 
 (defun partition-xf (n keyfn)
   (lambda (rf)
+    ;; The JVM allocates a signed-int-sized buffer when applying the
+    ;; transducer. A size of zero flushes only at completion.
+    (when n
+      (unless (typep n '(signed-byte 32)) (error 'numeric-error :message "integer overflow"))
+      (when (minusp n) (error 'invalid-argument :format-control "negative partition size")))
     (let ((next (call-target rf)) (buffer (make-vec)) (previous nil))
       (labels ((flush-group (acc)
                  (let ((group buffer))

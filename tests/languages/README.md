@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 144 example programs, and compares each example's output
+inventory and 157 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1013,7 +1013,12 @@ collections `mapv` stops at the shortest one.
 `not-any?` return booleans. `group-by` keeps input order within each
 group. Use `partition` or `partitionv` to form full groups with an optional
 step and padding. The collection forms of `partition-all` and
-`partitionv-all` also keep short final groups.
+`partitionv-all` also keep short final groups. Big integer sizes and
+steps work in each variant. For example, `(partition 2N 1N [1 2 3])`
+produces `((1 2) (2 3))`. Full groups compare the item count with the
+requested size using Clojure equality. A floating-point size of `2.0`
+therefore gives no full groups. The `partition-all` transducer truncates
+its buffer size to an integer when created.
 
 `for` builds a lazy sequence and `doseq` runs the body for its effects.
 Both accept nested bindings, destructuring, `:let`, `:when` and `:while`.

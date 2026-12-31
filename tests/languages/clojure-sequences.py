@@ -3,6 +3,25 @@
 from clojure_reference import compare
 
 compare("""
+(prn (partition 2N (range 5)) (partition 3N 2N [:x] [1 2 3 4]))
+(prn (partitionv 2N 1N [:x] [:a :b :c]) (partitionv-all 2N (range 5)))
+(prn (partition 2.0 [1 2 3 4]) (partitionv 2M [1 2 3 4]))
+(prn (partition-all 1.5M (range 5)) (into [] (partition-all 1.5M) (range 5)))
+(prn (into [] (partition-all 2N) (range 5)) (into [] (partitionv-all 2N) (range 5)))
+(prn (mapv (fn [n] (try (let [xf (partition-all n)]
+                     (try (into [] xf [1 2 3])
+                       (catch IllegalArgumentException e :invalid)
+                       (catch ArithmeticException e :overflow)))
+                     (catch Throwable e :creation))) [nil -1 0 2N 2147483648 999999999999999999999N]))
+""", """((0 1) (2 3)) ((1 2 3) (3 4 :x))
+([:a :b] [:b :c] [:c :x]) ([0 1] [2 3] [4])
+() ()
+((0 1) (2 3) (4)) [[0] [1] [2] [3] [4]]
+[[0 1] [2 3] [4]] [[0 1] [2 3] [4]]
+[:creation :invalid [[1 2 3]] [[1 2] [3]] :overflow :creation]
+""", "partition counts, padding and transducer validation timing")
+
+compare("""
 (prn (ffirst [[nil false]]) (nfirst [[nil false]]) (fnext [nil false]) (nnext [1 2 3]))
 (prn (ffirst (partition-all 2 [:a :b :c])) (nfirst {:a false}))
 (prn (mapv (fn [f] (f nil)) [ffirst fnext nfirst nnext]))

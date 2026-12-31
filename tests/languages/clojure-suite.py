@@ -205,6 +205,7 @@ REQUIRED = {
     "clojure.core-test.parse-double",
     "clojure.core-test.parse-long",
     "clojure.core-test.partial",
+    "clojure.core-test.partition",
     "clojure.core-test.partition-all",
     "clojure.core-test.peek",
     "clojure.core-test.persistent-bang",
