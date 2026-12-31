@@ -256,3 +256,48 @@ was 1.223 on first launch and 1.225 on repeat.
 
 Startup dominates short scripts. The separate warmed measurements
 expose a much larger gap when a program performs the same work repeatedly.
+
+## Negation inside a comparison
+
+In cpstak, each recursive call asks whether `(not (< y x))` is true.
+At ac9f95a96, even a built-in `not` could make the compiler save the
+rest of the calculation, hand off to a procedure and come back.
+At cd4035b22 the compiler compares the operand with Scheme `#f`
+directly. The operand can still capture and resume a continuation.
+Rebinding `not` retains the procedure call.
+
+The [separate T1 counter run](negation/dispatch.jsonl) recorded
+47,646 transfers and 17,350 resumes before, then 30,362 and 66.
+That removes 17,284 of each per input. Parsing saved 4,039 transfers
+and no resumes. Queens and primes had unchanged counts.
+
+| cpstak | Before ms | After ms | Before / after | 95% bootstrap interval |
+| --- | ---: | ---: | ---: | ---: |
+| [Auto](negation/auto.jsonl) | 20.170 | 13.811 | 1.460 | 1.417–1.487 |
+| [T2](negation/t2.jsonl) | 19.666 | 13.803 | 1.425 | 1.276–1.461 |
+| [T1](negation/t1.jsonl) | 19.896 | 13.870 | 1.434 | 1.407–1.474 |
+
+In a [separate warmed comparison](negation/focus.jsonl), Racket CS
+still won all four programs. These medians in milliseconds include
+the median absolute deviation in parentheses. They cover execution
+after warmup, excluding script launch and source compilation.
+
+| Program | Auto | T2 | Racket |
+| --- | ---: | ---: | ---: |
+| cpstak | 13.725 (0.17) | 13.968 (0.066) | 0.11334 (0.00089) |
+| nqueens | 1.2064 (0.0083) | 1.109 (0.018) | 0.022426 (0.00031) |
+| primes | 34.52 (0.41) | 34.503 (0.61) | 0.25304 (0.0032) |
+| parsing | 238.38 (1.1) | 147.38 (0.23) | 2.5398 (0.04) |
+
+Ten randomized samples per cell on the shared Fedora 44 x86-64
+laptop (Core Ultra 7 255H, powersave, concurrent tests and builds).
+Build and save egscm at ac9f95a96 as eg-before-not and at cd4035b22
+as eg-after-not. Run with the latter revision checked out.
+
+```sh
+for tier in auto t2 t1; do
+  python3 -B bench/scheme/interleave.py /tmp/eg-before-not /tmp/eg-after-not --case cpstak --tier "$tier" --samples 10 --seed 951 --out "$tier.jsonl"
+done
+python3 -B bench/scheme/dispatch.py --cases cpstak nqueens primes parsing --revisions ac9f95a96 cd4035b22 --out dispatch.jsonl
+python3 -B bench/scheme/run.py --cases cpstak nqueens primes parsing --engines auto t2 racket --samples 10 --seed 952 --out focus.jsonl
+```

@@ -613,3 +613,6 @@ eligible bodies, without establishing a change in elapsed time.
 
 [Stack frames and list predicates](frames/README.md) compares the next
 changes on queens and reversal, including the forced T2 slowdown.
+
+[Negation in cpstak](racket.md#negation-inside-a-comparison) measures
+the cost of saving a continuation to negate one comparison.

@@ -1,0 +1,8 @@
+{"revision": "ac9f95a967d4b71133aab66d0b440ce394fe021f", "suite": "85f6acdc4cc4e2b857f307ba56bd0ba931dcccd1", "case": "cpstak", "transfers": 47646, "resumes": 17350}
+{"revision": "ac9f95a967d4b71133aab66d0b440ce394fe021f", "suite": "85f6acdc4cc4e2b857f307ba56bd0ba931dcccd1", "case": "nqueens", "transfers": 2463, "resumes": 3290}
+{"revision": "ac9f95a967d4b71133aab66d0b440ce394fe021f", "suite": "85f6acdc4cc4e2b857f307ba56bd0ba931dcccd1", "case": "primes", "transfers": 63520, "resumes": 61506}
+{"revision": "ac9f95a967d4b71133aab66d0b440ce394fe021f", "suite": "85f6acdc4cc4e2b857f307ba56bd0ba931dcccd1", "case": "parsing", "transfers": 504502, "resumes": 465326}
+{"revision": "cd4035b22a9e7184d5186781fee16f534762a26e", "suite": "85f6acdc4cc4e2b857f307ba56bd0ba931dcccd1", "case": "cpstak", "transfers": 30362, "resumes": 66}
+{"revision": "cd4035b22a9e7184d5186781fee16f534762a26e", "suite": "85f6acdc4cc4e2b857f307ba56bd0ba931dcccd1", "case": "nqueens", "transfers": 2463, "resumes": 3290}
+{"revision": "cd4035b22a9e7184d5186781fee16f534762a26e", "suite": "85f6acdc4cc4e2b857f307ba56bd0ba931dcccd1", "case": "primes", "transfers": 63520, "resumes": 61506}
+{"revision": "cd4035b22a9e7184d5186781fee16f534762a26e", "suite": "85f6acdc4cc4e2b857f307ba56bd0ba931dcccd1", "case": "parsing", "transfers": 500463, "resumes": 465326}
