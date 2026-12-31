@@ -208,7 +208,13 @@ give the count. Sections follow in order as fixups, call words, states
 and text. A fixup stores offset, kind and value. A state stores operation
 ID, phase and PC. Each triple uses three u32 fields when the flag is
 clear and a little-endian u16, u8, u16 without padding when set. Calls
-remain u32 in both cases.
+remain u32 in both cases. The low 30 bits of the call count give the
+number of PCs. If bit 31 is set, the PC array is followed by one root
+mask per PC, each u32 or, when bit 30 is also set, u64. The low 31
+bits of the state count give the number of states. Bit 31 signals
+inline poll records between the states and text. Each such record uses
+three u32 fields, even in a compact object. Text occupies the final
+text-size bytes.
 
 The resident FASL writer selects compact records only for text up to
 65,535 bytes with representable IDs, kinds and targets. Wider bodies

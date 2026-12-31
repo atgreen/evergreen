@@ -78,8 +78,16 @@ def evergreen_code(work):
     magic, target = struct.unpack_from("<4sI", blob)
     frame, layout, size, fixups, calls, states = struct.unpack_from("<6I", blob, 36)
     width = 5 if fixups >> 31 else 12
-    offset = 60 + width * ((fixups & 0x7fffffff) + states) + 4 * calls
-    if magic != b"EGC1" or target != 1 or offset + size != len(blob):
+    # Each return PC can have a 32- or 64-bit root mask. Inline poll
+    # records follow the states and extend up to the start of text.
+    flags = calls >> 30
+    stride = {0: 4, 2: 8, 3: 12}[flags]
+    records = (fixups & 0x7fffffff) + (states & 0x7fffffff)
+    end = 60 + width * records + stride * (calls & 0x3fffffff)
+    offset = len(blob) - size
+    extra = offset - end
+    if (magic != b"EGC1" or target != 1 or extra < 0 or extra % 12
+            or bool(extra) != bool(states >> 31)):
         raise ValueError("unexpected object layout")
     print(f"Evergreen T2 frame {frame} bytes, {layout & 0xffff} homes")
     return blob[offset:]
