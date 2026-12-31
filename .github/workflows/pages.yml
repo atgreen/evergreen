@@ -51,45 +51,48 @@ jobs:
           source: ./docs
           destination: ./_site
 
-      # The page that packaging/wasm/package.sh put in the newest release.
-      - name: Add the REPL page
+      # ICL below is built on the newest release.
+      - name: Fetch the newest release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           gh release download --pattern 'egcl-wasm64-*.tar.gz' --dir "$RUNNER_TEMP"
           tar -xzf "$RUNNER_TEMP"/egcl-wasm64-*.tar.gz -C "$RUNNER_TEMP"
-          # Jekyll ran as root.
-          sudo cp -R "$RUNNER_TEMP/egcl-wasm64/web" _site/repl
-          test -s _site/repl/egcl.gz
 
-      # Scheme is at repl/scheme and Clojure at repl/clojure. Take each
-      # page from the newest release when it has one, and otherwise from
-      # the newest successful WebAssembly build of main. A page that
-      # neither has is left out, so the documentation still publishes.
-      - name: Add the Scheme and Clojure REPL pages
+      # Common Lisp is at repl, Scheme at repl/scheme and Clojure at
+      # repl/clojure. Each page comes from the newest successful
+      # WebAssembly build of main, so it is the page the README describes,
+      # and otherwise from the newest release. A Scheme or Clojure page
+      # that neither has is left out, so the documentation still publishes.
+      - name: Add the REPL pages
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          for pair in egscm:scheme egclj:clojure; do
+          mkdir "$RUNNER_TEMP/main" "$RUNNER_TEMP/pages"
+          run=$(gh run list --workflow wasm.yml --branch main --status success --limit 1 \
+              --json databaseId --jq '.[0].databaseId')
+          [ -z "$run" ] || gh run download "$run" --name egcl-wasm64 --dir "$RUNNER_TEMP/main" || true
+          for pair in egcl: egscm:/scheme egclj:/clojure; do
             name=${pair%%:*}
             dir=${pair##*:}
-            if ! gh release download --pattern "$name-wasm64-*.tar.gz" --dir "$RUNNER_TEMP" 2>/dev/null; then
-              if [ ! -d "$RUNNER_TEMP/wasm-main" ]; then
-                run=$(gh run list --workflow wasm.yml --branch main --status success --limit 1 \
-                    --json databaseId --jq '.[0].databaseId')
-                [ -z "$run" ] || gh run download "$run" --name egcl-wasm64 --dir "$RUNNER_TEMP/wasm-main" || true
-              fi
-              cp "$RUNNER_TEMP"/wasm-main/"$name"-wasm64-*.tar.gz "$RUNNER_TEMP/" 2>/dev/null || true
+            archive=$(ls "$RUNNER_TEMP"/main/"$name"-wasm64-*.tar.gz 2>/dev/null | head -1)
+            if [ -z "$archive" ]; then
+              mkdir -p "$RUNNER_TEMP/release-$name"
+              gh release download --pattern "$name-wasm64-*.tar.gz" --dir "$RUNNER_TEMP/release-$name" 2>/dev/null || true
+              archive=$(ls "$RUNNER_TEMP/release-$name"/"$name"-wasm64-*.tar.gz 2>/dev/null | head -1)
             fi
-            if ! ls "$RUNNER_TEMP"/"$name"-wasm64-*.tar.gz >/dev/null 2>&1; then
+            if [ -z "$archive" ]; then
               echo "::warning::No $name WebAssembly page is available yet"
+              [ "$name" != egcl ] || exit 1
               continue
             fi
-            tar -xzf "$RUNNER_TEMP"/"$name"-wasm64-*.tar.gz -C "$RUNNER_TEMP"
-            sudo cp -R "$RUNNER_TEMP/$name-wasm64/web" "_site/repl/$dir"
-            test -s "_site/repl/$dir/$name.gz"
+            echo "$name page from ${archive##*/}"
+            tar -xzf "$archive" -C "$RUNNER_TEMP/pages"
+            # Jekyll ran as root.
+            sudo cp -R "$RUNNER_TEMP/pages/$name-wasm64/web" "_site/repl$dir"
+            test -s "_site/repl$dir/$name.gz"
           done
 
       - name: Check out ICL
