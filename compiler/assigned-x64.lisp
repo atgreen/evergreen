@@ -2189,9 +2189,10 @@ before that constant, which then reloads the literal itself.")
                                         :branch-real-ge :call :save-call :invoke
                                         :return-saved :poll :cons :save-values
                                         :bind-values :forward-call :field-inline
-                                        ;; The entry saves the environment. Multiplication
-                                        ;; and terminal THROW use noncollecting helpers.
-                                        :environment :rational-product :integer-product :throw)))))
+                                        ;; Entry saves the environment. Arithmetic helpers
+                                        ;; can arm a later poll but cannot collect here.
+                                        :environment :rational-product :integer-product
+                                        :real-compare :rational-divide :throw)))))
                       ops))
       (loop for block across (machine-function-blocks machine) for index from 0 do
         (dolist (op block)

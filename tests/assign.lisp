@@ -25,7 +25,7 @@
 
 ;; A captured value stays live across the poll. A terminal THROW
 ;; has no continuation and establishes no landing in the caller.
-(dolist (op '(:rational-product :integer-product))
+(dolist (op '(:rational-product :integer-product :real-compare :rational-divide))
   (let* ((ops `((1 :environment 1) (2 ,op 2 0 0) (3 :poll)
                 (4 :save-values 2) (5 :throw 1) (6 :return)))
          (m (build-assigned-machine (test-core 1 3 ops) 1 1 :target :x64))

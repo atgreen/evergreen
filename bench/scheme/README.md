@@ -586,3 +586,27 @@ for the dedicated performance gate.
 python3 bench/scheme/reverse.py --probe helpers /tmp/eg-16bdbf1e4 /tmp/eg-direct --out widths.jsonl
 EGSCM=/tmp/eg-direct python3 bench/scheme/run.py --cases nqueens cpstak array1 --samples 10 --seed 827 --out focus.jsonl
 ```
+
+## Shared T2 stack clearing
+
+Run `python3 -B bench/scheme/roots.py OLD-EGCL NEW-EGCL` with two
+native x86-64 bundles built on either side of the sparse root map
+change. This uses the same Scheme frontend for both compilers. It
+checks answers and records machine-code bytes. The Common Lisp probe
+waits for resident T2 promotion, checks both branches and forces a full
+collection. The Scheme probe selects T2 and reads the emitted text size
+before installation. A temporary build holds the instrumentation.
+
+| Procedure | Before | With sparse maps for real comparison and rational division |
+| --- | ---: | ---: |
+| EGCL literal thirds | 206 | 177 |
+| EGCL ordinary less-than | 213 | 213 |
+| Scheme small? | 1009 | 914 |
+| Scheme half | 468 | 431 |
+| Scheme boolean loop | 1512 | 1372 |
+
+T2 previously cleared the frame on entry to these arithmetic bodies
+even though the helper cannot collect until a later poll. Identifying
+the live slots there lets T2 skip the clearing. The ordinary Common Lisp
+comparison is a control. These measurements show smaller code for
+eligible bodies, without establishing a change in elapsed time.
