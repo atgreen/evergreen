@@ -173,7 +173,6 @@
       (bind "car" (lambda (x) (unless (consp x) (error "car needs a pair")) (car x)))
       (bind "cdr" (lambda (x) (unless (consp x) (error "cdr needs a pair")) (cdr x)))
       (port-procedures #'bind)
-      (bind "assq" (lambda (x alist) (or (assoc x alist :test #'eq) +false+)))
       (bind "list?" (lambda (x)
                       (boolean-value (ignore-errors (and (listp x) (list-length x))))))
       (system-procedures #'bind)

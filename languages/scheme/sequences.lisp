@@ -29,6 +29,29 @@
                              inputs))
                  nil)))))))
 
+;; MEMQ, MEMV, ASSQ and ASSV as plain loops. MEMBER and ASSOC with a
+;; :TEST argument parse keywords on every call. Like them, these skip an
+;; empty alist entry and reject an improper list.
+(defun identity-member (key xs numbers)
+  (loop
+    (cond ((consp xs)
+           (when (if numbers (eql (car xs) key) (eq (car xs) key)) (return xs))
+           (setf xs (cdr xs)))
+          ((null xs) (return +false+))
+          (t (error "expected a proper list")))))
+
+(defun identity-assoc (key xs numbers)
+  (loop
+    (cond ((consp xs)
+           (let ((entry (car xs)))
+             (cond ((consp entry)
+                    (when (if numbers (eql (car entry) key) (eq (car entry) key))
+                      (return entry)))
+                   (entry (error "expected an association list"))))
+           (setf xs (cdr xs)))
+          ((null xs) (return +false+))
+          (t (error "expected a proper list")))))
+
 (defun list-search (association-p default)
   (lambda (key items &optional (compare default))
    (if *direct*
@@ -76,9 +99,10 @@
                                 (unless (consp xs) (error "invalid list tail"))
                                 (setf xs (cdr xs)))))
   (funcall bind "list-copy" (lambda (x) (if (consp x) (copy-list x) x)))
-  (funcall bind "memq" (lambda (key xs) (or (member key xs :test #'eq) +false+)))
-  (funcall bind "memv" (lambda (key xs) (or (member key xs :test #'eql) +false+)))
-  (funcall bind "assv" (lambda (key xs) (or (assoc key xs :test #'eql) +false+)))
+  (funcall bind "memq" (lambda (key xs) (identity-member key xs nil)))
+  (funcall bind "memv" (lambda (key xs) (identity-member key xs t)))
+  (funcall bind "assq" (lambda (key xs) (identity-assoc key xs nil)))
+  (funcall bind "assv" (lambda (key xs) (identity-assoc key xs t)))
   (let ((equal (lambda (x y) (boolean-value (datum-equal x y)))))
     (funcall bind "member" (list-search nil equal))
     (funcall bind "assoc" (list-search t equal)))
