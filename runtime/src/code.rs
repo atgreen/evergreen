@@ -528,10 +528,6 @@ struct Execution {
     // progress, as egcl_access_shim saw it on entry. A foreign call reads
     // it to nest callbacks at that body's caller (callback.rs).
     helper_fp: usize,
-    // [next, end) of eden blocks formatted as doubles, which x86-64 code
-    // fills in without a call. It points into this thread's heap, or at
-    // NO_DOUBLE_CHUNK while threads run.
-    double_chunk: *mut [usize; 2],
     // WebAssembly has no registers to pass these in (wasm.rs).
     #[cfg(target_family = "wasm")]
     lisp_sp: usize,
@@ -559,6 +555,11 @@ struct Execution {
     // The SP at which the engine's own stack would run out.
     #[cfg(target_family = "wasm")]
     lisp_floor: usize,
+    // [next, end) of eden blocks formatted as doubles, which x86-64 code
+    // fills in without a call. It points into this thread's heap, or at
+    // NO_DOUBLE_CHUNK while threads run. Last, so the WebAssembly
+    // fields above keep their offsets.
+    double_chunk: *mut [usize; 2],
 }
 
 // Samples and dumps both need this execution's next mapped poll. Share
