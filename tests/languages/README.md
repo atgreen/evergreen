@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 273 example programs, and compares each example's output
+inventory and 274 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -728,6 +728,10 @@ zero-argument form omits the end bound.
 `(rand n)` scales that draw by `n`, and `rand-int` truncates toward zero.
 `rand-nth` chooses an element by index. It returns `nil` for `nil` and
 throws on an empty vector.
+
+`shuffle` returns a vector containing each input item as many times
+as it appeared in the original sequence or set. It accepts lazy
+sequences and reads the entire input, so use a finite collection.
 
 Bit operations accept fixed-width integers. `bit-and`, `bit-or`,
 `bit-xor` and `bit-and-not` combine two or more operands. Shifts and

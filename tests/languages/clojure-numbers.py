@@ -7,6 +7,20 @@ import subprocess
 from clojure_reference import compare
 
 compare("""
+(let [v (with-meta [nil false :a 2 :a] {:tag :original})
+      out (shuffle v)]
+  (prn (vector? out) (= (frequencies v) (frequencies out)) (meta out) v))
+(prn (mapv #(try (count (shuffle %)) (catch Throwable e :bad))
+           [nil [] {} "ab" (range 4) '(1 2) (object-array [1 2]) (map inc [1 2]) (seq [1 2])]))
+(prn (every? (fn [_] (= (vec (range 64)) (vec (sort (shuffle (range 64)))))) (range 8)))
+(prn (count (shuffle (repeatedly 8 rand))))
+""", """true true nil [nil false :a 2 :a]
+[:bad 0 :bad :bad 4 2 :bad 2 2]
+true
+8
+""", "shuffle input types, multiplicity, fresh vectors and random lazy inputs")
+
+compare("""
 (prn (mapv (fn [f] (mapv #(try (f %) (catch Throwable e :bad))
                           [nil 1 1N 2/4 -5/7 1.0M ##Inf ##NaN])) [numerator denominator]))
 (let [n (numerator -3/7)]

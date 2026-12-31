@@ -109,10 +109,24 @@
 (defun random-int (limit)
   (checked-integer (random-double limit) -2147483648 2147483647))
 
+(defun shuffle-values (xs)
+  (unless (or (sequential-p xs) (and (pmap-p xs) (pmap-set-p xs)))
+    (error "shuffle expects a sequential collection or set"))
+  ;; Realize the input before taking the random-state lock. A lazy
+  ;; input may itself call rand. Swap only in this private copy.
+  (let ((items (coerce (collect-items xs) 'simple-vector)) (out (make-vec)))
+    (egcl-thread:with-mutex (*draw-lock*)
+      (unless *draw-state* (setf *draw-state* (make-random-state t)))
+      (loop for n from (length items) downto 2
+            do (rotatef (svref items (1- n)) (svref items (random n *draw-state*)))))
+    (loop for item across items do (setf out (conj-one out item)))
+    out))
+
 (defun numeric-procedures (bind)
   (bit-procedures bind)
   (funcall bind "rand" #'random-double)
   (funcall bind "rand-int" #'random-int)
+  (funcall bind "shuffle" #'shuffle-values)
   (funcall bind "rand-nth" (lambda (xs) (item-at xs (random-int (collection-size xs)))))
   (funcall bind "min" (numeric-extremum #'<))
   (funcall bind "max" (numeric-extremum #'>))

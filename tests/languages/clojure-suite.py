@@ -294,6 +294,7 @@ REQUIRED = {
     "clojure.core-test.sequential-qmark",
     "clojure.core-test.set",
     "clojure.core-test.set-qmark",
+    "clojure.core-test.shuffle",
     "clojure.core-test.simple-ident-qmark",
     "clojure.core-test.simple-keyword-qmark",
     "clojure.core-test.simple-symbol-qmark",

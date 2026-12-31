@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "2048369c6549d558dc51dada68fca0b7c8eea92e622f1057a66648d3cdaa066a"
+PROBE_DIGEST = "f0792e2bf9f1c5828945f59b8dc473e0f2ffb9a32ee26d79e16f233eff10906c"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -293,6 +293,7 @@ PROBES = [
     ("clojure.core/inst?", "1", "(inst? #inst \"1970-01-01T00:00:00Z\")"),
     ("clojure.core/inst-ms", "1", "(inst-ms #inst \"1969-12-31T23:59:59.999Z\")"),
     ("clojure.core/inst-ms*", "1", "(inst-ms* #inst \"1970-01-01T01:00:00+01:00\")"),
+    ("clojure.core/shuffle", "1", "(let [xs [nil false 1 1]] (= (frequencies xs) (frequencies (shuffle xs))))"),
 ]
 
 
