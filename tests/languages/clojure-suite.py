@@ -101,6 +101,7 @@ REQUIRED = {
     "clojure.core-test.denominator",
     "clojure.core-test.deref",
     "clojure.core-test.derive",
+    "clojure.core-test.descendants",
     "clojure.core-test.disj",
     "clojure.core-test.disj-bang",
     "clojure.core-test.dissoc",
@@ -427,6 +428,34 @@ def check_adapter(native, hosts, work):
         result = execute([*hosts[tier], script], work, (1, 2), trace_t2=tier == "t2")
         if result["status"] != "fail" or result["detail"] != ":failed (p/thrown? true) nil\nCTS 1 1 1 0":
             raise SystemExit(f"{tier} exception assertion self-test failed: {result}")
+
+    script.write_text("""(require '[clojure.test :refer [deftest is use-fixtures]])
+(def events (atom []))
+(defn wrap [tag]
+  (fn [body]
+    (swap! events conj tag)
+    (try (body) (finally (swap! events conj :exit)))))
+(use-fixtures :once (wrap :once))
+(use-fixtures :each (wrap :outer) (wrap :inner))
+(deftest a (swap! events conj :body) (is true))
+(deftest b (swap! events conj :body) (is true))
+(ns adapter.other (:require [clojure.test :refer [use-fixtures]]))
+(use-fixtures :once (fn [body] (throw (ex-info "wrong namespace" {}))))
+(clojure.test/run-tests 'user)
+(when-not (= [:once :outer :inner :body :exit :exit :outer :inner :body :exit :exit :exit]
+             @user/events)
+  (throw (ex-info "wrong fixture order" {:events @user/events})))
+(reset! user/events [])
+(let [result (try (clojure.test/run-wrapped [(user/wrap :before)]
+                    (fn [] (throw (ex-info "expected" {}))))
+                  (catch Throwable e :caught))]
+  (when-not (= [result @user/events] [:caught [:before :exit]])
+    (throw (ex-info "failed fixture cleanup" {}))))
+""")
+    for tier in TIERS:
+        result = execute([*hosts[tier], script], work, (2, 2), trace_t2=tier == "t2")
+        if result["status"] != "pass":
+            raise SystemExit(f"{tier} fixture self-test failed: {result}")
 
 
 def write_table(path, counts, hosts, statuses):

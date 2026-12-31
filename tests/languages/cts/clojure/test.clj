@@ -5,6 +5,18 @@
 (def tests (atom []))
 (def passed (atom 0))
 (def failed (atom 0))
+(def fixtures (atom {}))
+
+(defn use-fixtures [kind & wrappers]
+  (when-not (#{:once :each} kind)
+    (throw (ex-info "unknown fixture kind" {:kind kind})))
+  (swap! fixtures assoc [(str (ns-name *ns*)) kind] wrappers)
+  nil)
+
+(defn run-wrapped [wrappers body]
+  (if (seq wrappers)
+    ((first wrappers) (fn [] (run-wrapped (next wrappers) body)))
+    (body)))
 
 (defmacro deftest [name & body]
   `(swap! tests conj (def ~name (fn [] ~@body))))
@@ -41,6 +53,9 @@
                rows))))
 
 (defn run-tests [ns-sym]
-  (let [selected (filter #(= (str ns-sym) (namespace (symbol %))) @tests)]
-    (doseq [test selected] (test))
+  (let [owner (str ns-sym)
+        selected (filter #(= owner (namespace (symbol %))) @tests)
+        once (get @fixtures [owner :once])
+        each (get @fixtures [owner :each])]
+    (run-wrapped once (fn [] (doseq [test selected] (run-wrapped each test))))
     (println "CTS" (count selected) @passed @failed 0)))
