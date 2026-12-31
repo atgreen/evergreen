@@ -88,7 +88,7 @@
                 ((string= word "class") (list (p-class-statement nil)))
                 ((string= word "try") (list (p-try-statement)))
                 ((string= word "with") (list (p-with-statement)))
-                ((and (string= word "async")) (p-parse-fail "async is not supported"))
+                ((string= word "async") (list (p-async-statement nil)))
                 (t (p-simple-statements))))
         (if (p-op-p "@") (list (p-decorated)) (p-simple-statements)))))
 
@@ -99,6 +99,7 @@
       (unless (eq (token-kind (p-next-token)) :newline) (p-parse-fail "expected newline after decorator")))
     (setf decorators (nreverse decorators))
     (cond ((p-keyword-p "def") (p-def-statement decorators))
+          ((p-keyword-p "async") (p-async-statement decorators))
           ((p-keyword-p "class") (p-class-statement decorators))
           (t (p-parse-fail "expected def or class after decorator")))))
 
@@ -200,7 +201,7 @@
                                "illegal p-expression for augmented assignment"))
      (mapc (lambda (x) (p-check-target (if (eq (car x) :starred) (third x) x) nil)) (third node)))
     ((:const :binop :unary :boolop :compare :call :dict :set :ifexp :lambda :listcomp
-      :setcomp :dictcomp :genexp :fstring :starred :yield :yield-from :walrus :slice)
+      :setcomp :dictcomp :genexp :fstring :starred :yield :yield-from :await :walrus :slice)
      (let ((loc (second node)))
        (syntax-fail (car loc) (cdr loc) "cannot assign to ~A"
                     (case (car node)
@@ -336,6 +337,13 @@
         (when (p-accept-op "->") (p-expression))
         (list :def loc name params (p-block-body) decorators)))))
 
+(defun p-async-statement (decorators)
+  ;; async def is a def whose node ends in :ASYNC. Calling it makes a
+  ;; coroutine. async for and async with are not supported yet.
+  (p-next-token)
+  (unless (p-keyword-p "def") (p-parse-fail "async for and async with are not supported"))
+  (append (p-def-statement decorators) (list :async)))
+
 (defun p-class-statement (decorators)
   (let ((loc (p-here)))
     (p-next-token)
@@ -469,8 +477,11 @@
         base)))
 
 (defun p-await-primary ()
-  (when (p-keyword-p "await") (p-parse-fail "await is not supported"))
-  (p-primary))
+  (if (p-keyword-p "await")
+      (let ((loc (p-here)))
+        (p-next-token)
+        (list :await loc (p-primary)))
+      (p-primary)))
 
 (defun p-primary ()
   (let* ((loc (p-here)) (node (p-atom-expression)))

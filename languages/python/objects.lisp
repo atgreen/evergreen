@@ -38,7 +38,8 @@
   (origin :unknown) (escaped nil))
 
 (defstruct py-function name qualname code (positional 0) names defaults kwonly kwdefaults
-  star dstar dict module doc generator simple closure-p)
+  star dstar dict module doc generator simple closure-p
+  flavor)                         ; :COROUTINE or :ASYNC-GENERATOR for async def
 (defstruct (native-method (:constructor native-method (name fn))) name fn)
 (defstruct (bound-method (:constructor bound-method (self function))) self function)
 (defstruct (py-property (:constructor py-property (fget &optional fset fdel doc))) fget fset fdel doc)
@@ -59,6 +60,7 @@
 (defstruct (py-generator (:constructor %make-py-generator))
   name code arguments thread
   next                            ; for a generator on a thread: resume it
+  flavor                          ; NIL, :COROUTINE or :ASYNC-GENERATOR
   step                            ; native resume function of a state machine
   plain                           ; STEP again, unless it needs GUARDED-STEP
   cell                            ; its state: 0 new, K suspended at K, -1 finished
@@ -259,7 +261,11 @@ left one becomes a RuntimeError (PEP 479)."
       (function (bt "builtin_function_or_method"))
       (py-range (bt "range"))
       (py-slice (bt "slice"))
-      (py-iterator (if (py-iterator-generator x) (bt "generator") (bt "iterator")))
+      (py-iterator (let ((g (py-iterator-generator x)))
+                     (cond ((null g) (bt "iterator"))
+                           ((null (py-generator-flavor g)) (bt "generator"))
+                           ((eq (py-generator-flavor g) :coroutine) (bt "coroutine"))
+                           (t (bt "async_generator")))))
       (py-module (bt "module"))
       (py-property (bt "property"))
       (py-staticmethod (bt "staticmethod"))
@@ -1077,7 +1083,7 @@ method they found for a type until it does, see SITE-METHOD.")
                       (py-repr (py-slice-step x))))
     (py-module (format nil "<module '~A'>" (py-module-name x)))
     (py-iterator (if (py-iterator-generator x)
-                     (format nil "<generator object ~A at ~A>"
+                     (format nil "<~A object ~A at ~A>" (type-name x)
                              (py-generator-name (py-iterator-generator x)) (address x))
                      (format nil "<~A object at ~A>" (py-iterator-kind x) (address x))))
     (dict-view (format nil "~A(~A)" (type-name x)

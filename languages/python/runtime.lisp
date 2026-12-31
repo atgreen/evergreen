@@ -205,11 +205,11 @@
               (unless file (py-error "ModuleNotFoundError" "No module named '~A'" dotted))
               (load-module-file dotted file))))))
 
-(defun find-module-file (dotted)
+(defun find-module-file (dotted &optional module-only)
   (let ((relative (substitute #\/ #\. dotted)))
     (dolist (dir *search-path*)
-      (dolist (candidate (list (format nil "~A~A.py" dir relative)
-                               (format nil "~A~A/__init__.py" dir relative)))
+      (dolist (candidate (cons (format nil "~A~A.py" dir relative)
+                               (unless module-only (list (format nil "~A~A/__init__.py" dir relative)))))
         (when (probe-file candidate) (return-from find-module-file candidate))))))
 
 (defun import-submodule (module dotted)

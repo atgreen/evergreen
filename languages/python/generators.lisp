@@ -22,9 +22,22 @@
                              (resignal c))))))
     (py-iterator (py-generator-next g) "generator" g)))
 
-(defun generator-wrapper (code name)
+(defun generator-wrapper (code name &optional flavor)
   "A function that returns a new generator instead of running CODE."
-  (lambda (&rest arguments) (make-generator code arguments name)))
+  (lambda (&rest arguments) (with-flavor (make-generator code arguments name) flavor)))
+
+(defun with-flavor (generator flavor)
+  "Mark GENERATOR as the coroutine or async generator an async def makes."
+  (setf (py-generator-flavor (py-iterator-generator generator)) flavor)
+  generator)
+
+(defun awaitable-iterator (x)
+  "What await X delegates to: a coroutine itself, or X.__await__()."
+  (let ((g (generator-of x)))
+    (if (and g (py-generator-flavor g)) x
+        (let ((method (special-method x "__await__")))
+          (unless method (type-fail "'~A' object can't be awaited" (type-name x)))
+          (call-method method x)))))
 
 (defun start-generator-thread (g)
   (setf (py-generator-thread g)
@@ -294,5 +307,14 @@ Return the next yielded value, or raise StopIteration or its exception."
      (declare (ignore ignored))
      (resume-generator self :throw (as-exception exception)))
     ("close" (self) (resume-generator self :close nil) nil))
+  (define-methods "coroutine"
+    ("__await__" (self) self)
+    ("send" (self value) (resume-generator self :send value))
+    ("throw" (self exception &rest ignored)
+     (declare (ignore ignored))
+     (resume-generator self :throw (as-exception exception)))
+    ("close" (self) (resume-generator self :close nil) nil))
+  (define-methods "async_generator"
+    ("__aiter__" (self) self))
   (setf (gethash "__name__" (py-type-dict (builtin-type "generator")))
         (py-property (lambda (self) (py-generator-name (py-iterator-generator self))))))

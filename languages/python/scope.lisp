@@ -122,12 +122,15 @@
                  (unless (eq (scope-kind *current*) :module)
                    (scope-fail node "import * only allowed at module level"))
                  (dolist (entry (second fields)) (bind (or (cdr entry) (car entry))))))
-      (:def (destructuring-bind (name params body decorators) fields
+      (:def (destructuring-bind (name params body decorators &optional async) fields
               (mapc #'visit-expression decorators)
               (visit-parameter-defaults params)
               (bind name)
               (new-scope :function node
                          (lambda ()
+                           ;; A coroutine suspends like a generator.
+                           (when async
+                             (setf (scope-generator *current*) t (scope-boxed *current*) t))
                            (dolist (p params) (bind (second p)))
                            (visit-statements body)))))
       (:class (destructuring-bind (name bases body decorators) fields
@@ -182,7 +185,7 @@
                   (when (consp part)
                     (visit-expression (first part))
                     (dolist (s (third part)) (when (consp s) (visit-expression (first s)))))))
-      ((:yield :yield-from)
+      ((:yield :yield-from :await)
        (unless (eq (scope-kind *current*) :function)
          (scope-fail node "'yield' outside function"))
        ;; Generator locals live in cells so a resumed body sees them.
@@ -309,11 +312,11 @@
 
 (defun contains-yield-p (x)
   (and (consp x)
-       (cond ((member (car x) '(:yield :yield-from)) t)
+       (cond ((member (car x) '(:yield :yield-from :await)) t)
              ((member (car x) +nested-scopes+) nil)
              (t (or (contains-yield-p (car x)) (contains-yield-p (cdr x)))))))
 
-(defun yield-node-p (x) (and (consp x) (member (car x) '(:yield :yield-from))))
+(defun yield-node-p (x) (and (consp x) (member (car x) '(:yield :yield-from :await))))
 
 (defun simple-yield-statement-p (node)
   (destructuring-bind (kind loc &rest fields) node
@@ -351,6 +354,13 @@
 
 (defun contains-yield-from-p (x)
   (and (consp x)
-       (cond ((eq (car x) :yield-from) t)
+       (cond ((member (car x) '(:yield-from :await)) t)
              ((member (car x) +nested-scopes+) nil)
              (t (or (contains-yield-from-p (car x)) (contains-yield-from-p (cdr x)))))))
+
+(defun contains-plain-yield-p (x)
+  "True when X yields values itself, which makes an async def an async generator."
+  (and (consp x)
+       (cond ((member (car x) '(:yield :yield-from)) t)
+             ((member (car x) +nested-scopes+) nil)
+             (t (or (contains-plain-yield-p (car x)) (contains-plain-yield-p (cdr x)))))))

@@ -290,7 +290,12 @@
                 (if (frame-generator *frame*) (yield-point value) (invoke #'generator-yield value))))
       (:yield-from (if (frame-generator *frame*)
                        (yield-from-point (expression (first fields)))
-                       (invoke #'yield-from (expression (first fields))))))))
+                       (invoke #'yield-from (expression (first fields)))))
+      ;; await delegates to a coroutine as yield from does to a generator.
+      (:await (let ((awaited (invoke #'awaitable-iterator (expression (first fields)))))
+                (if (frame-generator *frame*)
+                    (yield-from-point awaited)
+                    (invoke #'yield-from awaited)))))))
 
 (defun concatenate-strings (&rest parts) (apply #'concatenate 'string parts))
 
@@ -445,7 +450,43 @@
 
 (defun starred-p (node) (eq (car node) :starred))
 
+;;; A display of many constants, such as a table in a library module, is
+;;; built from one literal vector. One call takes at most 256 arguments
+;;; and one function 1024 homes.
+
+(defparameter +display-limit+ 64)
+
+(defun constant-value (node)
+  "The value of a constant expression and true, or NIL and NIL."
+  (case (car node)
+    (:const (values (third node) t))
+    (:unary (multiple-value-bind (v ok) (constant-value (fourth node))
+              (if (and ok (realp v) (string= (third node) "-")) (values (- v) t) (values nil nil))))
+    (:tuple (let ((items (mapcar (lambda (x) (multiple-value-list (constant-value x))) (third node))))
+              (if (every #'second items)
+                  (values (coerce (mapcar #'first items) 'simple-vector) t)
+                  (values nil nil))))
+    (t (values nil nil))))
+
+(defun constant-vector (nodes)
+  "A vector of the values of NODES when they are all constants."
+  (let ((values (mapcar (lambda (x) (multiple-value-list (constant-value x))) nodes)))
+    (and (every #'second values) (coerce (mapcar #'first values) 'simple-vector))))
+
+(defun list-from-vector (v) (make-list-from v))
+(defun set-from-vector (v) (make-set (coerce v 'list)))
+(defun dict-from-vector (v)
+  (let ((d (make-dict)))
+    (loop for i from 0 below (length v) by 2 do (dict-set d (svref v i) (svref v (1+ i))))
+    d))
+
 (defun sequence-display (simple general items)
+  (let ((constants (and (> (length items) +display-limit+) (constant-vector items))))
+    (when constants
+      (return-from sequence-display
+        (cond ((eq simple #'vector) (literal constants))
+              ((eq simple #'py-list) (invoke #'list-from-vector (literal constants)))
+              (t (invoke #'set-from-vector (literal constants)))))))
   (if (some #'starred-p items)
       ;; Each part is (flag . value): flag true means "splice".
       (apply #'invoke general
@@ -464,6 +505,11 @@
 (defun set-from-parts (&rest parts) (make-set (spliced parts)))
 
 (defun dict-display (entries)
+  (let ((constants (and (> (length entries) +display-limit+)
+                        (notany (lambda (e) (eq (car e) :double-star)) entries)
+                        (constant-vector (loop for (key . value) in entries collect key collect value)))))
+    (when constants
+      (return-from dict-display (invoke #'dict-from-vector (literal constants)))))
   (apply #'invoke #'dict-from-parts
          (loop for (key . value) in entries
                if (eq key :double-star) collect (literal t) and collect (expression value)
@@ -680,6 +726,8 @@ is this call site's vector of a type, the epoch and the answer."
          (ordered (append positional kwonly (when star (list star)) (when dstar (list dstar))))
          (generator (and (scope-generator scope)
                          (if (and (not (eq (car node) :lambda)) (simple-yield-body-p body)) :fast :thread)))
+         (flavor (and (eq (car node) :def) (eq (car (last node)) :async)
+                      (if (contains-plain-yield-p body) :async-generator :coroutine)))
          (code (let ((*scope* scope) (*qualname* qualname)
                      (*first-parameter* (second (first params)))
                      (*parameters* (mapcar #'second params))
@@ -688,7 +736,7 @@ is this call site's vector of a type, the epoch and the answer."
                           (lambda ()
                             (with-function-frame (:function)
                               (if (eq generator :fast)
-                                  (generator-setup scope ordered body qualname)
+                                  (generator-setup scope ordered body qualname flavor)
                                   (function-body scope ordered body)))))))
          (template (make-py-function
                     :name name :qualname qualname :positional (length positional)
@@ -697,7 +745,7 @@ is this call site's vector of a type, the epoch and the answer."
                     :star (and star t) :dstar (and dstar t)
                     :simple (and (null kwonly) (null star) (null dstar) (null defaults))
                     :module *module-name* :doc (and (not (eq (car node) :lambda)) (docstring body))
-                    :generator generator))
+                    :generator generator :flavor flavor))
          (function (apply #'invoke #'instantiate-function (literal template) code
                           (literal (mapcar #'second kw-defaults)) (literal (length defaults))
                           (append default-homes kw-homes))))
@@ -718,7 +766,7 @@ is this call site's vector of a type, the epoch and the answer."
           (py-function-kwdefaults f) (mapcar #'cons kw-names (nthcdr ndefaults values))
           (py-function-dict f) nil)
     (when (eq (py-function-generator f) :thread)
-      (setf (py-function-code f) (generator-wrapper code (py-function-qualname f))))
+      (setf (py-function-code f) (generator-wrapper code (py-function-qualname f) (py-function-flavor f))))
     f))
 
 (defun function-body (scope params body)
@@ -774,7 +822,7 @@ is this call site's vector of a type, the epoch and the answer."
       (bind-local name (result :cons (literal nil) (literal nil))))
     (variable-home name nil)))
 
-(defun generator-setup (scope params body qualname)
+(defun generator-setup (scope params body qualname &optional flavor)
   (loop for p in params for i from 0 for name = (second p) do
     (bind-local name (if (eq (name-kind scope name) :cell) (result :cons i (literal nil)) i)))
   (initialize-locals scope (mapcar #'second params))
@@ -790,13 +838,15 @@ is this call site's vector of a type, the epoch and the answer."
     (let ((step (closure 2 (lambda ()
                              (with-function-frame (:function)
                                (resume-body (lambda () (statements body))))))))
-      (if (or handlers (contains-yield-from-p body))
-          (invoke #'make-fast-generator step (literal qualname) state
-                  (invoke #'vector state
-                          (if handlers (variable-home ".handler" nil) (literal nil))
-                          (if handlers (variable-home ".exception" nil) (literal nil))
-                          (if handlers (variable-home ".handling" nil) (literal nil))))
-          (invoke #'make-fast-generator step (literal qualname) state)))))
+      (let ((generator
+              (if (or handlers (contains-yield-from-p body))
+                  (invoke #'make-fast-generator step (literal qualname) state
+                          (invoke #'vector state
+                                  (if handlers (variable-home ".handler" nil) (literal nil))
+                                  (if handlers (variable-home ".exception" nil) (literal nil))
+                                  (if handlers (variable-home ".handling" nil) (literal nil))))
+                  (invoke #'make-fast-generator step (literal qualname) state))))
+        (if flavor (invoke #'with-flavor generator (literal flavor)) generator)))))
 
 (defun resume-body (generate)
   (setf (frame-generator *frame*) (list :points)
@@ -974,7 +1024,8 @@ is this call site's vector of a type, the epoch and the answer."
                (emit :label done))))
       (:while (while-loop fields))
       (:for (for-loop fields))
-      (:def (destructuring-bind (name params body decorators) fields
+      (:def (destructuring-bind (name params body decorators &optional async) fields
+              (declare (ignore async))
               (store-name name (make-function node name params body decorators) node)))
       (:class (class-definition node))
       (:raise (destructuring-bind (exception cause) fields

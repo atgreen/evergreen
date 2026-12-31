@@ -40,6 +40,7 @@ not a terminal, echoing each expression's value.
 | `egpy -c 'print(6 * 7)'` | Run a string. |
 | `egpy < program.py` | Run standard input as a program. |
 | `egpy -i` | Start the REPL even when standard input is not a terminal. |
+| `egpy -m package arg ...` | Run a module or a package's `__main__.py` found on the search path. |
 | `egpy --tier t1 ...` | Use only the baseline compiler. `t2` forces the optimizing compiler. The default `auto` starts with T1 and promotes hot functions. |
 
 Run `target/release/egpy examples/python/primes.py` for a generator, a
@@ -117,7 +118,8 @@ prints, in T1, T2 and automatic mode (`make test-egpy`).
 
 The builtin modules are `math`, `sys`, `time` and `evergreen`. A
 `.py` file next to the program, or in a package directory with
-`__init__.py`, can be imported.
+`__init__.py`, can be imported. Directories in the `PYTHONPATH`
+environment variable are searched after the program's own.
 
 ## Known gaps
 
@@ -133,8 +135,12 @@ The builtin modules are `math`, `sys`, `time` and `evergreen`. A
   explicit `close()`.
 - Builtin types such as `int`, `list` and `dict` cannot be subclassed
   yet. Exception classes and `object` can.
-- There is no `async`, `match`, complex numbers, `except*` or
-  annotation evaluation. Annotations are parsed and ignored.
+- There is no `match`, complex numbers, `except*` or annotation
+  evaluation. Annotations are parsed and ignored. `async def` and
+  `await` work, but `async for`, `async with` and an event loop do not.
+- CPython's own standard library does not run yet. Of the 80 Python
+  files `http.server` imports, all compile, and the first to fail when
+  run is `enum`.
 - The standard library is limited to the modules above. `collections`,
   `itertools`, `functools`, `re`, `json` and `os` are not available.
 - Python threads are not supported.

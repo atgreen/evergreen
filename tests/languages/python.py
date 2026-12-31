@@ -64,10 +64,17 @@ with tempfile.TemporaryDirectory() as directory:
         "print(util.helper(21), h(1), pkg.VALUE, pkg.mod.f(), mod.f())\n"
         "try:\n    {}['k']\nexcept KeyError as e:\n    raise ValueError('bad') from e\n")
     (work / "argv.py").write_text("import sys\nprint(sys.argv[1:])\nsys.exit(3)\n")
+    # A library directory on PYTHONPATH, with a package run by -m.
+    (work / "lib" / "tool").mkdir(parents=True)
+    (work / "lib" / "tool" / "__init__.py").write_text("NAME = 'tool'\n")
+    (work / "lib" / "tool" / "__main__.py").write_text(
+        "import sys, tool, single\nprint(__name__, tool.NAME, single.VALUE, sys.argv[1:])\n")
+    (work / "lib" / "single.py").write_text("VALUE = 5\nif __name__ == '__main__':\n    print('single main')\n")
     for tier in ("t1", "t2", "auto"):
         def run(*args, source=""):
             return subprocess.run([work / "egpy", "--tier", tier, *args], cwd=work,
-                                  env={"HOME": directory, "PATH": "/nonexistent"},
+                                  env={"HOME": directory, "PATH": "/nonexistent",
+                                       "PYTHONPATH": f"/nonexistent:{work / 'lib'}"},
                                   text=True, input=source, capture_output=True, timeout=60)
 
         for filename, output in [("adder.py", "42 43\n"), ("native.py", want)]:
@@ -92,6 +99,12 @@ with tempfile.TemporaryDirectory() as directory:
         assert (p.returncode, p.stdout) == (3, "['a', 'b']\n"), p
         p = run("-c", "print(6 * 7)")
         assert (p.returncode, p.stdout) == (0, "42\n"), p
+        p = run("-m", "tool", "x", "y")
+        assert (p.returncode, p.stdout, p.stderr) == (0, "__main__ tool 5 ['x', 'y']\n", ""), p
+        p = run("-m", "single")
+        assert (p.returncode, p.stdout, p.stderr) == (0, "single main\n", ""), p
+        p = run("-m", "absent")
+        assert p.returncode == 1 and "ModuleNotFoundError: No module named 'absent'" in p.stderr, p
         # The REPL echoes values, survives errors and keeps definitions.
         p = run("-i", source="def twice(x):\n    return x + x\ntwice(21)\nmissing\n2 + 3\n")
         assert p.returncode == 0 and p.stdout.splitlines() == ["42", "5"], p

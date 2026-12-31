@@ -86,7 +86,8 @@
 (defparameter +unsubclassable+
   '("bool" "NoneType" "function" "builtin_function_or_method" "method" "range" "slice"
     "NotImplementedType" "ellipsis" "iterator" "int" "float" "str" "bytes" "list" "tuple"
-    "dict" "set" "frozenset" "generator" "module" "property" "staticmethod" "classmethod" "super" "type"))
+    "dict" "set" "frozenset" "generator" "coroutine" "async_generator"
+    "module" "property" "staticmethod" "classmethod" "super" "type"))
 
 (defun define-types ()
   (clrhash *builtin-types*)
@@ -95,7 +96,8 @@
   (dolist (name '("int" "float" "str" "bytes" "list" "tuple" "dict" "set" "frozenset"
                   "NoneType" "function" "builtin_function_or_method" "method" "range" "slice"
                   "iterator" "module" "property" "staticmethod" "classmethod" "super" "TextIOWrapper"
-                  "NotImplementedType" "ellipsis" "dict_keys" "dict_values" "dict_items" "generator"))
+                  "NotImplementedType" "ellipsis" "dict_keys" "dict_values" "dict_items" "generator"
+                  "coroutine" "async_generator"))
     (define-builtin-type name '("object")))
   (define-builtin-type "bool" '("int"))
   (loop for (name parent) in +exception-tree+
