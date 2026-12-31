@@ -9,6 +9,7 @@
   size root set-p metadata record)
 
 (defun each-tree-entry (map fn)
+  (when (ordered-p (pmap-root map)) (return-from each-tree-entry (visit-ordered (pmap-root map) fn)))
   (labels ((walk (node)
              (cond ((bucket-p node)
                     (dolist (entry (bucket-entries node)) (funcall fn (car entry) (cdr entry))))
@@ -47,6 +48,7 @@
           (t (logand #x3fffffff (sxhash x))))))
 
 (defun entry-at (map key hash)
+  (when (ordered-p (pmap-root map)) (return-from entry-at (ordered-entry (pmap-root map) key)))
   (loop with node = (pmap-root map) for shift from 0 by 5 do
     (cond ((null node) (return nil))
           ((bucket-p node)
@@ -75,6 +77,7 @@
         (t (equal x y))))
 
 (defun map-put (map key value &optional reject-duplicate)
+  (when (ordered-p (pmap-root map)) (return-from map-put (ordered-change map key value nil)))
   (let ((hash (value-hash key)) (added t))
     (labels ((insert-node (node shift)
                (cond
@@ -174,7 +177,8 @@
         ((persistent-list-p collection) (prepend x collection))
         ((seq-p collection) (seq-cons x collection))
         ((pvec-p collection) (vec-assoc collection (pvec-size collection) x))
-        ((and (pmap-p collection) (pmap-set-p collection)) (map-put collection x x))
+        ((and (pmap-p collection) (pmap-set-p collection))
+         (if (entry-at collection x (value-hash x)) collection (map-put collection x x)))
         ((and (pmap-p collection) (pvec-p x) (= 2 (pvec-size x)))
          (map-put collection (vec-nth x 0) (vec-nth x 1)))
         (t (error "invalid conj operands"))))
@@ -184,6 +188,7 @@
   (unless map (return-from without-key nil))
   (unless (and (pmap-p map) (eq set-p (pmap-set-p map)))
     (error (if set-p "disj expects a set" "dissoc expects a map")))
+  (when (ordered-p (pmap-root map)) (return-from without-key (ordered-change map key nil t)))
   (let ((hash (value-hash key)) (record (pmap-record map)))
     (labels ((drop-key (node shift)
                (cond ((null node) nil)

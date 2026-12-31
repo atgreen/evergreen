@@ -11,25 +11,11 @@
           ((and (streamp source) (input-stream-p source)) (contents source))
           (t (error "slurp expects a UTF-8 file name or input stream")))))
 
-(defun ordered-before (a b)
-  (cond ((value-equal a b) nil)
-        ((null a) t)
-        ((null b) nil)
-        ((and (realp a) (realp b)) (< a b))
-        ((and (stringp a) (stringp b)) (string< a b))
-        ((and (characterp a) (characterp b)) (char< a b))
-        ((and (member a '(:true :false)) (member b '(:true :false))) (eq a :false))
-        (t (error "sort-by needs comparable keys or a custom comparator"))))
-
 (defun sort-by-key (keyfn cmp-or-xs &optional (xs nil supplied))
-  (let ((compare (when supplied (call-target cmp-or-xs)))
+  (let ((compare (if supplied (comparator cmp-or-xs) #'compare-values-in-order))
         (items (collect-items (if supplied xs cmp-or-xs))))
-    (flet ((before (a b)
-             (if compare
-                 (let ((result (funcall compare a b)))
-                   (if (realp result) (minusp result) (not (member result '(nil :false)))))
-                 (ordered-before a b))))
-      (persistent-list (stable-sort items #'before :key (call-target keyfn))))))
+    (persistent-list
+     (stable-sort items (lambda (a b) (minusp (funcall compare a b))) :key (call-target keyfn)))))
 
 (defun text-procedures (bind)
   (funcall bind "slurp" #'slurp-text)

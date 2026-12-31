@@ -666,12 +666,25 @@ in all three modes. Each result includes loop and snapshot overhead over
 The diagnostic function `evergreen/allocated-bytes` reads the runtime's
 cumulative allocation counter.
 
-Maps and sets use the same persistent hash tree. The map test keeps
+Hash maps and hash sets use the same persistent tree. The map test keeps
 older versions alive and checks `get`, `contains?`, `count`, `assoc`, `conj`,
 two-argument `=` and `hash`. Native hashes preserve equality for supported
 collection keys. Exact hash numbers and iteration order can differ from
 the JVM. The native test verifies that "Aa" and "BB" have identical
 hashes and can still be updated independently.
+
+Use `array-map` for insertion order in a small map. Adding a new key
+after eight entries can switch it to a hash map. `sorted-map` and
+`sorted-set` use persistent balanced trees. Use `sorted?` to check
+whether a collection keeps itself sorted. `sort` returns a sequence.
+`rseq` traverses a vector or sorted collection in reverse.
+
+`sorted-map-by`, `sorted-set-by`, `sort` and `sort-by` accept a numeric
+comparator such as `compare` or a predicate such as `>`. The comparator
+determines key identity. For example, in a map ordered by string length
+the keys `"ab"` and `"zz"` occupy one position. A second insertion updates
+the original key's value. [Ordered collection tests](clojure-ordered.py)
+check these rules and retain old versions through 520 generated updates.
 
 Map traversal yields entries. Use `key` and `val` to read them, and
 `map-entry?` to distinguish them from ordinary two-element vectors.

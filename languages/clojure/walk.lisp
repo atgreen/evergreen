@@ -9,7 +9,10 @@
   (cond ((pvec-p x) (with-meta (make-vec) (metadata x)))
         ((seq-p x) (with-meta :empty (metadata x)))
         ((record-type-of x) (error "record does not support empty"))
-        ((pmap-p x) (with-meta (pmap 0 nil (pmap-set-p x)) (metadata x)))))
+        ((pmap-p x)
+         (let ((root (pmap-root x)))
+           (pmap 0 (when (ordered-p root) (ordered (ordered-compare root) nil))
+                 (pmap-set-p x) (metadata x))))))
 
 (defun unqualified-name (x)
   (cond ((stringp x) x)

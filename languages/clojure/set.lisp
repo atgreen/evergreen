@@ -18,7 +18,21 @@
     result))
 
 (defun union-sets (&optional (set (set-literal)) &rest sets)
-  (dolist (xs sets set) (setf set (seq-into set xs))))
+  ;; Start from the largest input. With two inputs the first wins
+  ;; ties, and with more inputs the last maximum wins.
+  (cond ((null sets) set)
+        ((null (cdr sets))
+         (let ((other (car sets)))
+           (if (< (collection-size set) (collection-size other))
+               (seq-reduce #'conj-one other set)
+               (seq-reduce #'conj-one set other))))
+        (t
+         (let ((base set))
+           (dolist (xs sets)
+             (when (>= (collection-size xs) (collection-size base)) (setf base xs)))
+           (let ((out base))
+             (dolist (xs (cons set sets) out)
+               (unless (eq xs base) (setf out (seq-into out xs)))))))))
 
 (defun intersect-sets (set &rest sets)
   (dolist (xs sets set)

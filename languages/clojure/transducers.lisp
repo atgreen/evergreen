@@ -32,9 +32,16 @@
          (answer (seq-reduce step initial (if supplied xs init-or-xs))))
     (funcall step answer)))
 
+(defun into-step (collection item)
+  ;; Bulk insertion in a hash set preserves the original key for
+  ;; iteration, but replaces the value returned by get.
+  (if (and (pmap-p collection) (pmap-set-p collection))
+      (map-put collection item item)
+      (conj-one collection item)))
+
 (defun seq-into (&optional (to (make-vec)) (xf-or-xs nil two) (xs nil three))
-  (cond (three (transduce xf-or-xs (completing #'conj-one) to xs))
-        (two (seq-reduce #'conj-one to xf-or-xs))
+  (cond (three (transduce xf-or-xs (completing #'into-step) to xs))
+        (two (seq-reduce #'into-step to xf-or-xs))
         (t to)))
 
 (defun seq-conj (&optional (collection (make-vec)) &rest items)

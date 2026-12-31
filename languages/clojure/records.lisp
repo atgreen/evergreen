@@ -60,6 +60,8 @@
 (defun record-from-map (class source)
   (let ((map (or source (map-literal))))
     (unless (and (pmap-p map) (not (pmap-set-p map))) (error "record factory expects a map"))
+    (when (ordered-p (pmap-root map))
+      (setf map (seq-into (map-literal) map)))
     (dolist (key (native-class-keys class))
       (unless (entry-at map key (value-hash key)) (setf map (map-put map key nil))))
     (pmap (pmap-size map) (pmap-root map) nil nil class)))
