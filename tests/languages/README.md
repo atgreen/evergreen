@@ -1079,6 +1079,18 @@ destructuring in `let`, `loop` and function arguments. They cover `&`,
 trailing keyword argument map. A loop has one slot per argument pattern.
 Each iteration binds names from the new slot values.
 
+`(def x)` creates an unbound Var or keeps its existing value. After
+`(def x nil)`, `(bound? #'x)` returns true because `nil` is a value.
+`(declare f g)` lets a function refer to `f` and `g` before their
+definitions appear. Calling either while it is unbound raises an
+`IllegalStateException`. An unbound Var can still have a validator.
+It checks the first value assigned to the Var.
+
+`var-get` reads the current binding, including a temporary value from
+`binding`. Use `thread-bound?` to check specifically for a thread binding.
+Both `bound?` and `thread-bound?` accept multiple Vars and return true
+only when every supplied Var satisfies the check.
+
 ### Clojure source namespaces
 
 `(ns app (:require [demo.fruit-box :as box :refer [plus]]))` loads

@@ -49,6 +49,7 @@
          (unless (name-p x) (write-char #\:))
          (write-string (symbol-name x)))
         ((consp x) (format t "#'~A" (second x)))
+        ((unbound-root-p x) (format t "Unbound: #'~A" (unbound-root-name x)))
         ((agent-p x) (write-string "#<agent>"))
         ((tx-ref-p x) (write-string "#<ref>"))
         ((atomic-ref-p x) (write-string "#<atom>"))

@@ -86,6 +86,7 @@ REQUIRED = {
     "clojure.core-test.cycle",
     "clojure.core-test.dec",
     "clojure.core-test.decimal-qmark",
+    "clojure.core-test.declare",
     "clojure.core-test.defmacro",
     "clojure.core-test.defn",
     "clojure.core-test.defn-minus",

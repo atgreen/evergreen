@@ -4,6 +4,41 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(def x)
+(def y)
+(def p x)
+(prn (bound?) (bound? #'x) (thread-bound?) (thread-bound? #'x) (nil? x)
+     (identical? x (var-get #'x)) (identical? x y) (ifn? x) (fn? x) (str x))
+(prn (try (x 1) (catch IllegalStateException e (ex-message e))))
+(def v (def x nil))
+(prn (bound? #'x) (identical? v (def x)) (nil? x) (bound? #'x #'y) (str p))
+(prn (declare) (declare a b) (:declared (meta #'a)) (:declared (meta #'b)))
+(defn read-later [] (a))
+(defn a [] :ok)
+(prn (read-later) (:declared (meta #'a)))
+(def ^:dynamic *flag*)
+(prn (bound? #'*flag*) (binding [*flag* nil] [(bound? #'*flag*) (thread-bound? #'*flag*) (var-get #'*flag*)]) (bound? #'*flag*))
+(prn (try (bound? nil) (catch Throwable e :error)))
+(def z)
+(set-validator! #'z number?)
+(prn (bound? #'z) (try (alter-var-root #'z (constantly :oops)) (catch IllegalStateException e :bad))
+     (bound? #'z) (alter-var-root #'z (constantly 7)) (bound? #'z))
+(def watched (atom []))
+(add-watch #'z :k (fn [_ _ before after] (swap! watched conj [before after])))
+(declare z)
+(prn z @watched (macroexpand-1 '(declare one two)))
+""", """true false true false false true false true false "Unbound: #'user/x"
+"Attempting to call unbound fn: #'user/x"
+true true true false "Unbound: #'user/x"
+nil #'user/b true true
+:ok nil
+false [true true nil] false
+:error
+false :bad false 7 true
+7 [] (do (def one) (def two))
+""", "unbound Vars, forward declarations, dynamic bindings and validators")
+
+compare("""
 (def ^:dynamic *score* 2)
 (def scores {#'*score* :present})
 (def seen (atom []))

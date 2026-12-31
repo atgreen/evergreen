@@ -254,10 +254,10 @@
 
 (defun def-form (node args kind)
   (let* ((name (qualify (symbol-name (identifier (first args)))))
-         (cell (or (find-var-cell name) (list nil name)))
+         (cell (or (find-var-cell name) (list (unbound-root name) name)))
          (metadata (form-metadata (first args)))
          (body (rest args)))
-    (unless (or kind (= (length args) 2)) (fail node "expected a name and value"))
+    (unless (or kind (<= 1 (length args) 2)) (fail node "expected a name and optional value"))
     (when kind
       (multiple-value-setq (body metadata) (defn-declaration node body metadata)))
     (when (eq kind :macro)
@@ -265,9 +265,10 @@
       (setf metadata (put metadata (keyword-name "macro") :true)
             body (macro-parameters node body)))
     (push (cons cell metadata) *pending-definitions*)
-    (let ((dst (if kind (fn-form node body) (expression (second args)))))
-      (result :invoke (literal #'update-root) (literal cell) dst)
-      (literal cell))))
+    (when body
+      (let ((dst (if kind (fn-form node body) (expression (first body)))))
+        (result :invoke (literal #'update-root) (literal cell) dst)))
+    (literal cell)))
 
 (defun if-form (node args target)
   (unless (<= 2 (length args) 3) (fail node "expected two or three operands"))

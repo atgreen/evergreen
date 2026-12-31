@@ -2,17 +2,26 @@
 
 (in-package :evergreen.clojure)
 
+;; Each new Var has its own placeholder until its first root assignment.
+(defstruct (unbound-root (:constructor unbound-root (name))) name)
+
 (defun keyword-value-p (x)
   (and (symbolp x) (eq (symbol-package x) (find-package :evergreen.clojure.keywords))))
 
 (defun callable-p (x)
   (or (functionp x) (editable-p x) (consp x) (keyword-value-p x) (name-p x) (pvec-p x)
-      (promise-p x) (and (pmap-p x) (not (pmap-record x)))))
+      (promise-p x) (unbound-root-p x) (and (pmap-p x) (not (pmap-record x)))))
 
 (defun call-target (x)
   ;; Native functions stay on the ordinary Core call path. Resolve Vars
   ;; at invocation time so that a saved Var sees later redefinitions.
   (cond ((functionp x) x)
+        ((unbound-root-p x)
+         (lambda (&rest args)
+           (declare (ignore args))
+           (error 'invalid-reference-state
+                  :format-control "Attempting to call unbound fn: #'~A"
+                  :format-arguments (list (unbound-root-name x)))))
         ((promise-p x) (lambda (value) (deliver-answer x t value)))
         ((consp x) (lambda (&rest args) (apply (call-target (var-value x)) args)))
         ((or (keyword-value-p x) (name-p x))

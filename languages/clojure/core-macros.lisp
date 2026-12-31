@@ -185,6 +185,12 @@
              (setf (gethash key *vars*) (list fn key (map-literal (keyword-name "macro") :true))
                    (gethash key *macros*) fn))))
     (register "letfn" #'expand-letfn)
+    (register "declare"
+              (lambda (&rest names)
+                (apply #'macro-call "do"
+                       (loop for name in names
+                             for tags = (put (metadata name) (keyword-name "declared") :true)
+                             collect (macro-call "def" (with-meta name tags))))))
     (register "dotimes" #'expand-dotimes)
     (register "with-out-str" (lambda (&rest body)
                                (macro-call "evergreen/capture-output"
