@@ -44,6 +44,8 @@
           ((floatp x)
            (let ((v (if (and (not (float-special x)) (zerop x)) 0d0 (float x 1d0))))
              (logand #x3fffffff (sxhash v))))
+          ;; Var cells have mutable roots and metadata but stable qualified names.
+          ((consp x) (value-hash (second x)))
           ((symbolp x) (value-hash (symbol-name x)))
           (t (logand #x3fffffff (sxhash x))))))
 
@@ -58,6 +60,7 @@
 
 (defun value-equal (x y)
   (cond ((eq x y) t)
+        ((or (consp x) (consp y)) nil)
         ((or (big-int-p x) (big-int-p y) (small-int-p x) (small-int-p y))
          (and (not (decimal-p x)) (not (decimal-p y)) (equal (exact-value x) (exact-value y))))
         ((and (decimal-p x) (decimal-p y)) (= (exact-value x) (exact-value y)))

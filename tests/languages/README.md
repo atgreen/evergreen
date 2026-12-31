@@ -831,6 +831,8 @@ map or set produces a sequence for which `list?` is false.
 `(find {:a nil} :a)` returns `[:a nil]`, while an absent key returns
 `nil`. Entries compare and hash like vectors. Converting an entry with
 `vec` or modifying one with `assoc` produces an ordinary vector.
+Vars used as keys keep their identity across redefinitions and root
+updates, even inside another key such as a vector.
 
 The [map tests](clojure-maps.py) also cover `get-in`, `assoc-in`, `update`
 and `update-in`. Paths can mix map keys and vector indices. For example,

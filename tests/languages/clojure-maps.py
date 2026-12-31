@@ -6,6 +6,19 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(def v 1)
+(def a (atom 1))
+(def direct {#'v :var a :atom})
+(def nested #{[:v #'v] {:ref #'v}})
+(def v 2)
+(reset! a 2)
+;;gc
+(prn [(get direct #'v) (get direct a) (contains? nested [:v #'v])
+      (contains? nested {:ref #'v}) (get direct (atom 2))
+      (count (assoc direct #'v :updated))])
+""", "[:var :atom true true nil 2]\n", "stable reference keys across writes, redefinition and garbage collection")
+
+compare("""
 (defn pairs [acc k v] (conj acc [k v]))
 (prn [(reduce-kv pairs [] [false nil :ok])
       (reduce-kv pairs [] (sorted-map 2 :b 1 :a 3 :c))
