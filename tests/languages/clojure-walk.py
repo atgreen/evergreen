@@ -3,6 +3,22 @@
 from clojure_reference import compare
 
 compare("""
+(def kinds (juxt ident? simple-ident? qualified-ident?
+                 simple-keyword? qualified-keyword? simple-symbol? qualified-symbol?))
+(doseq [x [nil :/ '/ ::key (with-meta 'a/b {:tag 'sym})]]
+  (prn (kinds x)))
+(prn (mapv qualified-ident? [(symbol "a/b/c") (keyword "a/b/c") "a/b" false {}]))
+(prn (mapv simple-ident? [(symbol nil "x") (keyword nil "x") (symbol "ns" "x")]))
+""", """[false false false false false false false]
+[true true false true false false false]
+[true true false false false true false]
+[true false true false true false false]
+[true false true false false false true]
+[true true false false false]
+[true true false]
+""", "simple and qualified identifiers, standalone slash and metadata")
+
+compare("""
 (require '[clojure.walk :as w])
 (prn (w/keywordize-keys {"a" [{"b" 1}]}))
 (prn (w/stringify-keys {:a/b [{:c 1}]}))

@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 171 example programs, and compares each example's output
+inventory and 178 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1286,6 +1286,12 @@ Var metadata includes the original unqualified symbol under `:name`,
 even through a namespace alias. For example, `(:name (meta #'inc))`
 returns the symbol `inc`. The two-argument `keyword` accepts a string
 or `nil` for the namespace and requires a string for the name.
+
+`ident?` recognizes symbols and keywords. Use `simple-ident?` for
+names without a namespace and `qualified-ident?` for names with one.
+For instance, `(simple-symbol? '/)` and `(qualified-keyword? :person/name)`
+are both true. The corresponding `qualified-symbol?` and `simple-keyword?`
+tests return false on those values.
 
 ### Clojure concurrency
 

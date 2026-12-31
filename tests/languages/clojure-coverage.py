@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "107e34da2390a982944138565dc3491320fde0e89beec304176f600374f71123"
+PROBE_DIGEST = "d47340d41c5b2aa5f3c76ba68c1e30fe85354dbe9f08f1bdf6f558a8b87640ac"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -191,6 +191,13 @@ PROBES = [
     ("clojure.string/replace-first", "3", r'(clojure.string/replace-first "aba" #"a" (constantly "$0"))'),
     ("clojure.string/escape", "2", r'(clojure.string/escape "a&b" {\& "&amp;"})'),
     ("clojure.string/re-quote-replacement", "1", r'(clojure.string/re-quote-replacement "$1\\")'),
+    ("clojure.core/ident?", "1", "(mapv ident? [:a 'a nil 1])"),
+    ("clojure.core/simple-ident?", "1", "(mapv simple-ident? [:/ '/ ::x])"),
+    ("clojure.core/qualified-ident?", "1", "(mapv qualified-ident? [:a/b 'a/b :b])"),
+    ("clojure.core/simple-keyword?", "1", "(mapv simple-keyword? [:a :b/c 'a])"),
+    ("clojure.core/qualified-keyword?", "1", "(mapv qualified-keyword? [::a :a 'b/c])"),
+    ("clojure.core/simple-symbol?", "1", "(mapv simple-symbol? ['x 'a/x :x])"),
+    ("clojure.core/qualified-symbol?", "1", "(qualified-symbol? (with-meta 'a/b {}))"),
 ]
 
 
