@@ -10,7 +10,17 @@
         (<= #x2000 n #x2006) (<= #x2008 n #x200a)
         (= n #x2028) (= n #x2029) (= n #x205f) (= n #x3000))))
 
+(defun require-text (x)
+  (unless (stringp x) (error "expected a string"))
+  x)
+
+(defun object-text (x)
+  ;; The JVM calls .toString here. Unlike clojure.core/str, it rejects nil.
+  (unless x (error "cannot convert nil to text"))
+  (if (stringp x) x (str x)))
+
 (defun trim-text (s left right)
+  (require-text s)
   (let ((start 0) (end (length s)))
     (when left
       (loop while (and (< start end) (string-space-p (char s start))) do (incf start)))
@@ -36,6 +46,7 @@
       (search needle s :from-end t :end2 (min (length s) (+ from (length needle)))))))
 
 (defun split-lines (s)
+  (require-text s)
   ;; Drop trailing empty fields only when the delimiter matched.
   (let ((start 0) (lines nil))
     (loop for end = (position #\Newline s :start start) while end do
@@ -48,6 +59,7 @@
     (apply #'make-vec (nreverse lines))))
 
 (defun escape-text (s mapping)
+  (require-text s)
   (with-output-to-string (out)
     (loop for ch across s for replacement = (funcall (call-target mapping) ch) do
       (if (member replacement '(nil :false))
@@ -89,17 +101,23 @@
   (funcall bind "trimr" (lambda (s) (trim-text s nil t)))
   (funcall bind "trim-newline" (lambda (s) (string-right-trim '(#\Return #\Newline) s)))
   (funcall bind "join" #'join-text)
-  (funcall bind "reverse" #'reverse)
-  (funcall bind "upper-case" (lambda (s) (string-upcase s)))
-  (funcall bind "lower-case" (lambda (s) (string-downcase s)))
+  (funcall bind "reverse" (lambda (s) (reverse (require-text s))))
+  (funcall bind "upper-case" (lambda (s) (string-upcase (object-text s))))
+  (funcall bind "lower-case" (lambda (s) (string-downcase (object-text s))))
   (funcall bind "capitalize"
-           (lambda (s) (if (zerop (length s)) s (string-upcase (string-downcase s) :end 1))))
+           (lambda (value)
+             (let ((s (object-text value)))
+               (if (zerop (length s)) s (string-upcase (string-downcase s) :end 1)))))
   (funcall bind "index-of" #'text-index)
   (funcall bind "last-index-of" #'last-text-index)
-  (funcall bind "includes?" (lambda (s needle) (if (search needle s) :true :false)))
-  (funcall bind "starts-with?" (lambda (s prefix) (if (eql 0 (search prefix s)) :true :false)))
+  (funcall bind "includes?" (lambda (s needle)
+                              (if (search (require-text needle) (object-text s)) :true :false)))
+  (funcall bind "starts-with?" (lambda (s prefix)
+                                 (if (eql 0 (search (require-text prefix) (object-text s)))
+                                     :true :false)))
   (funcall bind "ends-with?"
-           (lambda (s suffix)
-             (let ((start (- (length s) (length suffix))))
+           (lambda (value suffix)
+             (let* ((s (object-text value))
+                    (start (- (length s) (length (require-text suffix)))))
                (if (and (>= start 0) (string= suffix s :start2 start)) :true :false))))
   (funcall bind "split-lines" #'split-lines))

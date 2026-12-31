@@ -31,8 +31,16 @@ REQUIRED = {
     "clojure.core-test.when-not",
     "clojure.core-test.when-some",
     "clojure.string-test.blank-qmark",
+    "clojure.string-test.capitalize",
+    "clojure.string-test.ends-with-qmark",
+    "clojure.string-test.includes-qmark",
     "clojure.string-test.join",
+    "clojure.string-test.lower-case",
+    "clojure.string-test.reverse",
+    "clojure.string-test.split-lines",
+    "clojure.string-test.starts-with-qmark",
     "clojure.string-test.trim",
+    "clojure.string-test.upper-case",
 }
 
 

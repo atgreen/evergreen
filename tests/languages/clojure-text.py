@@ -103,3 +103,20 @@ compare(r"""
 ["aandb!" "123b"]
 \$a\\b
 """, "literal string and character replacement, escaping and empty matches")
+
+compare("""
+(require '[clojure.string :as s])
+(prn [(s/upper-case :a/b) (s/lower-case :FOO) (s/capitalize 1)
+      (s/capitalize 'asDf/aSdf) (s/capitalize :FOO)])
+(prn [(s/starts-with? :abc ":a") (s/ends-with? 'abc "c") (s/includes? 123 "2")])
+(prn (map (fn [f] (try (f nil) :bad (catch Exception e :rejected)))
+          [s/upper-case s/lower-case s/capitalize s/reverse s/split-lines s/trim]))
+(prn [(try (s/starts-with? "ab" :a) (catch Exception e :rejected))
+      (try (s/ends-with? "ab" nil) (catch Exception e :rejected))
+      (try (s/includes? nil "") (catch Exception e :rejected))
+      (try (s/reverse :abc) (catch Exception e :rejected))])
+""", """[":A/B" ":foo" "1" "Asdf/asdf" ":foo"]
+[true true true]
+(:rejected :rejected :rejected :rejected :rejected :rejected)
+[:rejected :rejected :rejected :rejected]
+""", "string coercion for case and search, nil and invalid argument errors")

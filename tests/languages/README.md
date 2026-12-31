@@ -694,7 +694,11 @@ The built-in `clojure.string` namespace provides `blank?`, `trim`, `triml`,
 `capitalize`, `index-of`, `last-index-of`, `includes?`, `starts-with?`,
 `ends-with?`, `split-lines`, `escape` and `re-quote-replacement`.
 `replace` and `replace-first` accept literal strings and characters.
-Regular expression matches are unsupported. Search offsets count Unicode code points.
+Case conversion and prefix, suffix and substring tests convert the
+first argument to text and reject `nil`. For example,
+`(clojure.string/upper-case :a/b)` returns `":A/B"`. The search term
+must be a string. Regular expression matches are unsupported.
+Search offsets count Unicode code points.
 Case conversion uses the native character mappings and can differ for
 locale-sensitive or multi-character conversions. This example prints `2`.
 
