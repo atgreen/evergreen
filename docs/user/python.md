@@ -85,6 +85,17 @@ execution falls back to T1 without repeating side effects. After eight
 misses the function stays in T1. `make test-language-recovery` checks
 this in all four languages.
 
+The runtime helpers themselves are Common Lisp. A saved executable runs
+the code it loaded in T1 and never promotes it, so on x86-64 the build
+compiles every runtime function with T2 before it saves `egpy`. On
+other machines the runtime stays in T1.
+
+A generator is a state machine: one native function that jumps to the
+code after its last `yield`. `next()` and `for` call that function
+directly, with no thread and no extra frame. An exception raised inside
+a `try` leaves the function, and the generator is reentered at the
+handler.
+
 ## What works
 
 Every row is checked by a program that must print exactly what CPython
@@ -128,14 +139,18 @@ The builtin modules are `math`, `sys`, `time` and `evergreen`. A
 
 ## Measurements
 
-On one Linux x86-64 workstation with CPython 3.15.3 (`time.perf_counter`;
-generator rows are the best of five runs):
+On one Linux x86-64 workstation with CPython 3.15.3 (`time.perf_counter`,
+best of three runs for the first two rows and of five for the rest):
 
 | Workload | CPython | egpy |
 | --- | --- | --- |
-| `fib(30)`, recursive calls | 0.120 s | 0.152 s |
-| 10 million iterations with `%` and `+=` | 0.592 s | 0.295 s |
-| `sum` over a 1,000,000 item generator | 0.049 s | 0.223 s |
-| `sum(x * x for x in range(1_000_000))` | 0.083 s | 0.229 s |
-| Create and drain 20,000 one-item generators | 0.003 s | 0.023 s |
-| `sum` over 1,000,000 yields inside `try`/`finally` | 0.048 s | 0.417 s |
+| `fib(30)`, recursive calls | 0.107 s | 0.127 s |
+| 10 million iterations with `%` and `+=` | 0.558 s | 0.235 s |
+| `sum` over a 1,000,000 item generator | 0.046 s | 0.095 s |
+| `sum(x * x for x in range(1_000_000))` | 0.083 s | 0.127 s |
+| Create and drain 20,000 one-item generators | 0.002 s | 0.012 s |
+| `sum` over 1,000,000 yields inside `try`/`finally` | 0.046 s | 0.255 s |
+
+Builtin containers and strings are slower than CPython's by a wider
+margin: sorting 200,000 strings takes 0.51 s against 0.017 s and
+counting them in a `dict` 0.18 s against 0.015 s.
