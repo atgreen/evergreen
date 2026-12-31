@@ -680,6 +680,14 @@ collection keys. Exact hash numbers and iteration order can differ from
 the JVM. The native test verifies that "Aa" and "BB" have identical
 hashes and can still be updated independently.
 
+Use `object-array` to allocate mutable slots or to copy a sequence.
+`alength`, `aget` and `aset` work on arrays. Extra indices follow
+nested arrays. `aclone` makes a shallow copy, while `to-array` can
+reuse an existing object array. `seq` observes later writes to the
+underlying array. Like JVM Clojure 1.12.5, `vec` shares an object array
+of up to 32 elements. Use `(into [] a)` for a snapshot. `(Object.)` creates a
+fresh identity token in the native runtime.
+
 Use `transient` to start editing a vector, hash set, hash map or array
 map. Keep the return value of each `conj!`, `assoc!`, `dissoc!`, `disj!`
 or `pop!`. Call `persistent!` once to get the result. For example,

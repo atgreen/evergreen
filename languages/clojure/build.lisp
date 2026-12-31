@@ -6,6 +6,7 @@
 (load "languages/clojure/numbers.lisp")
 (load "languages/clojure/arithmetic.lisp")
 (load "languages/clojure/vector.lisp")
+(load "languages/clojure/arrays.lisp")
 (load "languages/clojure/list.lisp")
 (load "languages/clojure/map.lisp")
 (load "languages/clojure/ordered.lisp")
