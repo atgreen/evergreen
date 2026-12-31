@@ -307,16 +307,26 @@ def reference(repo, work):
     cp = os.pathsep.join([*(reference_jar(*jar) for jar in jars), "test"])
     p = subprocess.run(["java", "-Xmx1g", "-cp", cp, "clojure.main", ADAPTER / "reference.clj"],
                        cwd=work, capture_output=True, text=True, timeout=180)
+    return verify_reference(p)
+
+
+def verify_reference(p):
+    # clojure.test reports assertion failures on stdout, even when the
+    # JVM process exits successfully. Preserve the failing rows for CI.
+    failures = [line for line in p.stdout.splitlines()
+                if line.startswith(("FAIL in ", "ERROR in "))
+                or (line.startswith("CTS ") and not line.endswith(" 0 0"))]
     rows = re.findall(r"^CTS (\S+) (\d+) (\d+) 0 0$", p.stdout, re.M)
     counts = {ns: (int(tests), int(checks)) for ns, tests, checks in rows if tests != "0"}
     totals = (len(rows), len(counts), sum(t for t, _ in counts.values()),
               sum(c for _, c in counts.values()))
     manifest = "".join(f"{ns}\t{tests}\t{checks}\n" for ns, (tests, checks) in sorted(counts.items()))
     digest = sha256(manifest.encode()).hexdigest()
-    if digest != REFERENCE_COUNTS:
-        raise SystemExit(f"JVM namespace counts changed or incomplete ({digest})\n{p.stderr[-1000:]}")
-    if p.returncode or p.stderr or "SKIP -" in p.stdout or totals != (371, 369, 373, 10466):
-        raise SystemExit(f"Reference failed or changed {totals}\n{p.stderr}\n{p.stdout[-1000:]}")
+    if (digest != REFERENCE_COUNTS or failures or p.returncode or p.stderr
+            or "SKIP -" in p.stdout or totals != (371, 369, 373, 10466)):
+        details = "\n".join(failures) or p.stdout[-1000:]
+        raise SystemExit(f"JVM reference failed or changed {totals} ({digest})\n"
+                         f"{details}\n{p.stderr}")
     print("JVM reference: 369 test namespaces, 373 tests, 10466 assertions", flush=True)
     return counts
 
