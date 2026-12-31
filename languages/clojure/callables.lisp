@@ -24,7 +24,18 @@
 
 (defun emit-call (homes)
   ;; The operator and arguments have already been evaluated once.
-  (apply #'result :invoke (result :invoke (literal #'call-target) (car homes)) (cdr homes)))
+  ;; A native function is called as it is. Only a Var, keyword, symbol or
+  ;; collection in operator position asks CALL-TARGET for a function. The
+  ;; two calls are separate so that neither result crosses a join, which
+  ;; T2 cannot always lower.
+  (let ((fn (car homes)) (dst (home)) (other (gensym)) (done (gensym)))
+    (emit :branch-nil (result :tag-test fn (literal t) :function) other)
+    (apply #'emit :invoke dst fn (cdr homes))
+    (emit :jump done)
+    (emit :label other)
+    (apply #'emit :invoke dst (result :invoke (literal #'call-target) fn) (cdr homes))
+    (emit :label done)
+    dst))
 
 (defun callable-procedures (bind)
   (funcall bind "ifn?" (lambda (x) (if (callable-p x) :true :false)))
