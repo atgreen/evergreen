@@ -240,18 +240,29 @@ It returns the value of an expression statement, otherwise None."
     (finish-output)
     (egcl-ext:exit :code 0)))
 
+(defun compile-t2 (function done)
+  "FUNCTION compiled with T2 from the Core EGCL kept when it was loaded,
+or FUNCTION itself when it kept none. Its closures are compiled first:
+their code is in its link table. DONE maps old code to new."
+  (or (gethash function done)
+      (setf (gethash function done)
+            (multiple-value-bind (core pools) (egcl.xc::loaded-core function)
+              (if (null core) function
+                  (let ((links (map 'vector (lambda (x) (if (functionp x) (compile-t2 x done) x))
+                                    (aref pools 0))))
+                    (egcl-prim:install-code
+                     (coerce (egcl.xc::emit-assigned-x64
+                              (egcl.xc::build-assigned-machine core 1 1 :target :x64))
+                             'simple-vector)
+                     (vector links (aref pools 1) (aref pools 2) (aref pools 3)))))))))
+
 (defun compile-runtime-t2 ()
-  "Replace each function of this package with T2 code compiled from the
-Core EGCL kept when it was loaded. Run before INITIALIZE-PYTHON, which
-captures function objects in the builtins."
+  "Replace each function of this package, and the closures it makes,
+with T2 code. Run before INITIALIZE-PYTHON, which captures function
+objects and makes the builtin methods."
   (when (eq egcl.abi::*machine-target* :x64)
-    (do-symbols (s :evergreen.python)
-      (when (and (eq (symbol-package s) (find-package :evergreen.python))
-                 (fboundp s) (not (macro-function s)) (not (special-operator-p s)))
-        (multiple-value-bind (core pools) (egcl.xc::loaded-core (fdefinition s))
-          (when core
-            (setf (fdefinition s)
-                  (egcl-prim:install-code
-                   (coerce (egcl.xc::emit-assigned-x64 (egcl.xc::build-assigned-machine core 1 1 :target :x64))
-                           'simple-vector)
-                   pools))))))))
+    (let ((done (make-hash-table :test 'eq)))
+      (do-symbols (s :evergreen.python)
+        (when (and (eq (symbol-package s) (find-package :evergreen.python))
+                   (fboundp s) (not (macro-function s)) (not (special-operator-p s)))
+          (setf (fdefinition s) (compile-t2 (fdefinition s) done)))))))

@@ -320,7 +320,48 @@
                          op (type-name x) (type-name y))
              answer))))))
 
-(defun less-p (x y) (truthy (compare "<" x y)))
+(defun string-less-p (a b)
+  "Order by code point, as Python does."
+  (let ((la (length a)) (lb (length b)))
+    (dotimes (i (min la lb) (< la lb))
+      (let ((x (char-code (char a i))) (y (char-code (char b i))))
+        (cond ((< x y) (return t)) ((> x y) (return nil)))))))
+
+(defun less-p (x y)
+  (cond ((and (integerp x) (integerp y)) (< x y))
+        ((and (stringp x) (stringp y)) (string-less-p x y))
+        (t (truthy (compare "<" x y)))))
+
+;;; A stable merge sort of the parallel simple vectors KEYS and ITEMS,
+;;; one function per comparison so that none is called through a
+;;; closure. REVERSE keeps equal items in their original order too.
+
+(defmacro define-merge-sort (name less)
+  `(defun ,name (keys items reverse)
+     (let* ((n (length keys)) (keys2 (make-array n)) (items2 (make-array n)))
+       (do ((width 1 (* 2 width))) ((>= width n))
+         (do ((lo 0 (+ lo (* 2 width)))) ((>= lo n))
+           (let* ((mid (min n (+ lo width))) (hi (min n (+ mid width)))
+                  (a lo) (b mid) (out lo))
+             (loop while (and (< a mid) (< b hi)) do
+               (let ((ka (svref keys a)) (kb (svref keys b)))
+                 (if (if reverse (,less ka kb) (,less kb ka))
+                     (progn (setf (svref keys2 out) kb (svref items2 out) (svref items b)) (incf b))
+                     (progn (setf (svref keys2 out) ka (svref items2 out) (svref items a)) (incf a)))
+                 (incf out)))
+             (loop while (< a mid) do
+               (setf (svref keys2 out) (svref keys a) (svref items2 out) (svref items a))
+               (incf a) (incf out))
+             (loop while (< b hi) do
+               (setf (svref keys2 out) (svref keys b) (svref items2 out) (svref items b))
+               (incf b) (incf out))))
+         (rotatef keys keys2)
+         (rotatef items items2))
+       items)))
+
+(define-merge-sort sort-by-integers <)
+(define-merge-sort sort-by-strings string-less-p)
+(define-merge-sort sort-by-order less-p)
 
 (defun equal-op (x y)
   (if (or (py-object-p x) (py-object-p y))
@@ -404,6 +445,12 @@
         (loop for i downfrom start above stop by (- step) collect i))))
 
 (defun get-item (x key)
+  ;; A string key is most likely for a dict. See PY-TYPE-OF on test order.
+  (when (and (stringp key) (py-dict-p x))
+    (let ((i (dict-position x key)))
+      (return-from get-item
+        (if i (aref (py-dict-values x) i)
+            (raise (let ((e (make-exception "KeyError"))) (setf (py-exception-args e) (vector key)) e))))))
   (typecase x
     (py-list (let ((items (py-list-items x)))
                (if (py-slice-p key)
@@ -439,6 +486,8 @@
       (type-fail "~A indices must be integers or slices, not ~A" kind (type-name key))))
 
 (defun set-item (x key value)
+  (when (and (stringp key) (py-dict-p x))
+    (return-from set-item (dict-set x key value)))
   (typecase x
     (py-list
      (let ((items (py-list-items x)))

@@ -301,7 +301,7 @@
                                 (encode-string x encoding))
                                ((integerp x) (make-array x :element-type '(unsigned-byte 8) :initial-element 0))
                                (t (coerce (iterate-list x) '(vector (unsigned-byte 8)))))))
-  (constructor "list" (lambda (cls &optional (x #())) (declare (ignore cls)) (make-list-from (iterate-list x))))
+  (constructor "list" (lambda (cls &optional (x #())) (declare (ignore cls)) (list-from-iterable x)))
   (constructor "tuple" (lambda (cls &optional (x #()))
                          (declare (ignore cls))
                          (if (simple-vector-p x) x (coerce (iterate-list x) 'simple-vector))))
@@ -437,13 +437,7 @@
 
 (defun string-methods ()
   (define-methods "str"
-    ("join" (self items)
-     (let ((parts (iterate-list items)))
-       (dolist (p parts)
-         (unless (stringp p) (type-fail "sequence item ~D: expected str instance, ~A found"
-                                         (position p parts) (type-name p))))
-       (with-output-to-string (out)
-         (loop for (p . more) on parts do (write-string p out) (when more (write-string self out))))))
+    ("join" (self items) (join-strings self items))
     ("split" :keywords (args keywords)
      (destructuring-bind (self &optional (sep (keyword-value keywords "sep")) (maxsplit (keyword-value keywords "maxsplit" -1))) args
        (make-list-from (if sep (split-on self (text-arg sep "sep") maxsplit) (split-whitespace self maxsplit)))))
@@ -576,14 +570,39 @@
     ("hex" (self) (format nil "~(~{~2,'0X~}~)" (coerce self 'list)))
     ("__len__" (self) (length self))))
 
+(defun join-strings (separator items)
+  ;; Two passes over a vector: check and measure, then copy.
+  (let* ((parts (if (py-list-p items) (py-list-items items) (coerce (iterate-list items) 'simple-vector)))
+         (count (length parts)) (total 0))
+    (dotimes (i count)
+      (let ((p (aref parts i)))
+        (unless (stringp p)
+          (type-fail "sequence item ~D: expected str instance, ~A found" i (type-name p)))
+        (incf total (length p))))
+    (let ((out (make-string (+ total (* (length separator) (max 0 (1- count))))))
+          (position 0))
+      (dotimes (i count)
+        (let ((p (aref parts i)))
+          (when (plusp i)
+            (dotimes (j (length separator)) (setf (schar out position) (char separator j)) (incf position)))
+          (dotimes (j (length p)) (setf (schar out position) (char p j)) (incf position))))
+      out)))
+
 (defun list-sort (list key reverse)
-  (let* ((items (coerce (py-list-items list) 'list))
-         (keyed (mapcar (lambda (x) (cons (if key (call1 key x) x) x)) items))
-         (sorted (stable-sort keyed (if (truthy reverse)
-                                        (lambda (a b) (less-p (car b) (car a)))
-                                        (lambda (a b) (less-p (car a) (car b))))
-                              )))
-    (setf (py-list-items list) (py-list-items (make-list-from (mapcar #'cdr sorted))))
+  (let* ((old (py-list-items list)) (n (length old))
+         (items (make-array n)) (keys (make-array n))
+         (integers t) (strings t))
+    (dotimes (i n)
+      (let* ((x (aref old i)) (k (if key (call1 key x) x)))
+        (setf (svref items i) x (svref keys i) k)
+        (unless (integerp k) (setf integers nil))
+        (unless (stringp k) (setf strings nil))))
+    (setf (py-list-items list)
+          (py-list-items
+           (make-list-from (funcall (cond (integers #'sort-by-integers)
+                                          (strings #'sort-by-strings)
+                                          (t #'sort-by-order))
+                                    keys items (truthy reverse)))))
     nil))
 
 (defun sequence-index (items x start end what)
@@ -824,7 +843,7 @@
 (defun py-sorted (args keywords)
   (check-keywords "sorted" keywords '("key" "reverse"))
   (check-arity "sorted" args 1 1)
-  (let ((l (make-list-from (iterate-list (first args)))))
+  (let ((l (list-from-iterable (first args))))
     (list-sort l (keyword-value keywords "key") (keyword-value keywords "reverse" :false))
     l))
 
@@ -882,7 +901,7 @@
       (py-iterator (lambda () (let ((v (call0 x))) (if (py-eq v sentinel) +stop+ v))) "callable_iterator")))
 
 (defun py-next-builtin (it &optional (default +unbound+))
-  (when (py-generator-p it)
+  (when (generator-of it)
     ;; Keep the generator's own StopIteration, which carries its return value.
     (return-from py-next-builtin
       (if (eq default +unbound+)

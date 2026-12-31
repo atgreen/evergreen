@@ -12,15 +12,15 @@
 (defvar *generator* nil "The generator whose body this thread runs.")
 
 (defun make-generator (code arguments name)
-  (let ((g (%make-py-generator :name name :code code :arguments arguments :kind "generator"
+  (let ((g (%make-py-generator :name name :code code :arguments arguments
                                :resume (egcl-thread:make-semaphore :name "generator resume")
                                :reply (egcl-thread:make-semaphore :name "generator reply"))))
-    (setf (py-iterator-next g)
-          (lambda () (handler-case (resume-generator g :next nil)
+    (setf (py-generator-next g)
+          (lambda () (handler-case (resume g :next nil)
                        (py-raised (c)
                          (if (stop-iteration-p (raised-exception c)) +stop+
                              (resignal c))))))
-    g))
+    (py-iterator (py-generator-next g) "generator" g)))
 
 (defun generator-wrapper (code name)
   "A function that returns a new generator instead of running CODE."
@@ -55,10 +55,9 @@
   ;; CELL holds the state the body dispatches on. CONTROL is present
   ;; when the body has yield from or can suspend in a try or with. It
   ;; holds that cell and, for the latter, the cells of GUARDED-STEP.
-  (let ((g (%make-py-generator :name name :step step :kind "generator" :control control :cell cell
+  (let ((g (%make-py-generator :name name :step step :control control :cell cell
                                :plain (and (not (and control (svref control 1))) step))))
-    (setf (py-iterator-next g) (lambda () (fast-next g)))
-    g))
+    (py-iterator (lambda () (fast-next g)) "generator" g)))
 
 (defun finish-generator (value)
   "The last value a state machine's code returns: +STOP+, with VALUE,
@@ -122,7 +121,7 @@ what the generator returned, left in its mailbox."
 
 (defun generator-next (g)
   "The next value of a generator, or +STOP+ when it finishes."
-  (if (py-generator-step g) (fast-next g) (funcall (py-iterator-next g))))
+  (if (py-generator-step g) (fast-next g) (funcall (py-generator-next g))))
 
 (defun fast-next (g)
   (ecase (live-state g)
@@ -174,21 +173,21 @@ what the generator returned, left in its mailbox."
 the delegate's return value."
   (handler-case
       (cond ((or first (and (null sent) (null thrown)))
-             (if (py-generator-p iterator)
+             (if (generator-of iterator)
                  (resume-generator iterator :next nil)
                  (let ((v (py-next iterator))) (if (eq v +stop+) (return-signal nil) v))))
             ((and thrown (instancep thrown (builtin-type "GeneratorExit")))
              ;; PEP 380: close the delegate, then raise in the delegator.
-             (if (py-generator-p iterator)
+             (if (generator-of iterator)
                  (resume-generator iterator :close nil)
                  (when (special-method iterator "close") (call-attribute iterator "close")))
              (raise-in-generator thrown))
             (thrown
-             (if (or (py-generator-p iterator) (special-method iterator "throw"))
-                 (if (py-generator-p iterator) (resume-generator iterator :throw thrown)
+             (if (or (generator-of iterator) (special-method iterator "throw"))
+                 (if (generator-of iterator) (resume-generator iterator :throw thrown)
                      (call-attribute iterator "throw" thrown))
                  (raise-in-generator thrown)))
-            ((py-generator-p iterator) (resume-generator iterator :send sent))
+            ((generator-of iterator) (resume-generator iterator :send sent))
             (t (call-attribute iterator "send" sent)))
     (py-raised (c)
       (let ((e (raised-exception c)))
@@ -196,21 +195,24 @@ the delegate's return value."
             (return-signal (let ((a (py-exception-args e))) (and (plusp (length a)) (svref a 0))))
             (resignal c))))))
 
-(defun resume-generator (g kind value)
-  "Resume G with KIND :NEXT, :SEND, :THROW or :CLOSE. Return the next
-yielded value, or raise StopIteration or the generator's exception."
-  (when (py-generator-step g) (return-from resume-generator (resume-fast g kind value)))
+(defun resume-generator (generator kind value)
+  "Resume the Python GENERATOR with KIND :NEXT, :SEND, :THROW or :CLOSE.
+Return the next yielded value, or raise StopIteration or its exception."
+  (resume (py-iterator-generator generator) kind value))
+
+(defun resume (g kind value)
+  (when (py-generator-step g) (return-from resume (resume-fast g kind value)))
   (ecase (py-generator-state g)
     (:running (py-error "ValueError" "generator already executing"))
     (:done
      (case kind
        (:throw (signal-exception value))
-       (:close (return-from resume-generator nil))
+       (:close (return-from resume nil))
        (t (raise (make-exception "StopIteration")))))
     (:created
      (case kind
        (:send (when value (type-fail "can't send non-None value to a just-started generator")))
-       (:close (setf (py-generator-state g) :done) (return-from resume-generator nil)))
+       (:close (setf (py-generator-state g) :done) (return-from resume nil)))
      (start-generator-thread g))
     (:suspended))
   (setf (py-generator-state g) :running
@@ -263,7 +265,7 @@ yielded value, or raise StopIteration or the generator's exception."
 (defun yield-from (iterable)
   "Delegate to a subiterator (PEP 380) and return its return value."
   (let ((it (py-iter iterable)))
-    (if (py-generator-p it)
+    (if (generator-of it)
         ;; Forward send, throw and close to the delegate.
         (let ((sent nil) (kind :next))
           (loop
@@ -294,4 +296,4 @@ yielded value, or raise StopIteration or the generator's exception."
      (resume-generator self :throw (as-exception exception)))
     ("close" (self) (resume-generator self :close nil) nil))
   (setf (gethash "__name__" (py-type-dict (builtin-type "generator")))
-        (py-property #'py-generator-name)))
+        (py-property (lambda (self) (py-generator-name (py-iterator-generator self))))))

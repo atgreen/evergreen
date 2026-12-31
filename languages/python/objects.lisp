@@ -46,14 +46,19 @@
 (defstruct (py-classmethod (:constructor py-classmethod (function))) function)
 (defstruct (py-list (:constructor %py-list (items))) items)
 (defstruct (py-dict (:constructor %make-py-dict))
-  (index (make-hash-table :test 'eql)) (keys (make-array 8 :adjustable t :fill-pointer 0))
+  (index (make-array 8 :initial-element nil)) (hashes (make-array 8 :adjustable t :fill-pointer 0))
+  (keys (make-array 8 :adjustable t :fill-pointer 0))
   (values (make-array 8 :adjustable t :fill-pointer 0)) (count 0))
 (defstruct (py-set (:constructor %make-py-set (dict frozen))) dict frozen)
 (defstruct (py-range (:constructor py-range (start stop step))) start stop step)
 (defstruct (py-slice (:constructor py-slice (start stop step))) start stop step)
-(defstruct (py-iterator (:constructor py-iterator (next &optional (kind "iterator")))) next kind)
-(defstruct (py-generator (:include py-iterator) (:constructor %make-py-generator))
+;; A generator is an iterator whose GENERATOR slot holds its state. One
+;; exact structure test then serves every kind of iterator in PY-NEXT.
+(defstruct (py-iterator (:constructor py-iterator (next &optional (kind "iterator") generator)))
+  next kind generator)
+(defstruct (py-generator (:constructor %make-py-generator))
   name code arguments thread
+  next                            ; for a generator on a thread: resume it
   step                            ; native resume function of a state machine
   plain                           ; STEP again, unless it needs GUARDED-STEP
   cell                            ; its state: 0 new, K suspended at K, -1 finished
@@ -214,17 +219,22 @@ left one becomes a RuntimeError (PEP 479)."
   (let ((sym (type-variable name)))
     `(locally (declare (special ,sym)) ,sym)))
 
+;;; In EGCL a structure test that fails, or that matches a subtype, calls
+;;; a helper and costs about 23 ns. One that matches exactly, or a test
+;;; for a builtin Lisp type, costs 1 to 3 ns. Hot dispatch therefore
+;;; tests builtin types first and structure types in order of use.
+
 (defun py-type-of (x)
     (typecase x
       (null (bt "NoneType"))
-      (py-object (py-object-type x))
+      (string (bt "str"))
       (integer (bt "int"))
       (double-float (bt "float"))
-      (string (bt "str"))
       (simple-vector (bt "tuple"))
       ((vector (unsigned-byte 8)) (bt "bytes"))
       (py-list (bt "list"))
       (py-dict (bt "dict"))
+      (py-object (py-object-type x))
       (symbol (case x
                 ((:true :false) (bt "bool"))
                 (:not-implemented (bt "NotImplementedType"))
@@ -238,8 +248,7 @@ left one becomes a RuntimeError (PEP 479)."
       (function (bt "builtin_function_or_method"))
       (py-range (bt "range"))
       (py-slice (bt "slice"))
-      (py-generator (bt "generator"))
-      (py-iterator (bt "iterator"))
+      (py-iterator (if (py-iterator-generator x) (bt "generator") (bt "iterator")))
       (py-module (bt "module"))
       (py-property (bt "property"))
       (py-staticmethod (bt "staticmethod"))
@@ -606,12 +615,18 @@ left one becomes a RuntimeError (PEP 479)."
 
 (defun number-p (x) (or (realp x) (eq x :true) (eq x :false)))
 
+(defun string-equal-p (a b)
+  (let ((n (length a)))
+    (and (= n (length b))
+         (dotimes (i n t)
+           (unless (char= (char a i) (char b i)) (return nil))))))
+
 (defun py-eq (x y)
   "Python ==, as a Lisp generalized boolean."
   (cond
     ((eq x y) (not (and (floatp x) (nan-p x))))
+    ((stringp x) (and (stringp y) (string-equal-p x y)))
     ((and (number-p x) (number-p y)) (= (numeric x) (numeric y)))
-    ((and (stringp x) (stringp y)) (string= x y))
     ((and (simple-vector-p x) (simple-vector-p y))
      (and (= (length x) (length y)) (every #'py-eq x y)))
     ((and (py-list-p x) (py-list-p y))
@@ -653,9 +668,16 @@ left one becomes a RuntimeError (PEP 479)."
 
 (defun hash-integer (n)
   ;; CPython's numeric hash, modulo the Mersenne prime 2**61 - 1.
-  (let* ((p (1- (expt 2 61))) (h (mod (abs n) p)))
-    (when (minusp n) (setf h (- h)))
-    (if (= h -1) -2 h)))
+  (if (and (typep n 'fixnum) (< -1 n #.(expt 2 59)))
+      n
+      (let* ((p #.(1- (expt 2 61))) (h (mod (abs n) p)))
+        (when (minusp n) (setf h (- h)))
+        (if (= h -1) -2 h))))
+
+(defun string-hash (s)
+  (let ((h 5381))
+    (dotimes (i (length s) h)
+      (setf h (logand (+ (* h 33) (char-code (char s i))) #.(1- (expt 2 50)))))))
 
 (defun py-hash (x)
   (typecase x
@@ -671,7 +693,7 @@ left one becomes a RuntimeError (PEP 479)."
                            (h (mod (* (numerator (abs r)) (mod-inverse (denominator r) p)) p)))
                       (when (minusp r) (setf h (- h)))
                       (if (= h -1) -2 h)))))))
-    (string (sxhash x))
+    (string (string-hash x))
     (simple-vector
      (let ((h #x345678))
        (loop for item across x do (setf h (logand (+ (* h 1000003) (py-hash item)) #xFFFFFFFFFFFF)))
@@ -700,15 +722,34 @@ left one becomes a RuntimeError (PEP 479)."
         (psetf g aa aa r x y y (- x (* q y)))))
     (mod x m)))
 
-;;; Dictionaries keep insertion order. INDEX maps a hash to positions in
-;;; the parallel KEYS and VALUES vectors. A deleted slot holds +STOP+.
+;;; Dictionaries keep insertion order in the parallel KEYS, VALUES and
+;;; HASHES vectors. INDEX is an open addressing table of positions in
+;;; them, a power of two long and at most half full. A deleted entry
+;;; keeps its index slot and holds +STOP+ as its key.
 
 (defun make-dict () (%make-py-dict))
 
 (defun dict-position (d key &optional (hash (py-hash key)))
-  (dolist (i (gethash hash (py-dict-index d)) nil)
-    (let ((k (aref (py-dict-keys d) i)))
-      (when (or (eq k key) (py-eq k key)) (return i)))))
+  (let* ((index (py-dict-index d)) (mask (1- (length index)))
+         (keys (py-dict-keys d)) (hashes (py-dict-hashes d)))
+    (loop for slot = (logand hash mask) then (logand (1+ slot) mask)
+          for i = (svref index slot)
+          while i
+          do (when (eql (aref hashes i) hash)
+               (let ((k (aref keys i)))
+                 (when (or (eq k key) (py-eq k key)) (return i)))))))
+
+(defun dict-index-entry (index hash position)
+  (let ((mask (1- (length index))))
+    (loop for slot = (logand hash mask) then (logand (1+ slot) mask)
+          while (svref index slot)
+          finally (setf (svref index slot) position))))
+
+(defun dict-grow (d)
+  (let ((index (make-array (* 4 (length (py-dict-index d))) :initial-element nil))
+        (hashes (py-dict-hashes d)))
+    (dotimes (i (fill-pointer hashes)) (dict-index-entry index (aref hashes i) i))
+    (setf (py-dict-index d) index)))
 
 (defun dict-get (d key &optional default)
   (let ((i (dict-position d key)))
@@ -718,9 +759,11 @@ left one becomes a RuntimeError (PEP 479)."
   (let* ((hash (py-hash key)) (i (dict-position d key hash)))
     (if i (setf (aref (py-dict-values d) i) value)
         (let ((position (fill-pointer (py-dict-keys d))))
+          (when (>= (* 2 (1+ position)) (length (py-dict-index d))) (dict-grow d))
           (vector-push-extend key (py-dict-keys d))
           (vector-push-extend value (py-dict-values d))
-          (push position (gethash hash (py-dict-index d)))
+          (vector-push-extend hash (py-dict-hashes d))
+          (dict-index-entry (py-dict-index d) hash position)
           (incf (py-dict-count d))))
     value))
 
@@ -728,8 +771,7 @@ left one becomes a RuntimeError (PEP 479)."
   (let* ((hash (py-hash key)) (i (dict-position d key hash)))
     (when i
       (let ((value (aref (py-dict-values d) i)))
-        (setf (gethash hash (py-dict-index d)) (remove i (gethash hash (py-dict-index d)))
-              (aref (py-dict-keys d) i) +stop+
+        (setf (aref (py-dict-keys d) i) +stop+
               (aref (py-dict-values d) i) nil)
         (decf (py-dict-count d))
         (when (and (> (fill-pointer (py-dict-keys d)) 16)
@@ -741,11 +783,12 @@ left one becomes a RuntimeError (PEP 479)."
   (let ((keys (py-dict-keys d)) (values (py-dict-values d)) (copy (make-dict)))
     (loop for k across keys for v across values unless (eq k +stop+) do (dict-set copy k v))
     (setf (py-dict-index d) (py-dict-index copy) (py-dict-keys d) (py-dict-keys copy)
-          (py-dict-values d) (py-dict-values copy))))
+          (py-dict-hashes d) (py-dict-hashes copy) (py-dict-values d) (py-dict-values copy))))
 
 (defun dict-clear (d)
   (let ((fresh (make-dict)))
     (setf (py-dict-index d) (py-dict-index fresh) (py-dict-keys d) (py-dict-keys fresh)
+          (py-dict-hashes d) (py-dict-hashes fresh)
           (py-dict-values d) (py-dict-values fresh) (py-dict-count d) 0)))
 
 (defun dict-each (d fn)
@@ -800,9 +843,22 @@ left one becomes a RuntimeError (PEP 479)."
 ;;; Lists
 
 (defun make-list-from (items)
-  (let ((v (make-array (max 4 (length items)) :adjustable t :fill-pointer 0)))
-    (map nil (lambda (x) (vector-push-extend x v)) items)
+  ;; Filling a vector of the final size costs a fifth of pushing each item.
+  (let* ((n (length items)) (v (make-array (max 4 n) :adjustable t :fill-pointer n)))
+    (if (listp items)
+        (loop for x in items for i from 0 do (setf (aref v i) x))
+        (dotimes (i n) (setf (aref v i) (aref items i))))
     (%py-list v)))
+
+(defun list-from-iterable (x)
+  "A new list of the items of X."
+  (if (and (py-range-p x) (eql (py-range-step x) 1)
+           (typep (py-range-start x) 'fixnum) (typep (py-range-stop x) 'fixnum))
+      (let* ((start (py-range-start x)) (n (max 0 (- (py-range-stop x) start)))
+             (v (make-array (max 4 n) :adjustable t :fill-pointer n)))
+        (dotimes (i n) (setf (aref v i) (+ start i)))
+        (%py-list v))
+      (make-list-from (iterate-list x))))
 
 (defun py-list (&rest items) (make-list-from items))
 
@@ -854,21 +910,27 @@ left one becomes a RuntimeError (PEP 479)."
                                          +stop+ (resignal c))))))))
                (t (type-fail "'~A' object is not iterable" (type-name x))))))))
 
+(defun generator-of (x)
+  "The state of the generator X, or NIL when X is not a generator."
+  (and (py-iterator-p x) (py-iterator-generator x)))
+
 (defun py-next (it)
   "Return the next item or +STOP+."
-  (cond ((py-generator-p it)
-         ;; The common resumption of a state machine, as in RUN-STEP. Every
-         ;; function between a loop and the generator's code costs about
-         ;; as much as that code, so there are none.
-         ;; Its state is written once, by its own code at the next yield.
-         (let ((plain (py-generator-plain it)) (resumer *running*))
-           (if (and plain (<= 0 (car (py-generator-cell it)))
-                    (or (null resumer) (not (running-p it))))
-               (progn
-                 (unless (eq (py-generator-outer it) resumer) (setf (py-generator-outer it) resumer))
-                 (let ((*running* it)) (funcall plain nil nil)))
-               (generator-next it))))
-        ((py-iterator-p it) (funcall (py-iterator-next it)))
+  (cond ((py-iterator-p it)
+         (let ((g (py-iterator-generator it)))
+           (if (null g)
+               (funcall (py-iterator-next it))
+               ;; The common resumption of a state machine, as in RUN-STEP.
+               ;; Every function between a loop and the generator's code
+               ;; costs about as much as that code, so there are none. Its
+               ;; state is written once, by its own code at the next yield.
+               (let ((plain (py-generator-plain g)) (resumer *running*))
+                 (if (and plain (<= 0 (car (py-generator-cell g)))
+                          (or (null resumer) (not (running-p g))))
+                     (progn
+                       (unless (eq (py-generator-outer g) resumer) (setf (py-generator-outer g) resumer))
+                       (let ((*running* g)) (funcall plain nil nil)))
+                     (generator-next g))))))
         (t (let ((method (special-method it "__next__")))
              (unless method (type-fail "'~A' object is not an iterator" (type-name it)))
              (handler-case (call-method method it)
@@ -993,8 +1055,10 @@ left one becomes a RuntimeError (PEP 479)."
     (py-slice (format nil "slice(~A, ~A, ~A)" (py-repr (py-slice-start x)) (py-repr (py-slice-stop x))
                       (py-repr (py-slice-step x))))
     (py-module (format nil "<module '~A'>" (py-module-name x)))
-    (py-generator (format nil "<generator object ~A at ~A>" (py-generator-name x) (address x)))
-    (py-iterator (format nil "<~A object at ~A>" (py-iterator-kind x) (address x)))
+    (py-iterator (if (py-iterator-generator x)
+                     (format nil "<generator object ~A at ~A>"
+                             (py-generator-name (py-iterator-generator x)) (address x))
+                     (format nil "<~A object at ~A>" (py-iterator-kind x) (address x))))
     (dict-view (format nil "~A(~A)" (type-name x)
                        (py-repr (make-list-from (iterate-list x)))))
     (py-file (format nil "<_io.TextIOWrapper name=~A mode=~A>" (py-repr (py-file-name x)) (py-repr (py-file-mode x))))
