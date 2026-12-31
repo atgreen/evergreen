@@ -29,32 +29,54 @@
         when (eq old (egcl-ext:cas (car cell) old new)) return new))
 
 (defstruct (completion (:constructor completion (future-p)))
-  future-p (gate (egcl-concurrency:make-gate)) (answer (list nil)))
+  future-p worker (gate (egcl-concurrency:make-gate)) (answer (list nil)))
 
-(defun deliver-answer (target success value)
+(defvar *running-future* nil)
+
+(defun deliver-answer (target status value)
   ;; The enclosing pair distinguishes an unresolved result from nil.
   (let ((cell (completion-answer target)))
-    (when (null (egcl-ext:cas (car cell) nil (cons success value)))
+    (when (null (egcl-ext:cas (car cell) nil (cons status value)))
       (egcl-concurrency:open-gate (completion-gate target))
       target)))
 
 (defun submit-future (thunk)
   (let ((bindings *dynamic-bindings*) (target (completion t)))
-    (egcl-thread:make-thread
-     (lambda ()
-       (let ((*dynamic-bindings* bindings))
-         (handler-case (deliver-answer target t (funcall (call-target thunk)))
-           (error (cause) (deliver-answer target nil cause))))
-       nil)
-     :name "egclj future")
+    (setf (completion-worker target)
+          (egcl-thread:make-thread
+           (lambda ()
+             (catch target
+               (let ((*dynamic-bindings* bindings) (*running-future* target))
+                 (unless (car (completion-answer target))
+                   (handler-case (deliver-answer target t (funcall (call-target thunk)))
+                     (error (cause) (deliver-answer target nil cause))))))
+             nil)
+           :name "egclj future"))
     target))
+
+(defun require-future (x)
+  (unless (and (completion-p x) (completion-future-p x)) (error "expected a future"))
+  x)
+
+(defun cancel-future (target)
+  ;; Cancellation competes with success and failure for the same slot.
+  ;; Only the winner interrupts the worker. It may already have exited,
+  ;; or it may still be starting up outside the dynamic catch.
+  (unless (deliver-answer (require-future target) :cancelled nil)
+    (return-from cancel-future :false))
+  (ignore-errors
+    (egcl-thread:interrupt-thread (completion-worker target)
+      (lambda () (when (eq *running-future* target) (throw target nil)))))
+  :true)
 
 (defun wait-result (target &optional timeout default)
   (if (egcl-concurrency:wait-on-gate (completion-gate target)
                                      :timeout (and timeout (/ timeout 1000d0)))
       (let ((answer (car (completion-answer target))))
-        (if (car answer) (cdr answer)
-            (error (exception-info "future failed" (map-literal) (cdr answer)))))
+        (case (car answer)
+          (:cancelled (error "future cancelled"))
+          ((nil) (error (exception-info "future failed" (map-literal) (cdr answer))))
+          (otherwise (cdr answer))))
       default))
 
 (defstruct (delayed (:constructor make-delay (thunk)))
@@ -95,6 +117,11 @@
   (funcall bind "swap!" #'swap-atom)
   (funcall bind "reset!" (lambda (ref x) (setf (car (atomic-ref-cell ref)) x)))
   (funcall bind "future-call" #'submit-future)
+  (funcall bind "future-cancel" #'cancel-future)
+  (funcall bind "future-cancelled?"
+           (lambda (x)
+             (if (eq :cancelled (caar (completion-answer (require-future x)))) :true :false)))
+  (funcall bind "future-done?" (lambda (x) (if (realized-p (require-future x)) :true :false)))
   (funcall bind "future?" (lambda (x)
                             (if (and (completion-p x) (completion-future-p x)) :true :false)))
   (funcall bind "promise" (lambda () (completion nil)))

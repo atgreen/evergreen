@@ -137,3 +137,38 @@ compare("""
 [true {:reason :test} true 2]
 [3 nil nil]
 """, "delay expansion, concurrent forcing, cached exceptions and falsey results")
+
+compare("""
+(def started (promise))
+(def gate (promise))
+(def stopped (promise))
+(def worker (future (try (deliver started true) @gate
+                         (finally (deliver stopped :done)))))
+@started
+(prn [(future-done? worker) (future-cancelled? worker) (future-cancel worker)
+      (future-cancel worker) (future-done? worker) (future-cancelled? worker)
+      (realized? worker)])
+(prn [(try @worker (catch Throwable e :cancelled))
+      (try (deref worker 1 :timeout) (catch Throwable e :cancelled))
+      (deref stopped 3000 :timeout)])
+(deliver gate true)
+(def completed (future false))
+(prn [@completed (future-cancel completed) (future-done? completed)
+      (future-cancelled? completed) @completed])
+(prn [(try (future-cancel (promise)) (catch Throwable e :wrong))
+      (try (future-cancelled? nil) (catch Throwable e :wrong))
+      (try (future-done? true) (catch Throwable e :wrong))])
+(defn race [_]
+  (let [f (future 42)
+        cancelled (future-cancel f)
+        outcome (try @f (catch Throwable e :cancelled))]
+    (and (future-done? f)
+         (= (future-cancelled? f) cancelled)
+         (= outcome (if cancelled :cancelled 42)))))
+(prn (every? race (range 50)))
+""", """[false false true false true true true]
+[:cancelled :cancelled :done]
+[false false true false false]
+[:wrong :wrong :wrong]
+true
+""", "future cancellation, cleanup and racing completion")

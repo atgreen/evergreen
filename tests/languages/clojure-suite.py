@@ -134,6 +134,7 @@ REQUIRED = {
     "clojure.core-test.range",
     "clojure.core-test.ratio-qmark",
     "clojure.core-test.rational-qmark",
+    "clojure.core-test.realized-qmark",
     "clojure.core-test.reverse",
     "clojure.core-test.rseq",
     "clojure.core-test.run-bang",

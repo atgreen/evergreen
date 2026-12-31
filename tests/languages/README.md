@@ -964,6 +964,12 @@ two writers to verify the retry path. A separate check reads one lazy
 sequence from eight workers. The reference process shuts down its agent
 pools after each test.
 
+`future-cancel` returns `true` if it wins the race with completion.
+It interrupts the worker and wakes readers. A cancelled future is
+both `future-done?` and `future-cancelled?`. Reading its result throws,
+including when using timed `deref`. Cancellation cannot undo earlier
+side effects. Use `finally` to release resources.
+
 `#'name` and `(var name)` return a Var. Use `^:dynamic` on a definition
 and `binding` to supply temporary values to called functions. A future
 receives the caller's active bindings. Leaving a binding restores its
