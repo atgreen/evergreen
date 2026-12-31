@@ -5,6 +5,7 @@
 (load "languages/clojure/exact.lisp")
 (load "languages/clojure/numbers.lisp")
 (load "languages/clojure/uuid.lisp")
+(load "languages/clojure/instant.lisp")
 (load "languages/clojure/arithmetic.lisp")
 (load "languages/clojure/vector.lisp")
 (load "languages/clojure/arrays.lisp")

@@ -1,10 +1,47 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Portable EDN input, explicit tag handlers and rejection of executable forms."""
+from hashlib import sha256
 import os
+import random
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 from clojure_reference import binary, compare
+
+compare(r"""
+(require '[clojure.edn :as e])
+(let [x #inst "2010-11-12T13:14:15.666-05:00" y #inst "2010-11-12T18:14:15.666Z"]
+  (prn x (= x y) (inst? x) (inst? "today") (inst-ms x) (inst-ms* x))
+  (prn (get {x :same} y) (compare x #inst "2011") (instance? java.util.Date x))
+  (prn (e/read-string (pr-str x)) (e/read-string {:readers {'inst identity}} "#inst \"custom\"")))
+(prn (inst-ms #inst "0000") (inst-ms (e/read-string "#inst \"0000\"")))
+(prn (mapv inst-ms [#inst "1970" #inst "1969-12-31T23:59:59.999Z" #inst "2000-02-29T01:00:00+01:00"]))
+(prn (mapv #(try (e/read-string (str "#inst " (pr-str %))) (catch Throwable e :bad))
+           ["2023-02-29" "2020-13" "2020-01-01T24:00:00" "2020-01-01T00:00:00+2500"]))
+""", """#inst "2010-11-12T18:14:15.666-00:00" true true false 1289585655666 1289585655666
+:same -1 true
+#inst "2010-11-12T18:14:15.666-00:00" "custom"
+-62135769600000 -62167392000000
+[0 -1 951782400000]
+[:bad :bad :bad :bad]
+""", "instant offsets, EDN overrides, epoch boundaries and invalid dates")
+
+# Pin the JVM's UTC text, epoch milliseconds and hash together.
+rng = random.Random(4567)
+dates = ["0001", "0000", "1582-10-04", "1582-10-05", "1582-10-15", "2000-01-01T00:00:00.999+23:59"]
+for _ in range(120):
+    dates.append(f"{rng.randint(1,9999):04d}-{rng.randint(1,12):02d}-{rng.randint(1,28):02d}"
+                 f"T{rng.randint(0,23):02d}:{rng.randint(0,59):02d}:{rng.randint(0,59):02d}."
+                 f"{rng.randint(0,999999):06d}{rng.choice('+-')}{rng.randint(0,14):02d}:30")
+program = '(doseq [t [' + ' '.join(f'#inst "{s}"' for s in dates) + ']] (prn t (inst-ms t) (hash t)))'
+commands = [[binary, "--tier", tier] for tier in ("auto", "t1", "t2")]
+if os.environ.get("CLOJURE_REFERENCE"):
+    commands.append(["java", "-cp", os.environ["CLOJURE_REFERENCE"], "clojure.main"])
+for command in commands:
+    result = subprocess.run([*command, "-"], input=program, text=True, capture_output=True, timeout=30)
+    assert result.returncode == 0 and not result.stderr, result
+    assert sha256(result.stdout.encode()).hexdigest() == "f8b8ddbf66cf8ca8b9a7bb9c64dc78380a0f895aad4f4f842b8d8988cb51804d", result
+    print(f"{command[-1]}: {len(dates)} instant samples passed")
 
 compare(r"""
 (require '[clojure.edn :as edn])

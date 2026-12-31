@@ -125,6 +125,8 @@
          (cond ((numeric-compare #'< a b) -1) ((numeric-compare #'> a b) 1) (t 0)))
         ((and (stringp a) (stringp b)) (compare-strings a b))
         ((and (uuid-p a) (uuid-p b)) (compare-uuids a b))
+        ((and (instant-p a) (instant-p b))
+         (signum (- (instant-milliseconds a) (instant-milliseconds b))))
         ((and (characterp a) (characterp b)) (- (char-code a) (char-code b)))
         ((and (member a '(:true :false)) (member b '(:true :false))) (if (eq a :false) -1 1))
         ((or (and (keyword-value-p a) (keyword-value-p b)) (and (name-p a) (name-p b)))

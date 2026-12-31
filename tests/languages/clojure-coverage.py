@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "5327397f53d5f308469dacbeb22cdbd29bbf45ebb9964296b78ba2dd0983695b"
+PROBE_DIGEST = "2048369c6549d558dc51dada68fca0b7c8eea92e622f1057a66648d3cdaa066a"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -290,6 +290,9 @@ PROBES = [
     ("clojure.core/pcalls", "0+", "(vec (pcalls (fn [] nil) (fn [] false)))"),
     ("clojure.core/pvalues", "0+", "(pvalues)"),
     ("clojure.core/pvalues", "0+", "(vec (pvalues (+ 1 2) (* 2 3)))"),
+    ("clojure.core/inst?", "1", "(inst? #inst \"1970-01-01T00:00:00Z\")"),
+    ("clojure.core/inst-ms", "1", "(inst-ms #inst \"1969-12-31T23:59:59.999Z\")"),
+    ("clojure.core/inst-ms*", "1", "(inst-ms* #inst \"1970-01-01T01:00:00+01:00\")"),
 ]
 
 

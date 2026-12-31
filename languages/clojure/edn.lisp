@@ -11,6 +11,7 @@
            (item (or (read-form in) (error "~A: missing tagged value" where))))
       (form (cond (reader (funcall (call-target reader) (quoted-data item)))
                   ((equal (symbol-name tag) "uuid") (uuid-literal (quoted-data item)))
+                  ((equal (symbol-name tag) "inst") (instant-literal (quoted-data item)))
                   (default (funcall (call-target default) tag (quoted-data item)))
                   (t (error "~A: no EDN reader for ~A" where (symbol-name tag))))
             where))))

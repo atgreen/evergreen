@@ -160,6 +160,7 @@ REQUIRED = {
     "clojure.core-test.hash-set",
     "clojure.core-test.ident-qmark",
     "clojure.core-test.identical-qmark",
+    "clojure.core-test.identity",
     "clojure.core-test.if-let",
     "clojure.core-test.if-not",
     "clojure.core-test.if-some",
