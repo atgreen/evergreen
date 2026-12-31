@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "5c0a687d0769c75d93e5da1bc87ab2bdc22153b73b5b314bcc3d90f33854cdc0"
+PROBE_DIGEST = "2b6c9e53aa962a64ff2f2633a4f90681a04caf69b471b6216dbdb45ff097f1cc"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -177,6 +177,14 @@ PROBES = [
     ("clojure.core/partitionv-all", "1", "(into [] (partitionv-all 2) [1 2 3])"),
     ("clojure.core/partitionv-all", "2", "(partitionv-all 2 (range 3))"),
     ("clojure.core/partitionv-all", "3", "(partitionv-all 2 3 (range 4))"),
+    ("reader/regex", "-", r'(str #"\d+")'),
+    ("clojure.core/re-pattern", "1", r'(re-find (re-pattern "a\\.b") "a.b")'),
+    ("clojure.core/re-matcher", "2", r'(re-find (re-matcher #"\d+" "ab42"))'),
+    ("clojure.core/re-groups", "1", r'(let [m (re-matcher #"(a)?b" "b")] (re-find m) (re-groups m))'),
+    ("clojure.core/re-find", "1", r'(let [m (re-matcher #"a" "aba")] [(re-find m) (re-find m) (re-find m)])'),
+    ("clojure.core/re-find", "2", r'(re-find #"<(.+?)>" "<a><b>")'),
+    ("clojure.core/re-matches", "2", r'(re-matches #"a|ab" "ab")'),
+    ("clojure.core/re-seq", "2", r'(vec (re-seq #"(\d+)" "a21b42"))'),
 ]
 
 

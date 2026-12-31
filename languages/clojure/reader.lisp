@@ -81,6 +81,20 @@
             ((char= ch #\\) (write-char (read-escape in where) out))
             (t (write-char ch out))))))
 
+(defun read-regex (in where)
+  ;; The pattern parser consumes escapes. A backslash here quotes the
+  ;; next character for delimiter recognition only.
+  (let ((text (with-output-to-string (out)
+                (loop for ch = (take in) do
+                  (unless ch (error "~A: unterminated regex" where))
+                  (when (char= ch #\") (return))
+                  (write-char ch out)
+                  (when (char= ch #\\)
+                    (write-char (or (take in) (error "~A: unfinished regex escape" where))
+                                out))))))
+    (handler-case (re-pattern text)
+      (error (e) (error "~A: ~A" where e)))))
+
 (defvar *fn-arguments* nil)
 
 (defun argument-symbol (index)
@@ -280,6 +294,7 @@
                        (return-from read-one (required where)))
                      (case (take in)
                        (#\# (symbolic-number in where))
+                       (#\" (read-regex in where))
                        (#\_ (required where) (return-from read-one :discard))
                        (#\? (let ((splicing (eql (ahead in) #\@)))
                               (when splicing

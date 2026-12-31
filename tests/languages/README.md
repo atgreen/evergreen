@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 157 example programs, and compares each example's output
+inventory and 165 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1069,6 +1069,22 @@ ordering. One-argument `slurp` reads a UTF-8 file by name or reads
 the dynamic input stream `*in*` to the end. URL and encoding options
 are unsupported.
 
+Use `#"\d+"` for a regular expression literal or `(re-pattern "\\d+")`
+for a pattern built from text. `re-find` searches for a substring and
+`re-matches` checks the entire input. For example,
+`(re-matches #"([a-z]+)-(\d+)" "abc-42")` yields
+`["abc-42" "abc" "42"]`. A missing group gives `nil`. Without groups a
+successful match is a string. `re-seq` returns successive non-overlapping
+matches and advances after an empty match. Use `re-matcher` for a mutable
+cursor, `(re-find m)` to advance it and `(re-groups m)` to read its match.
+
+The native matcher supports alternatives, character classes, numeric
+repeat bounds, greedy and reluctant quantifiers, capturing and
+noncapturing groups, lookahead and the `i`, `m` and `s` flags.
+Case folding and the word and digit classes use ASCII. Lookbehind,
+backreferences, named captures, Unicode property escapes and class
+intersections remain unsupported. Regex literals are not EDN.
+
 The built-in `clojure.string` namespace provides `blank?`, `trim`, `triml`,
 `trimr`, `trim-newline`, `join`, `reverse`, `upper-case`, `lower-case`,
 `capitalize`, `index-of`, `last-index-of`, `includes?`, `starts-with?`,
@@ -1077,7 +1093,7 @@ The built-in `clojure.string` namespace provides `blank?`, `trim`, `triml`,
 Case conversion and prefix, suffix and substring tests convert the
 first argument to text and reject `nil`. For example,
 `(clojure.string/upper-case :a/b)` returns `":A/B"`. The search term
-must be a string. Regular expression matches are unsupported.
+must be a string. Replacement still requires a literal match.
 Search offsets count Unicode code points.
 Case conversion uses the native character mappings and can differ for
 locale-sensitive or multi-character conversions. This example prints `2`.

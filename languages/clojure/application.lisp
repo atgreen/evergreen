@@ -18,10 +18,20 @@
       (otherwise (write-char ch))))
   (write-char #\"))
 
+(defun write-regex (pattern)
+  (write-string "#\"")
+  (let ((escaped nil))
+    (loop for ch across (regex-source pattern) do
+      (when (and (char= ch #\") (not escaped)) (write-char #\\))
+      (write-char ch)
+      (setf escaped (and (not escaped) (char= ch #\\)))))
+  (write-char #\"))
+
 (defun write-value (x)
   (cond ((null x) (write-string "nil"))
         ((and (not *readable-output*) (or (stringp x) (characterp x))) (princ x))
         ((stringp x) (write-readable-string x))
+        ((regex-p x) (write-regex x))
         ((characterp x)
          (write-char #\\)
          (write-string (or (car (rassoc x *named-characters*)) (string x))))
@@ -111,6 +121,7 @@
     (dolist (x xs)
       (when x
         (cond ((big-int-p x) (princ (big-int-value x)))
+              ((regex-p x) (write-string (regex-source x)))
               ((integerp x) (princ x))
               ((decimal-p x) (write-string (decimal-string x)))
               ((eq (float-special x) :nan) (write-string "NaN"))
@@ -215,6 +226,7 @@
       (var-procedures #'bind)
       (exception-procedures #'bind)
       (sequence-procedures #'bind)
+      (regex-procedures #'bind)
       (collection-procedures #'bind)
       (text-procedures #'bind)
       (let ((name "clojure.core/*in*"))

@@ -7,6 +7,54 @@ from tempfile import TemporaryDirectory
 from clojure_reference import binary, compare
 
 compare(r"""
+(prn (re-matches #"([a-z]+)-(\d+)" "abc-42") (re-matches #"ab" "abcd"))
+(prn (re-find #"(a)?b" "xb") (re-find #"^x" "ab") (re-find #"(?i)abc" "-ABC"))
+(prn (vec (re-seq #"(cat)|(dog)" "catdog")) (vec (re-seq #"" "abc")))
+(def m (re-matcher #"\b([A-Z])(\w+)" "Ada Grace"))
+(prn (re-find m) (re-groups m) (re-find m) (re-find m))
+(prn (try (re-groups m) :ok (catch Throwable e :err)))
+(prn (re-find #"(?m)^abc$" "foo\nabc\nx") (re-find #"(?s)a.c" "a\nc"))
+(prn (re-find #"<(.+?)>" "<a><b>") (re-find #"[^a-z]+" "ab 34"))
+(prn (re-find #"a(?=b)" "ab") (re-find #"a(?!b)" "abac"))
+(prn (re-find #"(?:ab){2,3}" "-ababab") (re-matches #"a|ab" "ab"))
+(let [p #"\d+"] (prn (str p) (pr-str p) (identical? p (re-pattern p)) (string? p)))
+(prn (try (re-pattern "a(") :ok (catch Throwable e :bad)))
+(prn (re-seq #"abc" "a") (take 2 (re-seq #"\w+" "mat sat back")))
+(println #"\s+")
+(prn (re-pattern "a\"b"))
+""", r"""["abc-42" "abc" "42"] nil
+["b" nil] nil "ABC"
+[["cat" "cat" nil] ["dog" nil "dog"]] ["" "" "" ""]
+["Ada" "A" "da"] ["Ada" "A" "da"] ["Grace" "G" "race"] nil
+:err
+"abc" "a\nc"
+["<a>" "a"] " 34"
+"a" "a"
+"ababab" "ab"
+"\\d+" "#\"\\d+\"" true false
+:bad
+nil ("mat" "sat")
+#"\s+"
+#"a\"b"
+""", "regex literals, captures, matcher progress, lookahead, flags and full matches")
+
+compare(r"""
+(prn (re-find #"(a|aa)*b" (apply str (repeat 48 "a"))))
+(prn (re-matches #"(a|aa)*b" "aaab") (re-matches #"(a+?)(a+)" "aaaa"))
+(prn (re-find #"(?i:[a-z]+):[0-9]{2,4}" "ABC:01234"))
+(prn (re-find #"a(?=b(c))" "abc") (re-find #"(a)?(b|c)" "c"))
+(prn (vec (re-seq #"\b" "abc def")) (vec (re-seq #"a*" "ab")))
+(prn (mapv (fn [s] (try (re-pattern s) :ok (catch Throwable e :bad)))
+           ["[" "(" "a{3,2}" "[z-a]" "\\" "*"]))
+""", r"""nil
+["aaab" "a"] ["aaaa" "a" "aaa"]
+"ABC:0123"
+["a" "c"] ["c" nil "c"]
+["" "" "" ""] ["a" "" ""]
+[:bad :bad :bad :bad :bad :bad]
+""", "regex branch order, repeated input, boundaries and invalid patterns")
+
+compare(r"""
 (prn [(print-str "a" ["b" \c]) (pr-str "a" ["b" \c])
       (println-str) (prn-str) (binding [*print-readably* false] (pr-str "x"))])
 (prn [(with-out-str (print "A") (print (with-out-str (pr "B"))) (newline) (flush))
