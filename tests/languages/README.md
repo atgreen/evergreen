@@ -537,6 +537,13 @@ next form without evaluating it. Character literals include `\a`, `\space`,
 and octal `\o141`. Use `prn` for readable characters and `println` for
 their text. Strings accept four-digit Unicode and octal escapes.
 
+[EDN tests](clojure-edn.py) exercise `clojure.edn/read-string` and
+`clojure.edn/read`. Lists remain data. Use `:eof` to distinguish the
+end of a stream from a literal `nil`. Supply tag handlers under
+`:readers` or a fallback under `:default`. Built-in `#inst` and `#uuid`
+conversions are unavailable. The reader rejects executable dispatch
+forms and auto-resolved keywords.
+
 [Function tests](clojure-functions.py) cover multiple arities,
 variadic `&` bindings, captured arguments and local recursion. Each
 branch compiles to a native closure. A fixed match takes precedence

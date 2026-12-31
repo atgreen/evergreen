@@ -218,6 +218,7 @@
     (install-library "clojure.string" #'string-procedures)
     (install-library "clojure.set" #'set-procedures)
     (install-library "clojure.walk" #'walk-procedures)
+    (install-library "clojure.edn" #'edn-procedures)
     (loop while args for arg = (pop args) do
       (cond ((equal arg "--noinform") (setf noinform t))
             ((equal arg "--tier")

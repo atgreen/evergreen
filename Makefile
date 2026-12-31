@@ -57,6 +57,7 @@ test-egclj: egclj ## Run standalone Clojure checks
 	python3 tests/languages/clojure.py
 	python3 tests/languages/clojure-cli.py
 	python3 tests/languages/clojure-reader.py
+	python3 tests/languages/clojure-edn.py
 	python3 tests/languages/clojure-loops.py
 	python3 tests/languages/clojure-vectors.py
 	python3 tests/languages/clojure-maps.py
