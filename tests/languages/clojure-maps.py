@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Compare retained maps, collision buckets, vector keys and sets."""
 import os
-from pathlib import Path
 import subprocess
 
-binary = Path(__file__).resolve().parents[2] / "target/release/egclj"
+from clojure_reference import binary, compare
+
 program = """
 (def a {"Aa" 1 "BB" 2 [1 2] 3 nil nil false 4})
 (def b (assoc a [1 2] 42))
@@ -45,3 +45,35 @@ for tier in ("t1", "t2", "auto"):
                        capture_output=True, timeout=60)
     assert (p.returncode, p.stdout, p.stderr) == (0, want + "true\n", ""), p
     print(f"{tier}: collisions, equal keys, retained versions and map growth passed")
+
+compare("""
+(def original ^:root {:rows [^:row {:n 40 :value nil} {:n false}]})
+(def changed (update-in original '(:rows 0 :n) + 1 1))
+(def extended (assoc-in changed [:rows 2 :n] 43))
+;;gc
+(println [(get-in original [:rows 0 :n]) (get-in changed [:rows 0 :n])
+          (get-in extended [:rows 2 :n]) (count (:rows original))])
+(println [(get-in original [:rows 0 :value] :missing)
+          (get-in original [:rows 1 :n] :missing)
+          (get-in original [:rows 0 :value :x] :missing)
+          (get-in original [:rows 2 :n])])
+(println [(:root (meta extended)) (:row (meta (get-in extended [:rows 0])))])
+(println [(get-in 42 []) (get-in nil nil :missing) (assoc-in {} [] 42)
+          (update-in {} [] vector)])
+(println [(assoc-in nil [:new :k] false) (update-in {} [:new :k] vector 1 2 3 4)
+          (update [1] 0 inc) (update nil :x (fn [old] (if (nil? old) 42 0)))])
+(println (-> {:user {:name :ada}} (update :user :name) (update :user {:ada :ok})))
+(println (get-in {:text "abc"} [:text 1]))
+(println (get-in {} (cons :absent (lazy-seq (println :skipped) [:x])) :missing))
+(println (update-in {:a [1]} [:a 0] (fn [x] (println :once) (inc x))))
+""", """[40 42 43 2]
+[nil false :missing nil]
+[true true]
+[42 nil {nil 42} {nil [nil]}]
+[{:new {:k false}} {:new {:k [nil 1 2 3 4]}} [2] {:x 42}]
+{:user :ok}
+b
+:missing
+:once
+{:a [2]}
+""", "nested lookup, path creation, persistent updates and callable values")

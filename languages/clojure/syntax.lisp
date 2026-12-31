@@ -77,7 +77,12 @@
               (subseq name (length "clojure.core/")) name))))))
 
 (defun macro-function-for (name)
-  (and (name-p name) (gethash (resolve-name (symbol-name name)) *macros*)))
+  (when (name-p name)
+    (let* ((text (symbol-name name))
+           (resolved (resolve-name text)))
+      (gethash (if (or (find-var-cell resolved) (find #\/ text))
+                   resolved (concatenate 'string "clojure.core/" text))
+               *macros*))))
 
 (defun expansion-environment ()
   ;; Report lexical names, without exposing compiler temporaries as values.
@@ -86,9 +91,11 @@
       (setf names (put names name :true)))))
 
 (defun expand-data (x &optional once env)
+  ;; A threaded call can expose a new operator that names a local.
   (loop repeat 256
-        for fn = (and (seq-p x) (macro-function-for (seq-head (as-seq x))))
-        unless fn return x
+        for head = (and (seq-p x) (seq-head (as-seq x)))
+        for fn = (macro-function-for head)
+        when (or (null fn) (lookup env head)) return x
         do (setf x (apply fn x env (collect-items (seq-tail (as-seq x)))))
            (when once (return x))
         finally (error "macro expansion limit exceeded")))

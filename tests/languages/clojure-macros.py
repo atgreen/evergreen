@@ -79,3 +79,88 @@ for tier in ("t1", "t2", "auto"):
                     "splice outside a collection"):
         assert message in p.stderr, p
     print(f"{tier}: macro diagnostics, redefinition and recovery passed")
+
+compare("""
+(println [(and) (or) (and 0 [] :yes) (or false nil 0) (and nil :no) (or nil false)])
+(println (or (do (println :once) :ok) (println :skipped)))
+(println (and (do (println :once) false) (println :skipped)))
+(println [(not nil) (not false) (not 0) (nil? false) (some? false) (some? nil)])
+(println [(when true 1 2) (when false :no) (when-not nil 42) (if-not [] :no :yes)])
+(println [(cond) (cond false 0 nil 1) (cond false 1 :else 2 true (println :skipped))])
+(println (loop [i 0] (cond (= i 1000) i :else (and true (or nil (recur (inc i)))))))
+(println (let [when +] [(when 1 2) (clojure.core/when true 42) (-> 1 (when 2))]))
+(println (macroexpand-1 '(when ready (go))))
+(println (macroexpand-1 '(if-not ready :wait)))
+""", """[true nil :yes 0 nil false]
+:once
+:ok
+:once
+false
+[true true false false true false]
+[2 nil 42 :yes]
+[nil nil 2]
+1000
+[3 42 3]
+(if ready (do (go)))
+(clojure.core/if-not ready :wait nil)
+""", "short-circuit values, side effects, tail recursion and macro shadowing")
+
+compare("""
+(println (if-let [[a b] (do (println :once) [20 22])] (+ a b) :no))
+(println (let [x :outer] [(if-let [x false] x x) (if-some [x false] x :no)
+                          (if-some [x nil] x x) (if-let [x nil] x)]))
+(println [(when-let [{:keys [x]} {:x 42}] :first x) (when-let [x false] :no)
+          (when-some [x false] :first x) (when-some [x nil] :no)])
+(println [(when-first [x [nil]] [x]) (when-first [x []] :no)])
+(println (loop [xs [1 2 3]] (if-let [s (seq xs)] (recur (rest s)) :done)))
+""", """:once
+42
+[:outer false :outer nil]
+[42 nil false nil]
+[[nil] nil]
+:done
+""", "conditional binding, destructuring, false versus nil and lexical scope")
+
+compare("""
+(println [(-> 42) (-> 10 (- 3) inc) (->> 10 (- 3) inc) (-> {:x [42]} :x first)])
+(println (->> (range) (filter odd?) (take 3) (reduce +)))
+(println (as-> 5 n (+ 2 n) (- 10 n) [n]))
+(println [(some-> false not) (some-> {:x nil} :x (println :skipped))
+          (some->> [1 2 3] (map inc) (reduce +))])
+(println (cond-> (do (println :start) 5)
+           (do (println :a) true) inc
+           false (println :skipped)
+           (do (println :b) true) (* 7)))
+(println (cond->> [1 2 3] true (map inc) nil reverse true (take 2)))
+(println (macroexpand-1 '(->> xs (map inc) first)))
+(defmacro guarded [x] `(when-some [v# ~x] (-> v# inc)))
+(ns consumer)
+(println (let [nil? (fn [x] true)] (user/guarded 41)))
+""", """[42 8 -6 42]
+9
+[3]
+[true nil 9]
+:start
+:a
+:b
+42
+(2 3)
+(first (map inc xs))
+42
+""", "threading order, conditional steps and syntax-quoted core macros")
+
+invalid = """(if-let [x] 42)
+(cond false 0 true)
+(cond-> 42 true)
+(loop [x 0] (and (recur 1) true))
+(when true 42)
+"""
+for tier in ("t1", "t2", "auto"):
+    p = subprocess.run([binary, "--tier", tier], input=invalid, text=True,
+                       capture_output=True, timeout=30)
+    assert (p.returncode, p.stdout) == (0, "42\n"), p
+    assert p.stderr.count("<stdin>:") == 4, p
+    for message in ("binding vector with two forms", "cond requires test",
+                    "conditional threading requires test", "recur must be in tail position"):
+        assert message in p.stderr, p
+    print(f"{tier}: invalid core macro calls and recovery passed")

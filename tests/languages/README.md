@@ -553,6 +553,14 @@ collection keys. Exact hash numbers and iteration order can differ from
 the JVM. The native test verifies that "Aa" and "BB" have identical
 hashes and can still be updated independently.
 
+The [map tests](clojure-maps.py) also cover `get-in`, `assoc-in`, `update`
+and `update-in`. Paths can mix map keys and vector indices. For example,
+`(update-in {:scores [40]} [:scores 0] + 2)` returns `{:scores [42]}`.
+Missing levels become maps on write. An update function receives the old
+value (or `nil` for a missing key), followed by any extra arguments.
+`get-in` returns its optional default only when a key is missing. An empty
+path reads the whole value and writes at the key `nil`.
+
 [Callable value tests](clojure-callables.py) cover lookup by keyword
 or symbol, `(my-map key default)`, vector indexing and set membership.
 These values also work as arguments to `map`, `filter`, `apply` and
@@ -597,6 +605,18 @@ identity per template. Macros are native functions. The compiler passes
 them the original call in `&form` and a map of visible local names in
 `&env` (values are presence flags). The result is compiled at the source
 location of the call. A lexical function binding can shadow a macro.
+
+Core conditionals include `and`, `or`, `cond`, `when`, `when-not` and
+`if-not`. Only `nil` and `false` are false in a test. `if-let` and
+`when-let` bind a truthy result, while `if-some` and `when-some` also bind
+`false`. `when-first` checks for a nonempty sequence before binding its
+first element. All five support destructuring. The predicates `nil?`,
+`some?` and `not` are available as functions.
+
+`->` threads a value into the first argument of each step and `->>` into
+the last. Use `as->` to name the intermediate value. `some->` and
+`some->>` stop at `nil`. `cond->` and `cond->>` test each clause in order
+and skip individual steps when their tests fail.
 
 [Exception tests](clojure-exceptions.py) cover `try`, ordered `catch`
 clauses, `throw`, `finally`, `ex-info`, `ex-data`, `ex-cause` and

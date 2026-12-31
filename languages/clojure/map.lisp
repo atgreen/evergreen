@@ -106,15 +106,45 @@
   (cond ((pmap-p collection)
          (let ((entry (entry-at collection key (value-hash key))))
            (if entry (cdr entry) default)))
-        ((and (pvec-p collection) (integerp key) (<= 0 key) (< key (pvec-size collection)))
-         (vec-nth collection key))
+        ((and (or (pvec-p collection) (stringp collection))
+              (integerp key) (<= 0 key) (< key (indexed-size collection)))
+         (indexed-read collection key))
         (t default)))
+
+(defun get-in (collection keys &optional default)
+  (let ((absent (gensym)))
+    (loop for s = (as-seq keys) then (seq-next s) while s do
+      (setf collection (lookup collection (seq-head s) absent))
+      (when (eq collection absent) (return-from get-in default)))
+    collection))
 
 (defun put (collection key value)
   (cond ((pvec-p collection) (vec-assoc collection key value))
         ((null collection) (map-put (pmap 0 nil nil) key value))
         ((and (pmap-p collection) (not (pmap-set-p collection))) (map-put collection key value))
         (t (error "assoc expects a map or vector"))))
+
+(defun update-key (collection key fn &rest args)
+  (put collection key (apply (call-target fn) (lookup collection key) args)))
+
+(defun change-in (collection keys change)
+  ;; An empty path binds the first key to nil, as in Clojure's [k & ks].
+  ;; Save each parent so we can rebuild the path from the leaf up.
+  (let ((parents nil) (s (as-seq keys)))
+    (loop for key = (seq-head s) for more = (seq-next s) do
+      (unless more
+        (setf collection (funcall change collection key))
+        (return))
+      (push (cons collection key) parents)
+      (setf collection (lookup collection key) s more))
+    (dolist (parent parents collection)
+      (setf collection (put (car parent) (cdr parent) collection)))))
+
+(defun assoc-in (collection keys value)
+  (change-in collection keys (lambda (parent key) (put parent key value))))
+
+(defun update-in (collection keys fn &rest args)
+  (change-in collection keys (lambda (parent key) (apply #'update-key parent key fn args))))
 
 (defun conj-one (collection x)
   (cond ((null collection) (prepend x :empty))
