@@ -620,6 +620,13 @@ follow direct JVM casts. Boxed JVM conversions can differ at the limits.
 `range` validates explicit bounds and steps when called. Only the
 zero-argument form omits the end bound.
 
+Bit operations accept fixed-width integers. `bit-and`, `bit-or`,
+`bit-xor` and `bit-and-not` combine two or more operands. Shifts and
+bit positions use the low six bits of the distance, so
+`(bit-shift-left 1 64)` returns `1` and `(bit-set 0 -1)` sets the sign
+bit. Right shifts preserve the sign unless you use
+`unsigned-bit-shift-right`, which fills vacated bits with zeros.
+
 [EDN tests](clojure-edn.py) exercise `clojure.edn/read-string` and
 `clojure.edn/read`. Lists remain data. Use `:eof` to distinguish the
 end of a stream from a literal `nil`. Supply tag handlers under

@@ -35,7 +35,46 @@
     (small-int kind (checked-integer (if (characterp x) (char-code x) x)
                                      (- bound) (1- bound)))))
 
+(defun bit-operand (x)
+  (unless (fixed-integer-p x) (error "bit operations require a fixed-width integer"))
+  (exact-value x))
+
+(defun bit-combiner (operation)
+  (lambda (x y &rest more)
+    (let ((value (funcall operation (bit-operand x) (bit-operand y))))
+      (dolist (item more value)
+        (setf value (funcall operation value (bit-operand item)))))))
+
+(defun bit-distance (n)
+  ;; A 64-bit shift uses only the low six bits of the distance.
+  (logand 63 (bit-operand n)))
+
+(defun bit-mask-operation (operation)
+  (lambda (x n)
+    (let ((mask (ash 1 (bit-distance n))))
+      (narrow-integer (funcall operation (bit-operand x) mask) 64))))
+
+(defun bit-procedures (bind)
+  (funcall bind "bit-not" (lambda (x) (lognot (bit-operand x))))
+  (funcall bind "bit-and" (bit-combiner #'logand))
+  (funcall bind "bit-or" (bit-combiner #'logior))
+  (funcall bind "bit-xor" (bit-combiner #'logxor))
+  (funcall bind "bit-and-not" (bit-combiner #'logandc2))
+  (funcall bind "bit-clear" (bit-mask-operation #'logandc2))
+  (funcall bind "bit-set" (bit-mask-operation #'logior))
+  (funcall bind "bit-flip" (bit-mask-operation #'logxor))
+  (funcall bind "bit-test" (lambda (x n)
+                            (if (logbitp (bit-distance n) (bit-operand x)) :true :false)))
+  (funcall bind "bit-shift-left" (lambda (x n)
+                                   (narrow-integer (ash (bit-operand x) (bit-distance n)) 64)))
+  (funcall bind "bit-shift-right" (lambda (x n) (ash (bit-operand x) (- (bit-distance n)))))
+  (funcall bind "unsigned-bit-shift-right"
+           (lambda (x n)
+             (let ((value (bit-operand x)) (distance (bit-distance n)))
+               (if (zerop distance) value (ash (ldb (byte 64 0) value) (- distance)))))))
+
 (defun numeric-procedures (bind)
+  (bit-procedures bind)
   (flet ((predicate (name test)
            (funcall bind name (lambda (x) (if (funcall test x) :true :false))))
          (sign-test (name test)

@@ -126,3 +126,22 @@ compare(r"""
 [-128 -32768 32767 127 -1 1 97 10 10]
 [:range :range :range :range]
 """, "signed byte and short classes, boundaries, arithmetic and collection keys")
+
+compare("""
+(prn [(bit-and -1 15 7 3) (bit-or (byte 1) (short 2) 4) (bit-xor 7 3 1)
+      (bit-and-not 15 3 4) (bit-not -9223372036854775808)])
+(prn [(bit-shift-left 1 63) (bit-shift-left 1 64) (bit-shift-left 1 -1)
+      (bit-shift-left -9223372036854775808 1) (bit-shift-right -1 1)
+      (unsigned-bit-shift-right -1 1) (unsigned-bit-shift-right -1 64)])
+(prn [(bit-test -1 63) (bit-test 1 64) (bit-flip 0 -1)
+      (bit-clear -1 63) (bit-set 0 2147483648)])
+(prn [(try (bit-not 1N) (catch Throwable e :bad))
+      (try (bit-and 1 1.0) (catch Throwable e :bad))
+      (try (bit-set 1 nil) (catch Throwable e :bad))
+      (try (bit-shift-left 1 1/2) (catch Throwable e :bad))
+      (try (apply bit-or [1]) (catch Throwable e :arity))])
+""", """[3 7 5 8 9223372036854775807]
+[-9223372036854775808 1 -9223372036854775808 0 -1 9223372036854775807 -1]
+[true true -9223372036854775808 9223372036854775807 1]
+[:bad :bad :bad :bad :arity]
+""", "64-bit bit operations, masked distances and invalid operands")
