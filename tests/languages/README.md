@@ -512,6 +512,33 @@ arguments form the dynamic Var `*command-line-args*`, or `nil` when
 none are given. [CLI tests](clojure-cli.py) check argument preservation,
 status 1 for a missing script and status 2 for invalid options.
 
+Run `make test-egclj-suite` for the independent
+[jank-lang/clojure-test-suite](https://github.com/jank-lang/clojure-test-suite/tree/190712e94e1b5c8d26dc11229817a0e759b97831)
+(MPL 2.0). The runner fetches this revision into `build/clojure-test-suite`.
+Pass `--suite DIR` to the Python script to use an existing clone. It reads
+the Git tree at the pin, ignoring working tree changes. JVM Clojure 1.12.5
+runs all 369 test namespaces (373 tests, 10,466 assertions) plus two helper
+namespaces. CI checks the native namespaces listed in `REQUIRED` on all
+three tiers. The wider comparison is a separate command that currently
+exits nonzero and keeps its results.
+
+```sh
+python3 tests/languages/clojure-suite.py --all --cljn jank
+python3 tests/languages/clojure-suite.py --names clojure.string-test.trim
+```
+
+Every native run starts a fresh process for one unchanged test namespace.
+Evergreen uses a [test-only adapter](cts/clojure/test.clj) for `deftest`,
+`testing`, `is`, `are` and reporting. The portability adapter checks for
+any thrown exception, selects JVM string indexing expectations and always
+attempts guarded tests so missing functions surface as errors. Other
+portability helpers may still be unavailable. ClojureNative uses its
+own test library and the upstream portability file. See
+`build/clojure/suite.jsonl` for the reference counts, statuses and
+diagnostics. A pass requires matching test and assertion totals with
+no failures, errors, skips or timeouts. Dialect branches can differ even
+with equal totals. A count mismatch requires review.
+
 `make test-egclj` checks a copy of the executable without a usable PATH.
 Set `CLOJURE_REFERENCE` to the Java classpath below for the independent
 comparison. Only the reference test needs Java. These are the local Maven

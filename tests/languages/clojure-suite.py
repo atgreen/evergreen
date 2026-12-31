@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+"""Run unmodified jank-lang/clojure-test-suite test namespaces on native hosts."""
+import argparse
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+from accept import jars, reference_jar
+from clojure_reference import binary
+
+URL = "https://github.com/jank-lang/clojure-test-suite.git"
+PIN = "190712e94e1b5c8d26dc11229817a0e759b97831"
+ADAPTER = Path(__file__).resolve().with_name("cts")
+TIERS = ("auto", "t1", "t2")
+REQUIRED = {
+    "clojure.core-test.comp",
+    "clojure.core-test.count",
+    "clojure.core-test.when-let",
+    "clojure.string-test.join",
+    "clojure.string-test.trim",
+}
+
+
+def reference(repo, work):
+    if not repo.exists():
+        subprocess.run(["git", "init", "-q", repo], check=True)
+    git = ["git", "-C", repo]
+    if subprocess.run([*git, "cat-file", "-e", PIN], capture_output=True).returncode:
+        subprocess.run([*git, "fetch", "--depth=1", URL, PIN], check=True)
+    # Read the pinned tree even if a local checkout has edits.
+    data = subprocess.check_output([*git, "archive", "--format=zip", PIN, "test"])
+    with ZipFile(io.BytesIO(data)) as archive:
+        archive.extractall(work)
+    cp = os.pathsep.join([*(reference_jar(*jar) for jar in jars), "test"])
+    p = subprocess.run(["java", "-Xmx1g", "-cp", cp, "clojure.main", ADAPTER / "reference.clj"],
+                       cwd=work, capture_output=True, text=True, timeout=180)
+    rows = re.findall(r"^CTS (\S+) (\d+) (\d+) 0 0$", p.stdout, re.M)
+    counts = {ns: (int(tests), int(checks)) for ns, tests, checks in rows if tests != "0"}
+    totals = (len(rows), len(counts), sum(t for t, _ in counts.values()),
+              sum(c for _, c in counts.values()))
+    if p.returncode or p.stderr or "SKIP -" in p.stdout or totals != (371, 369, 373, 10466):
+        raise SystemExit(f"Reference failed or changed {totals}\n{p.stderr}\n{p.stdout[-1000:]}")
+    print("JVM reference: 369 test namespaces, 373 tests, 10466 assertions", flush=True)
+    return counts
+
+
+def execute(command, work, expected):
+    try:
+        p = subprocess.run(command, cwd=work, capture_output=True, text=True,
+                           errors="replace", timeout=60)
+    except subprocess.TimeoutExpired:
+        return {"status": "timeout"}
+    output = (p.stderr + p.stdout).replace(str(work), ".").strip()
+    rows = re.findall(r"^CTS (\d+) (\d+) (\d+) (\d+)$", p.stdout, re.M)
+    if "SKIP -" in p.stdout:
+        status = "skip"
+    elif p.returncode or p.stderr or len(rows) != 1:
+        status = "error"
+    else:
+        tests, passed, failed, errors = map(int, rows[0])
+        if failed or errors:
+            status = "fail"
+        elif (tests, passed) != expected:
+            status = "count mismatch"
+        else:
+            return {"status": "pass"}
+    return {"status": status, "exit": p.returncode, "detail": output[:500]}
+
+
+def run(args, work):
+    counts = reference(args.suite, work)
+    names = sorted(counts if args.all else args.names or REQUIRED)
+    if set(names) - counts.keys():
+        raise SystemExit(f"Unknown namespaces: {set(names) - counts.keys()}")
+    print(f"Selected {len(names)}/{len(counts)} namespaces, "
+          f"{sum(counts[n][1] for n in names)} reference assertions", flush=True)
+    exe = Path(shutil.copy2(binary, work))
+    hosts = {tier: [exe, "--tier", tier] for tier in TIERS}
+    meta = {"suite": PIN, "reference": jars[0][1], "egclj": sha256(exe.read_bytes()).hexdigest()}
+    if args.cljn:
+        cljn = Path(shutil.which(args.cljn) or args.cljn).resolve(strict=True)
+        hosts["cljn"] = [cljn, "--module-path", work / "test", "run"]
+        meta["cljn"] = subprocess.check_output([cljn, "print-binary-version"], text=True).strip()
+    # Only Evergreen uses the adapter and the .clj override of portability.cljc.
+    native = work / "native"
+    shutil.copytree(work / "test", native)
+    shutil.copytree(ADAPTER / "clojure", native / "clojure", dirs_exist_ok=True)
+
+    def check(pair):
+        ns, host = pair
+        if host == "cljn":
+            script = work / f"{ns}.clj"
+            code = f"""(require '[clojure.test :as t] '{ns})
+(let [r (t/run-tests '{ns})]
+  (println "CTS" (:test r) (:pass r) (:fail r) (:error r)))
+"""
+        else:
+            script = native / f"{ns}-{host}.clj"
+            code = f"(require '{ns})\n(clojure.test/run-tests)\n"
+        script.write_text(code)
+        return execute([*hosts[host], script], work, counts[ns])
+
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    totals = {host: Counter() for host in hosts}
+    common = Counter()
+    with args.out.open("w") as out, ThreadPoolExecutor(args.jobs) as pool:
+        print(json.dumps(meta), file=out)
+        results = pool.map(check, ((ns, host) for ns in names for host in hosts))
+        for ns in names:
+            row = {host: next(results) for host in hosts}
+            print(json.dumps({"namespace": ns, "reference": counts[ns], **row}), file=out, flush=True)
+            for host, result in row.items():
+                totals[host][result["status"]] += 1
+            evergreen = all(row[t]["status"] == "pass" for t in TIERS)
+            if args.cljn:
+                cljn_ok = row["cljn"]["status"] == "pass"
+                labels = {(True, True): "both", (False, False): "neither",
+                          (True, False): "Evergreen only", (False, True): "ClojureNative only"}
+                common[labels[evergreen, cljn_ok]] += 1
+    for host, total in totals.items():
+        print(host, dict(total))
+    if common:
+        print("Complete namespaces matching JVM counts", dict(common))
+    if any(c["pass"] != len(names) for c in totals.values()):
+        raise SystemExit(f"Incomplete results in {args.out}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--suite", type=Path, default=Path("build/clojure-test-suite"))
+    parser.add_argument("--out", type=Path, default=Path("build/clojure/suite.jsonl"))
+    parser.add_argument("--cljn", help="also run the supplied cljn or jank executable")
+    parser.add_argument("--jobs", type=int, default=2)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--all", action="store_true", help="attempt every test namespace")
+    group.add_argument("--names", nargs="+", help="specific fully qualified test namespaces")
+    with TemporaryDirectory() as directory:
+        run(parser.parse_args(), Path(directory))

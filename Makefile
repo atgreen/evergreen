@@ -47,11 +47,14 @@ test-language-words: $(EGCL) egscm egclj ## Compare three standalone UTF-8 word 
 test-language-recovery: egscm egclj ## Check automatic T1 to T2 promotion and fallback in all three Lisps
 	python3 tests/languages/recovery.py
 
-.PHONY: egclj test-egclj
+.PHONY: egclj test-egclj test-egclj-suite
 egclj: target/release/egclj ## Build the standalone Clojure executable
 
 target/release/egclj: $(EGCL) languages/core.lisp $(wildcard languages/clojure/*.lisp)
 	EGCL_SAVE_LANGUAGE=1 $(EGCL) --no-init --load languages/clojure/build.lisp
+
+test-egclj-suite: egclj ## Check pinned cross-dialect Clojure tests
+	python3 tests/languages/clojure-suite.py
 
 test-egclj: egclj ## Run standalone Clojure checks
 	python3 tests/languages/clojure.py

@@ -33,6 +33,8 @@ jobs:
         run: make lisps
       - name: Verify the pinned Clojure API inventory
         run: python3 tests/languages/clojure-coverage.py --inventory-only --out build/clojure
+      - name: Run the pinned cross-dialect Clojure tests
+        run: make test-egclj-suite
       - name: Check the compiler, runtime and reference results
         run: make test-lisps
       - name: Check independent Larceny R7RS results
