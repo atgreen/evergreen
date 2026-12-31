@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Run pinned suites against libraries installed in temporary prefixes."""
+import argparse
 from hashlib import sha256
 import json
 import os
@@ -30,7 +31,7 @@ def download(url, digest):
     return data
 
 
-def suite(name, source, expected, *options):
+def suite(work, name, source, expected, *options):
     p = subprocess.run([binary, *options, "-"], cwd=work, input=source,
                        env={"HOME": str(work), "PATH": ""}, timeout=120,
                        capture_output=True)
@@ -43,7 +44,7 @@ def suite(name, source, expected, *options):
     print(name, *summary, sep="\n", flush=True)
 
 
-def install_snow(archive):
+def install_snow(work, archive):
     result = subprocess.run([chibi / "tools/snow-chibi", "--noimage", "-y", "--impls=chibi",
                     "--update-strategy=never", f"--install-prefix={work}", "install", archive],
                    cwd=work, env=dict(os.environ, HOME=str(work), CHIBI=str(chibi / "chibi-scheme"),
@@ -56,13 +57,29 @@ def install_snow(archive):
             or "ERROR" in log or "FAIL" in log):
         raise SystemExit(f"Snow test or install failed for {archive.name}\n{log}")
 
+def check_example(command, directory):
+    usage = ("Usage: egcase [-h] [-s kebab|snake|camel|pascal] [--] [NAME ...]\n"
+             "Convert names to kebab-case by default. With no names, read one per line.\n")
+    for args, data, expected, error in [
+        (["-s", "snake", "HTTPServer", "fooBar"], "", "http_server\nfoo_bar\n", False),
+        (["-s", "camel"], "hello_world\n\n___\nHTTPServer\n", "helloWorld\n\n\nhttpServer\n", False),
+        (["--", "--BuildID"], "", "build-id\n", False),
+        (["-spascal", "zip_code"], "", "ZipCode\n", False),
+        (["-h"], "", usage, False),
+        (["-s", "bad"], "", "", True),
+        (["-s"], "", "", True),
+    ]:
+        p = subprocess.run([*command, *args], input=data, cwd=directory, text=True,
+                           env={"HOME": str(directory), "PATH": ""}, capture_output=True, timeout=30)
+        if (p.returncode, p.stdout, p.stderr) != (2 if error else 0, expected, usage if error else ""):
+            raise SystemExit(f"egcase invocation failed: {p}")
 
-with tempfile.TemporaryDirectory() as tmp:
-    work = Path(tmp)
+
+def install_and_build(work, output):
     upstream = download(f"https://raw.githubusercontent.com/scheme-requests-for-implementation/"
                         f"srfi-64/{meta}/srfi-64-test.scm",
                         "cdfcc622c78736846b8a0e2cd8bf80183f5ac8ec82b79ef3af0567b877223ff8")
-    suite("SRFI 64 meta-tests", b"(import (scheme base) (scheme cxr) (scheme write) "
+    suite(work, "SRFI 64 meta-tests", b"(import (scheme base) (scheme cxr) (scheme write) "
           b"(scheme read) (scheme eval) (scheme repl) (scheme inexact) "
           b"(scheme complex) (srfi 64))\n" + upstream,
           ["# of expected passes 51", "# of expected failures 2"])
@@ -72,9 +89,9 @@ with tempfile.TemporaryDirectory() as tmp:
                               "0.2/distfiles/" + snow.name,
                               "c9ad9fe11d0c5243609382d365b4ae3d81b9177ddebcb47abe76aaf1a83352ff"))
     (work / ".snow").mkdir()
-    install_snow(snow)
+    install_snow(work, snow)
     with tarfile.open(snow) as archive:
-        suite("Snow Fort", archive.extractfile(
+        suite(work, "Snow Fort", archive.extractfile(
             "lassik-string-inflection-0.2/lassik/string-inflection-test.scm").read(),
             ["# of expected passes 18"], "--snow", work)
 
@@ -92,7 +109,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 # Chibi runs this suite from the installer's working directory.
                 fixture = work / "contracts.scm"
                 fixture.write_bytes(archive.extractfile(f"{package.stem}/contracts.scm").read())
-            install_snow(package)
+            install_snow(work, package)
             test = archive.extractfile(f"{package.stem}/{entry['test']}").read()
             if name.startswith("rapid-"):
                 # Snow installs the public library. Load the separate test
@@ -106,7 +123,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     raise SystemExit("Snow changed the contracts library body")
                 fixture.unlink()
                 fixture.symlink_to(installed)
-        suite("Snow " + name, test, expected, "--snow", work, "-I", work)
+        suite(work, "Snow " + name, test, expected, "--snow", work, "-I", work)
 
     project = work / "project"
     shutil.copytree(root / "tests/languages/akku", project)
@@ -126,4 +143,32 @@ with tempfile.TemporaryDirectory() as tmp:
             if source.count(b"/tmp/mouthtestfile") != 4:
                 raise SystemExit("unexpected write-util fixture paths")
             source = source.replace(b"/tmp/mouthtestfile", b"mouthtestfile")
-        suite("Akku " + package, source, expected, "--akku", project)
+        suite(work, "Akku " + package, source, expected, "--akku", project)
+
+    script = work / "egcase.scm"
+    shutil.copyfile(root / "examples/scheme/egcase.scm", script)
+    command = [binary, "--snow", work, "--akku", project]
+    check_example([*command, script], work)
+    app = output / "egcase"
+    p = subprocess.run([*command, "--build", app, script], cwd=work,
+                       env={"HOME": str(work), "PATH": ""}, capture_output=True, timeout=120)
+    if p.returncode or p.stdout or p.stderr:
+        raise SystemExit(f"egcase build failed: {p}")
+    return app
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--output", type=Path, help="keep the tested egcase application at a new path")
+args = parser.parse_args()
+with tempfile.TemporaryDirectory() as out:
+    output = Path(out)
+    with tempfile.TemporaryDirectory() as tmp:
+        app = install_and_build(Path(tmp), output)
+    # Only the executable survives. Exercise arguments, stdin and failures again.
+    check_example([app], output)
+    print("egcase passed as source and as a standalone executable")
+    if args.output:
+        with args.output.open("xb") as dest, app.open("rb") as src:
+            shutil.copyfileobj(src, dest)
+        args.output.chmod(0o755)
+        print(f"Saved {args.output}")

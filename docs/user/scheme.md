@@ -218,3 +218,25 @@ Import `(evergreen diagnostics)` to inspect scripts or the REPL.
 * `(start-events)` resets and starts the calling thread's runtime log.
   `(finish-events)` stops it and returns a JSON string. See the
   [event reference](runtime-tools.md) for units, limits and event names.
+
+## Build a command-line tool from packages
+
+[egcase](../../examples/scheme/egcase.scm) converts identifier names.
+It uses Snow's getopt and string-inflection packages and Akku's alist-util.
+After building Chibi with `make test-lisps`, put Akku 1.2.0 on PATH and
+run from the repository root with network access and a fresh output name.
+
+```sh
+python3 tests/languages/scheme-packages.py --output ./egcase
+./egcase -s snake HTTPServer fooBar
+printf 'hello_world\n' | ./egcase -s camel
+```
+
+The first invocation prints `http_server` and `foo_bar` on separate lines.
+The second prints `helloWorld`. Options are kebab (default), snake, camel
+and pascal. Pass `--` before names starting with a dash. Invalid options
+print usage on standard error and exit with status 2.
+
+The build runs the upstream tests, checks the script, compiles it and
+removes the build directory, including all installed sources. It tests
+the executable again before copying it to the requested path.
