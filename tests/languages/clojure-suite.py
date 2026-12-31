@@ -131,6 +131,7 @@ REQUIRED = {
     "clojure.core-test.nan-qmark",
     "clojure.core-test.neg-int-qmark",
     "clojure.core-test.neg-qmark",
+    "clojure.core-test.next",
     "clojure.core-test.nil-qmark",
     "clojure.core-test.not",
     "clojure.core-test.not-any-qmark",
@@ -264,6 +265,22 @@ def execute(command, work, expected, *, trace_t2=False):
     return {"status": status, "exit": p.returncode, "detail": output[:500]}
 
 
+def check_adapter(native, hosts, work):
+    # A non-throwing expression must fail even when its result is truthy.
+    # Keep this deliberate failure separate from upstream assertion counts.
+    script = native / "check-adapter.clj"
+    script.write_text("""(require '[clojure.test :refer [deftest is]] 'clojure.core-test.portability)
+(deftest probe
+  (is (p/thrown? (throw (ex-info "expected" {}))))
+  (is (p/thrown? true)))
+(clojure.test/run-tests)
+""")
+    for tier in TIERS:
+        result = execute([*hosts[tier], script], work, (1, 2), trace_t2=tier == "t2")
+        if result["status"] != "fail" or result["detail"] != ":failed (p/thrown? true) nil\nCTS 1 1 1 0":
+            raise SystemExit(f"{tier} exception assertion self-test failed: {result}")
+
+
 def run(args, work):
     counts = reference(args.suite, work)
     names = sorted(counts if args.all else args.names or REQUIRED)
@@ -282,6 +299,7 @@ def run(args, work):
     native = work / "native"
     shutil.copytree(work / "test", native)
     shutil.copytree(ADAPTER / "clojure", native / "clojure", dirs_exist_ok=True)
+    check_adapter(native, hosts, work)
 
     def check(pair):
         ns, host = pair

@@ -530,7 +530,10 @@ python3 tests/languages/clojure-suite.py --names clojure.string-test.trim
 
 Every native run starts a fresh process for one unchanged test namespace.
 Evergreen uses a [test-only adapter](cts/clojure/test.clj) for `deftest`,
-`testing`, `is`, `are` and reporting. The portability adapter checks for
+`testing`, `is`, `are` and reporting. Like the upstream assertion
+dispatcher, `is` recognizes `p/thrown?` even without a namespace alias.
+A separate self-test verifies both a passing case and a deliberate
+failure in each mode. The portability adapter checks for
 any thrown exception, identifies big integers with the upstream default
 integer predicates, recognizes native lazy sequences with `instance?`,
 implements `sleep` with a timed wait on a fresh promise,
