@@ -322,6 +322,10 @@ fn reserve_final_entries_for_application_code() {
 pub(super) fn entry(ctx: &mut PollContext<'_>, heap: &ConsSpace, counter: usize, definition: usize) -> Option<()> {
     let live = ctx.live.as_mut()?;
     if live.has_osr() {
+        static TOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !TOLD.swap(true, Ordering::Relaxed) {
+            trace_live(format_args!("entry promotion is blocked while the newest body has OSR entries"));
+        }
         return None;
     }
     if counter.wrapping_sub(live.base.as_ptr().addr()) >= WINDOW {

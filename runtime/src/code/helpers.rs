@@ -1290,6 +1290,7 @@ impl Arena {
             trace_live(format_args!("promotion refused: {error:?}"));
             return None;
         }
+        trace_live(format_args!("promoted body {id} to T2 at heat {heat}"));
         self.published_entry(id, candidate);
         Some(())
     }
