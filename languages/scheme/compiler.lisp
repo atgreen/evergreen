@@ -435,7 +435,7 @@
              (deliver (literal +unspecified+) next)))
       (if signature
           (store (or (and (or global (not (member name *assigned-locals*)))
-                          (numeric-definition node name (cdr signature) (cdr args) global))
+                          (closed-definition node name (cdr signature) (cdr args) global))
                      (procedure node (cdr signature) (cdr args))))
           (expression (second args) #'store)))))
 
@@ -530,7 +530,7 @@
                     (emit :cell-store (cell (first args)) value)
                     (deliver (literal +unspecified+) next))))
                (binary (direct-binary binary args (syntax-location node) next))
-               ((and (consp head) (numeric-loop head args next)))
+               ((and (consp head) (closed-loop head args next)))
                (t (application items next nil
                                (when (and (equal op "+") (= (length args) 2))
                                  (syntax-location node))))))))))

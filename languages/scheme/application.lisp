@@ -204,8 +204,10 @@
               (lambda ()
                 (when *loop-observer*
                   (loop for fn being the hash-keys of *loop-observer*
-                        collect (list (gethash fn *loop-observer*)
-                                      (egcl-ext:function-tier fn))))))
+                        for entry = (gethash fn *loop-observer*)
+                        collect (list (car entry)
+                                      (if (eq :t2 (cdr entry)) 2
+                                          (egcl-ext:function-tier fn)))))))
         (list (identifier "stop-loop-measurement")
               (lambda () (setf *loop-observer* nil) +unspecified+))
         (list (identifier "start-events")

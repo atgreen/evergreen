@@ -14,10 +14,49 @@
   (let ((head (syntax-value (first form))))
     (and (eq head (identifier "not")) (= 2 (length form)) (standard-procedure head))))
 
-(defun numeric-shape (body name params)
+(defun loop-pair-op (form)
+  (let* ((head (syntax-value (first form)))
+         (op (and (name-p head)
+                  (assoc (symbol-name head)
+                         '(("cons" 3 :cons) ("null?" 2 :null) ("pair?" 2 :pair)
+                           ("car" 2 :car) ("cdr" 2 :cdr)
+                           ("caar" 2 :car :car) ("cadr" 2 :cdr :car)
+                           ("cdar" 2 :car :cdr) ("cddr" 2 :cdr :cdr))
+                         :test #'equal))))
+    (and op (= (length form) (second op)) (standard-procedure head) (cddr op))))
+
+(defun quoted-empty-p (form)
+  (and (eq (syntax-value (first form)) (identifier "quote"))
+       (= 2 (length form)) (null (syntax-value (second form)))))
+
+(defun loop-tail-form (node)
+  ;; Strip only effect-free wrappers. DO expands to BEGIN with a dummy
+  ;; (if #f #f) before its results. Any commands must still execute.
+  (let* ((form (syntax-value node))
+         (head (and (consp form) (syntax-value (first form)))))
+    (cond ((eq head (identifier "begin"))
+           (let ((prefix (and (= 3 (length form)) (syntax-value (second form)))))
+             (cond ((= 2 (length form)) (second form))
+                   ((and (consp prefix) (= 3 (length prefix))
+                         (eq (syntax-value (first prefix)) (identifier "if"))
+                         (eq (syntax-value (second prefix)) +false+)
+                         (eq (syntax-value (third prefix)) +false+))
+                    (third form))
+                   (t node))))
+          ((and (eq head (identifier "cond")) (= 3 (length form)))
+           (let ((yes (syntax-value (second form))) (no (syntax-value (third form))))
+             (if (and (= 2 (length yes)) (= 2 (length no))
+                      (not (eq (syntax-value (first yes)) (identifier "else")))
+                      (eq (syntax-value (first no)) (identifier "else"))
+                      (not (eq (syntax-value (second yes)) (identifier "=>"))))
+                 (at node (list (at node (identifier "if")) (first yes) (second yes) (second no)))
+                 node)))
+          (t node))))
+
+(defun closed-loop-shape (body name params)
   (let ((shape :leaf))
     (labels ((safe (node tail)
-               (let ((form (syntax-value node)))
+               (let ((form (syntax-value (if tail (loop-tail-form node) node))))
                  (cond ((numberp form) t)
                        ((name-p form) (member form params))
                        ((consp form)
@@ -32,7 +71,9 @@
                                    (setf shape (if tail :tail :nested)))
                                  (and (= (length args) (length params))
                                       (every (lambda (x) (safe x nil)) args)))
-                                ((or (loop-primitive form) (loop-negation-p form))
+                                ((quoted-empty-p form) t)
+                                ((or (loop-primitive form) (loop-negation-p form)
+                                     (loop-pair-op form))
                                  (every (lambda (x) (safe x nil)) args)))))))))
       (when (safe body t) shape))))
 
@@ -47,6 +88,20 @@
     (emit :jump done)
     (emit :label yes)
     (emit :copy dst (literal +true+))
+    (emit :label done)
+    dst))
+
+(defun loop-selector (form path input)
+  ;; Common Lisp permits CAR and CDR on NIL. On a failed test invoke
+  ;; the Scheme selector on the original input for its precise error.
+  (let ((bad (gensym)) (done (gensym)) (dst (home)) (x input) (truth (literal t)))
+    (dolist (step path)
+      (emit :branch-nil (result :tag-test x truth :cons) bad)
+      (setf x (result step x)))
+    (emit :copy dst x)
+    (emit :jump done)
+    (emit :label bad)
+    (emit :invoke dst (literal (standard-procedure (syntax-value (first form)))) input)
     (emit :label done)
     dst))
 
@@ -74,11 +129,13 @@
 (defun record-loop (body fn)
   ;; Tracing must not retain transient programs.
   (when *loop-observer*
-    (setf (gethash fn *loop-observer*) (syntax-location body)))
+    ;; Direct T2 installation bypasses the runtime promotion counter.
+    ;; Remember the emitter chosen when this procedure was built.
+    (setf (gethash fn *loop-observer*) (cons (syntax-location body) *tier*)))
   (literal fn))
 
-;; An arithmetic-only procedure cannot expose a pending return to
-;; call/cc. Keep a private stack of saved values and return labels.
+;; These primitives cannot expose a pending return to call/cc.
+;; Keep a private stack of saved values and return labels.
 ;; A tail call still jumps straight to START, with no new frame.
 (defun grow-recursion-stack (values)
   (replace (make-array (* 2 (length values)) :initial-element nil) values))
@@ -186,6 +243,18 @@
                  (cond ((numberp form) (literal form))
                        ((name-p form) (cdr (assoc form slots)))
                        ((eq name (syntax-value (first form))) (recur form live nil))
+                       ((quoted-empty-p form) (literal nil))
+                       ((loop-pair-op form)
+                        (let* ((path (loop-pair-op form))
+                               (x (value (second form) live)))
+                          (case (first path)
+                            (:cons
+                             (let ((saved (if nested (result :copy x) x)))
+                               (result :cons saved (value (third form) (cons saved live)))))
+                            (:null (loop-predicate "=" x (literal nil)))
+                            (:pair (loop-predicate "=" (result :tag-test x (literal t) :cons)
+                                                   (literal t)))
+                            (otherwise (loop-selector form path x)))))
                        ((loop-negation-p form)
                         (loop-predicate "=" (value (second form) live) (literal +false+)))
                        (t
@@ -194,7 +263,8 @@
                           (loop-numeric-result node form x
                                                (value (third form) (cons x live))))))))
              (tail (node)
-               (let* ((form (syntax-value node))
+               (let* ((node (loop-tail-form node))
+                      (form (syntax-value node))
                       (head (and (consp form) (syntax-value (car form)))))
                  (cond ((eq head (identifier "if"))
                         (let ((other (gensym)))
@@ -227,7 +297,7 @@
 (defun loop-procedure (name params body shape &optional fallback)
   ;; An alias can still invoke this procedure after a global SET! or
   ;; redefinition. Check once on entry, before any work. Only immutable
-  ;; arithmetic and self calls are possible after the check.
+  ;; primitives and self calls are possible after the check.
   (let* ((egcl.xc::*helper-osr* (eq *tier* :auto))
          (identity (and fallback (list nil)))
          (fn (compile-body (length params)
@@ -243,15 +313,15 @@
     (when identity (setf (car identity) fn))
     (record-loop body fn)))
 
-(defun numeric-definition (node name formals forms global)
+(defun closed-definition (node name formals forms global)
   (when (and (null (last-tail formals)) (= 1 (length forms)))
     (let* ((body (car forms)) (params (mapcar #'variable-name formals))
-           (shape (numeric-shape body name params)))
+           (shape (closed-loop-shape body name params)))
       (when (or (eq shape :nested) (and (not global) (eq shape :tail)))
         (loop-procedure name params body shape
                         (and global (lambda () (procedure node formals forms))))))))
 
-(defun numeric-loop (head args next)
+(defun closed-loop (head args next)
   (when (and (eq (syntax-value (first head)) (identifier "letrec"))
              (= (length head) 3))
     (let* ((bindings (syntax-value (second head)))
@@ -263,7 +333,7 @@
         (let ((formals (syntax-value (second fn))) (body (third fn)))
           (when (and (null (last-tail formals)) (= (length formals) (length args)))
             (let* ((params (mapcar #'variable-name formals)) (key (gensym))
-                   (shape (numeric-shape body name params)))
+                   (shape (closed-loop-shape body name params)))
               (when shape
                 (push (cons key (loop-procedure name params body shape)) (builder-locals *body*))
                 ;; Initializers are ordinary expressions and can still suspend.

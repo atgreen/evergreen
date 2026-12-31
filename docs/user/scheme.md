@@ -226,14 +226,25 @@ Import `(evergreen diagnostics)` to inspect scripts or the REPL.
 * Call `(start-loop-measurement)` before the definitions you want to
   compile. `(loop-tiers)` returns pairs of source location and runtime
   tier for live native loops. `(stop-loop-measurement)` clears the list.
-  Use automatic mode to track promotion. Forced compilation bypasses
-  the automatic publication counter.
+  In automatic mode the runtime reports promotion. Forced T2 loops
+  report 2 from installation. The lower-level `procedure-tier` reports
+  only the runtime publication state, which starts at 1 even when
+  forced compilation bypasses promotion.
 * `(memory-counts)` returns allocated Lisp bytes, collection count and
   cumulative GC pause microseconds as a three-element list. Subtract two
   snapshots with `(map - after before)`. This includes measurement costs.
 * `(start-events)` resets and starts the calling thread's runtime log.
   `(finish-events)` stops it and returns a JSON string. See the
   [event reference](runtime-tools.md) for units, limits and event names.
+
+[The list probe](../../bench/scheme/pairs.scm) reverses a list using
+`do` and verifies the result against `reverse`. Run it with
+`echo 100000 | target/release/egscm bench/scheme/pairs.scm`.
+A loop limited to immutable pair selectors through two levels,
+`pair?`, `null?`, `cons`, the empty list and the arithmetic subset
+above can use the same compiler. Selectors check each intermediate
+pair. Rebinding a selector or inserting a callback retains the
+ordinary Scheme dispatch path.
 
 ## Build a command-line tool from packages
 
