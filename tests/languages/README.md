@@ -531,6 +531,12 @@ are `vector`, `count`, `nth`, single-update
 `assoc` and single-element `conj`. Other initial functions include
 `+`, `-`, `*`, `/`, `println` and the native `collect-garbage` extension.
 
+[Reader tests](clojure-reader.py) check that `#_` reads and discards the
+next form without evaluating it. Character literals include `\a`, `\space`,
+`\newline`, `\tab`, `\backspace`, `\return`, `\formfeed`, Unicode `\u03bb`
+and octal `\o141`. Use `prn` for readable characters and `println` for
+their text. Strings accept four-digit Unicode and octal escapes.
+
 [Function tests](clojure-functions.py) cover multiple arities,
 variadic `&` bindings, captured arguments and local recursion. Each
 branch compiles to a native closure. A fixed match takes precedence

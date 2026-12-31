@@ -56,6 +56,7 @@ target/release/egclj: $(EGCL) languages/core.lisp $(wildcard languages/clojure/*
 test-egclj: egclj ## Run standalone Clojure checks
 	python3 tests/languages/clojure.py
 	python3 tests/languages/clojure-cli.py
+	python3 tests/languages/clojure-reader.py
 	python3 tests/languages/clojure-loops.py
 	python3 tests/languages/clojure-vectors.py
 	python3 tests/languages/clojure-maps.py
