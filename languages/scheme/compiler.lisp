@@ -434,24 +434,27 @@
              (emit :cell-store (if global (literal (gethash name *globals*)) (lexical-home name)) value)
              (deliver (literal +unspecified+) next)))
       (if signature
-          (store (or (and (not global) (not (member name *assigned-locals*))
-                          (internal-loop name (cdr signature) (cdr args)))
+          (store (or (and (or global (not (member name *assigned-locals*)))
+                          (numeric-definition node name (cdr signature) (cdr args) global))
                      (procedure node (cdr signature) (cdr args))))
           (expression (second args) #'store)))))
 
 (defvar *standard-definitions* nil)
 (defvar *imported-bindings* nil)
 
-(defun standard-binary (name op)
+(defun standard-procedure (name)
   ;; Match the immutable library cell, not just its spelling. In particular,
   ;; an import can rename subtraction to +, or the REPL can redefine +.
-  (when (and *imported-bindings* *standard-definitions*
-             (member op '("+" "-" "*" "/" "=" "<" ">" "<=" ">=") :test #'equal))
+  (when (and *imported-bindings* *standard-definitions*)
     (let ((binding (gethash name *imported-bindings*))
           (private (gethash name *standard-definitions*)))
       (when (and binding private (eq binding (gethash name *globals*))
                  (eq binding (get private 'library-cell)))
         (car binding)))))
+
+(defun standard-binary (name op)
+  (and (member op '("+" "-" "*" "/" "=" "<" ">" "<=" ">=") :test #'equal)
+       (standard-procedure name)))
 
 (defun numeric-result (fn x y location)
   (if (eq fn #'+)

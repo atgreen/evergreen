@@ -1,0 +1,11 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+(import (scheme base) (scheme write) (scheme read) (scheme time) (evergreen diagnostics))
+(define (branch n)
+  (if (< n 2) n (+ (branch (- n 1)) (branch (- n 2)))))
+(define input (read))
+(write (procedure-tier branch)) (newline)
+(let* ((before (memory-counts)) (t (current-jiffy))
+       (value (branch input))
+       (elapsed (- (current-jiffy) t)) (after (memory-counts)))
+  (write (list value elapsed (jiffies-per-second) (map - after before))) (newline))
+(write (procedure-tier branch)) (newline)

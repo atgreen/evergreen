@@ -240,3 +240,22 @@ print usage on standard error and exit with status 2.
 The build runs the upstream tests, checks the script, compiles it and
 removes the build directory, including all installed sources. It tests
 the executable again before copying it to the requested path.
+
+### Inspect recursive arithmetic
+
+Some procedures call themselves in the middle of an expression. For
+example, Fibonacci needs the answer to its first call while it runs its
+second call. When a procedure uses only its arguments, numeric literals,
+conditionals, immutable binary arithmetic, comparisons, `not` and calls
+to itself, egscm can store pending operands in a reusable vector. The
+vector grows with nesting depth. A tail call needs no extra entry.
+
+A saved alias of a global function checks that the name still refers to
+the original procedure. After reassignment the alias takes the ordinary
+call path, so its recursive calls see the replacement. An unknown call
+or an exposed continuation also needs the ordinary path.
+
+Run `echo 36 | target/release/egscm bench/scheme/branching.scm` to see
+the initial tier, a list of the answer, elapsed ticks, ticks per second
+and memory counters, then the final tier. The expected answer is
+14,930,352. Promotion depends on how long the call runs.
