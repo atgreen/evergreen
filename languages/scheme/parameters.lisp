@@ -12,7 +12,7 @@
                 (block parameter-procedure
                  (when (and *direct* supplied)
                    (let ((entry (assoc key *parameters*))
-                         (value (funcall converter new)))
+                         (value (scall converter new)))
                      (if entry (setf (cdr entry) value) (setf (parameter-initial key) value))
                      (return-from parameter-procedure +unspecified+)))
                  (settled
@@ -32,7 +32,7 @@
 
 (defun make-parameter (initial &optional (converter #'identity))
   (when *direct*
-    (return-from make-parameter (register-parameter (funcall converter initial) converter)))
+    (return-from make-parameter (register-parameter (scall converter initial) converter)))
   (settled
     (push-next (lambda (value) (register-parameter value converter)))
     (tail-call converter initial)))

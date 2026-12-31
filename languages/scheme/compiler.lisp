@@ -20,7 +20,40 @@
 (defvar *pending* nil)
 
 (defun transfer (procedure arguments)
-  (if *direct* (apply procedure arguments) (make-transfer procedure arguments)))
+  (if *direct* (apply #'defer-call procedure arguments) (make-transfer procedure arguments)))
+
+;; A native tail call jumps with at most six arguments. A longer one, and
+;; APPLY, instead hand the callee and its arguments to the nearest
+;; caller that is waiting for a value. Compiled code compares the result
+;; of every such call with this marker.
+(defvar +pending+ (list :pending))
+(defvar *pending-procedure* nil)
+(defvar *pending-arguments* nil)
+
+(defun defer-call (procedure &rest arguments)
+  (setf *pending-procedure* procedure *pending-arguments* arguments)
+  +pending+)
+
+(defun run-pending ()
+  ;; Each deferred call returns here before the next begins, so a chain
+  ;; of them runs in constant stack. FUNCALL keeps no saved packet.
+  (loop
+    (let ((f *pending-procedure*) (args *pending-arguments*))
+      (setf *pending-procedure* nil *pending-arguments* nil)
+      (let ((value (case (length args)
+                     (0 (funcall f))
+                     (1 (funcall f (first args)))
+                     (2 (funcall f (first args) (second args)))
+                     (3 (funcall f (first args) (second args) (third args)))
+                     (4 (funcall f (first args) (second args) (third args) (fourth args)))
+                     (t (apply f args)))))
+        (unless (eq value +pending+) (return value))))))
+
+;; Call a Scheme procedure from Lisp and wait for its value.
+(defmacro scall (function &rest arguments)
+  (let ((value (gensym)))
+    `(let ((,value (funcall ,function ,@arguments)))
+       (if (eq ,value +pending+) (run-pending) ,value))))
 
 ;; A runtime helper written for the dispatcher saves work with PUSH-NEXT
 ;; and returns a transfer. Run the same steps in the same order here.
@@ -312,7 +345,20 @@
         (result :car (cell node)))))
 
 (defun call-homes (homes next)
-  (cond (next (funcall next (apply #'result :invoke homes)))
+  (cond (next
+         ;; The callee may have deferred a call it could not jump to.
+         (let ((value (apply #'result :invoke homes))
+               (deferred (gensym)) (done (gensym)))
+           (emit :branch-eq value (literal +pending+) deferred)
+           (emit :jump done)
+           (emit :label deferred)
+           (emit :invoke value (literal #'run-pending))
+           (emit :label done)
+           (funcall next value)))
+        ((> (length homes) 7)
+         ;; More than six arguments cannot replace this frame. Return
+         ;; the marker to whoever waits for this body's value.
+         (apply #'result :invoke (literal #'defer-call) homes))
         (t (apply #'emit :save-invoke nil homes)
            (emit :return-saved)
            :done)))

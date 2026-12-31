@@ -31,20 +31,20 @@
   (loop until (eq target *winds*) do
     (let ((enter (loop for tail on target when (eq (cdr tail) *winds*) return tail)))
       (if enter
-          (progn (funcall (caar enter)) (setf *winds* enter))
-          (let ((leaving (pop *winds*))) (funcall (cdr leaving)))))))
+          (progn (scall (caar enter)) (setf *winds* enter))
+          (let ((leaving (pop *winds*))) (scall (cdr leaving)))))))
 
 (defun direct-dynamic-wind (before thunk after)
-  (funcall before)
+  (scall before)
   (let ((outer *winds*))
     (setf *winds* (cons (cons before after) outer))
-    (let ((answer (funcall thunk)))
+    (let ((answer (scall thunk)))
       (setf *winds* outer)
-      (funcall after)
+      (scall after)
       answer)))
 
 (defun direct-call-with-values (producer consumer)
-  (let ((answer (funcall producer)))
+  (let ((answer (scall producer)))
     (if (packet-p answer)
         ;; APPLY would hold a saved packet for as long as CONSUMER runs.
         (let ((items (packet-values answer)))
@@ -112,7 +112,7 @@
   (let ((limit (egcl-thread:frame-mark)))
     (setf *base-limit* limit
           *base-depth* (egcl-thread:frame-mark t))
-    (let ((value (funcall thunk)))
+    (let ((value (scall thunk)))
       (setf *base-limit* limit)
       value)))
 
@@ -121,7 +121,7 @@
          (let ((handler (car *handlers*)))
            (with-handlers (cdr *handlers*)
              (lambda ()
-               (let ((value (funcall handler object)))
+               (let ((value (scall handler object)))
                  (if continuable
                      value
                      (signal-exception
@@ -164,7 +164,7 @@
   (loop
     (let* ((p (promise-root promise)) (kind (promise-kind p)) (data (promise-data p)))
       (when (eq kind :ready) (return data))
-      (let ((answer (funcall data)))
+      (let ((answer (scall data)))
         ;; Recursive force or re-entry may already have delivered a result.
         (when (and (eq (promise-kind p) kind) (eq (promise-data p) data))
           (if (eq kind :delay)
@@ -179,7 +179,15 @@
 
 (defun direct-sequence-operation (kind collect fn inputs)
   ;; Keep the answer as an immutable reversed list. A continuation saved
-  ;; inside FN and entered again then builds its own answer.
+  ;; inside FN and entered again then builds its own answer. REVERSE
+  ;; copies, so the list a suspended call still holds is never changed.
+  (when (and (eq kind 'list) (null (cdr inputs)))
+    (return-from direct-sequence-operation
+      (let ((reversed nil))
+        (dolist (item (car inputs))
+          (let ((value (scall fn item)))
+            (when collect (setf reversed (cons value reversed)))))
+        (if collect (reverse reversed) +unspecified+))))
   (let ((cursors (if (eq kind 'list) inputs
                      (mapcar (lambda (seq)
                                (unless (typep seq kind) (error "unexpected sequence type"))
@@ -188,18 +196,19 @@
         (reversed nil))
     (loop until (some #'null cursors) do
       (let ((value (case (length cursors)
-                     (1 (funcall fn (car (first cursors))))
-                     (2 (funcall fn (car (first cursors)) (car (second cursors))))
-                     (3 (funcall fn (car (first cursors)) (car (second cursors))
-                                 (car (third cursors))))
-                     (t (apply fn (mapcar #'car cursors))))))
+                     (1 (scall fn (car (first cursors))))
+                     (2 (scall fn (car (first cursors)) (car (second cursors))))
+                     (3 (scall fn (car (first cursors)) (car (second cursors))
+                               (car (third cursors))))
+                     (t (let ((value (apply fn (mapcar #'car cursors))))
+                          (if (eq value +pending+) (run-pending) value))))))
         (when collect (setf reversed (cons value reversed)))
         (setf cursors (mapcar #'cdr cursors))))
     (if collect (coerce (reverse reversed) kind) +unspecified+)))
 
 (defun direct-list-search (association-p key items compare)
   (loop for tail on items
-        do (let ((found (funcall compare key (if association-p (caar tail) (car tail)))))
+        do (let ((found (scall compare key (if association-p (caar tail) (car tail)))))
              (unless (eq found +false+)
                (return (if association-p (car tail) tail))))
         finally (return +false+)))
@@ -209,7 +218,7 @@
     (let ((step (funcall reader)))
       (cond ((null step) (return +unspecified+))
             ((scheme-error-p step) (return (signal-exception step nil)))
-            (t (compile-in-environment (car step) env)
+            (t (when (eq (compile-in-environment (car step) env) +pending+) (run-pending))
                (setf reader (cdr step)))))))
 
 (defun direct-parameterize (body args)
@@ -217,7 +226,7 @@
     (loop for (parameter value) on args by #'cddr do
       (let ((key (gethash parameter *parameter-procedures*)))
         (unless key (error "expected a parameter"))
-        (push (cons key (funcall (parameter-converter key) value)) bindings)))
+        (push (cons key (scall (parameter-converter key) value)) bindings)))
     (direct-dynamic-wind (lambda () (setf *parameters* bindings))
                          body
                          (lambda () (setf *parameters* outer)))))

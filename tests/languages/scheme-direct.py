@@ -92,6 +92,11 @@ loops = """(import (scheme base) (scheme write))
 (write (let loop ((i 0) (s 0)) (if (= i 3000000) s (loop (+ i 1) (+ s i)))))
 (define (through f n) (if (= n 0) 'done (f f (- n 1))))
 (write (through through 3000000))
+(define (wide n a b c d e f g) (if (= n 0) (+ a b c d e f g) (wide (- n 1) b c d e f g a)))
+(write (wide 3000000 1 2 3 4 5 6 7))
+(define (applied n acc) (if (= n 0) acc (apply applied (list (- n 1) (+ acc 1)))))
+(write (applied 3000000 0))
+(write (+ 1 (apply + 1 2 (list 3 4)) (wide 3 1 2 3 4 5 6 7)))
 """
 
 
@@ -152,7 +157,7 @@ for tier in ("t1", "t2", "auto"):
             if a != b:
                 print("  want", a, "\n  got ", b)
     got = run(direct, tier, loops)
-    if (got.returncode, got.stdout, got.stderr) != (0, "3000000#t4499998500000done", ""):
+    if (got.returncode, got.stdout, got.stderr) != (0, "3000000#t4499998500000done28300000039", ""):
         failed = True
         print(tier, "tail calls failed:", got.returncode, got.stdout[-80:], got.stderr[-300:])
     got = run(direct, tier, continuations)
@@ -160,5 +165,5 @@ for tier in ("t1", "t2", "auto"):
         failed = True
         print(tier, "continuations failed:", got.returncode, got.stdout[-120:], got.stderr[-300:])
     if not failed:
-        print(tier, "35 semantic lines match and 12,000,000 tail calls ran in constant stack, and nested and resumed continuations were all captured")
+        print(tier, "35 semantic lines match and 18,000,000 tail calls ran in constant stack, and nested and resumed continuations were all captured")
 sys.exit(failed)

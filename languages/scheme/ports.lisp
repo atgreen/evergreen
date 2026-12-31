@@ -50,7 +50,7 @@
   (unless (port-p port) (error "expected a port"))
   (when *direct*
     (return-from call-with-port
-      (let ((answer (funcall proc port)))
+      (let ((answer (scall proc port)))
         (close-port port)
         answer)))
   (settled
