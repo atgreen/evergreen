@@ -63,9 +63,7 @@
                     ;; The JVM fills 32 outputs and probes for a next chunk.
                     (let ((items nil))
                       (loop repeat 32 while (ready) do (push (pop pending) items))
-                      (let ((tail (or (chunk) :empty)))
-                        (dolist (item items tail)
-                          (setf tail (seq-pair item tail))))))))))
+                      (prepend-chunk items (or (chunk) :empty))))))))
       (or (chunk) :empty))))
 
 (defun as-sequence (first &rest more)

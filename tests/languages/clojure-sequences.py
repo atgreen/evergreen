@@ -2,6 +2,32 @@
 """Check traversal without confusing an empty sequence and a nil item."""
 from clojure_reference import compare
 
+compare(r"""
+(def xs (vec (range 70)))
+(defn audit [coll]
+  (let [seen (atom 0)
+        ys (map (fn [x] (swap! seen inc) x) coll)]
+    [(chunked-seq? coll) (chunked-seq? (seq coll))
+     (first ys) @seen (chunked-seq? (seq ys))]))
+(prn (mapv audit [xs (rest xs) (range 70) (rest (range 70)) (range) (range 0 5 0)]))
+(prn (mapv audit [(filter odd? xs) (concat [1 2] xs) (sequence (map inc) xs)
+                  (map + xs xs) '(3 2) "abc" []]))
+(def seen (atom []))
+(def ys (filter (fn [x] (swap! seen conj x) (> x 35)) xs))
+(prn [(count @seen) (first ys) (count @seen) (nth ys 28) (count @seen)])
+(prn (mapv (fn [coll]
+             (let [n (atom 0) s (mapcat (fn [x] (swap! n inc) [x]) coll)]
+               [@n (first s) @n]))
+           [xs (range 50) (range) (iterate inc 1)]))
+(prn (try (first (map #(if (= % 20) (throw (ex-info "boom" {})) %) xs))
+          (catch Throwable e :caught)))
+""", r"""[[false true 0 32 true] [true true 1 31 true] [true true 0 32 true] [true true 1 32 true] [false false 0 1 false] [false false 0 1 false]]
+[[false true 1 16 true] [false true 1 2 true] [false true 1 32 true] [false false 0 1 false] [false false 3 1 false] [false false \a 1 false] [false false nil 0 false]]
+[0 36 64 64 70]
+[[32 0 32] [32 0 32] [4 0 4] [4 1 4]]
+:caught
+""", "chunked map, filter, concat and mapcat callback timing")
+
 compare("""
 (prn (drop-last [nil false :a]) (drop-last nil) (drop-last 8 [1 2])
      (drop-last -1 [1 2]) (drop-last 1.1M [1 2 3 4]) (drop-last 3N (range 5)))

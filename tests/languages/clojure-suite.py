@@ -261,6 +261,7 @@ REQUIRED = {
     "clojure.core-test.symbol-qmark",
     "clojure.core-test.take",
     "clojure.core-test.to-array",
+    "clojure.core-test.transduce",
     "clojure.core-test.transient",
     "clojure.core-test.true-qmark",
     "clojure.core-test.type",

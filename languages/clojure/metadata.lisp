@@ -57,6 +57,7 @@
         ((pmap-p x) (pmap-metadata x))
         ((list-node-p x) (list-node-metadata x))
         ((view-p x) (view-metadata x))
+        ((bounded-range-p x) (bounded-range-metadata x))
         ((seq-pair-p x) (seq-pair-metadata x))
         ((deferred-p x) (deferred-metadata x))))
 
@@ -75,7 +76,10 @@
         ((eq x :empty) (if m (list-node nil nil 0 m) :empty))
         ((list-node-p x) (list-node (list-node-first x) (list-node-rest x) (list-size x) m))
         ((view-p x) (view (view-source x) (view-index x) m))
-        ((seq-pair-p x) (seq-pair (seq-pair-first x) (seq-pair-rest x) m))
+        ((bounded-range-p x)
+         (bounded-range (bounded-range-start x) (bounded-range-end x) (bounded-range-step x) m))
+        ((seq-pair-p x)
+         (seq-pair (seq-pair-first x) (seq-pair-rest x) m (seq-pair-chunk-size x)))
         ((deferred-p x)
          ;; Clojure realizes the head before attaching metadata. Sharing
          ;; the resulting sequence prevents a second run of the thunk.

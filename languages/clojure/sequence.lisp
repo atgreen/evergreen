@@ -5,10 +5,25 @@
 ;; A view remembers its starting index, sharing the original collection.
 ;; A cons may point at any sequence, including a view of a vector.
 (defstruct (view (:constructor view (source index &optional metadata))) source index metadata)
-(defstruct (seq-pair (:constructor seq-pair (first rest &optional metadata))) first rest metadata)
+(defstruct (seq-pair (:constructor seq-pair (first rest &optional metadata chunk-size)))
+  first rest metadata chunk-size)
+(defstruct (bounded-range (:constructor bounded-range (start end step &optional metadata)))
+  start end step metadata)
 
 (defun seq-p (x)
-  (or (persistent-list-p x) (deferred-p x) (view-p x) (seq-pair-p x)))
+  (or (persistent-list-p x) (deferred-p x) (view-p x) (seq-pair-p x) (bounded-range-p x)))
+
+(defun chunk-limit (s)
+  ;; A vector keeps its original block boundaries after rest. A numeric
+  ;; range starts a new block at the current value, possibly ending early.
+  (cond ((bounded-range-p s) 32)
+        ((and (view-p s) (pvec-p (view-source s))) (- 32 (mod (view-index s) 32)))
+        ((seq-pair-p s) (seq-pair-chunk-size s))))
+
+(defun prepend-chunk (reversed tail)
+  (let ((size 0))
+    (dolist (item reversed tail)
+      (setf tail (seq-pair item tail nil (incf size))))))
 
 (defun sequential-p (x)
   (or (seq-p x) (pvec-p x)))
@@ -41,6 +56,7 @@
 (defun seq-head (s)
   (cond ((null s) nil)
         ((view-p s) (indexed-read (view-source s) (view-index s)))
+        ((bounded-range-p s) (bounded-range-start s))
         ((seq-pair-p s) (seq-pair-first s))
         (t (list-node-first s))))
 
@@ -49,6 +65,10 @@
         ((view-p s)
          (let ((next (1+ (view-index s))) (source (view-source s)))
            (if (< next (indexed-size source)) (view source next) :empty)))
+        ((bounded-range-p s)
+         (let ((step (bounded-range-step s)))
+           (range-from (numeric-operation #'+ (bounded-range-start s) step t)
+                       (bounded-range-end s) step)))
         ((seq-pair-p s) (seq-pair-rest s))
         (t (list-node-rest s))))
 
@@ -208,6 +228,7 @@
   (funcall bind "group-by" #'seq-group-by)
   (funcall bind "seq" #'as-seq)
   (funcall bind "seq?" (lambda (x) (if (seq-p x) :true :false)))
+  (funcall bind "chunked-seq?" (lambda (x) (if (chunk-limit x) :true :false)))
   (funcall bind "empty?" (lambda (x) (if (as-seq x) :false :true)))
   (funcall bind "doall" (realize-sequence t))
   (funcall bind "dorun" (realize-sequence nil))

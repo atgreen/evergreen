@@ -950,9 +950,16 @@ also works. Returning `reduced` stops before reading the next entry.
 The same tests exercise `lazy-seq`, `range`, `iterate`, `filter`,
 `map`, `take`, `drop` and `concat`. A lazy step saves a function until
 the first request and caches its result. EGSCM and EGCL are unnecessary
-when running these programs with `egclj`. These lazy operations generally
-realize elements one at a time. Programs
-should avoid depending on how far ahead the JVM realizes chunks.
+when running these programs with `egclj`.
+
+`map` with one input and `filter` process vector sequences and bounded,
+nonzero-step ranges in batches called chunks. For example, asking for
+the first result of `(map f (range 70))` calls `f` 32 times. Using
+`(range)` instead calls it once. `(chunked-seq? (seq xs))` checks
+whether the input exposes chunks. A vector keeps its original chunk
+boundaries after `rest`, while a finite range can start a new batch
+at its current value. `concat` preserves these boundaries, and `filter`
+can return a shorter chunk or skip a rejected batch entirely.
 
 `take` and `drop` accept big integer and decimal counts in both their
 sequence and transducer forms. For example, `(drop 1.1M [0 1 2 3])`
