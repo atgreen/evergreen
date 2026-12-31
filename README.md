@@ -43,25 +43,11 @@ Each REPL runs on your own machine, in the experimental
 [WebAssembly port](docs/user/browser.md). Nothing is installed and nothing
 is sent to a server.
 
-<table>
-  <tr>
-    <td align="center" width="33%">
-      <h3>Common Lisp</h3>
-      <a href="https://atgreen.github.io/evergreen/repl/"><b>▶&nbsp;Open&nbsp;the&nbsp;REPL</b></a><br>
-      <sub><code>egcl</code> · ANSI Common Lisp</sub>
-    </td>
-    <td align="center" width="33%">
-      <h3>Scheme</h3>
-      <a href="https://atgreen.github.io/evergreen/repl/scheme/"><b>▶&nbsp;Open&nbsp;the&nbsp;REPL</b></a><br>
-      <sub><code>egscm</code> · R7RS-small with SRFIs</sub>
-    </td>
-    <td align="center" width="33%">
-      <h3>Clojure</h3>
-      <a href="https://atgreen.github.io/evergreen/repl/clojure/"><b>▶&nbsp;Open&nbsp;the&nbsp;REPL</b></a><br>
-      <sub><code>egclj</code> · preview of a native dialect</sub>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <a href="https://atgreen.github.io/evergreen/repl/"><img src="docs/assets/repl-common-lisp.svg" alt="Evergreen Common Lisp: open the REPL" width="32%"></a>
+  <a href="https://atgreen.github.io/evergreen/repl/scheme/"><img src="docs/assets/repl-scheme.svg" alt="Evergreen Scheme: open the REPL" width="32%"></a>
+  <a href="https://atgreen.github.io/evergreen/repl/clojure/"><img src="docs/assets/repl-clojure.svg" alt="Evergreen Clojure: open the REPL" width="32%"></a>
+</p>
 
 Each page is a terminal with a Lisp line editor: Enter runs a complete
 form and otherwise starts an indented line, matching brackets are
