@@ -165,6 +165,7 @@ REQUIRED = {
     "clojure.core-test.reverse",
     "clojure.core-test.rseq",
     "clojure.core-test.run-bang",
+    "clojure.core-test.satisfies-qmark",
     "clojure.core-test.second",
     "clojure.core-test.select-keys",
     "clojure.core-test.send",

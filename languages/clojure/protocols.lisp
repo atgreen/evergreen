@@ -77,7 +77,7 @@
               (loop-body body (loop for i from 1 below (length params) collect i) (cdr params)))
             (loop-body body (loop for i below (length params) collect i) params))))))
 
-(defun compile-methods (protocol nodes record)
+(defun compile-methods (protocol nodes owner runtime)
   (let ((methods nil))
     (dolist (node nodes)
       (let* ((parts (method-parts node)) (name (symbol-name (identifier (car parts))))
@@ -89,8 +89,14 @@
             (unless (member sig (protocol-signatures protocol) :test #'equal)
               (fail header "no matching signature for ~A in ~A" name (protocol-name protocol)))
             (when (assoc sig methods :test #'equal) (fail header "duplicate implementation"))
-            (push (cons sig (compile-method-body (bindings header) (cdr clause) record))
-                  methods)))))
+            (let ((params (bindings header)) (body (cdr clause)))
+              (push (cons sig (if runtime
+                                  (field-closure (length params)
+                                    (lambda ()
+                                      (loop-body body (loop for i below (length params) collect i)
+                                                 params)))
+                                  (compile-method-body params body owner)))
+                    methods))))))
     methods))
 
 (defun protocol-at (node)
@@ -104,20 +110,35 @@
       (unless (native-class-p value) (fail node "expected a type or nil"))
       value)))
 
-(defun extend-groups (fixed groups by-protocol &optional record)
+(defun publish-methods (protocol class methods)
+  (setf (protocol-extensions protocol)
+        (acons class methods (remove class (protocol-extensions protocol) :key #'car)))
+  nil)
+
+(defun method-installer (protocol class signatures)
+  (lambda (&rest functions)
+    (publish-methods protocol class (mapcar #'cons signatures functions))))
+
+(defun extend-groups (fixed groups by-protocol &key owner runtime)
   ;; Compile every group before publishing any of them. A bad method
   ;; must not replace a working implementation in a running REPL.
-  (let ((pending nil))
+  (let ((pending nil) (answer (when runtime (literal nil))))
     (loop while groups for header = (pop groups)
           for protocol = (if by-protocol fixed (protocol-at header))
           for class = (if by-protocol (class-at header) fixed)
           for methods = (loop while (and groups (consp (form-value (car groups))))
                               collect (pop groups))
-          do (push (list protocol class (compile-methods protocol methods record)) pending))
+          do (push (list protocol class (compile-methods protocol methods owner runtime)) pending))
     (loop for (protocol class methods) in (nreverse pending) do
-      (setf (protocol-extensions protocol)
-            (acons class methods (remove class (protocol-extensions protocol) :key #'car)))))
-  nil)
+      ;; An extension inside a function takes effect only when executed.
+      ;; Each call supplies fresh closures with that invocation's locals.
+      (if runtime
+          (setf answer
+                (apply #'result :invoke
+                       (literal (method-installer protocol class (mapcar #'car methods)))
+                       (mapcar #'cdr methods)))
+          (publish-methods protocol class methods)))
+    answer))
 
 (defun protocol-procedures (bind)
   (funcall bind "satisfies?" (lambda (p x) (if (implementation p (value-class x)) :true :false)))

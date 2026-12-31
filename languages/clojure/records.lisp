@@ -176,7 +176,7 @@
         (push (list (lambda (map) (record-from-map class map))
                     (qualify (concatenate 'string "map->" name))) bindings))
       (let ((*pending-definitions* (mapcar #'list bindings)))
-        (extend-groups class groups nil class))
+        (extend-groups class groups nil :owner class))
       (dolist (cell bindings)
         (setf (gethash (second cell) *vars*) cell)
         (remhash (second cell) *macros*)))

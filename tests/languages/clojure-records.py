@@ -138,6 +138,22 @@ compare("""
 [7 :immutable :unknown]
 """, "native type identity, field access, mutation, capture and validation")
 
+compare("""
+(ns late)
+(defprotocol Label (label [x] [x k]))
+(deftype Box [])
+(deftype Other [])
+(defn install [s]
+  (extend-type Box Label (label ([x] s) ([x k] [s k]))))
+(defn install-other [s]
+  (extend-protocol Label Other (label [_] s) (label [_ k] [k s])))
+(let [b (->Box) o (->Other)]
+  (when false (install :unused))
+  (prn [(satisfies? Label b) (install :a) (label b 4) (install :b) (label b)
+        (satisfies? Label o) (install-other :x) (label o 5) (label b 6)]))
+""", "[false nil [:a 4] nil :b false nil [5 :x] [:b 6]]\n",
+        "runtime protocol extensions capture locals and update existing instances")
+
 bad = """(defprotocol Sized (size [x]))
 (defrecord Bag [x] Sized (size [this] x))
 (def b (->Bag 42))

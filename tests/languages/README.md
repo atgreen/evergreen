@@ -970,7 +970,10 @@ native Core functions. The first argument selects the implementation.
 the specified type directly. For example, an extension to `Number` covers
 a `Long` value but does not count as a direct extension to `Long`.
 `nil` requires its own extension. Method signatures have fixed argument
-counts and may have several arities.
+counts and may have several arities. Inside functions, `extend-type`
+and `extend-protocol` install methods when the expression runs. A method
+can capture a local value from that call. Existing instances see the
+new method on the next call.
 
 ### Clojure metadata
 
