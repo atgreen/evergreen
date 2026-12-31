@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "8174b4300e9cb76a0b09e0852fc064eb7327ba99beeb58081c7586ff7bec34e9"
+PROBE_DIGEST = "a9f4046befd16202b76b94fa4295a740b87bc51fdf055352537512575bbf7459"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -302,6 +302,10 @@ PROBES = [
     ("clojure.core/with-in-str", "1+", "(with-in-str \"outer\" [(with-in-str \"inner\" (read-line)) (read-line)])"),
     ("clojure.core/read-line", "0", "(with-in-str \"雪\\r\\n\\nlast\" (vec (repeatedly 4 read-line)))"),
     ("clojure.core/slurp", "1+", "(with-in-str \"雪\\r\\nlast\" (slurp *in*))"),
+    ("clojure.core/spit", "2+", "(let [p \"plain.txt\"] [(spit p :ok) (slurp p)])"),
+    ("clojure.core/spit", "2+", "(let [p \"append.txt\"] (spit p \"雪\") [(spit p \"!\" :append true) (slurp p)])"),
+    ("clojure.core/slurp", "1+", "(let [p \"utf8.txt\"] (spit p \"é雪\" :encoding \"UTF-8\") (slurp p :encoding \"UTF-8\"))"),
+    ("clojure.java.io/delete-file", "1+", "(let [p \"delete.txt\"] (spit p \"x\") [(clojure.java.io/delete-file p) (clojure.java.io/delete-file p true)])"),
 ]
 
 
@@ -327,8 +331,11 @@ def inventory(cp, output):
 
 def check(cmd, path, expected=None, *, after=()):
     try:
-        p = subprocess.run([*cmd, path.name, *after], cwd=path.parent, timeout=30,
-                           capture_output=True, encoding="utf-8")
+        # File probes must never see the output of a previous host or case.
+        with tempfile.TemporaryDirectory(dir=path.parent) as work:
+            shutil.copy2(path, work)
+            p = subprocess.run([*cmd, path.name, *after], cwd=work, timeout=30,
+                               capture_output=True, encoding="utf-8")
     except UnicodeDecodeError as error:
         # Keep a malformed response distinct from a valid replacement
         # character and let the rest of the comparison run.

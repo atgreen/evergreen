@@ -360,6 +360,7 @@
     (install-library "clojure.set" #'set-procedures)
     (install-library "clojure.walk" #'walk-procedures)
     (install-library "clojure.edn" #'edn-procedures)
+    (install-library "clojure.java.io" #'io-procedures)
     (loop while args for arg = (pop args) do
       (cond ((equal arg "--noinform") (setf noinform t))
             ((equal arg "--tier")

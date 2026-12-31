@@ -207,6 +207,33 @@ with TemporaryDirectory() as tmp:
         assert (p.returncode, p.stdout, p.stderr) == (0, "π\n|雪\ncafé\n".encode(), b""), p
         print(f"{command[-1]}: UTF-8 stdin and relative file passed")
 
+    source.write_text(r"""
+(require '[clojure.java.io :as io])
+(let [p "roundtrip-雪.txt"]
+ (prn (spit p "old contents") (spit p "é\r\n雪" :encoding "UTF-8") (slurp p))
+ (prn (spit p "…" :append true) (slurp p :encoding "utf8"))
+ (prn (mapv (fn [x] (spit p x) (slurp p)) [nil false :k [1 "two"] 1/3]))
+ (prn (io/delete-file p) (io/delete-file p true) (try (io/delete-file p) (catch Throwable e :bad)))
+ (prn (spit p "" :append true) (slurp p))
+ (prn (mapv (fn [f] (try (f) :ok (catch Throwable e :bad)))
+            [#(slurp p :encoding "UNKNOWN") #(spit p "a" :encoding "UNKNOWN")
+             #(spit p "hi" :append) #(slurp p :encoding) #(slurp nil) #(spit nil "")]))
+ (prn (io/delete-file p true)))
+""")
+    expected = r"""nil nil "é\r\n雪"
+nil "é\r\n雪…"
+["" "false" ":k" "[1 \"two\"]" "1/3"]
+true true :bad
+nil ""
+[:bad :bad :bad :bad :bad :bad]
+true
+""".encode()
+    for command in commands:
+        p = subprocess.run([*command, source], cwd=tmp, capture_output=True, timeout=30)
+        assert (p.returncode, p.stdout, p.stderr) == (0, expected, b""), p
+        assert not (Path(tmp) / "roundtrip-雪.txt").exists()
+        print(f"{command[-1]}: UTF-8 overwrite, append, errors and cleanup passed")
+
 compare(r"""
 (require '[clojure.string :as str])
 (println (->> [" Ada " "" "Ada" "Grace"]

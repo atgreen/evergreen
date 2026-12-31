@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 282 example programs, and compares each example's output
+inventory and 286 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -613,7 +613,8 @@ failure in each mode. The portability adapter checks for
 any thrown exception, identifies big integers with the upstream default
 integer predicates, recognizes native lazy sequences with `instance?`,
 implements `sleep` with a timed wait on a fresh promise,
-selects JVM string indexing expectations and always
+provides string readers and temporary files in the runner's private
+directory, selects JVM string indexing expectations and always
 attempts guarded tests so missing functions surface as errors. Other
 portability helpers may still be unavailable. ClojureNative uses its
 own test library and the upstream portability file. See
@@ -1135,9 +1136,13 @@ characters or booleans
 of the same kind as keys, with `nil` first, or supply a comparator
 returning a boolean or a signed number. Native strings use Unicode
 code points, so ordering above U+FFFF can differ from JVM UTF-16
-ordering. One-argument `slurp` reads a UTF-8 file by name or reads
-the dynamic input stream `*in*` to the end. URL and encoding options
-are unsupported.
+ordering. `slurp` reads a UTF-8 file by name or reads a stream such
+as `*in*` to the end. `(spit "log.txt" "hello")` creates or replaces a
+file and returns `nil`. Add `:append true` to append. Both functions
+accept `:encoding "UTF-8"`. Other encodings and URLs are unsupported.
+After `(require '[clojure.java.io :as io])`, use
+`(io/delete-file "log.txt")` for cleanup. A second argument of `true`
+suppresses file errors.
 
 `read-line` reads one line from `*in*` and strips LF, CR or CRLF. It
 returns `""` for a blank line and `nil` at end of input. For example,

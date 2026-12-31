@@ -300,6 +300,7 @@ REQUIRED = {
     "clojure.core-test.simple-keyword-qmark",
     "clojure.core-test.simple-symbol-qmark",
     "clojure.core-test.slash",
+    "clojure.core-test.slurp",
     "clojure.core-test.some",
     "clojure.core-test.some-fn",
     "clojure.core-test.some-minus-gt",
@@ -310,6 +311,7 @@ REQUIRED = {
     "clojure.core-test.sorted-map",
     "clojure.core-test.sorted-qmark",
     "clojure.core-test.special-symbol-qmark",
+    "clojure.core-test.spit",
     "clojure.core-test.star",
     "clojure.core-test.star-squote",
     "clojure.core-test.str",
@@ -489,6 +491,19 @@ def check_adapter(native, hosts, work):
         result = execute([*hosts[tier], script], work, (3, 3), trace_t2=tier == "t2")
         if result["status"] != "pass":
             raise SystemExit(f"{tier} fixture self-test failed: {result}")
+
+    script.write_text("""(require '[clojure.test :refer [deftest is]]
+         '[clojure.core-test.portability :as p])
+(deftest files
+  (is (= :caught (try (p/with-temp-file [path]
+                         (throw (ex-info "expected" {})))
+                       (catch Throwable e :caught)))))
+(clojure.test/run-tests 'user)
+""")
+    for tier in TIERS:
+        result = execute([*hosts[tier], script], work, (1, 1), trace_t2=tier == "t2")
+        if result["status"] != "pass" or any(work.glob("cts-*.tmp")):
+            raise SystemExit(f"{tier} temporary file cleanup failed: {result}")
 
 
 def write_table(path, counts, hosts, statuses):
