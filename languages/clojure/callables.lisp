@@ -41,7 +41,26 @@
     (emit :label done)
     dst))
 
+(defun complement-function (fn)
+  (lambda (&rest args)
+    (if (member (apply (call-target fn) args) '(nil :false)) :true :false)))
+
+(defun partial-function (fn &rest fixed)
+  (if fixed
+      (lambda (&rest args) (apply (call-target fn) (append fixed args)))
+      fn))
+
+(defun juxtapose-functions (first &rest others)
+  (let ((functions (cons first others)))
+    (lambda (&rest args)
+      (let ((values (make-vec)))
+        (dolist (fn functions values)
+          (setf values (conj-one values (apply (call-target fn) args))))))))
+
 (defun callable-procedures (bind)
+  (funcall bind "complement" #'complement-function)
+  (funcall bind "partial" #'partial-function)
+  (funcall bind "juxt" #'juxtapose-functions)
   (funcall bind "ifn?" (lambda (x) (if (callable-p x) :true :false)))
   (funcall bind "fn?" (lambda (x) (if (functionp x) :true :false)))
   (funcall bind "keyword?" (lambda (x) (if (keyword-value-p x) :true :false))))

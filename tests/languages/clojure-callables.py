@@ -3,6 +3,29 @@
 from clojure_reference import compare
 
 compare("""
+(prn [(mapv (complement :hidden) [{} {:hidden false} {:hidden 0}])
+      ((complement =) 1 1 1 2) ((complement (constantly nil)))])
+(prn [(partial :x) ((partial vector 1 2 3 4) 5 6) ((partial :x {}) :missing)])
+(let [calls (atom [])
+      record (fn [x] (fn [& args] (swap! calls conj x) (vec args)))
+      both (juxt (record :a) (record :b) :k identity)]
+  (prn [@calls (both {:k 42}) @calls]))
+(prn [((juxt + *)) ((juxt + vector) 1 2 3 4 5)])
+(defn current [x] (inc x))
+(def saved (juxt #'current (partial #'current 1)))
+(defn current [& xs] (apply + xs))
+(prn (saved 10))
+(let [fs [(juxt nil) (partial 1 :x) (complement nil)]]
+  (prn (mapv (fn [f] (try (f) (catch Throwable e :error))) fs)))
+""", """[[true true false] true true]
+[:x [1 2 3 4 5 6] :missing]
+[[] [[{:k 42}] [{:k 42}] 42 {:k 42}] [:a :b]]
+[[0 1] [15 [1 2 3 4 5]]]
+[10 11]
+[:error :error :error]
+""", "complement, partial and juxt preserve argument order, effects and late Var resolution")
+
+compare("""
 (println (map ifn? [nil false 1 :x 'x {} [] #{} '() #'inc inc]))
 (println [('x {'x 42}) ('x nil 42) (:key nil :none) (#{} :key)])
 (println [(:n {:n 42}) ({:n false} :n :missing) (#{1 2} 2) ([42] 0)])

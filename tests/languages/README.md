@@ -803,6 +803,11 @@ or symbol, `(my-map key default)`, vector indexing and set membership.
 These values also work as arguments to `map`, `filter`, `apply` and
 state updates. A callable Var resolves its current binding on each
 call. Use `ifn?` for callable values and `fn?` for functions.
+`complement` reverses a predicate's truth value. `partial` saves leading
+arguments, returning the original callable if none are supplied.
+`juxt` applies each callable from left to right to the same arguments
+and returns a vector. For example, `((juxt :x :y) {:y 2 :x 1})` gives
+`[1 2]`. All three defer calls until the returned function runs.
 `true?` and `false?` check the exact booleans. Only `nil` and `false`
 coerce to false with `boolean`. The predicates `boolean?`, `char?` and
 `any?` accept one argument. `constantly` returns a function that ignores
