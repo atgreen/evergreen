@@ -59,6 +59,11 @@ cases = {
                "1", "0", "2", "nil", "42"]),
 }
 
+def shown(name, n):
+    # Clojure prints an integer beyond a long as a BigInt.
+    return f"{n}N" if name == "egclj" and n > 2**63 - 1 else str(n)
+
+
 for name, (source, call, tier, expected) in cases.items():
     left, right = {"egclj": "[]"}.get(name, "()"), {"egclj": "]"}.get(name, ")")
     left = left[:1]
@@ -68,11 +73,11 @@ for name, (source, call, tier, expected) in cases.items():
         # egclj compiles + as a plain generic operation with a failure
         # handler, so the (step "bad") after promotion is itself a miss
         # and seven overflows fill the log.
-        expected.extend([f"{left}{x + 40} {previous}{right}",
+        expected.extend([f"{left}{shown(name, x + 40)} {shown(name, previous)}{right}",
                          "2" if i < (6 if name == "egclj" else 7) else "1"])
         previous = x
     source += call.format(2) + "\n"
-    expected.append(f"{left}42 {previous}{right}")
+    expected.append(f"{left}42 {shown(name, previous)}{right}")
     if name == "egcl":
         source += cl_site + "\n"
         expected.append("T")
