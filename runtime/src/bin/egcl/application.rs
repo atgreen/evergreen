@@ -1397,7 +1397,15 @@ impl ResidentTiering {
                 None
             },
             adaptive: adaptive.then(|| Policy::new(std::time::Instant::now())),
-            background: background.then(Background::start).transpose()?,
+            // The worker spawned at launch is this one. Starting another
+            // would restore the image a second time.
+            background: match background {
+                true => match PRESTARTED.lock().ok().and_then(|mut slot| slot.take()) {
+                    Some(early) => Some(early),
+                    None => Some(Background::start()?),
+                },
+                false => None,
+            },
             attempted: Default::default(),
             helper_input: names.iter().position(|n| n == "EGCL.XC::HELPER-T2-INPUT"),
             attempted_helpers: Default::default(),

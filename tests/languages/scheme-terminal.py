@@ -23,7 +23,8 @@ p = terminal(b"(define n 40)\n(+ n\n 2)\n:quit\n\x04")
 assert p.stdout.startswith("Evergreen Scheme "), p
 assert "(x86-64, Linux)" in p.stdout and "No warranty." in p.stdout, p
 assert p.stdout.endswith("Type :quit or press Ctrl-D to exit.\n\n42\n"), p
-assert p.stderr == "EGSCM> EGSCM> ... EGSCM> ", p
+# The second line of the sum is already waiting, so nothing asks for it.
+assert p.stderr == "EGSCM> EGSCM> EGSCM> ", p
 p = terminal(b"42 43\n\x04", "--noinform")
 assert (p.stdout, p.stderr) == ("42\n43\n", "EGSCM> EGSCM> "), p
 p = terminal(b"(exit)\n\x04", "--noinform")
