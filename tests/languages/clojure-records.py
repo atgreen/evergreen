@@ -154,6 +154,20 @@ compare("""
 """, "[false nil [:a 4] nil :b false nil [5 :x] [:b 6]]\n",
         "runtime protocol extensions capture locals and update existing instances")
 
+compare(r"""
+(ns anonymous)
+(defprotocol Msg (msg [x]))
+(defn make-obj [s]
+  (reify Msg (msg [this] [s (:k (meta this))])
+         Object (toString [_] s)
+         clojure.lang.Seqable (seq [_] (seq s))))
+(let [a (make-obj "ab") b (make-obj "cd") m (with-meta a {:k 5})]
+  ;;gc
+  (prn [(msg a) (msg b) (msg m) (= (class a) (class b))
+        (extends? Msg (class a)) (str m) (vec (seq m))]))
+""", r"""[["ab" nil] ["cd" nil] ["ab" 5] true true "ab" [\a \b]]
+""", "reify instances share a class and retain their own captures through metadata changes")
+
 bad = """(defprotocol Sized (size [x]))
 (defrecord Bag [x] Sized (size [this] x))
 (def b (->Bag 42))

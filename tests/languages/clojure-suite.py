@@ -161,6 +161,7 @@ REQUIRED = {
     "clojure.core-test.rational-qmark",
     "clojure.core-test.realized-qmark",
     "clojure.core-test.reduce",
+    "clojure.core-test.reify",
     "clojure.core-test.rest",
     "clojure.core-test.reverse",
     "clojure.core-test.rseq",

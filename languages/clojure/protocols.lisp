@@ -7,11 +7,17 @@
 ;; immutable snapshot so a later extension also reaches existing callers.
 (defstruct protocol name signatures extensions)
 
+(defparameter *object-protocol* (make-protocol :name "Object" :signatures '(("toString" . 1))))
+(defparameter *seqable-protocol* (make-protocol :name "Seqable" :signatures '(("seq" . 1))))
+
+(defun direct-implementation (protocol class)
+  (and class (assoc protocol (native-class-direct class))))
+
 (defun implementation (protocol class)
   (let ((entries (protocol-extensions protocol)))
     (if (null class) (assoc nil entries)
         (loop for key = class then (native-class-parent key)
-              while key thereis (assoc key entries)))))
+              while key thereis (or (direct-implementation protocol key) (assoc key entries))))))
 
 (defun method-function (protocol name)
   (lambda (&rest args)
@@ -25,6 +31,9 @@
         (error "no implementation of ~A/~A for ~A"
                (protocol-name protocol) name (if class (native-class-name class) "nil")))
       (apply fn args))))
+
+(defun reified-seq (object)
+  (funcall (method-function *seqable-protocol* "seq") object))
 
 (defun method-parts (node)
   (let ((parts (form-value node)))
@@ -60,22 +69,24 @@
     (dolist (method methods) (publish-name method (method-function protocol method)))
     symbol))
 
-(defun compile-method-body (params body class)
-  ;; The receiver occupies slot zero. Bind fields first so parameters and
-  ;; nested locals can shadow them. Closures capture the ordinary homes.
-  (let ((*mutable-fields* nil))
-    (compile-body (length params)
-      (lambda ()
-        (dolist (key (and class (native-class-keys class)))
-          (let ((binding (cons (clojure-name (symbol-name key))
-                               (result :invoke (literal #'instance-slot) 0 (literal key)))))
-            (push binding (builder-locals *body*))
-            (when (member key (native-class-mutable class)) (push binding *mutable-fields*))))
-        (if class
-            (progn
-              (bind-pattern (car params) 0)
-              (loop-body body (loop for i from 1 below (length params) collect i) (cdr params)))
-            (loop-body body (loop for i below (length params) collect i) params))))))
+(defun compile-method-body (params body class runtime)
+  ;; Direct methods recur without their receiver. External extensions
+  ;; are ordinary functions whose first argument is the receiver.
+  (flet ((generate ()
+           (dolist (key (and class (native-class-keys class)))
+             (let ((binding (cons (clojure-name (symbol-name key))
+                                  (result :invoke (literal #'instance-slot) 0 (literal key)))))
+               (push binding (builder-locals *body*))
+               (when (member key (native-class-mutable class)) (push binding *mutable-fields*))))
+           (if (or class (eq runtime :reify))
+               (progn
+                 (bind-pattern (car params) 0)
+                 (loop-body body (loop for i from 1 below (length params) collect i) (cdr params)))
+               (loop-body body (loop for i below (length params) collect i) params))))
+    (if runtime
+        (field-closure (length params) #'generate)
+        (let ((*mutable-fields* nil))
+          (compile-body (length params) #'generate)))))
 
 (defun compile-methods (protocol nodes owner runtime)
   (let ((methods nil))
@@ -89,20 +100,41 @@
             (unless (member sig (protocol-signatures protocol) :test #'equal)
               (fail header "no matching signature for ~A in ~A" name (protocol-name protocol)))
             (when (assoc sig methods :test #'equal) (fail header "duplicate implementation"))
-            (let ((params (bindings header)) (body (cdr clause)))
-              (push (cons sig (if runtime
-                                  (field-closure (length params)
-                                    (lambda ()
-                                      (loop-body body (loop for i below (length params) collect i)
-                                                 params)))
-                                  (compile-method-body params body owner)))
-                    methods))))))
+            (push (cons sig (compile-method-body (bindings header) (cdr clause) owner runtime))
+                  methods)))))
     methods))
 
 (defun protocol-at (node)
   (let ((value (var-value (var-cell node))))
     (unless (protocol-p value) (fail node "expected a protocol"))
     value))
+
+(defun reified-method (index)
+  (lambda (self &rest args)
+    (apply (svref (reified-functions self) index) self args)))
+
+(defun compile-reify (groups)
+  ;; Each source site owns one descriptor. Its methods select a closure
+  ;; from the receiver, so the protocol never retains captured locals.
+  (let ((class (native-class "reify" (builtin-class "Object")))
+        (functions nil) (index 0))
+    (loop while groups for header = (pop groups)
+          for name = (symbol-name (identifier header))
+          for protocol = (cond ((equal name "Object") *object-protocol*)
+                               ((equal name "clojure.lang.Seqable") *seqable-protocol*)
+                               (t (protocol-at header)))
+          for nodes = (loop while (and groups (consp (form-value (car groups)))) collect (pop groups))
+          for methods = (compile-methods protocol nodes nil :reify)
+          do (when (assoc protocol (native-class-direct class)) (fail header "duplicate protocol"))
+             (push (cons protocol
+                         (loop for (signature . fn) in methods
+                               do (push fn functions)
+                               collect (cons signature (reified-method index))
+                               do (incf index)))
+                   (native-class-direct class)))
+    (apply #'result :invoke
+           (literal (lambda (&rest methods) (reified class (coerce methods 'simple-vector))))
+           (nreverse functions))))
 
 (defun class-at (node)
   (when (form-value node)
@@ -143,4 +175,5 @@
 (defun protocol-procedures (bind)
   (funcall bind "satisfies?" (lambda (p x) (if (implementation p (value-class x)) :true :false)))
   (funcall bind "extends?" (lambda (p class)
-                             (if (assoc class (protocol-extensions p)) :true :false))))
+                             (if (or (direct-implementation p class)
+                                     (assoc class (protocol-extensions p))) :true :false))))

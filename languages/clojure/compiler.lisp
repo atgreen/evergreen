@@ -375,7 +375,7 @@
   (let* ((node (expand-use node)) (value (form-value node)))
     (cond ((and (form-metadata node)
                 (or (map-form-p value) (vector-form-p value) (eq value :empty)
-                    (member (operator-name value) '("fn" "fn*") :test #'equal)))
+                    (member (operator-name value) '("fn" "fn*" "reify") :test #'equal)))
            ;; Metadata on a literal or function is evaluated in the same
            ;; lexical scope. Quoted collections keep their metadata as data.
            (let ((where (form-location node)))
@@ -419,6 +419,7 @@
                     (unavailable-host node))
                    ((equal op "var") (compile-var node args))
                    ((equal op "binding") (compile-binding node args))
+                   ((equal op "reify") (compile-reify args))
                    ((equal op "extend-type")
                     (extend-groups (class-at (first args)) (rest args) nil :runtime t))
                    ((equal op "extend-protocol")

@@ -5,8 +5,10 @@
 ;; Each definition has its own identity. Records use the ordinary map
 ;; tree, while deftype instances only expose their declared fields.
 (defstruct (native-class (:constructor native-class (name parent &optional keys primitive)))
-  name parent keys primitive mutable)
+  name parent keys primitive mutable direct)
 (defstruct (typed-instance (:constructor typed-instance (class slots))) class slots)
+(defstruct (reified (:constructor reified (class functions &optional metadata)))
+  class functions metadata)
 
 ;; Class tokens describe native values. Names like String enable portable
 ;; source tests and protocol extensions without loading host JVM classes.
@@ -53,6 +55,7 @@
 (defun value-class (x)
   (cond ((null x) nil)
         ((typed-instance-p x) (typed-instance-class x))
+        ((reified-p x) (reified-class x))
         ((native-array-p x) (array-class (native-array-kind x)))
         ((record-type-of x))
         (t (builtin-class

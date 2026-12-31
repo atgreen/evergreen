@@ -975,6 +975,13 @@ and `extend-protocol` install methods when the expression runs. A method
 can capture a local value from that call. Existing instances see the
 new method on the next call.
 
+Use `reify` to create one object that implements one or more protocols.
+For example, given `(defprotocol Label (label [x]))`, the expression
+`(let [s "green"] (label (reify Label (label [_] s))))` returns
+`"green"`. Methods retain their local bindings through `with-meta`.
+Native `reify` also recognizes `Object`'s `toString` and
+`clojure.lang.Seqable`'s `seq` method.
+
 ### Clojure metadata
 
 `(with-meta [1 2] {:label :a})` attaches a map to a new vector sharing

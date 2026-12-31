@@ -30,6 +30,7 @@
   (loop while (deferred-p x) do (setf x (realize-one x)))
   (cond ((or (null x) (and (persistent-list-p x) (zerop (list-size x)))) nil)
         ((seq-p x) x)
+        ((reified-p x) (reified-seq x))
         ((indexed-source-p x) (when (plusp (indexed-size x)) (view x 0)))
         ((pmap-p x)
          (map-items x (if (pmap-set-p x)
