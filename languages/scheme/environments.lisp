@@ -256,10 +256,13 @@
                                       (with-output-to-string (out)
                                         (loop for ch = (read-char in nil nil)
                                               while ch do (write-char ch out))))))
-            (error (condition)
-              (return-from scheme-load
-                (signal-exception (scheme-error (princ-to-string condition) (list name) :file) nil))))))
-    (load-next (load-reader source) env)))
+            ;; Leave the handler before raising or loading. A RETURN-FROM
+            ;; here would keep a block record on this frame while the file
+            ;; runs, and no continuation taken in it could be entered again.
+            (error (condition) condition))))
+    (if (typep source 'condition)
+        (signal-exception (scheme-error (princ-to-string source) (list name) :file) nil)
+        (load-next (load-reader source) env))))
 
 (defun environment-procedures (bind)
   (funcall bind "environment" #'scheme-environment)

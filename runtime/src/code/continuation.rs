@@ -232,7 +232,9 @@ unsafe fn plan(exec: &mut Execution, segments: usize, limit: usize) -> Result<Pl
         if index != 0 && start != top {
             return Err(MALFORMED);
         }
-        if start < lo || start >= hi {
+        // An outer segment whose capturing frame was called straight
+        // from the base has nothing left to contribute.
+        if start < lo || start > hi {
             return Err(MALFORMED);
         }
         let image = heap.objects.octet_slice_mut(bytes).ok_or(MALFORMED)?;
@@ -247,7 +249,9 @@ unsafe fn plan(exec: &mut Execution, segments: usize, limit: usize) -> Result<Pl
         if index == 0 {
             plan.lo = lo;
         }
-        plan.copies.push([image.as_ptr().addr() + (start - lo), start, hi - start]);
+        if start < hi {
+            plan.copies.push([image.as_ptr().addr() + (start - lo), start, hi - start]);
+        }
         // Outermost first within a segment, and inner segments are later
         // records. Collect inner to outer, then reverse once.
         for group in words[records + 1..code].chunks_exact(4).rev() {
