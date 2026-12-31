@@ -1170,6 +1170,13 @@ two writers to verify the retry path. A separate check reads one lazy
 sequence from eight workers. The reference process shuts down its agent
 pools after each test.
 
+`atom` accepts `:meta` and `:validator`. A validator checks the initial
+value and each proposed change. Returning `nil` or `false` rejects the
+change with `IllegalStateException`. `get-validator` reads the function,
+and `set-validator!` checks the current value before installing a new
+one. Use `nil` to remove it. `swap-vals!` and `reset-vals!` return a
+vector containing the old and new values of the successful update.
+
 A promise is callable. Both `(p value)` and `(deliver p value)` return
 the promise on the first delivery and `nil` on later attempts. Even
 `nil` and `false` count as delivered values. As on JVM Clojure 1.12.5,

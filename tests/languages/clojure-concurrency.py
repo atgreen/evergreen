@@ -3,6 +3,31 @@
 from clojure_reference import binary, compare
 
 compare("""
+(def events (atom []))
+(defn valid [v] (swap! events conj v) (when (even? v) :ok))
+(def a (atom 2 :unknown 9 :meta {} :meta {:source :test} :validator valid))
+(prn [(meta a) (= valid (get-validator a)) @events])
+(prn [(try (set-validator! a odd?) (catch IllegalStateException e (ex-message e)))
+      (= valid (get-validator a))
+      (try (reset! a 3) (catch IllegalStateException e :invalid))
+      (try (compare-and-set! a 99 5) (catch IllegalStateException e :invalid))
+      (compare-and-set! a 99 4) @a @events])
+(prn [(swap-vals! a + 2 4 6 8) (reset-vals! a 0)
+      (set-validator! a nil) (get-validator a) (swap! a inc) @events])
+(prn [(try (atom nil :meta []) (catch Throwable e :meta))
+      (try (atom 0 :validator) (catch Throwable e :arity))
+      (try (atom nil :validator identity) (catch IllegalStateException e :invalid))
+      (meta (atom 1 :meta false)) (get-validator (atom 1 :validator false))])
+(def b (atom 0 :validator #(or (zero? %) (throw (ex-info "boom" {:v %})))))
+(prn [(try (swap! b inc) (catch clojure.lang.ExceptionInfo e (ex-data e))) @b])
+""", """[{:source :test} true [2]]
+["Invalid reference state" true :invalid :invalid false 2 [2 3 5 4]]
+[[2 22] [22 0] nil nil 1 [2 3 5 4 22 0]]
+[:meta :arity :invalid nil nil]
+[{:v 1} 0]
+""", "atom options, validation before publication, validator replacement and old/new values")
+
+compare("""
 (let [p (promise) q (promise) f (future :ready)]
   (prn [(ifn? p) (fn? p) (ifn? f) @f
         (= p (p nil)) @p (p :late) (deliver p :later) @p

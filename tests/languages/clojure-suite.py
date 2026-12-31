@@ -245,6 +245,7 @@ REQUIRED = {
     "clojure.core-test.star-squote",
     "clojure.core-test.str",
     "clojure.core-test.string-qmark",
+    "clojure.core-test.swap-bang",
     "clojure.core-test.symbol",
     "clojure.core-test.symbol-qmark",
     "clojure.core-test.take",

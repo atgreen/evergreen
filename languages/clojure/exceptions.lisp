@@ -3,6 +3,7 @@
 (in-package :evergreen.clojure)
 
 (define-condition invalid-argument (simple-error) ())
+(define-condition invalid-reference-state (simple-error) ())
 
 (defun no-matching-clause (value)
   (error 'invalid-argument :format-control "No matching clause: ~A"
@@ -53,6 +54,8 @@
           ((member name '("AssertionError" "java.lang.AssertionError") :test #'equal)
            'assertion-failure)
           ((equal name "clojure.lang.ExceptionInfo") 'exception-info)
+          ((member name '("IllegalStateException" "java.lang.IllegalStateException") :test #'equal)
+           'invalid-reference-state)
           ((member name '("IllegalArgumentException" "java.lang.IllegalArgumentException") :test #'equal)
            'invalid-argument)
           ((member name '("ArithmeticException" "java.lang.ArithmeticException") :test #'equal)

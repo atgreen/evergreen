@@ -50,6 +50,7 @@
         ((name-p x) (get x 'metadata))
         ((functionp x)
          (egcl-thread:with-mutex (*tag-lock*) (cdr (gethash x *function-tags*))))
+        ((atomic-ref-p x) (ref-options-metadata (atomic-ref-options x)))
         ((pvec-p x) (pvec-metadata x))
         ((reified-p x) (reified-metadata x))
         ((pmap-p x) (pmap-metadata x))
