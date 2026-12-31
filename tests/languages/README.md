@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 140 example programs, and compares each example's output
+inventory and 144 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -976,6 +976,12 @@ needed, so dropping a larger count from a short list just yields `()`.
 exhaustion. With zero or a negative count, `nthrest` preserves the
 original collection. For example, `(nthrest [1 2] 0)` returns `[1 2]`
 and `(nthnext [1 2] 0)` returns `(1 2)`.
+
+`ffirst` and `nfirst` apply `first` and `next` to the first item.
+For example, `(ffirst [[1 2] [3]])` gives `1`, and
+`(nfirst [[1 2] [3]])` gives `(2)`. The corresponding operations on
+the rest of the outer sequence are `fnext` and `nnext`. On that same
+input they return `[3]` and `nil`.
 
 `(drop-last xs)` leaves off the last item. `(drop-last n xs)` looks
 `n` items ahead, so `(take 3 (drop-last 2 (range)))` yields `(0 1 2)`.

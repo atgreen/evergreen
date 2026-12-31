@@ -2,6 +2,19 @@
 """Check traversal without confusing an empty sequence and a nil item."""
 from clojure_reference import compare
 
+compare("""
+(prn (ffirst [[nil false]]) (nfirst [[nil false]]) (fnext [nil false]) (nnext [1 2 3]))
+(prn (ffirst (partition-all 2 [:a :b :c])) (nfirst {:a false}))
+(prn (mapv (fn [f] (f nil)) [ffirst fnext nfirst nnext]))
+(prn (fnext (range)) (take 3 (nnext (range))))
+(prn (try (ffirst [42]) (catch Throwable e :error)))
+""", """nil (false) false (3)
+:a (false)
+[nil nil nil nil]
+1 (2 3 4)
+:error
+""", "first and next combinations on nested, empty and infinite inputs")
+
 compare(r"""
 (defn source [seen n] (lazy-seq (swap! seen conj n) (cons n (source seen (inc n)))))
 (def seen (atom []))
