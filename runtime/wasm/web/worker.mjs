@@ -11,7 +11,10 @@ const HOME = '/home/web';
 const BACKLOG = 1 << 20;
 
 async function load(url) {
-  const response = await fetch(url);
+  // Ask the server each time whether the image changed. A copy the browser
+  // kept would otherwise outlive a new release by the host's cache time,
+  // and run under page scripts that are newer than it.
+  const response = await fetch(url, { cache: 'no-cache' });
   if (!response.ok) throw new Error(`${url}: ${response.status} ${response.statusText}`);
   const total = Number(response.headers.get('content-length'));
   let received = 0;
