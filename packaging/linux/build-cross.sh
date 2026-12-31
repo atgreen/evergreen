@@ -7,8 +7,8 @@
 # QEMU through the egcl-TARGET-linux command.
 #   compiler/bootstrap/build-cross.sh s390x|aarch64|ppc64le|android
 #   packaging/linux/build-cross.sh s390x|aarch64|ppc64le|android
-# Android has no .deb or .rpm consumer, so its static executable ships
-# as egcl-aarch64-android-VERSION.tar.gz beside egcl-target-aarch64-android.
+# Android devices get a tarball per language. The x86-64 host package
+# includes all three Android executables and their QEMU launchers.
 # The packages land in target/packages. The executable is installed as
 # built: its appended image must not be stripped.
 set -euo pipefail
@@ -41,13 +41,27 @@ tmp=$(mktemp -d "$out/.stage.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 
 if [[ $target == android ]]; then
-    # The static executable for a device, for example through adb push.
-    tarball=$out/egcl-$name-$version.tar.gz
-    mkdir -p "$tmp/tarball/egcl-$name"
-    cp "$bin" "$tmp/tarball/egcl-$name/egcl"
-    cp LICENSE LICENSE.classpath-exception "$tmp/tarball/egcl-$name/"
-    tar --owner=0 --group=0 -czf "$tarball" -C "$tmp/tarball" "egcl-$name"
-    native=("$tarball")
+    ndk=${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}
+    [[ -f $ndk/NOTICE ]] || { echo "Set ANDROID_NDK_HOME to the NDK that built $bin." >&2; exit 2; }
+    native=()
+    for language in egcl egscm egclj; do
+        exe=${bin%/*}/$language
+        if [[ $language != egcl && $(tail -c 8 "$exe") != EGCLLNG1 ]]; then
+            echo "Missing Android language image in $exe. Run make android." >&2
+            exit 2
+        fi
+        archive=$language-$name
+        dest=$tmp/$archive
+        install -Dm755 "$exe" "$dest/$language"
+        install -m644 LICENSE LICENSE.classpath-exception lisp/UNICODE-LICENSE.txt "$ndk/NOTICE" "$dest/"
+        case $language in
+            egscm) install -m644 languages/scheme/srfi/SRFI-NOTICES.txt examples/scheme/{escape,srfi}.scm "$dest/" ;;
+            egclj) install -m644 examples/clojure/{vector,histogram}.clj "$dest/" ;;
+        esac
+        tarball=$out/$archive-$version.tar.gz
+        tar --owner=0 --group=0 -czf "$tarball" -C "$tmp" "$archive"
+        native+=("$tarball")
+    done
 else
     # Require the newest glibc symbol imported by either executable.
     ctl=$(dirname "$bin")/egclctl
@@ -132,6 +146,10 @@ for lib in ${interp:+"${interp##*/}"} $(readelf -d "$bin" | sed -n 's/.*NEEDED.*
 done
 install -Dm755 packaging/linux/egcl-cross "$stage/usr/bin/egcl-$name"
 if [[ $target == android ]]; then
+    for language in egscm egclj; do
+        install -Dm755 "${bin%/*}/$language" "$dir/$language"
+        install -Dm755 packaging/linux/egcl-cross "$stage/usr/bin/$language-$name"
+    done
     # The APK builders run on the host. Keep the example and documentation
     # in their source layout so the instructions work in a writable copy.
     install -Dm755 -t "$dir/packaging/android" packaging/android/{egcl-android-new,build-apk.py}
@@ -143,17 +161,18 @@ if [[ $target == android ]]; then
     ln -s "../libexec/egcl/$name/packaging/android/egcl-android-new" "$stage/usr/bin/egcl-android-new"
 
     # Static bionic from the NDK, which names its licences in NOTICE.
-    ndk=${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}
-    [[ -f $ndk/NOTICE ]] || { echo "Set ANDROID_NDK_HOME to the NDK that built $bin." >&2; exit 2; }
-    install -Dm644 "$ndk/NOTICE" "$stage/usr/share/licenses/egcl-target-$name/NOTICE"
+    install -Dm644 -t "$stage/usr/share/licenses/egcl-target-$name" "$ndk/NOTICE" \
+        lisp/UNICODE-LICENSE.txt languages/scheme/srfi/SRFI-NOTICES.txt
     license='GPL-3.0-or-later WITH Classpath-exception-2.0 AND BSD-2-Clause AND BSD-3-Clause AND MIT AND LicenseRef-Fedora-Public-Domain'
     libraries='statically linked with bionic'
     python_dep=", python3"
+    languages=" Includes the egscm-$name and egclj-$name commands."
     qemu_arch=aarch64
 else
     license='GPL-3.0-or-later WITH Classpath-exception-2.0 AND LGPL-2.1-or-later AND GPL-3.0-or-later WITH GCC-exception-3.1'
     libraries='with the glibc and libgcc libraries it needs'
     python_dep=
+    languages=
     qemu_arch=$target
 fi
 install -Dm644 LICENSE "$stage/usr/share/licenses/egcl-target-$name/LICENSE"
@@ -176,7 +195,7 @@ Depends: qemu-user | qemu-user-static$python_dep
 Description: Evergreen Common Lisp for $name, run under QEMU
  The $name build of the Evergreen Common Lisp,
  with ASDF and UIOP bundled. The egcl-$name command runs it under QEMU
- user-mode emulation. This build is intended for trusted code.
+ user-mode emulation.$languages This build is intended for trusted code.
 CONTROL
 tdebfile=$out/egcl-target-${name}_${version}-1_amd64.deb
 if command -v dpkg-deb >/dev/null; then

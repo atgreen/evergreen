@@ -7,6 +7,7 @@ on:
     branches: [main, eg-lisp]
     paths:
       - packaging/linux/**
+      - packaging/android/**
       - languages/**
       - packaging/publish-release.sh
       - runtime/src/bin/egclctl.rs
@@ -354,20 +355,14 @@ jobs:
 
       # A static bionic executable runs under QEMU without a sysroot. The
       # x86-64 release executable is the image of the x86_64 app runtime.
-      - name: Cross-build Android egcl and package it
+      - name: Cross-build and package all three Android CLIs and the APK runtime
         run: |
           cargo fetch --locked
           make release android packages-android
           (cd target/packages && sha256sum -- *.tar.gz *.deb *.rpm >SHA256SUMS)
 
-      - name: Run the static Android egcl under QEMU
-        run: |
-          tar -tzf target/packages/egcl-aarch64-android-*.tar.gz
-          mkdir -p target/android-check
-          tar -xzf target/packages/egcl-aarch64-android-*.tar.gz -C target/android-check
-          echo '(list (+ 40 2) (machine-type) (and (member :android *features*) t) (stringp (asdf:asdf-version)))' |
-            env PATH=/nonexistent target/android-check/egcl-aarch64-android/egcl --no-userinit >result
-          grep -Fx '(42 "ARM64" T T)' result
+      - name: Run all three Android device archives under QEMU
+        run: packaging/android/check-cli.sh
 
       - name: Check the app runtime package holds both ABIs
         run: |
@@ -380,7 +375,7 @@ jobs:
           python3 -c 'import json, sys; m = json.load(open(sys.argv[1])); assert m["api"] == 4 and sorted(m["hosts"]) == ["aarch64-linux-android", "x86_64-linux-android"], m' \
             build/android-runtime/runtime.json
 
-      - name: Install the x86-64 target package and run egcl-aarch64-android
+      - name: Install the x86-64 target package and run the Android launchers
         run: |
           sudo apt-get install -y ./target/packages/egcl-target-aarch64-android_*_amd64.deb
           egcl-android-new target/android-project
@@ -388,6 +383,12 @@ jobs:
           test -f /usr/libexec/egcl/aarch64-android/lib/egcl-apk/egcl-apk-asdf.asd
           rpm -qpl target/packages/*.x86_64.rpm > rpm-files
           grep -Fx /usr/bin/egcl-android-new rpm-files
+          for language in egcl egscm egclj; do
+            grep -Fx "/usr/bin/$language-aarch64-android" rpm-files
+            grep -Fx "/usr/libexec/egcl/aarch64-android/$language" rpm-files
+          done
+          egscm-aarch64-android examples/scheme/escape.scm | grep -Fx '(42 100)'
+          egclj-aarch64-android examples/clojure/vector.clj | grep -Fx '[40 42 :ok]'
           grep -Fx /usr/libexec/egcl/aarch64-android/lib/egcl-apk/egcl-apk-asdf.asd rpm-files
           echo '(list (+ 40 2) (machine-type) (and (member :android *features*) t) (stringp (asdf:asdf-version)))' |
             env PATH=/usr/bin:/bin egcl-aarch64-android --no-userinit >result

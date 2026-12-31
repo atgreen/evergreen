@@ -57,7 +57,7 @@ done
     done
     printf '%s\n' "egcl-target-android-$version-1.noarch.rpm" \
         "egcl-target-android_$version-1_all.deb" \
-        "egcl-aarch64-android-$version.tar.gz" \
+        {egcl,egscm,egclj}"-aarch64-android-$version.tar.gz" \
         {egcl,egscm,egclj}"-wasm64-$version.tar.gz" \
         "egcl-$version-windows-x64-setup.exe"
 } | LC_ALL=C sort >"$work/expected"

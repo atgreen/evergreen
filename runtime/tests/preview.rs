@@ -477,7 +477,14 @@ fn tiers_and_recovery() {
             tier != "T1"
         );
         if tier == "T2" {
-            assert!(log.contains("guards=2"));
+            // ADD guards its arithmetic on every port. Only targets with
+            // :entry-checks also guard MAIN's loop bound on entry.
+            let guards = if cfg!(any(target_arch = "x86_64", target_arch = "s390x")) {
+                2
+            } else {
+                1
+            };
+            assert!(log.contains(&format!(" guards={guards} ")), "{log}");
         }
     }
     let log = run(
