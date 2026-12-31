@@ -8,6 +8,7 @@
 (defun reference-options (ref)
   (cond ((atomic-ref-p ref) (atomic-ref-options ref))
         ((tx-ref-p ref) (tx-ref-options ref))
+        ((agent-p ref) (agent-options ref))
         ((consp ref) (var-options ref))
         (t (error "expected a reference"))))
 

@@ -4,7 +4,7 @@
 
 ;; Exactly one worker owns a nonempty runnable queue. The queue and
 ;; publication of the new value are protected, never the user action.
-(defstruct agent state handler mode failure head tail busy (lock (egcl-thread:make-mutex)))
+(defstruct agent state options handler mode failure head tail busy (lock (egcl-thread:make-mutex)))
 (defstruct (action (:constructor action (target fn args bindings))) target fn args bindings)
 (defvar *agent-var* (list nil "clojure.core/*agent*" (map-literal (keyword-name "dynamic") :true)))
 (defvar *running-agent* nil)
@@ -29,8 +29,11 @@
          (*nested-actions* nil)
          (*dynamic-bindings* (cons (dynamic-binding *agent-var* agent) (action-bindings job))))
     (handler-case
-        (let ((value (apply (call-target (action-fn job)) (agent-read agent) (action-args job))))
+        (let* ((old (agent-read agent))
+               (value (apply (call-target (action-fn job)) old (action-args job))))
+          (validate-state (get-validator agent) value)
           (egcl-thread:with-mutex ((agent-lock agent)) (setf (agent-state agent) value))
+          (notify-watches agent old value)
           (dolist (pending (nreverse *nested-actions*)) (queue-action pending)))
       (error (cause)
         (when (agent-handler agent)
@@ -90,11 +93,17 @@
     (unless (member mode (list (keyword-name "continue") (keyword-name "fail")))
       (error "invalid agent error mode"))
     (loop for (key value) on options by #'cddr do
-      (unless (member key (list (keyword-name "error-mode") (keyword-name "error-handler")))
+      (unless (member key (list (keyword-name "error-mode") (keyword-name "error-handler")
+                                (keyword-name "validator") (keyword-name "meta")))
         (error "unsupported agent option ~A" key)))
-    (make-agent :state state :handler handler :mode mode)))
+    (make-agent :state state :handler handler :mode mode
+                :options (initial-ref-options state options))))
 
 (defun restart-agent (agent value &rest options)
+  ;; A validator may read the agent. Recheck failure under the lock in
+  ;; case another caller restarted it while validation was running.
+  (unless (agent-error agent) (error "agent has not failed"))
+  (validate-state (get-validator agent) value)
   (egcl-thread:with-mutex ((agent-lock agent))
     (unless (agent-failure agent) (error "agent has not failed"))
     (when (eq (getf options (keyword-name "clear-actions")) :true)

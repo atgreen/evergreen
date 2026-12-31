@@ -1228,6 +1228,9 @@ Read it with `@a`. Use `(await a)` before program exit or `(await-for
 milliseconds a)` for a bounded wait. Both `send` and `send-off` use
 one native worker per active agent. A worker exits when its queue
 empties. Evergreen has no JVM executor pools to shut down.
+Agents accept `:meta` and `:validator`. A validator checks the initial
+state, action results and restart values. Watches run after a successful
+action publishes its value. Restarting does not trigger a watch.
 
 [Agent tests](clojure-agents.py) exercise four concurrent senders,
 per-action dynamic bindings, `*agent*`, deferred sends inside actions
