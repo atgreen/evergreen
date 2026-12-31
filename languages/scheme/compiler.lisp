@@ -344,16 +344,20 @@
     (or (and *direct* (member name *unboxed*) (lexical-home name))
         (result :car (cell node)))))
 
+(defun resolve-pending (value)
+  ;; VALUE came from a call that may have deferred its own tail call.
+  (let ((deferred (gensym)) (done (gensym)))
+    (emit :branch-eq value (literal +pending+) deferred)
+    (emit :jump done)
+    (emit :label deferred)
+    (emit :invoke value (literal #'run-pending))
+    (emit :label done)))
+
 (defun call-homes (homes next)
   (cond (next
          ;; The callee may have deferred a call it could not jump to.
-         (let ((value (apply #'result :invoke homes))
-               (deferred (gensym)) (done (gensym)))
-           (emit :branch-eq value (literal +pending+) deferred)
-           (emit :jump done)
-           (emit :label deferred)
-           (emit :invoke value (literal #'run-pending))
-           (emit :label done)
+         (let ((value (apply #'result :invoke homes)))
+           (resolve-pending value)
            (funcall next value)))
         ((> (length homes) 7)
          ;; More than six arguments cannot replace this frame. Return
@@ -911,7 +915,13 @@
            (apply #'result :invoke (literal fn)
                   (if earlier (lexical-home earlier) (literal nil))
                   (mapcar #'lexical-home (reverse ready)))))
-    (cond ((and forms (not *direct*) (>= (length ready) *argument-group-size*))
+    (cond ((and forms *direct* (>= (length ready) *argument-group-size*))
+           ;; A wide call collects its operands in immutable groups, as the
+           ;; trampoline does, and is then applied like any deferred call.
+           (let ((key (gensym)))
+             (push (cons key (group #'argument-group)) (builder-locals *body*))
+             (application forms next :earlier key)))
+          ((and forms (>= (length ready) *argument-group-size*))
            (save-next
             (lambda (prefix)
               (let ((key (gensym)))
@@ -929,6 +939,10 @@
            ;; Operands may have suspended. The callee itself cannot suspend
            ;; or return a transfer, so its answer is available immediately.
            (deliver (apply #'result :invoke (mapcar #'lexical-home (reverse ready))) next))
+          ((and *direct* earlier)
+           (let ((value (group #'grouped-call)))
+             (cond (next (resolve-pending value) (funcall next value))
+                   (t value))))
           (*direct* (call-homes (mapcar #'lexical-home (reverse ready)) next))
           (t
            (save-next next)
