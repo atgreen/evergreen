@@ -344,6 +344,116 @@
     (or (and *direct* (member name *unboxed*) (lexical-home name))
         (result :car (cell node)))))
 
+;; A program file is read whole before any of it runs. KNOWN-PROCEDURES
+;; then finds the top-level procedures that are defined once and never
+;; assigned, so a call to one always reaches that definition. The table
+;; maps each to T once its body is shown never to return the deferred
+;; call marker.
+(defvar *known-procedures* nil)
+;; The known procedure being compiled: its name, its body, the marker
+;; checks emitted after calls to itself, and whether it may return the
+;; marker after all.
+(defvar *open-procedure* nil)
+
+(defun known-procedures (forms)
+  (let ((defined (make-hash-table :test 'eq)) (assigned (make-hash-table :test 'eq))
+        (candidates nil) (unknown nil))
+    (labels ((value (x) (if (syntax-p x) (syntax-value x) x))
+             (items (x)
+               (loop for tail = (value x) then (value (cdr tail))
+                     while (consp tail) collect (car tail)))
+             (proper-names-p (x)
+               (loop for tail = (value x) then (value (cdr tail))
+                     while (consp tail)
+                     always (name-p (value (car tail)))
+                     finally (return (null tail))))
+             (spelled (x &rest names)
+               (let ((v (value x)))
+                 (and (name-p v) (member (symbol-name v) names :test #'equal))))
+             (names-in (x)
+               (let ((v (value x)))
+                 (cond ((name-p v) (incf (gethash v defined 0) 2))
+                       ((simple-vector-p v) (map nil #'names-in v))
+                       ((consp v) (names-in (car v)) (names-in (cdr v))))))
+             (walk (x in-syntax)
+               (let ((v (value x)))
+                 (cond ((name-p v)
+                        (let ((text (symbol-name v)))
+                          ;; These can define or assign a name this scan
+                          ;; cannot see.
+                          (when (or (member text '("eval" "load" "environment"
+                                                   "interaction-environment" "include"
+                                                   "include-ci" "define-library")
+                                            :test #'equal)
+                                    (and in-syntax
+                                         (or (equal text "set!") (eql 0 (search "define" text)))))
+                            (setf unknown t))))
+                       ((simple-vector-p v) (loop for item across v do (walk item in-syntax)))
+                       ((consp v)
+                        (let ((form (items x)))
+                          (cond ((and (spelled (first form) "set!") (cdr form)
+                                      (name-p (value (second form))))
+                                 (setf (gethash (value (second form)) assigned) t))
+                                ((and (spelled (first form) "define") (cdr form))
+                                 (let ((target (value (second form))))
+                                   (when (consp target) (setf target (value (car target))))
+                                   (when (name-p target) (incf (gethash target defined 0)))))
+                                ((spelled (first form) "define-record-type" "define-values")
+                                 (names-in x))
+                                ((spelled (first form) "define-syntax" "let-syntax" "letrec-syntax")
+                                 (setf in-syntax t form (rest form))))
+                          (dolist (item form) (walk item in-syntax))
+                          (let ((tail (last-tail v)))
+                            (when tail (walk tail in-syntax))))))))
+             (top (x)
+               (let ((form (items x)))
+                 (cond ((spelled (first form) "begin") (mapc #'top (rest form)))
+                       ((spelled (first form) "import")
+                        ;; A renamed or prefixed import can respell SET!, and
+                        ;; another library's macros can assign.
+                        (dolist (set (rest form))
+                          (unless (and (spelled (first (items set)) "scheme")
+                                       (proper-names-p set))
+                            (setf unknown t))))
+                       ((and (spelled (first form) "define") (cddr form))
+                        (let ((target (value (second form))))
+                          (cond ((and (consp target) (proper-names-p target))
+                                 (push (value (car target)) candidates))
+                                ((and (name-p target) (null (cdddr form)))
+                                 (let ((init (items (third form))))
+                                   (when (and (spelled (first init) "lambda") (cddr init)
+                                              (listp (value (second init)))
+                                              (proper-names-p (second init)))
+                                     (push target candidates)))))))))))
+      (dolist (form forms) (top form) (walk form nil))
+      (let ((known (make-hash-table :test 'eq)))
+        (unless unknown
+          (dolist (name candidates)
+            (when (and (eql 1 (gethash name defined)) (not (gethash name assigned)))
+              (setf (gethash name known) nil))))
+        (and (plusp (hash-table-count known)) known)))))
+
+(defun known-callee (head)
+  (and *direct* *known-procedures* (name-p head) (not (lexical-home head))
+       (nth-value 1 (gethash head *known-procedures*))
+       head))
+
+(defun note-marker-source ()
+  ;; A tail call here returns whatever its callee returns.
+  (when (and *open-procedure* (eq *body* (second *open-procedure*)))
+    (setf (fourth *open-procedure*) t)))
+
+(defun close-open-procedure ()
+  ;; Nothing in the body can return the marker, so neither can a call to
+  ;; it. Drop the checks after its calls to itself.
+  (destructuring-bind (name body checks may-return-marker) *open-procedure*
+    (declare (ignore body))
+    (unless may-return-marker
+      (when checks
+        (setf (evergreen.core::builder-ops *body*)
+              (remove-if (lambda (op) (member op checks :test #'eq)) (evergreen.core::builder-ops *body*))))
+      (setf (gethash name *known-procedures*) t))))
+
 (defun resolve-pending (value)
   ;; VALUE came from a call that may have deferred its own tail call.
   (let ((deferred (gensym)) (done (gensym)))
@@ -353,17 +463,28 @@
     (emit :invoke value (literal #'run-pending))
     (emit :label done)))
 
-(defun call-homes (homes next)
+(defun call-homes (homes next &optional known)
   (cond (next
          ;; The callee may have deferred a call it could not jump to.
          (let ((value (apply #'result :invoke homes)))
-           (resolve-pending value)
+           (cond ((and known (gethash known *known-procedures*)))
+                 ((and known *open-procedure* (eq known (first *open-procedure*))
+                       (eq *body* (second *open-procedure*)))
+                  ;; Decided when the body is complete.
+                  (let ((before (evergreen.core::builder-ops *body*)))
+                    (resolve-pending value)
+                    (setf (third *open-procedure*)
+                          (append (ldiff (evergreen.core::builder-ops *body*) before)
+                                  (third *open-procedure*)))))
+                 (t (resolve-pending value)))
            (funcall next value)))
         ((> (length homes) 7)
          ;; More than six arguments cannot replace this frame. Return
          ;; the marker to whoever waits for this body's value.
+         (note-marker-source)
          (apply #'result :invoke (literal #'defer-call) homes))
-        (t (apply #'emit :save-invoke nil homes)
+        (t (unless (and known (gethash known *known-procedures*)) (note-marker-source))
+           (apply #'emit :save-invoke nil homes)
            (emit :return-saved)
            :done)))
 (defvar *assigned-locals* nil)
@@ -455,6 +576,9 @@
                         (names (mapcar #'variable-name all))
                         (*self* (and *direct* self (null rest)
                                      (list self *body* start (length all)))))
+                   (when (and *open-procedure* self (eq self (first *open-procedure*))
+                              (null (second *open-procedure*)))
+                     (setf (second *open-procedure*) *body*))
                    (when *self*
                      (emit :label start)
                      ;; Never-assigned parameters hold plain values, so a
@@ -471,7 +595,9 @@
                    (loop for param in all for i from 0 for name in names do
                      (when (assoc name (builder-locals *body*)) (fail param "duplicate parameter"))
                      (bind-home name i))
-                   (procedure-body body))))))
+                   (prog1 (procedure-body body)
+                     (when (and *open-procedure* (eq *body* (second *open-procedure*)))
+                       (close-open-procedure))))))))
     (if rest (result :invoke (literal #'variadic) fn (literal (length fixed))) fn)))
 
 (defun leading-definition-p (body)
@@ -959,15 +1085,25 @@
           (signature
            (store (or (and (not *direct*) (or global (not (member name *assigned-locals*)))
                            (closed-definition node name (cdr signature) (cdr args) global))
-                      (procedure node (cdr signature) (cdr args)
-                                 (and (not global) (listp *assigned*)
-                                      (not (member name *assigned*)) name)))))
+                      (let ((*open-procedure* (and global (known-callee name)
+                                                   (list name nil nil nil))))
+                        (procedure node (cdr signature) (cdr args)
+                                   (if global
+                                       (and *open-procedure* name)
+                                       (and (listp *assigned*)
+                                            (not (member name *assigned*)) name)))))))
           (t (let* ((init (syntax-value (second args)))
                     (head (and (consp init) (syntax-value (first init))))
                     ;; The lambda case consumes the name before it compiles
                     ;; anything else, so no later procedure can see it.
-                    (*self-name* (and (not global) (listp *assigned*)
-                                      (not (member name *assigned*))
+                    (*open-procedure* (and global (known-callee name)
+                                           (eq head (identifier "lambda"))
+                                           (not (lexical-home head))
+                                           (list name nil nil nil)))
+                    (*self-name* (and (if global
+                                          *open-procedure*
+                                          (and (listp *assigned*)
+                                               (not (member name *assigned*))))
                                       (eq head (identifier "lambda"))
                                       (not (lexical-home head))
                                       name)))
@@ -1030,7 +1166,7 @@
 ;; Each group can include several homes per expression and a closure.
 (defparameter *argument-group-size* 64)
 
-(defun application (forms next &key ready add-location earlier direct)
+(defun application (forms next &key ready add-location earlier direct known)
   ;; A later operand may capture the current continuation. Bind each
   ;; computed operand to a private name so the ordinary closure machinery
   ;; can carry the value across that call without re-evaluating it.
@@ -1057,16 +1193,18 @@
                (let ((key (gensym)))
                  (push (cons key home) (builder-locals *body*))
                  (application (cdr forms) next :ready (cons key ready)
-                              :add-location add-location :earlier earlier :direct direct)))))
+                              :add-location add-location :earlier earlier :direct direct
+                              :known known)))))
           (direct
            ;; Operands may have suspended. The callee itself cannot suspend
            ;; or return a transfer, so its answer is available immediately.
+           (unless next (note-marker-source))
            (deliver (apply #'result :invoke (mapcar #'lexical-home (reverse ready))) next))
           ((and *direct* earlier)
            (let ((value (group #'grouped-call)))
              (cond (next (resolve-pending value) (funcall next value))
-                   (t value))))
-          (*direct* (call-homes (mapcar #'lexical-home (reverse ready)) next))
+                   (t (note-marker-source) value))))
+          (*direct* (call-homes (mapcar #'lexical-home (reverse ready)) next known))
           (t
            (save-next next)
            (if earlier
@@ -1194,7 +1332,7 @@
                ((direct-local-p head args) (application items next :direct t))
                ((self-call-p head args next) (self-jump args))
                ((and (consp head) (not *direct*) (closed-loop head args next)))
-               (t (application items next :add-location
+               (t (application items next :known (known-callee head) :add-location
                                (when (and (equal op "+") (= (length args) 2))
                                  (syntax-location node))))))))))
 

@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Check the native-call Scheme build against the shipped one (eg2-qt2r)."""
+import pathlib
 import subprocess
+import tempfile
 import sys
 
 direct = "target/release/egscm-direct"
@@ -194,9 +196,83 @@ continuations = """(import (scheme base) (scheme write) (evergreen diagnostics))
 """
 
 
-def run(binary, tier, text):
-    return subprocess.run([binary, "--tier", tier, "-"], input=text, text=True,
-                          capture_output=True, timeout=120)
+# A program in a file is read whole, so calls to its top-level procedures
+# that are defined once and never assigned skip the deferred-call check
+# and loop in their own frame.
+known = """(import (scheme base) (scheme write))
+(define (show . xs) (for-each display xs) (newline))
+(define (fib n) (if (< n 2) n (+ (fib (- n 1)) (fib (- n 2)))))
+(define (tak x y z) (if (not (< y x)) z (tak (tak (- x 1) y z) (tak (- y 1) z x) (tak (- z 1) x y))))
+(define (swap n a b) (if (= n 0) (list a b) (swap (- n 1) b a)))
+(define (even2? n) (if (= n 0) #t (odd2? (- n 1))))
+(define (odd2? n) (if (= n 0) #f (even2? (- n 1))))
+(define (count n acc) (set! acc (+ acc n)) (if (= n 0) acc (count (- n 1) acc)))
+(define (thunks n acc) (if (= n 0) (map (lambda (f) (f)) acc) (thunks (- n 1) (cons (lambda () n) acc))))
+(define (cells n acc)
+  (set! n (- n 1))
+  (if (< n 0) (map (lambda (f) (f)) acc) (cells n (cons (lambda () n) acc))))
+(define (shadow x) (let ((shadow (lambda (y) (* y 2)))) (shadow x)))
+(define (through k x) (k x))
+(define (uses n) (+ 1 (through (lambda (v) (* v 2)) n)))
+(define (wide n a b c d e f g) (if (= n 0) (list a b c d e f g) (wide (- n 1) b c d e f g a)))
+(define (wider n) (cons 'w (wide n 1 2 3 4 5 6 7)))
+(define (spread n) (apply wide n '(1 2 3 4 5 6 7)))
+(define (outer n) (car (spread n)))
+(define later (lambda (n) (if (= n 0) 'bottom (later (- n 1)))))
+(define (before) (after 4))
+(define (after n) (* n n))
+(define (variadic . xs) (length xs))
+(define (deep n) (if (= n 0) 0 (+ 1 (deep (- n 1)))))
+(define (escape n) (call/cc (lambda (k) (if (> n 2) (k 'out) (escape (+ n 1))))))
+(define saved #f)
+(define (resumed n) (+ n (call/cc (lambda (k) (set! saved k) 1))))
+(define hits 0)
+(show (fib 20) " " (tak 18 12 6) " " (swap 1000001 'a 'b) " " (even2? 100001) " " (count 100 0))
+(show (thunks 4 '()) " " (cells 4 '()) " " (shadow 21) " " (uses 20) " " (wide 3000002 1 2 3 4 5 6 7))
+(show (wider 9) " " (spread 3) " " (outer 10) " " (later 1000000) " " (before) " " (variadic 1 2 3))
+(show (deep 100000) " " (escape 0) " " (map fib '(1 2 3 4 5 6)) " " (apply tak '(8 4 2)))
+(let ((v (resumed 10)))
+  (set! hits (+ hits 1))
+  (if (< hits 3) (saved hits))
+  (show v " " hits))
+"""
+
+# An assignment, a second definition or a macro that could assign takes
+# a procedure, or the whole program, out of that analysis.
+rebound = """(import (scheme base) (scheme write))
+(define (f) 1)
+(define (g) (+ (f) 1))
+(define (h) 1)
+(define (loop n) (if (= n 0) (h) (loop (- n 1))))
+(define-syntax replace (syntax-rules () ((_ name value) (set! name (lambda () value)))))
+(write (list (g) (loop 3)))
+(set! f (lambda () 10))
+(replace h 7)
+(write (list (g) (loop 3)))
+(define (h) 'again)
+(write (loop 3))
+"""
+
+redefined = """(import (scheme base) (scheme write))
+(define (h) 1)
+(define (loop n) (if (= n 0) (h) (loop (- n 1))))
+(write (loop 3))
+(define (h) 'again)
+(define (loop n) (if (= n 0) (list (h)) (loop (- n 1))))
+(write (loop 3))
+"""
+
+
+def run(binary, tier, text, file=False):
+    if not file:
+        return subprocess.run([binary, "--tier", tier, "-"], input=text, text=True,
+                              capture_output=True, timeout=120)
+    with tempfile.TemporaryDirectory() as directory:
+        path = pathlib.Path(directory) / "program.scm"
+        path.write_text(text)
+        return subprocess.run([binary, "--tier", tier, str(path)], text=True,
+                              capture_output=True, timeout=120)
+
 
 
 want = run(reference, "t2", source)
@@ -204,23 +280,38 @@ assert want.returncode == 0 and not want.stderr and want.stdout.count("\n") == 4
 kept = run(reference, "t2", continuations)
 assert kept.returncode == 0 and not kept.stderr, kept
 assert kept.stdout.startswith("4(1 2 3 4 5 6)") and kept.stdout.endswith("(0 0 0 0 0 0 0 0 0)"), kept
+programs = {name: run(reference, "t2", text) for name, text in
+            (("known", known), ("rebound", rebound), ("redefined", redefined))}
+for name, expected in programs.items():
+    assert expected.returncode == 0 and not expected.stderr and expected.stdout, (name, expected)
 failed = False
 for tier in ("t1", "t2", "auto"):
-    got = run(direct, tier, source)
-    if (got.returncode, got.stdout, got.stderr) != (0, want.stdout, ""):
-        failed = True
-        print(tier, "semantics differ:", got.returncode, got.stderr[-300:])
-        for a, b in zip(want.stdout.splitlines(), got.stdout.splitlines()):
-            if a != b:
-                print("  want", a, "\n  got ", b)
-    got = run(direct, tier, loops)
-    if (got.returncode, got.stdout, got.stderr) != (0, "3000000#t4499998500000done28300000039", ""):
-        failed = True
-        print(tier, "tail calls failed:", got.returncode, got.stdout[-80:], got.stderr[-300:])
-    got = run(direct, tier, continuations)
-    if (got.returncode, got.stdout, got.stderr) != (0, kept.stdout, ""):
-        failed = True
-        print(tier, "continuations failed:", got.returncode, got.stdout[-120:], got.stderr[-300:])
+    for file in (False, True):
+        where = "file" if file else "stdin"
+        got = run(direct, tier, source, file)
+        if (got.returncode, got.stdout, got.stderr) != (0, want.stdout, ""):
+            failed = True
+            print(tier, where, "semantics differ:", got.returncode, got.stderr[-300:])
+            for a, b in zip(want.stdout.splitlines(), got.stdout.splitlines()):
+                if a != b:
+                    print("  want", a, "\n  got ", b)
+        got = run(direct, tier, loops, file)
+        if (got.returncode, got.stdout, got.stderr) != (0, "3000000#t4499998500000done28300000039", ""):
+            failed = True
+            print(tier, where, "tail calls failed:", got.returncode, got.stdout[-80:], got.stderr[-300:])
+        got = run(direct, tier, continuations, file)
+        if (got.returncode, got.stdout, got.stderr) != (0, kept.stdout, ""):
+            failed = True
+            print(tier, where, "continuations failed:", got.returncode, got.stdout[-120:], got.stderr[-300:])
+        for name, text in (("known", known), ("rebound", rebound), ("redefined", redefined)):
+            got = run(direct, tier, text, file)
+            expected = programs[name]
+            if (got.returncode, got.stdout, got.stderr) != (0, expected.stdout, ""):
+                failed = True
+                print(tier, where, name, "procedures differ:", got.returncode, got.stderr[-300:])
+                for a, b in zip(expected.stdout.splitlines(), got.stdout.splitlines()):
+                    if a != b:
+                        print("  want", a, "\n  got ", b)
     if not failed:
-        print(tier, "46 semantic lines match and 18,000,000 tail calls ran in constant stack, and nested and resumed continuations were all captured")
+        print(tier, "46 semantic lines match and 18,000,000 tail calls ran in constant stack, nested and resumed continuations were all captured, and known, assigned and redefined procedures agree, from standard input and from a file")
 sys.exit(failed)

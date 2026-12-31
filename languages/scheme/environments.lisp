@@ -205,6 +205,8 @@
          (*imported-bindings* (scheme-env-imports env))
          (*interactive-definitions* (eq env *interaction*))
          (*immutable-environment* (not *interactive-definitions*))
+         ;; EVAL and LOAD see the program's cells, not its source.
+         (*known-procedures* nil) (*open-procedure* nil)
          (*core-name* 'scheme)
          (node (expand-program-form form))
          (*assigned* (if *direct* (assigned-locals (list node)) :unknown))

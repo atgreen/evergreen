@@ -281,11 +281,24 @@
                              :paths (unless (or repl (eq stream *standard-input*))
                                       (list (namestring (truename name)))))))
     (when (and interactive (not noinform)) (banner))
+    ;; A program in a file is read to its end first, so calls to its
+    ;; top-level procedures can be compiled knowing what they reach. A
+    ;; read error still appears only after the forms before it have run.
+    (let ((known nil) (unread nil))
+    (when (and *direct* (not repl) (not (eq stream *standard-input*)))
+      (setf pending (loop for form = (handler-case (read-form input)
+                                       (error (condition) (setf unread condition) nil))
+                          while form collect form)
+            known (and (not unread) (known-procedures pending))))
+    (flet ((next-form ()
+             (cond (pending (pop pending))
+                   (unread (error unread))
+                   (t (read-form input)))))
     (loop
       (let ((node nil))
         (handler-case
             (progn
-              (setf node (or (pop pending) (read-form input)))
+              (setf node (next-form))
               (unless node (return))
               (when (and repl (eq (syntax-value node) (identifier ":quit"))) (return))
               (when (and (not repl) (not started))
@@ -305,16 +318,21 @@
                  ;; any procedure. Keep each initializer a separate top-level
                  ;; form so it runs once, in order, with its own source location.
                  (let ((definitions (list node)))
-                   (loop for form = (read-form input) while form do
+                   (loop for form = (and (or pending (not unread)) (next-form)) while form do
                      (unless (definition-form-p form)
                        (push form pending)
                        (return))
                      (push form definitions))
                    (dolist (form (expand-body (nreverse definitions) *syntax-environment* t))
                      (setf node form)
-                     (execute-form form))))
+                     (let ((*known-procedures* known)) (execute-form form)))))
                 (t
-                 (let ((value (top-level node)))
+                 (let ((value (let ((*known-procedures*
+                                      (and (not (member (source-operator node)
+                                                        (list (identifier "import")
+                                                              (identifier "define-library"))))
+                                           known)))
+                                (top-level node))))
                    (when repl
                      (dolist (item (if (packet-p value) (packet-values value) (list value)))
                        (unless (eq item +unspecified+) (write-value item) (terpri)))
@@ -324,7 +342,7 @@
               (when (and node (not (eql 0 (search name text))))
                 (format *error-output* "~A: " (syntax-location node)))
               (format *error-output* "~A~%" text))
-            (unless repl (egcl-ext:exit :code 1))))))))
+            (unless repl (egcl-ext:exit :code 1))))))))))
 
 (defun installed-library-roots ()
   ;; Activated Akku projects set CHIBI_MODULE_PATH for R7RS libraries.
