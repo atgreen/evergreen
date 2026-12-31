@@ -605,7 +605,8 @@ For fixed-width integers, `+`, `-`, `*`, `inc` and `dec` check for signed
 64-bit overflow. Use `+'`, `-'`, `*'`, `inc'` and `dec'` to promote to BigInt
 instead. For example, `(inc' 9223372036854775807)` yields `9223372036854775808N`.
 
-[Numeric tests](clojure-numbers.py) check signed 32-bit `int` and 64-bit `long` conversion,
+[Numeric tests](clojure-numbers.py) check signed 8-bit `byte`,
+16-bit `short`, 32-bit `int` and 64-bit `long` conversion,
 `float`, `double`, sign and numeric type predicates, and comparisons
 involving infinity or NaN. `int?` checks the signed 64-bit range, while
 `integer?` also accepts larger integers. Fractional overflow checks

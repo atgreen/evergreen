@@ -23,7 +23,7 @@
 
 (defun value-hash (x)
   (flet ((mix (h n) (logand #x3fffffff (+ (* 31 h) n))))
-    (cond ((or (big-int-p x) (decimal-p x)) (value-hash (exact-value x)))
+    (cond ((or (small-int-p x) (big-int-p x) (decimal-p x)) (value-hash (exact-value x)))
           ((sequential-p x)
            (let ((h 1))
              (loop for s = (as-seq x) then (seq-next s) while s
@@ -58,7 +58,7 @@
 
 (defun value-equal (x y)
   (cond ((eq x y) t)
-        ((or (big-int-p x) (big-int-p y))
+        ((or (big-int-p x) (big-int-p y) (small-int-p x) (small-int-p y))
          (and (not (decimal-p x)) (not (decimal-p y)) (equal (exact-value x) (exact-value y))))
         ((and (decimal-p x) (decimal-p y)) (= (exact-value x) (exact-value y)))
         ((and (floatp x) (floatp y))
@@ -121,12 +121,11 @@
   (cond ((pmap-p collection)
          (let ((entry (entry-at collection key (value-hash key))))
            (if entry (cdr entry) default)))
-        ((and (native-array-p collection) (numeric-value-p key))
-         (let ((i (narrow-integer key 32)))
-           (if (<= 0 i (1- (indexed-size collection))) (indexed-read collection i) default)))
-        ((and (or (pvec-p collection) (stringp collection))
-              (integerp key) (<= 0 key) (< key (indexed-size collection)))
-         (indexed-read collection key))
+        ((indexed-source-p collection)
+         (let ((i (if (pvec-p collection) (vector-index key)
+                      (and (numeric-value-p key) (narrow-integer key 32)))))
+           (if (and i (<= 0 i) (< i (indexed-size collection)))
+               (indexed-read collection i) default)))
         (t default)))
 
 (defun find-entry (collection key)
@@ -136,10 +135,9 @@
          (let ((entry (entry-at collection key (value-hash key))))
            (when entry (entry-vector (car entry) (cdr entry)))))
         ((pvec-p collection)
-         (when (or (integerp key) (big-int-p key))
-           (let ((index (exact-value key)))
-             (when (<= 0 index (1- (pvec-size collection)))
-               (entry-vector key (vec-nth collection index))))))
+         (let ((index (vector-index key)))
+           (when (and index (<= 0 index (1- (pvec-size collection))))
+             (entry-vector key (vec-nth collection index)))))
         (t (error "find expects a map, vector or nil"))))
 
 (defun get-in (collection keys &optional default)
@@ -150,7 +148,7 @@
     collection))
 
 (defun put (collection key value)
-  (cond ((pvec-p collection) (vec-assoc collection key value))
+  (cond ((pvec-p collection) (vec-assoc collection (vector-index key) value))
         ((null collection) (map-put (pmap 0 nil nil) key value))
         ((and (pmap-p collection) (not (pmap-set-p collection))) (map-put collection key value))
         (t (error "assoc expects a map or vector"))))

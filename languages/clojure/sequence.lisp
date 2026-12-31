@@ -78,7 +78,7 @@
   (when (editable-p x)
     (setf x (transient-value x))
     (unless (pvec-p x) (error "nth expects a transient vector")))
-  (unless (integerp i) (error "nth requires an integer index"))
+  (setf i (checked-integer i -2147483648 2147483647))
   (cond ((null x) (return-from item-at default))
         ((and (indexed-source-p x) (<= 0 i) (< i (indexed-size x)))
          (return-from item-at (indexed-read x i)))

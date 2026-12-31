@@ -14,13 +14,6 @@
 (defun array-index (x)
   (checked-integer x -2147483648 2147483647))
 
-(defun narrow-integer (x bits)
-  ;; Number.intValue and longValue wrap integers but clamp floating input.
-  (let* ((bound (ash 1 (1- bits))) (n (require-number x)))
-    (cond ((eq (float-special n) :nan) 0)
-          ((floatp n) (truncate (max (- bound) (min (1- bound) n))))
-          (t (- (mod (+ (truncate n) bound) (* 2 bound)) bound)))))
-
 (defun array-element (x index)
   (let ((data (array-storage x)) (i (array-index index)))
     (unless (<= 0 i (1- (length data))) (error "array index ~A out of bounds" i))

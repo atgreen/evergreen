@@ -75,3 +75,14 @@ compare("""
         "[nil nil nil nil 1 (2) 2 [1] [:a]]\n[{:v 1} {:l 2} :empty :empty :wrong]\n"
         + "".join(f"[{n-1} {n-1} {n-2} :new true]\n" for n in sizes),
         "stack operations and retained vectors across root shrinkage")
+
+compare(r"""
+(def v [:a :b])
+(prn [(v 1N) (get v 1N) (contains? v 1N) (assoc v 1N :c) (find v 1N)])
+(prn [(v 4294967297) (get v 4294967297N) (assoc v 4294967297 :c)
+      (find v 4294967297) (try (nth v 4294967297) (catch Throwable e :overflow))])
+(prn [(nth v 1.5) (nth v (byte 1)) (get v 1.5 :missing) (get "ab" 1.5)])
+""", r"""[:b :b true [:a :c] [1N :b]]
+[:b :b [:a :c] [4294967297 :b] :overflow]
+[:b :b :missing \b]
+""", "numeric vector keys and checked nth conversion")

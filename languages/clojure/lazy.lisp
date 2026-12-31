@@ -95,7 +95,7 @@
      (let ((s (as-seq xs)))
        (when s
          (let* ((part (lazy-take n s))
-                (full (or (eq mode :all) (= (collection-size part) n))))
+                (full (or (eq mode :all) (= (collection-size part) (unbox-small n)))))
            (when (or full (eq mode :pad))
              (unless full (setf part (lazy-take n (lazy-concat part pad))))
              (seq-pair (if vector-p (seq-reduce #'conj-one (make-vec) part) part)
@@ -132,8 +132,8 @@
   (funcall bind "repeat" #'lazy-repeat)
   (funcall bind "repeatedly" #'lazy-repeatedly)
   (funcall bind "iterate" #'lazy-iterate)
-  (funcall bind "even?" (lambda (x) (if (evenp (if (big-int-p x) (big-int-value x) x)) :true :false)))
-  (funcall bind "odd?" (lambda (x) (if (oddp (if (big-int-p x) (big-int-value x) x)) :true :false))))
+  (funcall bind "even?" (lambda (x) (if (evenp (if (big-int-p x) (big-int-value x) (unbox-small x))) :true :false)))
+  (funcall bind "odd?" (lambda (x) (if (oddp (if (big-int-p x) (big-int-value x) (unbox-small x))) :true :false))))
 
 (defun matching-run (fn key xs)
   (deferred

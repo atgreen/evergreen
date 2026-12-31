@@ -101,3 +101,28 @@ compare("""
 [true true false true]
 [:overflow 12N 3.00M]
 """, "exact arithmetic, decimal scale, checked and promoting operations")
+
+compare(r"""
+(def b (byte 1))
+(def s (short 1))
+(prn [(instance? Byte b) (instance? Short s) (instance? Number b) (instance? Short b)
+      (integer? b) (rational? s) (int? b) (pos-int? s) (neg-int? (byte -1))
+      (nat-int? b) (even? (short 2)) (odd? b)])
+(prn [(= b s 1 1N) (= (hash b) (hash s) (hash 1)) (get {b :a} 1) (get {1 :a} s)
+      (= (sorted-map b :a) {1 :a}) (= [b s] [1 1])])
+(prn [(get [0 1] b) (nth "ab" s)
+      (try ([1 2] s) (catch Throwable e :invalid))
+      (try (assoc [0] b 2) (catch Throwable e :invalid)) (find [0 1] b)
+      (+ b s) (inc (byte 127)) (+ s 1.0M) (bigint b) (str b s)])
+(prn [(byte -128) (short -32768) (short 32767) (byte 127) (byte -1.9)
+      (short 3/2) (byte \a) (short 10N) (short 10.9M)])
+(prn [(try (byte 127.1) (catch Throwable e :range))
+      (try (short -32768.1) (catch Throwable e :range))
+      (try (byte 128) (catch Throwable e :range))
+      (try (short 32768) (catch Throwable e :range))])
+""", r"""[true true true false true true true true true true true true]
+[true true :a :a true true]
+[nil \b :invalid :invalid nil 2 128 2.0M 1N "11"]
+[-128 -32768 32767 127 -1 1 97 10 10]
+[:range :range :range :range]
+""", "signed byte and short classes, boundaries, arithmetic and collection keys")
