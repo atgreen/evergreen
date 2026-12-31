@@ -125,7 +125,7 @@ R6RS libraries or private modules may need porting.
 
 A Scheme Request for Implementation (SRFI) describes a reusable Scheme
 extension. Implementations choose which ones to supply. This build ships
-20 numbered imports. No package installation is needed for these.
+21 numbered imports. No package installation is needed for these.
 The [R7RS-large coverage table](scheme-large.md) tracks additional
 standard names for lists, boxes, comparators, sorting and vectors.
 
@@ -135,7 +135,7 @@ standard names for lists, boxes, comparators, sorting and vectors.
 | 6, 8, 9 | String ports, receiving multiple values, records |
 | 11, 16, 23 | Multiple-value bindings, case-lambda, error reporting |
 | 26, 27, 34, 39 | Partial application, random sources, exceptions, parameters |
-| 64, 98, 111, 112 | Tests, environment variables, boxes, system information |
+| 64, 69, 98, 111, 112 | Tests, basic hash tables, environment variables, boxes, system information |
 | 128 | Comparators for equality, ordering and hashing |
 | 132, 133 | Sorting and selection, vector operations |
 

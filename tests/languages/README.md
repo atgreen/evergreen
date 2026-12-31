@@ -767,7 +767,7 @@ one call per decision and a `TypeError` for a result that is not a bool.
 ## Scheme SRFIs and third-party tests
 
 The executable contains SRFIs 0, 1, 2, 6, 8, 9, 11, 16, 23, 26, 27, 34,
-39, 64, 98, 111, 112, 128, 132 and 133. Use `(import (srfi 1))` for lists, `(import
+39, 64, 69, 98, 111, 112, 128, 132 and 133. Use `(import (srfi 1))` for lists, `(import
 (srfi 64))` for tests, or run `egscm examples/scheme/srfi.scm`. Both
 `srfi-1` and `(library (srfi 1))` work in `cond-expand`. Built-in
 libraries take precedence over files. Other SRFIs can be installed as
@@ -779,6 +779,10 @@ wraps the reference macros, and SRFI 64 uses the reference runner's
 R7RS branches with file logging off. It accepts an exception predicate
 in `test-error`. A failing assertion is recorded in the runner, so check
 its counters before exiting if you need a nonzero process status.
+
+SRFI 69 uses growing bucket vectors. The tests force every key into
+one bucket, cross two resize thresholds and check independent copies,
+case folding, bounded hashes of cyclic data and missing keys.
 
 SRFI 27 uses the integer implementation of MRG32k3a with R7RS records
 and `current-jiffy`. SRFI 128 uses the portable comparator implementation
