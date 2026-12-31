@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 264 example programs, and compares each example's output
+inventory and 270 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1511,6 +1511,15 @@ copy of the captured bindings, even on a worker thread. Bindings for
 other Vars still come from the caller. For example, after defining
 `(def ^:dynamic *id* 0)`, the function returned by
 `(binding [*id* 42] (bound-fn [] *id*))` returns `42` outside the binding.
+
+`pmap` runs a function on inputs in parallel and returns results in
+input order, stopping at the shortest collection. `pcalls` takes
+zero-argument functions and `pvalues` takes expressions. For example,
+`(vec (pvalues (+ 1 2) (* 2 3)))` yields `[3 6]`. Evergreen starts up
+to four futures ahead per traversal. The amount of work started early
+and the timing of errors can differ from the JVM. The example runner
+calls `shutdown-agents` after loading each JVM probe so idle workers
+can exit before the timeout.
 
 `locking` evaluates its lock object once and holds a recursive lock
 while its body runs. Threads using the same object wait for release.

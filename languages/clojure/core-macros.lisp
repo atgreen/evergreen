@@ -221,6 +221,10 @@
     (register "letfn" #'expand-letfn)
     (register "defonce" #'expand-defonce)
     (register "with-redefs" #'expand-with-redefs)
+    (register "pvalues" (lambda (&rest expressions)
+                          (apply #'macro-call "clojure.core/pcalls"
+                                 (loop for expr in expressions
+                                       collect (macro-call "fn*" (make-vec) expr)))))
     (register "locking" (lambda (object &rest body)
                           (macro-call "evergreen/call-with-monitor" object
                                       (apply #'macro-call "fn*" (make-vec) body))))

@@ -3,6 +3,22 @@
 from clojure_reference import binary, compare
 
 compare("""
+(prn (pcalls) (pvalues))
+(let [gate (promise)]
+  (prn (vec (pvalues (deref gate 5000 :timeout) (do (deliver gate :ready) :second)))))
+(prn (vec (pcalls (constantly nil) (fn [] false) (constantly :x))))
+(prn (vec (take 4 (pmap + (range) (range 1 20)))))
+(prn (try (let [values (pmap #(if (zero? %) :first (throw (ex-info "stop" {}))) [0 1])]
+            [(first values) (try (second values) (catch Throwable e :caught))])
+          (catch Throwable e :early)))
+""", """() ()
+[:ready :second]
+[nil false :x]
+[1 3 5 7]
+:early
+""", "parallel order, overlapping calls, infinite input and a short vector failure")
+
+compare("""
 (let [calls (atom 0) lock (atom :x) a (vector 1) b (vector 1)]
   (prn (locking (do (swap! calls inc) lock) (locking lock :nested)) @calls)
   (prn (locking a (deref (future (locking b :different)) 5000 :timeout)))

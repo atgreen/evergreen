@@ -238,6 +238,7 @@ REQUIRED = {
     "clojure.core-test.persistent-bang",
     "clojure.core-test.plus",
     "clojure.core-test.plus-squote",
+    "clojure.core-test.pmap",
     "clojure.core-test.pop",
     "clojure.core-test.pop-bang",
     "clojure.core-test.pos-int-qmark",

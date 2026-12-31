@@ -189,7 +189,32 @@
         ((deferred-p x) (null (deferred-thunk x)))
         (t (error "expected a delay, future, promise or lazy sequence"))))
 
+(defun parallel-results (jobs)
+  (deferred
+   (lambda ()
+     ;; Each future uses a native worker. Start at most four ahead per
+     ;; traversal. Delayed submissions keep retries from rerunning work.
+     (let* ((first (as-seq jobs)) (ahead first))
+       (loop repeat 4 while ahead do
+         (force-delay (seq-head ahead))
+         (setf ahead (seq-next ahead)))
+       (flet ((result-of (job) (wait-result (force-delay job))))
+         (cond (ahead (seq-pair (result-of (seq-head first))
+                                (parallel-results (seq-tail first))))
+               (first (lazy-map #'result-of first))))))))
+
+(defun parallel-map (fn xs &rest more)
+  (flet ((job (&rest args)
+           (make-delay
+            (lambda () (submit-future (lambda () (apply (call-target fn) args)))))))
+    (parallel-results (apply #'lazy-map #'job xs more))))
+
+(defun parallel-calls (&rest functions)
+  (parallel-map (lambda (fn) (funcall (call-target fn))) (persistent-list functions)))
+
 (defun concurrency-procedures (bind)
+  (funcall bind "pmap" #'parallel-map)
+  (funcall bind "pcalls" #'parallel-calls)
   (funcall bind "delay?" (lambda (x) (if (delayed-p x) :true :false)))
   (funcall bind "force" #'force-delay)
   (funcall bind "identical?" (lambda (x y) (if (eq x y) :true :false)))

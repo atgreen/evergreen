@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "21cc81cea462ff8b2cd532b3bd262001af2d8a1d2e2ca9c9660b10f8aaf05f8e"
+PROBE_DIGEST = "5327397f53d5f308469dacbeb22cdbd29bbf45ebb9964296b78ba2dd0983695b"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -284,6 +284,12 @@ PROBES = [
     ("clojure.core/intern", "3", "(var-get (intern (create-ns 'trial.runtime) 'answer 42))"),
     ("clojure.core/locking", "1+", "(locking (atom nil))"),
     ("clojure.core/locking", "1+", "(let [lock (atom nil)] (locking lock (locking lock :ok)))"),
+    ("clojure.core/pmap", "2", "(vec (pmap inc [1 2 3]))"),
+    ("clojure.core/pmap", "2+", "(vec (pmap + (range) [4 5]))"),
+    ("clojure.core/pcalls", "0+", "(pcalls)"),
+    ("clojure.core/pcalls", "0+", "(vec (pcalls (fn [] nil) (fn [] false)))"),
+    ("clojure.core/pvalues", "0+", "(pvalues)"),
+    ("clojure.core/pvalues", "0+", "(vec (pvalues (+ 1 2) (* 2 3)))"),
 ]
 
 
@@ -307,9 +313,9 @@ def inventory(cp, output):
     return entries
 
 
-def check(cmd, path, expected=None):
+def check(cmd, path, expected=None, *, after=()):
     try:
-        p = subprocess.run([*cmd, path.name], cwd=path.parent, timeout=30,
+        p = subprocess.run([*cmd, path.name, *after], cwd=path.parent, timeout=30,
                            capture_output=True, encoding="utf-8")
     except UnicodeDecodeError as error:
         # Keep a malformed response distinct from a valid replacement
@@ -431,7 +437,10 @@ def compare(args, cp, entries):
             ns = name.split("/")[0]
             prefix = f"(require '{ns})\n" if ns.startswith("clojure.") and ns != "clojure.core" else ""
             script.write_text(prefix + f"(prn {expr})\n")
-            status, expected = check(["java", "-cp", cp, "clojure.main"], script)
+            # Load the same source on every host. Release the JVM's worker
+            # pools after a parallel probe instead of waiting for idle expiry.
+            status, expected = check(["java", "-cp", cp, "clojure.main", "-i"], script,
+                                     after=("-e", "(shutdown-agents)"))
             if status != "pass":
                 raise SystemExit(f"Reference error on {expr}: {expected}")
             results = {tier: check([exe, "--tier", tier], script, expected) for tier in tiers}
