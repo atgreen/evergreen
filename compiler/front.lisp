@@ -276,7 +276,7 @@ slots. Assign each ID before following any edge, including backedges."
 
 (defun guard-error-name (s op)
   (condition-symbol s (ecase op
-                        ((:branch-real-ge :real-compare) "%REAL-ERROR")
+                        ((:branch-real-ge :real-compare :ieee-compare) "%REAL-ERROR")
                         (:rational-divide "%DIVIDE-ERROR")
                         (:rational-numerator "%NUMERATOR-ERROR")
                         (:rational-denominator "%DENOMINATOR-ERROR")

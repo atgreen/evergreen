@@ -323,6 +323,25 @@ escapes = """(import (scheme base) (scheme write) (evergreen diagnostics))
       (call/cc (lambda (k) (dynamic-wind (lambda () (display "[in]")) (lambda () (down k 3)) (lambda () (display "[out]"))))))
 """
 
+# Comparisons in a test: fixnums, doubles, mixed exact and inexact, every
+# predicate against a NaN, and operands that are not numbers.
+orders = """(import (scheme base) (scheme write))
+(define (show . xs) (for-each (lambda (x) (write x) (display " ")) xs) (newline))
+(define (tests a b) (list (if (< a b) 1 0) (if (> a b) 1 0) (if (<= a b) 1 0) (if (>= a b) 1 0) (if (= a b) 1 0)
+                          (if (not (< a b)) 1 0) (if (not (>= a b)) 1 0) (if (not (= a b)) 1 0)))
+(define nan (/ 0. 0.))
+(define inf (/ 1. 0.))
+(show (tests 1 2) (tests 2 1) (tests 2 2) (tests 1.5 2.5) (tests 2.5 1.5) (tests 2.5 2.5))
+(show (tests nan 1.) (tests 1. nan) (tests nan nan) (tests nan 1) (tests 1 nan) (tests inf nan) (tests 1/2 nan))
+(show (tests inf 1) (tests 1 (- inf)) (tests 1 1.0) (tests 1/2 0.5) (tests 1/3 0.5) (tests 100000000000000000000 1e20)
+      (tests 100000000000000000001 1e20) (tests -0.0 0.0) (tests 4611686018427387903 4611686018427387904))
+(show (if (zero? 0) 1 0) (if (zero? 0.0) 1 0) (if (zero? nan) 1 0) (if (positive? 2.5) 1 0) (if (positive? nan) 1 0)
+      (if (negative? -1/2) 1 0) (if (negative? nan) 1 0) (if (positive? 0) 1 0))
+(show (guard (e (#t 'error)) (if (< 1 'a) 1 0)) (guard (e (#t 'error)) (if (> "x" 1) 1 0))
+      (guard (e (#t 'error)) (if (= 'a 'a) 1 0)) (guard (e (#t 'error)) (if (zero? 'a) 1 0))
+      (guard (e (#t 'error)) (if (positive? "s") 1 0)))
+"""
+
 # An assignment, a second definition or a macro that could assign takes
 # a procedure, or the whole program, out of that analysis.
 rebound = """(import (scheme base) (scheme write))
@@ -367,7 +386,8 @@ kept = run(reference, "t2", continuations)
 assert kept.returncode == 0 and not kept.stderr, kept
 assert kept.stdout.startswith("4(1 2 3 4 5 6)") and kept.stdout.endswith("(0 0 0 0 0 0 0 0 0)"), kept
 programs = {name: run(reference, "t2", text) for name, text in
-            (("known", known), ("rebound", rebound), ("redefined", redefined), ("escapes", escapes))}
+            (("known", known), ("rebound", rebound), ("redefined", redefined), ("escapes", escapes),
+             ("orders", orders))}
 for name, expected in programs.items():
     assert expected.returncode == 0 and not expected.stderr and expected.stdout, (name, expected)
 failed = False
@@ -390,7 +410,7 @@ for tier in ("t1", "t2", "auto"):
             failed = True
             print(tier, where, "continuations failed:", got.returncode, got.stdout[-120:], got.stderr[-300:])
         for name, text in (("known", known), ("rebound", rebound), ("redefined", redefined),
-                           ("escapes", escapes)):
+                           ("escapes", escapes), ("orders", orders)):
             got = run(direct, tier, text, file)
             expected = programs[name]
             if (got.returncode, got.stdout, got.stderr) != (0, expected.stdout, ""):

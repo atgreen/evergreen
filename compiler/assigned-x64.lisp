@@ -2199,7 +2199,7 @@ before that constant, which then reloads the literal itself.")
                                         ;; Entry saves the environment. Arithmetic helpers
                                         ;; can arm a later poll but cannot collect here.
                                         :environment :rational-product :integer-product
-                                        :real-compare :rational-divide :throw))
+                                        :real-compare :ieee-compare :rational-divide :throw))
                               ;; An indirect call that returns all of its
                               ;; results keeps nothing of this frame live.
                               (tail-save-invoke-p form ops (cfg-core cfg)))))

@@ -824,7 +824,27 @@
     (emit :jump target)
     (emit :label skip)))
 
-(defun compare-branch (op library x y negate otherwise)
+(defun order-branch (op handler x y negate otherwise)
+  ;; One generic comparison gives the order of two reals: -1, 0 or 1, and
+  ;; 1 for an unordered pair, so every predicate on a NaN is false. The
+  ;; code generators keep fixnums and doubles in line, T1 records what
+  ;; it sees and T2 specialises. HANDLER reports operands that are not
+  ;; real numbers.
+  (let* ((swap (member op '(">" ">=") :test #'equal))
+         (order (result :ieee-compare (if swap y x) (if swap x y) (failure-slot handler))))
+    (cond ((equal op "=")
+           (if negate
+               (emit :branch-eq order (literal 0) otherwise)
+               (let ((same (gensym)))
+                 (emit :branch-eq order (literal 0) same)
+                 (emit :jump otherwise)
+                 (emit :label same))))
+          (t
+           ;; < and > hold for an order below 0, <= and >= below 1.
+           (let ((bound (literal (if (member op '("<" ">") :test #'equal) 0 1))))
+             (emit (if negate :exit-lt :exit-ge) order bound otherwise))))))
+
+(defun compare-branch (op library x y negate otherwise &optional handler)
   ;; Jump to OTHERWISE when the comparison is false, or true if NEGATE.
   ;; LIBRARY emits the library call for operands that are not both fixnums.
   (let ((slow (gensym)) (join (gensym)))
@@ -846,6 +866,14 @@
              (emit kind a b otherwise))))
     (emit :jump join)
     (emit :label slow)
+    ;; Two fixnums compared and branched in one step above. Every other
+    ;; pair takes the generic comparison, which keeps doubles in line.
+    ;; A value that is first an order and then tested costs more than
+    ;; that step for fixnums, so they do not go this way yet (eg2-nr9j).
+    (when (and handler (eq egcl.abi::*machine-target* :x64))
+      (order-branch op handler x y negate otherwise)
+      (emit :label join)
+      (return-from compare-branch nil))
     ;; Two finite doubles compare inline. Anything else asks the library.
     (let ((value (if (or (fixnum-home-p x) (fixnum-home-p y))
                      ;; A fixnum literal is never a double.
@@ -937,7 +965,13 @@
                   (member op '("=" "<" ">" "<=" ">=") :test #'equal))
              (binary (lambda (x y otherwise)
                        (compare-branch op (lambda () (result :invoke (literal standard) x y))
-                                       x y negate otherwise))))
+                                       x y negate otherwise
+                                       (lambda (a b)
+                                         ;; > and >= compare in the other order.
+                                         (if (member op '(">" ">=") :test #'equal)
+                                             (funcall standard b a)
+                                             (funcall standard a b))
+                                         (error "~A: expected real numbers" op))))))
             ((and standard (= 1 (length args))
                   (member op '("zero?" "positive?" "negative?") :test #'equal))
              ;; Compare with a literal zero. Other numbers ask the library.
@@ -948,7 +982,10 @@
                                               ((equal op "positive?") ">")
                                               (t "<"))
                                         (lambda () (result :invoke (literal standard) x))
-                                        x zero negate otherwise)))))
+                                        x zero negate otherwise
+                                        (lambda (a b)
+                                          (funcall standard (if (equal op "positive?") b a))
+                                          (error "~A: expected a real number" op)))))))
             ((and standard (equal op "eq?") (= 2 (length args)))
              (binary (lambda (x y otherwise)
                        (if negate
@@ -1054,7 +1091,21 @@
                 (failure-slot (lambda (x y)
                                 (funcall fn x y)
                                 (error "~A: expected numbers" op))))
-        (loop-numeric-result node items x y))))
+        (if (and (eq egcl.abi::*machine-target* :x64)
+                 (member op '("<" ">" "<=" ">=") :test #'equal))
+            ;; As a value: two fixnums compare at once, and any other
+            ;; pair takes the shared generic comparison.
+            (guarded-fixnum-operation x y
+              (lambda () (loop-predicate op x y))
+              (lambda ()
+                (ordered-test op x y
+                              (lambda (a b)
+                                (if (member op '(">" ">=") :test #'equal)
+                                    (funcall fn b a)
+                                    (funcall fn a b))
+                                (error "~A: expected real numbers" op))
+                              (literal +true+) (literal +false+))))
+            (loop-numeric-result node items x y)))))
 
 (defun direct-division (kind fn x y)
   ;; The inline divide needs a fixnum dividend and a positive fixnum

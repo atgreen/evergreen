@@ -13,6 +13,11 @@
         ((eq x :true) (write-string "true"))
         ((eq x :false) (write-string "false"))
         ((eq x :empty) (write-string "()"))
+        ((floatp x)
+         (case (float-special x)
+           (:nan (write-string "NaN"))
+           (:infinity (write-string (if (plusp x) "Infinity" "-Infinity")))
+           (t (let ((*read-default-float-format* 'double-float)) (prin1 x)))))
         ((seq-p x)
          (write-char #\()
          (loop for tail = (as-seq x) then (seq-next tail) for i from 0 while tail do
@@ -70,7 +75,23 @@
           (write-value x))))))
 
 (defun equal-values (x y)
-  (if (value-equal x y) :true :false))
+  ;; A NaN equals nothing, itself included.
+  (if (and (not (eq (float-special x) :nan)) (value-equal x y)) :true :false))
+
+(defun compare-values (name test x more)
+  ;; Any comparison with a NaN is false, as on the JVM.
+  (dolist (value (cons x more))
+    (unless (realp value) (error "~A requires numeric operands" name)))
+  (loop for (a b) on (cons x more) while b
+        do (when (or (eq (float-special a) :nan) (eq (float-special b) :nan)
+                     (not (funcall test a b)))
+             (return :false))
+        finally (return :true)))
+
+(defun less-than (x &rest more) (compare-values "<" #'< x more))
+(defun greater-than (x &rest more) (compare-values ">" #'> x more))
+(defun at-most (x &rest more) (compare-values "<=" #'<= x more))
+(defun at-least (x &rest more) (compare-values ">=" #'>= x more))
 
 (defun initial-vars ()
   (let ((table (make-hash-table :test 'equal)))
@@ -81,6 +102,10 @@
       (bind "nil?" (lambda (x) (if (null x) :true :false)))
       (bind "some?" (lambda (x) (if (null x) :false :true)))
       (bind "not" (lambda (x) (if (or (null x) (eq x :false)) :true :false)))
+      (bind "<" #'less-than)
+      (bind ">" #'greater-than)
+      (bind "<=" #'at-most)
+      (bind ">=" #'at-least)
       (bind "+" #'+)
       (bind "-" #'-)
       (bind "*" #'*)
@@ -165,6 +190,8 @@
 (defun start (&optional step)
   (egcl.xc::enter-compiler-step)
   (when (eql step 1) (return-from start 1))
+  ;; Overflow and invalid operations give Infinity and NaN, as on the JVM.
+  (egcl-ext:set-float-traps nil)
   (let ((*tier* :auto) (*namespace* "user") (*vars* (initial-vars))
         (*macros* (make-hash-table :test 'equal))
         (*namespaces* (make-hash-table :test 'equal))

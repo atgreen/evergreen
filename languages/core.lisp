@@ -6,7 +6,7 @@
            #:*body* #:*core-name* #:builder-locals #:home #:emit #:result #:literal
            #:lexical-home #:lexical-names #:compile-body #:close-body #:closure #:binary-add
            #:guarded-fixnum-operation #:guarded-double-operation #:*pack-homes*
-           #:guarded-binding #:failure-slot))
+           #:guarded-binding #:failure-slot #:float-special #:ordered-test))
 (in-package :evergreen.core)
 
 (defvar *tier* :auto)
@@ -15,6 +15,19 @@
 ;; frame to be packed. Entry clears each tagged slot, so a smaller frame
 ;; is cheaper to enter.
 (defvar *pack-homes* nil)
+
+(defun float-special (x)
+  ;; Inspect the representation without a comparison that could trap
+  ;; on NaN. Answers :NAN, :INFINITY or NIL.
+  (when (floatp x)
+    (if (typep x 'double-float)
+        (let ((high (egcl-prim:double-high x)))
+          (when (= (ldb (byte 11 20) high) 2047)
+            (if (zerop (logior (ldb (byte 20 0) high) (egcl-prim:double-low x)))
+                :infinity :nan)))
+        (let ((bits (egcl-prim:single-bits x)))
+          (when (= (ldb (byte 8 23) bits) 255)
+            (if (zerop (ldb (byte 23 0) bits)) :infinity :nan))))))
 
 (defun parse-tier (argument)
   (cond ((string-equal argument "T1") :t1)
@@ -255,5 +268,24 @@
     (emit :jump done)
     (emit :label hit)
     (emit :copy dst (funcall fast))
+    (emit :label done)
+    dst))
+
+
+(defun ordered-test (op x y handler true false)
+  ;; OP is "<", ">", "<=" or ">=" on two evaluated homes. The answer is
+  ;; the home TRUE or FALSE names. An unordered pair is false, as IEEE
+  ;; 754 and both Scheme and Clojure require. HANDLER reports operands
+  ;; that are not real numbers. x86-64 only: :IEEE-COMPARE has no other
+  ;; emitter yet.
+  (let* ((swap (member op '(">" ">=") :test #'equal))
+         (order (result :ieee-compare (if swap y x) (if swap x y) (failure-slot handler)))
+         (bound (literal (if (member op '("<" ">") :test #'equal) 0 1)))
+         (no (gensym)) (done (gensym)) (dst (home)))
+    (emit :exit-ge order bound no)
+    (emit :copy dst true)
+    (emit :jump done)
+    (emit :label no)
+    (emit :copy dst false)
     (emit :label done)
     dst))

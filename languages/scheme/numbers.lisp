@@ -2,19 +2,6 @@
 
 (in-package :evergreen.scheme)
 
-(defun float-special (x)
-  ;; Inspect the representation without a comparison that could trap
-  ;; on NaN. Scheme literals and all inexact conversions use doubles.
-  (when (floatp x)
-    (if (typep x 'double-float)
-        (let ((high (egcl-prim:double-high x)))
-          (when (= (ldb (byte 11 20) high) 2047)
-            (if (zerop (logior (ldb (byte 20 0) high) (egcl-prim:double-low x)))
-                :infinity :nan)))
-        (let ((bits (egcl-prim:single-bits x)))
-          (when (= (ldb (byte 8 23) bits) 255)
-            (if (zerop (ldb (byte 23 0) bits)) :infinity :nan))))))
-
 (defun scheme-rational-p (x)
   (or (rationalp x)
       (and (floatp x) (not (float-special x)))))

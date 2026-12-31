@@ -62,6 +62,7 @@ test-egclj: egclj ## Run standalone Clojure checks
 	python3 tests/languages/clojure-maps.py
 	python3 tests/languages/clojure-lists.py
 	python3 tests/languages/clojure-functions.py
+	python3 tests/languages/clojure-numbers.py
 	python3 tests/languages/clojure-sequences.py
 	python3 tests/languages/clojure-text.py
 	python3 tests/languages/clojure-macros.py

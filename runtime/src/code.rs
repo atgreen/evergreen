@@ -1481,6 +1481,11 @@ unsafe fn try_arithmetic(
     operation: usize,
 ) -> Option<usize> {
     ctx.fp_fault = 0;
+    // Operation 12 is comparison for a language in which an unordered
+    // pair is not an error: it answers "greater", so every ordered
+    // predicate built on the result is false, as IEEE 754 requires.
+    let ieee = operation == 12;
+    let operation = if ieee { 6 } else { operation };
     // EGCL_ENTER installs masked nearest-even arithmetic. Keep finite
     // float operations out of the general rational and complex decoder.
     // Nonfinite results still go through the checked trap service.
@@ -1506,6 +1511,9 @@ unsafe fn try_arithmetic(
                     if let Some(order) = a.partial_cmp(&b) {
                         return Some((order as isize * 2) as usize);
                     }
+                    if ieee {
+                        return Some(2);
+                    }
                 } else {
                     let value = float_operation!(a, b, operation);
                     if value.is_finite() {
@@ -1526,6 +1534,9 @@ unsafe fn try_arithmetic(
                     if let Some(order) = a.partial_cmp(&b) {
                         return Some((order as isize * 2) as usize);
                     }
+                    if ieee {
+                        return Some(2);
+                    }
                 } else {
                     let value = float_operation!(a, b, operation);
                     if value.is_finite() {
@@ -1535,7 +1546,13 @@ unsafe fn try_arithmetic(
             }
         }
     }
-    unsafe { general_arithmetic(ctx, out, l, r, operation) }
+    let result = unsafe { general_arithmetic(ctx, out, l, r, operation) };
+    // Only an unordered comparison leaves the number error with a zero.
+    if ieee && result == Some(0) && ctx.pending == ctx.number_error {
+        ctx.pending = 0;
+        return Some(2);
+    }
+    result
 }
 
 // Keep the larger stack frame for exact arithmetic off the float path.

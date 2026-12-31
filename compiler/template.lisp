@@ -2230,6 +2230,10 @@ false.")
         miss)
       transfer))
 
+;; The arithmetic helper's comparison: 6 signals for an unordered pair,
+;; as Common Lisp requires. 12 answers "greater" for one (:IEEE-COMPARE).
+(defvar *compare-operation* 6)
+
 (defun emit-inline-double (c operation call after)
   ;; RSI and RDX hold the operands of arithmetic helper OPERATION: 0 add,
   ;; 1 subtract, 5 multiply or 6 compare. When both are doubles, compute
@@ -2250,7 +2254,7 @@ false.")
       (octets c #x83 #x7a header +double-layout+)
       (to-call #x85)
       (octets c #xf2 #x0f #x10 #x46 value)        ; MOVSD XMM0,[RSI-tag+8]
-      (cond ((eql operation 6)
+      (cond ((member operation '(6 12))
              (octets c #x66 #x0f #x2e #x42 value) ; UCOMISD XMM0,[RDX-tag+8]
              ;; The loader accepts no JP. SETP AL / SETA CL / SETB DIL /
              ;; TEST AL,AL, then JNE for an unordered pair.
@@ -2293,9 +2297,9 @@ false.")
       (octets c #x89 #xf0 #x09 #xd0 #xa8 +fixnum-mask+)
       (funcall branch #x84 fast))
     (let ((call (fresh-label)) (after (fresh-label)))
-      (emit-inline-double c 6 call after)
+      (emit-inline-double c *compare-operation* call after)
       (mark-label c call)
-      (octets c #x4c #x89 #xff #xb9 6 0 0 0 #x41 #xff #x57 +exec-arithmetic+
+      (octets c #x4c #x89 #xff #xb9 *compare-operation* 0 0 0 #x41 #xff #x57 +exec-arithmetic+
             #x49 #x83 #x7f +exec-pending+ 0)
       (funcall branch #x85 (numeric-miss c transfer slot a b +exec-type-error+ (and tested deferred-literal)))
       (mark-label c after))
@@ -2318,8 +2322,9 @@ false.")
 
 (defun emit-real-result (c op operands transfer load-home store-home branch)
   (destructuring-bind (dst lhs &optional third fourth) operands
-    (if (eq op :real-compare)
-        (emit-real-comparison c lhs third fourth transfer load-home branch nil)
+    (if (member op '(:real-compare :ieee-compare))
+        (let ((*compare-operation* (if (eq op :ieee-compare) 12 6)))
+          (emit-real-comparison c lhs third fourth transfer load-home branch nil))
         (let* ((binary (eq op :rational-divide))
                (rhs (and binary third))
                (slot (if binary fourth third)))
@@ -4289,7 +4294,7 @@ false.")
                                  homes (1- arity))
                  (emit-heap-cons c id operands exhausted #'branch #'poll #'load-home #'store-home)))
             (:numeric-failure (branch nil bad-number))
-            ((:real-compare :rational-divide :rational-numerator :rational-denominator)
+            ((:real-compare :ieee-compare :rational-divide :rational-numerator :rational-denominator)
              (emit-real-result c op operands transfer #'load-home #'store-home #'branch))
             ((:add :sub :rational-product :integer-product)
              (setf cold-arithmetic

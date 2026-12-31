@@ -119,6 +119,19 @@
           (#\o (escaped-character (subseq text 1) 8 where))
           (otherwise (error "~A: unknown character ~A" where text))))))
 
+(defun float-text-p (text start)
+  ;; digits, then a fraction, an exponent or both: 1.5, 1e9, 2.5e-3.
+  (let* ((mark (position-if (lambda (c) (find c "eE")) text))
+         (mantissa (subseq text start (or mark (length text))))
+         (dot (position #\. mantissa))
+         (whole (subseq mantissa 0 (or dot (length mantissa))))
+         (fraction (and dot (subseq mantissa (1+ dot))))
+         (exponent (and mark (string-left-trim "+-" (subseq text (1+ mark))))))
+    (flet ((digits-p (part) (and (plusp (length part)) (every #'digit-char-p part))))
+      (and (or dot mark) (digits-p whole)
+           (or (null dot) (digits-p fraction))
+           (or (null mark) (digits-p exponent))))))
+
 (defun read-token (in first where)
   (let* ((text (token-text in first))
          (start (if (find first "+-") 1 0)))
@@ -131,6 +144,9 @@
           ((and (< start (length text))
                 (loop for i from start below (length text) always (digit-char-p (char text i))))
            (parse-integer text))
+          ;; digits . digits, with an optional exponent, is a double.
+          ((float-text-p text start)
+           (let ((*read-default-float-format* 'double-float)) (read-from-string text)))
           (t (intern text :evergreen.clojure.names)))))
 
 (defun read-form (in)

@@ -4,9 +4,8 @@
     make egclj
     python3 bench/clojure/run.py --samples 5 --out clojure.jsonl
 
-The kernels use only what the preview implements: =, + - *, if, loop and
-recur, fn, vectors and maps. It has no < and no float literals, so there
-is no ordering or floating-point kernel yet.
+The kernels use only what the preview implements: = < + - *, if, loop
+and recur, fn, float literals, vectors and maps.
 """
 import argparse
 import json
@@ -27,6 +26,10 @@ KERNELS = {
     "calls": ("""(defn step [f x] (f x))
 (println (loop [i 0 x 0] (if (= i 5000000) x (recur (+ i 1) (step (fn [y] (+ y 2)) x)))))""",
               "10000000"),
+    "tak": ("""(defn tak [x y z] (if (< y x) (tak (tak (- x 1) y z) (tak (- y 1) z x) (tak (- z 1) x y)) z))
+(println (loop [i 0 r 0] (if (= i 200) r (recur (+ i 1) (tak 18 12 6)))))""", "7"),
+    "float": ("""(println (loop [i 0 x 0.0] (if (< i 20000000) (recur (+ i 1) (+ x (* 0.5 1.5))) x)))""",
+              "1.5e7"),
     "vector": ("""(def v (loop [i 0 v []] (if (= i 300000) v (recur (+ i 1) (conj v i)))))
 (println (loop [i 0 sum 0] (if (= i 300000) sum (recur (+ i 1) (+ sum (nth v i))))))""",
                "44999850000"),
