@@ -72,3 +72,49 @@ compare("""
 10000
 [true :ok]
 """, "lazy realization, memoization, unbounded ranges and filtering")
+
+compare("""
+(println [(some #{42} [10 42]) (some (fn [x] false) [1]) (some even? (range))
+          (not-any? odd? []) (every? even? nil) (not-every? even? [2 1])])
+(println [(some :value [{:value nil} {:value false} {:value 0}])
+          (every? :value [{:value 1} {:value false}])])
+(println (some (fn [x] (println x) (if (= x 1) :stop nil)) (range 3)))
+(def groups (group-by :k [{:k nil} {:k false} {:k nil}]))
+(println [(get groups nil) (get groups false) (get (group-by even? [1 2 3]) false)])
+(println [(partition 2 (range 5)) (partition 3 1 [1 2 3 4])
+          (partition 3 3 [:pad] [1 2 3 4]) (partition 3 3 nil [1])])
+(println [(partition-all 2 (range 5)) (partition-all 2 3 (range 5))
+          (take 2 (partition 2 (range))) (partitionv 2 [1 2]) (partitionv-all 2 [1 2 3])])
+""", """[42 nil true true true true]
+[0 false]
+0
+1
+:stop
+[[{:k nil} {:k nil}] [{:k false}] [1 3]]
+[((0 1) (2 3)) ((1 2 3) (2 3 4)) ((1 2 3) (4 :pad)) ((1))]
+[((0 1) (2 3) (4)) ((0 1) (3 4)) ((0 1) (2 3)) ([1 2]) ([1 2] [3])]
+""", "short-circuit predicates, stable grouping, overlapping and padded partitions")
+
+compare("""
+(println (vec (for [x (range 4) :when (odd? x)] (* x x))))
+(println (take 3 (for [i (range) :when (odd? i) :let [j (inc i)]] [i j])))
+(println (for [[a b] [[10 1] [20 2]] x (range 4) :while (not (= x b))] (+ a x)))
+(println (first (for [x (range) :when (= x 10000)] x)))
+(println (let [seq + first - rest *] (for [x [nil false 1]] x)))
+(println (doseq [x [1 2] y [3 4] :when (odd? y)] (println [x y])))
+(println (doseq [] (println :once)))
+(println [(doseq [] :value) (doseq [:let [x 42]] x)])
+(doseq [:let [start 40] n [1 2] :while (odd? n)] (println (+ start n)))
+""", """[1 9]
+([1 2] [3 4] [5 6])
+(10 20 21)
+10000
+(nil false 1)
+[1 3]
+[2 3]
+nil
+:once
+nil
+[:value 42]
+41
+""", "lazy and eager comprehensions, nested bindings and scoped modifiers")

@@ -598,6 +598,17 @@ when running these programs with `egclj`. The native dialect realizes
 elements one at a time and does not support transducer arities. Programs
 should avoid depending on how far ahead the JVM realizes chunks.
 
+`some` returns the first truthy result. `every?`, `not-every?` and
+`not-any?` return booleans. `group-by` keeps input order within each
+group. Use `partition` or `partitionv` to form full groups with an optional
+step and padding. The collection forms of `partition-all` and
+`partitionv-all` also keep short final groups.
+
+`for` builds a lazy sequence and `doseq` runs the body for its effects.
+Both accept nested bindings, destructuring, `:let`, `:when` and `:while`.
+For example, `(take 3 (for [i (range) :when (odd? i)] i))` yields
+`(1 3 5)` even though the input never ends.
+
 [Text tests](clojure-text.py) compare `str`, `set`, `remove`,
 `partition-by`, `frequencies`, `sort-by` and `run!` with Clojure
 1.12.5. Both the sequence of groups and each individual group are

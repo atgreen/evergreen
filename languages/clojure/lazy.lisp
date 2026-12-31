@@ -70,7 +70,35 @@
 (defun lazy-iterate (fn value)
   (seq-pair value (deferred (lambda () (lazy-iterate fn (funcall (call-target fn) value))))))
 
+(defun partitions (n step xs mode pad vector-p)
+  (deferred
+   (lambda ()
+     (let ((s (as-seq xs)))
+       (when s
+         (let* ((part (lazy-take n s))
+                (full (or (eq mode :all) (= (collection-size part) n))))
+           (when (or full (eq mode :pad))
+             (unless full (setf part (lazy-take n (lazy-concat part pad))))
+             (seq-pair (if vector-p (seq-reduce #'conj-one (make-vec) part) part)
+                       (when full
+                         (partitions n step (lazy-drop step s) mode pad vector-p))))))))))
+
+(defun partition-function (vector-p)
+  (lambda (n step-or-xs &optional (pad-or-xs nil three) (xs nil four))
+    (cond (four (partitions n step-or-xs xs :pad pad-or-xs vector-p))
+          (three (partitions n step-or-xs pad-or-xs :full nil vector-p))
+          (t (partitions n n step-or-xs :full nil vector-p)))))
+
+(defun partition-all-function (vector-p)
+  (lambda (n step-or-xs &optional (xs nil three))
+    (if three (partitions n step-or-xs xs :all nil vector-p)
+        (partitions n n step-or-xs :all nil vector-p))))
+
 (defun lazy-procedures (bind)
+  (funcall bind "partition" (partition-function nil))
+  (funcall bind "partitionv" (partition-function t))
+  (funcall bind "partition-all" (partition-all-function nil))
+  (funcall bind "partitionv-all" (partition-all-function t))
   (funcall bind "take" #'lazy-take)
   (funcall bind "drop" #'lazy-drop)
   (funcall bind "map" #'lazy-map)

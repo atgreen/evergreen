@@ -92,7 +92,28 @@
     (loop while s do (setf initial (funcall (call-target fn) initial (seq-head s)) s (seq-next s)))
     initial))
 
+(defun seq-some (pred xs)
+  (loop for s = (as-seq xs) then (seq-next s) while s
+        for value = (funcall (call-target pred) (seq-head s))
+        unless (member value '(nil :false)) return value))
+
+(defun seq-every (pred xs)
+  (loop for s = (as-seq xs) then (seq-next s) while s
+        never (member (funcall (call-target pred) (seq-head s)) '(nil :false))))
+
+(defun seq-group-by (fn xs)
+  (let ((groups (map-literal)) (empty (make-vec)))
+    (loop for s = (as-seq xs) then (seq-next s) while s do
+      (let* ((item (seq-head s)) (k (funcall (call-target fn) item)))
+        (setf groups (map-put groups k (conj-one (lookup groups k empty) item)))))
+    groups))
+
 (defun sequence-procedures (bind)
+  (funcall bind "some" #'seq-some)
+  (funcall bind "not-any?" (lambda (pred xs) (if (seq-some pred xs) :false :true)))
+  (funcall bind "every?" (lambda (pred xs) (if (seq-every pred xs) :true :false)))
+  (funcall bind "not-every?" (lambda (pred xs) (if (seq-every pred xs) :false :true)))
+  (funcall bind "group-by" #'seq-group-by)
   (funcall bind "seq" #'as-seq)
   (funcall bind "seq?" (lambda (x) (if (seq-p x) :true :false)))
   (funcall bind "empty?" (lambda (x) (if (as-seq x) :false :true)))
