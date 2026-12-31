@@ -475,21 +475,48 @@
           (lambda (y)
             (deliver (numeric-result fn (lexical-home key) y location) next)))))))
 
-(defun application (forms next &optional ready add-location)
+(defun argument-group (earlier &rest items)
+  (cons items earlier))
+
+(defun grouped-call (earlier &rest items)
+  ;; Never splice a group in place. A continuation saved during a later
+  ;; operand can use the same prefix more than once.
+  (dolist (group earlier)
+    (setf items (append group items)))
+  (transfer (car items) (cdr items)))
+
+;; Bound both outgoing arguments and temporaries in each compiled body.
+;; Each group can include several homes per expression and a closure.
+(defparameter *argument-group-size* 64)
+
+(defun application (forms next &optional ready add-location earlier)
   ;; A later operand may capture the current continuation. Bind each
   ;; computed operand to a private name so the ordinary closure machinery
   ;; can carry the value across that call without re-evaluating it.
-  (if forms
-      (expression (car forms)
-        (lambda (home)
-          (let ((key (gensym)))
-            (push (cons key home) (builder-locals *body*))
-            (application (cdr forms) next (cons key ready) add-location))))
-      (progn
-        (save-next next)
-        (let ((homes (mapcar #'lexical-home (reverse ready))))
-          (flet ((call () (apply #'result :invoke (literal #'tail-call) homes)))
-            (if add-location (binary-add homes add-location #'call) (call)))))))
+  (flet ((group (fn)
+           (apply #'result :invoke (literal fn)
+                  (if earlier (lexical-home earlier) (literal nil))
+                  (mapcar #'lexical-home (reverse ready)))))
+    (cond ((and forms (>= (length ready) *argument-group-size*))
+           (save-next
+            (lambda (prefix)
+              (let ((key (gensym)))
+                (push (cons key prefix) (builder-locals *body*))
+                (application forms next nil nil key))))
+           (group #'argument-group))
+          (forms
+           (expression (car forms)
+             (lambda (home)
+               (let ((key (gensym)))
+                 (push (cons key home) (builder-locals *body*))
+                 (application (cdr forms) next (cons key ready) add-location earlier)))))
+          (t
+           (save-next next)
+           (if earlier
+               (group #'grouped-call)
+               (let ((homes (mapcar #'lexical-home (reverse ready))))
+                 (flet ((call () (apply #'result :invoke (literal #'tail-call) homes)))
+                   (if add-location (binary-add homes add-location #'call) (call)))))))))
 
 (defun expression (node next)
   (let ((value (syntax-value node)))

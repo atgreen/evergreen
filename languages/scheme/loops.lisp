@@ -103,7 +103,8 @@
                                 ((or (loop-primitive form) (loop-negation-p form)
                                      (loop-pair-op form) (loop-vector-op form))
                                  (every (lambda (x) (safe x nil)) args))
-                                ((and tail (member head enclosing))
+                                ((and tail (member head enclosing)
+                                      (< (length args) *argument-group-size*))
                                  (pushnew head exits)
                                  (every (lambda (x) (safe x nil)) args)))))))))
       ;; A transfer leaves this native frame. Pending recursive returns

@@ -797,3 +797,8 @@ SRFI 64 meta-suite declares two expected failures. The TAP package
 declares four skips. Missing tests, different counts, unexpected failures
 and unexpected passes fail the gate. The [workflow](../../.github/workflows/lisps.yml)
 shows how to run Akku from source with Chez Scheme.
+
+[Wide Scheme calls](scheme-wide.py) check all argument values at group
+boundaries and up to 1,024 arguments. Save a continuation inside a late
+operand, collect garbage and resume twice. Only the later side effect
+should repeat. Run as part of `make test-egscm` in all three tiers.
