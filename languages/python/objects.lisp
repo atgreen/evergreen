@@ -874,7 +874,9 @@ method they found for a type until it does, see SITE-METHOD.")
              (v (make-array (max 4 n) :adjustable t :fill-pointer n)))
         (dotimes (i n) (setf (aref v i) (+ start i)))
         (%py-list v))
-      (make-list-from (iterate-list x))))
+      (make-list-from (cond ((py-list-p x) (py-list-items x))
+                            ((simple-vector-p x) x)
+                            (t (iterate-list x))))))
 
 (defun py-list (&rest items) (make-list-from items))
 
