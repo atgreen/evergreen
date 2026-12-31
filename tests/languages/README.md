@@ -885,6 +885,10 @@ shares storage and advances by index. Map and set traversal materializes
 the entries. An exhausted `rest` is the empty list. An exhausted `next`
 is `nil`.
 
+`reduce-kv` calls a function with the accumulator, key and value.
+Vectors supply zero-based indices as keys. A sequence of map entries
+also works. Returning `reduced` stops before reading the next entry.
+
 The same tests exercise `lazy-seq`, `range`, `iterate`, `filter`,
 `map`, `take`, `drop` and `concat`. A lazy step saves a function until
 the first request and caches its result. EGSCM and EGCL are unnecessary

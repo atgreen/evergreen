@@ -129,6 +129,19 @@
       (setf s (seq-next s)))
     initial))
 
+(defun reduce-kv (fn initial xs)
+  (flet ((visit (key value)
+           (setf initial (funcall (call-target fn) initial key value))
+           (when (reduced-p initial) (return-from reduce-kv (reduced-value initial)))))
+    (cond ((and (pmap-p xs) (not (pmap-set-p xs))) (each-entry xs #'visit))
+          ((and (pvec-p xs) (not (map-entry-p xs)))
+           (dotimes (index (pvec-size xs)) (visit index (vec-nth xs index))))
+          ;; The fallback accepts a sequence of map entries, not arbitrary pairs.
+          (t (loop for s = (as-seq xs) then (seq-next s) while s
+                   for entry = (seq-head s)
+                   do (visit (entry-item entry 0) (entry-item entry 1))))))
+  initial)
+
 (defun realize-sequence (retain)
   (lambda (x &optional (xs nil bounded))
     ;; The JVM checks for another element before testing the bound.
@@ -198,6 +211,7 @@
   (funcall bind "nth" #'item-at)
   (funcall bind "apply" #'seq-apply)
   (funcall bind "reduce" #'seq-reduce)
+  (funcall bind "reduce-kv" #'reduce-kv)
   (funcall bind "mapv" (lambda (fn xs &rest more)
                          (seq-reduce #'conj-one (make-vec) (apply #'lazy-map fn xs more))))
   (funcall bind "filterv" (lambda (pred xs)

@@ -6,6 +6,21 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(defn pairs [acc k v] (conj acc [k v]))
+(prn [(reduce-kv pairs [] [false nil :ok])
+      (reduce-kv pairs [] (sorted-map 2 :b 1 :a 3 :c))
+      (reduce-kv pairs [] (seq (array-map :x 1 :y 2)))])
+(prn [(reduce-kv nil :init nil) (reduce-kv nil :empty #{})
+      (try (reduce-kv pairs [] (list [:a 1])) (catch Throwable e :pair))
+      (try (reduce-kv pairs [] (find {:x 42} :x)) (catch Throwable e :entry))])
+(def guarded (cons (find {:x 42} :x) (lazy-seq (throw (ex-info "too far" {})))))
+(prn (reduce-kv (fn [_ k v] (reduced [k v])) nil guarded))
+""", """[[[0 false] [1 nil] [2 :ok]] [[1 :a] [2 :b] [3 :c]] [[:x 1] [:y 2]]]
+[:init :empty :pair :entry]
+[:x 42]
+""", "reduce-kv vector indices, sorted keys, entry sequences and early termination")
+
+compare("""
 (prn [(zipmap [:a :a] (range)) (zipmap (range) [false])
       (= {nil 1 :x nil} (zipmap [nil :x :ignored] [1 nil]))])
 (prn [(merge) (merge nil nil) (merge nil [:k 42]) (merge {:a {:x 1}} {:a {:y 2}})
