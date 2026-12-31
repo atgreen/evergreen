@@ -75,3 +75,18 @@ compare("""
 42
 [42 42]
 """, "symbol identity, lexical macro references, function and syntax-quote metadata")
+
+compare("""
+(require '[clojure.string :as s])
+(def ^{:name 'wrong :label :kept} value 42)
+(prn (map (fn [v] (:name (meta v))) [#'inc #'/ #'s/trim #'when #'value]))
+(prn (:label (meta #'value)))
+(prn [(keyword nil) (keyword nil "abc") (keyword "abc" "name")])
+(prn [(try (keyword "abc" nil) (catch Exception e :invalid))
+      (try (keyword nil nil) (catch Exception e :invalid))
+      (try (keyword 1 "abc") (catch Exception e :invalid))])
+""", """(inc / trim when value)
+:kept
+[nil :abc :abc/name]
+[:invalid :invalid :invalid]
+""", "Var names, namespace aliases and invalid keyword names")

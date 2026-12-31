@@ -816,6 +816,10 @@ to a lazy sequence realizes its head. Reader annotations such as
 `^:hot [1 2]` also work in quoted data and macro calls. Symbols carrying
 metadata refer to the same local binding when a macro returns them.
 A function with new metadata forwards calls to the original closure.
+Var metadata includes the original unqualified symbol under `:name`,
+even through a namespace alias. For example, `(:name (meta #'inc))`
+returns the symbol `inc`. The two-argument `keyword` accepts a string
+or `nil` for the namespace and requires a string for the name.
 
 ### Clojure concurrency
 

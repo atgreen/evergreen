@@ -25,6 +25,9 @@
     (when slash (subseq text 0 slash))))
 
 (defun make-name (keyword-p x &optional (local nil supplied))
+  (when (and keyword-p supplied
+             (not (and (or (null x) (stringp x)) (stringp local))))
+    (error "keyword requires a string name and a string or nil namespace"))
   (let ((text (cond (supplied (if x (concatenate 'string x "/" local) local))
                     ((stringp x) x)
                     ((or (name-p x) (keyword-value-p x)) (symbol-name x))

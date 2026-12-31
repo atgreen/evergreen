@@ -41,7 +41,11 @@
       copy)))
 
 (defun metadata (x)
-  (cond ((consp x) (third x))
+  (cond ((consp x)
+         ;; Var cells retain the qualified name even through aliases.
+         (let* ((full (second x)) (slash (position #\/ full))
+                (name (if slash (subseq full (1+ slash)) full)))
+           (put (third x) (keyword-name "name") (clojure-name name))))
         ((name-p x) (get x 'metadata))
         ((functionp x)
          (egcl-thread:with-mutex (*tag-lock*) (cdr (gethash x *function-tags*))))

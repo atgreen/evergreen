@@ -35,6 +35,8 @@ REQUIRED = {
     "clojure.core-test.hash-map",
     "clojure.core-test.hash-set",
     "clojure.core-test.if-some",
+    "clojure.core-test.keyword",
+    "clojure.core-test.meta",
     "clojure.core-test.minus-gt",
     "clojure.core-test.name",
     "clojure.core-test.namespace",
