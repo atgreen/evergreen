@@ -1,5 +1,29 @@
 # Generic function dispatch
 
+## Structure lookup by layout · 31 December 2026
+
+The eight-entry cache in 6729ad61b missed on every dispatch when nine
+structure types took turns. Each miss rebuilt the cache and allocated
+160 bytes. Looking up the exact row by the instance's layout ID saves
+14,400,000 bytes over [90,000 rotating dispatches](structure-rotation.lisp).
+It also speeds up the [three-type workload](structure.lisp), where the
+cache already fit.
+
+| Workload | Cached median | Indexed median | Elapsed time saved | Bytes per batch, cached → indexed |
+|---|---:|---:|---:|---:|
+| Three types | 219.8 ms | 155.7 ms | 29.2% | 35,200,080 → 35,200,080 |
+| Nine types in rotation | 328.7 ms | 162.1 ms | 50.7% | 46,240,288 → 31,840,288 |
+
+On Linux x86-64, each workload ran in six pairs of fresh processes,
+reversing the starting version each pair. Each process warmed up once,
+then timed five batches. The medians cover [all 30 batches per version
+and workload](structure-layout.csv).
+
+```sh
+target/release/egcl --no-init < bench/dispatch/structure.lisp
+target/release/egcl --no-init < bench/dispatch/structure-rotation.lisp
+```
+
 ## Structure row cache · 30 December 2026
 
 [structure.lisp](structure.lisp) times 20,000 rounds of three generic

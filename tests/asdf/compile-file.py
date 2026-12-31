@@ -292,6 +292,15 @@ with tempfile.TemporaryDirectory() as tmp:
     (work / "slotuse.lisp").write_text("""(defun get-sample () (alias-item))
 """)
     run('(compile-file "slotbase.lisp")\n', work)
+    # Claim the layout used at compile time. Loading must relocate both
+    # the constructor and the exact row ID, including on a second load.
+    assert run("""(defstruct before-item id)
+(load "slotbase.fasl")
+(defparameter *saved-item* (build-item 3))
+(load "slotbase.fasl")
+(list (type-of (make-before-item)) (type-of *saved-item*)
+      (eq (class-of *saved-item*) (find-class 'save-item)))
+""", work) == ["BEFORE-ITEM", "T", "*SAVED-ITEM*", "T", "(BEFORE-ITEM SAVE-ITEM T)"]
     run('(load "slotbase.fasl")\n(compile-file "slotuse.lisp")\n', work)
     assert run("""(load "slotbase.fasl")
 (load "slotuse.fasl")

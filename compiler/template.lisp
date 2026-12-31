@@ -2917,6 +2917,18 @@ false.")
   ;; Both tiers place live inputs in tagged homes before a helper call.
   ;; RAX and R11 are scratch. Every guard precedes the first mutation.
   (destructuring-bind (kind operand variants &optional reader-error) descriptor
+    (when (eq kind :layout-id)
+      (return-from emit-structure (emit-fixnum-constant c operand)))
+    (when (eq kind :layout-of)
+      (let ((miss (fresh-label)) (done (fresh-label)))
+        (emit-home-operand c #x8b 0 (first inputs) homes)
+        (check-rax-tag c +instance-tag+ miss)
+        ;; Zero-extend the layout word and tag it as a fixnum.
+        (octets c #x8b #x40 (- 256 +instance-tag+) #x48 #xd1 #xe0 #xe9)
+        (reference c 0 done)
+        (mark-label c miss)
+        (octets c #x49 #x8b #x47 +exec-nil+)
+        (return-from emit-structure (mark-label c done))))
     (when (eq kind :buffer-open)
       (assert (and (null inputs) (= operand 9)))
       ;; Instance layout IDs are disjoint from the vector fill modes.

@@ -523,6 +523,7 @@ slots. Assign each ID before following any edge, including backedges."
     ("CLOSURE-CAPTURE" :process-env ,egcl.abi::+env-closure-capture+ nil)
     ("WEAK-REFERENCE" :process-env ,egcl.abi::+env-weak-reference+ nil)
     ("ATOMIC-OPERATION" :process-env ,egcl.abi::+env-atomic-operation+ nil)
+    ("INSTANCE-LAYOUT-ID" :structure (:layout-of nil nil) (1))
     ("COPY-INSTANCE" :process-env ,egcl.abi::+env-copy-instance+ nil)
     ("TRY-FLOAT-SQRT" :process-env ,egcl.abi::+env-try-float-sqrt+ (1))
     ("INSTALL-CODE" :install-code 0 (2 4))
@@ -1565,7 +1566,7 @@ and TRUTH an operation that loads T into a home."
       (member name (operator-groups-env-ops groups))
       (member name (operator-groups-require-ops groups))
       (member name (operator-groups-key-ops groups))
-      (member name '(%allocate-structure %structure-p %copy-structure
+      (member name '(%structure-layout %allocate-structure %structure-p %copy-structure
                      %structure-ref %structure-set))
       (member name (list *tag-test* *fixnum-test* *literal-test* *bit-measure*
                          *divide-immediate* *fixnum-divide* *division-remainder*
@@ -2844,6 +2845,8 @@ and TRUTH an operation that loads T into a home."
                 (expanded-expr (cons '%structure-ref (cdr x)) vars))
                ((eq (car x) *structure-test*)
                 (expanded-expr (cons '%structure-p (cdr x)) vars))
+               ((eq (car x) '%structure-layout)
+                (new :structure (list :layout-id (second x) nil)))
                ((member (car x) '(%allocate-structure %structure-p %copy-structure
                                   %structure-ref %structure-set))
                 (destructuring-bind (op layout &rest arguments) x
@@ -4244,7 +4247,11 @@ and TRUTH an operation that loads T into a home."
                  (return-from resolve (list kind index (list (list instance-id nil)))))
                (when (and (eq name :symbol) (eq kind :allocate))
                  (return-from resolve (list kind egcl.abi::+symbol-layout+ '(nil nil))))
+               (when (eq kind :layout-of)
+                 (return-from resolve '(:layout-of nil nil)))
                (unless (gethash name ids) (error "Unknown layout ~S" name))
+               (when (eq kind :layout-id)
+                 (return-from resolve (list kind (gethash name ids) nil)))
                (when (member kind '(:buffer-read :buffer-write :buffer-peek :buffer-nonspace :buffer-open))
                  ;; Keep the built-in stream layout in sync with the probe.
                  (let ((slots (getf (gethash name layouts) :slots))

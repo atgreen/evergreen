@@ -456,7 +456,7 @@ has another type or the result needs the helper."
 (defun wasm-structure (c descriptor inputs failure transfer)
   ;; Every guard precedes the first mutation.
   (destructuring-bind (kind operand variants) descriptor
-    (let ((done (fresh-label)) (miss (if (eq kind :test) (fresh-label) failure)))
+    (let ((done (fresh-label)) (miss (if (member kind '(:test :layout-of)) (fresh-label) failure)))
       (labels ((check-field (home bounds)
                  (when bounds
                    (wasm c (:set $val (:home home)))
@@ -484,6 +484,11 @@ has another type or the result needs the helper."
                              (wasm-buffer-call c +exec-store-slot+ operand inputs transfer)
                              (wasm c (:set $val (:home (second inputs))))))))))
         (cond
+          ((eq kind :layout-id) (wasm c (:set $val (:const (* 2 operand)))))
+          ((eq kind :layout-of)
+           (wasm c (:set $val (:home (first inputs))))
+           (wasm-check-tag c +instance-tag+ miss)
+           (wasm c (:set $val (:shl (:lisp (wasm-instance-layout c)) 1)) (:br done)))
           ((eq kind :allocate)
            (assert (= (length inputs) (length variants)))
            (mapc #'check-field inputs variants)
@@ -504,7 +509,7 @@ has another type or the result needs the helper."
                (handle payload)
                (wasm c (:br done) (:label next))))
            (wasm c (:br miss))))
-        (when (eq kind :test)
+        (when (member kind '(:test :layout-of))
           (wasm c (:label miss) (:set $val (:nil))))
         (wasm c (:label done))))))
 
