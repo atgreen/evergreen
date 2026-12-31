@@ -46,7 +46,7 @@ def checkout():
     sp.run(["git", "-C", SUITE, "diff", "--exit-code", "HEAD", "--", "src", "inputs"], check=True)
 
 
-def program(engine, case):
+def program(engine, case, driver=MEASURE):
     body = (SUITE / "src" / (case + ".scm")).read_text()
     imports = re.search(r"^\(import .*\)$", body, re.M)
     if not imports:
@@ -54,7 +54,7 @@ def program(engine, case):
     prefix = {"chez": CHEZ, "racket": RACKET}.get(engine, imports[0])
     body = body[:imports.start()] + body[imports.end():]
     hide = (SUITE / "src/common.scm").read_text().split("(define (run-r7rs-benchmark")[0]
-    return "\n".join([prefix, hide, MEASURE, body, "(run-benchmark)\n"])
+    return "\n".join([prefix, hide, driver, body, "(run-benchmark)\n"])
 
 
 def payload(case, scale=1):
@@ -86,29 +86,36 @@ def sample(engine, case, work, scale, timeout):
     if not script.exists():
         script.write_text(program(engine, case))
     cmd, env = command(engine, script)
-    usage = work / "usage"
-    start = time.perf_counter_ns()
+    data = payload(case, scale)
     try:
-        with sp.Popen(["/usr/bin/time", "-f", "%M", "-o", usage, *cmd],
-                      cwd=SUITE, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE,
-                      text=True, env=env, start_new_session=True) as p:
-            try:
-                stdout, stderr = p.communicate(payload(case, scale), timeout=timeout)
-            except sp.TimeoutExpired:
-                # Reap both GNU time and the Scheme process it launched.
-                os.killpg(p.pid, signal.SIGKILL)
-                p.communicate()
-                raise
-    except (sp.TimeoutExpired, OSError) as exc:
+        stdout, metrics = launch(cmd, env, data, work, timeout)
+    except (OSError, sp.TimeoutExpired, ValueError) as exc:
         return {"error": str(exc)}
-    wall = time.perf_counter_ns() - start
     match = re.fullmatch(r"verified ([1-9]\d*) ([1-9]\d*) ([1-9]\d*)\n", stdout)
-    if p.returncode or not match:
-        return {"error": f"exit {p.returncode}: {(stderr + stdout)[-700:]}"}
+    if not match:
+        return {"error": f"unexpected output: {stdout[-700:]}"}
     units, ticks, hz = map(int, match.groups())
     return {"units": units, "ticks": ticks, "hz": hz,
-            "ms": 1000 * ticks / hz / units, "process_ms": wall / 1e6,
-            "peak_kib": int(usage.read_text())}
+            "ms": 1000 * ticks / hz / units, **metrics}
+
+
+def launch(cmd, env, data, work, timeout):
+    usage = work / "usage"
+    start = time.perf_counter_ns()
+    with sp.Popen(["/usr/bin/time", "-f", "%M", "-o", usage, *cmd],
+                  cwd=SUITE, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.PIPE,
+                  text=True, env=env, start_new_session=True) as p:
+        try:
+            stdout, stderr = p.communicate(data, timeout=timeout)
+        except sp.TimeoutExpired:
+            # Reap both GNU time and the Scheme process it launched.
+            os.killpg(p.pid, signal.SIGKILL)
+            p.communicate()
+            raise
+    wall = time.perf_counter_ns() - start
+    if p.returncode:
+        raise ValueError(f"exit {p.returncode}: {(stderr + stdout)[-700:]}")
+    return stdout, {"process_ms": wall / 1e6, "peak_kib": int(usage.read_text())}
 
 
 def main():
