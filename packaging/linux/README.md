@@ -28,8 +28,8 @@ usr/bin/egscm usr/share/doc/egscm/escape.scm
 
 Expect `(42 100)`. See the [Scheme guide](../../docs/user/scheme.md)
 for standalone applications and library imports. CI continues to test
-the Clojure and Python previews from the development checkout. The shared
-source RPM omits their compiler sources and example directories.
+the Clojure preview from the development checkout. The shared
+source RPM omits its compiler sources and example directory.
 
 Pushes to `eg-lisp` run the native x86-64 jobs. The workflow rejects mismatched
 tags. Branch and pull request builds include `~test`, a timestamp and

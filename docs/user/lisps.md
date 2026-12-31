@@ -1,8 +1,8 @@
 # Three standalone Lisps
 
 [Linux RPMs, DEBs and archives](../../packaging/linux/README.md) are
-available for Common Lisp and Scheme. Build the Clojure and Python
-previews from source. To build on Linux x86-64,
+available for Common Lisp and Scheme. Build the Clojure
+preview from source. To build on Linux x86-64,
 install the [source build prerequisites](../../README.md#getting-egcl).
 From an `eg-lisp` checkout, run
 
@@ -109,10 +109,7 @@ describe the supported operations. The JVM is only used for optional comparisons
 | Concurrency | [State and retries](../../tests/languages/clojure-concurrency.py), [agents](../../tests/languages/clojure-agents.py) | Dynamic bindings travel with work. Atoms and ref transactions can retry. Futures and active agents use native threads. |
 
 Run `make test-language-words test-language-recovery` to check the
-[same input](../../tests/languages/README.md#one-input-four-word-counters)
+[same input](../../tests/languages/README.md#one-input-three-word-counters)
 and [compiler recovery](../../tests/languages/README.md#automatic-recovery)
 in all three languages. Use `make test-egscm test-egclj` for the two
 new language suites.
-
-The same build also makes a Python executable. Run `make egpy` and see
-[Evergreen Python](python.md).

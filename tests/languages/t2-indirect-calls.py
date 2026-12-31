@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Compile indirect calls with T2 from loaded Core and run them.
 
-A language executable such as egpy compiles its runtime this way when it
-is built, so a fault here breaks every program it runs.
+A language executable can compile its runtime this way when it is
+built, so a fault here breaks every program it runs.
 """
 from pathlib import Path
 import platform

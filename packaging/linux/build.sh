@@ -69,9 +69,9 @@ if [[ $part != deb ]]; then
     # No prebuilt EGCL in the SRPM. Include all locked crates for offline builds.
     src="egcl-$version"
     mkdir -p "$tmp/SOURCES" "$tmp/$src"
-    # Keep the preview frontends in the development checkout only.
-    git archive HEAD -- . ':(exclude)languages/clojure' ':(exclude)languages/python' \
-        ':(exclude)examples/clojure' ':(exclude)examples/python' | tar -xf - -C "$tmp/$src"
+    # Keep the preview frontend in the development checkout only.
+    git archive HEAD -- . ':(exclude)languages/clojure' \
+        ':(exclude)examples/clojure' | tar -xf - -C "$tmp/$src"
     (cd "$tmp/$src" && cargo vendor --offline --locked vendor >cargo-config.toml)
     # Cargo indexes even upstream editor settings. Keep checksums for every
     # distributed file and restore Cargo's hidden filenames in RPM %prep.

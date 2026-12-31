@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
-"""Compare four independent UTF-8 counters against CPython's Counter."""
+"""Compare three independent UTF-8 counters against CPython's Counter."""
 from collections import Counter
 import os
 from pathlib import Path
@@ -29,8 +29,7 @@ def check(command, directory, env):
           f" matched Python on {len(cases)} inputs")
 
 
-for name, file in [("egcl", "count.lisp"), ("egscm", "count.scm"), ("egclj", "count.clj"),
-                   ("egpy", "count.py")]:
+for name, file in [("egcl", "count.lisp"), ("egscm", "count.scm"), ("egclj", "count.clj")]:
     with TemporaryDirectory() as tmp:
         exe = shutil.copy(root / "target/release" / name, tmp)
         shutil.copy(examples / file, tmp)

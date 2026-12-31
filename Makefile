@@ -34,16 +34,17 @@ lisps: $(EGCL) egscm egclj ## Build the three standalone Lisps
 
 test-lisps: lisps ## Run the three Lisp suites with pinned Chibi and Clojure references
 	python3 tests/languages/accept.py
+	python3 tests/languages/t2-indirect-calls.py
 
 test-lisps-standalone: lisps ## Check each Lisp with no other executables or tools on PATH
 	python3 tests/languages/compiler.py
 	python3 tests/languages/standalone.py
 
 .PHONY: test-language-recovery test-language-words
-test-language-words: $(EGCL) egscm egclj egpy ## Compare four standalone UTF-8 word counters with Python
+test-language-words: $(EGCL) egscm egclj ## Compare three standalone UTF-8 word counters with Python
 	python3 tests/languages/words.py
 
-test-language-recovery: egscm egclj egpy ## Check automatic T1 to T2 promotion and fallback in all three Lisps
+test-language-recovery: egscm egclj ## Check automatic T1 to T2 promotion and fallback in all three Lisps
 	python3 tests/languages/recovery.py
 
 .PHONY: egclj test-egclj
@@ -71,33 +72,6 @@ test-egclj: egclj ## Run standalone Clojure checks
 	python3 tests/languages/clojure-namespaces.py
 	python3 tests/languages/clojure-concurrency.py
 	python3 tests/languages/clojure-agents.py
-
-.PHONY: egpy test-egpy
-egpy: target/release/egpy ## Build the standalone Python executable
-
-target/release/egpy: $(EGCL) languages/core.lisp $(wildcard languages/python/*.lisp languages/python/lib/*.py)
-	EGCL_SAVE_LANGUAGE=1 $(EGCL) --no-init --load languages/python/build.lisp
-
-# The C-API adapter is compiled against an installed CPython 3.14's headers.
-PYTHON314_CONFIG ?= python3.14-config
-CAPI_SOURCES := $(wildcard languages/python/capi/*.c languages/python/capi/*.h languages/python/capi/*.inc)
-
-.PHONY: egpy-capi test-egpy-capi
-egpy-capi: egpy target/release/libegpycapi.so ## Build egpy's CPython 3.14 C-API adapter for extension modules
-
-target/release/libegpycapi.so: $(CAPI_SOURCES)
-	$(CC) -O2 -fPIC -shared -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
-	    -Wno-deprecated-declarations $(shell $(PYTHON314_CONFIG) --includes) \
-	    $(filter %.c,$(CAPI_SOURCES)) -o $@ -ldl -lm
-
-test-egpy-capi: egpy-capi ## Load C extension modules through the adapter and compare with CPython 3.14
-	python3 tests/languages/python-capi.py
-
-test-egpy: egpy ## Run standalone Python checks against CPython where available
-	python3 tests/languages/t2-indirect-calls.py
-	python3 tests/languages/python.py
-	python3 tests/languages/python-features.py
-	python3 tests/languages/python-generators.py
 
 .PHONY: egscm test-egscm test-egscm-direct test-r7rs test-scheme-packages
 egscm: target/release/egscm ## Build the standalone Scheme executable

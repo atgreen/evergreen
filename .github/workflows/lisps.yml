@@ -43,5 +43,3 @@ jobs:
           git -C build/akku checkout --detach FETCH_HEAD
           export AKKU_SOURCE="$PWD/build/akku"
           make test-scheme-packages
-      - name: Compare the Python preview with CPython
-        run: make test-egpy

@@ -98,8 +98,8 @@ offset. Scheme and Clojure kept the original error location at all stages.
   excludes Java interop and arbitrary JVM libraries.
 * [Word counts](words.py) matched an independent Python counter byte for
   byte on four UTF-8 inputs. The sample had ten rows ending in `雪 2`.
-  The [Python preview](README.md#native-python) also participates in
-  recovery and word counts. Its additional command is `make test-egpy`.
+  A Python preview also took part in recovery and word counts in that
+  run. It has since been removed.
 
 ## Linux distributions
 
