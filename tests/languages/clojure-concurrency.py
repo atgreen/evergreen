@@ -3,6 +3,20 @@
 from clojure_reference import binary, compare
 
 compare("""
+(let [p (promise) q (promise) f (future :ready)]
+  (prn [(ifn? p) (fn? p) (ifn? f) @f
+        (= p (p nil)) @p (p :late) (deliver p :later) @p
+        (= q (deliver q false)) (q 42) @q (deliver inc 7)]))
+(let [p (promise)]
+  (prn [(try (p) (catch Throwable e :arity))
+        (try (p 1 2) (catch Throwable e :arity))
+        (try (apply p [1]) (catch Throwable e :unsupported))
+        (realized? p)]))
+""", """[true false false :ready true nil nil nil nil true nil false 8]
+[:arity :arity :unsupported false]
+""", "direct promise calls share one delivery with deliver and reject invalid invocation")
+
+compare("""
 (def a (atom 0))
 (def ^:dynamic *request* :root)
 (def gate (promise))

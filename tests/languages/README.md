@@ -1087,6 +1087,11 @@ two writers to verify the retry path. A separate check reads one lazy
 sequence from eight workers. The reference process shuts down its agent
 pools after each test.
 
+A promise is callable. Both `(p value)` and `(deliver p value)` return
+the promise on the first delivery and `nil` on later attempts. Even
+`nil` and `false` count as delivered values. As on JVM Clojure 1.12.5,
+`apply` on a promise fails. Futures are not callable.
+
 `future-cancel` returns `true` if it wins the race with completion.
 It interrupts the worker and wakes readers. A cancelled future is
 both `future-done?` and `future-cancelled?`. Reading its result throws,

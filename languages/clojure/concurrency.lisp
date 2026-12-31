@@ -33,6 +33,9 @@
 
 (defvar *running-future* nil)
 
+(defun promise-p (x)
+  (and (completion-p x) (not (completion-future-p x))))
+
 (defun deliver-answer (target status value)
   ;; The enclosing pair distinguishes an unresolved result from nil.
   (let ((cell (completion-answer target)))
@@ -125,7 +128,5 @@
   (funcall bind "future?" (lambda (x)
                             (if (and (completion-p x) (completion-future-p x)) :true :false)))
   (funcall bind "promise" (lambda () (completion nil)))
-  (funcall bind "deliver" (lambda (p value)
-                           (when (completion-future-p p) (error "cannot deliver a future"))
-                           (deliver-answer p t value)))
+  (funcall bind "deliver" (lambda (p value) (funcall (call-target p) value)))
   (funcall bind "realized?" (lambda (x) (if (realized-p x) :true :false))))

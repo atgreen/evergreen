@@ -101,6 +101,8 @@
          (xs (car (last args)))
          (target (if (consp fn) (var-value fn) fn))
          (branch (and (functionp target) (variadic-branch target))))
+    ;; JVM promises implement direct unary invocation but lack IFn.applyTo.
+    (when (promise-p target) (error "apply is unsupported for a promise"))
     (unless branch
       (return-from seq-apply (apply (call-target target) (append prefix (collect-items xs)))))
     (destructuring-bind (minimum named body) branch

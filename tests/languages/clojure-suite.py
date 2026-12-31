@@ -88,6 +88,7 @@ REQUIRED = {
     "clojure.core-test.deftype",
     "clojure.core-test.delay",
     "clojure.core-test.delay-qmark",
+    "clojure.core-test.deliver",
     "clojure.core-test.deref",
     "clojure.core-test.disj",
     "clojure.core-test.disj-bang",
