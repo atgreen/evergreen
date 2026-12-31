@@ -58,6 +58,17 @@
         (dolist (fn functions values)
           (setf values (conj-one values (apply (call-target fn) args))))))))
 
+(defun default-arguments (fn x &optional (y nil two) z)
+  (flet ((direct (a &optional (b nil have-b) (c nil have-c) &rest more)
+           ;; Even with three defaults a two-argument call stays binary.
+           (cond (have-c (apply (call-target fn) (or a x) (or b y) (or c z) more))
+                 (have-b (funcall (call-target fn) (or a x) (or b y)))
+                 (two (error "fnil wrapper expects at least two arguments"))
+                 (t (funcall (call-target fn) (or a x)))))
+         (spread (a b c tail)
+           (seq-apply fn (or a x) (or b y) (or c z) tail)))
+    (register-variadic #'direct 3 nil #'spread)))
+
 (defun predicate-group (all-p first others)
   (let* ((predicates (cons first others))
          (many (cdddr predicates)))
@@ -89,6 +100,7 @@
       (register-variadic #'direct 3 nil (lambda (a b c tail) (run (list a b c) tail))))))
 
 (defun callable-procedures (bind)
+  (funcall bind "fnil" #'default-arguments)
   (funcall bind "some-fn" (lambda (first &rest more) (predicate-group nil first more)))
   (funcall bind "every-pred" (lambda (first &rest more) (predicate-group t first more)))
   (funcall bind "complement" #'complement-function)

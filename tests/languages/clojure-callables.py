@@ -3,6 +3,25 @@
 from clojure_reference import compare
 
 compare("""
+(prn (update-in {} [:counts :pear] (fnil inc 0)))
+(prn [((fnil :name {:name :missing}) nil)
+      ((fnil vector 1) false nil)
+      ((fnil vector 1 2) nil nil nil)
+      ((fnil vector 1 2 3) nil false)
+      (apply (fnil vector 1 2 3) [nil false nil nil 5])])
+(prn [(try ((fnil vector 1)) (catch Throwable e :arity))
+      (try ((fnil vector 1 2) nil) (catch Throwable e :arity))
+      (try ((fnil vector 1 2 3) nil) (catch Throwable e :arity))
+      (try (fnil vector) (catch Throwable e :arity))
+      (try (fnil vector 1 2 3 4) (catch Throwable e :arity))])
+(prn (apply (fnil (fn [& args] (take 5 args)) 1 2 3) (repeat nil)))
+""", """{:counts {:pear 1}}
+[:missing [false nil] [1 2 nil] [1 false] [1 false 3 nil 5]]
+[:arity :arity :arity :arity :arity]
+(1 2 3 nil nil)
+""", "fnil defaults, missing keys, arities and lazy argument tails")
+
+compare("""
 (defn visits [combine n result]
   (let [log (atom [])
         f (apply combine

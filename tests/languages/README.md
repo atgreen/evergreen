@@ -871,6 +871,10 @@ arguments, returning the original callable if none are supplied.
 `juxt` applies each callable from left to right to the same arguments
 and returns a vector. For example, `((juxt :x :y) {:y 2 :x 1})` gives
 `[1 2]`. All three defer calls until the returned function runs.
+`fnil` replaces `nil` in the first one to three argument positions
+with defaults. It preserves `false` and leaves later arguments alone.
+For example, `(update-in {} [:counts :pear] (fnil inc 0))` gives
+`{:counts {:pear 1}}`.
 `some-fn` combines predicates and returns the first truthy result.
 `every-pred` requires every predicate to succeed for every argument
 and returns a boolean. Both stop once the answer is known. For example,
