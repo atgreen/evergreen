@@ -7,6 +7,28 @@ from tempfile import TemporaryDirectory
 from clojure_reference import binary, compare
 
 compare(r"""
+(require '[clojure.edn :as edn])
+(let [id #uuid "01234567-89AB-CDEF-0123-456789ABCDEF"
+      another (parse-uuid (str id))]
+  (prn id (str id) (instance? java.util.UUID id) (uuid? another))
+  (println id)
+  (prn (get {id :ok} another) (hash id) (compare id #uuid "ffffffff-ffff-ffff-ffff-ffffffffffff"))
+  (prn (edn/read-string (pr-str id)) (edn/read-string {:readers {'uuid identity}} (pr-str id))))
+(prn (mapv #(try (parse-uuid %) (catch Throwable e :bad))
+           [nil 1 "" "0-0-0-0-0" "+5-4-3-2-1" "5-4-3-DEADBEEF0002-9000000001" "1-2-3-4-5-6" "1-2-3-4-"]))
+(let [u (random-uuid)]
+  (prn (uuid? u) (= u (parse-uuid (str u))) (boolean (re-matches #".{14}4...-[89ab].{16}" (str u)))))
+(prn (try (edn/read-string "#uuid \"invalid\"") (catch Throwable e :bad)))
+""", """#uuid "01234567-89ab-cdef-0123-456789abcdef" "01234567-89ab-cdef-0123-456789abcdef" true true
+#uuid "01234567-89ab-cdef-0123-456789abcdef"
+:ok 0 1
+#uuid "01234567-89ab-cdef-0123-456789abcdef" "01234567-89ab-cdef-0123-456789abcdef"
+[:bad :bad nil #uuid "00000000-0000-0000-0000-000000000000" #uuid "00000005-0004-0003-0002-000000000001" #uuid "00000005-0004-0003-0002-009000000001" nil nil]
+true true true
+:bad
+""", "UUID literals, EDN tag overrides, abbreviated fields, hash, order and v4 generation")
+
+compare(r"""
 (require '[clojure.edn :as e])
 (prn (e/read-string "[1 :ok]"))
 (prn (e/read-string "{:items [false nil #_1 2 #{:ok}]}"))

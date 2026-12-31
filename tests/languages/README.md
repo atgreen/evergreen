@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 249 example programs, and compares each example's output
+inventory and 252 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -738,9 +738,16 @@ bit. Right shifts preserve the sign unless you use
 [EDN tests](clojure-edn.py) exercise `clojure.edn/read-string` and
 `clojure.edn/read`. Lists remain data. Use `:eof` to distinguish the
 end of a stream from a literal `nil`. Supply tag handlers under
-`:readers` or a fallback under `:default`. Built-in `#inst` and `#uuid`
-conversions are unavailable. The reader rejects executable dispatch
+`:readers` or a fallback under `:default`. An explicit `uuid` reader
+overrides the built-in conversion. Built-in `#inst` conversion is
+unavailable. The reader rejects executable dispatch
 forms and auto-resolved keywords.
+
+Both the source reader and EDN accept `#uuid "01234567-89ab-cdef-0123-456789abcdef"`.
+`uuid?` recognizes UUID values. `parse-uuid` returns `nil` for malformed
+strings and accepts abbreviated fields like `"0-0-0-0-0"`, following JVM
+Clojure. The upstream portable branch instead expects `nil` for that
+example. `random-uuid` builds a version 4 UUID from OS random bytes.
 
 [Function tests](clojure-functions.py) cover multiple arities,
 variadic `&` bindings, captured arguments and local recursion. Each

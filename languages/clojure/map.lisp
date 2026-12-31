@@ -24,6 +24,7 @@
 (defun value-hash (x)
   (flet ((mix (h n) (logand #x3fffffff (+ (* 31 h) n))))
     (cond ((or (small-int-p x) (big-int-p x) (decimal-p x)) (value-hash (exact-value x)))
+          ((uuid-p x) (uuid-hash x))
           ((sequential-p x)
            (let ((h 1))
              (loop for s = (as-seq x) then (seq-next s) while s
@@ -60,6 +61,7 @@
 
 (defun value-equal (x y)
   (cond ((eq x y) t)
+        ((uuid-p x) (and (uuid-p y) (= (uuid-bits x) (uuid-bits y))))
         ((or (consp x) (consp y)) nil)
         ((or (big-int-p x) (big-int-p y) (small-int-p x) (small-int-p y))
          (and (not (decimal-p x)) (not (decimal-p y)) (equal (exact-value x) (exact-value y))))
