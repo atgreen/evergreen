@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 204 example programs, and compares each example's output
+inventory and 217 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1302,6 +1302,27 @@ method symbol in the value's metadata before trying external extensions.
 Use `(:doc (meta #'label))` to read a method's documentation and
 `(ns-name (:ns (meta #'label)))` to find its defining namespace.
 `find-ns` returns nil for a missing namespace and `the-ns` throws.
+
+### Clojure hierarchies
+
+Use `derive` to add a direct relationship and `underive` to remove it.
+With an explicit hierarchy, both return new maps and preserve the input.
+
+```clojure
+(def shapes (-> (make-hierarchy)
+                (derive :square :rectangle)
+                (derive :rectangle :shape)))
+(isa? shapes :square :shape)       ; true
+(parents shapes :square)           ; #{:rectangle}
+(ancestors shapes :square)         ; #{:rectangle :shape}
+(descendants shapes :rectangle)    ; #{:square}
+```
+
+Omitting the hierarchy selects the shared one and requires qualified
+tags for `derive`. The two-argument forms of `derive` and `underive`
+update it and return `nil`. `isa?` compares vectors element by element.
+Native classes follow their superclass links. The full set of JVM
+interfaces is unavailable.
 
 ### Clojure metadata
 

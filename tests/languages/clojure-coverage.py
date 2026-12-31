@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "48a14de3e3bc86c4e7e6b2af2981b08af02c0da762bd1904afb8a6fe99789bcc"
+PROBE_DIGEST = "5443d1701a08e823537f94d18ff363e4cffa95db64eb729e515239a1907239e3"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -224,6 +224,19 @@ PROBES = [
     ("clojure.core/numerator", "1", "(numerator -6/8)"),
     ("clojure.core/denominator", "1", "(denominator -6/8)"),
     ("clojure.core/rationalize", "1", "(mapv rationalize [1.1 1.5M 1N 1/2])"),
+    ("clojure.core/make-hierarchy", "0", "(count (make-hierarchy))"),
+    ("clojure.core/derive", "2", "(do (derive ::dog ::pet) (isa? ::dog ::pet))"),
+    ("clojure.core/derive", "3", "(parents (derive (make-hierarchy) :dog :pet) :dog)"),
+    ("clojure.core/underive", "2", "(do (derive ::dog ::pet) (underive ::dog ::pet) (isa? ::dog ::pet))"),
+    ("clojure.core/underive", "3", "(= (make-hierarchy) (underive (derive (make-hierarchy) :d :p) :d :p))"),
+    ("clojure.core/isa?", "2", "(isa? [String] [Object])"),
+    ("clojure.core/isa?", "3", "(isa? (derive (make-hierarchy) :b :a) [:b :c] [:a :c])"),
+    ("clojure.core/parents", "1", "(do (derive ::a ::b) (= #{::b} (parents ::a)))"),
+    ("clojure.core/parents", "2", "(parents (make-hierarchy) :a)"),
+    ("clojure.core/ancestors", "1", "(contains? (ancestors Long) Number)"),
+    ("clojure.core/ancestors", "2", "(ancestors (derive (make-hierarchy) :a :b) :a)"),
+    ("clojure.core/descendants", "1", "(do (derive ::a ::b) (= #{::a} (descendants ::b)))"),
+    ("clojure.core/descendants", "2", "(descendants (derive (make-hierarchy) :a :b) :b)"),
 ]
 
 

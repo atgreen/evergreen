@@ -4,6 +4,27 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(def h (-> (make-hierarchy) (derive :b :a) (derive :c :a) (derive :d :b) (derive :d :c)))
+(prn (isa? h :d :a) (isa? h [:d :b] [:c :a]) (isa? h [:d] [:a :b]))
+(prn (= #{:c :b} (parents h :d)) (= #{:a :b :c} (ancestors h :d)) (= #{:b :c :d} (descendants h :a)))
+(let [h2 (underive h :d :c)]
+ (prn (isa? h2 :d :a) (isa? h2 :d :c) (isa? (underive h2 :d :b) :d :a) (isa? h :d :c)))
+(prn (mapv (fn [[x y]] (try (derive h x y) :ok (catch Throwable e :bad))) [[:d :a] [:d :c] [:a :d] [:b :b] [nil :a] [1 :a] ["x" :a] [:a String] [String :a] [:a "x"]]))
+(prn (mapv (fn [f] (try (f) (catch Throwable e :bad))) [#(parents nil nil) #(descendants String) #(isa? String Object) #(isa? nil Object) #(isa? [String] [Object]) #(parents {} :a)]))
+(prn (derive ::car ::vehicle) (isa? ::car ::vehicle) (underive ::car ::vehicle) (isa? ::car ::vehicle))
+(let [h (derive (make-hierarchy) Number :numeric)]
+  (prn (isa? h Long :numeric) (isa? h Long Number) (contains? (ancestors h Long) :numeric)
+       (contains? (parents h Long) Number) (isa? h [Long :x] [:numeric :x])))
+""", """true true false
+true true true
+true false false true
+[:bad :ok :bad :bad :bad :bad :bad :bad :ok :bad]
+[nil :bad true false true nil]
+nil true nil false
+true true true true true
+""", "hierarchy updates, diamond paths, vectors, cycles and inherited tags")
+
+compare("""
 (ns demo)
 (defrecord Point [x y])
 (defrecord Other [x y])
