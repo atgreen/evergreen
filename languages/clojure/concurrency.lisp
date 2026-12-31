@@ -57,12 +57,35 @@
             (error (exception-info "future failed" (map-literal) (cdr answer)))))
       default))
 
+(defstruct (delayed (:constructor make-delay (thunk)))
+  thunk value failure running (lock (egcl-thread:make-mutex :recursive t)))
+
+(defun force-delay (x)
+  (unless (delayed-p x) (return-from force-delay x))
+  ;; A failed delay is realized too. Retain the original condition so
+  ;; every caller sees the same exception, even after the body is released.
+  (egcl-thread:with-mutex ((delayed-lock x))
+    (when (delayed-running x) (error "recursive delay"))
+    (when (delayed-thunk x)
+      (setf (delayed-running x) t)
+      (unwind-protect
+           (progn
+             (handler-case (setf (delayed-value x) (funcall (call-target (delayed-thunk x))))
+               (error (cause) (setf (delayed-failure x) cause)))
+             (setf (delayed-thunk x) nil))
+        (setf (delayed-running x) nil)))
+    (when (delayed-failure x) (error (delayed-failure x)))
+    (delayed-value x)))
+
 (defun realized-p (x)
   (cond ((completion-p x) (egcl-concurrency:gate-open-p (completion-gate x)))
+        ((delayed-p x) (null (delayed-thunk x)))
         ((deferred-p x) (null (deferred-thunk x)))
-        (t (error "expected a future, promise or lazy sequence"))))
+        (t (error "expected a delay, future, promise or lazy sequence"))))
 
 (defun concurrency-procedures (bind)
+  (funcall bind "delay?" (lambda (x) (if (delayed-p x) :true :false)))
+  (funcall bind "force" #'force-delay)
   (funcall bind "identical?" (lambda (x y) (if (eq x y) :true :false)))
   (funcall bind "volatile!" #'volatile-ref)
   (funcall bind "volatile?" (lambda (x) (if (volatile-ref-p x) :true :false)))

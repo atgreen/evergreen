@@ -110,3 +110,30 @@ compare("""
 [nil :ok 2]
 [42 42]
 """, "volatile reads, macro evaluation order, exceptions and identity")
+
+compare("""
+(prn (macroexpand-1 '(delay 1 2)))
+(def calls (atom 0))
+(def entered (promise))
+(def release-body (promise))
+(def waiting (delay (swap! calls inc) (deliver entered true) @release-body false))
+(prn [(delay? waiting) (realized? waiting) @calls (instance? clojure.lang.Delay waiting)])
+(def readers (mapv (fn [_] (future @waiting)) (range 8)))
+@entered
+(prn [(realized? waiting) @calls])
+;;gc
+(deliver release-body true)
+(prn [(mapv deref readers) (force waiting) (realized? waiting) @calls])
+(def failed (delay (swap! calls inc) (throw (ex-info "boom" {:reason :test}))))
+(defn read-error [] (try @failed (catch Throwable e e)))
+(def failure (read-error))
+;;gc
+(prn [(identical? failure (read-error)) (ex-data failure) (realized? failed) @calls])
+(prn [(let [delay inc] (delay 2)) (force (delay)) (force (delay nil))])
+""", """(new clojure.lang.Delay (fn* [] 1 2))
+[true false 0 true]
+[false 1]
+[[false false false false false false false false] false true 1]
+[true {:reason :test} true 2]
+[3 nil nil]
+""", "delay expansion, concurrent forcing, cached exceptions and falsey results")

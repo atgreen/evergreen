@@ -359,6 +359,10 @@
              (cond ((equal op "quote")
                     (unless (= (length args) 1) (fail node "quote takes one argument"))
                     (literal (quoted-data (first args))))
+                   ;; The portable delay macro expands to this constructor.
+                   ((and (equal op "new") (= 2 (length args))
+                         (eq (form-value (first args)) (clojure-name "clojure.lang.Delay")))
+                    (result :invoke (literal #'make-delay) (expression (second args))))
                    ((member op '("import" "new" "." "..") :test #'equal)
                     (unavailable-host node))
                    ((equal op "var") (compile-var node args))

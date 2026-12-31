@@ -38,6 +38,7 @@
         ((atomic-ref-p x) (write-string "#<atom>"))
         ((volatile-ref-p x) (write-string "#<volatile>"))
         ((completion-p x) (write-string (if (completion-future-p x) "#<future>" "#<promise>")))
+        ((delayed-p x) (write-string "#<delay>"))
         ((functionp x) (write-string "#<function>"))
         ((protocol-p x) (format t "#<protocol ~A>" (protocol-name x)))
         ((native-class-p x) (write-string (native-class-name x)))

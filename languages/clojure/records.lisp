@@ -14,7 +14,7 @@
 (setf (gethash "Object" *classes*) (native-class "Object" nil))
 (dolist (name '("Number" "String" "Boolean" "Character" "Keyword" "Symbol"
                 "Vector" "Map" "Set" "List" "Seq" "Function" "Class" "Var"
-                "Atom" "Ref" "Agent" "Future" "Promise"))
+                "Atom" "Ref" "Agent" "Future" "Promise" "Delay"))
   (setf (gethash name *classes*) (native-class name (builtin-class "Object"))))
 (dolist (name '("Long" "BigInt" "BigDecimal" "Ratio" "Float" "Double"))
   (setf (gethash name *classes*) (native-class name (builtin-class "Number"))))
@@ -36,6 +36,7 @@
                   ((consp x) "Var") ((functionp x) "Function")
                   ((atomic-ref-p x) "Atom") ((tx-ref-p x) "Ref") ((agent-p x) "Agent")
                   ((completion-p x) (if (completion-future-p x) "Future" "Promise"))
+                  ((delayed-p x) "Delay")
                   ((native-class-p x) "Class") (t "Object"))))))
 
 (defun instance-of (class value)
@@ -103,6 +104,7 @@
   (funcall bind "map?" (lambda (x) (if (and (pmap-p x) (not (pmap-set-p x))) :true :false)))
   (maphash (lambda (name class) (funcall bind name class)) *classes*)
   (funcall bind "clojure.lang.LazySeq" (builtin-class "LazySeq"))
+  (funcall bind "clojure.lang.Delay" (builtin-class "Delay"))
   (funcall bind "clojure.lang.BigInt" (builtin-class "BigInt"))
   (funcall bind "type" (lambda (x)
                          (let ((tag (lookup (metadata x) (keyword-name "type"))))

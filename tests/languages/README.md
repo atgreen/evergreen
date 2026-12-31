@@ -948,6 +948,11 @@ local name first. Concurrent updates can overwrite one another. Use
 `swap!` on an atom when the update itself must be atomic.
 `identical?` compares native object identity.
 
+`delay` postpones a body until its first `force`, `deref` or `@`.
+Readers share the result, including `nil`, `false` or an exception.
+`delay?` identifies the wrapper. `realized?` reports whether execution
+has finished. `force` returns other values unchanged.
+
 The [concurrency tests](clojure-concurrency.py) cover `atom`, `swap!`,
 `reset!`, `compare-and-set!`, `future`, `future?`, `promise`, `deliver`,
 `realized?`, `@` and timed `deref`. A promise forces a conflict between
