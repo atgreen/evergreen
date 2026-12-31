@@ -317,6 +317,7 @@ REQUIRED = {
     "clojure.core-test.take-last",
     "clojure.core-test.take-nth",
     "clojure.core-test.take-while",
+    "clojure.core-test.test",
     "clojure.core-test.to-array",
     "clojure.core-test.transduce",
     "clojure.core-test.transient",
@@ -461,10 +462,13 @@ def check_adapter(native, hosts, work):
 (use-fixtures :each (wrap :outer) (wrap :inner))
 (deftest a (swap! events conj :body) (is true))
 (deftest b (swap! events conj :body) (is true))
+(defn- tagged {:test #(do (swap! events conj :tagged) (is true))} [])
 (ns adapter.other (:require [clojure.test :refer [use-fixtures]]))
+(defn tagged {:test #(throw (ex-info "wrong namespace" {}))} [])
 (use-fixtures :once (fn [body] (throw (ex-info "wrong namespace" {}))))
 (clojure.test/run-tests 'user)
-(when-not (= [:once :outer :inner :body :exit :exit :outer :inner :body :exit :exit :exit]
+(when-not (= [:once :outer :inner :body :exit :exit :outer :inner :body :exit :exit
+              :outer :inner :tagged :exit :exit :exit]
              @user/events)
   (throw (ex-info "wrong fixture order" {:events @user/events})))
 (reset! user/events [])
@@ -475,7 +479,7 @@ def check_adapter(native, hosts, work):
     (throw (ex-info "failed fixture cleanup" {}))))
 """)
     for tier in TIERS:
-        result = execute([*hosts[tier], script], work, (2, 2), trace_t2=tier == "t2")
+        result = execute([*hosts[tier], script], work, (3, 3), trace_t2=tier == "t2")
         if result["status"] != "pass":
             raise SystemExit(f"{tier} fixture self-test failed: {result}")
 

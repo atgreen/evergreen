@@ -54,7 +54,12 @@
 
 (defn run-tests [ns-sym]
   (let [owner (str ns-sym)
-        selected (filter #(= owner (namespace (symbol %))) @tests)
+        declared (filter #(= owner (namespace (symbol %))) @tests)
+        registered (set declared)
+        tagged (for [v (vals (ns-interns ns-sym))
+                     :when (and (:test (meta v)) (not (contains? registered v)))]
+                 (fn [] (clojure.core/test v)))
+        selected (concat declared tagged)
         once (get @fixtures [owner :once])
         each (get @fixtures [owner :each])]
     (run-wrapped once (fn [] (doseq [test selected] (run-wrapped each test))))

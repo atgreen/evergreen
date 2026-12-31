@@ -68,15 +68,21 @@
               (eql 0 (search (concatenate 'string *namespace* "/") (second cell))))
     (fail node "private Var ~A" (second cell))))
 
-(defun public-names (library)
-  (let ((prefix (concatenate 'string library "/")) (names nil))
+(defun namespace-vars (library public-only)
+  (let ((prefix (concatenate 'string library "/")) (vars (map-literal)))
     (maphash (lambda (name cell)
-               (when (and (eql 0 (search prefix name)) (public-var-p cell)
+               (when (and (eql 0 (search prefix name)) (or (not public-only) (public-var-p cell))
                           (not (native-class-p (car cell)))
                           (not (char= (char name (1- (length name))) #\.)))
-                 (push (clojure-name (subseq name (length prefix))) names)))
+                 (setf vars (map-put vars (clojure-name (subseq name (length prefix))) cell))))
              *vars*)
-    names))
+    vars))
+
+(defun public-names (library)
+  (collect-items (map-keys (namespace-vars library t))))
+
+(defun ns-interns (x &optional public-only)
+  (namespace-vars (symbol-name (namespace-ref-name (require-namespace x))) public-only))
 
 (defun unavailable-host (node)
   (fail node "Java interop is unavailable in native egclj"))

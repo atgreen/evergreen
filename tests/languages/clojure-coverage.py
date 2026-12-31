@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "870bb6ae936410477e3c17351f99197a0bf24cd517d18a03fb82575b4443df49"
+PROBE_DIGEST = "dcd121bb62de25683ffd585a008e9e9c83c1f1f7306201417888f72123528324"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -274,6 +274,8 @@ PROBES = [
     ("clojure.core/random-uuid", "0", "(let [u (random-uuid)] (and (uuid? u) (= u (parse-uuid (str u)))))"),
     ("clojure.core/special-symbol?", "1", "(mapv special-symbol? '[if let let* clojure.core/if])"),
     ("clojure.core/test", "1", "(do (defn checked {:test (fn [] 42)} []) (test #'checked))"),
+    ("clojure.core/ns-interns", "1", "(do (def ^:private hidden 1) (identical? #'hidden (get (ns-interns *ns*) 'hidden)))"),
+    ("clojure.core/ns-publics", "1", "(do (def ^:private hidden 1) (contains? (ns-publics 'user) 'hidden))"),
 ]
 
 

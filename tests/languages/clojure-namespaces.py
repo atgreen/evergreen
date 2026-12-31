@@ -54,13 +54,19 @@ with TemporaryDirectory() as directory:
 (println (r/make-report 22))
 (println [(f/plus 22) (add 22) (twice 21) (box/value (f/->Box 42))])
 (println [(= #'add #'f/plus) (demo.fruit-box/plus 22)])
+(prn [(identical? #'f/plus (get (ns-publics 'demo.fruit-box) 'plus))
+      (contains? (ns-interns (the-ns 'demo.fruit-box)) 'secret)
+      (contains? (ns-publics 'demo.fruit-box) 'secret)
+      (contains? (ns-interns *ns*) 'add)
+      (try (ns-interns 'not.loaded) (catch Throwable e :missing))])
 (println [::fruit ::f/fruit])
 (ns demo.all (:require [demo.fruit-box :refer :all]))
 (println [(plus 22) (twice 21) (value (->Box 42))])
 """)
     expected = ('user\n:loaded\n[demo.fruit-box demo.report "demo.main" true user demo.main]\n'
                 "[42 1 2 3 4 nil false :portable :first]\n[42 42 42]\n[42 42 42 42]\n"
-                "[true 42]\n[:demo.main/fruit :demo.fruit-box/fruit]\n[42 42 42]\n")
+                "[true 42]\n[true true false false :missing]\n"
+                "[:demo.main/fruit :demo.fruit-box/fruit]\n[42 42 42]\n")
     reference = os.environ.get("CLOJURE_REFERENCE")
     if reference:
         p = subprocess.run(["java", "-cp", reference + os.pathsep + str(app), "clojure.main", main],

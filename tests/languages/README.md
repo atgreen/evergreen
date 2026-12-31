@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 254 example programs, and compares each example's output
+inventory and 256 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -603,7 +603,8 @@ Every native run starts a fresh process for one unchanged test namespace.
 Evergreen uses a [test-only adapter](cts/clojure/test.clj) for `deftest`,
 `testing`, `is`, `are`, `use-fixtures` and reporting. It selects tests
 and fixtures by defining namespace, so importing another test file does
-not run its tests twice. The `:once` fixtures wrap the group and the
+not run its tests twice. It also discovers Vars with `:test` metadata,
+including private Vars, using `ns-interns`. The `:once` fixtures wrap the group and the
 `:each` fixtures wrap individual tests. A self-test verifies nesting,
 namespace isolation and cleanup on exceptions. Like the upstream assertion
 dispatcher, `is` recognizes `p/thrown?` even without a namespace alias.
@@ -1394,6 +1395,10 @@ methods. Use `remove-method` to delete one or `remove-all-methods` to
 clear both methods and preferences.
 
 ### Clojure metadata
+
+`ns-interns` returns a map from unqualified symbols to Vars defined in
+a namespace. `ns-publics` excludes private Vars. Both accept a namespace
+symbol or a namespace object and omit names referred from another namespace.
 
 `(test #'checked)` runs the zero-argument function under `:test` in the
 Var's metadata. It returns `:ok` when that function returns normally,
