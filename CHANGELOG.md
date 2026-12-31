@@ -1,12 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-31)
 
 Two more Lisps now build on the Common Lisp compiler and runtime:
 Evergreen Scheme (`egscm`) and a preview of a Clojure dialect
-(`egclj`). Each has Linux packages and a REPL that runs in a browser.
-See [Three standalone Lisps](docs/user/lisps.md). The rest of this
-section is about Common Lisp and the parts all three share.
+(`egclj`). Each has Linux x86-64 packages, a WebAssembly archive and a
+REPL that runs in a browser. See
+[Three standalone Lisps](docs/user/lisps.md). The rest of this section
+is about Common Lisp and the parts all three share.
+
+As in 0.4.0, macOS is not supported: some tests fail there.
 
 ### Compiler
 
@@ -85,6 +88,14 @@ section is about Common Lisp and the parts all three share.
   entry that was pasted whole.
 - `EVAL` of a `PROGN` that defines a variable with `DEFPARAMETER` or
   `DEFCONSTANT` and then uses it no longer warns that it is undefined.
+
+### Upgrading
+
+- EGCL 0.5.0 does not load images made by 0.4.0. Compile your code
+  again; ASDF does this for its cache. Saved executables carry their
+  own runtime and still run.
+- `--tier T2` means the register-allocating T2. Scripts that used it
+  to select the older optimizer get different code.
 
 ## 0.4.0 (2026-12-28)
 

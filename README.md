@@ -322,7 +322,7 @@ and runtime contributors should use the developer section.
 ## Releases and history
 
 The latest release is
-[EGCL 0.4.0](https://github.com/atgreen/evergreen/releases/tag/v0.4.0), and
+[EGCL 0.5.0](https://github.com/atgreen/evergreen/releases/tag/v0.5.0), and
 the `main` branch develops the next one. The previous implementation is on
 [`legacy`](https://github.com/atgreen/evergreen/tree/legacy), and its last
 release is [Evergreen 0.0.11](https://github.com/atgreen/evergreen/releases/tag/v0.0.11).
