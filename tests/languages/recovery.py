@@ -65,7 +65,11 @@ for name, (source, call, tier, expected) in cases.items():
     previous = 2
     for i, x in enumerate(inputs):
         source += call.format(x) + "\n" + tier + "\n"
-        expected.extend([f"{left}{x + 40} {previous}{right}", "2" if i < 7 else "1"])
+        # egclj compiles + as a plain generic operation with a failure
+        # handler, so the (step "bad") after promotion is itself a miss
+        # and seven overflows fill the log.
+        expected.extend([f"{left}{x + 40} {previous}{right}",
+                         "2" if i < (6 if name == "egclj" else 7) else "1"])
         previous = x
     source += call.format(2) + "\n"
     expected.append(f"{left}42 {previous}{right}")

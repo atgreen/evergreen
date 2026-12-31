@@ -5,7 +5,8 @@
   (:export #:install #:*tier* #:parse-tier #:*eager-t2-budget*
            #:*body* #:*core-name* #:builder-locals #:home #:emit #:result #:literal
            #:lexical-home #:lexical-names #:compile-body #:close-body #:closure #:binary-add
-           #:guarded-fixnum-operation #:guarded-double-operation #:*pack-homes*))
+           #:guarded-fixnum-operation #:guarded-double-operation #:*pack-homes*
+           #:guarded-binding #:failure-slot))
 (in-package :evergreen.core)
 
 (defvar *tier* :auto)
@@ -42,15 +43,15 @@
 (defvar *installed-bodies* -1)
 (defvar *core-name*)
 
-(defun install (core literals)
+(defun install (core literals &optional (links #()))
   ;; Use the same four link pools as resident EGCL. The frontend has
   ;; already resolved every binding, so it only needs literal roots.
   (let* ((eager (and (eq *tier* :auto) (eager-t2 core)))
          (auto (and (eq *tier* :auto) (not eager)))
-         (pools (vector #() #() #() literals))
+         (pools (vector links #() #() literals))
          (egcl.abi::*profile-t1*
            (and auto (or (loop for (id op) in (egcl.xc::core-function-operations core)
-                               when (eq op :add) collect id)
+                               when (member op '(:add :sub :rational-product)) collect id)
                          :heat)))
          (bytes (case (if eager :eager *tier*)
                   (:eager eager)
@@ -88,7 +89,7 @@
 
 ;; Each home is a numbered temporary holding one tagged value. The
 ;; frontend decides whether a binding holds a cell or the value itself.
-(defstruct builder arity homes ops literals locals parent captures)
+(defstruct builder arity homes ops literals locals parent captures links)
 (defvar *body* nil)
 (defun home ()
   (prog1 (builder-homes *body*) (incf (builder-homes *body*))))
@@ -100,6 +101,15 @@
   (let ((dst (home)))
     (apply #'emit op dst operands)
     dst))
+
+(defun failure-slot (function)
+  ;; A generic arithmetic operation given this slot calls FUNCTION with
+  ;; its two operands when they are not numbers it can combine. FUNCTION
+  ;; must signal: the operation does not resume. This is how a frontend
+  ;; keeps its own message and source location while T1 profiles the
+  ;; operation and T2 specialises it.
+  (prog1 (length (builder-links *body*))
+    (setf (builder-links *body*) (append (builder-links *body*) (list function)))))
 
 (defun literal (value)
   (if (null value) (result :nil)
@@ -124,7 +134,7 @@
     ;; Pack before installation so T1 and T2 agree on slots during OSR.
     (when (or *pack-homes* (> (builder-homes *body*) 64))
       (egcl.xc::pack-local-homes core))
-    (evergreen.core:install core pool)))
+    (evergreen.core:install core pool (coerce (builder-links *body*) 'simple-vector))))
 
 ;; Inspect scope without capturing the values of every surrounding name.
 (defun lexical-names ()
@@ -231,3 +241,19 @@
              (when finite
                (emit :branch-eq (result :logand (result :double-high value) mask) mask other))))
       (guarded-pair x y #'check fast slow))))
+
+;; This emitter takes a value a frontend has already evaluated into a
+;; home, and thunks that emit its two outcomes. It knows nothing of the
+;; frontend's syntax, its bindings or how it calls a procedure.
+
+(defun guarded-binding (value expected fast slow)
+  ;; VALUE is a binding read when the frontend's rules say to read it.
+  ;; FAST runs when it is still the object EXPECTED, SLOW otherwise.
+  (let ((hit (gensym)) (done (gensym)) (dst (home)))
+    (emit :branch-eq value (literal expected) hit)
+    (emit :copy dst (funcall slow))
+    (emit :jump done)
+    (emit :label hit)
+    (emit :copy dst (funcall fast))
+    (emit :label done)
+    dst))

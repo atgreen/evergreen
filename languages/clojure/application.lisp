@@ -66,12 +66,15 @@
         (let ((*readable-output* (not (or (stringp x) (characterp x)))))
           (write-value x))))))
 
+(defun equal-values (x y)
+  (if (value-equal x y) :true :false))
+
 (defun initial-vars ()
   (let ((table (make-hash-table :test 'equal)))
     (flet ((bind (name fn)
              (let ((key (concatenate 'string "clojure.core/" name)))
                (setf (gethash key table) (list fn key)))))
-      (bind "=" (lambda (x y) (if (value-equal x y) :true :false)))
+      (bind "=" #'equal-values)
       (bind "+" #'+)
       (bind "-" #'-)
       (bind "*" #'*)

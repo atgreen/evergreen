@@ -170,6 +170,44 @@
     (emit :label done)
     dst))
 
+(defun builtin-binary (op homes location)
+  ;; The operator was read before its operands, as for any call. While
+  ;; it is still the function clojure.core starts with, fixnums and
+  ;; doubles stay in line. A redefined or shadowed name takes the
+  ;; ordinary call.
+  (destructuring-bind (fn x y) homes
+    (flet ((arithmetic (kind general)
+             (guarded-binding fn (symbol-function general)
+               (lambda ()
+                 ;; A plain generic operation. T1 records the operand
+                 ;; tags and T2 specialises from them.
+                 (result kind x y
+                         (failure-slot
+                          (let ((name (symbol-name general)))
+                            (lambda (x y)
+                              (declare (ignore x y))
+                              (error "~A: ~A requires numeric operands" location name))))))
+               (lambda () (emit-call homes)))))
+      (cond ((equal op "+") (arithmetic :add '+))
+            ((equal op "-") (arithmetic :sub '-))
+            ((equal op "*") (arithmetic :rational-product '*))
+            (t
+             (guarded-binding fn #'equal-values
+               (lambda ()
+                 ;; Two fixnums are equal exactly when they are identical.
+                 (guarded-fixnum-operation x y
+                   (lambda ()
+                     (let ((same (gensym)) (done (gensym)) (dst (home)))
+                       (emit :branch-eq x y same)
+                       (emit :copy dst (literal :false))
+                       (emit :jump done)
+                       (emit :label same)
+                       (emit :copy dst (literal :true))
+                       (emit :label done)
+                       dst))
+                   (lambda () (result :invoke (literal #'equal-values) x y))))
+               (lambda () (emit-call homes))))))))
+
 (defun expression (node &optional target)
   (let* ((node (expand-use node)) (value (form-value node)))
     (cond ((and (form-metadata node)
@@ -218,9 +256,8 @@
                    ((equal op "fn") (fn-form node args))
                    ((equal op "def") (def-form node args nil))
                    ((equal op "defn") (def-form node args t))
-                   ((and (equal op "+") (= (length args) 2))
-                    (let ((homes (mapcar #'expression value)))
-                      (binary-add homes (form-location node) (lambda () (emit-call homes)))))
+                   ((and (member op '("+" "-" "*" "=") :test #'equal) (= (length args) 2))
+                    (builtin-binary op (mapcar #'expression value) (form-location node)))
                    (t (emit-call (mapcar #'expression value)))))))))
 
 (defun top-level (node)
