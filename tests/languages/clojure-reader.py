@@ -24,9 +24,18 @@ for src in ("#_", r"\unknown", r"\u123", r"\ud800", r"\o400", r'"\u0xyz"', r'"\4
     assert p.returncode == 1 and "<stdin>:1:1" in p.stderr, (src, p)
 
 for src in ("#?[:default 1]", "#?(:else)", "#?(bad 1)", "#?(:none 2)",
+            "#?(:default 1 1/0)", "#?(:default 1 (2 3])",
             "#?@(:default [1])", "[#?@(:default 1)]"):
     p = subprocess.run([binary, "-"], input=src, capture_output=True, text=True, timeout=20)
     assert p.returncode == 1 and "<stdin>:1:" in p.stderr, (src, p)
+
+for tier in ("t1", "t2", "auto"):
+    p = subprocess.run([binary, "--tier", tier, "-"], text=True, capture_output=True, timeout=20,
+                       input="""(prn [#?(:default 1 (:ignored) (:other))
+                                     #?(:default false :else)
+                                     #?(:default nil #foreign x)
+                                     #?@(:default [2 3] 4)])""")
+    assert (p.returncode, p.stdout, p.stderr) == (0, "[1 false nil 2 3]\n", ""), p
 
 compare("""
 (prn [0x2a -0X2A 052 +42 -3/6 6/3 4/6 ##Inf ##-Inf ##NaN])

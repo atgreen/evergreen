@@ -215,11 +215,13 @@
     (loop for c = (skip-space in) do
       (unless c (error "~A: unterminated reader conditional" where))
       (when (char= c #\)) (take in) (return))
-      (let ((feature (read-one in)))
-        (unless (eq feature :discard)
+      ;; After the first match Clojure still reads the remaining forms
+      ;; for syntax, but no longer interprets them as feature/value pairs.
+      (let* ((*suppress-tags* (or *suppress-tags* selected))
+             (feature (read-one in)))
+        (unless (or selected (eq feature :discard))
           (let* ((key (form-value feature))
-                 (match (and (not selected)
-                             (member key (list (keyword-name "egclj") (keyword-name "default")))))
+                 (match (member key (list (keyword-name "egclj") (keyword-name "default"))))
                  (*suppress-tags* (or *suppress-tags* (not match))))
             (unless (keyword-value-p key) (error "~A: expected a feature keyword" where))
             (when (member key (list (keyword-name "else") (keyword-name "none")))

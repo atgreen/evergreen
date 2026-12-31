@@ -575,6 +575,8 @@ their text. Strings accept four-digit Unicode and octal escapes.
 When loading namespaces, egclj looks for `.clj` first and then `.cljc`.
 Use `#?(:egclj :native :default :portable)` to select the first matching
 feature and `[0 #?@(:default [1 2])]` to splice forms into a collection.
+After a match, the reader checks the syntax of the remaining forms
+without interpreting them as further feature and value pairs.
 An unmatched conditional contributes no forms. Both file types and the
 REPL allow conditionals. Unselected branches still need readable syntax,
 but foreign tags such as `#cpp` consume their data without calling a reader.
