@@ -25,6 +25,13 @@
 
 (setf (gethash "LazySeq" *classes*) (native-class "LazySeq" (builtin-class "Seq")))
 
+(loop for name in '("Throwable" "Exception" "RuntimeException" "clojure.lang.ExceptionInfo")
+      with parent = (builtin-class "Object") do
+  (setf parent (native-class name parent)
+        (gethash name *classes*) parent)
+  (unless (find #\. name)
+    (setf (gethash (concatenate 'string "java.lang." name) *classes*) parent)))
+
 (dolist (name '("clojure.lang.Associative" "clojure.lang.IPersistentMap"
                 "clojure.lang.IPersistentVector"))
   (setf (gethash name *classes*) (native-class name nil)))
@@ -88,6 +95,10 @@
                   ((multi-fn-p x) "clojure.lang.MultiFn")
                   ((uuid-p x) "java.util.UUID")
                   ((instant-p x) "java.util.Date")
+                  ((typep x 'exception-info) "clojure.lang.ExceptionInfo")
+                  ((typep x 'checked-exception) "Exception")
+                  ((typep x 'assertion-failure) "Throwable")
+                  ((typep x 'error) "RuntimeException")
                   ((atomic-ref-p x) "Atom") ((tx-ref-p x) "Ref") ((agent-p x) "Agent")
                   ((completion-p x) (if (completion-future-p x) "Future" "Promise"))
                   ((delayed-p x) "Delay")

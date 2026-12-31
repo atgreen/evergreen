@@ -22,24 +22,55 @@
   (when (member value '(nil :false))
     (assertion-failed location "Assert failed")))
 
-(define-condition exception-info (error)
+(define-condition native-exception (error)
   ((message :initarg :message :reader info-message)
-   (data :initarg :data :reader info-data)
    (cause :initarg :cause :reader info-cause))
-  (:report (lambda (condition out) (write-string (info-message condition) out))))
+  (:report (lambda (condition out)
+             (write-string (or (info-message condition) (exception-text condition)) out))))
+
+(define-condition checked-exception (native-exception) ())
+(define-condition runtime-exception (native-exception) ())
+(define-condition exception-info (runtime-exception)
+  ((data :initarg :data :reader info-data)))
+
+(defun exception-text (x)
+  (typecase x
+    (exception-info (concatenate 'string "clojure.lang.ExceptionInfo: "
+                                 (or (info-message x) "null") " " (str (info-data x))))
+    (native-exception
+     (let ((type (if (typep x 'checked-exception) "java.lang.Exception" "java.lang.RuntimeException")))
+       (if (info-message x) (concatenate 'string type ": " (info-message x)) type)))
+    (t (princ-to-string x))))
+
+(defun check-exception-arguments (message cause)
+  (unless (or (null message) (stringp message)) (error "expected a string or nil message"))
+  (unless (or (null cause) (typep cause 'error)) (error "expected an exception or nil cause")))
+
+(defun exception-constructor (type)
+  (lambda (&optional message (cause nil supplied))
+    (when (and (not supplied) (typep message 'error))
+      (setf cause message message (exception-text cause)))
+    (check-exception-arguments message cause)
+    (make-condition type :message message :cause cause)))
 
 (defun exception-info (message data &optional cause)
-  (unless (and (stringp message) (pmap-p data) (not (pmap-set-p data)))
-    (error "ex-info expects a string and a map"))
-  (make-condition 'exception-info :message message :data data :cause cause))
+  (check-exception-arguments message cause)
+  (unless (or (null data) (and (pmap-p data) (not (pmap-set-p data))))
+    (error "ex-info expects a map or nil"))
+  (make-condition 'exception-info :message message :data (or data (map-literal)) :cause cause))
 
 (defun exception-procedures (bind)
+  (dolist (name '("Exception." "java.lang.Exception."))
+    (funcall bind name (exception-constructor 'checked-exception)))
+  (dolist (name '("RuntimeException." "java.lang.RuntimeException."))
+    (funcall bind name (exception-constructor 'runtime-exception)))
   (funcall bind "ex-info" #'exception-info)
   (funcall bind "ex-data" (lambda (x) (when (typep x 'exception-info) (info-data x))))
-  (funcall bind "ex-cause" (lambda (x) (when (typep x 'exception-info) (info-cause x))))
+  (funcall bind "ex-cause" (lambda (x) (when (typep x 'native-exception) (info-cause x))))
   (funcall bind "ex-message" (lambda (x)
                                (typecase x
                                  (assertion-failure (assertion-message x))
+                                 (native-exception (info-message x))
                                  (error (princ-to-string x))))))
 
 (defun exception-category (node)
@@ -48,8 +79,9 @@
   (let ((name (symbol-name (identifier node))))
     (cond ((member name '("Throwable" "java.lang.Throwable") :test #'equal)
            'error)
-          ((member name '("Exception" "RuntimeException" "java.lang.Exception"
-                          "java.lang.RuntimeException") :test #'equal)
+          ((member name '("RuntimeException" "java.lang.RuntimeException") :test #'equal)
+           '(and error (not assertion-failure) (not checked-exception)))
+          ((member name '("Exception" "java.lang.Exception") :test #'equal)
            '(and error (not assertion-failure)))
           ((member name '("AssertionError" "java.lang.AssertionError") :test #'equal)
            'assertion-failure)

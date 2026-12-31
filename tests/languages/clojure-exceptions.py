@@ -58,6 +58,36 @@ cleanup
 42
 """, "native errors, cause retention, handler selection and finalization")
 
+compare(r"""
+(prn (mapv #(vector (ex-message %) (ex-data %) (ex-cause %))
+            [(Exception.) (Exception. "") (java.lang.Exception. "hello")
+             (RuntimeException. "run") (ex-info nil {}) (ex-info "oops" nil)]))
+(prn (mapv #(try (throw %) (catch clojure.lang.ExceptionInfo e :info)
+                            (catch RuntimeException e :runtime) (catch Exception e :checked))
+           [(new Exception "x") (RuntimeException.) (ex-info nil nil)]))
+(let [cause (Exception. "root") e (RuntimeException. "outer" cause)]
+  (prn (ex-message e) (ex-message (ex-cause e)) (identical? cause (ex-cause e))
+       (ex-message (Exception. cause))))
+(prn (mapv #(try (ex-info "bad" {} %) :ok (catch Throwable e :bad)) [nil 1 :k "cause"]))
+(prn (mapv #(try (ex-data (ex-info "x" %)) (catch Throwable e :bad)) [false nil [] #{} 1]))
+(prn (mapv #(try (ex-message (ex-info % {})) (catch Throwable e :bad)) [false nil :x 1]))
+(prn (mapv #(try (str %) (catch Throwable e :bad)) [(Exception.) (RuntimeException. "oops") (ex-info "x" {:x 1}) (ex-info nil {})]))
+(prn (ex-message (Exception. (ex-info "oops" {:n 42}))))
+(let [e (ex-info nil nil)]
+  (prn (instance? Throwable e) (instance? java.lang.Exception e)
+       (instance? RuntimeException e) (instance? clojure.lang.ExceptionInfo e)
+       (instance? RuntimeException (new java.lang.Exception "checked"))))
+""", r"""[[nil nil nil] ["" nil nil] ["hello" nil nil] ["run" nil nil] [nil {} nil] ["oops" {} nil]]
+[:checked :runtime :info]
+"outer" "root" true "java.lang.Exception: root"
+[:ok :bad :bad :bad]
+[:bad {} :bad :bad :bad]
+[:bad nil :bad :bad]
+["java.lang.Exception" "java.lang.RuntimeException: oops" "clojure.lang.ExceptionInfo: x {:x 1}" "clojure.lang.ExceptionInfo: null {}"]
+"clojure.lang.ExceptionInfo: oops {:n 42}"
+true true true true false
+""", "native exception constructors, missing messages, causes and catch hierarchy")
+
 bad = """
 (throw (ex-info "uncaught" {}))
 (try 42 (catch java.io.IOException e 0))

@@ -131,6 +131,7 @@ REQUIRED = {
     "clojure.core-test.every-pred",
     "clojure.core-test.every-qmark",
     "clojure.core-test.ex-data",
+    "clojure.core-test.ex-message",
     "clojure.core-test.extend-protocol",
     "clojure.core-test.false-qmark",
     "clojure.core-test.ffirst",

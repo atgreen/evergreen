@@ -125,6 +125,7 @@
         (cond ((big-int-p x) (princ (big-int-value x)))
               ((regex-p x) (write-string (regex-source x)))
               ((uuid-p x) (write-string (uuid-string x)))
+              ((typep x 'native-exception) (write-string (exception-text x)))
               ((integerp x) (princ x))
               ((decimal-p x) (write-string (decimal-string x)))
               ((eq (float-special x) :nan) (write-string "NaN"))

@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "b9174e5bb9fbdf7cc771a0d41679fd62db4ba4ef97d0527d56bebfeb0ab2611b"
+PROBE_DIGEST = "3a1a147fb4b1f3830e163d9a6cc4fbc253a903b1e4dcdfe805b1c950c267fb40"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -313,6 +313,11 @@ PROBES = [
     ("clojure.core/line-seq", "1", "(do (require 'clojure.java.io) (spit \"lines\" \"a\\r\\nb\\rc\") (with-open [r (clojure.java.io/reader \"lines\")] (vec (line-seq r))))"),
     ("clojure.core/require", "0+", "(try (require) (catch Throwable e :missing))"),
     ("clojure.core/require", "0+", "(let [library 'clojure.string] (require library 'clojure.set))"),
+    ("clojure.core/ex-info", "2", "(let [e (ex-info nil nil)] [(ex-message e) (ex-data e)])"),
+    ("clojure.core/ex-info", "3", "(let [e (ex-info \"outer\" {:x 42} (ex-info \"inner\" {}))] [(ex-message e) (ex-message (ex-cause e)) (ex-data e)])"),
+    ("clojure.core/ex-data", "1", "(mapv ex-data [nil (ex-info \"e\" {:key false})])"),
+    ("clojure.core/ex-message", "1", "(mapv ex-message [(Exception.) (Exception. \"\") (RuntimeException. \"oops\") nil])"),
+    ("clojure.core/ex-cause", "1", "(let [x (Exception. \"x\")] (identical? x (ex-cause (Exception. \"y\" x))))"),
 ]
 
 

@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 293 example programs, and compares each example's output
+inventory and 298 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1272,7 +1272,11 @@ to each step in order, and returns it. For example,
 
 [Exception tests](clojure-exceptions.py) cover `try`, ordered `catch`
 clauses, `throw`, `finally`, `ex-info`, `ex-data`, `ex-cause` and
-`ex-message`. Native catch categories include `Exception`, `Throwable`,
+`ex-message`. `(ex-info nil nil)` keeps a missing message and supplies
+an empty data map. Native constructors `(Exception. "message")` and
+`(RuntimeException. "message" cause)` also accept no arguments or just
+a cause. A plain `Exception` bypasses a `RuntimeException` handler.
+Native catch categories include `Exception`, `Throwable`,
 `RuntimeException`, `ArithmeticException` and `clojure.lang.ExceptionInfo`.
 Other Java class names are rejected. A `recur` cannot cross a `try`
 boundary.
