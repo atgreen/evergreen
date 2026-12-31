@@ -158,7 +158,7 @@
 
 (defun reverse-sequence (coll)
   (unless (or (pvec-p coll) (sorted-collection-p coll)) (error "collection is not reversible"))
-  (when (plusp (collection-size coll)) (seq-reduce #'conj-one :empty coll)))
+  (seq-reduce #'traversal-step nil coll))
 
 (defun ordered-procedures (bind)
   (funcall bind "compare" #'compare-values-in-order)

@@ -81,3 +81,16 @@ compare("(def changes [" + " ".join(inputs) + """])
 ;;gc
 (doseq [m history] (prn (vec m)))
 """, "\n".join(rows) + "\n", "seeded ordered map updates, deletion, old versions and GC")
+
+compare("""
+(def m (sorted-map 2 :b 1 :a))
+(def entries (seq m))
+(prn [(mapv list? [entries (next entries) (seq #{1}) (seq (sorted-set 1))
+                   (keys m) (vals m) (rseq [1 2]) (rseq m) (sort [2 1]) (sort [])])
+      (keys entries) (vals (rseq m))])
+(prn [(keys []) (vals "") (keys #{}) (keys (list (first m)))
+      (try (let [xs (keys [[:a 1]])] (try (first xs) (catch Throwable e :late)))
+           (catch Throwable e :early))])
+""", """[[false false false false false false false false false true] (1 2) (:b :a)]
+[nil nil nil (1) :late]
+""", "traversal sequences, entry projection and deferred errors")

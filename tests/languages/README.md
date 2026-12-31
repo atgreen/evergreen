@@ -714,6 +714,9 @@ to right. `conj` on a map accepts a two-element vector, another map,
 or a sequence of map entries. Map traversal yields entries.
 Use `key` and `val` to read them, and
 `map-entry?` to distinguish them from ordinary two-element vectors.
+`keys` and `vals` can also project a sequence of entries. Both return
+`nil` on empty input and check each element when read. Traversing a
+map or set produces a sequence for which `list?` is false.
 `(find {:a nil} :a)` returns `[:a nil]`, while an absent key returns
 `nil`. Entries compare and hash like vectors. Converting an entry with
 `vec` or modifying one with `assoc` produces an ordinary vector.

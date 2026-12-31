@@ -32,9 +32,9 @@
         ((seq-p x) x)
         ((indexed-source-p x) (when (plusp (indexed-size x)) (view x 0)))
         ((pmap-p x)
-         (let ((items nil))
-           (each-entry x (lambda (k v) (push (if (pmap-set-p x) k (entry-vector k v)) items)))
-           (when items (persistent-list (nreverse items)))))
+         (map-items x (if (pmap-set-p x)
+                          (lambda (k v) (declare (ignore v)) k)
+                          #'entry-vector)))
         (t (error "expected a sequence or collection"))))
 
 (defun seq-head (s)
@@ -58,6 +58,9 @@
   (cond ((null xs) (prepend item :empty))
         ((seq-p xs) (seq-pair item xs))
         (t (seq-pair item (or (as-seq xs) :empty)))))
+
+(defun traversal-step (tail item)
+  (seq-pair item (or tail :empty)))
 
 (defun collect-items (xs)
   (loop for s = (as-seq xs) then (seq-next s) while s collect (seq-head s)))

@@ -14,8 +14,9 @@
 (defun sort-by-key (keyfn cmp-or-xs &optional (xs nil supplied))
   (let ((compare (if supplied (comparator cmp-or-xs) #'compare-values-in-order))
         (items (collect-items (if supplied xs cmp-or-xs))))
-    (persistent-list
-     (stable-sort items (lambda (a b) (minusp (funcall compare a b))) :key (call-target keyfn)))))
+    (let ((ordered (stable-sort items (lambda (a b) (minusp (funcall compare a b)))
+                                :key (call-target keyfn))))
+      (reduce #'traversal-step (nreverse ordered) :initial-value :empty))))
 
 (defun text-procedures (bind)
   (funcall bind "slurp" #'slurp-text)

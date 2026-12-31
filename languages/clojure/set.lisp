@@ -49,15 +49,23 @@
 
 (defun map-items (collection part)
   (let ((items nil))
-    (when collection
-      (each-entry collection (lambda (k v) (push (funcall part k v) items))))
-    (when items (persistent-list (nreverse items)))))
+    (each-entry collection (lambda (k v) (push (funcall part k v) items)))
+    (reduce #'traversal-step items :initial-value nil)))
+
+(defun entry-parts (xs index)
+  ;; Check seqability now, but validate each entry only when requested.
+  (let ((s (as-seq xs)))
+    (when s (lazy-map (lambda (x) (entry-item x index)) s))))
 
 (defun map-keys (m)
-  (map-items m (lambda (k v) (declare (ignore v)) k)))
+  (if (and (pmap-p m) (not (pmap-set-p m)))
+      (map-items m (lambda (k v) (declare (ignore v)) k))
+      (entry-parts m 0)))
 
 (defun map-vals (m)
-  (map-items m (lambda (k v) (declare (ignore k)) v)))
+  (if (and (pmap-p m) (not (pmap-set-p m)))
+      (map-items m (lambda (k v) (declare (ignore k)) v))
+      (entry-parts m 1)))
 
 (defun select-keys (m keys)
   (let ((result (with-meta (map-literal) (metadata m))))
