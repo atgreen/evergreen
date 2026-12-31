@@ -70,6 +70,15 @@
         (first (range-from 0 a 1))
         (t (range-from 0 nil 1))))
 
+(defun cycle-from (start current)
+  (seq-pair (seq-head current)
+            (deferred (lambda () (cycle-from start (or (seq-next current) start))))))
+
+(defun lazy-cycle (xs)
+  ;; Keep the original sequence so subsequent passes reuse realized items.
+  (let ((start (as-seq xs)))
+    (if start (cycle-from start start) :empty)))
+
 (defun repeat-value (value remaining)
   (if (eql remaining 0) :empty
       (seq-pair value (deferred (lambda ()
@@ -129,6 +138,7 @@
                            (if supplied (lazy-filter pred xs) (filter-xf pred t))))
   (funcall bind "concat" #'lazy-concat)
   (funcall bind "range" #'lazy-range)
+  (funcall bind "cycle" #'lazy-cycle)
   (funcall bind "repeat" #'lazy-repeat)
   (funcall bind "repeatedly" #'lazy-repeatedly)
   (funcall bind "iterate" #'lazy-iterate)

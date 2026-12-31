@@ -3,6 +3,22 @@
 from clojure_reference import compare
 
 compare("""
+(let [seen (atom [])
+      xs (cycle (lazy-seq (swap! seen conj :first)
+                          (cons 1 (lazy-seq (swap! seen conj :second) (list 2)))))]
+  (prn [@seen (first xs) @seen (vec (take 5 xs)) @seen]))
+(prn [(cycle nil) (list? (cycle [])) (vec (take 4 (cycle [false nil])))
+      (vec (take 3 (cycle (range)))) (try (cycle 42) (catch Throwable e :invalid))])
+(prn (apply (constantly :ok)
+            (concat [1 2 3 4 5 6] (lazy-seq (throw (ex-info "unused" {}))))))
+(prn (apply (with-meta (constantly false) {:flag true}) (take 1000 (cycle [1 2]))))
+""", """[[:first] 1 [:first] [1 2 1 2 1] [:first :second]]
+[() true [false nil false nil] [0 1 2] :invalid]
+:ok
+false
+""", "cycle replays its source and constantly ignores the lazy argument tail")
+
+compare("""
 (def a [nil 2 3])
 (def b (rest a))
 (def c (cons 1 b))

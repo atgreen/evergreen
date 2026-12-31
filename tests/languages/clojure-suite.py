@@ -81,6 +81,7 @@ REQUIRED = {
     "clojure.core-test.cons",
     "clojure.core-test.contains-qmark",
     "clojure.core-test.count",
+    "clojure.core-test.cycle",
     "clojure.core-test.dec",
     "clojure.core-test.decimal-qmark",
     "clojure.core-test.defn",

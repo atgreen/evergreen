@@ -883,6 +883,11 @@ should avoid depending on how far ahead the JVM realizes chunks.
 Use `repeat` to reuse one value and `repeatedly` to call a function as
 each element is requested. Both support a count or an unbounded sequence.
 `(take 3 (repeat :a))` yields `(:a :a :a)`. Use `last` on finite inputs.
+`cycle` repeats a collection, reusing values realized on the first pass.
+It returns an empty list for empty input. For example,
+`(take 5 (cycle [1 2]))` yields `(1 2 1 2 1)`.
+`(apply (constantly :ok) (cycle [1 2]))` returns `:ok` without
+collecting the infinite sequence.
 `doall` forces a sequence and returns the input, while `dorun` returns
 `nil`. A leading count limits traversal, which may request one element
 past the bound. `mapv` and `filterv` eagerly build vectors. With several

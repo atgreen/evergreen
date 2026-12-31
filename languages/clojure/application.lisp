@@ -147,7 +147,9 @@
       (bind "not=" (lambda (x &rest more)
                      (if (eq :true (apply #'equal-values x more)) :false :true)))
       (bind "any?" (lambda (x) (declare (ignore x)) :true))
-      (bind "constantly" (lambda (x) (lambda (&rest args) (declare (ignore args)) x)))
+      (bind "constantly" (lambda (x)
+                           ;; apply can pass the remaining sequence without collecting it.
+                           (register-variadic (constantly x) 0 nil (constantly x))))
       (bind "true?" (lambda (x) (if (eq x :true) :true :false)))
       (bind "false?" (lambda (x) (if (eq x :false) :true :false)))
       (bind "boolean?" (lambda (x) (if (member x '(:true :false)) :true :false)))
