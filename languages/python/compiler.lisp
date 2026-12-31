@@ -648,6 +648,15 @@ is this call site's vector of a type, the epoch and the answer."
               (eq (name-kind *scope* "__class__") :free))
          (let ((first (first-parameter node)))
            (invoke #'zero-argument-super (result :car (variable-home "__class__" node)) first)))
+        ;; globals(), and locals() or vars() outside a function, are the
+        ;; live namespace being compiled into.
+        ((and (eq (car function) :name) (null args)
+              (member (third function) '("globals" "locals" "vars") :test #'string=)
+              (eq (name-kind *scope* (third function)) :global)
+              (or (string= (third function) "globals") (member (scope-kind *scope*) '(:module :class))))
+         (if (and (eq (scope-kind *scope*) :class) (string/= (third function) "globals"))
+             (invoke #'namespace-proxy (variable-home ".ns" node) (result :nil))
+             (invoke #'namespace-proxy (literal *globals*) (constant :t))))
         ((and simple (eq (car function) :attr))
          (let* ((object (expression (second (cdr function))))
                 (values (operands (mapcar #'second args))))

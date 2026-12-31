@@ -97,8 +97,15 @@
                   "NoneType" "function" "builtin_function_or_method" "method" "range" "slice"
                   "iterator" "module" "property" "staticmethod" "classmethod" "super" "TextIOWrapper"
                   "NotImplementedType" "ellipsis" "dict_keys" "dict_values" "dict_items" "generator"
-                  "coroutine" "async_generator"))
+                  "coroutine" "async_generator"
+                  ;; Types CPython's types module names. Most have no instances here.
+                  "code" "mappingproxy" "SimpleNamespace" "cell" "wrapper_descriptor"
+                  "method-wrapper" "method_descriptor" "classmethod_descriptor" "traceback"
+                  "frame" "getset_descriptor" "member_descriptor" "GenericAlias" "UnionType"
+                  "PyCapsule"))
     (define-builtin-type name '("object")))
+  ;; isinstance(globals(), dict) holds. Its own methods come first.
+  (define-builtin-type "namespace" '("dict"))
   (define-builtin-type "bool" '("int"))
   (loop for (name parent) in +exception-tree+
         do (define-builtin-type name (list parent)))
@@ -1058,6 +1065,97 @@ value. Return the sum and +STOP+, or the sum and that value."
 (defun py-vars (&optional x)
   (if x (py-getattr x "__dict__") (type-fail "vars() without arguments is not supported")))
 
+;;; Namespaces
+
+(defun namespace-ref (ns key)
+  "The value of KEY in the namespace, or the unbound marker."
+  (if (not (stringp key)) +unbound+
+      (multiple-value-bind (entry found) (gethash key (py-namespace-table ns))
+        (cond ((not found) +unbound+)
+              ((py-namespace-cells ns) (car entry))
+              (t entry)))))
+
+(defun namespace-store (ns key value)
+  (when (py-namespace-read-only ns)
+    (type-fail "'mappingproxy' object does not support item assignment"))
+  (unless (stringp key) (type-fail "namespace keys must be strings, not ~A" (type-name key)))
+  (let ((table (py-namespace-table ns)))
+    (if (py-namespace-cells ns)
+        (let ((cell (gethash key table)))
+          (if cell (setf (car cell) value) (setf (gethash key table) (cons value key))))
+        (setf (gethash key table) value)))
+  nil)
+
+(defun namespace-remove (ns key)
+  (when (py-namespace-read-only ns)
+    (type-fail "'mappingproxy' object does not support item deletion"))
+  (when (eq (namespace-ref ns key) +unbound+) (key-error key))
+  (if (py-namespace-cells ns)
+      (setf (car (gethash key (py-namespace-table ns))) +unbound+)
+      (remhash key (py-namespace-table ns)))
+  nil)
+
+(defun namespace-keys (ns)
+  (let ((keys nil))
+    (maphash (lambda (k v)
+               (unless (and (py-namespace-cells ns) (eq (car v) +unbound+)) (push k keys)))
+             (py-namespace-table ns))
+    (nreverse keys)))
+
+(defun key-error (key)
+  (raise (let ((e (make-exception "KeyError"))) (setf (py-exception-args e) (vector key)) e)))
+
+(defun namespace-methods ()
+  (dolist (type '("namespace" "mappingproxy"))
+    (let ((dict (py-type-dict (builtin-type type))))
+      (flet ((method (name fn) (setf (gethash name dict) (native-method name fn))))
+        (method "__getitem__" (lambda (self key)
+                                (let ((v (namespace-ref self key))) (if (eq v +unbound+) (key-error key) v))))
+        (method "__setitem__" #'namespace-store)
+        (method "__delitem__" #'namespace-remove)
+        (method "__contains__" (lambda (self key) (bool (not (eq (namespace-ref self key) +unbound+)))))
+        (method "__iter__" (lambda (self) (py-iter (make-list-from (namespace-keys self)))))
+        (method "__len__" (lambda (self) (length (namespace-keys self))))
+        (method "__repr__" (lambda (self) (py-repr (namespace-snapshot self))))
+        (method "__eq__" (lambda (self other)
+                           (bool (py-eq (namespace-snapshot self)
+                                        (if (py-namespace-p other) (namespace-snapshot other) other)))))
+        (method "get" (lambda (self key &optional default)
+                        (let ((v (namespace-ref self key))) (if (eq v +unbound+) default v))))
+        (method "keys" (lambda (self) (make-list-from (namespace-keys self))))
+        (method "values" (lambda (self)
+                           (make-list-from (mapcar (lambda (k) (namespace-ref self k)) (namespace-keys self)))))
+        (method "items" (lambda (self)
+                          (make-list-from (mapcar (lambda (k) (vector k (namespace-ref self k)))
+                                                  (namespace-keys self)))))
+        (method "copy" #'namespace-snapshot)
+        (method "setdefault" (lambda (self key &optional default)
+                               (let ((v (namespace-ref self key)))
+                                 (if (eq v +unbound+) (progn (namespace-store self key default) default) v))))
+        (method "pop" (lambda (self key &optional (default +unbound+))
+                        (let ((v (namespace-ref self key)))
+                          (cond ((not (eq v +unbound+)) (namespace-remove self key) v)
+                                ((eq default +unbound+) (key-error key))
+                                (t default)))))
+        (method "update" (builtin-lambda "update" (args keywords)
+                           (let ((self (first args)))
+                             (when (cdr args)
+                               (let ((other (second args)))
+                                 (if (or (py-dict-p other) (py-namespace-p other) (special-method other "keys"))
+                                     (iterate (call-attribute other "keys")
+                                              (lambda (k) (namespace-store self k (get-item other k))))
+                                     (iterate other
+                                              (lambda (pair)
+                                                (let ((kv (iterate-list pair)))
+                                                  (namespace-store self (first kv) (second kv))))))))
+                             (loop for (k . v) in keywords do (namespace-store self k v))
+                             nil)))))))
+
+(defun namespace-snapshot (ns)
+  (let ((d (make-dict)))
+    (dolist (k (namespace-keys ns)) (dict-set d k (namespace-ref ns k)))
+    d))
+
 (defun py-format-builtin (x &optional (spec ""))
   (py-format x spec))
 
@@ -1136,6 +1234,7 @@ value. Return the sum and +STOP+, or the sum and that value."
   (view-methods)
   (file-methods)
   (generator-methods)
+  (namespace-methods)
   (clrhash *builtins*)
   (define-builtins)
   (define-native-modules))
