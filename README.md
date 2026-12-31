@@ -24,6 +24,11 @@ targets R7RS-small, and a preview of a native **Clojure** dialect
 (`egclj`). Their code goes through the same two tiers. See
 [Scheme and Clojure](#scheme-and-clojure).
 
+<p align="center">
+  <img src="docs/assets/evergreen-architecture.png" width="760"
+       alt="Common Lisp, Scheme and Clojure on one Evergreen compiler and runtime: a tiered JIT with a template and an optimizing compiler and on-stack replacement, a moving generational collector with concurrent options, and native threads with fibers. It runs on Linux for x86-64, ARM64, Power and s390x, on Windows x86-64, on Android, and as WebAssembly in a browser or Node.">
+</p>
+
 EGCL is distributed under the GPL, version 3 or later, with the Classpath
 Exception. It is built with AI assistance, and comes with no warranty.
 
