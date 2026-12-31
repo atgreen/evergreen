@@ -2,6 +2,7 @@
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 (declaim (special *generic-classes* *class-table* *generic-states* *generic-names* *generic-lambda-lists* *metaclass-precedences* *receiver-profiles* *structure-classes* *derived-types* *derived-type-index* *effective-methods* *class-generation* *%default-print* egcl-mop::*type-expanders*))
+(declaim (special *structure-row-cache* *structure-row-generation*))
 
 ;;; DEFTYPE in a running image registers an expander for run-time TYPEP
 ;;; and SUBTYPEP. Rows are (NAME . EXPANDER), the expander taking the
@@ -53,7 +54,12 @@
     (loop while rows do
       (unless (eq (car (car rows)) name) (setf kept (cons (car rows) kept)))
       (setf rows (cdr rows)))
-    (setf *structure-classes* (cons (list name lineage test depth slots constructor allocator) kept)))
+    (setf *structure-classes*
+          (cons (list name lineage test depth slots constructor allocator)
+                kept))
+    (setf *structure-row-generation*
+          (+ (%read-cell '*structure-row-generation* 0) 1))
+    (setf *structure-row-cache* nil))
   name)
 
 ;;; A structure's type and slot values, (NAME VALUE ...), for EQUALP; NIL
@@ -93,17 +99,86 @@
               plist (cddr plist)))
       (apply (sixth row) (nreverse args)))))
 
+(defun %structure-descendant-rows (row rows)
+  ;; All rows whose :INCLUDE chain contains ROW's name. A parent's test
+  ;; also accepts them, so a cached row is exact only when none matches.
+  (let ((name (car row)) (out nil) (tail rows))
+    (loop while tail do
+      (let ((other (car tail)))
+        (when (and (not (eq other row))
+                   (member name (second other)))
+          (setf out (cons other out))))
+      (setf tail (cdr tail)))
+    out))
+
+(defun %cache-structure-row (row rows generation)
+  ;; Publish an immutable snapshot: (GENERATION (ROW . DESCENDANTS) ...).
+  ;; The generation lets a reader reject an entry built before the last
+  ;; structure registration.
+  (when row
+    (let* ((snapshot (%read-cell '*structure-row-cache* nil))
+           (entries (and snapshot
+                         (eql (car snapshot) generation)
+                         (cdr snapshot)))
+           (old entries) (known nil))
+      (loop while old do
+        (when (eq (car (car old)) row) (setf known t))
+        (setf old (cdr old)))
+      (unless known
+        (let* ((entry (cons row (%structure-descendant-rows row rows)))
+               (head (list entry))
+               (tail head)
+               (count 1))
+          (setf old entries)
+          (loop while (and old (< count 8)) do
+            (let ((cell (list (car old))))
+              (setf (cdr tail) cell
+                    tail cell
+                    old (cdr old)
+                    count (+ count 1))))
+          (setf *structure-row-cache* (cons generation head)))))))
+
 (defun %structure-row (object)
   ;; A parent's test also accepts its descendants, so keep the deepest
-  ;; matching chain.
-  (let ((rows (%read-cell '*structure-classes* nil)) (best nil) (depth 0))
-    (loop while rows do
-      (let ((row (car rows)))
-        (when (and (> (car (cdr (cdr (cdr row)))) depth)
-                   (funcall (car (cdr (cdr row))) object))
-          (setf best row depth (car (cdr (cdr (cdr row)))))))
-      (setf rows (cdr rows)))
-    best))
+  ;; matching chain. A cached row is exact only when none of its
+  ;; descendants matches the object. Cache snapshots are immutable and
+  ;; carry the generation they were built at, so a concurrent
+  ;; registration invalidates them instead of leaving a stale match.
+  (let* ((generation (%read-cell '*structure-row-generation* 0))
+         (snapshot (%read-cell '*structure-row-cache* nil)))
+    (when (and snapshot (eql (car snapshot) generation))
+      (let ((cache (cdr snapshot)))
+        (loop while cache do
+          (let* ((entry (car cache))
+                 (row (car entry))
+                 (descendants (cdr entry)))
+            (when (funcall (car (cdr (cdr row))) object)
+              (let ((tail descendants) (deeper nil))
+                (loop while tail do
+                  (when (funcall (car (cdr (cdr (car tail)))) object)
+                    (setf deeper t))
+                  (setf tail (cdr tail)))
+                (when (and (not deeper)
+                           (eql generation
+                                (%read-cell '*structure-row-generation* 0)))
+                  (return-from %structure-row row)))))
+          (setf cache (cdr cache)))))
+    (let* ((generation (%read-cell '*structure-row-generation* 0))
+           (all (%read-cell '*structure-classes* nil))
+           (rows all)
+           (best nil) (depth 0))
+      (loop while rows do
+        (let ((row (car rows)))
+          (when (and (> (car (cdr (cdr (cdr row)))) depth)
+                     (funcall (car (cdr (cdr row))) object))
+            (setf best row depth (car (cdr (cdr (cdr row)))))))
+        (setf rows (cdr rows)))
+      (when (and best
+                 (eql generation
+                      (%read-cell '*structure-row-generation* 0))
+                 (eq all (%read-cell '*structure-classes* nil)))
+        (%cache-structure-row best all generation))
+      best)))
 
 ;;; Printing standard objects and structures. A PRINT-OBJECT method the
 ;;; user defined runs first: %RUN-USER-PRINT returns T when one applied.
