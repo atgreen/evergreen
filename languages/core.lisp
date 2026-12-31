@@ -4,7 +4,7 @@
   (:use :cl)
   (:export #:install #:*tier* #:parse-tier
            #:*body* #:*core-name* #:builder-locals #:home #:emit #:result #:literal
-           #:lexical-home #:lexical-names #:compile-body #:closure #:binary-add
+           #:lexical-home #:lexical-names #:compile-body #:close-body #:closure #:binary-add
            #:guarded-fixnum-operation #:guarded-double-operation))
 (in-package :evergreen.core)
 
@@ -111,15 +111,18 @@
           (setf (builder-ops *body*) (nconc body (builder-ops *body*)))))
       (values (install-body) captures))))
 
+(defun close-body (function captures)
+  (let ((fn (literal function)))
+    (if (null captures) fn
+        (let ((env (literal nil)))
+          (dolist (capture (reverse captures))
+            (setf env (result :cons (car capture) env)))
+          (emit :poll)
+          (result :closure fn env)))))
+
 (defun closure (arity generate)
   (multiple-value-bind (function captures) (compile-body arity generate)
-    (let ((fn (literal function)))
-      (if (null captures) fn
-          (let ((env (literal nil)))
-            (dolist (capture (reverse captures))
-              (setf env (result :cons (car capture) env)))
-            (emit :poll)
-            (result :closure fn env))))))
+    (close-body function captures)))
 
 (defun builtin-add-p (function x y location)
   (when (eq function #'+)

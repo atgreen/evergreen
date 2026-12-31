@@ -25,6 +25,13 @@
                          :test #'equal))))
     (and op (= (length form) (second op)) (standard-procedure head) (cddr op))))
 
+(defun loop-vector-op (form)
+  (let ((head (syntax-value (car form))))
+    (when (and (name-p head) (standard-procedure head))
+      (cond ((and (eq head (identifier "vector-ref")) (= 3 (length form))) :svref)
+            ((and (eq head (identifier "vector-set!")) (= 4 (length form))) :svstore)
+            ((and (eq head (identifier "vector-length")) (= 2 (length form))) :array-size)))))
+
 (defun quoted-empty-p (form)
   (and (eq (syntax-value (first form)) (identifier "quote"))
        (= 2 (length form)) (null (syntax-value (second form)))))
@@ -53,12 +60,12 @@
                  node)))
           (t node))))
 
-(defun closed-loop-shape (body name params)
+(defun closed-loop-shape (body name params &optional outer)
   (let ((shape :leaf))
     (labels ((safe (node tail)
                (let ((form (syntax-value (if tail (loop-tail-form node) node))))
                  (cond ((numberp form) t)
-                       ((name-p form) (member form params))
+                       ((name-p form) (or (member form params) (member form outer)))
                        ((consp form)
                         (let ((head (syntax-value (car form))) (args (cdr form)))
                           (cond ((eq head (identifier "if"))
@@ -66,6 +73,10 @@
                                       (safe (first args) nil)
                                       (safe (second args) t)
                                       (or (null (third args)) (safe (third args) t))))
+                                ((eq head (identifier "begin"))
+                                 (and tail args
+                                      (loop for rest on args
+                                            always (safe (car rest) (null (cdr rest))))))
                                 ((eq head name)
                                  (unless (eq shape :nested)
                                    (setf shape (if tail :tail :nested)))
@@ -73,7 +84,7 @@
                                       (every (lambda (x) (safe x nil)) args)))
                                 ((quoted-empty-p form) t)
                                 ((or (loop-primitive form) (loop-negation-p form)
-                                     (loop-pair-op form))
+                                     (loop-pair-op form) (loop-vector-op form))
                                  (every (lambda (x) (safe x nil)) args)))))))))
       (when (safe body t) shape))))
 
@@ -131,8 +142,7 @@
   (when *loop-observer*
     ;; Direct T2 installation bypasses the runtime promotion counter.
     ;; Remember the emitter chosen when this procedure was built.
-    (setf (gethash fn *loop-observer*) (cons (syntax-location body) *tier*)))
-  (literal fn))
+    (setf (gethash fn *loop-observer*) (cons (syntax-location body) *tier*))))
 
 ;; These primitives cannot expose a pending return to call/cc.
 ;; Keep a private stack of saved values and return labels.
@@ -238,10 +248,23 @@
                    (dolist (dst (reverse live)) (restore dst))
                    (dolist (slot (reverse slots)) (restore (cdr slot)))
                    answer)))
+             (vector-op (op nodes live)
+               ;; A nested call may overwrite every parameter. Keep the
+               ;; preceding operands alive without redoing earlier stores.
+               (let ((args nil))
+                 (dolist (node nodes)
+                   (let ((v (value node (append args live))))
+                     (push (if nested (result :copy v) v) args)))
+                 (let ((dst (apply #'result op (reverse args))))
+                   (if (eq op :svstore) (literal +unspecified+) dst))))
              (value (node live)
                (let ((form (syntax-value node)))
                  (cond ((numberp form) (literal form))
-                       ((name-p form) (cdr (assoc form slots)))
+                       ((name-p form)
+                        (or (cdr (assoc form slots))
+                            ;; Capture the cell. An initializer may assign
+                            ;; it or resume a continuation before we enter.
+                            (result :car (lexical-home form))))
                        ((eq name (syntax-value (first form))) (recur form live nil))
                        ((quoted-empty-p form) (literal nil))
                        ((loop-pair-op form)
@@ -255,6 +278,8 @@
                             (:pair (loop-predicate "=" (result :tag-test x (literal t) :cons)
                                                    (literal t)))
                             (otherwise (loop-selector form path x)))))
+                       ((loop-vector-op form)
+                        (vector-op (loop-vector-op form) (cdr form) live))
                        ((loop-negation-p form)
                         (loop-predicate "=" (value (second form) live) (literal +false+)))
                        (t
@@ -275,6 +300,9 @@
                               (tail (fourth form))
                               (progn (emit :copy answer (literal +unspecified+))
                                      (emit :jump resume)))))
+                       ((eq head (identifier "begin"))
+                        (loop for rest on (cdr form)
+                              do (if (cdr rest) (value (car rest) nil) (tail (car rest)))))
                        ((eq head name) (recur form nil t))
                        (t (emit :copy answer (value node nil))
                           (emit :jump resume))))))
@@ -299,19 +327,21 @@
   ;; redefinition. Check once on entry, before any work. Only immutable
   ;; primitives and self calls are possible after the check.
   (let* ((egcl.xc::*helper-osr* (eq *tier* :auto))
-         (identity (and fallback (list nil)))
-         (fn (compile-body (length params)
-               (lambda ()
-                 (when fallback
-                   (let ((fast (gensym)))
-                     (emit :branch-eq (result :car (literal (gethash name *globals*)))
-                           (result :car (literal identity)) fast)
-                     (emit :return (apply #'result :invoke (funcall fallback)
-                                          (loop for i below (length params) collect i)))
-                     (emit :label fast)))
-                 (emit-loop name params body (eq shape :nested))))))
-    (when identity (setf (car identity) fn))
-    (record-loop body fn)))
+         (identity (and fallback (list nil))))
+    (multiple-value-bind (fn captures)
+        (compile-body (length params)
+          (lambda ()
+            (when fallback
+              (let ((fast (gensym)))
+                (emit :branch-eq (result :car (literal (gethash name *globals*)))
+                      (result :car (literal identity)) fast)
+                (emit :return (apply #'result :invoke (funcall fallback)
+                                     (loop for i below (length params) collect i)))
+                (emit :label fast)))
+            (emit-loop name params body (eq shape :nested))))
+      (when identity (setf (car identity) fn))
+      (record-loop body fn)
+      (close-body fn captures))))
 
 (defun closed-definition (node name formals forms global)
   (when (and (null (last-tail formals)) (= 1 (length forms)))
@@ -333,7 +363,7 @@
         (let ((formals (syntax-value (second fn))) (body (third fn)))
           (when (and (null (last-tail formals)) (= (length formals) (length args)))
             (let* ((params (mapcar #'variable-name formals)) (key (gensym))
-                   (shape (closed-loop-shape body name params)))
+                   (shape (closed-loop-shape body name params (lexical-names))))
               (when shape
                 (push (cons key (loop-procedure name params body shape)) (builder-locals *body*))
                 ;; Initializers are ordinary expressions and can still suspend.

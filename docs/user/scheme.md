@@ -276,6 +276,15 @@ above can use the same compiler. Selectors check each intermediate
 pair. Rebinding a selector or inserting a callback retains the
 ordinary Scheme dispatch path.
 
+[The vector probe](../../bench/scheme/vectors.scm) copies a vector
+in reverse order and checks every element. Run it with
+`echo 100000 | target/release/egscm bench/scheme/vectors.scm`.
+Loops can use surrounding variables, including a vector allocated by
+the enclosing procedure. The compiler captures the variable itself so
+an assignment in a loop initializer is visible at entry. Reads and
+writes check the vector and index. On a bad index, earlier writes
+remain visible to the exception handler.
+
 ## Build a command-line tool from packages
 
 [egcase](../../examples/scheme/egcase.scm) converts identifier names.
