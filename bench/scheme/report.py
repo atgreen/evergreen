@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Display every case. Compute suite ratios only from complete samples."""
+import argparse
 from collections import defaultdict
 import json
 import math
 from pathlib import Path
 import random
 from statistics import median, geometric_mean
-import sys
 
 from run import SPEC, ENGINES
 
@@ -48,10 +48,28 @@ def interval(pairs, seed):
     return distribution[49], distribution[1950]
 
 
-def report(path):
+def comparisons(values, cases, seed):
+    for tier in ("auto", "t2"):
+        for engine in ENGINES:
+            if engine == tier or engine == "auto":
+                continue
+            pairs = [(values(c, engine), values(c, tier)) for c in cases]
+            sizes = {len(xs) for pair in pairs for xs in pair}
+            if len(sizes) != 1 or min(sizes) < 10:
+                yield engine, tier, None
+                continue
+            ratios = [median(x) / median(y) for x, y in pairs]
+            wins = sum(r > 1 for r in ratios)
+            losses = sum(r < 1 for r in ratios)
+            lo, hi = interval(pairs, seed)
+            yield engine, tier, (geometric_mean(ratios), lo, hi, wins, losses)
+
+
+def report(path, by_case=False):
     info, values = read(path)
     print(f"## {info['revision'][:12]}, input multiplier {info['scale']}")
     print("Median milliseconds per input batch (median absolute deviation in parentheses).")
+    print()
     print("| Program |", " | ".join(ENGINES), "|")
     print("| --- |" + " ---: |" * len(ENGINES))
     for case in SPEC["cases"]:
@@ -65,18 +83,26 @@ def report(path):
             mad = median(abs(x - mid) for x in times)
             row.append(f"{mid:.5g} ({mad:.2g})")
         print("|", case, "|", " | ".join(row), "|")
-    for engine in ENGINES:
-        if engine == "auto":
-            continue
-        pairs = [(values(c, engine), values(c, "auto")) for c in SPEC["cases"]]
-        if min(len(xs) for pair in pairs for xs in pair) < 10:
-            print(engine, "vs auto: insufficient complete samples")
-            continue
-        mean = geometric_mean(median(x) / median(y) for x, y in pairs)
-        lo, hi = interval(pairs, info["seed"])
-        print(f"{engine}/auto {mean:.3f}x (95% bootstrap interval {lo:.3f}–{hi:.3f})")
+    print("\nRatios above 1 favor the denominator. Wins and losses count median times.")
+    print("\n| Scope | Ratio | Geometric mean | 95% bootstrap interval | Wins | Losses |")
+    print("| --- | --- | ---: | ---: | ---: | ---: |")
+    scopes = {"All 20": list(SPEC["cases"])}
+    if by_case:
+        scopes.update({case: [case] for case in SPEC["cases"]})
+    for label, cases in scopes.items():
+        for engine, tier, result in comparisons(values, cases, info["seed"]):
+            if result is None:
+                if len(cases) > 1:
+                    print(f"| {label} | {engine}/{tier} | insufficient complete samples | | | |")
+                continue
+            mean, lo, hi, wins, losses = result
+            print(f"| {label} | {engine}/{tier} | {mean:.4g} | {lo:.4g}–{hi:.4g} | {wins} | {losses} |")
 
 
 if __name__ == "__main__":
-    for arg in sys.argv[1:]:
-        report(Path(arg))
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--by-case", action="store_true", help="include individual confidence intervals")
+    parser.add_argument("files", nargs="+", type=Path)
+    args = parser.parse_args()
+    for path in args.files:
+        report(path, args.by_case)

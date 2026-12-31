@@ -7,12 +7,12 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 from urllib.request import urlopen
 
 root = Path(__file__).resolve().parents[2]
-binary = root / "target/release/egscm"
 chibi = Path(os.environ.get("CHIBI_SCHEME", root / "build/chibi-scheme")).resolve()
 akku = [os.environ.get("AKKU", "akku")]
 if "AKKU_SOURCE" in os.environ:
@@ -56,6 +56,7 @@ def install_snow(work, archive):
     if (result.returncode or log.splitlines().count("All tests passed.") != 1
             or "ERROR" in log or "FAIL" in log):
         raise SystemExit(f"Snow test or install failed for {archive.name}\n{log}")
+
 
 def check_example(command, directory):
     usage = ("Usage: egcase [-h] [-s kebab|snake|camel|pascal] [--] [NAME ...]\n"
@@ -158,12 +159,19 @@ def install_and_build(work, output):
 
 
 parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--egscm", type=Path, default=root / "target/release/egscm")
 parser.add_argument("--output", type=Path, help="keep the tested egcase application at a new path")
+parser.add_argument("--benchmark", type=Path, help="record deployment measurements in a new JSONL file")
 args = parser.parse_args()
+binary = args.egscm.resolve()
 with tempfile.TemporaryDirectory() as out:
     output = Path(out)
     with tempfile.TemporaryDirectory() as tmp:
         app = install_and_build(Path(tmp), output)
+        if args.benchmark:
+            subprocess.run([sys.executable, root / "bench/scheme/deploy.py",
+                            "--snow", tmp, "--akku", Path(tmp) / "project",
+                            "--out", args.benchmark], check=True, env=dict(os.environ, EGSCM=str(binary)))
     # Only the executable survives. Exercise arguments, stdin and failures again.
     check_example([app], output)
     print("egcase passed as source and as a standalone executable")

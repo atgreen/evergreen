@@ -156,3 +156,130 @@ procedures they took 9782, 9755 and 9730 microseconds. All six results
 were 500000500000. The [adversarial test](../../tests/languages/scheme-arithmetic.py)
 replaces a local procedure through a nested closure and calls the old
 procedure. Its recursive call must still use the new binding.
+
+## Full 20-program run at af6f2204c
+
+[All 1,400 samples](loops-full.jsonl) and [medians, dispersion, wins,
+losses and confidence intervals](loops-full.md). Use the benchmarked
+revision for the binary and the current reporting script.
+
+```sh
+python3 bench/scheme/run.py --samples 10 --out full.jsonl
+python3 bench/scheme/report.py --by-case full.jsonl
+```
+
+The upstream checks passed in every process. This is a single exploratory
+session on the same Intel Core Ultra 7 255H with CPUs 0–15 and the powersave
+governor. Regression tests, builds and some other measurements overlapped.
+No dedicated runner or second day was used. The ratios below give Evergreen
+time divided by the rival's time, so **smaller is better**. The detailed
+report uses the inverse ratio for the goal's performance gate.
+
+| Rival | Auto time / rival time | Auto wins | Forced T2 time / rival time | Forced T2 wins |
+| --- | ---: | ---: | ---: | ---: |
+| Chibi | 4.12 | 4/20 | 3.60 | 5/20 |
+| Guile | 21.04 | 1/20 | 18.40 | 1/20 |
+| Racket | 108.57 | 0/20 | 94.97 | 0/20 |
+| Chez | 139.24 | 0/20 | 121.80 | 0/20 |
+
+Auto beat Chibi on sum, ctak, parsing and read1, and Guile on ctak.
+Forced T2 beat T1 on 15 programs, with a T1/T2 geometric mean of 1.131
+(95% bootstrap interval 1.124–1.136). T1/auto was 0.989 (0.984–0.994).
+Short runs can end while the optimizer is still starting. The aggregate
+does not establish which tier ran individual procedures.
+
+## 🌲 Nested numeric calls at 5b12d1f97
+
+[All 210 measurements](recursion.jsonl) use the same Intel Core Ultra 7
+255H under Linux, default power policy, ten processes per cell. This
+exploratory session overlapped the earlier full run and regression checks.
+These are median milliseconds. Reproduce after `make egscm` with
+
+```sh
+python3 bench/scheme/run.py --cases fib fibfp tak --samples 10 --out recursion.jsonl
+python3 bench/scheme/report.py --by-case recursion.jsonl
+echo 28 | target/release/egscm bench/scheme/branching.scm
+echo 36 | EGCL_TRACE_ENTRY_COST=1 target/release/egscm bench/scheme/branching.scm
+```
+
+| Program | T1 | T2 | Auto | Chibi | Chez | Guile | Racket |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| fib | 0.4371 | 0.2951 | 0.4560 | 0.7659 | 0.05079 | 0.1791 | 0.05031 |
+| fibfp | 9.484 | 9.449 | 9.682 | 2.818 | 0.2043 | 1.856 | 0.1750 |
+| tak | 0.4490 | 0.3642 | 0.4717 | 0.9542 | 0.03502 | 0.1526 | 0.03327 |
+
+Compared with af6f2204c the automatic medians went from 14.487 to
+0.456 ms for fib, 17.9995 to 0.472 ms for tak and 15.548 to 9.682 ms
+for fibfp. These factors of 31.8, 38.2 and 1.61 apply only to these
+three programs. The full 20-program table above remains unchanged.
+
+Each Fibonacci input of 20 returned 6765. The four Takeuchi calls on
+14, 8 and 4 returned 5. The Chibi/auto median ratios for integer
+Fibonacci and Takeuchi were 1.68 and 2.02. Forced T2 improved over T1
+by factors of 1.48 and 1.23. Automatic mode trailed T1 on both, and
+floating-point Fibonacci lost against all four references. No other
+program has been substituted into this session.
+
+The profile of input 28 before this change included
+`packets::combine`, `capture` and `extend_values`. The compiler now
+saves pending return points and operands in a growing vector. See
+[the implementation notes](../../docs/user/scheme.md#inspect-recursive-arithmetic).
+In separate probes the same answer 317811 took 246831920 allocated
+bytes before and 2912 after. These counters cover the call and
+instrumentation inside a single form. For input 36 the observed tier
+went from 1 to 2, the answer was 14930352 and restoring the optimizer
+took 274 ms of the 793 ms measurement. Input 28 finished in T1.
+
+## Measuring native applications
+
+The [deployment harness](deploy.py) uses Linux x86-64 automatic mode.
+With the [package test prerequisites](../../tests/languages/README.md),
+run from the repository root after building egscm and Chibi.
+
+```sh
+python3 tests/languages/scheme-packages.py --benchmark deployment.jsonl
+```
+
+This installs all dependencies before measurement. To reuse installed
+packages or double the inputs, run the driver directly.
+
+```sh
+python3 bench/scheme/deploy.py --snow "$PREFIX" --akku "$PROJECT" --scale 2 --out double.jsonl
+```
+
+Each trial shuffles the three programs, builds each application in a
+temporary directory, then randomly orders its two independent launches
+as source and as an executable. Clocks include process creation, GNU
+time, initialization, compilation where applicable, I/O and termination.
+The file cache may be warm. Each launch requires the entire expected
+output, no diagnostics and a successful exit. The first failure is
+recorded and stops measurement. Separate package tests exercise a saved
+executable after removal of all installed sources.
+
+* [egcase](../../examples/scheme/egcase.scm) loads three external libraries
+  to convert two names to snake case.
+* [ledger](ledger.scm) reads 750 transactions, adds exact amounts including
+  fractions and prints both account balances.
+* [histogram](histogram.scm) opens a binary file, counts its 4,105 bytes
+  and writes all 256 counts. Python independently computes the answer.
+
+These are additional deployment results. Keep them separate from the
+warmed 20-program comparison. Each scale increment adds another copy
+of all the input records. The double-size smoke run passed all three
+builds and six launches.
+
+[Clean install results](deployment.jsonl) at 5b12d1f97 on the same
+Intel laptop. Medians from ten processes per cell. Each time in
+milliseconds is followed by peak RSS in KiB. The egscm interpreter
+itself was 62,024,480 bytes. Tests and other benchmarks were running.
+
+| Program | Script ms / KiB | Build ms / KiB | Saved ms / KiB | Saved bytes |
+| --- | ---: | ---: | ---: | ---: |
+| egcase | 841.34 / 230150 | 1356.69 / 283690 | 360.97 / 157634 | 62997504 |
+| ledger | 359.26 / 159062 | 758.96 / 190892 | 343.91 / 157878 | 62182608 |
+| histogram | 351.89 / 156702 | 750.41 / 191716 | 334.46 / 155810 | 62201008 |
+
+Precompiling the external libraries saved about 480 ms per egcase
+invocation. Even the smaller saved workloads took over 330 ms and
+used more than 150 MiB of resident memory. This makes program startup
+a separate performance priority.
