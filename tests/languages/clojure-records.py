@@ -4,6 +4,30 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(ns demo.example-ns)
+(defprotocol Tag (label [x]))
+(defrecord Sample [v] Tag (label [x] :sample))
+(deftype Extra [])
+(extend-type Extra Tag (label [x] :extra))
+(prn (contains? (parents Sample) demo.example_ns.Tag)
+     (contains? (ancestors Sample) clojure.lang.Associative)
+     (contains? (parents Sample) clojure.lang.Associative)
+     (contains? (parents Sample) clojure.lang.IPersistentMap)
+     (isa? Sample demo.example_ns.Tag)
+     (isa? Extra demo.example_ns.Tag) (satisfies? Tag (->Extra)))
+(prn (instance? demo.example_ns.Tag (->Sample 1))
+     (instance? demo.example_ns.Tag (->Extra))
+     (mapv associative? [(->Sample 1) (->Extra) {} [] #{} nil ""]))
+(prn (mapv #(instance? clojure.lang.Associative %) [{} [] (->Sample nil) #{}]))
+(prn (isa? demo.example_ns.Tag Object) (parents demo.example_ns.Tag)
+     (isa? (derive (make-hierarchy) demo.example_ns.Tag :tagged) Sample :tagged))
+""", """true true false true true false true
+true false [true false true true false false false]
+[true true true false]
+true nil true
+""", "protocol interfaces, external extensions and associative collection ancestry")
+
+compare("""
 (def h (-> (make-hierarchy) (derive :b :a) (derive :c :a) (derive :d :b) (derive :d :c)))
 (prn (isa? h :d :a) (isa? h [:d :b] [:c :a]) (isa? h [:d] [:a :b]))
 (prn (= #{:c :b} (parents h :d)) (= #{:a :b :c} (ancestors h :d)) (= #{:b :c :d} (descendants h :a)))

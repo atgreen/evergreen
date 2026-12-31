@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 221 example programs, and compares each example's output
+inventory and 223 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1327,8 +1327,11 @@ With an explicit hierarchy, both return new maps and preserve the input.
 Omitting the hierarchy selects the shared one and requires qualified
 tags for `derive`. The two-argument forms of `derive` and `underive`
 update it and return `nil`. `isa?` compares vectors element by element.
-Native classes follow their superclass links. The full set of JVM
-interfaces is unavailable.
+Native classes follow superclass links and directly implemented protocol
+interfaces. A protocol named `Tag` in `demo.example-ns` has the interface
+name `demo.example_ns.Tag`. Adding methods with `extend-type` changes
+`satisfies?` without adding that interface. `associative?` recognizes
+maps, records and vectors. The full set of JVM interfaces is unavailable.
 
 ### Clojure metadata
 

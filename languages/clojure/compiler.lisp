@@ -51,6 +51,7 @@
   (let ((name (symbol-name (identifier node))))
     (or (find-var-cell (resolve-name name))
         (find-var-cell (concatenate 'string "clojure.core/" name))
+        (protocol-interface-cell name)
         (unbound-name node name))))
 
 (defun body-forms (forms target)

@@ -23,6 +23,21 @@
 (defun require-namespace (x)
   (if (namespace-ref-p x) x (or (find-namespace x) (error "unknown namespace"))))
 
+(defun protocol-interface-cell (name)
+  ;; Resolve dotted interface names against loaded namespaces only. A
+  ;; failed load cannot leave an interface behind in the class registry.
+  (let ((dot (position #\. name :from-end t)))
+    (when dot
+      (let ((prefix (subseq name 0 dot)) (local (subseq name (1+ dot))))
+        (maphash
+         (lambda (ns imports)
+           (declare (ignore imports))
+           (when (equal prefix (substitute #\_ #\- ns))
+             (let ((value (car (find-var-cell (concatenate 'string ns "/" local)))))
+               (when (and (protocol-p value) (protocol-interface value))
+                 (return-from protocol-interface-cell (list (protocol-interface value) name))))))
+         *namespaces*)))))
+
 (defun resolve-name (name)
   (let* ((links (gethash *namespace* *namespaces*))
          (slash (and (> (length name) 1) (position #\/ name))))

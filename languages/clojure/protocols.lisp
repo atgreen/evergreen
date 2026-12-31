@@ -5,7 +5,13 @@
 ;; Signatures are (method-name . argument-count) pairs. Each extension
 ;; maps one native class to its compiled methods. Dispatch reads one
 ;; immutable snapshot so a later extension also reaches existing callers.
-(defstruct protocol name signatures extensions)
+(defstruct protocol name signatures extensions interface)
+
+(defun register-interface (class protocol)
+  ;; Declarations on the type itself and reify add interfaces.
+  ;; extend-type changes method lookup only.
+  (when (protocol-interface protocol)
+    (push (protocol-interface protocol) (native-class-interfaces class))))
 
 (defparameter *object-protocol* (make-protocol :name "Object" :signatures '(("toString" . 1))))
 (defparameter *seqable-protocol* (make-protocol :name "Seqable" :signatures '(("seq" . 1))))
@@ -74,6 +80,8 @@
             (when (member sig (protocol-signatures protocol) :test #'equal)
               (fail header "duplicate method arity"))
             (push sig (protocol-signatures protocol))))))
+    (setf (protocol-interface protocol)
+          (native-class (concatenate 'string (substitute #\_ #\- *namespace*) "." name) nil))
     (publish-name name protocol doc)
     (loop for (method . description) in methods
           for key = (when via-metadata (clojure-name (qualify method)))
@@ -137,6 +145,7 @@
           for nodes = (loop while (and groups (consp (form-value (car groups)))) collect (pop groups))
           for methods = (compile-methods protocol nodes nil :reify)
           do (when (assoc protocol (native-class-direct class)) (fail header "duplicate protocol"))
+             (register-interface class protocol)
              (push (cons protocol
                          (loop for (signature . fn) in methods
                                do (push fn functions)
@@ -175,7 +184,8 @@
     (loop for (protocol class methods) in (nreverse pending) do
       ;; An extension inside a function takes effect only when executed.
       ;; Each call supplies fresh closures with that invocation's locals.
-      (cond (owner (push (cons protocol methods) (native-class-direct owner)))
+      (cond (owner (register-interface owner protocol)
+                   (push (cons protocol methods) (native-class-direct owner)))
             (runtime
              (setf answer
                    (apply #'result :invoke

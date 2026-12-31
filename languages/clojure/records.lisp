@@ -5,7 +5,7 @@
 ;; Each definition has its own identity. Records use the ordinary map
 ;; tree, while deftype instances only expose their declared fields.
 (defstruct (native-class (:constructor native-class (name parent &optional keys primitive)))
-  name parent keys primitive mutable direct)
+  name parent keys primitive mutable direct interfaces)
 (defstruct (typed-instance (:constructor typed-instance (class slots))) class slots)
 (defstruct (reified (:constructor reified (class functions &optional metadata)))
   class functions metadata)
@@ -24,6 +24,17 @@
   (setf (gethash name *classes*) (native-class name (builtin-class "Number"))))
 
 (setf (gethash "LazySeq" *classes*) (native-class "LazySeq" (builtin-class "Seq")))
+
+(dolist (name '("clojure.lang.Associative" "clojure.lang.IPersistentMap"
+                "clojure.lang.IPersistentVector"))
+  (setf (gethash name *classes*) (native-class name nil)))
+(dolist (entry '(("Map" "clojure.lang.IPersistentMap")
+                 ("Vector" "clojure.lang.IPersistentVector")
+                 ("clojure.lang.IPersistentMap" "clojure.lang.Associative")
+                 ("clojure.lang.IPersistentVector" "clojure.lang.Associative")))
+  (push (builtin-class (second entry)) (native-class-interfaces (builtin-class (first entry)))))
+(setf (gethash "clojure.lang.PersistentHashSet" *classes*)
+      (native-class "clojure.lang.PersistentHashSet" (builtin-class "Set")))
 
 (loop for (name kind) in '(("Integer" :int) ("Long" :long) ("Byte" :byte) ("Short" :short)
                            ("Double" :double) ("Float" :float) ("Boolean" :boolean) ("Character" :char))
@@ -68,7 +79,10 @@
                   ((decimal-p x) "BigDecimal")
                   ((rationalp x) "Ratio") ((typep x 'single-float) "Float") ((floatp x) "Double")
                   ((keyword-value-p x) "Keyword") ((name-p x) "Symbol")
-                  ((pvec-p x) "Vector") ((pmap-p x) (if (pmap-set-p x) "Set" "Map"))
+                  ((pvec-p x) "Vector")
+                  ((pmap-p x) (cond ((not (pmap-set-p x)) "Map")
+                                    ((ordered-p (pmap-root x)) "Set")
+                                    (t "clojure.lang.PersistentHashSet")))
                   ((persistent-list-p x) "List") ((deferred-p x) "LazySeq") ((seq-p x) "Seq")
                   ((consp x) "Var") ((functionp x) "Function")
                   ((atomic-ref-p x) "Atom") ((tx-ref-p x) "Ref") ((agent-p x) "Agent")
@@ -76,11 +90,23 @@
                   ((delayed-p x) "Delay")
                   ((native-class-p x) "Class") (t "Object"))))))
 
+(defun class-bases (class &optional transitive)
+  (let ((bases nil))
+    (labels ((add (base)
+               (when (and base (not (member base bases)))
+                 (push base bases)
+                 (when transitive (visit base))))
+             (visit (current)
+               (add (native-class-parent current))
+               (dolist (interface (native-class-interfaces current)) (add interface))))
+      (visit class))
+    bases))
+
 (defun instance-of (class value)
   (unless (native-class-p class) (error "expected a class"))
-  (loop for current = (value-class value) then (native-class-parent current)
-        while current when (eq current class) return :true
-        finally (return :false)))
+  (let ((actual (value-class value)))
+    (if (and actual (or (eq actual class) (member class (class-bases actual t))))
+        :true :false)))
 
 (defun record-entries (map fn)
   (let ((keys (native-class-keys (pmap-record map))))
@@ -160,6 +186,8 @@
                           (lambda (&rest values) (construct-type class values))))
          (groups (cddr args)))
     (when (find #\/ name) (fail node "expected unqualified type name"))
+    (when record-p
+      (push (builtin-class "clojure.lang.IPersistentMap") (native-class-interfaces class)))
     (unless (= (length keys) (length (remove-duplicates keys))) (fail node "duplicate field"))
     (loop for field in fields for key in keys for m = (form-metadata field)
           when (or (eq :true (lookup m (keyword-name "volatile-mutable")))
@@ -191,6 +219,7 @@
   (and (pmap-p x) (pmap-record x)))
 
 (defun record-procedures (bind)
+  (funcall bind "associative?" (lambda (x) (instance-of (builtin-class "clojure.lang.Associative") x)))
   (funcall bind "record?" (lambda (x) (if (record-type-of x) :true :false)))
   (funcall bind "map?" (lambda (x) (if (and (pmap-p x) (not (pmap-set-p x))) :true :false)))
   (maphash (lambda (name class) (funcall bind name class)) *classes*)
