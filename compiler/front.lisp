@@ -42,8 +42,10 @@
    (site :initarg :site :reader decline-site)
    (operation :initarg :operation :reader decline-operation))
   (:report (lambda (c stream)
+             ;; Read the slots directly. A saved language image does not
+             ;; keep the reader functions.
              (format stream "~A cannot lower ~S at Core site ~D. Use --tier T1."
-                     (decline-name c) (decline-operation c) (decline-site c)))))
+                     (slot-value c 'name) (slot-value c 'operation) (slot-value c 'site)))))
 
 (defun fasl-core (core)
   (concatenate 'simple-vector

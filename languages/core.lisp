@@ -50,8 +50,16 @@
          (bytes (case *tier*
                   (:t2
                    (case egcl.abi::*machine-target*
-                     (:x64 (egcl.xc::emit-assigned-x64
-                            (egcl.xc::build-assigned-machine core 1 1 :target :x64)))
+                     ;; A body T2 cannot lower, such as one whose frame
+                     ;; would be too large, runs in T1.
+                     (:x64 (handler-case
+                               (egcl.xc::emit-assigned-x64
+                                (egcl.xc::build-assigned-machine core 1 1 :target :x64))
+                             (egcl.xc::t2-decline (condition)
+                               (when (egcl-ext:getenv "EGCL_TRACE_LIVE")
+                                 (format *error-output* "live: forced T2 kept a body in T1: ~A~%"
+                                         condition))
+                               (egcl.xc::emit-core-t1 core 1 1 nil 'egcl.xc::emit-double-loop))))
                      (:wasm64 (egcl.xc::emit-assigned-wasm64
                                (egcl.xc::build-assigned-machine core 1 1 :target :wasm64)))
                      (otherwise (error "Forced language T2 requires x86-64 or wasm64"))))
