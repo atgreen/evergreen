@@ -20,6 +20,15 @@
 (defun srfi-name (number)
   (list (identifier "srfi") number))
 
+;; Each supported R7RS-large name resolves to its SRFI before lookup,
+;; so both imports share one initialization and one set of binding cells.
+(defparameter *standard-srfi-libraries*
+  (loop for (word number) in '(("list" 1) ("box" 111))
+        collect (cons (list (identifier "scheme") (identifier word)) (srfi-name number))))
+
+(defun canonical-library-name (name)
+  (or (cdr (assoc name *standard-srfi-libraries* :test #'equal)) name))
+
 (defun bundle-srfis (numbers)
   ;; Save source in the standalone image. Parse and initialize each
   ;; library on demand, with the same loader as an installed .sld.

@@ -108,6 +108,8 @@ R6RS libraries or private modules may need porting.
 A Scheme Request for Implementation (SRFI) describes a reusable Scheme
 extension. Implementations choose which ones to supply. This build ships
 16 numbered imports. No package installation is needed for these.
+The [R7RS-large coverage table](scheme-large.md) tracks additional
+standard names, including `(scheme list)` and `(scheme box)`.
 
 | Import numbers | What they provide, in order |
 | --- | --- |

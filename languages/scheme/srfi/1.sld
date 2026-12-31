@@ -1264,13 +1264,15 @@
 (define (delete-duplicates! lis . maybe-=)
   (let ((elt= (:optional maybe-= equal?)))
     (check-arg procedure? elt= delete-duplicates!)
-    (let recur ((lis lis))
-      (if (null-list? lis) lis
-          (let* ((x (car lis))
-                 (tail (cdr lis))
-                 (new-tail (recur (delete! x tail elt=))))
-            (if (eq? tail new-tail) lis (cons x new-tail)))))))
-
+    ;; Keep each first occurrence in its original pair. DELETE! already
+    ;; removes later matches and returns the next surviving suffix.
+    (let loop ((cell lis))
+      (unless (null-list? cell)
+        (let* ((tail (cdr cell))
+               (next (delete! (car cell) tail elt=)))
+          (unless (eq? tail next) (set-cdr! cell next))
+          (loop next))))
+    lis))
 
 ;;; alist stuff
 ;;;;;;;;;;;;;;;

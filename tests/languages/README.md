@@ -122,7 +122,7 @@ for those chapters passed all 2,287 cases.
 
 ## Independent R7RS checks
 
-`make test-scheme-larceny` runs the 15 small-library programs from
+`make test-scheme-larceny` runs the 15 small-library programs and the supported Red Edition programs from
 [Larceny's adaptation of Racket's suite](https://github.com/larcenists/larceny/tree/055102188f98887c10d2a0580d25f797c50e346b/test/R7RS/Lib).
 Git and Python 3.12 or later are sufficient after building Evergreen.
 The upstream LGPL sources remain outside this repository. The runner
@@ -134,7 +134,8 @@ It leaves all Scheme code unchanged. For another mode or checkout run
 python3 tests/languages/larceny.py --tier t2 --suite build/larceny
 ```
 
-Automatic mode passed 2,143 of 2,149 checks. The runner requires the
+Automatic mode passed 2,143 of 2,149 small-library checks. The
+additional Red Edition programs passed 172 list and 10 box checks. The runner requires the
 exact output of every program except for the reported countdown speed.
 It rejects missing and extra checks, changes to diagnostics, skips,
 timeouts and unexpected passes. These six disagreements are visible

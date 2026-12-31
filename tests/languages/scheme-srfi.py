@@ -7,11 +7,13 @@ from tempfile import TemporaryDirectory
 
 program = """
 (import (scheme base) (scheme write) (scheme process-context)
+        (scheme list) (scheme box)
         (srfi 0) (srfi 1) (srfi 2) (srfi 6) (srfi 8) (srfi 9) (srfi 11)
         (srfi 16) (srfi 23) (srfi 26) (srfi 34) (srfi 39) (srfi 64)
         (srfi 98) (srfi 111) (srfi 112))
 (cond-expand
  ((and srfi-1 srfi-64 (library (srfi 1)) (library (srfi 64))
+       (library (scheme list)) (library (scheme box))
        (not (library (srfi 99999)))) (write 'ready))
  (else (error "feature detection failed")))
 (newline)

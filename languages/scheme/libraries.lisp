@@ -34,7 +34,7 @@
             ((and (eq op (identifier "not")) (= 1 (length args)))
              (not (feature-present (first args))))
             ((and (eq op (identifier "library")) (= 1 (length args)))
-             (let ((name (library-name (first args))))
+             (let ((name (canonical-library-name (library-name (first args)))))
                ;; An empty export list still denotes a library. Check a
                ;; local source declaration without running its body.
                (or (nth-value 1 (gethash name *libraries*))
@@ -73,7 +73,9 @@
          (name (if (second items) (library-name (second items)) (fail node "missing library name")))
          (env (empty-environment))
          (exports nil) (imports nil) (body nil))
-    (when (nth-value 1 (gethash name *libraries*)) (fail node "library already defined"))
+    (when (or (nth-value 1 (gethash name *libraries*))
+              (not (eq name (canonical-library-name name))))
+      (fail node "library already defined"))
     (loop with pending = (cddr items) while pending for declaration = (pop pending) do
       (let* ((parts (proper-items declaration))
              (op (and parts (syntax-value (car parts)))) (args (cdr parts)))
@@ -165,6 +167,7 @@
     (when node (define-library node))))
 
 (defun library-exports (name catalog)
+  (setf name (canonical-library-name name))
   (unless (nth-value 1 (gethash name catalog)) (load-library name))
   (multiple-value-bind (exports found) (gethash name catalog)
     (unless found (error "unsupported library ~A" name))
