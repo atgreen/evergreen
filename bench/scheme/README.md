@@ -110,7 +110,7 @@ library .zo files in the local reference installation partway through.
 The median across the 20 first launches fell from 773 ms in round 4 to
 313 ms in round 6. All original rows are retained. The header marks
 Racket invalid so the report refuses to pool the two conditions.
-[See the replacement experiment](racket.md#script-launches). Prepare
+The replacement experiment is not kept in this repository. Prepare
 dependencies before a run and keep the installation fixed throughout.
 
 ## Check the Fourier transform on nonzero inputs
@@ -486,7 +486,8 @@ all four rivals. This is an exploratory session on the baseline Intel
 Core Ultra 7 255H, Fedora 44 x86-64, powersave, 16 logical CPUs, no
 affinity or additional memory limit. Builds, tests and script measurements
 overlapped. The two dedicated sessions on different days remain open.
-The later [Racket investigation](racket.md) uses separate compiler revisions.
+The later Racket investigation uses separate compiler revisions and is
+not kept in this repository.
 
 Rebuild with `make egscm` at each indicated revision using the reference
 versions listed above. Run from the root with fresh output paths.
@@ -576,7 +577,7 @@ The [seven-engine follow-up](helpers-focus.jsonl) at 0f7921c26 checks
 three existing programs, ten samples each. Auto medians were 1.2763 ms
 for nqueens, 19.850 ms for cpstak and 0.80427 ms for array1. Racket CS
 took 0.022166, 0.11303 and 0.16465 ms respectively. Compared with the
-[earlier survey](racket20.md), nqueens improved and the other two moved
+earlier survey, nqueens improved and the other two moved
 little. These are separate surveys on a shared Fedora 44 x86-64 laptop
 (Core Ultra 7 255H, powersave, concurrent build/test activity). Only the
 width probe interleaves old and new binaries. Neither run qualifies
@@ -614,5 +615,6 @@ eligible bodies, without establishing a change in elapsed time.
 [Stack frames and list predicates](frames/README.md) compares the next
 changes on queens and reversal, including the forced T2 slowdown.
 
-[Negation in cpstak](racket.md#negation-inside-a-comparison) measures
+A separate experiment on negation in cpstak, not kept in this
+repository, measures
 the cost of saving a continuation to negate one comparison.
