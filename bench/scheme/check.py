@@ -13,12 +13,15 @@ def check(directory):
     data = directory / "fixture.jsonl"
     cases = list(SPEC["cases"])
 
-    def evaluate(rows):
+    def evaluate(rows, launch=None):
+        info = {"suite": SPEC["commit"]}
+        if launch:
+            info.update(protocol="script-v1", samples=10)
         with data.open("w") as f:
-            print(json.dumps({"suite": SPEC["commit"]}), file=f)
+            print(json.dumps(info), file=f)
             for row in rows:
                 print(json.dumps(row), file=f)
-        _, values = read(data)
+        _, values = read(data, launch)
         return next(comparisons(values, cases, 1))
 
     samples = [dict(engine=e, case=c, trial=t, ms=ms)
@@ -37,7 +40,20 @@ def check(directory):
             continue
         raise AssertionError("accepted duplicate or invalid measurement")
 
+    paired = [dict(row, first={"process_ms": row["ms"]},
+                   repeat={"process_ms": 1}) for row in samples]
+    assert evaluate(paired, "first") == ("t1", "auto", (2, 2, 2, len(cases), 0))
+    assert evaluate(paired, "repeat") == ("t1", "auto", (1, 1, 1, 0, 0))
+    try:
+        read(data)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("treated a script launch as a warmed timing")
+    del paired[0]["repeat"]
+    assert evaluate(paired, "first") == ("t1", "auto", None)
+
 
 with tempfile.TemporaryDirectory() as tmp:
     check(Path(tmp))
-print("Checked complete comparisons and eight invalid or incomplete inputs")
+print("Checked warmed and fixed-work comparisons and rejected incomplete or invalid inputs")

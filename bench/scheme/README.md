@@ -50,6 +50,37 @@ fewer than ten samples. Values above one favor Evergreen automatic mode.
 Repeat in a second session on a different day. Run on an otherwise idle
 machine with fixed power settings for claims. Keep diagnostics separate.
 
+## Source files and first versus repeat launch
+
+All seven commands receive source. The harness does no separate compilation
+of the benchmark. It uses `egscm --tier MODE file.scm`,
+`chezscheme --script file.scm`, `guile --r7rs file.scm`, `racket file.scm`
+with `#lang r5rs`, and `chibi-scheme file.scm`. In the calibrated protocol
+above, each engine gets the same pathname again for subsequent trials of
+that case. Guile can reuse its compiled .go file. Source loading and
+calibration precede the timed batch. Any compilation or garbage collection
+that occurs during that batch counts.
+
+To measure the cost of running a script from the shell, use the separate
+[script driver](scripts.py). Each launch does exactly one v1 batch,
+including its specified repetition count and result check.
+
+```sh
+python3 -B bench/scheme/scripts.py --samples 10 --out launches.jsonl
+python3 -B bench/scheme/report.py --launch first --by-case launches.jsonl
+python3 -B bench/scheme/report.py --launch repeat --by-case launches.jsonl
+```
+
+Randomize the pairs. Within each pair start two separate processes in
+order on the same source file. Give each pair a new directory and empty
+XDG cache. Enable Guile auto-compilation and require a nonempty .go file
+after the first run with unchanged inode, size and modification time after
+the second. System libraries may be precompiled and the OS file cache can
+be warm throughout. The wall clock wraps GNU time and includes startup,
+input, loading, compilation, execution, verification and process exit.
+Record peak RSS in KiB. This measures script latency, not a reboot or
+the startup of a saved executable.
+
 ## Check the Fourier transform on nonzero inputs
 
 The fixed FFT workload uses zero-filled data. Keep that workload

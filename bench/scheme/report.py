@@ -12,11 +12,16 @@ from statistics import median, geometric_mean
 from run import SPEC, ENGINES
 
 
-def read(path):
+def read(path, launch=None):
     with path.open() as src:
         info = json.loads(next(src))
         if info["suite"] != SPEC["commit"]:
             raise ValueError("different upstream benchmark revision")
+        if info.get("protocol") == "script-v1":
+            if launch not in ("first", "repeat"):
+                raise ValueError("select --launch first or --launch repeat for script timings")
+        elif launch is not None:
+            raise ValueError("expected a fixed-work script run")
         groups = defaultdict(dict)
         for line in src:
             row = json.loads(line)
@@ -30,7 +35,13 @@ def read(path):
         samples = groups[case, engine]
         if set(samples) != set(range(len(samples))) or any("error" in r for r in samples.values()):
             return []
-        times = [r["ms"] for r in samples.values()]
+        if launch:
+            if len(samples) != info["samples"] or any(
+                    phase not in row for row in samples.values() for phase in ("first", "repeat")):
+                return []
+            times = [r[launch]["process_ms"] for r in samples.values()]
+        else:
+            times = [r["ms"] for r in samples.values()]
         if not all(math.isfinite(t) and t > 0 for t in times):
             raise ValueError("invalid time")
         return times
@@ -65,10 +76,14 @@ def comparisons(values, cases, seed):
             yield engine, tier, (geometric_mean(ratios), lo, hi, wins, losses)
 
 
-def report(path, by_case=False):
-    info, values = read(path)
-    print(f"## {info['revision'][:12]}, input multiplier {info['scale']}")
-    print("Median milliseconds per input batch (median absolute deviation in parentheses).")
+def report(path, by_case=False, launch=None):
+    info, values = read(path, launch)
+    if launch:
+        print(f"## {info['revision'][:12]}, {launch} script launch")
+        print("Median start-to-exit ms for one input (median absolute deviation in parentheses).")
+    else:
+        print(f"## {info['revision'][:12]}, input multiplier {info['scale']}")
+        print("Median milliseconds per input batch (median absolute deviation in parentheses).")
     print()
     print("| Program |", " | ".join(ENGINES), "|")
     print("| --- |" + " ---: |" * len(ENGINES))
@@ -102,7 +117,9 @@ def report(path, by_case=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--by-case", action="store_true", help="include individual confidence intervals")
+    parser.add_argument("--launch", choices=("first", "repeat"),
+                        help="report fixed-work script latency instead of calibrated throughput")
     parser.add_argument("files", nargs="+", type=Path)
     args = parser.parse_args()
     for path in args.files:
-        report(path, args.by_case)
+        report(path, args.by_case, args.launch)
