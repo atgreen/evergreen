@@ -60,20 +60,22 @@
     (dolist (method methods) (publish-name method (method-function protocol method)))
     symbol))
 
-(defun compile-method-body (params body record)
+(defun compile-method-body (params body class)
   ;; The receiver occupies slot zero. Bind fields first so parameters and
   ;; nested locals can shadow them. Closures capture the ordinary homes.
-  (compile-body (length params)
-    (lambda ()
-      (dolist (key (and record (native-class-keys record)))
-        (push (cons (clojure-name (symbol-name key))
-                    (result :invoke (literal #'lookup) 0 (literal key)))
-              (builder-locals *body*)))
-      (if record
-          (progn
-            (bind-pattern (car params) 0)
-            (loop-body body (loop for i from 1 below (length params) collect i) (cdr params)))
-          (loop-body body (loop for i below (length params) collect i) params)))))
+  (let ((*mutable-fields* nil))
+    (compile-body (length params)
+      (lambda ()
+        (dolist (key (and class (native-class-keys class)))
+          (let ((binding (cons (clojure-name (symbol-name key))
+                               (result :invoke (literal #'instance-slot) 0 (literal key)))))
+            (push binding (builder-locals *body*))
+            (when (member key (native-class-mutable class)) (push binding *mutable-fields*))))
+        (if class
+            (progn
+              (bind-pattern (car params) 0)
+              (loop-body body (loop for i from 1 below (length params) collect i) (cdr params)))
+            (loop-body body (loop for i below (length params) collect i) params))))))
 
 (defun compile-methods (protocol nodes record)
   (let ((methods nil))

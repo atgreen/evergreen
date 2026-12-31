@@ -113,6 +113,31 @@ compare("""
 (println [(a) (b) (:x old)])
 """, "[42 7 41]\n", "record field capture, shadowing, constructor references and recur")
 
+compare("""
+(ns storage)
+(defprotocol ReadWrite
+  (read-field [x]) (write-field [x v]) (snapshot [x]) (shadow [x value]))
+(deftype Cell [label ^:volatile-mutable value]
+  ReadWrite
+  (read-field [_] value)
+  (write-field [_ v] [value (set! value v) value])
+  (snapshot [_] (fn [] value))
+  (shadow [_ value] value))
+(let [c (new Cell :cell 1) f (snapshot c)]
+  (prn [(.-label c) (= c (->Cell :cell 1)) (map? c) (record? c)
+        (write-field c 2) (read-field c) (f) (shadow c 8)
+        (try (.-value c) (catch Throwable e :private))]))
+(defprotocol Measurement (size [x]))
+(deftype Box [n] Measurement (size [_] n))
+(prn [(size (Box. 7))
+      (try (eval '(deftype Frozen [n] Measurement (size [_] (set! n 0))))
+           (catch Throwable e :immutable))
+      (try (eval '(deftype Missing [] Measurement (other [_] 0)))
+           (catch Throwable e :unknown))])
+""", """[:cell false false false [1 2 2] 2 1 8 :private]
+[7 :immutable :unknown]
+""", "native type identity, field access, mutation, capture and validation")
+
 bad = """(defprotocol Sized (size [x]))
 (defrecord Bag [x] Sized (size [this] x))
 (def b (->Bag 42))

@@ -47,7 +47,7 @@
     (let ((values (loop for (name value) on pairs by #'cddr
                         append (list (literal (var-cell name)) (expression value)))))
       (apply #'result :invoke (literal #'with-bindings)
-             (closure 0 (lambda () (body-forms (rest args) nil))) values))))
+             (field-closure 0 (lambda () (body-forms (rest args) nil))) values))))
 
 (defun compile-var (node args)
   (unless (= (length args) 1) (fail node "expected one Var name"))

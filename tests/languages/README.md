@@ -941,6 +941,15 @@ The native collection categories are `Map`, `Set`, `Vector`, `List` and
 `Seq`. No Java class loader or reflection is available. The `:type`
 metadata key can override the result of `type`.
 
+`(deftype Point [x y])` creates a type with identity equality. Use
+`(->Point 1 2)`, `(Point. 1 2)` or `(new Point 1 2)` to construct one
+and `(.-x point)` to read a public field. Instances do not implement
+the map operations supplied by records. Protocol methods can use
+`set!` for fields marked `^:volatile-mutable` or
+`^:unsynchronized-mutable`. Both use synchronized native storage.
+Nested functions capture the field value at creation. Native type
+hints do not select JVM storage layouts.
+
 ### Clojure protocols
 
 Run `target/release/egclj examples/clojure/harvest.clj`. The

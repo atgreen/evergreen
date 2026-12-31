@@ -40,6 +40,7 @@
         ((volatile-ref-p x) (write-string "#<volatile>"))
         ((completion-p x) (write-string (if (completion-future-p x) "#<future>" "#<promise>")))
         ((native-array-p x) (write-string "#<array>"))
+        ((typed-instance-p x) (format t "#<~A>" (native-class-name (typed-instance-class x))))
         ((opaque-object-p x) (write-string "#<object>"))
         ((delayed-p x) (write-string "#<delay>"))
         ((functionp x) (write-string "#<function>"))

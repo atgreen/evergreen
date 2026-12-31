@@ -2,10 +2,11 @@
 
 (in-package :evergreen.clojure)
 
-;; Each definition has its own identity. Instances share the ordinary
-;; map tree and keep the descriptor through updates to fields or extras.
+;; Each definition has its own identity. Records use the ordinary map
+;; tree, while deftype instances only expose their declared fields.
 (defstruct (native-class (:constructor native-class (name parent &optional keys primitive)))
-  name parent keys primitive)
+  name parent keys primitive mutable)
+(defstruct (typed-instance (:constructor typed-instance (class slots))) class slots)
 
 ;; Class tokens describe native values. Names like String enable portable
 ;; source tests and protocol extensions without loading host JVM classes.
@@ -51,6 +52,7 @@
 
 (defun value-class (x)
   (cond ((null x) nil)
+        ((typed-instance-p x) (typed-instance-class x))
         ((native-array-p x) (array-class (native-array-kind x)))
         ((record-type-of x))
         (t (builtin-class
@@ -119,25 +121,62 @@
     (setf (car cell) value (cddr cell) nil)
     (remhash key *macros*)))
 
-(defun install-record (node args)
-  (unless (>= (length args) 2) (fail node "expected record name and fields"))
+(defun construct-type (class values)
+  (unless (= (length values) (length (native-class-keys class)))
+    (error "~A expects ~D fields" (native-class-name class) (length (native-class-keys class))))
+  (let ((slots (coerce values 'simple-vector)))
+    (loop for key in (native-class-keys class) for i from 0
+          when (member key (native-class-mutable class))
+            do (setf (svref slots i) (volatile-ref (svref slots i))))
+    (typed-instance class slots)))
+
+(defun instance-slot (object key)
+  (if (typed-instance-p object)
+      (svref (typed-instance-slots object)
+             (position key (native-class-keys (typed-instance-class object))))
+      (lookup object key)))
+
+(defun public-field (object key)
+  (let ((class (or (record-type-of object)
+                   (and (typed-instance-p object) (typed-instance-class object)))))
+    (unless (and class (member key (native-class-keys class))
+                 (not (member key (native-class-mutable class))))
+      (error "no public field ~A" key))
+    (instance-slot object key)))
+
+(defun install-type (node args record-p)
+  (unless (>= (length args) 2) (fail node "expected type name and fields"))
   (let* ((name (symbol-name (identifier (first args))))
-         (keys (loop for field in (bindings (second args))
+         (fields (bindings (second args)))
+         (keys (loop for field in fields
                      collect (keyword-name (symbol-name (identifier field)))))
          (class (native-class (concatenate 'string *namespace* "." name) (builtin-class "Object") keys))
-         (constructor (lambda (&rest values) (record-from-values class values))))
-    (when (find #\/ name) (fail node "expected unqualified record name"))
+         (constructor (if record-p (lambda (&rest values) (record-from-values class values))
+                          (lambda (&rest values) (construct-type class values))))
+         (groups (cddr args)))
+    (when (find #\/ name) (fail node "expected unqualified type name"))
     (unless (= (length keys) (length (remove-duplicates keys))) (fail node "duplicate field"))
-    ;; Methods can construct another instance of their own record.
+    (loop for field in fields for key in keys for m = (form-metadata field)
+          when (or (eq :true (lookup m (keyword-name "volatile-mutable")))
+                   (eq :true (lookup m (keyword-name "unsynchronized-mutable"))))
+            do (when record-p (fail field "record fields must be immutable"))
+               (push key (native-class-mutable class)))
+    ;; Native definitions are already loaded with their namespace.
+    (when (and groups (eq (form-value (car groups)) (keyword-name "load-ns")))
+      (unless (cdr groups) (fail node "missing :load-ns value"))
+      (setf groups (cddr groups)))
+    ;; Methods can construct another instance of their own type.
     ;; Keep the constructor cells private until the methods compile.
     (let* ((bindings (list (list class (qualify name))
-                           (list (lambda (&rest values) (construct-record class values))
+                           (list (if record-p (lambda (&rest values) (construct-record class values))
+                                     constructor)
                                  (qualify (concatenate 'string name ".")))
-                           (list constructor (qualify (concatenate 'string "->" name)))
-                           (list (lambda (map) (record-from-map class map))
-                                 (qualify (concatenate 'string "map->" name)))))
-           (*pending-definitions* (mapcar #'list bindings)))
-      (extend-groups class (cddr args) nil class)
+                           (list constructor (qualify (concatenate 'string "->" name))))))
+      (when record-p
+        (push (list (lambda (map) (record-from-map class map))
+                    (qualify (concatenate 'string "map->" name))) bindings))
+      (let ((*pending-definitions* (mapcar #'list bindings)))
+        (extend-groups class groups nil class))
       (dolist (cell bindings)
         (setf (gethash (second cell) *vars*) cell)
         (remhash (second cell) *macros*)))
