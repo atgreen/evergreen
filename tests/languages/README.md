@@ -573,8 +573,16 @@ but foreign tags such as `#cpp` consume their data without calling a reader.
 
 The reader supports decimal, octal and hexadecimal integers, ratios such as
 `-3/6`, and `##Inf`, `##-Inf` and `##NaN`. The latter three print in reader
-syntax. `str` converts them to `Infinity`, `-Infinity` and `NaN`. Explicit
-BigInt (`N`) and BigDecimal (`M`) suffixes remain unsupported.
+syntax. `str` converts them to `Infinity`, `-Infinity` and `NaN`.
+
+Explicit BigInt (`N`) and BigDecimal (`M`) literals preserve their types
+and decimal scale. For example, `1.20M` prints with its trailing zero and
+`(str 1.20M)` returns `"1.20"`. Integer keys such as `1N` and `1` compare
+equal. Decimal keys with different scales compare equal when their values
+match. Use `bigint` and `bigdec` to convert values. Converting a fraction
+like `1/3` to a decimal raises an error because it has no terminating
+decimal expansion. Materializing a decimal as an exact ratio currently
+requires an absolute scale of at most 100,000.
 
 [Numeric tests](clojure-numbers.py) check signed 32-bit `int` conversion,
 `float`, `double`, sign and numeric type predicates, and comparisons

@@ -6,8 +6,8 @@
   (and (integerp x) (<= -9223372036854775808 x 9223372036854775807)))
 
 (defun require-number (x)
-  (unless (realp x) (error "expected a number"))
-  x)
+  (unless (numeric-value-p x) (error "expected a number"))
+  (exact-value x))
 
 (defun checked-int (x)
   (cond ((characterp x) (char-code x))
@@ -15,7 +15,7 @@
         (t
          ;; A direct double cast checks the bounds before truncation.
          ;; Ratios truncate toward zero first.
-         (let ((value (if (rationalp x) (truncate x) (require-number x))))
+         (let ((value (if (floatp x) x (truncate (require-number x)))))
            (unless (<= -2147483648 value 2147483647) (error "integer overflow"))
            (truncate value)))))
 
@@ -28,12 +28,13 @@
                       (if (and (not (eq :nan (float-special x)))
                                (funcall test (require-number x)))
                           :true :false)))))
-    (predicate "integer?" #'integerp)
+    (predicate "integer?" (lambda (x) (or (integerp x) (big-int-p x))))
+    (predicate "decimal?" #'decimal-p)
     (predicate "int?" #'fixed-integer-p)
     (predicate "pos-int?" (lambda (x) (and (fixed-integer-p x) (plusp x))))
     (predicate "neg-int?" (lambda (x) (and (fixed-integer-p x) (minusp x))))
     (predicate "nat-int?" (lambda (x) (and (fixed-integer-p x) (not (minusp x)))))
-    (predicate "rational?" #'rationalp)
+    (predicate "rational?" (lambda (x) (or (rationalp x) (big-int-p x) (decimal-p x))))
     (predicate "ratio?" (lambda (x) (and (rationalp x) (not (integerp x)))))
     (predicate "float?" #'floatp)
     (predicate "double?" (lambda (x) (typep x 'double-float)))
@@ -42,6 +43,8 @@
     (sign-test "zero?" #'zerop)
     (sign-test "pos?" #'plusp)
     (sign-test "neg?" #'minusp))
+  (funcall bind "bigint" #'as-big-int)
+  (funcall bind "bigdec" #'as-decimal)
   (funcall bind "int" #'checked-int)
   (funcall bind "double" (lambda (x) (float (require-number x) 1d0)))
   (funcall bind "float" (lambda (x) (float (require-number x) 1f0))))

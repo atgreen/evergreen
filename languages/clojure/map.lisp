@@ -22,7 +22,8 @@
 
 (defun value-hash (x)
   (flet ((mix (h n) (logand #x3fffffff (+ (* 31 h) n))))
-    (cond ((sequential-p x)
+    (cond ((or (big-int-p x) (decimal-p x)) (value-hash (exact-value x)))
+          ((sequential-p x)
            (let ((h 1))
              (loop for s = (as-seq x) then (seq-next s) while s
                    do (setf h (mix h (value-hash (seq-head s)))))
@@ -55,6 +56,9 @@
 
 (defun value-equal (x y)
   (cond ((eq x y) t)
+        ((or (big-int-p x) (big-int-p y))
+         (and (not (decimal-p x)) (not (decimal-p y)) (equal (exact-value x) (exact-value y))))
+        ((and (decimal-p x) (decimal-p y)) (= (exact-value x) (exact-value y)))
         ((and (floatp x) (floatp y))
          (and (not (eq (float-special x) :nan)) (not (eq (float-special y) :nan)) (= x y)))
         ((name-p x) (and (name-p y) (eq (original-name x) (original-name y))))

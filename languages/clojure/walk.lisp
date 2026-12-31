@@ -38,7 +38,7 @@
 
 (defun collection-procedures (bind)
   (funcall bind "coll?" (lambda (x) (if (collection-p x) :true :false)))
-  (funcall bind "number?" (lambda (x) (if (numberp x) :true :false)))
+  (funcall bind "number?" (lambda (x) (if (numeric-value-p x) :true :false)))
   (funcall bind "string?" (lambda (x) (if (stringp x) :true :false)))
   (funcall bind "vector?" (lambda (x) (if (pvec-p x) :true :false)))
   (funcall bind "empty" #'empty-like)

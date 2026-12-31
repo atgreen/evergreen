@@ -40,6 +40,24 @@ compare("""
 [##Inf ##-Inf ##NaN 42 1/2]
 """, "radices, exact ratios, symbolic floats and their string conversions")
 
-for src in ("#?(:default #foreign 42)", "1/0", "0x", "09", "##Unknown"):
+for src in ("#?(:default #foreign 42)", "1/0", "0x", "09", "##Unknown", "1/1N", "2.2N", "1.2.3M", "1eM"):
     p = subprocess.run([binary, "-"], input=src, capture_output=True, text=True, timeout=20)
     assert p.returncode == 1 and "<stdin>:1:" in p.stderr, (src, p)
+
+compare("""
+(require '[clojure.edn :as e])
+(prn [1N -1N 0x2aN 9223372036854775808 1.20M -0.0M 1e10M 1e-7M -1.23e-3M])
+(prn [(str 1N) (str 0.50M) (str 9223372036854775808) (str 1e-7M)])
+(prn [(= 1N 1) (= 1M 1) (= 1M 1.0M) (= 1/2 0.5M)
+      (get {1N :ok} 1) (get {0.50M :half} 0.5M)])
+(prn (map (fn [x] [(number? x) (integer? x) (int? x) (rational? x) (decimal? x)])
+          [1N 0.50M]))
+(prn (e/read-string "[1N -3.4M 1e-10M]"))
+(prn [(bigint "12345678901234567890") (bigint -1.25M) (bigdec "1.23450") (bigdec 1/8)])
+""", """[1N -1N 42N 9223372036854775808N 1.20M 0.0M 1E+10M 1E-7M -0.00123M]
+["1" "0.50" "9223372036854775808" "1E-7"]
+[true false true false :ok :half]
+([true true false true false] [true false false true true])
+[1N -3.4M 1E-10M]
+[12345678901234567890N -1N 1.23450M 0.125M]
+""", "exact integer and decimal tags, scale, hashing and EDN reading")
