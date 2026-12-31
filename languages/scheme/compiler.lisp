@@ -433,10 +433,27 @@
               (setf (gethash name known) nil))))
         (and (plusp (hash-table-count known)) known)))))
 
+;; The same for the internal definitions of the top-level form being
+;; compiled that are never assigned. Expansion gave each a unique name.
+(defvar *local-procedures* nil)
+
 (defun known-callee (head)
-  (and *direct* *known-procedures* (name-p head) (not (lexical-home head))
-       (nth-value 1 (gethash head *known-procedures*))
+  (and *direct* (name-p head)
+       (if (lexical-home head)
+           (and *local-procedures* (nth-value 1 (gethash head *local-procedures*)))
+           (and *known-procedures* (nth-value 1 (gethash head *known-procedures*))))
        head))
+
+(defun marker-free-p (name)
+  (or (and *local-procedures* (gethash name *local-procedures*))
+      (and *known-procedures* (gethash name *known-procedures*))))
+
+(defun local-procedure (name params)
+  ;; A rest parameter is collected by a wrapper that defers its call.
+  (when (and *direct* *local-procedures* (listp *assigned*) (not (member name *assigned*))
+             (listp params) (null (last-tail params)))
+    (setf (gethash name *local-procedures*) nil)
+    (list name nil nil nil)))
 
 (defun note-marker-source ()
   ;; A tail call here returns whatever its callee returns.
@@ -452,7 +469,9 @@
       (when checks
         (setf (evergreen.core::builder-ops *body*)
               (remove-if (lambda (op) (member op checks :test #'eq)) (evergreen.core::builder-ops *body*))))
-      (setf (gethash name *known-procedures*) t))))
+      (if (and *local-procedures* (nth-value 1 (gethash name *local-procedures*)))
+          (setf (gethash name *local-procedures*) t)
+          (setf (gethash name *known-procedures*) t)))))
 
 (defun resolve-pending (value)
   ;; VALUE came from a call that may have deferred its own tail call.
@@ -467,7 +486,7 @@
   (cond (next
          ;; The callee may have deferred a call it could not jump to.
          (let ((value (apply #'result :invoke homes)))
-           (cond ((and known (gethash known *known-procedures*)))
+           (cond ((and known (marker-free-p known)))
                  ((and known *open-procedure* (eq known (first *open-procedure*))
                        (eq *body* (second *open-procedure*)))
                   ;; Decided when the body is complete.
@@ -483,7 +502,7 @@
          ;; the marker to whoever waits for this body's value.
          (note-marker-source)
          (apply #'result :invoke (literal #'defer-call) homes))
-        (t (unless (and known (gethash known *known-procedures*)) (note-marker-source))
+        (t (unless (and known (marker-free-p known)) (note-marker-source))
            (apply #'emit :save-invoke nil homes)
            (emit :return-saved)
            :done)))
@@ -543,6 +562,7 @@
 ;; that holds the procedure being compiled.
 (defvar *self* nil)
 (defvar *self-name* nil)
+(defvar *self-open* nil)
 
 (defun self-call-p (head args next)
   (and *direct* (null next) *self* (eq head (first *self*)) (eq *body* (second *self*))
@@ -796,6 +816,26 @@
         (emit :exit-lt code (literal (1+ high)) found))
       (emit :jump missing))))
 
+(defun test-jump (node negate target)
+  (test-form node negate (lambda (emit-branch) (funcall emit-branch target) nil)))
+
+(defun test-each (args negate otherwise and-p)
+  ;; Jump to OTHERWISE when the AND or OR of ARGS is false, or true if
+  ;; NEGATE. Each operand is evaluated only if the ones before it did not
+  ;; decide the outcome.
+  (if (null args)
+      (when (if negate and-p (not and-p)) (emit :jump otherwise))
+      (let ((pass (gensym)) (passed nil))
+        (loop for (arg . more) on args do
+          (cond ((eq and-p (not negate))
+                 ;; AND fails, or a negated OR succeeds, on any operand.
+                 (test-jump arg (not and-p) otherwise))
+                ;; Otherwise an earlier operand can settle it the other
+                ;; way, and only the last one can reach OTHERWISE.
+                (more (test-jump arg (not and-p) pass) (setf passed t))
+                (t (test-jump arg and-p otherwise))))
+        (when passed (emit :label pass)))))
+
 (defun test-form (node negate k)
   ;; K receives a function that emits the jump taken when the test fails.
   (let* ((form (syntax-value node))
@@ -813,6 +853,12 @@
                    (lambda (y) (funcall k (lambda (otherwise) (funcall emitter x y otherwise)))))))))
       (cond ((and standard (equal op "not") (= 1 (length args)))
              (test-form (first args) (not negate) k))
+            ((and *direct* (member op '("and" "or") :test #'equal) (listp args)
+                  (null (last-tail args)))
+             ;; Only the outcome matters here, so each operand branches
+             ;; without its value ever becoming a boolean.
+             (funcall k (lambda (otherwise)
+                          (test-each args negate otherwise (equal op "and")))))
             ((and standard (= 2 (length args)) (standard-binary head op)
                   (member op '("=" "<" ">" "<=" ">=") :test #'equal))
              (binary (lambda (x y otherwise)
@@ -969,6 +1015,13 @@
 (defun short-circuit (args next and-p)
   (cond ((null args) (deliver (literal (if and-p +true+ +false+)) next))
         ((null (cdr args)) (expression (first args) next))
+        ((and *direct* and-p)
+         ;; An operand that fails is #f, so the answer then is #f too.
+         (test-form (first args) nil
+           (lambda (emit-branch)
+             (direct-arms emit-branch next
+               (lambda () (short-circuit (rest args) (arm-next) t))
+               (lambda () (literal +false+))))))
         (t
          (expression (first args)
            (lambda (test)
@@ -1085,8 +1138,10 @@
           (signature
            (store (or (and (not *direct*) (or global (not (member name *assigned-locals*)))
                            (closed-definition node name (cdr signature) (cdr args) global))
-                      (let ((*open-procedure* (and global (known-callee name)
-                                                   (list name nil nil nil))))
+                      (let ((*open-procedure*
+                              (if global
+                                  (and (known-callee name) (list name nil nil nil))
+                                  (local-procedure name (cdr signature)))))
                         (procedure node (cdr signature) (cdr args)
                                    (if global
                                        (and *open-procedure* name)
@@ -1096,12 +1151,16 @@
                     (head (and (consp init) (syntax-value (first init))))
                     ;; The lambda case consumes the name before it compiles
                     ;; anything else, so no later procedure can see it.
-                    (*open-procedure* (and global (known-callee name)
-                                           (eq head (identifier "lambda"))
-                                           (not (lexical-home head))
-                                           (list name nil nil nil)))
+                    ;; Likewise consumed by the lambda. The rest of the
+                    ;; enclosing body is compiled inside this binding.
+                    (*self-open*
+                      (and (eq head (identifier "lambda")) (not (lexical-home head))
+                           (if global
+                               (and (known-callee name) (list name nil nil nil))
+                               (and (consp (cdr init))
+                                    (local-procedure name (syntax-value (second init)))))))
                     (*self-name* (and (if global
-                                          *open-procedure*
+                                          *self-open*
                                           (and (listp *assigned*)
                                                (not (member name *assigned*))))
                                       (eq head (identifier "lambda"))
@@ -1249,8 +1308,11 @@
                   (unless (or (listp params) (name-p params))
                     (fail formals "invalid parameter list"))
                   ;; Only the initializer itself is the named procedure.
-                  (let ((self *self-name*) (*self-name* nil))
-                    (deliver (procedure node (if (name-p params) formals params) (rest args) self)
+                  (let ((self *self-name*) (open *self-open*)
+                        (*self-name* nil) (*self-open* nil))
+                    (deliver (let ((*open-procedure* (or open *open-procedure*)))
+                               (procedure node (if (name-p params) formals params) (rest args)
+                                          self))
                              next))))
                ((equal op "define") (define-binding node args next))
                ((equal op "set!")
@@ -1348,6 +1410,7 @@
   (let* ((*core-name* 'scheme)
          (*assigned* (if *direct* (assigned-locals (list node)) :unknown))
          (*unboxed* nil) (*fixnum-homes* nil)
+         (*local-procedures* (and *direct* (make-hash-table :test 'eq)))
          ;; Let a hot in-frame loop enter T2 in the middle of a call.
          (egcl.xc::*helper-osr* (if *direct* (eq *tier* :auto) egcl.xc::*helper-osr*))
          (*pack-homes* *direct*)

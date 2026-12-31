@@ -207,6 +207,7 @@
          (*immutable-environment* (not *interactive-definitions*))
          ;; EVAL and LOAD see the program's cells, not its source.
          (*known-procedures* nil) (*open-procedure* nil)
+         (*local-procedures* (and *direct* (make-hash-table :test 'eq)))
          (*core-name* 'scheme)
          (node (expand-program-form form))
          (*assigned* (if *direct* (assigned-locals (list node)) :unknown))

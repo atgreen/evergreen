@@ -21,6 +21,9 @@
         ((string-equal argument "auto") :auto)
         (t (error "Expected --tier t1, t2 or auto"))))
 
+(defvar *installed-bodies* -1)
+(defvar *core-name*)
+
 (defun install (core literals)
   ;; Use the same four link pools as resident EGCL. The frontend has
   ;; already resolved every binding, so it only needs literal roots.
@@ -52,13 +55,19 @@
       (terpri))
     ;; The Wasm emitter produces an octet buffer. Pass its bounds directly,
     ;; as the resident compiler does, without boxing every byte.
-    (if (eq egcl.abi::*machine-target* :wasm64)
-        (egcl-prim:install-code bytes input 0 (length bytes))
-        (egcl-prim:install-code (coerce bytes 'simple-vector) input))))
+    (let ((fn (if (eq egcl.abi::*machine-target* :wasm64)
+                  (egcl-prim:install-code bytes input 0 (length bytes))
+                  (egcl-prim:install-code (coerce bytes 'simple-vector) input))))
+      ;; EGCL_PERF_MAP=1 labels each body in installation order, which is
+      ;; also the order EGCL_DUMP_CORE prints them in.
+      (when (egcl-ext:getenv "EGCL_PERF_MAP")
+        (egcl-prim::library-helper
+         "%NATIVE-BODY" fn
+         (vector (format nil "~A#~D" *core-name* (incf *installed-bodies*)))))
+      fn)))
 
 ;; Each home is a numbered temporary holding one tagged value. The
 ;; frontend decides whether a binding holds a cell or the value itself.
-(defvar *core-name*)
 (defstruct builder arity homes ops literals locals parent captures)
 (defvar *body* nil)
 (defun home ()
