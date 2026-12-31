@@ -4,6 +4,24 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(def ^:dynamic *slot* :root)
+(def ^:dynamic *other* nil)
+(prn [(try (set! *slot* :bad) (catch Throwable e :root-protected))
+      (try (eval '(let [*slot* 1] (set! *slot* 4))) (catch Throwable e :local))
+      *slot*])
+(binding [*slot* :bound]
+  (prn [(binding [*other* 1] (set! *slot* 2)) *slot*
+        (binding [*slot* 3] (var-set #'*slot* 4)) *slot*])
+  (prn [@(future (try (set! *slot* :bad) (catch Throwable e :inherited)))
+        @(future (binding [*slot* 5] (set! *slot* 6))) *slot*]))
+(prn *slot*)
+""", """[:root-protected :local :root]
+[2 2 4 2]
+[:inherited 6 2]
+:root
+""", "set! and var-set respect local shadowing, binding ownership and restoration")
+
+compare("""
 (println (let [[a b] [20 22]] (+ a b)))
 (println (let [[a [b & more] :as all] [1 [2 3 4]]] [a b more all]))
 (println (let [[a b & more] '(1)] [a b more]))

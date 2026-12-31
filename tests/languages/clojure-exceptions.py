@@ -4,6 +4,25 @@ import subprocess
 
 from clojure_reference import binary, compare
 
+compare(r"""
+(def calls (atom []))
+(defn checked [x] (assert (do (swap! calls conj :check) x) (swap! calls conj :message)))
+(prn [(checked 0) @calls (try (checked nil) (catch AssertionError e :failed)) @calls])
+(prn [(try (assert (= 1 2) "wrong") (catch AssertionError e (ex-message e)))
+      (try (assert false) (catch Exception e :wrong) (catch AssertionError e (ex-message e)))
+      (try (assert nil nil) (catch AssertionError e (ex-message e)))])
+(set! *assert* false)
+(defn unchecked [x] {:pre [false] :post [false]}
+  (assert (swap! calls conj :omitted) (throw (ex-info "unused" {}))) x)
+(prn [(nil? (macroexpand '(assert missing))) (try (checked false) (catch AssertionError e :failed))])
+(set! *assert* true)
+(prn [(unchecked 42) @calls (binding [*assert* false] (eval '(assert false)))])
+""", r"""[nil [:check] :failed [:check :check :message]]
+["Assert failed: wrong\n(= 1 2)" "Assert failed: false" "Assert failed: \nnil"]
+[true :failed]
+[42 [:check :check :message :check :message] nil]
+""", "assertion messages, single evaluation, compile-time elision and function conditions")
+
 compare("""
 (defn guarded [x]
   (try

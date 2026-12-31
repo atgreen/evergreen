@@ -3,6 +3,12 @@
 (in-package :evergreen.clojure)
 
 (defvar *dynamic-bindings* nil)
+(defvar *assert-var* (list :true "clojure.core/*assert*"
+                          (map-literal (keyword-name "dynamic") :true)))
+
+(defun dynamic-binding (cell value)
+  ;; Workers inherit the binding for reads. Only its owner may write it.
+  (list cell (egcl-thread:current-thread) value))
 
 (defun metadata-map (node)
   (let ((x (form-value node)))
@@ -24,7 +30,17 @@
 
 (defun var-value (cell)
   (let ((binding (assoc cell *dynamic-bindings*)))
-    (if binding (cdr binding) (car cell))))
+    (if binding (third binding) (car cell))))
+
+(defun set-var-value (cell value)
+  (let ((binding (assoc cell *dynamic-bindings*)))
+    (unless binding (error "cannot change a Var root with set!"))
+    (unless (eq (second binding) (egcl-thread:current-thread))
+      (error "cannot set a Var bound by another thread"))
+    (setf (third binding) value)))
+
+(defun assertions-enabled-p ()
+  (not (member (var-value *assert-var*) '(nil :false))))
 
 (defun read-var (node)
   (let ((cell (var-cell node)))
@@ -37,7 +53,7 @@
   (let ((*dynamic-bindings* *dynamic-bindings*))
     (loop for (var value) on args by #'cddr do
       (unless (dynamic-var-p var) (error "cannot bind non-dynamic Var ~A" (second var)))
-      (push (cons var value) *dynamic-bindings*))
+      (push (dynamic-binding var value) *dynamic-bindings*))
     (funcall body)))
 
 (defun compile-binding (node args)
@@ -67,6 +83,7 @@
         (t (error "expected a reference"))))
 
 (defun var-procedures (bind)
+  (funcall bind "var-set" #'set-var-value)
   (funcall bind "var?" (lambda (x) (if (consp x) :true :false)))
   (funcall bind "deref" #'dereference)
   (funcall bind "meta" #'metadata)

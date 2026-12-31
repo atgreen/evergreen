@@ -23,6 +23,15 @@
     (macro-call "if" (first clauses) (second clauses)
                 (apply #'macro-call "clojure.core/cond" (cddr clauses)))))
 
+(defun expand-assert (test &optional (message nil supplied))
+  (when (assertions-enabled-p)
+    (macro-call "if" test nil
+                (macro-call "evergreen/assertion-failed"
+                            (apply #'macro-call "clojure.core/str" "Assert failed: "
+                                   (append (when supplied (list message (string #\Newline)))
+                                           (list (macro-call "clojure.core/pr-str"
+                                                             (macro-call "quote" test)))))))))
+
 (defun expand-case (test &rest clauses)
   ;; Constants are data. The outer list of a group supplies alternatives,
   ;; all sharing one result expression, even when it expands another macro.
@@ -196,6 +205,7 @@
     (register "and" (lambda (&rest args) (expand-logic t args)))
     (register "or" (lambda (&rest args) (expand-logic nil args)))
     (register "cond" #'expand-cond)
+    (register "assert" #'expand-assert)
     (register "case" #'expand-case)
     (register "when" (lambda (test &rest body)
                        (macro-call "if" test (apply #'macro-call "do" body))))

@@ -42,6 +42,7 @@ REQUIRED = {
     "clojure.core-test.array-map",
     "clojure.core-test.as-minus-gt",
     "clojure.core-test.aset",
+    "clojure.core-test.assert",
     "clojure.core-test.assoc",
     "clojure.core-test.assoc-bang",
     "clojure.core-test.assoc-in",

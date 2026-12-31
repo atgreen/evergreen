@@ -9,13 +9,17 @@
                            :format-arguments (list (str value))))
 
 (define-condition assertion-failure (error)
-  ((location :initarg :location :reader assertion-location))
+  ((location :initarg :location :reader assertion-location)
+   (message :initarg :message :reader assertion-message))
   (:report (lambda (condition out)
-             (format out "~A: Assert failed" (assertion-location condition)))))
+             (format out "~A: ~A" (assertion-location condition) (assertion-message condition)))))
+
+(defun assertion-failed (location message)
+  (error 'assertion-failure :location location :message message))
 
 (defun check-assertion (value location)
   (when (member value '(nil :false))
-    (error 'assertion-failure :location location)))
+    (assertion-failed location "Assert failed")))
 
 (define-condition exception-info (error)
   ((message :initarg :message :reader info-message)
@@ -32,7 +36,10 @@
   (funcall bind "ex-info" #'exception-info)
   (funcall bind "ex-data" (lambda (x) (when (typep x 'exception-info) (info-data x))))
   (funcall bind "ex-cause" (lambda (x) (when (typep x 'exception-info) (info-cause x))))
-  (funcall bind "ex-message" (lambda (x) (when (typep x 'error) (princ-to-string x)))))
+  (funcall bind "ex-message" (lambda (x)
+                               (typecase x
+                                 (assertion-failure (assertion-message x))
+                                 (error (princ-to-string x))))))
 
 (defun exception-category (node)
   ;; These names select native condition categories. No class loader

@@ -684,6 +684,12 @@ attributes. A `defn` can include a documentation string and attribute maps. Read
 can check arguments before the body runs with `:pre` and check the result
 bound to `%` with `:post`. A failed check throws an `AssertionError`.
 
+`(assert test message)` evaluates the test once, returns `nil` on
+success and evaluates the optional message only on failure.
+`(set! *assert* false)` omits assertions and function conditions from
+subsequently compiled code. Restore checks with `(set! *assert* true)`.
+Previously compiled functions keep their original behavior.
+
 ```clojure
 (defn successor "Return a larger number." [x]
   {:pre [(number? x)] :post [(> % x)]}
@@ -1102,6 +1108,10 @@ side effects. Use `finally` to release resources.
 and `binding` to supply temporary values to called functions. A future
 receives the caller's active bindings. Leaving a binding restores its
 previous value, including during an exception.
+`(set! *request* 42)` and `(var-set #'*request* 42)` update an active
+binding owned by the calling thread. They reject changes to a Var's
+root. A future can establish a new binding to change an inherited value
+locally.
 
 Use `ref`, `dosync`, `ref-set`, `alter` and `ensure` for coordinated
 changes. A transaction records the versions it sees and privately stages

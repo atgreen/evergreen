@@ -216,6 +216,7 @@
       (bind "str" #'str)
       (transducer-procedures #'bind)
       (setf (car *out-var*) *standard-output*
+            (gethash (second *assert-var*) table) *assert-var*
             (gethash (second *out-var*) table) *out-var*
             (gethash (second *readably-var*) table) *readably-var*
             (gethash "evergreen/capture-output" table)
@@ -291,6 +292,7 @@
   ;; Overflow and invalid operations give Infinity and NaN, as on the JVM.
   (egcl-ext:set-float-traps nil)
   (let ((*tier* :auto) (*namespace* "user") (*vars* (initial-vars))
+        (*dynamic-bindings* (list (dynamic-binding *assert-var* :true)))
         (*macros* (make-hash-table :test 'equal))
         (*namespaces* (make-hash-table :test 'equal))
         (*source-root* "")

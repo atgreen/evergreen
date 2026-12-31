@@ -27,7 +27,7 @@
   (let* ((agent (action-target job))
          (*running-agent* agent)
          (*nested-actions* nil)
-         (*dynamic-bindings* (acons *agent-var* agent (action-bindings job))))
+         (*dynamic-bindings* (cons (dynamic-binding *agent-var* agent) (action-bindings job))))
     (handler-case
         (let ((value (apply (call-target (action-fn job)) (agent-read agent) (action-args job))))
           (egcl-thread:with-mutex ((agent-lock agent)) (setf (agent-state agent) value))
