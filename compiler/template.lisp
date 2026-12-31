@@ -3751,10 +3751,12 @@ false.")
 
 (defun t1-type-branches (operations homes)
   ;; Core emits NIL separately. An adjacent :SYMBOL supplies a non-NIL
-  ;; true result. Neither temporary may be observed after the branch.
+  ;; true result. A language frontend has no symbol pool and supplies
+  ;; its truth as a :LITERAL. Neither temporary may be observed after
+  ;; the branch.
   (let (pairs uses shared)
     (loop for (truth test branch) on operations
-          when (and (eq (second truth) :symbol)
+          when (and (member (second truth) '(:symbol :literal))
                     (member (second test) '(:tag-test :fixnum-test))
                     (eq (second branch) :branch-nil)
                     (eql (third truth) (fifth test))
