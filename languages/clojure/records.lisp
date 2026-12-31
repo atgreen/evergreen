@@ -16,7 +16,7 @@
                 "Vector" "Map" "Set" "List" "Seq" "Function" "Class" "Var"
                 "Atom" "Ref" "Agent" "Future" "Promise"))
   (setf (gethash name *classes*) (native-class name (builtin-class "Object"))))
-(dolist (name '("Long" "BigInt" "Ratio" "Double"))
+(dolist (name '("Long" "BigInt" "Ratio" "Float" "Double"))
   (setf (gethash name *classes*) (native-class name (builtin-class "Number"))))
 
 (defun value-class (x)
@@ -26,7 +26,7 @@
             (cond ((stringp x) "String") ((characterp x) "Character")
                   ((member x '(:true :false)) "Boolean")
                   ((typep x '(signed-byte 64)) "Long") ((integerp x) "BigInt")
-                  ((rationalp x) "Ratio") ((floatp x) "Double")
+                  ((rationalp x) "Ratio") ((typep x 'single-float) "Float") ((floatp x) "Double")
                   ((keyword-value-p x) "Keyword") ((name-p x) "Symbol")
                   ((pvec-p x) "Vector") ((pmap-p x) (if (pmap-set-p x) "Set" "Map"))
                   ((persistent-list-p x) "List") ((seq-p x) "Seq")

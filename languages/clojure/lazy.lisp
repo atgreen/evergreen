@@ -63,6 +63,9 @@
        (seq-pair start (range-from (+ start step) end step))))))
 
 (defun lazy-range (&optional (a nil first) (b nil second) (step 1))
+  (when first (require-number a))
+  (when second (require-number b))
+  (require-number step)
   (cond (second (range-from a b step))
         (first (range-from 0 a 1))
         (t (range-from 0 nil 1))))

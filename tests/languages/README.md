@@ -576,6 +576,14 @@ The reader supports decimal, octal and hexadecimal integers, ratios such as
 syntax. `str` converts them to `Infinity`, `-Infinity` and `NaN`. Explicit
 BigInt (`N`) and BigDecimal (`M`) suffixes remain unsupported.
 
+[Numeric tests](clojure-numbers.py) check signed 32-bit `int` conversion,
+`float`, `double`, sign and numeric type predicates, and comparisons
+involving infinity or NaN. `int?` checks the signed 64-bit range, while
+`integer?` also accepts larger integers. Fractional overflow checks
+follow direct JVM casts. Boxed JVM conversions can differ at the limits.
+`range` validates explicit bounds and steps when called. Only the
+zero-argument form omits the end bound.
+
 [EDN tests](clojure-edn.py) exercise `clojure.edn/read-string` and
 `clojure.edn/read`. Lists remain data. Use `:eof` to distinguish the
 end of a stream from a literal `nil`. Supply tag handlers under

@@ -38,6 +38,10 @@
            (let ((h 0))
              (loop for c across x do (setf h (mix h (char-code c))))
              h))
+          ;; Equal single and double precision keys must take the same path.
+          ((floatp x)
+           (let ((v (if (and (not (float-special x)) (zerop x)) 0d0 (float x 1d0))))
+             (logand #x3fffffff (sxhash v))))
           ((symbolp x) (value-hash (symbol-name x)))
           (t (logand #x3fffffff (sxhash x))))))
 
@@ -51,6 +55,8 @@
 
 (defun value-equal (x y)
   (cond ((eq x y) t)
+        ((and (floatp x) (floatp y))
+         (and (not (eq (float-special x) :nan)) (not (eq (float-special y) :nan)) (= x y)))
         ((name-p x) (and (name-p y) (eq (original-name x) (original-name y))))
         ((sequential-p x) (ordered-equal x y))
         ((pmap-p x)

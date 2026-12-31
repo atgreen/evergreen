@@ -3,6 +3,8 @@
 from pathlib import Path
 import subprocess
 
+from clojure_reference import compare
+
 binary = Path(__file__).resolve().parents[2] / "target/release/egclj"
 program = """
 (defn tests [a b] [(< a b) (> a b) (<= a b) (>= a b) (= a b)])
@@ -38,3 +40,25 @@ for tier in ("t1", "t2", "auto"):
     got = [line for line in p.stdout.splitlines() if not line.startswith("#'") and line != "nil"]
     assert (p.returncode, got, p.stderr.splitlines()) == (0, want.splitlines(), errors), p
     print(f"{tier}: ordering, floats, NaN and shadowed operators passed")
+
+compare(r"""
+(prn (map (fn [n] [(neg? n) (zero? n) (pos? n)]) [-1 0 1 1/2 -0.0 ##Inf ##-Inf ##NaN]))
+(prn (map (fn [x] [(integer? x) (int? x) (ratio? x) (rational? x) (float? x) (double? x)])
+          [nil 1 1/3 1.0 (float 2.5) (double 1) 9223372036854775808]))
+(prn (map (fn [n] [(nat-int? n) (pos-int? n) (neg-int? n)]) [nil -1 0 1 1.0 1/3]))
+(prn [(int \a) (int -1.9) (int 3/2) (int ##NaN) (int 2147483647) (int -2147483648)])
+(prn [(try (int 2147483648) (catch Exception e :overflow))
+      (try (int 2147483647.1) (catch Exception e :overflow))
+      (try (int nil) (catch Exception e :invalid))
+      (try (zero? "0") (catch Exception e :invalid))])
+(prn [(float 1.5) (double 2) (= 1.5 (float 1.5)) (str (float 1.5)) (= 0.0 -0.0)
+      (get {(float 1.5) :ok} 1.5) (float 0.1)])
+(prn [(NaN? ##NaN) (NaN? 1/2) (infinite? ##-Inf) (infinite? ##NaN)])
+""", """([true false false] [false true false] [false false true] [false false true] [false true false] [false false true] [true false false] [false false false])
+([false false false false false false] [true true false true false false] [false false true true false false] [false false false false true true] [false false false false true false] [false false false false true true] [true false false true false false])
+([false false false] [false false true] [true false false] [true true false] [false false false] [false false false])
+[97 -1 1 0 2147483647 -2147483648]
+[:overflow :overflow :invalid :invalid]
+[1.5 2.0 true "1.5" true :ok 0.1]
+[true false true false]
+""", "numeric predicates, integer conversion and type boundaries")

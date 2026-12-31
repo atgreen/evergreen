@@ -118,3 +118,11 @@ nil
 [:value 42]
 41
 """, "lazy and eager comprehensions, nested bindings and scoped modifiers")
+
+compare("""
+(prn (map (fn [args] (try (apply range args) :ok (catch Exception e :error)))
+          [[nil] [1 nil] [nil 1] [1 2 nil] [1 "x"] ["a"] [0 5 0]]))
+(prn [(take 3 (range)) (take 3 (range 0 5 0)) (range 1 1 0) (range 5 0 -2)])
+""", """(:error :error :error :error :error :error :ok)
+[(0 1 2) (0 0 0) () (5 3 1)]
+""", "eager range validation and absent versus explicit nil bounds")

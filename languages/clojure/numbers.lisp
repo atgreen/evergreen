@@ -1,0 +1,47 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package :evergreen.clojure)
+
+(defun fixed-integer-p (x)
+  (and (integerp x) (<= -9223372036854775808 x 9223372036854775807)))
+
+(defun require-number (x)
+  (unless (realp x) (error "expected a number"))
+  x)
+
+(defun checked-int (x)
+  (cond ((characterp x) (char-code x))
+        ((eq (float-special x) :nan) 0)
+        (t
+         ;; A direct double cast checks the bounds before truncation.
+         ;; Ratios truncate toward zero first.
+         (let ((value (if (rationalp x) (truncate x) (require-number x))))
+           (unless (<= -2147483648 value 2147483647) (error "integer overflow"))
+           (truncate value)))))
+
+(defun numeric-procedures (bind)
+  (flet ((predicate (name test)
+           (funcall bind name (lambda (x) (if (funcall test x) :true :false))))
+         (sign-test (name test)
+           (funcall bind name
+                    (lambda (x)
+                      (if (and (not (eq :nan (float-special x)))
+                               (funcall test (require-number x)))
+                          :true :false)))))
+    (predicate "integer?" #'integerp)
+    (predicate "int?" #'fixed-integer-p)
+    (predicate "pos-int?" (lambda (x) (and (fixed-integer-p x) (plusp x))))
+    (predicate "neg-int?" (lambda (x) (and (fixed-integer-p x) (minusp x))))
+    (predicate "nat-int?" (lambda (x) (and (fixed-integer-p x) (not (minusp x)))))
+    (predicate "rational?" #'rationalp)
+    (predicate "ratio?" (lambda (x) (and (rationalp x) (not (integerp x)))))
+    (predicate "float?" #'floatp)
+    (predicate "double?" (lambda (x) (typep x 'double-float)))
+    (predicate "NaN?" (lambda (x) (eq :nan (float-special (require-number x)))))
+    (predicate "infinite?" (lambda (x) (eq :infinity (float-special (require-number x)))))
+    (sign-test "zero?" #'zerop)
+    (sign-test "pos?" #'plusp)
+    (sign-test "neg?" #'minusp))
+  (funcall bind "int" #'checked-int)
+  (funcall bind "double" (lambda (x) (float (require-number x) 1d0)))
+  (funcall bind "float" (lambda (x) (float (require-number x) 1f0))))

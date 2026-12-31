@@ -17,7 +17,9 @@
          (case (float-special x)
            (:nan (write-string "##NaN"))
            (:infinity (write-string (if (plusp x) "##Inf" "##-Inf")))
-           (t (let ((*read-default-float-format* 'double-float)) (prin1 x)))))
+           (t (let ((*read-default-float-format* (if (typep x 'single-float)
+                                                     'single-float 'double-float)))
+                (prin1 x)))))
         ((seq-p x)
          (write-char #\()
          (loop for tail = (as-seq x) then (seq-next tail) for i from 0 while tail do
@@ -151,6 +153,7 @@
       (bind "update" #'update-key)
       (bind "update-in" #'update-in)
       (lazy-procedures #'bind)
+      (numeric-procedures #'bind)
       (callable-procedures #'bind)
       (record-procedures #'bind)
       (protocol-procedures #'bind)
