@@ -1,10 +1,10 @@
 # Three standalone Lisps
 
 [Linux RPMs, DEBs and archives](../../packaging/linux/README.md) are
-available for Common Lisp and Scheme. Build the Clojure
-preview from source. To build on Linux x86-64,
-install the [source build prerequisites](../../README.md#getting-egcl).
-From an `eg-lisp` checkout, run
+available for Common Lisp, Scheme and the Clojure preview. To build on
+Linux x86-64, install the
+[source build prerequisites](../../README.md#getting-egcl). From a
+checkout, run
 
 ```sh
 cargo fetch --locked

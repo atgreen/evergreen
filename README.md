@@ -18,6 +18,12 @@ them. Lisp threads run in parallel on one heap, and the default
 collector is generational and moving. On x86-64, AArch64 and s390x Linux, EGCL
 rebuilds its own T1 compiler without SBCL.
 
+The same compiler and runtime also run two other Lisps, each as its
+own standalone executable: **Evergreen Scheme** (`egscm`), which
+targets R7RS-small, and a preview of a native **Clojure** dialect
+(`egclj`). Their code goes through the same two tiers. See
+[Scheme and Clojure](#scheme-and-clojure).
+
 EGCL is distributed under the GPL, version 3 or later, with the Classpath
 Exception. It is built with AI assistance, and comes with no warranty.
 
@@ -28,20 +34,8 @@ Exception. It is built with AI assistance, and comes with no warranty.
 > [Authorship & governance](#authorship--governance).
 
 [Getting EGCL](#getting-egcl) · [Using EGCL](#using-egcl) ·
+[Scheme and Clojure](#scheme-and-clojure) ·
 [Manual](docs/user/manual.md) · [Changelog](CHANGELOG.md) · [Report a bug](https://github.com/atgreen/evergreen/issues)
-
-On `eg-lisp`, see [Three standalone Lisps](docs/user/lisps.md) to build
-and try Common Lisp, Scheme and native Clojure on Linux x86-64.
-The [Evergreen Scheme guide](docs/user/scheme.md) covers building an
-executable, using SRFIs and running in Node or a browser.
-
-The latest release is
-[EGCL 0.4.0](https://github.com/atgreen/evergreen/releases/tag/v0.4.0), and
-the `main` branch develops the next one. The previous implementation is on
-[`legacy`](https://github.com/atgreen/evergreen/tree/legacy), and its last
-release is [Evergreen 0.0.11](https://github.com/atgreen/evergreen/releases/tag/v0.0.11).
-The [`egcl` branch](https://github.com/atgreen/evergreen/tree/egcl) holds
-the history that led to the change.
 
 ## Try it in your browser
 
@@ -62,7 +56,8 @@ port of EGCL. Its source is at
 ## Getting EGCL
 
 For binary RPMs, DEBs, source RPMs and checksums, see
-[Linux packages](packaging/linux/README.md). The
+[Linux packages](packaging/linux/README.md). Common Lisp, Scheme and
+Clojure are separate packages there. The
 [Windows x64 preview](packaging/windows/README.md) uses a per-user installer.
 To build from source on x86-64 or AArch64 Linux, follow the steps below.
 
@@ -79,8 +74,9 @@ echo '(+ 40 2)' | target/release/egcl
 ```
 
 The last command prints `42`. `target/release/egcl` is the only file
-you need. Copy it anywhere on a compatible system. See
-[Building](#building) for the other builds.
+you need. Copy it anywhere on a compatible system. On Linux x86-64,
+`make lisps` also builds `target/release/egscm` and
+`target/release/egclj`. See [Building](#building) for the other builds.
 
 ## Using EGCL
 
@@ -167,6 +163,38 @@ are enabled. See `man egclctl` or the
 [runtime tools guide](docs/user/runtime-tools.md#read-a-live-support-report)
 for JSON reports, live counters and flight recordings.
 
+## Scheme and Clojure
+
+Both are built on the Common Lisp compiler and runtime described
+above, and each is one executable with its own REPL. They are
+developed on Linux x86-64.
+
+```sh
+egscm examples/scheme/escape.scm     # prints (42 100)
+egclj examples/clojure/vector.clj    # prints [40 42 :ok]
+```
+
+| | Scheme | Clojure |
+|---|---|---|
+| Executable | `egscm` | `egclj` |
+| Status | R7RS-small, with SRFIs and libraries | Preview of a native dialect |
+| Run a file | `egscm FILE` | `egclj FILE` |
+| REPL | `egscm` | `egclj` |
+| Standalone program | `egscm --build OUTPUT FILE` | Not yet |
+| Choose a tier | `--tier auto`, `t1` or `t2` | `--tier auto`, `t1` or `t2` |
+
+Code in either language starts in T1 and is promoted to T2 from what
+T1 recorded, as Common Lisp code is. To have optimized code ready
+early, these two executables start the T2 compiler thread at launch,
+which costs memory: about twice that of a process that never needs it.
+Set `EGCL_WORKER_START=lazy` to start it at the first hot function
+instead.
+
+[Three standalone Lisps](docs/user/lisps.md) shows the same small
+programs in all three languages. The
+[Evergreen Scheme guide](docs/user/scheme.md) covers building an
+executable, using SRFIs and running in Node or a browser.
+
 ## Beyond ANSI
 
 The [manual](docs/user/manual.md) shows how to use the extensions, and
@@ -234,7 +262,8 @@ register-allocated T2 backend. See the
 | `make` | T1, with automatic T2 promotion of hot REPL and FASL code (the default) |
 | `make release` | The compiler, libraries, ASDF, UIOP and REPL compiled ahead of time with T2 |
 | `make profile` | An instrumented image for promotion and profiling experiments |
-| `make packages` | A release build packaged as a `.deb`, and a source RPM ([packaging](packaging/linux/README.md)) |
+| `make packages` | A release build packaged as x86-64 DEBs and archives, and the shared source RPM ([packaging](packaging/linux/README.md)) |
+| `make lisps` | The default build, plus `target/release/egscm` and `target/release/egclj` |
 | `make aarch64`, `make s390x`, `make ppc64le` | Cross-builds under `target/<triple>/release/egcl` (needs QEMU) |
 
 Each build replaces the same executable. `make -B build` returns to the
@@ -254,7 +283,9 @@ compiles and rebuilds itself without SBCL.
 `make lint` runs Clippy. `make test-all` runs every suite, including
 `test-threads`, `test-ffi`, `test-sockets`, `test-asdf` and
 `test-selfhost`. `tests/selfhost/rebuild.sh` checks that EGCL rebuilds
-its T1 compiler byte for byte.
+its T1 compiler byte for byte. `make test-egscm` and `make test-egclj`
+run the Scheme and Clojure checks, and [their README](tests/languages/README.md)
+describes the reference suites.
 
 Run the [ANSI test suite](docs/user/ansi.md#how-conformance-is-checked) from
 a local checkout with `make test-ansi`.
@@ -272,6 +303,16 @@ command and a small Lisp program with the expected and actual results.
 The [documentation index](docs/README.md) explains how the sections are
 organized. Application programmers should use the end-user section; compiler
 and runtime contributors should use the developer section.
+
+## Releases and history
+
+The latest release is
+[EGCL 0.4.0](https://github.com/atgreen/evergreen/releases/tag/v0.4.0), and
+the `main` branch develops the next one. The previous implementation is on
+[`legacy`](https://github.com/atgreen/evergreen/tree/legacy), and its last
+release is [Evergreen 0.0.11](https://github.com/atgreen/evergreen/releases/tag/v0.0.11).
+The [`egcl` branch](https://github.com/atgreen/evergreen/tree/egcl) holds
+the history that led to the change.
 
 ## Authorship & governance
 
@@ -291,5 +332,7 @@ with the [Classpath Exception](LICENSE.classpath-exception).
 GPL-3.0-or-later WITH Classpath-exception-2.0
 ```
 
-Third-party material retains its own terms, including [ASDF](lisp/asdf.lisp)
-and the [Unicode data](lisp/UNICODE-LICENSE.txt).
+Third-party material retains its own terms, including [ASDF](lisp/asdf.lisp),
+the [Unicode data](lisp/UNICODE-LICENSE.txt) and the
+[SRFI implementations](languages/scheme/srfi/SRFI-NOTICES.txt) that ship
+with Scheme.
