@@ -3,6 +3,26 @@
 from clojure_reference import compare
 
 compare("""
+(def seen (atom []))
+(defn pairs [i] (lazy-seq (swap! seen conj i) (cons (quot i 2) (pairs (inc i)))))
+(let [xs (distinct (pairs 0))]
+  (prn [(realized? xs) @seen (first xs) @seen (vec (take 3 xs)) @seen]))
+(prn (vec (distinct [nil false nil false :x 1 1N 1.0])))
+(prn (vec (distinct (concat (repeat 10000 nil) [false :end]))))
+(let [xf (distinct) items [nil nil false false 1 2 1]]
+  (prn (into [] xf items) (into [] xf items)))
+(prn (mapv meta (distinct [^{:v 1} [1] ^{:v 2} [1]])))
+(reset! seen [])
+(prn (into [] (comp (distinct) (take 2)) (pairs 0)) @seen)
+""", """[false [] 0 [0] [0 1 2] [0 1 2 3 4]]
+[nil false :x 1 1.0]
+[nil false :end]
+[nil false 1 2] [nil false 1 2]
+[{:v 1}]
+[0 1] [0 1 2]
+""", "distinct keeps first occurrences, defers reads and resets between reductions")
+
+compare("""
 (def calls (atom []))
 (defn stream [i] (lazy-seq (swap! calls conj i) (cons i (stream (inc i)))))
 (let [xs (take-while #(< % 3) (stream 0))]

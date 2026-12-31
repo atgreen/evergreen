@@ -233,6 +233,7 @@
         (setf (gethash name table)
               (list *standard-input* name (map-literal (keyword-name "dynamic") :true))))
       (bind "str" #'str)
+      (bind "subs" #'substring)
       (transducer-procedures #'bind)
       (setf (car *out-var*) *standard-output*
             (gethash (second *assert-var*) table) *assert-var*

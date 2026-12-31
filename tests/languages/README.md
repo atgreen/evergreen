@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 193 example programs, and compares each example's output
+inventory and 199 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1001,6 +1001,11 @@ any elements, even when the only element is `nil`.
 first item for which the predicate returns `nil` or `false`. It never
 tests later items. `(drop-while pred)` starts fresh on each reduction.
 
+`distinct` keeps the first occurrence of each value in input order.
+`(distinct [nil false nil false 3])` yields `(nil false 3)`. The lazy
+sequence reads as needed. The zero-argument form is a transducer that
+starts with a fresh set of seen values for each reduction.
+
 `keep` applies a function and discards only `nil` results. For example,
 `(keep identity [nil false 42])` returns `(false 42)`. Both `map-indexed`
 and `keep-indexed` give the function the zero-based input position and
@@ -1081,6 +1086,11 @@ code points, so ordering above U+FFFF can differ from JVM UTF-16
 ordering. One-argument `slurp` reads a UTF-8 file by name or reads
 the dynamic input stream `*in*` to the end. URL and encoding options
 are unsupported.
+
+`subs` counts UTF-16 units, with an inclusive start and an optional
+exclusive end. For example, `(subs "a😀x" 1 3)` yields `"😀"`. Native
+strings cannot represent isolated surrogates, so a nonempty slice
+that cuts through a surrogate pair raises an error.
 
 Use `#"\d+"` for a regular expression literal or `(re-pattern "\\d+")`
 for a pattern built from text. `re-find` searches for a substring and
@@ -1313,6 +1323,9 @@ An explicit namespace takes precedence over a slash in the name.
 For example, `(symbol nil "x/y")` has the name `"x/y"` and no namespace.
 `(symbol "x/y")` has the name `"y"` and namespace `"x"`. Both print as
 `x/y`, but they are distinct map keys.
+
+`(gensym)` generates a symbol with a fresh numeric suffix and the
+prefix `G__`. Use `(gensym "tmp-")` to supply a prefix in a macro.
 
 ### Clojure concurrency
 

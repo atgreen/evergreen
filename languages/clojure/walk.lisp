@@ -72,6 +72,14 @@
         (keyword-p nil)
         (t (error "expected a symbol name"))))
 
+(defvar *generated-id* 0)
+(defvar *generated-id-lock* (egcl-thread:make-mutex :name "egclj generated symbols"))
+
+(defun generate-name (&optional (prefix "G__"))
+  ;; Clojure symbols compare by name, including names created by gensym.
+  (let ((id (egcl-thread:with-mutex (*generated-id-lock*) (incf *generated-id*))))
+    (clojure-name (str prefix id))))
+
 (defun collection-procedures (bind)
   (funcall bind "coll?" (lambda (x) (if (collection-p x) :true :false)))
   (funcall bind "number?" (lambda (x) (if (numeric-value-p x) :true :false)))
@@ -87,6 +95,7 @@
   (funcall bind "qualified-symbol?" (identifier-test #'name-p t))
   (funcall bind "name" #'unqualified-name)
   (funcall bind "namespace" #'name-namespace)
+  (funcall bind "gensym" #'generate-name)
   (funcall bind "symbol" (lambda (x &rest args)
                            (if (and (null args) (name-p x)) x (apply #'make-name nil x args))))
   (funcall bind "keyword" (lambda (x &rest args) (apply #'make-name t x args))))

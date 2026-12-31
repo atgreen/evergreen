@@ -14,6 +14,24 @@
   (unless (stringp x) (error "expected a string"))
   x)
 
+(defun utf16-index (s offset)
+  (loop for i from 0 to (length s) do
+    (when (zerop offset) (return-from utf16-index i))
+    (when (= i (length s)) (error "substring index out of bounds"))
+    (decf offset (if (> (char-code (char s i)) #xffff) 2 1))
+    (when (minusp offset) (error "substring would split a surrogate pair"))))
+
+(defun substring (s start &optional (end nil supplied))
+  (require-text s)
+  (let ((left (checked-integer (require-number start) -2147483648 2147483647))
+        (right (when supplied (checked-integer (require-number end) -2147483648 2147483647))))
+    (when (or (minusp left) (and right (> left right))) (error "invalid substring bounds"))
+    ;; Even between the two units of a supplementary character, a
+    ;; zero-length slice contains no unpaired surrogate.
+    (if (and (eql left right) (<= left (utf16-size s)))
+        ""
+        (subseq s (utf16-index s left) (when right (utf16-index s right))))))
+
 (defun object-text (x)
   ;; The JVM calls .toString here. Unlike clojure.core/str, it rejects nil.
   (unless x (error "cannot convert nil to text"))

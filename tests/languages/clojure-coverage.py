@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "8fc38d27c611f551964c806089ad7f7bed686374f2dbb09d2e6af0c0565c83d6"
+PROBE_DIGEST = "ade0e4bfbe1c512dfcb7a87ed5ac6545a622171e0b9fcd5971591840445c228c"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -213,6 +213,12 @@ PROBES = [
     ("clojure.core/not-empty", "1", '(mapv not-empty [nil "" [] [false] [nil]])'),
     ("clojure.core/nth", "2", '(let [m (re-matcher #"(a)b" "ab")] (re-find m) (nth m 1))'),
     ("clojure.core/nth", "3", '(let [m (re-matcher #"(a)?b" "b")] (re-find m) [(nth m 1 :no) (nth m 2 :no)])'),
+    ("clojure.core/distinct", "0", "(into [] (distinct) [nil nil false false 1 1])"),
+    ("clojure.core/distinct", "1", "(vec (distinct [3 1 2 1 3]))"),
+    ("clojure.core/subs", "2", '(subs "hello" 2)'),
+    ("clojure.core/subs", "3", '(subs "a😀b" 1 3)'),
+    ("clojure.core/gensym", "0", r'(boolean (re-matches #"G__\d+" (name (gensym))))'),
+    ("clojure.core/gensym", "1", r'(boolean (re-matches #"tmp\d+" (name (gensym "tmp"))))'),
 ]
 
 

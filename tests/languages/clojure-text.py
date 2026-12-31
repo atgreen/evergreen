@@ -6,6 +6,35 @@ import subprocess
 from tempfile import TemporaryDirectory
 from clojure_reference import binary, compare
 
+compare(r"""
+(prn (mapv (fn [i] (try (subs "abc" i) (catch Throwable e :bad)))
+           [0 1N 1.5 1/2 2M 3 -1 4 4294967297 \a nil]))
+(prn (subs "a😀x" 1 3) (subs "a😀x" 3) (subs "a😀x" 2 2))
+(prn (subs "abc" -0.9) (subs "abc" 0 -0.9))
+(prn (try (subs :key 1) (catch Throwable e :bad))
+     (try (subs "abc" 2 1) (catch Throwable e :bad)))
+""", """["abc" "bc" "bc" "abc" "c" "" :bad :bad :bad :bad :bad]
+"😀" "x" ""
+"abc" ""
+:bad :bad
+""", "substring bounds, numeric coercion and UTF-16 offsets")
+
+compare(r"""
+(let [a (gensym) b (gensym "x-") c (gensym "q/")]
+  (prn (boolean (re-matches #"G__\d+" (name a)))
+       (boolean (re-matches #"x-\d+" (name b)))
+       (namespace c) (= (symbol (str c)) c) (= b (symbol (name b)))))
+(prn (count (set (repeatedly 100 gensym))))
+(prn (boolean (re-matches #"\d+" (name (gensym nil)))))
+(defmacro once [expr]
+  (let [v (gensym "tmp")] (list 'let [v expr] (list '+ v v))))
+(let [tmp 4] (prn (once (inc tmp))))
+""", """true true "q" true true
+100
+true
+10
+""", "generated symbols, prefixes and macro-local binding")
+
 compare("""
 (def m (re-matcher #"(a)?(b)" "b ab"))
 (defn show-groups []

@@ -121,6 +121,28 @@
 (defun lazy-filter (pred xs)
   (lazy-transform pred xs :filter))
 
+(defun lazy-distinct (xs seen)
+  ;; Stop on the first unseen item, even for a chunked input. Skip runs
+  ;; of duplicates iteratively so they cannot exhaust the control stack.
+  (deferred
+   (lambda ()
+     (loop for s = (as-seq xs) then (seq-next s) while s
+           for x = (seq-head s)
+           when (eq :false (contains-key seen x))
+             return (seq-pair x (lazy-distinct (seq-tail s) (map-put seen x x)))))))
+
+(defun distinct-values (&optional (xs nil supplied))
+  (if supplied
+      (lazy-distinct xs (set-literal))
+      (lambda (rf)
+        (let ((seen (set-literal)) (next (call-target rf)))
+          (reducing-function next
+            (lambda (acc x)
+              (if (eq :true (contains-key seen x))
+                  acc
+                  (progn (setf seen (map-put seen x x))
+                         (funcall next acc x)))))))))
+
 (defun random-sample (probability &optional (xs nil supplied))
   (flet ((draw (item)
            (declare (ignore item))
@@ -255,6 +277,7 @@
                            (if supplied (lazy-drop n xs) (count-xf n nil))))
   (funcall bind "drop-last" #'drop-last)
   (funcall bind "drop-while" #'drop-while)
+  (funcall bind "distinct" #'distinct-values)
   (funcall bind "map" (lambda (fn &rest inputs)
                         (if inputs (apply #'lazy-map fn inputs) (map-xf fn))))
   (funcall bind "map-indexed" (mapping-function :map t))
