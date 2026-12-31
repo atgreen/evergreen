@@ -291,6 +291,30 @@ To reproduce this sweep, use the Evergreen commands above with
 `--jobs 5`. The egclj SHA-256 was
 `cb09324300dfaad5960228ed963323c0c3315c7daa8c87a0d9cddbcfdefc8531`.
 
+### Evergreen rerun at `4ed6280c0`
+
+The [full sweep](results/4ed6280c0-evergreen.tsv) retained all 241
+previous passes and added ten. All three modes agreed on every group.
+The change allowing repeated parameter names unlocked the 13 assertions
+in `reduced` as well as the anonymous functions used in `reduce-kv`.
+
+| Upstream group | Passed | Execution errors | Count differences | Assertions in passing groups | JVM assertions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| clojure.core | 236 | 108 | 7 | 7,077 | 9,800 |
+| clojure.string | 12 | 2 | 0 | 217 | 297 |
+| clojure.set | 3 | 0 | 0 | 72 | 72 |
+| clojure.edn | 0 | 1 | 0 | 0 | 297 |
+| Total | 251 | 111 | 7 | 7,366 | 10,466 |
+
+Of the 111 errors, 81 reported an unbound name. The same seven groups
+still differed in assertion counts. Comparing with the previous
+[ClojureNative results](results/3e68e86f8-suite.tsv) gives 187 passes
+in common, 64 for Evergreen alone, 70 for ClojureNative alone and 48
+for neither. ClojureNative was not rerun for this table.
+
+Use the same Evergreen command with `--all --jobs 5`. The executable
+SHA-256 was `336a9905b32b731de9ee3619f8fd66b9e3e406cc537b1439fe64395facbdb1f3`.
+
 ## First whole-script measurements
 
 [Raw samples](results/689480452-scripts.jsonl) use Evergreen `689480452`
