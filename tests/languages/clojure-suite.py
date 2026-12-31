@@ -118,6 +118,7 @@ REQUIRED = {
     "clojure.core-test.filterv",
     "clojure.core-test.find",
     "clojure.core-test.first",
+    "clojure.core-test.flatten",
     "clojure.core-test.float-qmark",
     "clojure.core-test.fn",
     "clojure.core-test.fn-qmark",

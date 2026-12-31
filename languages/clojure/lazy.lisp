@@ -54,6 +54,31 @@
            (if (numeric-compare #'< (random-double) probability) :true :false)))
     (if supplied (lazy-filter #'draw xs) (filter-xf #'draw t))))
 
+(defun tree-sequence (branch children root)
+  ;; Keep unvisited siblings in an explicit stack so deep trees do not
+  ;; need a native call frame per level.
+  (labels ((walk (pending)
+             (deferred
+              (lambda ()
+                (when pending
+                  (let* ((nodes (car pending)) (node (seq-head nodes))
+                         (siblings (seq-next nodes)) (rest (cdr pending)))
+                    (when siblings (push siblings rest))
+                    (unless (member (funcall (call-target branch) node) '(nil :false))
+                      (let ((kids (as-seq (funcall (call-target children) node))))
+                        ;; JVM mapcat reads up to four children while dispatching
+                        ;; concat. Their subtrees are still visited on demand.
+                        (when kids
+                          (loop with s = kids repeat 3 while s do (setf s (seq-next s)))
+                          (push kids rest))))
+                    (seq-pair node (walk rest))))))))
+    (walk (list (prepend root :empty)))))
+
+(defun flatten-sequence (root)
+  (flet ((branch (x) (if (sequential-p x) :true :false))
+         (leaf (x) (if (sequential-p x) :false :true)))
+    (lazy-filter #'leaf (seq-tail (as-seq (tree-sequence #'branch #'as-seq root))))))
+
 (defun lazy-concat (&rest inputs)
   (deferred
    (lambda ()
@@ -146,6 +171,8 @@
   (funcall bind "range" #'lazy-range)
   (funcall bind "cycle" #'lazy-cycle)
   (funcall bind "random-sample" #'random-sample)
+  (funcall bind "tree-seq" #'tree-sequence)
+  (funcall bind "flatten" #'flatten-sequence)
   (funcall bind "repeat" #'lazy-repeat)
   (funcall bind "repeatedly" #'lazy-repeatedly)
   (funcall bind "iterate" #'lazy-iterate)

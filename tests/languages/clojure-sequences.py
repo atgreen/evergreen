@@ -3,6 +3,26 @@
 from clojure_reference import compare
 
 compare("""
+(def visits (atom []))
+(defn branch [x] (swap! visits conj [:branch x]) (vector? x))
+(defn children [x] (swap! visits conj [:children x]) x)
+(def tree (tree-seq branch children [[1] 2]))
+(prn [@visits (first tree) @visits])
+(prn [(vec tree) @visits])
+(def draws (atom 0))
+(defn stream [] (lazy-seq (cons (swap! draws inc) (stream))))
+(def many (tree-seq keyword? (fn [_] (stream)) :root))
+(prn [@draws (first many) @draws (nth many 5) @draws])
+(prn [(flatten [nil false [] [1 2] {:a 3}]) (flatten :leaf)
+      (first (flatten (loop [n 2000 x 42] (if (zero? n) x (recur (dec n) [x])))))
+      (take 4 (tree-seq number? #(list (inc %)) 0))])
+""", """[[] [[1] 2] [[:branch [[1] 2]] [:children [[1] 2]]]]
+[[[[1] 2] [1] 1 2] [[:branch [[1] 2]] [:children [[1] 2]] [:branch [1]] [:children [1]] [:branch 1] [:branch 2]]]
+[0 :root 4 5 6]
+[(nil false 1 2 {:a 3}) () 42 (0 1 2 3)]
+""", "tree-seq depth-first effects, bounded child lookahead and deep flatten")
+
+compare("""
 (defn observe [n]
   (let [calls (atom 0) xs (lazy-seq (swap! calls inc) [:end])
         result (apply list* (concat (range n) [xs]))]

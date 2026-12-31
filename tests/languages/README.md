@@ -904,6 +904,12 @@ is `nil`.
 a sequence. For example, `(list* :a :b [1 2])` gives `(:a :b 1 2)`.
 With one argument it behaves like `seq`.
 
+`tree-seq` visits a root and its descendants in depth-first order.
+It asks for children only when the branch predicate succeeds.
+`flatten` walks nested sequential collections and keeps non-sequential
+leaves, including maps, strings, `nil` and `false`. For example,
+`(flatten [[1] [nil false] []])` yields `(1 nil false)`.
+
 `reduce-kv` calls a function with the accumulator, key and value.
 Vectors supply zero-based indices as keys. A sequence of map entries
 also works. Returning `reduced` stops before reading the next entry.
