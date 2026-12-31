@@ -355,6 +355,7 @@ REQUIRED = {
     "clojure.core-test.when-some",
     "clojure.core-test.with-meta",
     "clojure.core-test.with-out-str",
+    "clojure.core-test.with-precision",
     "clojure.core-test.with-redefs",
     "clojure.core-test.zero-qmark",
     "clojure.core-test.zipmap",

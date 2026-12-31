@@ -5,6 +5,8 @@
 (defvar *dynamic-bindings* nil)
 (defvar *assert-var* (list :true "clojure.core/*assert*"
                           (map-literal (keyword-name "dynamic") :true)))
+(defvar *math-context-var* (list nil "clojure.core/*math-context*"
+                                (map-literal (keyword-name "dynamic") :true)))
 
 (defun dynamic-binding (cell value)
   ;; Workers inherit the binding for reads. Only its owner may write it.

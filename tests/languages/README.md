@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 298 example programs, and compares each example's output
+inventory and 302 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -689,7 +689,17 @@ Like `biginteger`, they print without the `N` suffix. For example,
 Arithmetic keeps exact values when possible. For example,
 `(+ 0.1M 0.2M)` yields `0.3M` and `(* 1.20M 2.0M)` yields `2.400M`.
 Division of two integers can return a ratio. Decimal division requires
-a terminating result. Floating-point operands select double arithmetic.
+a terminating result by default. Floating-point operands select double arithmetic.
+
+`(with-precision 3 (/ 1M 3M))` returns `0.333M`. Precision counts significant
+digits. Zero restores unlimited precision. The default rounding mode is
+`HALF_UP`. For example, `(with-precision 2 :rounding HALF_EVEN (* 1.25M 1M))`
+returns `1.2M`. Other choices are `HALF_DOWN`, `UP`, `DOWN`, `CEILING`,
+`FLOOR` and `UNNECESSARY`. The last throws if rounding is needed.
+The temporary `*math-context*` binding follows calls and futures and
+is restored on exit. Decimal calculations still have a native limit
+on materializing scales beyond 100,000 places.
+
 `quot` truncates toward zero. A nonzero `rem` takes the dividend's
 sign and `mod` takes the divisor's sign. For example,
 `[(quot -10 3) (rem -10 3) (mod -10 3)]` returns `[-3 -1 2]`.

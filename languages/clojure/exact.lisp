@@ -88,7 +88,8 @@
         ((stringp x) (decimal-parts x))
         ((floatp x) (decimal-parts (str x)))
         ((or (small-int-p x) (big-int-p x)) (decimal (exact-value x) 0))
-        ((rationalp x) (ratio-decimal x))
+        ((integerp x) (decimal x 0))
+        ((rationalp x) (decimal-result x 0 t))
         (t (error "cannot convert to decimal"))))
 
 (defun as-big-int (x)

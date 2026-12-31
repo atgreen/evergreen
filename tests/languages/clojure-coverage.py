@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "3a1a147fb4b1f3830e163d9a6cc4fbc253a903b1e4dcdfe805b1c950c267fb40"
+PROBE_DIGEST = "74f9f9ff6944e83c68a0ed5f2e2e0341ce338f980257168a44b4feb5f5763bc7"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -318,6 +318,10 @@ PROBES = [
     ("clojure.core/ex-data", "1", "(mapv ex-data [nil (ex-info \"e\" {:key false})])"),
     ("clojure.core/ex-message", "1", "(mapv ex-message [(Exception.) (Exception. \"\") (RuntimeException. \"oops\") nil])"),
     ("clojure.core/ex-cause", "1", "(let [x (Exception. \"x\")] (identical? x (ex-cause (Exception. \"y\" x))))"),
+    ("clojure.core/with-precision", "1+", "(with-precision 2)"),
+    ("clojure.core/with-precision", "1+", "(with-precision 3 (/ 1M 3M))"),
+    ("clojure.core/with-precision", "1+", "(with-precision 2 :rounding HALF_EVEN [(* 1.25M 1M) (* 1.35M 1M)])"),
+    ("clojure.core/*math-context*", "-", "[(nil? *math-context*) (with-precision 4 (str *math-context*)) (nil? *math-context*)]"),
 ]
 
 

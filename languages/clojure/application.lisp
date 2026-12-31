@@ -128,6 +128,9 @@
               ((typep x 'native-exception) (write-string (exception-text x)))
               ((integerp x) (princ x))
               ((decimal-p x) (write-string (decimal-string x)))
+              ((math-context-p x)
+               (format t "precision=~D roundingMode=~A" (math-context-precision x)
+                       (math-context-rounding x)))
               ((eq (float-special x) :nan) (write-string "NaN"))
               ((eq (float-special x) :infinity) (write-string (if (plusp x) "Infinity" "-Infinity")))
               (t (let ((*readable-output* (not (or (stringp x) (characterp x)))))
@@ -262,6 +265,9 @@
       (transducer-procedures #'bind)
       (setf (car *out-var*) *standard-output*
             (gethash (second *assert-var*) table) *assert-var*
+            (gethash (second *math-context-var*) table) *math-context-var*
+            (gethash "evergreen/math-context" table)
+            (list #'new-math-context "evergreen/math-context")
             (gethash (second *out-var*) table) *out-var*
             (gethash (second *readably-var*) table) *readably-var*
             (gethash "evergreen/has-root" table)

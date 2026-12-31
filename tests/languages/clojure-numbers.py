@@ -1,10 +1,98 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Check ordering, float literals, NaN and Infinity, and a shadowed operator."""
+from hashlib import sha256
+import os
 from pathlib import Path
 import random
 import subprocess
 
-from clojure_reference import compare
+from clojure_reference import binary, compare
+
+
+def check_decimal_rounding():
+    rng = random.Random(4805)
+
+    def operand():
+        return f"{rng.randint(-9999, 9999) or 1}e{rng.randint(-6, 3)}M"
+
+    inputs = [f"[{rng.choice([1, 2, 3, 5, 12])} {operand()} {operand()}]" for _ in range(22)]
+    program = """(defn check [mode p x y f]
+  (try (prn [mode p x y (str (f x y))])
+       (catch ArithmeticException e (prn [mode p x y :error]))))
+(def inputs [""" + " ".join(inputs) + "])\n"
+    for mode in "UP DOWN CEILING FLOOR HALF_UP HALF_DOWN HALF_EVEN UNNECESSARY".split():
+        program += f"""(doseq [[p x y] inputs]
+  (with-precision p :rounding {mode}
+    (doseq [f [+ - * / quot rem mod]] (check :{mode} p x y f))))\n"""
+
+    # Pin the ordered JVM 1.12.5 results, including scale and error positions.
+    commands = [[binary, "--tier", tier, "-"] for tier in ("auto", "t1", "t2")]
+    if "CLOJURE_REFERENCE" in os.environ:
+        commands.append(["java", "-cp", os.environ["CLOJURE_REFERENCE"], "clojure.main", "-"])
+    for command in commands:
+        result = subprocess.run(command, input=program.encode(), capture_output=True, timeout=60)
+        assert (result.returncode, result.stderr) == (0, b""), result
+        assert len(result.stdout.splitlines()) == 1232
+        assert sha256(result.stdout).hexdigest() == "7c642aa265afb9a3b7675b91b301bb55c7966971bf7223ab64acaac4fad2fe72", command
+        print(f"{command[-2]}: 1232 seeded decimal operations passed")
+
+
+check_decimal_rounding()
+
+compare(r"""
+(prn *math-context*)
+(prn (with-precision 2 [(* 1.25M 1M) (* 1.35M 1M) (+ 99M 0.99M)
+                        (* 9.99M 100M) (* 1.000M 1.000M) (- 123.4M 123.4M)]))
+(prn (with-precision 3 [(/ 1M 3M) (/ -1M 6M) (/ 1.0000M 2M) (/ 1M 8M)
+                        (/ 10000M 5M) (/ 1M 0.00002M) (/ 1.0M 1.00M) (/ 1.00M 1.0M)]))
+(prn (with-precision 2 [(- 1.234M) (+ 1.234M) (* 1.234M) (inc 1.234M)
+                        (dec 1.234M) (abs -1.234M) (/ 3M) (/ 1 3) (bigdec 1/3)]))
+(prn (with-precision 0 [(* 1.250M 2M) (/ 1.00M 2M)]))
+(prn (let [p 2] (with-precision p :rounding HALF_EVEN
+       [(* 1.25M 1M) (with-precision 3 (/ 1M 3M)) (/ 1M 3M) (nil? *math-context*)])))
+(prn (try (with-precision 1 :rounding UNNECESSARY (/ 1M 3M))
+          (catch ArithmeticException e :inexact)))
+(prn (try (with-precision -1 42) (catch Throwable e :negative)) *math-context*)
+(prn (with-precision 2 [(- 123.4M 123.4M) (+ 123.4M -123.4M) (- 100M 99.9M) (- 99.9M 100M)
+                        (abs 1.234M) (- 1.234M) (inc 123.45M) (dec 123.45M)]))
+(prn (with-precision 2 [(bigdec 12345) (bigdec 12.345) (bigdec "123.456") (bigdec 1.234M) (bigdec 1/8)
+                        (+ 1/3 0.001M) (/ 4M 3M) (* 0M 123.456M) (/ 0M 0.001M)]))
+(prn (with-precision 2 [(try (quot 100M 1M) (catch ArithmeticException e :bad))
+                        (try (rem 123M 1M) (catch ArithmeticException e :bad))
+                        (quot 100M 3M) (rem 100M 3M) (mod -5M 3M)]))
+(prn (with-precision 2 :rounding FLOOR [(- 3.12M) (- -3.12M) (- 4M 3.12M) (- 4M -3.12M)
+                                       (- 0M 1.251M) (+ 0M -1.251M)]))
+(prn (with-precision 3 (str *math-context*)) (with-precision 2 :rounding HALF_EVEN (str *math-context*)))
+(prn (with-precision 2 [(/ 1M 2M) (/ 1.00M 2M) (/ 1.0000M 2M) (/ 1M 0.02M) (/ 1M 0.00001M)
+                        (/ 999M 100M) (/ 100.0M 1M) (/ 1.0M 100M)]))
+(prn (with-precision 3) (with-precision 2 1 42))
+(prn (with-precision 2 [(- 123.4M 123) (- 123 123.4M) (rem 125.001M 10M)
+   (quot 1000.0M 10M) (rem 1000.0M 10M) (/ 1M 10000M) (/ 100M 2M) (+ 0.00M 0M)]))
+(prn (mapv #(try (with-precision % (* 1.25M 1M)) (catch Throwable e :error)) [1.5 2N 0 1 -1 :bad]))
+(prn (with-precision 3 :rounding UNNECESSARY (try (/ 1M 8M) (catch Throwable e :error))))
+(prn (with-precision 3 [(with-precision 0 (str *math-context*)) (str *math-context*)]))
+(prn (with-precision 3 @(future (/ 1M 3M))) *math-context*)
+""", r"""nil
+[1.3M 1.4M 1.0E+2M 1.0E+3M 1.0M 3.4M]
+[0.333M -0.167M 0.500M 0.125M 2.00E+3M 5E+4M 1M 1.0M]
+[-1.2M 1.234M 1.234M 2.2M 0.23M 1.2M 0.33M 1/3 0.33M]
+[2.500M 0.50M]
+[1.2M 0.333M 0.33M false]
+:inexact
+:negative nil
+[3.4M 0.0M 0M -0.1M 1.2M -1.2M 1.2E+2M 1.2E+2M]
+[12345M 12.345M 123.456M 1.234M 0.13M 0.33M 1.3M 0.000M 0E+3M]
+[1.0E+2M :bad 33M 1M 1M]
+[-3.2M 3.1M 0.8M 7.1M -1.3M -1.3M]
+"precision=3 roundingMode=HALF_UP" "precision=2 roundingMode=HALF_EVEN"
+[0.5M 0.50M 0.50M 5E+1M 1E+5M 10M 1.0E+2M 0.01M]
+nil 42
+[0.4M 3M 5.001M 1.0E+2M 0.0M 0.0001M 50M 0.00M]
+[:error :error 1.25M 1M :error :error]
+0.125M
+["precision=0 roundingMode=HALF_UP" "precision=3 roundingMode=HALF_UP"]
+0.333M nil
+""", "decimal precision, scale, context nesting, exceptional exits and future inheritance")
 
 compare("""
 (let [v (with-meta [nil false :a 2 :a] {:tag :original})

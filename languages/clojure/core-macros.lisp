@@ -210,6 +210,16 @@
                 (apply #'macro-call "clojure.core/hash-map" args)
                 (apply #'macro-call "fn*" (make-vec) body))))
 
+(defun expand-with-precision (precision &rest body)
+  (let ((mode "HALF_UP"))
+    (when (eq (first body) (keyword-name "rounding"))
+      (unless (name-p (second body)) (error "expected a rounding mode"))
+      (setf mode (symbol-name (second body)) body (cddr body)))
+    (apply #'macro-call "clojure.core/binding"
+           (make-vec (clojure-name "clojure.core/*math-context*")
+                     (macro-call "evergreen/math-context" precision mode))
+           body)))
+
 (defun expand-with-open (bindings &rest body)
   (unless (and (pvec-p bindings) (evenp (pvec-size bindings)))
     (error "with-open expects a vector of name and resource pairs"))
@@ -236,6 +246,7 @@
     (register "defonce" #'expand-defonce)
     (register "with-redefs" #'expand-with-redefs)
     (register "with-open" #'expand-with-open)
+    (register "with-precision" #'expand-with-precision)
     (register "pvalues" (lambda (&rest expressions)
                           (apply #'macro-call "clojure.core/pcalls"
                                  (loop for expr in expressions
