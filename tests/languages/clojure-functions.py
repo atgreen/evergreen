@@ -70,3 +70,26 @@ compare("""
 for invalid, message in (("#(inc %x)", "argument literal"), ("#(map #(+ % 1) %)", "nested")):
     p = subprocess.run([binary, "-"], input=invalid, text=True, capture_output=True, timeout=30)
     assert p.returncode == 1 and message in p.stderr and "<stdin>:1:" in p.stderr, p
+
+compare("""
+(defn branches ([] :empty) ([x] [:one x]) ([x & xs] [x (first xs)]))
+(prn [(apply branches nil) (apply branches [42]) (apply branches 1 (range))])
+(prn (apply (fn [& args] (first args)) (range)))
+(prn (apply (fn step [n & xs] (if (= n 0) (first xs) (step 0 42))) 1 (range)))
+(prn (apply (fn [a b & xs] [a b (take 2 xs)]) 1 2 3 (range)))
+(def marked (with-meta branches {:key :value}))
+;;gc
+(prn [(apply marked (range)) (apply #'branches (range))])
+(prn (try (apply (fn [& xs] (first xs))
+                 (cons 42 (lazy-seq (throw (ex-info "lookahead" {})))))
+          (catch Exception e :lookahead)))
+(prn (apply (fn [& xs] (first xs))
+            (cons 42 (cons 43 (lazy-seq (throw (ex-info "read past second" {})))))))
+""", """[:empty [:one 42] [1 0]]
+0
+42
+[1 2 (3 0)]
+[[0 1] [0 1]]
+:lookahead
+42
+""", "lazy apply, variadic arity selection, metadata, Vars and named recursion")

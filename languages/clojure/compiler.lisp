@@ -106,7 +106,9 @@
                                           (list (when tail (persistent-list tail))))
                              branch rest-fn)))
                    (apply branch (if named (cons #'invoke args) args)))))
-        #'invoke))))
+        (if variadic
+            (register-variadic #'invoke (car variadic) named rest-fn)
+            #'invoke)))))
 
 (defun fn-branch (self params body)
   (let ((start (if self 1 0)))

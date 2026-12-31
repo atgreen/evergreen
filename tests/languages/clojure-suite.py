@@ -23,6 +23,7 @@ ADAPTER = Path(__file__).resolve().with_name("cts")
 TIERS = ("auto", "t1", "t2")
 REQUIRED = {
     "clojure.core-test.any-qmark",
+    "clojure.core-test.apply",
     "clojure.core-test.comp",
     "clojure.core-test.count",
     "clojure.core-test.if-some",

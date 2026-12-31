@@ -583,6 +583,9 @@ branch compiles to a native closure. A fixed match takes precedence
 over a variadic branch with the same minimum argument count.
 With no extra arguments the rest binding is `nil`. A `recur` inside
 the variadic branch supplies the rest binding as one value.
+For user-defined variadic functions, `apply` inspects a bounded prefix
+and passes the remaining sequence through. For example,
+`(apply (fn [& xs] (first xs)) (range))` returns `0`.
 
 Use `#(+ % 1)` for a short anonymous function. Inside `#(...)`, `%` and
 `%1` name the first argument, `%2` names the second and `%&` holds extra

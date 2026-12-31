@@ -18,7 +18,19 @@
 ;; The compiled function remains directly callable. A weak key lets
 ;; its extra metadata go when the forwarding closure becomes garbage.
 (defvar *function-tags* (make-hash-table :test 'eq :weakness :key))
+(defvar *variadic-branches* (make-hash-table :test 'eq :weakness :key))
 (defvar *tag-lock* (egcl-thread:make-mutex :name "egclj function metadata"))
+
+;; Keep the compiled rest body available to apply without retaining the
+;; dispatch closure. Named bodies receive that closure as a hidden argument.
+(defun register-variadic (fn minimum named body)
+  (egcl-thread:with-mutex (*tag-lock*)
+    (setf (gethash fn *variadic-branches*) (list minimum named body)))
+  fn)
+
+(defun variadic-branch (fn)
+  (egcl-thread:with-mutex (*tag-lock*)
+    (gethash (or (car (gethash fn *function-tags*)) fn) *variadic-branches*)))
 
 (defun tagged-function (fn m)
   (egcl-thread:with-mutex (*tag-lock*)

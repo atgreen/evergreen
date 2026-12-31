@@ -81,8 +81,25 @@
              unless (value-equal (seq-head a) (seq-head b)) return nil)))
 
 (defun seq-apply (fn first &rest more)
-  (let ((args (cons first more)))
-    (apply (call-target fn) (append (butlast args) (collect-items (car (last args)))))))
+  (let* ((args (cons first more))
+         (prefix (butlast args))
+         (xs (car (last args)))
+         (target (if (consp fn) (var-value fn) fn))
+         (branch (and (functionp target) (variadic-branch target))))
+    (unless branch
+      (return-from seq-apply (apply (call-target target) (append prefix (collect-items xs)))))
+    (destructuring-bind (minimum named body) branch
+      (dolist (item (reverse prefix)) (setf xs (seq-cons item xs)))
+      (let* ((tail (as-seq xs))
+             (fixed (loop repeat minimum while tail collect (seq-head tail)
+                          do (setf tail (seq-next tail)))))
+        ;; A fixed arity at the minimum still takes precedence. Above it,
+        ;; match boundedLength's one extra next and pass the remaining seq.
+        (if tail
+            (progn
+              (seq-next tail)
+              (apply body (append (when named (list target)) fixed (list tail))))
+            (apply target fixed))))))
 
 (defun seq-reduce (fn initial &optional (xs nil supplied))
   (let ((s (as-seq (if supplied xs initial))))
