@@ -63,6 +63,7 @@ REQUIRED = {
     "clojure.core-test.decimal-qmark",
     "clojure.core-test.defn",
     "clojure.core-test.defn-minus",
+    "clojure.core-test.defrecord",
     "clojure.core-test.delay",
     "clojure.core-test.delay-qmark",
     "clojure.core-test.deref",

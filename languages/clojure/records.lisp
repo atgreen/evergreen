@@ -97,6 +97,22 @@
       (unless (entry-at map key (value-hash key)) (setf map (map-put map key nil))))
     (pmap (pmap-size map) (pmap-root map) nil nil class)))
 
+(defun construct-record (class values)
+  ;; The dotted constructor accepts metadata and an extension map after
+  ;; the declared fields. The positional factory only accepts fields.
+  (let ((n (length (native-class-keys class))))
+    (if (= (length values) (+ n 2))
+        (let ((record (record-from-values class (subseq values 0 n)))
+              (extra (nth (1+ n) values)))
+          (when extra
+            (unless (and (pmap-p extra) (not (pmap-set-p extra)))
+              (error "expected a record extension map"))
+            (each-entry extra (lambda (key value)
+                                (unless (member key (native-class-keys class))
+                                  (setf record (map-put record key value))))))
+          (with-meta record (nth n values)))
+        (record-from-values class values))))
+
 (defun publish-name (name value)
   (let* ((key (qualify name))
          (cell (or (gethash key *vars*) (setf (gethash key *vars*) (list nil key)))))
@@ -115,7 +131,8 @@
     ;; Methods can construct another instance of their own record.
     ;; Keep the constructor cells private until the methods compile.
     (let* ((bindings (list (list class (qualify name))
-                           (list constructor (qualify (concatenate 'string name ".")))
+                           (list (lambda (&rest values) (construct-record class values))
+                                 (qualify (concatenate 'string name ".")))
                            (list constructor (qualify (concatenate 'string "->" name)))
                            (list (lambda (map) (record-from-map class map))
                                  (qualify (concatenate 'string "map->" name)))))

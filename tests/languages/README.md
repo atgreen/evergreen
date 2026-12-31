@@ -928,6 +928,8 @@ native-host diagnostic.
 
 `(defrecord Point [x y])` defines a named type with constructors
 `(->Point 20 22)`, `(Point. 20 22)` and `(map->Point {:x 20 :y 22})`.
+The dotted constructor also accepts metadata and an extension map
+after the fields, as in `(Point. 20 22 {:source :input} {:color :red})`.
 [Record tests](clojure-records.py) check keyword lookup, equality,
 destructuring, metadata and persistent updates. Removing an extra key
 with `dissoc` preserves the type. Removing a declared field produces a

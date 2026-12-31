@@ -45,6 +45,15 @@ compare("""
 """, "record factories, fields, type identity, metadata, collisions and persistent updates")
 
 compare("""
+(ns extended)
+(defrecord Point [x y])
+(let [p (Point. 1 2 {:k :v} {:z 3})]
+  (prn [(meta p) (= p (map->Point {:x 1 :y 2 :z 3})) (get p :z)
+        (= (Point. 1 2 nil nil) (->Point 1 2))
+        (try (apply ->Point [1 2 nil nil]) (catch Throwable e :arity))]))
+""", "[{:k :v} true 3 true :arity]\n", "extended record constructor and strict positional factory")
+
+compare("""
 (ns garden)
 (defprotocol Measure "Two ways to measure."
   (amount [this] [this factor] "Optional scale")
