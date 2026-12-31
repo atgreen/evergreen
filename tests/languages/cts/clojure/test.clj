@@ -1,5 +1,5 @@
 ;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
-;; Test-only adapter. Each process loads exactly one upstream test namespace.
+;; Test-only adapter. A test namespace may load other test namespaces.
 (ns clojure.test (:require clojure.walk))
 
 (def tests (atom []))
@@ -7,7 +7,7 @@
 (def failed (atom 0))
 
 (defmacro deftest [name & body]
-  `(swap! tests conj (fn [] ~@body)))
+  `(swap! tests conj (def ~name (fn [] ~@body))))
 
 (defmacro testing [label & body]
   ;; Compile each group and assertion in its own function. Combining a
@@ -40,6 +40,7 @@
                        (clojure.walk/postwalk-replace (into {} (map vector args row)) expr)))
                rows))))
 
-(defn run-tests []
-  (doseq [test @tests] (test))
-  (println "CTS" (count @tests) @passed @failed 0))
+(defn run-tests [ns-sym]
+  (let [selected (filter #(= (str ns-sym) (namespace (symbol %))) @tests)]
+    (doseq [test selected] (test))
+    (println "CTS" (count selected) @passed @failed 0)))

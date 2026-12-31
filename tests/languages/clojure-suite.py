@@ -164,6 +164,7 @@ REQUIRED = {
     "clojure.core-test.nil-qmark",
     "clojure.core-test.not",
     "clojure.core-test.not-any-qmark",
+    "clojure.core-test.not-every-qmark",
     "clojure.core-test.number-qmark",
     "clojure.core-test.object-array",
     "clojure.core-test.odd-qmark",
@@ -324,7 +325,9 @@ def check_adapter(native, hosts, work):
 (deftest probe
   (is (p/thrown? (throw (ex-info "expected" {}))))
   (is (p/thrown? true)))
-(clojure.test/run-tests)
+(ns adapter.other (:require [clojure.test :refer [deftest is]]))
+(deftest probe (is false))
+(clojure.test/run-tests 'user)
 """)
     for tier in TIERS:
         result = execute([*hosts[tier], script], work, (1, 2), trace_t2=tier == "t2")
@@ -373,7 +376,7 @@ def run(args, work):
 """
         else:
             script = native / f"{ns}-{host}.clj"
-            code = f"(require '{ns})\n(clojure.test/run-tests)\n"
+            code = f"(require '{ns})\n(clojure.test/run-tests '{ns})\n"
         script.write_text(code)
         return execute([*hosts[host], script], work, counts[ns], trace_t2=host == "t2")
 
