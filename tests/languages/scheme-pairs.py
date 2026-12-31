@@ -34,8 +34,18 @@ source = """(import (scheme base) (scheme write) (evergreen diagnostics))
 (write calls)
 (set! alternate saved)
 (write (length (alternate (make-list 20000 'x))))
+(define jump #f)
+(write (cons (car (once '(a))) (call/cc (lambda (k) (set! jump k) '(b)))))
+(collect-garbage)
+(jump '(c))
+(jump '(d))
+(write calls)
+(write (guard (e (else 'caught)) (cadr (once '(1)))))
+(write calls)
+(write (let ((cons list) (car cdr)) (cons (car '(a b)) 'c)))
+(write (list (null? #f) (pair? '()) (pair? (cons 1 2)) (null? '())))
 """
-expected = "(1 3 5)(c b a)2odddotted2(1 3)5(1 (3 . 4) 2 ())(1 3 4)610000"
+expected = "(1 3 5)(c b a)2odddotted2(1 3)5(1 (3 . 4) 2 ())(1 3 4)610000(a b)(a c)(a d)7caught8((b) c)(#f #f #t #t)"
 for tier in ("t1", "t2", "auto"):
     p = subprocess.run([binary, "--tier", tier, "-"], input=source, text=True,
                        capture_output=True, timeout=40)

@@ -464,7 +464,7 @@
         (result :add x y))
       (result :invoke (literal fn) x y)))
 
-(defun direct-binary (fn args location next)
+(defun direct-binary (args next combine)
   ;; Either operand can still capture the continuation. The primitive
   ;; itself returns exactly one value and never calls back into Scheme.
   (expression (first args)
@@ -473,7 +473,7 @@
         (push (cons key x) (builder-locals *body*))
         (expression (second args)
           (lambda (y)
-            (deliver (numeric-result fn (lexical-home key) y location) next)))))))
+            (deliver (funcall combine (lexical-home key) y) next)))))))
 
 (defun argument-group (earlier &rest items)
   (cons items earlier))
@@ -529,7 +529,8 @@
            (let* ((items (proper-items node)) (args (rest items))
                   (head (syntax-value (first items)))
                   (op (and (name-p head) (not (lexical-home head)) (symbol-name head)))
-                  (binary (and op (= 2 (length args)) (standard-binary head op))))
+                  (binary (and op (= 2 (length args)) (standard-binary head op)))
+                  (path (and op (loop-pair-op items))))
              (cond
                ((equal op "quote")
                 (unless (= (length args) 1) (fail node "quote takes one operand"))
@@ -556,7 +557,14 @@
                   (lambda (value)
                     (emit :cell-store (cell (first args)) value)
                     (deliver (literal +unspecified+) next))))
-               (binary (direct-binary binary args (syntax-location node) next))
+               (binary
+                (direct-binary args next
+                  (lambda (x y) (numeric-result binary x y (syntax-location node)))))
+               (path
+                (if (eq (first path) :cons)
+                    (direct-binary args next (lambda (x y) (result :cons x y)))
+                    (expression (first args)
+                      (lambda (x) (deliver (pair-result items path x) next)))))
                ((and (consp head) (closed-loop head args next)))
                (t (application items next nil
                                (when (and (equal op "+") (= (length args) 2))
