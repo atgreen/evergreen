@@ -266,7 +266,8 @@ Visit <http://127.0.0.1:8000/> in a recent Chrome or Firefox. Serve
 over localhost or HTTPS so the service worker can enable cross-origin
 isolation for shared memory. The worker has a browser-local filesystem
 and environment. Files outside `/tmp` can persist in browser storage.
-Use Shift-Enter for another line and Enter to submit.
+Enter runs a complete form and otherwise starts an indented line.
+Use the arrow keys for history and Ctrl-R to search it.
 
 To build both versions from the repository root, install Rust nightly
 with rust-src, SBCL and Node 24, then run

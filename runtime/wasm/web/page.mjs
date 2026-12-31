@@ -2,42 +2,53 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 // The page: a terminal for EGCL, which runs in a worker.
+import { Editor } from './editor.mjs';
 import { HEAD, INTERRUPT, RING, SHOWN, TAIL, WAITING, WORDS, cost } from './shared.mjs';
 
 const program = document.documentElement.dataset.program || 'egcl';
 const $ = (id) => document.getElementById(id);
-const screen = $('screen'), output = $('output'), input = $('input'), state = $('state');
-// Output to keep. Laying out more lines makes the page slow.
-const LINES = 5000, CHARACTERS = 500_000;
+const screen = $('screen'), state = $('state');
 
-// The spans in OUTPUT, oldest first, as [span, lines, characters].
-let chunks = [];
-let lines = 0, characters = 0;
-const clear = () => { output.replaceChildren(); chunks = []; lines = characters = 0; };
+// The terminal. Lisp's output goes to it, and the editor draws in it.
+const dark = matchMedia('(prefers-color-scheme: dark)');
+const theme = () => (dark.matches
+  ? { background: '#141816', foreground: '#e3e9e5', cursor: '#7fd3a0', selectionBackground: '#33503f' }
+  : { background: '#ffffff', foreground: '#1b211d', cursor: '#17603a', selectionBackground: '#cfe6d8',
+      black: '#1b211d', red: '#a4262c', green: '#17603a', yellow: '#8a5a00', blue: '#1f5fa8', magenta: '#8a2f7f',
+      cyan: '#0b6b74', white: '#5b665f', brightBlack: '#6b766f' });
+const term = new Terminal({
+  convertEol: true, cursorBlink: true, scrollback: 5000, theme: theme(),
+  fontFamily: 'ui-monospace, Menlo, Consolas, monospace', fontSize: 14,
+});
+const fit = new FitAddon.FitAddon();
+term.loadAddon(fit);
+term.open(screen);
+fit.fit();
+dark.addEventListener('change', () => { term.options.theme = theme(); });
 
-const show = (text, kind = '') => {
-  // Only the end of a long burst can stay.
-  if (text.length > CHARACTERS) text = text.slice(-CHARACTERS);
-  const parts = text.split('\n');
-  if (parts.length > LINES) text = parts.slice(-LINES).join('\n');
-  const span = document.createElement('span');
-  span.className = kind;
-  span.textContent = text;
-  output.append(span);
-  const count = Math.min(parts.length, LINES) - 1;
-  chunks.push([span, count, text.length]);
-  lines += count;
-  characters += text.length;
-  let old = 0;
-  while (old < chunks.length - 1 && (lines > LINES || characters > CHARACTERS)) {
-    const [first, n, size] = chunks[old++];
-    first.remove();
-    lines -= n;
-    characters -= size;
-  }
-  chunks.splice(0, old);
+// What the terminal has shown, as plain text, for whoever asks.
+const KEPT = 500_000;
+let log = '', total = 0;
+// The unfinished last line of the output: the prompt, when Lisp waits.
+let tail = '';
+const record = (text) => {
+  log += text;
+  total += text.length;
+  if (log.length > 2 * KEPT) log = log.slice(-KEPT);
 };
-const follow = () => { screen.scrollTop = screen.scrollHeight; };
+const plain = (text) => text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+
+const history = JSON.parse(localStorage.getItem(program + '-history') ?? '[]');
+const editor = new Editor({
+  language: program,
+  history,
+  write: (text) => term.write(text),
+  columns: () => term.cols,
+  saved: () => localStorage.setItem(program + '-history', JSON.stringify(history)),
+  submit: (text) => send(text),
+});
+new ResizeObserver(() => { fit.fit(); }).observe(screen);
+term.onResize(() => editor.resized());
 
 // Files outside /tmp stay in the browser, by path.
 const files = await new Promise((resolve) => {
@@ -81,23 +92,44 @@ function feed() {
 function paint() {
   const batch = pending;
   pending = [];
-  let shown = 0, text = '', stream = 1;
-  const flush = () => { if (text) show(text, stream === 2 ? 'error' : ''); text = ''; };
+  if (!batch.length) return;
+  let shown = 0, text = '';
   for (const { fd, bytes } of batch) {
-    if (fd !== stream) flush();
-    stream = fd;
-    text += decoders[fd].decode(bytes, { stream: true });
+    const part = decoders[fd].decode(bytes, { stream: true });
+    text += fd === 2 && part ? `\x1b[31m${part}\x1b[39m` : part;
+    const seen = plain(part);
+    record(seen);
+    const cut = seen.lastIndexOf('\n');
+    tail = cut < 0 ? tail + seen : seen.slice(cut + 1);
     shown += cost(bytes);
   }
-  flush();
-  follow();
-  Atomics.add(control, SHOWN, shown);
-  Atomics.notify(control, SHOWN);
+  // Output from another thread can arrive in the middle of an entry.
+  const editing = editor.active;
+  if (editing) editor.hide();
+  term.write(text, () => {
+    // Lisp may go on once the terminal has taken this in.
+    Atomics.add(control, SHOWN, shown);
+    Atomics.notify(control, SHOWN);
+  });
+  if (editing) {
+    if (tail) term.write('\r\n');
+    tail = '';
+    editor.show(editor.prompt);
+  }
+}
+
+// Lisp waits for input. Whatever it wrote last on the line is its prompt.
+function prompt() {
+  paint();
+  set('Ready');
+  if (editor.active) return;
+  term.write('\r');
+  editor.begin(tail);
+  tail = '';
 }
 
 export function send(text) {
-  show(`${text}\n`, 'typed');
-  follow();
+  record(`${text}\n`);
   set('Running');
   typed.push(...new TextEncoder().encode(`${text}\n`));
   feed();
@@ -114,13 +146,17 @@ async function start() {
   worker?.terminate();
   typed = [];
   pending = [];
-  clear();
+  editor.active = false;
+  term.reset();
+  log = tail = '';
+  total = 0;
   set('Loading…');
   control = new Int32Array(new SharedArrayBuffer(4 * WORDS));
   ring = new Uint8Array(new SharedArrayBuffer(RING));
   decoders = { 1: new TextDecoder(), 2: new TextDecoder() };
   worker = new Worker(new URL('worker.mjs', import.meta.url), { type: 'module' });
-  worker.onerror = (event) => { set('Stopped'); show(`${event.message}\n`, 'error'); };
+  const problem = (text) => { record(text); term.write(`\x1b[31m${text}\x1b[39m`); };
+  worker.onerror = (event) => { set('Stopped'); problem(`${event.message}\n`); };
   worker.onmessage = ({ data }) => {
     if (data.bytes !== undefined && data.fd !== undefined) {
       if (!pending.length) {
@@ -134,7 +170,7 @@ async function start() {
       if (data.bytes) store('readwrite').put(data.bytes, data.path);
       else store('readwrite').delete(data.path);
     } else if (data.waiting) {
-      set('Ready');
+      prompt();
     } else if (data.progress) {
       const size = (n) => (n / 1e6).toFixed(1);
       set(data.total ? `Loading ${size(data.progress)} of ${size(data.total)} MB` : `Loading ${size(data.progress)} MB`);
@@ -144,48 +180,44 @@ async function start() {
       set(`Lisp ended with status ${data.exit}`);
     } else if (data.failure) {
       set('Stopped');
-      show(`${data.failure}\n`, 'error');
+      problem(`${data.failure}\n`);
     }
   };
   worker.postMessage({ control, input: ring, program, url: new URL(program + '.gz', location.href).href, saved: await savedFiles(), args: [] });
-  input.focus();
+  term.focus();
 }
 
-// The lines typed before, for the arrow keys.
-const history = JSON.parse(localStorage.getItem(program + "-history") ?? '[]');
-let place = history.length;
-const grow = () => { input.rows = Math.min(20, input.value.split('\n').length); };
-const recall = (n) => {
-  place = Math.max(0, Math.min(history.length, n));
-  input.value = history[place] ?? '';
-  grow();
-};
-input.addEventListener('input', grow);
-input.addEventListener('keydown', (event) => {
-  if (event.isComposing) return;
-  const { key } = event;
-  const before = input.value.slice(0, input.selectionStart);
-  if (key === 'Enter' && !event.shiftKey) {
-    const { value } = input;
-    if (value.trim() && value !== history.at(-1)) history.push(value);
-    history.splice(0, history.length - 500);
-    localStorage.setItem(program + "-history", JSON.stringify(history));
-    recall(history.length);
-    send(value);
-  } else if (key === 'ArrowUp' && !before.includes('\n')) {
-    recall(place - 1);
-  } else if (key === 'ArrowDown' && !input.value.slice(input.selectionEnd).includes('\n')) {
-    recall(place + 1);
-  } else if (key === 'c' && event.ctrlKey && input.selectionStart === input.selectionEnd && getSelection().isCollapsed) {
-    interrupt();
-  } else {
-    return;
-  }
-  event.preventDefault();
+term.onData((data) => {
+  if (editor.active) editor.data(data);
+  else if (data === '\x03') interrupt();
 });
-$('interrupt').addEventListener('click', () => { interrupt(); input.focus(); });
+term.attachCustomKeyEventHandler((event) => {
+  if (event.type !== 'keydown') return true;
+  const control = event.ctrlKey || event.metaKey;
+  if (control && event.key === 'c' && term.hasSelection()) {
+    navigator.clipboard?.writeText(term.getSelection());
+    term.clearSelection();
+    return false;
+  }
+  // The browser pastes. The terminal would send a control character.
+  if (control && event.key === 'v') return false;
+  if (event.key === 'Enter' && event.ctrlKey && editor.active) {
+    editor.enter();
+    event.preventDefault();
+    return false;
+  }
+  if (event.key === 'Enter' && event.shiftKey && editor.active) {
+    editor.data('\x1b\r');
+    event.preventDefault();
+    return false;
+  }
+  return true;
+});
+$('interrupt').addEventListener('click', () => { interrupt(); term.focus(); });
 $('restart').addEventListener('click', start);
-screen.addEventListener('mouseup', () => { if (getSelection().isCollapsed) input.focus(); });
+
+// For tests and for other scripts on the page.
+globalThis.repl = { text: () => log, total: () => total, since: (from) => log.slice(Math.max(0, log.length - (total - from))), paste: (text) => term.paste(text), editor, term };
 
 const NOT_SHARED = 'This browser does not let the page use shared memory, which EGCL needs.';
 if (crossOriginIsolated) {

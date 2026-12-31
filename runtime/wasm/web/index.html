@@ -5,24 +5,21 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Evergreen Common Lisp</title>
+<link rel="stylesheet" href="xterm.css">
 <style>
   :root { color-scheme: light dark; --quiet: light-dark(#5b665f, #98a49c); --line: light-dark(#d5dcd7, #333b36);
-          --typed: light-dark(#17603a, #7fd3a0); --error: light-dark(#a4262c, #ff9d97); }
+          --page: light-dark(#fff, #141816); }
   * { box-sizing: border-box; }
   body { margin: 0; height: 100dvh; display: flex; flex-direction: column; font: 15px/1.45 system-ui, sans-serif;
-         background: light-dark(#fff, #141816); color: light-dark(#1b211d, #e3e9e5); }
+         background: var(--page); color: light-dark(#1b211d, #e3e9e5); }
   header { display: flex; align-items: center; gap: .75rem; padding: .5rem 1rem; border-bottom: 1px solid var(--line); }
   h1 { font-size: 1rem; margin: 0; }
   #state { color: var(--quiet); flex: 1; }
   button { font: inherit; padding: .2rem .8rem; }
-  #screen { flex: 1; overflow: auto; padding: .75rem 1rem; }
-  #output, #input { font: 14px/1.45 ui-monospace, Menlo, Consolas, monospace; }
-  #output { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-  .typed { color: var(--typed); }
-  .error { color: var(--error); }
-  #entry { display: flex; gap: .5rem; padding: .5rem 1rem; border-top: 1px solid var(--line); }
-  #input { flex: 1; resize: none; padding: .4rem .5rem; color: inherit; background: transparent; border: 1px solid var(--line);
-           border-radius: 4px; }
+  #screen { flex: 1; min-height: 0; padding: .5rem 0 .5rem .75rem; }
+  footer { padding: .3rem 1rem; border-top: 1px solid var(--line); color: var(--quiet); font-size: .8rem;
+           white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  kbd { font: inherit; border: 1px solid var(--line); border-radius: 3px; padding: 0 .25rem; }
 </style>
 <header>
   <h1>Evergreen Common Lisp</h1>
@@ -30,10 +27,11 @@
   <button id="interrupt" title="Ctrl-C">Interrupt</button>
   <button id="restart">Restart</button>
 </header>
-<main id="screen"><pre id="output" role="log"></pre></main>
-<div id="entry">
-  <textarea id="input" rows="1" aria-label="Lisp input" spellcheck="false" autocapitalize="off" autocomplete="off"
-            placeholder="Enter sends, Shift-Enter adds a line"></textarea>
-</div>
+<main id="screen" aria-label="Lisp input"></main>
+<footer><kbd>Enter</kbd> runs a complete form and otherwise starts an indented line ·
+  <kbd>Alt-Enter</kbd> new line · <kbd>Ctrl-Enter</kbd> send as it is · <kbd>Tab</kbd> indent ·
+  <kbd>↑</kbd> <kbd>↓</kbd> history · <kbd>Ctrl-R</kbd> search · <kbd>Ctrl-C</kbd> interrupt</footer>
+<script src="xterm.js"></script>
+<script src="xterm-addon-fit.js"></script>
 <script type="module" src="page.mjs"></script>
 </html>

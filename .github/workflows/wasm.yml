@@ -57,6 +57,9 @@ jobs:
       - name: Test the runtime as WebAssembly
         run: runtime/tests/wasm/run.sh
 
+      - name: Test the page's line editor
+        run: node runtime/tests/wasm/editor.mjs
+
       - name: Build egcl and the page
         run: runtime/wasm/build.sh
 

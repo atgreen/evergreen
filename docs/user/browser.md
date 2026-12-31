@@ -11,6 +11,27 @@ Node you need version 24 or later.
 ## Try it
 
 The newest release runs at <https://atgreen.github.io/evergreen/repl/>.
+Evergreen Scheme is at <https://atgreen.github.io/evergreen/repl/scheme/> and
+the Clojure preview at <https://atgreen.github.io/evergreen/repl/clojure/>.
+
+Each page is a terminal with a line editor for Lisp:
+
+| Key | Does |
+|---|---|
+| Enter | Runs a complete form. In an unfinished one, starts a new indented line. |
+| Alt-Enter, Shift-Enter | Starts a new line in any case. |
+| Ctrl-Enter | Sends the entry as it is, for input that is not Lisp. |
+| Tab | Indents the current line. |
+| Up, Down | Move through the lines of an entry, and then through earlier entries. |
+| Ctrl-R | Searches earlier entries. Ctrl-R again looks further back, Ctrl-G gives up. |
+| Ctrl-A, Ctrl-E, Ctrl-K, Ctrl-U, Ctrl-W, Ctrl-Y, Alt-B, Alt-F | Move and delete as in a shell. |
+| Ctrl-C | Interrupts running code, or drops the entry. With text selected, copies it. |
+
+The bracket that matches the one at the cursor is highlighted. Earlier
+entries are kept by the browser, up to 500 for each language. Keys typed
+while code runs are not kept. The terminal is
+[xterm.js](https://xtermjs.org/), whose licence is in `XTERM-LICENSE.txt`
+beside the page.
 
 It also runs with [ICL](https://github.com/atgreen/icl)'s interface at
 <https://atgreen.github.io/evergreen/icl/>: an editor with highlighting and
