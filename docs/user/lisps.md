@@ -65,7 +65,7 @@ try `(missing 1)`, read the line and column in the diagnostic, define
 
 **Clojure.** Run `target/release/egclj examples/clojure/histogram.clj`.
 Three [workers](../../examples/clojure/histogram.clj) update a shared
-count and print `[[cedar 2] [fir 4] [pine 2]]`. At `user=>`, use
+count and print `[[cedar 2] [fir 4] [pine 2]]`. At `user>`, use
 `(prn *command-line-args*)` to see the script arguments or `nil` when
 there are none. A missing name reports the source location. Define it
 and retry. For failures inside a future, dereference it with `@` to

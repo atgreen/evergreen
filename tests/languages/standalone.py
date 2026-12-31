@@ -64,7 +64,7 @@ def exercise(name, banner, prompt, definition, filename, program, options):
 
 exercise("egscm", "Scheme", "EGSCM> ", "(define (add2 x) (+ x 2))", "probe.scm",
          "(write (cdr (command-line)))", [])
-exercise("egclj", "Clojure", "user=> ", "(defn add2 [x] (+ x 2))", "probe.clj",
+exercise("egclj", "Clojure", "user> ", "(defn add2 [x] (+ x 2))", "probe.clj",
          "(prn *command-line-args*)", [])
 exercise("egcl", "Common Lisp", "CL-USER> ", "(defun add2 (x) (+ x 2))", "probe.lisp",
          "(write (last (egcl-ext:raw-command-line-arguments) 3))", ["--no-init", "--load"])
