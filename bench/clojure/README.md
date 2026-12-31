@@ -160,7 +160,7 @@ The [Evergreen results](results/2394bc97b-evergreen.tsv) use the same
 status. The 216 complete namespaces include all 188 from the last paired
 run and cover 6,301 of 10,466 reference assertions. The 28 additions
 cover bit operations, printing, records, protocols, types and `contains?`.
-ClojureNative's latest paired results are in the `6fc160228` table above.
+This sweep ran Evergreen alone.
 
 | Upstream group | Passed | Execution errors | Count differences |
 | --- | ---: | ---: | ---: |
@@ -183,6 +183,38 @@ make egclj
 python3 tests/languages/clojure-suite.py --all --jobs 6 \
   --out build/clojure/all.jsonl --table build/clojure/all.tsv
 ```
+
+### Paired rerun at `3e68e86f8`
+
+The [paired results](results/3e68e86f8-suite.tsv) use the two commands
+under `6fc160228` with five workers, the same ClojureNative build and
+JVM Clojure 1.12.5. All three Evergreen modes agreed on every namespace.
+They retained all 188 passes from that paired run and added 41.
+ClojureNative's status stayed the same on all 369 namespaces.
+
+| Outcome | Both | Evergreen only | ClojureNative only | Neither |
+| --- | ---: | ---: | ---: | ---: |
+| Passed with matching JVM counts | 169 | 60 | 88 | 52 |
+
+| Runtime | Passed | Execution errors | Failed checks or reported errors | Count differences | Skipped | Timed out |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Evergreen (each mode) | 229 | 134 | 0 | 6 | 0 | 0 |
+| ClojureNative | 257 | 44 | 42 | 15 | 11 | 0 |
+
+Passing namespaces include 6,667 of 10,466 reference assertions for
+Evergreen and 6,056 for ClojureNative. A namespace earns one pass
+regardless of its size. For example, Evergreen passed all 33 assertions
+in `alength` and could not run the 15 in `abs`. ClojureNative passed
+`abs` and returned 0 for `(alength (identity nil))`, where the JVM and
+Evergreen threw. Neither total credits partial results.
+
+Evergreen's six count differences include the previous five plus
+`juxt`. Its 13 executed assertions passed. The remaining assertion
+checks `((juxt nil))` only under `:clj`, `:cljs` or `:cljr`.
+The [local check](../../tests/languages/clojure-numbers.py) verifies
+the exception separately. No forced T2 fallback was recorded.
+The tested egclj SHA-256 was
+`fa5c3d25d566fc69d629f347a1abd25d125d6d7635237b1da4049254f72e3b1b`.
 
 ## First whole-script measurements
 

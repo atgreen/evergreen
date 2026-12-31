@@ -231,6 +231,7 @@ REQUIRED = {
     "clojure.core-test.true-qmark",
     "clojure.core-test.type",
     "clojure.core-test.unsigned-bit-shift-right",
+    "clojure.core-test.update",
     "clojure.core-test.val",
     "clojure.core-test.vals",
     "clojure.core-test.vary-meta",
