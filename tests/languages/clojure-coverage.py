@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "ade0e4bfbe1c512dfcb7a87ed5ac6545a622171e0b9fcd5971591840445c228c"
+PROBE_DIGEST = "48a14de3e3bc86c4e7e6b2af2981b08af02c0da762bd1904afb8a6fe99789bcc"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -219,6 +219,11 @@ PROBES = [
     ("clojure.core/subs", "3", '(subs "a😀b" 1 3)'),
     ("clojure.core/gensym", "0", r'(boolean (re-matches #"G__\d+" (name (gensym))))'),
     ("clojure.core/gensym", "1", r'(boolean (re-matches #"tmp\d+" (name (gensym "tmp"))))'),
+    ("clojure.core/num", "1", "(mapv num [nil 1 1/3 1.0 2.0M 3N])"),
+    ("clojure.core/biginteger", "1", '(biginteger "12345678901234567890")'),
+    ("clojure.core/numerator", "1", "(numerator -6/8)"),
+    ("clojure.core/denominator", "1", "(denominator -6/8)"),
+    ("clojure.core/rationalize", "1", "(mapv rationalize [1.1 1.5M 1N 1/2])"),
 ]
 
 

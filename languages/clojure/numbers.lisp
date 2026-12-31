@@ -142,6 +142,11 @@
     (sign-test "pos?" #'plusp)
     (sign-test "neg?" #'minusp))
   (funcall bind "bigint" #'as-big-int)
+  (funcall bind "biginteger" #'as-big-integer)
+  (funcall bind "numerator" (lambda (x) (ratio-part #'numerator x)))
+  (funcall bind "denominator" (lambda (x) (ratio-part #'denominator x)))
+  (funcall bind "num" #'num-value)
+  (funcall bind "rationalize" #'rationalize-number)
   (funcall bind "bigdec" #'as-decimal)
   (funcall bind "char" (lambda (x)
                          (if (characterp x) x

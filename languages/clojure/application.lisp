@@ -39,7 +39,7 @@
         ((eq x :false) (write-string "false"))
         ((eq x :empty) (write-string "()"))
         ((small-int-p x) (princ (small-int-value x)))
-        ((big-int-p x) (princ (big-int-value x)) (write-char #\N))
+        ((big-int-p x) (princ (big-int-value x)) (when (big-int-tagged x) (write-char #\N)))
         ((and (integerp x) (not (fixed-integer-p x))) (princ x) (write-char #\N))
         ((decimal-p x) (write-string (decimal-string x)) (write-char #\M))
         ((floatp x)

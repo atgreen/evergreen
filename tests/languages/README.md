@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 199 example programs, and compares each example's output
+inventory and 204 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -674,6 +674,13 @@ match. Use `bigint` and `bigdec` to convert values. Converting a fraction
 like `1/3` to a decimal raises an error because it has no terminating
 decimal expansion. Materializing a decimal as an exact ratio currently
 requires an absolute scale of at most 100,000.
+
+`num` accepts numbers and `nil`. `rationalize` converts finite floating
+and decimal values to exact numbers using their decimal representations.
+For example, `(rationalize 1.1)` gives `11/10`. `numerator` and
+`denominator` require a ratio and return arbitrary-precision integers.
+Like `biginteger`, they print without the `N` suffix. For example,
+`(numerator -6/8)` prints `-3`, and `(inc (numerator -6/8))` prints `-2N`.
 
 Arithmetic keeps exact values when possible. For example,
 `(+ 0.1M 0.2M)` yields `0.3M` and `(* 1.20M 2.0M)` yields `2.400M`.

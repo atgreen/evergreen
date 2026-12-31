@@ -20,7 +20,7 @@
                 "Vector" "Map" "Set" "List" "Seq" "Function" "Class" "Var"
                 "Atom" "Ref" "Agent" "Future" "Promise" "Delay"))
   (setf (gethash name *classes*) (native-class name (builtin-class "Object"))))
-(dolist (name '("Byte" "Short" "Long" "BigInt" "BigDecimal" "Ratio" "Float" "Double"))
+(dolist (name '("Byte" "Short" "Long" "BigInt" "BigInteger" "BigDecimal" "Ratio" "Float" "Double"))
   (setf (gethash name *classes*) (native-class name (builtin-class "Number"))))
 
 (setf (gethash "LazySeq" *classes*) (native-class "LazySeq" (builtin-class "Seq")))
@@ -62,7 +62,9 @@
             (cond ((stringp x) "String") ((characterp x) "Character")
                   ((member x '(:true :false)) "Boolean")
                   ((small-int-p x) (if (eq (small-int-kind x) :byte) "Byte" "Short"))
-                  ((typep x '(signed-byte 64)) "Long") ((or (integerp x) (big-int-p x)) "BigInt")
+                  ((typep x '(signed-byte 64)) "Long")
+                  ((and (big-int-p x) (not (big-int-tagged x))) "BigInteger")
+                  ((or (integerp x) (big-int-p x)) "BigInt")
                   ((decimal-p x) "BigDecimal")
                   ((rationalp x) "Ratio") ((typep x 'single-float) "Float") ((floatp x) "Double")
                   ((keyword-value-p x) "Keyword") ((name-p x) "Symbol")
@@ -195,6 +197,7 @@
   (funcall bind "clojure.lang.LazySeq" (builtin-class "LazySeq"))
   (funcall bind "clojure.lang.Delay" (builtin-class "Delay"))
   (funcall bind "clojure.lang.BigInt" (builtin-class "BigInt"))
+  (funcall bind "java.math.BigInteger" (builtin-class "BigInteger"))
   (funcall bind "type" (lambda (x)
                          (let ((tag (lookup (metadata x) (keyword-name "type"))))
                            (if (member tag '(nil :false)) (value-class x) tag))))

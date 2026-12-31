@@ -7,6 +7,30 @@ import subprocess
 from clojure_reference import compare
 
 compare("""
+(prn (mapv (fn [f] (mapv #(try (f %) (catch Throwable e :bad))
+                          [nil 1 1N 2/4 -5/7 1.0M ##Inf ##NaN])) [numerator denominator]))
+(let [n (numerator -3/7)]
+  (prn (integer? n) (int? n) (instance? java.math.BigInteger n)
+       (instance? clojure.lang.BigInt n) (bigint n) (abs n) (rationalize n) (- n)
+       (get [:a :b] (denominator 1/2) :none) (get [:a :b] (numerator 1/2) :none)))
+(prn (mapv (fn [v] (try (biginteger v) (catch Throwable e :bad)))
+           [1 -2N "123" -3.99 2.50M 17/7 :a nil true]))
+(prn (mapv rationalize [nil 1 1N 0.50M 1.50 0.1 1.0e-6 1.5e7 (float 0.1) (/ 1.0 3.0)]))
+(prn (mapv (fn [v] (try (rationalize v) (catch Throwable e :bad)))
+           [nil false :foo "4" ##NaN ##Inf ##-Inf 1 1.1]))
+(prn (mapv (fn [x] (try (num x) (catch Throwable e :bad)))
+           [nil 1 1.0 0.5M 1N 1/2 :foo "123" [] {} true]))
+(prn (numerator 222222222222222222223/3) (denominator 1/222222222222222222223))
+""", """[[:bad :bad :bad 1 -5 :bad :bad :bad] [:bad :bad :bad 2 7 :bad :bad :bad]]
+true false true false -3N 3N -3 3N :none :b
+[1 -2 123 -3 2 2 :bad :bad :bad]
+[nil 1 1N 1/2 3/2 1/10 1/1000000 15000000N 2500000037252903/25000000000000000 3333333333333333/10000000000000000]
+[nil :bad :bad :bad :bad :bad :bad 1 11/10]
+[nil 1 1.0 0.5M 1N 1/2 :bad :bad :bad :bad :bad]
+222222222222222222223 222222222222222222223
+""", "ratio parts, arbitrary precision, decimal rationalization and numeric validation")
+
+compare("""
 (prn [(rand 0) (rand-int 0) (rand-int 1) (rand-int -1) (rand-int 1/2)
       (rand-nth nil) (rand-nth [false]) (rand-nth (list :ok)) (rand-nth "x")])
 (prn [(every? #(and (double? %) (<= 0 %) (< % 1)) (repeatedly 32 rand))
