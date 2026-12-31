@@ -909,8 +909,15 @@ clauses, `throw`, `finally`, `ex-info`, `ex-data`, `ex-cause` and
 `ex-message`. Native catch categories include `Exception`, `Throwable`,
 `RuntimeException`, `ArithmeticException` and `clojure.lang.ExceptionInfo`.
 Other Java class names are rejected. A `recur` cannot cross a `try`
-boundary. `println` displays strings without quotes even inside
-collections. `prn` and the REPL retain quotes.
+boundary.
+
+Use `print` and `println` for display, or `pr` and `prn` for readable
+quotes and escapes. `println` and `prn` add a newline. The corresponding
+`print-str`, `println-str`, `pr-str` and `prn-str` functions return strings.
+For several calls, `(with-out-str (print "a") (print "b"))` returns
+`"ab"`. It temporarily binds `*out*` and restores the previous writer
+even if the body throws. A future inherits that binding. Wait for it
+inside the body to include its output in the resulting string.
 
 [Binding tests](clojure-bindings.py) exercise nested vector and map
 destructuring in `let`, `loop` and function arguments. They cover `&`,

@@ -3,10 +3,25 @@
 (in-package :evergreen.clojure)
 
 (defvar *readable-output* t)
+(defvar *out-var* (list nil "clojure.core/*out*" (map-literal (keyword-name "dynamic") :true)))
+(defvar *readably-var* (list :true "clojure.core/*print-readably*"
+                            (map-literal (keyword-name "dynamic") :true)))
+
+(defun write-readable-string (s)
+  (write-char #\")
+  (loop for ch across s do
+    (case ch
+      (#\Newline (write-string "\\n")) (#\Return (write-string "\\r"))
+      (#\Tab (write-string "\\t")) (#\Page (write-string "\\f"))
+      (#\Backspace (write-string "\\b"))
+      ((#\\ #\") (write-char #\\) (write-char ch))
+      (otherwise (write-char ch))))
+  (write-char #\"))
 
 (defun write-value (x)
   (cond ((null x) (write-string "nil"))
         ((and (not *readable-output*) (or (stringp x) (characterp x))) (princ x))
+        ((stringp x) (write-readable-string x))
         ((characterp x)
          (write-char #\\)
          (write-string (or (car (rassoc x *named-characters*)) (string x))))
@@ -70,18 +85,25 @@
         (t (write x :pretty nil)))
   nil)
 
-(defun print-line (xs)
-  (loop for (x . more) on xs do
-    (write-value x)
-    (when more (write-char #\Space)))
-  (terpri)
+(defun print-values (xs readable newline)
+  (let ((*standard-output* (var-value *out-var*))
+        (*readable-output* (and readable (not (member (var-value *readably-var*) '(nil :false))))))
+    (loop for (x . more) on xs do
+      (write-value x)
+      (when more (write-char #\Space)))
+    (when newline (terpri)))
   nil)
 
-(defun println (&rest xs)
-  (let ((*readable-output* nil)) (print-line xs)))
+(defun capture-output (body)
+  ;; Bind the Clojure Var so nested calls and futures share the writer.
+  (with-output-to-string (out)
+    (with-bindings body *out-var* out)))
 
-(defun prn (&rest xs)
-  (let ((*readable-output* t)) (print-line xs)))
+(defun bind-printer (bind name readable newline)
+  (let ((printer (lambda (&rest xs) (print-values xs readable newline))))
+    (funcall bind name printer)
+    (funcall bind (concatenate 'string name "-str")
+             (lambda (&rest xs) (capture-output (lambda () (apply printer xs)))))))
 
 (defun str (&rest xs)
   (with-output-to-string (*standard-output*)
@@ -193,8 +215,17 @@
               (list *standard-input* name (map-literal (keyword-name "dynamic") :true))))
       (bind "str" #'str)
       (transducer-procedures #'bind)
-      (bind "prn" #'prn)
-      (bind "println" #'println)
+      (setf (car *out-var*) *standard-output*
+            (gethash (second *out-var*) table) *out-var*
+            (gethash (second *readably-var*) table) *readably-var*
+            (gethash "evergreen/capture-output" table)
+            (list #'capture-output "evergreen/capture-output"))
+      (bind-printer #'bind "pr" t nil)
+      (bind-printer #'bind "prn" t t)
+      (bind-printer #'bind "print" nil nil)
+      (bind-printer #'bind "println" nil t)
+      (bind "newline" (lambda () (terpri (var-value *out-var*)) nil))
+      (bind "flush" (lambda () (finish-output (var-value *out-var*)) nil))
       (bind "collect-garbage" (lambda () (egcl-ext:gc :full t) nil)))
     (setf (gethash "evergreen/function-tier" table)
           (list #'egcl-ext:function-tier "evergreen/function-tier")

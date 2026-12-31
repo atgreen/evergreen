@@ -6,6 +6,19 @@ import subprocess
 from tempfile import TemporaryDirectory
 from clojure_reference import binary, compare
 
+compare(r"""
+(prn [(print-str "a" ["b" \c]) (pr-str "a" ["b" \c])
+      (println-str) (prn-str) (binding [*print-readably* false] (pr-str "x"))])
+(prn [(with-out-str (print "A") (print (with-out-str (pr "B"))) (newline) (flush))
+      (with-out-str (try (with-out-str (print "gone") (throw (ex-info "oops" {})))
+                         (catch Throwable e (print "ok"))))
+      (with-out-str @(future (println "thread")))])
+(prn [(pr-str "a\nb\t\"c\\d\r\f\b") (pr-str nil) (print-str) (pr-str)])
+""", r"""["a [b c]" "\"a\" [\"b\" \\c]" "\n" "\n" "x"]
+["A\"B\"\n" "ok" "thread\n"]
+["\"a\\nb\\t\\\"c\\\\d\\r\\f\\b\"" "nil" "" ""]
+""", "escaped output, nested capture, unwinding and conveyed writers")
+
 compare("""
 (prn [(str) (str nil "雪" :ok false 42) (apply str (reverse "abc"))])
 (prn [(= #{1 2} (set [1 1 2])) (set nil) (frequencies nil)])

@@ -89,8 +89,8 @@
    x))
 
 (defun show-walk (x)
-  (write-string "Walked: ")
-  (prn x)
+  (print-values (list "Walked: ") nil nil)
+  (print-values (list x) t t)
   x)
 
 (defun walk-procedures (bind)
