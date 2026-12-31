@@ -47,7 +47,42 @@
       (loop while (and lines (equal "" (car lines))) do (pop lines)))
     (apply #'make-vec (nreverse lines))))
 
+(defun escape-text (s mapping)
+  (with-output-to-string (out)
+    (loop for ch across s for replacement = (funcall (call-target mapping) ch) do
+      (if (member replacement '(nil :false))
+          (write-char ch out)
+          (write-string (str replacement) out)))))
+
+(defun quote-replacement (s)
+  (with-output-to-string (out)
+    (loop for ch across s do
+      (when (member ch '(#\$ #\\)) (write-char #\\ out))
+      (write-char ch out))))
+
+(defun replace-text (s match replacement &optional first-only)
+  (unless (or (and (characterp match) (characterp replacement))
+              (and (stringp match) (stringp replacement)))
+    (error "expected a string or character match and replacement of the same type"))
+  (let* ((needle (string match)) (value (string replacement)) (n (length needle)))
+    (with-output-to-string (out)
+      (if (and (zerop n) (not first-only))
+          (progn
+            (write-string value out)
+            (loop for ch across s do (write-char ch out) (write-string value out)))
+          (let ((start 0))
+            (loop for pos = (search needle s :start2 start) while pos do
+              (write-string s out :start start :end pos)
+              (write-string value out)
+              (setf start (+ pos n))
+              (when first-only (return)))
+            (write-string s out :start start))))))
+
 (defun string-procedures (bind)
+  (funcall bind "escape" #'escape-text)
+  (funcall bind "re-quote-replacement" #'quote-replacement)
+  (funcall bind "replace" (lambda (s match replacement) (replace-text s match replacement)))
+  (funcall bind "replace-first" (lambda (s match replacement) (replace-text s match replacement t)))
   (funcall bind "blank?" (lambda (s) (if (or (null s) (every #'string-space-p s)) :true :false)))
   (funcall bind "trim" (lambda (s) (trim-text s t t)))
   (funcall bind "triml" (lambda (s) (trim-text s t nil)))

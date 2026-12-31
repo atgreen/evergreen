@@ -89,3 +89,17 @@ compare(r"""
 [["a" "b"] [""] []]
 a.b
 """, "clojure.string pipelines, Unicode whitespace and search offsets")
+
+compare(r"""
+(require '[clojure.string :as s])
+(prn [(s/replace "abcabc" "bc" "d") (s/replace-first "abcabc" "bc" "d")
+      (s/replace "aaaaa" "aa" "b") (s/replace "abc" "x" "y")])
+(prn [(s/replace "aba" "" "_") (s/replace-first "abc" "" "_")
+      (s/replace "" "" "x") (s/replace "aba" \a \b) (s/replace-first "aaa" \a \b)])
+(prn [(s/escape "a&b!" {\& "and" \! false}) (s/escape "ab" {\a 123})])
+(println (s/re-quote-replacement "$a\\b"))
+""", r"""["adad" "adabc" "bba" "abc"]
+["_a_b_a_" "_abc" "x" "bbb" "baa"]
+["aandb!" "123b"]
+\$a\\b
+""", "literal string and character replacement, escaping and empty matches")

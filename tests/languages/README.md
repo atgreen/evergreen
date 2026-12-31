@@ -655,7 +655,9 @@ are unsupported.
 The built-in `clojure.string` namespace provides `blank?`, `trim`, `triml`,
 `trimr`, `trim-newline`, `join`, `reverse`, `upper-case`, `lower-case`,
 `capitalize`, `index-of`, `last-index-of`, `includes?`, `starts-with?`,
-`ends-with?` and `split-lines`. Search offsets count Unicode code points.
+`ends-with?`, `split-lines`, `escape` and `re-quote-replacement`.
+`replace` and `replace-first` accept literal strings and characters.
+Regular expression matches are unsupported. Search offsets count Unicode code points.
 Case conversion uses the native character mappings and can differ for
 locale-sensitive or multi-character conversions. This example prints `2`.
 
