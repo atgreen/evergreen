@@ -595,7 +595,7 @@ int PyObject_AsFileDescriptor(PyObject *o)
     if (PyLong_Check(o)) fd = PyLong_AsInt(o);
     else {
         PyObject *r = PyObject_CallMethod(o, "fileno", NULL);
-        if (!r) { PyErr_Clear(); PyErr_SetString(PyExc_TypeError, "argument must be an int, or have a fileno() method"); return -1; }
+        if (!r) { PyErr_Clear(); PyErr_SetString(PyExc_TypeError, "argument must be an int, or have a fileno() method."); return -1; }
         fd = PyLong_AsInt(r);
         Py_DECREF(r);
     }

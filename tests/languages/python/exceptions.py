@@ -205,3 +205,19 @@ for item in [1, "2", 3, None, 5]:
     except TypeError:
         total += 100
 print(total)
+
+# The operating system and warning classes of the builtin hierarchy.
+for cls in (BlockingIOError, ChildProcessError, InterruptedError, ProcessLookupError, TimeoutError,
+            ConnectionError, BrokenPipeError, ConnectionAbortedError, ConnectionRefusedError,
+            ConnectionResetError, UnicodeTranslateError, BytesWarning, EncodingWarning, FutureWarning,
+            ImportWarning, PendingDeprecationWarning, ResourceWarning, SyntaxWarning, UnicodeWarning):
+    print(cls.__name__, [c.__name__ for c in cls.__mro__[1:-2]])
+try:
+    raise ConnectionResetError(104, "reset")
+except ConnectionError as e:
+    print(type(e).__name__, isinstance(e, OSError), e.args)
+
+# OSError names its arguments and formats itself from them.
+for e in (OSError(2, "No such file"), OSError(13, "Denied", "/x"), OSError("plain"), OSError(), TimeoutError("timed out"),
+          ConnectionRefusedError(111, "Connection refused")):
+    print(repr(e), "|", str(e), "|", e.errno, e.strerror, e.filename, e.args)

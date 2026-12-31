@@ -76,6 +76,10 @@ with tempfile.TemporaryDirectory() as directory:
     shutil.copy(root / "tests/languages/capi/struct_module.py", work)
     same_as_cpython("CPython's _struct", "struct_module.py", work, [dynload])
 
+    # 2c. CPython's own _socket and select: a loopback TCP echo.
+    shutil.copy(root / "tests/languages/capi/socket_echo.py", work)
+    same_as_cpython("CPython's _socket and select", "socket_echo.py", work, [dynload])
+
     # Memory: C objects are freed when their wrappers are collected.
     (work / "memory.py").write_text('''
 import demo, evergreen, time

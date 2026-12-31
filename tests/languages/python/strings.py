@@ -37,3 +37,21 @@ print(float(10 ** 20), int(1e20), 1e20 == 10 ** 20, 2 ** 53 + 1 == float(2 ** 53
 print(str(2 ** 200)[:20], len(str(2 ** 1000)), int("9" * 50) + 1)
 b = "héllo".encode()
 print(b, len(b), b.decode(), bytes([65, 66]), b"ab" + b"c", b"abc"[1], b"abc"[1:], list(b"hi"), b"x" * 3)
+
+# bytes methods work on ASCII, as in CPython.
+data = b"  Hello, World! caf\xc3\xa9 123  "
+print(data.upper(), data.lower(), data.strip(), data.lstrip(), data.rstrip(), data.strip(b" 3"))
+print(data.startswith(b"  He"), data.startswith((b"x", b"  ")), data.endswith(b"3  "), data.endswith((b"a", b"b")),
+      data.find(b"World"), data.find(b"zz"), data.rfind(b"l"), data.index(b","), data.count(b"l"), data.count(b""))
+print(data.replace(b"l", b"LL"), data.split(), data.split(b","), b"a,b,,c".split(b","), b"a,b,c".split(b",", 1),
+      b" a  b c ".split(None, 1))
+print(b"-".join([b"a", b"bc", b""]), b"".join([]), b"123".isdigit(), b"12a".isdigit(), b"abc".isalpha(), b" \t".isspace(),
+      b"".isdigit())
+try:
+    b"abc".index(b"z")
+except ValueError as e:
+    print(e)
+try:
+    b"a".join(["text"])
+except TypeError as e:
+    print("TypeError")

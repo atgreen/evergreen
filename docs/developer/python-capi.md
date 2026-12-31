@@ -173,6 +173,10 @@ binaries, in T1, T2 and automatic mode:
   directory: `pack`, `unpack`, `calcsize`, `unpack_from`, `iter_unpack`
   and the `Struct` type over 21 formats in every byte order, and its
   errors.
+- CPython 3.14's own `_socket` and `select` modules: a TCP echo over
+  the loopback interface in one process, with `select.select` and
+  `select.poll`, timeouts, `socketpair`, address functions and five
+  error cases.
 - Memory: making and dropping 100,000 objects of the C type leaves at
   most 4,064 alive at once and none after a collection.
 

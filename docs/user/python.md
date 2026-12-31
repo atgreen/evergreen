@@ -143,6 +143,10 @@ environment variable are searched after the program's own.
 - There is no `match`, complex numbers, `except*` or annotation
   evaluation. Annotations are parsed and ignored. `async def` and
   `await` work, but `async for`, `async with` and an event loop do not.
+- Extension modules compiled for CPython 3.14 can be imported through
+  the [C-API adapter](../developer/python-capi.md) (`make egpy-capi`),
+  which is work in progress: a test extension and CPython's `_struct`,
+  `_socket` and `select` work.
 - CPython's own standard library does not run yet. Of the 80 Python
   files `http.server` imports, all compile, and the first to fail when
   run is `enum`, which needs a metaclass.
