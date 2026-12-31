@@ -855,6 +855,11 @@ arguments, returning the original callable if none are supplied.
 `juxt` applies each callable from left to right to the same arguments
 and returns a vector. For example, `((juxt :x :y) {:y 2 :x 1})` gives
 `[1 2]`. All three defer calls until the returned function runs.
+`some-fn` combines predicates and returns the first truthy result.
+`every-pred` requires every predicate to succeed for every argument
+and returns a boolean. Both stop once the answer is known. For example,
+`((some-fn :x :y) {:y 1} {:x 2})` returns `2` because it tries `:x`
+on both maps first.
 `true?` and `false?` check the exact booleans. Only `nil` and `false`
 coerce to false with `boolean`. The predicates `boolean?`, `char?` and
 `any?` accept one argument. `constantly` returns a function that ignores

@@ -58,7 +58,39 @@
         (dolist (fn functions values)
           (setf values (conj-one values (apply (call-target fn) args))))))))
 
+(defun predicate-group (all-p first others)
+  (let* ((predicates (cons first others))
+         (many (cdddr predicates)))
+    (labels ((run (initial tail)
+               (let ((last nil))
+                 (flet ((check (pred x)
+                          (setf last (funcall (call-target pred) x))
+                          (if (member last '(nil :false))
+                              (when all-p (return-from run :false))
+                              (unless all-p (return-from run last)))))
+                   ;; JVM Clojure tests the first three arguments predicate by
+                   ;; predicate. With up to three predicates it then visits
+                   ;; each remaining argument once, trying every predicate.
+                   (dolist (pred predicates)
+                     (dolist (x initial) (check pred x)))
+                   (if many
+                       (dolist (pred predicates)
+                         (loop for s = tail then (seq-next s) while s do
+                           (check pred (seq-head s))))
+                       (loop for s = tail then (seq-next s) while s do
+                         (dolist (pred predicates) (check pred (seq-head s)))))
+                   ;; Fixed-arity some-fn can return a final false. A failed
+                   ;; search over a sequence always returns nil.
+                   (cond (all-p :true) ((or many tail) nil) (t last)))))
+             (direct (&rest args)
+               (if (cdddr args)
+                   (run (subseq args 0 3) (persistent-list (cdddr args)))
+                   (run args nil))))
+      (register-variadic #'direct 3 nil (lambda (a b c tail) (run (list a b c) tail))))))
+
 (defun callable-procedures (bind)
+  (funcall bind "some-fn" (lambda (first &rest more) (predicate-group nil first more)))
+  (funcall bind "every-pred" (lambda (first &rest more) (predicate-group t first more)))
   (funcall bind "complement" #'complement-function)
   (funcall bind "partial" #'partial-function)
   (funcall bind "juxt" #'juxtapose-functions)

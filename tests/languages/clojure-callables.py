@@ -3,6 +3,32 @@
 from clojure_reference import compare
 
 compare("""
+(defn visits [combine n result]
+  (let [log (atom [])
+        f (apply combine
+                 (map (fn [k] (fn [x] (swap! log conj (+ (* 10 k) x)) result)) (range n)))]
+    [(f 1 2 3 4 5) @log]))
+(prn (visits every-pred 2 :yes))
+(prn (visits some-fn 3 false))
+(prn (visits every-pred 4 0))
+(prn (visits some-fn 4 nil))
+(prn [((some-fn nil)) ((every-pred nil))
+      ((some-fn :k) {:k false}) ((some-fn :k) {} {} {} {:k false})
+      ((some-fn :k :j) {:j 1} {:k 2})
+      ((some-fn #{0} nil) 0) ((every-pred :name nil) {})])
+(defn guarded [] (concat [1 2 3 4 5 6] (lazy-seq (throw (ex-info "unused" {})))))
+(prn [(apply (some-fn #{4}) (guarded)) (apply (every-pred #(< % 4)) (guarded))
+      (try (apply some-fn []) (catch Throwable e :arity))
+      (try (apply every-pred []) (catch Throwable e :arity))])
+""", """[true [1 2 3 11 12 13 4 14 5 15]]
+[nil [1 2 3 11 12 13 21 22 23 4 14 24 5 15 25]]
+[true [1 2 3 11 12 13 21 22 23 31 32 33 4 5 14 15 24 25 34 35]]
+[nil [1 2 3 11 12 13 21 22 23 31 32 33 4 5 14 15 24 25 34 35]]
+[nil true false nil 2 0 false]
+[4 false :arity :arity]
+""", "some-fn and every-pred order, short-circuiting, falsey results and lazy apply")
+
+compare("""
 (prn [(mapv (complement :hidden) [{} {:hidden false} {:hidden 0}])
       ((complement =) 1 1 1 2) ((complement (constantly nil)))])
 (prn [(partial :x) ((partial vector 1 2 3 4) 5 6) ((partial :x {}) :missing)])
