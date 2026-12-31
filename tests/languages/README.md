@@ -695,6 +695,8 @@ forms and auto-resolved keywords.
 variadic `&` bindings, captured arguments and local recursion. Each
 branch compiles to a native closure. A fixed match takes precedence
 over a variadic branch with the same minimum argument count.
+If a parameter name repeats, its last binding wins. For example,
+`((fn [x x] x) 1 2)` returns `2`. Both arguments count toward the arity.
 With no extra arguments the rest binding is `nil`. A `recur` inside
 the variadic branch supplies the rest binding as one value.
 For user-defined variadic functions, `apply` inspects a bounded prefix

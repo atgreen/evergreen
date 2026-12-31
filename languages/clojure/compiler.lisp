@@ -177,9 +177,6 @@
         (loop for (name . cell) in group unless (eq name self) do
           (push (cons name (result :car (lexical-home cell))) (builder-locals *body*)))
         (when self (push (cons self 0) (builder-locals *body*)))
-        (loop for (param . more) on params for name = (form-value param)
-              when (and (name-p name) (find name more :key #'form-value))
-                do (fail param "duplicate parameter"))
         ;; A lone map is the return value, even if it contains :pre.
         (let ((conditions (when (and (cdr body) (literal-map-p (car body))) (pop body))))
           (loop-body body (loop repeat (length params) for i from start collect i)
