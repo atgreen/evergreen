@@ -454,6 +454,43 @@ To repeat, use the commands and ClojureNative binary above with Evergreen
 `2ffc0b588b6003322c5bdedc943b49f9200ff861f2dd309848c51ece81af1cc2`
 and suite revision `190712e94e1b5c8d26dc11229817a0e759b97831`.
 
+## Multimethods, slices and namespace tests at `11cf1e7e8`
+
+The [full comparison](results/11cf1e7e8-suite.tsv) retained all 309
+previously passing groups and added 23. All three modes agreed on every
+group. ClojureNative's outcomes were unchanged. The same 369 groups
+contain 373 tests and 10,466 assertions on JVM Clojure 1.12.5.
+
+| Outcome | Both | Evergreen only | ClojureNative only | Neither |
+| --- | ---: | ---: | ---: | ---: |
+| Passed with matching JVM counts | 249 | 83 | 8 | 29 |
+
+| Runtime | Passed | Assertions in passing groups | Execution errors | Failed checks or reported errors | Count differences | Skipped |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Evergreen (each mode) | 332 | 9,216 | 24 | 1 | 12 | 0 |
+| ClojureNative | 257 | 6,056 | 44 | 42 | 15 | 11 |
+
+Neither host timed out. Test discovery now includes Vars with `:test`
+metadata. This brings the `clojure.core-test.test` group to all four
+tests and five assertions. The [256 example programs](results/11cf1e7e8-cases.jsonl)
+exercise [169 public names and 243 signatures](results/11cf1e7e8-evidence.tsv).
+Both hosts matched 215 examples. Evergreen alone matched 41.
+
+The one Evergreen group with failing assertions is `parse-uuid`.
+For example, JVM Clojure and Evergreen accept `"0-0-0-0-0"` as the
+all-zero UUID. The suite's `:default` branch expects `nil`. An isolated
+build selecting `:clj` passed all 18 assertions for this group. That
+diagnostic contributes no passes to the table. Choosing `:clj` across
+the suite also introduces JVM dependencies. At `4d9f83248`, replacing
+the `egclj` reader feature with `clj` for the entire run added five groups
+and lost 32 of 328 required passes, including tests that use Java numeric
+constants through `number_range.cljc`.
+
+To repeat the main comparison, use the commands and ClojureNative binary
+above with Evergreen `11cf1e7e8`. Both comparisons used egclj SHA-256
+`37e5d3d937efbae378bd4b2aca544bc5316781c0a3ab9fbc102106a136f20fbb`
+and suite revision `190712e94e1b5c8d26dc11229817a0e759b97831`.
+
 ## First whole-script measurements
 
 [Raw samples](results/689480452-scripts.jsonl) use Evergreen `689480452`
