@@ -58,6 +58,7 @@ test-egclj-suite: egclj ## Check pinned cross-dialect Clojure tests
 
 test-egclj-compatibility: egclj ## Verify the Clojure API inventory and required portable tests
 	python3 tests/languages/clojure-coverage.py --evergreen-only --out build/clojure
+	python3 tests/languages/clojure-set.py --upstream
 	$(MAKE) test-egclj-suite
 
 test-egclj: egclj ## Run standalone Clojure checks

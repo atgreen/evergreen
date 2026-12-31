@@ -542,6 +542,15 @@ namespace must match its own JVM test and assertion counts in all
 three modes. The runner checks a digest of the individual JVM counts
 so a gain in one namespace cannot hide a loss in another.
 
+Run `python3 tests/languages/clojure-set.py --upstream` to repeat the
+source compatibility check. It reads `clojure.template` and `clojure.set`
+from the pinned Clojure 1.12.5 jar ([EPL 1.0](https://clojure.org/community/license))
+in a temporary directory. Each tier uses the original template macros
+and loads the unchanged set source. To run the set and join checks
+without resolving the built-in library, the test also renames only the
+namespace in a temporary copy. These cases are separate from the
+cross-dialect counts.
+
 Run `make test-egclj-suite` to repeat just the independent
 [jank-lang/clojure-test-suite](https://github.com/jank-lang/clojure-test-suite/tree/190712e94e1b5c8d26dc11229817a0e759b97831)
 (MPL 2.0). The runner fetches this revision into `build/clojure-test-suite`.
