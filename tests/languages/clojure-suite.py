@@ -116,6 +116,7 @@ REQUIRED = {
     "clojure.core-test.ex-data",
     "clojure.core-test.extend-protocol",
     "clojure.core-test.false-qmark",
+    "clojure.core-test.filter",
     "clojure.core-test.filterv",
     "clojure.core-test.find",
     "clojure.core-test.first",

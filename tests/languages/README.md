@@ -956,6 +956,12 @@ describes a transformation independently of its input. For example,
 `[2 4 6]`. The single-argument forms of `map`, `filter`, `remove`, `take`,
 `drop`, `partition-all`, `partitionv-all` and `partition-by` produce
 transducers. Each reduction has its own counters and buffers.
+`(sequence xs)` preserves an existing sequence and returns `()` for
+empty collections. With a transducer, `sequence` stops at the shortest
+input and flushes any buffered output. It looks for one result immediately.
+Reading the first result fills a batch of 32 and looks for the next one,
+so an effectful mapping function can already have run 33 times.
+
 `(random-sample p xs)` lazily keeps each item with probability `p`,
 preserving order and duplicates. `(random-sample p)` returns a transducer
 that makes the same decision for each input.

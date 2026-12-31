@@ -3,6 +3,32 @@
 from clojure_reference import compare
 
 compare("""
+(def seen (atom 0))
+(def xs (lazy-seq (swap! seen inc) [1]))
+(prn [(sequence nil) (sequence []) (identical? xs (sequence xs))
+      (sequence (map +) [] xs) @seen])
+(prn [(sequence (map vector) [nil false] [false nil] [1 2 3])
+      (sequence (partition-all 3) [1 2 3 4])
+      (sequence (filter odd?) [2 4])])
+(def visits (atom 0))
+(def s (sequence (map (fn [x] (swap! visits inc) x)) (range)))
+(prn [@visits (realized? s) (first s) @visits (nth s 31) @visits (nth s 32) @visits])
+(def calls (atom []))
+(defn xf [rf]
+  (fn ([] (swap! calls conj :init))
+      ([a] (swap! calls conj [:finish a]) (rf a :done))
+      ([a x] (swap! calls conj [a x]) (rf a x) (if (= x 3) (reduced 88) 42))))
+(def output (sequence xf (range 1 10)))
+(prn [@calls (vec output) (vec output) @calls])
+(prn (sequence (take 1) (cons false (lazy-seq (throw (ex-info "too far" {}))))))
+""", """[() () true () 0]
+[([nil false 1] [false nil 2]) ([1 2 3] [4]) ()]
+[1 false 0 33 31 33 32 65]
+[[[nil 1]] [1 2 3 :done] [1 2 3 :done] [[nil 1] [nil 2] [nil 3] [:finish nil]]]
+(false)
+""", "sequence lookahead, shortest input, buffered completion and early termination")
+
+compare("""
 (def input [nil false :x :x])
 (prn [(random-sample 0 input) (random-sample 1 input)
       (into [] (random-sample -1) input) (into [] (random-sample 2) input)])

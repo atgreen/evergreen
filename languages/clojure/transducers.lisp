@@ -32,6 +32,47 @@
          (answer (seq-reduce step initial (if supplied xs init-or-xs))))
     (funcall step answer)))
 
+(defun transformed-sequence (xf inputs)
+  ;; An input can produce zero or many outputs. The reducing function
+  ;; queues them, and the iterator always passes nil as its accumulator.
+  (let* ((pending nil) (done nil)
+         (emit-item (lambda (acc &optional (item nil supplied))
+                      (when supplied (push item pending))
+                      acc))
+         (step (call-target (funcall (call-target xf) emit-item))))
+    (labels ((advance ()
+               (let ((sources nil))
+                 (dolist (xs inputs)
+                   (let ((s (as-seq xs)))
+                     (unless s (return-from advance nil))
+                     (push s sources)))
+                 (setf sources (nreverse sources)
+                       inputs (mapcar #'seq-tail sources))
+                 (not (reduced-p (apply step nil (mapcar #'seq-head sources))))))
+             (ready ()
+               (loop until (or pending done) do
+                 (unless (advance)
+                   (setf done t inputs nil)
+                   (funcall step nil))
+                 (setf pending (nreverse pending)))
+               pending)
+             (chunk ()
+               (when (ready)
+                 (deferred
+                  (lambda ()
+                    ;; The JVM fills 32 outputs and probes for a next chunk.
+                    (let ((items nil))
+                      (loop repeat 32 while (ready) do (push (pop pending) items))
+                      (let ((tail (or (chunk) :empty)))
+                        (dolist (item items tail)
+                          (setf tail (seq-pair item tail))))))))))
+      (or (chunk) :empty))))
+
+(defun as-sequence (first &rest more)
+  (cond (more (transformed-sequence first more))
+        ((seq-p first) first)
+        (t (or (as-seq first) :empty))))
+
 (defun into-step (collection item)
   ;; Bulk insertion in a hash set preserves the original key for
   ;; iteration, but replaces the value returned by get.
@@ -114,5 +155,6 @@
   (funcall bind "unreduced" #'unreduced)
   (funcall bind "completing" #'completing)
   (funcall bind "transduce" #'transduce)
+  (funcall bind "sequence" #'as-sequence)
   (funcall bind "into" #'seq-into)
   (funcall bind "conj" #'seq-conj))
