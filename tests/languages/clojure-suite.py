@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Run unmodified jank-lang/clojure-test-suite test namespaces on native hosts."""
 import argparse
+import csv
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
@@ -19,6 +20,8 @@ from clojure_reference import binary
 
 URL = "https://github.com/jank-lang/clojure-test-suite.git"
 PIN = "190712e94e1b5c8d26dc11229817a0e759b97831"
+# Sorted namespace, test and assertion columns of the frozen JVM baseline.
+REFERENCE_COUNTS = "47cecbc655257969739e2f0af626d460b340189be93e9555b21d34aa4d143572"
 ADAPTER = Path(__file__).resolve().with_name("cts")
 TIERS = ("auto", "t1", "t2")
 BACKGROUND_TRACE = re.compile(
@@ -266,6 +269,10 @@ def reference(repo, work):
     counts = {ns: (int(tests), int(checks)) for ns, tests, checks in rows if tests != "0"}
     totals = (len(rows), len(counts), sum(t for t, _ in counts.values()),
               sum(c for _, c in counts.values()))
+    manifest = "".join(f"{ns}\t{tests}\t{checks}\n" for ns, (tests, checks) in sorted(counts.items()))
+    digest = sha256(manifest.encode()).hexdigest()
+    if digest != REFERENCE_COUNTS:
+        raise SystemExit(f"JVM namespace counts changed or incomplete ({digest})\n{p.stderr[-1000:]}")
     if p.returncode or p.stderr or "SKIP -" in p.stdout or totals != (371, 369, 373, 10466):
         raise SystemExit(f"Reference failed or changed {totals}\n{p.stderr}\n{p.stdout[-1000:]}")
     print("JVM reference: 369 test namespaces, 373 tests, 10466 assertions", flush=True)
@@ -318,7 +325,18 @@ def check_adapter(native, hosts, work):
             raise SystemExit(f"{tier} exception assertion self-test failed: {result}")
 
 
+def write_table(path, counts, hosts, statuses):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="") as stream:
+        table = csv.writer(stream, delimiter="\t", lineterminator="\n")
+        table.writerow(["namespace", "JVM tests", "JVM assertions", *hosts])
+        for ns, reference in sorted(counts.items()):
+            table.writerow([ns, *reference, *statuses.get(ns, ["untested"] * len(hosts))])
+
+
 def run(args, work):
+    if args.table and args.table.resolve() == args.out.resolve():
+        raise SystemExit("Use separate paths for JSONL results and the TSV table")
     counts = reference(args.suite, work)
     names = sorted(counts if args.all else args.names or REQUIRED)
     if set(names) - counts.keys():
@@ -355,11 +373,13 @@ def run(args, work):
     args.out.parent.mkdir(parents=True, exist_ok=True)
     totals = {host: Counter() for host in hosts}
     common = Counter()
+    statuses = {}
     with args.out.open("w") as out, ThreadPoolExecutor(args.jobs) as pool:
         print(json.dumps(meta), file=out)
         results = pool.map(check, ((ns, host) for ns in names for host in hosts))
         for ns in names:
             row = {host: next(results) for host in hosts}
+            statuses[ns] = [row[host]["status"] for host in hosts]
             print(json.dumps({"namespace": ns, "reference": counts[ns], **row}), file=out, flush=True)
             for host, result in row.items():
                 totals[host][result["status"]] += 1
@@ -369,6 +389,8 @@ def run(args, work):
                 labels = {(True, True): "both", (False, False): "neither",
                           (True, False): "Evergreen only", (False, True): "ClojureNative only"}
                 common[labels[evergreen, cljn_ok]] += 1
+    if args.table:
+        write_table(args.table, counts, hosts, statuses)
     for host, total in totals.items():
         print(host, dict(total))
     if common:
@@ -381,6 +403,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", type=Path, default=Path("build/clojure-test-suite"))
     parser.add_argument("--out", type=Path, default=Path("build/clojure/suite.jsonl"))
+    parser.add_argument("--table", type=Path, help="write all reference rows, including untested namespaces")
     parser.add_argument("--cljn", help="also run the supplied cljn or jank executable")
     parser.add_argument("--jobs", type=int, default=2)
     group = parser.add_mutually_exclusive_group()

@@ -513,7 +513,24 @@ arguments form the dynamic Var `*command-line-args*`, or `nil` when
 none are given. [CLI tests](clojure-cli.py) check argument preservation,
 status 1 for a missing script and status 2 for invalid options.
 
-Run `make test-egclj-suite` for the independent
+From a clean checkout with the acceptance prerequisites above and
+the locked Cargo dependencies available, run the same command as CI.
+
+```sh
+make test-egclj-compatibility
+```
+
+This builds `egclj`, verifies the reference jars and inventory checksum,
+then runs the required tests. Look in `build/clojure/` for the public
+API inventory (`inventory.tsv`), native results and diagnostics
+(`suite.jsonl`), and the per-namespace comparison (`suite.tsv`).
+The table includes all 369 reference namespaces. An `untested` cell
+means the current run did not select that namespace. Each selected
+namespace must match its own JVM test and assertion counts in all
+three modes. The runner checks a digest of the individual JVM counts
+so a gain in one namespace cannot hide a loss in another.
+
+Run `make test-egclj-suite` to repeat just the independent
 [jank-lang/clojure-test-suite](https://github.com/jank-lang/clojure-test-suite/tree/190712e94e1b5c8d26dc11229817a0e759b97831)
 (MPL 2.0). The runner fetches this revision into `build/clojure-test-suite`.
 Pass `--suite DIR` to the Python script to use an existing clone. It reads
