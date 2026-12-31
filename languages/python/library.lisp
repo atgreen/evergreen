@@ -540,7 +540,9 @@
                                              (fdefinition s)))
                               (t f)))))
     ("allocated_bytes" (lambda () (getf (egcl-ext:memory-snapshot) :allocated-bytes)))
-    ("collect_garbage" (lambda () (egcl-ext:gc :full t) nil))
+    ("collect_garbage" (lambda () (egcl-ext:gc :full t) (capi-collect) nil))
+    ;; C objects extension modules have allocated and not freed.
+    ("capi_live_objects" #'capi-live-objects)
     ("generator_kind" (lambda (g)
                         (unless (generator-of g) (type-fail "expected a generator"))
                         (if (py-generator-step (generator-of g)) "native" "thread")))))

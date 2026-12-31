@@ -28,8 +28,9 @@
 (defun object-id (x)
   (or (gethash x *ids*) (setf (gethash x *ids*) (incf *next-id* 16))))
 
+;; FOREIGN is the address of the C type this type mirrors, see capi.lisp.
 (defstruct (py-type (:constructor %make-py-type)) name (module "builtins") bases mro
-  (dict (make-hash-table :test 'equal)) native)
+  (dict (make-hash-table :test 'equal)) native foreign)
 ;; VALUE is the builtin value an instance of a class derived from int,
 ;; str, dict and the like stands for. See NATIVE-VALUE.
 (defstruct (py-object (:constructor %make-py-object (type))) type (dict nil) (value nil))
@@ -74,7 +75,8 @@
   (resume nil)                    ; semaphores, for a generator on a thread
   (reply nil)
   mailbox)                        ; (kind . value) in either direction
-(defstruct (py-module (:constructor %make-py-module (name globals))) name globals)
+;; FOREIGN is the address of the C module object of an extension module.
+(defstruct (py-module (:constructor %make-py-module (name globals))) name globals foreign)
 ;; A live mapping over a table of names: module globals, whose values are
 ;; cells that compiled code holds (CELLS true), or the attributes of an
 ;; instance or a class. It is what globals() and __dict__ return.
@@ -390,7 +392,10 @@ method they found for a type until it does, see SITE-METHOD.")
            (t (let ((attr (type-lookup x name)))
                 (if (eq attr +unbound+)
                     (let ((meta (type-lookup (builtin-type "type") name)))
-                      (if (eq meta +unbound+) +unbound+ (bind-descriptor meta x (builtin-type "type"))))
+                      (cond ((not (eq meta +unbound+)) (bind-descriptor meta x (builtin-type "type")))
+                            ;; A type made in C answers for its own attributes.
+                            ((py-type-foreign x) (foreign-type-attribute x name))
+                            (t +unbound+)))
                     (typecase attr
                       (py-classmethod (bound-method x (py-classmethod-function attr)))
                       (py-staticmethod (py-staticmethod-function attr))
@@ -552,9 +557,12 @@ method they found for a type until it does, see SITE-METHOD.")
                                  keywords))
     (function (call-lisp-function f args keywords))
     (py-type (instantiate f args keywords))
-    (t (let ((method (special-method f "__call__")))
-         (unless method (type-fail "'~A' object is not callable" (type-name f)))
-         (call-general (bind-descriptor method f (py-type-of f)) args keywords)))))
+    (t (if (and (py-object-p f) (py-type-foreign (py-object-type f)))
+           ;; An object from a C extension: let its own call slot decide.
+           (foreign-call f args keywords)
+           (let ((method (special-method f "__call__")))
+             (unless method (type-fail "'~A' object is not callable" (type-name f)))
+             (call-general (bind-descriptor method f (py-type-of f)) args keywords))))))
 
 (defun bind-arguments (f args keywords)
   ;; Python's rules: positional parameters fill from ARGS, extras go to

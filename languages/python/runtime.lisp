@@ -169,6 +169,10 @@
 
 (defvar *modules* (make-hash-table :test 'equal))
 (defvar *search-path* nil)
+
+;; File name endings of extension modules for CPython 3.14 on Linux x86-64.
+(defparameter +extension-suffixes+
+  '(".cpython-314-x86_64-linux-gnu.so" ".abi3.so" ".so"))
 (defvar *native-modules* (make-hash-table :test 'equal) "name -> function building the module")
 
 (defun module-globals-table (module) (py-module-globals module))
@@ -201,9 +205,25 @@
       (let ((builder (gethash dotted *native-modules*)))
         (if builder
             (setf (gethash dotted *modules*) (funcall builder))
-            (let ((file (find-module-file dotted)))
-              (unless file (py-error "ModuleNotFoundError" "No module named '~A'" dotted))
-              (load-module-file dotted file))))))
+            (multiple-value-bind (file extension) (find-module dotted)
+              (cond ((null file) (py-error "ModuleNotFoundError" "No module named '~A'" dotted))
+                    ;; A compiled extension module, through the C API adapter.
+                    (extension (load-extension-module dotted file))
+                    (t (load-module-file dotted file))))))))
+
+(defun find-module (dotted)
+  "The file to import DOTTED from, and true when it is an extension
+module. In each directory a package comes first, then an extension
+module, then a source file, as in CPython."
+  (let ((relative (substitute #\/ #\. dotted)))
+    (dolist (dir *search-path*)
+      (let ((package (format nil "~A~A/__init__.py" dir relative)))
+        (when (probe-file package) (return-from find-module (values package nil))))
+      (dolist (suffix +extension-suffixes+)
+        (let ((candidate (format nil "~A~A~A" dir relative suffix)))
+          (when (probe-file candidate) (return-from find-module (values candidate t)))))
+      (let ((source (format nil "~A~A.py" dir relative)))
+        (when (probe-file source) (return-from find-module (values source nil)))))))
 
 (defun find-module-file (dotted &optional module-only)
   (let ((relative (substitute #\/ #\. dotted)))

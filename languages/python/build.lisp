@@ -11,6 +11,7 @@
 (load "languages/python/builtins.lisp")
 (load "languages/python/library.lisp")
 (load "languages/python/generators.lisp")
+(load "languages/python/capi.lisp")
 (load "languages/python/application.lisp")
 ;; Saved applications run loaded code in T1, and code promoted while
 ;; loading is saved as T1. Compile the runtime with T2 before saving,

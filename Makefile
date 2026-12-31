@@ -78,6 +78,21 @@ egpy: target/release/egpy ## Build the standalone Python executable
 target/release/egpy: $(EGCL) languages/core.lisp $(wildcard languages/python/*.lisp)
 	EGCL_SAVE_LANGUAGE=1 $(EGCL) --no-init --load languages/python/build.lisp
 
+# The C-API adapter is compiled against an installed CPython 3.14's headers.
+PYTHON314_CONFIG ?= python3.14-config
+CAPI_SOURCES := $(wildcard languages/python/capi/*.c languages/python/capi/*.h languages/python/capi/*.inc)
+
+.PHONY: egpy-capi test-egpy-capi
+egpy-capi: egpy target/release/libegpycapi.so ## Build egpy's CPython 3.14 C-API adapter for extension modules
+
+target/release/libegpycapi.so: $(CAPI_SOURCES)
+	$(CC) -O2 -fPIC -shared -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers \
+	    -Wno-deprecated-declarations $(shell $(PYTHON314_CONFIG) --includes) \
+	    $(filter %.c,$(CAPI_SOURCES)) -o $@ -ldl -lm
+
+test-egpy-capi: egpy-capi ## Load C extension modules through the adapter and compare with CPython 3.14
+	python3 tests/languages/python-capi.py
+
 test-egpy: egpy ## Run standalone Python checks against CPython where available
 	python3 tests/languages/python.py
 	python3 tests/languages/python-features.py
