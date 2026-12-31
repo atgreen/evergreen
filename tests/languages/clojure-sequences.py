@@ -3,6 +3,29 @@
 from clojure_reference import compare
 
 compare("""
+(prn (drop-last [nil false :a]) (drop-last nil) (drop-last 8 [1 2])
+     (drop-last -1 [1 2]) (drop-last 1.1M [1 2 3 4]) (drop-last 3N (range 5)))
+(def visits (atom []))
+(defn source [n] (lazy-seq (swap! visits conj n) (cons n (source (inc n)))))
+(def xs (drop-last 2 (source 10)))
+(prn @visits (first xs) @visits (take 3 xs))
+(prn (try (vec (drop-last :bad [1])) (catch Throwable e :error)))
+(def calls (atom []))
+(defn skip [x] (swap! calls conj x) x)
+(def ys (drop-while skip [1 2 false 3 nil]))
+(prn @calls (first ys) @calls (vec ys) @calls)
+(def xf (drop-while skip))
+(prn (into [] xf [1 nil 2]) (sequence xf [2 3 false 4]) (into [] xf []) (vec @calls))
+(prn (take 2 (drop-while #(< % 5000) (range))) (drop-while odd? [1 3 5]))
+""", """(nil false) () () (1 2) (1 2) (0 1)
+[] 10 [10 11 12] (10 11 12)
+:error
+[] false [1 2 false] [false 3 nil] [1 2 false]
+[nil 2] (false 4) [] [1 2 false 1 nil 2 3 false]
+(5000 5001) ()
+""", "drop-last lookahead and drop-while predicate lifetime and reuse")
+
+compare("""
 (doseq [n [3N 1.1M 3/2 -1 999999999999999999999N]]
   (let [xs '(0 1 2 3 4 5)]
     (prn (vec (drop n xs)) (into [] (drop n) xs)

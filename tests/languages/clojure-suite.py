@@ -107,6 +107,8 @@ REQUIRED = {
     "clojure.core-test.double-array",
     "clojure.core-test.double-qmark",
     "clojure.core-test.drop",
+    "clojure.core-test.drop-last",
+    "clojure.core-test.drop-while",
     "clojure.core-test.empty-qmark",
     "clojure.core-test.eq-eq",
     "clojure.core-test.eval",

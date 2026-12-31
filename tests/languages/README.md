@@ -927,6 +927,12 @@ returns `(2 3)`. A positive fraction still counts as one more step.
 Counts beyond the signed long range can produce different overflow
 behavior on JVM vectors and finite integer ranges.
 
+`(drop-last xs)` leaves off the last item. `(drop-last n xs)` looks
+`n` items ahead, so `(take 3 (drop-last 2 (range)))` yields `(0 1 2)`.
+`(drop-while pred xs)` skips a prefix and keeps the rest, including the
+first item for which the predicate returns `nil` or `false`. It never
+tests later items. `(drop-while pred)` starts fresh on each reduction.
+
 Use `repeat` to reuse one value and `repeatedly` to call a function as
 each element is requested. Both support a count or an unbounded sequence.
 `(take 3 (repeat :a))` yields `(:a :a :a)`. Use `last` on finite inputs.

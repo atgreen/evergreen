@@ -114,6 +114,15 @@
           (let ((keep (not (member (funcall (call-target pred) x) '(nil :false)))))
             (if (eq keep keep-p) (funcall next acc x) acc)))))))
 
+(defun drop-while-xf (pred)
+  (lambda (rf)
+    (let ((next (call-target rf)) (dropping t))
+      (reducing-function next
+        (lambda (acc x)
+          (when (and dropping (member (funcall (call-target pred) x) '(nil :false)))
+            (setf dropping nil))
+          (if dropping acc (funcall next acc x)))))))
+
 (defun count-xf (n take-p)
   ;; Allocate mutable counters when applying the transformation, so a
   ;; saved transformation is reusable across independent reductions.

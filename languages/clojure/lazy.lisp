@@ -40,6 +40,21 @@
          (seq-pair (apply (call-target fn) (mapcar #'seq-head inputs))
                    (apply #'lazy-map fn (mapcar #'seq-tail inputs))))))))
 
+(defun drop-last (n &optional (xs nil supplied))
+  (unless supplied (setf xs n n 1))
+  ;; Emit an item only when a second cursor can see n items ahead.
+  (lazy-map (lambda (item ahead) (declare (ignore ahead)) item)
+            xs (lazy-drop n xs)))
+
+(defun drop-while (pred &optional (xs nil supplied))
+  (if supplied
+      (deferred
+       (lambda ()
+         (loop for s = (as-seq xs) then (seq-next s) while s
+               when (member (funcall (call-target pred) (seq-head s)) '(nil :false))
+                 return s)))
+      (drop-while-xf pred)))
+
 (defun lazy-filter (pred xs)
   (deferred
    (lambda ()
@@ -164,6 +179,8 @@
                            (if supplied (lazy-take n xs) (count-xf n t))))
   (funcall bind "drop" (lambda (n &optional (xs nil supplied))
                            (if supplied (lazy-drop n xs) (count-xf n nil))))
+  (funcall bind "drop-last" #'drop-last)
+  (funcall bind "drop-while" #'drop-while)
   (funcall bind "map" (lambda (fn &rest inputs)
                         (if inputs (apply #'lazy-map fn inputs) (map-xf fn))))
   (funcall bind "filter" (lambda (pred &optional (xs nil supplied))
