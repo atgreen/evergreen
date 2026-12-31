@@ -31,7 +31,8 @@
 - The browser REPL retries a page load that missed the service worker.
   The documentation site can pick up newer released REPL images.
 - The AArch64 instruction selection test checks the shared stack emitter
-  after the architecture-specific emitter was removed.
+  after the architecture-specific emitter was removed. The T2 preview
+  test now expects a loop entry guard only on x86-64 and s390x.
 
 ## 0.5.0 (2026-12-31)
 
