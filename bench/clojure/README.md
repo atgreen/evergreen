@@ -96,6 +96,31 @@ The tested executable came from `b6b909717` and has SHA-256
 The ClojureNative executable is the same build as the original 28 cases.
 The independent suite below covers a much broader set of programs.
 
+## Expanded examples at `c6a2231ea`
+
+The [132 programs and outputs](results/c6a2231ea-cases.jsonl) retain the
+first 71 examples with identical outcomes. The [evidence index](results/c6a2231ea-evidence.tsv)
+now records examples for 81 of 1,092 public names and 123 of 1,275
+declared argument counts. Five examples cover reader syntax or special
+forms. A passing example covers only that input.
+
+| Comparison with JVM Clojure 1.12.5 | Programs |
+| --- | ---: |
+| Both passed | 116 |
+| Evergreen alone passed on all three tiers | 16 |
+| ClojureNative alone passed | 0 |
+| Neither passed | 0 |
+
+Of the 61 new examples, 54 passed on both implementations. The same
+ClojureNative build as above reported unimplemented `ref` on two examples,
+`sync` on four and `agent` on one. The `sync` errors occurred during macro
+expansion, so those results tell us nothing about how the operations
+inside the transaction would behave.
+
+Run the probe command above with this revision of the runner. The
+Evergreen binary came from `c6a2231ea` and has SHA-256
+`9730528d59b8b9c25b62164a552cc2e8692880a87ffe02e9897a85137cd0ab66`.
+
 ## Independent cross-dialect suite
 
 The [per-namespace results](results/b2078a285-suite.tsv) compare egclj
