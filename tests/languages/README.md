@@ -692,6 +692,16 @@ underlying array. Like JVM Clojure 1.12.5, `vec` shares an object array
 of up to 32 elements. Use `(into [] a)` for a snapshot. `(Object.)` creates a
 fresh identity token in the native runtime.
 
+The eight primitive array constructors (`byte-array`, `short-array`,
+`int-array`, `long-array`, `float-array`, `double-array`, `boolean-array`
+and `char-array`) accept a size, a sequence, or a size and initializer.
+For a bounded sequence initializer, excess items are ignored and unused
+slots keep the type's default value. Numeric sequence elements narrow
+to the element type. For example, `(vec (byte-array [128 255]))`
+returns `[-128 -1]`. Use `bytes` to check an existing byte array.
+Direct float array writes can narrow a primitive double. A boxed
+double passed through `apply` raises an error.
+
 Use `transient` to start editing a vector, hash set, hash map or array
 map. Keep the return value of each `conj!`, `assoc!`, `dissoc!`, `disj!`
 or `pop!`. Call `persistent!` once to get the result. For example,

@@ -96,8 +96,24 @@
     (emit :jump (car target))
     (literal nil)))
 
+(defvar *double-bindings* nil)
+
+(defun primitive-double-p (node)
+  ;; A boxed Double and a primitive double have the same representation
+  ;; here. Keep the distinction for array stores. Track the binding
+  ;; itself so a shadowing parameter never inherits its type.
+  (let ((x (form-value node)))
+    (or (typep x 'double-float)
+        (and (name-p x) (member (assoc x (builder-locals *body*)) *double-bindings*))
+        (and (consp x) (not (assoc (form-value (first x)) (builder-locals *body*)))
+             (let ((op (operator-name x)))
+               (or (equal op "double")
+                   (and (member op '("+" "-" "*" "/") :test #'equal)
+                        (some #'primitive-double-p (rest x)))))))))
+
 (defun let-form (node args target loop-p)
   (let ((pairs (bindings (first args)))
+        (*double-bindings* *double-bindings*)
         (outer (builder-locals *body*)) (slots nil))
     (unless (evenp (length pairs)) (fail node "incomplete binding pair"))
     (loop for (name value) on pairs by #'cddr do
@@ -105,7 +121,9 @@
         (when loop-p
           (setf dst (result :copy dst))
           (push dst slots))
-        (bind-pattern name dst)))
+        (let ((double (and (not loop-p) (name-p (form-value name)) (primitive-double-p value))))
+          (bind-pattern name dst)
+          (when double (push (first (builder-locals *body*)) *double-bindings*)))))
     (prog1 (if loop-p (loop-body (rest args) (nreverse slots)
                                 (loop for (name) on pairs by #'cddr collect name))
                (body-forms (rest args) target))
@@ -387,6 +405,11 @@
                    ((member op '("fn" "fn*") :test #'equal) (fn-form node args))
                    ((equal op "def") (def-form node args nil))
                    ((equal op "defn") (def-form node args t))
+                   ((and (equal op "aset") (= (length args) 3) (primitive-double-p (third args)))
+                    (let ((homes (mapcar #'expression value)))
+                      (guarded-binding (car homes) #'array-set
+                        (lambda () (apply #'result :invoke (literal #'array-set-double) (cdr homes)))
+                        (lambda () (emit-call homes)))))
                    ((and (member op '("+" "-" "*" "=" "<" ">" "<=" ">=") :test #'equal)
                          (= (length args) 2)
                          (inline-binary-p op args))
