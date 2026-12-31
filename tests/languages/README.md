@@ -625,6 +625,14 @@ Arithmetic keeps exact values when possible. For example,
 `(+ 0.1M 0.2M)` yields `0.3M` and `(* 1.20M 2.0M)` yields `2.400M`.
 Division of two integers can return a ratio. Decimal division requires
 a terminating result. Floating-point operands select double arithmetic.
+`quot` truncates toward zero. A nonzero `rem` takes the dividend's
+sign and `mod` takes the divisor's sign. For example,
+`[(quot -10 3) (rem -10 3) (mod -10 3)]` returns `[-3 -1 2]`.
+`abs` keeps the minimum signed long unchanged, matching JVM Clojure.
+The upstream `abs` test selects a fallback that overflows computing
+`(* -1 r/min-int)` on Evergreen. The JVM-backed numeric tests check
+this boundary directly and the suite still reports the upstream error.
+
 Use `==` for numeric comparisons across types, so `(== 1N 1.0 1M)` is true.
 `min` and `max` preserve the selected argument and propagate NaN.
 `min-key` and `max-key` compare numeric scores and choose the last

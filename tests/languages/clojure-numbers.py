@@ -7,6 +7,23 @@ import subprocess
 from clojure_reference import compare
 
 compare("""
+(prn (mapv abs [-9223372036854775808 -1.00M -0.0 -3N -1/2 (byte -7) ##-Inf ##NaN]))
+(defn parts [x y] [(quot x y) (rem x y) (mod x y)])
+(prn [(parts -10 3) (parts 10 -3N) (parts 3 4/3) (parts -5.0 2)
+      (parts -9223372036854775808 -1)])
+(prn [(parts 10.00M 3) (parts 10 3.00M) (parts 1/2 1.0M)
+      (parts 1.0 0.1) (parts 1 ##Inf)])
+(prn (mapv (fn [f] (try (f 1 0.0) (catch ArithmeticException e :zero))) [quot rem mod]))
+(prn [(try (quot 1/3 1M) (catch Throwable e :nonterminating))
+      (try (abs :x) (catch Throwable e :invalid))])
+""", """[-9223372036854775808 1.00M 0.0 3N 1/2 7 ##Inf ##NaN]
+[[-3 -1 2] [-3N 1N -2N] [2N 1/3 1/3] [-2.0 -1.0 1.0] [-9223372036854775808 0 0]]
+[[3.00M 1.00M 1.00M] [3M 1.00M 1.00M] [0M 0.5M 0.5M] [10.0 0.0 0.0] [0.0 ##NaN ##NaN]]
+[:zero :zero :zero]
+[:nonterminating :invalid]
+""", "absolute value, truncated quotients, remainder signs, scales and division errors")
+
+compare("""
 (prn (mapv parse-boolean ["false" "true" "False" "true " "" "0"]))
 (prn (mapv parse-long ["+42" "-0" "008" "١۲" "０１２" " 1" "2 " "0x10" "+" "1.0"
                        "9223372036854775807" "-9223372036854775808"
