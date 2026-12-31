@@ -838,7 +838,10 @@ impl AutomaticHelpers {
     }
 
     fn session(w: &mut Window, input: Option<usize>) -> Self {
-        let worker = Arc::new(std::sync::Mutex::new(None::<Background>));
+        // A worker spawned at launch has been restoring its image while
+        // this thread restored its own.
+        let early = PRESTARTED.lock().ok().and_then(|mut slot| slot.take());
+        let worker = Arc::new(std::sync::Mutex::new(early));
         let handle = Arc::downgrade(&worker);
         w.guard_environment_writes(move || {
             let Some(handle) = handle.upgrade() else {
@@ -1650,7 +1653,17 @@ impl Restore {
     }
 }
 
+static PRESTARTED: std::sync::Mutex<Option<Background>> = std::sync::Mutex::new(None);
+
 pub(super) fn start(file: File, offset: u64, repl: bool) -> Completion {
+    // EGCL_WORKER_START=eager restores the T2 worker beside the main image,
+    // so the first hot procedure finds it ready. It costs one more image
+    // restore of processor time and memory on every launch.
+    if repl && std::env::var("EGCL_WORKER_START").as_deref() == Ok("eager")
+        && let Ok(mut slot) = PRESTARTED.lock()
+    {
+        *slot = Background::start().ok();
+    }
     load(file, offset, repl, None)
 }
 
