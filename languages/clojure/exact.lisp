@@ -2,6 +2,10 @@
 
 (in-package :evergreen.clojure)
 
+(define-condition numeric-error (arithmetic-error)
+  ((message :initarg :message :reader numeric-message))
+  (:report (lambda (condition out) (write-string (numeric-message condition) out))))
+
 ;; The host already has unbounded integers and ratios. Retain the N tag
 ;; even for a small integer and keep a decimal's trailing zeros for print.
 (defstruct (big-int (:constructor big-int (value))) value)
@@ -68,7 +72,7 @@
       (let ((count 0))
         (loop while (zerop (mod d factor)) do (setf d (/ d factor)) (incf count))
         (setf scale (max scale count))))
-    (unless (= d 1) (error "non-terminating decimal expansion"))
+    (unless (= d 1) (error 'numeric-error :message "non-terminating decimal expansion"))
     (decimal (* value (expt 10 scale)) scale)))
 
 (defun as-decimal (x)

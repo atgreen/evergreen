@@ -57,10 +57,10 @@
 (defun range-from (start end step)
   (deferred
    (lambda ()
-     (when (or (null end) (cond ((plusp step) (< start end))
-                                ((minusp step) (> start end))
-                                (t (/= start end))))
-       (seq-pair start (range-from (+ start step) end step))))))
+     (when (or (null end) (cond ((plusp (exact-value step)) (numeric-compare #'< start end))
+                                ((minusp (exact-value step)) (numeric-compare #'> start end))
+                                (t (not (numeric-compare #'= start end)))))
+       (seq-pair start (range-from (numeric-operation #'+ start step t) end step))))))
 
 (defun lazy-range (&optional (a nil first) (b nil second) (step 1))
   (when first (require-number a))
@@ -114,10 +114,8 @@
   (funcall bind "concat" #'lazy-concat)
   (funcall bind "range" #'lazy-range)
   (funcall bind "iterate" #'lazy-iterate)
-  (funcall bind "inc" #'1+)
-  (funcall bind "dec" #'1-)
-  (funcall bind "even?" (lambda (x) (if (evenp x) :true :false)))
-  (funcall bind "odd?" (lambda (x) (if (oddp x) :true :false))))
+  (funcall bind "even?" (lambda (x) (if (evenp (if (big-int-p x) (big-int-value x) x)) :true :false)))
+  (funcall bind "odd?" (lambda (x) (if (oddp (if (big-int-p x) (big-int-value x) x)) :true :false))))
 
 (defun matching-run (fn key xs)
   (deferred

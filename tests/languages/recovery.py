@@ -68,16 +68,20 @@ for name, (source, call, tier, expected) in cases.items():
     left, right = {"egclj": "[]"}.get(name, "()"), {"egclj": "]"}.get(name, ")")
     left = left[:1]
     previous = 2
-    for i, x in enumerate(inputs):
+    # Clojure checks signed 64-bit overflow. Cross the smaller machine
+    # fixnum boundary so the addition still has a valid Clojure result.
+    values = range(2**62 - 8, 2**62) if name == "egclj" else inputs
+    for i, x in enumerate(values):
         source += call.format(x) + "\n" + tier + "\n"
-        # egclj compiles + as a plain generic operation with a failure
-        # handler, so the (step "bad") after promotion is itself a miss
-        # and seven overflows fill the log.
         expected.extend([f"{left}{shown(name, x + 40)} {shown(name, previous)}{right}",
-                         "2" if i < (6 if name == "egclj" else 7) else "1"])
+                         "2" if i < 7 else "1"])
         previous = x
     source += call.format(2) + "\n"
     expected.append(f"{left}42 {shown(name, previous)}{right}")
+    if name == "egclj":
+        # A BigInt operand still promotes the result after recovery.
+        source += call.format(2**63) + "\n"
+        expected.append(f"[{shown(name, 2**63 + 40)} 2]")
     if name == "egcl":
         source += cl_site + "\n"
         expected.append("T")

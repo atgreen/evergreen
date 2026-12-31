@@ -220,41 +220,69 @@
     (emit :label done)
     dst))
 
+(defun inline-binary-p (op args)
+  ;; Keep large tables of constant expressions compact. A normal call
+  ;; still observes shadowing and redefinition. The inline equality
+  ;; path cannot succeed if a literal operand is not a fixnum.
+  (let ((values (mapcar #'form-value args)))
+    (not (or (every #'numeric-value-p values)
+             (and (equal op "=")
+                  (some (lambda (x) (and (numeric-value-p x) (not (typep x 'fixnum)))) values))))))
+
 (defun builtin-binary (op homes location)
   ;; The operator was read before its operands, as for any call. While
   ;; it is still the function clojure.core starts with, fixnums and
   ;; doubles stay in line. A redefined or shadowed name takes the
   ;; ordinary call.
   (destructuring-bind (fn x y) homes
-    (flet ((arithmetic (kind general)
-             (guarded-binding fn (symbol-function general)
-               (lambda ()
-                 ;; A plain generic operation. T1 records the operand
-                 ;; tags and T2 specialises from them.
-                 (result kind x y
-                         (failure-slot
-                          (let ((name (symbol-name general)))
-                            (lambda (x y)
-                              (declare (ignore x y))
-                              (error "~A: ~A requires numeric operands" location name))))))
-               (lambda () (emit-call homes)))))
-      (cond ((member op '("<" ">" "<=" ">=") :test #'equal)
-             (let ((builtin (cdr (assoc op '(("<" . less-than) (">" . greater-than)
-                                             ("<=" . at-most) (">=" . at-least))
-                                        :test #'equal))))
-               (guarded-binding fn (symbol-function builtin)
+    (labels ((numeric (builtin fast)
+               ;; Direct operations only accept host numbers. Preserve
+               ;; the inline paths for word integers and doubles. Route
+               ;; tagged values and mixed types to the Clojure function.
+               (guarded-binding fn builtin
                  (lambda ()
-                   (if (eq egcl.abi::*machine-target* :x64)
-                       (ordered-test op x y
-                                     (lambda (a b)
-                                       (declare (ignore a b))
-                                       (error "~A: ~A requires numeric operands" location op))
-                                     (literal :true) (literal :false))
-                       (result :invoke (literal (symbol-function builtin)) x y)))
-                 (lambda () (emit-call homes)))))
-            ((equal op "+") (arithmetic :add '+))
-            ((equal op "-") (arithmetic :sub '-))
-            ((equal op "*") (arithmetic :rational-product '*))
+                   (let ((truth (literal t)) (other (gensym)) (direct (gensym))
+                         (end (gensym)) (dst (home))
+                         ;; A product can overflow a signed long even if
+                         ;; both operands are fixnums.
+                         (low (if (equal op "*") -2147483648 most-negative-fixnum))
+                         (high (if (equal op "*") 2147483647 most-positive-fixnum)))
+                     (dolist (v (list x y))
+                       (emit :branch-nil (result :fixnum-test v truth low high) other))
+                     (emit :jump direct)
+                     (emit :label other)
+                     (let ((fallback (gensym)))
+                       (dolist (v (list x y))
+                         (emit :branch-nil (result :tag-test v truth :double-float) fallback))
+                       (emit :label direct)
+                       (emit :copy dst (funcall fast))
+                       (emit :jump end)
+                       (emit :label fallback)
+                       (let ((checked (lambda (a b)
+                                        (unless (and (numeric-value-p a) (numeric-value-p b))
+                                          (invalid a b))
+                                        (funcall builtin a b))))
+                         (emit :copy dst (result :invoke (literal checked) x y))))
+                     (emit :label end)
+                     dst))
+                 (lambda () (emit-call homes))))
+             (invalid (a b)
+               (declare (ignore a b))
+               (error "~A: ~A requires numeric operands" location op))
+             (arithmetic (kind builtin)
+               (numeric builtin (lambda () (result kind x y (failure-slot #'invalid))))))
+      (cond ((member op '("<" ">" "<=" ">=") :test #'equal)
+             (let ((builtin (symbol-function
+                             (cdr (assoc op '(("<" . less-than) (">" . greater-than)
+                                              ("<=" . at-most) (">=" . at-least))
+                                         :test #'equal)))))
+               (if (eq egcl.abi::*machine-target* :x64)
+                   (numeric builtin
+                            (lambda () (ordered-test op x y #'invalid (literal :true) (literal :false))))
+                   (emit-call homes))))
+            ((equal op "+") (arithmetic :add #'add-numbers))
+            ((equal op "-") (arithmetic :sub #'subtract-numbers))
+            ((equal op "*") (arithmetic :rational-product #'multiply-numbers))
             (t
              (guarded-binding fn #'equal-values
                (lambda ()
@@ -321,7 +349,8 @@
                    ((equal op "def") (def-form node args nil))
                    ((equal op "defn") (def-form node args t))
                    ((and (member op '("+" "-" "*" "=" "<" ">" "<=" ">=") :test #'equal)
-                         (= (length args) 2))
+                         (= (length args) 2)
+                         (inline-binary-p op args))
                     (builtin-binary op (mapcar #'expression value) (form-location node)))
                    (t (emit-call (mapcar #'expression value)))))))))
 

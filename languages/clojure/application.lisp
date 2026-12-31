@@ -93,14 +93,13 @@
       :true :false))
 
 (defun compare-values (name test x more)
-  ;; Any comparison with a NaN is false, as on the JVM.
-  (dolist (value (cons x more))
-    (unless (realp value) (error "~A requires numeric operands" name)))
-  (loop for (a b) on (cons x more) while b
-        do (when (or (eq (float-special a) :nan) (eq (float-special b) :nan)
-                     (not (funcall test a b)))
-             (return :false))
-        finally (return :true)))
+  ;; A single argument needs no comparison. Stop checking pairs
+  ;; as soon as one is false, even if later operands are invalid.
+  (dolist (y more :true)
+    (unless (and (numeric-value-p x) (numeric-value-p y))
+      (error "~A requires numeric operands" name))
+    (unless (numeric-compare test x y) (return :false))
+    (setf x y)))
 
 (defun less-than (x &rest more) (compare-values "<" #'< x more))
 (defun greater-than (x &rest more) (compare-values ">" #'> x more))
@@ -129,10 +128,6 @@
       (bind ">" #'greater-than)
       (bind "<=" #'at-most)
       (bind ">=" #'at-least)
-      (bind "+" #'+)
-      (bind "-" #'-)
-      (bind "*" #'*)
-      (bind "/" #'/)
       (bind "list" (lambda (&rest items) (persistent-list items)))
       (bind "list?" (lambda (x) (if (persistent-list-p x) :true :false)))
       (bind "sequential?" (lambda (x) (if (sequential-p x) :true :false)))
@@ -162,6 +157,7 @@
       (bind "update-in" #'update-in)
       (lazy-procedures #'bind)
       (numeric-procedures #'bind)
+      (arithmetic-procedures #'bind)
       (callable-procedures #'bind)
       (record-procedures #'bind)
       (protocol-procedures #'bind)

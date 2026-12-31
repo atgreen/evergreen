@@ -4,6 +4,7 @@
 (load "languages/clojure/reader.lisp")
 (load "languages/clojure/exact.lisp")
 (load "languages/clojure/numbers.lisp")
+(load "languages/clojure/arithmetic.lisp")
 (load "languages/clojure/vector.lisp")
 (load "languages/clojure/list.lisp")
 (load "languages/clojure/map.lisp")

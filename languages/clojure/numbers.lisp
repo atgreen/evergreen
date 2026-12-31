@@ -9,15 +9,19 @@
   (unless (numeric-value-p x) (error "expected a number"))
   (exact-value x))
 
-(defun checked-int (x)
+(defun checked-integer (x low high)
   (cond ((characterp x) (char-code x))
         ((eq (float-special x) :nan) 0)
         (t
          ;; A direct double cast checks the bounds before truncation.
          ;; Ratios truncate toward zero first.
          (let ((value (if (floatp x) x (truncate (require-number x)))))
-           (unless (<= -2147483648 value 2147483647) (error "integer overflow"))
-           (truncate value)))))
+           ;; The maximum long rounds to 2^63 as a double. A JVM
+           ;; conversion of that exact double saturates at Long/MAX_VALUE.
+           (cond ((and (floatp value) (= high 9223372036854775807)
+                       (= value 9223372036854775808d0)) high)
+                 ((<= low value high) (truncate value))
+                 (t (error "integer overflow")))))))
 
 (defun numeric-procedures (bind)
   (flet ((predicate (name test)
@@ -45,6 +49,7 @@
     (sign-test "neg?" #'minusp))
   (funcall bind "bigint" #'as-big-int)
   (funcall bind "bigdec" #'as-decimal)
-  (funcall bind "int" #'checked-int)
+  (funcall bind "int" (lambda (x) (checked-integer x -2147483648 2147483647)))
+  (funcall bind "long" (lambda (x) (checked-integer x -9223372036854775808 9223372036854775807)))
   (funcall bind "double" (lambda (x) (float (require-number x) 1d0)))
   (funcall bind "float" (lambda (x) (float (require-number x) 1f0))))

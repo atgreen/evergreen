@@ -530,7 +530,8 @@ python3 tests/languages/clojure-suite.py --names clojure.string-test.trim
 Every native run starts a fresh process for one unchanged test namespace.
 Evergreen uses a [test-only adapter](cts/clojure/test.clj) for `deftest`,
 `testing`, `is`, `are` and reporting. The portability adapter checks for
-any thrown exception, selects JVM string indexing expectations and always
+any thrown exception, identifies big integers with the upstream default
+integer predicates, selects JVM string indexing expectations and always
 attempts guarded tests so missing functions surface as errors. Other
 portability helpers may still be unavailable. ClojureNative uses its
 own test library and the upstream portability file. See
@@ -584,7 +585,16 @@ like `1/3` to a decimal raises an error because it has no terminating
 decimal expansion. Materializing a decimal as an exact ratio currently
 requires an absolute scale of at most 100,000.
 
-[Numeric tests](clojure-numbers.py) check signed 32-bit `int` conversion,
+Arithmetic keeps exact values when possible. For example,
+`(+ 0.1M 0.2M)` yields `0.3M` and `(* 1.20M 2.0M)` yields `2.400M`.
+Division of two integers can return a ratio. Decimal division requires
+a terminating result. Floating-point operands select double arithmetic.
+Use `==` for numeric comparisons across types, so `(== 1N 1.0 1M)` is true.
+For fixed-width integers, `+`, `-`, `*`, `inc` and `dec` check for signed
+64-bit overflow. Use `+'`, `-'`, `*'`, `inc'` and `dec'` to promote to BigInt
+instead. For example, `(inc' 9223372036854775807)` yields `9223372036854775808N`.
+
+[Numeric tests](clojure-numbers.py) check signed 32-bit `int` and 64-bit `long` conversion,
 `float`, `double`, sign and numeric type predicates, and comparisons
 involving infinity or NaN. `int?` checks the signed 64-bit range, while
 `integer?` also accepts larger integers. Fractional overflow checks

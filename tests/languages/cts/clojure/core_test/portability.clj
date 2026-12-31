@@ -8,3 +8,5 @@
   `(try ~@body false (~'catch ~'Throwable e# e#)))
 
 (defn string-encoding [] :utf16)
+
+(defn big-int? [n] (and (integer? n) (not (int? n))))
