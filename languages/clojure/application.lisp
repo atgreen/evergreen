@@ -74,9 +74,12 @@
         (let ((*readable-output* (not (or (stringp x) (characterp x)))))
           (write-value x))))))
 
-(defun equal-values (x y)
-  ;; A NaN equals nothing, itself included.
-  (if (and (not (eq (float-special x) :nan)) (value-equal x y)) :true :false))
+(defun equal-values (x &rest others)
+  ;; Unary equality is always true. NaN fails any actual comparison.
+  (if (or (null others)
+          (and (not (eq (float-special x) :nan))
+               (every (lambda (y) (value-equal x y)) others)))
+      :true :false))
 
 (defun compare-values (name test x more)
   ;; Any comparison with a NaN is false, as on the JVM.
@@ -99,6 +102,15 @@
              (let ((key (concatenate 'string "clojure.core/" name)))
                (setf (gethash key table) (list fn key)))))
       (bind "=" #'equal-values)
+      (bind "not=" (lambda (x &rest more)
+                     (if (eq :true (apply #'equal-values x more)) :false :true)))
+      (bind "any?" (lambda (x) (declare (ignore x)) :true))
+      (bind "constantly" (lambda (x) (lambda (&rest args) (declare (ignore args)) x)))
+      (bind "true?" (lambda (x) (if (eq x :true) :true :false)))
+      (bind "false?" (lambda (x) (if (eq x :false) :true :false)))
+      (bind "boolean?" (lambda (x) (if (member x '(:true :false)) :true :false)))
+      (bind "boolean" (lambda (x) (if (member x '(nil :false)) :false :true)))
+      (bind "char?" (lambda (x) (if (characterp x) :true :false)))
       (bind "nil?" (lambda (x) (if (null x) :true :false)))
       (bind "some?" (lambda (x) (if (null x) :false :true)))
       (bind "not" (lambda (x) (if (or (null x) (eq x :false)) :true :false)))

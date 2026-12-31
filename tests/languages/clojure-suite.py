@@ -22,9 +22,15 @@ PIN = "190712e94e1b5c8d26dc11229817a0e759b97831"
 ADAPTER = Path(__file__).resolve().with_name("cts")
 TIERS = ("auto", "t1", "t2")
 REQUIRED = {
+    "clojure.core-test.any-qmark",
     "clojure.core-test.comp",
     "clojure.core-test.count",
+    "clojure.core-test.if-some",
+    "clojure.core-test.when",
     "clojure.core-test.when-let",
+    "clojure.core-test.when-not",
+    "clojure.core-test.when-some",
+    "clojure.string-test.blank-qmark",
     "clojure.string-test.join",
     "clojure.string-test.trim",
 }

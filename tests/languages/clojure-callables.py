@@ -33,3 +33,22 @@ compare("""
 [42 42]
 [:error :error :error]
 """, "callable symbols, keywords, collections, Vars, shadowing and errors")
+
+compare(r"""
+(prn (map boolean [nil false true 0 "" [] {}]))
+(prn (map boolean? [nil false true 0 :true]))
+(prn (map true? [true false nil :true 1]))
+(prn (map false? [false true nil :false 0]))
+(prn (map char? [\x "x" 120 nil]))
+(prn [(any? nil) (any? (range)) ((constantly false)) ((constantly :ok) 1 2 3)])
+(prn [(= 1) (= 1 1 1) (= 1 1 2) (not= 1) (not= 1 1) (not= 1 2 1)])
+(prn [(apply = [nil nil nil]) (apply not= [false false nil])])
+""", """(false false true true true true true)
+(false true true false false)
+(true false false false false)
+(true false false false false)
+(true false false false)
+[true true false :ok]
+[true true false false false true]
+[true true]
+""", "truth predicates, constant functions and variadic equality")

@@ -632,6 +632,10 @@ or symbol, `(my-map key default)`, vector indexing and set membership.
 These values also work as arguments to `map`, `filter`, `apply` and
 state updates. A callable Var resolves its current binding on each
 call. Use `ifn?` for callable values and `fn?` for functions.
+`true?` and `false?` check the exact booleans. Only `nil` and `false`
+coerce to false with `boolean`. The predicates `boolean?`, `char?` and
+`any?` accept one argument. `constantly` returns a function that ignores
+its arguments. Equality and `not=` accept one or more values.
 
 The [list tests](clojure-lists.py) compare `list`, `list?`, `symbol?`,
 `sequential?`, `count` and `conj` with Clojure 1.12.5. Prepending one
