@@ -422,6 +422,51 @@ still allocated about 106 MB per input. These observations explain
 why a fast forced T2 time can be hard to reproduce on a short run.
 They do not establish how much time any single promotion saved.
 
+## 🌲 Checked vector loops at f8d13022b
+
+[Before](vectors-before.jsonl) uses 0281f8d8c. The [new samples](vectors-full.jsonl)
+and [full report](vectors-full.md) cover all 20 programs. The new compiler
+keeps captures, intermediate values, early exits and checked vector
+operations inside native loops. It preserves cell identity and the order of
+side effects. See the [adversarial tests](../../tests/languages/scheme-vector-loops.py)
+and [nonzero FFT check](check-fft.py).
+
+| Median ms | Old auto | New auto | New forced T2 | Racket CS | Chez |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| array1 | 48.788 | 0.813 | 0.545 | 0.137 | 0.129 |
+| pnpoly | 10.454 | 0.510 | 0.459 | 0.045 | 0.043 |
+| fft | 18.798 | 4.770 | 4.377 | 0.143 | 0.141 |
+
+All 1,400 processes in the full run verified their results. Geometric
+means below divide the Evergreen median by the rival median in each case.
+The full report gives the inverse ratios and bootstrap intervals.
+
+| Rival | Auto time / rival | Auto wins | T2 time / rival | T2 wins |
+| --- | ---: | ---: | ---: | ---: |
+| Chibi | 0.861 | 14/20 | 0.696 | 14/20 |
+| Guile | 4.18 | 4/20 | 3.38 | 5/20 |
+| Racket | 22.77 | 1/20 | 18.40 | 1/20 |
+| Chez | 29.24 | 1/20 | 23.63 | 1/20 |
+
+Chibi/auto reached 1.161 (95% interval 1.157–1.170). Auto also took
+2.4% longer than T1 and 23.7% longer than forced T2. Only sumfp beat
+all four rivals. This is an exploratory session on the baseline Intel
+Core Ultra 7 255H, Fedora 44 x86-64, powersave, 16 logical CPUs, no
+affinity or additional memory limit. Builds, tests and script measurements
+overlapped. The two dedicated sessions on different days remain open.
+The later [Racket investigation](racket.md) uses separate compiler revisions.
+
+Rebuild with `make egscm` at each indicated revision using the reference
+versions listed above. Run from the root with fresh output paths.
+
+```sh
+# 0281f8d8c
+python3 -B bench/scheme/run.py --cases array1 fft pnpoly --samples 10 --out before.jsonl
+# f8d13022b
+python3 -B bench/scheme/run.py --samples 10 --seed 805 --out full.jsonl
+python3 -B bench/scheme/report.py --by-case full.jsonl
+```
+
 ## Measuring native applications
 
 The [deployment harness](deploy.py) uses Linux x86-64 automatic mode.
