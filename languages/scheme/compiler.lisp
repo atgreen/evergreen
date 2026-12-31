@@ -387,10 +387,13 @@
 (defun self-jump (args)
   (labels ((collect (rest homes)
              (if rest
-                 ;; A fresh home keeps each new value while the
-                 ;; parameters are overwritten, as in a swap.
+                 ;; A value still sitting in a parameter's home moves to
+                 ;; a fresh one first, so a swap reads the old values.
                  (expression (car rest)
-                   (lambda (home) (collect (cdr rest) (cons (result :copy home) homes))))
+                   (lambda (home)
+                     (collect (cdr rest)
+                              (cons (if (< home (fourth *self*)) (result :copy home) home)
+                                    homes))))
                  (progn
                    (loop for home in (reverse homes) for i from 0 do (emit :copy i home))
                    (emit :poll)
