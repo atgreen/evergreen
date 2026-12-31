@@ -575,6 +575,11 @@
                (binary
                 (direct-binary args next
                   (lambda (x y) (numeric-result binary x y (syntax-location node)))))
+               ((and op (loop-negation-p items))
+                ;; The operand may suspend, but the imported NOT only
+                ;; compares its result with Scheme #f. Even () is true.
+                (expression (first args)
+                  (lambda (x) (deliver (loop-predicate "=" x (literal +false+)) next))))
                (path
                 (if (eq (first path) :cons)
                     (direct-binary args next (lambda (x y) (result :cons x y)))
