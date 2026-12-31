@@ -3,7 +3,7 @@ name: Standalone Lisps
 
 on:
   push:
-    branches: [main, eg-lisp]
+    branches: [main, eg-lisp, clojure-coverage]
     tags: ['v*']
   pull_request:
     branches: [main, eg-lisp]
