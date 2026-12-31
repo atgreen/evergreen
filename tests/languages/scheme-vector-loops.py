@@ -51,10 +51,75 @@ source = """(import (scheme base) (scheme write) (evergreen diagnostics))
 (k 1)
 """
 expected = "#(4 3 6 10)short#(a b 0)short#(1 2 3)bounds#(3 3 6)" + "invalid"*4 + "wrong02115#(3 4)#(9 4)"
+local = """(import (scheme base) (scheme write) (evergreen diagnostics))
+(start-loop-measurement)
+(define (tri src out)
+  (let walk ((i 0) (n (vector-length src)))
+    (if (or (>= i n) (and (> i 0) (< (vector-ref src i) 0)))
+        out
+        (let* ((x (vector-ref src i)) (square (* x x)))
+          (vector-set! out i (+ x square))
+          (walk (+ i 1) n)))))
+(define (tally xs)
+  (let visit ((i 0))
+    (if (= i (vector-length xs)) 0
+        (let ((v (vector-ref xs i)))
+          (+ (visit (+ i 1)) v)))))
+(define (skip xs)
+  (let scan ((i 0))
+    (or (= i (vector-length xs))
+        (and (> (vector-ref xs i) 0) (scan (+ i 1))))))
+(define (choose x)
+  (let run ((i 20))
+    (if (> i 0) (run (- i 1))
+        (or (and (< x 0) x) (and (= x 0) 42) 17))))
+(write (length (loop-tiers))) (newline)
+(write (tri '#(1 2 3 -1 4) (make-vector 5 0)))
+(write (tri '#() (make-vector 0)))
+(write (tally '#(3 4 5 6 7 8 9 10)))
+(write (skip (make-vector 100000 1)))
+(write (skip '#(2 1 0)))
+(write (map choose '(-1 0 1)))
+(newline)
+"""
+exits = """(import (scheme base) (scheme write) (evergreen diagnostics))
+(start-loop-measurement)
+(define (done x) (+ 1 x))
+(define (pass finish n)
+  (let walk ((i n))
+    (if (> i 0) (walk (- i 1)) (finish n))))
+(define (rows table n)
+  (let row ((r 0))
+    (if (>= r n) table
+        (let col ((c 0))
+          (if (>= c n) (row (+ r 1))
+              (let ((ix (+ (* r n) c)))
+                (vector-set! table ix (+ ix r))
+                (col (+ c 1))))))))
+(define (pending finish)
+  (let walk ((i 10))
+    (if (> i 0) (+ i (walk (- i 1))) (finish 3))))
+(write (length (loop-tiers)))(newline)
+(write (pass done 10000))
+(write (rows (make-vector 9) 3))
+(write (pending done))
+(define saved #f)
+(write (+ 20 (pass (lambda (x) (call/cc (lambda (k) (set! saved k) x))) 22)))
+(collect-garbage)
+(saved 33)
+(write (guard (e (else 'caught)) (pass 3 0)))
+(newline)
+"""
+cases = [
+    (source, expected),
+    (local, "4\n#(2 6 12 0 0)#()52#t#f(-1 42 17)\n"),
+    (exits, "2\n10001#(0 1 2 4 5 6 8 9 10)594253caught\n"),
+]
 for tier in ("t1", "t2", "auto"):
-    p = subprocess.run([binary, "--tier", tier, "-"], input=source, text=True,
-                       capture_output=True, timeout=30)
-    assert (p.returncode, p.stdout, p.stderr) == (0, expected, ""), p
+    for script, want in cases:
+        p = subprocess.run([binary, "--tier", tier, "-"], input=script, text=True,
+                           capture_output=True, timeout=30)
+        assert (p.returncode, p.stdout, p.stderr) == (0, want, ""), p
     p = subprocess.run([binary, "--tier", tier, "bench/scheme/vectors.scm"],
                        input="100000\n", text=True, capture_output=True, timeout=30)
     assert p.returncode == 0 and not p.stderr, p

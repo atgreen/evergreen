@@ -4,7 +4,7 @@
 
 ;; A named let expands to ((letrec ((f (lambda (...) body))) f) ...).
 ;; Recognize the expanded, hygienic bindings. Reject any body that can
-;; retain an iteration, mutate a parameter or invoke an unknown procedure.
+;; retain an iteration, mutate a parameter or invoke a callback before exit.
 (defun loop-primitive (items)
   (let ((head (syntax-value (first items))))
     (and (name-p head) (= (length items) 3)
@@ -60,9 +60,26 @@
                  node)))
           (t node))))
 
+(defun loop-logic-p (head)
+  (or (eq head (identifier "and")) (eq head (identifier "or"))))
+
+(defun loop-let-p (head)
+  ;; Expansion turns a multi-binding LET* into nested single bindings.
+  (or (eq head (identifier "let")) (eq head (identifier "let*"))))
+
 (defun closed-loop-shape (body name params &optional outer)
-  (let ((shape :leaf))
-    (labels ((safe (node tail)
+  (let ((shape :leaf) (enclosing outer) (exits nil))
+    (labels ((sequence-safe (args tail)
+               (loop for rest on args
+                     always (safe (car rest) (and tail (null (cdr rest))))))
+             (bindings-safe (args)
+               (let* ((pairs (syntax-value (first args))) (old outer))
+                 (when (and (cdr args)
+                            (every (lambda (pair) (safe (second (syntax-value pair)) nil)) pairs))
+                   (dolist (pair pairs) (push (syntax-value (first (syntax-value pair))) outer))
+                   (prog1 (sequence-safe (cdr args) t)
+                     (setf outer old)))))
+             (safe (node tail)
                (let ((form (syntax-value (if tail (loop-tail-form node) node))))
                  (cond ((numberp form) t)
                        ((name-p form) (or (member form params) (member form outer)))
@@ -73,10 +90,10 @@
                                       (safe (first args) nil)
                                       (safe (second args) t)
                                       (or (null (third args)) (safe (third args) t))))
+                                ((loop-logic-p head) (sequence-safe args tail))
+                                ((loop-let-p head) (and tail (bindings-safe args)))
                                 ((eq head (identifier "begin"))
-                                 (and tail args
-                                      (loop for rest on args
-                                            always (safe (car rest) (null (cdr rest))))))
+                                 (and tail args (sequence-safe args t)))
                                 ((eq head name)
                                  (unless (eq shape :nested)
                                    (setf shape (if tail :tail :nested)))
@@ -85,8 +102,14 @@
                                 ((quoted-empty-p form) t)
                                 ((or (loop-primitive form) (loop-negation-p form)
                                      (loop-pair-op form) (loop-vector-op form))
+                                 (every (lambda (x) (safe x nil)) args))
+                                ((and tail (member head enclosing))
+                                 (pushnew head exits)
                                  (every (lambda (x) (safe x nil)) args)))))))))
-      (when (safe body t) shape))))
+      ;; A transfer leaves this native frame. Pending recursive returns
+      ;; need the ordinary Scheme continuation path in that case.
+      (when (and (safe body t) (or (null exits) (eq shape :tail)))
+        (values shape exits)))))
 
 (defun loop-predicate (op x y)
   (let ((yes (gensym)) (done (gensym)) (dst (home)))
@@ -210,7 +233,7 @@
     (emit :jump start)
     (emit :label fallback)))
 
-(defun emit-loop (name params body nested)
+(defun emit-loop (name params body nested exits)
   (let* ((start (gensym)) (resume (gensym)) (done (gensym))
          (answer (home)) (labels nil)
          (zero (and nested (literal 0))) (one (and nested (literal 1)))
@@ -248,6 +271,43 @@
                    (dolist (dst (reverse live)) (restore dst))
                    (dolist (slot (reverse slots)) (restore (cdr slot)))
                    answer)))
+             (logic (form live in-tail)
+               ;; Keep the actual winning value, including the empty list
+               ;; and numbers. Only Scheme #f short-circuits AND.
+               (let* ((and-p (eq (syntax-value (first form)) (identifier "and")))
+                      (dst (if in-tail answer (home)))
+                      (end (if in-tail resume (gensym)))
+                      (no (literal +false+))
+                      (rest (cdr form)))
+                 (loop while (cdr rest) do
+                   (emit :copy dst (value (pop rest) live))
+                   (if and-p
+                       (emit :branch-eq dst no end)
+                       (let ((more (gensym)))
+                         (emit :branch-eq dst no more)
+                         (emit :jump end)
+                         (emit :label more))))
+                 (cond ((null rest)
+                        (emit :copy dst (if and-p (literal +true+) no))
+                        (when in-tail (emit :jump end)))
+                       (in-tail (tail (car rest)))
+                       (t (emit :copy dst (value (car rest) live))))
+                 (unless in-tail (emit :label end))
+                 dst))
+             (tail-sequence (forms)
+               (loop for rest on forms
+                     do (if (cdr rest) (value (car rest) nil) (tail (car rest)))))
+             (bindings (args)
+               ;; Expansion gave each binder a unique name. Keep the
+               ;; parameters first for parallel moves on a recursive call.
+               ;; The remaining homes survive nested calls via SAVE.
+               (let ((old slots))
+                 (dolist (pair (syntax-value (first args)))
+                   (let* ((parts (syntax-value pair))
+                          (v (result :copy (value (second parts) nil))))
+                     (setf slots (append slots (list (cons (syntax-value (first parts)) v))))))
+                 (tail-sequence (cdr args))
+                 (setf slots old)))
              (vector-op (op nodes live)
                ;; A nested call may overwrite every parameter. Keep the
                ;; preceding operands alive without redoing earlier stores.
@@ -266,6 +326,7 @@
                             ;; it or resume a continuation before we enter.
                             (result :car (lexical-home form))))
                        ((eq name (syntax-value (first form))) (recur form live nil))
+                       ((loop-logic-p (syntax-value (first form))) (logic form live nil))
                        ((quoted-empty-p form) (literal nil))
                        ((loop-pair-op form)
                         (let* ((path (loop-pair-op form))
@@ -300,10 +361,15 @@
                               (tail (fourth form))
                               (progn (emit :copy answer (literal +unspecified+))
                                      (emit :jump resume)))))
-                       ((eq head (identifier "begin"))
-                        (loop for rest on (cdr form)
-                              do (if (cdr rest) (value (car rest) nil) (tail (car rest)))))
+                       ((loop-logic-p head) (logic form nil t))
+                       ((loop-let-p head) (bindings (cdr form)))
+                       ((eq head (identifier "begin")) (tail-sequence (cdr form)))
                        ((eq head name) (recur form nil t))
+                       ((member head exits)
+                        (let ((fn (result :car (lexical-home head)))
+                              (args (mapcar (lambda (arg) (value arg nil)) (cdr form))))
+                          (apply #'emit :invoke answer (literal #'tail-call) fn args)
+                          (emit :jump resume)))
                        (t (emit :copy answer (value node nil))
                           (emit :jump resume))))))
       (emit :label start)
@@ -322,7 +388,7 @@
         (emit :label done))
       answer)))
 
-(defun loop-procedure (name params body shape &optional fallback)
+(defun loop-procedure (name params body shape &optional fallback exits)
   ;; An alias can still invoke this procedure after a global SET! or
   ;; redefinition. Check once on entry, before any work. Only immutable
   ;; primitives and self calls are possible after the check.
@@ -338,7 +404,7 @@
                 (emit :return (apply #'result :invoke (funcall fallback)
                                      (loop for i below (length params) collect i)))
                 (emit :label fast)))
-            (emit-loop name params body (eq shape :nested))))
+            (emit-loop name params body (eq shape :nested) exits)))
       (when identity (setf (car identity) fn))
       (record-loop body fn)
       (close-body fn captures))))
@@ -362,9 +428,11 @@
                  (eq (syntax-value (first fn)) (identifier "lambda")) (= 3 (length fn)))
         (let ((formals (syntax-value (second fn))) (body (third fn)))
           (when (and (null (last-tail formals)) (= (length formals) (length args)))
-            (let* ((params (mapcar #'variable-name formals)) (key (gensym))
-                   (shape (closed-loop-shape body name params (lexical-names))))
-              (when shape
-                (push (cons key (loop-procedure name params body shape)) (builder-locals *body*))
-                ;; Initializers are ordinary expressions and can still suspend.
-                (application args next (list key))))))))))
+            (let ((params (mapcar #'variable-name formals)) (key (gensym)))
+              (multiple-value-bind (shape exits)
+                  (closed-loop-shape body name params (lexical-names))
+                (when shape
+                  (push (cons key (loop-procedure name params body shape nil exits))
+                        (builder-locals *body*))
+                  ;; Initializers are ordinary expressions and can still suspend.
+                  (application args next (list key)))))))))))
