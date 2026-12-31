@@ -205,3 +205,13 @@ compare("""
 [1 2 3]
 [3 :missing]
 """, "doto evaluation order, identity, shadowing and exception propagation")
+
+compare("""
+(defn- ^:tagged internal "test" ([] :empty) ([x] (inc x)))
+(def tags (meta #'internal))
+(prn [(internal) (internal 41) (:private tags) (:tagged tags) (:doc tags) (:arglists tags)])
+(let [form (macroexpand-1 '(defn- ^:tagged example [x] x))]
+  (prn [(first form) (:tagged (meta (second form))) (:private (meta (second form)))]))
+""", """[:empty 42 true true "test" ([] [x])]
+[clojure.core/defn true true]
+""", "private definitions retain name metadata, documentation and arities")

@@ -18,7 +18,8 @@ with TemporaryDirectory() as directory:
 (ns demo.fruit-box)
 (println :loaded)
 (def ^:private secret 20)
-(def n secret)
+(defn- read-secret [] secret)
+(def n (read-secret))
 (defn plus [x] (+ n x))
 (defmacro twice [x] `(+ ~x ~x))
 (defrecord Box [count])
@@ -86,6 +87,8 @@ secret
 (f/plus 22)
 (ns user)
 demo.fruit-box/secret
+demo.fruit-box/read-secret
+(require '[demo.fruit-box :refer [read-secret]])
 ::unknown/fruit
 (f/plus 22)
 """
@@ -94,6 +97,8 @@ demo.fruit-box/secret
                            capture_output=True, env={"HOME": directory, "PATH": ""}, timeout=30)
         assert (p.returncode, p.stdout.splitlines()) == (0, [":loaded", "nil", "42", "nil", "nil", "42"]), p
         assert p.stderr.count("unbound name f/plus") == 2, p
+        assert "private Var demo.fruit-box/read-secret" in p.stderr, p
+        assert "no public Var demo.fruit-box/read-secret" in p.stderr, p
         for message in ("circular require", "must start with", "broken.clj:3:1",
                         "unbound name demo.broken/leaked", "cannot load demo.unknown",
                         "no public Var", "private Var", "unbound name secret",

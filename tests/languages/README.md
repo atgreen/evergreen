@@ -640,7 +640,9 @@ returns `[2 4 6]` even though `twice` is declared after `scale`.
   (scale [1 2 3]))
 ```
 
-A `defn` can include a documentation string and attribute maps. Read
+Use `defn-` for a function private to the defining namespace. It
+adds `:private true` to the name's metadata and preserves the other
+attributes. A `defn` can include a documentation string and attribute maps. Read
 `:doc` and `:arglists` from the Var's metadata. Each function arity
 can check arguments before the body runs with `:pre` and check the result
 bound to `%` with `:post`. A failed check throws an `AssertionError`.
