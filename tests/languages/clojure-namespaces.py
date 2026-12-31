@@ -57,6 +57,7 @@ with TemporaryDirectory() as directory:
              #?(:egclj :portable :clj :portable)
              #?(:default :first :egclj :later) #?@(:cljs [:skipped])])
 """)
+    (lib / "runtime.clj").write_text("(ns demo.runtime) (println :runtime) (def value 42)")
     main = app / "main.clj"
     main.write_text("""
 (prn (ns-name *ns*))
@@ -77,11 +78,17 @@ with TemporaryDirectory() as directory:
 (println [::fruit ::f/fruit])
 (ns demo.all (:require [demo.fruit-box :refer :all]))
 (println [(plus 22) (twice 21) (value (->Box 42))])
+(defn load-library [spec] (require spec))
+(prn (load-library '[demo.runtime :as rt]))
+(require (symbol "demo.runtime"))
+(prn rt/value (try (require) (catch Throwable e :missing))
+     (try (load-library 'demo.unknown) (catch Throwable e :bad)) (ns-name *ns*))
 """)
     expected = ('user\n:loaded\n[demo.fruit-box demo.report "demo.main" true user demo.main]\n'
                 "[42 1 2 3 4 nil false :portable :first]\n[42 42 42]\n[42 42 42 42]\n"
                 "[true 42]\n[true true false false :missing]\n"
-                "[:demo.main/fruit :demo.fruit-box/fruit]\n[42 42 42]\n")
+                "[:demo.main/fruit :demo.fruit-box/fruit]\n[42 42 42]\n"
+                ":runtime\nnil\n42 :missing :bad demo.all\n")
     reference = os.environ.get("CLOJURE_REFERENCE")
     if reference:
         p = subprocess.run(["java", "-cp", reference + os.pathsep + str(app), "clojure.main", main],

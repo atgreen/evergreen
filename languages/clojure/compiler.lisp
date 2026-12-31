@@ -530,7 +530,10 @@
   (let* ((*core-name* 'clojure) (node (expand-use node))
          (value (form-value node)) (op (operator-name value)))
     (cond ((equal op "ns") (enter-namespace node (cdr value)))
-          ((equal op "require") (require-forms (cdr value)))
+          ;; Keep source locations on literal specs. Computed arguments
+          ;; go through ordinary function application, including in a body.
+          ((and (equal op "require") (every #'quoted-require-spec-p (cdr value)))
+           (install-require-specs (mapcar (lambda (x) (second (form-value x))) (cdr value))))
           ((equal op "defprotocol") (install-protocol node (cdr value)))
           ((equal op "extend-type") (extend-groups (class-at (second value)) (cddr value) nil))
           ((equal op "extend-protocol") (extend-groups (protocol-at (second value)) (cddr value) t))

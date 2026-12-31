@@ -209,15 +209,20 @@
           (fail spec "conflicting definition for ~A" local))
         (setf (imports-refers links) (add-link spec local target (imports-refers links)))))))
 
-(defun require-forms (forms)
+(defun install-require-specs (specs)
+  (unless specs (error "require expects at least one library"))
   (let ((links (copy-imports (gethash *namespace* *namespaces*))))
-    (dolist (node forms)
-      (let ((items (form-value node)))
-        (unless (and (equal (operator-name items) "quote") (= 2 (length items)))
-          (fail node "expected a quoted require specification"))
-        (require-spec (second items) links)))
+    (dolist (spec specs) (require-spec spec links))
     (setf (gethash *namespace* *namespaces*) links))
   nil)
+
+(defun quoted-require-spec-p (node)
+  (let ((items (form-value node)))
+    (and (equal (operator-name items) "quote") (= 2 (length items)))))
+
+(defun require-values (&rest specs)
+  (let ((*namespace* (symbol-name (namespace-ref-name (var-value *ns-var*)))))
+    (install-require-specs (mapcar (lambda (x) (source-form x "<require>")) specs))))
 
 (defun enter-namespace (node args)
   (unless args (fail node "expected a namespace name"))

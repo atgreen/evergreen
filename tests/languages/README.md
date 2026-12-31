@@ -1305,7 +1305,10 @@ only when every supplied Var satisfies the check.
 is the current directory. The first form of the library must declare
 `(ns demo.fruit-box ...)`. Dependencies use the same root. A library
 loads once per process. Use `box/plus` or `plus` to call the same Var.
-Top-level `(require '[demo.fruit-box :as box])` also works. The
+Use `(require '[demo.fruit-box :as box])` at the top level or
+pass a library spec to a function such as `(defn load-lib [spec] (require spec))`.
+An alias added at runtime is available to later forms compiled in
+the current namespace. The
 [namespace tests](clojure-namespaces.py) cover `:rename`, referred
 macros, record factories, failure cleanup, alias scope and cycles.
 `:refer :all` brings in public Vars. `::fruit` belongs to the current
