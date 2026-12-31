@@ -29,12 +29,21 @@ pair
 (guard (e (else (read-error? e))) (read (open-input-string "#0#")))
 (guard (e (else (read-error? e))) (read (open-input-string "#7=#23=#200#")))
 (guard (e (else (read-error? e))) (read (open-input-string "#0=#0#")))
+(define left (make-list 100000 42))
+(define right (make-list 100000 42))
+(equal? left right)
+(set-car! (list-tail right 99999) 0)
+(equal? left right)
+(equal? '#0=(a . #0#) '#1=(a a . #1#))
+(equal? '#0=(a . #0#) '#1=(a b . #1#))
+(equal? '#0=#(#0# 1) '#1=#(#1# 2))
 (+ 40 2)
 """
 for tier in ("t1", "t2", "auto"):
     p = subprocess.run([binary, "--tier", tier], text=True, input=program,
-                       capture_output=True, timeout=10)
+                       capture_output=True, timeout=30)
     assert (p.returncode, p.stderr, p.stdout.splitlines()) == (
         0, "", ["#0=(1 . #0#)", "#t", "#t", "#t", "#f", "#t", "#0=#(a #0#)",
-                "#t", "((1 2) (1 2))", "(#0=(1 2) #0#)", "#t", "#t", "#t", "42"]), p
+                "#t", "((1 2) (1 2))", "(#0=(1 2) #0#)", "#t", "#t", "#t",
+                "#t", "#f", "#t", "#f", "#f", "42"]), p
     print(f"{tier}: cyclic pairs and vectors, shared values and invalid labels passed")
