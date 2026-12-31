@@ -492,6 +492,42 @@
                       (compile-sequence (cdr args) next)))))
       (bind pairs nil))))
 
+(defun values-binding (args)
+  ;; (call-with-values (lambda () (values e ...)) (lambda (x ...) body ...))
+  ;; binds each X to its E, as LET-VALUES and RECEIVE expand to. Answer
+  ;; the names, the expressions and the body, or NIL for any other shape.
+  (flet ((lambda-parts (node)
+           (let ((items (and (consp (syntax-value node)) (null (last-tail (syntax-value node)))
+                             (proper-items node))))
+             (when (and (cddr items)
+                        (let ((head (syntax-value (first items))))
+                          (and (name-p head) (equal (symbol-name head) "lambda")
+                               (not (lexical-home head)))))
+               (let ((params (syntax-value (second items))))
+                 (when (and (listp params) (null (last-tail params)))
+                   (cons params (cddr items))))))))
+    (let ((producer (lambda-parts (first args))) (consumer (lambda-parts (second args))))
+      (when (and producer consumer (null (car producer)) (null (cddr producer))
+                 (not (leading-definition-p (cdr consumer))))
+        (let* ((form (second producer))
+               (items (and (consp (syntax-value form)) (null (last-tail (syntax-value form)))
+                           (proper-items form)))
+               (head (and items (syntax-value (first items)))))
+          (when (and (name-p head) (equal (symbol-name head) "values")
+                     (not (lexical-home head)) (standard-procedure head)
+                     (= (length (rest items)) (length (car consumer))))
+            (list (car consumer) (rest items) (cdr consumer))))))))
+
+(defun direct-bind (names initializers body next)
+  (labels ((bind (rest homes)
+             (cond (rest
+                    (expression (car rest) (lambda (home) (bind (cdr rest) (cons home homes)))))
+                   (t
+                    (loop for name in names for home in (reverse homes)
+                          do (bind-home (variable-name name) home))
+                    (compile-sequence body next)))))
+    (bind initializers nil)))
+
 (defun parallel-let (node args next)
   (unless args (fail node "missing bindings"))
   (when (and *direct* (cdr args) (not (leading-definition-p (cdr args))))
@@ -1124,6 +1160,20 @@
                     (direct-binary args next (lambda (x y) (result :cons x y)))
                     (expression (first args)
                       (lambda (x) (deliver (pair-result items path x) next)))))
+               ((and *direct* (equal op "vector") args (<= (length args) 8) (standard-procedure head))
+                (labels ((collect (rest homes)
+                           (if rest
+                               (expression (car rest)
+                                 (lambda (home) (collect (cdr rest) (cons home homes))))
+                               (progn
+                                 (emit :poll)
+                                 (deliver (apply #'result :vector-call :elements (reverse homes))
+                                          next)))))
+                  (collect args nil)))
+               ((and *direct* (equal op "call-with-values") (= 2 (length args))
+                     (standard-procedure head) (values-binding args))
+                (destructuring-bind (names initializers body) (values-binding args)
+                  (direct-bind names initializers body next)))
                ((and *direct* (equal op "string-ref") (= 2 (length args)) (standard-procedure head))
                 ;; The checked character read reports a bad string or index.
                 (direct-binary args next (lambda (x y) (result :char x y))))

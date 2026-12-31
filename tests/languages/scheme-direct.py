@@ -124,6 +124,18 @@ source = """(import (scheme base) (scheme write))
       (assoc "s" table) (memq 'c '(a b c d)) (memq 'z '(a b)) (memv 2.5 '(1 2.5 3)) (memv 100000000000000000000 (list 1 100000000000000000000))
       (probe (lambda () (memq 'z '(a b . c)))) (probe (lambda () (assq 'z '((a . 1) 5))))
       (probe (lambda () (assq 'z 7))))
+(define (spread r x)
+  (call-with-values (lambda () (values (vector values (lambda (y) (list y y))) (if (< r 100) 0 1)))
+    (lambda (v i) ((vector-ref v i) x))))
+(define (swap a b) (call-with-values (lambda () (values b a)) (lambda (a b) (set! a (list a)) (cons a b))))
+(show "bound values " (spread 1 'p) (spread 200 'q) (swap 1 2)
+      (call-with-values (lambda () (values)) (lambda () 'none))
+      (call-with-values (lambda () (values 1 2 3)) (lambda (a . more) (list a more)))
+      (call-with-values (lambda () (values 1 2)) list)
+      (probe (lambda () (call-with-values (lambda () (values 1 2)) (lambda (a) a))))
+      (let-values (((q r) (floor/ 17 5)) ((x) (values 'one))) (list q r x))
+      (vector) (vector 1) (vector 1 2 3 4 5 6 7 8) (vector 1 2 3 4 5 6 7 8 9)
+      (vector-length (vector 'a (vector) "s")) (let ((v (vector 1 2))) (vector-set! v 0 v) (vector-ref (vector-ref v 0) 1)))
 (define (plus a b) (+ a b))
 (show "redefine " (plus 1 2) (begin (set! plus (lambda (a b) (* a b))) (plus 3 4)))
 """
@@ -188,7 +200,7 @@ def run(binary, tier, text):
 
 
 want = run(reference, "t2", source)
-assert want.returncode == 0 and not want.stderr and want.stdout.count("\n") == 45, want
+assert want.returncode == 0 and not want.stderr and want.stdout.count("\n") == 46, want
 kept = run(reference, "t2", continuations)
 assert kept.returncode == 0 and not kept.stderr, kept
 assert kept.stdout.startswith("4(1 2 3 4 5 6)") and kept.stdout.endswith("(0 0 0 0 0 0 0 0 0)"), kept
@@ -210,5 +222,5 @@ for tier in ("t1", "t2", "auto"):
         failed = True
         print(tier, "continuations failed:", got.returncode, got.stdout[-120:], got.stderr[-300:])
     if not failed:
-        print(tier, "45 semantic lines match and 18,000,000 tail calls ran in constant stack, and nested and resumed continuations were all captured")
+        print(tier, "46 semantic lines match and 18,000,000 tail calls ran in constant stack, and nested and resumed continuations were all captured")
 sys.exit(failed)
