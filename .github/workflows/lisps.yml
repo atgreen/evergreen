@@ -3,10 +3,10 @@ name: Standalone Lisps
 
 on:
   push:
-    branches: [main, eg-lisp, clojure-coverage]
+    branches: [main, clojure-coverage]
     tags: ['v*']
   pull_request:
-    branches: [main, eg-lisp]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
