@@ -17,6 +17,9 @@
   ;; Publish only once the entire form compiles, before its initializer
   ;; runs. An initializer that throws still leaves the new metadata.
   (let* ((*pending-definitions* nil)
+         ;; Let a hot loop enter T2 in the middle of a call. A loop that
+         ;; is entered once never becomes hot by its entry count.
+         (egcl.xc::*helper-osr* (eq *tier* :auto))
          (compiled (compile-body 0 build)))
     (loop for (cell . metadata) in (nreverse *pending-definitions*) do
       (setf (gethash (second cell) *vars*) cell
