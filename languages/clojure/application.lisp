@@ -197,6 +197,7 @@
       (transient-procedures #'bind)
       (lazy-procedures #'bind)
       (numeric-procedures #'bind)
+      (parsing-procedures #'bind)
       (arithmetic-procedures #'bind)
       (callable-procedures #'bind)
       (record-procedures #'bind)

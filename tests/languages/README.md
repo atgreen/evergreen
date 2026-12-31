@@ -630,6 +630,15 @@ Use `==` for numeric comparisons across types, so `(== 1N 1.0 1M)` is true.
 `min-key` and `max-key` compare numeric scores and choose the last
 item on a tie. For example, `(min-key count "ab" "a" "c")` returns
 `"c"`. A single item is returned without calling the key function.
+
+`parse-boolean`, `parse-long` and `parse-double` return `nil` for
+malformed strings and throw `IllegalArgumentException` for nonstrings.
+Only `"true"` and `"false"` are booleans. `parse-long` accepts signed
+decimal digits within the 64-bit range, including Unicode decimal
+digits in the Basic Multilingual Plane. `parse-double` accepts decimal
+and hexadecimal floats, surrounding ASCII whitespace, `NaN` and
+`Infinity`. For example, `(parse-double "0x1.8p1")` gives `3.0`.
+
 For fixed-width integers, `+`, `-`, `*`, `inc` and `dec` check for signed
 64-bit overflow. Use `+'`, `-'`, `*'`, `inc'` and `dec'` to promote to BigInt
 instead. For example, `(inc' 9223372036854775807)` yields `9223372036854775808N`.

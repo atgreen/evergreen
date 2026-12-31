@@ -1,9 +1,44 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Check ordering, float literals, NaN and Infinity, and a shadowed operator."""
 from pathlib import Path
+import random
 import subprocess
 
 from clojure_reference import compare
+
+compare("""
+(prn (mapv parse-boolean ["false" "true" "False" "true " "" "0"]))
+(prn (mapv parse-long ["+42" "-0" "008" "١۲" "０１２" " 1" "2 " "0x10" "+" "1.0"
+                       "9223372036854775807" "-9223372036854775808"
+                       "9223372036854775808" "-9223372036854775809"]))
+(prn (mapv parse-double ["  +.5 " "2." "1e3" "-4.5E-1f" "0x1.8p+1" "-0XAp-1D"
+                         "NaN" "-Infinity" "1e9999999999" "-0.0" "1e-99999999"]))
+(prn (mapv parse-double ["" "." "2e" "1.2.3" "2e3e4" "2d4" "1/2" "０１２" "0x1" "++3"]))
+(prn [(= (parse-double "0x1.00000000000008p0") 1.0)
+      (= (parse-double "0x1.00000000000009p0") 1.0000000000000002)
+      (pos? (parse-double "4.9e-324")) (zero? (parse-double "2e-324"))])
+(prn (mapv (fn [f] (try (f nil) (catch IllegalArgumentException e (ex-message e))))
+           [parse-boolean parse-long parse-double]))
+""", """[false true nil nil nil nil]
+[42 0 8 12 12 nil nil nil nil nil 9223372036854775807 -9223372036854775808 nil nil]
+[0.5 2.0 1000.0 -0.45 3.0 -5.0 ##NaN ##-Inf ##Inf -0.0 0.0]
+[nil nil nil nil nil nil nil nil nil nil]
+[true true true true]
+["Expected string, got nil" "Expected string, got nil" "Expected string, got nil"]
+""", "string parsers, Unicode decimal digits, overflow, hexadecimal and subnormal doubles")
+
+# Compare generated decimal and hexadecimal spellings to a separately
+# read binary64 literal. A mismatch prints the offending input strings.
+rng = random.Random(1729)
+rows = []
+for _ in range(64):
+    text = f"{rng.randrange(10**18, 10**19)}e{rng.randrange(-342, 289)}"
+    value = float(text)
+    rows.append(f'["{text}" "{value.hex()}" {value!r}]')
+compare("""
+(prn (filterv (fn [[dec-text hex-text expected]]
+                (not (= expected (parse-double dec-text) (parse-double hex-text))))
+              [""" + " ".join(rows) + "]))", "[]\n", "seeded decimal and hexadecimal rounding")
 
 compare("""
 (prn [(min "only") (max 1/2 1/3 -1) (min 1N 1.0) (max 1M 1N)

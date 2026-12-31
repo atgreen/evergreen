@@ -26,6 +26,7 @@
 (load "languages/clojure/exceptions.lisp")
 (load "languages/clojure/agents.lisp")
 (load "languages/clojure/records.lisp")
+(load "languages/clojure/parsing.lisp")
 (load "languages/clojure/protocols.lisp")
 (load "languages/clojure/namespaces.lisp")
 (load "languages/clojure/text.lisp")
