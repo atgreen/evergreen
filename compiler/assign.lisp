@@ -187,6 +187,17 @@ lets the overflow edge invert an in-place operation modulo word size."
                   collect (assigned-location plan name at))
             (assigned-location plan (first (machine-op-outputs op)) (+ at 2)))))
 
+;;; A language frontend can list an indirect SAVE-INVOKE whose results all
+;;; return through an adjacent RETURN-SAVED. Only such a site takes its
+;;; arguments in registers like INVOKE. Every other SAVE-INVOKE keeps the
+;;; template's canonical homes, as all of them did before.
+(defun call-kind (machine inst)
+  (if (and (eq (instruction-op inst) :save-invoke)
+           (member (instruction-id inst)
+                   (core-function-tail-calls (cfg-core (machine-function-cfg machine)))))
+      :tail-invoke
+      (instruction-op inst)))
+
 (defvar *register-call-arguments* t
   "Let x64 register arguments that die at their call stay in registers.")
 
@@ -199,15 +210,15 @@ lets the overflow edge invert an in-place operation modulo word size."
             (count (length (argument-registers :x64))))
         (loop for block across (machine-function-blocks machine) do
           (dolist (op block)
-            (let ((kind (instruction-op (machine-op-source op))))
-              (when (and (member kind '(:call :invoke :save-invoke))
+            (let ((kind (call-kind machine (machine-op-source op))))
+              (when (and (member kind '(:call :invoke :tail-invoke))
                          (member :all (machine-op-clobbers op)))
                 (setf (gethash (1+ (gethash op positions)) table)
                       ;; The template reads an indirect callee from its
                       ;; home. Passing it as an argument as well, as in
                       ;; (funcall f f), must not keep it in a register.
                       ;; NIL holds the position of that argument.
-                      (loop with callee = (and (member kind '(:invoke :save-invoke))
+                      (loop with callee = (and (member kind '(:invoke :tail-invoke))
                                                (first (machine-op-inputs op)))
                             for name in (transfer-inputs kind (machine-op-inputs op))
                             repeat count collect (if (eq name callee) nil name)))))))))
@@ -253,11 +264,11 @@ encoders.")
             (unpinned (unpinned-call-results-p machine)))
         (loop for block across (machine-function-blocks machine) do
           (dolist (op block)
-            (let ((kind (instruction-op (machine-op-source op))))
-              (when (and (member kind '(:call :invoke :save-invoke))
+            (let ((kind (call-kind machine (machine-op-source op))))
+              (when (and (member kind '(:call :invoke :tail-invoke))
                          (member :all (machine-op-clobbers op)))
                 (setf (gethash (1+ (gethash op positions)) table)
-                      (list (append (when (member kind '(:invoke :save-invoke))
+                      (list (append (when (member kind '(:invoke :tail-invoke))
                                       (list (first (machine-op-inputs op))))
                                     (nthcdr (length (argument-registers :x64))
                                             (transfer-inputs kind (machine-op-inputs op)))
@@ -883,13 +894,13 @@ or of a return that needs no register."
 (defun transfer-inputs (kind inputs)
   ;; INVOKE's first input is the callable, which stays in its home for
   ;; the template. Only the arguments take part in the register transfer.
-  ;; SAVE-INVOKE has the same shape and leaves its results in a packet.
-  (if (member kind '(:invoke :save-invoke)) (rest inputs) inputs))
+  ;; A listed tail SAVE-INVOKE (CALL-KIND) has the same shape.
+  (if (member kind '(:invoke :tail-invoke)) (rest inputs) inputs))
 
 (defun fixed-prefix (target op)
   (case op
     ((:call :save-call :forward-call) (argument-registers target))
-    ((:invoke :save-invoke) (and (eq target :x64) (argument-registers target)))
+    ((:invoke :tail-invoke) (and (eq target :x64) (argument-registers target)))
     ((:return :save-values :inline-publish) (result-registers target))))
 
 (defun assign-fixed-transfers (machine allocation)
@@ -899,7 +910,7 @@ or of a return that needs no register."
         (positions (live-plan-positions (machine-function-liveness machine))))
     (loop for block across (machine-function-blocks machine) do
       (dolist (op block)
-        (let* ((inst (machine-op-source op)) (kind (instruction-op inst))
+        (let* ((inst (machine-op-source op)) (kind (call-kind machine inst))
                (regs (fixed-prefix target kind)) (point (gethash op positions)))
           (when regs
             (let ((sources (loop for name in (transfer-inputs kind (machine-op-inputs op))
@@ -1303,8 +1314,9 @@ or of a return that needs no register."
   (loop for (dst src) in moves do
     (setf (gethash dst state) (or (gethash src state) (error "Uninitialized move source ~S" src)))))
 
-(defun verify-fixed-transfer (target inst state allocation point)
-  (let* ((kind (instruction-op inst))
+(defun verify-fixed-transfer (target inst state allocation point
+                              &optional (kind (instruction-op inst)))
+  (let* (
          (regs (fixed-prefix target kind))
          (plan (gethash (instruction-id inst) (assignment-fixed allocation))))
     (when regs
@@ -1312,7 +1324,7 @@ or of a return that needs no register."
              (args (transfer-inputs kind inputs))
              (prefix (make-hash-table :test #'equal)))
         ;; The INVOKE template loads its callable from the canonical home.
-        (when (member kind '(:invoke :save-invoke))
+        (when (member kind '(:invoke :tail-invoke))
           (assert (eq (first inputs) (gethash (canonical-location (first inputs)) state))))
         (assert (= (length args) (fixed-transfer-count plan)))
         (assert (= (count-register target) (fixed-transfer-count-register plan)))
@@ -1321,7 +1333,7 @@ or of a return that needs no register."
         (loop for name in args for i from 0 do
           (let ((src (if (or (and (eq kind :return) (<= (length args) (length regs)))
                              ;; x64 register arguments may stay in registers.
-                             (and (member kind '(:call :invoke :save-invoke)) (eq target :x64)
+                             (and (member kind '(:call :invoke :tail-invoke)) (eq target :x64)
                                   (< i (length regs))))
                          (assigned-location allocation name point)
                          (canonical-location name))))
@@ -1569,7 +1581,8 @@ or of a return that needs no register."
                 (remhash (list :reg r) state))
               (require-names (machine-op-inputs op) at)
               (check-frame (instruction-before inst) at op)
-              (verify-fixed-transfer (machine-function-target machine) inst state allocation at)
+              (verify-fixed-transfer (machine-function-target machine) inst state allocation at
+                                     (call-kind machine inst))
               (when (or (member :slow-poll (machine-op-clobbers op))
                         (member :slow-arithmetic (machine-op-clobbers op)))
                 ;; Cold calls preserve every register in the input snapshot.

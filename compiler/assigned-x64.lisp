@@ -2157,8 +2157,11 @@ before that constant, which then reloads the literal itself.")
 
 (defvar *sparse-return-roots* t)
 
-(defun tail-save-invoke-p (form ops)
+(defun tail-save-invoke-p (form ops core)
+  ;; Only a site a language frontend listed. Any other SAVE-INVOKE, as
+  ;; in a multiple-value call, keeps dense homes.
   (and (eq (second form) :save-invoke)
+       (member (first form) (core-function-tail-calls core))
        (eq (second (second (member form ops))) :return-saved)))
 
 (defun x64-return-roots (machine ops total forwards)
@@ -2199,7 +2202,7 @@ before that constant, which then reloads the literal itself.")
                                         :real-compare :rational-divide :throw))
                               ;; An indirect call that returns all of its
                               ;; results keeps nothing of this frame live.
-                              (tail-save-invoke-p form ops))))
+                              (tail-save-invoke-p form ops (cfg-core cfg)))))
                       ops))
       (loop for block across (machine-function-blocks machine) for index from 0 do
         (dolist (op block)
@@ -3578,7 +3581,7 @@ before that constant, which then reloads the literal itself.")
                            ;; one, keep dense homes and the forwarding jump.
                            (when (and normal-calls
                                       (loop for form in ops
-                                            never (and (tail-save-invoke-p form ops)
+                                            never (and (tail-save-invoke-p form ops core)
                                                        (not (member (first form) tail-calls)))))
                              (x64-return-roots machine ops (+ homes (assignment-spill-count plan)) forwards))))
          (prefixes (and return-roots (x64-call-prefixes machine schedule ops return-roots self-sites)))
