@@ -220,7 +220,10 @@ $('restart').addEventListener('click', start);
 globalThis.repl = { text: () => log, total: () => total, since: (from) => log.slice(Math.max(0, log.length - (total - from))), paste: (text) => term.paste(text), editor, term };
 
 const NOT_SHARED = 'This browser does not let the page use shared memory, which EGCL needs.';
+// When the page last reloaded itself to come under isolate.js.
+const RELOADED = 'egcl-reloaded';
 if (crossOriginIsolated) {
+  sessionStorage.removeItem(RELOADED);
   if (typeof SharedArrayBuffer === 'undefined') set(NOT_SHARED);
   else await start();
 } else if ('serviceWorker' in navigator && isSecureContext) {
@@ -229,11 +232,15 @@ if (crossOriginIsolated) {
   addEventListener('pageshow', (event) => { if (event.persisted) location.reload(); });
   await navigator.serviceWorker.register('isolate.js');
   await navigator.serviceWorker.ready;
-  const again = 'egcl-reloaded';
-  if (sessionStorage.getItem(again)) {
-    set(NOT_SHARED);
+  // A load can miss isolate.js at any time, not only the first: a forced
+  // reload goes around it, and the browser may have dropped it. So one
+  // reload is tried for each such load. Only a reload that has just
+  // failed means that reloading does not help.
+  const last = Number(sessionStorage.getItem(RELOADED));
+  if (last && Date.now() - last < 10000) {
+    set(`${NOT_SHARED} Reload the page to try again.`);
   } else {
-    sessionStorage.setItem(again, '1');
+    sessionStorage.setItem(RELOADED, String(Date.now()));
     location.reload();
   }
 } else {
