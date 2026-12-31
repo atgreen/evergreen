@@ -6,7 +6,10 @@
 (defstruct (unbound-root (:constructor unbound-root (name))) name)
 
 (defun keyword-value-p (x)
-  (and (symbolp x) (eq (symbol-package x) (find-package :evergreen.clojure.keywords))))
+  (and (symbolp x)
+       (if (symbol-package x)
+           (eq (symbol-package x) (find-package :evergreen.clojure.keywords))
+           (get x 'explicit-keyword))))
 
 (defun callable-p (x)
   (or (functionp x) (editable-p x) (consp x) (keyword-value-p x) (name-p x) (pvec-p x)

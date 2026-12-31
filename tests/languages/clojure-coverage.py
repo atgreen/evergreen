@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "d47340d41c5b2aa5f3c76ba68c1e30fe85354dbe9f08f1bdf6f558a8b87640ac"
+PROBE_DIGEST = "3bf3c53267b8af1c1b34074a1be27e04c43079211bd091943d9bc2886d6d5fda"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -198,6 +198,12 @@ PROBES = [
     ("clojure.core/qualified-keyword?", "1", "(mapv qualified-keyword? [::a :a 'b/c])"),
     ("clojure.core/simple-symbol?", "1", "(mapv simple-symbol? ['x 'a/x :x])"),
     ("clojure.core/qualified-symbol?", "1", "(qualified-symbol? (with-meta 'a/b {}))"),
+    ("clojure.core/symbol", "1", '(symbol (keyword "a" "b"))'),
+    ("clojure.core/symbol", "2", '(= (symbol nil "x/y") (symbol "x/y"))'),
+    ("clojure.core/keyword", "1", '(keyword (symbol "a" "b"))'),
+    ("clojure.core/keyword", "2", '(count (set [(keyword nil "x/y") :x/y]))'),
+    ("clojure.core/name", "1", '(name (symbol nil "x/y"))'),
+    ("clojure.core/namespace", "1", '(namespace (keyword "x/y" "z"))'),
 ]
 
 

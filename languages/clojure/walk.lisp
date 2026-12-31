@@ -17,39 +17,60 @@
 (defun ident-p (x)
   (or (name-p x) (keyword-value-p x)))
 
-(defun name-separator (text)
+(defun inferred-separator (text)
   ;; A lone slash names the division function.
   (and (> (length text) 1) (position #\/ text)))
+
+(defun name-separator (x)
+  (get (original-name x) 'name-separator (inferred-separator (symbol-name x))))
+
+;; Most names can be interned by spelling. The two-argument constructors
+;; can put the separator elsewhere or omit it, even when a slash is
+;; present. Intern these exceptions by both spelling and boundary.
+(defvar *explicit-names* (make-hash-table :test 'equal))
+(defvar *explicit-name-lock* (egcl-thread:make-mutex :name "egclj explicit identifiers"))
+
+(defun intern-name (keyword-p text separator)
+  (if (eql separator (inferred-separator text))
+      (if keyword-p (keyword-name text) (clojure-name text))
+      (let ((key (list keyword-p text separator)))
+        (egcl-thread:with-mutex (*explicit-name-lock*)
+          (or (gethash key *explicit-names*)
+              (let ((name (make-symbol text)))
+                (setf (get name 'explicit-keyword) keyword-p
+                      (get name 'name-separator) separator
+                      (gethash key *explicit-names*) name)))))))
 
 (defun identifier-test (kind qualified)
   (lambda (x)
     (if (and (funcall kind x)
-             (eq qualified (not (null (name-separator (symbol-name x))))))
+             (eq qualified (not (null (name-separator x)))))
         :true :false)))
 
 (defun unqualified-name (x)
   (cond ((stringp x) x)
         ((ident-p x)
-         (let* ((text (symbol-name x)) (slash (name-separator text)))
+         (let ((text (symbol-name x)) (slash (name-separator x)))
            (if slash (subseq text (1+ slash)) text)))
         (t (error "expected a string, symbol or keyword"))))
 
 (defun name-namespace (x)
   (unless (ident-p x) (error "expected a symbol or keyword"))
-  (let* ((text (symbol-name x)) (slash (name-separator text)))
-    (when slash (subseq text 0 slash))))
+  (let ((slash (name-separator x)))
+    (when slash (subseq (symbol-name x) 0 slash))))
 
 (defun make-name (keyword-p x &optional (local nil supplied))
   (when (and keyword-p supplied
              (not (and (or (null x) (stringp x)) (stringp local))))
     (error "keyword requires a string name and a string or nil namespace"))
-  (let ((text (cond (supplied (if x (concatenate 'string x "/" local) local))
-                    ((stringp x) x)
-                    ((ident-p x) (symbol-name x))
-                    ((and (not keyword-p) (consp x)) (second x))
-                    (keyword-p (return-from make-name nil))
-                    (t (error "expected a symbol name")))))
-    (if keyword-p (keyword-name text) (clojure-name text))))
+  (cond (supplied
+         (intern-name keyword-p (if x (concatenate 'string x "/" local) local)
+                      (and x (length x))))
+        ((stringp x) (if keyword-p (keyword-name x) (clojure-name x)))
+        ((ident-p x) (intern-name keyword-p (symbol-name x) (name-separator x)))
+        ((and (not keyword-p) (consp x)) (clojure-name (second x)))
+        (keyword-p nil)
+        (t (error "expected a symbol name"))))
 
 (defun collection-procedures (bind)
   (funcall bind "coll?" (lambda (x) (if (collection-p x) :true :false)))

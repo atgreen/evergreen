@@ -31,8 +31,9 @@
 
 (defun name-p (value)
   (and (symbolp value)
-       (or (null (symbol-package value))
-           (eq (symbol-package value) (find-package :evergreen.clojure.names)))))
+       (if (symbol-package value)
+           (eq (symbol-package value) (find-package :evergreen.clojure.names))
+           (not (keyword-value-p value)))))
 
 (defun identifier (node)
   (unless (and node (name-p (form-value node))) (error "expected an identifier"))

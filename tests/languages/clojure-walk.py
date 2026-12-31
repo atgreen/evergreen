@@ -3,6 +3,22 @@
 from clojure_reference import compare
 
 compare("""
+(let [a (symbol nil "x/y") b (symbol "x/y") c (symbol "x/y" "z")
+      d (keyword a) e (keyword b) tagged (with-meta a {:x true})]
+  (prn [a b c d e] (= a b) (= d e) (= c (symbol "x/y/z")))
+  (prn (mapv (juxt namespace name simple-ident?)
+             [a b c d e tagged (symbol (keyword c)) (keyword "" "")]))
+  (prn (= a tagged) (= a (symbol d)) (= b (symbol "x" "y"))
+       (identical? d (keyword nil "x/y")) (keyword? d) (symbol? d))
+  (prn (count (set [a b c d e])) (d {d 1 e 2}) (a {a 3 b 4})
+       (get (sorted-map a 1 b 2) tagged) (get {d 1 e 2} (keyword nil "x/y"))))
+""", """[x/y x/y x/y/z :x/y :x/y] false false false
+[[nil "x/y" true] ["x" "y" false] ["x/y" "z" false] [nil "x/y" true] ["x" "y" false] [nil "x/y" true] ["x/y" "z" false] ["" "" false]]
+true true true true true false
+5 1 3 1 1
+""", "explicit namespace boundaries, keyword conversion and distinct map keys")
+
+compare("""
 (def kinds (juxt ident? simple-ident? qualified-ident?
                  simple-keyword? qualified-keyword? simple-symbol? qualified-symbol?))
 (doseq [x [nil :/ '/ ::key (with-meta 'a/b {:tag 'sym})]]
