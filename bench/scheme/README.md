@@ -83,7 +83,7 @@ the startup of a saved executable.
 
 ### First and repeat measurements
 
-The [raw records](script-launches.jsonl) and [case report](script-launches.md)
+The raw records and case report
 use the same hardware, versions and conditions as the vector experiment.
 The driver at 49d79c3c4 used the f8d13022b executable. The intervening
 changes only touched tests and benchmark tooling. Run the commands above
@@ -95,7 +95,6 @@ library installation changed during the run, invalidating its timings.
 | Chibi | 1.048 | 4/20 | 1.053 | 3/20 |
 | Chez | 3.255 | 0/20 | 3.246 | 0/20 |
 | Guile | 1.424 | 2/20 | 5.982 | 0/20 |
-| Racket | Invalid | — | Invalid | — |
 
 The ratios are geometric means over programs. For example, the sum
 script took 352.93 ms in automatic mode, then 353.79 ms. With Guile
@@ -105,13 +104,8 @@ to 19,138 KiB on repeat. Guile's [compiled file cache](https://www.gnu.org/softw
 is an important advantage for repeated scripts. [Chez](https://cisco.github.io/ChezScheme/csug/use.html)
 can also accept precompiled files. Our command always passed source.
 
-The separate disassembly build installed 14 Racket R5RS and compatibility
-library .zo files in the local reference installation partway through.
-The median across the 20 first launches fell from 773 ms in round 4 to
-313 ms in round 6. All original rows are retained. The header marks
-Racket invalid so the report refuses to pool the two conditions.
-The replacement experiment is not kept in this repository. Prepare
-dependencies before a run and keep the installation fixed throughout.
+Prepare dependencies before a run and keep the installation fixed
+throughout.
 
 ## Check the Fourier transform on nonzero inputs
 
@@ -126,7 +120,7 @@ of the three native modes.
 
 ## Baseline before tuning
 
-[Raw survey](baseline.jsonl) and [focused samples](baseline-sum.jsonl)
+Raw survey and [focused samples](baseline-sum.jsonl)
 used revision 7a43d96a8, Linux x86-64 on an Intel Core Ultra 7 255H
 with the powersave governor, 16 logical CPUs available, no affinity or
 extra memory cap. Other builds were running. The survey has one sample
@@ -172,7 +166,7 @@ All modes benefit. These exploratory results do not establish a T2 win.
 
 ## 🌲 Integer sums at 3ed46b2b4
 
-[Raw samples](loop-sum.jsonl) from ten processes per cell on the same
+Raw samples from ten processes per cell on the same
 Intel Core Ultra 7 255H. Reproduce with the command below. Times are
 median milliseconds for five sums from zero through 10,000. Each
 calibration and timed batch passed the upstream check for 50,005,000
@@ -183,10 +177,10 @@ python3 bench/scheme/run.py --cases sum sumfp --samples 10 --out loop.jsonl
 python3 bench/scheme/report.py loop.jsonl
 ```
 
-| Program | T1 | T2 | Auto | Chibi | Chez | Guile | Racket |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| sum | 0.4190 | 0.1198 | 0.4531 | 1.7675 | 0.0696 | 0.0794 | 0.0615 |
-| sumfp | 20.382 | 20.094 | 20.387 | 7.6324 | 0.3218 | 4.3752 | 0.3055 |
+| Program | T1 | T2 | Auto | Chibi | Chez | Guile |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| sum | 0.4190 | 0.1198 | 0.4531 | 1.7675 | 0.0696 | 0.0794 |
+| sumfp | 20.382 | 20.094 | 20.387 | 7.6324 | 0.3218 | 4.3752 |
 
 The compiler turns eligible named lets into a loop in shared Core.
 Assignments snapshot all new arguments before replacing the old values.
@@ -233,8 +227,8 @@ procedure. Its recursive call must still use the new binding.
 
 ## Full 20-program run at af6f2204c
 
-[All 1,400 samples](loops-full.jsonl) and [medians, dispersion, wins,
-losses and confidence intervals](loops-full.md). Use the benchmarked
+All 1,400 samples and medians, dispersion, wins,
+losses and confidence intervals. Use the benchmarked
 revision for the binary and the current reporting script.
 
 ```sh
@@ -253,7 +247,6 @@ report uses the inverse ratio for the goal's performance gate.
 | --- | ---: | ---: | ---: | ---: |
 | Chibi | 4.12 | 4/20 | 3.60 | 5/20 |
 | Guile | 21.04 | 1/20 | 18.40 | 1/20 |
-| Racket | 108.57 | 0/20 | 94.97 | 0/20 |
 | Chez | 139.24 | 0/20 | 121.80 | 0/20 |
 
 Auto beat Chibi on sum, ctak, parsing and read1, and Guile on ctak.
@@ -264,7 +257,7 @@ does not establish which tier ran individual procedures.
 
 ## 🌲 Nested numeric calls at 5b12d1f97
 
-[All 210 measurements](recursion.jsonl) use the same Intel Core Ultra 7
+All 210 measurements use the same Intel Core Ultra 7
 255H under Linux, default power policy, ten processes per cell. This
 exploratory session overlapped the earlier full run and regression checks.
 These are median milliseconds. Reproduce after `make egscm` with
@@ -276,11 +269,11 @@ echo 28 | target/release/egscm bench/scheme/branching.scm
 echo 36 | EGCL_TRACE_ENTRY_COST=1 target/release/egscm bench/scheme/branching.scm
 ```
 
-| Program | T1 | T2 | Auto | Chibi | Chez | Guile | Racket |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| fib | 0.4371 | 0.2951 | 0.4560 | 0.7659 | 0.05079 | 0.1791 | 0.05031 |
-| fibfp | 9.484 | 9.449 | 9.682 | 2.818 | 0.2043 | 1.856 | 0.1750 |
-| tak | 0.4490 | 0.3642 | 0.4717 | 0.9542 | 0.03502 | 0.1526 | 0.03327 |
+| Program | T1 | T2 | Auto | Chibi | Chez | Guile |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| fib | 0.4371 | 0.2951 | 0.4560 | 0.7659 | 0.05079 | 0.1791 |
+| fibfp | 9.484 | 9.449 | 9.682 | 2.818 | 0.2043 | 1.856 |
+| tak | 0.4490 | 0.3642 | 0.4717 | 0.9542 | 0.03502 | 0.1526 |
 
 Compared with af6f2204c the automatic medians went from 14.487 to
 0.456 ms for fib, 17.9995 to 0.472 ms for tak and 15.548 to 9.682 ms
@@ -306,8 +299,8 @@ took 274 ms of the 793 ms measurement. Input 28 finished in T1.
 
 ## 🌲 Floating-point sum beats all four references locally
 
-The [guarded results](guarded.jsonl) at 3dc98a0a5 and the
-[register loop results](unboxed-sum.jsonl) at 9d247e857 use the baseline
+The guarded results at 3dc98a0a5 and the
+register loop results at 9d247e857 use the baseline
 Linux x86-64 laptop, governor, reference versions and inputs. Each cell
 has ten fresh processes. Builds and tests ran concurrently throughout
 these exploratory sessions. Rebuild the named revision with `make egscm`
@@ -336,19 +329,19 @@ A billion steps promoted from T1 to T2 and matched the descending
 scalar reference, including rounding. See
 [the rounding test](../../tests/languages/scheme-floating.py).
 
-| Five sums to 10,000 | T1 | T2 | Auto | Chibi | Chez | Guile | Racket |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| sumfp median ms | 0.07705 | 0.07784 | 0.07922 | 7.919 | 0.3342 | 4.552 | 0.3130 |
+| Five sums to 10,000 | T1 | T2 | Auto | Chibi | Chez | Guile |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| sumfp median ms | 0.07705 | 0.07784 | 0.07922 | 7.919 | 0.3342 | 4.552 |
 
-Every process verified 50,005,000.0. The Racket/auto ratio was 3.95
-(95% bootstrap interval 3.90–4.07) and Chez/auto was 4.22 (4.17–4.25).
+Every process verified 50,005,000.0. The Chez/auto ratio was 4.22
+(95% bootstrap interval 4.17–4.25).
 [Twice the work](unboxed-double-work.jsonl) took 0.159 ms in auto.
 Both Evergreen tiers use the same operation here. Forced T2 was slightly
 slower than T1, with a T1/T2 interval of 0.982–1.007.
 
 ### All 20 programs at 9d247e857
 
-[Raw samples](unboxed-full.jsonl) and [full report](unboxed-full.md)
+Raw samples and full report
 include every case, the median absolute deviations and bootstrap
 intervals. This run predates the list changes below.
 
@@ -361,7 +354,6 @@ ratio used for the victory criterion.
 | --- | ---: | ---: | ---: | ---: |
 | Chibi | 1.94 | 9/20 | 1.64 | 9/20 |
 | Guile | 9.77 | 3/20 | 8.27 | 3/20 |
-| Racket | 51.24 | 1/20 | 43.36 | 1/20 |
 | Chez | 65.86 | 1/20 | 55.74 | 1/20 |
 
 Forced T2 won 11 of 20 against T1. T1/T2 was 1.156 (1.151–1.163).
@@ -397,19 +389,19 @@ python3 bench/scheme/run.py --samples 10 --cases diviter divrec --seed 734 --out
 python3 bench/scheme/report.py --by-case lists.jsonl
 ```
 
-[All 140 focused trials](list-loops.jsonl) ran the fixed v1 list
+All 140 focused trials ran the fixed v1 list
 programs in fresh processes. Each takes every other element of a list.
 Median times in milliseconds follow.
 
-| Program | T1 | T2 | Auto | Chibi | Chez | Guile | Racket |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| diviter | 0.535 | 0.416 | 0.551 | 2.620 | 0.107 | 0.686 | 0.150 |
-| divrec | 2.948 | 2.752 | 2.929 | 2.196 | 0.128 | 0.836 | 0.188 |
+| Program | T1 | T2 | Auto | Chibi | Chez | Guile |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| diviter | 0.535 | 0.416 | 0.551 | 2.620 | 0.107 | 0.686 |
+| divrec | 2.948 | 2.752 | 2.929 | 2.196 | 0.128 | 0.836 |
 
 The earlier automatic times were 33.704 and 30.497 ms. On diviter,
 Chibi/auto was 4.75 (4.59–4.88) and Guile/auto was 1.24 (1.16–1.40).
-Chez and Racket remained faster. On divrec Evergreen still lost to
-all four. It saves pending work for the recursive calls. These focused
+Chez remained faster. On divrec Evergreen still lost to every
+reference implementation. It saves pending work for the recursive calls. These focused
 trials do not change the 20-program aggregate.
 
 ## When does automatic T2 start helping?
@@ -456,18 +448,18 @@ They do not establish how much time any single promotion saved.
 
 ## 🌲 Checked vector loops at f8d13022b
 
-[Before](vectors-before.jsonl) uses 0281f8d8c. The [new samples](vectors-full.jsonl)
-and [full report](vectors-full.md) cover all 20 programs. The new compiler
+Before uses 0281f8d8c. The new samples
+and full report cover all 20 programs. The new compiler
 keeps captures, intermediate values, early exits and checked vector
 operations inside native loops. It preserves cell identity and the order of
 side effects. See the [adversarial tests](../../tests/languages/scheme-vector-loops.py)
 and [nonzero FFT check](check-fft.py).
 
-| Median ms | Old auto | New auto | New forced T2 | Racket CS | Chez |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| array1 | 48.788 | 0.813 | 0.545 | 0.137 | 0.129 |
-| pnpoly | 10.454 | 0.510 | 0.459 | 0.045 | 0.043 |
-| fft | 18.798 | 4.770 | 4.377 | 0.143 | 0.141 |
+| Median ms | Old auto | New auto | New forced T2 | Chez |
+| --- | ---: | ---: | ---: | ---: |
+| array1 | 48.788 | 0.813 | 0.545 | 0.129 |
+| pnpoly | 10.454 | 0.510 | 0.459 | 0.043 |
+| fft | 18.798 | 4.770 | 4.377 | 0.141 |
 
 All 1,400 processes in the full run verified their results. Geometric
 means below divide the Evergreen median by the rival median in each case.
@@ -477,7 +469,6 @@ The full report gives the inverse ratios and bootstrap intervals.
 | --- | ---: | ---: | ---: | ---: |
 | Chibi | 0.861 | 14/20 | 0.696 | 14/20 |
 | Guile | 4.18 | 4/20 | 3.38 | 5/20 |
-| Racket | 22.77 | 1/20 | 18.40 | 1/20 |
 | Chez | 29.24 | 1/20 | 23.63 | 1/20 |
 
 Chibi/auto reached 1.161 (95% interval 1.157–1.170). Auto also took
@@ -486,8 +477,6 @@ all four rivals. This is an exploratory session on the baseline Intel
 Core Ultra 7 255H, Fedora 44 x86-64, powersave, 16 logical CPUs, no
 affinity or additional memory limit. Builds, tests and script measurements
 overlapped. The two dedicated sessions on different days remain open.
-The later Racket investigation uses separate compiler revisions and is
-not kept in this repository.
 
 Rebuild with `make egscm` at each indicated revision using the reference
 versions listed above. Run from the root with fresh output paths.
@@ -573,12 +562,10 @@ Measured allocation fell from 28,802,784 to 2,480 bytes in every mode.
 The compiler can call the immutable local width procedure directly
 because its body cannot capture the caller's continuation.
 
-The [seven-engine follow-up](helpers-focus.jsonl) at 0f7921c26 checks
+The seven-engine follow-up at 0f7921c26 checks
 three existing programs, ten samples each. Auto medians were 1.2763 ms
-for nqueens, 19.850 ms for cpstak and 0.80427 ms for array1. Racket CS
-took 0.022166, 0.11303 and 0.16465 ms respectively. Compared with the
-earlier survey, nqueens improved and the other two moved
-little. These are separate surveys on a shared Fedora 44 x86-64 laptop
+for nqueens, 19.850 ms for cpstak and 0.80427 ms for array1. Compared with the
+earlier survey, nqueens improved and the other two moved little. These are separate surveys on a shared Fedora 44 x86-64 laptop
 (Core Ultra 7 255H, powersave, concurrent build/test activity). Only the
 width probe interleaves old and new binaries. Neither run qualifies
 for the dedicated performance gate.

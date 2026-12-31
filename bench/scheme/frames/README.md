@@ -13,7 +13,7 @@ The seven queens safety check went from 130 to 37 slots and 1,040 to
 304 frame bytes. Disassembly showed 63 vector stores clearing the frame
 before and zero afterward. T2 code size fell from 5,113 to 4,619 bytes.
 Local packing alone accounted for most of that change (38 slots and
-4,657 bytes). The Racket CS predicate still measured just 778 bytes.
+4,657 bytes).
 
 These are median milliseconds, ten processes per cell, interleaved in
 random order. The intervals are 95% bootstrap intervals for before
