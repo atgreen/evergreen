@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-// node browser.mjs WEB_DIRECTORY chrome|firefox BROWSER [scheme]
+// node browser.mjs WEB_DIRECTORY chrome|firefox BROWSER [scheme|clojure]
 //
 // Serve the page that runtime/wasm/build.sh makes, without the headers that
 // shared memory needs, and use it as a person would. Needs puppeteer-core.
@@ -126,6 +126,15 @@ if (process.argv[5] === 'scheme') {
   await check('browser environment', '(cdr (assoc "USER" (get-environment-variables)))', '"web"');
   await check('Scheme library', '(import (srfi 1)) (filter odd? (iota 8))', '(1 3 5 7)');
   await check('test runner', '(import (srfi 64)) (test-begin "browser") (test-equal 6 (fold + 0 (iota 4))) (test-end)', '# of expected passes      1');
+  await finish();
+}
+
+if (process.argv[5] === 'clojure') {
+  await check('Clojure arithmetic', '(+ 40 2)', '42');
+  await check('definition', '(defn add2 [x] (+ x 2))', "#'user/add2");
+  await check('call', '(add2 40)', '42');
+  await check('vector', '(conj [40 42] :ok)', '[40 42 :ok]');
+  await check('loop', '(loop [i 0 s 0] (if (= i 10) s (recur (+ i 1) (+ s i))))', '45');
   await finish();
 }
 
