@@ -81,6 +81,22 @@
       (push (dynamic-binding var value) *dynamic-bindings*))
     (funcall body)))
 
+(defun bound-function (fn)
+  ;; Save the visible value of each Var, not its mutable binding cell.
+  ;; with-bindings installs fresh cells owned by the invoking thread.
+  (let ((saved nil) (seen nil))
+    (dolist (binding *dynamic-bindings*)
+      (let ((var (first binding)))
+        (unless (member var seen)
+          (push var seen)
+          (push (third binding) saved)
+          (push var saved))))
+    (labels ((spread (args)
+               (apply #'with-bindings (lambda () (seq-apply fn args)) saved))
+             (direct (&rest args)
+               (apply #'with-bindings (lambda () (apply (call-target fn) args)) saved)))
+      (register-variadic #'direct 0 nil #'spread))))
+
 (defun compile-binding (node args)
   (let ((pairs (bindings (first args))))
     (unless (evenp (length pairs)) (fail node "expected Var and value pairs"))
@@ -115,6 +131,7 @@
       (return :false))))
 
 (defun var-procedures (bind)
+  (funcall bind "bound-fn*" #'bound-function)
   (funcall bind "bound?" (lambda (&rest cells) (vars-bound cells nil)))
   (funcall bind "thread-bound?" (lambda (&rest cells) (vars-bound cells t)))
   (funcall bind "var-get" (lambda (cell)

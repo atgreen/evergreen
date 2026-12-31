@@ -211,6 +211,9 @@
                    (gethash key *macros*) fn))))
     (register "letfn" #'expand-letfn)
     (register "defonce" #'expand-defonce)
+    (register "bound-fn" (lambda (&rest body)
+                           (macro-call "clojure.core/bound-fn*"
+                                       (apply #'macro-call "clojure.core/fn" body))))
     (register "defmulti" #'expand-defmulti)
     (register "defmethod" #'expand-defmethod)
     (register "declare"

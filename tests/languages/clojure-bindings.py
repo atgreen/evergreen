@@ -4,6 +4,25 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(def ^:dynamic *a* :root)
+(def ^:dynamic *b* :base)
+(def f (binding [*a* :captured]
+         (let [g (bound-fn [v] (let [old *a*] (set! *a* v) [old *a* *b*]))]
+           (set! *a* :changed)
+           g)))
+(binding [*a* :caller *b* :extra]
+  (prn (f 1) (f 2) @(future (f 3)) *a* *b*))
+(def bad (binding [*a* :bound] (bound-fn* (fn [] (throw (ex-info "no" {}))))))
+(prn (try (bad) (catch Throwable e *a*)))
+(prn ((bound-fn ([x] x) ([x & more] (count more))) 1 2 3))
+(prn (apply (bound-fn [& xs] (first xs)) (range)))
+""", """[:captured 1 :extra] [:captured 2 :extra] [:captured 3 :extra] :caller :extra
+:root
+2
+0
+""", "bound functions capture values and restore caller bindings across futures and throws")
+
+compare("""
 (def x)
 (def y)
 (def p x)

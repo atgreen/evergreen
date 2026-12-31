@@ -63,6 +63,8 @@ REQUIRED = {
     "clojure.core-test.bit-test",
     "clojure.core-test.bit-xor",
     "clojure.core-test.boolean",
+    "clojure.core-test.bound-fn",
+    "clojure.core-test.bound-fn-star",
     "clojure.core-test.butlast",
     "clojure.core-test.byte-array",
     "clojure.core-test.bytes",

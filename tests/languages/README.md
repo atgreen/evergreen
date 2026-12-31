@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 245 example programs, and compares each example's output
+inventory and 247 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1470,6 +1470,13 @@ previous value, including during an exception.
 binding owned by the calling thread. They reject changes to a Var's
 root. A future can establish a new binding to change an inherited value
 locally.
+
+`bound-fn` saves the current dynamic bindings when you create a function.
+Use `bound-fn*` to wrap an existing function. Each call installs a fresh
+copy of the captured bindings, even on a worker thread. Bindings for
+other Vars still come from the caller. For example, after defining
+`(def ^:dynamic *id* 0)`, the function returned by
+`(binding [*id* 42] (bound-fn [] *id*))` returns `42` outside the binding.
 
 `alter-var-root` applies a function to the shared root and any extra
 arguments. Concurrent calls on a Var run one at a time. Var watches

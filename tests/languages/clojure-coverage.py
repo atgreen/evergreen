@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "6256db6a5181a6418116df398ecec5fe91767a8ef3c4dfd638e0b0d3aa55606c"
+PROBE_DIGEST = "f0eec9670191a0518c053773f6946a9e8d3b3fddd74d4b029e83eb852262a57d"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -265,6 +265,8 @@ PROBES = [
     ("clojure.core/condp", "2+", "(condp get :n {:n 41} :>> inc :missing)"),
     ("clojure.core/condp", "2+", "(try (condp = 1) (catch Throwable e :missing))"),
     ("clojure.core/defonce", "2", "(do (defonce state false) (defonce state :again) state)"),
+    ("clojure.core/bound-fn", "0+", "(do (def ^:dynamic *id* 0) ((binding [*id* 42] (bound-fn [] *id*))))"),
+    ("clojure.core/bound-fn*", "1", "(do (def ^:dynamic *x* 1) (let [f (binding [*x* 7] (bound-fn* #(+ *x* %)))] (f 2)))"),
 ]
 
 
