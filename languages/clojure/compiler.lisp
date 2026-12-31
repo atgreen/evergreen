@@ -283,11 +283,25 @@
 (defun case-index (table value)
   (unless (eq (float-special value) :nan) (lookup table value)))
 
+(defun integer-case-index (table value)
+  ;; A type mismatch in an integer switch must not hash a lazy input.
+  (when (or (integerp value) (big-int-p value) (small-int-p value))
+    (lookup table value)))
+
+(defun case-dispatcher (table)
+  (each-entry table
+              (lambda (key index)
+                (declare (ignore index))
+                (unless (and (or (integerp key) (big-int-p key) (small-int-p key))
+                             (typep (exact-value key) '(signed-byte 32)))
+                  (return-from case-dispatcher #'case-index))))
+  #'integer-case-index)
+
 (defun case-form (node args target)
   (unless (<= 3 (length args) 4) (fail node "invalid case* operands"))
   (let* ((value (expression (first args)))
-         (table (literal (quoted-data (second args))))
-         (index (result :invoke (literal #'case-index) table value))
+         (table (quoted-data (second args)))
+         (index (result :invoke (literal (case-dispatcher table)) (literal table) value))
          (branches (bindings (third args)))
          (labels (loop repeat (length branches) collect (gensym)))
          (dst (home)) (done (gensym)))

@@ -14,6 +14,13 @@ compare("""
         (case false nil :absent false :falsey) (case 0 nil)]))
 (defn collide [x] (case x "Aa" :a "BB" :b :other))
 (prn (mapv collide ["BB" "Aa" "cc"]))
+(defn unread [] (lazy-seq (throw (ex-info "forced" {}))))
+(prn [(case (unread) (0 1N) :hit :miss)
+      (case (unread) :default)
+      (case 1N 1 :hit :miss)
+      (case 1 () :ignored 1 :hit :miss)
+      (try (eval '(case 1 () :ignored :miss)) (catch Throwable e :empty))
+      (try (case (unread) :x :hit :miss) (catch Throwable e :forced))])
 (prn [(case '(1 2) [1 2] :sequential :no)
       (case 5 5N :integer :no) (case 5.0 5 :integer :other)
       (case ##NaN ##NaN :bad :nan)
@@ -24,6 +31,7 @@ compare("""
       (try (case :unknown 1 :one) (catch IllegalArgumentException e (ex-message e)))])
 """, """[:hit [:once :chosen] :literal :falsey nil]
 [:b :a :other]
+[:miss :default :hit :hit :empty :forced]
 [:sequential :integer :other :nan :done 5]
 [:duplicate :duplicate "No matching clause: :unknown"]
 """, "case dispatch, grouped literals, collisions, errors, shadowing and tail recursion")

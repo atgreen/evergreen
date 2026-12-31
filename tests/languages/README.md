@@ -966,6 +966,9 @@ first element. All five support destructuring. The predicates `nil?`,
 `case` evaluates its input once and matches literal constants. For
 example, `(case :b (:a :b) :hit :miss)` returns `:hit`. A list groups
 alternatives, so wrap a literal list in a second list to match it.
+When all constants are signed 32-bit integers, a lazy sequence can
+take the default branch without realizing any elements. An empty
+group supplies no constants. A set of only empty groups is invalid.
 Duplicate constants fail during expansion. Without a default, an
 unmatched value throws a native `IllegalArgumentException`.
 

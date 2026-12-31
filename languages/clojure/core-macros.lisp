@@ -35,13 +35,16 @@
 (defun expand-case (test &rest clauses)
   ;; Constants are data. The outer list of a group supplies alternatives,
   ;; all sharing one result expression, even when it expands another macro.
-  (let ((table (map-literal)) (results (make-vec)) (value (gensym)))
+  (let ((table (map-literal)) (results (make-vec)) (value (gensym))
+        (has-pairs (cdr clauses)))
     (loop while (cdr clauses) for key = (pop clauses) for result = (pop clauses)
           for keys = (if (seq-p key) (collect-items key) (list key))
           when keys do
             (dolist (constant keys)
               (setf table (map-put table constant (pvec-size results) t)))
             (setf results (conj-one results result)))
+    (when (and has-pairs (zerop (pmap-size table)))
+      (error "case has no constants in its groups"))
     (macro-call "clojure.core/let" (make-vec value test)
                 (apply #'macro-call "case*" value table results clauses))))
 
