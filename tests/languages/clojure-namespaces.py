@@ -28,11 +28,22 @@ with TemporaryDirectory() as directory:
 (ns demo.report (:require [demo.fruit-box :as b :refer [plus]]))
 (defn make-report [x] [(plus x) (b/twice 21) (b/value (b/->Box 42))])
 """)
+    (lib / "fruit_box.cljc").write_text("(ns demo.fruit-box)\nmissing")
+    (lib / "shared.cljc").write_text("""
+(ns demo.shared (:require [demo.fruit-box #?(:cljs :refer-macros :default :refer) [twice]]))
+#?(:cljs (println :unreachable))
+(def result [#?(:cljs unknown :default (twice 21))
+             #?@(:default [1 2]) #?@(:default (3 4))
+             #?(:cljs 0) #?(:default nil) #?(:default false)
+             #?(:egclj :portable :clj :portable)
+             #?(:default :first :egclj :later) #?@(:cljs [:skipped])])
+""")
     main = app / "main.clj"
     main.write_text("""
 (ns demo.main (:require [demo.report :as r]
                         [demo.fruit-box :as f :refer [twice plus] :rename {plus add}]))
-(require '[demo.fruit-box :as box])
+(require '[demo.fruit-box :as box] 'demo.shared)
+(prn demo.shared/result)
 (println (r/make-report 22))
 (println [(f/plus 22) (add 22) (twice 21) (box/value (f/->Box 42))])
 (println [(= #'add #'f/plus) (demo.fruit-box/plus 22)])
@@ -40,7 +51,7 @@ with TemporaryDirectory() as directory:
 (ns demo.all (:require [demo.fruit-box :refer :all]))
 (println [(plus 22) (twice 21) (value (->Box 42))])
 """)
-    expected = ":loaded\n[42 42 42]\n[42 42 42 42]\n[true 42]\n[:demo.main/fruit :demo.fruit-box/fruit]\n[42 42 42]\n"
+    expected = ":loaded\n[42 1 2 3 4 nil false :portable :first]\n[42 42 42]\n[42 42 42 42]\n[true 42]\n[:demo.main/fruit :demo.fruit-box/fruit]\n[42 42 42]\n"
     reference = os.environ.get("CLOJURE_REFERENCE")
     if reference:
         p = subprocess.run(["java", "-cp", reference + os.pathsep + str(app), "clojure.main", main],

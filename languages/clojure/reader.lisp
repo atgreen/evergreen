@@ -9,6 +9,7 @@
 (defstruct (form (:constructor form (value location))) value location metadata)
 (defstruct (map-form (:constructor map-form (items set-p))) items set-p)
 (defstruct (vector-form (:constructor vector-form (items))) items)
+(defstruct (splice (:constructor splice (items))) items)
 
 (defun location (in)
   (format nil "~A:~D:~D" (source-name in) (source-line in) (source-column in)))
@@ -154,7 +155,23 @@
 (defun read-form (in)
   (loop for node = (read-one in) unless (eq node :discard) return node))
 
-(defun read-one (in)
+(defun select-branch (branches splicing where)
+  (when (oddp (length branches)) (error "~A: missing reader conditional value" where))
+  (loop for (feature value) on branches by #'cddr
+        for key = (form-value feature) do
+    (unless (keyword-value-p key) (error "~A: expected a feature keyword" where))
+    (when (member key (list (keyword-name "else") (keyword-name "none")))
+      (error "~A: reserved reader feature" where))
+    (when (member key (list (keyword-name "egclj") (keyword-name "default")))
+      (unless splicing (return value))
+      (let ((x (form-value value)))
+        (return (splice (cond ((vector-form-p x) (vector-form-items x))
+                              ((consp x) x)
+                              ((eq x :empty) nil)
+                              (t (error "~A: expected a sequential value to splice" where)))))))
+    finally (return :discard)))
+
+(defun read-one (in &optional in-collection)
   (labels ((required (where)
              (or (read-form in) (error "~A: missing quoted form" where)))
            (items (end where)
@@ -164,8 +181,9 @@
                  (when (char= c end) (take in) (return (nreverse nodes)))
                  ;; A discard may be followed immediately by the closing
                  ;; delimiter. Check it again before reading another form.
-                 (let ((node (read-one in)))
-                   (unless (eq node :discard) (push node nodes)))))))
+                 (let ((node (read-one in t)))
+                   (cond ((splice-p node) (dolist (item (splice-items node)) (push item nodes)))
+                         ((not (eq node :discard)) (push node nodes))))))))
     (when (skip-space in)
       (let* ((where (location in)) (ch (take in)))
         (when (source-edn-p in)
@@ -193,6 +211,15 @@
                        (prefixed-form where "clojure.core/deref" (required where))))
                 (#\# (case (take in)
                        (#\_ (required where) (return-from read-one :discard))
+                       (#\? (let ((splicing (eql (ahead in) #\@)))
+                              (when splicing
+                                (unless in-collection (error "~A: top-level splice" where))
+                                (take in))
+                              (unless (eql (skip-space in) #\()
+                                (error "~A: expected a reader conditional list" where))
+                              (take in)
+                              (return-from read-one
+                                (select-branch (items #\) where) splicing where))))
                        (#\( (read-function-literal where #'items))
                        (#\{ (map-form (items #\} where) t))
                        (#\' (return-from read-one (prefixed-form where "var" (required where))))

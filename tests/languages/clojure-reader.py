@@ -22,3 +22,8 @@ a λ
 for src in ("#_", r"\unknown", r"\u123", r"\ud800", r"\o400", r'"\u0xyz"', r'"\400"'):
     p = subprocess.run([binary, "-"], input=src, capture_output=True, text=True, timeout=20)
     assert p.returncode == 1 and "<stdin>:1:1" in p.stderr, (src, p)
+
+for src in ("#?[:default 1]", "#?(:else)", "#?(bad 1)", "#?(:none 2)",
+            "#?@(:default [1])", "[#?@(:default 1)]"):
+    p = subprocess.run([binary, "-"], input=src, capture_output=True, text=True, timeout=20)
+    assert p.returncode == 1 and "<stdin>:1:" in p.stderr, (src, p)

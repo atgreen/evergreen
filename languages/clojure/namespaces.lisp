@@ -71,7 +71,10 @@
                (not (search ".." name))
                (every (lambda (c) (or (alphanumericp c) (find c ".-_"))) name))
     (fail node "invalid namespace ~A" name))
-  (concatenate 'string *source-root* (substitute #\/ #\. (substitute #\_ #\- name)) ".clj"))
+  (let* ((path (concatenate 'string *source-root*
+                            (substitute #\/ #\. (substitute #\_ #\- name)) ".clj"))
+         (shared (concatenate 'string path "c")))
+    (if (and (not (probe-file path)) (probe-file shared)) shared path)))
 
 (defun forget-library (name)
   (remhash name *namespaces*)

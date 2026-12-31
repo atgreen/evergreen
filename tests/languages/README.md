@@ -537,6 +537,12 @@ next form without evaluating it. Character literals include `\a`, `\space`,
 and octal `\o141`. Use `prn` for readable characters and `println` for
 their text. Strings accept four-digit Unicode and octal escapes.
 
+When loading namespaces, egclj looks for `.clj` first and then `.cljc`.
+Use `#?(:egclj :native :default :portable)` to select the first matching
+feature and `[0 #?@(:default [1 2])]` to splice forms into a collection.
+An unmatched conditional contributes no forms. Both file types and the
+REPL allow conditionals. Unselected branches still need readable syntax.
+
 [EDN tests](clojure-edn.py) exercise `clojure.edn/read-string` and
 `clojure.edn/read`. Lists remain data. Use `:eof` to distinguish the
 end of a stream from a literal `nil`. Supply tag handlers under
