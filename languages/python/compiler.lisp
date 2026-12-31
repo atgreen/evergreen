@@ -517,16 +517,19 @@
     dst))
 
 (defun call-attribute (object name &rest args)
-  ;; obj.m(args) without allocating a bound method in the common case.
-  (if (or (py-object-p object) (stringp object) (py-list-p object) (py-dict-p object))
-      (let* ((type (py-type-of object))
-             (attr (type-lookup type name)))
-        (if (and (or (py-function-p attr) (native-method-p attr))
-                 (not (and (py-object-p object) (py-object-dict object)
-                           (nth-value 1 (gethash name (py-object-dict object))))))
-            (apply #'call-method attr object args)
-            (apply #'py-call (py-getattr object name) args)))
-      (apply #'py-call (py-getattr object name) args)))
+  ;; obj.m(args) without allocating a bound method in the common case:
+  ;; a method found on the type that the instance does not shadow.
+  (let* ((type (py-type-of object))
+         ;; Classes, modules and super objects look attributes up elsewhere.
+         (attr (if (or (eq type (bt "type")) (eq type (bt "module")) (eq type (bt "super")))
+                   +unbound+
+                   (type-lookup type name))))
+    (cond ((native-method-p attr) (apply (native-method-fn attr) object args))
+          ((and (py-function-p attr)
+                (not (and (py-object-p object) (py-object-dict object)
+                          (nth-value 1 (gethash name (py-object-dict object))))))
+           (apply #'call-function attr object args))
+          (t (apply #'py-call (py-getattr object name) args)))))
 
 (defun call-with-spec (f spec &rest values)
   ;; SPEC lists each argument's kind: :POSITIONAL, :STAR, :DOUBLE-STAR

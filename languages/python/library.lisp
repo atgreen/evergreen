@@ -515,5 +515,5 @@
     ("allocated_bytes" (lambda () (getf (egcl-ext:memory-snapshot) :allocated-bytes)))
     ("collect_garbage" (lambda () (egcl-ext:gc :full t) nil))
     ("generator_kind" (lambda (g)
-                        (unless (py-generator-p g) (type-fail "expected a generator"))
-                        (if (py-generator-step g) "native" "thread")))))
+                        (unless (generator-of g) (type-fail "expected a generator"))
+                        (if (py-generator-step (generator-of g)) "native" "thread")))))

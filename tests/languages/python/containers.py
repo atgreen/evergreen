@@ -70,3 +70,39 @@ print(list("abc"), tuple([1, 2]), list({"a": 1}), list(range(3)), [*range(2), *"
 print(isinstance([], list), isinstance((), tuple), isinstance({}, dict), type([]) is list, type(set()).__name__)
 big = list(range(100000))
 print(sum(big), len(big), big[-1], sum(1 for _ in big if _ % 7 == 0))
+
+# Sorting is stable, also in reverse, and compares by type.
+pairs = [(k % 3, i) for i, k in enumerate([5, 3, 9, 1, 4, 8, 2, 7, 6, 0])]
+print(sorted(pairs, key=lambda p: p[0]), sorted(pairs, key=lambda p: p[0], reverse=True))
+print(sorted(["pear", "Apple", "fig", "apple", ""]), sorted([3, -1, 10 ** 30, 0, True]), sorted([2.5, 1, True]))
+print(sorted(["b", "a", "C"], key=str.lower), sorted([[2, 1], [1, 9], [1]]), sorted("hello", reverse=True))
+words = ["w%d" % (i * 7919 % 500) for i in range(2000)]
+print(sorted(words) == sorted(words, key=lambda w: w), sorted(words)[:5], sorted(set(words))[-3:])
+try:
+    sorted([1, "a"])
+except TypeError as e:
+    print(e)
+
+# A dict that grows, loses keys and grows again keeps order and lookups.
+d = {}
+for i in range(300):
+    d[i] = i
+    d[str(i)] = -i
+for i in range(0, 300, 2):
+    del d[i]
+for i in range(0, 300, 4):
+    d[i] = "back"
+print(len(d), d[1], d["7"], d[4], 2 in d, list(d)[:4], list(d)[-3:], sum(1 for k in d if isinstance(k, int)))
+print({1: "a", 1.0: "b", True: "c"}, {"a": 1} == {"a": 1.0}, len({(1, 2): 1, (1, 2.0): 2}))
+counts = {}
+for w in words:
+    counts[w] = counts.get(w, 0) + 1
+print(len(counts), counts["w0"], max(counts.values()), min(counts.values()))
+
+# join takes any iterable of strings
+print(",".join(["a", "b"]), repr("".join([])), "-".join("abc"), "x".join(("p",)), ", ".join(str(i) for i in range(4)))
+try:
+    ",".join(["a", 1])
+except TypeError as e:
+    print(e)
+print(list(range(5)), list(range(3, 0)), list(range(10 ** 20, 10 ** 20 + 2)), list(range(0, 10, 3)))
