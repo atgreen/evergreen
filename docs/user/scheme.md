@@ -259,3 +259,20 @@ Run `echo 36 | target/release/egscm bench/scheme/branching.scm` to see
 the initial tier, a list of the answer, elapsed ticks, ticks per second
 and memory counters, then the final tier. The expected answer is
 14,930,352. Promotion depends on how long the call runs.
+
+### Floating-point loops
+
+On Linux x86-64, T1 and T2 can keep double-precision loop variables in
+CPU registers for up to 256 iterations between polls. For example, try
+`echo 1000000.0 | target/release/egscm bench/scheme/floating.scm`.
+The sum is 500000500000.0. The memory counters include two boxed values
+per batch, plus the cost of measurement.
+
+This optimization applies to a single relational test with a recursive
+call on one arm. Each new value can copy a variable or constant, or
+combine two of them with a standard arithmetic operation. The variables,
+double literals and simultaneous results must fit in eight registers.
+Exact operands retain their usual arithmetic. The ordinary Scheme path
+also handles unordered comparisons, the exit expression and procedures
+that could capture a continuation. The compiler keeps each arithmetic
+operation in source order, including its rounding.

@@ -2409,6 +2409,79 @@ before that constant, which then reloads the literal itself.")
         (when slot (egcl.abi::mark-label c publish))
         (funcall store flag 0)))))
 
+(defun emit-double-loop (c operands load store)
+  ;; Run a bounded sequence of simultaneous scalar updates. The first
+  ;; inputs are loop variables, followed by loop invariants. Compute
+  ;; into disjoint registers so a later RHS can still read the old values.
+  ;; On a miss the ordinary iteration sees the original tagged inputs.
+  (destructuring-bind ((test updates) (flag &rest words) &rest inputs) operands
+    (let ((step (gensym)) (stop (gensym)) (slow (gensym)) (done (gensym))
+          (n (length inputs)) (count (length updates)))
+      (assert (and (<= 1 count n) (<= (+ n count) 8) (= (length words) (* 2 count))))
+      (labels ((emit (&rest bytes) (apply #'egcl.abi::octets c bytes))
+               (branch (cc label)
+                 (emit #x0f cc)
+                 (egcl.abi::reference c 0 label))
+               (rr (dst src)
+                 (assert (and (<= 0 dst 7) (<= 0 src 7)))
+                 (+ #xc0 (* 8 dst) src))
+               (input (index)
+                 (assert (<= 0 index (1- n)))
+                 index)
+               (move (dst src)
+                 (emit #x66 #x0f #x28 (rr dst src))))
+        (x64-enter-fp-region c slow)
+        (emit #x41 #x83 #x7a 28 0)
+        (branch #x84 slow)
+        (loop for h in inputs for i from 0 do
+          (funcall load 0 h)
+          (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ slow)
+          (emit #x83 #x78 (- 256 egcl.abi::+heap-tag+) egcl.abi::+double-layout+)
+          (branch #x85 slow)
+          (emit #xf2 #x0f #x10 (+ #x40 (* 8 i)) (- 8 egcl.abi::+heap-tag+)))
+        ;; R11D counts steps until the next poll. No call, allocation
+        ;; or poll can observe an untagged value in the loop.
+        (emit #x41 #xbb 0 1 0 0)
+        (egcl.abi::mark-label c step)
+        (destructuring-bind (relation left right) test
+          ;; UCOMISD sets CF, ZF and PF on unordered inputs. Order
+          ;; operands so every exit also stops on an unordered test.
+          (when (member relation '(:gt :ge)) (rotatef left right))
+          (emit #x66 #x0f #x2e (rr (input left) (input right)))
+          (case relation
+            (:ne
+             (emit #x0f #x9a #xc0 #x0f #x95 #xc2 #x08 #xd0) ; SETP AL, SETNE DL, OR AL,DL
+             (branch #x85 stop))
+            (otherwise
+             (branch (ecase relation ((:lt :gt) #x82) ((:le :ge) #x86) (:eq #x84)) stop))))
+        (loop for (op left right) in updates for reg from n do
+          (move reg (input left))
+          (unless (eq op :copy)
+            (emit #xf2 #x0f (ecase op (:add #x58) (:sub #x5c)
+                                   (:rational-product #x59) (:rational-divide #x5e))
+                  (rr reg (input right)))))
+        (dotimes (i count) (move i (+ n i)))
+        (emit #x41 #xff #xcb) ; DEC R11D
+        (branch #x85 step)
+        (egcl.abi::mark-label c stop)
+        ;; No progress means the generic body must select the exit arm.
+        (emit #x41 #x81 #xfb 0 1 0 0)
+        (branch #x84 slow)
+        (dotimes (i count)
+          (emit #x66 #x48 #x0f #x7e (rr i 0) ; MOVQ RAX,XMMi
+                #x89 #xc2 #x48 #xd1 #xe2 #x48 #xc1 #xe8 32 #x48 #xd1 #xe0)
+          (funcall store (pop words) 2)
+          (funcall store (pop words) 0))
+        (emit #x31 #xc0 #xe9)
+        (egcl.abi::reference c 0 done)
+        (egcl.abi::mark-label c slow)
+        (emit #x31 #xc0)
+        (dolist (h (cdr (second operands))) (funcall store h 0))
+        (emit #x49 #x8b #x47 egcl.abi::+exec-nil+)
+        (egcl.abi::mark-label c done)
+        (x64-leave-fp-region c)
+        (funcall store flag 0)))))
+
 (defun emit-double-reduction (c operands load store)
   ;; Bounded chunk between polls. RDI/RSI are guarded vector bases,
   ;; RDX the tagged index, RCX the tagged limit, XMM0 the running sum.
@@ -3842,6 +3915,7 @@ before that constant, which then reloads the literal itself.")
                  (:double-map (emit-double-map c detail load store))
                  (:octet-sum (emit-octet-sum c detail load store))
                  (:double-reduce (emit-double-reduction c detail load store))
+                 (:double-loop (emit-double-loop c detail load store))
                  (:double-run (x64-double-run c detail load store))
                  (:reader-save
                   (let ((move (and reader-transfers (gethash id reader-transfers))))

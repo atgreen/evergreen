@@ -89,7 +89,7 @@
       (define '(:branch-nil) '(:src :imm) :pure :none :control :nil :reuse :stable)
       (define '(:poll) nil :poll :none :safepoint :poll :reuse :shape)
       (define '(:octet-sum) '(:out-list :inputs) :runtime :homes :support :canonical)
-      (define '(:double-run :double-reduce :double-map) '(:imm :out-list :inputs) :runtime :homes :support :canonical)
+      (define '(:double-run :double-reduce :double-map :double-loop) '(:imm :out-list :inputs) :runtime :homes :support :canonical)
       (define '(:inline-keep) '(:inputs) :pure :none :support :canonical)
       (define '(:inline-publish) '(:inputs) :packet :packet :packet :peek :support :canonical)
       (define '(:inline-guard) '(:u32 :inputs) :checked :none :support :canonical)

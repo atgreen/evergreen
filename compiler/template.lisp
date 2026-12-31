@@ -4118,11 +4118,11 @@ false.")
                 (funcall shuffle :leaf id c #'load-home #'store-home
                          (list op operands bad-list bad-arity bad-number
                                (and inverted-tests (gethash id inverted-tests)))))))
-            ((:double-run :double-reduce :double-map :octet-sum)
+            ((:double-run :double-reduce :double-map :double-loop :octet-sum)
              (if shuffle
                  (funcall shuffle op id c #'load-home #'store-home operands)
                  (progn
-                   (assert (member op '(:double-map :double-reduce :octet-sum)))
+                   (assert (member op '(:double-map :double-reduce :double-loop :octet-sum)))
                    (funcall packed-loop-encoder c operands #'load-home #'store-home))))
             (:inline-keep (assert shuffle))
             (:inline-guard

@@ -33,7 +33,7 @@
                      (:wasm64 (egcl.xc::emit-assigned-wasm64
                                (egcl.xc::build-assigned-machine core 1 1 :target :wasm64)))
                      (otherwise (error "Forced language T2 requires x86-64 or wasm64"))))
-                  (otherwise (egcl.xc::emit-core-t1 core 1 1))))
+                  (otherwise (egcl.xc::emit-core-t1 core 1 1 nil 'egcl.xc::emit-double-loop))))
          (input (if auto
                     (egcl.xc::live-helper-pools pools (egcl.xc::packed-core-fields core))
                     pools)))
