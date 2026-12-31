@@ -254,6 +254,23 @@
         (values signature (put metadata (keyword-name "arglists")
                                (persistent-list (mapcar #'quoted-data params))))))))
 
+(defun install-var-metadata (cell attributes)
+  (setf (third cell) attributes))
+
+(defun compile-var-metadata (node cell metadata kind)
+  ;; A defn's generated argument lists describe the source parameters.
+  ;; User expressions, including :test functions, capture lexical locals.
+  (when metadata
+    (let ((out nil))
+      (each-entry metadata
+        (lambda (key value)
+          (when (and (not (and kind (eq key (keyword-name "arglists"))))
+                     (or (name-p value) (seq-p value) (pmap-p value) (pvec-p value)))
+            (setf out (result :invoke (literal #'put) (or out (literal metadata))
+                              (literal key) (expression (source-form value (form-location node))))))))
+      (when out
+        (result :invoke (literal #'install-var-metadata) (literal cell) out)))))
+
 (defun def-form (node args kind)
   (let* ((name (qualify (symbol-name (identifier (first args)))))
          (cell (or (find-var-cell name) (list (unbound-root name) name)))
@@ -267,6 +284,7 @@
       (setf metadata (put metadata (keyword-name "macro") :true)
             body (macro-parameters node body)))
     (push (cons cell metadata) *pending-definitions*)
+    (compile-var-metadata node cell metadata kind)
     (when body
       (let ((dst (if kind (fn-form node body) (expression (first body)))))
         (result :invoke (literal #'update-root) (literal cell) dst)))

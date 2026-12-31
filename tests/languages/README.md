@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 252 example programs, and compares each example's output
+inventory and 254 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -773,8 +773,10 @@ returns `[2 4 6]` even though `twice` is declared after `scale`.
 
 Use `defn-` for a function private to the defining namespace. It
 adds `:private true` to the name's metadata and preserves the other
-attributes. A `defn` can include a documentation string and attribute maps. Read
-`:doc` and `:arglists` from the Var's metadata. Each function arity
+attributes. A `defn` can include a documentation string and attribute maps.
+Expressions in an attribute map run when the Var is defined and can
+capture local bindings. Read `:doc` and `:arglists` from the Var's metadata.
+Each function arity
 can check arguments before the body runs with `:pre` and check the result
 bound to `%` with `:post`. A failed check throws an `AssertionError`.
 
@@ -1392,6 +1394,15 @@ methods. Use `remove-method` to delete one or `remove-all-methods` to
 clear both methods and preferences.
 
 ### Clojure metadata
+
+`(test #'checked)` runs the zero-argument function under `:test` in the
+Var's metadata. It returns `:ok` when that function returns normally,
+or `:no-test` when no test is present. Exceptions propagate to the caller.
+
+`special-symbol?` classifies symbols using Clojure 1.12.5's special
+forms. For example, `'let*` is special and `'let` names a macro.
+Recognizing a JVM symbol such as `'monitor-enter` does not implement
+the associated Java operation.
 
 `(with-meta [1 2] {:label :a})` attaches a map to a new vector sharing
 the same elements. Read it with `meta`, use `vary-meta` to apply a

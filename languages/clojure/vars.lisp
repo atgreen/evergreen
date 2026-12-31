@@ -130,7 +130,14 @@
                 (and (not thread-only) (not (unbound-root-p (car cell)))))
       (return :false))))
 
+(defun run-metadata-test (x)
+  (let ((test (lookup (metadata x) (keyword-name "test"))))
+    (if (member test '(nil :false))
+        (keyword-name "no-test")
+        (progn (funcall (call-target test)) (keyword-name "ok")))))
+
 (defun var-procedures (bind)
+  (funcall bind "test" #'run-metadata-test)
   (funcall bind "bound-fn*" #'bound-function)
   (funcall bind "bound?" (lambda (&rest cells) (vars-bound cells nil)))
   (funcall bind "thread-bound?" (lambda (&rest cells) (vars-bound cells t)))

@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "9fad7039760af5e636d12462cf7de150577c545433b7c0118aa13482c77663f8"
+PROBE_DIGEST = "870bb6ae936410477e3c17351f99197a0bf24cd517d18a03fb82575b4443df49"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -272,6 +272,8 @@ PROBES = [
     ("clojure.core/uuid?", "1", "(uuid? #uuid \"01234567-89ab-cdef-0123-456789abcdef\")"),
     ("clojure.core/parse-uuid", "1", "(parse-uuid \"0-0-0-0-0\")"),
     ("clojure.core/random-uuid", "0", "(let [u (random-uuid)] (and (uuid? u) (= u (parse-uuid (str u)))))"),
+    ("clojure.core/special-symbol?", "1", "(mapv special-symbol? '[if let let* clojure.core/if])"),
+    ("clojure.core/test", "1", "(do (defn checked {:test (fn [] 42)} []) (test #'checked))"),
 ]
 
 

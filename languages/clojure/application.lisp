@@ -180,6 +180,7 @@
       (bind "list?" (lambda (x) (if (persistent-list-p x) :true :false)))
       (bind "sequential?" (lambda (x) (if (sequential-p x) :true :false)))
       (bind "symbol?" (lambda (x) (if (name-p x) :true :false)))
+      (bind "special-symbol?" (lambda (x) (if (special-symbol-p x) :true :false)))
       ;; Compile data as a fresh top-level form in the active namespace.
       ;; The caller's lexical slots are not part of the evaluated form.
       (bind "eval" (lambda (data) (top-level (source-form data "<eval>:1:1"))))

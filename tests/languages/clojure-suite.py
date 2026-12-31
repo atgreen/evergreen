@@ -303,6 +303,7 @@ REQUIRED = {
     "clojure.core-test.sort-by",
     "clojure.core-test.sorted-map",
     "clojure.core-test.sorted-qmark",
+    "clojure.core-test.special-symbol-qmark",
     "clojure.core-test.star",
     "clojure.core-test.star-squote",
     "clojure.core-test.str",

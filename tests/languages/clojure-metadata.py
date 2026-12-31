@@ -3,6 +3,35 @@
 from clojure_reference import compare
 
 compare("""
+(prn (mapv special-symbol? '[& let let* import* clojure.core/import* clojure.core/if monitor-enter reify*]))
+(def calls (atom 0))
+(defn checked {:test #(swap! calls inc)} [] :ignored)
+(prn (test #'checked) @calls (test #'inc) (test :x) (test nil))
+(prn (test (with-meta [] {:test #(swap! calls inc)})) @calls)
+(prn `[& catch finally reify* case* monitor-enter])
+(prn (test (with-meta [] {:test false})))
+""", """[true false true false true false true true]
+:ok 1 :no-test :no-test :no-test
+:ok 2
+[& catch finally reify* case* monitor-enter]
+:no-test
+""", "special symbols, syntax quoting and metadata test dispatch")
+
+compare("""
+(def hits (atom []))
+(let [n 42]
+  (defn checked {:test #(swap! hits conj n)
+                 :extra (do (swap! hits conj :init) (inc n))}
+    [x] (+ x n)))
+(let [m (meta #'checked)]
+  (prn (:arglists m) (:extra m) (fn? (:test m)) @hits)
+  ((:test m))
+  (prn @hits (checked 1)))
+""", """([x]) 43 true [:init]
+[:init 42] 43
+""", "defn attribute evaluation and lexical capture in metadata")
+
+compare("""
 (defn label [x] (get (meta x) :label))
 (defn tag [x] (with-meta x {:label :a}))
 (def v [20 22])
