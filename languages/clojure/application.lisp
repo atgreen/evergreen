@@ -253,6 +253,9 @@
         (setf (gethash name table)
               (list *standard-input* name (map-literal (keyword-name "dynamic") :true))))
       (bind "str" #'str)
+      (bind "format" #'clojure-format)
+      (bind "printf" (lambda (template &rest args)
+                       (print-values (list (apply #'clojure-format template args)) nil nil)))
       (bind "subs" #'substring)
       (transducer-procedures #'bind)
       (setf (car *out-var*) *standard-output*

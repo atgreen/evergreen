@@ -146,6 +146,7 @@ REQUIRED = {
     "clojure.core-test.fnil",
     "clojure.core-test.for",
     "clojure.core-test.force",
+    "clojure.core-test.format",
     "clojure.core-test.frequencies",
     "clojure.core-test.future",
     "clojure.core-test.gensym",

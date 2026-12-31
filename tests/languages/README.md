@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 274 example programs, and compares each example's output
+inventory and 278 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1260,6 +1260,15 @@ For several calls, `(with-out-str (print "a") (print "b"))` returns
 `"ab"`. It temporarily binds `*out*` and restores the previous writer
 even if the body throws. A future inherits that binding. Wait for it
 inside the body to include its output in the resulting string.
+
+`(format "%s=%04d" "id" 42)` returns `"id=0042"`. The same call to
+`printf` writes to `*out*` and returns `nil`. Supported conversions include
+`%s`, `%b`, `%c`, `%d`, `%o`, `%x`, `%f`, `%%` and `%n`. Use `%2$s` to
+select the second argument or `%<s` to repeat the previous one. Width
+and precision are limited to 1,000,000 and 100,000 respectively. Use
+characters for `%c`. Evergreen does not distinguish Java Integer and Long.
+Grouping uses commas and the decimal point is a period. Date, scientific,
+general, hex floating-point and hash conversions remain unsupported.
 
 [Binding tests](clojure-bindings.py) exercise nested vector and map
 destructuring in `let`, `loop` and function arguments. They cover `&`,

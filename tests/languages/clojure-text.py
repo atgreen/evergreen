@@ -276,3 +276,30 @@ compare("""
 """, """[nil [0]]
 [nil [0 42]]
 """, "run! honors reduced before fetching the next item")
+
+compare(r"""
+(prn (format "%2$s has %1$04d (%<x%%) %s" 42 "Ada"))
+(prn (format "[%-6.3S][%+05d][%#08x][%,d]" "clojure" -8 255 1234567))
+(prn (format "%b %B %b %s %s %c %C" nil false 0 nil :ok \x \z))
+(prn (format "%x %o %x" -1 -1 (biginteger -2)))
+(prn (format "%s %d %f %.2f" [1 2] 42 1.25 3.14159))
+(prn (with-out-str (printf "Hello %s%n" "World")))
+(prn (mapv #(try (format % "no") (catch Throwable e :bad)) ["%d" "%q" "%1$s %2$s" "%" "%<s" "%05s"]))
+(prn (format "%+.2f %(07d %b %.3s" 2.675 -19 0 "a😀b"))
+(prn (format "%.2f %,10.2f %X %x %x" -0.0 12345.675M -1 (byte -1) (short -1)))
+(prn (format "%+f %f %f [%5.2f]" ##Inf ##-Inf ##NaN nil))
+(prn (with-out-str (prn (printf "ok"))))
+(prn (mapv #(try (format % nil) (catch Throwable e :bad)) ["%.2d" "%.1x" "%.1c" "%#d" "%,x" "%+x" "%<%" "%1$%" "%1$n" "%-s" "%.0b" "%05d"]))
+""", r""""Ada has 0042 (2a%) 42"
+"[CLO   ][-0008][0x0000ff][1,234,567]"
+"false FALSE true null :ok x Z"
+"ffffffffffffffff 1777777777777777777777 -2"
+"[1 2] 42 1.250000 3.14"
+"Hello World\n"
+[:bad :bad :bad :bad :bad :bad]
+"+2.68 (00019) true a😀"
+"-0.00  12,345.68 FFFFFFFFFFFFFFFF ff ffff"
+"+Infinity -Infinity NaN [   nu]"
+"oknil\n"
+[:bad :bad :bad :bad :bad "null" :bad "%" "\n" :bad "" " null"]
+""", "format indexing, padding, rounding, nil, invalid fields and printf capture")

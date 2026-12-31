@@ -34,6 +34,7 @@
 (load "languages/clojure/text.lisp")
 (load "languages/clojure/regex.lisp")
 (load "languages/clojure/string.lisp")
+(load "languages/clojure/format.lisp")
 (load "languages/clojure/set.lisp")
 (load "languages/clojure/walk.lisp")
 (load "languages/clojure/hierarchy.lisp")
