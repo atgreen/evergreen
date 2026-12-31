@@ -5,6 +5,21 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(let [calls (atom []) fs (atom []) i 3.8
+      inc (fn [_] 99) long (fn [_] 0)]
+  (prn [(dotimes [i (do (swap! calls conj :count) i)]
+          (swap! calls conj i)
+          (swap! fs conj (fn [] i)))
+        @calls (mapv (fn [f] (f)) @fs) i]))
+(prn [(dotimes [_ -1] (throw (ex-info "never" {}))) (dotimes [i 5])
+      (let [dotimes (fn [a b] [a b])] (dotimes 1 2))
+      (try (eval '(dotimes [i 2 3] i)) (catch Throwable e :bad))
+      (try (eval '(dotimes [i] i)) (catch Throwable e :bad))])
+""", """[nil [:count 0 1 2] [0 1 2] 3.8]
+[nil nil [1 2] :bad :bad]
+""", "dotimes count evaluation, closures, shadowing and malformed bindings")
+
+compare("""
 (println `[if let fn def do quote + foo bar/baz :ok])
 (let [x 42 more [2 3]] (println `(a ~x ~@more)))
 (println `{:value ~(+ 40 2)})

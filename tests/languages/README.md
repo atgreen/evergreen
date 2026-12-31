@@ -847,6 +847,10 @@ Both accept nested bindings, destructuring, `:let`, `:when` and `:while`.
 For example, `(take 3 (for [i (range) :when (odd? i)] i))` yields
 `(1 3 5)` even though the input never ends.
 
+`(dotimes [i n] (println i))` evaluates `n` once, converts it to a long
+and prints each index from zero up to but excluding that limit. It
+returns nil. A function created inside the loop retains its own index.
+
 [Transducer tests](clojure-transducers.py) cover `comp`, `identity`,
 `completing`, `transduce` and all four arities of `into`. A transducer
 describes a transformation independently of its input. For example,

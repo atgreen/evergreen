@@ -23,6 +23,20 @@
     (macro-call "if" (first clauses) (second clauses)
                 (apply #'macro-call "clojure.core/cond" (cddr clauses)))))
 
+(defun expand-dotimes (binding &rest body)
+  (unless (and (pvec-p binding) (= (pvec-size binding) 2) (name-p (vec-nth binding 0)))
+    (error "dotimes expects [name count]"))
+  ;; Evaluate the bound in the outer scope, even if the index shadows
+  ;; a name in the count expression. The increment never exceeds limit.
+  (let ((index (vec-nth binding 0)) (limit (gensym)))
+    (macro-call "clojure.core/let"
+                (make-vec limit (macro-call "clojure.core/long" (vec-nth binding 1)))
+                (macro-call "clojure.core/loop" (make-vec index 0)
+                            (apply #'macro-call "clojure.core/when"
+                                   (macro-call "clojure.core/<" index limit)
+                                   (append body (list (macro-call "recur"
+                                                                  (macro-call "clojure.core/inc" index)))))))))
+
 (defun expand-conditional-binding (kind binding body &optional alternative)
   (unless (and (pvec-p binding) (= (pvec-size binding) 2))
     (error "expected a binding vector with two forms"))
@@ -146,6 +160,7 @@
              (setf (gethash key *vars*) (list fn key (map-literal (keyword-name "macro") :true))
                    (gethash key *macros*) fn))))
     (register "letfn" #'expand-letfn)
+    (register "dotimes" #'expand-dotimes)
     (register "with-out-str" (lambda (&rest body)
                                (macro-call "evergreen/capture-output"
                                            (apply #'macro-call "fn*" (make-vec) body))))
