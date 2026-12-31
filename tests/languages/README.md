@@ -536,8 +536,12 @@ attempts guarded tests so missing functions surface as errors. Other
 portability helpers may still be unavailable. ClojureNative uses its
 own test library and the upstream portability file. See
 `build/clojure/suite.jsonl` for the reference counts, statuses and
-diagnostics. A pass requires matching test and assertion totals with
-no failures, errors, skips or timeouts. Dialect branches can differ even
+diagnostics. Each test group and assertion runs in a separate function
+to keep large tables within the compiler's stack frame limit. The runner
+enables `EGCL_TRACE_LIVE` for forced T2. If the compiler keeps a function
+in T1, the runner records `fallback` even if every assertion passed.
+A pass requires matching test and assertion totals with no failures,
+errors, fallbacks, skips or timeouts. Dialect branches can differ even
 with equal totals. A count mismatch requires review.
 
 `make test-egclj` checks a copy of the executable without a usable PATH.

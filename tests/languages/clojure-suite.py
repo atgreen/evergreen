@@ -147,12 +147,19 @@ def reference(repo, work):
     return counts
 
 
-def execute(command, work, expected):
+def execute(command, work, expected, *, trace_t2=False):
+    env = {**os.environ, "EGCL_TRACE_LIVE": "1"} if trace_t2 else None
     try:
         p = subprocess.run(command, cwd=work, capture_output=True, text=True,
-                           errors="replace", timeout=60)
+                           errors="replace", timeout=60, env=env)
     except subprocess.TimeoutExpired:
         return {"status": "timeout"}
+    if trace_t2:
+        # The trace also reports ordinary background compilation of the
+        # host library. Keep all diagnostics from the forced frontend.
+        p.stderr = re.sub(r"^T2-(?:admitted|declined|refused)\t[^\n]*\n", "", p.stderr, flags=re.M)
+        if "live: forced T2 kept a body in T1:" in p.stderr:
+            return {"status": "fallback", "exit": p.returncode, "detail": p.stderr[:500]}
     output = (p.stderr + p.stdout).replace(str(work), ".").strip()
     rows = re.findall(r"^CTS (\d+) (\d+) (\d+) (\d+)$", p.stdout, re.M)
     if "SKIP -" in p.stdout:
@@ -201,7 +208,7 @@ def run(args, work):
             script = native / f"{ns}-{host}.clj"
             code = f"(require '{ns})\n(clojure.test/run-tests)\n"
         script.write_text(code)
-        return execute([*hosts[host], script], work, counts[ns])
+        return execute([*hosts[host], script], work, counts[ns], trace_t2=host == "t2")
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     totals = {host: Counter() for host in hosts}

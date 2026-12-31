@@ -10,7 +10,9 @@
   `(swap! tests conj (fn [] ~@body)))
 
 (defmacro testing [label & body]
-  (cons 'do body))
+  ;; Compile each group and assertion in its own function. Combining a
+  ;; large table into one body can exceed the native T2 frame limit.
+  `((fn [] ~label ~@body)))
 
 (defn check [result form message]
   (if result
@@ -20,7 +22,7 @@
   result)
 
 (defmacro is [form & message]
-  `(check ~form '~form ~(first message)))
+  `(check ((fn [] ~form)) '~form ~(first message)))
 
 (defmacro are [args expr & values]
   (let [width (count args)
