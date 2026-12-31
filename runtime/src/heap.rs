@@ -306,7 +306,10 @@ impl ConsSpace {
 
     /// Managed object allocation since the last collection, excluding conses.
     pub fn object_bytes_since_gc(&self) -> usize {
-        self.objects.allocated
+        // The run reserved for doubles counts in full when it is taken.
+        // Report only the part that compiled code has filled.
+        let [next, end] = self.objects.double_chunk;
+        self.objects.allocated - (end - next)
     }
 
     pub fn nursery_bytes(&self) -> usize {
