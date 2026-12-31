@@ -6,6 +6,23 @@ import subprocess
 from tempfile import TemporaryDirectory
 from clojure_reference import binary, compare
 
+compare("""
+(def m (re-matcher #"(a)?(b)" "b ab"))
+(defn show-groups []
+  (prn (mapv (fn [i] (try (nth m i :missing) (catch Throwable e :bad))) [-1 0 1 2 3]))
+  (prn (mapv (fn [i] (try (nth m i) (catch Throwable e :bad))) [-1 0 1 2 3])))
+(show-groups)
+(dotimes [_ 3] (re-find m) (show-groups))
+""", """[:missing :bad :bad :bad :missing]
+[:bad :bad :bad :bad :bad]
+[:missing "b" nil "b" :missing]
+[:bad "b" nil "b" :bad]
+[:missing "ab" "a" "b" :missing]
+[:bad "ab" "a" "b" :bad]
+[:missing :bad :bad :bad :missing]
+[:bad :bad :bad :bad :bad]
+""", "nth on optional regex groups, invalid indexes and exhausted matchers")
+
 compare(r"""
 (require '[clojure.string :as s])
 (prn (mapv #(s/split "a::b::" #":" %) [-1 0 1 2 3 4 10]))

@@ -265,6 +265,7 @@
     nil))
 
 (defun rx-group-text (matcher index)
+  (unless (regex-matcher-start matcher) (error "no current regex match"))
   (let ((text (regex-matcher-text matcher)))
     (if (zerop index)
         (subseq text (regex-matcher-start matcher) (regex-matcher-end matcher))

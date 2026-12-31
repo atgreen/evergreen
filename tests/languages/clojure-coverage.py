@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "5f32c24c74c9401d197e8b24a1a9c596da44dc3084bf886994e0327370242816"
+PROBE_DIGEST = "8fc38d27c611f551964c806089ad7f7bed686374f2dbb09d2e6af0c0565c83d6"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -211,6 +211,8 @@ PROBES = [
     ("clojure.core/take-last", "2", "(take-last 2 [1 nil false])"),
     ("clojure.core/butlast", "1", "(butlast [nil 2 3])"),
     ("clojure.core/not-empty", "1", '(mapv not-empty [nil "" [] [false] [nil]])'),
+    ("clojure.core/nth", "2", '(let [m (re-matcher #"(a)b" "ab")] (re-find m) (nth m 1))'),
+    ("clojure.core/nth", "3", '(let [m (re-matcher #"(a)?b" "b")] (re-find m) [(nth m 1 :no) (nth m 2 :no)])'),
 ]
 
 

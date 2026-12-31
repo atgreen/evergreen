@@ -174,6 +174,8 @@
     (unless (pvec-p x) (error "nth expects a transient vector")))
   (setf i (checked-integer i -2147483648 2147483647))
   (cond ((null x) (return-from item-at default))
+        ((and (regex-matcher-p x) (<= 0 i (regex-groups (regex-matcher-pattern x))))
+         (return-from item-at (rx-group-text x i)))
         ((and (indexed-source-p x) (<= 0 i) (< i (indexed-size x)))
          (return-from item-at (indexed-read x i)))
         ((and (seq-p x) (<= 0 i))

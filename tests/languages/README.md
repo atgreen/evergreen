@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 191 example programs, and compares each example's output
+inventory and 193 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1090,6 +1090,9 @@ for a pattern built from text. `re-find` searches for a substring and
 successful match is a string. `re-seq` returns successive non-overlapping
 matches and advances after an empty match. Use `re-matcher` for a mutable
 cursor, `(re-find m)` to advance it and `(re-groups m)` to read its match.
+After a match, `(nth m 0)` gives the entire match and `(nth m 1)` gives
+the first capture. `(nth m 1 :missing)` yields `:missing` if the pattern
+has no captures and `nil` if the first capture was optional and absent.
 
 The native matcher supports alternatives, character classes, numeric
 repeat bounds, greedy and reluctant quantifiers, capturing and
