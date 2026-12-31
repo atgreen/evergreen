@@ -67,6 +67,9 @@
   ;; Expansion turns a multi-binding LET* into nested single bindings.
   (or (eq head (identifier "let")) (eq head (identifier "let*"))))
 
+(defun loop-literal-p (form)
+  (or (numberp form) (eq form +true+) (eq form +false+)))
+
 (defun closed-loop-shape (body name params &optional outer)
   (let ((shape :leaf) (enclosing outer) (exits nil))
     (labels ((sequence-safe (args tail)
@@ -81,7 +84,7 @@
                      (setf outer old)))))
              (safe (node tail)
                (let ((form (syntax-value (if tail (loop-tail-form node) node))))
-                 (cond ((numberp form) t)
+                 (cond ((loop-literal-p form) t)
                        ((name-p form) (or (member form params) (member form outer)))
                        ((consp form)
                         (let ((head (syntax-value (car form))) (args (cdr form)))
@@ -320,7 +323,7 @@
                    (if (eq op :svstore) (literal +unspecified+) dst))))
              (value (node live)
                (let ((form (syntax-value node)))
-                 (cond ((numberp form) (literal form))
+                 (cond ((loop-literal-p form) (literal form))
                        ((name-p form)
                         (or (cdr (assoc form slots))
                             ;; Capture the cell. An initializer may assign

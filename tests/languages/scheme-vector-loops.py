@@ -110,7 +110,25 @@ exits = """(import (scheme base) (scheme write) (evergreen diagnostics))
 (write (guard (e (else 'caught)) (pass 3 0)))
 (newline)
 """
+booleans = """(import (scheme base) (scheme write) (evergreen diagnostics))
+(start-loop-measurement)
+(define (test rows)
+  (define (clear? xs i)
+    (if (null? xs) #t
+        (and (not (= (car xs) i)) (clear? (cdr xs) (+ i 1)))))
+  (clear? rows 1))
+(define (seen? rows)
+  (let loop ((xs rows))
+    (if (null? xs) #f (or (= (car xs) 9) (loop (cdr xs))))))
+(write (length (loop-tiers))) (newline)
+(write (map test '(() (2 3 4) (2 2 bad) (1 bad))))
+(write (map seen? '(() (1 2 3) (1 9 bad))))
+(write (test (make-list 100000 0)))
+(write (guard (e (else 'caught)) (test '(bad))))
+(newline)
+"""
 cases = [
+    (booleans, "2\n(#t #t #f #f)(#f #f #t)#tcaught\n"),
     (source, expected),
     (local, "4\n#(2 6 12 0 0)#()52#t#f(-1 42 17)\n"),
     (exits, "2\n10001#(0 1 2 4 5 6 8 9 10)594253caught\n"),
