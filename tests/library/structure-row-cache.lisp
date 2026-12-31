@@ -1,7 +1,7 @@
 ;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
-;;; Structure row cache: cached rows agree with the full scan across
-;;; inheritance, late definitions and eviction.
+;;; Exact structure lookup across inheritance, late definitions and
+;;; more than eight distinct receiver types.
 (progn (defstruct rc-parent a)
        (defstruct (rc-child (:include rc-parent)) b)
        (defstruct (rc-other (:include rc-parent)) c)

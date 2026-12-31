@@ -257,7 +257,21 @@
 (defun r-vector-call (c mode inputs homes failure transfer)
   (funcall (risc-port-vector-call *risc*) c mode inputs homes failure transfer))
 (defun r-structure (c descriptor inputs homes failure transfer)
-  (funcall (risc-port-structure *risc*) c descriptor inputs homes failure transfer))
+  (with-risc-registers
+    (case (first descriptor)
+      (:layout-id (r-load-tagged c obj (second descriptor)))
+      (:layout-of
+       (let ((miss (gensym)) (done (gensym)))
+         (r-home c t obj (first inputs) homes)
+         (risc-check-tag c +instance-tag+ miss)
+         (r-layout c obj +instance-tag+)
+         (r-lsl c obj idx 1)
+         (r-branch c :al done)
+         (mark-label c miss)
+         (r-load-nil c obj)
+         (mark-label c done)))
+      (otherwise
+       (funcall (risc-port-structure *risc*) c descriptor inputs homes failure transfer)))))
 (defun r-named-dispatch (c slot transfer frame &optional site)
   (funcall (risc-port-named-dispatch *risc*) c slot transfer frame site))
 (defun r-mapped-call (c kind return) (funcall (risc-port-mapped-call *risc*) c kind return))

@@ -50,6 +50,14 @@
                              (10 :constant 4 3) (11 :constant 5 #x9a) (12 :vector-call 2 :store 3 4 5)
                              (13 :u16le 4 3 0) (14 :return 4))
                           ,(list (ldb (byte 64 0) (* 2 i)))))
+      ;; A linked layout and the header of its instance give the same
+      ;; fixnum. Test the high bit of the tagged resident ID on every port.
+      (0 1 ((1 :structure 0 (:layout-id #x40000007 nil)) (2 :return 0)) ())
+      (0 2 ((1 :structure 0 (:allocate #x40000007 nil))
+            (2 :structure 1 (:layout-of nil nil) 0) (3 :return 1)) ())
+      (1 2 ((1 :structure 1 (:layout-of nil nil) 0) (2 :branch-nil 1 miss)
+            (3 :constant 1 -1) (4 :return 1)
+            (5 :label miss) (6 :constant 1 1) (7 :return 1)) (42))
       ;; CAR and CDR of a fresh cons by tagged byte offset.
       ,@(loop for offset in '(0 8)
               collect `(0 4 ((1 :constant 0 5) (2 :constant 1 7) (3 :cons 2 0 1)

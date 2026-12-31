@@ -1539,6 +1539,8 @@
                                           (list 'quote name)
                                           (list 'quote (structure-lineage layouts name))
                                           (list (standard-name s "FUNCTION") test)
+                                          ;; Like the constructor, relocate the ID when a FASL loads.
+                                          (list '%structure-layout name)
                                           ;; EVAL-WHEN may register before the accessors
                                           ;; have been linked. Keep their function names.
                                           (list 'quote
