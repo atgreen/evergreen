@@ -388,6 +388,42 @@ Use the paired commands under `6fc160228` with the same ClojureNative
 build and JVM Clojure 1.12.5. The egclj executable SHA-256 was
 `91858a76c6b21ea6aaf56f3d71bde32c0663ef232d38c88115794d6c51952a79`.
 
+## Sequence and partition coverage at `44f6eec9f`
+
+The [paired comparison](results/44f6eec9f-suite.tsv) uses the same
+369 groups and 10,466 JVM assertions. Evergreen retained every pass from
+`cb2768e8f` and added 20, including `keep`, `mapcat`, `partition`,
+`partition-all` and `transduce`. All three modes agreed on every group.
+ClojureNative's results were unchanged.
+
+| Outcome | Both | Evergreen only | ClojureNative only | Neither |
+| --- | ---: | ---: | ---: | ---: |
+| Passed with matching JVM counts | 206 | 71 | 51 | 41 |
+
+| Runtime | Passed | Assertions in passing groups | Execution errors | Failed checks or reported errors | Count differences | Skipped |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Evergreen (each mode) | 277 | 8,092 | 84 | 0 | 8 | 0 |
+| ClojureNative | 257 | 6,056 | 44 | 42 | 15 | 11 |
+
+Neither host timed out. The separate [157 example programs](results/44f6eec9f-cases.jsonl)
+exercise [94 public names and 148 signatures](results/44f6eec9f-evidence.tsv).
+Both hosts matched 141 examples. Evergreen alone matched the other 16.
+Those examples target implemented features and cannot estimate coverage
+of the full library.
+
+To repeat on Linux x86-64, check out `44f6eec9f`, build with
+`make egclj` and use the same ClojureNative binary as above. Its
+`print-binary-version` ends in `6dee92db4ee9fa58d435717db067818dd49d466770748b0994627254ac20c06a`.
+Both result sets record the same egclj SHA-256,
+`b9a10410fae98d0b5596c7ee102fafe0906de8d05d2e479701676aeabfb5f13c`.
+The full suite reports a nonzero status for incomplete groups.
+
+```sh
+python3 tests/languages/clojure-coverage.py --cljn jank --out build/clojure
+python3 tests/languages/clojure-suite.py --all --jobs 4 --cljn jank
+python3 bench/clojure/suite_table.py build/clojure/suite.jsonl --out build/clojure/paired.tsv
+```
+
 ## First whole-script measurements
 
 [Raw samples](results/689480452-scripts.jsonl) use Evergreen `689480452`
