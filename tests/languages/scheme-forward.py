@@ -5,7 +5,8 @@ import subprocess
 import tempfile
 
 binary = Path("target/release/egscm").resolve()
-program = """(import (rename (scheme base) (define def)) (scheme write))
+program = """#!/usr/bin/env egscm
+(import (rename (scheme base) (define def)) (scheme write))
 (cond-expand
   (r7rs (begin (def (first n) (if (= n 0) answer (second (- n 1))))))
   (else (error "unexpected feature set")))
@@ -30,3 +31,7 @@ with tempfile.TemporaryDirectory() as d:
     p = subprocess.run([binary, "-"], input="(define (f) (typo))\n(define (g) 2)\n(f)",
                        text=True, capture_output=True, timeout=30)
     assert p.returncode == 1 and "<stdin>:1:14: unbound variable typo" in p.stderr, p
+
+    for bad in [" #!/bin/sh", "\n#!/bin/sh", "#!unknown"]:
+        p = subprocess.run([binary, "-"], input=bad, capture_output=True, text=True, timeout=30)
+        assert p.returncode == 1 and "unknown reader directive" in p.stderr, p
