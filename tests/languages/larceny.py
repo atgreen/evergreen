@@ -15,7 +15,7 @@ COUNTS = {
     "base": 1078, "case-lambda": 5, "char": 139, "complex": 69, "cxr": 28, "eval": 5,
     "file": 75, "inexact": 592, "lazy": 33, "load": 4, "read": 44, "repl": 10,
     "time": 2, "write": 63, "process-context": 2,
-    "box": 10, "list": 172, "comparator": 158, "vector": 103, "sort": 2562, "hash-table": 82,
+    "box": 10, "list": 172, "comparator": 158, "vector": 103, "sort": 2562, "hash-table": 82, "set": 253,
 }
 # See the corrected R7RS sections 6.2.6, 6.8 and 6.9. Require each entire
 # diagnostic, including the dependent vector check. Never accept a count alone.

@@ -125,9 +125,9 @@ R6RS libraries or private modules may need porting.
 
 A Scheme Request for Implementation (SRFI) describes a reusable Scheme
 extension. Implementations choose which ones to supply. This build ships
-22 numbered imports. No package installation is needed for these.
+23 numbered imports. No package installation is needed for these.
 The [R7RS-large coverage table](scheme-large.md) tracks additional
-standard names for lists, boxes, hash tables, comparators, sorting and vectors.
+standard names for lists, boxes, sets, hash tables, comparators, sorting and vectors.
 
 | Import numbers | What they provide, in order |
 | --- | --- |
@@ -136,6 +136,7 @@ standard names for lists, boxes, hash tables, comparators, sorting and vectors.
 | 11, 16, 23 | Multiple-value bindings, case-lambda, error reporting |
 | 26, 27, 34, 39 | Partial application, random sources, exceptions, parameters |
 | 64, 69, 98, 111, 112 | Tests, basic hash tables, environment variables, boxes, system information |
+| 113 | Sets and bags |
 | 125 | Hash tables with comparators, immutable copies and set operations |
 | 128 | Comparators for equality, ordering and hashing |
 | 132, 133 | Sorting and selection, vector operations |
@@ -149,6 +150,24 @@ three elements. The original vector stays in its input order.
 (define ordered (vector-sort < scores))
 (write (vector-fold + 0 (vector-copy ordered 0 3)))  ; 13
 ```
+
+A set keeps one copy of each distinct item. A bag counts repeated items.
+Pass the same comparator to collections that you want to combine.
+
+```scheme
+(import (scheme base) (scheme comparator) (scheme set) (scheme write))
+(define keys (make-default-comparator))
+(define fruit (bag keys 'apple 'pear 'apple))
+(write (bag-element-count fruit 'apple))  ; 2
+(write (set-size (bag->set fruit)))        ; 2
+(write (set-size (set-xor (set keys 1 2) (set keys 2 3))))  ; 2
+```
+
+`(scheme set)` and `(srfi 113)` share procedures. The mapping and
+unfolding procedures accept both the comparator-first SRFI 113 order
+and the procedure-first order in the Red Edition tests. Use the
+returned collection from operations ending in `!` since they may reuse
+an input collection.
 
 Use a comparator to choose how keys match. This table treats upper
 and lower case alike. Both imports provide string hashing procedures,

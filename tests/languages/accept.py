@@ -60,6 +60,7 @@ def main():
     run(sys.executable, "tests/languages/image.py")
     run("make", "test-lisps-standalone", "test-language-recovery", "test-language-words")
     run(sys.executable, "tests/languages/r7rs.py", "--reference", "--suite", suite)
+    run(sys.executable, "tests/languages/chibi-srfi.py", "--suite", suite)
     run("make", "test-egscm", "test-egclj")
 
 

@@ -134,9 +134,17 @@ It leaves all Scheme code unchanged. For another mode or checkout run
 python3 tests/languages/larceny.py --tier t2 --suite build/larceny
 ```
 
+The language gate also runs `python3 tests/languages/chibi-srfi.py`.
+It loads the unchanged SRFI test libraries from the pinned Chibi Git
+objects and supplies a small `(chibi test)` adapter. The 255 set and
+bag checks use their own parameterized comparators. Chibi can compare
+fresh records by content, so the adapter uses `set=?` and `bag=?` for
+such comparisons by default. The runner rejects any failed check, extra
+output, or unexpected count in T1, T2 or automatic mode.
+
 Automatic mode passed 2,143 of 2,149 small-library checks. The
 additional Red Edition programs passed 172 list, 10 box, 103 vector,
-158 comparator and 2,562 sorting checks. Hash tables passed 81 of 82.
+158 comparator, 253 set and bag, and 2,562 sorting checks. Hash tables passed 81 of 82.
 The [SRFI 125 constructor](https://srfi.schemers.org/srfi-125/srfi-125.html)
 requires an immutable result from `hash-table` when supported. Larceny
 expects the second table in its list to be mutable. Evergreen returns an

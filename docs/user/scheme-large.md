@@ -26,7 +26,7 @@ that needs to preserve the input can use `delete-duplicates`.
 | box | 111 | Larceny 10/10 |
 | vector | 133 | Larceny 103/103 |
 | sort | 132 | Larceny 2,562/2,562 |
-| set | 113 | Open |
+| set | 113 | Larceny 253/253, Chibi 255/255 |
 | charset | 14 | Open |
 | hash-table | 125 | Larceny 81/82, one disputed constructor mutability check |
 | ilist | 116 | Open |
