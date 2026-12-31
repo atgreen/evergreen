@@ -16,6 +16,7 @@
 Py_ssize_t egpy_live_count(void);
 PyObject *egpy_finish_module(PyObject *result, const char *name);
 const char *egpy_builtin_type_name(int i);
+PyObject *egpy_set_items(PyObject *o);
 
 static uint8_t *shared;
 static size_t shared_capacity;
@@ -141,6 +142,14 @@ void egpy_encode(egpy_buf *b, PyObject *o)
         egpy_encode(b, ((PySliceObject *)o)->step);
         return;
     }
+    if (t == &PySet_Type || t == &PyFrozenSet_Type) {
+        PyObject *items = egpy_set_items(o);
+        Py_ssize_t n = PyList_GET_SIZE(items);
+        egpy_buf_u8(b, t == &PySet_Type ? T_SET : T_FROZENSET); egpy_buf_u32(b, (uint32_t)n);
+        for (Py_ssize_t i = 0; i < n; i++) egpy_encode(b, PyList_GET_ITEM(items, i));
+        Py_DECREF(items);
+        return;
+    }
     if (t == &EgpyProxy_Type) { egpy_buf_u8(b, T_HANDLE); egpy_buf_u64(b, ((egpy_proxy *)o)->handle); return; }
     if (PyType_Check(o)) {
         int index = egpy_builtin_type_index((PyTypeObject *)o);
@@ -193,6 +202,16 @@ PyObject *egpy_decode(const uint8_t **p)
             PyObject *item = egpy_decode(p);
             if (!item) item = Py_NewRef(Py_None);
             if (tag == T_TUPLE) PyTuple_SET_ITEM(v, i, item); else PyList_SET_ITEM(v, i, item);
+        }
+        return v;
+    }
+    case T_SET: case T_FROZENSET: {
+        uint32_t n = get_u32(p);
+        PyObject *v = tag == T_SET ? PySet_New(NULL) : PyFrozenSet_New(NULL);
+        for (uint32_t i = 0; i < n; i++) {
+            PyObject *item = egpy_decode(p);
+            if (item) PySet_Add(v, item);
+            Py_XDECREF(item);
         }
         return v;
     }

@@ -3202,7 +3202,8 @@ PyTypeObject *egpy_builtin_types[] = {
     &PyUnicode_Type, &PyBytes_Type, &PyByteArray_Type, &PyTuple_Type, &PyList_Type, &PyDict_Type,
     &PySlice_Type, &_PyNone_Type, &_PyNotImplemented_Type, &PyEllipsis_Type, &PyModule_Type,
     &PyCFunction_Type, &PyCMethod_Type, &PyMethodDescr_Type, &PyMemberDescr_Type, &PyGetSetDescr_Type,
-    &PyClassMethodDescr_Type, &PyCapsule_Type, &PyModuleDef_Type,
+    &PyClassMethodDescr_Type, &PyCapsule_Type, &PyModuleDef_Type, &PySet_Type, &PyFrozenSet_Type,
+    &PyMemoryView_Type, &PyMethod_Type, &PySeqIter_Type, &PyContextVar_Type, &PyDictProxy_Type,
     /* Exceptions follow, in the order of exceptions.inc. */
     &exc_BaseException,
 #define EXCEPTION(name, base) &exc_##name,
