@@ -267,7 +267,12 @@ def inventory(cp, output):
 def check(cmd, path, expected=None):
     try:
         p = subprocess.run([*cmd, path.name], cwd=path.parent, timeout=30,
-                           capture_output=True, text=True)
+                           capture_output=True, encoding="utf-8")
+    except UnicodeDecodeError as error:
+        # Keep a malformed response distinct from a valid replacement
+        # character and let the rest of the comparison run.
+        sample = error.object[max(0, error.start - 8):error.end + 8].hex(" ")
+        return "error", f"Invalid UTF-8 at byte {error.start} near {sample}"
     except subprocess.TimeoutExpired:
         return "timeout", ""
     if p.returncode or p.stderr:
