@@ -1,0 +1,10 @@
+{"revision": "9d247e857aaecedc9f9755bdf26ae396621f8004", "suite": "85f6acdc4cc4e2b857f307ba56bd0ba931dcccd1", "platform": "Linux-7.3.9-200.fc44.x86_64-x86_64-with-glibc2.43", "seed": 701, "scale": 2, "argv": ["--samples", "3", "--scale", "2", "--cases", "sumfp", "--engines", "auto", "t1", "t2", "--out", "/tmp/eg-chunks-scale.jsonl"]}
+{"engine": "auto", "case": "sumfp", "trial": 0, "units": 512, "ticks": 80929, "hz": 1000000, "ms": 0.158064453125, "process_ms": 790.53353, "peak_kib": 356024}
+{"engine": "t1", "case": "sumfp", "trial": 0, "units": 512, "ticks": 78540, "hz": 1000000, "ms": 0.1533984375, "process_ms": 602.615814, "peak_kib": 200668}
+{"engine": "t2", "case": "sumfp", "trial": 0, "units": 512, "ticks": 78437, "hz": 1000000, "ms": 0.153197265625, "process_ms": 810.558643, "peak_kib": 245056}
+{"engine": "t2", "case": "sumfp", "trial": 1, "units": 512, "ticks": 78832, "hz": 1000000, "ms": 0.15396875, "process_ms": 813.937376, "peak_kib": 245052}
+{"engine": "auto", "case": "sumfp", "trial": 1, "units": 512, "ticks": 81600, "hz": 1000000, "ms": 0.159375, "process_ms": 793.922323, "peak_kib": 356660}
+{"engine": "t1", "case": "sumfp", "trial": 1, "units": 512, "ticks": 78883, "hz": 1000000, "ms": 0.154068359375, "process_ms": 581.639788, "peak_kib": 200744}
+{"engine": "t1", "case": "sumfp", "trial": 2, "units": 512, "ticks": 78734, "hz": 1000000, "ms": 0.15377734375, "process_ms": 577.329594, "peak_kib": 200464}
+{"engine": "t2", "case": "sumfp", "trial": 2, "units": 512, "ticks": 79909, "hz": 1000000, "ms": 0.156072265625, "process_ms": 794.281558, "peak_kib": 245192}
+{"engine": "auto", "case": "sumfp", "trial": 2, "units": 512, "ticks": 81218, "hz": 1000000, "ms": 0.15862890625, "process_ms": 798.445326, "peak_kib": 356756}

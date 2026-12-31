@@ -230,6 +230,114 @@ instrumentation inside a single form. For input 36 the observed tier
 went from 1 to 2, the answer was 14930352 and restoring the optimizer
 took 274 ms of the 793 ms measurement. Input 28 finished in T1.
 
+## 🌲 Floating-point sum beats all four references locally
+
+The [guarded results](guarded.jsonl) at 3dc98a0a5 and the
+[register loop results](unboxed-sum.jsonl) at 9d247e857 use the baseline
+Linux x86-64 laptop, governor, reference versions and inputs. Each cell
+has ten fresh processes. Builds and tests ran concurrently throughout
+these exploratory sessions. Rebuild the named revision with `make egscm`
+and use the corresponding command from the repository root.
+
+```sh
+python3 bench/scheme/run.py --cases sum sumfp fib fibfp tak --samples 10 --out guarded.jsonl
+python3 bench/scheme/run.py --samples 10 --cases sumfp --seed 943 --out unboxed-sum.jsonl
+python3 bench/scheme/run.py --samples 3 --scale 2 --cases sumfp --engines auto t1 t2 --out double.jsonl
+python3 bench/scheme/run.py --samples 10 --out unboxed-full.jsonl
+python3 bench/scheme/report.py --by-case unboxed-full.jsonl
+```
+
+The first change checks the operands and uses shared Core arithmetic
+for two doubles. At 3dc98a0a5 automatic sumfp went from 20.719 ms at
+af6f2204c to 2.872 ms. Automatic fibfp went from 9.682 ms at 5b12d1f97
+to 1.395 ms. Integer fib, tak and sum took 0.456, 0.472 and 0.456 ms.
+
+The second change keeps eligible loops in registers for up to 256
+iterations between runtime checks. This cuts the number of temporary
+heap objects. In separate automatic probes of one million steps,
+allocated bytes fell from 128,002,672 to 32,002,496 with the first
+change and 127,488 with the second. To examine the probe, run
+`echo 1000000.0 | target/release/egscm bench/scheme/floating.scm`.
+A billion steps promoted from T1 to T2 and matched the descending
+scalar reference, including rounding. See
+[the rounding test](../../tests/languages/scheme-floating.py).
+
+| Five sums to 10,000 | T1 | T2 | Auto | Chibi | Chez | Guile | Racket |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| sumfp median ms | 0.07705 | 0.07784 | 0.07922 | 7.919 | 0.3342 | 4.552 | 0.3130 |
+
+Every process verified 50,005,000.0. The Racket/auto ratio was 3.95
+(95% bootstrap interval 3.90–4.07) and Chez/auto was 4.22 (4.17–4.25).
+[Twice the work](unboxed-double-work.jsonl) took 0.159 ms in auto.
+Both Evergreen tiers use the same operation here. Forced T2 was slightly
+slower than T1, with a T1/T2 interval of 0.982–1.007.
+
+### All 20 programs at 9d247e857
+
+[Raw samples](unboxed-full.jsonl) and [full report](unboxed-full.md)
+include every case, the median absolute deviations and bootstrap
+intervals. This run predates the list changes below.
+
+All 1,400 trials returned the expected answers. Times below divide
+Evergreen's time by the rival's for each case, then take the geometric
+mean. A smaller number is better. The linked report gives the inverse
+ratio used for the victory criterion.
+
+| Rival | Auto time / rival | Auto wins | T2 time / rival | T2 wins |
+| --- | ---: | ---: | ---: | ---: |
+| Chibi | 1.94 | 9/20 | 1.64 | 9/20 |
+| Guile | 9.77 | 3/20 | 8.27 | 3/20 |
+| Racket | 51.24 | 1/20 | 43.36 | 1/20 |
+| Chez | 65.86 | 1/20 | 55.74 | 1/20 |
+
+Forced T2 won 11 of 20 against T1. T1/T2 was 1.156 (1.151–1.163).
+Auto took 2.2% longer than T1 and 18.2% longer than forced T2.
+The automatic mode won against all four only on sumfp. None of the
+four overall victory intervals clears 1.0. This run also lacks a
+second day and a dedicated runner.
+
+## 🌲 List traversal at e868e1333
+
+[Reversal samples](reversals.jsonl) compare cd9aa9024 (saved as
+`/tmp/eg-pair-base`) with e868e1333 on the same laptop. For each
+binary and mode, ten fresh processes reversed a list of 100,000
+items. The input was built before the clock started. Every process
+compared the entire output against `reverse` after stopping the clock.
+The timer includes allocation and any GC pauses. Builds ran concurrently.
+
+| Median ms | T1 | T2 | Auto |
+| --- | ---: | ---: | ---: |
+| cd9aa9024 | 128.681 | 124.927 | 131.007 |
+| e868e1333 | 1.695 | 1.307 | 1.802 |
+
+The optimized loop builds the result directly. It checks for a pair
+before each selector and preserves the Scheme exception path. Automatic
+mode allocated 1,602,464 bytes instead of 76,802,928 and finished in
+T1. Forced T2 was 1.30 times as fast as forced T1. The allocation
+counts include instrumentation. Use the new tree with both binaries
+available and run
+
+```sh
+python3 bench/scheme/reverse.py /tmp/eg-pair-base target/release/egscm --out reversal.jsonl
+python3 bench/scheme/run.py --samples 10 --cases diviter divrec --seed 734 --out lists.jsonl
+python3 bench/scheme/report.py --by-case lists.jsonl
+```
+
+[All 140 focused trials](list-loops.jsonl) ran the fixed v1 list
+programs in fresh processes. Each takes every other element of a list.
+Median times in milliseconds follow.
+
+| Program | T1 | T2 | Auto | Chibi | Chez | Guile | Racket |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| diviter | 0.535 | 0.416 | 0.551 | 2.620 | 0.107 | 0.686 | 0.150 |
+| divrec | 2.948 | 2.752 | 2.929 | 2.196 | 0.128 | 0.836 | 0.188 |
+
+The earlier automatic times were 33.704 and 30.497 ms. On diviter,
+Chibi/auto was 4.75 (4.59–4.88) and Guile/auto was 1.24 (1.16–1.40).
+Chez and Racket remained faster. On divrec Evergreen still lost to
+all four. It saves pending work for the recursive calls. These focused
+trials do not change the 20-program aggregate.
+
 ## Measuring native applications
 
 The [deployment harness](deploy.py) uses Linux x86-64 automatic mode.
