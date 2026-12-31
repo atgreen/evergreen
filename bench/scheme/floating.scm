@@ -1,0 +1,13 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+(import (scheme base) (scheme read) (scheme write) (scheme time) (evergreen diagnostics))
+(start-loop-measurement)
+(define (sum n)
+  (let loop ((i n) (total 0.0))
+    (if (< i 0.0) total (loop (- i 1.0) (+ i total)))))
+(define n (read))
+(write (loop-tiers)) (newline)
+(let* ((before (memory-counts)) (start (current-jiffy))
+       (value (sum n)) (elapsed (- (current-jiffy) start)) (after (memory-counts)))
+  (write (list value elapsed (jiffies-per-second) (map - after before))) (newline))
+(write (loop-tiers)) (newline)
+(stop-loop-measurement)

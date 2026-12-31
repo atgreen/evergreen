@@ -17,6 +17,7 @@ Source0: %{name}-%{version}.tar.gz
 BuildRequires: cargo >= 1.85
 BuildRequires: rust >= 1.85
 BuildRequires: gcc
+BuildRequires: make
 BuildRequires: binutils
 BuildRequires: sbcl
 BuildRequires: gzip
@@ -26,6 +27,12 @@ BuildRequires: /usr/bin/bash
 %description
 Native Common Lisp compiler and REPL with ASDF, UIOP and the egclctl diagnostic client.
 This build is intended for use with trusted code.
+
+%package -n egscm
+Summary: Evergreen Scheme
+License: (GPL-3.0-or-later WITH Classpath-exception-2.0) AND MIT
+%description -n egscm
+Standalone native Scheme compiler and REPL targeting R7RS-small.
 
 %prep
 %setup -q
@@ -43,6 +50,7 @@ export CARGO_BUILD_JOBS=%{_smp_build_ncpus}
 # Strip at link time, before the Lisp image is appended to the launcher.
 export RUSTFLAGS="${RUSTFLAGS:-} -Cdebuginfo=0 -Cstrip=debuginfo"
 compiler/bootstrap/build-cold.sh --bundle --release
+make egscm
 
 %install
 install -Dm755 target/release/egclctl %{buildroot}%{_bindir}/egclctl
@@ -50,10 +58,16 @@ install -Dm755 target/release/egcl %{buildroot}%{_bindir}/egcl
 install -Dm644 packaging/linux/egclctl.1 %{buildroot}%{_mandir}/man1/egclctl.1
 gzip -9n %{buildroot}%{_mandir}/man1/egclctl.1
 install -Dm644 -t %{buildroot}%{_datadir}/common-lisp/source/egcl-embed lib/egcl-embed/egcl-embed-asdf.asd lib/egcl-embed/asdf-integration.lisp
-install -Dm644 LICENSE %{buildroot}%{_datadir}/licenses/egcl/LICENSE
-install -Dm644 LICENSE.classpath-exception %{buildroot}%{_datadir}/licenses/egcl/LICENSE.classpath-exception
+for name in egcl egscm; do
+    install -Dm644 -t %{buildroot}%{_datadir}/licenses/$name LICENSE LICENSE.classpath-exception lisp/UNICODE-LICENSE.txt
+done
+install -Dm755 target/release/egscm %{buildroot}%{_bindir}/egscm
+install -Dm644 -t %{buildroot}%{_docdir}/egscm docs/user/scheme.md examples/scheme/escape.scm examples/scheme/srfi.scm
+install -Dm644 -t %{buildroot}%{_datadir}/licenses/egscm languages/scheme/srfi/SRFI-NOTICES.txt
 
 %check
+cmp target/release/egscm %{buildroot}%{_bindir}/egscm
+sh packaging/linux/check-languages.sh %{buildroot}/usr
 cmp target/release/egclctl %{buildroot}%{_bindir}/egclctl
 env PATH=/nonexistent %{buildroot}%{_bindir}/egclctl --version
 cmp target/release/egcl %{buildroot}%{_bindir}/egcl
@@ -71,3 +85,8 @@ grep -Fx '(42 T)' result
 %{_bindir}/egcl
 %{_datadir}/common-lisp/source/egcl-embed
 %license %{_datadir}/licenses/egcl
+
+%files -n egscm
+%{_bindir}/egscm
+%doc %{_docdir}/egscm
+%license %{_datadir}/licenses/egscm

@@ -42,8 +42,10 @@
    (site :initarg :site :reader decline-site)
    (operation :initarg :operation :reader decline-operation))
   (:report (lambda (c stream)
+             ;; Read the slots directly. A saved language image does not
+             ;; keep the reader functions.
              (format stream "~A cannot lower ~S at Core site ~D. Use --tier T1."
-                     (decline-name c) (decline-operation c) (decline-site c)))))
+                     (slot-value c 'name) (slot-value c 'operation) (slot-value c 'site)))))
 
 (defun fasl-core (core)
   (concatenate 'simple-vector
@@ -79,7 +81,10 @@
                                  '(:bind-special :bind-symbol :bind-symbols :bind-current :try-rebind
                                    :bind-lists :bind-progv :push-block :push-tags :push-catch :push-cleanup))))
     (loop for op in ops
-          when (and (eq (second op) :forward-call) (<= (length (cddddr op)) 6)
+          ;; A language frontend may also name an indirect SAVE-INVOKE
+          ;; that returns every result of its callee.
+          when (and (member (second op) '(:forward-call :save-invoke))
+                    (<= (length (cddddr op)) 6)
                     (member (first op) (core-function-tail-calls core)))
             collect (first op))))
 
@@ -273,7 +278,7 @@ slots. Assign each ID before following any edge, including backedges."
 
 (defun guard-error-name (s op)
   (condition-symbol s (ecase op
-                        ((:branch-real-ge :real-compare) "%REAL-ERROR")
+                        ((:branch-real-ge :real-compare :ieee-compare) "%REAL-ERROR")
                         (:rational-divide "%DIVIDE-ERROR")
                         (:rational-numerator "%NUMERATOR-ERROR")
                         (:rational-denominator "%DENOMINATOR-ERROR")

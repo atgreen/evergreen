@@ -300,7 +300,11 @@
                       (localp
                        (vector (aref pools 0) (aref pools 1) (aref pools 2) (aref pools 3) nil bytes))
                       (t (vector (aref pools 0) (aref pools 1) (aref pools 2) (aref pools 3) bytes)))))))
-      (error () nil)))
+      (error (condition)
+        ;; EGCL_TRACE_LIVE=1 says why a body will never be promoted.
+        (when (egcl-ext:getenv "EGCL_TRACE_LIVE")
+          (format *error-output* "live helper refused: ~A~%" condition))
+        nil)))
   pools)
 
 #+egcl
@@ -1209,6 +1213,9 @@
         (extension 'egcl-thread:thread-yield #'egcl-thread:thread-yield)
         (extension 'egcl-thread:interrupt-thread #'egcl-thread:interrupt-thread)
         (extension 'egcl-thread:print-thread-backtrace #'egcl-thread:print-thread-backtrace)
+        (extension 'egcl-thread:frame-mark #'egcl-thread:frame-mark)
+        (extension 'egcl-thread:capture-frames #'egcl-thread:capture-frames)
+        (extension 'egcl-thread:reinstate-frames #'egcl-thread:reinstate-frames)
         (extension 'egcl-thread:make-mutex #'egcl-thread:make-mutex)
         (extension 'egcl-thread:mutex-p #'egcl-thread:mutex-p)
         (extension 'egcl-thread:grab-mutex #'egcl-thread:grab-mutex)
@@ -1223,6 +1230,7 @@
         (extension 'egcl-ffi:embedded-foreign-libraries #'egcl-ffi:embedded-foreign-libraries)
         (extension 'egcl-ffi:embedded-foreign-library-p #'egcl-ffi:embedded-foreign-library-p)
         (extension 'egcl-ffi::load-embedded-library #'egcl-ffi::load-embedded-library)
+        (extension 'egcl-ext::%raw-environment #'egcl-ext::%raw-environment)
         (extension 'egcl-ext:getenv #'egcl-ext:getenv)
         (extension 'egcl-ext:setenv #'egcl-ext:setenv)
         (extension 'egcl-ext:unsetenv #'egcl-ext:unsetenv))

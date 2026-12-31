@@ -9,6 +9,15 @@ use crate::host as std;
 use std::collections::HashMap;
 
 impl Arena {
+    /// The pinned callable of the body containing PC. A heap object that
+    /// holds it keeps that body through a full collection.
+    pub(in crate::code) fn callable_at(&self, pc: usize) -> Option<usize> {
+        let bodies = &self.code.bodies;
+        let off = pc.checked_sub(self.code.base.as_ptr().addr())?;
+        let id = bodies.partition_point(|b| b.start <= off).checked_sub(1)?;
+        (off - bodies[id].start <= bodies[id].len).then(|| self.code.callable(id).ok()).flatten()
+    }
+
     pub(in crate::code) fn trace_code(
         &self,
         heap: &ConsSpace,

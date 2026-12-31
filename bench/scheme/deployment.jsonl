@@ -1,0 +1,91 @@
+{"revision": "5b12d1f97f9e486f56f547b2c8adfb08554ca26b", "platform": "Linux-7.3.9-200.fc44.x86_64-x86_64-with-glibc2.43", "seed": 701, "binary_bytes": 62024480, "scale": 1}
+{"case": "histogram", "trial": 0, "mode": "build", "ms": 747.863476, "peak_kib": 191880, "artifact_bytes": 62201008}
+{"case": "histogram", "trial": 0, "mode": "script", "ms": 354.062962, "peak_kib": 156620}
+{"case": "histogram", "trial": 0, "mode": "saved", "ms": 337.993519, "peak_kib": 155708}
+{"case": "ledger", "trial": 0, "mode": "build", "ms": 760.539618, "peak_kib": 191032, "artifact_bytes": 62182608}
+{"case": "ledger", "trial": 0, "mode": "script", "ms": 362.648253, "peak_kib": 159568}
+{"case": "ledger", "trial": 0, "mode": "saved", "ms": 347.338283, "peak_kib": 158364}
+{"case": "egcase", "trial": 0, "mode": "build", "ms": 1333.190051, "peak_kib": 283292, "artifact_bytes": 62997504}
+{"case": "egcase", "trial": 0, "mode": "saved", "ms": 355.235823, "peak_kib": 157648}
+{"case": "egcase", "trial": 0, "mode": "script", "ms": 842.804182, "peak_kib": 230064}
+{"case": "ledger", "trial": 1, "mode": "build", "ms": 759.169498, "peak_kib": 190696, "artifact_bytes": 62182624}
+{"case": "ledger", "trial": 1, "mode": "script", "ms": 364.238645, "peak_kib": 159100}
+{"case": "ledger", "trial": 1, "mode": "saved", "ms": 330.037891, "peak_kib": 157832}
+{"case": "egcase", "trial": 1, "mode": "build", "ms": 1383.841696, "peak_kib": 283516, "artifact_bytes": 62997504}
+{"case": "egcase", "trial": 1, "mode": "script", "ms": 847.874224, "peak_kib": 230040}
+{"case": "egcase", "trial": 1, "mode": "saved", "ms": 365.661276, "peak_kib": 157708}
+{"case": "histogram", "trial": 1, "mode": "build", "ms": 770.039972, "peak_kib": 191692, "artifact_bytes": 62201008}
+{"case": "histogram", "trial": 1, "mode": "saved", "ms": 333.696592, "peak_kib": 155632}
+{"case": "histogram", "trial": 1, "mode": "script", "ms": 354.934483, "peak_kib": 157032}
+{"case": "ledger", "trial": 2, "mode": "build", "ms": 761.311542, "peak_kib": 191168, "artifact_bytes": 62182624}
+{"case": "ledger", "trial": 2, "mode": "script", "ms": 355.880706, "peak_kib": 158844}
+{"case": "ledger", "trial": 2, "mode": "saved", "ms": 349.593917, "peak_kib": 158060}
+{"case": "histogram", "trial": 2, "mode": "build", "ms": 752.405817, "peak_kib": 191760, "artifact_bytes": 62201008}
+{"case": "histogram", "trial": 2, "mode": "script", "ms": 355.418428, "peak_kib": 156720}
+{"case": "histogram", "trial": 2, "mode": "saved", "ms": 334.722112, "peak_kib": 156088}
+{"case": "egcase", "trial": 2, "mode": "build", "ms": 1358.351219, "peak_kib": 283700, "artifact_bytes": 62997504}
+{"case": "egcase", "trial": 2, "mode": "saved", "ms": 345.96194, "peak_kib": 157532}
+{"case": "egcase", "trial": 2, "mode": "script", "ms": 835.102089, "peak_kib": 230084}
+{"case": "egcase", "trial": 3, "mode": "build", "ms": 1358.179905, "peak_kib": 283900, "artifact_bytes": 62997504}
+{"case": "egcase", "trial": 3, "mode": "saved", "ms": 368.953459, "peak_kib": 157572}
+{"case": "egcase", "trial": 3, "mode": "script", "ms": 841.386222, "peak_kib": 230116}
+{"case": "ledger", "trial": 3, "mode": "build", "ms": 758.742363, "peak_kib": 190884, "artifact_bytes": 62182608}
+{"case": "ledger", "trial": 3, "mode": "script", "ms": 363.906549, "peak_kib": 159148}
+{"case": "ledger", "trial": 3, "mode": "saved", "ms": 335.62311, "peak_kib": 157864}
+{"case": "histogram", "trial": 3, "mode": "build", "ms": 746.427818, "peak_kib": 191636, "artifact_bytes": 62201008}
+{"case": "histogram", "trial": 3, "mode": "script", "ms": 356.189398, "peak_kib": 156868}
+{"case": "histogram", "trial": 3, "mode": "saved", "ms": 325.975805, "peak_kib": 155760}
+{"case": "egcase", "trial": 4, "mode": "build", "ms": 1355.208181, "peak_kib": 283832, "artifact_bytes": 62997520}
+{"case": "egcase", "trial": 4, "mode": "script", "ms": 855.425008, "peak_kib": 230228}
+{"case": "egcase", "trial": 4, "mode": "saved", "ms": 362.331718, "peak_kib": 157596}
+{"case": "ledger", "trial": 4, "mode": "build", "ms": 732.521026, "peak_kib": 190596, "artifact_bytes": 62182608}
+{"case": "ledger", "trial": 4, "mode": "saved", "ms": 357.689052, "peak_kib": 157668}
+{"case": "ledger", "trial": 4, "mode": "script", "ms": 353.848518, "peak_kib": 158924}
+{"case": "histogram", "trial": 4, "mode": "build", "ms": 756.877211, "peak_kib": 192148, "artifact_bytes": 62201008}
+{"case": "histogram", "trial": 4, "mode": "saved", "ms": 337.680584, "peak_kib": 155852}
+{"case": "histogram", "trial": 4, "mode": "script", "ms": 349.720064, "peak_kib": 156660}
+{"case": "egcase", "trial": 5, "mode": "build", "ms": 1354.469599, "peak_kib": 283600, "artifact_bytes": 62997520}
+{"case": "egcase", "trial": 5, "mode": "saved", "ms": 351.0728, "peak_kib": 157660}
+{"case": "egcase", "trial": 5, "mode": "script", "ms": 822.470033, "peak_kib": 229900}
+{"case": "ledger", "trial": 5, "mode": "build", "ms": 758.283946, "peak_kib": 190876, "artifact_bytes": 62182624}
+{"case": "ledger", "trial": 5, "mode": "script", "ms": 353.280182, "peak_kib": 158956}
+{"case": "ledger", "trial": 5, "mode": "saved", "ms": 344.367587, "peak_kib": 158092}
+{"case": "histogram", "trial": 5, "mode": "build", "ms": 763.404844, "peak_kib": 191740, "artifact_bytes": 62200992}
+{"case": "histogram", "trial": 5, "mode": "saved", "ms": 334.199495, "peak_kib": 155984}
+{"case": "histogram", "trial": 5, "mode": "script", "ms": 341.282948, "peak_kib": 157120}
+{"case": "egcase", "trial": 6, "mode": "build", "ms": 1370.275271, "peak_kib": 283616, "artifact_bytes": 62997504}
+{"case": "egcase", "trial": 6, "mode": "script", "ms": 842.37826, "peak_kib": 230260}
+{"case": "egcase", "trial": 6, "mode": "saved", "ms": 381.081111, "peak_kib": 157616}
+{"case": "histogram", "trial": 6, "mode": "build", "ms": 743.870884, "peak_kib": 191636, "artifact_bytes": 62201008}
+{"case": "histogram", "trial": 6, "mode": "saved", "ms": 327.31757, "peak_kib": 155768}
+{"case": "histogram", "trial": 6, "mode": "script", "ms": 334.654183, "peak_kib": 156540}
+{"case": "ledger", "trial": 6, "mode": "build", "ms": 746.591938, "peak_kib": 190772, "artifact_bytes": 62182608}
+{"case": "ledger", "trial": 6, "mode": "script", "ms": 345.948389, "peak_kib": 159028}
+{"case": "ledger", "trial": 6, "mode": "saved", "ms": 340.317648, "peak_kib": 157860}
+{"case": "ledger", "trial": 7, "mode": "build", "ms": 730.096083, "peak_kib": 190900, "artifact_bytes": 62182624}
+{"case": "ledger", "trial": 7, "mode": "script", "ms": 362.748462, "peak_kib": 159108}
+{"case": "ledger", "trial": 7, "mode": "saved", "ms": 339.721072, "peak_kib": 158044}
+{"case": "egcase", "trial": 7, "mode": "build", "ms": 1349.3693, "peak_kib": 283732, "artifact_bytes": 62997504}
+{"case": "egcase", "trial": 7, "mode": "script", "ms": 841.296565, "peak_kib": 230264}
+{"case": "egcase", "trial": 7, "mode": "saved", "ms": 372.480615, "peak_kib": 157940}
+{"case": "histogram", "trial": 7, "mode": "build", "ms": 759.032269, "peak_kib": 191520, "artifact_bytes": 62201008}
+{"case": "histogram", "trial": 7, "mode": "saved", "ms": 335.448456, "peak_kib": 156064}
+{"case": "histogram", "trial": 7, "mode": "script", "ms": 354.963546, "peak_kib": 156856}
+{"case": "histogram", "trial": 8, "mode": "build", "ms": 748.405943, "peak_kib": 191304, "artifact_bytes": 62201008}
+{"case": "histogram", "trial": 8, "mode": "saved", "ms": 338.59273, "peak_kib": 155592}
+{"case": "histogram", "trial": 8, "mode": "script", "ms": 336.974828, "peak_kib": 156548}
+{"case": "ledger", "trial": 8, "mode": "build", "ms": 776.555639, "peak_kib": 190928, "artifact_bytes": 62182608}
+{"case": "ledger", "trial": 8, "mode": "script", "ms": 363.221484, "peak_kib": 158980}
+{"case": "ledger", "trial": 8, "mode": "saved", "ms": 347.024702, "peak_kib": 157440}
+{"case": "egcase", "trial": 8, "mode": "build", "ms": 1366.117682, "peak_kib": 283680, "artifact_bytes": 62997504}
+{"case": "egcase", "trial": 8, "mode": "script", "ms": 839.952909, "peak_kib": 230236}
+{"case": "egcase", "trial": 8, "mode": "saved", "ms": 340.979371, "peak_kib": 157620}
+{"case": "ledger", "trial": 9, "mode": "build", "ms": 761.34115, "peak_kib": 191272, "artifact_bytes": 62182608}
+{"case": "ledger", "trial": 9, "mode": "script", "ms": 353.249886, "peak_kib": 159096}
+{"case": "ledger", "trial": 9, "mode": "saved", "ms": 343.450181, "peak_kib": 157892}
+{"case": "egcase", "trial": 9, "mode": "build", "ms": 1332.501154, "peak_kib": 283712, "artifact_bytes": 62997504}
+{"case": "egcase", "trial": 9, "mode": "script", "ms": 831.027508, "peak_kib": 230184}
+{"case": "egcase", "trial": 9, "mode": "saved", "ms": 359.614105, "peak_kib": 157756}
+{"case": "histogram", "trial": 9, "mode": "build", "ms": 745.266627, "peak_kib": 191776, "artifact_bytes": 62201008}
+{"case": "histogram", "trial": 9, "mode": "script", "ms": 335.437415, "peak_kib": 156684}
+{"case": "histogram", "trial": 9, "mode": "saved", "ms": 317.715076, "peak_kib": 155976}

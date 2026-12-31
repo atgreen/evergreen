@@ -1,0 +1,174 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+"""Force an update conflict with a rendezvous so retries are observable."""
+from clojure_reference import binary, compare
+
+compare("""
+(def a (atom 0))
+(def ^:dynamic *request* :root)
+(def gate (promise))
+(defn worker [n] (binding [*request* n] (future @gate (loop [i 0] (if (= i 1000) *request* (do (swap! a inc) (recur (inc i))))))))
+(def workers (vec (map worker (range 4))))
+(println [(deref gate 10 :timeout) (realized? gate)])
+(deliver gate :start)
+;;gc
+(println (vec (map deref workers)))
+(println [@a *request* (future? (first workers)) (realized? (first workers))])
+(def failed (future (throw (ex-info "oops" {:n 42}))))
+(println (try @failed (catch Exception e (ex-data (ex-cause e)))))
+(def started (promise))
+(def resume (promise))
+(def count-calls (atom 0))
+(def total (atom 0))
+(def slow (future
+  (swap! total (fn [old]
+                 (swap! count-calls inc)
+                 (deliver started true)
+                 @resume
+                 (inc old)))))
+@started
+(swap! total + 41)
+;;gc
+(deliver resume true)
+(println [@slow @total @count-calls @slow])
+(println [(compare-and-set! total 2 0) (compare-and-set! total 42 8) @total])
+(println [(reset! total nil) @total (compare-and-set! total nil false) @total])
+(def p (promise))
+(deliver p nil)
+(deliver p 42)
+(println [(realized? p) @p])
+(def calls (atom 0))
+(def xs (lazy-seq (swap! calls inc) (list 42)))
+(def readers (vec (map (fn [n] (future (first xs))) (range 8))))
+(println [(vec (map deref readers)) @calls (realized? xs)])
+""", """[:timeout false]
+[0 1 2 3]
+[4000 :root true true]
+{:n 42}
+[42 42 2 42]
+[false true 8]
+[nil nil true false]
+[true nil]
+[[42 42 42 42 42 42 42 42] 1 true]
+""", "atom contention, future errors, binding isolation and concurrent realization")
+
+example = binary.parents[2] / "examples/clojure/histogram.clj"
+compare(example.read_text(), "[[cedar 2] [fir 4] [pine 2]]\n", "concurrent histogram example")
+
+compare("""
+(def left (ref 2000))
+(def right (ref 0))
+(defn transfer [] (dosync (alter left dec) (alter right inc)))
+(defn many [n]
+  (loop [i n]
+    (if (= i 0) :ok (do (transfer) (recur (dec i))))))
+(def jobs (vec (map (fn [n] (future (many 500))) (range 4))))
+(def watcher (future (loop [i 500]
+                       (if (= i 0) :consistent
+                           (if (= 2000 (dosync (+ @left @right)))
+                             (recur (dec i)) :mixed)))))
+;;gc
+(println @watcher)
+(println (vec (map deref jobs)))
+(println [@left @right])
+(println (try (dosync (ref-set left -1) (dosync (ref-set right -1)) (throw (ex-info "abort" {})))
+              (catch Exception e [@left @right])))
+(println (try (alter left inc) (catch Exception e :outside)))
+(def seen (promise))
+(def resume (promise))
+(def tries (atom 0))
+(def t1 (future (dosync (let [v @left] (swap! tries inc) (deliver seen true) @resume (ref-set left (inc v))))))
+@seen
+(dosync (ref-set left 41))
+(deliver resume true)
+(println [@t1 @left @tries])
+(println (dosync (ref-set left nil) [(ensure left) @left (dosync (ref-set left false)) @left]))
+""", """:consistent
+[:ok :ok :ok :ok]
+[0 2000]
+[0 2000]
+:outside
+[42 42 2]
+[nil nil false false]
+""", "two-ref snapshots, rollback, contention and forced transaction retry")
+
+compare("""
+(def v (volatile! 1))
+(def visits (volatile! 0))
+(defn visit [] (vswap! visits inc) v)
+(prn [(volatile? v) (volatile? (atom nil)) (identical? v v) (identical? v (volatile! 1))])
+(prn [(vswap! (visit) + 2 3) @visits @v])
+(prn [(try (vswap! v (fn [_] (throw (ex-info "no update" {}))))
+           (catch Exception e :caught)) @v])
+(prn [(vreset! v nil) @v (vreset! v false) @v])
+(prn [(and nil (vswap! visits inc)) (or :ok (vswap! visits inc)) @visits])
+(prn [(let [x (volatile! {:k 42})] (vswap! x :k))
+      (let [x (volatile! 42)] @(future @x))])
+""", """[true false true false]
+[6 2 6]
+[:caught 6]
+[nil nil false false]
+[nil :ok 2]
+[42 42]
+""", "volatile reads, macro evaluation order, exceptions and identity")
+
+compare("""
+(prn (macroexpand-1 '(delay 1 2)))
+(def calls (atom 0))
+(def entered (promise))
+(def release-body (promise))
+(def waiting (delay (swap! calls inc) (deliver entered true) @release-body false))
+(prn [(delay? waiting) (realized? waiting) @calls (instance? clojure.lang.Delay waiting)])
+(def readers (mapv (fn [_] (future @waiting)) (range 8)))
+@entered
+(prn [(realized? waiting) @calls])
+;;gc
+(deliver release-body true)
+(prn [(mapv deref readers) (force waiting) (realized? waiting) @calls])
+(def failed (delay (swap! calls inc) (throw (ex-info "boom" {:reason :test}))))
+(defn read-error [] (try @failed (catch Throwable e e)))
+(def failure (read-error))
+;;gc
+(prn [(identical? failure (read-error)) (ex-data failure) (realized? failed) @calls])
+(prn [(let [delay inc] (delay 2)) (force (delay)) (force (delay nil))])
+""", """(new clojure.lang.Delay (fn* [] 1 2))
+[true false 0 true]
+[false 1]
+[[false false false false false false false false] false true 1]
+[true {:reason :test} true 2]
+[3 nil nil]
+""", "delay expansion, concurrent forcing, cached exceptions and falsey results")
+
+compare("""
+(def started (promise))
+(def gate (promise))
+(def stopped (promise))
+(def worker (future (try (deliver started true) @gate
+                         (finally (deliver stopped :done)))))
+@started
+(prn [(future-done? worker) (future-cancelled? worker) (future-cancel worker)
+      (future-cancel worker) (future-done? worker) (future-cancelled? worker)
+      (realized? worker)])
+(prn [(try @worker (catch Throwable e :cancelled))
+      (try (deref worker 1 :timeout) (catch Throwable e :cancelled))
+      (deref stopped 3000 :timeout)])
+(deliver gate true)
+(def completed (future false))
+(prn [@completed (future-cancel completed) (future-done? completed)
+      (future-cancelled? completed) @completed])
+(prn [(try (future-cancel (promise)) (catch Throwable e :wrong))
+      (try (future-cancelled? nil) (catch Throwable e :wrong))
+      (try (future-done? true) (catch Throwable e :wrong))])
+(defn race [_]
+  (let [f (future 42)
+        cancelled (future-cancel f)
+        outcome (try @f (catch Throwable e :cancelled))]
+    (and (future-done? f)
+         (= (future-cancelled? f) cancelled)
+         (= outcome (if cancelled :cancelled 42)))))
+(prn (every? race (range 50)))
+""", """[false false true false true true true]
+[:cancelled :cancelled :done]
+[false false true false false]
+[:wrong :wrong :wrong]
+true
+""", "future cancellation, cleanup and racing completion")

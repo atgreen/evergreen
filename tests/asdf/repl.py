@@ -52,6 +52,12 @@ with tempfile.TemporaryDirectory() as directory:
     (work / "setup.lisp").write_text('(write-line "loaded")')
     loaded = cli("--load", "setup.lisp", stdin='(error "unexpected stdin")')
     assert (loaded.returncode, loaded.stdout, loaded.stderr) == (0, "loaded\n", ""), loaded
+    # The separator ends batch parsing even for option-looking arguments.
+    (work / "argv.lisp").write_text('(write (last (egcl-ext:raw-command-line-arguments) 5))')
+    for action in [("--load", "argv.lisp"), ("-e", "(last (egcl-ext:raw-command-line-arguments) 5)")]:
+        argv = cli("--no-init", *action, "--", "", "λ snow", "--eval", "(uiop:quit 7)")
+        assert (argv.returncode, argv.stdout.strip(), argv.stderr) == (
+            0, '("--" "" "λ snow" "--eval" "(uiop:quit 7)")', ""), argv
     path = work / 'setup "two".lisp'
     path.write_text('(in-package :batch) (defparameter *answer* (+ 2 cl-user::*seed*))')
     ordered = cli("--no-init", "--eval", "(defparameter *seed* 40) (defpackage :batch (:use :cl))",
@@ -65,6 +71,14 @@ with tempfile.TemporaryDirectory() as directory:
     nested.write_text('(with-open-file (s "absent-dependency.txt") (read-line s))')
     failed_load = cli("--load", str(nested), "--eval", "(uiop:quit 42)")
     assert failed_load.returncode == 1 and "absent-dependency.txt" in failed_load.stderr, failed_load
+    (work / "outer.lisp").write_text('(load "broken.lisp")')
+    for form in ['(error "failed")', '(missing-function 42)', '(incomplete']:
+        (work / "broken.lisp").write_text('(values "λ")\n; comment\n  ' + form)
+        failure = cli("--load", "outer.lisp")
+        assert failure.returncode == 1 and "broken.lisp:3:3: " in failure.stderr, failure
+    (work / "caught.lisp").write_text('(ignore-errors (error "handled"))')
+    caught = cli("--load", "caught.lisp", "-e", "(+ 40 2)")
+    assert (caught.returncode, caught.stdout, caught.stderr) == (0, "42\n", ""), caught
     registry = ('(asdf:initialize-source-registry (list :source-registry '
                 '(list :directory (uiop:getcwd)) :ignore-inherited-configuration))')
     quit_result = cli("--no-init", "--eval", registry, "--eval", "(uiop:quit 17)")

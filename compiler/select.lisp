@@ -470,6 +470,9 @@ instead of a second input. Bound for helper compilations.")
            (signed (- (logand value (1- sign)) (logand value sign))))
       (when (typep signed '(signed-byte 32)) signed))))
 
+;; The function being selected, for the tail calls its frontend listed.
+(defvar *selecting-core* nil)
+
 (defun select-operation (inst target analysis &optional guard-fixnums)
   (let* ((op (instruction-op inst))
          (inputs (tagged-operands (instruction-inputs inst)))
@@ -782,7 +785,11 @@ instead of a second input. Bound for helper compilations.")
                                         (lhs (list (second inputs)))
                                         (t inputs))
                           :immediate mask :outputs outputs :clobbers '(:slow-arithmetic :flags))))
-      ((and (eq target :x64) (member op '(:call :invoke :save-call :forward-call)))
+      ((and (eq target :x64)
+            (or (member op '(:call :invoke :save-call :forward-call))
+                ;; A tail call that a language frontend listed.
+                (and (eq op :save-invoke) *selecting-core*
+                     (member (instruction-id inst) (core-function-tail-calls *selecting-core*)))))
        ;; A Lisp call: register arguments by parallel move (the fixed
        ;; transfer), stack arguments and INVOKE's callable from homes, the
        ;; primary result in RAX. A collecting callee may move any object,
@@ -969,7 +976,8 @@ instead of a second input. Bound for helper compilations.")
 
 (defun select-machine-function (cfg regions analysis target &optional guard-fixnums low-sites)
   (check-type target (member :x64 :arm64 :s390x :aarch64 :ppc64le :wasm64))
-  (let* ((sites (make-hash-table)) singles scalar-edges
+  (let* ((*selecting-core* (cfg-core cfg))
+         (sites (make-hash-table)) singles scalar-edges
          (blocks (make-array (length (cfg-blocks cfg)))))
     (dolist (block (cfg-blocks cfg))
       (setf (aref blocks (bb-index block))

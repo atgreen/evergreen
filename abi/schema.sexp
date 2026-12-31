@@ -71,7 +71,13 @@
   (:read-json 43 (2) :tagged :internal :allocate)
   (:retention 44 (2 3) :tagged :heap :allocate)
   (:cancel-dump 45 (0) :tagged :internal)
-  (:join 46 (2) :tagged :team :block :defer))
+  (:join 46 (2) :tagged :team :block :defer)
+  ;; Native-stack continuations for a language frontend. FRAME-MARK
+  ;; returns where the caller's callees end. CAPTURE-FRAMES copies the
+  ;; frames up to such a mark and REINSTATE-FRAMES puts segments back.
+  (:frame-mark 47 (0 1) :tagged :none)
+  (:capture-frames 48 (2) :tagged :heap :allocate)
+  (:reinstate-frames 49 (3) :tagged :none))
  (operations atomic
   (:car 0 (4) :tagged :published)
   (:cdr 1 (4) :tagged :published)
@@ -121,7 +127,7 @@
  (ctrl-progv 15) (ctrl-end-progv 16) (ctrl-bind-symbol 17) (ctrl-progv-lists 18) (ctrl-try-rebind 19) (ctrl-bind-current 20)
  (ctrl-bind-symbols 21) (ctrl-unbind-specials 22) (progv-list-limit 32)
  (exec-slot-cards 416) (slot-card-shift 10) (slot-card-mask #xfffff)
- (exec-runtime-error 432) (exec-satb 424) (satb-limit 65536) (exec-peek-primary 440) (exec-controls 448) (exec-cons-start 632) (exec-exclude-char 640) (exec-string-copy 648) (exec-packed 656) (exec-fp-region 664) (exec-undefined-function 304) (exec-symbol-cell 312) (exec-install-code 320) (exec-process-env 328) (symbol-link-offset 8)
+ (exec-runtime-error 432) (exec-satb 424) (satb-limit 65536) (exec-peek-primary 440) (exec-controls 448) (exec-cons-start 632) (exec-double-chunk 752) (exec-exclude-char 640) (exec-string-copy 648) (exec-packed 656) (exec-fp-region 664) (exec-undefined-function 304) (exec-symbol-cell 312) (exec-install-code 320) (exec-process-env 328) (symbol-link-offset 8)
  (callable-layout 1) (symbol-layout 2)
  (simple-vector-layout 3) (ratio-layout 4) (string-layout 5)
  (latin1-string-layout 6) (bmp-string-layout 7) (octet-vector-layout 8)

@@ -22,9 +22,11 @@ image=$root/build/wasm64/compiler.cold
 mkdir -p "$(dirname "$image")"
 cargo build --release --locked -p egcl-runtime --bin egcl-bootstrap \
     --target "$triple" -Zbuild-std=std,panic_abort
-# The host's own runtime starts SBCL.
-cargo build --release --locked -p egcl-runtime --bin egcl-bootstrap
-host=${CARGO_TARGET_DIR:-$root/target}/release/egcl-bootstrap
+# The nightly host tool starts SBCL. Give it its own output directory
+# so it cannot replace the runtime used to build native language images.
+host_dir=${CARGO_TARGET_DIR:-$root/target}/wasm64-host
+cargo build --release --locked -p egcl-runtime --bin egcl-bootstrap --target-dir "$host_dir"
+host=$host_dir/release/egcl-bootstrap
 bin=${CARGO_TARGET_DIR:-$root/target}/$triple/release/egcl-bootstrap.wasm
 egcl=(node "$root/runtime/wasm/egcl.mjs")
 

@@ -1,0 +1,75 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package :evergreen.clojure)
+
+(defvar *dynamic-bindings* nil)
+
+(defun metadata-map (node)
+  (let ((x (form-value node)))
+    (cond ((keyword-value-p x)
+           (map-literal x :true))
+          ((or (name-p x) (stringp x)) (map-literal (keyword-name "tag") x))
+          ((and (map-form-p x) (not (map-form-set-p x))) (quoted-data node))
+          (t (fail node "expected a metadata map, tag or keyword")))))
+
+(defun annotate (metadata target)
+  (let ((combined (form-metadata target)))
+    (each-entry (metadata-map metadata) (lambda (k v) (setf combined (put combined k v))))
+    (setf (form-metadata target) combined))
+  target)
+
+(defun dynamic-var-p (cell)
+  (let ((pending (assoc cell *pending-definitions*)))
+    (eq :true (lookup (if pending (cdr pending) (third cell)) (keyword-name "dynamic")))))
+
+(defun var-value (cell)
+  (let ((binding (assoc cell *dynamic-bindings*)))
+    (if binding (cdr binding) (car cell))))
+
+(defun read-var (node)
+  (let ((cell (var-cell node)))
+    (check-visibility node cell)
+    (if (dynamic-var-p cell)
+        (result :invoke (literal #'var-value) (literal cell))
+        (result :car (literal cell)))))
+
+(defun with-bindings (body &rest args)
+  (let ((*dynamic-bindings* *dynamic-bindings*))
+    (loop for (var value) on args by #'cddr do
+      (unless (dynamic-var-p var) (error "cannot bind non-dynamic Var ~A" (second var)))
+      (push (cons var value) *dynamic-bindings*))
+    (funcall body)))
+
+(defun compile-binding (node args)
+  (let ((pairs (bindings (first args))))
+    (unless (evenp (length pairs)) (fail node "expected Var and value pairs"))
+    ;; All right-hand sides run before installing any temporary bindings.
+    (let ((values (loop for (name value) on pairs by #'cddr
+                        append (list (literal (var-cell name)) (expression value)))))
+      (apply #'result :invoke (literal #'with-bindings)
+             (closure 0 (lambda () (body-forms (rest args) nil))) values))))
+
+(defun compile-var (node args)
+  (unless (= (length args) 1) (fail node "expected one Var name"))
+  (literal (var-cell (car args))))
+
+(defun dereference (x &rest options)
+  (when (and options (or (not (completion-p x)) (/= (length options) 2)))
+    (error "timed deref expects a future or promise, milliseconds and a default"))
+  (cond ((reduced-p x) (reduced-value x))
+        ((consp x) (var-value x))
+        ((agent-p x) (agent-read x))
+        ((tx-ref-p x) (ref-read x))
+        ((volatile-ref-p x) (volatile-read x))
+        ((atomic-ref-p x) (car (atomic-ref-cell x)))
+        ((delayed-p x) (force-delay x))
+        ((completion-p x) (apply #'wait-result x options))
+        (t (error "expected a reference"))))
+
+(defun var-procedures (bind)
+  (funcall bind "var?" (lambda (x) (if (consp x) :true :false)))
+  (funcall bind "deref" #'dereference)
+  (funcall bind "meta" #'metadata)
+  (funcall bind "with-meta" #'with-meta)
+  (funcall bind "vary-meta" (lambda (x fn &rest args)
+                              (with-meta x (apply (call-target fn) (metadata x) args)))))

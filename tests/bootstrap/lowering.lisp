@@ -121,7 +121,8 @@
                     :mutex-token :wake-lock :enqueue-waiter :handshake nil :interrupt
                     :record-frames nil :arity-signaller :callback-dispatcher :bindings
                     :nested :stop-carrier :start-dump :read-dump :memory :read-json
-                    :retention :cancel-dump :join)
+                    :retention :cancel-dump :join :frame-mark :capture-frames
+                    :reinstate-frames)
       for row = (find code egcl.abi::*thread-operations* :key #'second)
       do (assert (eq name (first row))))
 (assert (equal (mapcar #'second egcl.abi::*atomic-operations*) '(0 1 2 3)))

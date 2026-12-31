@@ -190,7 +190,7 @@ export function memorySystem({ executable, args = [], environment = {}, home, st
       return [...node.entries.keys()];
     },
     cwd: () => current,
-    arguments: () => ['egcl', ...args],
+    arguments: () => [executable.path.split('/').at(-1), ...args],
     environment: () => Object.entries(environment).map(([k, v]) => `${k}=${v}`),
     executable: () => executable.path,
     temporary: () => '/tmp',

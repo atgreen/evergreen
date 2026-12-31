@@ -1,0 +1,279 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(defpackage :evergreen.core
+  (:use :cl)
+  (:export #:install #:*tier* #:parse-tier
+           #:*body* #:*core-name* #:builder-locals #:home #:emit #:result #:literal
+           #:lexical-home #:lexical-names #:compile-body #:close-body #:closure #:binary-add
+           #:guarded-fixnum-operation #:guarded-double-operation #:*pack-homes*
+           #:guarded-binding #:failure-slot #:float-special #:ordered-test))
+(in-package :evergreen.core)
+
+(defvar *tier* :auto)
+
+;; A frontend that makes many short-lived temporaries can ask for every
+;; frame to be packed. Entry clears each tagged slot, so a smaller frame
+;; is cheaper to enter.
+(defvar *pack-homes* nil)
+
+(defun float-special (x)
+  ;; Inspect the representation without a comparison that could trap
+  ;; on NaN. Answers :NAN, :INFINITY or NIL.
+  (when (floatp x)
+    (if (typep x 'double-float)
+        (let ((high (egcl-prim:double-high x)))
+          (when (= (ldb (byte 11 20) high) 2047)
+            (if (zerop (logior (ldb (byte 20 0) high) (egcl-prim:double-low x)))
+                :infinity :nan)))
+        (let ((bits (egcl-prim:single-bits x)))
+          (when (= (ldb (byte 8 23) bits) 255)
+            (if (zerop (ldb (byte 23 0) bits)) :infinity :nan))))))
+
+(defun parse-tier (argument)
+  (cond ((string-equal argument "T1") :t1)
+        ((string-equal argument "T2") :t2)
+        ((string-equal argument "auto") :auto)
+        (t (error "Expected --tier t1, t2 or auto"))))
+
+(defvar *installed-bodies* -1)
+(defvar *core-name*)
+
+(defun install (core literals &optional (links #()))
+  ;; Use the same four link pools as resident EGCL. The frontend has
+  ;; already resolved every binding, so it only needs literal roots.
+  (let* ((auto (eq *tier* :auto))
+         (pools (vector links #() #() literals))
+         (egcl.abi::*profile-t1*
+           (and auto (or (loop for (id op) in (egcl.xc::core-function-operations core)
+                               when (member op '(:add :sub :rational-product)) collect id)
+                         :heat)))
+         (bytes (case *tier*
+                  (:t2
+                   (case egcl.abi::*machine-target*
+                     ;; A body T2 cannot lower, such as one whose frame
+                     ;; would be too large, runs in T1.
+                     (:x64 (handler-case
+                               (egcl.xc::emit-assigned-x64
+                                (egcl.xc::build-assigned-machine core 1 1 :target :x64))
+                             (egcl.xc::t2-decline (condition)
+                               (when (egcl-ext:getenv "EGCL_TRACE_LIVE")
+                                 (format *error-output* "live: forced T2 kept a body in T1: ~A~%"
+                                         condition))
+                               (egcl.xc::emit-core-t1 core 1 1 nil 'egcl.xc::emit-double-loop))))
+                     (:wasm64 (egcl.xc::emit-assigned-wasm64
+                               (egcl.xc::build-assigned-machine core 1 1 :target :wasm64)))
+                     (otherwise (error "Forced language T2 requires x86-64 or wasm64"))))
+                  (otherwise (egcl.xc::emit-core-t1 core 1 1 nil 'egcl.xc::emit-double-loop))))
+         (input (if auto
+                    (egcl.xc::live-helper-pools pools (egcl.xc::packed-core-fields core))
+                    pools)))
+    ;; EGCL_DUMP_CORE=1 prints each body's Core and object for inspection.
+    (when (egcl-ext:getenv "EGCL_DUMP_CORE")
+      (format t "CORE arity ~D homes ~D~%" (egcl.xc::core-function-arity core)
+              (egcl.xc::core-function-homes core))
+      (dolist (op (egcl.xc::core-function-operations core)) (format t "  ~S~%" op))
+      (format t "OBJECT ")
+      (loop for byte across bytes do (format t "~D " byte))
+      (terpri))
+    ;; The Wasm emitter produces an octet buffer. Pass its bounds directly,
+    ;; as the resident compiler does, without boxing every byte.
+    (let ((fn (if (eq egcl.abi::*machine-target* :wasm64)
+                  (egcl-prim:install-code bytes input 0 (length bytes))
+                  (egcl-prim:install-code (coerce bytes 'simple-vector) input))))
+      ;; EGCL_PERF_MAP=1 labels each body in installation order, which is
+      ;; also the order EGCL_DUMP_CORE prints them in.
+      (when (egcl-ext:getenv "EGCL_PERF_MAP")
+        (egcl-prim::library-helper
+         "%NATIVE-BODY" fn
+         (vector (format nil "~A#~D" *core-name* (incf *installed-bodies*)))))
+      fn)))
+
+;; Each home is a numbered temporary holding one tagged value. The
+;; frontend decides whether a binding holds a cell or the value itself.
+(defstruct builder arity homes ops literals locals parent captures links)
+(defvar *body* nil)
+(defun home ()
+  (prog1 (builder-homes *body*) (incf (builder-homes *body*))))
+
+(defun emit (&rest op)
+  (push op (builder-ops *body*)))
+
+(defun result (op &rest operands)
+  (let ((dst (home)))
+    (apply #'emit op dst operands)
+    dst))
+
+(defun failure-slot (function)
+  ;; A generic arithmetic operation given this slot calls FUNCTION with
+  ;; its two operands when they are not numbers it can combine. FUNCTION
+  ;; must signal: the operation does not resume. This is how a frontend
+  ;; keeps its own message and source location while T1 profiles the
+  ;; operation and T2 specialises it.
+  (prog1 (length (builder-links *body*))
+    (setf (builder-links *body*) (append (builder-links *body*) (list function)))))
+
+(defun literal (value)
+  (if (null value) (result :nil)
+      (let ((index (length (builder-literals *body*))))
+        (push value (builder-literals *body*))
+        (result :literal index))))
+
+(defun install-body ()
+  (let* ((arity (builder-arity *body*))
+         (ops (loop for op in (nreverse (builder-ops *body*)) for id from 1
+                    collect (cons id op)))
+         (core (egcl.xc::make-core-function :name *core-name* :arity arity
+                  :homes (builder-homes *body*) :operations ops
+                  ;; Let T1 jump where the frontend asked for a tail call.
+                  :tail-calls (loop for (op next) on ops
+                                    when (and (eq (second op) :save-invoke)
+                                              (eq (second next) :return-saved))
+                                      collect (first op))))
+         (pool (coerce (nreverse (builder-literals *body*)) 'simple-vector)))
+    ;; A sparse x64 root mask can describe the first 64 slots. Try
+    ;; EGCL's local packing pass for larger frames after capture lifting.
+    ;; Pack before installation so T1 and T2 agree on slots during OSR.
+    (when (or *pack-homes* (> (builder-homes *body*) 64))
+      (egcl.xc::pack-local-homes core))
+    (evergreen.core:install core pool (coerce (builder-links *body*) 'simple-vector))))
+
+;; Inspect scope without capturing the values of every surrounding name.
+(defun lexical-names ()
+  (loop for body = *body* then (builder-parent body) while body
+        append (mapcar #'car (builder-locals body))))
+
+;; Request just the homes needed by this function. A reference from a
+;; grandchild also asks the intermediate closure to forward the value.
+(defun lexical-home (name)
+  (or (cdr (assoc name (builder-locals *body*)))
+      (when (builder-parent *body*)
+        (let ((outer (let ((*body* (builder-parent *body*))) (lexical-home name))))
+          (when outer
+            (let ((dst (home)))
+              (push (cons outer dst) (builder-captures *body*))
+              (push (cons name dst) (builder-locals *body*))
+              dst))))))
+
+(defun compile-body (arity generate)
+  (let* (;; The ABI places the incoming closure environment right after
+         ;; the arguments, before we know which cells will be captured.
+         (*body* (make-builder :arity arity :parent *body*
+                               :homes (if *body* (1+ arity) arity))))
+    ;; A direct-style body may already have returned on every path.
+    (let ((value (funcall generate)))
+      (cond ((not (eq value :done)) (emit :return value))
+            ;; T1 requires the final operation to leave the body. A loop
+            ;; can end in its backward jump, so close it with a dead return.
+            ((eq (first (first (builder-ops *body*))) :jump)
+             (emit :return (literal nil)))))
+    ;; :ENVIRONMENT must be the very first operation. Extract captured
+    ;; values before executing the body in which we discovered them.
+    (let ((captures (builder-captures *body*)))
+      (when captures
+        (let ((body (builder-ops *body*)))
+          (setf (builder-ops *body*) nil)
+          (let ((env arity))
+            (emit :environment env)
+            (loop for (capture . more) on captures do
+              (emit :car (cdr capture) env)
+              (when more (emit :cdr env env))))
+          (setf (builder-ops *body*) (nconc body (builder-ops *body*)))))
+      (values (install-body) captures))))
+
+(defun close-body (function captures)
+  (let ((fn (literal function)))
+    (if (null captures) fn
+        (let ((env (literal nil)))
+          (dolist (capture (reverse captures))
+            (setf env (result :cons (car capture) env)))
+          (emit :poll)
+          (result :closure fn env)))))
+
+(defun closure (arity generate)
+  (multiple-value-bind (function captures) (compile-body arity generate)
+    (close-body function captures)))
+
+(defun builtin-add-p (function x y location)
+  (when (eq function #'+)
+    (unless (and (numberp x) (numberp y))
+      (error "~A: + requires numeric operands" location))
+    t))
+
+(defun binary-add (homes location fallback)
+  ;; Operands and the binding were evaluated once in source order. The
+  ;; binding can be replaced even after the caller was compiled. Keep
+  ;; user-defined functions on the frontend's call path. The location
+  ;; stays rooted in the literal pool through GC and tier changes.
+  (destructuring-bind (fn x y) homes
+    (let ((other (gensym)) (done (gensym)) (dst (home)))
+      (emit :branch-nil (result :invoke (literal #'builtin-add-p) fn x y (literal location)) other)
+      (emit :add dst x y)
+      (emit :jump done)
+      (emit :label other)
+      (emit :copy dst (funcall fallback))
+      (emit :label done)
+      dst)))
+
+(defun guarded-pair (x y check fast slow)
+  ;; Both paths consume the same evaluated operands.
+  (let ((other (gensym)) (done (gensym)) (dst (home)) (truth (literal t)))
+    (funcall check x truth other)
+    (funcall check y truth other)
+    (emit :copy dst (funcall fast))
+    (emit :jump done)
+    (emit :label other)
+    (emit :copy dst (funcall slow))
+    (emit :label done)
+    dst))
+
+(defun guarded-fixnum-operation (x y fast slow)
+  ;; Arithmetic must still handle overflow when both inputs fit in a word.
+  (flet ((check (value truth other)
+           (emit :branch-nil (result :fixnum-test value truth most-negative-fixnum
+                                     most-positive-fixnum) other)))
+    (guarded-pair x y #'check fast slow)))
+
+(defun guarded-double-operation (x y finite fast slow)
+  ;; Some frontends handle unordered comparisons in their own numeric
+  ;; library. Reject the all-ones exponent before comparing in that case.
+  (let ((mask (and finite (literal #x7ff00000))))
+    (flet ((check (value truth other)
+             (emit :branch-nil (result :tag-test value truth :double-float) other)
+             (when finite
+               (emit :branch-eq (result :logand (result :double-high value) mask) mask other))))
+      (guarded-pair x y #'check fast slow))))
+
+;; This emitter takes a value a frontend has already evaluated into a
+;; home, and thunks that emit its two outcomes. It knows nothing of the
+;; frontend's syntax, its bindings or how it calls a procedure.
+
+(defun guarded-binding (value expected fast slow)
+  ;; VALUE is a binding read when the frontend's rules say to read it.
+  ;; FAST runs when it is still the object EXPECTED, SLOW otherwise.
+  (let ((hit (gensym)) (done (gensym)) (dst (home)))
+    (emit :branch-eq value (literal expected) hit)
+    (emit :copy dst (funcall slow))
+    (emit :jump done)
+    (emit :label hit)
+    (emit :copy dst (funcall fast))
+    (emit :label done)
+    dst))
+
+
+(defun ordered-test (op x y handler true false)
+  ;; OP is "<", ">", "<=" or ">=" on two evaluated homes. The answer is
+  ;; the home TRUE or FALSE names. An unordered pair is false, as IEEE
+  ;; 754 and both Scheme and Clojure require. HANDLER reports operands
+  ;; that are not real numbers. x86-64 only: :IEEE-COMPARE has no other
+  ;; emitter yet.
+  (let* ((swap (member op '(">" ">=") :test #'equal))
+         (order (result :ieee-compare (if swap y x) (if swap x y) (failure-slot handler)))
+         (bound (literal (if (member op '("<" ">") :test #'equal) 0 1)))
+         (no (gensym)) (done (gensym)) (dst (home)))
+    (emit :exit-ge order bound no)
+    (emit :copy dst true)
+    (emit :jump done)
+    (emit :label no)
+    (emit :copy dst false)
+    (emit :label done)
+    dst))

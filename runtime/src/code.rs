@@ -38,6 +38,7 @@ pub use windows::process_cpu_ns;
 mod clock;
 mod complex;
 mod control;
+mod continuation;
 #[cfg(unix)]
 mod embedded;
 mod ffi;
@@ -57,6 +58,7 @@ mod precise;
 mod sockets;
 mod crypto;
 mod environment;
+pub use environment::ImageKind;
 mod events;
 mod flight;
 mod files;
@@ -553,6 +555,11 @@ struct Execution {
     // The SP at which the engine's own stack would run out.
     #[cfg(target_family = "wasm")]
     lisp_floor: usize,
+    // [next, end) of eden blocks formatted as doubles, which x86-64 code
+    // fills in without a call. It points into this thread's heap, or at
+    // NO_DOUBLE_CHUNK while threads run. Last, so the WebAssembly
+    // fields above keep their offsets.
+    double_chunk: *mut [usize; 2],
 }
 
 // Samples and dumps both need this execution's next mapped poll. Share
@@ -600,6 +607,12 @@ fn dump_and_sample_share_one_poll() {
 
 
 type EnvironmentGuard = dyn Fn() -> bool + Send + Sync;
+
+// An empty run. Compiled code only reads it: with no room it calls the
+// arithmetic helper.
+static NO_DOUBLE_CHUNK: [[usize; 2]; 1] = [[0; 2]];
+#[cfg(all(target_arch = "x86_64", not(target_family = "wasm")))]
+const _: () = assert!(std::mem::offset_of!(Execution, double_chunk) == EXEC_DOUBLE_CHUNK as usize);
 
 // entry-ppc64le.S stores the helper's caller FP here (EXEC_HELPER_FP).
 #[cfg(target_arch = "powerpc64")]
@@ -1423,7 +1436,14 @@ impl<'a> ArithmeticStorage<'a> {
                 let due = local.due();
                 allocation_result(ctx, local.double(bits), due)
             }
-            Self::Exclusive(objects) => allocation_result(ctx, objects.double(bits), objects.due()),
+            Self::Exclusive(objects) => {
+                let value = objects.double(bits);
+                // Compiled x86-64 code boxes the next doubles itself.
+                if cfg!(target_arch = "x86_64") && std::ptr::eq(ctx.double_chunk, &raw const objects.double_chunk) {
+                    objects.refill_double_chunk();
+                }
+                allocation_result(ctx, value, objects.due())
+            }
         }
     }
 }
@@ -1461,6 +1481,11 @@ unsafe fn try_arithmetic(
     operation: usize,
 ) -> Option<usize> {
     ctx.fp_fault = 0;
+    // Operation 12 is comparison for a language in which an unordered
+    // pair is not an error: it answers "greater", so every ordered
+    // predicate built on the result is false, as IEEE 754 requires.
+    let ieee = operation == 12;
+    let operation = if ieee { 6 } else { operation };
     // EGCL_ENTER installs masked nearest-even arithmetic. Keep finite
     // float operations out of the general rational and complex decoder.
     // Nonfinite results still go through the checked trap service.
@@ -1486,6 +1511,9 @@ unsafe fn try_arithmetic(
                     if let Some(order) = a.partial_cmp(&b) {
                         return Some((order as isize * 2) as usize);
                     }
+                    if ieee {
+                        return Some(2);
+                    }
                 } else {
                     let value = float_operation!(a, b, operation);
                     if value.is_finite() {
@@ -1506,6 +1534,9 @@ unsafe fn try_arithmetic(
                     if let Some(order) = a.partial_cmp(&b) {
                         return Some((order as isize * 2) as usize);
                     }
+                    if ieee {
+                        return Some(2);
+                    }
                 } else {
                     let value = float_operation!(a, b, operation);
                     if value.is_finite() {
@@ -1515,7 +1546,13 @@ unsafe fn try_arithmetic(
             }
         }
     }
-    unsafe { general_arithmetic(ctx, out, l, r, operation) }
+    let result = unsafe { general_arithmetic(ctx, out, l, r, operation) };
+    // Only an unordered comparison leaves the number error with a zero.
+    if ieee && result == Some(0) && ctx.pending == ctx.number_error {
+        ctx.pending = 0;
+        return Some(2);
+    }
+    result
 }
 
 // Keep the larger stack frame for exact arithmetic off the float path.
@@ -4053,6 +4090,7 @@ impl Window {
             stack_request: Default::default(),
             foreign_errno: 0,
             helper_fp: 0,
+            double_chunk: &raw mut self.conses.objects.double_chunk,
             #[cfg(target_family = "wasm")]
             lisp_sp: 0,
             #[cfg(target_family = "wasm")]

@@ -1542,6 +1542,19 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
     if args == [thread_op::RECORD_FRAMES] {
         return unsafe { record_suspended_frames(exec, None) };
     }
+    // Stack capture works without a team and refuses with one running.
+    if args == [thread_op::FRAME_MARK] {
+        return unsafe { super::continuation::mark(exec) };
+    }
+    if let &[thread_op::FRAME_MARK, _] = args {
+        return unsafe { super::continuation::packet_depth(exec) };
+    }
+    if let &[thread_op::CAPTURE_FRAMES, limit, below] = args {
+        return unsafe { super::continuation::capture(exec, limit, below) };
+    }
+    if let &[thread_op::REINSTATE_FRAMES, segments, limit, value] = args {
+        return unsafe { super::continuation::reinstate(exec, segments, limit, value) };
+    }
     // A nested Lisp entry already has a suspended segment. Polls
     // inside it defer further interrupts until this entry returns.
     if let &[thread_op::NESTED, key] = args {
@@ -2456,6 +2469,8 @@ unsafe fn locked_access(exec: *mut Execution, mode: u32, args: *const usize, len
 /// worker copies it. Called with no other thread running.
 unsafe fn enter_parallel(exec: &mut Execution) {
     exec.parallel = true;
+    // Workers copy this execution. None may bump the shared run.
+    exec.double_chunk = super::NO_DOUBLE_CHUNK.as_ptr().cast_mut();
     unsafe { &mut *exec.heap.cast::<ConsSpace>() }.objects.prepare_threads();
     exec.local_objects = Box::into_raw(Box::<crate::heap::objects::LocalObjects>::default()).cast();
     exec.arithmetic = locked_arithmetic;
@@ -2558,6 +2573,7 @@ unsafe fn leave_parallel(exec: &mut Execution) {
         }
     }
     exec.arithmetic = super::arithmetic;
+    exec.double_chunk = unsafe { &raw mut (*exec.heap.cast::<ConsSpace>()).objects.double_chunk };
     exec.control = super::control::control;
     exec.format = super::text::text_op;
     exec.extend_values = super::packets::extend_values;
@@ -2824,7 +2840,7 @@ mod operation_contracts {
         for code in 0..=92 {
             assert_eq!(
                 thread_op::needs_heap(code),
-                matches!(code, 2 | 26 | 42 | 44 | 74 | 84 | 88)
+                matches!(code, 2 | 26 | 42 | 44 | 74 | 84 | 88 | 96)
             );
         }
         assert_eq!(thread_op::SLEEP, 34);

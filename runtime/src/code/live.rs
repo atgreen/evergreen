@@ -27,6 +27,19 @@ pub struct LiveCallee {
     pub total: usize,
 }
 
+/// EGCL_TRACE_LIVE=1 reports on standard error why a promoted body was
+/// not installed. Every such exit is otherwise silent, and the body just
+/// stays in T1.
+pub(crate) fn trace_live(reason: std::fmt::Arguments<'_>) {
+    static TRACE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *TRACE.get_or_init(|| std::env::var_os("EGCL_TRACE_LIVE").is_some()) {
+        #[cfg(not(target_family = "wasm"))]
+        eprintln!("live: {reason}");
+        #[cfg(target_family = "wasm")]
+        let _ = reason;
+    }
+}
+
 pub trait LiveWorker {
     /// A lazy compiler is loading its image and cannot accept entry jobs yet.
     fn restoring(&self) -> bool {
@@ -309,6 +322,10 @@ fn reserve_final_entries_for_application_code() {
 pub(super) fn entry(ctx: &mut PollContext<'_>, heap: &ConsSpace, counter: usize, definition: usize) -> Option<()> {
     let live = ctx.live.as_mut()?;
     if live.has_osr() {
+        static TOLD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        if !TOLD.swap(true, Ordering::Relaxed) {
+            trace_live(format_args!("entry promotion is blocked while the newest body has OSR entries"));
+        }
         return None;
     }
     if counter.wrapping_sub(live.base.as_ptr().addr()) >= WINDOW {

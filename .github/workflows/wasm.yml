@@ -8,13 +8,17 @@ on:
   schedule:
     - cron: '40 5 * * 2'
   push:
-    branches: [main]
+    branches: [main, eg-lisp]
     # Paths do not limit tags.
     tags: ['v*']
     paths: &paths
       - 'abi/**'
       - 'compiler/**'
       - 'lisp/**'
+      - 'languages/core.lisp'
+      - 'languages/scheme/**'
+      - 'tests/languages/scheme-app.py'
+      - 'tests/languages/r7rs.py'
       - 'runtime/**'
       - 'tests/library/**'
       - 'packaging/wasm/**'
@@ -48,13 +52,27 @@ jobs:
           sudo apt-get install -y --no-install-recommends sbcl
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-src
           # Memory64 needs Node 24, which the image has beside its default.
-          ls -d /opt/hostedtoolcache/node/24.*/x64/bin | tail -1 >>"$GITHUB_PATH"
+          printf '%s\n' /opt/hostedtoolcache/node/24.*/x64/bin | sort -V | tail -1 >>"$GITHUB_PATH"
 
       - name: Test the runtime as WebAssembly
         run: runtime/tests/wasm/run.sh
 
       - name: Build egcl and the page
         run: runtime/wasm/build.sh
+
+      - name: Build Evergreen Scheme and run a source-free application
+        run: |
+          runtime/wasm/build-scheme.sh
+          python3 tests/languages/scheme-app.py --wasm
+
+      - name: Check R7RS-small under Node
+        run: |
+          git init -q build/chibi-scheme
+          git -C build/chibi-scheme fetch --depth=1 https://github.com/ashinn/chibi-scheme.git 56295fae015e25f790f6a71b8ae64643ec663df0
+          printf '#!/bin/sh\nexec node "%s/runtime/wasm/egcl.mjs" "%s/target/wasm64-unknown-unknown/release/egscm" "$@"\n' \
+              "$PWD" "$PWD" >egscm-wasm
+          chmod +x egscm-wasm
+          python3 tests/languages/r7rs.py --tier auto --egscm "$PWD/egscm-wasm"
 
       - name: Call JavaScript and be called back
         run: |
@@ -125,12 +143,26 @@ jobs:
           node browser.mjs ../build/wasm64/web chrome "$(command -v google-chrome)"
           node browser.mjs ../build/wasm64/web firefox "$(command -v firefox)"
 
+      - name: Test Scheme in Chrome and Firefox
+        run: |
+          cd driver
+          node browser.mjs ../build/wasm64/scheme chrome "$(command -v google-chrome)" scheme
+          node browser.mjs ../build/wasm64/scheme firefox "$(command -v firefox)" scheme
+
       - name: Package the page and the Node program
-        run: packaging/wasm/package.sh
+        run: |
+          packaging/wasm/package.sh
+          packaging/wasm/package-scheme.sh
+          cd target/packages
+          cat egscm-wasm64-*.tar.gz.sha256 >> SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: egcl-wasm64
-          path: target/packages/
+          path: |
+            target/packages/egcl-wasm64-*.tar.gz
+            target/packages/egscm-wasm64-*.tar.gz
+            target/packages/SHA256SUMS
           if-no-files-found: error
           retention-days: 30

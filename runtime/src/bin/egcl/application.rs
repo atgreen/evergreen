@@ -343,17 +343,21 @@ impl Background {
     }
 
     fn start() -> Result<Self, String> {
+        let mut file = egcl_runtime::executable_file().map_err(|e| e.to_string())?;
+        let (offset, kind @ (ImageKind::Repl | ImageKind::Language)) = Window::image_footer(&mut file)
+            .map_err(|e| e.to_string())?
+            .ok_or("background T2 requires an embedded compiler")?
+        else {
+            return Err("background T2 requires an embedded compiler".into());
+        };
+        // A language executable runs a program that starts in T1 and
+        // relies on the worker for every optimised body, so its worker
+        // restores at once. The Lisp REPL waits for the first hot body.
         let lazy = match std::env::var("EGCL_WORKER_START").as_deref() {
             Ok("eager") => false,
-            Ok("lazy") | Err(std::env::VarError::NotPresent) => true,
+            Ok("lazy") => true,
+            Err(std::env::VarError::NotPresent) => kind != ImageKind::Language,
             _ => return Err("EGCL_WORKER_START must be eager or lazy".into()),
-        };
-        let mut file = egcl_runtime::executable_file().map_err(|e| e.to_string())?;
-        let (offset, true) = Window::application_footer(&mut file)
-            .map_err(|e| e.to_string())?
-            .ok_or("background T2 requires an embedded REPL")?
-        else {
-            return Err("background T2 requires an embedded REPL".into());
         };
         let (sender, requests) = std::sync::mpsc::channel();
         let (results, receiver) = std::sync::mpsc::channel();
@@ -627,6 +631,51 @@ impl Drop for Background {
     }
 }
 
+// A loop can be hot across many calls without ever taking two
+// checkpoints in the same call. Count sampled backedges within one input,
+// dropping a burst after a gap so sporadic calls cannot start a compiler.
+struct LoopWindow {
+    start: Instant,
+    last: Instant,
+    calls: u32,
+    samples: u32,
+}
+
+impl LoopWindow {
+    fn new(now: Instant) -> Self {
+        Self { start: now, last: now, calls: 0, samples: 0 }
+    }
+
+    fn observe(&mut self, calls: u32, now: Instant) -> bool {
+        let same_call = self.samples != 0 && self.calls == calls;
+        if !same_call && now.duration_since(self.last) > LOOP_DELAY {
+            *self = Self::new(now);
+        }
+        self.last = now;
+        self.calls = calls;
+        self.samples = self.samples.saturating_add(1);
+        // x86-64 samples once every 16384 backedges. Let entry
+        // specialization handle short bursts and infrequent repeats.
+        same_call || (self.samples >= 16 && now.duration_since(self.start) >= LOOP_DELAY)
+    }
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+#[test]
+fn sustained_loop_samples_survive_call_boundaries() {
+    let start = Instant::now();
+    let mut window = LoopWindow::new(start);
+    assert!(!window.observe(1, start));
+    assert!(window.observe(1, start));
+    let mut window = LoopWindow::new(start);
+    for call in 1..=20 {
+        assert!(!window.observe(call, start + Duration::from_millis((call - 1) as u64)));
+    }
+    assert!(window.observe(21, start + LOOP_DELAY));
+    assert!(!window.observe(22, start + 3 * LOOP_DELAY));
+    assert!(!window.observe(23, start + 4 * LOOP_DELAY));
+}
+
 /// Ordinary bundles count named REPL and FASL definitions and a
 /// subset of saved library helpers. Both use the same lazy worker.
 pub(super) struct AutomaticHelpers {
@@ -637,7 +686,7 @@ pub(super) struct AutomaticHelpers {
     worker: Arc<std::sync::Mutex<Option<Background>>>,
     attempted: std::collections::BTreeSet<(u32, Origin)>,
     attempted_loops: std::collections::BTreeSet<u32>,
-    loop_starts: std::collections::BTreeMap<u32, (u32, Instant)>,
+    loop_starts: std::collections::BTreeMap<u32, LoopWindow>,
     pending: Option<((u32, Origin), u32)>,
 }
 
@@ -690,8 +739,19 @@ impl LiveWorker for AutomaticHelpers {
         })
     }
 
-    fn declined_entry(&mut self, _: &str, _: egcl_runtime::object::LoadError) {}
+    fn declined_entry(&mut self, name: &str, error: egcl_runtime::object::LoadError) {
+        #[cfg(not(target_family = "wasm"))]
+        if trace_live() {
+            eprintln!("T2-refused\t{name:?}\t{error:?}");
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = (name, error);
+    }
     fn admitted(&mut self, request: LiveRequest, name: &str) {
+        #[cfg(not(target_family = "wasm"))]
+        if trace_live() {
+            eprintln!("T2-admitted\t{}\t{name:?}", request.definition);
+        }
         if self.trace && let Some(site) = request.operation {
             eprintln!("osr-site={site} osr-entries=1 osr-body={name}");
         }
@@ -701,21 +761,19 @@ impl LiveWorker for AutomaticHelpers {
 
 impl AutomaticHelpers {
     fn loop_job(&mut self, request: LiveRequest, calls: u32, job: impl FnOnce() -> Request) -> Option<Vec<u8>> {
-        // Two samples in one invocation distinguish a long loop from
-        // many short calls, which benefit more from entry specialization.
         if calls == u32::MAX || self.attempted_loops.contains(&request.definition) {
             return None;
         }
+        let now = Instant::now();
         let first = self.loop_starts.entry(request.definition)
-            .or_insert_with(|| (0, Instant::now()));
-        if first.0 != calls {
-            *first = (calls, Instant::now());
+            .or_insert_with(|| LoopWindow::new(now));
+        if !first.observe(calls, now) {
             return None;
         }
         // OSR must preserve the active frame and cannot specialize its
         // calls. Give a recurring helper the normal entry compilation
         // window even with a warm worker. Long calls can still use OSR.
-        if self.input.is_some() && first.1.elapsed() < LOOP_DELAY
+        if self.input.is_some() && first.start.elapsed() < LOOP_DELAY
             && let Some(id) = request.definition.checked_sub(egcl_runtime::abi::HELPER_DEFINITION_BIT)
             && self.policy.recurring_loop(id, request.revision, Instant::now())
         {
@@ -740,7 +798,7 @@ impl AutomaticHelpers {
         if slot.is_none() {
             // Restoring the compiler costs more than many complete runs.
             // Require sustained backedges in this input before starting it.
-            if is_loop && self.loop_starts.get(&request.definition)?.1.elapsed()
+            if is_loop && self.loop_starts.get(&request.definition)?.start.elapsed()
                 < LOOP_DELAY
             {
                 return None;
@@ -773,6 +831,13 @@ impl AutomaticHelpers {
             } else {
                 self.attempted.insert(key);
             }
+            // EGCL_TRACE_LIVE=1 says why the compiler declined a body.
+            #[cfg(not(target_family = "wasm"))]
+            if let Err(reason) = &result
+                && trace_live()
+            {
+                eprintln!("T2-declined\t{}\t{reason}", request.definition);
+            }
             return result.ok();
         }
         if bg.live.is_none() {
@@ -795,7 +860,10 @@ impl AutomaticHelpers {
     }
 
     fn session(w: &mut Window, input: Option<usize>) -> Self {
-        let worker = Arc::new(std::sync::Mutex::new(None::<Background>));
+        // A worker spawned at launch has been restoring its image while
+        // this thread restored its own.
+        let early = PRESTARTED.lock().ok().and_then(|mut slot| slot.take());
+        let worker = Arc::new(std::sync::Mutex::new(early));
         let handle = Arc::downgrade(&worker);
         w.guard_environment_writes(move || {
             let Some(handle) = handle.upgrade() else {
@@ -906,6 +974,12 @@ pub(super) struct ResidentTiering {
     attempted: std::collections::BTreeSet<u32>,
     helper_input: Option<usize>,
     attempted_helpers: std::collections::BTreeSet<(u32, Origin)>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn trace_live() -> bool {
+    static TRACE: ::std::sync::OnceLock<bool> = ::std::sync::OnceLock::new();
+    *TRACE.get_or_init(|| ::std::env::var_os("EGCL_TRACE_LIVE").is_some())
 }
 
 fn eligible(name: &str) -> bool {
@@ -1513,8 +1587,14 @@ pub(super) fn save(
             out.write_all(&offset.to_le_bytes())?;
             // The build marks the bundled REPL, which accepts runtime
             // flags, before a macOS signature would forbid a later patch.
-            let repl = std::env::var_os("EGCL_SAVE_REPL").is_some();
-            out.write_all(if repl { b"EGCLREP1" } else { b"EGCLAPP1" })?;
+            let footer = if std::env::var_os("EGCL_SAVE_REPL").is_some() {
+                b"EGCLREP1"
+            } else if std::env::var_os("EGCL_SAVE_LANGUAGE").is_some() {
+                b"EGCLLNG1"
+            } else {
+                b"EGCLAPP1"
+            };
+            out.write_all(footer)?;
         }
         #[cfg(target_os = "macos")]
         if executable {
@@ -1601,7 +1681,27 @@ impl Restore {
     }
 }
 
+static PRESTARTED: std::sync::Mutex<Option<Background>> = std::sync::Mutex::new(None);
+
 pub(super) fn start(file: File, offset: u64, repl: bool) -> Completion {
+    // A language executable restores the T2 worker beside the main image,
+    // so the first hot procedure finds it ready. It costs one more image
+    // restore of processor time and memory on every launch.
+    // EGCL_WORKER_START=lazy waits for the first hot body instead, and
+    // =eager asks for the early start in the Lisp REPL too.
+    let early = match std::env::var("EGCL_WORKER_START").as_deref() {
+        Ok("eager") => true,
+        Err(std::env::VarError::NotPresent) => egcl_runtime::executable_file()
+            .ok()
+            .and_then(|mut file| Window::image_footer(&mut file).ok().flatten())
+            .is_some_and(|(_, kind)| kind == ImageKind::Language),
+        _ => false,
+    };
+    if repl && early
+        && let Ok(mut slot) = PRESTARTED.lock()
+    {
+        *slot = Background::start().ok();
+    }
     load(file, offset, repl, None)
 }
 

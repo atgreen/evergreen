@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+"""Compare persistent record identity and protocol methods with Clojure."""
+import subprocess
+from clojure_reference import binary, compare
+
+compare("""
+(ns demo)
+(defrecord Point [x y])
+(defrecord Other [x y])
+(def p (->Point 20 22))
+(def q (map->Point {:x 20 :y 22 :color :red}))
+(def more (assoc p :z 7))
+;;gc
+(println p)
+(println [(:x p) (get p :y) (count q) (:color q) (:z p) (:z more)])
+(println [(record? p) (map? p) (ifn? p) (instance? Point p) (instance? Other p) (= (type p) Point)])
+(println [(= (Point. 20 22) p) (= p (->Other 20 22)) (= p {:x 20 :y 22}) (= {:x 20 :y 22} p)])
+(println [(get {p :ok} (map->Point {:y 22 :x 20})) (= p (dissoc more :z))])
+(println [(record? (dissoc q :x)) (= (dissoc q :x) {:color :red :y 22})])
+(println [(record? (assoc p :x 0)) (record? (conj p [:x 0])) (:y (map->Point {:x 99}))])
+(println [(contains? (map->Point {}) :x) (get (meta (assoc (with-meta p {:hot 42}) :x 1)) :hot)])
+(println (let [{:keys [x y]} p] (+ x y)))
+(println [(type p) (class p) (seq q)])
+(println [(meta (map->Point (with-meta {:x 1} {:a 2})))
+          (meta (dissoc (with-meta p {:a 2}) :x))])
+(def collision (assoc (assoc q "Aa" 1) "BB" 2))
+(def smaller (dissoc collision "Aa" :color))
+(println [(get smaller "Aa") (get smaller "BB") (get collision "Aa") (count smaller)])
+(println [(class nil) (type nil) (instance? Object nil) (instance? Long 42) (instance? Number 42)])
+(println [(= String (class "input")) (type (with-meta [] {:type :tag})) (= Boolean (class false))])
+""", """#demo.Point{:x 20, :y 22}
+[20 22 3 :red nil 7]
+[true true false true false true]
+[true false false false]
+[:ok true]
+[false true]
+[true true nil]
+[true 42]
+42
+[demo.Point demo.Point ([:x 20] [:y 22] [:color :red])]
+[nil {:a 2}]
+[nil 2 1 3]
+[nil nil false true true]
+[true :tag true]
+""", "record factories, fields, type identity, metadata, collisions and persistent updates")
+
+compare("""
+(ns garden)
+(defprotocol Measure "Two ways to measure."
+  (amount [this] [this factor] "Optional scale")
+  (describe [this]))
+(defprotocol Shift (move [this dx]))
+(defrecord Point [x y]
+  Measure
+  (amount [this] (+ x y))
+  (amount [this factor] (* factor (amount this)))
+  (describe [this] [:point (:x this) y])
+  Shift
+  (move [this dx] (assoc this :x (+ x dx))))
+(defrecord Scalar [v])
+(extend-type Scalar
+  Measure
+  (amount ([s] (:v s)) ([s k] (* (:v s) k)))
+  (describe [s] [:scalar (:v s)]))
+(def a (->Point 20 22))
+(def b (->Scalar 21))
+;;gc
+(println [(amount a) (amount a 2) (amount b 2) (amount (move a 1)) (amount a)])
+(println (map describe [a b]))
+(println [(satisfies? Measure a) (satisfies? Measure b) (satisfies? Shift b) (extends? Measure Point)])
+(println (try (move b 3) (catch Exception e :unsupported)))
+(defprotocol Kind (kind [x]))
+(extend-protocol Kind
+  nil (kind [x] :nil)
+  Number (kind [x] :number)
+  String (kind [x] :text)
+  Object (kind [x] :other))
+(println (map kind [nil 42 "abc" [1] a]))
+(defn run-kind [x] (kind x))
+(extend-type Point Kind (kind [p] :point))
+(println [(run-kind a) (run-kind b) (run-kind 0)])
+(println [(satisfies? Kind 42) (extends? Kind Long) (extends? Kind Number)])
+""", """[42 84 42 43 42]
+([:point 20 22] [:scalar 21])
+[true true false true]
+:unsupported
+(:nil :number :text :other :other)
+[:point :other :number]
+[true false true]
+""", "multi-arity protocols, extension, inheritance and missing implementations")
+
+compare("""
+(ns nursery)
+(defprotocol Counter (step [this n]) (reader [this]) (replace-value [this x]))
+(defrecord Box [x]
+  Counter
+  (step [this n] (if (= n 0) (Box. (inc x)) (recur (dec n))))
+  (reader [this] (fn [] x))
+  (replace-value [this x] (->Box x)))
+(def old (->Box 41))
+(def a (reader (step old 10000)))
+(def b (reader (replace-value old 7)))
+;;gc
+(println [(a) (b) (:x old)])
+""", "[42 7 41]\n", "record field capture, shadowing, constructor references and recur")
+
+bad = """(defprotocol Sized (size [x]))
+(defrecord Bag [x] Sized (size [this] x))
+(def b (->Bag 42))
+(extend-type Bag Sized (size [x bad] bad))
+(size b)
+(defrecord Bag [x] Sized (size [this] missing))
+(size b)
+(defrecord Wrong [x x])
+(defprotocol Empty (bad []))
+(size (->Bag 21))
+"""
+for tier in ("t1", "t2", "auto"):
+    p = subprocess.run([binary, "--tier", tier], input=bad, capture_output=True,
+                       text=True, timeout=30)
+    assert (p.returncode, p.stdout.splitlines()) == (0, [
+        "Sized", "user.Bag", "#'user/b", "42", "42", "21"]), p
+    assert p.stderr.count("<stdin>:") == 4, p
+    for message in ("no matching signature", "unbound name missing", "duplicate field",
+                    "requires a receiver"):
+        assert message in p.stderr, p
+    print(f"{tier}: record and protocol errors preserve earlier definitions")
+
+example = binary.parents[2] / "examples/clojure/harvest.clj"
+compare(example.read_text(), "42\n[40 50]\n", "harvest example")

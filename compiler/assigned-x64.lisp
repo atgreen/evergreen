@@ -2157,6 +2157,13 @@ before that constant, which then reloads the literal itself.")
 
 (defvar *sparse-return-roots* t)
 
+(defun tail-save-invoke-p (form ops core)
+  ;; Only a site a language frontend listed. Any other SAVE-INVOKE, as
+  ;; in a multiple-value call, keeps dense homes.
+  (and (eq (second form) :save-invoke)
+       (member (first form) (core-function-tail-calls core))
+       (eq (second (second (member form ops))) :return-saved)))
+
 (defun x64-return-roots (machine ops total forwards)
   ;; At an all-register clobber VERIFY-ASSIGNMENT keeps precisely the
   ;; stack locations of segments spanning the barrier. A call input
@@ -2189,9 +2196,13 @@ before that constant, which then reloads the literal itself.")
                                         :branch-real-ge :call :save-call :invoke
                                         :return-saved :poll :cons :save-values
                                         :bind-values :forward-call :field-inline
-                                        ;; The entry saves the environment. Multiplication
-                                        ;; and terminal THROW use noncollecting helpers.
-                                        :environment :rational-product :integer-product :throw)))))
+                                        ;; Entry saves the environment. Arithmetic helpers
+                                        ;; can arm a later poll but cannot collect here.
+                                        :environment :rational-product :integer-product
+                                        :real-compare :ieee-compare :rational-divide :throw))
+                              ;; An indirect call that returns all of its
+                              ;; results keeps nothing of this frame live.
+                              (tail-save-invoke-p form ops (cfg-core cfg)))))
                       ops))
       (loop for block across (machine-function-blocks machine) for index from 0 do
         (dolist (op block)
@@ -2201,7 +2212,7 @@ before that constant, which then reloads the literal itself.")
                      (when (>= slot 64) (return-from x64-return-roots nil))
                      (setf mask (logior mask (ash 1 slot)))))
               (case kind
-                (:forward-call
+                ((:forward-call :save-invoke)
                  ;; The callee owns its arguments. Only the epilogue follows.
                  (setf (gethash id roots) 0))
                 ((:call :save-call :invoke)
@@ -2243,7 +2254,8 @@ before that constant, which then reloads the literal itself.")
       ;; The empty table still requests dense T1 homes on guard exits.
       (when (= (hash-table-count roots)
                (count-if (lambda (form)
-                           (member (second form) '(:call :save-call :invoke :forward-call :poll :cons)))
+                           (member (second form)
+                                   '(:call :save-call :invoke :forward-call :save-invoke :poll :cons)))
                          ops))
         roots))))
 
@@ -2273,7 +2285,9 @@ before that constant, which then reloads the literal itself.")
                       (loop for (nil src) in (fixed-transfer-prefix fixed)
                             always (case (first src)
                                      (:reg (find src saves :key #'second :test #'equal))
-                                     (:immediate t)
+                                     ;; A cycle's scratch is written by an
+                                     ;; earlier move of this same prefix.
+                                     ((:immediate :scratch) t)
                                      (t (let ((slot (assigned-slot src homes)))
                                           (and slot (logbitp slot mask)))))))
                     (< mask (ash 1 64)))
@@ -2407,6 +2421,79 @@ before that constant, which then reloads the literal itself.")
         (egcl.abi::mark-label c done)
         (x64-leave-fp-region c)
         (when slot (egcl.abi::mark-label c publish))
+        (funcall store flag 0)))))
+
+(defun emit-double-loop (c operands load store)
+  ;; Run a bounded sequence of simultaneous scalar updates. The first
+  ;; inputs are loop variables, followed by loop invariants. Compute
+  ;; into disjoint registers so a later RHS can still read the old values.
+  ;; On a miss the ordinary iteration sees the original tagged inputs.
+  (destructuring-bind ((test updates) (flag &rest words) &rest inputs) operands
+    (let ((step (gensym)) (stop (gensym)) (slow (gensym)) (done (gensym))
+          (n (length inputs)) (count (length updates)))
+      (assert (and (<= 1 count n) (<= (+ n count) 8) (= (length words) (* 2 count))))
+      (labels ((emit (&rest bytes) (apply #'egcl.abi::octets c bytes))
+               (branch (cc label)
+                 (emit #x0f cc)
+                 (egcl.abi::reference c 0 label))
+               (rr (dst src)
+                 (assert (and (<= 0 dst 7) (<= 0 src 7)))
+                 (+ #xc0 (* 8 dst) src))
+               (input (index)
+                 (assert (<= 0 index (1- n)))
+                 index)
+               (move (dst src)
+                 (emit #x66 #x0f #x28 (rr dst src))))
+        (x64-enter-fp-region c slow)
+        (emit #x41 #x83 #x7a 28 0)
+        (branch #x84 slow)
+        (loop for h in inputs for i from 0 do
+          (funcall load 0 h)
+          (egcl.abi::check-rax-tag c egcl.abi::+heap-tag+ slow)
+          (emit #x83 #x78 (- 256 egcl.abi::+heap-tag+) egcl.abi::+double-layout+)
+          (branch #x85 slow)
+          (emit #xf2 #x0f #x10 (+ #x40 (* 8 i)) (- 8 egcl.abi::+heap-tag+)))
+        ;; R11D counts steps until the next poll. No call, allocation
+        ;; or poll can observe an untagged value in the loop.
+        (emit #x41 #xbb 0 1 0 0)
+        (egcl.abi::mark-label c step)
+        (destructuring-bind (relation left right) test
+          ;; UCOMISD sets CF, ZF and PF on unordered inputs. Order
+          ;; operands so every exit also stops on an unordered test.
+          (when (member relation '(:gt :ge)) (rotatef left right))
+          (emit #x66 #x0f #x2e (rr (input left) (input right)))
+          (case relation
+            (:ne
+             (emit #x0f #x9a #xc0 #x0f #x95 #xc2 #x08 #xd0) ; SETP AL, SETNE DL, OR AL,DL
+             (branch #x85 stop))
+            (otherwise
+             (branch (ecase relation ((:lt :gt) #x82) ((:le :ge) #x86) (:eq #x84)) stop))))
+        (loop for (op left right) in updates for reg from n do
+          (move reg (input left))
+          (unless (eq op :copy)
+            (emit #xf2 #x0f (ecase op (:add #x58) (:sub #x5c)
+                                   (:rational-product #x59) (:rational-divide #x5e))
+                  (rr reg (input right)))))
+        (dotimes (i count) (move i (+ n i)))
+        (emit #x41 #xff #xcb) ; DEC R11D
+        (branch #x85 step)
+        (egcl.abi::mark-label c stop)
+        ;; No progress means the generic body must select the exit arm.
+        (emit #x41 #x81 #xfb 0 1 0 0)
+        (branch #x84 slow)
+        (dotimes (i count)
+          (emit #x66 #x48 #x0f #x7e (rr i 0) ; MOVQ RAX,XMMi
+                #x89 #xc2 #x48 #xd1 #xe2 #x48 #xc1 #xe8 32 #x48 #xd1 #xe0)
+          (funcall store (pop words) 2)
+          (funcall store (pop words) 0))
+        (emit #x31 #xc0 #xe9)
+        (egcl.abi::reference c 0 done)
+        (egcl.abi::mark-label c slow)
+        (emit #x31 #xc0)
+        (dolist (h (cdr (second operands))) (funcall store h 0))
+        (emit #x49 #x8b #x47 egcl.abi::+exec-nil+)
+        (egcl.abi::mark-label c done)
+        (x64-leave-fp-region c)
         (funcall store flag 0)))))
 
 (defun emit-double-reduction (c operands load store)
@@ -3484,13 +3571,19 @@ before that constant, which then reloads the literal itself.")
          ;; depends on the verified edge moves, not the width of the root map.
          (normal-calls (not (or (and checks (not fixnum-entry)) force-exit return-barriers inline-encoder osr-entries
                                 (cfg-origins cfg) (core-function-rest-p core) egcl.abi::*profile-t1*)))
-         (return-roots (or inline-roots
-                           (when normal-calls
-                             (x64-return-roots machine ops (+ homes (assignment-spill-count plan)) forwards))))
          (tail-polls (unless (or force-exit return-barriers inline-encoder osr-entries recovery
                                  (cfg-origins cfg) stack-rest-site borrow-aggregate)
                        (x64-tail-call-polls machine schedule ops)))
          (tail-calls (mapcar #'car tail-polls))
+         (return-roots (or inline-roots
+                           ;; An indirect tail call can jump from a sparse
+                           ;; frame only with a poll map of its own. Without
+                           ;; one, keep dense homes and the forwarding jump.
+                           (when (and normal-calls
+                                      (loop for form in ops
+                                            never (and (tail-save-invoke-p form ops core)
+                                                       (not (member (first form) tail-calls)))))
+                             (x64-return-roots machine ops (+ homes (assignment-spill-count plan)) forwards))))
          (prefixes (and return-roots (x64-call-prefixes machine schedule ops return-roots self-sites)))
          ;; A rest list only changes the root map. Handing the primary
          ;; result to its register still needs every recovery home intact.
@@ -3842,6 +3935,7 @@ before that constant, which then reloads the literal itself.")
                  (:double-map (emit-double-map c detail load store))
                  (:octet-sum (emit-octet-sum c detail load store))
                  (:double-reduce (emit-double-reduction c detail load store))
+                 (:double-loop (emit-double-loop c detail load store))
                  (:double-run (x64-double-run c detail load store))
                  (:reader-save
                   (let ((move (and reader-transfers (gethash id reader-transfers))))
@@ -4195,17 +4289,24 @@ before that constant, which then reloads the literal itself.")
                                (if (consp b)
                                    (x64-load-fixnum c 2 (second b))
                                    (unless (= b 2) (x64-rr c #x89 2 b)))))
-                    (egcl.abi::octets c #x4c #x89 #xff #xb9)
-                    (egcl.abi::little c (ecase kind (:add 0) (:sub 1) (:rational-product 5)
-                                                (:ash-right 8) (:integer-product 11)
-                                                ((:logand :logior :logxor) (egcl.abi::bit-operation-code kind))) 4)
-                    ;; The noncollecting host helper clobbers its inputs.
-                    ;; Preserve alignment and pop into Lisp argument order.
-                    (when failure (egcl.abi::octets c #x56 #x52))
-                    (egcl.abi::octets c #x41 #xff #x57 egcl.abi::+exec-arithmetic+)
-                    (when failure (egcl.abi::octets c #x5e #x5f))
-                    (egcl.abi::octets c #x49 #x83 #x7f egcl.abi::+exec-pending+ 0 #x0f #x85)
-                    (egcl.abi::reference c 0 (or failure transfer))
+                    (let ((call (egcl.abi::fresh-label)) (after (egcl.abi::fresh-label)))
+                      ;; Two doubles add, subtract and multiply here.
+                      (when (member kind '(:add :sub :rational-product))
+                        (egcl.abi::emit-inline-double
+                         c (ecase kind (:add 0) (:sub 1) (:rational-product 5)) call after))
+                      (egcl.abi::mark-label c call)
+                      (egcl.abi::octets c #x4c #x89 #xff #xb9)
+                      (egcl.abi::little c (ecase kind (:add 0) (:sub 1) (:rational-product 5)
+                                                  (:ash-right 8) (:integer-product 11)
+                                                  ((:logand :logior :logxor) (egcl.abi::bit-operation-code kind))) 4)
+                      ;; The noncollecting host helper clobbers its inputs.
+                      ;; Preserve alignment and pop into Lisp argument order.
+                      (when failure (egcl.abi::octets c #x56 #x52))
+                      (egcl.abi::octets c #x41 #xff #x57 egcl.abi::+exec-arithmetic+)
+                      (when failure (egcl.abi::octets c #x5e #x5f))
+                      (egcl.abi::octets c #x49 #x83 #x7f egcl.abi::+exec-pending+ 0 #x0f #x85)
+                      (egcl.abi::reference c 0 (or failure transfer))
+                      (egcl.abi::mark-label c after))
                     ;; The result replaces A, so its saved value is not reloaded.
                     (loop for (slot reg) in saves
                           unless (equal reg (list :reg a))
@@ -4262,10 +4363,15 @@ before that constant, which then reloads the literal itself.")
                     (unless (zerop b) (x64-rr c #x89 0 b))
                     (unless (= a 6) (x64-rr c #x89 6 a))
                     (x64-rr c #x89 2 0)
-                    (egcl.abi::octets c #x4c #x89 #xff #xb9 6 0 0 0 #x56 #x52
-                                      #x41 #xff #x57 egcl.abi::+exec-arithmetic+ #x5e #x5f
-                                      #x49 #x83 #x7f egcl.abi::+exec-pending+ 0 #x0f #x85)
-                    (egcl.abi::reference c 0 (or failure transfer))
+                    (let ((call (egcl.abi::fresh-label)) (after (egcl.abi::fresh-label)))
+                      ;; Two ordered doubles compare here.
+                      (egcl.abi::emit-inline-double c 6 call after)
+                      (egcl.abi::mark-label c call)
+                      (egcl.abi::octets c #x4c #x89 #xff #xb9 6 0 0 0 #x56 #x52
+                                        #x41 #xff #x57 egcl.abi::+exec-arithmetic+ #x5e #x5f
+                                        #x49 #x83 #x7f egcl.abi::+exec-pending+ 0 #x0f #x85)
+                      (egcl.abi::reference c 0 (or failure transfer))
+                      (egcl.abi::mark-label c after))
                     (loop for (slot reg) in saves do (encode-assigned-move c homes load store reg slot))
                     ;; TEST sets SF and clears OF, so JGE reads the order.
                     (egcl.abi::octets c #x48 #x85 #xc0 #xe9)

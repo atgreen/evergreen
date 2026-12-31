@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+name: Standalone Lisps
+
+on:
+  push:
+    branches: [main, eg-lisp]
+    tags: ['v*']
+  pull_request:
+    branches: [main, eg-lisp]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lisps-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the build host and reference test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends sbcl binutils openjdk-21-jre-headless
+          cargo fetch --locked
+      - name: Build three independent executables
+        run: make lisps
+      - name: Verify the pinned Clojure API inventory
+        run: python3 tests/languages/clojure-coverage.py --inventory-only --out build/clojure
+      - name: Run the pinned cross-dialect Clojure tests
+        run: make test-egclj-suite
+      - name: Check the compiler, runtime and reference results
+        run: make test-lisps
+      - name: Check independent Larceny R7RS results
+        run: make test-scheme-larceny
+      - name: Test Scheme packages from Snow Fort and Akku
+        run: |
+          sudo apt-get install -y --no-install-recommends chezscheme
+          git init -q build/akku
+          git -C build/akku fetch --depth=1 https://gitlab.com/akkuscm/akku.git 4e734dfce6baa4f92ce17a40fb49db9abe58c0fa
+          git -C build/akku checkout --detach FETCH_HEAD
+          export AKKU_SOURCE="$PWD/build/akku"
+          make test-scheme-packages

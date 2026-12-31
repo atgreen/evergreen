@@ -1,0 +1,217 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package :evergreen.scheme)
+
+(defun scheme-rational-p (x)
+  (or (rationalp x)
+      (and (floatp x) (not (float-special x)))))
+
+(defun scheme-integer-p (x)
+  (or (integerp x) (and (floatp x) (scheme-rational-p x) (= x (truncate x)))))
+
+(defun integer-operand (x)
+  (unless (scheme-integer-p x) (error "expected an integer"))
+  (if (integerp x) x (truncate x)))
+
+(defun with-exactness (n approximate)
+  (if approximate (float n 1d0) n))
+
+(defun scheme-divide (first &rest others)
+  ;; Mixed division would otherwise coerce an exact zero to a float
+  ;; and silently produce infinity.
+  (when (if others (member 0 others) (eql first 0))
+    (error "division by exact zero"))
+  (apply #'/ first others))
+
+(defun division-procedure (divide result)
+  (lambda (x y)
+    ;; Divide the integers before converting either answer to a float.
+    ;; This preserves the remainder even for large mixed arguments.
+    (multiple-value-bind (q r) (funcall divide (integer-operand x) (integer-operand y))
+      (let ((approximate (or (floatp x) (floatp y))))
+        (ecase result
+          (:quotient (with-exactness q approximate))
+          (:remainder (with-exactness r approximate))
+          (:both (scheme-values (with-exactness q approximate)
+                                (with-exactness r approximate))))))))
+
+(defun simplest-positive (low high)
+  ;; Strip matching integer parts. Reciprocation reverses the bounds.
+  ;; Stop at the first integer inside the interval, then rebuild the
+  ;; continued fraction without consuming a stack frame per term.
+  (let ((terms nil))
+    (loop for whole = (floor low) do
+      (when (<= (ceiling low) high)
+        (let ((result (ceiling low)))
+          (dolist (term terms) (setf result (+ term (/ result))))
+          (return result)))
+      (push whole terms)
+      (psetf low (/ (- high whole)) high (/ (- low whole))))))
+
+(defun scheme-rationalize (x tolerance)
+  ;; Handle non-finite intervals before converting endpoints to rationals.
+  (unless (and (realp x) (realp tolerance)) (error "rationalize expects real numbers"))
+  (when (or (float-special x) (float-special tolerance))
+    (return-from scheme-rationalize
+      (cond ((eq (float-special x) :nan) x)
+            ((eq (float-special tolerance) :nan) tolerance)
+            ((and (float-special x) (float-special tolerance))
+             (egcl-prim:words-double 0 #x7ff80000))
+            ((float-special x) x)
+            (t 0d0))))
+  (let* ((center (rational x)) (radius (abs (rational tolerance)))
+         (magnitude (abs center))
+         (fraction (if (<= magnitude radius) 0
+                       (simplest-positive (- magnitude radius) (+ magnitude radius)))))
+    (with-exactness (if (minusp center) (- fraction) fraction)
+                    (or (floatp x) (floatp tolerance)))))
+
+(defun integer-procedures (bind)
+  (funcall bind "integer?" (lambda (x) (boolean-value (scheme-integer-p x))))
+  (funcall bind "exact-integer?" (lambda (x) (boolean-value (integerp x))))
+  (funcall bind "rational?" (lambda (x) (boolean-value (scheme-rational-p x))))
+  (funcall bind "odd?" (lambda (x) (boolean-value (oddp (integer-operand x)))))
+  (funcall bind "even?" (lambda (x) (boolean-value (evenp (integer-operand x)))))
+  (funcall bind "floor/" (division-procedure #'floor :both))
+  (funcall bind "floor-quotient" (division-procedure #'floor :quotient))
+  (funcall bind "floor-remainder" (division-procedure #'floor :remainder))
+  (funcall bind "truncate/" (division-procedure #'truncate :both))
+  (funcall bind "truncate-quotient" (division-procedure #'truncate :quotient))
+  (funcall bind "truncate-remainder" (division-procedure #'truncate :remainder))
+  (funcall bind "quotient" (division-procedure #'truncate :quotient))
+  (funcall bind "remainder" (division-procedure #'truncate :remainder))
+  (funcall bind "modulo" (division-procedure #'floor :remainder))
+  (flet ((combine (fn)
+           (lambda (&rest xs)
+             (with-exactness (apply fn (mapcar #'integer-operand xs)) (some #'floatp xs))))
+         (part (fn)
+           (lambda (x) (with-exactness (funcall fn (rational x)) (floatp x))))
+         (extreme (fn)
+           (lambda (first &rest more)
+             (or (find-if (lambda (n) (eq (float-special n) :nan)) (cons first more))
+                 (with-exactness (apply fn first more) (or (floatp first) (some #'floatp more))))))
+         (rounding (exact approximate)
+           (lambda (x)
+             (cond ((float-special x) x)
+                   ((floatp x) (funcall approximate x))
+                   (t (funcall exact x))))))
+    (funcall bind "gcd" (combine #'gcd))
+    (funcall bind "lcm" (combine #'lcm))
+    (funcall bind "numerator" (part #'numerator))
+    (funcall bind "denominator" (part #'denominator))
+    (funcall bind "max" (extreme #'max))
+    (funcall bind "min" (extreme #'min))
+    (funcall bind "floor" (rounding #'floor #'ffloor))
+    (funcall bind "ceiling" (rounding #'ceiling #'fceiling))
+    (funcall bind "truncate" (rounding #'truncate #'ftruncate))
+    (funcall bind "round" (rounding #'round #'fround)))
+  (funcall bind "rationalize" #'scheme-rationalize))
+
+(defun contains-special (x kind)
+  (or (eq kind (float-special x))
+      (and (complexp x)
+           (or (eq kind (float-special (realpart x))) (eq kind (float-special (imagpart x)))))))
+
+(defun exact-number-p (x)
+  (or (rationalp x) (and (complexp x) (rationalp (realpart x)) (rationalp (imagpart x)))))
+
+(defun as-inexact (x)
+  (if (complexp x)
+      (complex (float (realpart x) 1d0) (float (imagpart x) 1d0))
+      (float x 1d0)))
+
+(defun as-exact (x)
+  (if (complexp x)
+      (complex (rational (realpart x)) (rational (imagpart x)))
+      (rational x)))
+
+(defun scheme-square-root (x)
+  ;; R7RS requires the nonnegative imaginary root on the negative
+  ;; real axis, including when the imaginary input is negative zero.
+  (case (float-special x)
+    (:nan x)
+    (:infinity (if (minusp x) (complex 0d0 (- x)) x))
+    (t (let ((root (sqrt (as-inexact x))))
+         (if (and (complexp root) (zerop (realpart root)) (minusp (imagpart root)))
+             (conjugate root) root)))))
+
+(defun scheme-log (x &optional (base nil supplied))
+  (cond (supplied (/ (scheme-log x) (scheme-log base)))
+        ((eq (float-special x) :nan) x)
+        ((and (floatp x) (or (zerop x) (float-special x)))
+         (let ((magnitude (if (zerop x) (egcl-prim:words-double 0 #xfff00000) (abs x))))
+           (if (minusp (float-sign x)) (complex magnitude pi) magnitude)))
+        (t (log x))))
+
+(defun scheme-atan (y &optional (x nil supplied))
+  (cond ((eq (float-special y) :nan) y)
+        ((not supplied) (atan y))
+        ((eq (float-special x) :nan) x)
+        ((and (float-special y) (float-special x)) (atan (float-sign y) (float-sign x)))
+        (t (atan y x))))
+
+(defun inexact-procedures (bind)
+  ;; The shared finite kernels decompose their arguments into mantissa
+  ;; and exponent. Handle the IEEE special cases before that step.
+  (funcall bind "sqrt" #'scheme-square-root)
+  (funcall bind "log" #'scheme-log)
+  (funcall bind "atan" #'scheme-atan)
+  (funcall bind "exp"
+           (lambda (x)
+             (case (float-special x)
+               (:nan x)
+               (:infinity (if (minusp x) 0d0 x))
+               (t (exp x)))))
+  (flet ((trig (fn)
+           (lambda (x)
+             (if (float-special x) (egcl-prim:words-double 0 #x7ff80000) (funcall fn x)))))
+    (funcall bind "sin" (trig #'sin))
+    (funcall bind "cos" (trig #'cos))
+    (funcall bind "tan" (trig #'tan)))
+  (funcall bind "asin"
+           (lambda (x)
+             (case (float-special x)
+               (:nan x)
+               (:infinity (complex (float-sign x (/ pi 2)) (- x)))
+               (t (asin x)))))
+  (funcall bind "acos"
+           (lambda (x)
+             (case (float-special x)
+               (:nan x)
+               (:infinity (complex (if (minusp x) pi 0d0) x))
+               (t (acos x))))))
+
+(defun complex-procedures (bind)
+  (funcall bind "complex?" (lambda (x) (boolean-value (numberp x))))
+  (funcall bind "exact?" (lambda (x) (boolean-value (exact-number-p x))))
+  (funcall bind "inexact?" (lambda (x) (boolean-value (and (numberp x) (not (exact-number-p x))))))
+  (funcall bind "inexact" #'as-inexact)
+  (funcall bind "exact" #'as-exact)
+  (funcall bind "make-rectangular" #'rectangular-number)
+  (funcall bind "make-polar" #'polar-number)
+  (funcall bind "real-part" #'realpart)
+  ;; CL's IMAGPART for floats multiplies by zero, producing NaN
+  ;; for infinities. Every real still has zero imaginary component.
+  (funcall bind "imag-part" (lambda (x) (if (floatp x) 0d0 (imagpart x))))
+  (funcall bind "magnitude" (lambda (x) (abs (if (complexp x) (as-inexact x) x))))
+  (funcall bind "angle" (lambda (x) (phase (as-inexact x))))
+  (funcall bind "finite?" (lambda (x) (boolean-value (not (or (contains-special x :infinity)
+                                                              (contains-special x :nan))))))
+  (funcall bind "infinite?" (lambda (x) (boolean-value (contains-special x :infinity))))
+  (funcall bind "nan?" (lambda (x) (boolean-value (contains-special x :nan))))
+  (flet ((compare (fn)
+           (lambda (x y &rest more)
+             (boolean-value
+              (and (not (contains-special x :nan)) (not (contains-special y :nan))
+                   (notany (lambda (n) (contains-special n :nan)) more)
+                   (apply fn x y more)))))
+         (test (fn)
+           (lambda (x) (boolean-value (and (not (contains-special x :nan)) (funcall fn x))))))
+    (funcall bind "=" (compare #'=))
+    (funcall bind ">" (compare #'>))
+    (funcall bind "<" (compare #'<))
+    (funcall bind ">=" (compare #'>=))
+    (funcall bind "<=" (compare #'<=))
+    (funcall bind "zero?" (test #'zerop))
+    (funcall bind "positive?" (test #'plusp))
+    (funcall bind "negative?" (test #'minusp))))

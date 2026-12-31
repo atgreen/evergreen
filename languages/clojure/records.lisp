@@ -1,0 +1,114 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package :evergreen.clojure)
+
+;; Each definition has its own identity. Instances share the ordinary
+;; map tree and keep the descriptor through updates to fields or extras.
+(defstruct (native-class (:constructor native-class (name parent &optional keys))) name parent keys)
+
+;; Class tokens describe native values. Names like String enable portable
+;; source tests and protocol extensions without loading host JVM classes.
+(defparameter *classes* (make-hash-table :test 'equal))
+(defun builtin-class (name) (gethash name *classes*))
+
+(setf (gethash "Object" *classes*) (native-class "Object" nil))
+(dolist (name '("Number" "String" "Boolean" "Character" "Keyword" "Symbol"
+                "Vector" "Map" "Set" "List" "Seq" "Function" "Class" "Var"
+                "Atom" "Ref" "Agent" "Future" "Promise" "Delay"))
+  (setf (gethash name *classes*) (native-class name (builtin-class "Object"))))
+(dolist (name '("Long" "BigInt" "BigDecimal" "Ratio" "Float" "Double"))
+  (setf (gethash name *classes*) (native-class name (builtin-class "Number"))))
+
+(setf (gethash "LazySeq" *classes*) (native-class "LazySeq" (builtin-class "Seq")))
+
+(defun value-class (x)
+  (cond ((null x) nil)
+        ((record-type-of x))
+        (t (builtin-class
+            (cond ((stringp x) "String") ((characterp x) "Character")
+                  ((member x '(:true :false)) "Boolean")
+                  ((typep x '(signed-byte 64)) "Long") ((or (integerp x) (big-int-p x)) "BigInt")
+                  ((decimal-p x) "BigDecimal")
+                  ((rationalp x) "Ratio") ((typep x 'single-float) "Float") ((floatp x) "Double")
+                  ((keyword-value-p x) "Keyword") ((name-p x) "Symbol")
+                  ((pvec-p x) "Vector") ((pmap-p x) (if (pmap-set-p x) "Set" "Map"))
+                  ((persistent-list-p x) "List") ((deferred-p x) "LazySeq") ((seq-p x) "Seq")
+                  ((consp x) "Var") ((functionp x) "Function")
+                  ((atomic-ref-p x) "Atom") ((tx-ref-p x) "Ref") ((agent-p x) "Agent")
+                  ((completion-p x) (if (completion-future-p x) "Future" "Promise"))
+                  ((delayed-p x) "Delay")
+                  ((native-class-p x) "Class") (t "Object"))))))
+
+(defun instance-of (class value)
+  (unless (native-class-p class) (error "expected a class"))
+  (loop for current = (value-class value) then (native-class-parent current)
+        while current when (eq current class) return :true
+        finally (return :false)))
+
+(defun record-entries (map fn)
+  (let ((keys (native-class-keys (pmap-record map))))
+    (dolist (key keys) (funcall fn key (lookup map key)))
+    (when (> (pmap-size map) (length keys))
+      (each-tree-entry map (lambda (k v) (unless (member k keys) (funcall fn k v)))))))
+
+(defun record-from-values (class values)
+  (let ((map (pmap 0 nil nil nil class)) (keys (native-class-keys class)))
+    (unless (= (length keys) (length values))
+      (error "~A expects ~D fields" (native-class-name class) (length keys)))
+    (loop for key in keys for value in values do (setf map (map-put map key value)))
+    map))
+
+(defun record-from-map (class source)
+  (let ((map (or source (map-literal))))
+    (unless (and (pmap-p map) (not (pmap-set-p map))) (error "record factory expects a map"))
+    (when (ordered-p (pmap-root map))
+      (setf map (seq-into (map-literal) map)))
+    (dolist (key (native-class-keys class))
+      (unless (entry-at map key (value-hash key)) (setf map (map-put map key nil))))
+    (pmap (pmap-size map) (pmap-root map) nil nil class)))
+
+(defun publish-name (name value)
+  (let* ((key (qualify name))
+         (cell (or (gethash key *vars*) (setf (gethash key *vars*) (list nil key)))))
+    (setf (car cell) value (cddr cell) nil)
+    (remhash key *macros*)))
+
+(defun install-record (node args)
+  (unless (>= (length args) 2) (fail node "expected record name and fields"))
+  (let* ((name (symbol-name (identifier (first args))))
+         (keys (loop for field in (bindings (second args))
+                     collect (keyword-name (symbol-name (identifier field)))))
+         (class (native-class (concatenate 'string *namespace* "." name) (builtin-class "Object") keys))
+         (constructor (lambda (&rest values) (record-from-values class values))))
+    (when (find #\/ name) (fail node "expected unqualified record name"))
+    (unless (= (length keys) (length (remove-duplicates keys))) (fail node "duplicate field"))
+    ;; Methods can construct another instance of their own record.
+    ;; Keep the constructor cells private until the methods compile.
+    (let* ((bindings (list (list class (qualify name))
+                           (list constructor (qualify (concatenate 'string name ".")))
+                           (list constructor (qualify (concatenate 'string "->" name)))
+                           (list (lambda (map) (record-from-map class map))
+                                 (qualify (concatenate 'string "map->" name)))))
+           (*pending-definitions* (mapcar #'list bindings)))
+      (extend-groups class (cddr args) nil class)
+      (dolist (cell bindings)
+        (setf (gethash (second cell) *vars*) cell)
+        (remhash (second cell) *macros*)))
+    class))
+
+(defun record-type-of (x)
+  (and (pmap-p x) (pmap-record x)))
+
+(defun record-procedures (bind)
+  (funcall bind "record?" (lambda (x) (if (record-type-of x) :true :false)))
+  (funcall bind "map?" (lambda (x) (if (and (pmap-p x) (not (pmap-set-p x))) :true :false)))
+  (maphash (lambda (name class) (funcall bind name class)) *classes*)
+  (funcall bind "clojure.lang.LazySeq" (builtin-class "LazySeq"))
+  (funcall bind "clojure.lang.Delay" (builtin-class "Delay"))
+  (funcall bind "clojure.lang.BigInt" (builtin-class "BigInt"))
+  (funcall bind "type" (lambda (x)
+                         (let ((tag (lookup (metadata x) (keyword-name "type"))))
+                           (if (member tag '(nil :false)) (value-class x) tag))))
+  (funcall bind "class" #'value-class)
+  (funcall bind "instance?" #'instance-of)
+  (funcall bind "dissoc" (lambda (map &rest keys) (reduce #'without-key keys :initial-value map))))

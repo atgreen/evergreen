@@ -1,0 +1,201 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package :evergreen.clojure)
+
+;; Build ordinary Clojure data so macroexpand, user macros and compiled
+;; calls all see the same forms. Qualify helpers to avoid capturing locals.
+(defun macro-call (operator &rest args)
+  (persistent-list (cons (clojure-name operator) args)))
+
+(defun expand-logic (and-p args)
+  (cond ((null args) (when and-p :true))
+        ((null (cdr args)) (car args))
+        (t
+         (let ((x (gensym))
+               (more (apply #'macro-call (if and-p "clojure.core/and" "clojure.core/or")
+                            (cdr args))))
+           (macro-call "clojure.core/let" (make-vec x (car args))
+                       (if and-p (macro-call "if" x more x) (macro-call "if" x x more)))))))
+
+(defun expand-cond (&rest clauses)
+  (when clauses
+    (unless (cdr clauses) (error "cond requires test and expression pairs"))
+    (macro-call "if" (first clauses) (second clauses)
+                (apply #'macro-call "clojure.core/cond" (cddr clauses)))))
+
+(defun expand-conditional-binding (kind binding body &optional alternative)
+  (unless (and (pvec-p binding) (= (pvec-size binding) 2))
+    (error "expected a binding vector with two forms"))
+  ;; Test the value before destructuring. The new names are out of
+  ;; scope in the alternative, even when they shadow an outer binding.
+  (let* ((x (gensym))
+         (init (vec-nth binding 1))
+         (value (if (eq kind :first) (macro-call "clojure.core/seq" init) init))
+         (bound (if (eq kind :first) (macro-call "clojure.core/first" x) x))
+         (then (apply #'macro-call "clojure.core/let" (make-vec (vec-nth binding 0) bound) body)))
+    (macro-call "clojure.core/let" (make-vec x value)
+                (if (eq kind :some)
+                    (macro-call "if" (macro-call "clojure.core/nil?" x) alternative then)
+                    (macro-call "if" x then alternative)))))
+
+(defun thread-step (value step last-p)
+  (if (seq-p step)
+      (let ((items (collect-items step)))
+        (with-meta (persistent-list
+                    (if last-p (cons (car items) (append (cdr items) (list value)))
+                        (list* (car items) value (cdr items))))
+                   (metadata step)))
+      (persistent-list (list step value))))
+
+(defun expand-thread (last-p value steps)
+  (dolist (step steps value)
+    (setf value (thread-step value step last-p))))
+
+(defun expand-doto (value &rest steps)
+  ;; Every step receives the same object, regardless of earlier results.
+  (let ((x (gensym)))
+    (apply #'macro-call "clojure.core/let" (make-vec x value)
+           (append (loop for step in steps collect (thread-step x step nil)) (list x)))))
+
+(defun expand-as-thread (value name &rest steps)
+  ;; Leave the last expression in the body so it inherits tail position.
+  (let ((bindings (make-vec name value)))
+    (loop while (cdr steps) do
+      (setf bindings (conj-one (conj-one bindings name) (pop steps))))
+    (macro-call "clojure.core/let" bindings (if steps (car steps) name))))
+
+(defun expand-guarded-thread (operator conditional-p value steps)
+  (let ((x (gensym)))
+    (when (and conditional-p (oddp (length steps)))
+      (error "conditional threading requires test and expression pairs"))
+    (apply #'expand-as-thread value x
+           (loop while steps collect
+             (if conditional-p
+                 (macro-call "if" (pop steps) (macro-call operator x (pop steps)) x)
+                 (macro-call "if" (macro-call "clojure.core/nil?" x) nil
+                             (macro-call operator x (pop steps))))))))
+
+(defun expand-comprehension (bindings body lazy-p)
+  (unless (and (pvec-p bindings) (evenp (pvec-size bindings)))
+    (error "expected a vector of comprehension binding pairs"))
+  ;; Each generator owns a loop. A failed :when jumps to its next item,
+  ;; while a failed :while ends only this generator. Lazy results capture
+  ;; the remaining input in a fresh call, leaving it unevaluated.
+  (labels ((generator (pairs)
+             (when (keyword-value-p (first pairs))
+               (error "expected a binding before a comprehension modifier"))
+             (let* ((pattern (first pairs)) (input (second pairs))
+                    (step (gensym)) (xs (gensym)) (s (gensym))
+                    (skip (macro-call "recur" (macro-call "clojure.core/next" s)))
+                    (tail (persistent-list (list step (macro-call "clojure.core/rest" s)))))
+               (labels ((emit-item (more)
+                          (cond ((and more (keyword-value-p (first more)))
+                                 (let ((key (first more)) (arg (second more))
+                                       (then (emit-item (cddr more))))
+                                   (cond ((eq key (keyword-name "let"))
+                                          (macro-call "clojure.core/let" arg then))
+                                         ((eq key (keyword-name "when"))
+                                          (macro-call "if" arg then skip))
+                                         ((eq key (keyword-name "while"))
+                                          (macro-call "if" arg then))
+                                         (t (error "unknown comprehension modifier ~A" key)))))
+                                ((not lazy-p)
+                                 (macro-call "do" (if more (generator more) body) skip))
+                                (more (macro-call "clojure.core/concat" (generator more) tail))
+                                (t (macro-call "clojure.core/cons" body tail)))))
+                 (let* ((value (macro-call "clojure.core/first" s))
+                        (item (macro-call "clojure.core/let" (make-vec pattern value)
+                                          (emit-item (cddr pairs))))
+                        (start (macro-call "clojure.core/seq" (if lazy-p xs input)))
+                        (scan (macro-call "clojure.core/loop" (make-vec s start)
+                                          (macro-call "if" s item))))
+                   (if lazy-p
+                       (persistent-list
+                        (list (macro-call "clojure.core/fn" step (make-vec xs)
+                                          (macro-call "clojure.core/lazy-seq" scan))
+                              input))
+                       scan))))))
+    (let* ((pairs (collect-items bindings)) (key (first pairs)))
+      (cond ((null pairs)
+             (if lazy-p (error "for requires at least one binding") body))
+            ((and (not lazy-p) (keyword-value-p key))
+             (let ((inner (macro-call "clojure.core/doseq" (apply #'make-vec (cddr pairs)) body)))
+               (cond ((eq key (keyword-name "let"))
+                      (macro-call "clojure.core/let" (second pairs) inner))
+                     ((or (eq key (keyword-name "when")) (eq key (keyword-name "while")))
+                      (macro-call "if" (second pairs) (macro-call "do" inner nil)))
+                     (t (error "unknown comprehension modifier ~A" key)))))
+            (t (generator pairs))))))
+
+(defun expand-letfn (specs &rest body)
+  (unless (pvec-p specs) (error "letfn expects a vector"))
+  (let ((pairs (make-vec)))
+    (dolist (spec (collect-items specs))
+      (unless (seq-p spec) (error "expected a function definition"))
+      (let ((parts (collect-items spec)))
+        (setf pairs (conj-one (conj-one pairs (first parts))
+                              (apply #'macro-call "clojure.core/fn" parts)))))
+    (apply #'macro-call "letfn*" pairs body)))
+
+(defun install-core-macros ()
+  (flet ((register (name expander)
+           (let ((key (concatenate 'string "clojure.core/" name))
+                 (fn (lambda (form env &rest args)
+                       (declare (ignore form env))
+                       (apply expander args))))
+             (setf (gethash key *vars*) (list fn key (map-literal (keyword-name "macro") :true))
+                   (gethash key *macros*) fn))))
+    (register "letfn" #'expand-letfn)
+    (register "defn-" (lambda (name &rest declarations)
+                        (unless (name-p name) (error "defn- expects a function name"))
+                        (let ((tags (put (metadata name) (keyword-name "private") :true)))
+                          (apply #'macro-call "clojure.core/defn" (with-meta name tags) declarations))))
+    (register "delay" (lambda (&rest body)
+                        (macro-call "new" (clojure-name "clojure.lang.Delay")
+                                    (apply #'macro-call "fn*" (make-vec) body))))
+    (register "for" (lambda (bindings body) (expand-comprehension bindings body t)))
+    (register "doseq" (lambda (bindings &rest body)
+                        (expand-comprehension bindings (apply #'macro-call "do" body) nil)))
+    ;; The reference macro evaluates the volatile expression once for
+    ;; the reset target and again for the read, in that order.
+    (register "vswap!" (lambda (ref fn &rest args)
+                         (macro-call "clojure.core/vreset!" ref
+                                     (persistent-list
+                                      (list* fn (macro-call "clojure.core/deref" ref) args)))))
+    (register "and" (lambda (&rest args) (expand-logic t args)))
+    (register "or" (lambda (&rest args) (expand-logic nil args)))
+    (register "cond" #'expand-cond)
+    (register "when" (lambda (test &rest body)
+                       (macro-call "if" test (apply #'macro-call "do" body))))
+    (register "when-not" (lambda (test &rest body)
+                           (macro-call "if" test nil (apply #'macro-call "do" body))))
+    (register "if-not" (lambda (test yes &optional (no nil supplied))
+                         (if supplied
+                             (macro-call "if" (macro-call "clojure.core/not" test) yes no)
+                             (macro-call "clojure.core/if-not" test yes nil))))
+    (register "if-let" (lambda (binding yes &optional (no nil supplied))
+                         (if supplied
+                             (expand-conditional-binding :let binding (list yes) no)
+                             (macro-call "clojure.core/if-let" binding yes nil))))
+    (register "if-some" (lambda (binding yes &optional (no nil supplied))
+                          (if supplied
+                              (expand-conditional-binding :some binding (list yes) no)
+                              (macro-call "clojure.core/if-some" binding yes nil))))
+    (register "when-let" (lambda (binding &rest body)
+                           (expand-conditional-binding :let binding body)))
+    (register "when-some" (lambda (binding &rest body)
+                            (expand-conditional-binding :some binding body)))
+    (register "when-first" (lambda (binding &rest body)
+                             (expand-conditional-binding :first binding body)))
+    (register "->" (lambda (value &rest steps) (expand-thread nil value steps)))
+    (register "->>" (lambda (value &rest steps) (expand-thread t value steps)))
+    (register "as->" #'expand-as-thread)
+    (register "doto" #'expand-doto)
+    (register "some->" (lambda (value &rest steps)
+                         (expand-guarded-thread "clojure.core/->" nil value steps)))
+    (register "some->>" (lambda (value &rest steps)
+                          (expand-guarded-thread "clojure.core/->>" nil value steps)))
+    (register "cond->" (lambda (value &rest steps)
+                         (expand-guarded-thread "clojure.core/->" t value steps)))
+    (register "cond->>" (lambda (value &rest steps)
+                          (expand-guarded-thread "clojure.core/->>" t value steps)))))

@@ -1,0 +1,60 @@
+{"engine": "target/release/egscm", "tier": "t1", "trial": 0, "ms": 1.65, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 1))", "last": "((\"languages/scheme/derived.scm:30:8\" 1))"}
+{"engine": "/tmp/eg-pair-base", "tier": "t2", "trial": 0, "ms": 129.564, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "target/release/egscm", "tier": "t2", "trial": 0, "ms": 1.293, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 2))", "last": "((\"languages/scheme/derived.scm:30:8\" 2))"}
+{"engine": "/tmp/eg-pair-base", "tier": "auto", "trial": 0, "ms": 133.989, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "target/release/egscm", "tier": "auto", "trial": 0, "ms": 1.848, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 1))", "last": "((\"languages/scheme/derived.scm:30:8\" 1))"}
+{"engine": "/tmp/eg-pair-base", "tier": "t1", "trial": 0, "ms": 130.05, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "/tmp/eg-pair-base", "tier": "t2", "trial": 1, "ms": 125.872, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "/tmp/eg-pair-base", "tier": "auto", "trial": 1, "ms": 134.417, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "target/release/egscm", "tier": "auto", "trial": 1, "ms": 1.918, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 1))", "last": "((\"languages/scheme/derived.scm:30:8\" 1))"}
+{"engine": "target/release/egscm", "tier": "t2", "trial": 1, "ms": 1.307, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 2))", "last": "((\"languages/scheme/derived.scm:30:8\" 2))"}
+{"engine": "/tmp/eg-pair-base", "tier": "t1", "trial": 1, "ms": 126.606, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "target/release/egscm", "tier": "t1", "trial": 1, "ms": 1.9, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 1))", "last": "((\"languages/scheme/derived.scm:30:8\" 1))"}
+{"engine": "target/release/egscm", "tier": "t2", "trial": 2, "ms": 1.287, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 2))", "last": "((\"languages/scheme/derived.scm:30:8\" 2))"}
+{"engine": "/tmp/eg-pair-base", "tier": "auto", "trial": 2, "ms": 136.821, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "/tmp/eg-pair-base", "tier": "t1", "trial": 2, "ms": 131.844, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "target/release/egscm", "tier": "t1", "trial": 2, "ms": 1.822, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 1))", "last": "((\"languages/scheme/derived.scm:30:8\" 1))"}
+{"engine": "/tmp/eg-pair-base", "tier": "t2", "trial": 2, "ms": 123.502, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "target/release/egscm", "tier": "auto", "trial": 2, "ms": 1.872, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 1))", "last": "((\"languages/scheme/derived.scm:30:8\" 1))"}
+{"engine": "/tmp/eg-pair-base", "tier": "auto", "trial": 3, "ms": 131.391, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "target/release/egscm", "tier": "t1", "trial": 3, "ms": 1.933, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 1))", "last": "((\"languages/scheme/derived.scm:30:8\" 1))"}
+{"engine": "/tmp/eg-pair-base", "tier": "t2", "trial": 3, "ms": 127.385, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "target/release/egscm", "tier": "t2", "trial": 3, "ms": 1.307, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 2))", "last": "((\"languages/scheme/derived.scm:30:8\" 2))"}
+{"engine": "target/release/egscm", "tier": "auto", "trial": 3, "ms": 1.7, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 1))", "last": "((\"languages/scheme/derived.scm:30:8\" 1))"}
+{"engine": "/tmp/eg-pair-base", "tier": "t1", "trial": 3, "ms": 131.716, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "target/release/egscm", "tier": "auto", "trial": 4, "ms": 1.723, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 1))", "last": "((\"languages/scheme/derived.scm:30:8\" 1))"}
+{"engine": "target/release/egscm", "tier": "t2", "trial": 4, "ms": 1.292, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 2))", "last": "((\"languages/scheme/derived.scm:30:8\" 2))"}
+{"engine": "/tmp/eg-pair-base", "tier": "auto", "trial": 4, "ms": 188.196, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "/tmp/eg-pair-base", "tier": "t2", "trial": 4, "ms": 128.502, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "/tmp/eg-pair-base", "tier": "t1", "trial": 4, "ms": 128.588, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "target/release/egscm", "tier": "t1", "trial": 4, "ms": 1.65, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 1))", "last": "((\"languages/scheme/derived.scm:30:8\" 1))"}
+{"engine": "/tmp/eg-pair-base", "tier": "t2", "trial": 5, "ms": 123.709, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "/tmp/eg-pair-base", "tier": "auto", "trial": 5, "ms": 127.738, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "target/release/egscm", "tier": "auto", "trial": 5, "ms": 1.756, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 1))", "last": "((\"languages/scheme/derived.scm:30:8\" 1))"}
+{"engine": "target/release/egscm", "tier": "t1", "trial": 5, "ms": 1.675, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 1))", "last": "((\"languages/scheme/derived.scm:30:8\" 1))"}
+{"engine": "/tmp/eg-pair-base", "tier": "t1", "trial": 5, "ms": 128.389, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "target/release/egscm", "tier": "t2", "trial": 5, "ms": 1.311, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 2))", "last": "((\"languages/scheme/derived.scm:30:8\" 2))"}
+{"engine": "target/release/egscm", "tier": "t1", "trial": 6, "ms": 1.714, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 1))", "last": "((\"languages/scheme/derived.scm:30:8\" 1))"}
+{"engine": "/tmp/eg-pair-base", "tier": "auto", "trial": 6, "ms": 130.331, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "/tmp/eg-pair-base", "tier": "t1", "trial": 6, "ms": 128.774, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "target/release/egscm", "tier": "auto", "trial": 6, "ms": 2.053, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 1))", "last": "((\"languages/scheme/derived.scm:30:8\" 1))"}
+{"engine": "/tmp/eg-pair-base", "tier": "t2", "trial": 6, "ms": 123.981, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "target/release/egscm", "tier": "t2", "trial": 6, "ms": 1.278, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 2))", "last": "((\"languages/scheme/derived.scm:30:8\" 2))"}
+{"engine": "/tmp/eg-pair-base", "tier": "auto", "trial": 7, "ms": 126.877, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "target/release/egscm", "tier": "t1", "trial": 7, "ms": 1.895, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 1))", "last": "((\"languages/scheme/derived.scm:30:8\" 1))"}
+{"engine": "target/release/egscm", "tier": "auto", "trial": 7, "ms": 1.696, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 1))", "last": "((\"languages/scheme/derived.scm:30:8\" 1))"}
+{"engine": "target/release/egscm", "tier": "t2", "trial": 7, "ms": 1.476, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 2))", "last": "((\"languages/scheme/derived.scm:30:8\" 2))"}
+{"engine": "/tmp/eg-pair-base", "tier": "t1", "trial": 7, "ms": 138.288, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "/tmp/eg-pair-base", "tier": "t2", "trial": 7, "ms": 129.819, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "/tmp/eg-pair-base", "tier": "auto", "trial": 8, "ms": 129.668, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "target/release/egscm", "tier": "t2", "trial": 8, "ms": 1.321, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 2))", "last": "((\"languages/scheme/derived.scm:30:8\" 2))"}
+{"engine": "/tmp/eg-pair-base", "tier": "t2", "trial": 8, "ms": 123.539, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "target/release/egscm", "tier": "t1", "trial": 8, "ms": 1.659, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 1))", "last": "((\"languages/scheme/derived.scm:30:8\" 1))"}
+{"engine": "target/release/egscm", "tier": "auto", "trial": 8, "ms": 1.708, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 1))", "last": "((\"languages/scheme/derived.scm:30:8\" 1))"}
+{"engine": "/tmp/eg-pair-base", "tier": "t1", "trial": 8, "ms": 126.224, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "target/release/egscm", "tier": "t2", "trial": 9, "ms": 1.308, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 2))", "last": "((\"languages/scheme/derived.scm:30:8\" 2))"}
+{"engine": "/tmp/eg-pair-base", "tier": "t1", "trial": 9, "ms": 125.076, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "/tmp/eg-pair-base", "tier": "auto", "trial": 9, "ms": 130.622, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "target/release/egscm", "tier": "auto", "trial": 9, "ms": 1.947, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 1))", "last": "((\"languages/scheme/derived.scm:30:8\" 1))"}
+{"engine": "/tmp/eg-pair-base", "tier": "t2", "trial": 9, "ms": 123.072, "allocated": 76802928, "gc": 0, "pause_us": 0, "first": "()", "last": "()"}
+{"engine": "target/release/egscm", "tier": "t1", "trial": 9, "ms": 1.655, "allocated": 1602464, "gc": 0, "pause_us": 0, "first": "((\"languages/scheme/derived.scm:30:8\" 1))", "last": "((\"languages/scheme/derived.scm:30:8\" 1))"}

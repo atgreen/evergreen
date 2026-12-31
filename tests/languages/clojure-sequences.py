@@ -1,0 +1,171 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+"""Check traversal without confusing an empty sequence and a nil item."""
+from clojure_reference import compare
+
+compare("""
+(def a [nil 2 3])
+(def b (rest a))
+(def c (cons 1 b))
+(def m {c 42})
+;;gc
+(println [(seq a) b c (vec c) (get m '(1 2 3))])
+(println [(first a) (second a) (rest b) (next b) (rest [1]) (next [1])])
+(println [(rest nil) (next nil) (first nil) (second []) (seq []) (empty? ())])
+(println [(seq? ()) (seq? a) (seq? b) (list? b) (list? c) (list? (cons 1 nil))])
+(println [(nth a 0 :no) (nth c 1) (nth b 8 :no) (nth nil 2 :missing)])
+(println [(apply + 40 [1 1]) (apply list 1 2 '(3 4)) (apply + nil)])
+(println [(reduce + []) (reduce + [42]) (reduce - [8 3 2]) (reduce + 39 b)])
+(println [(reverse c) (into [] c) (into () a) (into {} [[:answer 42]])])
+(println [(= (seq {:x 1}) '([:x 1])) (= (into #{} a) #{nil 2 3})])
+(println [(count b) (count c) (count (seq #{1 2 3})) (count (seq "abc"))])
+(println (loop [i 0 total 0]
+           (if (= i 10000) total (recur (+ i 1) (+ total (nth c 1))))))
+""", """[(nil 2 3) (2 3) (1 2 3) [1 2 3] 42]
+[nil 2 (3) (3) () nil]
+[() nil nil nil nil true]
+[true false true false false true]
+[nil 2 :no :missing]
+[42 (1 2 3 4) 0]
+[0 42 3 44]
+[(3 2 1) [1 2 3] (3 2 nil) {:answer 42}]
+[true true]
+[2 3 3 3]
+20000
+""", "sequence views, empty cases, apply and reduce")
+
+compare("""
+(defn from [n] (lazy-seq (cons n (from (inc n)))))
+(def recorded (lazy-seq (println :started) (cons 40 (lazy-seq (println :tail) (list 2)))))
+(println :before)
+(println (first recorded))
+;;gc
+(println (first recorded))
+(println (second recorded))
+(println (reduce + recorded))
+(println (take 0 (lazy-seq (println :unexpected) [42])))
+(println (take 4 (drop 10000 (from 0))))
+(println (take 4 (filter odd? (range))))
+(println (take 3 (map + (range) (range 10 30 2))))
+(println (map + (range) [1 2 3]))
+(println (concat [] nil '(1) (range 2 5) []))
+(println (take 5 (iterate (fn [x] (* 2 x)) 1)))
+(println [(range 5 0 -2) (take 3 (range 1 3 0)) (range 5 5 0)])
+(println (reduce + (take 10000 (range))))
+(println (first (filter (fn [n] (= n 10000)) (range))))
+(println [(= [1 2 3] (take 3 (from 1))) (get {(range 3) :ok} [0 1 2])])
+""", """:before
+:started
+40
+40
+:tail
+2
+42
+()
+(10000 10001 10002 10003)
+(1 3 5 7)
+(10 13 16)
+(1 3 5)
+(1 2 3 4)
+(1 2 4 8 16)
+[(5 3 1) (1 1 1) ()]
+49995000
+10000
+[true :ok]
+""", "lazy realization, memoization, unbounded ranges and filtering")
+
+compare("""
+(println [(some #{42} [10 42]) (some (fn [x] false) [1]) (some even? (range))
+          (not-any? odd? []) (every? even? nil) (not-every? even? [2 1])])
+(println [(some :value [{:value nil} {:value false} {:value 0}])
+          (every? :value [{:value 1} {:value false}])])
+(println (some (fn [x] (println x) (if (= x 1) :stop nil)) (range 3)))
+(def groups (group-by :k [{:k nil} {:k false} {:k nil}]))
+(println [(get groups nil) (get groups false) (get (group-by even? [1 2 3]) false)])
+(println [(partition 2 (range 5)) (partition 3 1 [1 2 3 4])
+          (partition 3 3 [:pad] [1 2 3 4]) (partition 3 3 nil [1])])
+(println [(partition-all 2 (range 5)) (partition-all 2 3 (range 5))
+          (take 2 (partition 2 (range))) (partitionv 2 [1 2]) (partitionv-all 2 [1 2 3])])
+""", """[42 nil true true true true]
+[0 false]
+0
+1
+:stop
+[[{:k nil} {:k nil}] [{:k false}] [1 3]]
+[((0 1) (2 3)) ((1 2 3) (2 3 4)) ((1 2 3) (4 :pad)) ((1))]
+[((0 1) (2 3) (4)) ((0 1) (3 4)) ((0 1) (2 3)) ([1 2]) ([1 2] [3])]
+""", "short-circuit predicates, stable grouping, overlapping and padded partitions")
+
+compare("""
+(println (vec (for [x (range 4) :when (odd? x)] (* x x))))
+(println (take 3 (for [i (range) :when (odd? i) :let [j (inc i)]] [i j])))
+(println (for [[a b] [[10 1] [20 2]] x (range 4) :while (not (= x b))] (+ a x)))
+(println (first (for [x (range) :when (= x 10000)] x)))
+(println (let [seq + first - rest *] (for [x [nil false 1]] x)))
+(println (doseq [x [1 2] y [3 4] :when (odd? y)] (println [x y])))
+(println (doseq [] (println :once)))
+(println [(doseq [] :value) (doseq [:let [x 42]] x)])
+(doseq [:let [start 40] n [1 2] :while (odd? n)] (println (+ start n)))
+""", """[1 9]
+([1 2] [3 4] [5 6])
+(10 20 21)
+10000
+(nil false 1)
+[1 3]
+[2 3]
+nil
+:once
+nil
+[:value 42]
+41
+""", "lazy and eager comprehensions, nested bindings and scoped modifiers")
+
+compare("""
+(prn (map (fn [args] (try (apply range args) :ok (catch Exception e :error)))
+          [[nil] [1 nil] [nil 1] [1 2 nil] [1 "x"] ["a"] [0 5 0]]))
+(prn [(take 3 (range)) (take 3 (range 0 5 0)) (range 1 1 0) (range 5 0 -2)])
+""", """(:error :error :error :error :error :error :ok)
+[(0 1 2) (0 0 0) () (5 3 1)]
+""", "eager range validation and absent versus explicit nil bounds")
+
+compare("""
+(prn [(take 3 (repeat nil)) (repeat 3.9 :a) (repeat -1 :b) (repeat 2N [42])])
+(prn [(try (repeat true :a) (catch Exception e :invalid))
+      (try (repeat nil :a) (catch Exception e :invalid))])
+(def counter (atom 0))
+(def xs (repeatedly #(swap! counter inc)))
+(prn [(realized? xs) @counter (first xs) (realized? xs) @counter])
+;;gc
+(prn [(first xs) (vec (take 3 xs)) @counter (vec (take 2 xs)) @counter])
+(prn [(vec (repeatedly 1.5 #(swap! counter inc))) @counter
+      (vec (repeatedly 0 #(swap! counter inc))) @counter])
+(prn [(instance? clojure.lang.LazySeq xs) (instance? clojure.lang.LazySeq (repeat 1))])
+(prn [(try (first (repeatedly 42)) (catch Exception e :invalid))
+      (try (first (repeatedly nil +)) (catch Exception e :invalid))])
+(prn [(last []) (last nil) (last (repeat 2 :end)) (last "abc")])
+(def calls (atom 0))
+(def counted (repeatedly #(swap! calls inc)))
+(prn [(identical? counted (doall 0 counted)) @calls (dorun 2 counted) @calls])
+(prn [(vec (doall (take 3 counted))) @calls (dorun (take 2 counted)) @calls])
+""", r"""[(nil nil nil) (:a :a :a) () ([42] [42])]
+[:invalid :invalid]
+[false 0 1 true 1]
+[1 [1 2 3] 3 [1 2] 3]
+[[4 5] 5 [] 5]
+[true false]
+[:invalid :invalid]
+[nil nil :end \c]
+[true 1 nil 3]
+[[1 2 3] 3 nil 3]
+""", "repeat, repeatedly, last and bounded realization with effects")
+
+compare("""
+(def visits (atom []))
+(def result (mapv (fn [x] (swap! visits conj x) x) '(nil 2 3)))
+(prn [@visits result (filterv identity [nil false 0 1])])
+(prn [(mapv + (range) [10 20]) (mapv + [1] [2] [3]) (mapv + [1] [2] [3] [4] [5])])
+(prn [(vector? (mapv inc nil)) (vector? (filterv odd? []))
+      (try (mapv inc 4) (catch Exception e :invalid))])
+""", """[[nil 2 3] [nil 2 3] [0 1]]
+[[10 21] [6] [15]]
+[true true :invalid]
+""", "eager mapv and filterv, shortest collection and invalid input")

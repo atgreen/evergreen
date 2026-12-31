@@ -1,0 +1,26 @@
+{
+  "repository": "https://github.com/ecraven/r7rs-benchmarks.git",
+  "commit": "85f6acdc4cc4e2b857f307ba56bd0ba931dcccd1",
+  "cases": {
+    "sum": "5 10000 50005000",
+    "sumfp": "5 10000.0 50005000.0",
+    "fib": "1 20 6765",
+    "fibfp": "1 20.0 6765.0",
+    "tak": "4 14 8 4 5",
+    "ctak": "2 12 6 3 4",
+    "cpstak": "4 14 8 4 5",
+    "deriv": 500,
+    "diviter": 50,
+    "divrec": 50,
+    "array1": "5 5000 5000",
+    "nqueens": "1 7 40",
+    "primes": 2,
+    "pnpoly": 10,
+    "fft": "2 512 0.0 0.0",
+    "mbrot": "1 20 5",
+    "string": "1 50000 65526",
+    "parsing": 1,
+    "read1": 2,
+    "scheme": 2
+  }
+}

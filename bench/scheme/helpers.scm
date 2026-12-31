@@ -1,0 +1,20 @@
+;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+;; Count rows in a sorted list of intervals. Check the closed-form answer.
+(import (scheme base) (scheme read) (scheme write) (scheme time) (evergreen diagnostics))
+(define (covered ranges)
+  (define (width pair) (+ 1 (- (cdr pair) (car pair))))
+  (let walk ((xs ranges) (total 0))
+    (if (null? xs) total (walk (cdr xs) (+ total (width (car xs)))))))
+(define n (read))
+(define ranges
+  (let build ((i n) (xs '()))
+    (if (= i 0) xs (build (- i 1) (cons (cons i (+ i i)) xs)))))
+(collect-garbage)
+(let* ((before (memory-counts))
+       (start (current-jiffy))
+       (answer (covered ranges))
+       (elapsed (- (current-jiffy) start))
+       (after (memory-counts)))
+  (unless (= answer (quotient (* n (+ n 3)) 2)) (error "incorrect total" answer))
+  (write (list answer elapsed (jiffies-per-second) (map - after before)))
+  (newline))

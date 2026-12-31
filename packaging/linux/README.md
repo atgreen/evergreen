@@ -7,15 +7,37 @@ The unsigned artifacts expire after 30 days. A checksum detects a damaged
 download. It does not authenticate the publisher.
 
 A push of a version tag matching the workspace version, such as `v0.4.0`,
-builds release packages. The x86-64 artifact contains
-`egcl_0.4.0-1_amd64.deb`, `egcl-0.4.0-1.x86_64.rpm`,
-`egcl-0.4.0-1.src.rpm` and `SHA256SUMS`. The workflow rejects mismatched
+builds release packages. The x86-64 artifact contains the two rows
+below, one shared `egcl-0.4.0-1.src.rpm` and `SHA256SUMS`.
+
+| Language | Fedora 44 | Ubuntu 24.04 | Linux archive |
+| --- | --- | --- | --- |
+| Common Lisp | `egcl-*.x86_64.rpm` | `egcl_*_amd64.deb` | `egcl-linux-x86_64-*.tar.gz` |
+| Scheme | `egscm-*.x86_64.rpm` | `egscm_*_amd64.deb` | `egscm-linux-x86_64-*.tar.gz` |
+
+Each package works independently. After checking the hashes, install
+Scheme with `sudo dnf install ./egscm-*.x86_64.rpm` or
+`sudo apt install ./egscm_*_amd64.deb`. Alternatively, extract an
+archive on a compatible x86-64 glibc system without installing anything.
+
+```sh
+tar -xzf egscm-linux-x86_64-*.tar.gz
+cd egscm-linux-x86_64
+usr/bin/egscm usr/share/doc/egscm/escape.scm
+```
+
+Expect `(42 100)`. See the [Scheme guide](../../docs/user/scheme.md)
+for standalone applications and library imports. CI continues to test
+the Clojure preview from the development checkout. The shared
+source RPM omits its compiler sources and example directory.
+
+Pushes to `eg-lisp` run the native x86-64 jobs. The workflow rejects mismatched
 tags. Branch and pull request builds include `~test`, a timestamp and
 the commit in the package version. The workflow uploads artifacts to
 the run. Publishing is a separate step.
 
 To publish, create a draft release with notes for the tag. When the tag's
-Linux packages, Windows x64 and WebAssembly runs pass, start the Publish release workflow with the tag:
+Standalone Lisps, Linux packages, Windows x64 and WebAssembly runs pass, start the Publish release workflow with the tag:
 
     gh release create v0.4.0 --draft --verify-tag --title "EGCL v0.4.0" --notes-file NOTES
     gh workflow run release.yml -f tag=v0.4.0
@@ -39,7 +61,7 @@ runs it under QEMU user-mode emulation (`qemu-user` or
 All jobs run in parallel: the x86-64 .deb, the x86-64 RPM rebuilt from
 its SRPM, and both s390x packages.
 
-Each native Linux package installs /usr/bin/egcl and /usr/bin/egclctl.
+Each native Common Lisp package installs /usr/bin/egcl and /usr/bin/egclctl.
 Run `man egclctl` for the command reference and examples.
 The Rust client needs no Python installation. Set EGCL_DIAGNOSTICS=1 when
 starting egcl and run egclctl PID threads as the same user. See the
@@ -50,7 +72,7 @@ The package name is also used by legacy
 Evergreen. Use a clean environment to keep both versions available.
 Run `egcl --version` and `echo '(asdf:asdf-version)' | egcl`.
 No SBCL installation is needed to run the packaged REPL.
-The native packages install [egcl-embed-asdf](../../lib/egcl-embed/README.md)
+The native Common Lisp packages install [egcl-embed-asdf](../../lib/egcl-embed/README.md)
 in ASDF's default system source registry.
 
 ## Build from a clean checkout
@@ -66,12 +88,13 @@ docker build -t egcl-rpmbuild - < packaging/linux/Containerfile
 docker run --rm --network=none \
   -v "$(realpath target/packages/*.src.rpm):/input.src.rpm:ro" \
   -v "$PWD/target/packages:/output" egcl-rpmbuild
-(cd target/packages && sha256sum -- *.deb *.rpm >SHA256SUMS)
+(cd target/packages && sha256sum -- *.deb *.rpm *.tar.gz >SHA256SUMS)
 packaging/linux/check.sh
 ```
 
-The x86-64 DEB requires a verified T2 release image. The x86-64 RPM
-rebuilds that image offline from source. Cross-target packages keep
+The x86-64 DEBs and archives use a verified T2 release image.
+The shared source RPM rebuilds that image offline, then saves Scheme
+as a separate executable. Cross-target packages keep
 their existing build policies.
 
 The SRPM contains the spec, exported sources and locked Cargo dependencies.
@@ -82,14 +105,15 @@ against the freshly built bundle. To reproduce the binary RPM on Fedora 44
 using only the downloaded SRPM, install the build dependencies first.
 
 ```sh
-sudo dnf install rpm-build cargo rust gcc sbcl diffutils
+sudo dnf install rpm-build cargo rust gcc sbcl diffutils make
 rpmbuild --rebuild ./egcl-*.src.rpm
 ```
 
 Set `CONTAINER_ENGINE=podman` to use Podman. The check installs each
-package in a fresh container with networking disabled, verifies the
-DEB executable against the original, verifies the installed RPM files and
-evaluates Lisp with ASDF.
+format in a fresh container with networking disabled. It runs Scheme examples
+and builds a standalone application before installing Common Lisp. It then
+verifies the installed RPM files and evaluates Lisp with ASDF. Run `packaging/linux/check-archives.sh`
+to compare each extracted DEB with its archive and the original executable.
 
 Cargo strips native debug information from the release launcher before
 bundling. Saved applications inherit that launcher. To keep native debug

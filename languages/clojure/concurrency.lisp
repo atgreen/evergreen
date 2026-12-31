@@ -1,0 +1,131 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package :evergreen.clojure)
+
+(defstruct (atomic-ref (:constructor atomic-ref (cell))) cell)
+
+;; Reads and writes are visible between threads, but a read followed
+;; by an update is not an atomic operation. Never retry the user's fn.
+(defstruct (volatile-ref (:constructor volatile-ref (value)))
+  value (lock (egcl-thread:make-mutex :name "egclj volatile")))
+
+(defun volatile-read (ref)
+  (egcl-thread:with-mutex ((volatile-ref-lock ref))
+    (volatile-ref-value ref)))
+
+(defun volatile-reset (ref value)
+  (egcl-thread:with-mutex ((volatile-ref-lock ref))
+    (setf (volatile-ref-value ref) value)))
+
+(defun compare-and-set (ref old new)
+  (let ((cell (atomic-ref-cell ref)))
+    (if (eq old (egcl-ext:cas (car cell) old new)) :true :false)))
+
+(defun swap-atom (ref fn &rest args)
+  ;; Evaluate outside a lock. If a competing update won, run the function
+  ;; again against the newly published value.
+  (loop with cell = (atomic-ref-cell ref)
+        for old = (car cell) for new = (apply (call-target fn) old args)
+        when (eq old (egcl-ext:cas (car cell) old new)) return new))
+
+(defstruct (completion (:constructor completion (future-p)))
+  future-p worker (gate (egcl-concurrency:make-gate)) (answer (list nil)))
+
+(defvar *running-future* nil)
+
+(defun deliver-answer (target status value)
+  ;; The enclosing pair distinguishes an unresolved result from nil.
+  (let ((cell (completion-answer target)))
+    (when (null (egcl-ext:cas (car cell) nil (cons status value)))
+      (egcl-concurrency:open-gate (completion-gate target))
+      target)))
+
+(defun submit-future (thunk)
+  (let ((bindings *dynamic-bindings*) (target (completion t)))
+    (setf (completion-worker target)
+          (egcl-thread:make-thread
+           (lambda ()
+             (catch target
+               (let ((*dynamic-bindings* bindings) (*running-future* target))
+                 (unless (car (completion-answer target))
+                   (handler-case (deliver-answer target t (funcall (call-target thunk)))
+                     (error (cause) (deliver-answer target nil cause))))))
+             nil)
+           :name "egclj future"))
+    target))
+
+(defun require-future (x)
+  (unless (and (completion-p x) (completion-future-p x)) (error "expected a future"))
+  x)
+
+(defun cancel-future (target)
+  ;; Cancellation competes with success and failure for the same slot.
+  ;; Only the winner interrupts the worker. It may already have exited,
+  ;; or it may still be starting up outside the dynamic catch.
+  (unless (deliver-answer (require-future target) :cancelled nil)
+    (return-from cancel-future :false))
+  (ignore-errors
+    (egcl-thread:interrupt-thread (completion-worker target)
+      (lambda () (when (eq *running-future* target) (throw target nil)))))
+  :true)
+
+(defun wait-result (target &optional timeout default)
+  (if (egcl-concurrency:wait-on-gate (completion-gate target)
+                                     :timeout (and timeout (/ timeout 1000d0)))
+      (let ((answer (car (completion-answer target))))
+        (case (car answer)
+          (:cancelled (error "future cancelled"))
+          ((nil) (error (exception-info "future failed" (map-literal) (cdr answer))))
+          (otherwise (cdr answer))))
+      default))
+
+(defstruct (delayed (:constructor make-delay (thunk)))
+  thunk value failure running (lock (egcl-thread:make-mutex :recursive t)))
+
+(defun force-delay (x)
+  (unless (delayed-p x) (return-from force-delay x))
+  ;; A failed delay is realized too. Retain the original condition so
+  ;; every caller sees the same exception, even after the body is released.
+  (egcl-thread:with-mutex ((delayed-lock x))
+    (when (delayed-running x) (error "recursive delay"))
+    (when (delayed-thunk x)
+      (setf (delayed-running x) t)
+      (unwind-protect
+           (progn
+             (handler-case (setf (delayed-value x) (funcall (call-target (delayed-thunk x))))
+               (error (cause) (setf (delayed-failure x) cause)))
+             (setf (delayed-thunk x) nil))
+        (setf (delayed-running x) nil)))
+    (when (delayed-failure x) (error (delayed-failure x)))
+    (delayed-value x)))
+
+(defun realized-p (x)
+  (cond ((completion-p x) (egcl-concurrency:gate-open-p (completion-gate x)))
+        ((delayed-p x) (null (delayed-thunk x)))
+        ((deferred-p x) (null (deferred-thunk x)))
+        (t (error "expected a delay, future, promise or lazy sequence"))))
+
+(defun concurrency-procedures (bind)
+  (funcall bind "delay?" (lambda (x) (if (delayed-p x) :true :false)))
+  (funcall bind "force" #'force-delay)
+  (funcall bind "identical?" (lambda (x y) (if (eq x y) :true :false)))
+  (funcall bind "volatile!" #'volatile-ref)
+  (funcall bind "volatile?" (lambda (x) (if (volatile-ref-p x) :true :false)))
+  (funcall bind "vreset!" #'volatile-reset)
+  (funcall bind "atom" (lambda (x) (atomic-ref (list x))))
+  (funcall bind "compare-and-set!" #'compare-and-set)
+  (funcall bind "swap!" #'swap-atom)
+  (funcall bind "reset!" (lambda (ref x) (setf (car (atomic-ref-cell ref)) x)))
+  (funcall bind "future-call" #'submit-future)
+  (funcall bind "future-cancel" #'cancel-future)
+  (funcall bind "future-cancelled?"
+           (lambda (x)
+             (if (eq :cancelled (caar (completion-answer (require-future x)))) :true :false)))
+  (funcall bind "future-done?" (lambda (x) (if (realized-p (require-future x)) :true :false)))
+  (funcall bind "future?" (lambda (x)
+                            (if (and (completion-p x) (completion-future-p x)) :true :false)))
+  (funcall bind "promise" (lambda () (completion nil)))
+  (funcall bind "deliver" (lambda (p value)
+                           (when (completion-future-p p) (error "cannot deliver a future"))
+                           (deliver-answer p t value)))
+  (funcall bind "realized?" (lambda (x) (if (realized-p x) :true :false))))

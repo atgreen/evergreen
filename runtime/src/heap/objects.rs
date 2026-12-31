@@ -209,6 +209,21 @@ const LARGE_NURSERY: usize = 384 << 20;
 // pair only when all three reservations fit in a tenth of the heap limit.
 // Zero also covers platforms with no known physical memory size.
 pub(super) fn nursery_budget(limit: usize) -> usize {
+    // EGCL_NURSERY ("8M", "128M", plain bytes) fixes the size. A saved
+    // language executable asks for a smaller pair than the compiler.
+    // A short program then reuses the same pages after each collection
+    // instead of taking a fault on every fresh one.
+    static CHOSEN: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let chosen = *CHOSEN.get_or_init(|| {
+        std::env::var_os("EGCL_NURSERY")
+            .and_then(|v| v.into_string().ok())
+            .and_then(|text| parse_size(&text))
+            .map(|bytes| bytes.clamp(1 << 20, LARGE_NURSERY))
+            .unwrap_or_else(|| DEFAULT_NURSERY.load(std::sync::atomic::Ordering::Relaxed))
+    });
+    if chosen != 0 {
+        return chosen;
+    }
     if limit / 10 >= 3 * LARGE_NURSERY {
         LARGE_NURSERY
     } else if limit / 10 >= 3 * MEDIUM_NURSERY {
@@ -216,6 +231,30 @@ pub(super) fn nursery_budget(limit: usize) -> usize {
     } else {
         SMALL_NURSERY
     }
+}
+
+static DEFAULT_NURSERY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+// From 16 to 64 MiB the Scheme suite's allocating programs ran within
+// about a fifth of each other. 8 MiB and 128 MiB were both slower.
+const LANGUAGE_NURSERY: usize = 32 << 20;
+
+/// Prefer the language nursery unless EGCL_NURSERY says otherwise. Call
+/// before the first heap exists.
+pub fn prefer_small_nursery() {
+    DEFAULT_NURSERY.store(LANGUAGE_NURSERY, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn parse_size(text: &str) -> Option<usize> {
+    let text = text.trim();
+    let (digits, scale) = match text.chars().last().map(|c| c.to_ascii_uppercase()) {
+        Some('K') => (&text[..text.len() - 1], 1usize << 10),
+        Some('M') => (&text[..text.len() - 1], 1 << 20),
+        Some('G') => (&text[..text.len() - 1], 1 << 30),
+        Some('T') => (&text[..text.len() - 1], 1 << 40),
+        _ => (text, 1),
+    };
+    digits.trim().parse::<usize>().ok().map(|n| n.saturating_mul(scale))
 }
 
 const MIN_PROMOTION: usize = 32 << 20;
@@ -1215,6 +1254,10 @@ pub(crate) struct Objects {
     nursery_budget: usize,
     pub(super) allocated: usize,
     eden_double_bytes: usize,
+    // [next, end): eden blocks already formatted as doubles, which
+    // compiled code fills in without a call (EXEC-DOUBLE-CHUNK). Empty
+    // after every collection.
+    pub(crate) double_chunk: [usize; 2],
     pub(super) promoted: usize,
     pub string_moves: usize,
     // Bytes live after the last major collection (conses and objects).
@@ -1235,16 +1278,8 @@ pub(crate) fn heap_limit() -> usize {
     static LIMIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *LIMIT.get_or_init(|| {
         if let Some(text) = std::env::var_os("EGCL_HEAP_MAX").and_then(|v| v.into_string().ok()) {
-            let text = text.trim();
-            let (digits, scale) = match text.chars().last().map(|c| c.to_ascii_uppercase()) {
-                Some('K') => (&text[..text.len() - 1], 1usize << 10),
-                Some('M') => (&text[..text.len() - 1], 1 << 20),
-                Some('G') => (&text[..text.len() - 1], 1 << 30),
-                Some('T') => (&text[..text.len() - 1], 1 << 40),
-                _ => (text, 1),
-            };
-            if let Ok(n) = digits.trim().parse::<usize>() {
-                return n.saturating_mul(scale);
+            if let Some(bytes) = parse_size(&text) {
+                return bytes;
             }
         }
         physical_memory() / 4 * 3
@@ -1432,6 +1467,38 @@ impl Objects {
         } else {
             self.double_outside_eden(bits)
         }
+    }
+
+    /// Give compiled code another run of eden to box doubles in. Each
+    /// block is a complete double already, so eden stays well formed
+    /// whether or not it is used. Does nothing unless the last run is
+    /// used up and eden has room without growing.
+    #[inline]
+    pub(crate) fn refill_double_chunk(&mut self) {
+        const BLOCKS: usize = 256;
+        if self.double_chunk[0] < self.double_chunk[1] {
+            return;
+        }
+        self.reserve_double_chunk(BLOCKS);
+    }
+
+    #[cold]
+    fn reserve_double_chunk(&mut self, blocks: usize) {
+        let (start, bytes) = (self.eden.next, blocks * size_of::<Block>());
+        let Some(run) = start.checked_add(blocks).and_then(|end| self.eden.space.get_mut(start..end)) else {
+            return;
+        };
+        let (Some(allocated), Ok(header)) = (self.allocated.checked_add(bytes), header(DOUBLE_LAYOUT, 2)) else {
+            return;
+        };
+        run.fill(Block([header as usize, 0]));
+        let base = run.as_ptr().expose_provenance();
+        self.eden.next = start + blocks;
+        self.allocated = allocated;
+        if !self.compiler_heap() {
+            self.eden_double_bytes += bytes;
+        }
+        self.double_chunk = [base, base + bytes];
     }
 
     #[cold]
@@ -2613,6 +2680,7 @@ impl Copies {
         space.fresh.clear();
         space.allocated = 0;
         space.eden_double_bytes = 0;
+        space.double_chunk = [0; 2];
         space.survivors = self.survivors;
     }
 }

@@ -89,7 +89,7 @@
       (define '(:branch-nil) '(:src :imm) :pure :none :control :nil :reuse :stable)
       (define '(:poll) nil :poll :none :safepoint :poll :reuse :shape)
       (define '(:octet-sum) '(:out-list :inputs) :runtime :homes :support :canonical)
-      (define '(:double-run :double-reduce :double-map) '(:imm :out-list :inputs) :runtime :homes :support :canonical)
+      (define '(:double-run :double-reduce :double-map :double-loop) '(:imm :out-list :inputs) :runtime :homes :support :canonical)
       (define '(:inline-keep) '(:inputs) :pure :none :support :canonical)
       (define '(:inline-publish) '(:inputs) :packet :packet :packet :peek :support :canonical)
       (define '(:inline-guard) '(:u32 :inputs) :checked :none :support :canonical)
@@ -122,7 +122,7 @@
 
       ;; Explicit template and canonical-home probes, outside preview T2.
       (define '(:require-cons) '(:src) :checked :none :support :canonical)
-      (define '(:rational-product :integer-product :rational-divide :real-compare)
+      (define '(:rational-product :integer-product :rational-divide :real-compare :ieee-compare)
               '(:dst :src :src :failure-slot) :runtime :one :support :general :reuse :exact)
       (define '(:rational-numerator :rational-denominator) '(:dst :src :failure-slot) :runtime :one :support :general :reuse :exact)
       (define '(:words-double :make-complex) '(:dst :src :src) :runtime :one :support :general)

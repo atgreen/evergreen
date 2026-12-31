@@ -9,6 +9,15 @@ use super::{ConsSpace, Execution, PackedString, Window, allocation_result};
 #[cfg(unix)]
 use std::ffi::{CString, c_char};
 
+/// Who owns command-line parsing and whether a saved compiler can tier
+/// newly generated code. Ordinary saved applications own all arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageKind {
+    Application,
+    Repl,
+    Language,
+}
+
 #[test]
 #[cfg_attr(target_family = "wasm", ignore = "cannot map the executable")]
 fn mapped_runtime_preserves_the_bytewise_cache_key() {
@@ -55,9 +64,12 @@ impl Window {
         Ok(Self::application_footer(file)?.map(|(offset, _)| offset))
     }
 
-    /// The bundled REPL accepts runtime flags. Saved user applications
-    /// always own argv, even when renamed or invoked with --help.
+    /// Preserve the original CLI-capable flag for external callers.
     pub fn application_footer(file: &mut std::fs::File) -> std::io::Result<Option<(u64, bool)>> {
+        Ok(Self::image_footer(file)?.map(|(offset, kind)| (offset, kind == ImageKind::Repl)))
+    }
+
+    pub fn image_footer(file: &mut std::fs::File) -> std::io::Result<Option<(u64, ImageKind)>> {
         use std::io::{Read, Seek, SeekFrom};
         let end = Self::payload_end(file)?;
         if end < 16 {
@@ -66,14 +78,15 @@ impl Window {
         file.seek(SeekFrom::Start(end - 16))?;
         let mut footer = [0; 16];
         file.read_exact(&mut footer)?;
-        let repl = match &footer[8..] {
-            b"EGCLAPP1" => false,
-            b"EGCLREP1" => true,
+        let kind = match &footer[8..] {
+            b"EGCLAPP1" => ImageKind::Application,
+            b"EGCLREP1" => ImageKind::Repl,
+            b"EGCLLNG1" => ImageKind::Language,
             _ => return Ok(None),
         };
         Ok(Some((
             u64::from_le_bytes(footer[..8].try_into().unwrap()),
-            repl,
+            kind,
         )))
     }
 
@@ -480,6 +493,18 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
     let literals = unsafe { &*exec.literals.cast::<Vec<PackedString>>() };
     if args.is_empty() {
         let value = match mode {
+            // With no key, return a snapshot using the same NUL-separated
+            // representation as argv. Neither keys nor values can contain NUL.
+            0 => {
+                let mut raw = String::new();
+                for (key, value) in std::env::vars_os() {
+                    raw.push_str(&key.to_string_lossy());
+                    raw.push('=');
+                    raw.push_str(&value.to_string_lossy());
+                    raw.push('\0');
+                }
+                heap.string(&raw)
+            }
             3 => Window::build_fingerprint(exec.compiler_id).and_then(|id| heap.string(&id)),
             4 => heap.string(env!("CARGO_PKG_VERSION")),
             15 => {

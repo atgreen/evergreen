@@ -104,6 +104,26 @@
 (defun %thread-alive-p (thread) (eq (%thread-op :status (%registered-key thread)) 0))
 (defun %thread-yield () (%thread-op :yield))
 
+;;; Native-stack continuations for a language frontend (eg2-zdjt). Each
+;;; of these must run in a frame of its own: the runtime finds the frames
+;;; to copy through this frame's saved frame pointer. A caller therefore
+;;; never calls one in tail position.
+;;; FRAME-MARK returns where the frames called by its caller end, or NIL.
+;;; With DEPTH true it returns the saved-packet depth instead.
+(defun %frame-mark (&optional depth)
+  (if depth (%thread-op :frame-mark t) (%thread-op :frame-mark)))
+;;; CAPTURE-FRAMES copies the frames from its caller up to the mark LIMIT.
+;;; BELOW is the saved-packet depth at that mark.
+;;; It returns a segment vector, or a fixnum that says why it refused.
+;;; When REINSTATE-FRAMES puts the segment back, this call returns a
+;;; second time with the value passed there.
+(defun %capture-frames (limit below) (%thread-op :capture-frames limit below))
+;;; REINSTATE-FRAMES puts back SEGMENTS, a simple vector with the innermost
+;;; first, under the caller's current mark LIMIT. It returns only to
+;;; refuse, with a fixnum.
+(defun %reinstate-frames (segments limit value)
+  (%thread-op :reinstate-frames segments limit value))
+
 (defun %sleep (seconds)
   (%require (and (realp seconds) (>= seconds 0)))
   ;; Park in the runtime, not in a helper that holds the heap lock, so
@@ -362,6 +382,7 @@
   (%check-cv cv)
   (%thread-op :notify cv nil))
 
+(defun %%raw-environment () (%env-read))
 (defun %getenv (name) (%env-read name))
 
 (defun %setenv (name value &optional (overwrite t))

@@ -378,7 +378,7 @@
           (funcall (symbol-value 'egcl-ext::*restore-foreign-state*)))
         (%restore-default-pathname)
         (dolist (hook egcl-ext:*init-hooks*) (funcall hook)))
-      ;; Only the bundled REPL receives a step argument. Ordinary saved
+      ;; Compiler images receive a step argument. Ordinary saved
       ;; applications retain their zero-argument toplevel and discard results.
       (if step
           (if (eql 1 (funcall *saved-toplevel* step)) 1 (values))

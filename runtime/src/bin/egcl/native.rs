@@ -7,7 +7,7 @@ use egcl_runtime::host as std;
 use std::{eprintln, print, println};
 use egcl_runtime::{
     abi::SINGLE_TAG,
-    code::Window,
+    code::{ImageKind, Window},
     data::{character_text, exact},
     object::{LoadError, verify},
 };
@@ -93,7 +93,7 @@ const PREVIEW: &str = concat!(
 const HELP: &str = "Evergreen Common Lisp (EGCL) native compiler
 Usage: egcl [--repl [IMAGE [CORE]]] [--noinform] [--no-color] [--no-init] [--no-sysinit] [--no-userinit]
             [--sysinit FILE] [--userinit FILE]
-       egcl [--no-init] {--load FILE | --eval FORM} ...
+       egcl [--no-init] {--load FILE | --eval FORM} ... [-- ARG ...]
        egcl --dump-core IMAGE CORE
        egcl --image APPLICATION [-- ARG ...]
        egcl [--profile] [--provider FILE]... [--tier T1|T2|ssa|allocated|osr] [--trace] [--entry NAME] --script FILE [NUMBER ...]
@@ -136,6 +136,10 @@ Use trusted sources and images only.";
 
 // None means normal completion. An explicit zero must also stop a REPL.
 type Completion = Result<Option<u8>, String>;
+
+// Under the 1 GiB bound the stack guard accepts for a thread's stack.
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+const LANGUAGE_STACK: usize = 512 << 20;
 
 fn exit_status(window: &Window, boundary: Option<usize>, values: &[usize]) -> Option<u8> {
     if let [tag, code] = values
@@ -1004,10 +1008,30 @@ fn execute(
     let mut names = Vec::new();
     let mut allocation = 0;
     let mut loop_cores = std::collections::BTreeMap::new();
+    // Read every record first, then check the bodies together: each is
+    // verified on its own, so the work divides across threads.
+    let mut blobs = Vec::with_capacity(count);
+    let mut variant_slots = Vec::new();
     for slot in 0..count {
         let (name, _) = input.name()?;
         allocation |= input.word()?;
-        let body = verify(input.blob()?).map_err(load_error)?;
+        blobs.push(input.blob()?);
+        if live_script {
+            let data = input.blob()?;
+            if !data.is_empty() {
+                loop_cores.insert(slot as u32 + 1, std::sync::Arc::from(data));
+            }
+        }
+        names.push(name);
+        if tier != "T1" && (tier != "T2-osr" || slot == osr_body) {
+            variant_slots.push(slot);
+            blobs.push(input.blob()?);
+        }
+    }
+    let mut checked = verify_all(&blobs).into_iter();
+    let mut pending = variant_slots.iter().copied().peekable();
+    for slot in 0..count {
+        let body = checked.next().unwrap().map_err(load_error)?;
         let counts = body.argument_counts();
         let argc = if cold {
             if repl || (file && !rebuild) {
@@ -1024,18 +1048,11 @@ fn execute(
             } else {
                 format!("{} to {}", counts.start(), counts.end())
             };
-            return Err(format!("{name} expects {expected} arguments, got {}", argc));
+            return Err(format!("{} expects {expected} arguments, got {}", names[slot], argc));
         }
-        if live_script {
-            let data = input.blob()?;
-            if !data.is_empty() {
-                loop_cores.insert(slot as u32 + 1, std::sync::Arc::from(data));
-            }
-        }
-        names.push(name);
         baseline.push(body);
-        if tier != "T1" && (tier != "T2-osr" || slot == osr_body) {
-            variants.push((slot, verify(input.blob()?).map_err(load_error)?));
+        if pending.next_if_eq(&slot).is_some() {
+            variants.push((slot, checked.next().unwrap().map_err(load_error)?));
         }
     }
     if !input.0.is_empty() {
@@ -1655,6 +1672,32 @@ fn arguments() -> Vec<String> {
 
 #[cfg(windows)]
 use egcl_runtime::code::process_cpu_ns;
+
+/// Verify code objects, in order. Every object is checked exactly as one
+/// call to `verify` would check it. A large unit is divided across
+/// threads, since each check reads only its own bytes.
+fn verify_all<'a>(
+    blobs: &[&'a [u8]],
+) -> Vec<Result<egcl_runtime::object::Verified<'a>, egcl_runtime::object::LoadError>> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let threads = ::std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+        if threads > 1 && blobs.len() >= 512 {
+            let chunk = blobs.len().div_ceil(threads);
+            return ::std::thread::scope(|scope| {
+                let workers: Vec<_> = blobs
+                    .chunks(chunk)
+                    .map(|part| scope.spawn(move || part.iter().map(|bytes| verify(bytes)).collect::<Vec<_>>()))
+                    .collect();
+                workers
+                    .into_iter()
+                    .flat_map(|worker| worker.join().expect("verifier thread panicked"))
+                    .collect()
+            });
+        }
+    }
+    blobs.iter().map(|bytes| verify(bytes)).collect()
+}
 #[cfg(target_family = "wasm")]
 fn process_cpu_ns() -> u64 {
     std::time::Instant::now().since_origin().as_nanos() as u64
@@ -1675,10 +1718,13 @@ fn process_cpu_ns() -> u64 {
 /// existing path, including --tier T1 --eval and the bootstrap binary.
 fn without_startup_options(bundled: bool) -> Result<Vec<String>, String> {
     let mut rest = Vec::new();
+    let mut batch = false;
     let mut args = arguments().into_iter().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            // Application arguments follow -- unchanged.
+            // The resident batch reader already stops at --. Leave the
+            // suffix on raw argv without routing it to the compiler CLI.
+            "--" if batch && rest.is_empty() => break,
             "--" => {
                 rest.push(arg);
                 rest.extend(args.by_ref());
@@ -1686,9 +1732,11 @@ fn without_startup_options(bundled: bool) -> Result<Vec<String>, String> {
             "--noinform" | "--no-init" | "--no-sysinit" | "--no-userinit" | "--no-color" => {}
             "--eval" | "-e" if bundled && rest.is_empty() => {
                 args.next().ok_or(format!("missing form after {arg}"))?;
+                batch = true;
             }
             "--load" if bundled && rest.is_empty() => {
                 args.next().ok_or("missing file after --load")?;
+                batch = true;
             }
             "--sysinit" | "--userinit" => {
                 args.next().ok_or(format!("missing file after {arg}"))?;
@@ -1703,12 +1751,34 @@ pub(super) fn run() -> Completion {
     #[cfg(unix)]
     egcl_runtime::code::start_diagnostics().map_err(|e| format!("diagnostics: {e}"))?;
     let mut runtime = egcl_runtime::executable_file().map_err(|e| e.to_string())?;
-    let image = Window::application_footer(&mut runtime).map_err(|e| e.to_string())?;
-    if let Some((offset, false)) = image {
-        return application::start(runtime, offset, false);
+    let image = Window::image_footer(&mut runtime).map_err(|e| e.to_string())?;
+    if let Some((offset, kind)) = image
+        && kind != ImageKind::Repl
+    {
+        // A language owns argv like an application, but participates in
+        // the same two-step compiler startup as the bundled REPL.
+        if kind == ImageKind::Language {
+            egcl_runtime::heap::prefer_small_nursery();
+            // A language may keep its continuations on the native stack,
+            // where a deep recursion needs room. Run it on a thread with
+            // a large stack. The kernel commits only the pages it touches.
+            #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+            if std::env::var_os("EGCL_MAIN_STACK").is_none_or(|v| v != "process") {
+                let run = move || application::start(runtime, offset, true);
+                return match std::thread::Builder::new()
+                    .name("egcl-main".into())
+                    .stack_size(LANGUAGE_STACK)
+                    .spawn(run)
+                {
+                    Ok(thread) => thread.join().unwrap_or_else(|_| Err("the program thread panicked".into())),
+                    Err(e) => Err(format!("cannot start the program thread: {e}")),
+                };
+            }
+        }
+        return application::start(runtime, offset, kind == ImageKind::Language);
     }
     let repl_args = without_startup_options(image.is_some())?;
-    if let Some((offset, true)) = image
+    if let Some((offset, ImageKind::Repl)) = image
         && (repl_args.is_empty() || repl_args == ["--repl"])
     {
         return application::start(runtime, offset, true);

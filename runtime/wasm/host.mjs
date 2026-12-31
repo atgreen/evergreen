@@ -167,7 +167,7 @@ export function moduleBytes(file) {
   const end = file.length - 16;
   if (end < 0) return file;
   const mark = new TextDecoder('latin1').decode(file.subarray(end + 8));
-  if (mark !== 'EGCLAPP1' && mark !== 'EGCLREP1') return file;
+  if (mark !== 'EGCLAPP1' && mark !== 'EGCLREP1' && mark !== 'EGCLLNG1') return file;
   const view = new DataView(file.buffer, file.byteOffset + end, 8);
   return file.subarray(0, Number(view.getBigUint64(0, true)));
 }

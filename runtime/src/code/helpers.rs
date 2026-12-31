@@ -302,9 +302,19 @@ impl LiveInput {
                 Destination::Symbol(i) => (1, i),
                 Destination::String(i) => (2, i),
                 Destination::Literal(i) => (3, i),
-                _ => return None,
+                _ => {
+                    super::live::trace_live(format_args!("T2 body has a reference that cannot be relocated"));
+                    return None;
+                }
             };
-            *patch = Destination::Slot(*self.slots.get(&key)?);
+            let Some(slot) = self.slots.get(&key) else {
+                super::live::trace_live(format_args!(
+                    "T2 body uses pool {} entry {}, which the T1 body never linked",
+                    key.0, key.1
+                ));
+                return None;
+            };
+            *patch = Destination::Slot(*slot);
         }
         Some(())
     }
@@ -1076,7 +1086,14 @@ impl Arena {
         let bytes = worker.check_helper_loop(request, &input.bytes, calls, &|| {
             self.code.operand_rows(local, meta.revision, Some(&body.version))
         })?;
-        let mut obj = crate::object::verify(&bytes).ok()?;
+        use super::live::trace_live;
+        let mut obj = match crate::object::verify(&bytes) {
+            Ok(obj) => obj,
+            Err(error) => {
+                trace_live(format_args!("loop body {id} failed verification: {error:?}"));
+                return None;
+            }
+        };
         let m = &obj.metadata;
         if Some(obj.target) != super::host_target()
             || m.definition != meta.definition
@@ -1085,17 +1102,35 @@ impl Arena {
             || m.rest_start != meta.rest_start
             || !super::recovery::import_fits(fp, m.frame.size)
         {
+            trace_live(format_args!("loop body {id} does not fit the running T1 frame"));
             return None;
         }
-        let landing = m.osr_entries.iter().find(|e| {
+        let Some(landing) = m.osr_entries.iter().find(|e| {
             e.operation == source.operation && e.depth == source.depth && e.homes == source.homes
-        })?.pc as usize;
+        }) else {
+            trace_live(format_args!("loop body {id} has no entry for the running loop"));
+            return None;
+        };
+        let landing = landing.pc as usize;
         input.relocate(&mut obj.patches, meta.frame.tagged_end, false)?;
-        self.code.validate_compilation(&ticket).ok()?;
-        let candidate = self.code
+        if let Err(error) = self.code.validate_compilation(&ticket) {
+            trace_live(format_args!("loop body {id} is no longer valid: {error:?}"));
+            return None;
+        }
+        let candidate = match self.code
             .install_body(obj, Some(id), &[], super::LinkMode::Helper(None), 0)
-            .ok()?;
-        self.code.promote(ticket, candidate).ok()?;
+        {
+            Ok(candidate) => candidate,
+            Err(error) => {
+                trace_live(format_args!("loop body {id} install refused: {error:?}"));
+                return None;
+            }
+        };
+        if let Err(error) = self.code.promote(ticket, candidate) {
+            trace_live(format_args!("loop body {id} promotion refused: {error:?}"));
+            return None;
+        }
+        trace_live(format_args!("entered T2 in the middle of a loop in body {id}"));
         self.retire_input(id);
         super::events::record("osr", id);
         Some(base + self.code.bodies[candidate].start + landing)
@@ -1140,10 +1175,34 @@ impl Arena {
         primary: &[Body],
         bindings: &[AtomicUsize],
     ) -> Option<()> {
-        let (id, input) = self.live_inputs.get(&counter)?;
+        let Some((id, input)) = self.live_inputs.get(&counter) else {
+            // Say once per body that it has no Core for the T2 compiler.
+            static TOLD: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+            if let Ok(mut told) = TOLD.lock()
+                && !told.contains(&counter)
+            {
+                told.push(counter);
+                super::live::trace_live(format_args!(
+                    "a hot body was not registered for promotion (counter {counter:#x})"
+                ));
+            }
+            return None;
+        };
         let id = *id;
         let body = self.code.bodies.get(id)?;
         let meta = &body.metadata;
+        if input.leaf_only || (meta.rest_start.is_some() && input.dispatch.is_none()) {
+            static TOLD: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+            if let Ok(mut told) = TOLD.lock()
+                && !told.contains(&id)
+            {
+                told.push(id);
+                super::live::trace_live(format_args!(
+                    "body {id} is hot but cannot be promoted at an entry: {}",
+                    if input.leaf_only { "kept only for inlining" } else { "rest parameter without a dispatcher" }
+                ));
+            }
+        }
         if meta.definition as usize != definition
             || body.counter?.as_ptr().addr() != counter
             || body.callable.entry.load(Ordering::Acquire)
@@ -1155,7 +1214,10 @@ impl Arena {
         }
         // SAFETY: the sole owner stopped at this pinned entry counter.
         let heat = unsafe { (*body.counter?.as_ptr()).heat };
-        if heat < 65536 {
+        // T1 stops here every 16,384 calls. Ask at the first stop: a
+        // body that waits for the fourth is still in T1 when a short
+        // program has finished.
+        if heat < 16384 {
             return None;
         }
         let ticket = self.code.body_ticket(id).ok()?;
@@ -1193,7 +1255,14 @@ impl Arena {
             }
             self.code.validate_compilation(&dep).ok()?;
         }
-        let mut obj = crate::object::verify(&bytes).ok()?;
+        use super::live::trace_live;
+        let mut obj = match crate::object::verify(&bytes) {
+            Ok(obj) => obj,
+            Err(error) => {
+                trace_live(format_args!("T2 body failed verification: {error:?}"));
+                return None;
+            }
+        };
         let m = &obj.metadata;
         if Some(obj.target) != super::host_target()
             || m.definition != meta.definition
@@ -1202,6 +1271,7 @@ impl Arena {
             || m.rest_start != meta.rest_start
             || !m.osr_entries.is_empty()
         {
+            trace_live(format_args!("T2 body does not match the T1 body it replaces"));
             return None;
         }
         let mut text = None;
@@ -1251,13 +1321,28 @@ impl Arena {
             obj.patches.retain(|(pos, _)| !guards.contains(pos));
             obj.text = text.as_deref()?;
         }
-        input.relocate(&mut obj.patches, meta.frame.tagged_end, !children.is_empty())?;
-        self.code.validate_compilation(&ticket).ok()?;
-        let candidate = self
+        if input.relocate(&mut obj.patches, meta.frame.tagged_end, !children.is_empty()).is_none() {
+            return None;
+        }
+        if let Err(error) = self.code.validate_compilation(&ticket) {
+            trace_live(format_args!("compilation is no longer valid: {error:?}"));
+            return None;
+        }
+        let candidate = match self
             .code
             .install_body(obj, Some(id), &children, super::LinkMode::Helper(None), 0)
-            .ok()?;
-        self.code.promote(ticket, candidate).ok()?;
+        {
+            Ok(candidate) => candidate,
+            Err(error) => {
+                trace_live(format_args!("install refused: {error:?}"));
+                return None;
+            }
+        };
+        if let Err(error) = self.code.promote(ticket, candidate) {
+            trace_live(format_args!("promotion refused: {error:?}"));
+            return None;
+        }
+        trace_live(format_args!("promoted body {id} to T2 at heat {heat}"));
         self.published_entry(id, candidate);
         Some(())
     }
@@ -1317,6 +1402,15 @@ impl Arena {
         if self.code.demote(id).is_err() {
             return;
         }
+        super::live::trace_live(format_args!(
+            "body {owner} went back to T1 after guesses missed at Core sites {:?}{}",
+            self.code.bodies[id]
+                .version
+                .misses
+                .as_ref()
+                .map(|m| m.operations.map(|(site, _)| site)),
+            if repairable { "" } else { ", for good" }
+        ));
         if !repairable {
             self.retire_input(owner);
             return;
@@ -2237,6 +2331,11 @@ pub(super) unsafe fn install(
         Ok(installed)
     })();
     result.unwrap_or_else(|error| {
+        // EGCL_TRACE_INSTALL=1 says why the installer refused an object.
+        #[cfg(not(target_family = "wasm"))]
+        if std::env::var_os("EGCL_TRACE_INSTALL").is_some() {
+            eprintln!("egcl: install refused: {error:?}");
+        }
         exec.pending = if error == LoadError::Memory {
             exec.storage_error
         } else {

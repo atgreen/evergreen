@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-// node browser.mjs WEB_DIRECTORY chrome|firefox BROWSER
+// node browser.mjs WEB_DIRECTORY chrome|firefox BROWSER [scheme]
 //
 // Serve the page that runtime/wasm/build.sh makes, without the headers that
 // shared memory needs, and use it as a person would. Needs puppeteer-core.
@@ -55,7 +55,7 @@ const diagnose = () => page.evaluate(async () => {
     active: registration?.active?.state,
     waiting: registration?.waiting?.state,
     database: await soon(new Promise((done) => {
-      const request = indexedDB.open('egcl', 1);
+      const request = indexedDB.open(document.documentElement.dataset.program, 1);
       request.onsuccess = () => { request.result.close(); done('open'); };
       request.onerror = () => done('error');
       request.onblocked = () => done('blocked');
@@ -120,6 +120,15 @@ await page.goto(url);
 await ready();
 console.log(`first prompt after ${Math.round(performance.now() - began)} ms`);
 
+if (process.argv[5] === 'scheme') {
+  await check('Scheme arithmetic', '(+ 40 2)', '42');
+  await check('continuation', '(call/cc (lambda (k) (+ 1 (k 123))))', '123');
+  await check('browser environment', '(cdr (assoc "USER" (get-environment-variables)))', '"web"');
+  await check('Scheme library', '(import (srfi 1)) (filter odd? (iota 8))', '(1 3 5 7)');
+  await check('test runner', '(import (srfi 64)) (test-begin "browser") (test-equal 6 (fold + 0 (iota 4))) (test-end)', '# of expected passes      1');
+  await finish();
+}
+
 await check('arithmetic', '(+ 40 2)', '42');
 await check('definition', '(defun fact (n) (if (= n 0) 1 (* n (fact (- n 1)))))', 'FACT');
 await check('call', '(fact 20)', '2432902008176640000');
@@ -183,8 +192,12 @@ await ready();
 console.log(`second prompt after ${Math.round(performance.now() - began)} ms`);
 await check('saved file', '(progn (load "t.lisp") (list :again (from-file)))', '(:AGAIN :COMPILED)');
 
-if (failed) console.log((await text()).slice(-3000));
-await browser.close();
-server.close();
-console.log(failed ? `${failed} failed` : 'all passed');
-process.exit(failed ? 1 : 0);
+await finish();
+
+async function finish() {
+  if (failed) console.log((await text()).slice(-3000));
+  await browser.close();
+  server.close();
+  console.log(failed ? `${failed} failed` : 'all passed');
+  process.exit(failed ? 1 : 0);
+}

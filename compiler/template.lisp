@@ -2230,6 +2230,54 @@ false.")
         miss)
       transfer))
 
+;; The arithmetic helper's comparison: 6 signals for an unordered pair,
+;; as Common Lisp requires. 12 answers "greater" for one (:IEEE-COMPARE).
+(defvar *compare-operation* 6)
+
+(defun emit-inline-double (c operation call after)
+  ;; RSI and RDX hold the operands of arithmetic helper OPERATION: 0 add,
+  ;; 1 subtract, 2 divide, 5 multiply or 6 compare. A quotient that is
+  ;; not finite, as for a zero divisor, is left to the helper. When both are doubles, compute
+  ;; here and jump to AFTER with the helper's answer in RAX. Anything
+  ;; else, a result that is not finite, an unordered comparison or a full
+  ;; run of double storage jumps to CALL with RSI and RDX intact. This
+  ;; uses RAX, RCX, RDI, R8, XMM0 and the flags, which the helper call
+  ;; clobbers too.
+  (flet ((to-call (condition) (octets c #x0f condition) (reference c 0 call)))
+    (let ((header (ldb (byte 8 0) (- +heap-tag+)))
+          (value (- +word+ +heap-tag+)))
+      (octets c #x8d #x46 header #xa8 +tag-mask+) ; LEA EAX,[RSI-tag] / TEST AL,mask
+      (to-call #x85)
+      (octets c #x8d #x42 header #xa8 +tag-mask+)
+      (to-call #x85)
+      (octets c #x83 #x7e header +double-layout+) ; CMP DWORD [RSI-tag],layout
+      (to-call #x85)
+      (octets c #x83 #x7a header +double-layout+)
+      (to-call #x85)
+      (octets c #xf2 #x0f #x10 #x46 value)        ; MOVSD XMM0,[RSI-tag+8]
+      (cond ((member operation '(6 12))
+             (octets c #x66 #x0f #x2e #x42 value) ; UCOMISD XMM0,[RDX-tag+8]
+             ;; The loader accepts no JP. SETP AL / SETA CL / SETB DIL /
+             ;; TEST AL,AL, then JNE for an unordered pair.
+             (octets c #x0f #x9a #xc0 #x0f #x97 #xc1 #x40 #x0f #x92 #xc7 #x84 #xc0)
+             (to-call #x85)
+             ;; SUB CL,DIL / MOVSX RAX,CL / ADD RAX,RAX
+             (octets c #x40 #x28 #xf9 #x48 #x0f #xbe #xc1 #x48 #x01 #xc0))
+            (t
+             (octets c #xf2 #x0f (ecase operation (0 #x58) (1 #x5c) (2 #x5e) (5 #x59)) #x42 value)
+             ;; MOVQ RCX,XMM0 / MOV RAX,RCX / SHR RAX,52 / AND EAX,0x7ff / CMP EAX,0x7ff
+             (octets c #x66 #x48 #x0f #x7e #xc1 #x48 #x89 #xc8 #x48 #xc1 #xe8 52
+                       #x25 #xff #x07 0 0 #x3d #xff #x07 0 0)
+             (to-call #x84)
+             (octets c #x4d #x8b #x87) (little c +exec-double-chunk+ 4) ; MOV R8,[R15+chunk]
+             (octets c #x49 #x8b #x00 #x49 #x3b #x40 #x08) ; MOV RAX,[R8] / CMP RAX,[R8+8]
+             (to-call #x83)
+             ;; LEA RDI,[RAX+16] / MOV [R8],RDI / MOV [RAX+8],RCX / ADD RAX,tag
+             ;; The block already has its header.
+             (octets c #x48 #x8d #x78 +alignment+ #x49 #x89 #x38 #x48 #x89 #x48 +word+
+                       #x48 #x83 #xc0 +heap-tag+)))
+      (octets c #xe9) (reference c 0 after))))
+
 (defun emit-real-comparison (c a b slot transfer load-home branch done &optional tested deferred-literal)
   ;; Branches consume signed flags. Value contexts need tagged -1, 0 or 1.
   (let ((fast (fresh-label)) (decide (fresh-label)))
@@ -2249,9 +2297,13 @@ false.")
     (unless tested
       (octets c #x89 #xf0 #x09 #xd0 #xa8 +fixnum-mask+)
       (funcall branch #x84 fast))
-    (octets c #x4c #x89 #xff #xb9 6 0 0 0 #x41 #xff #x57 +exec-arithmetic+
-          #x49 #x83 #x7f +exec-pending+ 0)
-    (funcall branch #x85 (numeric-miss c transfer slot a b +exec-type-error+ (and tested deferred-literal)))
+    (let ((call (fresh-label)) (after (fresh-label)))
+      (emit-inline-double c *compare-operation* call after)
+      (mark-label c call)
+      (octets c #x4c #x89 #xff #xb9 *compare-operation* 0 0 0 #x41 #xff #x57 +exec-arithmetic+
+            #x49 #x83 #x7f +exec-pending+ 0)
+      (funcall branch #x85 (numeric-miss c transfer slot a b +exec-type-error+ (and tested deferred-literal)))
+      (mark-label c after))
     (when done (octets c #x48 #x85 #xc0))
     (unless tested
       (funcall branch nil decide)
@@ -2271,17 +2323,23 @@ false.")
 
 (defun emit-real-result (c op operands transfer load-home store-home branch)
   (destructuring-bind (dst lhs &optional third fourth) operands
-    (if (eq op :real-compare)
-        (emit-real-comparison c lhs third fourth transfer load-home branch nil)
+    (if (member op '(:real-compare :ieee-compare))
+        (let ((*compare-operation* (if (eq op :ieee-compare) 12 6)))
+          (emit-real-comparison c lhs third fourth transfer load-home branch nil))
         (let* ((binary (eq op :rational-divide))
                (rhs (and binary third))
                (slot (if binary fourth third)))
           (funcall load-home 6 lhs)
           (if rhs (funcall load-home 2 rhs) (octets c #x31 #xd2))
-          (octets c #x4c #x89 #xff #xb9)
-          (little c (ecase op (:rational-divide 2) (:rational-numerator 3) (:rational-denominator 4)) 4)
-          (octets c #x41 #xff #x57 +exec-arithmetic+ #x49 #x83 #x7f +exec-pending+ 0)
-          (funcall branch #x85 (numeric-miss c transfer slot lhs rhs +exec-number-error+))))
+          (let ((call (fresh-label)) (after (fresh-label)))
+            ;; Two doubles with a finite quotient divide here.
+            (when binary (emit-inline-double c 2 call after))
+            (mark-label c call)
+            (octets c #x4c #x89 #xff #xb9)
+            (little c (ecase op (:rational-divide 2) (:rational-numerator 3) (:rational-denominator 4)) 4)
+            (octets c #x41 #xff #x57 +exec-arithmetic+ #x49 #x83 #x7f +exec-pending+ 0)
+            (funcall branch #x85 (numeric-miss c transfer slot lhs rhs +exec-number-error+))
+            (mark-label c after))))
     (funcall store-home dst 0)))
 
 (defun emit-integer-helper (c operation lhs rhs load-home branch transfer)
@@ -2325,6 +2383,10 @@ false.")
   (loop for (slow done lhs op miss) in (nreverse cold-arithmetic) do
     (mark-label c slow)
     (funcall load-home 6 lhs)
+    (unless (eq op :integer-product)
+      (let ((call (fresh-label)))
+        (emit-inline-double c (ecase op (:add 0) (:sub 1) (:rational-product 5)) call done)
+        (mark-label c call)))
     (octets c #x4c #x89 #xff #xb9)
     (little c (ecase op (:add 0) (:sub 1) (:rational-product 5) (:integer-product 11)) 4)
     (octets c #x41 #xff #x57 +exec-arithmetic+
@@ -3763,10 +3825,12 @@ false.")
 
 (defun t1-type-branches (operations homes)
   ;; Core emits NIL separately. An adjacent :SYMBOL supplies a non-NIL
-  ;; true result. Neither temporary may be observed after the branch.
+  ;; true result. A language frontend has no symbol pool and supplies
+  ;; its truth as a :LITERAL. Neither temporary may be observed after
+  ;; the branch.
   (let (pairs uses shared)
     (loop for (truth test branch) on operations
-          when (and (eq (second truth) :symbol)
+          when (and (member (second truth) '(:symbol :literal))
                     (member (second test) '(:tag-test :fixnum-test))
                     (eq (second branch) :branch-nil)
                     (eql (third truth) (fifth test))
@@ -3777,8 +3841,13 @@ false.")
       (when (and (not (aref shared (third truth))) (not (aref shared (third test)))
                  (eql (gethash (first truth) uses) 1) (eql (gethash (first test) uses) 1))
         (unless pairs (setf pairs (make-hash-table)))
-        (setf (gethash (first truth) pairs) :skip-truth
-              (gethash (first test) pairs) :direct-test
+        ;; A frontend's truth literal is still loaded, so the body links
+        ;; it. The T2 body that replaces this one loads it too, and its
+        ;; literals are matched to the ones this body linked: a promotion
+        ;; whose literal T1 never linked is refused.
+        (when (eq (second truth) :symbol)
+          (setf (gethash (first truth) pairs) :skip-truth))
+        (setf (gethash (first test) pairs) :direct-test
               (gethash (first branch) pairs) :resume-test)))
     pairs))
 
@@ -4054,7 +4123,15 @@ false.")
               for direct = (and direct-tests (gethash id direct-tests))
               for prior-maps = (body-code-calls c)
               for forward = nil for tail-invoke = nil for early-guard = nil
-              for tail-call = (and tail-calls (eq op :forward-call) (member id tail-calls)) do
+              for tail-call = (and tail-calls (eq op :forward-call) (member id tail-calls))
+              ;; T1 replaces this frame for a listed indirect call whose
+              ;; results all return through an adjacent RETURN-SAVED.
+              ;; T2 takes this path only with sparse root maps. With
+              ;; dense ones its forwarding mode already finds the jump.
+              for tail-jump = (and tail-calls (eq op :save-invoke) (member id tail-calls)
+                                   (not minimum)
+                                   (if shuffle return-roots (not selected))
+                                   (eq (second (car remaining)) :return-saved)) do
           (check-type id (unsigned-byte 32))
           (assert (not (gethash id seen)))
           (setf (gethash id seen) t)
@@ -4130,11 +4207,11 @@ false.")
                 (funcall shuffle :leaf id c #'load-home #'store-home
                          (list op operands bad-list bad-arity bad-number
                                (and inverted-tests (gethash id inverted-tests)))))))
-            ((:double-run :double-reduce :double-map :octet-sum)
+            ((:double-run :double-reduce :double-map :double-loop :octet-sum)
              (if shuffle
                  (funcall shuffle op id c #'load-home #'store-home operands)
                  (progn
-                   (assert (member op '(:double-map :double-reduce :octet-sum)))
+                   (assert (member op '(:double-map :double-reduce :double-loop :octet-sum)))
                    (funcall packed-loop-encoder c operands #'load-home #'store-home))))
             (:inline-keep (assert shuffle))
             (:inline-guard
@@ -4240,7 +4317,7 @@ false.")
                                  homes (1- arity))
                  (emit-heap-cons c id operands exhausted #'branch #'poll #'load-home #'store-home)))
             (:numeric-failure (branch nil bad-number))
-            ((:real-compare :rational-divide :rational-numerator :rational-denominator)
+            ((:real-compare :ieee-compare :rational-divide :rational-numerator :rational-denominator)
              (emit-real-result c op operands transfer #'load-home #'store-home #'branch))
             ((:add :sub :rational-product :integer-product)
              (setf cold-arithmetic
@@ -4524,8 +4601,19 @@ false.")
                            (if shuffle :registers :recover)
                            (result-binding-mode remaining shuffle selected id c
                                                 #'load-home #'store-home (gethash id spread-sites))))
-                 (setf tail-invoke (tail-invoke-p op forward-joins register-bind forward remaining inputs))
-                 (when tail-invoke
+                 (setf tail-invoke (or (tail-invoke-p op forward-joins register-bind forward remaining inputs)
+                                       (and tail-jump
+                                            (eq register-bind (if shuffle :registers :recover))
+                                            (<= (length inputs) 6))))
+                 (when (and tail-invoke tail-jump)
+                   ;; As for a named tail call, key the poll's map apart
+                   ;; from the call. No return PC exists for this site.
+                   (request-poll id (or outline-polls shuffle))
+                   (unless (eq prior-maps (body-code-calls c))
+                     (record-core-map c (core-contract :poll) nil prior-maps :poll
+                                      (tail-poll-key id) return-roots))
+                   (setf prior-maps (body-code-calls c)))
+                 (when (and tail-invoke (not tail-jump))
                    ;; Even mutually recursive indirect jumps must let a
                    ;; collector stop us before tearing down this frame.
                    (request-poll id)

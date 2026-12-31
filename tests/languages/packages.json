@@ -1,0 +1,110 @@
+{
+  "retropikzel-vector3": {
+    "url": "https://snow-fort.org/s/iki.fi/retropikzel/retropikzel/vector3/1.1.1/retropikzel-vector3-1.1.1.tgz",
+    "test": "retropikzel/vector3/test.scm",
+    "sha256": "b52242851205d885a890e1348171942f7a7de5af092e608f02cca5dac0861713",
+    "manager": "akku"
+  },
+  "retropikzel-string-util": {
+    "url": "https://snow-fort.org/s/iki.fi/retropikzel/retropikzel/string-util/1.1.0/retropikzel-string-util-1.1.0.tgz",
+    "test": "retropikzel/string-util/test.scm",
+    "sha256": "4de9075abb5e965346b6e8abb1f206786ca8612731f3b2171d4c6843d6d70fc3",
+    "manager": "akku"
+  },
+  "retropikzel-assert": {
+    "url": "https://snow-fort.org/s/iki.fi/retropikzel/retropikzel/assert/2.0.0/retropikzel-assert-2.0.0.tgz",
+    "test": "retropikzel/assert/test.scm",
+    "sha256": "26af135c5d6459fafe727f4e863ec6d43539a0c62bc9bd5cd2278225c142eeb7",
+    "manager": "akku"
+  },
+  "retropikzel-read-util": {
+    "url": "https://snow-fort.org/s/iki.fi/retropikzel/retropikzel/read-util/1.1.1/retropikzel-read-util-1.1.1.tgz",
+    "test": "retropikzel/read-util/test.scm",
+    "sha256": "1e68cf6eaace4abfced99b01676da539deafc367508c26df7c763eebd784b008",
+    "manager": "akku"
+  },
+  "retropikzel-vector2": {
+    "url": "https://snow-fort.org/s/iki.fi/retropikzel/retropikzel/vector2/1.0.0/retropikzel-vector2-1.0.0.tgz",
+    "test": "retropikzel/vector2/test.scm",
+    "sha256": "ec94f1c59e60f1cfd0dfc0bef31a36132e27eb126ea43d506ffac8eaa4eb5f4a",
+    "manager": "akku"
+  },
+  "retropikzel-alist-util": {
+    "url": "https://snow-fort.org/s/iki.fi/retropikzel/retropikzel/alist-util/1.1.0/retropikzel-alist-util-1.1.0.tgz",
+    "test": "retropikzel/alist-util/test.scm",
+    "sha256": "f4183cfbe64a0a6f705b9ffa2c411bca9ed49bdf1c8ed033b875d0b4b80dace0",
+    "manager": "akku"
+  },
+  "retropikzel-memoize": {
+    "url": "https://snow-fort.org/s/iki.fi/retropikzel/retropikzel/memoize/1.0.0/retropikzel-memoize-1.0.0.tgz",
+    "test": "retropikzel/memoize/test.scm",
+    "sha256": "328a0c296b21ab561c77f3ade54e6e773bbafaf3634e8b3cc00a99705ae4425d",
+    "manager": "akku"
+  },
+  "retropikzel-iteration-util": {
+    "url": "https://snow-fort.org/s/iki.fi/retropikzel/retropikzel/iteration-util/1.0.0/retropikzel-iteration-util-1.0.0.tgz",
+    "test": "retropikzel/iteration-util/test.scm",
+    "sha256": "4cb58780516bcb5e4a395d4a67050ec3f85bfcc109e8af34780f22ff1c28cfb7",
+    "manager": "akku"
+  },
+  "retropikzel-write-util": {
+    "url": "https://snow-fort.org/s/iki.fi/retropikzel/retropikzel/write-util/1.0.0/retropikzel-write-util-1.0.0.tgz",
+    "test": "retropikzel/write-util/test.scm",
+    "sha256": "2800a5ee68ff5e465dc11ea763245c72afec413ea564cd3ab4af92f0d0f5db5f",
+    "manager": "akku"
+  },
+  "retropikzel-vector-keys": {
+    "url": "https://snow-fort.org/s/iki.fi/retropikzel/retropikzel/vector-keys/1.0.0/retropikzel-vector-keys-1.0.0.tgz",
+    "test": "retropikzel/vector-keys/test.scm",
+    "sha256": "3b61425f0b1532611090c1e184786ab37c853b57eccf4683f9c1130e4d2941bc",
+    "manager": "akku"
+  },
+  "lassik-shell-quote": {
+    "url": "https://snow-fort.org/s/lassi.io/lassi/lassik/shell-quote/0.2/distfiles/lassik-shell-quote-0.2.tgz",
+    "test": "lassik/shell-quote-test.scm",
+    "sha256": "e985951f02a17d120e73a4e935a1aa9af9756e42ad72fe143cd5397a549dbc33",
+    "manager": "snow"
+  },
+  "lassik-dockerfile": {
+    "url": "https://snow-fort.org/s/lassi.io/lassi/lassik/dockerfile/0.2/distfiles/lassik-dockerfile-0.2.tgz",
+    "test": "lassik/dockerfile-test.scm",
+    "sha256": "fbaa87155f3d5910af8bb6b1513464520a526990ca40ed43f423ed27c485c4a0",
+    "manager": "snow"
+  },
+  "chibi-voting": {
+    "url": "https://snow-fort.org/s/gmail.com/alexshinn/chibi/voting/0.1/chibi-voting-0.1.tgz",
+    "test": "run-tests.scm",
+    "sha256": "a7ef21109198f47310fc5f385a928dcaf178adf8e5fdc52c414babf53169eebe",
+    "manager": "snow"
+  },
+  "nytpu-contracts": {
+    "url": "https://snow-fort.org/s/nytpu.com/alex/nytpu/contracts/0.1.1/nytpu-contracts-0.1.1.tgz",
+    "test": "contracts-test.scm",
+    "sha256": "b077e4e751aba7046d9ce66e92e8a3a02d691b2baa7490b8bb2e9a5d4d1f29bd",
+    "manager": "snow"
+  },
+  "nytpu-getopt": {
+    "url": "https://snow-fort.org/s/nytpu.com/alex/nytpu/getopt/1.2.0/nytpu-getopt-1.2.0.tgz",
+    "test": "getopt-test.scm",
+    "sha256": "ec1396b8885bb7e76b29277d12484a2a9129b6b3e47cbdab2079ce582f10d11a",
+    "manager": "snow"
+  },
+  "fisherro-pipe": {
+    "url": "https://snow-fort.org/s/fisher.cx/robert/fisherro/pipe/1.0.0/fisherro-pipe-1.0.0.tgz",
+    "test": "run-tests.scm",
+    "sha256": "3e12f1347606c353018bf1a569226d7e0d7a6bd50cf37a9a7f42f155cfb22f65",
+    "manager": "snow"
+  },
+  "rapid-test": {
+    "url": "https://snow-fort.org/s/rapid-scheme.org/marc/rapid/test/0.1.3/rapid-test-0.1.3.tgz",
+    "test": "run-tests.scm",
+    "sha256": "f4c432673e7e11993b602fc04b9ef95083a8bc44e6d6de8de0d6f450328b80cc",
+    "manager": "snow"
+  },
+  "rapid-box": {
+    "url": "https://snow-fort.org/s/rapid-scheme.org/marc/rapid/box/0.1.1/rapid-box-0.1.1.tgz",
+    "test": "run-tests.scm",
+    "sha256": "a0e289ae74115c75b40d738776555fc1d36791e76e07f9eb9dce77c998bd5d32",
+    "manager": "snow"
+  }
+}

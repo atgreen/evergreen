@@ -29,6 +29,123 @@ endif
 
 build: $(EGCL) $(EGCLCTL) ## Build egcl with ASDF and UIOP, plus egclctl on Linux and macOS
 
+.PHONY: lisps test-lisps test-lisps-standalone
+lisps: $(EGCL) egscm egclj ## Build the three standalone Lisps
+
+test-lisps: lisps ## Run the three Lisp suites with pinned Chibi and Clojure references
+	python3 tests/languages/accept.py
+	python3 tests/languages/t2-indirect-calls.py
+
+test-lisps-standalone: lisps ## Check each Lisp with no other executables or tools on PATH
+	python3 tests/languages/compiler.py
+	python3 tests/languages/standalone.py
+
+.PHONY: test-language-recovery test-language-words
+test-language-words: $(EGCL) egscm egclj ## Compare three standalone UTF-8 word counters with Python
+	python3 tests/languages/words.py
+
+test-language-recovery: egscm egclj ## Check automatic T1 to T2 promotion and fallback in all three Lisps
+	python3 tests/languages/recovery.py
+
+.PHONY: egclj test-egclj test-egclj-suite
+egclj: target/release/egclj ## Build the standalone Clojure executable
+
+target/release/egclj: $(EGCL) languages/core.lisp $(wildcard languages/clojure/*.lisp)
+	EGCL_SAVE_LANGUAGE=1 $(EGCL) --no-init --load languages/clojure/build.lisp
+
+test-egclj-suite: egclj ## Check pinned cross-dialect Clojure tests
+	python3 tests/languages/clojure-suite.py
+
+test-egclj: egclj ## Run standalone Clojure checks
+	python3 tests/languages/clojure.py
+	python3 tests/languages/clojure-cli.py
+	python3 tests/languages/clojure-reader.py
+	python3 tests/languages/clojure-edn.py
+	python3 tests/languages/clojure-loops.py
+	python3 tests/languages/clojure-vectors.py
+	python3 tests/languages/clojure-maps.py
+	python3 tests/languages/clojure-ordered.py
+	python3 tests/languages/clojure-transients.py
+	python3 tests/languages/clojure-arrays.py
+	python3 tests/languages/clojure-set.py
+	python3 tests/languages/clojure-walk.py
+	python3 tests/languages/clojure-lists.py
+	python3 tests/languages/clojure-functions.py
+	python3 tests/languages/clojure-numbers.py
+	python3 tests/languages/clojure-sequences.py
+	python3 tests/languages/clojure-transducers.py
+	python3 tests/languages/clojure-text.py
+	python3 tests/languages/clojure-macros.py
+	python3 tests/languages/clojure-exceptions.py
+	python3 tests/languages/clojure-bindings.py
+	python3 tests/languages/clojure-metadata.py
+	python3 tests/languages/clojure-callables.py
+	python3 tests/languages/clojure-records.py
+	python3 tests/languages/clojure-namespaces.py
+	python3 tests/languages/clojure-concurrency.py
+	python3 tests/languages/clojure-agents.py
+
+.PHONY: egscm test-egscm test-egscm-direct test-r7rs test-scheme-packages
+egscm: target/release/egscm ## Build the standalone Scheme executable
+
+target/release/egscm: $(EGCL) languages/scheme/unicode.sexp languages/core.lisp $(wildcard languages/scheme/*.lisp languages/scheme/*.scm languages/scheme/srfi/*.sld)
+	EGCL_SAVE_LANGUAGE=1 $(EGCL) --no-init --load languages/scheme/build.lisp
+
+# Native calls for Scheme (eg2-qt2r). Not shipped while continuations can only escape.
+target/release/egscm-direct: $(EGCL) languages/scheme/unicode.sexp languages/core.lisp $(wildcard languages/scheme/*.lisp languages/scheme/*.scm languages/scheme/srfi/*.sld)
+	EGSCM_DIRECT=1 EGSCM_OUTPUT=$@ EGCL_SAVE_LANGUAGE=1 $(EGCL) --no-init --load languages/scheme/build.lisp
+
+test-egscm-direct: egscm target/release/egscm-direct ## Compare the native-call Scheme build with the shipped one
+	python3 tests/languages/scheme-direct.py
+	EGSCM=target/release/egscm-direct EGSCM_WARM=5000000 python3 tests/languages/continuations.py
+	python3 tests/languages/r7rs.py --egscm target/release/egscm-direct
+
+test-egscm: egscm ## Run Scheme reader and standalone application checks
+	$(EGCL) --no-init --load tests/languages/scheme-reader.lisp
+	$(EGCL) --no-init --load tests/languages/scheme-rules.lisp
+	python3 tests/languages/scheme.py
+	python3 tests/languages/scheme-terminal.py
+	python3 tests/languages/scheme-cycles.py
+	python3 tests/languages/scheme-macros.py
+	python3 tests/languages/scheme-forward.py
+	python3 tests/languages/scheme-arithmetic.py
+	python3 tests/languages/scheme-pairs.py
+	python3 tests/languages/scheme-helpers.py
+	python3 tests/languages/scheme-vector-loops.py
+	python3 tests/languages/scheme-wide.py
+	python3 tests/languages/scheme-floating.py
+	python3 tests/languages/scheme-loop-tier.py
+	python3 -B bench/scheme/check.py
+	python3 tests/languages/scheme-derived.py
+	python3 tests/languages/scheme-lazy.py
+	python3 tests/languages/scheme-text.py
+	python3 tests/languages/scheme-numbers.py
+	python3 tests/languages/scheme-system.py
+	python3 tests/languages/scheme-environments.py
+	python3 tests/languages/scheme-load.py
+	python3 tests/languages/scheme-r5rs.py
+	python3 tests/languages/scheme-exports.py
+	python3 tests/languages/scheme-libraries.py
+	python3 tests/languages/scheme-paths.py
+	python3 tests/languages/scheme-app.py
+	python3 tests/languages/scheme-srfi.py
+	python3 tests/languages/scheme-includes.py
+	python3 tests/languages/scheme-cxr.py
+	python3 tests/languages/scheme-ports.py
+	python3 tests/languages/scheme-readiness.py
+	python3 tests/languages/continuations.py
+	python3 tests/languages/scheme-tail.py
+
+.PHONY: test-scheme-larceny
+test-scheme-larceny: egscm ## Run the independent Larceny R7RS programs
+	python3 tests/languages/larceny.py
+
+test-scheme-packages: egscm ## Run pinned SRFI 64, Snow Fort and Akku suites
+	python3 tests/languages/scheme-packages.py
+
+test-r7rs: egscm ## Run the pinned Chibi R7RS checks (see tests/languages/README.md)
+	python3 tests/languages/r7rs.py
+
 release: ## Compile the bundled x86-64, AArch64 or s390x REPL and all linked Lisp definitions with T2
 	compiler/bootstrap/build-cold.sh --bundle --release
 
@@ -104,7 +221,7 @@ lint: ## Run Clippy, check the generated library helper table and Core operation
 	sbcl --script compiler/bootstrap/library-helpers.lisp --check
 	python3 tests/contracts.py
 
-packages: release ## Build the x86-64 .deb and source RPM (see packaging/linux)
+packages: release ## Build x86-64 DEBs, archives and the shared source RPM (see packaging/linux)
 	packaging/linux/build.sh
 
 s390x: ## Cross-build target/s390x-unknown-linux-gnu/release/egcl (needs QEMU)

@@ -4,6 +4,7 @@
 // The page: a terminal for EGCL, which runs in a worker.
 import { HEAD, INTERRUPT, RING, SHOWN, TAIL, WAITING, WORDS, cost } from './shared.mjs';
 
+const program = document.documentElement.dataset.program || 'egcl';
 const $ = (id) => document.getElementById(id);
 const screen = $('screen'), output = $('output'), input = $('input'), state = $('state');
 // Output to keep. Laying out more lines makes the page slow.
@@ -40,7 +41,7 @@ const follow = () => { screen.scrollTop = screen.scrollHeight; };
 
 // Files outside /tmp stay in the browser, by path.
 const files = await new Promise((resolve) => {
-  const request = indexedDB.open('egcl', 1);
+  const request = indexedDB.open(program, 1);
   request.onupgradeneeded = () => request.result.createObjectStore('files');
   request.onsuccess = () => resolve(request.result);
   // A private window may refuse. Files then last as long as the page.
@@ -146,12 +147,12 @@ async function start() {
       show(`${data.failure}\n`, 'error');
     }
   };
-  worker.postMessage({ control, input: ring, url: new URL('egcl.gz', location.href).href, saved: await savedFiles(), args: [] });
+  worker.postMessage({ control, input: ring, program, url: new URL(program + '.gz', location.href).href, saved: await savedFiles(), args: [] });
   input.focus();
 }
 
 // The lines typed before, for the arrow keys.
-const history = JSON.parse(localStorage.getItem('egcl-history') ?? '[]');
+const history = JSON.parse(localStorage.getItem(program + "-history") ?? '[]');
 let place = history.length;
 const grow = () => { input.rows = Math.min(20, input.value.split('\n').length); };
 const recall = (n) => {
@@ -168,7 +169,7 @@ input.addEventListener('keydown', (event) => {
     const { value } = input;
     if (value.trim() && value !== history.at(-1)) history.push(value);
     history.splice(0, history.length - 500);
-    localStorage.setItem('egcl-history', JSON.stringify(history));
+    localStorage.setItem(program + "-history", JSON.stringify(history));
     recall(history.length);
     send(value);
   } else if (key === 'ArrowUp' && !before.includes('\n')) {

@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+"""Load script-relative namespaces with isolated aliases and referred names."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+
+from clojure_reference import binary
+
+with TemporaryDirectory() as directory:
+    root = Path(directory)
+    app = root / "app"
+    lib = app / "demo"
+    lib.mkdir(parents=True)
+    exe = shutil.copy(binary, root)
+    (lib / "fruit_box.clj").write_text("""
+(ns demo.fruit-box)
+(println :loaded)
+(def ^:private secret 20)
+(defn- read-secret [] secret)
+(def n (read-secret))
+(defn plus [x] (+ n x))
+(defmacro twice [x] `(+ ~x ~x))
+(defrecord Box [count])
+(defn value [box] (:count box))
+""")
+    (lib / "report.clj").write_text("""
+(ns demo.report (:require [demo.fruit-box :as b :refer [plus]]))
+(defn make-report [x] [(plus x) (b/twice 21) (b/value (b/->Box 42))])
+""")
+    (lib / "fruit_box.cljc").write_text("(ns demo.fruit-box)\nmissing")
+    (lib / "shared.cljc").write_text("""
+(ns demo.shared (:require [demo.fruit-box #?(:cljs :refer-macros :default :refer) [twice]]))
+#?(:cljs (println :unreachable))
+(def result [#?(:jank (#cpp (:member foreign)) :default (twice 21) :cljs #js {})
+             #?@(:default [1 2]) #?@(:default (3 4))
+             #?(:cljs 0) #?(:default nil) #?(:default false)
+             #?(:egclj :portable :clj :portable)
+             #?(:default :first :egclj :later) #?@(:cljs [:skipped])])
+""")
+    main = app / "main.clj"
+    main.write_text("""
+(ns demo.main (:require [demo.report :as r]
+                        [demo.fruit-box :as f :refer [twice plus] :rename {plus add}]))
+(require '[demo.fruit-box :as box] 'demo.shared)
+(prn demo.shared/result)
+(println (r/make-report 22))
+(println [(f/plus 22) (add 22) (twice 21) (box/value (f/->Box 42))])
+(println [(= #'add #'f/plus) (demo.fruit-box/plus 22)])
+(println [::fruit ::f/fruit])
+(ns demo.all (:require [demo.fruit-box :refer :all]))
+(println [(plus 22) (twice 21) (value (->Box 42))])
+""")
+    expected = ":loaded\n[42 1 2 3 4 nil false :portable :first]\n[42 42 42]\n[42 42 42 42]\n[true 42]\n[:demo.main/fruit :demo.fruit-box/fruit]\n[42 42 42]\n"
+    reference = os.environ.get("CLOJURE_REFERENCE")
+    if reference:
+        p = subprocess.run(["java", "-cp", reference + os.pathsep + str(app), "clojure.main", main],
+                           cwd=root, text=True, capture_output=True, timeout=60)
+        assert (p.returncode, p.stdout, p.stderr) == (0, expected, ""), p
+        print("Reference Clojure agreed on file loading, aliases, renaming and macros")
+
+    for tier in ("t1", "t2", "auto"):
+        p = subprocess.run([exe, "--tier", tier, "app/main.clj"], cwd=root, text=True,
+                           capture_output=True, env={"HOME": directory, "PATH": ""}, timeout=30)
+        assert (p.returncode, p.stdout, p.stderr) == (0, expected, ""), p
+        print(f"{tier}: isolated namespace loader, macro and record imports passed")
+
+    (lib / "a.clj").write_text("(ns demo.a (:require demo.b))")
+    (lib / "b.clj").write_text("(ns demo.b (:require demo.a))")
+    (lib / "broken.clj").write_text("(ns demo.broken)\n(def leaked 42)\nmissing")
+    (lib / "other.clj").write_text("(ns wrong)")
+    (lib / "private.clj").write_text("(ns demo.private) (def ^:private hidden 42)")
+    bad = """
+(require 'demo.a)
+(require 'demo.other)
+(require 'demo.broken)
+demo.broken/leaked
+(require 'demo.unknown)
+(require '[demo.private :refer [hidden]])
+(require '[demo.fruit-box :as f] '[demo.report :as f])
+(f/plus 22)
+(require '[demo.fruit-box :as f])
+(f/plus 22)
+(ns different (:require [demo.fruit-box :refer :all]))
+secret
+(f/plus 22)
+(ns user)
+demo.fruit-box/secret
+demo.fruit-box/read-secret
+(require '[demo.fruit-box :refer [read-secret]])
+::unknown/fruit
+(f/plus 22)
+"""
+    for tier in ("t1", "t2", "auto"):
+        p = subprocess.run([exe, "--tier", tier], cwd=app, text=True, input=bad,
+                           capture_output=True, env={"HOME": directory, "PATH": ""}, timeout=30)
+        assert (p.returncode, p.stdout.splitlines()) == (0, [":loaded", "nil", "42", "nil", "nil", "42"]), p
+        assert p.stderr.count("unbound name f/plus") == 2, p
+        assert "private Var demo.fruit-box/read-secret" in p.stderr, p
+        assert "no public Var demo.fruit-box/read-secret" in p.stderr, p
+        for message in ("circular require", "must start with", "broken.clj:3:1",
+                        "unbound name demo.broken/leaked", "cannot load demo.unknown",
+                        "no public Var", "private Var", "unbound name secret",
+                        "invalid namespace keyword", "conflicting import"):
+            assert message in p.stderr, p
+        print(f"{tier}: cycles, rollback, missing files, aliases and namespace isolation passed")
+
+    host = """
+(ns demo.bad (:import java.util.Date))
+(import java.util.Date)
+(java.lang.System/currentTimeMillis)
+(System/exit 1)
+(new java.util.Date)
+(.length "abc")
+(java.util.Date.)
+(+ 20 22)
+"""
+    for tier in ("t1", "t2", "auto"):
+        p = subprocess.run([exe, "--tier", tier], cwd=root, text=True, input=host,
+                           capture_output=True, env={"HOME": directory, "PATH": ""}, timeout=30)
+        assert (p.returncode, p.stdout, p.stderr.count("Java interop is unavailable"),
+                p.stderr.count("<stdin>:")) == (0, "42\n", 7, 7), p
+        print(f"{tier}: unavailable Java facilities explained with REPL recovery")

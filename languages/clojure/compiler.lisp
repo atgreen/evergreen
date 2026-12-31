@@ -1,0 +1,413 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package :evergreen.clojure)
+
+(defvar *namespace*)
+(defvar *vars*)
+(defvar *macros*)
+(defvar *pending-definitions* nil)
+
+(defun find-var-cell (name)
+  (or (car (find name *pending-definitions* :test #'equal
+                 :key (lambda (entry) (second (car entry)))))
+      (gethash name *vars*)))
+
+(defun compile-form (build)
+  ;; Recursive references need the proposed cells while building Core.
+  ;; Publish only once the entire form compiles, before its initializer
+  ;; runs. An initializer that throws still leaves the new metadata.
+  (let* ((*pending-definitions* nil)
+         ;; Let a hot loop enter T2 in the middle of a call. A loop that
+         ;; is entered once never becomes hot by its entry count.
+         (egcl.xc::*helper-osr* (eq *tier* :auto))
+         (compiled (compile-body 0 build)))
+    (loop for (cell . metadata) in (nreverse *pending-definitions*) do
+      (setf (gethash (second cell) *vars*) cell
+            (cddr cell) (list metadata)))
+    compiled))
+
+(defun fail (node message &rest args)
+  (error "~A: ~A" (form-location node) (apply #'format nil message args)))
+
+(defun name-p (value)
+  (and (symbolp value)
+       (or (null (symbol-package value))
+           (eq (symbol-package value) (find-package :evergreen.clojure.names)))))
+
+(defun identifier (node)
+  (unless (and node (name-p (form-value node))) (error "expected an identifier"))
+  (form-value node))
+
+(defun bindings (node)
+  (unless (and node (vector-form-p (form-value node))) (error "expected a binding vector"))
+  (vector-form-items (form-value node)))
+
+(defun qualify (name)
+  (if (and (find #\/ name) (> (length name) 1)) name
+      (concatenate 'string *namespace* "/" name)))
+
+(defun var-cell (node)
+  (let ((name (symbol-name (identifier node))))
+    (or (find-var-cell (resolve-name name))
+        (find-var-cell (concatenate 'string "clojure.core/" name))
+        (unbound-name node name))))
+
+(defun body-forms (forms target)
+  (if forms
+      (loop for (node . more) on forms
+            for dst = (expression node (unless more target))
+            finally (return dst))
+      (literal nil)))
+
+(defun literal-map-p (node)
+  (and node (map-form-p (form-value node)) (not (map-form-set-p (form-value node)))))
+
+(defun check-conditions (checks)
+  (dolist (check checks)
+    (result :invoke (literal #'check-assertion) (expression check)
+            (literal (form-location check)))))
+
+(defun loop-body (forms slots &optional patterns conditions)
+  (let ((header (gensym)))
+    (emit :label header)
+    (emit :poll)
+    ;; Recompute the local names from the current iteration's slots.
+    (loop for pattern in patterns for slot in slots do (bind-pattern pattern slot))
+    (let ((pre nil) (post nil))
+      (when conditions
+        (loop for (key value) on (map-form-items (form-value conditions)) by #'cddr do
+          (cond ((eq (form-value key) (keyword-name "pre")) (setf pre (bindings value)))
+                ((eq (form-value key) (keyword-name "post")) (setf post (bindings value))))))
+      (check-conditions pre)
+      ;; With a postcondition the body no longer ends in tail position.
+      (let ((answer (body-forms forms (unless post (cons header slots)))))
+        (when post
+          (push (cons (clojure-name "%") answer) (builder-locals *body*))
+          (check-conditions post))
+        answer))))
+
+(defun recur-form (node args target)
+  (unless target (fail node "recur must be in tail position inside loop or fn"))
+  (unless (= (length args) (length (cdr target))) (fail node "wrong recur arity"))
+  ;; Snapshot every argument before assigning any iteration slot. An
+  ;; operand may refer directly to a slot another operand will replace.
+  (let ((values (loop for arg in args collect (result :copy (expression arg)))))
+    (loop for dst in (cdr target) for value in values do (emit :copy dst value))
+    (emit :jump (car target))
+    (literal nil)))
+
+(defun let-form (node args target loop-p)
+  (let ((pairs (bindings (first args)))
+        (outer (builder-locals *body*)) (slots nil))
+    (unless (evenp (length pairs)) (fail node "incomplete binding pair"))
+    (loop for (name value) on pairs by #'cddr do
+      (let ((dst (expression value)))
+        (when loop-p
+          (setf dst (result :copy dst))
+          (push dst slots))
+        (bind-pattern name dst)))
+    (prog1 (if loop-p (loop-body (rest args) (nreverse slots)
+                                (loop for (name) on pairs by #'cddr collect name))
+               (body-forms (rest args) target))
+      (setf (builder-locals *body*) outer))))
+
+(defun function-dispatch (fixed variadic named)
+  ;; Each branch is an ordinary Core closure. Pass an optional self
+  ;; reference separately so recur still has exactly the source slots.
+  (lambda (&rest functions)
+    (let ((branches (mapcar (lambda (entry) (cons (car entry) (nth (cdr entry) functions)))
+                            fixed))
+          (rest-fn (when variadic (nth (cdr variadic) functions))))
+      (labels ((invoke (&rest args)
+                 (let* ((count (length args)) (branch (cdr (assoc count branches))))
+                   (unless branch
+                     (unless (and variadic (>= count (car variadic)))
+                       (error "no function body accepts ~D arguments" count))
+                     (let* ((n (car variadic)) (tail (nthcdr n args)))
+                       (setf args (append (subseq args 0 n)
+                                          (list (when tail (persistent-list tail))))
+                             branch rest-fn)))
+                   (apply branch (if named (cons #'invoke args) args)))))
+        (if variadic
+            (register-variadic #'invoke (car variadic) named rest-fn)
+            #'invoke)))))
+
+(defun fn-branch (self params body group)
+  (let ((start (if self 1 0)))
+    (closure (+ start (length params))
+      (lambda ()
+        ;; By the time a branch runs all its siblings are installed.
+        ;; Read the closures themselves so identity and variadic apply work.
+        (loop for (name . cell) in group unless (eq name self) do
+          (push (cons name (result :car (lexical-home cell))) (builder-locals *body*)))
+        (when self (push (cons self 0) (builder-locals *body*)))
+        (loop for (param . more) on params for name = (form-value param)
+              when (and (name-p name) (find name more :key #'form-value))
+                do (fail param "duplicate parameter"))
+        ;; A lone map is the return value, even if it contains :pre.
+        (let ((conditions (when (and (cdr body) (literal-map-p (car body))) (pop body))))
+          (loop-body body (loop repeat (length params) for i from start collect i)
+                     params conditions))))))
+
+(defun fn-form (node args &optional group)
+  (let* ((self (when (and args (name-p (form-value (car args)))) (identifier (pop args))))
+         (branches (if (and args (vector-form-p (form-value (first args))))
+                       (list args)
+                       (loop for clause in args for forms = (form-value clause)
+                             do (unless (consp forms) (fail clause "invalid function body"))
+                             collect forms)))
+         (fixed nil) (variadic nil) (bodies nil))
+    (unless branches (fail node "missing function body"))
+    (loop for (header . body) in branches for index from 0
+          for params = (bindings header)
+          for amp = (position (intern "&" :evergreen.clojure.names) params :key #'form-value)
+          do (if amp
+                 (progn
+                   (when variadic (fail header "multiple variadic bodies"))
+                   (unless (and (= (length params) (+ amp 2))
+                                (not (eq (form-value (nth (1+ amp) params))
+                                         (form-value (nth amp params)))))
+                     (fail header "expected one binding after &"))
+                   (setf variadic (cons amp index)
+                         params (append (subseq params 0 amp) (nthcdr (1+ amp) params))))
+                 (progn
+                   (when (assoc (length params) fixed) (fail header "duplicate function arity"))
+                   (push (cons (length params) index) fixed)))
+             (push (fn-branch self params body group) bodies))
+    (when (and variadic (some (lambda (entry) (> (car entry) (car variadic))) fixed))
+      (fail node "fixed arity exceeds variadic minimum"))
+    (if (or self variadic (cdr bodies))
+        (apply #'result :invoke (literal (function-dispatch fixed variadic self)) (nreverse bodies))
+        (car bodies))))
+
+(defun letfn-form (node args target)
+  (let ((pairs (bindings (first args))) (outer (builder-locals *body*)) (group nil))
+    (unless (evenp (length pairs)) (fail node "incomplete letfn binding"))
+    ;; Allocate a fresh set of cells at each evaluation. A closure can
+    ;; capture a later sibling before that sibling has been constructed.
+    (loop for (key) on pairs by #'cddr for name = (identifier key) for cell = (list name) do
+      (when (assoc name group) (fail key "duplicate letfn binding"))
+      (push (cons name cell) group)
+      (push (cons cell (result :cons (literal nil) (literal nil))) (builder-locals *body*)))
+    (setf group (nreverse group))
+    (loop for (nil value) on pairs by #'cddr for (name . cell) in group
+          for form = (form-value value) do
+      (unless (member (operator-name form) '("fn" "fn*") :test #'equal)
+        (fail value "expected a function in letfn"))
+      (let ((fn (fn-form value (rest form) group)))
+        (emit :cell-store (lexical-home cell) fn)
+        (push (cons name fn) (builder-locals *body*))))
+    (prog1 (body-forms (rest args) target)
+      (setf (builder-locals *body*) outer))))
+
+(defun defn-declaration (node signature metadata)
+  (flet ((attributes (entry)
+           (each-entry (quoted-data entry)
+                       (lambda (k v) (setf metadata (put metadata k v))))))
+    (when (and signature (stringp (form-value (first signature))))
+      (setf metadata (put metadata (keyword-name "doc") (form-value (pop signature)))))
+    (when (literal-map-p (first signature)) (attributes (pop signature)))
+    (unless signature (fail node "missing function body"))
+    (let ((single (vector-form-p (form-value (first signature)))))
+      (when (and (not single) (literal-map-p (car (last signature))))
+        (attributes (car (last signature)))
+        (setf signature (butlast signature)))
+      (let ((params (if single (list (car signature))
+                        (loop for clause in signature for parts = (form-value clause)
+                              unless (consp parts) do (fail clause "invalid function body")
+                              collect (first parts)))))
+        (values signature (put metadata (keyword-name "arglists")
+                               (persistent-list (mapcar #'quoted-data params))))))))
+
+(defun def-form (node args functionp)
+  (let* ((name (qualify (symbol-name (identifier (first args)))))
+         (cell (or (find-var-cell name) (list nil name)))
+         (metadata (form-metadata (first args)))
+         (body (rest args)))
+    (unless (or functionp (= (length args) 2)) (fail node "expected a name and value"))
+    (when functionp
+      (multiple-value-setq (body metadata) (defn-declaration node body metadata)))
+    (push (cons cell metadata) *pending-definitions*)
+    (let ((dst (if functionp (fn-form node body) (expression (second args)))))
+      (emit :cell-store (literal cell) dst)
+      (literal cell))))
+
+(defun if-form (node args target)
+  (unless (<= 2 (length args) 3) (fail node "expected two or three operands"))
+  (let ((dst (home)) (test (expression (first args))) (no (gensym)) (done (gensym)))
+    (emit :branch-nil test no)
+    (emit :branch-eq test (literal :false) no)
+    (emit :copy dst (expression (second args) target))
+    (emit :jump done)
+    (emit :label no)
+    (emit :copy dst (if (third args) (expression (third args) target) (literal nil)))
+    (emit :label done)
+    dst))
+
+(defun inline-binary-p (op args)
+  ;; Keep large tables of constant expressions compact. A normal call
+  ;; still observes shadowing and redefinition. The inline equality
+  ;; path cannot succeed if a literal operand is not a fixnum.
+  (let ((values (mapcar #'form-value args)))
+    (not (or (every #'numeric-value-p values)
+             (and (equal op "=")
+                  (some (lambda (x) (and (numeric-value-p x) (not (typep x 'fixnum)))) values))))))
+
+(defun builtin-binary (op homes location)
+  ;; The operator was read before its operands, as for any call. While
+  ;; it is still the function clojure.core starts with, fixnums and
+  ;; doubles stay in line. A redefined or shadowed name takes the
+  ;; ordinary call.
+  (destructuring-bind (fn x y) homes
+    (labels ((numeric (builtin fast)
+               ;; Direct operations only accept host numbers. Preserve
+               ;; the inline paths for word integers and doubles. Route
+               ;; tagged values and mixed types to the Clojure function.
+               (guarded-binding fn builtin
+                 (lambda ()
+                   (let ((truth (literal t)) (other (gensym)) (direct (gensym))
+                         (end (gensym)) (dst (home))
+                         ;; A product can overflow a signed long even if
+                         ;; both operands are fixnums.
+                         (low (if (equal op "*") -2147483648 most-negative-fixnum))
+                         (high (if (equal op "*") 2147483647 most-positive-fixnum)))
+                     (dolist (v (list x y))
+                       (emit :branch-nil (result :fixnum-test v truth low high) other))
+                     (emit :jump direct)
+                     (emit :label other)
+                     (let ((fallback (gensym)))
+                       (dolist (v (list x y))
+                         (emit :branch-nil (result :tag-test v truth :double-float) fallback))
+                       (emit :label direct)
+                       (emit :copy dst (funcall fast))
+                       (emit :jump end)
+                       (emit :label fallback)
+                       (let ((checked (lambda (a b)
+                                        (unless (and (numeric-value-p a) (numeric-value-p b))
+                                          (invalid a b))
+                                        (funcall builtin a b))))
+                         (emit :copy dst (result :invoke (literal checked) x y))))
+                     (emit :label end)
+                     dst))
+                 (lambda () (emit-call homes))))
+             (invalid (a b)
+               (declare (ignore a b))
+               (error "~A: ~A requires numeric operands" location op))
+             (arithmetic (kind builtin)
+               (numeric builtin (lambda () (result kind x y (failure-slot #'invalid))))))
+      (cond ((member op '("<" ">" "<=" ">=") :test #'equal)
+             (let ((builtin (symbol-function
+                             (cdr (assoc op '(("<" . less-than) (">" . greater-than)
+                                              ("<=" . at-most) (">=" . at-least))
+                                         :test #'equal)))))
+               (if (eq egcl.abi::*machine-target* :x64)
+                   (numeric builtin
+                            (lambda () (ordered-test op x y #'invalid (literal :true) (literal :false))))
+                   (emit-call homes))))
+            ((equal op "+") (arithmetic :add #'add-numbers))
+            ((equal op "-") (arithmetic :sub #'subtract-numbers))
+            ((equal op "*") (arithmetic :rational-product #'multiply-numbers))
+            (t
+             (guarded-binding fn #'equal-values
+               (lambda ()
+                 ;; Two fixnums are equal exactly when they are identical.
+                 (guarded-fixnum-operation x y
+                   (lambda ()
+                     (let ((same (gensym)) (done (gensym)) (dst (home)))
+                       (emit :branch-eq x y same)
+                       (emit :copy dst (literal :false))
+                       (emit :jump done)
+                       (emit :label same)
+                       (emit :copy dst (literal :true))
+                       (emit :label done)
+                       dst))
+                   (lambda () (result :invoke (literal #'equal-values) x y))))
+               (lambda () (emit-call homes))))))))
+
+(defun vector-expression (items)
+  ;; A literal can have more items than the native call argument limit.
+  ;; Fill a vector one leaf at a time, carrying the previous result
+  ;; forward and evaluating each source expression once, left to right.
+  (if (<= (length items) 32)
+      (apply #'result :invoke (literal #'make-vec) (mapcar #'expression items))
+      (let ((out (literal (make-vec))) (append-items (literal #'extend-vector)))
+        (loop while items do
+          (setf out (apply #'result :invoke append-items out
+                           (loop repeat 32 while items collect (expression (pop items))))))
+        out)))
+
+(defun expression (node &optional target)
+  (let* ((node (expand-use node)) (value (form-value node)))
+    (cond ((and (form-metadata node)
+                (or (map-form-p value) (vector-form-p value) (eq value :empty)
+                    (member (operator-name value) '("fn" "fn*") :test #'equal)))
+           ;; Metadata on a literal or function is evaluated in the same
+           ;; lexical scope. Quoted collections keep their metadata as data.
+           (let ((where (form-location node)))
+             (result :invoke (literal #'with-meta) (expression (form value where))
+                     (expression (source-form (form-metadata node) where)))))
+          ((name-p value)
+           (or (lexical-home value) (read-var node)))
+          ((map-form-p value)
+           (apply #'result :invoke
+                  (literal (if (map-form-set-p value) #'set-literal #'map-literal))
+                  (mapcar #'expression (map-form-items value))))
+          ((vector-form-p value) (vector-expression (vector-form-items value)))
+          ((atom value) (literal value))
+          (t
+           (let ((args (cdr value)) (op (operator-name value)))
+             (cond ((equal op "quote")
+                    (unless (= (length args) 1) (fail node "quote takes one argument"))
+                    (literal (quoted-data (first args))))
+                   ;; The portable delay macro expands to this constructor.
+                   ((and (equal op "new") (= 2 (length args))
+                         (eq (form-value (first args)) (clojure-name "clojure.lang.Delay")))
+                    (result :invoke (literal #'make-delay) (expression (second args))))
+                   ((member op '("import" "new" "." "..") :test #'equal)
+                    (unavailable-host node))
+                   ((equal op "var") (compile-var node args))
+                   ((equal op "binding") (compile-binding node args))
+                   ((equal op "try") (compile-try args))
+                   ((equal op "throw") (compile-throw node args))
+                   ((equal op "if") (if-form node args target))
+                   ((equal op "do") (body-forms args target))
+                   ((equal op "letfn*") (letfn-form node args target))
+                   ((equal op "let") (let-form node args target nil))
+                   ((equal op "loop") (let-form node args nil t))
+                   ((equal op "recur") (recur-form node args target))
+                   ((equal op "dosync")
+                    (result :invoke (literal #'dosync)
+                            (closure 0 (lambda () (body-forms args nil)))))
+                   ((equal op "future")
+                    (result :invoke (literal #'submit-future)
+                            (closure 0 (lambda () (loop-body args nil)))))
+                   ((equal op "lazy-seq")
+                    (result :invoke (literal #'deferred)
+                            (closure 0 (lambda () (loop-body args nil)))))
+                   ((member op '("fn" "fn*") :test #'equal) (fn-form node args))
+                   ((equal op "def") (def-form node args nil))
+                   ((equal op "defn") (def-form node args t))
+                   ((and (member op '("+" "-" "*" "=" "<" ">" "<=" ">=") :test #'equal)
+                         (= (length args) 2)
+                         (inline-binary-p op args))
+                    (builtin-binary op (mapcar #'expression value) (form-location node)))
+                   (t (emit-call (mapcar #'expression value)))))))))
+
+(defun top-level (node)
+  (let* ((*core-name* 'clojure) (node (expand-use node))
+         (value (form-value node)) (op (operator-name value)))
+    (cond ((equal op "ns") (enter-namespace node (cdr value)))
+          ((equal op "require") (require-forms (cdr value)))
+          ((equal op "defprotocol") (install-protocol node (cdr value)))
+          ((equal op "extend-type") (extend-groups (class-at (second value)) (cddr value) nil))
+          ((equal op "extend-protocol") (extend-groups (protocol-at (second value)) (cddr value) t))
+          ((equal op "defrecord") (install-record node (cdr value)))
+          ((equal op "defmacro") (install-macro node (cdr value)))
+          ((equal op "do")
+           (let ((last nil))
+             (dolist (form (cdr value) last) (setf last (top-level form)))))
+          (t
+           (let ((result (funcall (compile-form (lambda () (expression node))))))
+             (when (member op '("defn" "def") :test #'equal)
+               (remhash (second result) *macros*))
+             result)))))
