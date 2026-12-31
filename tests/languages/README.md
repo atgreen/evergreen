@@ -120,6 +120,36 @@ command returns nonzero. All four iteration and eight numbers differences
 match [the documented choices](../../docs/user/ansi.md). The second command
 for those chapters passed all 2,287 cases.
 
+## Independent R7RS checks
+
+`make test-scheme-larceny` runs the 15 small-library programs from
+[Larceny's adaptation of Racket's suite](https://github.com/larcenists/larceny/tree/055102188f98887c10d2a0580d25f797c50e346b/test/R7RS/Lib).
+Git and Python 3.12 or later are sufficient after building Evergreen.
+The upstream LGPL sources remain outside this repository. The runner
+extracts the pinned Git objects into a temporary directory. It mirrors
+the base include files to support paths relative to the including file.
+It leaves all Scheme code unchanged. For another mode or checkout run
+
+```sh
+python3 tests/languages/larceny.py --tier t2 --suite build/larceny
+```
+
+Automatic mode passed 2,143 of 2,149 checks. The runner requires the
+exact output of every program except for the reported countdown speed.
+It rejects missing and extra checks, changes to diagnostics, skips,
+timeouts and unexpected passes. These six disagreements are visible
+and kept separate from passes. See the [corrected report](https://standards.scheme.org/corrected-r7rs/r7rs-Z-H-8.html).
+
+| Clause | Program | Checks | Reason |
+| --- | --- | ---: | --- |
+| 6.2.6 | inexact | 2 | A divisor of exact zero is an error even with an inexact dividend. The suite expects infinity or NaN. |
+| 6.8 | base | 2 | A five-element vector copy cannot fit at index two of a five-element destination. Evergreen rejects it and leaves the vector unchanged. The second check expects a truncated copy. |
+| 6.9 | base | 2 | A byte ranges from 0 to 255. The suite expects negative initializers to wrap. |
+
+The suite also exercises multi-operand unquote and unquote-splicing in
+element position. Evergreen supports these R6RS extensions. They are
+outside the single-operand grammar in R7RS-small section 7.1.4.
+
 ## R7RS-small tests
 
 Use the [Chibi suite](https://github.com/ashinn/chibi-scheme/blob/56295fae015e25f790f6a71b8ae64643ec663df0/tests/r7rs-tests.scm)

@@ -119,6 +119,10 @@ test-egscm: egscm ## Run Scheme reader and standalone application checks
 	python3 tests/languages/continuations.py
 	python3 tests/languages/scheme-tail.py
 
+.PHONY: test-scheme-larceny
+test-scheme-larceny: egscm ## Run the independent Larceny R7RS-small programs
+	python3 tests/languages/larceny.py
+
 test-scheme-packages: egscm ## Run pinned SRFI 64, Snow Fort and Akku suites
 	python3 tests/languages/scheme-packages.py
 
