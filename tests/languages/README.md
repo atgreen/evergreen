@@ -551,6 +551,39 @@ without resolving the built-in library, the test also renames only the
 namespace in a temporary copy. These cases are separate from the
 cross-dialect counts.
 
+To see which upstream source files load as scripts, run
+
+```sh
+make egclj
+python3 tests/languages/clojure-coverage.py --load-sources --out build/clojure
+```
+
+The command checks the inventory and extracts source files from the
+checksummed base Clojure jar to a temporary directory. Each namespace's
+own file runs unchanged in a fresh process, with sibling sources available
+for dependencies. A dependency can still resolve to an installed native
+library. The command writes each tier's first diagnostic to `sources.tsv`.
+It fails on a timeout, unexpected exit, disagreement between tiers or
+regression loading either of the two known working sources.
+
+At `b452f7164`, the three modes agreed on all 36 files. Only
+`clojure.set` and `clojure.template` loaded. The first failures, including
+those inside dependencies, broke down as follows.
+
+| First failure | Namespaces |
+| --- | ---: |
+| Java interop, including `PersistentList` in `clojure.core` | 13 |
+| Unsupported namespace clause | 10 |
+| Unresolved `*warn-on-reflection*` | 8 |
+| Unresolved `alias` or `mapcat` | 2 |
+| Separate `clojure.spec.alpha` dependency absent from the base jar | 1 |
+
+A load only evaluates top-level forms. It cannot establish that all
+functions work. Conversely, the native library can support an API
+whose upstream implementation uses Java. For example, the native
+`clojure.walk/keywordize-keys` probe passes even though the original
+`clojure.walk` file stops at a Java operation.
+
 Run `make test-egclj-suite` to repeat just the independent
 [jank-lang/clojure-test-suite](https://github.com/jank-lang/clojure-test-suite/tree/190712e94e1b5c8d26dc11229817a0e759b97831)
 (MPL 2.0). The runner fetches this revision into `build/clojure-test-suite`.

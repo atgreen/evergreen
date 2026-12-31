@@ -9,6 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from zipfile import ZipFile
 
 from accept import jars, reference_jar
 from clojure_reference import binary
@@ -213,6 +214,55 @@ def write_evidence(output, entries, cases, hosts):
     print(len(names), "public names exercised,", arities, "declared arities exercised")
 
 
+def load_sources(jar_path, entries, output):
+    """Measure direct loads separately from tests of the installed native APIs."""
+    loaded = set()
+    failures = []
+    with (tempfile.TemporaryDirectory(dir=output.parent.resolve()) as tmp,
+          ZipFile(jar_path) as jar, output.open("w") as out):
+        root = Path(tmp)
+        exe = Path(shutil.copy2(binary, root))
+        print("egclj", sha256(exe.read_bytes()).hexdigest())
+        for path in jar.namelist():
+            if path.startswith("clojure/") and path.endswith((".clj", ".cljc")):
+                jar.extract(path, root)
+        writer = csv.writer(out, delimiter="\t", lineterminator="\n")
+        writer.writerow(["namespace", "tier", "status", "diagnostic"])
+        for name, (kind, _) in entries.items():
+            if kind != "namespace":
+                continue
+            path = name.replace(".", "/").replace("-", "_") + ".clj"
+            # Run as a script at the source root so require can find siblings.
+            # Requiring the target by name could select a built-in instead.
+            script = root / (name + ".clj")
+            script.write_bytes(jar.read(path))
+            outcomes = set()
+            for tier in ("auto", "t1", "t2"):
+                p = subprocess.run([exe, "--tier", tier, script.name], cwd=root, timeout=30,
+                                   text=True, capture_output=True)
+                detail = p.stderr.strip().replace(str(root) + "/", "")
+                if p.returncode == 0 and not p.stderr:
+                    status = "loaded"
+                elif p.returncode == 1 and p.stderr:
+                    status = "blocked"
+                else:
+                    status = f"unexpected exit {p.returncode}"
+                    failures.append((name, tier, status))
+                writer.writerow([name, tier, status, detail])
+                outcomes.add((status, detail))
+            if len(outcomes) != 1:
+                failures.append((name, "tiers disagree"))
+                continue
+            status, detail = outcomes.pop()
+            if status == "loaded":
+                loaded.add(name)
+            print(name, status, detail, flush=True)
+    print(len(loaded), "sources loaded on all three tiers")
+    missing = {"clojure.template", "clojure.set"} - loaded
+    if failures or missing:
+        raise SystemExit(f"Source load regressions: {failures}, missing {sorted(missing)}")
+
+
 def compare(args, cp, entries):
     import json
     manifest = "".join("\t".join(case) + "\n" for case in PROBES)
@@ -273,11 +323,15 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--cljn", default=shutil.which("cljn") or "jank")
     mode.add_argument("--inventory-only", action="store_true")
+    mode.add_argument("--load-sources", action="store_true",
+                      help="report direct loads of unmodified library sources on all native tiers")
     mode.add_argument("--evergreen-only", action="store_true", help="require all native probes to pass")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     cp = os.pathsep.join(reference_jar(*jar) for jar in jars)
     entries = inventory(cp, args.out / "inventory.tsv")
-    if not args.inventory_only:
+    if args.load_sources:
+        load_sources(cp.split(os.pathsep)[0], entries, args.out / "sources.tsv")
+    elif not args.inventory_only:
         compare(args, cp, entries)
