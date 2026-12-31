@@ -43,6 +43,10 @@
 
 ;;; The type hierarchy
 
+;; Builtin types whose values an instance of a subclass can carry.
+(defparameter +value-types+ '("int" "float" "str" "bytes" "tuple" "frozenset" "list" "dict" "set"))
+(defparameter +mutable-value-types+ '("list" "dict" "set"))
+
 (defun define-builtin-type (name bases &key (native :builtin))
   (let ((type (make-type name (mapcar #'builtin-type bases) :native native)))
     (setf (gethash name *builtin-types*) type
@@ -56,9 +60,15 @@
      ,@(loop for (name lambda-list . body) in methods
              collect (if (eq lambda-list :keywords)
                          `(setf (gethash ,name dict)
-                                (native-method ,name (builtin-lambda ,name ,(first body) ,@(rest body))))
+                                (value-method ,type-name ,name (builtin-lambda ,name ,(first body) ,@(rest body))))
                          `(setf (gethash ,name dict)
-                                (native-method ,name (lambda ,lambda-list ,@body)))))))
+                                (value-method ,type-name ,name (lambda ,lambda-list ,@body)))))))
+
+(defun value-method (type-name name fn)
+  (let ((method (native-method name fn)))
+    (setf (native-method-value-type method)
+          (and (member type-name +value-types+ :test #'equal) t))
+    method))
 
 (defparameter +exception-tree+
   '(("BaseException" "object")
@@ -82,11 +92,10 @@
     ("Warning" "Exception") ("UserWarning" "Warning") ("DeprecationWarning" "Warning")
     ("RuntimeWarning" "Warning")))
 
-;; Builtin types a class statement cannot extend yet.
+;; Builtin types a class statement cannot extend.
 (defparameter +unsubclassable+
   '("bool" "NoneType" "function" "builtin_function_or_method" "method" "range" "slice"
-    "NotImplementedType" "ellipsis" "iterator" "int" "float" "str" "bytes" "list" "tuple"
-    "dict" "set" "frozenset" "generator" "coroutine" "async_generator"
+    "NotImplementedType" "ellipsis" "iterator" "generator" "coroutine" "async_generator"
     "module" "property" "staticmethod" "classmethod" "super" "type"))
 
 (defun define-types ()
@@ -117,6 +126,9 @@
 (defun new-object (class &rest args)
   (declare (ignore args))
   (unless (py-type-p class) (type-fail "object.__new__(X): X is not a type object"))
+  (when (value-base class)
+    (progn
+      (type-fail "object.__new__(~A) is not safe, use ~A.__new__()" (py-type-name class) (py-type-name class))))
   (when (member (py-type-native class) '(:builtin-only))
     (type-fail "object.__new__(~A) is not safe, use ~A.__new__()" (py-type-name class) (py-type-name class)))
   (if (subtype-p class (builtin-type "BaseException"))
@@ -203,8 +215,109 @@
 
 ;;; Constructors for builtin types
 
+(defun value-base (class)
+  "The builtin value type CLASS derives from, if any."
+  (find-if (lambda (c) (and (eq (py-type-native c) :builtin)
+                            (member (py-type-name c) +value-types+ :test #'equal)))
+           (py-type-mro class)))
+
 (defun constructor (type-name fn)
-  (setf (gethash "__new__" (py-type-dict (builtin-type type-name))) (py-staticmethod fn)))
+  ;; For a value type, T.__new__(cls, ...) with a subclass makes an
+  ;; instance of it that carries the value. A mutable one starts empty
+  ;; and __init__ fills it, as in CPython.
+  (let ((type (builtin-type type-name)))
+    (setf (gethash "__new__" (py-type-dict type))
+          (py-staticmethod
+           (if (member type-name +value-types+ :test #'equal)
+               (builtin-lambda "__new__" (args keywords)
+                 (let ((cls (first args)))
+                   (if (or (eq cls type) (not (py-type-p cls)) (not (subtype-p cls type)))
+                       (call-lisp-function fn args keywords)
+                       (let ((object (if (subtype-p cls (builtin-type "BaseException"))
+                                         (%make-py-exception cls)
+                                         (%make-py-object cls))))
+                         (setf (py-object-value object)
+                               (if (member type-name +mutable-value-types+ :test #'equal)
+                                   (call-lisp-function fn (list type) nil)
+                                   (call-lisp-function fn (cons type (cdr args)) keywords)))
+                         object))))
+               fn)))))
+
+(defun value-type-dunders ()
+  "Give the value types the special methods the object protocol looks
+up, in terms of the generic operations, so a subclass inherits them."
+  (dolist (type-name (cons "bool" +value-types+))
+    (let ((dict (py-type-dict (builtin-type type-name)))
+          (container (member type-name '("str" "bytes" "tuple" "frozenset" "list" "dict" "set") :test #'equal)))
+      ;; However it was defined, a method of a value type takes the value.
+      (maphash (lambda (name method)
+                 (declare (ignore name))
+                 (when (native-method-p method) (setf (native-method-value-type method) t)))
+               dict)
+      (flet ((method (name fn)
+               (unless (nth-value 1 (gethash name dict))
+                 (let ((m (native-method name fn)))
+                   (setf (native-method-value-type m) t (gethash name dict) m)))))
+        (method "__repr__" #'py-repr)
+        ;; Other types inherit object.__str__, which uses the class's __repr__.
+        (when (equal type-name "str") (method "__str__" #'identity))
+        (method "__bool__" #'truth)
+        (method "__hash__" #'py-hash)
+        (method "__format__" (lambda (self &optional (spec "")) (py-format self spec)))
+        (method "__eq__" (lambda (self other)
+                           (let ((other (native-value other)))
+                             (if (py-object-p other) :not-implemented (bool (py-eq self other))))))
+        (method "__ne__" (lambda (self other)
+                           (let ((other (native-value other)))
+                             (if (py-object-p other) :not-implemented (bool (not (py-eq self other)))))))
+        (loop for (name . test) in '(("__lt__" . :lt) ("__le__" . :le) ("__gt__" . :gt) ("__ge__" . :ge))
+              do (let ((test test))
+                   (method name (lambda (self other)
+                                  (let ((order (native-order self (native-value other))))
+                                    (cond ((null order) :not-implemented)
+                                          ((eq order :unordered) :false)
+                                          (t (bool (ecase test (:lt (< order 0)) (:le (<= order 0))
+                                                     (:gt (> order 0)) (:ge (>= order 0)))))))))))
+        (loop for (op name reflected) in +operator-methods+
+              do (let ((op op))
+                   (method name (lambda (self other) (native-binary op self (native-value other))))
+                   (method reflected (lambda (self other) (native-binary op (native-value other) self)))))
+        (when container
+          (method "__len__" #'py-len)
+          (method "__iter__" #'py-iter)
+          (method "__contains__" #'contains))
+        (when (member type-name '("str" "bytes" "tuple" "list" "dict") :test #'equal)
+          (method "__getitem__" #'get-item))
+        (when (member type-name '("list" "dict") :test #'equal)
+          (method "__setitem__" (lambda (self key value) (set-item self key value) nil))
+          (method "__delitem__" (lambda (self key) (delete-item self key) nil)))
+        (when (member type-name '("int" "float" "bool") :test #'equal)
+          (method "__int__" (lambda (self) (if (floatp self) (truncate self) (numeric self))))
+          (method "__float__" #'to-float)
+          (method "__neg__" #'negate)
+          (method "__pos__" #'positive)
+          (method "__abs__" #'py-abs)
+          (method "__round__" #'py-round)
+          (method "__trunc__" (lambda (self) (if (floatp self) (truncate self) (numeric self)))))
+        (when (member type-name '("int" "bool") :test #'equal)
+          (method "__index__" #'numeric)
+          (method "__invert__" #'invert)))))
+  ;; A subclass of a mutable type starts empty. Its __init__ fills it.
+  (flet ((init (type-name fn)
+           (let ((m (native-method "__init__" fn)))
+             (setf (native-method-value-type m) t
+                   (gethash "__init__" (py-type-dict (builtin-type type-name))) m))))
+    (init "dict" (builtin-lambda "__init__" (args keywords)
+                   (let ((self (first args)))
+                     (when (cdr args) (update-dict self (second args)))
+                     (loop for (k . v) in keywords do (dict-set self k v))
+                     nil)))
+    (init "list" (lambda (self &optional (items #()))
+                   (setf (py-list-items self) (py-list-items (list-from-iterable items)))
+                   nil))
+    (init "set" (lambda (self &optional (items #()))
+                  (setf (py-set-dict self) (py-set-dict (make-set (iterate-list items))))
+                  nil))))
 
 (defun parse-int-text (text base)
   (let* ((s (string-trim '(#\Space #\Tab #\Newline #\Return) (remove #\_ text)))
@@ -350,8 +463,10 @@
 ;;; Methods
 
 (defun text-arg (x what)
-  (unless (stringp x) (type-fail "~A must be str, not ~A" what (type-name x)))
-  x)
+  (if (stringp x) x
+      (let ((value (native-value x)))
+        (unless (stringp value) (type-fail "~A must be str, not ~A" what (type-name x)))
+        value)))
 
 (defun whitespace-p (c) (member c '(#\Space #\Tab #\Newline #\Return #\Page #.(code-char 11) #.(code-char 28)
                                     #.(code-char 29) #.(code-char 30) #.(code-char 31) #.(code-char 133)
@@ -586,7 +701,13 @@
     (dotimes (i count)
       (let ((p (aref parts i)))
         (unless (stringp p)
-          (type-fail "sequence item ~D: expected str instance, ~A found" i (type-name p)))
+          ;; An instance of a str subclass: copy the vector and keep its text.
+          (let ((text (native-value p)))
+            (unless (stringp text)
+              (type-fail "sequence item ~D: expected str instance, ~A found" i (type-name p)))
+            (when (eq parts (and (py-list-p items) (py-list-items items)))
+              (setf parts (copy-seq parts)))
+            (setf (aref parts i) text p text)))
         (incf total (length p))))
     (let ((out (make-string (+ total (* (length separator) (max 0 (1- count))))))
           (position 0))
@@ -1235,6 +1356,7 @@ value. Return the sum and +STOP+, or the sum and that value."
   (file-methods)
   (generator-methods)
   (namespace-methods)
+  (value-type-dunders)
   (clrhash *builtins*)
   (define-builtins)
   (define-native-modules))

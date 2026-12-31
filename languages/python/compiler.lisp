@@ -579,6 +579,13 @@ is this call site's vector of a type, the epoch and the answer."
         (let ((attr (if (or (eq type (bt "type")) (eq type (bt "module")) (eq type (bt "super")))
                         +unbound+
                         (type-lookup type name))))
+          ;; On an instance of a class derived from a builtin type, a
+          ;; builtin method takes the value the instance carries.
+          (when (and (native-method-p attr) (native-method-value-type attr)
+                     (null (py-type-native type)))
+            (let ((fn (native-method-fn attr)))
+              (setf attr (native-method (native-method-name attr)
+                                        (lambda (self &rest args) (apply fn (native-value self) args))))))
           (setf (svref cache 0) type (svref cache 1) *method-epoch* (svref cache 2) attr)
           attr))))
 

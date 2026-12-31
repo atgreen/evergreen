@@ -30,7 +30,9 @@
 
 (defstruct (py-type (:constructor %make-py-type)) name (module "builtins") bases mro
   (dict (make-hash-table :test 'equal)) native)
-(defstruct (py-object (:constructor %make-py-object (type))) type (dict nil))
+;; VALUE is the builtin value an instance of a class derived from int,
+;; str, dict and the like stands for. See NATIVE-VALUE.
+(defstruct (py-object (:constructor %make-py-object (type))) type (dict nil) (value nil))
 (defstruct (py-exception (:include py-object) (:constructor %make-py-exception (type)))
   (args #()) location cause context (suppress-context nil) traceback
   ;; The state machine running where it was raised, and the RuntimeError
@@ -40,7 +42,9 @@
 (defstruct py-function name qualname code (positional 0) names defaults kwonly kwdefaults
   star dstar dict module doc generator simple closure-p
   flavor)                         ; :COROUTINE or :ASYNC-GENERATOR for async def
-(defstruct (native-method (:constructor native-method (name fn))) name fn)
+;; VALUE-TYPE marks a method of a builtin value type. It takes the
+;; builtin value, also when it is called on an instance of a subclass.
+(defstruct (native-method (:constructor native-method (name fn))) name fn value-type)
 (defstruct (bound-method (:constructor bound-method (self function))) self function)
 (defstruct (py-property (:constructor py-property (fget &optional fset fdel doc))) fget fset fdel doc)
 (defstruct (py-staticmethod (:constructor py-staticmethod (function))) function)
@@ -189,7 +193,17 @@ left one becomes a RuntimeError (PEP 479)."
         (make-condition 'py-raised :exception e))))
 
 (defun lisp-message (c)
-  (handler-case (princ-to-string c) (error () (string (type-of c)))))
+  ;; An internal type error names what it got: it is a bug in the runtime.
+  (handler-case
+      (if (typep c 'type-error)
+          (format nil "internal error: ~A is not ~A"
+                  (let ((datum (type-error-datum c)))
+                    (if (or (py-object-p datum) (stringp datum) (numberp datum) (symbolp datum))
+                        (format nil "~A (~A)" (py-repr datum) (type-name datum))
+                        (type-of datum)))
+                  (type-error-expected-type c))
+          (princ-to-string c))
+    (error () (string (type-of c)))))
 
 (defmacro with-python-errors (&body body)
   ;; Translate before unwinding so the location is the failing one.
@@ -294,12 +308,19 @@ left one becomes a RuntimeError (PEP 479)."
   (let ((method (special-method x name)))
     (if method (values (apply #'call-method method x args) t) (values nil nil))))
 
+(defun native-value (x)
+  "The builtin value X stands for: X itself, or the value an instance of
+a class derived from a builtin type carries."
+  (if (py-object-p x) (or (py-object-value x) x) x))
+
 (defun call-method (method self &rest args)
   ;; METHOD came from a class dictionary. Bind it the way attribute
   ;; lookup would, without allocating a bound method object.
   (typecase method
     (py-function (apply #'call-function method self args))
-    (native-method (apply (native-method-fn method) self args))
+    (native-method (apply (native-method-fn method)
+                          (if (native-method-value-type method) (native-value self) self)
+                          args))
     (py-staticmethod (apply #'py-call (py-staticmethod-function method) args))
     (py-classmethod (apply #'py-call (py-classmethod-function method) (py-type-of self) args))
     (function (apply method self args))
@@ -524,7 +545,11 @@ method they found for a type until it does, see SITE-METHOD.")
   (typecase f
     (py-function (apply (py-function-code f) (bind-arguments f args keywords)))
     (bound-method (call-general (bound-method-function f) (cons (bound-method-self f) args) keywords))
-    (native-method (call-general (native-method-fn f) args keywords))
+    (native-method (call-general (native-method-fn f)
+                                 (if (and (native-method-value-type f) args)
+                                     (cons (native-value (car args)) (cdr args))
+                                     args)
+                                 keywords))
     (function (call-lisp-function f args keywords))
     (py-type (instantiate f args keywords))
     (t (let ((method (special-method f "__call__")))
@@ -654,7 +679,7 @@ method they found for a type until it does, see SITE-METHOD.")
   "Python ==, as a Lisp generalized boolean."
   (cond
     ((eq x y) (not (and (floatp x) (nan-p x))))
-    ((stringp x) (and (stringp y) (string-equal-p x y)))
+    ((and (stringp x) (stringp y)) (string-equal-p x y))
     ((and (number-p x) (number-p y)) (= (numeric x) (numeric y)))
     ((and (simple-vector-p x) (simple-vector-p y))
      (and (= (length x) (length y)) (every #'py-eq x y)))

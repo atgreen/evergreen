@@ -174,7 +174,8 @@
     (if (or (py-object-p x) (py-object-p y))
         (let ((answer (rich-binary x y (second entry) (third entry))))
           (if (eq answer :not-implemented)
-              (let ((native (native-binary op x y)))
+              ;; Instances of classes derived from builtin types.
+              (let ((native (native-binary op (native-value x) (native-value y))))
                 (if (eq native :not-implemented) (unsupported op x y) native))
               answer))
         (let ((native (native-binary op x y)))

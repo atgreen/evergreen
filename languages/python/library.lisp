@@ -229,6 +229,7 @@
                                  ((#\r) (format-string (py-repr value) (progn (setf (spec-sign spec) nil) spec)))
                                  ((#\a) (format-string (ascii-repr value) (progn (setf (spec-sign spec) nil) spec)))
                                  ((#\d #\i #\u)
+                                  (setf value (native-value value))
                                   (unless (number-p value) (type-fail "%~A format: a real number is required, not ~A" conversion (type-name value)))
                                   (setf (spec-type spec) #\d (spec-precision spec) nil)
                                   (when (spec-zero spec) (setf (spec-align spec) #\=))
