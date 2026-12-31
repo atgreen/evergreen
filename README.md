@@ -39,14 +39,34 @@ Exception. It is built with AI assistance, and comes with no warranty.
 
 ## Try it in your browser
 
-[Open the EGCL REPL](https://atgreen.github.io/evergreen/repl/). It is the
-experimental [WebAssembly port](docs/user/browser.md), which runs on your own
-machine. It needs a recent Chrome or Firefox and downloads about 10 MB. Safari
-has not been tested.
+Each REPL runs on your own machine, in the experimental
+[WebAssembly port](docs/user/browser.md). Nothing is installed and nothing
+is sent to a server.
 
-The same port runs the other two Lisps:
-[Evergreen Scheme](https://atgreen.github.io/evergreen/repl/scheme/) and the
-[Clojure preview](https://atgreen.github.io/evergreen/repl/clojure/).
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <h3>Common Lisp</h3>
+      <a href="https://atgreen.github.io/evergreen/repl/"><b>▶&nbsp;Open&nbsp;the&nbsp;REPL</b></a><br>
+      <sub><code>egcl</code> · ANSI Common Lisp</sub>
+    </td>
+    <td align="center" width="33%">
+      <h3>Scheme</h3>
+      <a href="https://atgreen.github.io/evergreen/repl/scheme/"><b>▶&nbsp;Open&nbsp;the&nbsp;REPL</b></a><br>
+      <sub><code>egscm</code> · R7RS-small with SRFIs</sub>
+    </td>
+    <td align="center" width="33%">
+      <h3>Clojure</h3>
+      <a href="https://atgreen.github.io/evergreen/repl/clojure/"><b>▶&nbsp;Open&nbsp;the&nbsp;REPL</b></a><br>
+      <sub><code>egclj</code> · preview of a native dialect</sub>
+    </td>
+  </tr>
+</table>
+
+Each page is a terminal with a Lisp line editor: Enter runs a complete
+form and otherwise starts an indented line, matching brackets are
+highlighted, and history is kept between visits. They need a recent Chrome
+or Firefox and download 10 to 13 MB. Safari has not been tested.
 
 [Open EGCL with ICL's interface](https://atgreen.github.io/evergreen/icl/) for
 an editor, a package browser, an inspector and notebooks. It downloads about
