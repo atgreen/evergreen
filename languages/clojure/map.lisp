@@ -128,6 +128,17 @@
                (indexed-read collection i) default)))
         (t default)))
 
+(defun contains-key (collection key)
+  (when (editable-p collection) (setf collection (transient-value collection)))
+  (cond ((null collection) :false)
+        ((pmap-p collection) (if (entry-at collection key (value-hash key)) :true :false))
+        ;; Vectors accept arbitrary keys. Arrays and strings require a
+        ;; numeric index, while get returns its default for other keys.
+        ((indexed-source-p collection)
+         (let ((i (if (pvec-p collection) (vector-index key) (narrow-integer key 32))))
+           (if (and i (<= 0 i) (< i (indexed-size collection))) :true :false)))
+        (t (error "contains? expects a map, set, indexed collection or nil"))))
+
 (defun find-entry (collection key)
   (when (editable-p collection) (setf collection (transient-value collection)))
   (cond ((null collection) nil)

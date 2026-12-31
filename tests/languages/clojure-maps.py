@@ -5,6 +5,17 @@ import subprocess
 
 from clojure_reference import binary, compare
 
+compare("""
+(defn membership [x]
+  (mapv (fn [k] (try (contains? x k) (catch Throwable _ :invalid)))
+        [nil 0 1.2 4294967296 0N -1 :key]))
+(prn (mapv membership [nil [1 2] (int-array [1 2]) "ab" (list 0 1) (transient [1 2])]))
+(prn [(get "ab" :key :missing) (get (int-array 1) nil :missing)
+      (get '(1 2) 0 :missing) (contains? [nil] 0) (contains? #{false} false)])
+""", """[[false false false false false false false] [false true false true true false false] [:invalid true true true true false :invalid] [:invalid true true true true false :invalid] [:invalid :invalid :invalid :invalid :invalid :invalid :invalid] [false true false true true false false]]
+[:missing :missing :missing true true]
+""", "contains? distinguishes absent keys, invalid indices and unsupported collections")
+
 program = """
 (def a {"Aa" 1 "BB" 2 [1 2] 3 nil nil false 4})
 (def b (assoc a [1 2] 42))

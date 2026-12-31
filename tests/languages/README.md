@@ -687,6 +687,11 @@ collection keys. Exact hash numbers and iteration order can differ from
 the JVM. The native test verifies that "Aa" and "BB" have identical
 hashes and can still be updated independently.
 
+`contains?` checks for keys, including keys whose values are nil.
+It rejects lists and requires numeric indices for strings and arrays.
+For example, `(contains? "ab" :x)` throws, while `(get "ab" :x)`
+returns nil and `(contains? [:a :b] :x)` returns false.
+
 Use `object-array` to allocate mutable slots or to copy a sequence.
 `alength`, `aget` and `aset` work on arrays. Extra indices follow
 nested arrays. `aclone` makes a shallow copy, while `to-array` can
