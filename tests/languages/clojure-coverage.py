@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "3bf3c53267b8af1c1b34074a1be27e04c43079211bd091943d9bc2886d6d5fda"
+PROBE_DIGEST = "5f32c24c74c9401d197e8b24a1a9c596da44dc3084bf886994e0327370242816"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -204,6 +204,13 @@ PROBES = [
     ("clojure.core/keyword", "2", '(count (set [(keyword nil "x/y") :x/y]))'),
     ("clojure.core/name", "1", '(name (symbol nil "x/y"))'),
     ("clojure.core/namespace", "1", '(namespace (keyword "x/y" "z"))'),
+    ("clojure.core/take-while", "1", "(into [] (take-while pos?) [2 1 0 3])"),
+    ("clojure.core/take-while", "2", "(vec (take-while #(< % 4) (range)))"),
+    ("clojure.core/take-nth", "1", "(into [] (take-nth -2) (range 7))"),
+    ("clojure.core/take-nth", "2", "(take 3 (take-nth 4 (range)))"),
+    ("clojure.core/take-last", "2", "(take-last 2 [1 nil false])"),
+    ("clojure.core/butlast", "1", "(butlast [nil 2 3])"),
+    ("clojure.core/not-empty", "1", '(mapv not-empty [nil "" [] [false] [nil]])'),
 ]
 
 

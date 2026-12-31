@@ -245,6 +245,13 @@
                (when bounded (setf x (1- (exact-value x)))))
       (when retain items))))
 
+(defun seq-butlast (xs)
+  (let ((out (make-vec)))
+    (loop for s = (as-seq xs) then next while s
+          for next = (seq-next s) while next do
+            (setf out (conj-one out (seq-head s))))
+    (as-seq out)))
+
 (defun seq-last (xs)
   (loop for s = (as-seq xs) then (seq-next s) while s
         for value = (seq-head s) finally (return value)))
@@ -296,6 +303,8 @@
   (funcall bind "doall" (realize-sequence t))
   (funcall bind "dorun" (realize-sequence nil))
   (funcall bind "last" #'seq-last)
+  (funcall bind "butlast" #'seq-butlast)
+  (funcall bind "not-empty" (lambda (xs) (when (as-seq xs) xs)))
   (funcall bind "first" (lambda (x) (seq-head (as-seq x))))
   (funcall bind "second" (lambda (x) (seq-head (seq-next (as-seq x)))))
   (funcall bind "ffirst" (lambda (x) (seq-head (as-seq (seq-head (as-seq x))))))

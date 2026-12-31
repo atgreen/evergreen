@@ -3,6 +3,41 @@
 from clojure_reference import compare
 
 compare("""
+(def calls (atom []))
+(defn stream [i] (lazy-seq (swap! calls conj i) (cons i (stream (inc i)))))
+(let [xs (take-while #(< % 3) (stream 0))]
+  (prn [@calls (first xs) @calls (vec xs) @calls]))
+(reset! calls [])
+(let [xs (take-nth 3 (stream 0))]
+  (prn [@calls (first xs) @calls (vec (take 3 xs)) @calls]))
+(prn (mapv #(vec (take 4 (take-nth % (range 8)))) [0 -2 2N 1.5]))
+(prn (mapv (fn [n] (try (into [] (take-nth n) (range 8)) (catch Throwable e :bad))) [0 -2 2N 1.5 3/2 nil]))
+(prn (mapv (fn [n] (try (take-last n (range 5)) (catch Throwable e :bad))) [-2 0 2 3N 1.5 nil 2147483648]))
+(prn (take-last 2 [nil false :a]) (butlast [nil false]) (butlast [1]) (not-empty [nil]))
+(reset! calls [])
+(prn (into [] (comp (take-while #(< % 7)) (take-nth 2) (take 2)) (stream 0)) @calls)
+(reset! calls [])
+(prn (into [] (take-while #(< % 3)) (stream 0)) @calls)
+(let [xf (take-nth 2)]
+  (prn (into [] xf (range 5)) (into [] xf (range 5))))
+(prn (vec (take-while identity [0 :yes false nil]))
+     (into [] (take-while identity) [0 :yes nil false]))
+(let [v (with-meta [false] {:tag 1})]
+  (prn (identical? v (not-empty v)) (not-empty []) (butlast [nil nil false])))
+""", """[[] 0 [0] [0 1 2] [0 1 2 3]]
+[[] 0 [0] [0 3 6] [0 1 2 3 4 5 6]]
+[[0 0 0 0] [0 0 0 0] [0 2 4 6] [0 2 4 6]]
+[:bad [0 2 4 6] [0 2 4 6] [0 3 6] [0 3 6] :bad]
+[nil nil (3 4) (2 3 4) (3 4) :bad :bad]
+(false :a) (nil) nil [nil]
+[0 2] [0 1 2]
+[0 1 2] [0 1 2 3]
+[0 2 4] [0 2 4]
+[0 :yes] [0 :yes]
+true nil (nil nil)
+""", "take variants, lazy boundaries, transducer reuse and empty tails")
+
+compare("""
 (prn (partition 2N (range 5)) (partition 3N 2N [:x] [1 2 3 4]))
 (prn (partitionv 2N 1N [:x] [:a :b :c]) (partitionv-all 2N (range 5)))
 (prn (partition 2.0 [1 2 3 4]) (partitionv 2M [1 2 3 4]))

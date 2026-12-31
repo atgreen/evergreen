@@ -131,6 +131,25 @@
           (let ((keep (not (member (funcall (call-target pred) x) '(nil :false)))))
             (if (eq keep keep-p) (funcall next acc x) acc)))))))
 
+(defun take-while-xf (pred)
+  (lambda (rf)
+    (let ((next (call-target rf)))
+      (reducing-function next
+        (lambda (acc x)
+          (if (member (funcall (call-target pred) x) '(nil :false))
+              (reduced acc)
+              (funcall next acc x)))))))
+
+(defun take-nth-xf (n)
+  ;; Unlike the lazy form, the transducer tests the index of each input.
+  (lambda (rf)
+    (let ((next (call-target rf)) (index -1))
+      (reducing-function next
+        (lambda (acc x)
+          (if (zerop (exact-value (truncated-division (incf index) n t)))
+              (funcall next acc x)
+              acc))))))
+
 (defun drop-while-xf (pred)
   (lambda (rf)
     (let ((next (call-target rf)) (dropping t))

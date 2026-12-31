@@ -30,6 +30,32 @@
       (direct-drop count xs)
       (deferred (lambda () (walk-prefix (as-seq xs) (require-number count))))))
 
+(defun take-while (pred &optional (xs nil supplied))
+  (if supplied
+      (deferred
+       (lambda ()
+         (let ((s (as-seq xs)))
+           (when s
+             (let ((item (seq-head s)))
+               (unless (member (funcall (call-target pred) item) '(nil :false))
+                 (seq-pair item (take-while pred (seq-tail s)))))))))
+      (take-while-xf pred)))
+
+(defun take-nth (n &optional (xs nil supplied))
+  (if supplied
+      (deferred
+       (lambda ()
+         (let ((s (as-seq xs)))
+           (when s (seq-pair (seq-head s) (take-nth n (lazy-drop n s)))))))
+      (take-nth-xf n)))
+
+(defun take-last (n xs)
+  ;; Advance both cursors until the leading one falls off the end.
+  (let ((tail (as-seq xs)))
+    (loop for ahead = (as-seq (lazy-drop n xs)) then (seq-next ahead)
+          while ahead do (setf tail (seq-next tail)))
+    tail))
+
 (defun transform-block (s limit fn mode &optional index)
   ;; Leave the tail of the last item untouched. In particular, a lazy
   ;; source must not be asked for the first element of its next block.
@@ -222,6 +248,9 @@
   (funcall bind "partitionv-all" (partition-all-function t))
   (funcall bind "take" (lambda (n &optional (xs nil supplied))
                            (if supplied (lazy-take n xs) (count-xf n t))))
+  (funcall bind "take-while" #'take-while)
+  (funcall bind "take-nth" #'take-nth)
+  (funcall bind "take-last" #'take-last)
   (funcall bind "drop" (lambda (n &optional (xs nil supplied))
                            (if supplied (lazy-drop n xs) (count-xf n nil))))
   (funcall bind "drop-last" #'drop-last)

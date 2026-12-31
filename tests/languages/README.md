@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 184 example programs, and compares each example's output
+inventory and 191 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -983,6 +983,18 @@ For example, `(ffirst [[1 2] [3]])` gives `1`, and
 the rest of the outer sequence are `fnext` and `nnext`. On that same
 input they return `[3]` and `nil`.
 
+`take-while` stops at the first item that fails its test. `take-nth`
+starts at the first item and skips ahead by the requested stride.
+For example, `(take 3 (take-nth 4 (range)))` yields `(0 4 8)`.
+A zero or negative stride repeats the first item indefinitely in the
+lazy form. The transducer selects indexes divisible by the stride, so
+a zero stride throws on the first input.
+
+`take-last` returns the final items of a finite collection. `butlast`
+returns everything before the final item. Both return `nil` for an
+empty result. `not-empty` returns the original collection if it has
+any elements, even when the only element is `nil`.
+
 `(drop-last xs)` leaves off the last item. `(drop-last n xs)` looks
 `n` items ahead, so `(take 3 (drop-last 2 (range)))` yields `(0 1 2)`.
 `(drop-while pred xs)` skips a prefix and keeps the rest, including the
@@ -1034,8 +1046,9 @@ returns nil. A function created inside the loop retains its own index.
 describes a transformation independently of its input. For example,
 `(into [] (comp (filter odd?) (map inc) (take 3)) (range))` returns
 `[2 4 6]`. The single-argument forms of `map`, `filter`, `remove`, `take`,
-`drop`, `partition-all`, `partitionv-all` and `partition-by` produce
-transducers. Each reduction has its own counters and buffers.
+`take-while`, `take-nth`, `drop`, `partition-all`, `partitionv-all` and
+`partition-by` produce transducers. Each reduction has its own counters
+and buffers.
 `cat` passes the members of each input collection to the next step.
 It stops both the inner and outer reductions when that step returns
 `reduced`. For example, `(into [] (comp cat (take 3)) [(range)])`
