@@ -587,10 +587,10 @@ impl<'a> Chain<'a> {
     }
 
     /// The CATCH records owned by frames in [LO, HI), oldest first, as
-    /// (owner, packet depth, landing, tag). None if a frame in that range
-    /// owns any other kind of record, or one below LO does.
-    pub(super) fn catches_in(&self, lo: usize, hi: usize) -> Option<Vec<[usize; 4]>> {
-        let mut found = Vec::new();
+    /// (owner, packet depth, landing, tag), into FOUND. False if a frame in
+    /// that range owns any other kind of record, or one below LO does.
+    pub(super) fn catches_in(&self, lo: usize, hi: usize, found: &mut Vec<[usize; 4]>) -> bool {
+        found.clear();
         for record in self.records[self.floor..].iter().rev() {
             if record.owner >= hi {
                 break;
@@ -599,11 +599,11 @@ impl<'a> Chain<'a> {
                 Kind::Catch(tag) if record.owner >= lo => {
                     found.push([record.owner, record.depth, record.landing, tag]);
                 }
-                _ => return None,
+                _ => return false,
             }
         }
         found.reverse();
-        Some(found)
+        true
     }
 
     /// Whether every record of this entry belongs to a frame at or above HI.
