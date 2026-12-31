@@ -15,7 +15,7 @@ make test-lisps
 ```
 
 [CI](../../.github/workflows/lisps.yml) runs these commands on pushes to
-`main` and `clojure-coverage`, and on pull requests targeting `main`.
+`main`, `clojure-coverage` and `clojure-coverage-2`, and on pull requests targeting `main`.
 The [acceptance runner](accept.py) checks the Core truth table,
 saved images, three isolated terminals, automatic tier recovery, UTF-8
 word counts and the Scheme and Clojure suites.
