@@ -1177,6 +1177,12 @@ and `set-validator!` checks the current value before installing a new
 one. Use `nil` to remove it. `swap-vals!` and `reset-vals!` return a
 vector containing the old and new values of the successful update.
 
+`(add-watch a key f)` registers a callback on an atom. Each successful
+write calls `(f key a old new)`, even when the value stays the same.
+Failed attempts during `swap!` retries produce no notifications.
+An exception from a callback leaves the new state in place. Register
+the same key to replace a callback or use `(remove-watch a key)`.
+
 A promise is callable. Both `(p value)` and `(deliver p value)` return
 the promise on the first delivery and `nil` on later attempts. Even
 `nil` and `false` count as delivered values. As on JVM Clojure 1.12.5,

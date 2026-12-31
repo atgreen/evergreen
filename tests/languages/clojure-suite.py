@@ -218,6 +218,7 @@ REQUIRED = {
     "clojure.core-test.reduced",
     "clojure.core-test.reify",
     "clojure.core-test.rem",
+    "clojure.core-test.reset-bang",
     "clojure.core-test.rest",
     "clojure.core-test.reverse",
     "clojure.core-test.rseq",

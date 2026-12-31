@@ -3,6 +3,25 @@
 from clojure_reference import binary, compare
 
 compare("""
+(def a (atom 0 :validator even?))
+(def seen (atom []))
+(defn log-change [k r old new] (swap! seen conj [k (= a r) old new @r]))
+(prn [(= a (add-watch a :k (fn [& args] (throw (ex-info "replaced" {})))))
+      (= a (add-watch a :k log-change))
+      (compare-and-set! a 4 2) (compare-and-set! a 0 2)
+      (try (reset! a 3) (catch Throwable e :rejected))
+      (reset-vals! a 2) (swap-vals! a + 2)
+      (= a (remove-watch a :k)) (reset! a 6) @seen])
+(add-watch a :once (fn [k ref old new] (remove-watch ref k) (reset! ref 10)))
+(prn [(reset! a 8) @a])
+(add-watch a nil (fn [_ _ _ v] (throw (ex-info "published" {:v v}))))
+(prn [(try (swap! a + 2) (catch Throwable e (ex-data e))) @a])
+""", """[true true false true :rejected [2 2] [2 4] true 6 [[:k true 0 2 2] [:k true 2 2 2] [:k true 2 4 4]]]
+[8 10]
+[{:v 12} 12]
+""", "watch replacement, failed writes, reentrant removal and throwing callbacks")
+
+compare("""
 (def events (atom []))
 (defn valid [v] (swap! events conj v) (when (even? v) :ok))
 (def a (atom 2 :unknown 9 :meta {} :meta {:source :test} :validator valid))
@@ -58,6 +77,8 @@ compare("""
 (def resume (promise))
 (def count-calls (atom 0))
 (def total (atom 0))
+(def updates (atom []))
+(add-watch total :history (fn [_ _ old new] (swap! updates conj [old new])))
 (def slow (future
   (swap! total (fn [old]
                  (swap! count-calls inc)
@@ -68,7 +89,7 @@ compare("""
 (swap! total + 41)
 ;;gc
 (deliver resume true)
-(println [@slow @total @count-calls @slow])
+(println [@slow @total @count-calls @slow @updates])
 (println [(compare-and-set! total 2 0) (compare-and-set! total 42 8) @total])
 (println [(reset! total nil) @total (compare-and-set! total nil false) @total])
 (def p (promise))
@@ -83,7 +104,7 @@ compare("""
 [0 1 2 3]
 [4000 :root true true]
 {:n 42}
-[42 42 2 42]
+[42 42 2 42 [[0 41] [41 42]]]
 [false true 8]
 [nil nil true false]
 [true nil]

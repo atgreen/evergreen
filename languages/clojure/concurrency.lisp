@@ -2,7 +2,7 @@
 
 (in-package :evergreen.clojure)
 
-(defstruct ref-options metadata validator)
+(defstruct ref-options metadata validator (watches (list nil)))
 (defstruct (atomic-ref (:constructor atomic-ref (cell options))) cell options)
 
 (defun reference-options (ref)
@@ -32,6 +32,21 @@
     (setf (ref-options-validator options) validator))
   nil)
 
+(defun change-watch (ref key &optional (fn nil add))
+  (when (and fn (not (callable-p fn))) (error "expected a watch function"))
+  (loop with cell = (ref-options-watches (reference-options ref))
+        for old = (car cell)
+        for new = (if add (put old key fn) (without-key old key))
+        when (eq old (egcl-ext:cas (car cell) old new)) return ref))
+
+(defun notify-watches (ref old new)
+  ;; Callbacks can remove themselves or update the same reference.
+  ;; Each publication visits a single immutable snapshot.
+  (let ((watches (car (ref-options-watches (reference-options ref)))))
+    (when watches
+      (each-entry watches
+        (lambda (key fn) (when fn (funcall (call-target fn) key ref old new)))))))
+
 ;; Reads and writes are visible between threads, but a read followed
 ;; by an update is not an atomic operation. Never retry the user's fn.
 (defstruct (volatile-ref (:constructor volatile-ref (value)))
@@ -48,7 +63,9 @@
 (defun compare-and-set (ref old new)
   (let ((cell (atomic-ref-cell ref)))
     (validate-state (get-validator ref) new)
-    (if (eq old (egcl-ext:cas (car cell) old new)) :true :false)))
+    (if (eq old (egcl-ext:cas (car cell) old new))
+        (progn (notify-watches ref old new) :true)
+        :false)))
 
 (defun swap-atom (ref fn args pair-p)
   ;; Evaluate outside a lock. If a competing update won, run the function
@@ -63,8 +80,9 @@
   (let ((cell (atomic-ref-cell ref)))
     (validate-state (get-validator ref) new)
     (loop for old = (car cell)
-          when (eq old (egcl-ext:cas (car cell) old new))
-            return (if pair-p (make-vec old new) new))))
+          when (eq old (egcl-ext:cas (car cell) old new)) do
+            (notify-watches ref old new)
+            (return (if pair-p (make-vec old new) new)))))
 
 (defstruct (completion (:constructor completion (future-p)))
   future-p worker (gate (egcl-concurrency:make-gate)) (answer (list nil)))
@@ -156,6 +174,8 @@
   (funcall bind "atom" #'new-atom)
   (funcall bind "get-validator" #'get-validator)
   (funcall bind "set-validator!" #'set-validator)
+  (funcall bind "add-watch" (lambda (ref key fn) (change-watch ref key fn)))
+  (funcall bind "remove-watch" (lambda (ref key) (change-watch ref key)))
   (funcall bind "compare-and-set!" #'compare-and-set)
   (funcall bind "swap!" (lambda (ref fn &rest args) (swap-atom ref fn args nil)))
   (funcall bind "swap-vals!" (lambda (ref fn &rest args) (swap-atom ref fn args t)))
