@@ -26,6 +26,8 @@ include = subprocess.run([python, "-c", "import sysconfig; print(sysconfig.get_p
                          capture_output=True, text=True, check=True).stdout.strip()
 stdlib = subprocess.run([python, "-c", "import sysconfig; print(sysconfig.get_paths()['stdlib'])"],
                         capture_output=True, text=True, check=True).stdout.strip()
+dynload = subprocess.run([python, "-c", "import sysconfig; print(sysconfig.get_config_var('DESTSHARED'))"],
+                         capture_output=True, text=True, check=True).stdout.strip()
 suffix = ".cpython-314-x86_64-linux-gnu.so"
 tiers = ("t1", "t2", "auto")
 
@@ -68,6 +70,11 @@ with tempfile.TemporaryDirectory() as directory:
                     str(source), "-o", str(work / f"demo{suffix}")], check=True)
     shutil.copy(root / "tests/languages/capi/demo.py", work)
     same_as_cpython("test extension", "demo.py", work)
+
+    # 2b. CPython's own _struct, from its lib-dynload directory.
+    assert (Path(dynload) / f"_struct{suffix}").exists(), dynload
+    shutil.copy(root / "tests/languages/capi/struct_module.py", work)
+    same_as_cpython("CPython's _struct", "struct_module.py", work, [dynload])
 
     # Memory: C objects are freed when their wrappers are collected.
     (work / "memory.py").write_text('''

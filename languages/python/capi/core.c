@@ -2906,13 +2906,15 @@ PyTypeObject PyCMethod_Type = {
 
 /* ---- Modules ------------------------------------------------------ */
 
+/* CPython's internal PyModuleObject. Its own extension modules read
+   md_state and md_def through inlined accessors. */
 typedef struct {
     PyObject_HEAD
     PyObject *md_dict;
+    PyModuleDef *md_def;
     void *md_state;
     PyObject *md_weaklist;
     PyObject *md_name;
-    PyModuleDef *md_def;
 } egpy_module;
 
 static void module_dealloc(PyObject *o)

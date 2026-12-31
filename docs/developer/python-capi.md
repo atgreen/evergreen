@@ -129,6 +129,13 @@ into an extension (`Py_INCREF`, `Py_TYPE`, `PyTuple_GET_ITEM`,
 - The builtin exception classes and `PyBaseExceptionObject`.
 - The header CPython puts before an object of a type with
   `Py_TPFLAGS_HAVE_GC` or a managed dictionary.
+- CPython's internal `PyModuleObject`. Its own extension modules are
+  compiled with internal headers and read a module's state and
+  definition through inlined accessors.
+- The private helpers those modules import: Argument Clinic's
+  `_PyArg_UnpackKeywords` and `_PyArg_Parser`, `_PyBytesWriter`,
+  `_PyOnceFlag`, `_PyTime_*` conversions and `_Py_ctype_table`
+  (`capi/internal.c`).
 
 The builtin types hold values but not behavior. Arithmetic on `int`,
 string formatting, `repr`, hashing a tuple and the like are asked of
@@ -162,6 +169,10 @@ binaries, in T1, T2 and automatic mode:
   exceptions, a type with a method, members and a computed attribute,
   and C calling back into Python functions, methods and attributes.
   The program collects garbage between steps.
+- CPython 3.14's own `_struct` module, from its `lib-dynload`
+  directory: `pack`, `unpack`, `calcsize`, `unpack_from`, `iter_unpack`
+  and the `Struct` type over 21 formats in every byte order, and its
+  errors.
 - Memory: making and dropping 100,000 objects of the C type leaves at
   most 4,064 alive at once and none after a collection.
 
