@@ -61,11 +61,11 @@
                                (answer (let ((*handling* e)) (run-region (lambda () (funcall handler e))))))
                           (if (eq answer +unhandled+) (resignal (if (eq e (raised-exception c)) c (make-condition 'py-raised :exception e)))
                               (progn (setf handled t) answer)))
-                        (resignal c)))))
+                        (progn (delivered (raised-exception c)) (resignal c))))))
           ;; else runs only when the body finished without an exception.
           (when (and orelse (not handled) (eq outcome +normal+))
             (setf outcome (run-region orelse))))
-      (py-raised (c) (setf pending c)))
+      (py-raised (c) (delivered (raised-exception c)) (setf pending c)))
     (when final
       (let ((answer (let ((*handling* (and pending (raised-exception pending)))) (run-region final))))
         (unless (eq answer +normal+)

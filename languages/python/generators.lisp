@@ -41,7 +41,7 @@
                              (:throw (signal-exception (cdr first)))
                              (:close (signal-exception (make-exception "GeneratorExit"))))
                            (cons :return (apply (py-generator-code g) (py-generator-arguments g)))))
-                     (py-raised (c) (cons :error c))
+                     (py-raised (c) (delivered (raised-exception c)) (cons :error c))
                      (error (c) (cons :error (translate-condition c))))))
            (egcl-thread:signal-semaphore (py-generator-reply g))
            nil)
@@ -51,11 +51,11 @@
 ;;; see an exception raised at a yield, so close() simply finishes the
 ;;; generator and throw() raises at the suspension point.
 
-(defun make-fast-generator (step name &optional control)
-  ;; CONTROL is present when the body has yield from or can suspend in a
-  ;; try or with. It holds the state cell and, for the latter, the cells
-  ;; of GUARDED-STEP.
-  (let ((g (%make-py-generator :name name :step step :kind "generator" :control control
+(defun make-fast-generator (step name cell &optional control)
+  ;; CELL holds the state the body dispatches on. CONTROL is present
+  ;; when the body has yield from or can suspend in a try or with. It
+  ;; holds that cell and, for the latter, the cells of GUARDED-STEP.
+  (let ((g (%make-py-generator :name name :step step :kind "generator" :control control :cell cell
                                :plain (and (not (and control (svref control 1))) step))))
     (setf (py-iterator-next g) (lambda () (fast-next g)))
     g))
@@ -81,9 +81,10 @@ what the generator returned, left in its mailbox."
         ;; Nothing has reset the location since the error, so translating
         ;; after unwinding still reports the failing statement.
         (error (c)
-          (let ((k (car handler)) (c (translate-condition c)))
+          (let* ((k (car handler)) (c (translate-condition c))
+                 (e (delivered (raised-exception c))))
             (unless k (resignal c))
-            (setf (car exception) (delivered (raised-exception c))
+            (setf (car exception) e
                   (car state) k (car *location*) caller sent nil thrown nil)))))))
 
 (defun enter-handler (handling e)
@@ -94,40 +95,43 @@ what the generator returned, left in its mailbox."
   (setf (car handling) prior *handling* (or prior (cdr handling)))
   nil)
 
+;;; A state machine's state is its cell, written by its own code: the
+;;; point to resume at each yield and -1 when it returns. Nothing is
+;;; written to enter or leave it. It is running while it is on the chain
+;;; from *RUNNING* through each generator's resumer, and one that raises
+;;; is finished by DELIVERED where the exception is caught.
+
 (defun run-step (g sent thrown)
-  ;; No cleanup runs if the body raises: a cleanup costs several times a
-  ;; special binding and keeps this function in T1. The generator is
-  ;; left :RUNNING, and LIVE-STATE sees it is no longer on the stack.
-  (setf (py-generator-state g) :running (py-generator-outer g) *running*)
-  (let ((r (let ((*running* g) (control (py-generator-control g)))
-             (if (and control (svref control 1))
-                 (guarded-step g sent thrown control)
-                 (funcall (py-generator-step g) sent thrown)))))
-    (setf (py-generator-state g) (if (eq r +stop+) :done :suspended))
-    r))
+  (setf (py-generator-outer g) *running*)
+  (let ((*running* g) (control (py-generator-control g)))
+    (if (and control (svref control 1))
+        (guarded-step g sent thrown control)
+        (funcall (py-generator-step g) sent thrown))))
+
+(defun running-p (g)
+  (loop for x = *running* then (py-generator-outer x) while x thereis (eq x g)))
 
 (defun live-state (g)
-  "The state of a state machine. One that raised is finished."
-  (let ((state (py-generator-state g)))
-    (if (and (eq state :running)
-             (loop for x = *running* then (py-generator-outer x) while x never (eq x g)))
-        (setf (py-generator-state g) :done)
-        state)))
+  (let ((k (car (py-generator-cell g))))
+    (cond ((running-p g) :running)
+          ((eql k -1) :done)
+          ((eql k 0) :created)
+          (t :suspended))))
+
+(defun finish (g) (setf (car (py-generator-cell g)) -1))
 
 (defun generator-next (g)
   "The next value of a generator, or +STOP+ when it finishes."
   (if (py-generator-step g) (fast-next g) (funcall (py-iterator-next g))))
 
 (defun fast-next (g)
-  (let ((state (py-generator-state g)))
-    (if (or (eq state :suspended) (eq state :created))
-        (run-step g nil nil)
-        (case (live-state g)
-          (:running (py-error "ValueError" "generator already executing"))
-          (t +stop+)))))
-
-(defun resume-fast (g kind value)
   (ecase (live-state g)
+    ((:created :suspended) (run-step g nil nil))
+    (:running (py-error "ValueError" "generator already executing"))
+    (:done +stop+)))
+
+(defun resume-fast (g kind value &aux (state (live-state g)))
+  (ecase state
     (:running (py-error "ValueError" "generator already executing"))
     (:done (case kind
              (:throw (signal-exception value))
@@ -135,15 +139,15 @@ what the generator returned, left in its mailbox."
              (t (raise (make-exception "StopIteration")))))
     ((:created :suspended)
      (case kind
-       (:close (if (and (py-generator-control g) (eq (py-generator-state g) :suspended))
+       (:close (if (and (py-generator-control g) (eq state :suspended))
                    (close-suspended g)
-                   (progn (setf (py-generator-state g) :done) nil)))
+                   (progn (finish g) nil)))
        (:throw
-        (if (eq (py-generator-state g) :created)
-            (progn (setf (py-generator-state g) :done) (signal-exception value))
+        (if (eq state :created)
+            (progn (finish g) (signal-exception value))
             (run-step g nil value)))
        (t
-        (when (and (eq kind :send) value (eq (py-generator-state g) :created))
+        (when (and (eq kind :send) value (eq state :created))
           (type-fail "can't send non-None value to a just-started generator"))
         (let ((r (run-step g (if (eq kind :send) value nil) nil)))
           (if (eq r +stop+)
@@ -157,7 +161,7 @@ what the generator returned, left in its mailbox."
   ;; yield from delegates can clean up.
   (let ((r (handler-case (run-step g nil (make-exception "GeneratorExit"))
              (py-raised (c)
-               (let ((e (raised-exception c)))
+               (let ((e (delivered (raised-exception c))))
                  (if (or (instancep e (builtin-type "GeneratorExit")) (stop-iteration-p e))
                      (return-from close-suspended nil)
                      (resignal c)))))))
@@ -271,7 +275,7 @@ yielded value, or raise StopIteration or the generator's exception."
                                    (resignal c)))))))
               (handler-case (setf sent (generator-yield value) kind (if sent :send :next))
                 (py-raised (c)
-                  (let ((e (raised-exception c)))
+                  (let ((e (delivered (raised-exception c))))
                     (if (instancep e (builtin-type "GeneratorExit"))
                         (progn (resume-generator it :close nil) (resignal c))
                         (setf kind :throw sent e))))))))

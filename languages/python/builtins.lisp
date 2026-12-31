@@ -1027,12 +1027,12 @@ value. Return the sum and +STOP+, or the sum and that value."
   (if (eq default +unbound+) (py-getattr x name)
       (handler-case (py-getattr x name)
         (py-raised (c)
-          (if (instancep (raised-exception c) (builtin-type "AttributeError")) default (resignal c))))))
+          (if (instancep (delivered (raised-exception c)) (builtin-type "AttributeError")) default (resignal c))))))
 
 (defun py-hasattr (x name)
   (handler-case (progn (py-getattr x name) :true)
     (py-raised (c)
-      (if (instancep (raised-exception c) (builtin-type "AttributeError")) :false (resignal c)))))
+      (if (instancep (delivered (raised-exception c)) (builtin-type "AttributeError")) :false (resignal c)))))
 
 (defun py-vars (&optional x)
   (if x (py-getattr x "__dict__") (type-fail "vars() without arguments is not supported")))

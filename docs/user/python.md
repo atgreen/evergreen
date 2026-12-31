@@ -110,6 +110,7 @@ prints, in T1, T2 and automatic mode (`make test-egpy`).
 | Containers | [containers.py](../../tests/languages/python/containers.py) | `list`, `tuple`, ordered `dict` with views, `set`, `frozenset`, `range`, slicing, unpacking, comprehensions |
 | Text and numbers | [strings.py](../../tests/languages/python/strings.py) | `str` methods, f-strings, `str.format`, `%` formatting, float `repr` and rounding, `bytes` |
 | Generators | [generators.py](../../tests/languages/python/generators.py), [modes](../../tests/languages/python-generators.py) | `yield`, `send`, `throw`, `close`, `yield from`, `return` values, PEP 479, lazy generator expressions |
+| Generator lifetime | [generator_states.py](../../tests/languages/python/generator_states.py) | A generator that raises is finished wherever the exception is caught: `except`, `finally`, `with`, `hasattr`, `getattr`, `__getitem__` iteration; reentry through other generators |
 | Suspended handlers | [generator_handlers.py](../../tests/languages/python/generator_handlers.py) | `yield` inside `try`, `except`, `else`, `finally` and `with`; `break`, `continue` and `return` through cleanups; `close()` running `finally` and `__exit__`; `sys.exc_info()` |
 | Standalone use | [python.py](../../tests/languages/python.py) | Empty directory, no PATH, closures across GC, REPL recovery, exit codes |
 
@@ -146,10 +147,10 @@ best of three runs for the first two rows and of five for the rest):
 | --- | --- | --- |
 | `fib(30)`, recursive calls | 0.107 s | 0.127 s |
 | 10 million iterations with `%` and `+=` | 0.558 s | 0.235 s |
-| `sum` over a 1,000,000 item generator | 0.046 s | 0.095 s |
-| `sum(x * x for x in range(1_000_000))` | 0.083 s | 0.127 s |
+| `sum` over a 1,000,000 item generator | 0.046 s | 0.087 s |
+| `sum(x * x for x in range(1_000_000))` | 0.083 s | 0.115 s |
 | Create and drain 20,000 one-item generators | 0.002 s | 0.012 s |
-| `sum` over 1,000,000 yields inside `try`/`finally` | 0.046 s | 0.255 s |
+| `sum` over 1,000,000 yields inside `try`/`finally` | 0.046 s | 0.268 s |
 
 Builtin containers and strings are slower than CPython's by a wider
 margin: sorting 200,000 strings takes 0.51 s against 0.017 s and

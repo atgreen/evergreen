@@ -749,12 +749,12 @@
                              (with-function-frame (:function)
                                (resume-body (lambda () (statements body))))))))
       (if (or handlers (contains-yield-from-p body))
-          (invoke #'make-fast-generator step (literal qualname)
+          (invoke #'make-fast-generator step (literal qualname) state
                   (invoke #'vector state
                           (if handlers (variable-home ".handler" nil) (literal nil))
                           (if handlers (variable-home ".exception" nil) (literal nil))
                           (if handlers (variable-home ".handling" nil) (literal nil))))
-          (invoke #'make-fast-generator step (literal qualname))))))
+          (invoke #'make-fast-generator step (literal qualname) state)))))
 
 (defun resume-body (generate)
   (setf (frame-generator *frame*) (list :points)
@@ -832,7 +832,7 @@
                                                    (with-function-frame (:function)
                                                      (resume-body
                                                       (lambda () (generator-loops node generators 0))))))
-                                      (literal "<genexpr>"))))))))
+                                      (literal "<genexpr>") (variable-home ".state" nil))))))))
     (invoke #'call1 code (invoke #'py-iter iterable))))
 
 (defun generator-loops (node generators index)

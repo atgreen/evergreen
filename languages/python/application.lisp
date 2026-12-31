@@ -95,7 +95,10 @@ It returns the value of an expression statement, otherwise None."
              (egcl-ext:exit :code 1)))))
 
 (defmacro reporting-errors ((&key (on-error '(egcl-ext:exit :code 1))) &body body)
-  `(handler-case (progn ,@body)
+  `(handler-case
+       ;; No handler took a Lisp error that gets here.
+       (handler-bind ((error (lambda (c) (unless (typep c 'py-raised) (finish-running)))))
+         ,@body)
      (error (c)
        (when (system-exit-p c) (exit-with c))
        (finish-output)

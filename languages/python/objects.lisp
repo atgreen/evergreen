@@ -56,6 +56,7 @@
   name code arguments thread
   step                            ; native resume function of a state machine
   plain                           ; STEP again, unless it needs GUARDED-STEP
+  cell                            ; its state: 0 new, K suspended at K, -1 finished
   control                         ; its cells, see MAKE-FAST-GENERATOR
   outer                           ; *RUNNING* when it was last resumed
   (state :created)                ; :created :suspended :running :done
@@ -90,14 +91,18 @@
               #()))
     e))
 
-(defun resignal (condition) (error condition))
-
 (defvar *running* nil
   "The innermost state machine generator running on this thread. Each one
 links to the one that resumed it, see RUN-STEP.")
 
+(defun resignal (condition)
+  ;; Raised again from here, as far as the generators it leaves go.
+  (when (typep condition 'py-raised)
+    (let ((e (raised-exception condition)))
+      (when (py-exception-p e) (setf (py-exception-origin e) *running*))))
+  (error condition))
+
 (defun signal-exception (exception)
-  (setf (py-exception-origin exception) *running*)
   (resignal (make-condition 'py-raised :exception exception)))
 
 (defun raise (exception)
@@ -108,23 +113,34 @@ links to the one that resumed it, see RUN-STEP.")
 (defun stop-iteration-p (e)
   "True for a StopIteration that ends an iteration, not one PEP 479 replaced.
 Call it where the exception is caught, after unwinding."
-  (and (py-exception-p e) (instancep e (builtin-type "StopIteration"))
-       (eq (delivered e) e)))
+  (and (py-exception-p e) (eq (delivered e) e)
+       (instancep e (builtin-type "StopIteration"))))
 
 (defun delivered (e)
-  "The exception Python code receives for E where it is caught. A
-StopIteration raised inside a generator that it has since left becomes
-a RuntimeError (PEP 479)."
-  (cond ((not (py-exception-p e)) e)
-        ((py-exception-escaped e))
-        ((let ((origin (py-exception-origin e)))
-           (and origin (not (eq origin :unknown)) (not (eq origin *running*))
-                (instancep e (builtin-type "StopIteration"))))
-         (let ((r (make-exception "RuntimeError" "generator raised StopIteration")))
-           (setf (py-exception-cause r) e (py-exception-suppress-context r) t
-                 (py-exception-location r) (py-exception-location e)
-                 (py-exception-escaped e) r)))
-        (t e)))
+  "The exception Python code receives for E. Call it where E is caught,
+after unwinding, and at every such place: it finishes the state machine
+generators E has left, which nothing else records. A StopIteration that
+left one becomes a RuntimeError (PEP 479)."
+  (if (not (py-exception-p e)) e
+      (let ((origin (py-exception-origin e)))
+        (unless (or (eq origin :unknown) (eq origin *running*))
+          (loop for g = origin then (py-generator-outer g)
+                while (and g (not (eq g *running*)))
+                do (setf (car (py-generator-cell g)) -1))
+          (when (and origin (null (py-exception-escaped e))
+                     (instancep e (builtin-type "StopIteration")))
+            (let ((r (make-exception "RuntimeError" "generator raised StopIteration")))
+              (setf (py-exception-cause r) e (py-exception-suppress-context r) t
+                    (py-exception-location r) (py-exception-location e)
+                    (py-exception-escaped e) r))))
+        ;; Settled. RESIGNAL starts again from the catcher.
+        (setf (py-exception-origin e) :unknown)
+        (or (py-exception-escaped e) e))))
+
+(defun finish-running ()
+  "Finish every state machine on the stack, for an error nothing will catch."
+  (loop for g = *running* then (py-generator-outer g) while g
+        do (setf (car (py-generator-cell g)) -1)))
 
 (defun py-error (type-name format &rest args)
   (raise (apply #'make-exception type-name format args)))
@@ -145,7 +161,8 @@ a RuntimeError (PEP 479)."
                  (incomplete-source (make-exception "SyntaxError" "incomplete input"))
                  (python-syntax-error (make-exception "SyntaxError" "~A" (syntax-error-message c)))
                  (t (make-exception "RuntimeError" "~A" (lisp-message c))))))
-        (setf (py-exception-location e) (current-location))
+        (setf (py-exception-location e) (current-location)
+              (py-exception-origin e) *running*)
         (make-condition 'py-raised :exception e))))
 
 (defun lisp-message (c)
@@ -833,7 +850,7 @@ a RuntimeError (PEP 479)."
                   (py-iterator (lambda ()
                                  (handler-case (prog1 (call-special x "__getitem__" i) (incf i))
                                    (py-raised (c)
-                                     (if (instancep (raised-exception c) (builtin-type "IndexError"))
+                                     (if (instancep (delivered (raised-exception c)) (builtin-type "IndexError"))
                                          +stop+ (resignal c))))))))
                (t (type-fail "'~A' object is not iterable" (type-name x))))))))
 
@@ -843,13 +860,13 @@ a RuntimeError (PEP 479)."
          ;; The common resumption of a state machine, as in RUN-STEP. Every
          ;; function between a loop and the generator's code costs about
          ;; as much as that code, so there are none.
-         (let ((plain (py-generator-plain it)) (state (py-generator-state it)))
-           (if (and plain (or (eq state :suspended) (eq state :created)))
+         ;; Its state is written once, by its own code at the next yield.
+         (let ((plain (py-generator-plain it)) (resumer *running*))
+           (if (and plain (<= 0 (car (py-generator-cell it)))
+                    (or (null resumer) (not (running-p it))))
                (progn
-                 (setf (py-generator-state it) :running (py-generator-outer it) *running*)
-                 (let ((r (let ((*running* it)) (funcall plain nil nil))))
-                   (setf (py-generator-state it) (if (eq r +stop+) :done :suspended))
-                   r))
+                 (unless (eq (py-generator-outer it) resumer) (setf (py-generator-outer it) resumer))
+                 (let ((*running* it)) (funcall plain nil nil)))
                (generator-next it))))
         ((py-iterator-p it) (funcall (py-iterator-next it)))
         (t (let ((method (special-method it "__next__")))
