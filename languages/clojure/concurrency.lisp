@@ -7,14 +7,15 @@
 
 (defun reference-options (ref)
   (cond ((atomic-ref-p ref) (atomic-ref-options ref))
+        ((tx-ref-p ref) (tx-ref-options ref))
         ((consp ref) (var-options ref))
-        (t (error "expected an atom or a Var"))))
+        (t (error "expected a reference"))))
 
 (defun validate-state (validator value)
   (when (and validator (member (funcall (call-target validator) value) '(nil :false)))
     (error 'invalid-reference-state :format-control "Invalid reference state")))
 
-(defun new-atom (value &rest options)
+(defun initial-ref-options (value options)
   (let* ((args (when options (build-map options nil)))
          (meta (lookup args (keyword-name "meta")))
          (validator (lookup args (keyword-name "validator"))))
@@ -23,7 +24,10 @@
     (unless (or (null meta) (and (pmap-p meta) (not (pmap-set-p meta))))
       (error "expected a metadata map or nil"))
     (validate-state validator value)
-    (atomic-ref (list value) (make-ref-options :metadata meta :validator validator))))
+    (make-ref-options :metadata meta :validator validator)))
+
+(defun new-atom (value &rest options)
+  (atomic-ref (list value) (initial-ref-options value options)))
 
 (defun get-validator (ref)
   (ref-options-validator (reference-options ref)))

@@ -1217,6 +1217,10 @@ of all writes. Conflicts retry the body, so keep side effects outside it.
 Nested transactions share the outer attempt. An escaping error discards
 all staged values. The concurrency tests check 2,000 transfers, a
 concurrent reader, rollback and a deliberately forced retry.
+Refs accept `:meta` and `:validator`. Each written ref must pass
+validation on its final proposed value before any writes are published.
+Watches run after the transaction ends and can start a new transaction.
+Reads, aborted writes and unsuccessful retries do not trigger watches.
 
 Use `(agent initial-value)` and `(send a f arg)` to queue a change.
 The worker replaces the value with `(f old-value arg)` on success.

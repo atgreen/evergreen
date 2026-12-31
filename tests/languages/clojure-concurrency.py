@@ -115,6 +115,27 @@ example = binary.parents[2] / "examples/clojure/histogram.clj"
 compare(example.read_text(), "[[cedar 2] [fir 4] [pine 2]]\n", "concurrent histogram example")
 
 compare("""
+(def a (ref 0 :meta {:m :one} :validator even?))
+(def b (ref :old))
+(def log (atom []))
+(add-watch a :w (fn [k r old new] (swap! log conj [old new @r @b])))
+(dosync (ref-set a 1) (alter a inc) (ref-set b :new))
+(prn [@a @b @log (meta a) (= even? (get-validator a))])
+(prn (try (dosync (ref-set a 3) (ref-set b :bad)) (catch IllegalStateException e :bad)))
+(dosync (ensure a))
+(dosync (ref-set a 2))
+(prn [@a @b @log])
+(remove-watch a :w)
+(add-watch a :second (fn [_ _ _ v] (dosync (ref-set b v))))
+(dosync (ref-set a 4))
+(prn [@a @b (try (ref 3 :validator even?) (catch IllegalStateException e :bad))])
+""", """[2 :new [[0 2 2 :new]] {:m :one} true]
+:bad
+[2 :new [[0 2 2 :new] [2 2 2 :new]]]
+[4 4 :bad]
+""", "ref validation at commit and watches outside the completed transaction")
+
+compare("""
 (def left (ref 2000))
 (def right (ref 0))
 (defn transfer [] (dosync (alter left dec) (alter right inc)))
@@ -136,18 +157,20 @@ compare("""
 (def seen (promise))
 (def resume (promise))
 (def tries (atom 0))
+(def changes (atom []))
+(add-watch left :history (fn [_ _ old new] (swap! changes conj [old new])))
 (def t1 (future (dosync (let [v @left] (swap! tries inc) (deliver seen true) @resume (ref-set left (inc v))))))
 @seen
 (dosync (ref-set left 41))
 (deliver resume true)
-(println [@t1 @left @tries])
+(println [@t1 @left @tries @changes])
 (println (dosync (ref-set left nil) [(ensure left) @left (dosync (ref-set left false)) @left]))
 """, """:consistent
 [:ok :ok :ok :ok]
 [0 2000]
 [0 2000]
 :outside
-[42 42 2]
+[42 42 2 [[0 41] [41 42]]]
 [nil nil false false]
 """, "two-ref snapshots, rollback, contention and forced transaction retry")
 
