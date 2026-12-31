@@ -221,7 +221,7 @@ currently executing fiber signals FIBER-STILL-RUNNING.
 ## Parallel execution
 
 Threads run Lisp at the same time. The design follows OpenJDK HotSpot
-where the problems match. MTGOAL.md lists the remaining work.
+where the problems match.
 
 ### Thread states and safepoints
 

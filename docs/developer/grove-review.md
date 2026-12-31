@@ -10,7 +10,7 @@ Grove buys a clean concurrency boundary by making a second representation of
 the old heap. The question for the next iteration is how much work that
 boundary saves the Lisp thread. A worker that finishes before the next minor
 can still leave most GC work on the critical path. For the project's
-[shared-heap threading goal](../../MTGOAL.md), the first priority is the
+shared-heap threading goal, the first priority is the
 paused path that parallel Lisp programs actually use.
 
 ## What runs where

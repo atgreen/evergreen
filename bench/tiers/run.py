@@ -3,7 +3,7 @@
 
 """Time each kernel in T1 and after automatic T2 promotion, on this machine.
 
-Compare an architecture with itself: the Tier 1 criterion in S390XGOAL.md
+Compare an architecture with itself: the Tier 1 criterion
 is that s390x T1/T2 is within 25 percent of x86-64 T1/T2 per kernel.
 FIRST_MS is the first call with promotion enabled. Much more than T1_MS
 means that profiling or loop checkpoints slow code before T2 arrives.

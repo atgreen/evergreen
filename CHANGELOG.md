@@ -1,5 +1,91 @@
 # Changelog
 
+## Unreleased
+
+Two more Lisps now build on the Common Lisp compiler and runtime:
+Evergreen Scheme (`egscm`) and a preview of a Clojure dialect
+(`egclj`). Each has Linux packages and a REPL that runs in a browser.
+See [Three standalone Lisps](docs/user/lisps.md). The rest of this
+section is about Common Lisp and the parts all three share.
+
+### Compiler
+
+- T1 and T2 on x86-64 add, subtract, multiply, divide and compare two
+  boxed doubles without calling the runtime, and store the result in a
+  block reserved for the thread. Generic arithmetic on doubles in code
+  with no declarations gets this.
+- `(zerop (mod x d))`, `(= (rem x d) 0)` and their negations test
+  divisibility by a literal `d` directly on x86-64, without computing
+  the remainder.
+- AArch64, s390x and ppc64le now compile `TRUNCATE`, `FLOOR`, `REM` and
+  `MOD` by a literal, and `LOGCOUNT` and `INTEGER-LENGTH` of a fixnum,
+  in line. Only x86-64 did before.
+- Range analysis bounds `LOGAND`, `LOGIOR` and `LOGXOR` exactly, also
+  for inputs that may be negative, so more results are known to be
+  fixnums.
+- A loop no longer reuses a floating-point result when that would lose
+  a trap or a signal that the program can resume from.
+- `--tier T2` now selects the register-allocating T2 that automatic
+  promotion uses. The older specializing T2 is removed.
+- Much of each port's code generator is now one shared implementation:
+  the T1 emitter for AArch64, s390x and ppc64le, the T2 bridge, on-stack
+  replacement entry and the object verifiers.
+
+### Library and runtime
+
+- Generic functions that dispatch on structure objects find the
+  structure's class by its layout. A call that rotates among nine
+  structure types took half the time on Linux x86-64.
+- `READ-LINE` from a UTF-8 file takes a complete line from the file
+  buffer, and fills the string four ASCII characters at a time.
+- `GCD` of two fixnums, `LOGCOUNT` when it is called and not open-coded,
+  and bignum division by a one-word divisor are faster. Printing a
+  bignum in decimal uses the last of these.
+- `REMOVE-DUPLICATES` with `:test #'eql`, `#'equal` or `#'equalp` hashes.
+  It did so only when the test was given as a symbol.
+- `EQUALP` hash tables hash arrays and structures by their contents.
+- `OPEN`, `LOAD` and `COMPILE-FILE` read and write Latin-1 with
+  `:external-format :latin-1`. `EGCL-EXT:*DEFAULT-EXTERNAL-FORMAT*`
+  sets what `:default` means.
+- `EGCL-EXT:WITHOUT-PACKAGE-LOCKS` and
+  `EGCL-EXT:WITH-UNLOCKED-PACKAGES` lift package locks, as in SBCL.
+- `FUNCALLABLE-STANDARD-OBJECT` exists, in `EGCL-EXT` and `EGCL-MOP`,
+  and generic functions inherit from it.
+- A class with a user metaclass is an instance of that metaclass, with
+  the metaclass's slots.
+- `COERCE`, `MAP`, `CONCATENATE` and `MERGE` accept a type that
+  `DEFTYPE` names, and `COERCE` accepts a compound float type.
+- An `ASH` whose result cannot be stored signals `STORAGE-CONDITION`.
+  It aborted the process.
+- A full collection frees compiled code that nothing can reach, such as
+  functions made by `COMPILE` and then dropped.
+- A saved image keeps the weak links whose two ends both survive.
+- Grove, the experimental collector, can trace incrementally and can
+  use several threads while Lisp is paused. Timber is still the
+  default.
+- `EGCL_TRACE_LIVE=1` reports each promotion to T2, each refusal and
+  each return to T1.
+- ACL2 builds, boot-straps and proves theorems. cl-form-types loads.
+
+### WebAssembly (experimental)
+
+- `MAKE-THREAD` and fibers work. There is one native thread, so they
+  take turns: locks, condition variables, joins, sleep and interrupts
+  behave as elsewhere, without parallelism.
+- The REPL page is a terminal with a line editor for Lisp: entries of
+  several lines, indentation, matching brackets, and history with
+  search. See [Running EGCL in a browser](docs/user/browser.md).
+- [ICL](https://github.com/atgreen/icl)'s browser interface runs on
+  the port: an editor, a package browser, an inspector, class graphs
+  and notebooks.
+
+### Fixes
+
+- The REPL does not print a continuation prompt for each line of an
+  entry that was pasted whole.
+- `EVAL` of a `PROGN` that defines a variable with `DEFPARAMETER` or
+  `DEFCONSTANT` and then uses it no longer warns that it is undefined.
+
 ## 0.4.0 (2026-12-28)
 
 This release adds an experimental WebAssembly port. Nothing else changes
