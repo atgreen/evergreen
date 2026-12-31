@@ -24,8 +24,8 @@ that needs to preserve the input can use `delete-duplicates`.
 | --- | ---: | --- |
 | list | 1 | Larceny 172/172 |
 | box | 111 | Larceny 10/10 |
-| vector | 133 | Open |
-| sort | 132 | Open |
+| vector | 133 | Larceny 103/103 |
+| sort | 132 | Larceny 2,562/2,562 |
 | set | 113 | Open |
 | charset | 14 | Open |
 | hash-table | 125 | Open |

@@ -107,17 +107,33 @@ R6RS libraries or private modules may need porting.
 
 A Scheme Request for Implementation (SRFI) describes a reusable Scheme
 extension. Implementations choose which ones to supply. This build ships
-16 numbered imports. No package installation is needed for these.
+19 numbered imports. No package installation is needed for these.
 The [R7RS-large coverage table](scheme-large.md) tracks additional
-standard names, including `(scheme list)` and `(scheme box)`.
+standard names for lists, boxes, sorting and vectors.
 
 | Import numbers | What they provide, in order |
 | --- | --- |
 | 0, 1, 2 | Feature selection, lists, conditional binding |
 | 6, 8, 9 | String ports, receiving multiple values, records |
 | 11, 16, 23 | Multiple-value bindings, case-lambda, error reporting |
-| 26, 34, 39 | Partial application, exceptions, parameters |
+| 26, 27, 34, 39 | Partial application, random sources, exceptions, parameters |
 | 64, 98, 111, 112 | Tests, environment variables, boxes, system information |
+| 132, 133 | Sorting and selection, vector operations |
+
+For example, sort a copy of a vector and find the sum of its first
+three elements. The original vector stays in its input order.
+
+```scheme
+(import (scheme base) (scheme sort) (scheme vector) (scheme write))
+(define scores (vector 9 2 7 4))
+(define ordered (vector-sort < scores))
+(write (vector-fold + 0 (vector-copy ordered 0 3)))  ; 13
+```
+
+Use `(srfi 27)` for repeatable simulations. Call
+`(random-source-pseudo-randomize! source i j)` with the same indices
+to replay a stream. `random-source-randomize!` uses the host clock.
+Keep separate sources for independent simulations.
 
 Some of these interfaces are also part of R7RS. Use
 `(cond-expand ((library (srfi 1)) 'available) (else 'missing))` to

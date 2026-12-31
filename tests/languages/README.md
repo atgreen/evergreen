@@ -135,7 +135,8 @@ python3 tests/languages/larceny.py --tier t2 --suite build/larceny
 ```
 
 Automatic mode passed 2,143 of 2,149 small-library checks. The
-additional Red Edition programs passed 172 list and 10 box checks. The runner requires the
+additional Red Edition programs passed 172 list, 10 box, 103 vector
+and 2,562 sorting checks. The runner requires the
 exact output of every program except for the reported countdown speed.
 It rejects missing and extra checks, changes to diagnostics, skips,
 timeouts and unexpected passes. These six disagreements are visible
@@ -765,8 +766,8 @@ one call per decision and a `TypeError` for a result that is not a bool.
 
 ## Scheme SRFIs and third-party tests
 
-The executable contains SRFIs 0, 1, 2, 6, 8, 9, 11, 16, 23, 26, 34,
-39, 64, 98, 111 and 112. Use `(import (srfi 1))` for lists, `(import
+The executable contains SRFIs 0, 1, 2, 6, 8, 9, 11, 16, 23, 26, 27, 34,
+39, 64, 98, 111, 112, 132 and 133. Use `(import (srfi 1))` for lists, `(import
 (srfi 64))` for tests, or run `egscm examples/scheme/srfi.scm`. Both
 `srfi-1` and `(library (srfi 1))` work in `cond-expand`. Built-in
 libraries take precedence over files. Other SRFIs can be installed as
@@ -778,6 +779,13 @@ wraps the reference macros, and SRFI 64 uses the reference runner's
 R7RS branches with file logging off. It accepts an exception predicate
 in `test-error`. A failing assertion is recorded in the runner, so check
 its counters before exiting if you need a nonzero process status.
+
+SRFI 27 uses the integer implementation of MRG32k3a with R7RS records
+and `current-jiffy`. SRFI 132 uses the portable sorting algorithms and
+SRFI 27 for random selection. SRFI 133 uses the R7RS implementation of
+the overlapping operations. The standalone test imports the libraries
+under both names and verifies binding identity, stable ordering, vector
+folding and random stream replay in each tier.
 
 With a built Chibi tree from `make test-lisps` and Akku 1.2.0 on PATH,
 `make test-scheme-packages` downloads pinned sources, verifies digests,

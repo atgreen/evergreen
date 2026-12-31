@@ -7,17 +7,20 @@ from tempfile import TemporaryDirectory
 
 program = """
 (import (scheme base) (scheme write) (scheme process-context)
-        (scheme list) (scheme box)
+        (scheme list) (scheme box) (scheme sort) (scheme vector)
+        (prefix (srfi 132) s:) (prefix (srfi 133) v:) (srfi 27)
         (srfi 0) (srfi 1) (srfi 2) (srfi 6) (srfi 8) (srfi 9) (srfi 11)
         (srfi 16) (srfi 23) (srfi 26) (srfi 34) (srfi 39) (srfi 64)
         (srfi 98) (srfi 111) (srfi 112))
 (cond-expand
- ((and srfi-1 srfi-64 (library (srfi 1)) (library (srfi 64))
+ ((and srfi-1 srfi-64 srfi-27 srfi-132 srfi-133 (library (srfi 1)) (library (srfi 64))
        (library (scheme list)) (library (scheme box))
+       (library (scheme sort)) (library (scheme vector))
+       (library (srfi 27)) (library (srfi 132)) (library (srfi 133))
        (not (library (srfi 99999)))) (write 'ready))
  (else (error "feature detection failed")))
 (newline)
-(test-begin "portable" 18)
+(test-begin "portable" 28)
 (test-equal "Evergreen Scheme" (implementation-name))
 (test-assert (memq 'srfi-64 (features)))
 (test-equal "yes" (get-environment-variable "PROBE"))
@@ -38,6 +41,28 @@ program = """
 (test-approximate 1.0 1.001 0.01)
 (test-error "predicate" error-object? (error "intentional"))
 (test-equal 42 (test-read-eval-string "(+ 20 22)"))
+(test-eq list-sort s:list-sort)
+(test-eq vector-fold v:vector-fold)
+(test-eq vector-ref v:vector-ref)
+(test-equal '#(1 2 3) (vector-sort < '#(3 1 2)))
+(test-equal '(a b c)
+  (map car (list-stable-sort (lambda (x y) (< (cdr x) (cdr y)))
+                             '((c . 2) (a . 1) (b . 1)))))
+(test-equal 32 (vector-fold (lambda (n a b) (+ n (* a b))) 0 '#(1 2 3) '#(4 5 6)))
+(test-assert (random-source? default-random-source))
+(test-assert (< 0 (random-real) 1))
+(test-error (random-integer 0))
+(test-assert
+  (let* ((a (make-random-source)) (b (make-random-source))
+         (next (random-source-make-integers a))
+         (other (random-source-make-integers b))
+         (limit (expt 2 100)))
+    (random-source-pseudo-randomize! a 1 2)
+    (random-source-pseudo-randomize! b 1 2)
+    (let* ((saved (random-source-state-ref a)) (n (next limit)))
+      (random-source-state-set! a saved)
+      (and (exact-integer? n) (<= 0 n) (< n limit)
+           (= n (next limit) (other limit))))))
 (test-end "portable")
 (define r (test-runner-null))
 (test-with-runner r
@@ -65,5 +90,5 @@ with TemporaryDirectory() as tmp:
                            input=program, text=True, capture_output=True, timeout=90)
         assert (p.returncode, p.stderr, p.stdout.splitlines()) == (
             0, "", ["ready", "%%%% Starting test portable",
-                    "# of expected passes      18", "(1 2 1 1 1)"]), p
-        print(f"{tier}: 16 bundled SRFIs, 18 assertions and all five runner outcomes passed")
+                    "# of expected passes      28", "(1 2 1 1 1)"]), p
+        print(f"{tier}: 19 bundled SRFIs, 28 assertions and all five runner outcomes passed")
