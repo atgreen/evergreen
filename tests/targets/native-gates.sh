@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
 # Run the native validation routine for a Linux port on its own hardware,
-# from a tree with target/release/egcl and egclctl built (S390XGOAL.md).
+# from a tree with target/release/egcl and egclctl built.
 #   tests/targets/native-gates.sh [--no-ansi]
 # Prints one line per suite and exits nonzero when any fails. Record the
 # output in the pull request. ANSI_TEST names the ansi-test checkout.

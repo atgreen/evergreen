@@ -1,4 +1,4 @@
-# SORT and T2 spill traffic (OPTGOAL.md)
+# SORT and T2 spill traffic
 
 ## Million-fixnum SORT, 22 December 2026
 
@@ -42,7 +42,7 @@ The random fixnum vector ratio was 0.15.
 
 ## Earlier results
 
-Results for the OPTGOAL.md series: #1591, #1595, #1601, #1602, #1603.
+Results for the series #1591, #1595, #1601, #1602, #1603.
 All runs were on one shared Linux x86-64 host. Micro benchmarks were
 pinned to CPU 3. Other platforms were not measured.
 

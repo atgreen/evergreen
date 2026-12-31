@@ -1,8 +1,8 @@
 ;;; SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 ;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-;;; Portable kernels for comparing T2 with T1 on one architecture
-;;; (S390XGOAL.md). Each entry takes a size and returns a checked value.
+;;; Portable kernels for comparing T2 with T1 on one architecture.
+;;; Each entry takes a size and returns a checked value.
 ;;; Inputs are built inside the entry, so both tiers do the same work.
 
 (defun fib (n) (if (< n 2) n (+ (fib (- n 1)) (fib (- n 2)))))
