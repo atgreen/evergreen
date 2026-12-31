@@ -230,6 +230,7 @@
       (regex-procedures #'bind)
       (collection-procedures #'bind)
       (hierarchy-procedures #'bind)
+      (multimethod-procedures #'bind table)
       (text-procedures #'bind)
       (let ((name "clojure.core/*in*"))
         (setf (gethash name table)

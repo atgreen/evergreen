@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 223 example programs, and compares each example's output
+inventory and 231 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1332,6 +1332,25 @@ interfaces. A protocol named `Tag` in `demo.example-ns` has the interface
 name `demo.example_ns.Tag`. Adding methods with `extend-type` changes
 `satisfies?` without adding that interface. `associative?` recognizes
 maps, records and vectors. The full set of JVM interfaces is unavailable.
+
+### Clojure multimethods
+
+`defmulti` defines a function that chooses a method using a dispatch
+value. Each method receives the original arguments.
+
+```clojure
+(defmulti describe :kind)
+(defmethod describe :book [{:keys [title]}] title)
+(defmethod describe :default [_] "unknown")
+(describe {:kind :book :title "Leaves"})  ; "Leaves"
+```
+
+Use `:hierarchy` with an atom or Var holding a hierarchy and `:default`
+to change the fallback key. If two unrelated parent tags match, use
+`prefer-method` to settle the ambiguity. Inspect the choices with
+`methods`, `get-method` and `prefers`. Repeating `defmulti` preserves the
+methods. Use `remove-method` to delete one or `remove-all-methods` to
+clear both methods and preferences.
 
 ### Clojure metadata
 

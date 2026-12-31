@@ -35,6 +35,7 @@
 (load "languages/clojure/set.lisp")
 (load "languages/clojure/walk.lisp")
 (load "languages/clojure/hierarchy.lisp")
+(load "languages/clojure/multimethods.lisp")
 (load "languages/clojure/edn.lisp")
 (load "languages/clojure/application.lisp")
 ;; EGCLJ_OUTPUT names the executable for a build that is not the

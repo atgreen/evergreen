@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "9fd8846462d6cb4c30de91328806e9523c0d9096a9de3898d8306d9630c33c18"
+PROBE_DIGEST = "ec4cce18cd9583549d22a73c1543afab41b4a6547a83694fd15c80b49a587c68"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -243,6 +243,14 @@ PROBES = [
     ("clojure.core/the-ns", "1", "(ns-name (the-ns 'clojure.core))"),
     ("clojure.core/associative?", "1", "(mapv associative? [nil false [] {} #{} '()])"),
     ("clojure.core/instance?", "2", "(instance? clojure.lang.Associative [1 2])"),
+    ("clojure.core/defmulti", "4+", '(do (defmulti greet "say hi" {:tagged true} :lang) (:tagged (meta (var greet))))'),
+    ("clojure.core/defmethod", "2+", "(do (defmulti greet :lang) (defmethod greet :en [m] (:name m)) (greet {:lang :en :name :ada}))"),
+    ("clojure.core/get-method", "2", "(do (defmulti label identity) (defmethod label :default [_] :other) ((get-method label :x) :x))"),
+    ("clojure.core/methods", "1", "(do (defmulti tag identity) (defmethod tag :a [x] x) (contains? (methods tag) :a))"),
+    ("clojure.core/prefer-method", "3", "(do (defmulti pick identity) (identical? pick (prefer-method pick :x :y)))"),
+    ("clojure.core/prefers", "1", "(do (defmulti choose identity) (prefer-method choose :a :b) (prefers choose))"),
+    ("clojure.core/remove-method", "2", "(do (defmulti show identity) (defmethod show nil [_] 1) (remove-method show nil) (get-method show nil))"),
+    ("clojure.core/remove-all-methods", "1", "(do (defmulti all identity) (defmethod all :k [_] 1) (remove-all-methods all) (methods all))"),
 ]
 
 

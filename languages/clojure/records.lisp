@@ -17,7 +17,7 @@
 
 (setf (gethash "Object" *classes*) (native-class "Object" nil))
 (dolist (name '("Number" "String" "Boolean" "Character" "Keyword" "Symbol"
-                "Vector" "Map" "Set" "List" "Seq" "Function" "Class" "Var"
+                "Vector" "Map" "Set" "List" "Seq" "Function" "Class" "Var" "clojure.lang.MultiFn"
                 "Atom" "Ref" "Agent" "Future" "Promise" "Delay"))
   (setf (gethash name *classes*) (native-class name (builtin-class "Object"))))
 (dolist (name '("Byte" "Short" "Long" "BigInt" "BigInteger" "BigDecimal" "Ratio" "Float" "Double"))
@@ -85,6 +85,7 @@
                                     (t "clojure.lang.PersistentHashSet")))
                   ((persistent-list-p x) "List") ((deferred-p x) "LazySeq") ((seq-p x) "Seq")
                   ((consp x) "Var") ((functionp x) "Function")
+                  ((multi-fn-p x) "clojure.lang.MultiFn")
                   ((atomic-ref-p x) "Atom") ((tx-ref-p x) "Ref") ((agent-p x) "Agent")
                   ((completion-p x) (if (completion-future-p x) "Future" "Promise"))
                   ((delayed-p x) "Delay")

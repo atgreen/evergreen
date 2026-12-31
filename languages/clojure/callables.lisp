@@ -12,13 +12,14 @@
            (get x 'explicit-keyword))))
 
 (defun callable-p (x)
-  (or (functionp x) (editable-p x) (consp x) (keyword-value-p x) (name-p x) (pvec-p x)
+  (or (functionp x) (multi-fn-p x) (editable-p x) (consp x) (keyword-value-p x) (name-p x) (pvec-p x)
       (promise-p x) (unbound-root-p x) (and (pmap-p x) (not (pmap-record x)))))
 
 (defun call-target (x)
   ;; Native functions stay on the ordinary Core call path. Resolve Vars
   ;; at invocation time so that a saved Var sees later redefinitions.
   (cond ((functionp x) x)
+        ((multi-fn-p x) (multi-call x))
         ((unbound-root-p x)
          (lambda (&rest args)
            (declare (ignore args))

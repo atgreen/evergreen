@@ -4,6 +4,34 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(def tags (atom (-> (make-hierarchy) (derive :leaf :tree) (derive :leaf :green))))
+(defmulti choose "Choose a value" {:custom :ok} :kind :hierarchy tags :default :otherwise)
+(defmethod choose :tree [{:keys [value]}] [:tree value])
+(defmethod choose :green [_] :green)
+(defmethod choose :otherwise [_] :unknown)
+(prn [(fn? choose) (ifn? choose) (instance? clojure.lang.MultiFn choose) (:doc (meta #'choose)) (:custom (meta #'choose))])
+(prn (try (choose {:kind :leaf}) (catch Throwable e :ambiguous)))
+(prn (identical? choose (prefer-method choose :tree :green))
+     (= {:tree #{:green}} (prefers choose))
+     (choose {:kind :leaf :value 9}))
+(prn (try (prefer-method choose :green :tree) (catch Throwable e :conflict)))
+(prn (identical? choose (remove-method choose :tree)) (choose {:kind :leaf}))
+(swap! tags underive :leaf :green)
+(prn (choose {:kind :leaf}) (count (methods choose)))
+(prn (defmulti choose (throw (ex-info "unexpected" {}))) (choose {:kind :green}))
+(prn (identical? choose (remove-all-methods choose)) (methods choose) (prefers choose)
+     (get-method choose :green) (try (choose {:kind :green}) (catch Throwable e :missing)))
+""", """[false true true "Choose a value" :ok]
+:ambiguous
+true true [:tree 9]
+:conflict
+true :green
+:unknown 2
+nil :green
+true {} {} nil :missing
+""", "multimethod preferences, redefinition, removal and hierarchy changes")
+
+compare("""
 (ns demo.example-ns)
 (defprotocol Tag (label [x]))
 (defrecord Sample [v] Tag (label [x] :sample))
