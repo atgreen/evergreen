@@ -1254,6 +1254,10 @@ pub(crate) struct Objects {
     nursery_budget: usize,
     pub(super) allocated: usize,
     eden_double_bytes: usize,
+    // [next, end): eden blocks already formatted as doubles, which
+    // compiled code fills in without a call (EXEC-DOUBLE-CHUNK). Empty
+    // after every collection.
+    pub(crate) double_chunk: [usize; 2],
     pub(super) promoted: usize,
     pub string_moves: usize,
     // Bytes live after the last major collection (conses and objects).
@@ -1463,6 +1467,38 @@ impl Objects {
         } else {
             self.double_outside_eden(bits)
         }
+    }
+
+    /// Give compiled code another run of eden to box doubles in. Each
+    /// block is a complete double already, so eden stays well formed
+    /// whether or not it is used. Does nothing unless the last run is
+    /// used up and eden has room without growing.
+    #[inline]
+    pub(crate) fn refill_double_chunk(&mut self) {
+        const BLOCKS: usize = 256;
+        if self.double_chunk[0] < self.double_chunk[1] {
+            return;
+        }
+        self.reserve_double_chunk(BLOCKS);
+    }
+
+    #[cold]
+    fn reserve_double_chunk(&mut self, blocks: usize) {
+        let (start, bytes) = (self.eden.next, blocks * size_of::<Block>());
+        let Some(run) = start.checked_add(blocks).and_then(|end| self.eden.space.get_mut(start..end)) else {
+            return;
+        };
+        let (Some(allocated), Ok(header)) = (self.allocated.checked_add(bytes), header(DOUBLE_LAYOUT, 2)) else {
+            return;
+        };
+        run.fill(Block([header as usize, 0]));
+        let base = run.as_ptr().expose_provenance();
+        self.eden.next = start + blocks;
+        self.allocated = allocated;
+        if !self.compiler_heap() {
+            self.eden_double_bytes += bytes;
+        }
+        self.double_chunk = [base, base + bytes];
     }
 
     #[cold]
@@ -2644,6 +2680,7 @@ impl Copies {
         space.fresh.clear();
         space.allocated = 0;
         space.eden_double_bytes = 0;
+        space.double_chunk = [0; 2];
         space.survivors = self.survivors;
     }
 }

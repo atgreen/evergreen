@@ -528,6 +528,10 @@ struct Execution {
     // progress, as egcl_access_shim saw it on entry. A foreign call reads
     // it to nest callbacks at that body's caller (callback.rs).
     helper_fp: usize,
+    // [next, end) of eden blocks formatted as doubles, which x86-64 code
+    // fills in without a call. It points into this thread's heap, or at
+    // NO_DOUBLE_CHUNK while threads run.
+    double_chunk: *mut [usize; 2],
     // WebAssembly has no registers to pass these in (wasm.rs).
     #[cfg(target_family = "wasm")]
     lisp_sp: usize,
@@ -602,6 +606,12 @@ fn dump_and_sample_share_one_poll() {
 
 
 type EnvironmentGuard = dyn Fn() -> bool + Send + Sync;
+
+// An empty run. Compiled code only reads it: with no room it calls the
+// arithmetic helper.
+static NO_DOUBLE_CHUNK: [[usize; 2]; 1] = [[0; 2]];
+#[cfg(all(target_arch = "x86_64", not(target_family = "wasm")))]
+const _: () = assert!(std::mem::offset_of!(Execution, double_chunk) == EXEC_DOUBLE_CHUNK as usize);
 
 // entry-ppc64le.S stores the helper's caller FP here (EXEC_HELPER_FP).
 #[cfg(target_arch = "powerpc64")]
@@ -1425,7 +1435,14 @@ impl<'a> ArithmeticStorage<'a> {
                 let due = local.due();
                 allocation_result(ctx, local.double(bits), due)
             }
-            Self::Exclusive(objects) => allocation_result(ctx, objects.double(bits), objects.due()),
+            Self::Exclusive(objects) => {
+                let value = objects.double(bits);
+                // Compiled x86-64 code boxes the next doubles itself.
+                if cfg!(target_arch = "x86_64") && std::ptr::eq(ctx.double_chunk, &raw const objects.double_chunk) {
+                    objects.refill_double_chunk();
+                }
+                allocation_result(ctx, value, objects.due())
+            }
         }
     }
 }
@@ -4055,6 +4072,7 @@ impl Window {
             stack_request: Default::default(),
             foreign_errno: 0,
             helper_fp: 0,
+            double_chunk: &raw mut self.conses.objects.double_chunk,
             #[cfg(target_family = "wasm")]
             lisp_sp: 0,
             #[cfg(target_family = "wasm")]

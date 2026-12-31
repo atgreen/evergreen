@@ -4289,17 +4289,24 @@ before that constant, which then reloads the literal itself.")
                                (if (consp b)
                                    (x64-load-fixnum c 2 (second b))
                                    (unless (= b 2) (x64-rr c #x89 2 b)))))
-                    (egcl.abi::octets c #x4c #x89 #xff #xb9)
-                    (egcl.abi::little c (ecase kind (:add 0) (:sub 1) (:rational-product 5)
-                                                (:ash-right 8) (:integer-product 11)
-                                                ((:logand :logior :logxor) (egcl.abi::bit-operation-code kind))) 4)
-                    ;; The noncollecting host helper clobbers its inputs.
-                    ;; Preserve alignment and pop into Lisp argument order.
-                    (when failure (egcl.abi::octets c #x56 #x52))
-                    (egcl.abi::octets c #x41 #xff #x57 egcl.abi::+exec-arithmetic+)
-                    (when failure (egcl.abi::octets c #x5e #x5f))
-                    (egcl.abi::octets c #x49 #x83 #x7f egcl.abi::+exec-pending+ 0 #x0f #x85)
-                    (egcl.abi::reference c 0 (or failure transfer))
+                    (let ((call (egcl.abi::fresh-label)) (after (egcl.abi::fresh-label)))
+                      ;; Two doubles add, subtract and multiply here.
+                      (when (member kind '(:add :sub :rational-product))
+                        (egcl.abi::emit-inline-double
+                         c (ecase kind (:add 0) (:sub 1) (:rational-product 5)) call after))
+                      (egcl.abi::mark-label c call)
+                      (egcl.abi::octets c #x4c #x89 #xff #xb9)
+                      (egcl.abi::little c (ecase kind (:add 0) (:sub 1) (:rational-product 5)
+                                                  (:ash-right 8) (:integer-product 11)
+                                                  ((:logand :logior :logxor) (egcl.abi::bit-operation-code kind))) 4)
+                      ;; The noncollecting host helper clobbers its inputs.
+                      ;; Preserve alignment and pop into Lisp argument order.
+                      (when failure (egcl.abi::octets c #x56 #x52))
+                      (egcl.abi::octets c #x41 #xff #x57 egcl.abi::+exec-arithmetic+)
+                      (when failure (egcl.abi::octets c #x5e #x5f))
+                      (egcl.abi::octets c #x49 #x83 #x7f egcl.abi::+exec-pending+ 0 #x0f #x85)
+                      (egcl.abi::reference c 0 (or failure transfer))
+                      (egcl.abi::mark-label c after))
                     ;; The result replaces A, so its saved value is not reloaded.
                     (loop for (slot reg) in saves
                           unless (equal reg (list :reg a))
@@ -4356,10 +4363,15 @@ before that constant, which then reloads the literal itself.")
                     (unless (zerop b) (x64-rr c #x89 0 b))
                     (unless (= a 6) (x64-rr c #x89 6 a))
                     (x64-rr c #x89 2 0)
-                    (egcl.abi::octets c #x4c #x89 #xff #xb9 6 0 0 0 #x56 #x52
-                                      #x41 #xff #x57 egcl.abi::+exec-arithmetic+ #x5e #x5f
-                                      #x49 #x83 #x7f egcl.abi::+exec-pending+ 0 #x0f #x85)
-                    (egcl.abi::reference c 0 (or failure transfer))
+                    (let ((call (egcl.abi::fresh-label)) (after (egcl.abi::fresh-label)))
+                      ;; Two ordered doubles compare here.
+                      (egcl.abi::emit-inline-double c 6 call after)
+                      (egcl.abi::mark-label c call)
+                      (egcl.abi::octets c #x4c #x89 #xff #xb9 6 0 0 0 #x56 #x52
+                                        #x41 #xff #x57 egcl.abi::+exec-arithmetic+ #x5e #x5f
+                                        #x49 #x83 #x7f egcl.abi::+exec-pending+ 0 #x0f #x85)
+                      (egcl.abi::reference c 0 (or failure transfer))
+                      (egcl.abi::mark-label c after))
                     (loop for (slot reg) in saves do (encode-assigned-move c homes load store reg slot))
                     ;; TEST sets SF and clears OF, so JGE reads the order.
                     (egcl.abi::octets c #x48 #x85 #xc0 #xe9)

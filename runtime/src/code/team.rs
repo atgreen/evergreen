@@ -2469,6 +2469,8 @@ unsafe fn locked_access(exec: *mut Execution, mode: u32, args: *const usize, len
 /// worker copies it. Called with no other thread running.
 unsafe fn enter_parallel(exec: &mut Execution) {
     exec.parallel = true;
+    // Workers copy this execution. None may bump the shared run.
+    exec.double_chunk = super::NO_DOUBLE_CHUNK.as_ptr().cast_mut();
     unsafe { &mut *exec.heap.cast::<ConsSpace>() }.objects.prepare_threads();
     exec.local_objects = Box::into_raw(Box::<crate::heap::objects::LocalObjects>::default()).cast();
     exec.arithmetic = locked_arithmetic;
@@ -2571,6 +2573,7 @@ unsafe fn leave_parallel(exec: &mut Execution) {
         }
     }
     exec.arithmetic = super::arithmetic;
+    exec.double_chunk = unsafe { &raw mut (*exec.heap.cast::<ConsSpace>()).objects.double_chunk };
     exec.control = super::control::control;
     exec.format = super::text::text_op;
     exec.extend_values = super::packets::extend_values;

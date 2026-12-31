@@ -2230,6 +2230,49 @@ false.")
         miss)
       transfer))
 
+(defun emit-inline-double (c operation call after)
+  ;; RSI and RDX hold the operands of arithmetic helper OPERATION: 0 add,
+  ;; 1 subtract, 5 multiply or 6 compare. When both are doubles, compute
+  ;; here and jump to AFTER with the helper's answer in RAX. Anything
+  ;; else, a result that is not finite, an unordered comparison or a full
+  ;; run of double storage jumps to CALL with RSI and RDX intact. This
+  ;; uses RAX, RCX, RDI, R8, XMM0 and the flags, which the helper call
+  ;; clobbers too.
+  (flet ((to-call (condition) (octets c #x0f condition) (reference c 0 call)))
+    (let ((header (ldb (byte 8 0) (- +heap-tag+)))
+          (value (- +word+ +heap-tag+)))
+      (octets c #x8d #x46 header #xa8 +tag-mask+) ; LEA EAX,[RSI-tag] / TEST AL,mask
+      (to-call #x85)
+      (octets c #x8d #x42 header #xa8 +tag-mask+)
+      (to-call #x85)
+      (octets c #x83 #x7e header +double-layout+) ; CMP DWORD [RSI-tag],layout
+      (to-call #x85)
+      (octets c #x83 #x7a header +double-layout+)
+      (to-call #x85)
+      (octets c #xf2 #x0f #x10 #x46 value)        ; MOVSD XMM0,[RSI-tag+8]
+      (cond ((eql operation 6)
+             (octets c #x66 #x0f #x2e #x42 value) ; UCOMISD XMM0,[RDX-tag+8]
+             ;; The loader accepts no JP. SETP AL / SETA CL / SETB DIL /
+             ;; TEST AL,AL, then JNE for an unordered pair.
+             (octets c #x0f #x9a #xc0 #x0f #x97 #xc1 #x40 #x0f #x92 #xc7 #x84 #xc0)
+             (to-call #x85)
+             ;; SUB CL,DIL / MOVSX RAX,CL / ADD RAX,RAX
+             (octets c #x40 #x28 #xf9 #x48 #x0f #xbe #xc1 #x48 #x01 #xc0))
+            (t
+             (octets c #xf2 #x0f (ecase operation (0 #x58) (1 #x5c) (5 #x59)) #x42 value)
+             ;; MOVQ RCX,XMM0 / MOV RAX,RCX / SHR RAX,52 / AND EAX,0x7ff / CMP EAX,0x7ff
+             (octets c #x66 #x48 #x0f #x7e #xc1 #x48 #x89 #xc8 #x48 #xc1 #xe8 52
+                       #x25 #xff #x07 0 0 #x3d #xff #x07 0 0)
+             (to-call #x84)
+             (octets c #x4d #x8b #x87) (little c +exec-double-chunk+ 4) ; MOV R8,[R15+chunk]
+             (octets c #x49 #x8b #x00 #x49 #x3b #x40 #x08) ; MOV RAX,[R8] / CMP RAX,[R8+8]
+             (to-call #x83)
+             ;; LEA RDI,[RAX+16] / MOV [R8],RDI / MOV [RAX+8],RCX / ADD RAX,tag
+             ;; The block already has its header.
+             (octets c #x48 #x8d #x78 +alignment+ #x49 #x89 #x38 #x48 #x89 #x48 +word+
+                       #x48 #x83 #xc0 +heap-tag+)))
+      (octets c #xe9) (reference c 0 after))))
+
 (defun emit-real-comparison (c a b slot transfer load-home branch done &optional tested deferred-literal)
   ;; Branches consume signed flags. Value contexts need tagged -1, 0 or 1.
   (let ((fast (fresh-label)) (decide (fresh-label)))
@@ -2249,9 +2292,13 @@ false.")
     (unless tested
       (octets c #x89 #xf0 #x09 #xd0 #xa8 +fixnum-mask+)
       (funcall branch #x84 fast))
-    (octets c #x4c #x89 #xff #xb9 6 0 0 0 #x41 #xff #x57 +exec-arithmetic+
-          #x49 #x83 #x7f +exec-pending+ 0)
-    (funcall branch #x85 (numeric-miss c transfer slot a b +exec-type-error+ (and tested deferred-literal)))
+    (let ((call (fresh-label)) (after (fresh-label)))
+      (emit-inline-double c 6 call after)
+      (mark-label c call)
+      (octets c #x4c #x89 #xff #xb9 6 0 0 0 #x41 #xff #x57 +exec-arithmetic+
+            #x49 #x83 #x7f +exec-pending+ 0)
+      (funcall branch #x85 (numeric-miss c transfer slot a b +exec-type-error+ (and tested deferred-literal)))
+      (mark-label c after))
     (when done (octets c #x48 #x85 #xc0))
     (unless tested
       (funcall branch nil decide)
@@ -2325,6 +2372,10 @@ false.")
   (loop for (slow done lhs op miss) in (nreverse cold-arithmetic) do
     (mark-label c slow)
     (funcall load-home 6 lhs)
+    (unless (eq op :integer-product)
+      (let ((call (fresh-label)))
+        (emit-inline-double c (ecase op (:add 0) (:sub 1) (:rational-product 5)) call done)
+        (mark-label c call)))
     (octets c #x4c #x89 #xff #xb9)
     (little c (ecase op (:add 0) (:sub 1) (:rational-product 5) (:integer-product 11)) 4)
     (octets c #x41 #xff #x57 +exec-arithmetic+
