@@ -93,3 +93,24 @@ compare("""
 :lookahead
 42
 """, "lazy apply, variadic arity selection, metadata, Vars and named recursion")
+
+compare("""
+(def calls (atom []))
+(defn checked
+  "Only returns positive values."
+  {:example 42}
+  ([x] {:pre [(pos? x)]} (swap! calls conj x) x)
+  ([x y] {:post [(pos? %)]} (swap! calls conj [x y]) (- x y))
+  {:more true})
+(prn [(:doc (meta #'checked)) (:example (meta #'checked)) (:more (meta #'checked))
+      (:arglists (meta #'checked))])
+(prn [(checked 3) (checked 4 1)
+      (try (checked 0) (catch Exception e :wrong) (catch AssertionError e :pre))
+      (try (checked 2 3) (catch Throwable e :post)) @calls])
+(prn [((fn [x] {:answer x}) 42)
+      ((fn [[x]] {:pre [(some? x)] :post [(= % x)]} x) [false])
+      ((fn [x] {:pre [(<= 0 x)]} (if (pos? x) (recur (dec x)) x)) 2)])
+""", """["Only returns positive values." 42 true ([x] [x y])]
+[3 3 :pre :post [3 [4 1] [2 3]]]
+[{:answer 42} false 0]
+""", "defn documentation, attributes, argument lists and per-arity contracts")

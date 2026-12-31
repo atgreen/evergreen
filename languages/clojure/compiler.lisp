@@ -56,13 +56,32 @@
             finally (return dst))
       (literal nil)))
 
-(defun loop-body (forms slots &optional patterns)
+(defun literal-map-p (node)
+  (and node (map-form-p (form-value node)) (not (map-form-set-p (form-value node)))))
+
+(defun check-conditions (checks)
+  (dolist (check checks)
+    (result :invoke (literal #'check-assertion) (expression check)
+            (literal (form-location check)))))
+
+(defun loop-body (forms slots &optional patterns conditions)
   (let ((header (gensym)))
     (emit :label header)
     (emit :poll)
     ;; Recompute the local names from the current iteration's slots.
     (loop for pattern in patterns for slot in slots do (bind-pattern pattern slot))
-    (body-forms forms (cons header slots))))
+    (let ((pre nil) (post nil))
+      (when conditions
+        (loop for (key value) on (map-form-items (form-value conditions)) by #'cddr do
+          (cond ((eq (form-value key) (keyword-name "pre")) (setf pre (bindings value)))
+                ((eq (form-value key) (keyword-name "post")) (setf post (bindings value))))))
+      (check-conditions pre)
+      ;; With a postcondition the body no longer ends in tail position.
+      (let ((answer (body-forms forms (unless post (cons header slots)))))
+        (when post
+          (push (cons (clojure-name "%") answer) (builder-locals *body*))
+          (check-conditions post))
+        answer))))
 
 (defun recur-form (node args target)
   (unless target (fail node "recur must be in tail position inside loop or fn"))
@@ -118,7 +137,10 @@
         (loop for (param . more) on params for name = (form-value param)
               when (and (name-p name) (find name more :key #'form-value))
                 do (fail param "duplicate parameter"))
-        (loop-body body (loop repeat (length params) for i from start collect i) params)))))
+        ;; A lone map is the return value, even if it contains :pre.
+        (let ((conditions (when (and (cdr body) (literal-map-p (car body))) (pop body))))
+          (loop-body body (loop repeat (length params) for i from start collect i)
+                     params conditions))))))
 
 (defun fn-form (node args)
   (let* ((self (when (and args (name-p (form-value (car args)))) (identifier (pop args))))
@@ -151,12 +173,35 @@
         (apply #'result :invoke (literal (function-dispatch fixed variadic self)) (nreverse bodies))
         (car bodies))))
 
+(defun defn-declaration (node signature metadata)
+  (flet ((attributes (entry)
+           (each-entry (quoted-data entry)
+                       (lambda (k v) (setf metadata (put metadata k v))))))
+    (when (and signature (stringp (form-value (first signature))))
+      (setf metadata (put metadata (keyword-name "doc") (form-value (pop signature)))))
+    (when (literal-map-p (first signature)) (attributes (pop signature)))
+    (unless signature (fail node "missing function body"))
+    (let ((single (vector-form-p (form-value (first signature)))))
+      (when (and (not single) (literal-map-p (car (last signature))))
+        (attributes (car (last signature)))
+        (setf signature (butlast signature)))
+      (let ((params (if single (list (car signature))
+                        (loop for clause in signature for parts = (form-value clause)
+                              unless (consp parts) do (fail clause "invalid function body")
+                              collect (first parts)))))
+        (values signature (put metadata (keyword-name "arglists")
+                               (persistent-list (mapcar #'quoted-data params))))))))
+
 (defun def-form (node args functionp)
   (let* ((name (qualify (symbol-name (identifier (first args)))))
-         (cell (or (find-var-cell name) (list nil name))))
+         (cell (or (find-var-cell name) (list nil name)))
+         (metadata (form-metadata (first args)))
+         (body (rest args)))
     (unless (or functionp (= (length args) 2)) (fail node "expected a name and value"))
-    (push (cons cell (form-metadata (first args))) *pending-definitions*)
-    (let ((dst (if functionp (fn-form node (rest args)) (expression (second args)))))
+    (when functionp
+      (multiple-value-setq (body metadata) (defn-declaration node body metadata)))
+    (push (cons cell metadata) *pending-definitions*)
+    (let ((dst (if functionp (fn-form node body) (expression (second args)))))
       (emit :cell-store (literal cell) dst)
       (literal cell))))
 

@@ -601,6 +601,17 @@ For user-defined variadic functions, `apply` inspects a bounded prefix
 and passes the remaining sequence through. For example,
 `(apply (fn [& xs] (first xs)) (range))` returns `0`.
 
+A `defn` can include a documentation string and attribute maps. Read
+`:doc` and `:arglists` from the Var's metadata. Each function arity
+can check arguments before the body runs with `:pre` and check the result
+bound to `%` with `:post`. A failed check throws an `AssertionError`.
+
+```clojure
+(defn successor "Return a larger number." [x]
+  {:pre [(number? x)] :post [(> % x)]}
+  (inc x))
+```
+
 Use `#(+ % 1)` for a short anonymous function. Inside `#(...)`, `%` and
 `%1` name the first argument, `%2` names the second and `%&` holds extra
 arguments. The highest numbered argument determines how many positions

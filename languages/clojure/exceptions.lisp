@@ -2,6 +2,15 @@
 
 (in-package :evergreen.clojure)
 
+(define-condition assertion-failure (error)
+  ((location :initarg :location :reader assertion-location))
+  (:report (lambda (condition out)
+             (format out "~A: Assert failed" (assertion-location condition)))))
+
+(defun check-assertion (value location)
+  (when (member value '(nil :false))
+    (error 'assertion-failure :location location)))
+
 (define-condition exception-info (error)
   ((message :initarg :message :reader info-message)
    (data :initarg :data :reader info-data)
@@ -23,9 +32,13 @@
   ;; These names select native condition categories. No class loader
   ;; or Java exception objects are involved.
   (let ((name (symbol-name (identifier node))))
-    (cond ((member name '("Exception" "Throwable" "RuntimeException" "java.lang.Exception"
-                          "java.lang.Throwable" "java.lang.RuntimeException") :test #'equal)
+    (cond ((member name '("Throwable" "java.lang.Throwable") :test #'equal)
            'error)
+          ((member name '("Exception" "RuntimeException" "java.lang.Exception"
+                          "java.lang.RuntimeException") :test #'equal)
+           '(and error (not assertion-failure)))
+          ((member name '("AssertionError" "java.lang.AssertionError") :test #'equal)
+           'assertion-failure)
           ((equal name "clojure.lang.ExceptionInfo") 'exception-info)
           ((member name '("ArithmeticException" "java.lang.ArithmeticException") :test #'equal)
            'arithmetic-error)
