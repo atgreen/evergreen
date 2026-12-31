@@ -10,6 +10,11 @@
 (defun slot-index (index shift)
   (logand 31 (ash index (- shift))))
 
+(defun vector-index (key)
+  ;; Vector keys accept integer and BigInt values but exclude Byte and
+  ;; Short. nth instead casts its index before reading the collection.
+  (when (or (integerp key) (big-int-p key)) (narrow-integer key 32)))
+
 (defun vec-nth (v index)
   (unless (and (integerp index) (<= 0 index) (< index (pvec-size v)))
     (error "vector index ~A out of bounds" index))

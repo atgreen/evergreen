@@ -146,6 +146,9 @@
              (setf (gethash key *vars*) (list fn key (map-literal (keyword-name "macro") :true))
                    (gethash key *macros*) fn))))
     (register "letfn" #'expand-letfn)
+    (register "with-out-str" (lambda (&rest body)
+                               (macro-call "evergreen/capture-output"
+                                           (apply #'macro-call "fn*" (make-vec) body))))
     (register "defn-" (lambda (name &rest declarations)
                         (unless (name-p name) (error "defn- expects a function name"))
                         (let ((tags (put (metadata name) (keyword-name "private") :true)))

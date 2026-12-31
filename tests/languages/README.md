@@ -15,7 +15,8 @@ make test-lisps
 ```
 
 [CI](../../.github/workflows/lisps.yml) runs these commands on pushes to
-`eg-lisp`. The [acceptance runner](accept.py) checks the Core truth table,
+`main` and `clojure-coverage`, and on pull requests targeting `main`.
+The [acceptance runner](accept.py) checks the Core truth table,
 saved images, three isolated terminals, automatic tier recovery, UTF-8
 word counts and the Scheme and Clojure suites.
 
@@ -512,7 +513,24 @@ arguments form the dynamic Var `*command-line-args*`, or `nil` when
 none are given. [CLI tests](clojure-cli.py) check argument preservation,
 status 1 for a missing script and status 2 for invalid options.
 
-Run `make test-egclj-suite` for the independent
+From a clean checkout with the acceptance prerequisites above and
+the locked Cargo dependencies available, run the same command as CI.
+
+```sh
+make test-egclj-compatibility
+```
+
+This builds `egclj`, verifies the reference jars and inventory checksum,
+then runs the required tests. Look in `build/clojure/` for the public
+API inventory (`inventory.tsv`), native results and diagnostics
+(`suite.jsonl`), and the per-namespace comparison (`suite.tsv`).
+The table includes all 369 reference namespaces. An `untested` cell
+means the current run did not select that namespace. Each selected
+namespace must match its own JVM test and assertion counts in all
+three modes. The runner checks a digest of the individual JVM counts
+so a gain in one namespace cannot hide a loss in another.
+
+Run `make test-egclj-suite` to repeat just the independent
 [jank-lang/clojure-test-suite](https://github.com/jank-lang/clojure-test-suite/tree/190712e94e1b5c8d26dc11229817a0e759b97831)
 (MPL 2.0). The runner fetches this revision into `build/clojure-test-suite`.
 Pass `--suite DIR` to the Python script to use an existing clone. It reads
@@ -529,7 +547,10 @@ python3 tests/languages/clojure-suite.py --names clojure.string-test.trim
 
 Every native run starts a fresh process for one unchanged test namespace.
 Evergreen uses a [test-only adapter](cts/clojure/test.clj) for `deftest`,
-`testing`, `is`, `are` and reporting. The portability adapter checks for
+`testing`, `is`, `are` and reporting. Like the upstream assertion
+dispatcher, `is` recognizes `p/thrown?` even without a namespace alias.
+A separate self-test verifies both a passing case and a deliberate
+failure in each mode. The portability adapter checks for
 any thrown exception, identifies big integers with the upstream default
 integer predicates, recognizes native lazy sequences with `instance?`,
 implements `sleep` with a timed wait on a fresh promise,
@@ -574,6 +595,8 @@ their text. Strings accept four-digit Unicode and octal escapes.
 When loading namespaces, egclj looks for `.clj` first and then `.cljc`.
 Use `#?(:egclj :native :default :portable)` to select the first matching
 feature and `[0 #?@(:default [1 2])]` to splice forms into a collection.
+After a match, the reader checks the syntax of the remaining forms
+without interpreting them as further feature and value pairs.
 An unmatched conditional contributes no forms. Both file types and the
 REPL allow conditionals. Unselected branches still need readable syntax,
 but foreign tags such as `#cpp` consume their data without calling a reader.
@@ -605,13 +628,21 @@ For fixed-width integers, `+`, `-`, `*`, `inc` and `dec` check for signed
 64-bit overflow. Use `+'`, `-'`, `*'`, `inc'` and `dec'` to promote to BigInt
 instead. For example, `(inc' 9223372036854775807)` yields `9223372036854775808N`.
 
-[Numeric tests](clojure-numbers.py) check signed 32-bit `int` and 64-bit `long` conversion,
+[Numeric tests](clojure-numbers.py) check signed 8-bit `byte`,
+16-bit `short`, 32-bit `int` and 64-bit `long` conversion,
 `float`, `double`, sign and numeric type predicates, and comparisons
 involving infinity or NaN. `int?` checks the signed 64-bit range, while
 `integer?` also accepts larger integers. Fractional overflow checks
 follow direct JVM casts. Boxed JVM conversions can differ at the limits.
 `range` validates explicit bounds and steps when called. Only the
 zero-argument form omits the end bound.
+
+Bit operations accept fixed-width integers. `bit-and`, `bit-or`,
+`bit-xor` and `bit-and-not` combine two or more operands. Shifts and
+bit positions use the low six bits of the distance, so
+`(bit-shift-left 1 64)` returns `1` and `(bit-set 0 -1)` sets the sign
+bit. Right shifts preserve the sign unless you use
+`unsigned-bit-shift-right`, which fills vacated bits with zeros.
 
 [EDN tests](clojure-edn.py) exercise `clojure.edn/read-string` and
 `clojure.edn/read`. Lists remain data. Use `:eof` to distinguish the
@@ -680,6 +711,11 @@ collection keys. Exact hash numbers and iteration order can differ from
 the JVM. The native test verifies that "Aa" and "BB" have identical
 hashes and can still be updated independently.
 
+`contains?` checks for keys, including keys whose values are nil.
+It rejects lists and requires numeric indices for strings and arrays.
+For example, `(contains? "ab" :x)` throws, while `(get "ab" :x)`
+returns nil and `(contains? [:a :b] :x)` returns false.
+
 Use `object-array` to allocate mutable slots or to copy a sequence.
 `alength`, `aget` and `aset` work on arrays. Extra indices follow
 nested arrays. `aclone` makes a shallow copy, while `to-array` can
@@ -687,6 +723,24 @@ reuse an existing object array. `seq` observes later writes to the
 underlying array. Like JVM Clojure 1.12.5, `vec` shares an object array
 of up to 32 elements. Use `(into [] a)` for a snapshot. `(Object.)` creates a
 fresh identity token in the native runtime.
+
+`(make-array String 2 3)` creates two independent rows with three
+initially nil slots each. Writes check the component type, including
+when replacing a whole row. `(into-array ["a" "b"])` infers String from
+the first value. A missing or nil first value selects Object. Supply
+`Object` explicitly for mixed values or use a primitive type token,
+as in `(into-array Integer/TYPE [1 2])`. These tokens describe native
+values and arrays. They do not load Java classes.
+
+The eight primitive array constructors (`byte-array`, `short-array`,
+`int-array`, `long-array`, `float-array`, `double-array`, `boolean-array`
+and `char-array`) accept a size, a sequence, or a size and initializer.
+For a bounded sequence initializer, excess items are ignored and unused
+slots keep the type's default value. Numeric sequence elements narrow
+to the element type. For example, `(vec (byte-array [128 255]))`
+returns `[-128 -1]`. Use `bytes` to check an existing byte array.
+Direct float array writes can narrow a primitive double. A boxed
+double passed through `apply` raises an error.
 
 Use `transient` to start editing a vector, hash set, hash map or array
 map. Keep the return value of each `conj!`, `assoc!`, `dissoc!`, `disj!`
@@ -872,8 +926,15 @@ clauses, `throw`, `finally`, `ex-info`, `ex-data`, `ex-cause` and
 `ex-message`. Native catch categories include `Exception`, `Throwable`,
 `RuntimeException`, `ArithmeticException` and `clojure.lang.ExceptionInfo`.
 Other Java class names are rejected. A `recur` cannot cross a `try`
-boundary. `println` displays strings without quotes even inside
-collections. `prn` and the REPL retain quotes.
+boundary.
+
+Use `print` and `println` for display, or `pr` and `prn` for readable
+quotes and escapes. `println` and `prn` add a newline. The corresponding
+`print-str`, `println-str`, `pr-str` and `prn-str` functions return strings.
+For several calls, `(with-out-str (print "a") (print "b"))` returns
+`"ab"`. It temporarily binds `*out*` and restores the previous writer
+even if the body throws. A future inherits that binding. Wait for it
+inside the body to include its output in the resulting string.
 
 [Binding tests](clojure-bindings.py) exercise nested vector and map
 destructuring in `let`, `loop` and function arguments. They cover `&`,
@@ -903,6 +964,8 @@ native-host diagnostic.
 
 `(defrecord Point [x y])` defines a named type with constructors
 `(->Point 20 22)`, `(Point. 20 22)` and `(map->Point {:x 20 :y 22})`.
+The dotted constructor also accepts metadata and an extension map
+after the fields, as in `(Point. 20 22 {:source :input} {:color :red})`.
 [Record tests](clojure-records.py) check keyword lookup, equality,
 destructuring, metadata and persistent updates. Removing an extra key
 with `dissoc` preserves the type. Removing a declared field produces a
@@ -913,6 +976,15 @@ like `String`, `Long`, `Number` and `Object` refer to native categories.
 The native collection categories are `Map`, `Set`, `Vector`, `List` and
 `Seq`. No Java class loader or reflection is available. The `:type`
 metadata key can override the result of `type`.
+
+`(deftype Point [x y])` creates a type with identity equality. Use
+`(->Point 1 2)`, `(Point. 1 2)` or `(new Point 1 2)` to construct one
+and `(.-x point)` to read a public field. Instances do not implement
+the map operations supplied by records. Protocol methods can use
+`set!` for fields marked `^:volatile-mutable` or
+`^:unsynchronized-mutable`. Both use synchronized native storage.
+Nested functions capture the field value at creation. Native type
+hints do not select JVM storage layouts.
 
 ### Clojure protocols
 
@@ -929,7 +1001,24 @@ native Core functions. The first argument selects the implementation.
 the specified type directly. For example, an extension to `Number` covers
 a `Long` value but does not count as a direct extension to `Long`.
 `nil` requires its own extension. Method signatures have fixed argument
-counts and may have several arities.
+counts and may have several arities. Inside functions, `extend-type`
+and `extend-protocol` install methods when the expression runs. A method
+can capture a local value from that call. Existing instances see the
+new method on the next call.
+
+Use `reify` to create one object that implements one or more protocols.
+For example, given `(defprotocol Label (label [x]))`, the expression
+`(let [s "green"] (label (reify Label (label [_] s))))` returns
+`"green"`. Methods retain their local bindings through `with-meta`.
+Native `reify` also recognizes `Object`'s `toString` and
+`clojure.lang.Seqable`'s `seq` method.
+
+With `:extend-via-metadata true`, a protocol method first uses a direct
+implementation on the type. Otherwise it looks for the fully qualified
+method symbol in the value's metadata before trying external extensions.
+Use `(:doc (meta #'label))` to read a method's documentation and
+`(ns-name (:ns (meta #'label)))` to find its defining namespace.
+`find-ns` returns nil for a missing namespace and `the-ns` throws.
 
 ### Clojure metadata
 

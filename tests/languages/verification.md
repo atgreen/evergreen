@@ -2,7 +2,7 @@
 
 ## Reproduce the run
 
-Check out `fe2797b4f6a2b208d2cae498ad64c08f5d25f319` on `eg-lisp`.
+Check out the measured commit `fe2797b4f6a2b208d2cae498ad64c08f5d25f319`.
 Install the [build and reference tools](README.md#acceptance-on-linux-x86-64)
 and run these commands from the repository root.
 

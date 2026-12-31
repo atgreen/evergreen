@@ -6,16 +6,24 @@
   ((message :initarg :message :reader numeric-message))
   (:report (lambda (condition out) (write-string (numeric-message condition) out))))
 
+;; Preserve the narrower class for instance? and typed arrays. Arithmetic
+;; consumes its integer value and returns an ordinary fixed-width number.
+(defstruct (small-int (:constructor small-int (kind value))) kind value)
+
+(defun unbox-small (x)
+  (if (small-int-p x) (small-int-value x) x))
+
 ;; The host already has unbounded integers and ratios. Retain the N tag
 ;; even for a small integer and keep a decimal's trailing zeros for print.
 (defstruct (big-int (:constructor big-int (value))) value)
 (defstruct (decimal (:constructor decimal (coefficient scale))) coefficient scale)
 
 (defun numeric-value-p (x)
-  (or (realp x) (big-int-p x) (decimal-p x)))
+  (or (realp x) (small-int-p x) (big-int-p x) (decimal-p x)))
 
 (defun exact-value (x)
-  (cond ((big-int-p x) (big-int-value x))
+  (cond ((small-int-p x) (small-int-value x))
+        ((big-int-p x) (big-int-value x))
         ((decimal-p x)
          (when (> (abs (decimal-scale x)) 100000)
            (error "decimal scale too large to materialize"))
@@ -79,7 +87,7 @@
   (cond ((decimal-p x) x)
         ((stringp x) (decimal-parts x))
         ((floatp x) (decimal-parts (str x)))
-        ((big-int-p x) (decimal (big-int-value x) 0))
+        ((or (small-int-p x) (big-int-p x)) (decimal (exact-value x) 0))
         ((rationalp x) (ratio-decimal x))
         (t (error "cannot convert to decimal"))))
 

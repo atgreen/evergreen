@@ -45,6 +45,15 @@ compare("""
 """, "record factories, fields, type identity, metadata, collisions and persistent updates")
 
 compare("""
+(ns extended)
+(defrecord Point [x y])
+(let [p (Point. 1 2 {:k :v} {:z 3})]
+  (prn [(meta p) (= p (map->Point {:x 1 :y 2 :z 3})) (get p :z)
+        (= (Point. 1 2 nil nil) (->Point 1 2))
+        (try (apply ->Point [1 2 nil nil]) (catch Throwable e :arity))]))
+""", "[{:k :v} true 3 true :arity]\n", "extended record constructor and strict positional factory")
+
+compare("""
 (ns garden)
 (defprotocol Measure "Two ways to measure."
   (amount [this] [this factor] "Optional scale")
@@ -103,6 +112,77 @@ compare("""
 ;;gc
 (println [(a) (b) (:x old)])
 """, "[42 7 41]\n", "record field capture, shadowing, constructor references and recur")
+
+compare("""
+(ns storage)
+(defprotocol ReadWrite
+  (read-field [x]) (write-field [x v]) (snapshot [x]) (shadow [x value]))
+(deftype Cell [label ^:volatile-mutable value]
+  ReadWrite
+  (read-field [_] value)
+  (write-field [_ v] [value (set! value v) value])
+  (snapshot [_] (fn [] value))
+  (shadow [_ value] value))
+(let [c (new Cell :cell 1) f (snapshot c)]
+  (prn [(.-label c) (= c (->Cell :cell 1)) (map? c) (record? c)
+        (write-field c 2) (read-field c) (f) (shadow c 8)
+        (try (.-value c) (catch Throwable e :private))]))
+(defprotocol Measurement (size [x]))
+(deftype Box [n] Measurement (size [_] n))
+(prn [(size (Box. 7))
+      (try (eval '(deftype Frozen [n] Measurement (size [_] (set! n 0))))
+           (catch Throwable e :immutable))
+      (try (eval '(deftype Missing [] Measurement (other [_] 0)))
+           (catch Throwable e :unknown))])
+""", """[:cell false false false [1 2 2] 2 1 8 :private]
+[7 :immutable :unknown]
+""", "native type identity, field access, mutation, capture and validation")
+
+compare("""
+(ns late)
+(defprotocol Label (label [x] [x k]))
+(deftype Box [])
+(deftype Other [])
+(defn install [s]
+  (extend-type Box Label (label ([x] s) ([x k] [s k]))))
+(defn install-other [s]
+  (extend-protocol Label Other (label [_] s) (label [_ k] [k s])))
+(let [b (->Box) o (->Other)]
+  (when false (install :unused))
+  (prn [(satisfies? Label b) (install :a) (label b 4) (install :b) (label b)
+        (satisfies? Label o) (install-other :x) (label o 5) (label b 6)]))
+""", "[false nil [:a 4] nil :b false nil [5 :x] [:b 6]]\n",
+        "runtime protocol extensions capture locals and update existing instances")
+
+compare(r"""
+(ns anonymous)
+(defprotocol Msg (msg [x]))
+(defn make-obj [s]
+  (reify Msg (msg [this] [s (:k (meta this))])
+         Object (toString [_] s)
+         clojure.lang.Seqable (seq [_] (seq s))))
+(let [a (make-obj "ab") b (make-obj "cd") m (with-meta a {:k 5})]
+  ;;gc
+  (prn [(msg a) (msg b) (msg m) (= (class a) (class b))
+        (extends? Msg (class a)) (str m) (vec (seq m))]))
+""", r"""[["ab" nil] ["cd" nil] ["ab" 5] true true "ab" [\a \b]]
+""", "reify instances share a class and retain their own captures through metadata changes")
+
+compare("""
+(ns precedence)
+(defprotocol Reader "Read one value."
+  :extend-via-metadata true
+  (fetch [x] "Read x."))
+(defrecord Direct [] Reader (fetch [_] :direct))
+(defrecord Extra [])
+(extend-type Extra Reader (fetch [_] :external))
+(defn tag [x] (with-meta x {`fetch (fn [_] :local)}))
+(prn [(fetch (tag (->Direct))) (fetch (->Extra)) (fetch (tag (->Extra)))
+      (fetch (tag [])) (satisfies? Reader (tag []))
+      (:doc (meta #'Reader)) (:doc (meta #'fetch)) (ns-name (:ns (meta #'fetch)))
+      (= (find-ns 'precedence) (:ns (meta #'Reader)))])
+""", '[:direct :external :local :local false "Read one value." "Read x." precedence true]\n',
+        "protocol dispatch precedence, docstrings and namespace identity")
 
 bad = """(defprotocol Sized (size [x]))
 (defrecord Bag [x] Sized (size [this] x))

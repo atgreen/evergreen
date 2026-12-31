@@ -119,13 +119,69 @@ The native tests for `boolean?`, `double`, `int` and `long` ran fewer
 assertions than the JVM. None counted as passes. Namespace totals
 measure end-to-end test execution, not the fraction of public APIs implemented.
 
+### Paired rerun at `6fc160228`
+
+The [matrix](results/6fc160228-suite.tsv) uses five workers, the same
+369 namespaces, JVM 1.12.5 and the same ClojureNative binary. All three
+Evergreen modes agreed on every status. Each retained all 118 earlier
+passes and added 70. ClojureNative retained the same status on every
+namespace. The passing namespaces cover 5,863 of 10,466 reference
+assertions for Evergreen and 6,056 for ClojureNative. These totals
+exclude every partially passing namespace.
+
+| Outcome | Both | Evergreen only | ClojureNative only | Neither |
+| --- | ---: | ---: | ---: | ---: |
+| Passed with matching JVM counts | 142 | 46 | 115 | 66 |
+
+| Runtime | Passed | Errors | Failed checks or reported errors | Count differences | Skipped | Timed out |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Evergreen (each of auto, t1, t2) | 188 | 175 | 1 | 5 | 0 | 0 |
+| ClojureNative | 257 | 44 | 42 | 15 | 11 | 0 |
+
+Evergreen passed `make-array`, `into-array` and `next`. The `contains?`
+tests found invalid keys that returned false instead of throwing.
+`boolean?`, `byte`, `double`, `int` and `long` had count differences.
+No forced T2 fallback was reported. The tested egclj binary had SHA-256
+`747124878939b13659fe87bdf9d48da1c86b54f4e4c996cd6bb6bfd0ea0bf899`.
+
 Run these commands separately. The first returns nonzero while gaps
 remain. The second checks each namespace and its JVM counts against
 the frozen baseline before producing the table.
 
 ```sh
-python3 tests/languages/clojure-suite.py --all --jobs 4 --cljn jank
+python3 tests/languages/clojure-suite.py --all --jobs 5 --cljn jank
 python3 bench/clojure/suite_table.py build/clojure/suite.jsonl --out build/clojure/suite.tsv
+```
+
+### Evergreen rerun at `2394bc97b`
+
+The [Evergreen results](results/2394bc97b-evergreen.tsv) use the same
+369 upstream namespaces and JVM 1.12.5. All three modes agreed on each
+status. The 216 complete namespaces include all 188 from the last paired
+run and cover 6,301 of 10,466 reference assertions. The 28 additions
+cover bit operations, printing, records, protocols, types and `contains?`.
+ClojureNative's latest paired results are in the `6fc160228` table above.
+
+| Upstream group | Passed | Execution errors | Count differences |
+| --- | ---: | ---: | ---: |
+| clojure.core | 201 | 145 | 5 |
+| clojure.string | 12 | 2 | 0 |
+| clojure.set | 3 | 0 | 0 |
+| clojure.edn | 0 | 1 | 0 |
+| Total | 216 | 148 | 5 |
+
+The five count differences remain in `boolean?`, `byte`, `double`, `int`
+and `long`. No timeouts, skips or forced T2 fallbacks were observed.
+The egclj binary had SHA-256
+`0608fa0fb07fdfc11955da4906f41bd8d4b498f806a03f9d67b5c99dc09611a3`.
+To repeat a full sweep with the current runner, use the following
+commands. The runner writes both files before returning nonzero for
+the remaining gaps.
+
+```sh
+make egclj
+python3 tests/languages/clojure-suite.py --all --jobs 6 \
+  --out build/clojure/all.jsonl --table build/clojure/all.tsv
 ```
 
 ## First whole-script measurements

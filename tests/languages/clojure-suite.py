@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Run unmodified jank-lang/clojure-test-suite test namespaces on native hosts."""
 import argparse
+import csv
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
@@ -19,6 +20,8 @@ from clojure_reference import binary
 
 URL = "https://github.com/jank-lang/clojure-test-suite.git"
 PIN = "190712e94e1b5c8d26dc11229817a0e759b97831"
+# Sorted namespace, test and assertion columns of the frozen JVM baseline.
+REFERENCE_COUNTS = "47cecbc655257969739e2f0af626d460b340189be93e9555b21d34aa4d143572"
 ADAPTER = Path(__file__).resolve().with_name("cts")
 TIERS = ("auto", "t1", "t2")
 BACKGROUND_TRACE = re.compile(
@@ -30,19 +33,38 @@ BACKGROUND_TRACE = re.compile(
     re.M,
 )
 REQUIRED = {
+    "clojure.core-test.aclone",
+    "clojure.core-test.aget",
+    "clojure.core-test.alength",
     "clojure.core-test.and",
     "clojure.core-test.any-qmark",
     "clojure.core-test.apply",
     "clojure.core-test.array-map",
     "clojure.core-test.as-minus-gt",
+    "clojure.core-test.aset",
     "clojure.core-test.assoc",
     "clojure.core-test.assoc-bang",
     "clojure.core-test.assoc-in",
     "clojure.core-test.bigdec",
     "clojure.core-test.bigint",
+    "clojure.core-test.binding",
+    "clojure.core-test.bit-and",
+    "clojure.core-test.bit-and-not",
+    "clojure.core-test.bit-clear",
+    "clojure.core-test.bit-flip",
+    "clojure.core-test.bit-not",
+    "clojure.core-test.bit-or",
+    "clojure.core-test.bit-set",
+    "clojure.core-test.bit-shift-left",
+    "clojure.core-test.bit-shift-right",
+    "clojure.core-test.bit-test",
+    "clojure.core-test.bit-xor",
     "clojure.core-test.boolean",
+    "clojure.core-test.byte-array",
+    "clojure.core-test.bytes",
     "clojure.core-test.char",
     "clojure.core-test.char-qmark",
+    "clojure.core-test.class",
     "clojure.core-test.coll-qmark",
     "clojure.core-test.comp",
     "clojure.core-test.compare",
@@ -52,11 +74,15 @@ REQUIRED = {
     "clojure.core-test.conj",
     "clojure.core-test.conj-bang",
     "clojure.core-test.cons",
+    "clojure.core-test.contains-qmark",
     "clojure.core-test.count",
     "clojure.core-test.dec",
     "clojure.core-test.decimal-qmark",
     "clojure.core-test.defn",
     "clojure.core-test.defn-minus",
+    "clojure.core-test.defprotocol",
+    "clojure.core-test.defrecord",
+    "clojure.core-test.deftype",
     "clojure.core-test.delay",
     "clojure.core-test.delay-qmark",
     "clojure.core-test.deref",
@@ -67,6 +93,7 @@ REQUIRED = {
     "clojure.core-test.doall",
     "clojure.core-test.doseq",
     "clojure.core-test.doto",
+    "clojure.core-test.double-array",
     "clojure.core-test.double-qmark",
     "clojure.core-test.drop",
     "clojure.core-test.empty-qmark",
@@ -74,9 +101,11 @@ REQUIRED = {
     "clojure.core-test.eval",
     "clojure.core-test.even-qmark",
     "clojure.core-test.ex-data",
+    "clojure.core-test.extend-protocol",
     "clojure.core-test.false-qmark",
     "clojure.core-test.filterv",
     "clojure.core-test.find",
+    "clojure.core-test.first",
     "clojure.core-test.float-qmark",
     "clojure.core-test.fn",
     "clojure.core-test.for",
@@ -99,6 +128,7 @@ REQUIRED = {
     "clojure.core-test.int-qmark",
     "clojure.core-test.integer-qmark",
     "clojure.core-test.into",
+    "clojure.core-test.into-array",
     "clojure.core-test.iterate",
     "clojure.core-test.key",
     "clojure.core-test.keys",
@@ -112,6 +142,7 @@ REQUIRED = {
     "clojure.core-test.loop",
     "clojure.core-test.lt",
     "clojure.core-test.lt-eq",
+    "clojure.core-test.make-array",
     "clojure.core-test.map",
     "clojure.core-test.map-qmark",
     "clojure.core-test.mapv",
@@ -123,6 +154,7 @@ REQUIRED = {
     "clojure.core-test.nan-qmark",
     "clojure.core-test.neg-int-qmark",
     "clojure.core-test.neg-qmark",
+    "clojure.core-test.next",
     "clojure.core-test.nil-qmark",
     "clojure.core-test.not",
     "clojure.core-test.not-any-qmark",
@@ -138,20 +170,35 @@ REQUIRED = {
     "clojure.core-test.pop-bang",
     "clojure.core-test.pos-int-qmark",
     "clojure.core-test.pos-qmark",
+    "clojure.core-test.pr-str",
+    "clojure.core-test.print",
+    "clojure.core-test.print-str",
+    "clojure.core-test.println",
+    "clojure.core-test.println-str",
+    "clojure.core-test.prn",
+    "clojure.core-test.prn-str",
     "clojure.core-test.promise",
     "clojure.core-test.range",
     "clojure.core-test.ratio-qmark",
     "clojure.core-test.rational-qmark",
     "clojure.core-test.realized-qmark",
+    "clojure.core-test.reduce",
+    "clojure.core-test.reify",
+    "clojure.core-test.rest",
     "clojure.core-test.reverse",
     "clojure.core-test.rseq",
     "clojure.core-test.run-bang",
+    "clojure.core-test.satisfies-qmark",
     "clojure.core-test.second",
     "clojure.core-test.select-keys",
     "clojure.core-test.send",
+    "clojure.core-test.seq",
     "clojure.core-test.seq-qmark",
+    "clojure.core-test.sequential-qmark",
     "clojure.core-test.set",
+    "clojure.core-test.set-qmark",
     "clojure.core-test.slash",
+    "clojure.core-test.some",
     "clojure.core-test.some-minus-gt",
     "clojure.core-test.some-minus-gt-gt",
     "clojure.core-test.some-qmark",
@@ -170,8 +217,11 @@ REQUIRED = {
     "clojure.core-test.transient",
     "clojure.core-test.true-qmark",
     "clojure.core-test.type",
+    "clojure.core-test.unsigned-bit-shift-right",
     "clojure.core-test.val",
     "clojure.core-test.vals",
+    "clojure.core-test.vary-meta",
+    "clojure.core-test.vec",
     "clojure.core-test.vector",
     "clojure.core-test.vector-qmark",
     "clojure.core-test.volatile-bang",
@@ -182,6 +232,7 @@ REQUIRED = {
     "clojure.core-test.when-let",
     "clojure.core-test.when-not",
     "clojure.core-test.when-some",
+    "clojure.core-test.with-out-str",
     "clojure.core-test.zero-qmark",
     "clojure.set-test.difference",
     "clojure.set-test.intersection",
@@ -218,6 +269,10 @@ def reference(repo, work):
     counts = {ns: (int(tests), int(checks)) for ns, tests, checks in rows if tests != "0"}
     totals = (len(rows), len(counts), sum(t for t, _ in counts.values()),
               sum(c for _, c in counts.values()))
+    manifest = "".join(f"{ns}\t{tests}\t{checks}\n" for ns, (tests, checks) in sorted(counts.items()))
+    digest = sha256(manifest.encode()).hexdigest()
+    if digest != REFERENCE_COUNTS:
+        raise SystemExit(f"JVM namespace counts changed or incomplete ({digest})\n{p.stderr[-1000:]}")
     if p.returncode or p.stderr or "SKIP -" in p.stdout or totals != (371, 369, 373, 10466):
         raise SystemExit(f"Reference failed or changed {totals}\n{p.stderr}\n{p.stdout[-1000:]}")
     print("JVM reference: 369 test namespaces, 373 tests, 10466 assertions", flush=True)
@@ -254,7 +309,34 @@ def execute(command, work, expected, *, trace_t2=False):
     return {"status": status, "exit": p.returncode, "detail": output[:500]}
 
 
+def check_adapter(native, hosts, work):
+    # A non-throwing expression must fail even when its result is truthy.
+    # Keep this deliberate failure separate from upstream assertion counts.
+    script = native / "check-adapter.clj"
+    script.write_text("""(require '[clojure.test :refer [deftest is]] 'clojure.core-test.portability)
+(deftest probe
+  (is (p/thrown? (throw (ex-info "expected" {}))))
+  (is (p/thrown? true)))
+(clojure.test/run-tests)
+""")
+    for tier in TIERS:
+        result = execute([*hosts[tier], script], work, (1, 2), trace_t2=tier == "t2")
+        if result["status"] != "fail" or result["detail"] != ":failed (p/thrown? true) nil\nCTS 1 1 1 0":
+            raise SystemExit(f"{tier} exception assertion self-test failed: {result}")
+
+
+def write_table(path, counts, hosts, statuses):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="") as stream:
+        table = csv.writer(stream, delimiter="\t", lineterminator="\n")
+        table.writerow(["namespace", "JVM tests", "JVM assertions", *hosts])
+        for ns, reference in sorted(counts.items()):
+            table.writerow([ns, *reference, *statuses.get(ns, ["untested"] * len(hosts))])
+
+
 def run(args, work):
+    if args.table and args.table.resolve() == args.out.resolve():
+        raise SystemExit("Use separate paths for JSONL results and the TSV table")
     counts = reference(args.suite, work)
     names = sorted(counts if args.all else args.names or REQUIRED)
     if set(names) - counts.keys():
@@ -272,6 +354,7 @@ def run(args, work):
     native = work / "native"
     shutil.copytree(work / "test", native)
     shutil.copytree(ADAPTER / "clojure", native / "clojure", dirs_exist_ok=True)
+    check_adapter(native, hosts, work)
 
     def check(pair):
         ns, host = pair
@@ -290,11 +373,13 @@ def run(args, work):
     args.out.parent.mkdir(parents=True, exist_ok=True)
     totals = {host: Counter() for host in hosts}
     common = Counter()
+    statuses = {}
     with args.out.open("w") as out, ThreadPoolExecutor(args.jobs) as pool:
         print(json.dumps(meta), file=out)
         results = pool.map(check, ((ns, host) for ns in names for host in hosts))
         for ns in names:
             row = {host: next(results) for host in hosts}
+            statuses[ns] = [row[host]["status"] for host in hosts]
             print(json.dumps({"namespace": ns, "reference": counts[ns], **row}), file=out, flush=True)
             for host, result in row.items():
                 totals[host][result["status"]] += 1
@@ -304,6 +389,8 @@ def run(args, work):
                 labels = {(True, True): "both", (False, False): "neither",
                           (True, False): "Evergreen only", (False, True): "ClojureNative only"}
                 common[labels[evergreen, cljn_ok]] += 1
+    if args.table:
+        write_table(args.table, counts, hosts, statuses)
     for host, total in totals.items():
         print(host, dict(total))
     if common:
@@ -316,6 +403,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", type=Path, default=Path("build/clojure-test-suite"))
     parser.add_argument("--out", type=Path, default=Path("build/clojure/suite.jsonl"))
+    parser.add_argument("--table", type=Path, help="write all reference rows, including untested namespaces")
     parser.add_argument("--cljn", help="also run the supplied cljn or jank executable")
     parser.add_argument("--jobs", type=int, default=2)
     group = parser.add_mutually_exclusive_group()

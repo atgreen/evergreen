@@ -64,17 +64,17 @@
            (unless (cddr items) (fail entry "catch requires a type and name"))
            (push (exception-category (second items)) types)
            (let ((name (identifier (third items))))
-             (push (closure 1
+             (push (field-closure 1
                      (lambda ()
                        (push (cons name 0) (builder-locals *body*))
                        (body-forms (cdddr items) nil)))
                    handlers)))
-          ((equal op "finally") (setf cleanup (closure 0 (lambda () (body-forms (cdr items) nil)))))
+          ((equal op "finally") (setf cleanup (field-closure 0 (lambda () (body-forms (cdr items) nil)))))
           (types (fail entry "only catch or finally may follow catch"))
           (t (push entry body)))))
     ;; These closures establish an unwind boundary. A recur inside try
     ;; must target a loop within the same boundary.
-    (let ((thunk (closure 0 (lambda () (body-forms (nreverse body) nil)))))
+    (let ((thunk (field-closure 0 (lambda () (body-forms (nreverse body) nil)))))
       (apply #'result :invoke (literal (try-handler (nreverse types)))
              thunk (or cleanup (literal nil)) (nreverse handlers)))))
 

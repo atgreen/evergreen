@@ -22,7 +22,12 @@
   result)
 
 (defmacro is [form & message]
-  `(check ((fn [] ~form)) '~form ~(first message)))
+  ;; The portability library dispatches assert-expr on the literal
+  ;; symbol p/thrown?, even in namespaces with no alias named p.
+  (let [test (if (and (seq? form) (= 'p/thrown? (first form)))
+               (cons 'clojure.core-test.portability/thrown? (rest form))
+               form)]
+    `(check ((fn [] ~test)) '~form ~(first message))))
 
 (defmacro are [args expr & values]
   (let [width (count args)

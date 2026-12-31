@@ -3,16 +3,32 @@
 (in-package :evergreen.clojure)
 
 (defvar *readable-output* t)
+(defvar *out-var* (list nil "clojure.core/*out*" (map-literal (keyword-name "dynamic") :true)))
+(defvar *readably-var* (list :true "clojure.core/*print-readably*"
+                            (map-literal (keyword-name "dynamic") :true)))
+
+(defun write-readable-string (s)
+  (write-char #\")
+  (loop for ch across s do
+    (case ch
+      (#\Newline (write-string "\\n")) (#\Return (write-string "\\r"))
+      (#\Tab (write-string "\\t")) (#\Page (write-string "\\f"))
+      (#\Backspace (write-string "\\b"))
+      ((#\\ #\") (write-char #\\) (write-char ch))
+      (otherwise (write-char ch))))
+  (write-char #\"))
 
 (defun write-value (x)
   (cond ((null x) (write-string "nil"))
         ((and (not *readable-output*) (or (stringp x) (characterp x))) (princ x))
+        ((stringp x) (write-readable-string x))
         ((characterp x)
          (write-char #\\)
          (write-string (or (car (rassoc x *named-characters*)) (string x))))
         ((eq x :true) (write-string "true"))
         ((eq x :false) (write-string "false"))
         ((eq x :empty) (write-string "()"))
+        ((small-int-p x) (princ (small-int-value x)))
         ((big-int-p x) (princ (big-int-value x)) (write-char #\N))
         ((and (integerp x) (not (fixed-integer-p x))) (princ x) (write-char #\N))
         ((decimal-p x) (write-string (decimal-string x)) (write-char #\M))
@@ -39,6 +55,12 @@
         ((volatile-ref-p x) (write-string "#<volatile>"))
         ((completion-p x) (write-string (if (completion-future-p x) "#<future>" "#<promise>")))
         ((native-array-p x) (write-string "#<array>"))
+        ((namespace-ref-p x) (write-string (symbol-name (namespace-ref-name x))))
+        ((typed-instance-p x) (format t "#<~A>" (native-class-name (typed-instance-class x))))
+        ((reified-p x)
+         (if (implementation *object-protocol* (reified-class x))
+             (write-string (funcall (method-function *object-protocol* "toString") x))
+             (write-string "#<reify>")))
         ((opaque-object-p x) (write-string "#<object>"))
         ((delayed-p x) (write-string "#<delay>"))
         ((functionp x) (write-string "#<function>"))
@@ -63,18 +85,25 @@
         (t (write x :pretty nil)))
   nil)
 
-(defun print-line (xs)
-  (loop for (x . more) on xs do
-    (write-value x)
-    (when more (write-char #\Space)))
-  (terpri)
+(defun print-values (xs readable newline)
+  (let ((*standard-output* (var-value *out-var*))
+        (*readable-output* (and readable (not (member (var-value *readably-var*) '(nil :false))))))
+    (loop for (x . more) on xs do
+      (write-value x)
+      (when more (write-char #\Space)))
+    (when newline (terpri)))
   nil)
 
-(defun println (&rest xs)
-  (let ((*readable-output* nil)) (print-line xs)))
+(defun capture-output (body)
+  ;; Bind the Clojure Var so nested calls and futures share the writer.
+  (with-output-to-string (out)
+    (with-bindings body *out-var* out)))
 
-(defun prn (&rest xs)
-  (let ((*readable-output* t)) (print-line xs)))
+(defun bind-printer (bind name readable newline)
+  (let ((printer (lambda (&rest xs) (print-values xs readable newline))))
+    (funcall bind name printer)
+    (funcall bind (concatenate 'string name "-str")
+             (lambda (&rest xs) (capture-output (lambda () (apply printer xs)))))))
 
 (defun str (&rest xs)
   (with-output-to-string (*standard-output*)
@@ -138,6 +167,9 @@
       ;; Compile data as a fresh top-level form in the active namespace.
       ;; The caller's lexical slots are not part of the evaluated form.
       (bind "eval" (lambda (data) (top-level (source-form data "<eval>:1:1"))))
+      (bind "find-ns" #'find-namespace)
+      (bind "the-ns" #'require-namespace)
+      (bind "ns-name" (lambda (x) (namespace-ref-name (require-namespace x))))
       (bind "macroexpand" (lambda (x) (expand-data x)))
       (bind "macroexpand-1" (lambda (x) (expand-data x t)))
       (bind "hash-map" (lambda (&rest items) (build-map items nil)))
@@ -155,9 +187,7 @@
       (bind "hash" #'value-hash)
       (bind "get" #'lookup)
       (bind "get-in" #'get-in)
-      (bind "contains?" (lambda (v key)
-                          (let ((absent (gensym)))
-                            (if (eq (lookup v key absent) absent) :false :true))))
+      (bind "contains?" #'contains-key)
       (bind "assoc" #'assoc-items)
       (bind "assoc-in" #'assoc-in)
       (bind "update" #'update-key)
@@ -185,8 +215,17 @@
               (list *standard-input* name (map-literal (keyword-name "dynamic") :true))))
       (bind "str" #'str)
       (transducer-procedures #'bind)
-      (bind "prn" #'prn)
-      (bind "println" #'println)
+      (setf (car *out-var*) *standard-output*
+            (gethash (second *out-var*) table) *out-var*
+            (gethash (second *readably-var*) table) *readably-var*
+            (gethash "evergreen/capture-output" table)
+            (list #'capture-output "evergreen/capture-output"))
+      (bind-printer #'bind "pr" t nil)
+      (bind-printer #'bind "prn" t t)
+      (bind-printer #'bind "print" nil nil)
+      (bind-printer #'bind "println" nil t)
+      (bind "newline" (lambda () (terpri (var-value *out-var*)) nil))
+      (bind "flush" (lambda () (finish-output (var-value *out-var*)) nil))
       (bind "collect-garbage" (lambda () (egcl-ext:gc :full t) nil)))
     (setf (gethash "evergreen/function-tier" table)
           (list #'egcl-ext:function-tier "evergreen/function-tier")
@@ -240,7 +279,7 @@
   (egcl-ext:exit :code 2))
 
 (defun install-library (name procedures)
-  (setf (gethash name *namespaces*) (make-imports))
+  (setf (gethash name *namespaces*) (make-imports name))
   (funcall procedures
            (lambda (symbol fn)
              (let ((key (concatenate 'string name "/" symbol)))
@@ -259,7 +298,7 @@
         (args (cdr (egcl-ext:raw-command-line-arguments)))
         (file nil) (noinform nil))
     (dolist (name '("user" "clojure.core"))
-      (setf (gethash name *namespaces*) (make-imports)))
+      (setf (gethash name *namespaces*) (make-imports name)))
     (install-core-macros)
     (install-library "clojure.string" #'string-procedures)
     (install-library "clojure.set" #'set-procedures)
