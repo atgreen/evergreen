@@ -343,6 +343,43 @@ orders = """(import (scheme base) (scheme write))
       (guard (e (#t 'error)) (if (positive? "s") 1 0)))
 """
 
+# A named LET whose name is only called in tail position runs in its
+# caller's frame. Any other use of the name keeps it a procedure.
+named = """(import (scheme base) (scheme write))
+(define (show . xs) (for-each (lambda (x) (write x) (display " ")) xs) (newline))
+(define (count-up n) (let loop ((i 0) (acc '())) (if (= i n) (reverse acc) (loop (+ i 1) (cons i acc)))))
+(define (middle n) (+ 100 (let loop ((i 0) (s 0)) (if (< i n) (loop (+ i 1) (+ s i)) s)) 1000))
+(define (swap n) (let loop ((k n) (a 'x) (b 'y)) (if (= k 0) (list a b) (loop (- k 1) b a))))
+(define (nested n) (let outer ((i 0) (t 0)) (if (= i n) t (outer (+ i 1) (let inner ((j 0) (u t)) (if (= j i) u (inner (+ j 1) (+ u 1))))))))
+(define (assigned n) (let loop ((i 0) (s 0)) (set! s (+ s i)) (if (< i n) (loop (+ i 1) s) s)))
+(define (thunks n) (let loop ((i 0) (fs '())) (if (= i n) (map (lambda (f) (f)) fs) (loop (+ i 1) (cons (lambda () (* i i)) fs)))))
+(define (cells n) (let loop ((i 0) (fs '())) (set! i (+ i 1)) (if (> i n) (map (lambda (f) (f)) fs) (loop i (cons (lambda () i) fs)))))
+(define (conds n) (let loop ((i n) (acc '())) (cond ((= i 0) acc) ((even? i) (loop (- i 1) (cons 'e acc))) (else (loop (- i 1) (cons 'o acc))))))
+(define (ands xs) (let loop ((xs xs)) (and (pair? xs) (or (eq? (car xs) 'stop) (loop (cdr xs))))))
+(define (lets n) (let loop ((i 0)) (let ((j (* i 2))) (if (> j n) (list i j) (loop (+ i 1))))))
+(define (begins n) (let loop ((i 0)) (if (< i n) (begin (set! begun (+ begun 1)) (loop (+ i 1))) i)))
+(define begun 0)
+(define (not-tail n) (let loop ((i 0)) (if (= i n) '() (cons i (loop (+ i 1))))))
+(define (escapes n) (let loop ((i 0)) (if (= i n) loop (loop (+ i 1)))))
+(define (passed n) (let loop ((i 0)) (if (= i n) i (apply loop (list (+ i 1))))))
+(define (inside n) (let loop ((i 0) (acc '())) (if (= i n) acc (loop (+ i 1) (cons (map (lambda (x) (+ x i)) '(1 2)) acc)))))
+(define (zero-vars) (let loop () (if (< begun 20) (begin (set! begun (+ begun 1)) (loop)) begun)))
+(define (floats n) (let loop ((i 0) (x 0.)) (if (< i n) (loop (+ i 1) (+ x 1.5)) x)))
+(define (dos n) (do ((i 0 (+ i 1)) (acc '() (cons i acc))) ((= i n) acc)))
+(define (wide n) (let loop ((a 1) (b 2) (c 3) (d 4) (e 5) (f 6) (g 7) (h 8) (k n)) (if (= k 0) (list a b c d e f g h) (loop b c d e f g h a (- k 1)))))
+(define saved #f)
+(define (resumes) (let loop ((i 0) (acc '())) (if (= i 4) (reverse acc) (loop (+ i 1) (cons (call/cc (lambda (k) (if (= i 2) (set! saved k)) i)) acc)))))
+(show (count-up 5) (middle 10) (swap 1000001) (nested 6) (assigned 10) (thunks 4) (cells 4))
+(show (conds 5) (ands '(a b stop c)) (ands '(a b)) (lets 7) (begins 5) begun (not-tail 4) (procedure? (escapes 3)) (passed 5))
+(show (inside 3) (zero-vars) (floats 1000000) (dos 4) (wide 3000003) (count-up 0) (let loop ((i 0)) (if (< i 3000000) (loop (+ i 1)) i)))
+(define hits 0)
+(let ((v (resumes)))
+  (set! hits (+ hits 1))
+  (if (< hits 3) (saved (* hits 100)))
+  (show v hits))
+(show (let loop ((i 0)) (if (< i 5) (loop (+ i 1)) 'top)) (let loop ((xs '(1 2 3)) (n 0)) (if (null? xs) n (loop (cdr xs) (+ n (car xs))))))
+"""
+
 # An assignment, a second definition or a macro that could assign takes
 # a procedure, or the whole program, out of that analysis.
 rebound = """(import (scheme base) (scheme write))
@@ -388,7 +425,7 @@ assert kept.returncode == 0 and not kept.stderr, kept
 assert kept.stdout.startswith("4(1 2 3 4 5 6)") and kept.stdout.endswith("(0 0 0 0 0 0 0 0 0)"), kept
 programs = {name: run(reference, "t2", text) for name, text in
             (("known", known), ("rebound", rebound), ("redefined", redefined), ("escapes", escapes),
-             ("orders", orders))}
+             ("orders", orders), ("named", named))}
 for name, expected in programs.items():
     assert expected.returncode == 0 and not expected.stderr and expected.stdout, (name, expected)
 failed = False
@@ -411,7 +448,7 @@ for tier in ("t1", "t2", "auto"):
             failed = True
             print(tier, where, "continuations failed:", got.returncode, got.stdout[-120:], got.stderr[-300:])
         for name, text in (("known", known), ("rebound", rebound), ("redefined", redefined),
-                           ("escapes", escapes), ("orders", orders)):
+                           ("escapes", escapes), ("orders", orders), ("named", named)):
             got = run(direct, tier, text, file)
             expected = programs[name]
             if (got.returncode, got.stdout, got.stderr) != (0, expected.stdout, ""):

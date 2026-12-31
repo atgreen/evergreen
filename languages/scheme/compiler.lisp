@@ -1059,16 +1059,127 @@
                                   (jump-unless-false value otherwise)
                                   (emit :branch-eq value (literal +false+) otherwise)))))))))))
 
+;; A named LET whose name is only called in tail position of its own
+;; body is a loop in the enclosing frame: its variables are homes, and a
+;; call to the name assigns them and jumps. Nothing is allocated. Each
+;; entry is (name label homes body).
+(defvar *loops* nil)
+
+(defun keyword-form-p (node name)
+  (let* ((form (syntax-value node)) (head (and (consp form) (syntax-value (first form)))))
+    (and (name-p head) (equal (symbol-name head) name) (not (lexical-home head)))))
+
+(defun loop-tail-p (name count node)
+  ;; Whether NAME occurs in NODE only as a call with COUNT operands in
+  ;; tail position. Every form this does not take apart must not
+  ;; mention NAME at all.
+  (let ((form (syntax-value node)))
+    (flet ((quiet (nodes) (notany (lambda (item) (mentions-p name item)) nodes))
+           (body (nodes)
+             (and nodes (notany (lambda (item) (mentions-p name item)) (butlast nodes))
+                  (loop-tail-p name count (car (last nodes))))))
+      (cond ((atom form) (not (eq form name)))
+            ((last-tail form) (not (mentions-p name node)))
+            ((eq (syntax-value (first form)) name)
+             (and (= (length (rest form)) count) (quiet (rest form))))
+            ((keyword-form-p node "quote") t)
+            ((keyword-form-p node "if")
+             (and (<= 2 (length (rest form)) 3) (quiet (list (second form)))
+                  (every (lambda (arm) (loop-tail-p name count arm)) (cddr form))))
+            ((or (keyword-form-p node "begin") (keyword-form-p node "and")) (body (rest form)))
+            ((or (keyword-form-p node "let") (keyword-form-p node "let*"))
+             (and (cddr form) (quiet (list (second form)))
+                  (not (leading-definition-p (cddr form))) (body (cddr form))))
+            ((keyword-form-p node "cond")
+             (every (lambda (clause)
+                      (let ((items (syntax-value clause)))
+                        (and (consp items) (null (last-tail items))
+                             (if (some (lambda (item) (eq (syntax-value item) (identifier "=>"))) items)
+                                 (quiet items)
+                                 (and (or (eq (syntax-value (first items)) (identifier "else"))
+                                          (quiet (list (first items))))
+                                      (or (null (rest items)) (body (rest items))))))))
+                    (rest form)))
+            (t (not (mentions-p name node)))))))
+
+(defun named-loop (items)
+  ;; ((letrec ((name (lambda (x ...) body ...))) name) init ...), which
+  ;; is what a named LET expands to. Answer (name params body) when it
+  ;; can be a loop in this frame.
+  (let* ((head (first items)) (form (syntax-value head)))
+    (when (and *direct* (keyword-form-p head "letrec") (= 3 (length form)))
+      (let* ((bindings (syntax-value (second form)))
+             (binding (and (consp bindings) (null (cdr bindings)) (syntax-value (car bindings))))
+             (name (and (consp binding) (= 2 (length binding)) (syntax-value (first binding))))
+             (fn (and name (second binding))))
+        (when (and (name-p name) (eq (syntax-value (third form)) name)
+                   (keyword-form-p fn "lambda") (cddr (syntax-value fn))
+                   (listp *assigned*) (not (member name *assigned*)))
+          (let* ((params (syntax-value (second (syntax-value fn))))
+                 (body (cddr (syntax-value fn))))
+            (when (and (listp params) (null (last-tail params))
+                       (every (lambda (param) (name-p (syntax-value param))) params)
+                       (= (length params) (length (rest items)))
+                       (not (leading-definition-p body))
+                       ;; A loop over doubles that can run in registers
+                       ;; stays a procedure, which compiles it that way.
+                       (not (and (null (cdr body))
+                                 (notany (lambda (param)
+                                           (member (syntax-value param) *assigned*))
+                                         params)
+                                 (double-loop-plan name (mapcar #'syntax-value params)
+                                                   (car body))))
+                       (notany (lambda (form) (mentions-p name form)) (butlast body))
+                       (loop-tail-p name (length params) (car (last body))))
+              (list name params body))))))))
+
+(defun direct-loop (name params body initializers next)
+  (labels ((bind (rest homes)
+             (if rest
+                 ;; Each variable gets a home of its own, which a jump
+                 ;; back assigns.
+                 (expression (car rest)
+                   (lambda (home) (bind (cdr rest) (cons (result :copy home) homes))))
+                 (let ((homes (reverse homes)) (start (gensym)))
+                   (emit :label start)
+                   ;; An assigned variable gets a new cell on every trip.
+                   (loop for param in params for home in homes
+                         do (bind-home (variable-name param) home))
+                   (let ((*loops* (cons (list name start homes *body*) *loops*)))
+                     (compile-sequence body next))))))
+    (bind initializers nil)))
+
+(defun loop-jump (entry args)
+  (destructuring-bind (name start homes body) entry
+    (declare (ignore name body))
+    (labels ((collect (rest values)
+               (if rest
+                   ;; A value still in a loop variable's home moves to a
+                   ;; fresh one first, so a swap reads the old values.
+                   (expression (car rest)
+                     (lambda (home)
+                       (collect (cdr rest)
+                                (cons (if (member home homes) (result :copy home) home) values))))
+                   (progn
+                     (loop for home in homes for value in (reverse values)
+                           do (emit :copy home value))
+                     (emit :poll)
+                     (emit :jump start)
+                     :done))))
+      (collect args nil))))
+
 (defun direct-arms (emit-branch next yes no)
   (let ((otherwise (gensym)))
     (funcall emit-branch otherwise)
     (cond (next
            (let ((dst (home)) (done (gensym)))
-             (let ((*arm-value* t))
-               (emit :copy dst (funcall yes))
-               (emit :jump done)
-               (emit :label otherwise)
-               (emit :copy dst (funcall no)))
+             ;; An arm that ends in a loop jump has no value to deliver.
+             (flet ((arm (value) (unless (eq value :done) (emit :copy dst value))))
+               (let ((*arm-value* t))
+                 (arm (funcall yes))
+                 (emit :jump done)
+                 (emit :label otherwise)
+                 (arm (funcall no))))
              (emit :label done)
              (funcall next dst)))
           (t
@@ -1526,6 +1637,12 @@
                                             next)))))
                     (collect args nil))))
                ((direct-local-p head args) (application items next :direct t))
+               ((and (name-p head) (assoc head *loops*)
+                     (eq *body* (fourth (assoc head *loops*))))
+                (loop-jump (assoc head *loops*) args))
+               ((and (consp head) (named-loop items))
+                (destructuring-bind (name params body) (named-loop items)
+                  (direct-loop name params body args next)))
                ((self-call-p head args next) (self-jump args))
                ((and (consp head) (not *direct*) (closed-loop head args next)))
                (t (application items next :known (known-callee head) :add-location
