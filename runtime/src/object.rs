@@ -1259,8 +1259,9 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
                 if tail {
                     // A tail jump leaves no return map. Neither side may
                     // leave stack arguments between the surviving frames.
-                    if sparse
-                        || incoming_words != 0
+                    // A sparse object polls first under a map of its own,
+                    // as a named tail call does.
+                    if incoming_words != 0
                         || !matches!(&before[..before.len() - 20], [.., 0xb9, 0..=6, 0, 0, 0])
                     {
                         return Err(LoadError::Fixup);

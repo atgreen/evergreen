@@ -200,11 +200,17 @@ lets the overflow edge invert an in-place operation modulo word size."
         (loop for block across (machine-function-blocks machine) do
           (dolist (op block)
             (let ((kind (instruction-op (machine-op-source op))))
-              (when (and (member kind '(:call :invoke))
+              (when (and (member kind '(:call :invoke :save-invoke))
                          (member :all (machine-op-clobbers op)))
                 (setf (gethash (1+ (gethash op positions)) table)
-                      (loop for name in (transfer-inputs kind (machine-op-inputs op))
-                            repeat count collect name))))))))
+                      ;; The template reads an indirect callee from its
+                      ;; home. Passing it as an argument as well, as in
+                      ;; (funcall f f), must not keep it in a register.
+                      ;; NIL holds the position of that argument.
+                      (loop with callee = (and (member kind '(:invoke :save-invoke))
+                                               (first (machine-op-inputs op)))
+                            for name in (transfer-inputs kind (machine-op-inputs op))
+                            repeat count collect (if (eq name callee) nil name)))))))))
     table))
 
 (defvar *call-spill-slots* t
@@ -248,10 +254,11 @@ encoders.")
         (loop for block across (machine-function-blocks machine) do
           (dolist (op block)
             (let ((kind (instruction-op (machine-op-source op))))
-              (when (and (member kind '(:call :invoke))
+              (when (and (member kind '(:call :invoke :save-invoke))
                          (member :all (machine-op-clobbers op)))
                 (setf (gethash (1+ (gethash op positions)) table)
-                      (list (append (when (eq kind :invoke) (list (first (machine-op-inputs op))))
+                      (list (append (when (member kind '(:invoke :save-invoke))
+                                      (list (first (machine-op-inputs op))))
                                     (nthcdr (length (argument-registers :x64))
                                             (transfer-inputs kind (machine-op-inputs op)))
                                     (unless unpinned (machine-op-outputs op)))
@@ -876,12 +883,13 @@ or of a return that needs no register."
 (defun transfer-inputs (kind inputs)
   ;; INVOKE's first input is the callable, which stays in its home for
   ;; the template. Only the arguments take part in the register transfer.
-  (if (eq kind :invoke) (rest inputs) inputs))
+  ;; SAVE-INVOKE has the same shape and leaves its results in a packet.
+  (if (member kind '(:invoke :save-invoke)) (rest inputs) inputs))
 
 (defun fixed-prefix (target op)
   (case op
     ((:call :save-call :forward-call) (argument-registers target))
-    (:invoke (and (eq target :x64) (argument-registers target)))
+    ((:invoke :save-invoke) (and (eq target :x64) (argument-registers target)))
     ((:return :save-values :inline-publish) (result-registers target))))
 
 (defun assign-fixed-transfers (machine allocation)
@@ -1304,7 +1312,7 @@ or of a return that needs no register."
              (args (transfer-inputs kind inputs))
              (prefix (make-hash-table :test #'equal)))
         ;; The INVOKE template loads its callable from the canonical home.
-        (when (eq kind :invoke)
+        (when (member kind '(:invoke :save-invoke))
           (assert (eq (first inputs) (gethash (canonical-location (first inputs)) state))))
         (assert (= (length args) (fixed-transfer-count plan)))
         (assert (= (count-register target) (fixed-transfer-count-register plan)))
@@ -1313,7 +1321,8 @@ or of a return that needs no register."
         (loop for name in args for i from 0 do
           (let ((src (if (or (and (eq kind :return) (<= (length args) (length regs)))
                              ;; x64 register arguments may stay in registers.
-                             (and (member kind '(:call :invoke)) (eq target :x64) (< i (length regs))))
+                             (and (member kind '(:call :invoke :save-invoke)) (eq target :x64)
+                                  (< i (length regs))))
                          (assigned-location allocation name point)
                          (canonical-location name))))
             (setf (gethash src prefix) (gethash src state))))

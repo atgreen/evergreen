@@ -4045,8 +4045,11 @@ false.")
               for tail-call = (and tail-calls (eq op :forward-call) (member id tail-calls))
               ;; T1 replaces this frame for a listed indirect call whose
               ;; results all return through an adjacent RETURN-SAVED.
+              ;; T2 takes this path only with sparse root maps. With
+              ;; dense ones its forwarding mode already finds the jump.
               for tail-jump = (and tail-calls (eq op :save-invoke) (member id tail-calls)
-                                   (not minimum) (not shuffle) (not selected)
+                                   (not minimum)
+                                   (if shuffle return-roots (not selected))
                                    (eq (second (car remaining)) :return-saved)) do
           (check-type id (unsigned-byte 32))
           (assert (not (gethash id seen)))
@@ -4518,12 +4521,13 @@ false.")
                            (result-binding-mode remaining shuffle selected id c
                                                 #'load-home #'store-home (gethash id spread-sites))))
                  (setf tail-invoke (or (tail-invoke-p op forward-joins register-bind forward remaining inputs)
-                                       (and tail-jump (eq register-bind :recover)
+                                       (and tail-jump
+                                            (eq register-bind (if shuffle :registers :recover))
                                             (<= (length inputs) 6))))
                  (when (and tail-invoke tail-jump)
                    ;; As for a named tail call, key the poll's map apart
                    ;; from the call. No return PC exists for this site.
-                   (request-poll id)
+                   (request-poll id (or outline-polls shuffle))
                    (unless (eq prior-maps (body-code-calls c))
                      (record-core-map c (core-contract :poll) nil prior-maps :poll
                                       (tail-poll-key id) return-roots))

@@ -2157,6 +2157,10 @@ before that constant, which then reloads the literal itself.")
 
 (defvar *sparse-return-roots* t)
 
+(defun tail-save-invoke-p (form ops)
+  (and (eq (second form) :save-invoke)
+       (eq (second (second (member form ops))) :return-saved)))
+
 (defun x64-return-roots (machine ops total forwards)
   ;; At an all-register clobber VERIFY-ASSIGNMENT keeps precisely the
   ;; stack locations of segments spanning the barrier. A call input
@@ -2192,7 +2196,10 @@ before that constant, which then reloads the literal itself.")
                                         ;; Entry saves the environment. Arithmetic helpers
                                         ;; can arm a later poll but cannot collect here.
                                         :environment :rational-product :integer-product
-                                        :real-compare :rational-divide :throw)))))
+                                        :real-compare :rational-divide :throw))
+                              ;; An indirect call that returns all of its
+                              ;; results keeps nothing of this frame live.
+                              (tail-save-invoke-p form ops))))
                       ops))
       (loop for block across (machine-function-blocks machine) for index from 0 do
         (dolist (op block)
@@ -2202,7 +2209,7 @@ before that constant, which then reloads the literal itself.")
                      (when (>= slot 64) (return-from x64-return-roots nil))
                      (setf mask (logior mask (ash 1 slot)))))
               (case kind
-                (:forward-call
+                ((:forward-call :save-invoke)
                  ;; The callee owns its arguments. Only the epilogue follows.
                  (setf (gethash id roots) 0))
                 ((:call :save-call :invoke)
@@ -2244,7 +2251,8 @@ before that constant, which then reloads the literal itself.")
       ;; The empty table still requests dense T1 homes on guard exits.
       (when (= (hash-table-count roots)
                (count-if (lambda (form)
-                           (member (second form) '(:call :save-call :invoke :forward-call :poll :cons)))
+                           (member (second form)
+                                   '(:call :save-call :invoke :forward-call :save-invoke :poll :cons)))
                          ops))
         roots))))
 
@@ -2274,7 +2282,9 @@ before that constant, which then reloads the literal itself.")
                       (loop for (nil src) in (fixed-transfer-prefix fixed)
                             always (case (first src)
                                      (:reg (find src saves :key #'second :test #'equal))
-                                     (:immediate t)
+                                     ;; A cycle's scratch is written by an
+                                     ;; earlier move of this same prefix.
+                                     ((:immediate :scratch) t)
                                      (t (let ((slot (assigned-slot src homes)))
                                           (and slot (logbitp slot mask)))))))
                     (< mask (ash 1 64)))
@@ -3558,13 +3568,19 @@ before that constant, which then reloads the literal itself.")
          ;; depends on the verified edge moves, not the width of the root map.
          (normal-calls (not (or (and checks (not fixnum-entry)) force-exit return-barriers inline-encoder osr-entries
                                 (cfg-origins cfg) (core-function-rest-p core) egcl.abi::*profile-t1*)))
-         (return-roots (or inline-roots
-                           (when normal-calls
-                             (x64-return-roots machine ops (+ homes (assignment-spill-count plan)) forwards))))
          (tail-polls (unless (or force-exit return-barriers inline-encoder osr-entries recovery
                                  (cfg-origins cfg) stack-rest-site borrow-aggregate)
                        (x64-tail-call-polls machine schedule ops)))
          (tail-calls (mapcar #'car tail-polls))
+         (return-roots (or inline-roots
+                           ;; An indirect tail call can jump from a sparse
+                           ;; frame only with a poll map of its own. Without
+                           ;; one, keep dense homes and the forwarding jump.
+                           (when (and normal-calls
+                                      (loop for form in ops
+                                            never (and (tail-save-invoke-p form ops)
+                                                       (not (member (first form) tail-calls)))))
+                             (x64-return-roots machine ops (+ homes (assignment-spill-count plan)) forwards))))
          (prefixes (and return-roots (x64-call-prefixes machine schedule ops return-roots self-sites)))
          ;; A rest list only changes the root map. Handing the primary
          ;; result to its register still needs every recovery home intact.

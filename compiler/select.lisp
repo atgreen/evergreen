@@ -782,7 +782,7 @@ instead of a second input. Bound for helper compilations.")
                                         (lhs (list (second inputs)))
                                         (t inputs))
                           :immediate mask :outputs outputs :clobbers '(:slow-arithmetic :flags))))
-      ((and (eq target :x64) (member op '(:call :invoke :save-call :forward-call)))
+      ((and (eq target :x64) (member op '(:call :invoke :save-call :save-invoke :forward-call)))
        ;; A Lisp call: register arguments by parallel move (the fixed
        ;; transfer), stack arguments and INVOKE's callable from homes, the
        ;; primary result in RAX. A collecting callee may move any object,
