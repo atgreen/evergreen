@@ -9,6 +9,12 @@
 (defun register-parameter (value converter)
   (let* ((key (parameter value converter))
          (proc (lambda (&optional (new nil supplied))
+                (block parameter-procedure
+                 (when (and *direct* supplied)
+                   (let ((entry (assoc key *parameters*))
+                         (value (funcall converter new)))
+                     (if entry (setf (cdr entry) value) (setf (parameter-initial key) value))
+                     (return-from parameter-procedure +unspecified+)))
                  (settled
                  (let ((entry (assoc key *parameters*)))
                    (cond (supplied
@@ -20,11 +26,13 @@
                                        +unspecified+))
                           (tail-call converter new))
                          (entry (cdr entry))
-                         (t (parameter-initial key))))))))
+                         (t (parameter-initial key)))))))))
     (setf (gethash proc *parameter-procedures*) key)
     proc))
 
 (defun make-parameter (initial &optional (converter #'identity))
+  (when *direct*
+    (return-from make-parameter (register-parameter (funcall converter initial) converter)))
   (settled
     (push-next (lambda (value) (register-parameter value converter)))
     (tail-call converter initial)))
@@ -47,7 +55,9 @@
                     (lambda () (setf *parameters* outer)))))
 
 (defun parameterize (body &rest args)
-  (convert-parameters body args *parameters* *parameters*))
+  (if *direct*
+      (direct-parameterize body args)
+      (convert-parameters body args *parameters* *parameters*)))
 
 (defun expand-parameterize (node args env)
   (unless (cdr args) (fail node "missing parameterize body"))

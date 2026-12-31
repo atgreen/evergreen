@@ -196,6 +196,9 @@
 
 (defun diagnostics-library ()
   (list (list (identifier "procedure-tier") #'egcl-ext:function-tier)
+        ;; Counts by refusal code. A continuation that was refused can
+        ;; still escape but cannot be entered after it returns.
+        (list (identifier "continuation-refusals") (lambda () (coerce *refusals* 'list)))
         (list (identifier "start-loop-measurement")
               (lambda ()
                 (setf *loop-observer* (make-hash-table :test 'eq :weakness :key))

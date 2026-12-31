@@ -110,6 +110,8 @@ target/release/egscm-direct: $(EGCL) languages/scheme/unicode.sexp languages/cor
 
 test-egscm-direct: egscm target/release/egscm-direct ## Compare the native-call Scheme build with the shipped one
 	python3 tests/languages/scheme-direct.py
+	EGSCM=target/release/egscm-direct EGSCM_WARM=5000000 python3 tests/languages/continuations.py
+	python3 tests/languages/r7rs.py --egscm target/release/egscm-direct
 
 test-egscm: egscm ## Run Scheme reader and standalone application checks
 	$(EGCL) --no-init --load tests/languages/scheme-reader.lisp

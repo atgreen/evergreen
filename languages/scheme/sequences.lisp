@@ -8,13 +8,9 @@
 (defun sequence-operation (kind collect)
   (lambda (fn first &rest rest)
    (block sequence-operation-entry
-    ;; With calls on the native stack a single list
-    ;; needs no saved cursor.
-    (when (and *direct* (null rest) (eq kind 'list) (listp first))
+    (when *direct*
       (return-from sequence-operation-entry
-        (if collect
-            (loop for item in first collect (funcall fn item))
-            (progn (dolist (item first) (funcall fn item)) +unspecified+))))
+        (direct-sequence-operation kind collect fn (cons first rest))))
     (let ((inputs (cons first rest)))
       (labels ((advance (cursors reversed)
                  (cond ((some #'null cursors)
@@ -35,6 +31,8 @@
 
 (defun list-search (association-p default)
   (lambda (key items &optional (compare default))
+   (if *direct*
+    (direct-list-search association-p key items compare)
     (labels ((scan (tail)
                (if (null tail) +false+
                    (progn
@@ -43,7 +41,7 @@
                                         (association-p (car tail))
                                         (t tail))))
                      (tail-call compare key (if association-p (caar tail) (car tail)))))))
-      (settled (scan items)))))
+      (settled (scan items))))))
 
 (defparameter *cxr-names*
   (loop for depth in '(3 4) append

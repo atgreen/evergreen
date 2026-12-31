@@ -48,6 +48,11 @@
   ;; R7RS closes the port on normal return. Escaping through a saved
   ;; continuation may leave the port open for subsequent re-entry.
   (unless (port-p port) (error "expected a port"))
+  (when *direct*
+    (return-from call-with-port
+      (let ((answer (funcall proc port)))
+        (close-port port)
+        answer)))
   (settled
     (push-next (lambda (answer) (close-port port) answer))
     (tail-call proc port)))

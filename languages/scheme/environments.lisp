@@ -232,7 +232,7 @@
       step)))
 
 (defun load-next (reader env)
-  (settled (load-next-1 reader env)))
+  (if *direct* (direct-load reader env) (settled (load-next-1 reader env))))
 
 (defun load-next-1 (reader env)
   (let ((step (funcall reader)))

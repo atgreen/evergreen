@@ -42,6 +42,9 @@
     (transfer procedure args)))
 
 (defvar *continuation*)
+(defvar *base-limit*)
+(defvar *base-depth*)
+(defvar *live-konts*)
 (defvar *continuation-peak* nil)
 
 (defun note-depth ()
@@ -64,6 +67,7 @@
   (if (and args (null (cdr args))) (car args) (packet args)))
 
 (defun call-with-values (producer consumer)
+  (when *direct* (return-from call-with-values (direct-call-with-values producer consumer)))
   (settled
   (push-next (lambda (answer)
                (transfer consumer (if (packet-p answer) (packet-values answer) (list answer)))))
@@ -72,6 +76,7 @@
 (defvar *winds*)
 
 (defun dynamic-wind (before thunk after)
+  (when *direct* (return-from dynamic-wind (direct-dynamic-wind before thunk after)))
   (settled
   (let ((outer *winds*))
     (push-next
@@ -90,6 +95,7 @@
 ;; common tail names extents that stay active. Every hook runs through
 ;; the ordinary dispatch loop so it too may capture or resume a chain.
 (defun switch-winds (target answer)
+  (when *direct* (direct-switch-winds target) (return-from switch-winds answer))
   (settled
   (let ((enter (loop for tail on target
                      when (eq (cdr tail) *winds*) return tail)))
@@ -125,6 +131,7 @@
 (defstruct (uncaught (:constructor uncaught (object))) object)
 
 (defun signal-exception (object continuable)
+  (when *direct* (return-from signal-exception (direct-signal-exception object continuable)))
   (settled
   (cond (*handlers*
          (let ((handler (car *handlers*)))
@@ -146,16 +153,7 @@
          (switch-winds nil +unspecified+)))))
 
 (defun call/cc (procedure)
-  (when *direct*
-    (return-from call/cc
-      (let ((tag (list nil)) (winds *winds*))
-        (catch tag
-          (funcall procedure
-                   (lambda (&optional (value nil supplied) &rest more)
-                     (when (or more (not supplied))
-                       (setf value (apply #'scheme-values (and supplied (cons value more)))))
-                     (unless (eq winds *winds*) (switch-winds winds value))
-                     (throw tag value)))))))
+  (when *direct* (return-from call/cc (direct-call/cc procedure)))
   (let ((saved *continuation*) (winds *winds*))
     (tail-call procedure
                (lambda (&rest answers)
@@ -166,20 +164,7 @@
 ;; GUARD evaluates its clauses outside the body's dynamic extent. If
 ;; no clause matches, resume the original handler to raise again there.
 (defun scheme-guard (handler body)
-  (when *direct*
-    (return-from scheme-guard
-      (let* ((tag (list nil)) (winds *winds*)
-             (caught
-               (catch tag
-                 (return-from scheme-guard
-                   (with-exception-handler
-                    (lambda (condition)
-                      (switch-winds winds nil)
-                      (throw tag (list condition)))
-                    body)))))
-        ;; The spike raises again from here, not from the original context.
-        (funcall handler (car caught)
-                 (lambda () (signal-exception (car caught) t))))))
+  (when *direct* (return-from scheme-guard (direct-guard handler body)))
   (push-next (lambda (thunk) (tail-call thunk)))
   (call/cc
    (lambda (escape)
@@ -216,7 +201,15 @@
          ((error (lambda (condition)
                    (throw 'scheme-top
                      (signal-exception (scheme-error (princ-to-string condition) nil) nil)))))
-       (funcall entry)))))
+       ;; A continuation whose frames have returned is entered from
+       ;; here: its caller unwinds to this frame, which calls the base
+       ;; again to put the frames back above it.
+       (let ((thunk entry))
+         (loop
+           (let ((again (catch 'scheme-reinstate
+                          (return (scheme-base thunk)))))
+             (setf thunk (let ((k (car again)) (value (cdr again)))
+                           (lambda () (reinstate-kont k value)))))))))))
 
 (defun finish-call (value)
   (loop
@@ -995,7 +988,8 @@
 (defvar *program-forms* nil)
 
 (defun run-compiled-form (entry)
-  (let ((*continuation* nil) (*winds* nil) (*handlers* nil))
+  (let ((*continuation* nil) (*winds* nil) (*handlers* nil)
+        (*base-limit* nil) (*base-depth* 0) (*live-konts* nil))
     (if *direct* (finish-direct entry) (finish-call (funcall entry)))))
 
 (defun execute-form (node)

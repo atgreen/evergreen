@@ -10,7 +10,7 @@
   p)
 
 (defun force-promise (promise)
-  (settled (force-promise-1 promise)))
+  (if *direct* (direct-force promise) (settled (force-promise-1 promise))))
 
 (defun force-promise-1 (promise)
   (let* ((p (promise-root promise)) (kind (promise-kind p)) (data (promise-data p)))

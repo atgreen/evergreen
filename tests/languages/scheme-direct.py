@@ -95,6 +95,43 @@ loops = """(import (scheme base) (scheme write))
 """
 
 
+# Continuations kept on the native stack. Every capture must succeed, at
+# any nesting depth, and a generator must resume inside a recursion.
+continuations = """(import (scheme base) (scheme write) (evergreen diagnostics))
+(define (ctak x y z) (call/cc (lambda (k) (ctak-aux k x y z))))
+(define (ctak-aux k x y z)
+  (if (not (< y x))
+      (k z)
+      (call/cc
+       (lambda (k)
+         (ctak-aux k
+                   (call/cc (lambda (k) (ctak-aux k (- x 1) y z)))
+                   (call/cc (lambda (k) (ctak-aux k (- y 1) z x)))
+                   (call/cc (lambda (k) (ctak-aux k (- z 1) x y))))))))
+(write (ctak 12 6 3))
+(define (walk tree yield)
+  (cond ((null? tree) 'skip)
+        ((pair? tree) (walk (car tree) yield) (walk (cdr tree) yield))
+        (else (yield tree))))
+(define (generator tree)
+  (define return #f)
+  (define (start)
+    (walk tree (lambda (x) (call/cc (lambda (next) (set! resume (lambda () (next #f))) (return x)))))
+    (return 'end))
+  (define resume start)
+  (lambda () (call/cc (lambda (r) (set! return r) (resume)))))
+(define next (generator '((1 2) (3 (4 5)) 6)))
+(write (let loop ((v (next)) (seen '())) (if (eq? v 'end) (reverse seen) (loop (next) (cons v seen)))))
+(define saved #f)
+(define total 0)
+(set! total (+ total (call/cc (lambda (k) (set! saved k) 1))))
+(collect-garbage)
+(if (< total 4) (saved total))
+(write total)
+(write (continuation-refusals))
+"""
+
+
 def run(binary, tier, text):
     return subprocess.run([binary, "--tier", tier, "-"], input=text, text=True,
                           capture_output=True, timeout=120)
@@ -102,6 +139,9 @@ def run(binary, tier, text):
 
 want = run(reference, "t2", source)
 assert want.returncode == 0 and not want.stderr and want.stdout.count("\n") == 35, want
+kept = run(reference, "t2", continuations)
+assert kept.returncode == 0 and not kept.stderr, kept
+assert kept.stdout.startswith("4(1 2 3 4 5 6)") and kept.stdout.endswith("(0 0 0 0 0 0 0 0 0)"), kept
 failed = False
 for tier in ("t1", "t2", "auto"):
     got = run(direct, tier, source)
@@ -115,6 +155,10 @@ for tier in ("t1", "t2", "auto"):
     if (got.returncode, got.stdout, got.stderr) != (0, "3000000#t4499998500000done", ""):
         failed = True
         print(tier, "tail calls failed:", got.returncode, got.stdout[-80:], got.stderr[-300:])
+    got = run(direct, tier, continuations)
+    if (got.returncode, got.stdout, got.stderr) != (0, kept.stdout, ""):
+        failed = True
+        print(tier, "continuations failed:", got.returncode, got.stdout[-120:], got.stderr[-300:])
     if not failed:
-        print(tier, "35 semantic lines match and 12,000,000 tail calls ran in constant stack")
+        print(tier, "35 semantic lines match and 12,000,000 tail calls ran in constant stack, and nested and resumed continuations were all captured")
 sys.exit(failed)

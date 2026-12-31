@@ -1,9 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Use a saved continuation as a first-class procedure across REPL forms."""
+import os
 from pathlib import Path
 import subprocess
 
-binary = Path(__file__).resolve().parents[2] / "target/release/egscm"
+# EGSCM selects another build, such as target/release/egscm-direct.
+root = Path(__file__).resolve().parents[2]
+binary = root / os.environ.get("EGSCM", "target/release/egscm")
+# The native-call build runs the loop too quickly for the background
+# compiler to finish, so EGSCM_WARM lengthens it.
+warm = os.environ.get("EGSCM_WARM", "1000000")
 program = """
 (call/cc (lambda (escape) (+ 1 (escape 42))))
 (define saved #f)
@@ -130,13 +136,13 @@ promotion = """
   (if (= n 0) 40 (count-down (- n 1))))
 (procedure-tier count-down)
 (+ (call/cc (lambda (k) (set! saved k) 2)) (count-down 1))
-(count-down 1000000)
+(count-down WARM)
 (procedure-tier count-down)
 (collect-garbage)
 (saved 3)
 (saved 4)
 """
-p = subprocess.run([binary, "--tier", "auto"], input=promotion, text=True,
+p = subprocess.run([binary, "--tier", "auto"], input=promotion.replace("WARM", warm), text=True,
                    capture_output=True, timeout=60)
 assert (p.returncode, p.stderr, p.stdout.splitlines()) == (
     0, "", ["1", "42", "40", "2", "43", "44"]), p

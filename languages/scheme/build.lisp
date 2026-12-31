@@ -8,6 +8,7 @@
 (load "languages/scheme/definitions.lisp")
 (load "languages/scheme/promises.lisp")
 (load "languages/scheme/parameters.lisp")
+(load "languages/scheme/direct.lisp")
 (load "languages/scheme/quasiquote.lisp")
 (load "languages/scheme/expand.lisp")
 (load "languages/scheme/sequences.lisp")
