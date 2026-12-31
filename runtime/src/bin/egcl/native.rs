@@ -1008,10 +1008,30 @@ fn execute(
     let mut names = Vec::new();
     let mut allocation = 0;
     let mut loop_cores = std::collections::BTreeMap::new();
+    // Read every record first, then check the bodies together: each is
+    // verified on its own, so the work divides across threads.
+    let mut blobs = Vec::with_capacity(count);
+    let mut variant_slots = Vec::new();
     for slot in 0..count {
         let (name, _) = input.name()?;
         allocation |= input.word()?;
-        let body = verify(input.blob()?).map_err(load_error)?;
+        blobs.push(input.blob()?);
+        if live_script {
+            let data = input.blob()?;
+            if !data.is_empty() {
+                loop_cores.insert(slot as u32 + 1, std::sync::Arc::from(data));
+            }
+        }
+        names.push(name);
+        if tier != "T1" && (tier != "T2-osr" || slot == osr_body) {
+            variant_slots.push(slot);
+            blobs.push(input.blob()?);
+        }
+    }
+    let mut checked = verify_all(&blobs).into_iter();
+    let mut pending = variant_slots.iter().copied().peekable();
+    for slot in 0..count {
+        let body = checked.next().unwrap().map_err(load_error)?;
         let counts = body.argument_counts();
         let argc = if cold {
             if repl || (file && !rebuild) {
@@ -1028,18 +1048,11 @@ fn execute(
             } else {
                 format!("{} to {}", counts.start(), counts.end())
             };
-            return Err(format!("{name} expects {expected} arguments, got {}", argc));
+            return Err(format!("{} expects {expected} arguments, got {}", names[slot], argc));
         }
-        if live_script {
-            let data = input.blob()?;
-            if !data.is_empty() {
-                loop_cores.insert(slot as u32 + 1, std::sync::Arc::from(data));
-            }
-        }
-        names.push(name);
         baseline.push(body);
-        if tier != "T1" && (tier != "T2-osr" || slot == osr_body) {
-            variants.push((slot, verify(input.blob()?).map_err(load_error)?));
+        if pending.next_if_eq(&slot).is_some() {
+            variants.push((slot, checked.next().unwrap().map_err(load_error)?));
         }
     }
     if !input.0.is_empty() {
@@ -1659,6 +1672,32 @@ fn arguments() -> Vec<String> {
 
 #[cfg(windows)]
 use egcl_runtime::code::process_cpu_ns;
+
+/// Verify code objects, in order. Every object is checked exactly as one
+/// call to `verify` would check it. A large unit is divided across
+/// threads, since each check reads only its own bytes.
+fn verify_all<'a>(
+    blobs: &[&'a [u8]],
+) -> Vec<Result<egcl_runtime::object::Verified<'a>, egcl_runtime::object::LoadError>> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let threads = ::std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
+        if threads > 1 && blobs.len() >= 512 {
+            let chunk = blobs.len().div_ceil(threads);
+            return ::std::thread::scope(|scope| {
+                let workers: Vec<_> = blobs
+                    .chunks(chunk)
+                    .map(|part| scope.spawn(move || part.iter().map(|bytes| verify(bytes)).collect::<Vec<_>>()))
+                    .collect();
+                workers
+                    .into_iter()
+                    .flat_map(|worker| worker.join().expect("verifier thread panicked"))
+                    .collect()
+            });
+        }
+    }
+    blobs.iter().map(|bytes| verify(bytes)).collect()
+}
 #[cfg(target_family = "wasm")]
 fn process_cpu_ns() -> u64 {
     std::time::Instant::now().since_origin().as_nanos() as u64
