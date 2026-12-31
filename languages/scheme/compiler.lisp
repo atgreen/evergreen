@@ -972,20 +972,14 @@
          (fn (standard-binary head op))
          (kind (cond ((equal op "+") :add) ((equal op "-") :sub))))
     (if kind
-        (let ((slow (gensym)) (join (gensym)) (dst (home)))
-          (fixnum-guard x slow)
-          (fixnum-guard y slow)
-          (emit kind dst x y)
-          (emit :jump join)
-          (emit :label slow)
-          ;; Doubles stay inline too. Other numbers ask the library.
-          (if (or (fixnum-home-p x) (fixnum-home-p y))
-              (emit :invoke dst (literal fn) x y)
-              (emit :copy dst (guarded-double-operation x y nil
-                                (lambda () (result kind x y))
-                                (lambda () (result :invoke (literal fn) x y)))))
-          (emit :label join)
-          dst)
+        ;; A plain generic operation. The code generators keep fixnums
+        ;; and doubles in line, T1 records what it sees and T2
+        ;; specialises. Operands that are not numbers go to the library
+        ;; procedure for its error.
+        (result kind x y
+                (failure-slot (lambda (x y)
+                                (funcall fn x y)
+                                (error "~A: expected numbers" op))))
         (loop-numeric-result node items x y))))
 
 (defun direct-division (kind fn x y)
