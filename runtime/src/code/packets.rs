@@ -112,6 +112,26 @@ impl Packets {
         Ok(())
     }
 
+    /// Whether every saved packet from DEPTH up is an empty reservation
+    /// that a suspended call made for its results.
+    pub(super) fn empty_above(&self, depth: usize) -> bool {
+        depth <= self.depth
+            && self.slots[depth..self.depth]
+                .iter()
+                .all(|p| p.prefix[0] == 0 && p.list_root.is_none() && p.rest.is_none())
+    }
+
+    /// Reserve empty packets again until DEPTH of them are saved.
+    pub(super) fn restore_empty(&mut self, depth: usize) -> bool {
+        while self.depth < depth {
+            if self.reserve_packet().is_err() {
+                return false;
+            }
+            self.push_empty();
+        }
+        self.depth == depth
+    }
+
     pub(super) fn push_empty(&mut self) {
         // The owning protect record reserved this slot before it was armed.
         assert!(self.depth < self.slots.len());

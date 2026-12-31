@@ -71,7 +71,13 @@
   (:read-json 43 (2) :tagged :internal :allocate)
   (:retention 44 (2 3) :tagged :heap :allocate)
   (:cancel-dump 45 (0) :tagged :internal)
-  (:join 46 (2) :tagged :team :block :defer))
+  (:join 46 (2) :tagged :team :block :defer)
+  ;; Native-stack continuations for a language frontend. FRAME-MARK
+  ;; returns where the caller's callees end. CAPTURE-FRAMES copies the
+  ;; frames up to such a mark and REINSTATE-FRAMES puts segments back.
+  (:frame-mark 47 (0 1) :tagged :none)
+  (:capture-frames 48 (2) :tagged :heap :allocate)
+  (:reinstate-frames 49 (3) :tagged :none))
  (operations atomic
   (:car 0 (4) :tagged :published)
   (:cdr 1 (4) :tagged :published)

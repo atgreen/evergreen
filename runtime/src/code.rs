@@ -38,6 +38,7 @@ pub use windows::process_cpu_ns;
 mod clock;
 mod complex;
 mod control;
+mod continuation;
 #[cfg(unix)]
 mod embedded;
 mod ffi;

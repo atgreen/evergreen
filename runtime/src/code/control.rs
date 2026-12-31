@@ -586,6 +586,40 @@ impl<'a> Chain<'a> {
         self.records.is_empty() && self.bindings.empty()
     }
 
+    /// The CATCH records owned by frames in [LO, HI), oldest first, as
+    /// (owner, packet depth, landing, tag). None if a frame in that range
+    /// owns any other kind of record, or one below LO does.
+    pub(super) fn catches_in(&self, lo: usize, hi: usize) -> Option<Vec<[usize; 4]>> {
+        let mut found = Vec::new();
+        for record in self.records[self.floor..].iter().rev() {
+            if record.owner >= hi {
+                break;
+            }
+            match record.kind {
+                Kind::Catch(tag) if record.owner >= lo => {
+                    found.push([record.owner, record.depth, record.landing, tag]);
+                }
+                _ => return None,
+            }
+        }
+        found.reverse();
+        Some(found)
+    }
+
+    /// Whether every record of this entry belongs to a frame at or above HI.
+    pub(super) fn clear_below(&self, hi: usize) -> bool {
+        self.records[self.floor..].last().is_none_or(|r| r.owner >= hi)
+    }
+
+    /// Establish again a CATCH that [`Chain::catches_in`] reported.
+    pub(super) fn restore_catch(&mut self, [owner, depth, landing, tag]: [usize; 4]) -> bool {
+        if self.records.try_reserve(1).is_err() {
+            return false;
+        }
+        self.records.push(Record { owner, depth, landing, kind: Kind::Catch(tag) });
+        true
+    }
+
     /// Whether the frame OWNER has dynamic records that a transfer
     /// leaving it would have to undo.
     #[cfg_attr(not(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "s390x", target_arch = "powerpc64", target_arch = "aarch64"))), allow(dead_code))]

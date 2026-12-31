@@ -97,8 +97,25 @@ pub(crate) unsafe fn frames<'a>(
     boundary: &Boundary,
     registry: impl Iterator<Item = CodeRange<'a>> + Clone,
     lookup: impl Fn(usize) -> Option<CodeRange<'a>>,
+    frame: impl FnMut(usize, usize),
+    location: impl FnMut(*mut usize),
+) -> Result<usize, ()> {
+    unsafe { frames_until(boundary, registry, lookup, frame, location, |_| false) }
+}
+
+/// As [`frames`], but stop after the frame for which `stop` returns true.
+/// It receives the address just above that frame's incoming arguments,
+/// which is where its caller's frame begins.
+///
+/// # Safety
+/// As for [`suspend`].
+pub(crate) unsafe fn frames_until<'a>(
+    boundary: &Boundary,
+    registry: impl Iterator<Item = CodeRange<'a>> + Clone,
+    lookup: impl Fn(usize) -> Option<CodeRange<'a>>,
     mut frame: impl FnMut(usize, usize),
     mut location: impl FnMut(*mut usize),
+    mut stop: impl FnMut(usize) -> bool,
 ) -> Result<usize, ()> {
     let mut callers = 0;
     // Recovery counts frames of the innermost segment only.
@@ -180,6 +197,9 @@ pub(crate) unsafe fn frames<'a>(
             }
         };
         let incoming = (words as usize * 8).next_multiple_of(16);
+        if stop(fp + 16 + incoming) {
+            break;
+        }
         if next == host_fp {
             // Arm and s390x save nonvolatiles above FP. x86 reserves six
             // words and the 16-byte MXCSR save area below FP.

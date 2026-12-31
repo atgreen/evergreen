@@ -1542,6 +1542,19 @@ pub(super) unsafe fn operation(exec: &mut Execution, args: &[usize]) -> usize {
     if args == [thread_op::RECORD_FRAMES] {
         return unsafe { record_suspended_frames(exec, None) };
     }
+    // Stack capture works without a team and refuses with one running.
+    if args == [thread_op::FRAME_MARK] {
+        return unsafe { super::continuation::mark(exec) };
+    }
+    if let &[thread_op::FRAME_MARK, _] = args {
+        return unsafe { super::continuation::packet_depth(exec) };
+    }
+    if let &[thread_op::CAPTURE_FRAMES, limit, below] = args {
+        return unsafe { super::continuation::capture(exec, limit, below) };
+    }
+    if let &[thread_op::REINSTATE_FRAMES, segments, limit, value] = args {
+        return unsafe { super::continuation::reinstate(exec, segments, limit, value) };
+    }
     // A nested Lisp entry already has a suspended segment. Polls
     // inside it defer further interrupts until this entry returns.
     if let &[thread_op::NESTED, key] = args {
@@ -2824,7 +2837,7 @@ mod operation_contracts {
         for code in 0..=92 {
             assert_eq!(
                 thread_op::needs_heap(code),
-                matches!(code, 2 | 26 | 42 | 44 | 74 | 84 | 88)
+                matches!(code, 2 | 26 | 42 | 44 | 74 | 84 | 88 | 96)
             );
         }
         assert_eq!(thread_op::SLEEP, 34);
