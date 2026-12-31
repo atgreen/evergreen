@@ -62,8 +62,9 @@ jobs:
 
       # Common Lisp is at repl, Scheme at repl/scheme and Clojure at
       # repl/clojure. Each page comes from the newest successful
-      # WebAssembly build of main, so it is the page the README describes,
-      # and otherwise from the newest release. A Scheme or Clojure page
+      # WebAssembly build of main when that is newer than the newest
+      # release, so it is the page the README describes, and otherwise
+      # from the newest release. A Scheme or Clojure page
       # that neither has is left out, so the documentation still publishes.
       - name: Add the REPL pages
         env:
@@ -71,8 +72,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           mkdir "$RUNNER_TEMP/main" "$RUNNER_TEMP/pages"
+          # A build of main that is older than the newest release would
+          # put the previous version back on the site.
+          released=$(gh release view --json publishedAt --jq .publishedAt 2>/dev/null || true)
           run=$(gh run list --workflow wasm.yml --branch main --status success --limit 1 \
-              --json databaseId --jq '.[0].databaseId')
+              --json databaseId,createdAt \
+              --jq ".[0] | select(.createdAt > \"$released\") | .databaseId")
           [ -z "$run" ] || gh run download "$run" --name egcl-wasm64 --dir "$RUNNER_TEMP/main" || true
           for pair in egcl: egscm:/scheme egclj:/clojure; do
             name=${pair%%:*}
