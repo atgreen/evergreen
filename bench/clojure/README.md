@@ -491,6 +491,39 @@ above with Evergreen `11cf1e7e8`. Both comparisons used egclj SHA-256
 `37e5d3d937efbae378bd4b2aca544bc5316781c0a3ab9fbc102106a136f20fbb`
 and suite revision `190712e94e1b5c8d26dc11229817a0e759b97831`.
 
+## File I/O, formatting and parallel calls at `202ee151e`
+
+The [369-group sweep](results/202ee151e-suite.tsv) retained all 332
+previous Evergreen passes and added nine. All three Evergreen modes
+agreed on every group. ClojureNative's outcomes were unchanged.
+
+| Outcome | Both | Evergreen only | ClojureNative only | Neither |
+| --- | ---: | ---: | ---: | ---: |
+| Passed with matching JVM counts | 253 | 88 | 4 | 24 |
+| Matched output on 293 example programs | 225 | 68 | 0 | 0 |
+
+| Runtime | Passed | Assertions in passing groups | Execution errors | Failed checks or reported errors | Count differences | Skipped |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Evergreen (each mode) | 341 | 9,356 | 15 | 1 | 12 | 0 |
+| ClojureNative | 257 | 6,056 | 44 | 42 | 15 | 11 |
+
+The four ClojureNative-only groups are `abs`, `destructure`, `repeat` and
+`taps`. For `slurp` and `spit`, the upstream ClojureNative temporary-file
+helper throws before the file operations run. The Evergreen adapter
+creates real files in the test directory. A separate append example
+produces `[nil "雪!"]` on both hosts. Each example runs in an isolated
+working directory. ClojureNative had 48 errors and 20 output mismatches.
+Neither comparison had timeouts.
+
+The [example results](results/202ee151e-cases.jsonl) exercise
+[193 public names and 269 signatures](results/202ee151e-evidence.tsv).
+Two diagnostics have the local installation path replaced by
+`<jank-prefix>`. Use the paired commands above at `202ee151e` with
+the same ClojureNative build and JVM 1.12.5. Both runs used egclj SHA-256
+`4caea9564554d2edc22a987f53d8e96f5cb6c9b7ab5ac05c06f6aa5b50e35e46`.
+The group sweep began at `9fce9217e`. The next commit only corrected the
+`line-seq` signature in the example manifest.
+
 ## First whole-script measurements
 
 [Raw samples](results/689480452-scripts.jsonl) use Evergreen `689480452`
