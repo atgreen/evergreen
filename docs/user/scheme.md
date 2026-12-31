@@ -125,9 +125,9 @@ R6RS libraries or private modules may need porting.
 
 A Scheme Request for Implementation (SRFI) describes a reusable Scheme
 extension. Implementations choose which ones to supply. This build ships
-23 numbered imports. No package installation is needed for these.
+24 numbered imports. No package installation is needed for these.
 The [R7RS-large coverage table](scheme-large.md) tracks additional
-standard names for lists, boxes, sets, hash tables, comparators, sorting and vectors.
+standard names for lists, boxes, sets, hash tables, comparators, sorting, vectors and bitwise operations.
 
 | Import numbers | What they provide, in order |
 | --- | --- |
@@ -140,6 +140,7 @@ standard names for lists, boxes, sets, hash tables, comparators, sorting and vec
 | 125 | Hash tables with comparators, immutable copies and set operations |
 | 128 | Comparators for equality, ordering and hashing |
 | 132, 133 | Sorting and selection, vector operations |
+| 151 | Bitwise operations on exact integers |
 
 For example, sort a copy of a vector and find the sum of its first
 three elements. The original vector stays in its input order.
@@ -149,6 +150,19 @@ three elements. The original vector stays in its input order.
 (define scores (vector 9 2 7 4))
 (define ordered (vector-sort < scores))
 (write (vector-fold + 0 (vector-copy ordered 0 3)))  ; 13
+```
+
+Use `(scheme bitwise)` or `(srfi 151)` to work with flags or packed
+fields. Bit zero is the rightmost bit. The field starts at the first
+index and stops before the second. Negative numbers have infinitely
+many leading one bits.
+
+```scheme
+(import (scheme base) (scheme write) (scheme bitwise))
+(define flags (copy-bit 130 0 #t))
+(write (bit-set? 130 flags))             ; #t
+(write (bit-field #b1101101010 3 9))     ; 45
+(write (arithmetic-shift -7 -1))         ; -4
 ```
 
 A set keeps one copy of each distinct item. A bag counts repeated items.

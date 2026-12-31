@@ -48,7 +48,7 @@ that needs to preserve the input can use `delete-duplicates`.
 | regex | SRFI 115 | Open |
 | generator | SRFI 158 | Open |
 | division | SRFI 141 | Open |
-| bitwise | SRFI 151 | Open |
+| bitwise | SRFI 151 | Chibi 173/173, SRFI reference 246/246 |
 | fixnum | SRFI 143 | Open |
 | flonum | SRFI 144 | Open |
 | bytevector | R6RS bytevectors | Open |

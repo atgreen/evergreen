@@ -142,6 +142,16 @@ fresh records by content, so the adapter uses `set=?` and `bag=?` for
 such comparisons by default. The runner rejects any failed check, extra
 output, or unexpected count in T1, T2 or automatic mode.
 
+The same gate runs the 173 Chibi bitwise checks. For a second suite,
+pass a checkout of [SRFI 151](https://github.com/scheme-requests-for-implementation/srfi-151)
+to the adapter. It reads the pinned Git object, replaces only the test
+driver and requires all 246 checks. Both use the same integer primitives
+as EGCL, with Scheme booleans at the language boundary.
+
+```sh
+python3 -B tests/languages/chibi-srfi.py --srfi 151 --reference-151 /path/to/srfi-151
+```
+
 Automatic mode passed 2,143 of 2,149 small-library checks. The
 additional Red Edition programs passed 172 list, 10 box, 103 vector,
 158 comparator, 253 set and bag, and 2,562 sorting checks. Hash tables passed 81 of 82.

@@ -25,7 +25,7 @@
 (defparameter *standard-srfi-libraries*
   (loop for (word number) in '(("list" 1) ("box" 111) ("set" 113)
                                ("hash-table" 125) ("comparator" 128)
-                               ("sort" 132) ("vector" 133))
+                               ("sort" 132) ("vector" 133) ("bitwise" 151))
         collect (cons (list (identifier "scheme") (identifier word)) (srfi-name number))))
 
 (defun canonical-library-name (name)
@@ -48,6 +48,26 @@
                              (mapcar (lambda (entry) (second (car entry))) *srfi-sources*))
         collect (identifier (format nil "srfi-~D" number))))
 
+(defun bitwise-primitives ()
+  ;; EGCL already implements sign extension and arbitrary precision.
+  ;; Convert predicate results at the boundary: Lisp NIL is Scheme ().
+  (flet ((entry (name function) (list (identifier name) function)))
+    (list (entry "bitwise-not" #'lognot)
+          (entry "bitwise-and" #'logand)
+          (entry "bitwise-ior" #'logior)
+          (entry "bitwise-xor" #'logxor)
+          (entry "bitwise-eqv" #'logeqv)
+          (entry "bitwise-nand" #'lognand)
+          (entry "bitwise-nor" #'lognor)
+          (entry "bitwise-andc1" #'logandc1)
+          (entry "bitwise-andc2" #'logandc2)
+          (entry "bitwise-orc1" #'logorc1)
+          (entry "bitwise-orc2" #'logorc2)
+          (entry "arithmetic-shift" #'ash)
+          (entry "integer-length" #'integer-length)
+          (entry "bit-count" #'logcount)
+          (entry "bit-set?" (lambda (index n) (boolean-value (logbitp index n)))))))
+
 (defun install-srfis (catalog)
   (loop for (number library . names) in *srfi-reexports*
         for exports = (gethash (list (identifier "scheme") (identifier library)) catalog)
@@ -55,6 +75,8 @@
                  (loop for name in names
                        collect (or (assoc (identifier name) exports)
                                    (error "missing SRFI ~D binding ~A" number name)))))
+  (setf (gethash (list (identifier "evergreen") (identifier "bitwise")) catalog)
+        (bitwise-primitives))
   (setf (gethash (srfi-name 112) catalog)
         (list (list (identifier "implementation-name") (lambda () "Evergreen Scheme"))
               (list (identifier "implementation-version") #'lisp-implementation-version)

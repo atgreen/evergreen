@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 
 program = """
 (import (scheme base) (scheme char) (scheme write) (prefix (srfi 69) b:) (scheme process-context)
+        (scheme bitwise) (prefix (srfi 151) bits:)
         (scheme set) (prefix (srfi 113) sets:)
         (scheme list) (scheme box) (scheme sort) (scheme vector)
         (prefix (scheme hash-table) h:) (prefix (srfi 125) ht:)
@@ -17,6 +18,7 @@ program = """
         (srfi 98) (srfi 111) (srfi 112))
 (cond-expand
  ((and srfi-69 (library (srfi 69)) srfi-1 srfi-64 srfi-27 srfi-128 srfi-132 srfi-133 (library (srfi 1)) (library (srfi 64))
+       srfi-151 (library (srfi 151)) (library (scheme bitwise))
        srfi-113 (library (srfi 113)) (library (scheme set))
        srfi-125 (library (srfi 125)) (library (scheme hash-table))
        (library (scheme list)) (library (scheme box))
@@ -26,7 +28,7 @@ program = """
        (not (library (srfi 99999)))) (write 'ready))
  (else (error "feature detection failed")))
 (newline)
-(test-begin "portable" 64)
+(test-begin "portable" 77)
 (test-equal "Evergreen Scheme" (implementation-name))
 (test-assert (memq 'srfi-64 (features)))
 (test-equal "yes" (get-environment-variable "PROBE"))
@@ -161,6 +163,24 @@ program = """
                   (lambda (insert ignore) (ignore #f))
                   (lambda (old update remove) (update "A" #t)))))
     (list (set->list updated) tag)))
+(test-eq bitwise-and bits:bitwise-and)
+(test-equal '(-1 0 0 -1)
+  (list (bitwise-and) (bitwise-ior) (bitwise-xor) (bitwise-eqv)))
+(test-equal '(#t #f -1)
+  (let ((large (expt 2 75)))
+    (list (bit-set? large -2) (bit-set? large 1) (arithmetic-shift -2 (- large)))))
+(test-equal 2 (bit-count -13))
+(test-equal 129 (first-set-bit (arithmetic-shift -3 129)))
+(test-equal -7 (bit-field-rotate -7 13 5 5))
+(test-equal 1 (bit-field-rotate (expt 2 128) 1 0 129))
+(test-equal 513 (integer-length (bit-field-reverse 1 0 513)))
+(test-equal '(#f #t #t #f)
+  (let ((next (make-bitwise-generator 6)))
+    (let* ((a (next)) (b (next)) (c (next))) (list a b c (next)))))
+(test-equal 21 (bitwise-unfold (lambda (i) (= i 5)) even? (lambda (i) (+ 1 i)) 0))
+(test-error (bit-field 0 4 2))
+(test-error (bit-set? -1 5))
+(test-error (bitwise-and 3 1.5))
 (test-end "portable")
 (define r (test-runner-null))
 (test-with-runner r
@@ -188,5 +208,5 @@ with TemporaryDirectory() as tmp:
                            input=program, text=True, capture_output=True, timeout=90)
         assert (p.returncode, p.stderr, p.stdout.splitlines()) == (
             0, "", ["ready", "%%%% Starting test portable",
-                    "# of expected passes      64", "(1 2 1 1 1)"]), p
-        print(f"{tier}: 23 bundled SRFIs, 64 assertions and all five runner outcomes passed")
+                    "# of expected passes      77", "(1 2 1 1 1)"]), p
+        print(f"{tier}: 24 bundled SRFIs, 77 assertions and all five runner outcomes passed")
