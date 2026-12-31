@@ -60,6 +60,7 @@
         ((consp x) (var-value x))
         ((agent-p x) (agent-read x))
         ((tx-ref-p x) (ref-read x))
+        ((volatile-ref-p x) (volatile-read x))
         ((atomic-ref-p x) (car (atomic-ref-cell x)))
         ((completion-p x) (apply #'wait-result x options))
         (t (error "expected a reference"))))

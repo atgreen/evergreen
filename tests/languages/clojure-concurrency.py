@@ -90,3 +90,23 @@ compare("""
 [42 42 2]
 [nil nil false false]
 """, "two-ref snapshots, rollback, contention and forced transaction retry")
+
+compare("""
+(def v (volatile! 1))
+(def visits (volatile! 0))
+(defn visit [] (vswap! visits inc) v)
+(prn [(volatile? v) (volatile? (atom nil)) (identical? v v) (identical? v (volatile! 1))])
+(prn [(vswap! (visit) + 2 3) @visits @v])
+(prn [(try (vswap! v (fn [_] (throw (ex-info "no update" {}))))
+           (catch Exception e :caught)) @v])
+(prn [(vreset! v nil) @v (vreset! v false) @v])
+(prn [(and nil (vswap! visits inc)) (or :ok (vswap! visits inc)) @visits])
+(prn [(let [x (volatile! {:k 42})] (vswap! x :k))
+      (let [x (volatile! 42)] @(future @x))])
+""", """[true false true false]
+[6 2 6]
+[:caught 6]
+[nil nil false false]
+[nil :ok 2]
+[42 42]
+""", "volatile reads, macro evaluation order, exceptions and identity")

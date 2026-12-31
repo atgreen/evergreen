@@ -31,6 +31,7 @@
         ((agent-p x) (write-string "#<agent>"))
         ((tx-ref-p x) (write-string "#<ref>"))
         ((atomic-ref-p x) (write-string "#<atom>"))
+        ((volatile-ref-p x) (write-string "#<volatile>"))
         ((completion-p x) (write-string (if (completion-future-p x) "#<future>" "#<promise>")))
         ((functionp x) (write-string "#<function>"))
         ((protocol-p x) (format t "#<protocol ~A>" (protocol-name x)))

@@ -4,6 +4,19 @@
 
 (defstruct (atomic-ref (:constructor atomic-ref (cell))) cell)
 
+;; Reads and writes are visible between threads, but a read followed
+;; by an update is not an atomic operation. Never retry the user's fn.
+(defstruct (volatile-ref (:constructor volatile-ref (value)))
+  value (lock (egcl-thread:make-mutex :name "egclj volatile")))
+
+(defun volatile-read (ref)
+  (egcl-thread:with-mutex ((volatile-ref-lock ref))
+    (volatile-ref-value ref)))
+
+(defun volatile-reset (ref value)
+  (egcl-thread:with-mutex ((volatile-ref-lock ref))
+    (setf (volatile-ref-value ref) value)))
+
 (defun compare-and-set (ref old new)
   (let ((cell (atomic-ref-cell ref)))
     (if (eq old (egcl-ext:cas (car cell) old new)) :true :false)))
@@ -50,6 +63,10 @@
         (t (error "expected a future, promise or lazy sequence"))))
 
 (defun concurrency-procedures (bind)
+  (funcall bind "identical?" (lambda (x y) (if (eq x y) :true :false)))
+  (funcall bind "volatile!" #'volatile-ref)
+  (funcall bind "volatile?" (lambda (x) (if (volatile-ref-p x) :true :false)))
+  (funcall bind "vreset!" #'volatile-reset)
   (funcall bind "atom" (lambda (x) (atomic-ref (list x))))
   (funcall bind "compare-and-set!" #'compare-and-set)
   (funcall bind "swap!" #'swap-atom)

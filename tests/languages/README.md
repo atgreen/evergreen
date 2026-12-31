@@ -830,6 +830,14 @@ updates. Each native future uses one Evergreen OS thread. Dereference
 all outstanding jobs before leaving a script. A failed job throws at
 dereference and exposes the worker error through `ex-cause`.
 
+Use `(volatile! initial)` for a mutable value with visible reads and
+writes. Read it with `@`, replace it with `vreset!`, and test for it
+with `volatile?`. The `vswap!` macro calls the update function once.
+It evaluates its volatile expression twice, so bind the volatile to a
+local name first. Concurrent updates can overwrite one another. Use
+`swap!` on an atom when the update itself must be atomic.
+`identical?` compares native object identity.
+
 The [concurrency tests](clojure-concurrency.py) cover `atom`, `swap!`,
 `reset!`, `compare-and-set!`, `future`, `future?`, `promise`, `deliver`,
 `realized?`, `@` and timed `deref`. A promise forces a conflict between

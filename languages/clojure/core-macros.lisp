@@ -132,6 +132,12 @@
     (register "for" (lambda (bindings body) (expand-comprehension bindings body t)))
     (register "doseq" (lambda (bindings &rest body)
                         (expand-comprehension bindings (apply #'macro-call "do" body) nil)))
+    ;; The reference macro evaluates the volatile expression once for
+    ;; the reset target and again for the read, in that order.
+    (register "vswap!" (lambda (ref fn &rest args)
+                         (macro-call "clojure.core/vreset!" ref
+                                     (persistent-list
+                                      (list* fn (macro-call "clojure.core/deref" ref) args)))))
     (register "and" (lambda (&rest args) (expand-logic t args)))
     (register "or" (lambda (&rest args) (expand-logic nil args)))
     (register "cond" #'expand-cond)
