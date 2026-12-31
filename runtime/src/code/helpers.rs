@@ -1150,10 +1150,34 @@ impl Arena {
         primary: &[Body],
         bindings: &[AtomicUsize],
     ) -> Option<()> {
-        let (id, input) = self.live_inputs.get(&counter)?;
+        let Some((id, input)) = self.live_inputs.get(&counter) else {
+            // Say once per body that it has no Core for the T2 compiler.
+            static TOLD: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+            if let Ok(mut told) = TOLD.lock()
+                && !told.contains(&counter)
+            {
+                told.push(counter);
+                super::live::trace_live(format_args!(
+                    "a hot body was not registered for promotion (counter {counter:#x})"
+                ));
+            }
+            return None;
+        };
         let id = *id;
         let body = self.code.bodies.get(id)?;
         let meta = &body.metadata;
+        if input.leaf_only || (meta.rest_start.is_some() && input.dispatch.is_none()) {
+            static TOLD: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+            if let Ok(mut told) = TOLD.lock()
+                && !told.contains(&id)
+            {
+                told.push(id);
+                super::live::trace_live(format_args!(
+                    "body {id} is hot but cannot be promoted at an entry: {}",
+                    if input.leaf_only { "kept only for inlining" } else { "rest parameter without a dispatcher" }
+                ));
+            }
+        }
         if meta.definition as usize != definition
             || body.counter?.as_ptr().addr() != counter
             || body.callable.entry.load(Ordering::Acquire)
@@ -1353,6 +1377,15 @@ impl Arena {
         if self.code.demote(id).is_err() {
             return;
         }
+        super::live::trace_live(format_args!(
+            "body {owner} went back to T1 after guesses missed at Core sites {:?}{}",
+            self.code.bodies[id]
+                .version
+                .misses
+                .as_ref()
+                .map(|m| m.operations.map(|(site, _)| site)),
+            if repairable { "" } else { ", for good" }
+        ));
         if !repairable {
             self.retire_input(owner);
             return;
