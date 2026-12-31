@@ -419,8 +419,8 @@ python3 languages/scheme/build-unicode.py /usr/share/unicode/ucd | cmp - languag
 `python3 tests/languages/scheme-text.py` checks named and hexadecimal
 characters, delimiter round trips, non-ASCII properties, comparison
 chains, string escapes, overlapping copies and invalid scalar values.
-String case conversion uses per-character full mappings. Lowercasing
-Greek sigma uses the ordinary form even at the end of a word.
+For example, `(string-downcase "ΟΣ ΟΣΑ")` returns `"ος οσα"`.
+In isolation, `(char-downcase #\Σ)` uses the simple mapping `#\σ`.
 Reader directives apply to one input port and preserve bar-quoted
 names. The writer quotes ambiguous symbols such as `|+3|` and `|#f|` so
 the reader can tell them apart from numbers and booleans.
