@@ -44,6 +44,10 @@ experimental [WebAssembly port](docs/user/browser.md), which runs on your own
 machine. It needs a recent Chrome or Firefox and downloads about 10 MB. Safari
 has not been tested.
 
+The same port runs the other two Lisps:
+[Evergreen Scheme](https://atgreen.github.io/evergreen/repl/scheme/) and the
+[Clojure preview](https://atgreen.github.io/evergreen/repl/clojure/).
+
 [Open EGCL with ICL's interface](https://atgreen.github.io/evergreen/icl/) for
 an editor, a package browser, an inspector and notebooks. It downloads about
 30 MB.
