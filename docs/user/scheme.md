@@ -125,9 +125,9 @@ R6RS libraries or private modules may need porting.
 
 A Scheme Request for Implementation (SRFI) describes a reusable Scheme
 extension. Implementations choose which ones to supply. This build ships
-21 numbered imports. No package installation is needed for these.
+22 numbered imports. No package installation is needed for these.
 The [R7RS-large coverage table](scheme-large.md) tracks additional
-standard names for lists, boxes, comparators, sorting and vectors.
+standard names for lists, boxes, hash tables, comparators, sorting and vectors.
 
 | Import numbers | What they provide, in order |
 | --- | --- |
@@ -136,6 +136,7 @@ standard names for lists, boxes, comparators, sorting and vectors.
 | 11, 16, 23 | Multiple-value bindings, case-lambda, error reporting |
 | 26, 27, 34, 39 | Partial application, random sources, exceptions, parameters |
 | 64, 69, 98, 111, 112 | Tests, basic hash tables, environment variables, boxes, system information |
+| 125 | Hash tables with comparators, immutable copies and set operations |
 | 128 | Comparators for equality, ordering and hashing |
 | 132, 133 | Sorting and selection, vector operations |
 
@@ -148,6 +149,28 @@ three elements. The original vector stays in its input order.
 (define ordered (vector-sort < scores))
 (write (vector-fold + 0 (vector-copy ordered 0 3)))  ; 13
 ```
+
+Use a comparator to choose how keys match. This table treats upper
+and lower case alike. Both imports provide string hashing procedures,
+so prefix the table library to keep their names separate.
+
+```scheme
+(import (scheme base) (scheme char) (scheme comparator) (scheme write)
+        (prefix (scheme hash-table) h:))
+(define words (make-comparator string? string-ci=? string-ci<? string-ci-hash))
+(define counts (h:make-hash-table words))
+(h:hash-table-set! counts "Tree" 2)
+(h:hash-table-update! counts "tree" (lambda (n) (+ n 1)))
+(write (h:hash-table-ref counts "TREE"))  ; 3
+```
+
+`(srfi 125)` exports the same bindings. Use `make-hash-table` for a
+mutable table. The `hash-table` constructor and `hash-table-copy`
+produce immutable tables by default. Pass `#t` as the second argument
+to `hash-table-copy` for a mutable copy. Weak, ephemeral and thread-safe
+tables are unsupported and requesting them raises an error. Identity
+tables use a common bucket for mutable objects so that edits to a key
+preserve its identity. Lookups among many such keys can take linear time.
 
 A comparator bundles the rules for comparing and hashing values.
 For example, import `(scheme comparator)` and `(scheme sort)` alongside

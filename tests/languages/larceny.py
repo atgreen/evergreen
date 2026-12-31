@@ -15,11 +15,18 @@ COUNTS = {
     "base": 1078, "case-lambda": 5, "char": 139, "complex": 69, "cxr": 28, "eval": 5,
     "file": 75, "inexact": 592, "lazy": 33, "load": 4, "read": 44, "repl": 10,
     "time": 2, "write": 63, "process-context": 2,
-    "box": 10, "list": 172, "comparator": 158, "vector": 103, "sort": 2562,
+    "box": 10, "list": 172, "comparator": 158, "vector": 103, "sort": 2562, "hash-table": 82,
 }
 # See the corrected R7RS sections 6.2.6, 6.8 and 6.9. Require each entire
 # diagnostic, including the dependent vector check. Never accept a count alone.
 DISPUTED = {
+    # SRFI 125 requires an immutable HASH-TABLE result where supported.
+    # The second table is built by HASH-TABLE, the last by HASH-TABLE-COPY.
+    "hash-table": [
+        ("(map hash-table-mutable? test-tables)",
+         "(#t #f #t #t #t #t #t #t #t #t #t #t #t #t #t #f)",
+         "(#t #t #t #t #t #t #t #t #t #t #t #t #t #t #t #f)"),
+    ],
     "base": [
         ("(begin (vector-copy! a 2 a 0) (quote unspec))", "&error", "unspec"),
         ("a", "#(1 2 3 4 5)", "#(1 2 1 2 3)"),

@@ -136,10 +136,15 @@ python3 tests/languages/larceny.py --tier t2 --suite build/larceny
 
 Automatic mode passed 2,143 of 2,149 small-library checks. The
 additional Red Edition programs passed 172 list, 10 box, 103 vector,
-158 comparator and 2,562 sorting checks. The runner requires the
+158 comparator and 2,562 sorting checks. Hash tables passed 81 of 82.
+The [SRFI 125 constructor](https://srfi.schemers.org/srfi-125/srfi-125.html)
+requires an immutable result from `hash-table` when supported. Larceny
+expects the second table in its list to be mutable. Evergreen returns an
+immutable table and separately tests rejection of writes, deletion and
+clearing, plus independence of a mutable copy. The runner requires the
 exact output of every program except for the reported countdown speed.
 It rejects missing and extra checks, changes to diagnostics, skips,
-timeouts and unexpected passes. These six disagreements are visible
+timeouts and unexpected passes. The six small-library disagreements are visible
 and kept separate from passes. See the [corrected report](https://standards.scheme.org/corrected-r7rs/r7rs-Z-H-8.html).
 
 | Clause | Program | Checks | Reason |

@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 program = """
 (import (scheme base) (scheme char) (scheme write) (prefix (srfi 69) b:) (scheme process-context)
         (scheme list) (scheme box) (scheme sort) (scheme vector)
+        (prefix (scheme hash-table) h:) (prefix (srfi 125) ht:)
         (scheme comparator) (prefix (srfi 128) c:)
         (prefix (srfi 132) s:) (prefix (srfi 133) v:) (srfi 27)
         (srfi 0) (srfi 1) (srfi 2) (srfi 6) (srfi 8) (srfi 9) (srfi 11)
@@ -15,6 +16,7 @@ program = """
         (srfi 98) (srfi 111) (srfi 112))
 (cond-expand
  ((and srfi-69 (library (srfi 69)) srfi-1 srfi-64 srfi-27 srfi-128 srfi-132 srfi-133 (library (srfi 1)) (library (srfi 64))
+       srfi-125 (library (srfi 125)) (library (scheme hash-table))
        (library (scheme list)) (library (scheme box))
        (library (scheme comparator)) (library (srfi 128))
        (library (scheme sort)) (library (scheme vector))
@@ -22,7 +24,7 @@ program = """
        (not (library (srfi 99999)))) (write 'ready))
  (else (error "feature detection failed")))
 (newline)
-(test-begin "portable" 41)
+(test-begin "portable" 53)
 (test-equal "Evergreen Scheme" (implementation-name))
 (test-assert (memq 'srfi-64 (features)))
 (test-equal "yes" (get-environment-variable "PROBE"))
@@ -99,6 +101,35 @@ program = """
                                  (and (exact-integer? h) (<= 0 h 16))))
                     (list -10000000000 2/3 2.5 +inf.0 +nan.0 4+2i #u8(1 2) car)))
 (test-equal (b:hash (circular-list 'x)) (b:hash (circular-list 'x 'x)))
+(test-equal (default-hash 'answer) (ht:hash 'answer 'ignored))
+(test-eq h:make-hash-table ht:make-hash-table)
+(define strings (make-comparator string? string-ci=? string-ci<? string-ci-hash))
+(define frozen (h:hash-table strings "A" #f "B" 2))
+(test-assert (not (ht:hash-table-mutable? frozen)))
+(test-error (ht:hash-table-set! frozen "C" 3))
+(test-error (h:hash-table-delete! frozen "a"))
+(test-error (h:hash-table-clear! frozen))
+(test-error (h:hash-table strings "a" 1 "A" 2))
+(test-error (h:make-hash-table strings 'weak-keys))
+(test-error (h:hash-table-ref frozen 42))
+(test-equal '(#f 2 3 1 #t)
+  (let ((t (h:hash-table-copy frozen #t)))
+    (h:hash-table-update! t "b" (lambda (x) (+ x 1)))
+    (list (h:hash-table-ref t "a" (lambda () 'missing))
+          (h:hash-table-ref frozen "B")
+          (h:hash-table-ref t "b")
+          (h:hash-table-delete! t "B" "b")
+          (h:hash-table-empty? (h:hash-table-empty-copy frozen)))))
+(test-equal 42
+  (let ((t (h:make-hash-table (make-eq-comparator))) (key (vector 1)))
+    (h:hash-table-set! t key 42)
+    (vector-set! key 0 2)
+    (h:hash-table-ref t key)))
+(test-equal '(75 50)
+  (let ((t (h:make-hash-table (make-comparator integer? = < (lambda (x) -9)) 1)))
+    (do ((i 0 (+ i 1))) ((= i 100)) (h:hash-table-set! t i i))
+    (h:hash-table-prune! (lambda (k v) (even? k)) t)
+    (list (h:hash-table-ref t 75) (h:hash-table-size t))))
 (test-end "portable")
 (define r (test-runner-null))
 (test-with-runner r
@@ -126,5 +157,5 @@ with TemporaryDirectory() as tmp:
                            input=program, text=True, capture_output=True, timeout=90)
         assert (p.returncode, p.stderr, p.stdout.splitlines()) == (
             0, "", ["ready", "%%%% Starting test portable",
-                    "# of expected passes      41", "(1 2 1 1 1)"]), p
-        print(f"{tier}: 21 bundled SRFIs, 41 assertions and all five runner outcomes passed")
+                    "# of expected passes      53", "(1 2 1 1 1)"]), p
+        print(f"{tier}: 22 bundled SRFIs, 53 assertions and all five runner outcomes passed")
