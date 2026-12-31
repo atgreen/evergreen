@@ -1193,16 +1193,30 @@
   (let* ((head (syntax-value (first items))) (op (symbol-name head))
          (fn (standard-binary head op))
          (kind (cond ((equal op "+") :add) ((equal op "-") :sub)
-                     ((equal op "*") :rational-product))))
+                     ((equal op "*") :rational-product)
+                     ((equal op "/") :rational-divide))))
     (if kind
         ;; A plain generic operation. The code generators keep fixnums
         ;; and doubles in line, T1 records what it sees and T2
         ;; specialises. Operands that are not numbers go to the library
         ;; procedure for its error.
-        (result kind x y
-                (failure-slot (lambda (x y)
-                                (funcall fn x y)
-                                (error "~A: expected numbers" op))))
+        (flet ((plain ()
+                 (result kind x y
+                         (failure-slot (lambda (x y)
+                                         (funcall fn x y)
+                                         (error "~A: expected numbers" op))))))
+          (if (eq kind :rational-divide)
+              ;; An exact zero divisor is an error whatever the dividend.
+              ;; The generic divide would answer an infinity for a double.
+              (let ((zero (gensym)) (done (gensym)) (dst (home)))
+                (emit :branch-eq y (literal 0) zero)
+                (emit :copy dst (plain))
+                (emit :jump done)
+                (emit :label zero)
+                (emit :invoke dst (literal fn) x y)
+                (emit :label done)
+                dst)
+              (plain)))
         (if (and (eq egcl.abi::*machine-target* :x64)
                  (member op '("<" ">" "<=" ">=") :test #'equal))
             ;; As a value: two fixnums compare at once, and any other

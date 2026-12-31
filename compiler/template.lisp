@@ -2236,7 +2236,8 @@ false.")
 
 (defun emit-inline-double (c operation call after)
   ;; RSI and RDX hold the operands of arithmetic helper OPERATION: 0 add,
-  ;; 1 subtract, 5 multiply or 6 compare. When both are doubles, compute
+  ;; 1 subtract, 2 divide, 5 multiply or 6 compare. A quotient that is
+  ;; not finite, as for a zero divisor, is left to the helper. When both are doubles, compute
   ;; here and jump to AFTER with the helper's answer in RAX. Anything
   ;; else, a result that is not finite, an unordered comparison or a full
   ;; run of double storage jumps to CALL with RSI and RDX intact. This
@@ -2263,7 +2264,7 @@ false.")
              ;; SUB CL,DIL / MOVSX RAX,CL / ADD RAX,RAX
              (octets c #x40 #x28 #xf9 #x48 #x0f #xbe #xc1 #x48 #x01 #xc0))
             (t
-             (octets c #xf2 #x0f (ecase operation (0 #x58) (1 #x5c) (5 #x59)) #x42 value)
+             (octets c #xf2 #x0f (ecase operation (0 #x58) (1 #x5c) (2 #x5e) (5 #x59)) #x42 value)
              ;; MOVQ RCX,XMM0 / MOV RAX,RCX / SHR RAX,52 / AND EAX,0x7ff / CMP EAX,0x7ff
              (octets c #x66 #x48 #x0f #x7e #xc1 #x48 #x89 #xc8 #x48 #xc1 #xe8 52
                        #x25 #xff #x07 0 0 #x3d #xff #x07 0 0)
@@ -2330,10 +2331,15 @@ false.")
                (slot (if binary fourth third)))
           (funcall load-home 6 lhs)
           (if rhs (funcall load-home 2 rhs) (octets c #x31 #xd2))
-          (octets c #x4c #x89 #xff #xb9)
-          (little c (ecase op (:rational-divide 2) (:rational-numerator 3) (:rational-denominator 4)) 4)
-          (octets c #x41 #xff #x57 +exec-arithmetic+ #x49 #x83 #x7f +exec-pending+ 0)
-          (funcall branch #x85 (numeric-miss c transfer slot lhs rhs +exec-number-error+))))
+          (let ((call (fresh-label)) (after (fresh-label)))
+            ;; Two doubles with a finite quotient divide here.
+            (when binary (emit-inline-double c 2 call after))
+            (mark-label c call)
+            (octets c #x4c #x89 #xff #xb9)
+            (little c (ecase op (:rational-divide 2) (:rational-numerator 3) (:rational-denominator 4)) 4)
+            (octets c #x41 #xff #x57 +exec-arithmetic+ #x49 #x83 #x7f +exec-pending+ 0)
+            (funcall branch #x85 (numeric-miss c transfer slot lhs rhs +exec-number-error+))
+            (mark-label c after))))
     (funcall store-home dst 0)))
 
 (defun emit-integer-helper (c operation lhs rhs load-home branch transfer)

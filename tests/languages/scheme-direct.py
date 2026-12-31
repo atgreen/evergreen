@@ -380,6 +380,19 @@ named = """(import (scheme base) (scheme write))
 (show (let loop ((i 0)) (if (< i 5) (loop (+ i 1)) 'top)) (let loop ((xs '(1 2 3)) (n 0)) (if (null? xs) n (loop (cdr xs) (+ n (car xs))))))
 """
 
+# Division: exact and inexact, zero divisors of both kinds, NaN, and
+# operands that are not numbers.
+division = """(import (scheme base) (scheme write))
+(define (show . xs) (for-each (lambda (x) (write x) (display " ")) xs) (newline))
+(define (d a b) (/ a b))
+(define nan (/ 0. 0.))
+(show (d 6 3) (d 1 3) (d 7 2) (d 1.5 0.5) (d 1 2.) (d 2.5 2) (d 1/2 1/3) (d 1/2 0.25) (d 100000000000000000000 10) (d 1e308 1e-308))
+(show (d 1. 0.) (d -1. 0.) (d 0. 0.) (d 1 0.) (d nan 2.) (d 2. nan) (d 0 5) (d 0. 5) (d -0.0 5.) (d 5. -0.0))
+(show (guard (e (#t 'error)) (d 1 0)) (guard (e (#t 'error)) (d 1.5 0)) (guard (e (#t 'error)) (d 'a 2)) (guard (e (#t 'error)) (d 2 "x")) (guard (e (#t 'error)) (d 1/2 0)))
+(define (mean v) (let loop ((i 0) (s 0.)) (if (= i (vector-length v)) (/ s (vector-length v)) (loop (+ i 1) (+ s (vector-ref v i))))))
+(show (mean (vector 1. 2. 3. 4.)) (/ 8 2 2) (/ 2) (/ 0.5))
+"""
+
 # An assignment, a second definition or a macro that could assign takes
 # a procedure, or the whole program, out of that analysis.
 rebound = """(import (scheme base) (scheme write))
@@ -425,7 +438,7 @@ assert kept.returncode == 0 and not kept.stderr, kept
 assert kept.stdout.startswith("4(1 2 3 4 5 6)") and kept.stdout.endswith("(0 0 0 0 0 0 0 0 0)"), kept
 programs = {name: run(reference, "t2", text) for name, text in
             (("known", known), ("rebound", rebound), ("redefined", redefined), ("escapes", escapes),
-             ("orders", orders), ("named", named))}
+             ("orders", orders), ("named", named), ("division", division))}
 for name, expected in programs.items():
     assert expected.returncode == 0 and not expected.stderr and expected.stdout, (name, expected)
 failed = False
@@ -448,7 +461,8 @@ for tier in ("t1", "t2", "auto"):
             failed = True
             print(tier, where, "continuations failed:", got.returncode, got.stdout[-120:], got.stderr[-300:])
         for name, text in (("known", known), ("rebound", rebound), ("redefined", redefined),
-                           ("escapes", escapes), ("orders", orders), ("named", named)):
+                           ("escapes", escapes), ("orders", orders), ("named", named),
+                           ("division", division)):
             got = run(direct, tier, text, file)
             expected = programs[name]
             if (got.returncode, got.stdout, got.stderr) != (0, expected.stdout, ""):
