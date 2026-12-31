@@ -6,6 +6,24 @@ import subprocess
 
 from clojure_reference import compare
 
+compare("""
+(let [v (with-meta (vec (range 70)) {:source true})
+      s (subvec v 30 66)
+      t (with-meta (subvec s 1 4) {:slice true})]
+  (prn (meta s) (meta t) t (pop t) (assoc t 1 :x) (conj t :y) (v 33))
+  (prn (meta (pop t)) (meta (conj t 9)) (meta (pop (with-meta (subvec v 1 2) {:a 1}))))
+  (prn (mapv #(try (subvec v % 2) (catch Throwable e :bad)) [##NaN 1.9 1/2 -1 4294967296N ##Inf nil])))
+(let [v (vec (range 32))] (prn (conj (subvec v 31) :end) (peek v)))
+(let [s (subvec [1 2 3] 1)]
+  (prn (chunked-seq? (seq s)) (try (transient s) (catch Throwable e :bad))
+       (reduce-kv (fn [a k v] (conj a [k v])) [] s)))
+""", """nil {:slice true} [31 32 33] [31 32] [31 :x 33] [31 32 33 :y] 33
+{:slice true} {:slice true} nil
+[[0 1] [1] [0 1] :bad :bad :bad :bad]
+[31 :end] 31
+false :bad [[0 2] [1 3]]
+""", "subvec bounds, nested slices, metadata and persistent updates")
+
 binary = Path(__file__).resolve().parents[2] / "target/release/egclj"
 sizes = (32, 33, 1024, 1025, 32768, 32769)
 program = """

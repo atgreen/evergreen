@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 237 example programs, and compares each example's output
+inventory and 239 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -794,6 +794,11 @@ returns `nil` for `peek` and raises an error for `pop`.
 
 Vector literals are built in groups of 32 so they can exceed the native
 call argument limit. Elements are evaluated once in source order.
+
+`(subvec [10 20 30 40] 1 3)` returns `[20 30]`. The end index is
+exclusive and defaults to the vector length. Nested slices share the
+original storage. Updating a slice with `assoc`, `conj` or `pop` leaves
+the source unchanged. A nonempty slice cannot become a transient.
 
 The vector test retains four versions across GC at sizes 32, 33, 1,024,
 1,025, 32,768 and 32,769. On Linux x86-64 the mean bytes allocated per

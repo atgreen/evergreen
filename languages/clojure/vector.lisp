@@ -7,6 +7,25 @@
 (defstruct (pvec (:constructor pvec (size shift root &optional metadata entry-p)))
   size shift root metadata entry-p)
 
+;; A nonempty subvec stores a window in place of the tree root. Flatten
+;; nested windows so an indexed read always crosses at most one window.
+(defstruct (vector-window (:constructor vector-window (source start))) source start)
+
+(defun vector-tree-p (x)
+  (and (pvec-p x) (not (vector-window-p (pvec-root x)))))
+
+(defun subvector (v start &optional (end nil supplied))
+  (unless (pvec-p v) (error "subvec expects a vector"))
+  (flet ((index (x) (checked-integer (require-number x) -2147483648 2147483647)))
+    (let ((lo (index start)) (hi (if supplied (index end) (pvec-size v)))
+          (root (pvec-root v)))
+      (unless (<= 0 lo hi (pvec-size v)) (error "subvec bounds out of range"))
+      (cond ((= lo hi) (pvec 0 0 nil))
+            ((vector-window-p root)
+             (pvec (- hi lo) nil (vector-window (vector-window-source root)
+                                                (+ (vector-window-start root) lo))))
+            (t (pvec (- hi lo) nil (vector-window v lo)))))))
+
 (defun slot-index (index shift)
   (logand 31 (ash index (- shift))))
 
@@ -18,6 +37,10 @@
 (defun vec-nth (v index)
   (unless (and (integerp index) (<= 0 index) (< index (pvec-size v)))
     (error "vector index ~A out of bounds" index))
+  (let ((root (pvec-root v)))
+    (when (vector-window-p root)
+      (incf index (vector-window-start root))
+      (setf v (vector-window-source root))))
   (loop with node = (pvec-root v)
         for shift from (pvec-shift v) downto 0 by 5
         do (setf node (svref node (slot-index index shift)))
@@ -26,6 +49,13 @@
 (defun vec-assoc (v index value)
   (unless (and (integerp index) (<= 0 index (pvec-size v)))
     (error "vector index ~A out of bounds" index))
+  (let ((root (pvec-root v)))
+    (when (vector-window-p root)
+      (let* ((start (vector-window-start root))
+             (source (vec-assoc (vector-window-source root) (+ start index) value)))
+        (return-from vec-assoc
+          (pvec (max (pvec-size v) (1+ index)) nil (vector-window source start)
+                (pvec-metadata v))))))
   (labels ((replace-path (node shift)
              (let ((slot (slot-index index shift))
                    (copy (cond ((null node) (make-array 32 :initial-element nil))
@@ -45,6 +75,10 @@
 
 (defun vec-pop (v)
   (when (zerop (pvec-size v)) (error "Can't pop empty vector"))
+  (when (vector-window-p (pvec-root v))
+    (return-from vec-pop
+      (if (= 1 (pvec-size v)) (pvec 0 0 nil)
+          (pvec (1- (pvec-size v)) nil (pvec-root v) (pvec-metadata v)))))
   ;; Prune the path to the last item without retaining the removed value.
   ;; At a power of 32 the remaining tree fits in the first child.
   (let ((index (1- (pvec-size v))) (shift (pvec-shift v)) (root (pvec-root v)))

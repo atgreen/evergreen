@@ -202,6 +202,7 @@
       (bind "merge" (lambda (&rest maps) (merge-maps maps)))
       (bind "merge-with" (lambda (fn &rest maps) (merge-maps maps fn)))
       (bind "vector" #'make-vec)
+      (bind "subvec" #'subvector)
       (bind "hash" #'value-hash)
       (bind "get" #'lookup)
       (bind "get-in" #'get-in)

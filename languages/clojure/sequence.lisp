@@ -20,7 +20,7 @@
   ;; A vector keeps its original block boundaries after rest. A numeric
   ;; range starts a new block at the current value, possibly ending early.
   (cond ((bounded-range-p s) 32)
-        ((and (view-p s) (pvec-p (view-source s))) (- 32 (mod (view-index s) 32)))
+        ((and (view-p s) (vector-tree-p (view-source s))) (- 32 (mod (view-index s) 32)))
         ((seq-pair-p s) (seq-pair-chunk-size s))))
 
 (defun prepend-chunk (reversed tail)
@@ -86,8 +86,8 @@
 (defun direct-drop-p (xs)
   ;; Only a LongRange with a representable count implements IDrop.
   ;; General numeric ranges still support chunked traversal.
-  (cond ((pvec-p xs) (not (map-entry-p xs)))
-        ((view-p xs) (pvec-p (view-source xs)))
+  (cond ((vector-tree-p xs) (not (map-entry-p xs)))
+        ((view-p xs) (vector-tree-p (view-source xs)))
         ((repetition-p xs) t)
         ((bounded-range-p xs)
          (let ((a (bounded-range-start xs)) (b (bounded-range-end xs))
