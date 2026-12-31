@@ -324,6 +324,18 @@
                    (lambda () (result :invoke (literal #'equal-values) x y))))
                (lambda () (emit-call homes))))))))
 
+(defun vector-expression (items)
+  ;; A literal can have more items than the native call argument limit.
+  ;; Fill a vector one leaf at a time, carrying the previous result
+  ;; forward and evaluating each source expression once, left to right.
+  (if (<= (length items) 32)
+      (apply #'result :invoke (literal #'make-vec) (mapcar #'expression items))
+      (let ((out (literal (make-vec))) (append-items (literal #'extend-vector)))
+        (loop while items do
+          (setf out (apply #'result :invoke append-items out
+                           (loop repeat 32 while items collect (expression (pop items))))))
+        out)))
+
 (defun expression (node &optional target)
   (let* ((node (expand-use node)) (value (form-value node)))
     (cond ((and (form-metadata node)
@@ -340,9 +352,7 @@
            (apply #'result :invoke
                   (literal (if (map-form-set-p value) #'set-literal #'map-literal))
                   (mapcar #'expression (map-form-items value))))
-          ((vector-form-p value)
-           (apply #'result :invoke (literal #'make-vec)
-                  (mapcar #'expression (vector-form-items value))))
+          ((vector-form-p value) (vector-expression (vector-form-items value)))
           ((atom value) (literal value))
           (t
            (let ((args (cdr value)) (op (operator-name value)))

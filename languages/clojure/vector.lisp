@@ -34,10 +34,12 @@
           (incf shift 5)))
       (pvec (max (pvec-size v) (1+ index)) shift (replace-path root shift) (pvec-metadata v)))))
 
+(defun extend-vector (v &rest items)
+  (dolist (item items v)
+    (setf v (vec-assoc v (pvec-size v) item))))
+
 (defun make-vec (&rest items)
-  (let ((v (pvec 0 0 nil)))
-    (dolist (item items v)
-      (setf v (vec-assoc v (pvec-size v) item)))))
+  (apply #'extend-vector (pvec 0 0 nil) items))
 
 ;; Entries compare and hash like vectors. Updating one produces an
 ;; ordinary vector through vec-assoc, without the entry marker.

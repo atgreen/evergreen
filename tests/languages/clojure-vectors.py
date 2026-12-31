@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import subprocess
 
+from clojure_reference import compare
+
 binary = Path(__file__).resolve().parents[2] / "target/release/egclj"
 sizes = (32, 33, 1024, 1025, 32768, 32769)
 program = """
@@ -46,3 +48,13 @@ for tier in ("t1", "t2", "auto"):
     # Copying all 32,769 tagged values would take over 256 KiB per update.
     assert max(allocated) < 8192 and allocated[-1] < 8 * allocated[0], allocated
     print(f"{tier}: mean bytes/update by size {dict(zip(sizes, allocated))}")
+
+# Cross both vector leaf boundaries and the native call argument limit.
+values = " ".join(f"(record-value {i})" for i in range(300))
+compare("""
+(def visits (atom []))
+(defn record-value [x] (swap! visits conj x) x)
+(def big [""" + values + """])
+;;gc
+(prn [(= big (range 300)) (= @visits big) (nth big 256) (count big)])
+""", "[true true 256 300]\n", "large vector literals evaluate each element once in order")

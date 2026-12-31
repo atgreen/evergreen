@@ -655,6 +655,9 @@ Use `#(+ % 1)` for a short anonymous function. Inside `#(...)`, `%` and
 arguments. The highest numbered argument determines how many positions
 are required. Nested shorthand functions are rejected.
 
+Vector literals are built in groups of 32 so they can exceed the native
+call argument limit. Elements are evaluated once in source order.
+
 The vector test retains four versions across GC at sizes 32, 33, 1,024,
 1,025, 32,768 and 32,769. On Linux x86-64 the mean bytes allocated per
 index-zero update were 465, 737, 737, 1,009, 1,009 and 1,281 respectively
