@@ -185,6 +185,8 @@
       ;; The caller's lexical slots are not part of the evaluated form.
       (bind "eval" (lambda (data) (top-level (source-form data "<eval>:1:1"))))
       (bind "find-ns" #'find-namespace)
+      (bind "create-ns" #'create-namespace)
+      (bind "intern" #'intern-var)
       (bind "ns-interns" (lambda (x) (ns-interns x)))
       (bind "ns-publics" (lambda (x) (ns-interns x t)))
       (bind "the-ns" #'require-namespace)

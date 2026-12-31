@@ -23,6 +23,31 @@
 (defun require-namespace (x)
   (if (namespace-ref-p x) x (or (find-namespace x) (error "unknown namespace"))))
 
+(defvar *intern-lock* (egcl-thread:make-mutex :name "egclj namespace creation"))
+
+(defun create-namespace (symbol)
+  (unless (name-p symbol) (error "create-ns expects a symbol"))
+  (let ((name (symbol-name symbol)))
+    (egcl-thread:with-mutex (*intern-lock*)
+      (imports-identity (or (gethash name *namespaces*)
+                            (setf (gethash name *namespaces*) (make-imports name)))))))
+
+(defun intern-var (ns symbol &optional (value nil supplied))
+  (unless (and (name-p symbol) (null (name-namespace symbol)))
+    (error "intern expects an unqualified symbol"))
+  (let* ((owner (namespace-ref-name (require-namespace ns)))
+         (key (concatenate 'string (symbol-name owner) "/" (symbol-name symbol)))
+         (tags (metadata symbol))
+         (cell (egcl-thread:with-mutex (*intern-lock*)
+                 (or (gethash key *vars*)
+                     (setf (gethash key *vars*) (list (unbound-root key) key nil))))))
+    ;; Root validators and watchers may call intern themselves.
+    (when supplied (update-root cell value))
+    (when tags
+      (unless (cddr cell) (setf (cddr cell) (list nil)))
+      (setf (third cell) tags))
+    cell))
+
 (defun protocol-interface-cell (name)
   ;; Resolve dotted interface names against loaded namespaces only. A
   ;; failed load cannot leave an interface behind in the class registry.

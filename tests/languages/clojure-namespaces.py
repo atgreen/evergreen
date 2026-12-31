@@ -6,7 +6,22 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
-from clojure_reference import binary
+from clojure_reference import binary, compare
+
+compare("""
+(let [n (create-ns 'trial.runtime)
+      v (intern n (with-meta 'x {:label 1}))]
+  (prn (identical? n (create-ns 'trial.runtime)) (var? v) (bound? v) (:label (meta v)))
+  (prn (identical? v (intern 'trial.runtime 'x nil)) (bound? v) @v)
+  (intern n 'x 42)
+  (prn (identical? v (get (ns-interns n) 'x)) @v (:label (meta v)))
+  (prn (try (intern n 'other/y 1) (catch Throwable e :bad))
+       (try (intern n :bad) (catch Throwable e :bad))))
+""", """true true false 1
+true true nil
+true 42 1
+:bad :bad
+""", "create-ns, intern, metadata and the difference between unbound and nil")
 
 with TemporaryDirectory() as directory:
     root = Path(directory)

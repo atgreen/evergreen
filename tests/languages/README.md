@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 259 example programs, and compares each example's output
+inventory and 262 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1399,6 +1399,11 @@ clear both methods and preferences.
 `ns-interns` returns a map from unqualified symbols to Vars defined in
 a namespace. `ns-publics` excludes private Vars. Both accept a namespace
 symbol or a namespace object and omit names referred from another namespace.
+
+`(create-ns 'trial.runtime)` creates a namespace or returns the existing
+one. `(intern 'trial.runtime 'answer 42)` sets the root and returns the
+Var. Omit the value to retrieve the same Var without changing its root
+or to create an unbound Var. Passing `nil` explicitly binds it to `nil`.
 
 `(test #'checked)` runs the zero-argument function under `:test` in the
 Var's metadata. It returns `:ok` when that function returns normally,
