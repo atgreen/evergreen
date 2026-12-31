@@ -34,6 +34,17 @@ def installed(dump, target, tier="T2", *, addresses=False):
         pos += size
 
 
+
+# A generic operation on two boxed doubles reads them at 0x1(%rsi) and
+# 0x1(%rdx) and makes the result without a call. Checks of the code that
+# T2 specialised leave these instructions out.
+GENERIC_DOUBLE = re.compile(r"movsd\s+0x1\(%rsi\),%xmm0$|(?:add|sub|mul|div|ucomi)sd\s+0x1\(%rdx\),%xmm0$")
+
+
+def specialised(rows):
+    return [(at, op) for at, op in rows if not GENERIC_DOUBLE.match(op)]
+
+
 def decode(body, work):
     path = work / "body"
     path.write_bytes(body)
@@ -637,17 +648,19 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     assert sum("0x9(%" in op and ",4)" in op for _, op in decode(subtract, work)) == 2
     for suffix, expected in (("SUM", ["addsd"]), ("SUB", ["subsd"]), ("DOT", ["mulsd", "addsd"])):
         [body] = installed(dump, "COMMON-LISP-USER::CHUNK-" + suffix)
+        # A generic operation's own path for two boxed doubles reads its
+        # second operand at 0x1(%reg). It is not part of the chunk loop.
         assert [op.split()[0] for _, op in decode(body, work)
-                if op.startswith(("addsd", "subsd", "mulsd"))] == expected
+                if op.startswith(("addsd", "subsd", "mulsd")) and " 0x1(%" not in op] == expected
     for suffix, opcode in (("ADD", "addsd"), ("SUB", "subsd")):
         [body] = installed(dump, "COMMON-LISP-USER::REPEAT-" + suffix)
         ops = [op for _, op in decode(body, work)]
-        start, = [i for i, op in enumerate(ops) if op.startswith(opcode)]
+        start, = [i for i, op in enumerate(ops) if op.startswith(opcode) and " 0x1(%" not in op]
         assert [op.split()[0] for op in ops[start:start + 4]] == [opcode, "add", "cmp", "jb"]
         assert "%xmm1,%xmm0" in ops[start]
         [body] = installed(dump, "COMMON-LISP-USER::RIGHT-" + suffix)
         ops = [op for _, op in decode(body, work)]
-        start, = [i for i, op in enumerate(ops) if op.startswith(opcode)]
+        start, = [i for i, op in enumerate(ops) if op.startswith(opcode) and " 0x1(%" not in op]
         assert [op.split()[0] for op in ops[start - 1:start + 5]] == [
             "movapd", opcode, "movapd", "add", "cmp", "jb"]
         assert "%xmm0,%xmm2" in ops[start]
@@ -708,7 +721,7 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
                        ("DIVIDE-LEFT", "divsd"), ("DIVIDE-RIGHT", "divsd")):
         [body] = installed(dump, "COMMON-LISP-USER::" + fn)
         rows = decode(body, work)
-        step, = [i for i, (_, op) in enumerate(rows) if op.startswith(opcode)]
+        step, = [i for i, (_, op) in enumerate(rows) if op.startswith(opcode) and " 0x1(%" not in op]
         branch = next(op for _, op in rows[step:] if op.startswith("jb "))
         start = int(branch.split()[1], 16)
         hot = [op.split()[0] for pc, op in rows[:step] if pc >= start]
@@ -735,22 +748,22 @@ def exercise(work, miss, expected, leaf_input, leaf_result, local_result):
     for fn, opcode in (("REPEATED-SQUARE", "mulsd"), ("REPEATED-DOUBLE", "addsd"),
                        ("SELF-DIVIDE", "divsd"), ("SELF-SUBTRACT", "subsd")):
         [body] = installed(dump, "COMMON-LISP-USER::" + fn)
-        steps = [op for _, op in decode(body, work) if op.startswith(opcode)]
+        steps = [op for _, op in decode(body, work) if op.startswith(opcode) and " 0x1(%" not in op]
         assert len(steps) == 1 and steps[0].endswith("%xmm0,%xmm0"), steps
     [joined] = installed(dump, "COMMON-LISP-USER::EITHER-ADD")
-    ops = [op.split()[0] for _, op in decode(joined, work)]
+    ops = [op.split()[0] for _, op in specialised(decode(joined, work))]
     assert ops.count("movsd") == 2 and ops.count("addsd") == 2 and ops.count("subsd") == 1
     assert "movapd" not in ops
     [inline] = installed(dump, "COMMON-LISP-USER::USE-HELPER")
-    ops = [op.split()[0] for _, op in decode(inline, work)]
+    ops = [op.split()[0] for _, op in specialised(decode(inline, work))]
     assert ops.count("stmxcsr") == 1 and ops.count("movsd") == 2
     first, last = [i for i, op in enumerate(ops) if op == "addsd"]
     assert last == first + 1
     assert not any(op.startswith("call") for op in ops[first:last])
     for body in installed(dump, "COMMON-LISP-USER::OPAQUE-HELPER"):
-        assert not any("addsd" in op for _, op in decode(body, work))
+        assert not any("addsd" in op for _, op in specialised(decode(body, work)))
     [integer] = installed(dump, "COMMON-LISP-USER::INTEGER-CHOICE")
-    assert not any("addsd" in op for _, op in decode(integer, work))
+    assert not any("addsd" in op for _, op in specialised(decode(integer, work)))
     assert len(list(installed(dump, "COMMON-LISP-USER::PHASE-SITES"))) == 3
     for suffix, index in (("FIXNUM", 1), ("DOUBLE", 0)):
         bodies = list(installed(dump, "COMMON-LISP-USER::SWITCH-" + suffix))

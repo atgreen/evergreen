@@ -309,7 +309,7 @@ impl ConsSpace {
         // The run reserved for doubles counts in full when it is taken.
         // Report only the part that compiled code has filled.
         let [next, end] = self.objects.double_chunk;
-        self.objects.allocated - (end - next)
+        self.objects.allocated.saturating_sub(end - next)
     }
 
     pub fn nursery_bytes(&self) -> usize {
@@ -768,7 +768,7 @@ impl ConsSpace {
     pub(crate) fn allocated_bytes(&self) -> usize {
         self.completed_bytes
             .saturating_add((self.next - self.survivors) * STRIDE)
-            .saturating_add(self.objects.allocated)
+            .saturating_add(self.object_bytes_since_gc())
     }
 
     pub fn collect(
