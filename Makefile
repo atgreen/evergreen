@@ -99,6 +99,7 @@ test-egscm: egscm ## Run Scheme reader and standalone application checks
 	python3 tests/languages/scheme-forward.py
 	python3 tests/languages/scheme-arithmetic.py
 	python3 tests/languages/scheme-pairs.py
+	python3 tests/languages/scheme-helpers.py
 	python3 tests/languages/scheme-vector-loops.py
 	python3 tests/languages/scheme-wide.py
 	python3 tests/languages/scheme-floating.py

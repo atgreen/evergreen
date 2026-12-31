@@ -103,7 +103,8 @@
                                  (and (= (length args) (length params))
                                       (every (lambda (x) (safe x nil)) args)))
                                 ((quoted-empty-p form) t)
-                                ((or (loop-primitive form) (loop-negation-p form)
+                                ((or (direct-local-p head args)
+                                     (loop-primitive form) (loop-negation-p form)
                                      (loop-pair-op form) (loop-vector-op form))
                                  (every (lambda (x) (safe x nil)) args))
                                 ((and tail (member head enclosing)
@@ -318,10 +319,10 @@
                      (setf slots (append slots (list (cons (syntax-value (first parts)) v))))))
                  (tail-sequence (cdr args))
                  (setf slots old)))
-             (vector-op (op nodes live)
+             (operation (op nodes live &optional operands)
                ;; A nested call may overwrite every parameter. Keep the
                ;; preceding operands alive without redoing earlier stores.
-               (let ((args nil))
+               (let ((args operands))
                  (dolist (node nodes)
                    (let ((v (value node (append args live))))
                      (push (if nested (result :copy v) v) args)))
@@ -346,7 +347,10 @@
                                 (result :cons saved (value (third form) (cons saved live))))
                               (pair-result form path x))))
                        ((loop-vector-op form)
-                        (vector-op (loop-vector-op form) (cdr form) live))
+                        (operation (loop-vector-op form) (cdr form) live))
+                       ((direct-local-p (syntax-value (first form)) (cdr form))
+                        (operation :invoke (cdr form) live
+                                   (list (result :car (lexical-home (syntax-value (first form)))))))
                        ((loop-negation-p form)
                         (loop-predicate "=" (value (second form) live) (literal +false+)))
                        (t
@@ -412,8 +416,34 @@
                 (emit :label fast)))
             (emit-loop name params body (eq shape :nested) exits)))
       (when identity (setf (car identity) fn))
-      (record-loop body fn)
+      (unless (eq shape :leaf) (record-loop body fn))
       (close-body fn captures))))
+
+(defun direct-definitions (definitions)
+  ;; Prove each internal definition independently, including forward
+  ;; references from siblings. A proof admits only primitives, reads of
+  ;; captured cells, self recursion and already-proved outer procedures.
+  ;; In particular, no cycle of direct calls can grow the native stack.
+  (when definitions
+    (let ((outer (lexical-names)) (plans nil))
+      (dolist (node definitions plans)
+        (let* ((items (syntax-value node))
+               (header (syntax-value (second items)))
+               (name (definition-name (second items)))
+               (init (and (not (consp header)) (third items) (syntax-value (third items))))
+               (function (and (consp init) (eq (syntax-value (car init)) (identifier "lambda"))
+                              (second init) init))
+               (formals (if (consp header) (cdr header)
+                            (and function (syntax-value (second function)))))
+               (forms (if (consp header) (cddr items) (cddr function))))
+          (when (and (not (member name *assigned-locals*))
+                     (= 1 (length forms)) (listp formals) (null (last-tail formals))
+                     (< (length formals) *argument-group-size*))
+            (let ((params (mapcar #'variable-name formals)))
+              (multiple-value-bind (shape exits)
+                  (closed-loop-shape (car forms) name params outer)
+                (when (and shape (null exits))
+                  (push (list name params (car forms) shape) plans))))))))))
 
 (defun closed-definition (node name formals forms global)
   (when (and (null (last-tail formals)) (= 1 (length forms)))
@@ -441,4 +471,4 @@
                   (push (cons key (loop-procedure name params body shape nil exits))
                         (builder-locals *body*))
                   ;; Initializers are ordinary expressions and can still suspend.
-                  (application args next (list key)))))))))))
+                  (application args next :ready (list key) :direct (null exits)))))))))))

@@ -236,6 +236,11 @@
 
 (defvar *internal-definitions* :top-level)
 (defvar *assigned-locals* nil)
+(defvar *direct-locals* nil)
+
+(defun direct-local-p (head args)
+  (let ((entry (assoc head *direct-locals*)))
+    (and entry (= (length args) (length (second entry))))))
 
 (defun assigned-locals (body)
   ;; Expansion has given each local a unique symbol. Include assignments
@@ -270,7 +275,9 @@
                (push form *internal-definitions*)
                (push (cons name (result :cons (literal +unspecified+) (literal nil)))
                      (builder-locals *body*))))
-    (let ((*assigned-locals* (and names (assigned-locals body))))
+    (let* ((*assigned-locals* (and names (assigned-locals body)))
+           (*direct-locals* (append (direct-definitions *internal-definitions*)
+                                    *direct-locals*)))
       (compile-sequence body nil))))
 
 (defun variadic (function required)
@@ -300,7 +307,7 @@
         (push (first pair) names)
         (push (second pair) initializers)))
     (push (cons key (procedure node (nreverse names) (cdr args))) (builder-locals *body*))
-    (application (nreverse initializers) next (list key))))
+    (application (nreverse initializers) next :ready (list key))))
 
 ;; NEXT is a compiler callback accepting the home for a result. For a
 ;; literal or variable, continue generating in the current body. Across
@@ -348,7 +355,7 @@
 (defun clauses (args next &optional fallback)
   (unless args
     (return-from clauses
-      (if fallback (application nil next (list fallback))
+      (if fallback (application nil next :ready (list fallback))
           (deliver (literal +unspecified+) next))))
   (let ((clause (proper-items (first args))))
     (unless clause (fail (first args) "empty cond clause"))
@@ -416,7 +423,7 @@
                                        pair))))
         (key (gensym)))
     (push (cons key (procedure node nil (append definitions (cdr args)))) (builder-locals *body*))
-    (application nil next (list key))))
+    (application nil next :ready (list key))))
 
 (defun define-binding (node args next)
   (unless (and args (cdr args)) (fail node "missing definition"))
@@ -433,11 +440,14 @@
     (flet ((store (value)
              (emit :cell-store (if global (literal (gethash name *globals*)) (lexical-home name)) value)
              (deliver (literal +unspecified+) next)))
-      (if signature
-          (store (or (and (or global (not (member name *assigned-locals*)))
-                          (closed-definition node name (cdr signature) (cdr args) global))
-                     (procedure node (cdr signature) (cdr args))))
-          (expression (second args) #'store)))))
+      (let ((plan (assoc name *direct-locals*)))
+        (cond
+          (plan (store (apply #'loop-procedure plan)))
+          (signature
+           (store (or (and (or global (not (member name *assigned-locals*)))
+                           (closed-definition node name (cdr signature) (cdr args) global))
+                      (procedure node (cdr signature) (cdr args)))))
+          (t (expression (second args) #'store)))))))
 
 (defvar *standard-definitions* nil)
 (defvar *imported-bindings* nil)
@@ -489,7 +499,7 @@
 ;; Each group can include several homes per expression and a closure.
 (defparameter *argument-group-size* 64)
 
-(defun application (forms next &optional ready add-location earlier)
+(defun application (forms next &key ready add-location earlier direct)
   ;; A later operand may capture the current continuation. Bind each
   ;; computed operand to a private name so the ordinary closure machinery
   ;; can carry the value across that call without re-evaluating it.
@@ -502,14 +512,19 @@
             (lambda (prefix)
               (let ((key (gensym)))
                 (push (cons key prefix) (builder-locals *body*))
-                (application forms next nil nil key))))
+                (application forms next :earlier key))))
            (group #'argument-group))
           (forms
            (expression (car forms)
              (lambda (home)
                (let ((key (gensym)))
                  (push (cons key home) (builder-locals *body*))
-                 (application (cdr forms) next (cons key ready) add-location earlier)))))
+                 (application (cdr forms) next :ready (cons key ready)
+                              :add-location add-location :earlier earlier :direct direct)))))
+          (direct
+           ;; Operands may have suspended. The callee itself cannot suspend
+           ;; or return a transfer, so its answer is available immediately.
+           (deliver (apply #'result :invoke (mapcar #'lexical-home (reverse ready))) next))
           (t
            (save-next next)
            (if earlier
@@ -565,8 +580,9 @@
                     (direct-binary args next (lambda (x y) (result :cons x y)))
                     (expression (first args)
                       (lambda (x) (deliver (pair-result items path x) next)))))
+               ((direct-local-p head args) (application items next :direct t))
                ((and (consp head) (closed-loop head args next)))
-               (t (application items next nil
+               (t (application items next :add-location
                                (when (and (equal op "+") (= (length args) 2))
                                  (syntax-location node))))))))))
 
