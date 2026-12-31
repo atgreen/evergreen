@@ -17,6 +17,8 @@ with TemporaryDirectory() as directory:
     (lib / "fruit_box.clj").write_text("""
 (ns demo.fruit-box)
 (println :loaded)
+(def loaded-in (ns-name *ns*))
+(defmacro caller [] (str (ns-name *ns*)))
 (def ^:private secret 20)
 (defn- read-secret [] secret)
 (def n (read-secret))
@@ -27,6 +29,7 @@ with TemporaryDirectory() as directory:
 """)
     (lib / "report.clj").write_text("""
 (ns demo.report (:require [demo.fruit-box :as b :refer [plus]]))
+(def loaded-in (ns-name *ns*))
 (defn make-report [x] [(plus x) (b/twice 21) (b/value (b/->Box 42))])
 """)
     (lib / "fruit_box.cljc").write_text("(ns demo.fruit-box)\nmissing")
@@ -41,9 +44,12 @@ with TemporaryDirectory() as directory:
 """)
     main = app / "main.clj"
     main.write_text("""
+(prn (ns-name *ns*))
 (ns demo.main (:require [demo.report :as r]
                         [demo.fruit-box :as f :refer [twice plus] :rename {plus add}]))
 (require '[demo.fruit-box :as box] 'demo.shared)
+(prn [f/loaded-in r/loaded-in (f/caller) (identical? *ns* (find-ns 'demo.main))
+      (binding [*ns* (the-ns 'user)] (ns-name *ns*)) (ns-name *ns*)])
 (prn demo.shared/result)
 (println (r/make-report 22))
 (println [(f/plus 22) (add 22) (twice 21) (box/value (f/->Box 42))])
@@ -52,7 +58,9 @@ with TemporaryDirectory() as directory:
 (ns demo.all (:require [demo.fruit-box :refer :all]))
 (println [(plus 22) (twice 21) (value (->Box 42))])
 """)
-    expected = ":loaded\n[42 1 2 3 4 nil false :portable :first]\n[42 42 42]\n[42 42 42 42]\n[true 42]\n[:demo.main/fruit :demo.fruit-box/fruit]\n[42 42 42]\n"
+    expected = ('user\n:loaded\n[demo.fruit-box demo.report "demo.main" true user demo.main]\n'
+                "[42 1 2 3 4 nil false :portable :first]\n[42 42 42]\n[42 42 42 42]\n"
+                "[true 42]\n[:demo.main/fruit :demo.fruit-box/fruit]\n[42 42 42]\n")
     reference = os.environ.get("CLOJURE_REFERENCE")
     if reference:
         p = subprocess.run(["java", "-cp", reference + os.pathsep + str(app), "clojure.main", main],
@@ -75,6 +83,7 @@ with TemporaryDirectory() as directory:
 (require 'demo.a)
 (require 'demo.other)
 (require 'demo.broken)
+(ns-name *ns*)
 demo.broken/leaked
 (require 'demo.unknown)
 (require '[demo.private :refer [hidden]])
@@ -95,7 +104,7 @@ demo.fruit-box/read-secret
     for tier in ("t1", "t2", "auto"):
         p = subprocess.run([exe, "--tier", tier], cwd=app, text=True, input=bad,
                            capture_output=True, env={"HOME": directory, "PATH": ""}, timeout=30)
-        assert (p.returncode, p.stdout.splitlines()) == (0, [":loaded", "nil", "42", "nil", "nil", "42"]), p
+        assert (p.returncode, p.stdout.splitlines()) == (0, ["user", ":loaded", "nil", "42", "nil", "nil", "42"]), p
         assert p.stderr.count("unbound name f/plus") == 2, p
         assert "private Var demo.fruit-box/read-secret" in p.stderr, p
         assert "no public Var demo.fruit-box/read-secret" in p.stderr, p

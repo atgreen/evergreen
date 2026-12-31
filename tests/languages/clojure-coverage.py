@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "5443d1701a08e823537f94d18ff363e4cffa95db64eb729e515239a1907239e3"
+PROBE_DIGEST = "9c6b621cee92c1483129f4977200eb3a201b20a76b0f387d7c277816de261070"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -237,6 +237,10 @@ PROBES = [
     ("clojure.core/ancestors", "2", "(ancestors (derive (make-hierarchy) :a :b) :a)"),
     ("clojure.core/descendants", "1", "(do (derive ::a ::b) (= #{::a} (descendants ::b)))"),
     ("clojure.core/descendants", "2", "(descendants (derive (make-hierarchy) :a :b) :b)"),
+    ("clojure.core/*ns*", "-", "(binding [*ns* (the-ns 'clojure.core)] (ns-name *ns*))"),
+    ("clojure.core/ns-name", "1", "(ns-name *ns*)"),
+    ("clojure.core/find-ns", "1", "(identical? *ns* (find-ns 'user))"),
+    ("clojure.core/the-ns", "1", "(ns-name (the-ns 'clojure.core))"),
 ]
 
 

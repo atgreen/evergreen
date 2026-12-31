@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 217 example programs, and compares each example's output
+inventory and 221 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1238,6 +1238,10 @@ macros, record factories, failure cleanup, alias scope and cycles.
 `:refer :all` brings in public Vars. `::fruit` belongs to the current
 namespace, while `::box/fruit` resolves through the alias to
 `:demo.fruit-box/fruit`.
+
+`(ns-name *ns*)` returns the current namespace symbol. Each required
+library gets a separate binding of `*ns*` while it loads. On return,
+even after a load error, the caller sees its own namespace again.
 
 This loader reads local `.clj` sources. It has no dependency resolver or
 JVM classpath. Java imports, method calls and constructors produce a

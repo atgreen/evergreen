@@ -7,6 +7,8 @@
 (defstruct (namespace-ref (:constructor namespace-ref (name))) name)
 (defstruct (imports (:constructor imports (identity))) identity aliases refers)
 (defvar *namespaces*)
+(defvar *ns-var* (list nil "clojure.core/*ns*"
+                       (map-literal (keyword-name "dynamic") :true)))
 (defvar *source-root* "")
 (defvar *loading* nil)
 
@@ -101,7 +103,11 @@
 (defun require-library (node name)
   (when (member name *loading* :test #'equal) (fail node "circular require of ~A" name))
   (unless (gethash name *namespaces*)
+    ;; A library's ns form changes its own binding, even when loading
+    ;; fails partway through. The caller keeps its previous namespace.
     (let ((path (namespace-path node name))
+          (*dynamic-bindings* (cons (dynamic-binding *ns-var* (var-value *ns-var*))
+                                    *dynamic-bindings*))
           (*namespace* name) (*loading* (cons name *loading*)))
       (with-open-file (in path :if-does-not-exist nil)
         (unless in (fail node "cannot load ~A from ~A" name path))
@@ -181,5 +187,6 @@
           (unless (and (consp parts) (eq (form-value (car parts)) (keyword-name "require")))
             (fail clause "unsupported namespace clause"))
           (dolist (spec (cdr parts)) (require-spec spec links)))))
-    (setf (gethash name *namespaces*) links *namespace* name))
+    (setf (gethash name *namespaces*) links *namespace* name)
+    (set-var-value *ns-var* (imports-identity links)))
   nil)
