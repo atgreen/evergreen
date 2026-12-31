@@ -315,6 +315,39 @@ for neither. ClojureNative was not rerun for this table.
 Use the same Evergreen command with `--all --jobs 5`. The executable
 SHA-256 was `336a9905b32b731de9ee3619f8fd66b9e3e406cc537b1439fe64395facbdb1f3`.
 
+### Paired rerun at `cb2768e8f`
+
+The [paired sweep](results/cb2768e8f-suite.tsv) gives both implementations
+257 complete groups. They agree on 192 passes. Each implementation passes
+65 groups the other misses. The sizes of those groups differ, with 7,578
+of 10,466 assertions in complete groups for Evergreen and 6,056 for
+ClojureNative. Partial results earn no credit in either total.
+
+| Outcome | Both | Evergreen only | ClojureNative only | Neither |
+| --- | ---: | ---: | ---: | ---: |
+| Passed with matching JVM counts | 192 | 65 | 65 | 47 |
+
+| Runtime | Passed | Execution errors | Failed checks or reported errors | Count differences | Skipped | Timed out |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Evergreen (each mode) | 257 | 104 | 0 | 8 | 0 | 0 |
+| ClojureNative | 257 | 44 | 42 | 15 | 11 | 0 |
+
+Evergreen kept all 251 previous passes and added `fnil`, `update-in`,
+`random-sample`, `swap!`, `reset!` and `remove-watch`. All three modes
+agreed on every group. ClojureNative retained every status from
+`3e68e86f8`. Its `remove-watch` run stopped while expanding `dosync`.
+
+Both hosts ran 74 of 93 `atom` assertions because 19 type checks use
+the JVM reader feature. Neither loaded `add-watch`, where a reader
+conditional omits the catch type on these hosts. In a separate Evergreen
+diagnostic, selecting those clauses with `:egclj` and using the native
+`Atom` class for `clojure.lang.Atom` passed 93 and 34 assertions
+respectively. The table uses only unchanged test files.
+
+Use the paired commands under `6fc160228` with the same ClojureNative
+build and JVM Clojure 1.12.5. The egclj executable SHA-256 was
+`91858a76c6b21ea6aaf56f3d71bde32c0663ef232d38c88115794d6c51952a79`.
+
 ## First whole-script measurements
 
 [Raw samples](results/689480452-scripts.jsonl) use Evergreen `689480452`
