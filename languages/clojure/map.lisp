@@ -117,6 +117,7 @@
 (defun set-literal (&rest items) (build-set items t))
 
 (defun lookup (collection key &optional default)
+  (when (editable-p collection) (setf collection (transient-value collection)))
   (cond ((pmap-p collection)
          (let ((entry (entry-at collection key (value-hash key))))
            (if entry (cdr entry) default)))
@@ -126,6 +127,7 @@
         (t default)))
 
 (defun find-entry (collection key)
+  (when (editable-p collection) (setf collection (transient-value collection)))
   (cond ((null collection) nil)
         ((and (pmap-p collection) (not (pmap-set-p collection)))
          (let ((entry (entry-at collection key (value-hash key))))

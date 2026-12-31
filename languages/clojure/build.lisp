@@ -10,6 +10,7 @@
 (load "languages/clojure/map.lisp")
 (load "languages/clojure/ordered.lisp")
 (load "languages/clojure/transducers.lisp")
+(load "languages/clojure/transient.lisp")
 (load "languages/clojure/lazy.lisp")
 (load "languages/clojure/sequence.lisp")
 (load "languages/clojure/callables.lisp")

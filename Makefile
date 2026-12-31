@@ -65,6 +65,7 @@ test-egclj: egclj ## Run standalone Clojure checks
 	python3 tests/languages/clojure-vectors.py
 	python3 tests/languages/clojure-maps.py
 	python3 tests/languages/clojure-ordered.py
+	python3 tests/languages/clojure-transients.py
 	python3 tests/languages/clojure-set.py
 	python3 tests/languages/clojure-walk.py
 	python3 tests/languages/clojure-lists.py

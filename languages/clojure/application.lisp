@@ -160,6 +160,7 @@
       (bind "update" #'update-key)
       (bind "update-in" #'update-in)
       (ordered-procedures #'bind)
+      (transient-procedures #'bind)
       (lazy-procedures #'bind)
       (numeric-procedures #'bind)
       (arithmetic-procedures #'bind)

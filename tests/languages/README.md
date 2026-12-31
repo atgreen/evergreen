@@ -677,6 +677,14 @@ collection keys. Exact hash numbers and iteration order can differ from
 the JVM. The native test verifies that "Aa" and "BB" have identical
 hashes and can still be updated independently.
 
+Use `transient` to start editing a vector, hash set, hash map or array
+map. Keep the return value of each `conj!`, `assoc!`, `dissoc!`, `disj!`
+or `pop!`. Call `persistent!` once to get the result. For example,
+`(persistent! (conj! (transient [1]) 2))` returns `[1 2]`.
+The original collection stays intact, and further reads or edits
+through the transient fail. The native implementation updates a private
+reference to persistent trees. It still allocates paths during edits.
+
 Use `array-map` for insertion order in a small map. Adding a new key
 after eight entries can switch it to a hash map. `sorted-map` and
 `sorted-set` use persistent balanced trees. Use `sorted?` to check

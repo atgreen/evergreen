@@ -56,6 +56,7 @@
   (loop for s = (as-seq xs) then (seq-next s) while s collect (seq-head s)))
 
 (defun collection-size (x)
+  (when (editable-p x) (setf x (transient-value x)))
   (cond ((null x) 0)
         ((persistent-list-p x) (list-size x))
         ((pmap-p x) (pmap-size x))
@@ -64,6 +65,9 @@
         (t (loop for s = (as-seq x) then (seq-next s) while s count t))))
 
 (defun item-at (x i &optional (default nil supplied))
+  (when (editable-p x)
+    (setf x (transient-value x))
+    (unless (pvec-p x) (error "nth expects a transient vector")))
   (unless (integerp i) (error "nth requires an integer index"))
   (cond ((null x) (return-from item-at default))
         ((and (or (pvec-p x) (stringp x)) (<= 0 i) (< i (indexed-size x)))

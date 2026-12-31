@@ -6,7 +6,7 @@
   (and (symbolp x) (eq (symbol-package x) (find-package :evergreen.clojure.keywords))))
 
 (defun callable-p (x)
-  (or (functionp x) (consp x) (keyword-value-p x) (name-p x) (pvec-p x)
+  (or (functionp x) (editable-p x) (consp x) (keyword-value-p x) (name-p x) (pvec-p x)
       (and (pmap-p x) (not (pmap-record x)))))
 
 (defun call-target (x)
@@ -16,6 +16,10 @@
         ((consp x) (lambda (&rest args) (apply (call-target (var-value x)) args)))
         ((or (keyword-value-p x) (name-p x))
          (lambda (collection &optional default) (lookup collection x default)))
+        ((editable-p x)
+         (if (pvec-p (transient-value x))
+             (lambda (index) (vec-nth (transient-value x) index))
+             (lambda (key &optional default) (lookup x key default))))
         ((pvec-p x) (lambda (index) (vec-nth x index)))
         ((and (pmap-p x) (not (pmap-record x)))
          (if (pmap-set-p x) (lambda (key) (lookup x key))
