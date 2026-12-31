@@ -209,6 +209,21 @@ const LARGE_NURSERY: usize = 384 << 20;
 // pair only when all three reservations fit in a tenth of the heap limit.
 // Zero also covers platforms with no known physical memory size.
 pub(super) fn nursery_budget(limit: usize) -> usize {
+    // EGCL_NURSERY ("8M", "128M", plain bytes) fixes the size. A saved
+    // language executable asks for a smaller pair than the compiler.
+    // A short program then reuses the same pages after each collection
+    // instead of taking a fault on every fresh one.
+    static CHOSEN: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let chosen = *CHOSEN.get_or_init(|| {
+        std::env::var_os("EGCL_NURSERY")
+            .and_then(|v| v.into_string().ok())
+            .and_then(|text| parse_size(&text))
+            .map(|bytes| bytes.clamp(1 << 20, LARGE_NURSERY))
+            .unwrap_or_else(|| DEFAULT_NURSERY.load(std::sync::atomic::Ordering::Relaxed))
+    });
+    if chosen != 0 {
+        return chosen;
+    }
     if limit / 10 >= 3 * LARGE_NURSERY {
         LARGE_NURSERY
     } else if limit / 10 >= 3 * MEDIUM_NURSERY {
@@ -216,6 +231,30 @@ pub(super) fn nursery_budget(limit: usize) -> usize {
     } else {
         SMALL_NURSERY
     }
+}
+
+static DEFAULT_NURSERY: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+// From 16 to 64 MiB the Scheme suite's allocating programs ran within
+// about a fifth of each other. 8 MiB and 128 MiB were both slower.
+const LANGUAGE_NURSERY: usize = 32 << 20;
+
+/// Prefer the language nursery unless EGCL_NURSERY says otherwise. Call
+/// before the first heap exists.
+pub fn prefer_small_nursery() {
+    DEFAULT_NURSERY.store(LANGUAGE_NURSERY, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn parse_size(text: &str) -> Option<usize> {
+    let text = text.trim();
+    let (digits, scale) = match text.chars().last().map(|c| c.to_ascii_uppercase()) {
+        Some('K') => (&text[..text.len() - 1], 1usize << 10),
+        Some('M') => (&text[..text.len() - 1], 1 << 20),
+        Some('G') => (&text[..text.len() - 1], 1 << 30),
+        Some('T') => (&text[..text.len() - 1], 1 << 40),
+        _ => (text, 1),
+    };
+    digits.trim().parse::<usize>().ok().map(|n| n.saturating_mul(scale))
 }
 
 const MIN_PROMOTION: usize = 32 << 20;
@@ -1235,16 +1274,8 @@ pub(crate) fn heap_limit() -> usize {
     static LIMIT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *LIMIT.get_or_init(|| {
         if let Some(text) = std::env::var_os("EGCL_HEAP_MAX").and_then(|v| v.into_string().ok()) {
-            let text = text.trim();
-            let (digits, scale) = match text.chars().last().map(|c| c.to_ascii_uppercase()) {
-                Some('K') => (&text[..text.len() - 1], 1usize << 10),
-                Some('M') => (&text[..text.len() - 1], 1 << 20),
-                Some('G') => (&text[..text.len() - 1], 1 << 30),
-                Some('T') => (&text[..text.len() - 1], 1 << 40),
-                _ => (text, 1),
-            };
-            if let Ok(n) = digits.trim().parse::<usize>() {
-                return n.saturating_mul(scale);
+            if let Some(bytes) = parse_size(&text) {
+                return bytes;
             }
         }
         physical_memory() / 4 * 3

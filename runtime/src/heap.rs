@@ -11,6 +11,7 @@ mod retention;
 #[cfg(any(target_family = "wasm", target_os = "linux", target_os = "android", all(target_os = "macos", target_arch = "aarch64"), all(windows, target_arch = "x86_64")))]
 pub(crate) mod image;
 pub(crate) mod objects;
+pub use objects::prefer_small_nursery;
 pub(crate) mod storage;
 #[cfg(target_family = "wasm")]
 use crate::host as std;

@@ -1714,6 +1714,9 @@ pub(super) fn run() -> Completion {
     {
         // A language owns argv like an application, but participates in
         // the same two-step compiler startup as the bundled REPL.
+        if kind == ImageKind::Language {
+            egcl_runtime::heap::prefer_small_nursery();
+        }
         return application::start(runtime, offset, kind == ImageKind::Language);
     }
     let repl_args = without_startup_options(image.is_some())?;
