@@ -12,14 +12,19 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("before", type=Path)
 parser.add_argument("after", type=Path)
 parser.add_argument("--probe", choices=("pairs", "helpers"), default="pairs")
+parser.add_argument("--samples", type=int, default=10)
+parser.add_argument("--seed", type=int, default=714)
+parser.add_argument("--tiers", nargs="+", choices=("t1", "t2", "auto"), default=("t1", "t2", "auto"))
 parser.add_argument("--out", required=True, type=Path)
 args = parser.parse_args()
-rng = random.Random(714)
+if args.samples < 10 or len(set(args.tiers)) != len(args.tiers):
+    parser.error("need ten or more samples and distinct tiers")
+rng = random.Random(args.seed)
 times = {}
 with args.out.open("x") as out:
-    for trial in range(10):
+    for trial in range(args.samples):
         pairs = [(binary, tier) for binary in (args.before, args.after)
-                 for tier in ("t1", "t2", "auto")]
+                 for tier in args.tiers]
         rng.shuffle(pairs)
         for binary, tier in pairs:
             p = subprocess.run([binary, "--tier", tier, f"bench/scheme/{args.probe}.scm"],

@@ -610,3 +610,6 @@ even though the helper cannot collect until a later poll. Identifying
 the live slots there lets T2 skip the clearing. The ordinary Common Lisp
 comparison is a control. These measurements show smaller code for
 eligible bodies, without establishing a change in elapsed time.
+
+[Stack frames and list predicates](frames/README.md) compares the next
+changes on queens and reversal, including the forced T2 slowdown.

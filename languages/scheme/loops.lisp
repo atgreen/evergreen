@@ -265,10 +265,12 @@
                (emit :svref dst stack top))
              (recur (items live tail)
                (let ((args nil) (back (gensym)))
-                 ;; Snapshot each argument. An inner call may replace every
-                 ;; parameter slot before we have collected all the others.
+                 ;; An inner call can overwrite every parameter. Even in
+                 ;; a flat loop, forwarding a parameter can form a swap.
+                 ;; Other computed values already have private homes.
                  (dolist (arg (cdr items))
-                   (push (result :copy (value arg (append args live))) args))
+                   (let ((v (value arg (append args live))))
+                     (push (if (or nested (rassoc v slots)) (result :copy v) v) args)))
                  (unless tail
                    (dolist (slot slots) (save (cdr slot)))
                    (dolist (src live) (save src))
@@ -358,19 +360,34 @@
                                (x (if nested (result :copy left) left)))
                           (loop-numeric-result node form x
                                                (value (third form) (cons x live))))))))
+             (arm (node)
+               (if node (tail node)
+                   (progn (emit :copy answer (literal +unspecified+))
+                          (emit :jump resume))))
+             (conditional (test yes no)
+               ;; Test the object once. Branching on NIL goes to the true
+               ;; arm of NULL?, so emit the false arm first in that case.
+               (let* ((form (syntax-value test))
+                      (op (and (consp form) (first (loop-pair-op form))))
+                      (other (gensym)))
+                 (cond ((and (consp form) (loop-negation-p form))
+                        (return-from conditional (conditional (second form) no yes)))
+                       ((eq op :null)
+                        (emit :branch-nil (value (second form) nil) other)
+                        (rotatef yes no))
+                       ((eq op :pair)
+                        (emit :branch-nil (result :tag-test (value (second form) nil)
+                                                  (literal t) :cons) other))
+                       (t (emit :branch-eq (value test nil) (literal +false+) other)))
+                 (arm yes)
+                 (emit :label other)
+                 (arm no)))
              (tail (node)
                (let* ((node (loop-tail-form node))
                       (form (syntax-value node))
                       (head (and (consp form) (syntax-value (car form)))))
                  (cond ((eq head (identifier "if"))
-                        (let ((other (gensym)))
-                          (emit :branch-eq (value (second form) nil) (literal +false+) other)
-                          (tail (third form))
-                          (emit :label other)
-                          (if (fourth form)
-                              (tail (fourth form))
-                              (progn (emit :copy answer (literal +unspecified+))
-                                     (emit :jump resume)))))
+                        (conditional (second form) (third form) (fourth form)))
                        ((loop-logic-p head) (logic form nil t))
                        ((loop-let-p head) (bindings (cdr form)))
                        ((eq head (identifier "begin")) (tail-sequence (cdr form)))

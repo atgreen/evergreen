@@ -44,8 +44,23 @@ source = """(import (scheme base) (scheme write) (evergreen diagnostics))
 (write calls)
 (write (let ((cons list) (car cdr)) (cons (car '(a b)) 'c)))
 (write (list (null? #f) (pair? '()) (pair? (cons 1 2)) (null? '())))
+(define (proper? xs)
+  (if (not (pair? xs)) (null? xs) (proper? (cdr xs))))
+(write (map proper? '(() (a b) (a . b) #f)))
+(write (let loop ((x '()))
+         (if (not x) #f (if (null? x) #t (loop (cdr x))))))
+(write (let loop ((xs '(#f . ())))
+         (if (not (not (pair? xs))) (loop (cdr xs)) 7)))
+(write (let loop ((xs '(a b)))
+         (if (null? xs) 8 (loop (cdr xs)))))
+(write (let ((null? pair?) (pair? null?) (not null?))
+         (let loop ((i 3))
+           (if (= i 0) (list (null? '(a)) (pair? '()) (not #f)) (loop (- i 1))))))
+(write (let loop ((i 5) (x 1) (y 2) (out '()))
+         (if (= i 0) out (loop (- i 1) y x (cons x out)))))
 """
 expected = "(1 3 5)(c b a)2odddotted2(1 3)5(1 (3 . 4) 2 ())(1 3 4)610000(a b)(a c)(a d)7caught8((b) c)(#f #f #t #t)"
+expected += "(#t #t #f #f)#t78(#t #t #f)(1 2 1 2 1)"
 for tier in ("t1", "t2", "auto"):
     p = subprocess.run([binary, "--tier", tier, "-"], input=source, text=True,
                        capture_output=True, timeout=40)

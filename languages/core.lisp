@@ -72,6 +72,11 @@
          (core (egcl.xc::make-core-function :name *core-name* :arity arity
                   :homes (builder-homes *body*) :operations ops))
          (pool (coerce (nreverse (builder-literals *body*)) 'simple-vector)))
+    ;; A sparse x64 root mask can describe the first 64 slots. Try
+    ;; EGCL's local packing pass for larger frames after capture lifting.
+    ;; Pack before installation so T1 and T2 agree on slots during OSR.
+    (when (> (builder-homes *body*) 64)
+      (egcl.xc::pack-local-homes core))
     (evergreen.core:install core pool)))
 
 ;; Inspect scope without capturing the values of every surrounding name.
