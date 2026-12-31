@@ -42,6 +42,16 @@ The probe command reports all disagreements. It fails on a broken reference
 or inventory. Use the named Evergreen regression tests for the required
 behavior of implemented features.
 
+## Same 28 programs after closing the initial gaps
+
+[Raw cases](results/84b9dd977-cases.jsonl) at `84b9dd977` use the same
+inputs, reference and ClojureNative binary. Evergreen passed all 28 on
+each tier, up from 17. ClojureNative passed 25. Both passed 25 and only
+Evergreen passed the other three (integer addition, Unicode whitespace
+and EDN). No example passed only on ClojureNative or failed on both.
+These programs guided the changes. Use independent suites to measure
+how well the behavior generalizes.
+
 ## First whole-script measurements
 
 [Raw samples](results/689480452-scripts.jsonl) use Evergreen `689480452`
