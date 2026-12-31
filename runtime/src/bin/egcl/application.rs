@@ -343,17 +343,21 @@ impl Background {
     }
 
     fn start() -> Result<Self, String> {
-        let lazy = match std::env::var("EGCL_WORKER_START").as_deref() {
-            Ok("eager") => false,
-            Ok("lazy") | Err(std::env::VarError::NotPresent) => true,
-            _ => return Err("EGCL_WORKER_START must be eager or lazy".into()),
-        };
         let mut file = egcl_runtime::executable_file().map_err(|e| e.to_string())?;
-        let (offset, ImageKind::Repl | ImageKind::Language) = Window::image_footer(&mut file)
+        let (offset, kind @ (ImageKind::Repl | ImageKind::Language)) = Window::image_footer(&mut file)
             .map_err(|e| e.to_string())?
             .ok_or("background T2 requires an embedded compiler")?
         else {
             return Err("background T2 requires an embedded compiler".into());
+        };
+        // A language executable runs a program that starts in T1 and
+        // relies on the worker for every optimised body, so its worker
+        // restores at once. The Lisp REPL waits for the first hot body.
+        let lazy = match std::env::var("EGCL_WORKER_START").as_deref() {
+            Ok("eager") => false,
+            Ok("lazy") => true,
+            Err(std::env::VarError::NotPresent) => kind != ImageKind::Language,
+            _ => return Err("EGCL_WORKER_START must be eager or lazy".into()),
         };
         let (sender, requests) = std::sync::mpsc::channel();
         let (results, receiver) = std::sync::mpsc::channel();
@@ -1680,10 +1684,20 @@ impl Restore {
 static PRESTARTED: std::sync::Mutex<Option<Background>> = std::sync::Mutex::new(None);
 
 pub(super) fn start(file: File, offset: u64, repl: bool) -> Completion {
-    // EGCL_WORKER_START=eager restores the T2 worker beside the main image,
+    // A language executable restores the T2 worker beside the main image,
     // so the first hot procedure finds it ready. It costs one more image
     // restore of processor time and memory on every launch.
-    if repl && std::env::var("EGCL_WORKER_START").as_deref() == Ok("eager")
+    // EGCL_WORKER_START=lazy waits for the first hot body instead, and
+    // =eager asks for the early start in the Lisp REPL too.
+    let early = match std::env::var("EGCL_WORKER_START").as_deref() {
+        Ok("eager") => true,
+        Err(std::env::VarError::NotPresent) => egcl_runtime::executable_file()
+            .ok()
+            .and_then(|mut file| Window::image_footer(&mut file).ok().flatten())
+            .is_some_and(|(_, kind)| kind == ImageKind::Language),
+        _ => false,
+    };
+    if repl && early
         && let Ok(mut slot) = PRESTARTED.lock()
     {
         *slot = Background::start().ok();

@@ -422,14 +422,13 @@ for tier in ("t1", "t2", "auto"):
                         print("  want", a, "\n  got ", b)
     if not failed:
         print(tier, "49 semantic lines match and 18,000,000 tail calls ran in constant stack, nested and resumed continuations were all captured, and known, assigned and redefined procedures and escaping continuations agree, from standard input and from a file")
-# With the eager budget off, a body starts in T1 and must still reach T2
-# from its profile. A T2 body whose literals T1 never linked is refused
+# A body starts in T1 and must reach T2 from its profile. A T2 body whose literals T1 never linked is refused
 # without a message, and the body then stays in T1 for good.
 promoted = """(import (scheme base) (scheme write) (evergreen diagnostics))
 (define (fib n) (if (< n 2) n (+ (fib (- n 1)) (fib (- n 2)))))
 """ + "(fib 32)\n" * 60 + "(write (procedure-tier fib))\n"
 got = subprocess.run([direct, "--tier", "auto", "-"], input=promoted, text=True, capture_output=True,
-                     timeout=120, env={**os.environ, "EGSCM_EAGER_T2_MS": "0"})
+                     timeout=120)
 if (got.returncode, got.stdout, got.stderr) != (0, "2", ""):
     failed = True
     print("auto: fib was not promoted from T1:", got.returncode, got.stdout[-40:], got.stderr[-300:])

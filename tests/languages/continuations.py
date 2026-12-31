@@ -142,11 +142,8 @@ promotion = """
 (saved 3)
 (saved 4)
 """
-# The native-call build would compile COUNT-DOWN with T2 at once. Start it
-# in T1 so the saved continuation crosses a promotion.
 p = subprocess.run([binary, "--tier", "auto"], input=promotion.replace("WARM", warm), text=True,
-                   capture_output=True, timeout=60,
-                   env={**os.environ, "EGSCM_EAGER_T2_MS": "0"})
+                   capture_output=True, timeout=60)
 assert (p.returncode, p.stderr, p.stdout.splitlines()) == (
     0, "", ["1", "42", "40", "2", "43", "44"]), p
 print("auto: resumed after count-down promoted from T1 to T2 and full GC")
