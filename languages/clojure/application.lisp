@@ -145,6 +145,7 @@
       (var-procedures #'bind)
       (exception-procedures #'bind)
       (sequence-procedures #'bind)
+      (collection-procedures #'bind)
       (text-procedures #'bind)
       (let ((name "clojure.core/*in*"))
         (setf (gethash name table)
@@ -216,6 +217,7 @@
     (install-core-macros)
     (install-library "clojure.string" #'string-procedures)
     (install-library "clojure.set" #'set-procedures)
+    (install-library "clojure.walk" #'walk-procedures)
     (loop while args for arg = (pop args) do
       (cond ((equal arg "--noinform") (setf noinform t))
             ((equal arg "--tier")

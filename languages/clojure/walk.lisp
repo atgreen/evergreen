@@ -1,0 +1,100 @@
+;;; SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+
+(in-package :evergreen.clojure)
+
+(defun collection-p (x)
+  (or (seq-p x) (pvec-p x) (pmap-p x)))
+
+(defun empty-like (x)
+  (cond ((pvec-p x) (with-meta (make-vec) (metadata x)))
+        ((seq-p x) (with-meta :empty (metadata x)))
+        ((record-type-of x) (error "record does not support empty"))
+        ((pmap-p x) (with-meta (pmap 0 nil (pmap-set-p x)) (metadata x)))))
+
+(defun unqualified-name (x)
+  (cond ((stringp x) x)
+        ((or (name-p x) (keyword-value-p x))
+         (let* ((text (symbol-name x))
+                (slash (and (> (length text) 1) (position #\/ text))))
+           (if slash (subseq text (1+ slash)) text)))
+        (t (error "expected a string, symbol or keyword"))))
+
+(defun name-namespace (x)
+  (unless (or (name-p x) (keyword-value-p x)) (error "expected a symbol or keyword"))
+  (let* ((text (symbol-name x)) (slash (and (> (length text) 1) (position #\/ text))))
+    (when slash (subseq text 0 slash))))
+
+(defun make-name (keyword-p x &optional (local nil supplied))
+  (let ((text (cond (supplied (if x (concatenate 'string x "/" local) local))
+                    ((stringp x) x)
+                    ((or (name-p x) (keyword-value-p x)) (symbol-name x))
+                    ((and (not keyword-p) (consp x)) (second x))
+                    (keyword-p (return-from make-name nil))
+                    (t (error "expected a symbol name")))))
+    (if keyword-p (keyword-name text) (clojure-name text))))
+
+(defun collection-procedures (bind)
+  (funcall bind "coll?" (lambda (x) (if (collection-p x) :true :false)))
+  (funcall bind "number?" (lambda (x) (if (numberp x) :true :false)))
+  (funcall bind "string?" (lambda (x) (if (stringp x) :true :false)))
+  (funcall bind "vector?" (lambda (x) (if (pvec-p x) :true :false)))
+  (funcall bind "empty" #'empty-like)
+  (funcall bind "name" #'unqualified-name)
+  (funcall bind "namespace" #'name-namespace)
+  (funcall bind "symbol" (lambda (x &rest args)
+                           (if (and (null args) (name-p x)) x (apply #'make-name nil x args))))
+  (funcall bind "keyword" (lambda (x &rest args) (apply #'make-name t x args))))
+
+(defun walk-level (inner outer x)
+  ;; Map entries travel through inner as key/value vectors. Records keep
+  ;; their type by updating the existing record rather than starting empty.
+  (let ((value
+          (cond ((seq-p x)
+                 (with-meta
+                     (persistent-list
+                      (loop for s = (as-seq x) then (seq-next s) while s
+                            collect (funcall (call-target inner) (seq-head s))))
+                   (metadata x)))
+                ((collection-p x)
+                 (let ((start (if (record-type-of x) x (empty-like x))))
+                   (seq-into start (map-xf inner) x)))
+                (t x))))
+    (funcall (call-target outer) value)))
+
+(defun prewalk (fn x)
+  (walk-level (lambda (item) (prewalk fn item)) #'identity (funcall (call-target fn) x)))
+
+(defun postwalk (fn x)
+  (walk-level (lambda (item) (postwalk fn item)) fn x))
+
+(defun convert-keys (x keyword-p)
+  (postwalk
+   (lambda (item)
+     (if (and (pmap-p item) (not (pmap-set-p item)))
+         (let ((out (map-literal)))
+           (each-entry item
+             (lambda (k v)
+               (let ((key (cond ((and keyword-p (stringp k)) (keyword-name k))
+                                ((and (not keyword-p) (keyword-value-p k)) (unqualified-name k))
+                                (t k))))
+                 (setf out (put out key v)))))
+           out)
+         item))
+   x))
+
+(defun show-walk (x)
+  (write-string "Walked: ")
+  (prn x)
+  x)
+
+(defun walk-procedures (bind)
+  (funcall bind "walk" #'walk-level)
+  (funcall bind "prewalk" #'prewalk)
+  (funcall bind "postwalk" #'postwalk)
+  (funcall bind "prewalk-replace" (lambda (m x) (prewalk (lambda (v) (lookup m v v)) x)))
+  (funcall bind "postwalk-replace" (lambda (m x) (postwalk (lambda (v) (lookup m v v)) x)))
+  (funcall bind "keywordize-keys" (lambda (x) (convert-keys x t)))
+  (funcall bind "stringify-keys" (lambda (x) (convert-keys x nil)))
+  (funcall bind "prewalk-demo" (lambda (x) (prewalk #'show-walk x)))
+  (funcall bind "postwalk-demo" (lambda (x) (postwalk #'show-walk x)))
+  (funcall bind "macroexpand-all" (lambda (x) (prewalk #'expand-data x))))

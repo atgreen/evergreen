@@ -580,6 +580,13 @@ Use `union`, `intersection`, `difference`, `select`, `subset?` and
 key mapping. `rename` changes the keys across a relation, `rename-keys`
 works on a single map and `map-invert` swaps the keys and values.
 
+The [tree traversal tests](clojure-walk.py) exercise `clojure.walk`.
+`prewalk` changes each value before visiting its children. `postwalk`
+visits the children first. Both preserve record types and collection
+metadata. `keywordize-keys` and `stringify-keys` convert nested maps to
+plain maps. To see the order of visits, call `prewalk-demo` or
+`postwalk-demo` with a nested collection.
+
 [Callable value tests](clojure-callables.py) cover lookup by keyword
 or symbol, `(my-map key default)`, vector indexing and set membership.
 These values also work as arguments to `map`, `filter`, `apply` and
