@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "5be28ae880b9a7675819fb6dd091b0dcd97575d96e2532c21bb82b8f1e16bdab"
+PROBE_DIGEST = "6256db6a5181a6418116df398ecec5fe91767a8ef3c4dfd638e0b0d3aa55606c"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -262,6 +262,9 @@ PROBES = [
     ("clojure.core/seqable?", "1", "(mapv seqable? [nil 1 [] (range) (object-array 1)])"),
     ("clojure.core/counted?", "1", "(mapv counted? [nil (range 4) (range 2147483648) (repeat 3 1)])"),
     ("clojure.core/reversible?", "1", "(mapv reversible? [[] (seq [1]) (sorted-set 1) #{1}])"),
+    ("clojure.core/condp", "2+", "(condp get :n {:n 41} :>> inc :missing)"),
+    ("clojure.core/condp", "2+", "(try (condp = 1) (catch Throwable e :missing))"),
+    ("clojure.core/defonce", "2", "(do (defonce state false) (defonce state :again) state)"),
 ]
 
 

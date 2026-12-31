@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 242 example programs, and compares each example's output
+inventory and 245 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1193,6 +1193,15 @@ Core conditionals include `and`, `or`, `cond`, `when`, `when-not` and
 `false`. `when-first` checks for a nonempty sequence before binding its
 first element. All five support destructuring. The predicates `nil?`,
 `some?` and `not` are available as functions.
+
+`condp` calls a predicate with each test value and the shared input,
+in that order. Use `:>>` to pass a successful result to a function.
+For example, `(condp get :n {:n 41} :>> inc :missing)` returns `42`.
+No match without a default raises an illegal argument error.
+
+`defonce` initializes a Var only if it lacks a root value. Existing
+`nil` and `false` roots both skip the initializer. A temporary binding
+does not count as a root.
 
 `case` evaluates its input once and matches literal constants. For
 example, `(case :b (:a :b) :hit :miss)` returns `:hit`. A list groups

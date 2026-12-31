@@ -243,6 +243,11 @@
             (gethash (second *assert-var*) table) *assert-var*
             (gethash (second *out-var*) table) *out-var*
             (gethash (second *readably-var*) table) *readably-var*
+            (gethash "evergreen/has-root" table)
+            (list (lambda (cell) (if (unbound-root-p (car cell)) :false :true))
+                  "evergreen/has-root")
+            (gethash "evergreen/no-matching-clause" table)
+            (list #'no-matching-clause "evergreen/no-matching-clause")
             (gethash "evergreen/capture-output" table)
             (list #'capture-output "evergreen/capture-output"))
       (bind-printer #'bind "pr" t nil)

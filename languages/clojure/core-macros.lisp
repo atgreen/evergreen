@@ -23,6 +23,31 @@
     (macro-call "if" (first clauses) (second clauses)
                 (apply #'macro-call "clojure.core/cond" (cddr clauses)))))
 
+(defun expand-condp (predicate expression &rest clauses)
+  ;; Evaluate both inputs once. A :>> clause passes the actual match
+  ;; to its handler, so the predicate must also run just once per test.
+  (let ((pred (gensym)) (value (gensym)))
+    (labels ((choose (remaining)
+               (cond ((null remaining) (macro-call "evergreen/no-matching-clause" value))
+                     ((null (cdr remaining)) (first remaining))
+                     (t
+                      (let ((test (persistent-list (list pred (first remaining) value))))
+                        (if (eq (second remaining) (keyword-name ">>"))
+                            (let ((match (gensym)))
+                              (macro-call "clojure.core/let" (make-vec match test)
+                                          (macro-call "if" match
+                                                      (persistent-list (list (third remaining) match))
+                                                      (choose (cdddr remaining)))))
+                            (macro-call "if" test (second remaining) (choose (cddr remaining)))))))))
+      (macro-call "clojure.core/let" (make-vec pred predicate value expression)
+                  (choose clauses)))))
+
+(defun expand-defonce (name init)
+  (unless (name-p name) (error "defonce requires a symbol"))
+  ;; A temporary thread binding does not initialize the root of a Var.
+  (macro-call "if" (macro-call "evergreen/has-root" (macro-call "def" name))
+              nil (macro-call "def" name init)))
+
 (defun expand-assert (test &optional (message nil supplied))
   (when (assertions-enabled-p)
     (macro-call "if" test nil
@@ -185,6 +210,7 @@
              (setf (gethash key *vars*) (list fn key (map-literal (keyword-name "macro") :true))
                    (gethash key *macros*) fn))))
     (register "letfn" #'expand-letfn)
+    (register "defonce" #'expand-defonce)
     (register "defmulti" #'expand-defmulti)
     (register "defmethod" #'expand-defmethod)
     (register "declare"
@@ -216,6 +242,7 @@
     (register "and" (lambda (&rest args) (expand-logic t args)))
     (register "or" (lambda (&rest args) (expand-logic nil args)))
     (register "cond" #'expand-cond)
+    (register "condp" #'expand-condp)
     (register "comment" (lambda (&rest body) (declare (ignore body)) nil))
     (register "assert" #'expand-assert)
     (register "case" #'expand-case)

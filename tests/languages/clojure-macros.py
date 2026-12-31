@@ -5,6 +5,26 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(let [log (atom [])]
+  (prn (condp (do (swap! log conj :pred) get)
+              (do (swap! log conj :expr) :n)
+         {:n false} :false
+         {:n 0} :>> inc
+         (throw (ex-info "unreachable" {}))) @log))
+(prn (try (condp = 9) (catch IllegalArgumentException e (ex-message e))))
+(prn (var? (defonce state nil)) (defonce state (throw (ex-info "twice" {}))) state)
+(declare ^:dynamic *x*)
+(binding [*x* :temp]
+  (prn (var? (defonce ^:dynamic *x* :root)) *x*))
+(prn *x*)
+""", """1 [:pred :expr]
+"No matching clause: 9"
+true nil nil
+true :temp
+:root
+""", "condp evaluation order, handler values and defonce root bindings")
+
+compare("""
 (defmacro ^:featured plus
   "Add several forms."
   {:leading 1}
