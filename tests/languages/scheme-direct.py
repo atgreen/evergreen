@@ -1,0 +1,113 @@
+# SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
+"""Check the native-call Scheme build against the shipped one (eg2-qt2r)."""
+import subprocess
+import sys
+
+direct = "target/release/egscm-direct"
+reference = "target/release/egscm"
+# Each line prints one result. Both builds must print the same text.
+source = """(import (scheme base) (scheme write))
+(define (show . xs) (for-each display xs) (newline))
+(define (counter) (let ((n 0)) (lambda () (set! n (+ n 1)) n)))
+(define c (counter)) (c) (c)
+(show "counter " (c))
+(show "shadow " (let ((x 1)) (let ((x (+ x 1))) (* x 10))))
+(show "named-let " (let loop ((i 0) (acc '()))
+                     (if (= i 5) (reverse acc) (loop (+ i 1) (cons (* i i) acc)))))
+(show "do " (do ((i 0 (+ i 1)) (s 0 (+ s i))) ((= i 10) s)))
+(show "values " (call-with-values (lambda () (values 1 2 3)) list))
+(show "map2 " (map + '(1 2 3) '(10 20 30)))
+(show "apply " (apply + 1 2 '(3 4)))
+(show "escape " (+ 1 (call/cc (lambda (k) (+ 100 (k 41))))))
+(show "wind " (let ((log '()))
+  (call/cc (lambda (k) (dynamic-wind (lambda () (set! log (cons 'in log)))
+                                      (lambda () (k 1))
+                                      (lambda () (set! log (cons 'out log))))))
+  (reverse log)))
+(show "guard " (guard (e (#t (list 'caught (error-object-message e)))) (error "boom" 1)))
+(show "guard2 " (guard (e ((symbol? e) (list 'sym e))) (raise 'oops)))
+(show "guard3 " (guard (e ((string? e) e)) (+ 1 (raise-continuable "s"))))
+(show "handler " (with-exception-handler (lambda (e) 10)
+                   (lambda () (+ 1 (raise-continuable 'c)))))
+(show "prim-error " (guard (e (#t 'caught)) (car 5)))
+(show "big " (* 99999999999 99999999999) " " (+ 4611686018427387903 1) " "
+      (- -4611686018427387904 1) " " (- 0.5 1) " " (< 1 2.5) " " (= 2 2.0))
+(show "letrec " (letrec ((ev? (lambda (n) (if (= n 0) #t (od? (- n 1)))))
+                         (od? (lambda (n) (if (= n 0) #f (ev? (- n 1))))))
+                  (ev? 1001)))
+(define-values (q r) (floor/ 17 5))
+(show "dv " q " " r)
+(define p (make-parameter 1))
+(show "param " (parameterize ((p 2)) (p)) (p))
+(show "cond=> " (cond ((assv 2 '((1 . a) (2 . b))) => cdr) (else 0)))
+(show "case " (case 3 ((1 2) 'low) ((3 4) 'mid) (else 'hi)))
+(show "list " (list) (list 1) (list 1 2 3 4 5 6 7 8 9 10))
+(show "order " (let ((log '()))
+  (define (note x) (set! log (cons x log)) x)
+  (list (note 1) (note 2) (note 3))
+  (reverse log)))
+(show "snapshot " (let ((x 1)) (list x (begin (set! x 2) x) x)))
+(show "eq " (eq? 'a 'a) (eq? '() '()) (eq? "a" "b") (not 0) (not #f) (null? '()) (pair? '()))
+(define (ops a b) (list (- a b) (+ a b) (< a b) (>= a b) (= a b)))
+(show "mixed " (ops 1.5 2) (ops 2 1.5) (ops 100000000000000000000 1) (ops 1/2 1/3)
+      (ops 4611686018427387903 -1) (ops 7 7))
+(show "literal " (let ((f (lambda (a) (list (- a 1) (< a 1) (- 1 a) (> 1 a)))))
+                   (list (f 2.5) (f 1/2) (f -4611686018427387904))))
+(show "swap " (let loop ((a 1) (b 2) (n 5)) (if (= n 0) (list a b) (loop b a (- n 1)))))
+(show "fresh " (let loop ((i 0) (acc '()))
+                 (if (= i 3) (map (lambda (f) (f)) acc)
+                     (loop (+ i 1) (cons (lambda () i) acc)))))
+(show "cells " (let loop ((i 0) (acc '()))
+                 (if (= i 3) (map (lambda (f) (f)) acc)
+                     (let ((keep (lambda () i)))
+                       (set! i (+ i 10))
+                       (loop (- i 9) (cons keep acc))))))
+(show "floats " (let loop ((i 0.0) (s 0.0)) (if (< i 1000.0) (loop (+ i 1.0) (+ s i)) s))
+      (let loop ((i 1e308) (n 0)) (if (< n 3) (loop (* i 10.0) (+ n 1)) i)))
+(show "inner " (let loop ((i 0) (s 0))
+                 (if (= i 4) s
+                     (loop (+ i 1) (+ s (let inner ((j 0) (t 0)) (if (= j i) t (inner (+ j 1) (+ t j)))))))))
+(define (divs a b) (list (quotient a b) (remainder a b) (modulo a b)))
+(show "divide " (divs 17 5) (divs -17 5) (divs 17 -5) (divs -17 -5) (divs 0 3)
+      (divs 100000000000000000000 7) (divs 7 100000000000000000000) (divs 17.0 5)
+      (divs -4611686018427387904 1) (divs -4611686018427387904 -1)
+      (guard (e (#t 'zero)) (divs 1 0)))
+(define (plus a b) (+ a b))
+(show "redefine " (plus 1 2) (begin (set! plus (lambda (a b) (* a b))) (plus 3 4)))
+"""
+# Tail calls must run in constant stack in every tier.
+loops = """(import (scheme base) (scheme write))
+(define (count n acc) (if (= n 0) acc (count (- n 1) (+ acc 1))))
+(write (count 3000000 0))
+(define (even2? n) (if (= n 0) #t (odd2? (- n 1))))
+(define (odd2? n) (if (= n 0) #f (even2? (- n 1))))
+(write (even2? 3000000))
+(write (let loop ((i 0) (s 0)) (if (= i 3000000) s (loop (+ i 1) (+ s i)))))
+(define (through f n) (if (= n 0) 'done (f f (- n 1))))
+(write (through through 3000000))
+"""
+
+
+def run(binary, tier, text):
+    return subprocess.run([binary, "--tier", tier, "-"], input=text, text=True,
+                          capture_output=True, timeout=120)
+
+
+want = run(reference, "t2", source)
+assert want.returncode == 0 and not want.stderr and want.stdout.count("\n") == 33, want
+failed = False
+for tier in ("t1", "t2", "auto"):
+    got = run(direct, tier, source)
+    if (got.returncode, got.stdout, got.stderr) != (0, want.stdout, ""):
+        failed = True
+        print(tier, "semantics differ:", got.returncode, got.stderr[-300:])
+        for a, b in zip(want.stdout.splitlines(), got.stdout.splitlines()):
+            if a != b:
+                print("  want", a, "\n  got ", b)
+    got = run(direct, tier, loops)
+    if (got.returncode, got.stdout, got.stderr) != (0, "3000000#t4499998500000done", ""):
+        failed = True
+        print(tier, "tail calls failed:", got.returncode, got.stdout[-80:], got.stderr[-300:])
+    if not failed:
+        print(tier, "33 semantic lines match and 12,000,000 tail calls ran in constant stack")
+sys.exit(failed)

@@ -206,7 +206,9 @@
          (*interactive-definitions* (eq env *interaction*))
          (*immutable-environment* (not *interactive-definitions*))
          (*core-name* 'scheme)
-         (node (expand-program-form form)))
+         (node (expand-program-form form))
+         (*assigned* (if *direct* (assigned-locals (list node)) :unknown))
+         (*unboxed* nil) (*fixnum-homes* nil))
     (tail-call (compile-body 0 (lambda () (expression node nil))))))
 
 (defun scheme-eval (datum env)
@@ -227,6 +229,9 @@
       step)))
 
 (defun load-next (reader env)
+  (settled (load-next-1 reader env)))
+
+(defun load-next-1 (reader env)
   (let ((step (funcall reader)))
     (cond ((null step) +unspecified+)
           ((scheme-error-p step) (signal-exception step nil))

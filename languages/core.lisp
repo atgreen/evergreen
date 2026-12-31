@@ -70,7 +70,12 @@
          (ops (loop for op in (nreverse (builder-ops *body*)) for id from 1
                     collect (cons id op)))
          (core (egcl.xc::make-core-function :name *core-name* :arity arity
-                  :homes (builder-homes *body*) :operations ops))
+                  :homes (builder-homes *body*) :operations ops
+                  ;; Let T1 jump where the frontend asked for a tail call.
+                  :tail-calls (loop for (op next) on ops
+                                    when (and (eq (second op) :save-invoke)
+                                              (eq (second next) :return-saved))
+                                      collect (first op))))
          (pool (coerce (nreverse (builder-literals *body*)) 'simple-vector)))
     ;; A sparse x64 root mask can describe the first 64 slots. Try
     ;; EGCL's local packing pass for larger frames after capture lifting.
@@ -101,7 +106,13 @@
          ;; the arguments, before we know which cells will be captured.
          (*body* (make-builder :arity arity :parent *body*
                                :homes (if *body* (1+ arity) arity))))
-    (emit :return (funcall generate))
+    ;; A direct-style body may already have returned on every path.
+    (let ((value (funcall generate)))
+      (cond ((not (eq value :done)) (emit :return value))
+            ;; T1 requires the final operation to leave the body. A loop
+            ;; can end in its backward jump, so close it with a dead return.
+            ((eq (first (first (builder-ops *body*))) :jump)
+             (emit :return (literal nil)))))
     ;; :ENVIRONMENT must be the very first operation. Extract captured
     ;; values before executing the body in which we discovered them.
     (let ((captures (builder-captures *body*)))

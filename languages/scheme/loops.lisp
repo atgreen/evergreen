@@ -21,7 +21,8 @@
                          '(("cons" 3 :cons) ("null?" 2 :null) ("pair?" 2 :pair)
                            ("car" 2 :car) ("cdr" 2 :cdr)
                            ("caar" 2 :car :car) ("cadr" 2 :cdr :car)
-                           ("cdar" 2 :car :cdr) ("cddr" 2 :cdr :cdr))
+                           ("cdar" 2 :car :cdr) ("cddr" 2 :cdr :cdr)
+                           ("caddr" 2 :cdr :cdr :car) ("cdddr" 2 :cdr :cdr :cdr))
                          :test #'equal))))
     (and op (= (length form) (second op)) (standard-procedure head) (cddr op))))
 
@@ -441,7 +442,7 @@
   ;; references from siblings. A proof admits only primitives, reads of
   ;; captured cells, self recursion and already-proved outer procedures.
   ;; In particular, no cycle of direct calls can grow the native stack.
-  (when definitions
+  (when (and definitions (not *direct*))
     (let ((outer (lexical-names)) (plans nil))
       (dolist (node definitions plans)
         (let* ((items (syntax-value node))

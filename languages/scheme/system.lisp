@@ -10,6 +10,9 @@
                              (t 1))))
 
 (defun normal-exit (&optional (status +true+))
+  (when *direct*
+    (switch-winds nil +unspecified+)
+    (emergency-exit status))
   (setf *continuation* nil)
   (push-next (lambda (ignored)
                (declare (ignore ignored))

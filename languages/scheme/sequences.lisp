@@ -7,6 +7,14 @@
 ;; answer at any iteration, so neither may be destructively advanced.
 (defun sequence-operation (kind collect)
   (lambda (fn first &rest rest)
+   (block sequence-operation-entry
+    ;; With calls on the native stack a single list
+    ;; needs no saved cursor.
+    (when (and *direct* (null rest) (eq kind 'list) (listp first))
+      (return-from sequence-operation-entry
+        (if collect
+            (loop for item in first collect (funcall fn item))
+            (progn (dolist (item first) (funcall fn item)) +unspecified+))))
     (let ((inputs (cons first rest)))
       (labels ((advance (cursors reversed)
                  (cond ((some #'null cursors)
@@ -17,12 +25,13 @@
                            (advance (mapcar #'cdr cursors)
                                     (when collect (cons value reversed)))))
                         (transfer fn (mapcar #'car cursors))))))
+        (settled
         (advance (if (eq kind 'list) inputs
                      (mapcar (lambda (seq)
                                (unless (typep seq kind) (error "unexpected sequence type"))
                                (coerce seq 'list))
                              inputs))
-                 nil)))))
+                 nil)))))))
 
 (defun list-search (association-p default)
   (lambda (key items &optional (compare default))
@@ -34,7 +43,7 @@
                                         (association-p (car tail))
                                         (t tail))))
                      (tail-call compare key (if association-p (caar tail) (car tail)))))))
-      (scan items))))
+      (settled (scan items)))))
 
 (defparameter *cxr-names*
   (loop for depth in '(3 4) append

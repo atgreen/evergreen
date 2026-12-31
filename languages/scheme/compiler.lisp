@@ -10,8 +10,28 @@
 ;; A tail call returns the next procedure and its arguments to the
 ;; nearest ordinary caller. That caller owns a single dispatch loop,
 ;; even if the next procedure has a different number of stack arguments.
-(defstruct (transfer (:constructor transfer (procedure arguments)))
+(defstruct (transfer (:constructor make-transfer (procedure arguments)))
   procedure arguments)
+
+;; A direct build (eg2-qt2r) compiles Scheme calls as native calls
+;; and tail jumps. Continuations then live on the native stack and
+;; call/cc can only escape outward.
+(defvar *direct* (and (egcl-ext:getenv "EGSCM_DIRECT") t))
+(defvar *pending* nil)
+
+(defun transfer (procedure arguments)
+  (if *direct* (apply procedure arguments) (make-transfer procedure arguments)))
+
+;; A runtime helper written for the dispatcher saves work with PUSH-NEXT
+;; and returns a transfer. Run the same steps in the same order here.
+(defun settle (thunk)
+  (let ((*pending* nil))
+    (let ((value (funcall thunk)))
+      (loop while *pending* do (setf value (funcall (pop *pending*) value)))
+      value)))
+
+(defmacro settled (&body body)
+  `(if *direct* (settle (lambda () ,@body)) (progn ,@body)))
 
 (defun tail-call (procedure &rest arguments)
   (transfer procedure arguments))
@@ -33,8 +53,9 @@
 ;; The tail of the chain is immutable. Popping changes only the current
 ;; pointer, so an escaped continuation can be invoked more than once.
 (defun push-next (next)
-  (push next *continuation*)
-  (note-depth)
+  (if *direct*
+      (push next *pending*)
+      (progn (push next *continuation*) (note-depth)))
   nil)
 
 (defstruct (packet (:constructor packet (values))) values)
@@ -43,13 +64,15 @@
   (if (and args (null (cdr args))) (car args) (packet args)))
 
 (defun call-with-values (producer consumer)
+  (settled
   (push-next (lambda (answer)
                (transfer consumer (if (packet-p answer) (packet-values answer) (list answer)))))
-  (tail-call producer))
+  (tail-call producer)))
 
 (defvar *winds*)
 
 (defun dynamic-wind (before thunk after)
+  (settled
   (let ((outer *winds*))
     (push-next
      (lambda (ignored)
@@ -61,12 +84,13 @@
           (push-next (lambda (ignored) (declare (ignore ignored)) answer))
           (tail-call after)))
        (tail-call thunk)))
-    (tail-call before)))
+    (tail-call before))))
 
 ;; Run exits from the inside out and entries from the outside in. The
 ;; common tail names extents that stay active. Every hook runs through
 ;; the ordinary dispatch loop so it too may capture or resume a chain.
 (defun switch-winds (target answer)
+  (settled
   (let ((enter (loop for tail on target
                      when (eq (cdr tail) *winds*) return tail)))
     (cond ((eq target *winds*) answer)
@@ -81,7 +105,7 @@
              (push-next (lambda (ignored)
                           (declare (ignore ignored))
                           (switch-winds target answer)))
-             (tail-call (cdr leaving)))))))
+             (tail-call (cdr leaving))))))))
 
 ;; A handler is active only inside its dynamic extent. Reuse the same
 ;; entry and exit machinery for normal returns and continuation jumps.
@@ -101,6 +125,7 @@
 (defstruct (uncaught (:constructor uncaught (object))) object)
 
 (defun signal-exception (object continuable)
+  (settled
   (cond (*handlers*
          (let ((handler (car *handlers*)))
            (with-handlers (cdr *handlers*)
@@ -115,10 +140,22 @@
          (setf *continuation* nil)
          (push-next (lambda (ignored)
                       (declare (ignore ignored))
-                      (uncaught object)))
-         (switch-winds nil +unspecified+))))
+                      (if *direct*
+                          (throw 'scheme-top (uncaught object))
+                          (uncaught object))))
+         (switch-winds nil +unspecified+)))))
 
 (defun call/cc (procedure)
+  (when *direct*
+    (return-from call/cc
+      (let ((tag (list nil)) (winds *winds*))
+        (catch tag
+          (funcall procedure
+                   (lambda (&optional (value nil supplied) &rest more)
+                     (when (or more (not supplied))
+                       (setf value (apply #'scheme-values (and supplied (cons value more)))))
+                     (unless (eq winds *winds*) (switch-winds winds value))
+                     (throw tag value)))))))
   (let ((saved *continuation*) (winds *winds*))
     (tail-call procedure
                (lambda (&rest answers)
@@ -129,6 +166,20 @@
 ;; GUARD evaluates its clauses outside the body's dynamic extent. If
 ;; no clause matches, resume the original handler to raise again there.
 (defun scheme-guard (handler body)
+  (when *direct*
+    (return-from scheme-guard
+      (let* ((tag (list nil)) (winds *winds*)
+             (caught
+               (catch tag
+                 (return-from scheme-guard
+                   (with-exception-handler
+                    (lambda (condition)
+                      (switch-winds winds nil)
+                      (throw tag (list condition)))
+                    body)))))
+        ;; The spike raises again from here, not from the original context.
+        (funcall handler (car caught)
+                 (lambda () (signal-exception (car caught) t))))))
   (push-next (lambda (thunk) (tail-call thunk)))
   (call/cc
    (lambda (escape)
@@ -158,6 +209,15 @@
 ;; Catch failures outside the dispatch loop. A primitive can fail while
 ;; winds and handlers are still active. Keep them until Scheme has had
 ;; a chance to handle the error or run every applicable cleanup.
+(defun finish-direct (entry)
+  (finish-call
+   (catch 'scheme-top
+     (handler-bind
+         ((error (lambda (condition)
+                   (throw 'scheme-top
+                     (signal-exception (scheme-error (princ-to-string condition) nil) nil)))))
+       (funcall entry)))))
+
 (defun finish-call (value)
   (loop
     (handler-case
@@ -235,6 +295,34 @@
       (if forms (expression (car forms) next) (deliver (literal +unspecified+) next))))
 
 (defvar *internal-definitions* :top-level)
+;; Direct builds keep a never-assigned local in its home, with no cell.
+(defvar *assigned* :unknown)
+(defvar *unboxed* nil)
+(defvar *arm-value* nil)
+
+(defun arm-next ()
+  (and *arm-value* #'identity))
+
+(defun finish (value)
+  (unless (eq value :done) (emit :return value))
+  :done)
+
+(defun bind-home (name home)
+  (cond ((and *direct* (listp *assigned*) (not (member name *assigned*)))
+         (push name *unboxed*)
+         (push (cons name home) (builder-locals *body*)))
+        (t (push (cons name (result :cons home (literal nil))) (builder-locals *body*)))))
+
+(defun variable-value (node)
+  (let ((name (variable-name node)))
+    (or (and *direct* (member name *unboxed*) (lexical-home name))
+        (result :car (cell node)))))
+
+(defun call-homes (homes next)
+  (cond (next (funcall next (apply #'result :invoke homes)))
+        (t (apply #'emit :save-invoke nil homes)
+           (emit :return-saved)
+           :done)))
 (defvar *assigned-locals* nil)
 (defvar *direct-locals* nil)
 
@@ -247,12 +335,13 @@
   ;; in nested closures, even if we cannot tell whether they will run.
   (let ((names nil))
     (labels ((walk (node)
-               (let ((form (syntax-value node)))
+               (let ((form (if (syntax-p node) (syntax-value node) node)))
                  (when (consp form)
-                   (let ((op (syntax-value (first form))))
+                   (let ((op (if (syntax-p (first form)) (syntax-value (first form)) (first form))))
                      (unless (eq op (identifier "quote"))
                        (when (and (eq op (identifier "set!")) (consp (cdr form)))
-                         (pushnew (syntax-value (second form)) names))
+                         (pushnew (if (syntax-p (second form)) (syntax-value (second form)) (second form))
+                                  names))
                        (loop for tail = form then (cdr tail) while (consp tail)
                              do (walk (car tail)))))))))
       (mapc #'walk body))
@@ -285,21 +374,82 @@
     (when (< (length args) required) (error "too few arguments"))
     (transfer function (append (subseq args 0 required) (list (nthcdr required args))))))
 
-(defun procedure (node params body)
+;; A direct build turns a tail call from a procedure to itself into a
+;; jump to the top of its own frame. SELF names the unassigned local
+;; that holds the procedure being compiled.
+(defvar *self* nil)
+(defvar *self-name* nil)
+
+(defun self-call-p (head args next)
+  (and *direct* (null next) *self* (eq head (first *self*)) (eq *body* (second *self*))
+       (= (length args) (fourth *self*))))
+
+(defun self-jump (args)
+  (labels ((collect (rest homes)
+             (if rest
+                 ;; A fresh home keeps each new value while the
+                 ;; parameters are overwritten, as in a swap.
+                 (expression (car rest)
+                   (lambda (home) (collect (cdr rest) (cons (result :copy home) homes))))
+                 (progn
+                   (loop for home in (reverse homes) for i from 0 do (emit :copy i home))
+                   (emit :poll)
+                   (emit :jump (third *self*))
+                   :done))))
+    (collect args nil)))
+
+(defun procedure (node params body &optional self)
   (unless body (fail node "missing procedure body"))
   (let* ((rest (last-tail params))
          (fixed (loop for tail = params then (cdr tail) while (consp tail) collect (car tail)))
          (all (if rest (append fixed (list rest)) fixed))
          (fn (closure (length all)
                (lambda ()
-                 (loop for param in all for i from 0 for name = (variable-name param) do
-                   (when (assoc name (builder-locals *body*)) (fail param "duplicate parameter"))
-                   (push (cons name (result :cons i (literal nil))) (builder-locals *body*)))
-                 (procedure-body body)))))
+                 (let* ((start (gensym))
+                        (names (mapcar #'variable-name all))
+                        (*self* (and *direct* self (null rest)
+                                     (list self *body* start (length all)))))
+                   (when *self*
+                     (emit :label start)
+                     ;; Never-assigned parameters hold plain values, so a
+                     ;; scalar double loop can run them in registers.
+                     (when (and (null (cdr body)) (listp *assigned*)
+                                (notany (lambda (name) (member name *assigned*)) names))
+                       (let ((plan (double-loop-plan self names (car body))))
+                         (when plan
+                           (emit :poll)
+                           (emit-double-loop plan
+                                             (loop for name in names for i from 0
+                                                   collect (cons name i))
+                                             start)))))
+                   (loop for param in all for i from 0 for name in names do
+                     (when (assoc name (builder-locals *body*)) (fail param "duplicate parameter"))
+                     (bind-home name i))
+                   (procedure-body body))))))
     (if rest (result :invoke (literal #'variadic) fn (literal (length fixed))) fn)))
+
+(defun leading-definition-p (body)
+  (let ((items (and body (syntax-value (car body)))))
+    (and (consp items) (eq (syntax-value (car items)) (identifier "define")))))
+
+(defun direct-let (args next)
+  (let ((pairs (mapcar #'proper-items (proper-items (car args)))))
+    (labels ((bind (rest homes)
+               (cond (rest
+                      (unless (= (length (car rest)) 2)
+                        (fail (car args) "expected a name and initializer"))
+                      (expression (second (car rest))
+                                  (lambda (home) (bind (cdr rest) (cons home homes)))))
+                     (t
+                      (loop for pair in pairs for home in (reverse homes)
+                            do (bind-home (variable-name (first pair)) home))
+                      (compile-sequence (cdr args) next)))))
+      (bind pairs nil))))
 
 (defun parallel-let (node args next)
   (unless args (fail node "missing bindings"))
+  (when (and *direct* (cdr args) (not (leading-definition-p (cdr args))))
+    (return-from parallel-let (direct-let args next)))
   (let ((names nil) (initializers nil) (key (gensym)))
     (dolist (binding (proper-items (car args)))
       (let ((pair (proper-items binding)))
@@ -324,6 +474,24 @@
 (defun branch (test next yes no)
   ;; Both branches share a single continuation. Never duplicate the
   ;; rest of the enclosing program for each path through a conditional.
+  (when *direct*
+    (return-from branch
+      (let ((otherwise (gensym)))
+        (emit :branch-eq test (literal +false+) otherwise)
+        (cond (next
+               (let ((dst (home)) (done (gensym)))
+                 (let ((*arm-value* t))
+                   (emit :copy dst (funcall yes))
+                   (emit :jump done)
+                   (emit :label otherwise)
+                   (emit :copy dst (funcall no)))
+                 (emit :label done)
+                 (funcall next dst)))
+              (t
+               (let ((*arm-value* nil))
+                 (finish (funcall yes))
+                 (emit :label otherwise)
+                 (finish (funcall no))))))))
   (save-next next)
   (let ((dst (home)) (otherwise (gensym)) (done (gensym)))
     (emit :branch-eq test (literal +false+) otherwise)
@@ -334,13 +502,176 @@
     (emit :label done)
     dst))
 
+;; Homes known to hold a fixnum literal need no tag test. Home numbers
+;; are private to a body, so remember the body with each one.
+(defvar *fixnum-homes* nil)
+
+(defun fixnum-home-p (home)
+  (loop for (body . known) in *fixnum-homes*
+        thereis (and (eq body *body*) (eql known home))))
+
+(defun fixnum-guard (home slow)
+  (unless (fixnum-home-p home)
+    (emit :branch-nil (result :fixnum-test home (literal t) most-negative-fixnum
+                              most-positive-fixnum)
+          slow)))
+
+(defun jump-unless-false (value target)
+  (let ((skip (gensym)))
+    (emit :branch-eq value (literal +false+) skip)
+    (emit :jump target)
+    (emit :label skip)))
+
+(defun compare-branch (op fn x y negate otherwise)
+  ;; Jump to OTHERWISE when the comparison is false, or true if NEGATE.
+  (let ((slow (gensym)) (join (gensym)))
+    (fixnum-guard x slow)
+    (fixnum-guard y slow)
+    (cond ((equal op "=")
+           (if negate
+               (emit :branch-eq x y otherwise)
+               (let ((same (gensym)))
+                 (emit :branch-eq x y same)
+                 (emit :jump otherwise)
+                 (emit :label same))))
+          (t
+           (destructuring-bind (kind a b)
+               (cond ((equal op "<") (if negate (list :exit-lt x y) (list :exit-ge x y)))
+                     ((equal op ">") (if negate (list :exit-lt y x) (list :exit-ge y x)))
+                     ((equal op "<=") (if negate (list :exit-ge y x) (list :exit-lt y x)))
+                     (t (if negate (list :exit-ge x y) (list :exit-lt x y))))
+             (emit kind a b otherwise))))
+    (emit :jump join)
+    (emit :label slow)
+    ;; Two finite doubles compare inline. Anything else asks the library.
+    (let ((value (guarded-double-operation x y t
+                   (lambda () (loop-predicate op (result :real-compare x y) (literal 0)))
+                   (lambda () (result :invoke (literal fn) x y)))))
+      (if negate
+          (jump-unless-false value otherwise)
+          (emit :branch-eq value (literal +false+) otherwise)))
+    (emit :label join)))
+
+(defun test-form (node negate k)
+  ;; K receives a function that emits the jump taken when the test fails.
+  (let* ((form (syntax-value node))
+         (head (and (consp form) (syntax-value (first form))))
+         (op (and (name-p head) (not (lexical-home head)) (symbol-name head)))
+         (standard (and op (standard-procedure head)))
+         (args (and (consp form) (cdr form))))
+    (flet ((unary (emitter)
+             (expression (first args)
+               (lambda (x) (funcall k (lambda (otherwise) (funcall emitter x otherwise))))))
+           (binary (emitter)
+             (expression (first args)
+               (lambda (x)
+                 (expression (second args)
+                   (lambda (y) (funcall k (lambda (otherwise) (funcall emitter x y otherwise)))))))))
+      (cond ((and standard (equal op "not") (= 1 (length args)))
+             (test-form (first args) (not negate) k))
+            ((and standard (= 2 (length args)) (standard-binary head op)
+                  (member op '("=" "<" ">" "<=" ">=") :test #'equal))
+             (binary (lambda (x y otherwise) (compare-branch op standard x y negate otherwise))))
+            ((and standard (equal op "eq?") (= 2 (length args)))
+             (binary (lambda (x y otherwise)
+                       (if negate
+                           (emit :branch-eq x y otherwise)
+                           (let ((same (gensym)))
+                             (emit :branch-eq x y same)
+                             (emit :jump otherwise)
+                             (emit :label same))))))
+            ((and standard (equal op "null?") (= 1 (length args)))
+             (unary (lambda (x otherwise)
+                      (if negate
+                          (emit :branch-nil x otherwise)
+                          (let ((empty (gensym)))
+                            (emit :branch-nil x empty)
+                            (emit :jump otherwise)
+                            (emit :label empty))))))
+            ((and standard (equal op "pair?") (= 1 (length args)))
+             (unary (lambda (x otherwise)
+                      (let ((pair (result :tag-test x (literal t) :cons)))
+                        (if negate
+                            (let ((atom (gensym)))
+                              (emit :branch-nil pair atom)
+                              (emit :jump otherwise)
+                              (emit :label atom))
+                            (emit :branch-nil pair otherwise))))))
+            (t
+             (expression node
+               (lambda (value)
+                 (funcall k (lambda (otherwise)
+                              (if negate
+                                  (jump-unless-false value otherwise)
+                                  (emit :branch-eq value (literal +false+) otherwise)))))))))))
+
+(defun direct-arms (emit-branch next yes no)
+  (let ((otherwise (gensym)))
+    (funcall emit-branch otherwise)
+    (cond (next
+           (let ((dst (home)) (done (gensym)))
+             (let ((*arm-value* t))
+               (emit :copy dst (funcall yes))
+               (emit :jump done)
+               (emit :label otherwise)
+               (emit :copy dst (funcall no)))
+             (emit :label done)
+             (funcall next dst)))
+          (t
+           (let ((*arm-value* nil))
+             (finish (funcall yes))
+             (emit :label otherwise)
+             (finish (funcall no)))))))
+
+(defun direct-arithmetic (node items x y)
+  ;; Fixnum operands stay inline. Everything else calls the library procedure.
+  (let* ((head (syntax-value (first items))) (op (symbol-name head))
+         (fn (standard-binary head op))
+         (kind (cond ((equal op "+") :add) ((equal op "-") :sub))))
+    (if kind
+        (let ((slow (gensym)) (join (gensym)) (dst (home)))
+          (fixnum-guard x slow)
+          (fixnum-guard y slow)
+          (emit kind dst x y)
+          (emit :jump join)
+          (emit :label slow)
+          ;; Doubles stay inline too. Other numbers ask the library.
+          (emit :copy dst (guarded-double-operation x y nil
+                            (lambda () (result kind x y))
+                            (lambda () (result :invoke (literal fn) x y))))
+          (emit :label join)
+          dst)
+        (loop-numeric-result node items x y))))
+
+(defun direct-division (kind fn x y)
+  ;; The inline divide needs a fixnum dividend and a positive fixnum
+  ;; divisor. Zero, negative and other divisors ask the library.
+  (let ((slow (gensym)) (join (gensym)) (dst (home)))
+    (fixnum-guard x slow)
+    (fixnum-guard y slow)
+    (emit :exit-ge (literal 0) y slow)
+    (emit :fixnum-divide dst x y kind)
+    (emit :jump join)
+    (emit :label slow)
+    (emit :invoke dst (literal fn) x y)
+    (emit :label join)
+    dst))
+
 (defun conditional (node args next)
   (unless (<= 2 (length args) 3) (fail node "expected two or three operands for if"))
+  (when *direct*
+    (return-from conditional
+      (test-form (first args) nil
+        (lambda (emit-branch)
+          (direct-arms emit-branch next
+            (lambda () (expression (second args) (arm-next)))
+            (lambda () (if (third args) (expression (third args) (arm-next))
+                           (literal +unspecified+))))))))
   (expression (first args)
     (lambda (test)
       (branch test next
-              (lambda () (expression (second args) nil))
-              (lambda () (if (third args) (expression (third args) nil) (literal +unspecified+)))))))
+              (lambda () (expression (second args) (arm-next)))
+              (lambda () (if (third args) (expression (third args) (arm-next)) (literal +unspecified+)))))))
 
 (defun short-circuit (args next and-p)
   (cond ((null args) (deliver (literal (if and-p +true+ +false+)) next))
@@ -349,7 +680,7 @@
          (expression (first args)
            (lambda (test)
              (let ((keep (lambda () test))
-                   (more (lambda () (short-circuit (rest args) nil and-p))))
+                   (more (lambda () (short-circuit (rest args) (arm-next) and-p))))
                (branch test next (if and-p more keep) (if and-p keep more))))))))
 
 (defun clauses (args next &optional fallback)
@@ -363,12 +694,24 @@
                 (not (lexical-home (identifier "else"))))
            (when (cdr args) (fail (first args) "else must come last"))
            (compile-sequence (cdr clause) next))
+          ((and *direct* (cdr clause)
+                (not (eq (syntax-value (second clause)) (identifier "=>"))))
+           (test-form (car clause) nil
+             (lambda (emit-branch)
+               (direct-arms emit-branch next
+                 (lambda () (compile-sequence (cdr clause) (arm-next)))
+                 (lambda () (clauses (cdr args) (arm-next) fallback))))))
           (t
            (expression (car clause)
              (lambda (test)
                (branch test next
                        (lambda ()
                          (cond ((null (cdr clause)) test)
+                               ((and *direct* (eq (syntax-value (second clause)) (identifier "=>"))
+                                     (not (lexical-home (identifier "=>"))))
+                                (let ((k (arm-next)))
+                                  (expression (third clause)
+                                    (lambda (receiver) (call-homes (list receiver test) k)))))
                                ((and (eq (syntax-value (second clause)) (identifier "=>"))
                                      (not (lexical-home (identifier "=>"))))
                                 (unless (= (length clause) 3) (fail (car args) "invalid => clause"))
@@ -378,8 +721,8 @@
                                     (lambda (receiver)
                                       (result :invoke (literal #'tail-call)
                                               receiver (lexical-home key))))))
-                               (t (compile-sequence (cdr clause) nil))))
-                       (lambda () (clauses (cdr args) nil fallback)))))))))
+                               (t (compile-sequence (cdr clause) (arm-next)))))
+                       (lambda () (clauses (cdr args) (arm-next) fallback)))))))))
 
 (defun guard-form (node args next)
   (unless (cdr args) (fail node "missing guard body"))
@@ -393,6 +736,9 @@
                  (push (cons name (result :cons 0 (literal nil))) (builder-locals *body*))
                  (clauses (cdr spec) nil key)))))
          (body (procedure node nil (cdr args))))
+    (when *direct*
+      (return-from guard-form
+        (call-homes (list (literal #'scheme-guard) handler body) next)))
     (save-next next)
     (result :invoke (literal #'tail-call) (literal #'scheme-guard) handler body)))
 
@@ -444,10 +790,21 @@
         (cond
           (plan (store (apply #'loop-procedure plan)))
           (signature
-           (store (or (and (or global (not (member name *assigned-locals*)))
+           (store (or (and (not *direct*) (or global (not (member name *assigned-locals*)))
                            (closed-definition node name (cdr signature) (cdr args) global))
-                      (procedure node (cdr signature) (cdr args)))))
-          (t (expression (second args) #'store)))))))
+                      (procedure node (cdr signature) (cdr args)
+                                 (and (not global) (listp *assigned*)
+                                      (not (member name *assigned*)) name)))))
+          (t (let* ((init (syntax-value (second args)))
+                    (head (and (consp init) (syntax-value (first init))))
+                    ;; The lambda case consumes the name before it compiles
+                    ;; anything else, so no later procedure can see it.
+                    (*self-name* (and (not global) (listp *assigned*)
+                                      (not (member name *assigned*))
+                                      (eq head (identifier "lambda"))
+                                      (not (lexical-home head))
+                                      name)))
+               (expression (second args) #'store))))))))
 
 (defvar *standard-definitions* nil)
 (defvar *imported-bindings* nil)
@@ -507,7 +864,7 @@
            (apply #'result :invoke (literal fn)
                   (if earlier (lexical-home earlier) (literal nil))
                   (mapcar #'lexical-home (reverse ready)))))
-    (cond ((and forms (>= (length ready) *argument-group-size*))
+    (cond ((and forms (not *direct*) (>= (length ready) *argument-group-size*))
            (save-next
             (lambda (prefix)
               (let ((key (gensym)))
@@ -525,6 +882,7 @@
            ;; Operands may have suspended. The callee itself cannot suspend
            ;; or return a transfer, so its answer is available immediately.
            (deliver (apply #'result :invoke (mapcar #'lexical-home (reverse ready))) next))
+          (*direct* (call-homes (mapcar #'lexical-home (reverse ready)) next))
           (t
            (save-next next)
            (if earlier
@@ -535,11 +893,15 @@
 
 (defun expression (node next)
   (let ((value (syntax-value node)))
-    (cond ((name-p value) (deliver (result :car (cell node)) next))
+    (cond ((name-p value) (deliver (variable-value node) next))
           ((null value) (fail node "empty application"))
           ((datum-label-p value) (fail node "label reference outside a datum"))
           ((simple-vector-p value) (deliver (literal (datum node)) next))
-          ((atom value) (deliver (literal value) next))
+          ((atom value)
+           (let ((home (literal value)))
+             (when (and *direct* (typep value 'fixnum))
+               (push (cons *body* home) *fixnum-homes*))
+             (deliver home next)))
           (t
            (let* ((items (proper-items node)) (args (rest items))
                   (head (syntax-value (first items)))
@@ -564,7 +926,10 @@
                 (let* ((formals (first args)) (params (syntax-value formals)))
                   (unless (or (listp params) (name-p params))
                     (fail formals "invalid parameter list"))
-                  (deliver (procedure node (if (name-p params) formals params) (rest args)) next)))
+                  ;; Only the initializer itself is the named procedure.
+                  (let ((self *self-name*) (*self-name* nil))
+                    (deliver (procedure node (if (name-p params) formals params) (rest args) self)
+                             next))))
                ((equal op "define") (define-binding node args next))
                ((equal op "set!")
                 (unless (= 2 (length args)) (fail node "set! takes two operands"))
@@ -572,6 +937,32 @@
                   (lambda (value)
                     (emit :cell-store (cell (first args)) value)
                     (deliver (literal +unspecified+) next))))
+               ((and binary *direct*)
+                (direct-binary args next
+                  (lambda (x y) (direct-arithmetic node items x y))))
+               ((and *direct* (equal op "list") args (<= (length args) 8) (standard-procedure head))
+                ;; Evaluate left to right, then build the list from its tail.
+                (labels ((collect (rest homes)
+                           (if rest
+                               (expression (car rest)
+                                 (lambda (home) (collect (cdr rest) (cons home homes))))
+                               (let ((tail (literal nil)))
+                                 (dolist (home homes) (setf tail (result :cons home tail)))
+                                 (deliver tail next)))))
+                  (collect args nil)))
+               ((and *direct* (= 2 (length args)) (standard-procedure head)
+                     (assoc op '(("quotient" . :truncate) ("remainder" . :rem) ("modulo" . :mod)
+                                 ("truncate-quotient" . :truncate) ("truncate-remainder" . :rem)
+                                 ("floor-remainder" . :mod))
+                            :test #'equal))
+                (let ((kind (cdr (assoc op '(("quotient" . :truncate) ("remainder" . :rem)
+                                             ("modulo" . :mod) ("truncate-quotient" . :truncate)
+                                             ("truncate-remainder" . :rem) ("floor-remainder" . :mod))
+                                        :test #'equal)))
+                      (fn (standard-procedure head)))
+                  (direct-binary args next (lambda (x y) (direct-division kind fn x y)))))
+               ((and *direct* (equal op "eq?") (= 2 (length args)) (standard-procedure head))
+                (direct-binary args next (lambda (x y) (loop-predicate "=" x y))))
                (binary
                 (direct-binary args next
                   (lambda (x y) (numeric-result binary x y (syntax-location node)))))
@@ -586,7 +977,8 @@
                     (expression (first args)
                       (lambda (x) (deliver (pair-result items path x) next)))))
                ((direct-local-p head args) (application items next :direct t))
-               ((and (consp head) (closed-loop head args next)))
+               ((self-call-p head args next) (self-jump args))
+               ((and (consp head) (not *direct*) (closed-loop head args next)))
                (t (application items next :add-location
                                (when (and (equal op "+") (= (length args) 2))
                                  (syntax-location node))))))))))
@@ -596,10 +988,12 @@
 
 (defun run-compiled-form (entry)
   (let ((*continuation* nil) (*winds* nil) (*handlers* nil))
-    (finish-call (funcall entry))))
+    (if *direct* (finish-direct entry) (finish-call (funcall entry)))))
 
 (defun execute-form (node)
   (let* ((*core-name* 'scheme)
+         (*assigned* (if *direct* (assigned-locals (list node)) :unknown))
+         (*unboxed* nil) (*fixnum-homes* nil)
          (entry (compile-body 0 (lambda () (expression node nil)))))
     ;; The same path handles library initializers and program forms.
     ;; Save their compiled closures in dependency order without running

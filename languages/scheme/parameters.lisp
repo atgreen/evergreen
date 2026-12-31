@@ -9,6 +9,7 @@
 (defun register-parameter (value converter)
   (let* ((key (parameter value converter))
          (proc (lambda (&optional (new nil supplied))
+                 (settled
                  (let ((entry (assoc key *parameters*)))
                    (cond (supplied
                           ;; SRFI 39 updates the innermost dynamic cell after
@@ -19,15 +20,19 @@
                                        +unspecified+))
                           (tail-call converter new))
                          (entry (cdr entry))
-                         (t (parameter-initial key)))))))
+                         (t (parameter-initial key))))))))
     (setf (gethash proc *parameter-procedures*) key)
     proc))
 
 (defun make-parameter (initial &optional (converter #'identity))
-  (push-next (lambda (value) (register-parameter value converter)))
-  (tail-call converter initial))
+  (settled
+    (push-next (lambda (value) (register-parameter value converter)))
+    (tail-call converter initial)))
 
 (defun convert-parameters (body args outer bindings)
+  (settled (convert-parameters-1 body args outer bindings)))
+
+(defun convert-parameters-1 (body args outer bindings)
   ;; Run converters in the original environment. A converter may itself
   ;; save the pending work, so keep each partial set of bindings immutable.
   (if args

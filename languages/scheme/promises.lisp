@@ -10,8 +10,11 @@
   p)
 
 (defun force-promise (promise)
+  (settled (force-promise-1 promise)))
+
+(defun force-promise-1 (promise)
   (let* ((p (promise-root promise)) (kind (promise-kind p)) (data (promise-data p)))
-    (when (eq kind :ready) (return-from force-promise data))
+    (when (eq kind :ready) (return-from force-promise-1 data))
     (push-next
      (lambda (answer)
        ;; Recursive force or re-entry through a saved continuation may

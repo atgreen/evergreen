@@ -83,11 +83,18 @@ test-egpy: egpy ## Run standalone Python checks against CPython where available
 	python3 tests/languages/python-features.py
 	python3 tests/languages/python-generators.py
 
-.PHONY: egscm test-egscm test-r7rs test-scheme-packages
+.PHONY: egscm test-egscm test-egscm-direct test-r7rs test-scheme-packages
 egscm: target/release/egscm ## Build the standalone Scheme executable
 
 target/release/egscm: $(EGCL) languages/scheme/unicode.sexp languages/core.lisp $(wildcard languages/scheme/*.lisp languages/scheme/*.scm languages/scheme/srfi/*.sld)
 	EGCL_SAVE_LANGUAGE=1 $(EGCL) --no-init --load languages/scheme/build.lisp
+
+# Native calls for Scheme (eg2-qt2r). Not shipped while continuations can only escape.
+target/release/egscm-direct: $(EGCL) languages/scheme/unicode.sexp languages/core.lisp $(wildcard languages/scheme/*.lisp languages/scheme/*.scm languages/scheme/srfi/*.sld)
+	EGSCM_DIRECT=1 EGSCM_OUTPUT=$@ EGCL_SAVE_LANGUAGE=1 $(EGCL) --no-init --load languages/scheme/build.lisp
+
+test-egscm-direct: egscm target/release/egscm-direct ## Compare the native-call Scheme build with the shipped one
+	python3 tests/languages/scheme-direct.py
 
 test-egscm: egscm ## Run Scheme reader and standalone application checks
 	$(EGCL) --no-init --load tests/languages/scheme-reader.lisp
