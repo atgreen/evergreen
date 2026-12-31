@@ -23,7 +23,8 @@
 ;; Each supported R7RS-large name resolves to its SRFI before lookup,
 ;; so both imports share one initialization and one set of binding cells.
 (defparameter *standard-srfi-libraries*
-  (loop for (word number) in '(("list" 1) ("box" 111) ("sort" 132) ("vector" 133))
+  (loop for (word number) in '(("list" 1) ("box" 111) ("comparator" 128)
+                               ("sort" 132) ("vector" 133))
         collect (cons (list (identifier "scheme") (identifier word)) (srfi-name number))))
 
 (defun canonical-library-name (name)

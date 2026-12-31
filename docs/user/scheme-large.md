@@ -38,7 +38,7 @@ that needs to preserve the input can use `delete-duplicates`.
 | stream | 41 | Open |
 | list-queue | 117 | Open |
 | ephemeron | 124 | Open |
-| comparator | 128 | Open |
+| comparator | 128 | Larceny 158/158 |
 
 ## Tangerine
 

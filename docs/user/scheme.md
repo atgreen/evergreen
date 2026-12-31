@@ -125,9 +125,9 @@ R6RS libraries or private modules may need porting.
 
 A Scheme Request for Implementation (SRFI) describes a reusable Scheme
 extension. Implementations choose which ones to supply. This build ships
-19 numbered imports. No package installation is needed for these.
+20 numbered imports. No package installation is needed for these.
 The [R7RS-large coverage table](scheme-large.md) tracks additional
-standard names for lists, boxes, sorting and vectors.
+standard names for lists, boxes, comparators, sorting and vectors.
 
 | Import numbers | What they provide, in order |
 | --- | --- |
@@ -136,6 +136,7 @@ standard names for lists, boxes, sorting and vectors.
 | 11, 16, 23 | Multiple-value bindings, case-lambda, error reporting |
 | 26, 27, 34, 39 | Partial application, random sources, exceptions, parameters |
 | 64, 98, 111, 112 | Tests, environment variables, boxes, system information |
+| 128 | Comparators for equality, ordering and hashing |
 | 132, 133 | Sorting and selection, vector operations |
 
 For example, sort a copy of a vector and find the sum of its first
@@ -146,6 +147,17 @@ three elements. The original vector stays in its input order.
 (define scores (vector 9 2 7 4))
 (define ordered (vector-sort < scores))
 (write (vector-fold + 0 (vector-copy ordered 0 3)))  ; 13
+```
+
+A comparator bundles the rules for comparing and hashing values.
+For example, import `(scheme comparator)` and `(scheme sort)` alongside
+`(scheme base)` to sort strings without distinguishing letter case.
+
+```scheme
+(import (scheme base) (scheme char) (scheme comparator) (scheme sort))
+(define by-name (make-comparator string? string-ci=? string-ci<? string-ci-hash))
+(list-stable-sort (comparator-ordering-predicate by-name)
+                  '("oak" "Ash" "ash"))  ; ("Ash" "ash" "oak")
 ```
 
 Use `(srfi 27)` for repeatable simulations. Call

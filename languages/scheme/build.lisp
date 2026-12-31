@@ -14,7 +14,7 @@
 (load "languages/scheme/text.lisp")
 (load "languages/scheme/numbers.lisp")
 (load "languages/scheme/srfi.lisp")
-(evergreen.scheme::bundle-srfis '(1 2 8 26 27 64 111 132 133))
+(evergreen.scheme::bundle-srfis '(1 2 8 26 27 64 111 128 132 133))
 (load "languages/scheme/system.lisp")
 (load "languages/scheme/devices.lisp")
 (load "languages/scheme/ports.lisp")
