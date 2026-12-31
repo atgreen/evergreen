@@ -538,6 +538,11 @@ over a variadic branch with the same minimum argument count.
 With no extra arguments the rest binding is `nil`. A `recur` inside
 the variadic branch supplies the rest binding as one value.
 
+Use `#(+ % 1)` for a short anonymous function. Inside `#(...)`, `%` and
+`%1` name the first argument, `%2` names the second and `%&` holds extra
+arguments. The highest numbered argument determines how many positions
+are required. Nested shorthand functions are rejected.
+
 The vector test retains four versions across GC at sizes 32, 33, 1,024,
 1,025, 32,768 and 32,769. On Linux x86-64 the mean bytes allocated per
 index-zero update were 513, 785, 785, 1,057, 1,057 and 1,329 respectively
@@ -597,6 +602,22 @@ code points, so ordering above U+FFFF can differ from JVM UTF-16
 ordering. One-argument `slurp` reads a UTF-8 file by name or reads
 the dynamic input stream `*in*` to the end. URL and encoding options
 are unsupported.
+
+The built-in `clojure.string` namespace provides `blank?`, `trim`, `triml`,
+`trimr`, `trim-newline`, `join`, `reverse`, `upper-case`, `lower-case`,
+`capitalize`, `index-of`, `last-index-of`, `includes?`, `starts-with?`,
+`ends-with?` and `split-lines`. Search offsets count Unicode code points.
+Case conversion uses the native character mappings and can differ for
+locale-sensitive or multi-character conversions. This example prints `2`.
+
+```clojure
+(require '[clojure.string :as str])
+(println (->> [" Ada " "" "Ada" "Grace"]
+              (map str/trim)
+              (remove str/blank?)
+              frequencies
+              (#(get % "Ada"))))
+```
 
 [Macro tests](clojure-macros.py) cover top-level `defmacro`,
 `macroexpand-1`, `macroexpand`, syntax quote, `~` and `~@`. The reader

@@ -43,6 +43,38 @@
                            (otherwise (error "~A: invalid escape" where))) out))
             (t (write-char ch out))))))
 
+(defvar *fn-arguments* nil)
+
+(defun argument-symbol (index)
+  (or (gethash index *fn-arguments*)
+      (setf (gethash index *fn-arguments*) (gensym "arg__"))))
+
+(defun read-argument (text where)
+  (cond ((equal text "%") (argument-symbol 1))
+        ((equal text "%&") (argument-symbol :rest))
+        ((and (char/= (char text 1) #\0) (every #'digit-char-p (subseq text 1)))
+         (argument-symbol (parse-integer text :start 1)))
+        (t (error "~A: argument literal must be %, %& or %integer" where))))
+
+(defun read-function-literal (where read-body)
+  (when *fn-arguments* (error "~A: nested #() forms are not allowed" where))
+  ;; Generate fresh parameters while reading, including any skipped
+  ;; positions. A reference to %3 alone still defines a three-argument fn.
+  (let* ((*fn-arguments* (make-hash-table))
+         (body (funcall read-body #\) where))
+         (rest (gethash :rest *fn-arguments*))
+         (arity 0))
+    (maphash (lambda (key value)
+               (declare (ignore value))
+               (when (integerp key) (setf arity (max arity key))))
+             *fn-arguments*)
+    (when (> arity 20) (error "~A: more than 20 positional arguments" where))
+    (let ((params (loop for i from 1 to arity collect (form (argument-symbol i) where))))
+      (when rest
+        (setf params (append params (list (form (clojure-name "&") where) (form rest where)))))
+      (list (form (clojure-name "fn*") where) (form (vector-form params) where)
+            (form (or body :empty) where)))))
+
 (defun read-token (in first where)
   (let* ((text (with-output-to-string (out)
                  (write-char first out)
@@ -50,7 +82,8 @@
                        until (or (null c) (space-p c) (find c "()[]{};\"`~^@"))
                        do (write-char (take in) out))))
          (start (if (find first "+-") 1 0)))
-    (cond ((equal text "nil") nil)
+    (cond ((and *fn-arguments* (char= first #\%)) (read-argument text where))
+          ((equal text "nil") nil)
           ((equal text "true") :true)
           ((equal text "false") :false)
           ((eql 0 (search "::" text)) (namespace-keyword text where))
@@ -88,9 +121,10 @@
                 (#\@ (return-from read-form
                        (prefixed-form where "clojure.core/deref" (required where))))
                 (#\# (case (take in)
+                       (#\( (read-function-literal where #'items))
                        (#\{ (map-form (items #\} where) t))
                        (#\' (return-from read-form (prefixed-form where "var" (required where))))
-                       (otherwise (error "~A: expected a set or Var" where))))
+                       (otherwise (error "~A: expected a set, function or Var" where))))
                 ((#\) #\] #\}) (error "~A: unexpected ~C" where ch))
                 (otherwise (read-token in ch where)))
               where)))))

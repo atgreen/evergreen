@@ -59,3 +59,33 @@ with TemporaryDirectory() as tmp:
                            capture_output=True, timeout=30)
         assert (p.returncode, p.stdout, p.stderr) == (0, "π\n|雪\ncafé\n".encode(), b""), p
         print(f"{command[-1]}: UTF-8 stdin and relative file passed")
+
+compare(r"""
+(require '[clojure.string :as str])
+(println (->> [" Ada " "" "Ada" "Grace"]
+              (map str/trim)
+              (remove str/blank?)
+              frequencies
+              (#(get % "Ada"))))
+(prn (map str/blank? [nil "" " " "\t\n" "　" " " "a"]))
+(prn [(str/triml "　café ") (str/trimr " 猫 \t") (str/trim-newline "a \r\n\n")])
+(prn [(str/join [1 nil 2]) (str/join "|" ["a" nil "b"]) (str/join "," [])])
+(prn [(str/reverse "a😀b") (str/capitalize "fOO") (str/upper-case "abc") (str/lower-case "XYZ")])
+(prn [(str/includes? "abc" "") (str/starts-with? "abcd" "ab")
+      (str/ends-with? "abc" "bc") (str/ends-with? "" "too long")])
+(prn [(str/index-of "abcabc" "bc") (str/index-of "abcabc" "bc" 2)
+      (str/last-index-of "abcabc" "bc") (str/last-index-of "abcabc" "bc" 2)
+      (str/last-index-of "abc" "" -1) (str/index-of "abc" "" 9)])
+(prn [(str/split-lines "a\r\nb\n\n") (str/split-lines "") (str/split-lines "\n")])
+(ns names (:require [clojure.string :refer [join] :rename {join combine}]))
+(println (combine "." ["a" "b"]))
+""", """2
+(true true true true true false false)
+["café " " 猫" "a "]
+["12" "a||b" ""]
+["b😀a" "Foo" "ABC" "xyz"]
+[true true true false]
+[1 4 4 1 nil 3]
+[["a" "b"] [""] []]
+a.b
+""", "clojure.string pipelines, Unicode whitespace and search offsets")

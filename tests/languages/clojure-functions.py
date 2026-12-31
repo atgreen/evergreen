@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Check fixed and variadic dispatch, named recursion and branch-local recur."""
 import os
-from pathlib import Path
 import subprocess
 
-binary = Path(__file__).resolve().parents[2] / "target/release/egclj"
+from clojure_reference import binary, compare
+
 program = """
 (defn choose ([x & xs] [:more x xs]) ([] :zero) ([x] [:one x]))
 (println [(choose) (choose 1) (choose 1 2 3)])
@@ -53,3 +53,20 @@ for tier in ("t1", "t2", "auto"):
                     "one binding after &", "multiple variadic", "wrong recur arity"):
         assert message in p.stderr, p
     print(f"{tier}: arity dispatch, captured named functions, recur and recovery passed")
+
+compare("""
+(println [(#(+ 40 2)) (#(+ % %1) 21) (#(- %3 %1) 1 :ignored 43)])
+(println [(#(vector % %& %2) 1 2 3 4) (#(vec %&)) (#(vec %&) nil false)])
+(println (let [% 40] (map #(+ % 1) [1 2 3])))
+(println (#(get {:x [%1 %2]} :x) 1 2))
+(println (#(apply + %&) 20 22))
+""", """[42 42 42]
+[[1 (3 4) 2] [] [nil false]]
+(2 3 4)
+[1 2]
+42
+""", "anonymous function arguments, omitted positions and rest arguments")
+
+for invalid, message in (("#(inc %x)", "argument literal"), ("#(map #(+ % 1) %)", "nested")):
+    p = subprocess.run([binary, "-"], input=invalid, text=True, capture_output=True, timeout=30)
+    assert p.returncode == 1 and message in p.stderr and "<stdin>:1:" in p.stderr, p

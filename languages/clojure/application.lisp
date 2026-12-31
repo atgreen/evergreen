@@ -172,6 +172,11 @@
     (dolist (name '("user" "clojure.core"))
       (setf (gethash name *namespaces*) (make-imports)))
     (install-core-macros)
+    (setf (gethash "clojure.string" *namespaces*) (make-imports))
+    (string-procedures
+     (lambda (name fn)
+       (let ((key (concatenate 'string "clojure.string/" name)))
+         (setf (gethash key *vars*) (list fn key)))))
     (loop while args for arg = (pop args) do
       (cond ((equal arg "--noinform") (setf noinform t))
             ((equal arg "--tier")

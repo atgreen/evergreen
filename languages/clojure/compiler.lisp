@@ -212,7 +212,7 @@
   (let* ((node (expand-use node)) (value (form-value node)))
     (cond ((and (form-metadata node)
                 (or (map-form-p value) (vector-form-p value) (eq value :empty)
-                    (equal (operator-name value) "fn")))
+                    (member (operator-name value) '("fn" "fn*") :test #'equal)))
            ;; Metadata on a literal or function is evaluated in the same
            ;; lexical scope. Quoted collections keep their metadata as data.
            (let ((where (form-location node)))
@@ -253,7 +253,7 @@
                    ((equal op "lazy-seq")
                     (result :invoke (literal #'deferred)
                             (closure 0 (lambda () (loop-body args nil)))))
-                   ((equal op "fn") (fn-form node args))
+                   ((member op '("fn" "fn*") :test #'equal) (fn-form node args))
                    ((equal op "def") (def-form node args nil))
                    ((equal op "defn") (def-form node args t))
                    ((and (member op '("+" "-" "*" "=") :test #'equal) (= (length args) 2))
