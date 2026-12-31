@@ -26,12 +26,9 @@
        (when s (seq-pair (seq-head s) (lazy-take (1- (exact-value count)) (seq-tail s))))))))
 
 (defun lazy-drop (count xs)
-  (when (direct-drop-p xs) (return-from lazy-drop (direct-drop count xs)))
-  (deferred
-   (lambda ()
-     (loop with s = (as-seq xs) with left = (require-number count)
-           while (and s (plusp left)) do (setf s (seq-next s)) (decf left)
-           finally (return s)))))
+  (if (direct-drop-p xs)
+      (direct-drop count xs)
+      (deferred (lambda () (walk-prefix (as-seq xs) (require-number count))))))
 
 (defun transform-block (s limit fn mode &optional index)
   ;; Leave the tail of the last item untouched. In particular, a lazy

@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 138 example programs, and compares each example's output
+inventory and 140 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -970,6 +970,12 @@ ranges with a signed 32-bit count support direct skipping. For example,
 On these inputs, `drop` checks the count immediately and reports
 overflow above 2,147,483,647. Lists and lazy inputs advance only as
 needed, so dropping a larger count from a short list just yields `()`.
+
+`(nthnext xs n)` returns the sequence after skipping `n` items, or
+`nil` when it runs out. For positive counts `nthrest` returns `()` on
+exhaustion. With zero or a negative count, `nthrest` preserves the
+original collection. For example, `(nthrest [1 2] 0)` returns `[1 2]`
+and `(nthnext [1 2] 0)` returns `(1 2)`.
 
 `(drop-last xs)` leaves off the last item. `(drop-last n xs)` looks
 `n` items ahead, so `(take 3 (drop-last 2 (range)))` yields `(0 1 2)`.

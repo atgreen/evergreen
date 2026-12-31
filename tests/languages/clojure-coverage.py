@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "10ca637277dbcb3d0dea95675d3fdabd74444dcc0d421bf8cf9662f257550d70"
+PROBE_DIGEST = "4de67ce2821f3117c03c69e0fdd662b405a9c5b158079e8a20663e4e7f6334ee"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -158,6 +158,8 @@ PROBES = [
     ("clojure.core/keep-indexed", "2", "(keep-indexed #(when (odd? %1) %2) [1 false 3 4])"),
     ("clojure.core/map-indexed", "1", "(let [xf (map-indexed vector)] [(into [] xf [:a]) (into [] xf [:b])])"),
     ("clojure.core/map-indexed", "2", "(map-indexed vector [nil false])"),
+    ("clojure.core/nthnext", "2", "[(nthnext [1 2] 0) (nthnext [1 2] 2)]"),
+    ("clojure.core/nthrest", "2", "[(nthrest [1 2] 0) (nthrest [1 2] 2)]"),
 ]
 
 

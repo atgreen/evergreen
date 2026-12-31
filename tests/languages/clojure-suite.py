@@ -191,6 +191,8 @@ REQUIRED = {
     "clojure.core-test.not",
     "clojure.core-test.not-any-qmark",
     "clojure.core-test.not-every-qmark",
+    "clojure.core-test.nthnext",
+    "clojure.core-test.nthrest",
     "clojure.core-test.number-qmark",
     "clojure.core-test.object-array",
     "clojure.core-test.odd-qmark",

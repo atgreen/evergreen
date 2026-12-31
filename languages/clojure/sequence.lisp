@@ -125,6 +125,19 @@
              (range-from (+ (unbox-small (bounded-range-start s)) (* n step))
                          (bounded-range-end s) step))))))
 
+(defun walk-prefix (s left)
+  (loop while (and s (plusp left)) do (setf s (seq-next s)) (decf left)
+        finally (return s)))
+
+(defun nth-next (xs n)
+  (if (direct-drop-p xs)
+      (as-seq (direct-drop n xs))
+      (let ((s (as-seq xs)))
+        (when s (walk-prefix s (require-number n))))))
+
+(defun nth-rest (xs n)
+  (if (plusp (require-number n)) (or (nth-next xs n) :empty) xs))
+
 (defun seq-cons (item xs)
   (cond ((null xs) (prepend item :empty))
         ((seq-p xs) (seq-pair item xs))
@@ -287,6 +300,8 @@
   (funcall bind "second" (lambda (x) (seq-head (seq-next (as-seq x)))))
   (funcall bind "rest" (lambda (x) (seq-tail (as-seq x))))
   (funcall bind "next" (lambda (x) (seq-next (as-seq x))))
+  (funcall bind "nthnext" #'nth-next)
+  (funcall bind "nthrest" #'nth-rest)
   (funcall bind "cons" #'seq-cons)
   (funcall bind "list*" #'spliced-list)
   (funcall bind "count" #'collection-size)

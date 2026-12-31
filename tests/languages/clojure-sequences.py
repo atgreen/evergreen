@@ -2,6 +2,37 @@
 """Check traversal without confusing an empty sequence and a nil item."""
 from clojure_reference import compare
 
+compare(r"""
+(defn source [seen n] (lazy-seq (swap! seen conj n) (cons n (source seen (inc n)))))
+(def seen (atom []))
+(def xs (source seen 0))
+(def tail (nthrest xs 2))
+(prn @seen (first tail) @seen (first (nthnext xs 3)) @seen)
+(prn (nthrest [1 2] 0) (nthnext [1 2] 0) (nthrest nil 0) (nthrest nil 1) (nthnext nil nil))
+(prn (nthrest "abc" 0) (nthnext "abc" 1) (nthrest '(nil false 1) 1.1M))
+(prn (nthnext (range 10 0 -2) 3/2) (nthrest (repeat 4 :x) 2N))
+(prn (first (nthnext (range 2147483647) 2000000000))
+     (first (nthrest (repeat :ok) 2000000000)))
+(prn (nthnext '(1 2) 999999999999999999999N)
+     (try (nthrest [1 2] 2147483648) (catch ArithmeticException e :overflow)))
+(prn (try (nthrest nil nil) (catch Throwable e :error))
+     (try (nthnext [] nil) (catch Throwable e :error))
+     (try (nthnext '() nil) (catch Throwable e :error)))
+(def cold (source seen 10))
+(prn (identical? cold (nthrest cold 0)) @seen (first (nthnext cold 0)) @seen)
+(prn (try (nthrest (cons 1 (lazy-seq (throw (ex-info "boom" {})))) 1)
+          :ok (catch Throwable e :error)))
+""", r"""[0 1 2] 2 [0 1 2] 3 [0 1 2 3]
+[1 2] (1 2) nil () nil
+"abc" (\b \c) (1)
+(6 4 2) (:x :x)
+2000000000 :ok
+nil :overflow
+:error :error nil
+true [0 1 2 3] 10 [0 1 2 3 10]
+:error
+""", "nthrest and nthnext identity, lazy boundaries, empty tails and direct jumps")
+
 compare("""
 (defn direct? [xs] (try (drop 2147483648 xs) false (catch ArithmeticException e true)))
 (prn (mapv direct? [[1] (seq [1]) [] (range 3) (range 3N) (range 1.0 3)
