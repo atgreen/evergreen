@@ -12,12 +12,12 @@ const screen = $('screen'), state = $('state');
 // The terminal. Lisp's output goes to it, and the editor draws in it.
 const dark = matchMedia('(prefers-color-scheme: dark)');
 const theme = () => (dark.matches
-  ? { background: '#141816', foreground: '#e3e9e5', cursor: '#7fd3a0', selectionBackground: '#33503f' }
-  : { background: '#ffffff', foreground: '#1b211d', cursor: '#17603a', selectionBackground: '#cfe6d8',
+  ? { background: '#0f151200', foreground: '#e3e9e5', cursor: '#7fd3a0', selectionBackground: '#2c5a43' }
+  : { background: '#edeee800', foreground: '#0e3b2b', cursor: '#1f6f4f', selectionBackground: '#c3d6c8',
       black: '#1b211d', red: '#a4262c', green: '#17603a', yellow: '#8a5a00', blue: '#1f5fa8', magenta: '#8a2f7f',
       cyan: '#0b6b74', white: '#5b665f', brightBlack: '#6b766f' });
 const term = new Terminal({
-  convertEol: true, cursorBlink: true, scrollback: 5000, theme: theme(),
+  convertEol: true, cursorBlink: true, allowTransparency: true, scrollback: 5000, theme: theme(),
   fontFamily: 'ui-monospace, Menlo, Consolas, monospace', fontSize: 14,
 });
 const fit = new FitAddon.FitAddon();

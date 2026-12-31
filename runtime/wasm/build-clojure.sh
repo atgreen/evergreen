@@ -9,7 +9,7 @@ EGCL_SAVE_LANGUAGE=1 EGCLJ_OUTPUT="$bin/egclj" node runtime/wasm/egcl.mjs "$bin/
     --no-init --load languages/clojure/build.lisp </dev/null
 mkdir -p "$web"
 cp runtime/wasm/web/* runtime/wasm/{host,javascript}.mjs "$web/"
-sed -i -e 's/Evergreen Common Lisp/Evergreen Clojure/g' -e 's/Lisp input/Clojure input/' \
+sed -i -e 's/Evergreen Common Lisp/Evergreen Clojure/g' -e 's|<em>Common Lisp</em>|<em>Clojure</em>|' -e 's/Lisp input/Clojure input/' \
     -e 's/data-program="egcl"/data-program="egclj"/' "$web/index.html"
 gzip -9c "$bin/egclj" >"$web/egclj.gz"
 echo "Built $bin/egclj and $web"
