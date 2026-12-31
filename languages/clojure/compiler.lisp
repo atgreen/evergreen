@@ -279,6 +279,30 @@
     (emit :label done)
     dst))
 
+(defun case-index (table value)
+  (unless (eq (float-special value) :nan) (lookup table value)))
+
+(defun case-form (node args target)
+  (unless (<= 3 (length args) 4) (fail node "invalid case* operands"))
+  (let* ((value (expression (first args)))
+         (table (literal (quoted-data (second args))))
+         (index (result :invoke (literal #'case-index) table value))
+         (branches (bindings (third args)))
+         (labels (loop repeat (length branches) collect (gensym)))
+         (dst (home)) (done (gensym)))
+    ;; Dispatch on small integers after one hash lookup. Keep all arms
+    ;; inside the enclosing function so a tail recur keeps its target.
+    (loop for label in labels for i from 0 do (emit :branch-eq index (literal i) label))
+    (emit :copy dst (if (fourth args) (expression (fourth args) target)
+                        (result :invoke (literal #'no-matching-clause) value)))
+    (emit :jump done)
+    (loop for label in labels for branch in branches do
+      (emit :label label)
+      (emit :copy dst (expression branch target))
+      (emit :jump done))
+    (emit :label done)
+    dst))
+
 (defun inline-binary-p (op args)
   ;; Keep large tables of constant expressions compact. A normal call
   ;; still observes shadowing and redefinition. The inline equality
@@ -427,6 +451,7 @@
                    ((equal op "try") (compile-try args))
                    ((equal op "throw") (compile-throw node args))
                    ((equal op "if") (if-form node args target))
+                   ((equal op "case*") (case-form node args target))
                    ((equal op "do") (body-forms args target))
                    ((equal op "letfn*") (letfn-form node args target))
                    ((equal op "let") (let-form node args target nil))

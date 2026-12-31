@@ -23,6 +23,19 @@
     (macro-call "if" (first clauses) (second clauses)
                 (apply #'macro-call "clojure.core/cond" (cddr clauses)))))
 
+(defun expand-case (test &rest clauses)
+  ;; Constants are data. The outer list of a group supplies alternatives,
+  ;; all sharing one result expression, even when it expands another macro.
+  (let ((table (map-literal)) (results (make-vec)) (value (gensym)))
+    (loop while (cdr clauses) for key = (pop clauses) for result = (pop clauses)
+          for keys = (if (seq-p key) (collect-items key) (list key))
+          when keys do
+            (dolist (constant keys)
+              (setf table (map-put table constant (pvec-size results) t)))
+            (setf results (conj-one results result)))
+    (macro-call "clojure.core/let" (make-vec value test)
+                (apply #'macro-call "case*" value table results clauses))))
+
 (defun expand-dotimes (binding &rest body)
   (unless (and (pvec-p binding) (= (pvec-size binding) 2) (name-p (vec-nth binding 0)))
     (error "dotimes expects [name count]"))
@@ -183,6 +196,7 @@
     (register "and" (lambda (&rest args) (expand-logic t args)))
     (register "or" (lambda (&rest args) (expand-logic nil args)))
     (register "cond" #'expand-cond)
+    (register "case" #'expand-case)
     (register "when" (lambda (test &rest body)
                        (macro-call "if" test (apply #'macro-call "do" body))))
     (register "when-not" (lambda (test &rest body)

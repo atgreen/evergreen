@@ -2,6 +2,12 @@
 
 (in-package :evergreen.clojure)
 
+(define-condition invalid-argument (simple-error) ())
+
+(defun no-matching-clause (value)
+  (error 'invalid-argument :format-control "No matching clause: ~A"
+                           :format-arguments (list (str value))))
+
 (define-condition assertion-failure (error)
   ((location :initarg :location :reader assertion-location))
   (:report (lambda (condition out)
@@ -40,6 +46,8 @@
           ((member name '("AssertionError" "java.lang.AssertionError") :test #'equal)
            'assertion-failure)
           ((equal name "clojure.lang.ExceptionInfo") 'exception-info)
+          ((member name '("IllegalArgumentException" "java.lang.IllegalArgumentException") :test #'equal)
+           'invalid-argument)
           ((member name '("ArithmeticException" "java.lang.ArithmeticException") :test #'equal)
            'arithmetic-error)
           (t (fail node "unsupported native catch type ~A" name)))))

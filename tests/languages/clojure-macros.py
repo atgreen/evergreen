@@ -5,6 +5,30 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(let [calls (atom []) sym :shadow]
+  (prn [(case (do (swap! calls conj :once) :b)
+          (:a :b) (do (swap! calls conj :chosen) :hit)
+          :x (throw (ex-info "unused" {}))
+          (swap! calls conj :miss))
+        @calls (case 'sym sym :literal :other)
+        (case false nil :absent false :falsey) (case 0 nil)]))
+(defn collide [x] (case x "Aa" :a "BB" :b :other))
+(prn (mapv collide ["BB" "Aa" "cc"]))
+(prn [(case '(1 2) [1 2] :sequential :no)
+      (case 5 5N :integer :no) (case 5.0 5 :integer :other)
+      (case ##NaN ##NaN :bad :nan)
+      (loop [n 10000] (case n 0 :done (recur (dec n))))
+      (let [case (fn [x y] (+ x y))] (case 2 3))])
+(prn [(try (eval '(case 1 (1 2) :a 2 :b)) (catch Throwable e :duplicate))
+      (try (eval '(case 1 1 :a 1N :b)) (catch Throwable e :duplicate))
+      (try (case :unknown 1 :one) (catch IllegalArgumentException e (ex-message e)))])
+""", """[:hit [:once :chosen] :literal :falsey nil]
+[:b :a :other]
+[:sequential :integer :other :nan :done 5]
+[:duplicate :duplicate "No matching clause: :unknown"]
+""", "case dispatch, grouped literals, collisions, errors, shadowing and tail recursion")
+
+compare("""
 (let [calls (atom []) fs (atom []) i 3.8
       inc (fn [_] 99) long (fn [_] 0)]
   (prn [(dotimes [i (do (swap! calls conj :count) i)]

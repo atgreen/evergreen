@@ -917,6 +917,12 @@ Core conditionals include `and`, `or`, `cond`, `when`, `when-not` and
 first element. All five support destructuring. The predicates `nil?`,
 `some?` and `not` are available as functions.
 
+`case` evaluates its input once and matches literal constants. For
+example, `(case :b (:a :b) :hit :miss)` returns `:hit`. A list groups
+alternatives, so wrap a literal list in a second list to match it.
+Duplicate constants fail during expansion. Without a default, an
+unmatched value throws a native `IllegalArgumentException`.
+
 `->` threads a value into the first argument of each step and `->>` into
 the last. Use `as->` to name the intermediate value. `some->` and
 `some->>` stop at `nil`. `cond->` and `cond->>` test each clause in order
