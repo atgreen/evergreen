@@ -4,6 +4,30 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(def ^:dynamic *score* 2)
+(def scores {#'*score* :present})
+(def seen (atom []))
+(add-watch #'*score* :k (fn [k r old new] (swap! seen conj [k (= r #'*score*) old new])))
+(binding [*score* 3] (set-validator! #'*score* even?))
+(binding [*score* 10]
+  (prn [(alter-var-root #'*score* + 2 2) *score*
+        (try (set! *score* 3) (catch IllegalStateException e :bad))
+        (var-set #'*score* 8) *score*]))
+(prn [*score* @seen (try (binding [*score* 1] *score*) (catch IllegalStateException e :bad))
+      (try (alter-var-root #'*score* inc) (catch IllegalStateException e :bad))])
+(def ^:dynamic *score* 4)
+(prn [*score* @seen (= even? (get-validator #'*score*))])
+(remove-watch #'*score* :k)
+(def jobs (mapv (fn [_] (future (dotimes [_ 25] (alter-var-root #'*score* + 2)))) (range 4)))
+(run! deref jobs)
+(prn [*score* (count @seen) (get scores #'*score*)])
+""", """[6 10 :bad 8 8]
+[6 [[:k true 2 6]] :bad :bad]
+[4 [[:k true 2 6] [:k true 6 4]] true]
+[204 2 :present]
+""", "Var validators, root updates during binding, redefinition and concurrent writers")
+
+compare("""
 (def ^:dynamic *slot* :root)
 (def ^:dynamic *other* nil)
 (prn [(try (set! *slot* :bad) (catch Throwable e :root-protected))

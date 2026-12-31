@@ -32,11 +32,35 @@
   (let ((binding (assoc cell *dynamic-bindings*)))
     (if binding (third binding) (car cell))))
 
+;; A definition replaces the metadata on its cell. Keep the lock and
+;; reference options tied to the cell across those redefinitions.
+(defvar *var-options* (make-hash-table :test 'eq :weakness :key))
+(defvar *var-options-lock* (egcl-thread:make-mutex))
+
+(defun var-options (cell)
+  (unless (consp cell) (error "expected a Var"))
+  (egcl-thread:with-mutex (*var-options-lock*)
+    (or (gethash cell *var-options*)
+        (setf (gethash cell *var-options*)
+              (make-ref-options :root-lock (egcl-thread:make-mutex :recursive t))))))
+
+(defun update-root (cell value &optional (args nil alter))
+  (let ((options (var-options cell)))
+    ;; Serialize the entire computation. A root updater may have effects.
+    (egcl-thread:with-mutex ((ref-options-root-lock options))
+      (let* ((old (car cell))
+             (new (if alter (apply (call-target value) old args) value)))
+        (validate-state (ref-options-validator options) new)
+        (setf (car cell) new)
+        (notify-watches cell old new)
+        new))))
+
 (defun set-var-value (cell value)
   (let ((binding (assoc cell *dynamic-bindings*)))
     (unless binding (error "cannot change a Var root with set!"))
     (unless (eq (second binding) (egcl-thread:current-thread))
       (error "cannot set a Var bound by another thread"))
+    (validate-state (get-validator cell) value)
     (setf (third binding) value)))
 
 (defun assertions-enabled-p ()
@@ -53,6 +77,7 @@
   (let ((*dynamic-bindings* *dynamic-bindings*))
     (loop for (var value) on args by #'cddr do
       (unless (dynamic-var-p var) (error "cannot bind non-dynamic Var ~A" (second var)))
+      (validate-state (get-validator var) value)
       (push (dynamic-binding var value) *dynamic-bindings*))
     (funcall body)))
 
@@ -83,6 +108,7 @@
         (t (error "expected a reference"))))
 
 (defun var-procedures (bind)
+  (funcall bind "alter-var-root" (lambda (cell fn &rest args) (update-root cell fn args)))
   (funcall bind "var-set" #'set-var-value)
   (funcall bind "var?" (lambda (x) (if (consp x) :true :false)))
   (funcall bind "deref" #'dereference)

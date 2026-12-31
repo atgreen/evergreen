@@ -2,11 +2,13 @@
 
 (in-package :evergreen.clojure)
 
-(defstruct ref-options metadata validator (watches (list nil)))
+(defstruct ref-options metadata validator (watches (list nil)) root-lock)
 (defstruct (atomic-ref (:constructor atomic-ref (cell options))) cell options)
 
 (defun reference-options (ref)
-  (if (atomic-ref-p ref) (atomic-ref-options ref) (error "expected an atom")))
+  (cond ((atomic-ref-p ref) (atomic-ref-options ref))
+        ((consp ref) (var-options ref))
+        (t (error "expected an atom or a Var"))))
 
 (defun validate-state (validator value)
   (when (and validator (member (funcall (call-target validator) value) '(nil :false)))
@@ -28,8 +30,12 @@
 
 (defun set-validator (ref validator)
   (let ((options (reference-options ref)))
-    (validate-state validator (dereference ref))
-    (setf (ref-options-validator options) validator))
+    (flet ((install (value)
+             (validate-state validator value)
+             (setf (ref-options-validator options) validator)))
+      (if (consp ref)
+          (egcl-thread:with-mutex ((ref-options-root-lock options)) (install (car ref)))
+          (install (dereference ref)))))
   nil)
 
 (defun change-watch (ref key &optional (fn nil add))

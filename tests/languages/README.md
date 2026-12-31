@@ -1205,6 +1205,11 @@ binding owned by the calling thread. They reject changes to a Var's
 root. A future can establish a new binding to change an inherited value
 locally.
 
+`alter-var-root` applies a function to the shared root and any extra
+arguments. Concurrent calls on a Var run one at a time. Var watches
+observe root updates, including redefinition with `def`. Validators
+check both root updates and temporary thread bindings.
+
 Use `ref`, `dosync`, `ref-set`, `alter` and `ensure` for coordinated
 changes. A transaction records the versions it sees and privately stages
 updates. A short shared lock protects snapshot validation and publication

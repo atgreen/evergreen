@@ -262,7 +262,7 @@
       (multiple-value-setq (body metadata) (defn-declaration node body metadata)))
     (push (cons cell metadata) *pending-definitions*)
     (let ((dst (if functionp (fn-form node body) (expression (second args)))))
-      (emit :cell-store (literal cell) dst)
+      (result :invoke (literal #'update-root) (literal cell) dst)
       (literal cell))))
 
 (defun if-form (node args target)
