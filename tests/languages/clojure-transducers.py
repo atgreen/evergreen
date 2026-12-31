@@ -3,6 +3,34 @@
 from clojure_reference import compare
 
 compare("""
+(def groups (concat [[0] [1] [2] [3]] (lazy-seq (throw (ex-info "too far" {})))))
+(prn (try (vec (take 3 (apply concat groups))) (catch Throwable e :too-far)))
+(prn (take 5 (apply concat (repeat [nil false]))))
+(def seen (atom []))
+(defn source [n] (lazy-seq (cons n (source (inc n)))))
+(def xs (mapcat (fn [x] (swap! seen conj x) [x]) (source 0)))
+(prn @seen (first xs) @seen (second xs) @seen (nth xs 2) @seen (nth xs 3) @seen (nth xs 4) @seen)
+(prn (take 5 (mapcat #(repeat %) (range))))
+(prn (mapcat vector [1 2 3] [nil false]) (mapcat :items [{:items [nil false]} {}]))
+(prn (try (mapcat 42 [1]) :ok (catch Throwable e :bad))
+     (try (mapcat identity [1]) :ok (catch Throwable e :bad)))
+(prn (into [] (comp (mapcat identity) (take 2)) [[1 2 3] 42]))
+(prn (sequence (mapcat vector) [1 2] [:a :b :c]))
+(def stop (cat (fn [a x] (if (= x 2) (reduced a) (conj a x)))))
+(def result (stop [] [1 2 3]))
+(prn (reduced? result) @result (reduce stop [] [[1 2 3] nil [4]]))
+""", """[0 1 2]
+(nil false nil false nil)
+[0 1 2 3] 0 [0 1 2 3] 1 [0 1 2 3] 2 [0 1 2 3] 3 [0 1 2 3 4] 4 [0 1 2 3 4 5]
+(0 0 0 0 0)
+(1 nil 2 false) (nil false)
+:bad :ok
+[1 2]
+(1 :a 2 :b)
+true [1] [1]
+""", "apply concat, mapcat lookahead and cat early termination across groups")
+
+compare("""
 (def seen (atom 0))
 (def xs (lazy-seq (swap! seen inc) [1]))
 (prn [(sequence nil) (sequence []) (identical? xs (sequence xs))

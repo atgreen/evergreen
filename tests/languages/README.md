@@ -1001,6 +1001,14 @@ describes a transformation independently of its input. For example,
 `[2 4 6]`. The single-argument forms of `map`, `filter`, `remove`, `take`,
 `drop`, `partition-all`, `partitionv-all` and `partition-by` produce
 transducers. Each reduction has its own counters and buffers.
+`cat` passes the members of each input collection to the next step.
+It stops both the inner and outer reductions when that step returns
+`reduced`. For example, `(into [] (comp cat (take 3)) [(range)])`
+returns `[0 1 2]`. Use `mapcat` to transform items before joining the
+results. `(mapcat vector [1 2] [:a :b])` yields `(1 :a 2 :b)`.
+`mapcat` and `(apply concat groups)` can read an infinite series of
+groups. They may look ahead before the first result is requested.
+
 `(sequence xs)` preserves an existing sequence and returns `()` for
 empty collections. With a transducer, `sequence` stops at the shortest
 input and flushes any buffered output. It looks for one result immediately.

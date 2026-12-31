@@ -95,11 +95,20 @@
          (leaf (x) (if (sequential-p x) :false :true)))
     (lazy-filter #'leaf (seq-tail (as-seq (tree-sequence #'branch #'as-seq root))))))
 
-(defun lazy-concat (&rest inputs)
+(defun concat-parts (current remaining)
   (deferred
    (lambda ()
-     (loop for (xs . more) on inputs for s = (as-seq xs)
-           when s return (seq-pair (seq-head s) (apply #'lazy-concat (seq-tail s) more))))))
+     (loop with s = (as-seq current) with more = remaining
+           while (and (null s) more)
+             do (setf s (as-seq (seq-head more)) more (seq-next more))
+           finally (when s (return (seq-pair (seq-head s) (concat-parts (seq-tail s) more))))))))
+
+(defun lazy-concat (&rest inputs)
+  (concat-parts (first inputs) (when (rest inputs) (persistent-list (rest inputs)))))
+
+(defun spread-concat (first second more)
+  ;; Keep the variadic arguments as a sequence. The outer input may be infinite.
+  (concat-parts first (seq-pair second more)))
 
 (defun range-from (start end step)
   (deferred
@@ -185,7 +194,11 @@
                         (if inputs (apply #'lazy-map fn inputs) (map-xf fn))))
   (funcall bind "filter" (lambda (pred &optional (xs nil supplied))
                            (if supplied (lazy-filter pred xs) (filter-xf pred t))))
-  (funcall bind "concat" #'lazy-concat)
+  (let ((concat (register-variadic #'lazy-concat 2 nil #'spread-concat)))
+    (funcall bind "concat" concat)
+    (funcall bind "mapcat" (lambda (fn &rest inputs)
+                             (if inputs (seq-apply concat (apply #'lazy-map fn inputs))
+                                 (compose-functions (map-xf fn) #'cat-xf)))))
   (funcall bind "range" #'lazy-range)
   (funcall bind "cycle" #'lazy-cycle)
   (funcall bind "random-sample" #'random-sample)

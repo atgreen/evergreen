@@ -106,6 +106,15 @@
         (lambda (acc &rest inputs)
           (funcall next acc (apply (call-target fn) inputs)))))))
 
+(defun cat-xf (rf)
+  (let ((next (call-target rf)))
+    (flet ((forward (acc item)
+             ;; The inner reduce unwraps one layer. Preserve the stop signal
+             ;; for the outer reduction too.
+             (let ((result (funcall next acc item)))
+               (if (reduced-p result) (reduced result) result))))
+      (reducing-function next (lambda (acc group) (seq-reduce #'forward acc group))))))
+
 (defun filter-xf (pred keep-p)
   (lambda (rf)
     (let ((next (call-target rf)))
@@ -165,5 +174,6 @@
   (funcall bind "completing" #'completing)
   (funcall bind "transduce" #'transduce)
   (funcall bind "sequence" #'as-sequence)
+  (funcall bind "cat" #'cat-xf)
   (funcall bind "into" #'seq-into)
   (funcall bind "conj" #'seq-conj))
