@@ -900,6 +900,10 @@ shares storage and advances by index. Map and set traversal materializes
 the entries. An exhausted `rest` is the empty list. An exhausted `next`
 is `nil`.
 
+`list*` prepends its leading arguments and treats the last one as
+a sequence. For example, `(list* :a :b [1 2])` gives `(:a :b 1 2)`.
+With one argument it behaves like `seq`.
+
 `reduce-kv` calls a function with the accumulator, key and value.
 Vectors supply zero-based indices as keys. A sequence of map entries
 also works. Returning `reduced` stops before reading the next entry.

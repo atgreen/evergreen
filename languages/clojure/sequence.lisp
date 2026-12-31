@@ -60,6 +60,16 @@
         ((seq-p xs) (seq-pair item xs))
         (t (seq-pair item (or (as-seq xs) :empty)))))
 
+(defun spliced-list (first &rest more)
+  (if (null more)
+      (as-seq first)
+      (let* ((items (reverse more))
+             ;; The variadic form spreads its final argument with seq.
+             ;; Shorter forms use cons directly and can defer a lazy tail.
+             (tail (if (cdddr items) (as-seq (car items)) (car items))))
+        (dolist (item (cdr items) (seq-cons first tail))
+          (setf tail (seq-cons item tail))))))
+
 (defun traversal-step (tail item)
   (seq-pair item (or tail :empty)))
 
@@ -207,6 +217,7 @@
   (funcall bind "rest" (lambda (x) (seq-tail (as-seq x))))
   (funcall bind "next" (lambda (x) (seq-next (as-seq x))))
   (funcall bind "cons" #'seq-cons)
+  (funcall bind "list*" #'spliced-list)
   (funcall bind "count" #'collection-size)
   (funcall bind "nth" #'item-at)
   (funcall bind "apply" #'seq-apply)

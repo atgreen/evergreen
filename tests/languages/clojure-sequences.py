@@ -3,6 +3,20 @@
 from clojure_reference import compare
 
 compare("""
+(defn observe [n]
+  (let [calls (atom 0) xs (lazy-seq (swap! calls inc) [:end])
+        result (apply list* (concat (range n) [xs]))]
+    [@calls (first result) (last result) @calls]))
+(prn (mapv observe (range 6)))
+(prn [(list* []) (list? (list* :x nil)) (list? (list* :x []))
+      (take 6 (list* 0 1 2 3 (range 4 20)))
+      (try (list*) (catch Throwable e :arity))
+      (try (list* :x :y :z :w 1) (catch Throwable e :tail))])
+""", """[[1 :end :end 1] [0 0 :end 1] [0 0 :end 1] [0 0 :end 1] [1 0 :end 1] [1 0 :end 1]]
+[nil true false (0 1 2 3 4 5) :arity :tail]
+""", "list* prefix lengths, lazy tail effects, empty input and bad arguments")
+
+compare("""
 (let [seen (atom [])
       xs (cycle (lazy-seq (swap! seen conj :first)
                           (cons 1 (lazy-seq (swap! seen conj :second) (list 2)))))]
