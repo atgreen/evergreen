@@ -100,12 +100,23 @@
   "The innermost state machine generator running on this thread. Each one
 links to the one that resumed it, see RUN-STEP.")
 
+(defvar *guard* nil
+  "The catch tag of the innermost state machine that handles exceptions
+in its own code, when nothing nearer does. See GUARDED-STEP.")
+
 (defun resignal (condition)
-  ;; Raised again from here, as far as the generators it leaves go.
+  ;; Raised again from here, as far as the generators it leaves go. Every
+  ;; Python exception is raised through this function.
   (when (typep condition 'py-raised)
     (let ((e (raised-exception condition)))
       (when (py-exception-p e) (setf (py-exception-origin e) *running*))))
-  (error condition))
+  (if *guard* (throw *guard* condition) (error condition)))
+
+(defmacro python-handler-case (form &rest clauses)
+  "HANDLER-CASE for code that can raise Python exceptions. Its handlers
+come before an enclosing generator's, so exceptions in FORM are
+signalled, not thrown to that generator."
+  `(handler-case (let ((*guard* nil)) ,form) ,@clauses))
 
 (defun signal-exception (exception)
   (resignal (make-condition 'py-raised :exception exception)))
@@ -904,7 +915,7 @@ left one becomes a RuntimeError (PEP 479)."
                ((special-method x "__getitem__")
                 (let ((i 0))
                   (py-iterator (lambda ()
-                                 (handler-case (prog1 (call-special x "__getitem__" i) (incf i))
+                                 (python-handler-case (prog1 (call-special x "__getitem__" i) (incf i))
                                    (py-raised (c)
                                      (if (instancep (delivered (raised-exception c)) (builtin-type "IndexError"))
                                          +stop+ (resignal c))))))))
@@ -924,16 +935,19 @@ left one becomes a RuntimeError (PEP 479)."
                ;; Every function between a loop and the generator's code
                ;; costs about as much as that code, so there are none. Its
                ;; state is written once, by its own code at the next yield.
-               (let ((plain (py-generator-plain g)) (resumer *running*))
-                 (if (and plain (<= 0 (car (py-generator-cell g)))
+               (let ((step (py-generator-step g)) (resumer *running*))
+                 (if (and step (<= 0 (car (py-generator-cell g)))
                           (or (null resumer) (not (running-p g))))
                      (progn
                        (unless (eq (py-generator-outer g) resumer) (setf (py-generator-outer g) resumer))
-                       (let ((*running* g)) (funcall plain nil nil)))
+                       (let ((*running* g))
+                         (if (py-generator-plain g)
+                             (funcall step nil nil)
+                             (guarded-step g nil nil (py-generator-control g)))))
                      (generator-next g))))))
         (t (let ((method (special-method it "__next__")))
              (unless method (type-fail "'~A' object is not an iterator" (type-name it)))
-             (handler-case (call-method method it)
+             (python-handler-case (call-method method it)
                (py-raised (c)
                  (if (stop-iteration-p (raised-exception c)) +stop+ (resignal c))))))))
 
@@ -1133,7 +1147,8 @@ left one becomes a RuntimeError (PEP 479)."
       (t (py-repr args)))))
 
 (defun exception-text (e)
-  (let ((message (handler-case (py-str e) (error () "<exception str() failed>"))))
+  (let ((message (python-handler-case (with-python-errors (py-str e))
+                   (error () "<exception str() failed>"))))
     (if (zerop (length message))
         (qualified-name (py-type-of e))
         (format nil "~A: ~A" (qualified-name (py-type-of e)) message))))

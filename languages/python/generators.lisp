@@ -16,7 +16,7 @@
                                :resume (egcl-thread:make-semaphore :name "generator resume")
                                :reply (egcl-thread:make-semaphore :name "generator reply"))))
     (setf (py-generator-next g)
-          (lambda () (handler-case (resume g :next nil)
+          (lambda () (python-handler-case (resume g :next nil)
                        (py-raised (c)
                          (if (stop-iteration-p (raised-exception c)) +stop+
                              (resignal c))))))
@@ -33,7 +33,7 @@
            (egcl-thread:wait-on-semaphore (py-generator-resume g))
            (let ((*generator* g))
              (setf (py-generator-mailbox g)
-                   (handler-case
+                   (python-handler-case
                        (with-python-errors
                          (let ((first (py-generator-mailbox g)))
                            ;; Thrown in before the first next().
@@ -74,17 +74,16 @@ what the generator returned, left in its mailbox."
         (caller (car *location*)) (outer *handling*))
     (setf (cdr handling) outer)
     (loop
-      (handler-case
-          (return (let ((*handling* (or (car handling) outer)))
-                    (funcall (py-generator-step g) sent thrown)))
-        ;; Nothing has reset the location since the error, so translating
-        ;; after unwinding still reports the failing statement.
-        (error (c)
-          (let* ((k (car handler)) (c (translate-condition c))
-                 (e (delivered (raised-exception c))))
-            (unless k (resignal c))
-            (setf (car exception) e
-                  (car state) k (car *location*) caller sent nil thrown nil)))))))
+      ;; A catch costs an eighth of a handler. RESIGNAL throws here.
+      (let* ((c (translate-condition
+                 (catch g
+                   (return (let ((*guard* g) (*handling* (or (car handling) outer)))
+                             (funcall (py-generator-step g) sent thrown))))))
+             (k (car handler))
+             (e (delivered (raised-exception c))))
+        (unless k (resignal c))
+        (setf (car exception) e
+              (car state) k (car *location*) caller sent nil thrown nil)))))
 
 (defun enter-handler (handling e)
   "Make E the exception being handled. Return the one it replaces."
@@ -158,7 +157,7 @@ what the generator returned, left in its mailbox."
 (defun close-suspended (g)
   ;; Raise GeneratorExit at the suspension point so finally, with and
   ;; yield from delegates can clean up.
-  (let ((r (handler-case (run-step g nil (make-exception "GeneratorExit"))
+  (let ((r (python-handler-case (run-step g nil (make-exception "GeneratorExit"))
              (py-raised (c)
                (let ((e (delivered (raised-exception c))))
                  (if (or (instancep e (builtin-type "GeneratorExit")) (stop-iteration-p e))
@@ -171,7 +170,7 @@ what the generator returned, left in its mailbox."
 (defun delegate-step (iterator sent thrown first)
   "One step of yield from: a value to yield, or a RETURN-SIGNAL holding
 the delegate's return value."
-  (handler-case
+  (python-handler-case
       (cond ((or first (and (null sent) (null thrown)))
              (if (generator-of iterator)
                  (resume-generator iterator :next nil)
@@ -269,13 +268,13 @@ Return the next yielded value, or raise StopIteration or its exception."
         ;; Forward send, throw and close to the delegate.
         (let ((sent nil) (kind :next))
           (loop
-            (let ((value (handler-case (resume-generator it kind sent)
+            (let ((value (python-handler-case (resume-generator it kind sent)
                            (py-raised (c)
                              (let ((e (raised-exception c)))
                                (if (stop-iteration-p e)
                                    (return (let ((a (py-exception-args e))) (and (plusp (length a)) (svref a 0))))
                                    (resignal c)))))))
-              (handler-case (setf sent (generator-yield value) kind (if sent :send :next))
+              (python-handler-case (setf sent (generator-yield value) kind (if sent :send :next))
                 (py-raised (c)
                   (let ((e (delivered (raised-exception c))))
                     (if (instancep e (builtin-type "GeneratorExit"))

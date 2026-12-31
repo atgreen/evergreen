@@ -51,10 +51,10 @@
   ;; Runs try/except/else/finally. Returns the marker of whichever part
   ;; decided the outcome. A marker from finally overrides everything.
   (let ((pending nil) (outcome +normal+) (handled nil))
-    (handler-case
+    (python-handler-case
         (progn
           (setf outcome
-                (handler-case (run-region body)
+                (python-handler-case (run-region body)
                   (py-raised (c)
                     (if handler
                         (let* ((e (delivered (raised-exception c)))
@@ -98,7 +98,7 @@
   (let* ((context (context-open manager))
          (value (context-enter context))
          (outcome +normal+))
-    (handler-case (setf outcome (run-region (lambda () (funcall body value))))
+    (python-handler-case (setf outcome (run-region (lambda () (funcall body value))))
       (py-raised (c)
         (unless (context-fail context (delivered (raised-exception c))) (resignal c))
         (return-from run-with +normal+)))

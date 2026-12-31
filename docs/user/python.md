@@ -111,6 +111,7 @@ prints, in T1, T2 and automatic mode (`make test-egpy`).
 | Text and numbers | [strings.py](../../tests/languages/python/strings.py) | `str` methods, f-strings, `str.format`, `%` formatting, float `repr` and rounding, `bytes` |
 | Generators | [generators.py](../../tests/languages/python/generators.py), [modes](../../tests/languages/python-generators.py) | `yield`, `send`, `throw`, `close`, `yield from`, `return` values, PEP 479, lazy generator expressions |
 | Generator lifetime | [generator_states.py](../../tests/languages/python/generator_states.py) | A generator that raises is finished wherever the exception is caught: `except`, `finally`, `with`, `hasattr`, `getattr`, `__getitem__` iteration; reentry through other generators |
+| Exception sources | [generator_sources.py](../../tests/languages/python/generator_sources.py) | A generator's `try` catches errors from arithmetic, builtins, imports, nested generators and called functions, after any nearer handler |
 | Suspended handlers | [generator_handlers.py](../../tests/languages/python/generator_handlers.py) | `yield` inside `try`, `except`, `else`, `finally` and `with`; `break`, `continue` and `return` through cleanups; `close()` running `finally` and `__exit__`; `sys.exc_info()` |
 | Standalone use | [python.py](../../tests/languages/python.py) | Empty directory, no PATH, closures across GC, REPL recovery, exit codes |
 
@@ -145,13 +146,17 @@ best of three runs for the first two rows and of five for the rest):
 
 | Workload | CPython | egpy |
 | --- | --- | --- |
-| `fib(30)`, recursive calls | 0.107 s | 0.127 s |
-| 10 million iterations with `%` and `+=` | 0.558 s | 0.235 s |
-| `sum` over a 1,000,000 item generator | 0.046 s | 0.087 s |
-| `sum(x * x for x in range(1_000_000))` | 0.083 s | 0.115 s |
+| `fib(30)`, recursive calls | 0.107 s | 0.123 s |
+| 10 million iterations with `%` and `+=` | 0.558 s | 0.239 s |
+| `sum` over a 1,000,000 item generator | 0.046 s | 0.090 s |
+| `sum(x * x for x in range(1_000_000))` | 0.083 s | 0.102 s |
 | Create and drain 20,000 one-item generators | 0.002 s | 0.012 s |
-| `sum` over 1,000,000 yields inside `try`/`finally` | 0.046 s | 0.268 s |
+| `sum` over 1,000,000 yields inside `try`/`finally` | 0.046 s | 0.156 s |
+| `list(range(1_000_000))` | 0.050 s | 0.010 s |
+| `for` over a 300,000 item list with `%` and `+=` | 0.013 s | 0.012 s |
+| `sorted` of 200,000 strings | 0.017 s | 0.115 s |
+| Count 200,000 words with `d[w] = d.get(w, 0) + 1` | 0.015 s | 0.124 s |
+| `",".join` of 200,000 strings | 0.002 s | 0.009 s |
 
-Builtin containers and strings are slower than CPython's by a wider
-margin: sorting 200,000 strings takes 0.51 s against 0.017 s and
-counting them in a `dict` 0.18 s against 0.015 s.
+Method calls on builtin objects, such as `d.get(w)`, cost about ten
+times CPython's. Each one looks the method up by name.

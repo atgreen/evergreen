@@ -906,7 +906,7 @@
     (return-from py-next-builtin
       (if (eq default +unbound+)
           (resume-generator it :next nil)
-          (handler-case (resume-generator it :next nil)
+          (python-handler-case (resume-generator it :next nil)
             (py-raised (c)
               (if (stop-iteration-p (raised-exception c)) default (resignal c)))))))
   (unless (or (py-iterator-p it) (special-method it "__next__"))
@@ -1044,12 +1044,12 @@ value. Return the sum and +STOP+, or the sum and that value."
 (defun py-getattr-builtin (x name &optional (default +unbound+))
   (unless (stringp name) (type-fail "attribute name must be string, not '~A'" (type-name name)))
   (if (eq default +unbound+) (py-getattr x name)
-      (handler-case (py-getattr x name)
+      (python-handler-case (py-getattr x name)
         (py-raised (c)
           (if (instancep (delivered (raised-exception c)) (builtin-type "AttributeError")) default (resignal c))))))
 
 (defun py-hasattr (x name)
-  (handler-case (progn (py-getattr x name) :true)
+  (python-handler-case (progn (py-getattr x name) :true)
     (py-raised (c)
       (if (instancep (delivered (raised-exception c)) (builtin-type "AttributeError")) :false (resignal c)))))
 

@@ -44,9 +44,11 @@ It returns the value of an expression statement, otherwise None."
          (module (make-module name globals)))
     (setf (gethash name *modules*) module)
     (module-set module "__file__" (namestring file))
-    (handler-bind ((error (lambda (c) (declare (ignore c)) (remhash name *modules*))))
-      (let ((*globals* globals) (*module-name* name) (*source-name* (namestring file)))
-        (run-compiled (compile-module (read-file-text file)))))
+    (python-handler-case
+        (let ((*globals* globals) (*module-name* name) (*source-name* (namestring file)))
+          (run-compiled (compile-module (read-file-text file))))
+      ;; A module that fails to load is not left half made.
+      (error (c) (remhash name *modules*) (resignal c)))
     module))
 
 (defun main-globals (file)
@@ -95,7 +97,7 @@ It returns the value of an expression statement, otherwise None."
              (egcl-ext:exit :code 1)))))
 
 (defmacro reporting-errors ((&key (on-error '(egcl-ext:exit :code 1))) &body body)
-  `(handler-case
+  `(python-handler-case
        ;; No handler took a Lisp error that gets here.
        (handler-bind ((error (lambda (c) (unless (typep c 'py-raised) (finish-running)))))
          ,@body)
