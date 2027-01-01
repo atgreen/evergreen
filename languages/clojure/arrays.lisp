@@ -7,6 +7,23 @@
 (defstruct (native-array (:constructor native-array (kind data))) kind data)
 (defstruct opaque-object)
 
+;; Boolean constructors allocate a distinct object. Only the canonical
+;; false value branches like nil, even if another object compares equal.
+(defstruct (boxed-boolean (:constructor boxed-boolean (value))) value)
+
+(defun unbox-boolean (x)
+  (if (boxed-boolean-p x) (boxed-boolean-value x) x))
+
+(defun boolean-value-p (x)
+  (member (unbox-boolean x) '(:true :false)))
+
+(defun construct-boolean (x)
+  (boxed-boolean
+   (cond ((boolean-value-p x) (unbox-boolean x))
+         ((null x) :false)
+         ((stringp x) (if (string-equal x "true") :true :false))
+         (t (error "expected a string or boolean")))))
+
 (defun array-storage (x)
   (unless (native-array-p x) (error "expected an array"))
   (native-array-data x))
@@ -39,7 +56,7 @@
   ;; values written with aset. Floating writes allow float to double.
   (case kind
     (:object (return-from array-value x))
-    (:boolean (when (member x '(:true :false)) (return-from array-value x)))
+    (:boolean (when (boolean-value-p x) (return-from array-value (unbox-boolean x))))
     (:char (when (characterp x) (return-from array-value x)))
     ((:byte :short)
      (when (and (small-int-p x) (eq (small-int-kind x) kind)) (return-from array-value x))
@@ -97,7 +114,7 @@
          (items (unless sized (collect-items size-or-items)))
          (n (if sized (array-index size-or-items) (length items))))
     (when (minusp n) (error "negative array size"))
-    (let* ((scalar (or (numeric-value-p init) (characterp init) (member init '(:true :false))))
+    (let* ((scalar (or (numeric-value-p init) (characterp init) (boolean-value-p init)))
            (default (if scalar (array-value kind init :scalar) (array-default kind)))
            (data (make-array n :initial-element default)))
       (cond (items

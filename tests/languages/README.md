@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 339 example programs, and compares each example's output
+inventory and 341 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1038,8 +1038,11 @@ For example, `(update-in {} [:counts :pear] (fnil inc 0))` gives
 and returns a boolean. Both stop once the answer is known. For example,
 `((some-fn :x :y) {:y 1} {:x 2})` returns `2` because it tries `:x`
 on both maps first.
-`true?` and `false?` check the exact booleans. Only `nil` and `false`
-coerce to false with `boolean`. The predicates `boolean?`, `char?` and
+`true?` and `false?` check the exact booleans. Only `nil` and the
+literal `false` take the false branch of `if`. As on the JVM, the
+constructor `(Boolean. "false")` creates a distinct object that compares
+equal to `false`. It takes the true branch of `if` but converts to
+`false` with `boolean`. The predicates `boolean?`, `char?` and
 `any?` accept one argument. `constantly` returns a function that ignores
 its arguments. Equality and `not=` accept one or more values.
 
@@ -1615,6 +1618,7 @@ two writers to verify the retry path. A separate check reads one lazy
 sequence from eight workers. The reference process shuts down its agent
 pools after each test.
 
+`(instance? clojure.lang.Atom (atom nil))` returns `true`.
 `atom` accepts `:meta` and `:validator`. A validator checks the initial
 value and each proposed change. Returning `nil` or `false` rejects the
 change with `IllegalStateException`. `get-validator` reads the function,

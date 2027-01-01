@@ -71,7 +71,7 @@
               (and precision (find code "cdox%")))
       (error "invalid format flags or precision"))
     (let* ((raw (cond ((char= code #\%) "%")
-                      ((char= code #\b) (if (member x '(nil :false)) "false" "true"))
+                      ((char= code #\b) (if (member (unbox-boolean x) '(nil :false)) "false" "true"))
                       ((null x) "null")
                       (numeric (format-number x code flags width precision))
                       ((char= code #\s) (str x))

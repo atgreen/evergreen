@@ -81,7 +81,7 @@
         ((record-type-of x))
         (t (builtin-class
             (cond ((stringp x) "String") ((characterp x) "Character")
-                  ((member x '(:true :false)) "Boolean")
+                  ((boolean-value-p x) "Boolean")
                   ((small-int-p x) (ecase (small-int-kind x)
                                      (:byte "Byte") (:short "Short") (:int "Integer")))
                   ((typep x '(signed-byte 64)) "Long")
@@ -247,6 +247,9 @@
                   "Short" "Integer" "Long" "Float" "Double" "Class"))
     (funcall bind (concatenate 'string "java.lang." name) (builtin-class name)))
   (funcall bind "clojure.lang.LazySeq" (builtin-class "LazySeq"))
+  (funcall bind "clojure.lang.Atom" (builtin-class "Atom"))
+  (funcall bind "Boolean." #'construct-boolean)
+  (funcall bind "java.lang.Boolean." #'construct-boolean)
   (funcall bind "clojure.lang.Delay" (builtin-class "Delay"))
   (funcall bind "clojure.lang.BigInt" (builtin-class "BigInt"))
   (funcall bind "java.math.BigInteger" (builtin-class "BigInteger"))

@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "f107a1407b4f4f9aec62fef158677ab9cb34518b60cb85f47e6275a27e87ae9c"
+PROBE_DIGEST = "0761e067febbcba2a016f8fc35a83822506efc8c8d8e81108a0e258d2a7ced5e"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -359,6 +359,8 @@ PROBES = [
     ("clojure.core/reader-conditional?", "1", "(reader-conditional? (read-string {:read-cond :preserve} \"#?(:mobile 1 :default 2)\"))"),
     ("clojure.core/tagged-literal", "2", "(let [t (tagged-literal 'demo/item {:n 42})] [(:tag t) (:form t)])"),
     ("clojure.core/tagged-literal?", "1", "(mapv tagged-literal? [nil 'demo/x (tagged-literal 'demo/x false)])"),
+    ("clojure.core/boolean", "1", "(mapv boolean [nil false true 0 [] {} \"\"])"),
+    ("clojure.core/boolean?", "1", "(mapv boolean? [nil false true 0 :yes])"),
 ]
 
 

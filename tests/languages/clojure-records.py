@@ -4,6 +4,23 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(def f (new Boolean "false"))
+(def t (Boolean. "TRUE"))
+(prn (mapv #(vector (boolean? %) (true? %) (false? %) (boolean %) (if % :yes :no) (not %)) [t f true false nil]))
+(prn (= f false) (= false f) (= f t) (identical? f false) (identical? f (Boolean. "false")) (= f (Boolean. "false")))
+(prn (get {true 1 false 0} f) (get {t :ok} true) (count (set [false f true t])) (compare t f) (compare false f))
+(prn [(str t) (pr-str f) (format "%b %b" f t) (vec (boolean-array [f t])) (vec (boolean-array 2 f))])
+(prn (instance? clojure.lang.Atom (atom nil)) (instance? Boolean f) (instance? java.lang.Boolean t))
+(prn (new Boolean true) (new Boolean false) (Boolean. "TrUe") (Boolean. " true ") (Boolean. nil) (new java.lang.Boolean "yes"))
+""", """[[true false false true :yes false] [true false false false :yes false] [true true false true :yes false] [true false true false :no true] [false false false false :no true]]
+true true false false false true
+0 :ok 2 1 0
+["true" "false" "false true" [false true] [false false]]
+true true true
+true false true false false false
+""", "Atom identity and constructed Boolean equality, truth, formatting and array storage")
+
+compare("""
 (def tags (atom (-> (make-hierarchy) (derive :leaf :tree) (derive :leaf :green))))
 (defmulti choose "Choose a value" {:custom :ok} :kind :hierarchy tags :default :otherwise)
 (defmethod choose :tree [{:keys [value]}] [:tree value])

@@ -24,6 +24,7 @@
 (defun value-hash (x)
   (flet ((mix (h n) (logand #x3fffffff (+ (* 31 h) n))))
     (cond ((or (small-int-p x) (big-int-p x) (decimal-p x)) (value-hash (exact-value x)))
+          ((boxed-boolean-p x) (value-hash (boxed-boolean-value x)))
           ((uuid-p x) (uuid-hash x))
           ((instant-p x) (instant-hash x))
           ((reader-conditional-p x) (mix (value-hash (reader-conditional-form x))
@@ -66,6 +67,7 @@
 
 (defun value-equal (x y)
   (cond ((eq x y) t)
+        ((or (boxed-boolean-p x) (boxed-boolean-p y)) (eq (unbox-boolean x) (unbox-boolean y)))
         ((uuid-p x) (and (uuid-p y) (= (uuid-bits x) (uuid-bits y))))
         ((instant-p x) (and (instant-p y) (= (instant-milliseconds x) (instant-milliseconds y))))
         ((reader-conditional-p x)
