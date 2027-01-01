@@ -305,10 +305,10 @@ impl Window {
                     let ready = false;
                     let mut publish = |bytes: &[u8], obj: crate::object::Verified<'_>, slots: Vec<u32>, used| -> Result<(), String> {
                         // A prelinked helper has no static displacements left
-                        // to replay. The shared installer checks the counters
+                        // to replay. The shared installer allocates the counters
                         // and publishes the callable in the usual way.
                         let pin = if ready {
-                            let id = helpers.code.install_body(obj, None, &[], LinkMode::Helper(None), 0)
+                            let id = helpers.code.install_body(obj, None, &[], LinkMode::PreparedHelper, 0)
                                 .map_err(|e| format!("invalid helper code: {e:?}"))?;
                             helpers.code.callable(id).map_err(|_| "invalid callable")?
                         } else {
@@ -335,8 +335,9 @@ impl Window {
                             std::thread::available_parallelism()
                                 .map_or(1, |n| n.get().saturating_sub(1).min(2))
                         };
+                        let archive = ready.then(|| crate::object::saved::Archive::Helpers(_archive.clone()));
                         linked::visit(count, text, payload, workers,
-                            chunks == linked::PREPARED, ready.then_some(_archive), &mut publish)?;
+                            chunks == linked::PREPARED, archive.as_ref(), &mut publish)?;
                     }
                     if mapped.is_none() {
                         for _ in 0..count {

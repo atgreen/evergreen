@@ -2972,7 +2972,7 @@ mod tests {
         std::fs::remove_file(path).unwrap();
         file.write_all(&data).unwrap();
         let blobs = [&data[4..end]];
-        let packed = PackedCompiler::read(&data, &blobs, 0, data.len() - end).unwrap();
+        let packed = PackedCompiler::read(&data, &blobs, 0, data.len() - end, None).unwrap();
         assert_eq!(packed.original().unwrap().unit, unit);
         for strict in [true, false] {
             // SAFETY: this file contains the verified unit above and stays
@@ -2981,12 +2981,12 @@ mod tests {
             assert_eq!(linked.text(0), w.text(0));
             assert!(linked.metadata(0) == w.metadata(0));
         }
-        assert!(PackedCompiler::read(&data, &blobs, usize::MAX, data.len() - end).is_err());
-        assert!(PackedCompiler::read(&data, &blobs, 0, 7).is_err());
+        assert!(PackedCompiler::read(&data, &blobs, usize::MAX, data.len() - end, None).is_err());
+        assert!(PackedCompiler::read(&data, &blobs, 0, 7, None).is_err());
         // A forged body length must fail before any instruction is used.
         data[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
         let blobs = [&data[4..end]];
-        let bad = PackedCompiler::read(&data, &blobs, 0, data.len() - end).unwrap();
+        let bad = PackedCompiler::read(&data, &blobs, 0, data.len() - end, None).unwrap();
         assert!(bad.original().is_err());
         // A counter interrupts the contiguous run. Fall back to the normal unit.
         let bytes = profiled_object();

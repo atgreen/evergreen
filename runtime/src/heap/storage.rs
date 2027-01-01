@@ -277,7 +277,8 @@ impl Mapping {
     all(target_os = "macos", target_arch = "aarch64"),
     all(windows, target_arch = "x86_64")
 ))]
-pub(crate) struct Executable(Arc<Mapping>);
+#[derive(Clone)]
+pub struct Executable(Arc<Mapping>);
 
 #[cfg(any(
     target_os = "linux",

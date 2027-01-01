@@ -110,7 +110,7 @@ pub(crate) struct InlineSite {
 }
 
 impl Metadata {
-    /// The private helper arena can read its records directly from a saved
+    /// Standalone compiler and helper code can read records from a saved
     /// image. Normal verified objects keep the original vector interface.
     pub fn resume_points(&self) -> impl Iterator<Item = Resume> + '_ {
         let iter = self.resumes.iter().copied();

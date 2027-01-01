@@ -1030,8 +1030,10 @@ fn execute(
     }
     let resident = can_save && names.iter().any(|name| name == "EGCL.XC::LOAD-SOURCE");
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    let packed = application.as_ref().and_then(|app| app.packed)
-        .map(|offset| egcl_runtime::code::PackedCompiler::read(bytes, &blobs, offset, input.0.len()))
+    let packed = application.as_ref().and_then(|app| app.packed.as_ref())
+        .map(|(offset, image)| {
+            egcl_runtime::code::PackedCompiler::read(bytes, &blobs, *offset, input.0.len(), Some(image))
+        })
         .transpose()?;
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     let prepared = if let (Some(packed), Some(app)) = (&packed, &application) {

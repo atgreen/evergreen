@@ -790,3 +790,29 @@ The ratio column uses the paired samples, particularly important for lint.
 
 - Before 392,740,304 bytes, SHA-256 `6ffa2445dd9826486f1a69ed81c0b5e399033860614b2be69b0bedbddfc48d9c`
 - After 393,600,464 bytes, SHA-256 `04f5961264b2ff0099b63f03dbb39d6fc0946b35ead08142702e1cfb5a11da0d`
+
+### Reuse more of the prepared Linux x86-64 compiler
+
+The primary compiler can read its resume points from the executable. Its
+temporary literal objects would immediately be replaced by restored roots,
+so reserve the same heap and check the graph without building those objects.
+Check helper counter distances when preparing code. This avoids reading
+otherwise unused instruction pages just to fetch four bytes per counter.
+Strict verification and separate images still check the saved code.
+
+Against 05b7965a2 with the release recipe above, 21 warm pairs gave
+183 → 162 ms user CPU, 188 → 163 ms system CPU, 55,293 → 47,252 minor
+faults and zero major faults on version. Other builds were running.
+The initial compiler slowdown did not reproduce on a 41-pair repeat
+(141.78 → 134.77 ms, ratio 0.978, 95% interval 0.922–1.048).
+Compressed SBCL still led 146.91 → 162.46 ms in a direct comparison.
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 185.30 → 163.99 | 0.873 (0.851–0.965) | 222.00 → 198.42 | 0.878 (0.859–0.911) | 476.8 → 371.3 |
+| OCICL lint | 192.49 → 161.20 | 0.844 (0.818–0.911) | 228.88 → 194.80 | 0.833 (0.800–0.936) | 480.4 → 376.1 |
+| Squares | 70.94 → 47.33 | 0.689 (0.582–0.712) | 75.31 → 50.47 | 0.681 (0.605–0.719) | 80.1 → 55.6 |
+| Compiler eval | 132.21 → 146.08 | 1.163 (1.019–1.256) | 146.30 → 162.39 | 1.179 (1.000–1.210) | 138.5 → 137.6 |
+
+- Before 393,600,464 bytes, SHA-256 `04f5961264b2ff0099b63f03dbb39d6fc0946b35ead08142702e1cfb5a11da0d`
+- After 393,616,672 bytes, SHA-256 `2a2c108c3d49a93e05fb00591e78d94d15af8bf819856628536bd3449a7371db`

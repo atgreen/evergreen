@@ -80,6 +80,8 @@ mod inflate;
 mod image;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub use image::compiler::PackedCompiler;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub use crate::heap::storage::Executable;
 mod live;
 pub use live::{LiveCallee, LiveRequest, LiveWorker};
 mod packets;
@@ -2540,9 +2542,18 @@ fn literal_nodes(mut graph: &[u64]) -> Result<Vec<LiteralNode<'_>>, LoadError> {
 enum LinkMode<'a> {
     Live,
     Helper(Option<helpers::Run<'a>>),
+    // The writer has verified and checked all fixed displacements,
+    // including the relative addresses of the writable counter records.
+    PreparedHelper,
     Unit,
     // The unpublished compiler window owns the span up to end.
     Packed { end: usize, originals: Option<usize>, mapped: bool },
+}
+
+enum InitialHeap {
+    Program,
+    Compiler,
+    RestoringCompiler,
 }
 
 impl Window {
@@ -2551,7 +2562,7 @@ impl Window {
     }
 
     pub fn with_symbols(slots: usize, symbols: usize) -> Result<Self, LoadError> {
-        Self::with_literals(slots, symbols, &[], 0, &[], 0, false)
+        Self::with_literals(slots, symbols, &[], 0, &[], 0, InitialHeap::Program)
     }
 
     fn with_literals(
@@ -2561,7 +2572,7 @@ impl Window {
         root_count: usize,
         graph: &[u64],
         pool_capacity: usize,
-        compiler: bool,
+        heap: InitialHeap,
     ) -> Result<Self, LoadError> {
         let nodes = literal_nodes(graph)?;
         if root_count > nodes.len() || (root_count == 0 && !nodes.is_empty()) {
@@ -2604,7 +2615,7 @@ impl Window {
             .iter()
             .filter(|node| matches!(node, LiteralNode::Pair(_)))
             .count();
-        let conses = if compiler {
+        let conses = if !matches!(heap, InitialHeap::Program) {
             ConsSpace::compiler(cells)
         } else {
             ConsSpace::program(cells)
@@ -2680,7 +2691,11 @@ impl Window {
                     .write(value)
             };
         }
-        window.install_literals(&nodes, 0)?;
+        // A restoring compiler gets all its moving roots from the saved
+        // heap before its first call. Keep the same nursery and root table.
+        if !matches!(heap, InitialHeap::RestoringCompiler) {
+            window.install_literals(&nodes, 0)?;
+        }
         Ok(window)
     }
 
@@ -2741,7 +2756,7 @@ impl Window {
 
     /// Reserve stable PC-relative slots for a single-mutator interactive image.
     pub fn interactive() -> Result<Self, LoadError> {
-        Self::with_literals(16384, 16384, &[], 0, &[], 16384, false)
+        Self::with_literals(16384, 16384, &[], 0, &[], 16384, InitialHeap::Program)
     }
 
     /// Install a trusted T1 batch between invocations. Existing closures retain
@@ -3183,7 +3198,7 @@ impl Window {
             root_count,
             graph,
             0,
-            compiler,
+            if compiler { InitialHeap::Compiler } else { InitialHeap::Program },
         )?;
         let granule = protection_granule();
         // Pack each uninterrupted run in this unpublished unit. Instrumented
@@ -3280,7 +3295,7 @@ impl Window {
         let granule = protection_granule();
         // A batched helper packs its text and keeps its counters apart.
         // Any other body during a batch starts on a page of its own.
-        let helper = matches!(mode, LinkMode::Helper(_));
+        let helper = matches!(mode, LinkMode::Helper(_) | LinkMode::PreparedHelper);
         let batched = self.protection_batch.is_some() && helper && offset == 0;
         if self.protection_batch.is_some() && !batched {
             self.next = self.next.next_multiple_of(granule);
@@ -3575,6 +3590,12 @@ impl Window {
             let p = pos as usize;
             let end = (p + 8).min(text.len());
             if mapped {
+                // The writer checked every counter displacement before saving
+                // these private helper records. Avoid touching the entire RX
+                // section again just to read four bytes from each function.
+                if matches!(mode, LinkMode::PreparedHelper) && matches!(to, Destination::Profile { .. }) {
+                    continue;
+                }
                 let mut expected = [0; 8];
                 relative_field(start + p, target, &mut expected)?;
                 if text[p..p + 4] != expected[..4] {

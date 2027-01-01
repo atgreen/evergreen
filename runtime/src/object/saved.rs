@@ -252,7 +252,25 @@ pub(crate) fn decode<'a>(
     })
 }
 
-pub(crate) type Archive = std::sync::Arc<crate::heap::storage::Storage<u8>>;
+// Both sources keep a read-only view alive for the duration of every
+// resume point lookup, even if the executable pathname is replaced.
+#[derive(Clone)]
+pub(crate) enum Archive {
+    Helpers(std::sync::Arc<crate::heap::storage::Storage<u8>>),
+    Compiler(crate::heap::storage::Executable),
+}
+
+impl std::ops::Deref for Archive {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Helpers(bytes) => bytes,
+            Self::Compiler(bytes) => bytes.as_ref(),
+        }
+    }
+}
+
 pub(crate) struct Records {
     archive: Archive,
     states: std::ops::Range<usize>,

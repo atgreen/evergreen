@@ -1712,7 +1712,7 @@ pub(super) struct Restore {
     pub(super) worker: Option<Worker>,
     pub(super) file: File,
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    pub(super) packed: Option<usize>,
+    pub(super) packed: Option<(usize, egcl_runtime::code::Executable)>,
     pub(super) compiler: u64,
     entry: usize,
     pub(super) embedded_app: bool,
@@ -1824,7 +1824,7 @@ fn load(mut file: File, offset: u64, repl: bool, worker: Option<Worker>) -> Comp
                 entry: entry as usize,
                 embedded_app,
                 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-                packed,
+                packed: packed.zip(executable.clone()),
                 end,
             },
         ))

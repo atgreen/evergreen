@@ -86,6 +86,7 @@ impl Window {
 /// prefix and saved facts. The window offset follows the final record.
 /// Instructions are contiguous on separate file pages, with no second copy.
 pub struct PackedCompiler<'a> {
+    archive: Option<saved::Archive>,
     unit: &'a [u8],
     blobs: &'a [&'a [u8]],
     start: usize,
@@ -111,6 +112,7 @@ impl<'a> PackedCompiler<'a> {
         blobs: &'a [&'a [u8]],
         start: usize,
         tail: usize,
+        executable: Option<&Executable>,
     ) -> Result<Self, String> {
         let end = unit
             .len()
@@ -126,6 +128,7 @@ impl<'a> PackedCompiler<'a> {
             .ok_or("compiler offset overflow")?;
         let text = unit.get(offset - start..).ok_or("short compiler text")?;
         Ok(Self {
+            archive: executable.cloned().map(saved::Archive::Compiler),
             unit,
             blobs,
             start,
@@ -176,6 +179,7 @@ impl<'a> PackedCompiler<'a> {
     /// # Safety
     /// The unit must come from the immutable running executable, at
     /// exactly the specified file offset, verified by its own writer.
+    /// Restore its saved roots before invoking any code in this window.
     pub unsafe fn link(
         &self,
         file: &File,
@@ -192,6 +196,7 @@ impl<'a> PackedCompiler<'a> {
             first,
             text,
             offset,
+            ..
         } = *self;
         let err = |e| format!("invalid compiler image: {e:?}");
         if strict {
@@ -208,8 +213,16 @@ impl<'a> PackedCompiler<'a> {
             }
             return Ok(w);
         }
-        let mut w = Window::with_literals(blobs.len(), symbols, strings, roots, graph, 0, true)
-            .map_err(err)?;
+        let mut w = Window::with_literals(
+            blobs.len(),
+            symbols,
+            strings,
+            roots,
+            graph,
+            0,
+            InitialHeap::RestoringCompiler,
+        )
+        .map_err(err)?;
         let len = text.len();
         let table = w.next;
         let guards = (blobs.len() * size_of::<usize>()).next_multiple_of(PAGE);
@@ -235,7 +248,7 @@ impl<'a> PackedCompiler<'a> {
                 return Err("compiler body offset".into());
             }
             let (prefix, body, facts) = record(blob, &mut code).map_err(err)?;
-            let obj = saved::decode(prefix, body, facts, None).map_err(err)?;
+            let obj = saved::decode(prefix, body, facts, self.archive.as_ref()).map_err(err)?;
             if obj.metadata.definition as usize != slot + 1 || !obj.patches.is_empty() {
                 return Err("invalid compiler layout".into());
             }

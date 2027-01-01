@@ -89,6 +89,12 @@ pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Ve
     for (i, at) in profiles.into_iter().enumerate() {
         let target = POOL_BYTES + text.len() + i * size_of::<profile::Counts>();
         relative_field(POOL_BYTES + at, target, &mut text[at..]).map_err(|_| "bad profile")?;
+        // Independently decode the signed x64 displacement using the
+        // address just after the field, as the processor does.
+        let delta = i32::from_le_bytes(text[at..at + 4].try_into().unwrap());
+        if (POOL_BYTES + at + 4).checked_add_signed(delta as isize) != Some(target) {
+            return Err("invalid linked counter address".into());
+        }
     }
     let mut output = Vec::new();
     word(&mut output, if prepared { PREPARED } else { MAGIC });
