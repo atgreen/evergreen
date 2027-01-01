@@ -254,7 +254,7 @@ impl Window {
                 pins,
                 egcl_closure_entry as *const () as usize,
                 versions,
-                |framed, pins, versions| {
+                |_archive, framed, pins, versions| {
                     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
                     let base = framed.as_ptr() as usize;
                     let chunks = next(framed)?;
@@ -334,7 +334,7 @@ impl Window {
                                 .map_or(1, |n| n.get().saturating_sub(1).min(2))
                         };
                         linked::visit(count, text, payload, workers,
-                            chunks == linked::PREPARED, embedded_app, &mut publish)?;
+                            chunks == linked::PREPARED, ready.then_some(_archive), &mut publish)?;
                     }
                     if mapped.is_none() {
                         for _ in 0..count {

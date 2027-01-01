@@ -204,8 +204,7 @@ impl Live<'_> {
                     }
                     let resume = baseline
                         .metadata
-                        .resumes
-                        .iter()
+                        .resume_points()
                         .find(|r| r.operation == operation && r.phase == Phase::Before)
                         .ok_or(LoadError::Resume)?;
                     baseline.start + resume.pc as usize

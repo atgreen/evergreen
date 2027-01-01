@@ -34,7 +34,7 @@ pub fn x86_64(bytes: &[u8], meta: &Metadata, name: &str, tier: &str) -> String {
         };
         notes.entry(pc).or_default().push(note);
     }
-    for point in &meta.resumes {
+    for point in meta.resume_points() {
         let row = notes.entry(point.pc).or_default();
         row.push(format!("resume {:?} {}", point.phase, point.operation));
         if let Some(reg) = point.primary_register {
@@ -135,7 +135,7 @@ fn annotations(meta: &Metadata, register: &str) -> BTreeMap<u32, Vec<String>> {
         };
         notes.entry(pc).or_default().push(note);
     }
-    for point in &meta.resumes {
+    for point in meta.resume_points() {
         let row = notes.entry(point.pc).or_default();
         row.push(format!("resume {:?} {}", point.phase, point.operation));
         if let Some(reg) = point.primary_register {

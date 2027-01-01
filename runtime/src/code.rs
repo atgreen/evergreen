@@ -3463,8 +3463,7 @@ impl Window {
                         Phase::Before
                     };
                     let label = m
-                        .resumes
-                        .iter()
+                        .resume_points()
                         .find(|r| r.operation == t.operation && r.phase == phase)
                         .ok_or(LoadError::Resume)?;
                     if label.primary_register.is_some()
@@ -3489,16 +3488,14 @@ impl Window {
                     let body = &self.bodies[baseline.ok_or(LoadError::Resume)?];
                     let label = body
                         .metadata
-                        .resumes
-                        .iter()
+                        .resume_points()
                         .find(|r| r.operation == op && r.phase == phase)
                         .ok_or(LoadError::Resume)?;
                     let mut pc = label.pc;
                     if phase == Phase::AfterCall {
                         let source = obj
                             .metadata
-                            .resumes
-                            .iter()
+                            .resume_points()
                             .find(|r| r.operation == op && r.phase == phase)
                             .ok_or(LoadError::Resume)?;
                         if source.primary_register.is_some()

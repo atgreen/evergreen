@@ -7,7 +7,7 @@ use super::*;
 use helpers::POOL_BYTES;
 use std::os::fd::RawFd;
 
-pub(super) const PREPARED: usize = usize::from_le_bytes(*b"EGLINK02");
+pub(super) const PREPARED: usize = usize::from_le_bytes(*b"EGLINK03");
 pub(super) const MAGIC: usize = usize::from_le_bytes(*b"EGLINK01");
 
 fn word(output: &mut Vec<u8>, value: usize) {
@@ -30,7 +30,7 @@ pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Ve
         metadata.extend_from_slice(prefix);
         if prepared {
             let facts = crate::object::saved::encode(&object);
-            let copy = crate::object::saved::decode(prefix, object.text, &facts)
+            let copy = crate::object::saved::decode(prefix, object.text, &facts, None)
                 .map_err(|e| format!("invalid saved helper facts: {e:?}"))?;
             let profiles = object.patches.iter().filter_map(|(pos, d)| match d {
                 Destination::Profile { kind, operation } => Some((*pos, *kind, *operation)),
@@ -220,13 +220,13 @@ pub(super) fn visit<'a>(
     meta: &mut &'a [u8],
     workers: usize,
     prepared: bool,
-    embedded: bool,
+    archive: Option<&crate::object::saved::Archive>,
     mut publish: impl FnMut(&[u8], crate::object::Verified<'a>, Vec<u32>, u32) -> Result<(), String>,
 ) -> Result<(), String> {
     if count > meta.len() / 32 {
         return Err("invalid linked count".into());
     }
-    let mut plans = Vec::with_capacity(if prepared && embedded { 0 } else { count });
+    let mut plans = Vec::with_capacity(if archive.is_some() { 0 } else { count });
     for _ in 0..count {
         let size = next(meta)?;
         let prefix = take(meta, size)?;
@@ -244,7 +244,7 @@ pub(super) fn visit<'a>(
         let n = next(meta)?.checked_mul(8).ok_or("invalid slot count")?;
         let slots = take(meta, n)?;
         let used = u32::try_from(next(meta)?).map_err(|_| "invalid slot extent")?;
-        if embedded && let Some(facts) = facts {
+        if archive.is_some() && let Some(facts) = facts {
             if used as usize > POOL_BYTES / 8 {
                 return Err("bad slot extent".into());
             }
@@ -258,7 +258,7 @@ pub(super) fn visit<'a>(
                     Ok(slot as u32)
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            let obj = crate::object::saved::decode(prefix, code, facts)
+            let obj = crate::object::saved::decode(prefix, code, facts, archive)
                 .map_err(|e| format!("invalid helper metadata: {e:?}"))?;
             publish(prefix, obj, slots, used)?;
             continue;

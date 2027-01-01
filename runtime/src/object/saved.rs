@@ -31,9 +31,13 @@ pub(crate) fn encode(obj: &Verified<'_>) -> Vec<u8> {
     }
     put(&mut out, m.osr_sources.len() as u32);
     for s in &m.osr_sources {
+        put(&mut out, s.operation);
+        put(&mut out, s.pc);
         put(&mut out, s.depth);
     }
-    for r in m.resumes.iter().filter(|r| r.phase == Phase::AfterCall) {
+    let start = out.len();
+    put(&mut out, 0);
+    for r in m.resume_points().filter(|r| r.phase == Phase::AfterCall) {
         out.push(
             u8::from(r.packet)
                 | (u8::from(r.direct_bind) << 1)
@@ -44,6 +48,8 @@ pub(crate) fn encode(obj: &Verified<'_>) -> Vec<u8> {
             put(&mut out, count);
         }
     }
+    let n = (out.len() - start - 4) as u32;
+    out[start..start + 4].copy_from_slice(&n.to_le_bytes());
     for &(pos, ref patch) in &obj.patches {
         if let Destination::Profile { kind, operation } = *patch {
             put(&mut out, pos);
@@ -58,6 +64,7 @@ pub(crate) fn decode<'a>(
     prefix: &[u8],
     text: &'a [u8],
     extra: &[u8],
+    archive: Option<&Archive>,
 ) -> Result<Verified<'a>, LoadError> {
     let mut r = Reader(prefix);
     let h = Header::read(&mut r, Target::X64)?;
@@ -142,70 +149,58 @@ pub(crate) fn decode<'a>(
     if count as usize > r.0.len() / stride {
         return Err(LoadError::Bounds);
     }
-    let mut resumes = Vec::with_capacity(count as usize);
     let mut osr_sources = Vec::new();
-    // A loop source and its Before label share a PC. The source depths
-    // precede the variable-size call facts.
-    let depth_count = facts.word()?;
-    let (depths, rest) = facts
-        .0
-        .split_at_checked(depth_count as usize * 4)
-        .ok_or(LoadError::Bounds)?;
-    let mut depths = Reader(depths);
-    facts.0 = rest;
-    for _ in 0..count {
-        let (operation, kind, pc) = r.record(compact)?;
+    for _ in 0..facts.word()? {
+        let operation = facts.word()?;
+        let pc = facts.word()?;
+        let depth = facts.word()?;
         if pc >= h.len {
             return Err(LoadError::Bounds);
         }
-        let phase = match kind {
-            state::BEFORE => Phase::Before,
-            state::AFTER_POLL => Phase::AfterPoll,
-            state::AFTER_CALL | state::AFTER_CALL_LIVE => Phase::AfterCall,
-            17..=31 if X64_ROOT_MASK & (1 << (kind - 16)) != 0 => Phase::AfterCall,
-            state::LOOP_HEADER => {
-                osr_sources.push(crate::osr::Entry {
-                    operation,
-                    pc,
-                    depth: depths.word()?,
-                    homes: h.homes,
-                    imports: 0,
-                });
-                continue;
-            }
-            _ => return Err(LoadError::Format),
-        };
-        let flags = if phase == Phase::AfterCall {
-            let (&f, tail) = facts.0.split_first().ok_or(LoadError::Bounds)?;
-            facts.0 = tail;
-            f
-        } else {
-            0
-        };
-        if flags & !7 != 0 {
-            return Err(LoadError::Format);
-        }
-        let direct_call = if flags & 4 != 0 {
-            let at = facts.word()?;
-            if at >= h.len {
-                return Err(LoadError::Bounds);
-            }
-            Some((at, facts.word()?))
-        } else {
-            None
-        };
-        resumes.push(Resume {
+        osr_sources.push(crate::osr::Entry {
             operation,
-            phase,
             pc,
-            direct_call,
-            primary_register: (17..=31).contains(&kind).then(|| (kind - 16) as u8),
-            packet: flags & 1 != 0,
-            direct_bind: flags & 2 != 0,
-            live_results: kind == state::AFTER_CALL_LIVE,
+            depth,
+            homes: h.homes,
+            imports: 0,
         });
     }
-    if osr_sources.len() != depth_count as usize || !r.0.len().is_multiple_of(12) {
+    let len = facts.word()? as usize;
+    let (flags, tail) = facts.0.split_at_checked(len).ok_or(LoadError::Bounds)?;
+    facts.0 = tail;
+    let (states, tail) =
+        r.0.split_at_checked(count as usize * stride)
+            .ok_or(LoadError::Bounds)?;
+    r.0 = tail;
+    let (resumes, saved_resumes) = if let Some(archive) = archive {
+        let span = |slice: &[u8]| {
+            let i = slice
+                .as_ptr()
+                .addr()
+                .checked_sub(archive.as_ptr().addr())
+                .ok_or(LoadError::Bounds)?;
+            if i > archive.len() || slice.len() > archive.len() - i {
+                return Err(LoadError::Bounds);
+            }
+            Ok(i..i + slice.len())
+        };
+        (
+            Vec::new(),
+            Some(Box::new(Records {
+                archive: archive.clone(),
+                states: span(states)?,
+                flags: span(flags)?,
+                compact,
+                len: h.len,
+            })),
+        )
+    } else {
+        (
+            stream(states, flags, compact, h.len).collect::<Result<Vec<_>, _>>()?,
+            None,
+        )
+    };
+    if !r.0.len().is_multiple_of(12) {
         return Err(LoadError::Format);
     }
     let rows = r.0.len() / 12;
@@ -252,6 +247,92 @@ pub(crate) fn decode<'a>(
             return_masks,
             poll_masks,
             resumes,
+            saved_resumes,
         },
     })
+}
+
+pub(crate) type Archive = std::sync::Arc<crate::heap::storage::Storage<u8>>;
+pub(crate) struct Records {
+    archive: Archive,
+    states: std::ops::Range<usize>,
+    flags: std::ops::Range<usize>,
+    compact: bool,
+    len: u32,
+}
+
+impl PartialEq for Records {
+    fn eq(&self, other: &Self) -> bool {
+        self.iter().eq(other.iter())
+    }
+}
+
+impl Records {
+    pub(super) fn iter(&self) -> impl Iterator<Item = Resume> + '_ {
+        stream(
+            &self.archive[self.states.clone()],
+            &self.archive[self.flags.clone()],
+            self.compact,
+            self.len,
+        )
+        .map(|record| record.expect("verified saved resume"))
+    }
+}
+
+fn stream<'a>(
+    states: &'a [u8],
+    flags: &'a [u8],
+    compact: bool,
+    len: u32,
+) -> impl Iterator<Item = Result<Resume, LoadError>> + 'a {
+    let mut data = Reader(flags);
+    states
+        .chunks_exact(if compact { 5 } else { 12 })
+        .filter_map(move |bytes| {
+            let (operation, kind, pc) = Reader(bytes).record(compact).unwrap();
+            if kind == state::LOOP_HEADER {
+                return None;
+            }
+            Some((|| {
+                if pc >= len {
+                    return Err(LoadError::Bounds);
+                }
+                let phase = match kind {
+                    state::BEFORE => Phase::Before,
+                    state::AFTER_POLL => Phase::AfterPoll,
+                    state::AFTER_CALL | state::AFTER_CALL_LIVE => Phase::AfterCall,
+                    17..=31 if X64_ROOT_MASK & (1 << (kind - 16)) != 0 => Phase::AfterCall,
+                    _ => return Err(LoadError::Format),
+                };
+                let f = if phase == Phase::AfterCall {
+                    let (&f, rest) = data.0.split_first().ok_or(LoadError::Bounds)?;
+                    data.0 = rest;
+                    f
+                } else {
+                    0
+                };
+                if f & !7 != 0 {
+                    return Err(LoadError::Format);
+                }
+                let direct_call = if f & 4 != 0 {
+                    let at = data.word()?;
+                    if at >= len {
+                        return Err(LoadError::Bounds);
+                    }
+                    Some((at, data.word()?))
+                } else {
+                    None
+                };
+                Ok(Resume {
+                    operation,
+                    phase,
+                    pc,
+                    direct_call,
+                    primary_register: (17..=31).contains(&kind).then(|| (kind - 16) as u8),
+                    packet: f & 1 != 0,
+                    direct_bind: f & 2 != 0,
+                    live_results: kind == state::AFTER_CALL_LIVE,
+                })
+            })())
+        })
 }

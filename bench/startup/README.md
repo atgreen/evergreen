@@ -735,3 +735,30 @@ first output took 26.39 vs 277.56 ms (10.409, 9.266–14.710).
 Against compressed SBCL the result was 153.73 vs 261.36 ms (1.706,
 1.583–1.840). Linux x86-64, warm cache. The three executable builds
 have different dependencies. See the baseline notes above.
+
+### Read helper resume points from the executable
+
+EGLINK03 stores the size of the call flags and complete loop source rows.
+This lets the loader keep bounded slices of the original operations and
+flags. The same iterator reads them at save time and compares the result
+with the full verifier. Only private standalone helper code uses the
+mapped records. Normal objects retain their vector interface. The older
+EGLINK02 was private to executables containing their own runtime. Separate
+images still use the verified format.
+
+Linux x86-64 release recipe above against ed3f4a5a3, 21 warm pairs.
+Version user CPU fell from 264 to 239 ms and system CPU from 252 to
+214 ms. Minor faults fell from 87,550 to 68,309 with no major faults.
+Neither small workload showed a clear timing difference. In a separate
+21-pair run system SBCL took 26.34 ms and EGCL took 231.98 ms to first
+output (8.906, 95% interval 8.190–9.438).
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 237.44 → 196.63 | 0.848 (0.781–0.915) | 283.66 → 227.38 | 0.806 (0.771–0.900) | 606.0 → 535.3 |
+| OCICL lint | 239.25 → 205.54 | 0.851 (0.794–0.887) | 279.94 → 236.29 | 0.832 (0.777–0.878) | 608.9 → 538.6 |
+| Squares | 100.84 → 105.43 | 1.040 (0.912–1.163) | 110.16 → 114.68 | 1.075 (0.940–1.193) | 139.9 → 140.2 |
+| Compiler eval | 132.56 → 125.77 | 1.025 (0.867–1.065) | 151.38 → 142.49 | 0.998 (0.875–1.043) | 140.2 → 140.6 |
+
+- Before 392,561,648 bytes, SHA-256 `a3b07a117cd3bc2010b0bbfa1906881ea15ea59f9bcfc2fc324563f94788ee5f`
+- After 392,740,304 bytes, SHA-256 `6ffa2445dd9826486f1a69ed81c0b5e399033860614b2be69b0bedbddfc48d9c`

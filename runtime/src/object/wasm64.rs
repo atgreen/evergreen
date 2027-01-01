@@ -162,6 +162,8 @@ pub(super) fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             polls,
             poll_masks: Vec::new(),
             resumes,
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            saved_resumes: None,
         },
     })
 }

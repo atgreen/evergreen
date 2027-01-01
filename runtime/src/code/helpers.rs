@@ -223,7 +223,7 @@ pub(super) enum RecordedCode {
 
 /// The mapped helper section of the image this arena was restored from.
 pub(super) struct SavedCode {
-    pub(super) framed: crate::heap::storage::Storage<u8>,
+    pub(super) framed: std::sync::Arc<crate::heap::storage::Storage<u8>>,
     /// Each chunk’s deflated and inflated length. Empty for prelinked text.
     pub(super) table: Vec<(usize, usize)>,
 }
@@ -2984,7 +2984,11 @@ mod tests {
                 else { restored.restore_embedded_application(&mut file) }
             }.unwrap();
             let code = &restored.helpers.as_ref().unwrap().code;
-            assert!(code.bodies[0].metadata == window.helpers.as_ref().unwrap().code.bodies[0].metadata);
+            let expected = &window.helpers.as_ref().unwrap().code.bodies[0].metadata;
+            let actual = &code.bodies[0].metadata;
+            assert_eq!(actual.saved_resumes.is_some(), !strict);
+            assert!(actual.resume_points().eq(expected.resume_points()));
+            if strict { assert!(actual == expected); }
             assert!(code.bodies[0].counter.is_some());
         }
         file.rewind().unwrap();

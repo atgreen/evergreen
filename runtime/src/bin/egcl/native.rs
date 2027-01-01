@@ -761,7 +761,7 @@ fn disassemble(
     for &pc in &meta.returns {
         notes.entry(pc).or_default().push("return".into());
     }
-    for point in &meta.resumes {
+    for point in meta.resume_points() {
         notes
             .entry(point.pc)
             .or_default()
@@ -822,7 +822,7 @@ fn disassemble(
     for &pc in &meta.returns {
         notes.entry(pc).or_default().push("return".into());
     }
-    for point in &meta.resumes {
+    for point in meta.resume_points() {
         notes
             .entry(point.pc)
             .or_default()

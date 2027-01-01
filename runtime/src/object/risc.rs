@@ -520,6 +520,8 @@ pub(super) fn finish<'a, I: Isa>(
             poll_masks: vec![],
             polls,
             resumes,
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            saved_resumes: None,
         },
         text,
         patches,

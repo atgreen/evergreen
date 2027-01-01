@@ -1735,7 +1735,7 @@ mod tests {
                 vec![h.nil()],
                 0,
                 Default::default(),
-                |_, _, _| Ok(()),
+                |_, _, _, _| Ok(()),
             )
         }
         .unwrap();

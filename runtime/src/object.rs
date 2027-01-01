@@ -109,6 +109,17 @@ pub(crate) struct InlineSite {
     pub operation: u32,
 }
 
+impl Metadata {
+    /// The private helper arena can read its records directly from a saved
+    /// image. Normal verified objects keep the original vector interface.
+    pub fn resume_points(&self) -> impl Iterator<Item = Resume> + '_ {
+        let iter = self.resumes.iter().copied();
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        let iter = iter.chain(self.saved_resumes.iter().flat_map(|r| r.iter()));
+        iter
+    }
+}
+
 #[derive(PartialEq)]
 pub struct Metadata {
     pub(crate) inline_polls: Vec<InlineSite>,
@@ -127,6 +138,8 @@ pub struct Metadata {
     pub poll_masks: Vec<u64>,
     pub polls: Vec<u32>,
     pub resumes: Vec<Resume>,
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub(crate) saved_resumes: Option<Box<saved::Records>>,
 }
 
 fn read_inline_polls(
@@ -1901,6 +1914,8 @@ pub(crate) fn verify_x64<'a>(bytes: &'a [u8], linked: Option<&'a [u8]>) -> Resul
             poll_masks,
             polls,
             resumes,
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            saved_resumes: None,
         },
         text,
         patches,

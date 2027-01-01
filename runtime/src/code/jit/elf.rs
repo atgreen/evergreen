@@ -185,7 +185,7 @@ impl Object {
         self.info.put(&[1, 0x50 + frame::FP]); // DW_OP_regN
         let frames = frame::fde(&mut self.frames, code);
         let limit = frames.last().map_or(pc, |r| r.end);
-        let before = || m.resumes.iter().filter(|r| r.phase == Phase::Before);
+        let before = || m.resume_points().filter(|r| r.phase == Phase::Before);
         let start = before().map(|r| pc + r.pc as usize).min().unwrap_or(limit);
         for i in 0..(*m.arity.start()).min(m.frame.tagged_end / 8) {
             let fallback = format!("arg{i}");

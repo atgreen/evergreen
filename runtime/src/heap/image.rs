@@ -14,6 +14,7 @@ use super::{
     *,
 };
 use crate::{abi::*, data::PackedString};
+use std::sync::Arc;
 use std::{
     collections::{HashMap, HashSet},
     fs::File,
@@ -73,7 +74,7 @@ pub(crate) enum Source<'a> {
 pub(crate) struct Restored {
     heap: ConsSpace,
     // The prefix consumed by the linker stays backed by the original file.
-    linked: storage::Storage<u8>,
+    linked: Arc<storage::Storage<u8>>,
 }
 
 impl Restored {
@@ -81,7 +82,7 @@ impl Restored {
         &self.heap
     }
 
-    pub(crate) fn install(self, current: &mut ConsSpace) -> storage::Storage<u8> {
+    pub(crate) fn install(self, current: &mut ConsSpace) -> Arc<storage::Storage<u8>> {
         let mut heap = self.heap;
         // Both semispaces start empty. Allocation and copying overwrite each
         // pair before it enters the live prefix. No old card indices survive.
@@ -321,7 +322,7 @@ impl ConsSpace {
         mut pins: Vec<usize>,
         stub: usize,
         mut versions: HashMap<usize, usize>,
-        link: impl FnOnce(&mut &[u8], &mut Vec<usize>, &mut HashMap<usize, usize>) -> Result<(), String>,
+        link: impl FnOnce(&Arc<storage::Storage<u8>>, &mut &[u8], &mut Vec<usize>, &mut HashMap<usize, usize>) -> Result<(), String>,
     ) -> Result<(Restored, Vec<usize>, Vec<u8>), String> {
         let (build, embedded_app) = match source {
             Source::Checked(build) => (build, false),
@@ -406,7 +407,7 @@ impl ConsSpace {
         }
         // Each task reads a disjoint range. Only relocation needs the final
         // addresses of the external symbols and helper functions.
-        let code = unsafe { mapping.range::<u8>(base + HEADER * 8, unit_len)? };
+        let code = Arc::new(unsafe { mapping.range::<u8>(base + HEADER * 8, unit_len)? });
         let mut unit = &code[..];
         // Full validation for separate files, diagnostic launches and
         // address conflicts. A stationary executable needs only its external
@@ -485,12 +486,12 @@ impl ConsSpace {
         if np + no >= 65536 && std::thread::available_parallelism().is_ok_and(|n| n.get() > 1) {
             std::thread::scope(|scope| -> Result<(), String> {
                 let worker = scope.spawn(prepare);
-                let result = link(&mut unit, &mut pins, &mut versions);
+                let result = link(&code, &mut unit, &mut pins, &mut versions);
                 worker.join().expect("heap index worker")?;
                 result
             })?;
         } else {
-            link(&mut unit, &mut pins, &mut versions)?;
+            link(&code, &mut unit, &mut pins, &mut versions)?;
             prepare()?;
         }
         if pinned == 0 || pinned != pins.len() {
@@ -499,7 +500,13 @@ impl ConsSpace {
         pins[0] = heap.nil();
         let linked_len = unit_len.checked_sub(unit.len()).ok_or("invalid linked unit")?;
         let unit = unit.to_vec();
-        drop(code);
+        let linked = if linked_len == unit_len {
+            code
+        } else {
+            let code = Arc::try_unwrap(code).map_err(|_| "retained partial image")?;
+            drop(code);
+            unsafe { mapping.range(base + HEADER * 8, linked_len).map(Arc::new)? }
+        };
         // Pairs have a fixed stride. Variable-size objects already have
         // file-ordered addresses in the collector's index. Neither needs
         // another full-size vector just to decode the saved references.
@@ -623,9 +630,6 @@ impl ConsSpace {
             .collect::<Result<_, _>>()?;
         file.seek(SeekFrom::Start(offset as u64))
             .map_err(|e| e.to_string())?;
-        // SAFETY: This prefix lies before the root table and all mutable
-        // objects. No reference to the original byte slice survives here.
-        let linked = unsafe { mapping.range(base + HEADER * 8, linked_len)? };
         Ok((Restored { heap, linked }, roots, unit))
     }
 }
@@ -658,7 +662,7 @@ mod tests {
         file.write_all(&bytes).unwrap();
         file.rewind().unwrap();
         let result = unsafe {
-            heap.restore(&mut file, Source::Checked("same"), vec![heap.nil()], 0, HashMap::new(), |_, _, _| Ok(()))
+            heap.restore(&mut file, Source::Checked("same"), vec![heap.nil()], 0, HashMap::new(), |_, _, _, _| Ok(()))
         };
         assert_eq!(result.err().as_deref(), Some("invalid saved identity"));
     }
@@ -677,13 +681,13 @@ mod tests {
         file.rewind().unwrap();
         let failed = unsafe {
             h.restore(&mut file, Source::Checked("same"), vec![h.nil()], 0, HashMap::new(),
-                |_, _, _| Err("link failed".into()))
+                |_, _, _, _| Err("link failed".into()))
         };
         assert_eq!(failed.err().as_deref(), Some("link failed"));
         assert_eq!(h.fields(root).unwrap().0, 0x1007);
         file.rewind().unwrap();
         let (image, roots, unit) = unsafe {
-            h.restore(&mut file, Source::Checked("same"), vec![h.nil()], 0, HashMap::new(), |code, pins, _| {
+            h.restore(&mut file, Source::Checked("same"), vec![h.nil()], 0, HashMap::new(), |_, code, pins, _| {
                 assert_eq!(*code, b"body");
                 pins.push(0x3007);
                 *code = &code[1..];
@@ -696,7 +700,7 @@ mod tests {
         file.rewind().unwrap();
         let (second, other, _) = unsafe {
             h.restore(&mut file, Source::Embedded("same"), vec![h.nil(), 0x5007], 0, HashMap::new(),
-                |_, _, _| Ok(()))
+                |_, _, _, _| Ok(()))
         }.unwrap();
         assert_ne!(image.heap().nil(), second.heap().nil());
         for (heap, mut list, pin) in [(image.heap(), roots[0], 0x3007), (second.heap(), other[0], 0x5007)] {
@@ -734,7 +738,7 @@ mod tests {
         for _ in 0..2 {
             file.rewind().unwrap();
             let (image, roots, _) = unsafe {
-                heap.restore(&mut file, Source::Embedded("same"), vec![heap.nil()], 0, HashMap::new(), |_, _, _| Ok(()))
+                heap.restore(&mut file, Source::Embedded("same"), vec![heap.nil()], 0, HashMap::new(), |_, _, _, _| Ok(()))
             }.unwrap();
             let h = image.heap();
             let mut list = roots[0];
@@ -757,7 +761,7 @@ mod tests {
             file.rewind().unwrap();
             let result = unsafe {
                 heap.restore(&mut file, Source::Embedded("same"), vec![heap.nil()], 0,
-                    HashMap::new(), |_, _, _| Ok(()))
+                    HashMap::new(), |_, _, _, _| Ok(()))
             };
             assert_eq!(result.err().as_deref(), Some("invalid repair prefix"));
             file.seek(SeekFrom::Start(offset as u64)).unwrap();
@@ -774,7 +778,7 @@ mod tests {
         file.write_all(&bytes).unwrap();
         file.rewind().unwrap();
         let result = unsafe {
-            heap.restore(&mut file, Source::Checked("same"), vec![heap.nil()], 0, HashMap::new(), |_, _, _| Ok(()))
+            heap.restore(&mut file, Source::Checked("same"), vec![heap.nil()], 0, HashMap::new(), |_, _, _, _| Ok(()))
         };
         assert_eq!(result.err().as_deref(), Some("bad mapped reference"));
     }
@@ -792,7 +796,7 @@ mod tests {
         h.dump(&mut file, "same", &[], &[h.nil()], &roots).unwrap();
         file.rewind().unwrap();
         let (image, roots, _) = unsafe {
-            h.restore(&mut file, Source::Checked("same"), vec![h.nil()], 0, HashMap::new(), |_, _, _| Ok(()))
+            h.restore(&mut file, Source::Checked("same"), vec![h.nil()], 0, HashMap::new(), |_, _, _, _| Ok(()))
         }.unwrap();
         image.install(&mut h);
         for &key in &roots {
@@ -835,7 +839,7 @@ mod tests {
             file.write_all(&bytes).unwrap();
             file.rewind().unwrap();
             let result = unsafe {
-                h.restore(&mut file, Source::Checked("same"), vec![h.nil()], 0, HashMap::new(), |_, _, _| Ok(()))
+                h.restore(&mut file, Source::Checked("same"), vec![h.nil()], 0, HashMap::new(), |_, _, _, _| Ok(()))
             };
             assert_eq!(result.err().as_deref(), Some("invalid core object count"));
         }
@@ -905,7 +909,7 @@ mod tests {
                     vec![h.nil(), pin, 0x3003],
                     9876,
                     HashMap::from([(0x3003, 55)]),
-                    |_, _, _| Ok(()),
+                    |_, _, _, _| Ok(()),
                 )
             }
         };
