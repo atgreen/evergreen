@@ -23,6 +23,8 @@ pub(super) const PREFERRED: usize = if cfg!(all(target_os = "linux", target_arch
     0
 };
 
+pub(crate) const SYMBOL_BASE: usize = 0x2800_0000_0000;
+
 pub(crate) struct Storage<T>(Backing<T>);
 
 enum Backing<T> {
@@ -53,6 +55,16 @@ impl<T> From<Box<[T]>> for Storage<T> {
     }
 }
 impl<T> Storage<T> {
+    /// # Safety
+    /// T must admit the all-zero bit pattern and require no drop.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub(crate) unsafe fn symbol_table(n: usize) -> Option<Self> {
+        let bytes = n.checked_mul(size_of::<T>())?;
+        let mapping = Mapping::map_fd(-1, bytes, libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_PRIVATE | libc::MAP_ANON, SYMBOL_BASE).ok()?;
+        unsafe { mapping.range(0, n).ok() }
+    }
+
     /// # Safety
     /// `base` must address `count` initialized values that stay valid,
     /// and are accessed only through this storage, while it is alive.
@@ -156,17 +168,18 @@ impl Mapping {
     fn map(file: &std::fs::File, prot: i32) -> Result<Arc<Self>, String> {
         use std::os::fd::AsRawFd;
         let len = file.metadata().map_err(|e| e.to_string())?.len() as usize;
-        Self::map_fd(file.as_raw_fd(), len, prot, 2)
+        let hint = if prot & libc::PROT_WRITE != 0 { PREFERRED } else { 0 };
+        Self::map_fd(file.as_raw_fd(), len, prot, 2, hint)
     }
 
     #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
     pub(super) fn region(len: usize) -> Option<Arc<Self>> {
         // MAP_PRIVATE | MAP_ANONYMOUS, read/write, never executable.
-        Self::map_fd(-1, len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON).ok()
+        Self::map_fd(-1, len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON, 0).ok()
     }
 
     #[cfg(unix)]
-    fn map_fd(fd: i32, len: usize, prot: i32, flags: i32) -> Result<Arc<Self>, String> {
+    fn map_fd(fd: i32, len: usize, prot: i32, flags: i32, hint: usize) -> Result<Arc<Self>, String> {
         unsafe extern "C" {
             fn mmap(p: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, offset: i64)
             -> *mut u8;
@@ -175,7 +188,6 @@ impl Mapping {
             return Err("invalid core size".into());
         }
         // An ordinary hint never displaces another mapping.
-        let hint = if fd >= 0 && prot & libc::PROT_WRITE != 0 { PREFERRED } else { 0 };
         let p = unsafe { mmap(hint as *mut u8, len, prot, flags, fd, 0) };
         if p.addr() == usize::MAX || p.is_null() {
             return Err("core mmap failed".into());

@@ -58,6 +58,7 @@ pub(crate) fn checksum(bytes: &[u8]) -> usize {
     }
     h.finish() as usize
 }
+const SYMBOLS: usize = usize::from_le_bytes(*b"EGHEAP0S");
 const DIRECT: usize = usize::from_le_bytes(*b"EGHEAP05");
 const MAGIC: usize = usize::from_le_bytes(*b"EGHEAP03");
 pub(crate) const HEADER: usize = 12;
@@ -147,11 +148,18 @@ impl ConsSpace {
             View::Double(_) => (1, DOUBLE_LAYOUT),
         });
         let direct = storage::PREFERRED != 0 && pairs.len() + other.len() >= 65536;
+        // The core pin order is NIL, then the contiguous symbol array.
+        // A mapping conflict at save time leaves the usual ordinal format.
+        let symbols = if direct {
+            pins.iter().skip(1).enumerate().take_while(|(i, pin)| {
+                **pin == storage::SYMBOL_BASE + i * STRIDE + HEAP_TAG as usize
+            }).count()
+        } else { 0 };
         let mut fixups = [0; 2];
         // Group the pages that will still need writes. Preserve the order
         // within each group, including the weak link directory.
         if direct {
-            let external: HashSet<_> = pins.iter().skip(1).copied().collect();
+            let external: HashSet<_> = pins.iter().skip(1 + symbols).copied().collect();
             let outside = |v: usize| external.contains(&v);
             let repair_pair = |&v: &usize| {
                 let (a, d) = self.fields(v).unwrap();
@@ -181,7 +189,7 @@ impl ConsSpace {
             }
         };
         let mut out = vec![
-            if direct { DIRECT } else { MAGIC },
+            if symbols != 0 { SYMBOLS } else if direct { DIRECT } else { MAGIC },
             0,
             checksum(build.as_bytes()),
             unit.len(),
@@ -189,7 +197,7 @@ impl ConsSpace {
             roots.len(),
             pairs.len(),
             other.len(),
-            self.identity.serial() as usize,
+            self.identity.serial() as usize | (symbols << 32),
             0,
             0,
             0,
@@ -269,6 +277,7 @@ impl ConsSpace {
             let i = encoded >> 4;
             Ok(match i {
                 0 => nil,
+                _ if i <= symbols => pins[i],
                 _ if i < pins.len() => encoded,
                 _ => addresses[i - pins.len()],
             })
@@ -339,7 +348,11 @@ impl ConsSpace {
         }
         let words = unsafe { mapping.range::<usize>(base, len / 8)? };
         let bytes = unsafe { std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), len) };
-        let direct = words[0] == DIRECT && storage::PREFERRED != 0;
+        let direct = matches!(words[0], DIRECT | SYMBOLS) && storage::PREFERRED != 0;
+        let symbols = if words[0] == SYMBOLS { words[8] >> 32 } else { 0 };
+        if symbols != 0 && (symbols >= pins.len() || symbols >= words[4]) {
+            return Err("invalid symbol table".into());
+        }
         if (!direct && words[0] != MAGIC) || words[2] != checksum(build.as_bytes()) {
             return Err("incompatible core".into());
         }
@@ -394,7 +407,10 @@ impl ConsSpace {
             source = storage::PREFERRED + offset;
             let nil = heap.nil();
             heap.nil[0] = Pair::new(nil, nil);
-            stationary = embedded_app && nil == (source | LIST_TAG as usize);
+            stationary = embedded_app && nil == (source | LIST_TAG as usize)
+                && pins.iter().skip(1).take(symbols).enumerate().all(|(i, &pin)| {
+                    pin == storage::SYMBOL_BASE + i * STRIDE + HEAP_TAG as usize
+                });
             if stationary {
                 repair = (pairs, objects);
             }
@@ -562,6 +578,14 @@ impl ConsSpace {
                     if source != actual {
                         *word = actual + delta;
                     }
+                } else if symbols != 0 && v >= storage::SYMBOL_BASE {
+                    let delta = v - storage::SYMBOL_BASE;
+                    if delta / STRIDE >= symbols || delta % STRIDE != HEAP_TAG as usize {
+                        return Err("invalid pinned symbol".into());
+                    }
+                    if !stationary {
+                        *word = decode(delta + STRIDE)?;
+                    }
                 } else {
                     if direct && v >> 4 >= pinned {
                         return Err("invalid external reference".into());
@@ -712,6 +736,56 @@ mod tests {
             }
             assert_eq!(list, heap.nil());
         }
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn relocate_saved_symbols_and_reject_out_of_range_indices() {
+        use std::io::Read;
+        let path = std::env::temp_dir().join(format!("egcl-symbols-{}", std::process::id()));
+        let mut file = File::options().create_new(true).read(true).write(true).open(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let mut heap = ConsSpace::new(65536);
+        // Pins are opaque words. Simulate a symbol at its preferred address.
+        let symbol = storage::SYMBOL_BASE + HEAP_TAG as usize;
+        let mut root = heap.nil();
+        for _ in 0..65536 {
+            root = heap.cons(symbol, root).unwrap();
+        }
+        heap.dump(&mut file, "same", &[], &[heap.nil(), symbol], &[root]).unwrap();
+        file.rewind().unwrap();
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes[..8], SYMBOLS.to_le_bytes());
+        let counts = HEADER * 8 + STRIDE;
+        assert_eq!(bytes[counts..counts + STRIDE], [0; STRIDE]);
+        for (source, pin) in [(Source::Embedded("same"), 0x4007), (Source::Checked("same"), symbol)] {
+            file.rewind().unwrap();
+            let (image, roots, _) = unsafe {
+                heap.restore(&mut file, source, vec![heap.nil(), pin], 0,
+                    HashMap::new(), |_, _, _, _| Ok(()))
+            }.unwrap();
+            let mut list = roots[0];
+            for _ in 0..65536 {
+                let (car, cdr) = image.heap().fields(list).unwrap();
+                assert_eq!(car, pin);
+                list = cdr;
+            }
+            assert_eq!(list, image.heap().nil());
+        }
+        let at = counts + STRIDE;
+        assert_eq!(bytes[at..at + 8], symbol.to_le_bytes());
+        bytes[at..at + 8].copy_from_slice(&(symbol + STRIDE).to_le_bytes());
+        let sum = checksum(&bytes[16..]);
+        bytes[8..16].copy_from_slice(&sum.to_le_bytes());
+        file.rewind().unwrap();
+        file.write_all(&bytes).unwrap();
+        file.rewind().unwrap();
+        let result = unsafe {
+            heap.restore(&mut file, Source::Checked("same"), vec![heap.nil(), symbol], 0,
+                HashMap::new(), |_, _, _, _| Ok(()))
+        };
+        assert_eq!(result.err().as_deref(), Some("invalid pinned symbol"));
     }
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

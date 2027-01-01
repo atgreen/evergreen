@@ -816,3 +816,31 @@ Compressed SBCL still led 146.91 → 162.46 ms in a direct comparison.
 
 - Before 393,600,464 bytes, SHA-256 `04f5961264b2ff0099b63f03dbb39d6fc0946b35ead08142702e1cfb5a11da0d`
 - After 393,616,672 bytes, SHA-256 `2a2c108c3d49a93e05fb00591e78d94d15af8bf819856628536bd3449a7371db`
+
+### Preserve compiler symbol addresses on Linux x86-64
+
+Ask the kernel for a second non-replacing address hint for compiler
+symbols. EGHEAP0S stores the number of consecutive preferred symbols
+in the high half of the serial word. All other pins still use ordinals.
+If either placement fails, walk the heap and translate saved addresses.
+The checked loader always walks the heap. A symbol conflict while
+saving keeps EGHEAP05. Images still require a matching build.
+
+Use the release recipe above against 651550a7d. On OCICL, 418,699 →
+27,670 list cells and 122,059 → 53,841 objects needed repair at preferred
+addresses. The writable file mapping had 21,764 → 5,980 KiB of private
+dirty pages. In 21 warm version pairs, user CPU was 176 → 152 ms, system
+CPU 204 → 149 ms, minor faults 47,335 → 43,364 and major faults zero.
+Direct first-byte comparisons gave 28.16 → 146.80 ms versus system SBCL
+and 157.17 → 149.92 ms versus compressed SBCL. The latter was inconclusive
+(paired ratio 1.001, 95% interval 0.899–1.025). Other builds were running.
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 181.68 → 167.79 | 0.921 (0.869–0.988) | 222.17 → 205.46 | 0.905 (0.823–1.015) | 371.5 → 365.0 |
+| OCICL lint | 203.63 → 184.18 | 0.937 (0.857–1.003) | 244.57 → 218.82 | 0.922 (0.831–0.968) | 376.0 → 370.0 |
+| Squares | 55.99 → 50.01 | 0.921 (0.864–1.008) | 59.98 → 52.24 | 0.915 (0.824–1.044) | 55.9 → 54.9 |
+| Compiler eval | 188.30 → 150.05 | 0.917 (0.797–1.000) | 207.74 → 170.39 | 0.943 (0.808–1.008) | 138.0 → 137.7 |
+
+- Before 393,616,672 bytes, SHA-256 `2a2c108c3d49a93e05fb00591e78d94d15af8bf819856628536bd3449a7371db`
+- After 393,594,176 bytes, SHA-256 `e5574b1d96bcb749e5642a76a2330fe762feeb2440eeee0085dbcaa46180aec8`

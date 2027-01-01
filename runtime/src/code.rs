@@ -2390,6 +2390,26 @@ struct Symbol {
     linkage: AtomicUsize,
 }
 
+impl Symbol {
+    fn table(n: usize, _compiler: bool) -> crate::heap::storage::Storage<Self> {
+        let new = || Self {
+            header: header(SYMBOL_LAYOUT, 2).unwrap(),
+            linkage: AtomicUsize::new(0),
+        };
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        if _compiler && n != 0 {
+            const _: () = assert!(size_of::<Symbol>() == 16);
+            // SAFETY: both symbol fields are zeroable words. The table
+            // is uniquely owned until all headers have been initialized.
+            if let Some(mut table) = unsafe { crate::heap::storage::Storage::symbol_table(n) } {
+                table.fill_with(new);
+                return table;
+            }
+        }
+        (0..n).map(|_| new()).collect::<Box<[_]>>().into()
+    }
+}
+
 // All publication occurs on the single mutator, including cooperative
 // redefinition during a poll. A revoked version never becomes valid again.
 fn publish(
@@ -2472,7 +2492,7 @@ pub struct Window {
     // Keep diagnostic labels out of reflection and named T2 eligibility.
     perf_labels: std::collections::BTreeMap<usize, String>,
     profiles: std::collections::BTreeMap<profile::Site, usize>,
-    symbols: Box<[Symbol]>,
+    symbols: crate::heap::storage::Storage<Symbol>,
     writers: Vec<usize>,
     strings: Vec<PackedString>,
     pool_capacity: usize,
@@ -2644,12 +2664,7 @@ impl Window {
                 .map(|_| AtomicUsize::new(MARKER_TAG as usize))
                 .collect(),
             writers: Vec::new(),
-            symbols: (0..symbols)
-                .map(|_| Symbol {
-                    header: header(SYMBOL_LAYOUT, 2).unwrap(),
-                    linkage: AtomicUsize::new(0),
-                })
-                .collect(),
+            symbols: Symbol::table(symbols, !matches!(heap, InitialHeap::Program)),
             plists: (0..=symbols).map(|_| AtomicUsize::new(conses.nil())).collect(),
             conses,
             numbers: Numbers::default(),
