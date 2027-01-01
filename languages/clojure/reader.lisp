@@ -10,6 +10,9 @@
   ;; STARTED says the form being read already has text on earlier lines.
   prompt (prompted 0) started)
 (defstruct (form (:constructor form (value location))) value location metadata)
+;; A runtime Var cell is a host list too. Keep it distinct from a list
+;; of reader nodes when a macro or eval embeds the Var itself.
+(defstruct (var-literal (:constructor var-literal (cell))) cell)
 (defstruct (map-form (:constructor map-form (items set-p))) items set-p)
 (defstruct (vector-form (:constructor vector-form (items))) items)
 (defstruct (splice (:constructor splice (items))) items)

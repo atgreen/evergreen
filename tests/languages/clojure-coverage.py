@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "0009d30e507036f368de2720d74e86f9d086bbcb4c9f5edca1968f67f18917d1"
+PROBE_DIGEST = "85ee560410da6b8ea64db93f8e49a545763e89223ee349e8b6bfddf5b7be1535"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -330,6 +330,12 @@ PROBES = [
     ("clojure.edn/read", "1", "(with-in-str \"false\" (clojure.edn/read *in*))"),
     ("clojure.edn/read", "2", "(with-in-str \"\" (clojure.edn/read {:eof :end} *in*))"),
     ("clojure.core/*print-namespace-maps*", "-", "[(pr-str {:demo/x 1}) (binding [*print-namespace-maps* false] (pr-str {:demo/x 1}))]"),
+    ("clojure.core/resolve", "1", "[(= #'inc (resolve 'inc)) (resolve 'unbound-symbol)]"),
+    ("clojure.core/resolve", "2", "[(resolve '{inc nil} 'inc) (= #'inc (resolve {} 'inc))]"),
+    ("clojure.core/ns-resolve", "2", "(= #'inc (ns-resolve 'clojure.core 'inc))"),
+    ("clojure.core/ns-resolve", "3", "(ns-resolve *ns* '{inc false} 'inc)"),
+    ("clojure.core/find-var", "1", "[(= #'inc (find-var 'clojure.core/inc)) (find-var 'clojure.core/missing)]"),
+    ("clojure.core/eval", "1", "(= #'inc (eval (list 'quote #'inc)))"),
 ]
 
 

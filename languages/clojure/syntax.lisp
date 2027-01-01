@@ -113,7 +113,8 @@
   ;; A macro produces ordinary Clojure data. Rebuild reader nodes with
   ;; the call location so errors in generated code point at the use.
   (labels ((wrap (item) (source-form item where)))
-    (let* ((value (cond ((name-p x) (original-name x))
+    (let* ((value (cond ((consp x) (var-literal x))
+                        ((name-p x) (original-name x))
                         ((seq-p x) (or (mapcar #'wrap (collect-items x)) :empty))
                         ((pvec-p x) (vector-form (mapcar #'wrap (collect-items x))))
                         ((pmap-p x)

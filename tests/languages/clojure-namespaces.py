@@ -9,6 +9,44 @@ from tempfile import TemporaryDirectory
 from clojure_reference import binary, compare
 
 compare("""
+(require '[clojure.string :as s :refer [trim]])
+(def local 42)
+(prn (= #'inc (resolve 'inc)) (= #'local (resolve 'user/local))
+     (= #'trim (resolve 'trim)) (= #'trim (resolve 's/trim))
+     (= #'trim (ns-resolve 'user 's/trim))
+     (= #'inc (ns-resolve 'user {} 'inc)))
+(prn (resolve 'absent) (resolve 'missing/x) (resolve '{inc false} 'inc)
+     (resolve '{inc nil} 'inc) (= Exception (resolve 'java.lang.Exception)))
+(prn (mapv (fn [x] (try (let [r (find-var x)] (cond (nil? r) nil (= r #'inc) :inc :else :other))
+                        (catch Throwable e :bad)))
+           ['inc 'user/inc 'clojure.core/inc 's/trim 'clojure.string/trim 'missing/x :x nil]))
+(prn (mapv #(try (boolean (resolve %)) (catch Throwable e :bad)) [nil :x "foo" 123 'String 'java.lang.String 'String. 'if]))
+(prn (try (ns-resolve 'missing 'inc) (catch Throwable e :missing)))
+(defmacro resolve-at [sym] (list 'quote (resolve &env sym)))
+(prn (let [inc 42] (resolve-at inc)) (= #'inc (resolve-at inc)) (= #'local (resolve-at local)))
+(let [n (create-ns 'new.space)]
+  (prn (boolean (ns-resolve n 'inc)) (boolean (ns-resolve n 'String)))
+  (intern n 'v 42)
+  (prn (binding [*ns* n] [(deref (resolve 'v)) (resolve 'local)])))
+(defmacro resolved [] (resolve 'inc))
+(prn (var? (resolved)) (= #'inc (resolved)) ((resolved) 41))
+(prn (= #'inc (eval (list 'quote #'inc))) (= #'inc (eval #'inc)))
+(def token String)
+(prn (= #'token (resolve 'token)) (= #'token (get (ns-interns *ns*) 'token)))
+""", """true true true true true true
+nil nil nil nil true
+[:bad nil :inc :bad :other :bad :bad :bad]
+[:bad :bad :bad :bad true true false false]
+:missing
+nil true true
+false true
+[42 nil]
+true true 42
+true true
+true true
+""", "resolve, ns-resolve, find-var, aliases, shadowing and Vars as macro results")
+
+compare("""
 (let [n (create-ns 'trial.runtime)
       v (intern n (with-meta 'x {:label 1}))]
   (prn (identical? n (create-ns 'trial.runtime)) (var? v) (bound? v) (:label (meta v)))

@@ -5,15 +5,15 @@
 ;; Aliases and referred names are local to one namespace. Keep fully
 ;; qualified Var names as destinations so redefinitions remain visible.
 (defstruct (namespace-ref (:constructor namespace-ref (name))) name)
-(defstruct (imports (:constructor imports (identity))) identity aliases refers)
+(defstruct (imports (:constructor imports (identity core-p))) identity core-p aliases refers)
 (defvar *namespaces*)
 (defvar *ns-var* (list nil "clojure.core/*ns*"
                        (map-literal (keyword-name "dynamic") :true)))
 (defvar *source-root* "")
 (defvar *loading* nil)
 
-(defun make-imports (name)
-  (imports (namespace-ref (clojure-name name))))
+(defun make-imports (name &optional (core-p t))
+  (imports (namespace-ref (clojure-name name)) core-p))
 
 (defun find-namespace (symbol)
   (unless (name-p symbol) (error "expected a namespace symbol"))
@@ -30,7 +30,7 @@
   (let ((name (symbol-name symbol)))
     (egcl-thread:with-mutex (*intern-lock*)
       (imports-identity (or (gethash name *namespaces*)
-                            (setf (gethash name *namespaces*) (make-imports name)))))))
+                            (setf (gethash name *namespaces*) (make-imports name nil)))))))
 
 (defun intern-var (ns symbol &optional (value nil supplied))
   (unless (and (name-p symbol) (null (name-namespace symbol)))
@@ -100,12 +100,19 @@
               (eql 0 (search (concatenate 'string *namespace* "/") (second cell))))
     (fail node "private Var ~A" (second cell))))
 
+(defun namespace-var-p (cell)
+  ;; Native class and constructor bindings share the compiler's table.
+  ;; A def or intern cell has a metadata slot even when its value is a class.
+  (and cell
+       (or (cddr cell)
+           (and (not (native-class-p (car cell)))
+                (char/= (char (second cell) (1- (length (second cell)))) #\.)))))
+
 (defun namespace-vars (library public-only)
   (let ((prefix (concatenate 'string library "/")) (vars (map-literal)))
     (maphash (lambda (name cell)
                (when (and (eql 0 (search prefix name)) (or (not public-only) (public-var-p cell))
-                          (not (native-class-p (car cell)))
-                          (not (char= (char name (1- (length name))) #\.)))
+                          (namespace-var-p cell))
                  (setf vars (map-put vars (clojure-name (subseq name (length prefix))) cell))))
              *vars*)
     vars))
@@ -115,6 +122,34 @@
 
 (defun ns-interns (x &optional public-only)
   (namespace-vars (symbol-name (namespace-ref-name (require-namespace x))) public-only))
+
+(defun named-var (name)
+  (let ((cell (find-var-cell name)))
+    (when (namespace-var-p cell) cell)))
+
+(defun find-qualified-var (symbol)
+  (unless (and (name-p symbol) (name-namespace symbol))
+    (error "find-var requires a qualified symbol"))
+  (unless (gethash (name-namespace symbol) *namespaces*)
+    (error "unknown namespace ~A" (name-namespace symbol)))
+  (named-var (symbol-name symbol)))
+
+(defun ns-resolve (ns env-or-symbol &optional (symbol nil supplied))
+  (let* ((*namespace* (symbol-name (namespace-ref-name (require-namespace ns))))
+         (item (if supplied symbol env-or-symbol))
+         (links (gethash *namespace* *namespaces*)))
+    (unless (name-p item) (error "resolve expects a symbol"))
+    (when (and supplied (has-entry env-or-symbol item)) (return-from ns-resolve nil))
+    (let* ((text (symbol-name item))
+           (cell (find-var-cell (resolve-name text))))
+      (cond ((namespace-var-p cell) cell)
+            ((name-namespace item) nil)
+            ((native-class-p (car cell)) (car cell))
+            (t
+             (let ((core (find-var-cell (concatenate 'string "clojure.core/" text))))
+               (cond ((native-class-p (car core)) (car core))
+                     ((and (imports-core-p links) (namespace-var-p core)) core)
+                     (t (car (protocol-interface-cell text))))))))))
 
 (defun unavailable-host (node)
   (fail node "Java interop is unavailable in native egclj"))
@@ -245,6 +280,6 @@
           (unless (and (consp parts) (eq (form-value (car parts)) (keyword-name "require")))
             (fail clause "unsupported namespace clause"))
           (dolist (spec (cdr parts)) (require-spec spec links)))))
-    (setf (gethash name *namespaces*) links *namespace* name)
+    (setf (imports-core-p links) t (gethash name *namespaces*) links *namespace* name)
     (set-var-value *ns-var* (imports-identity links)))
   nil)

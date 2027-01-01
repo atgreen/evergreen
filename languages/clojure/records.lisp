@@ -237,6 +237,9 @@
   (funcall bind "record?" (lambda (x) (if (record-type-of x) :true :false)))
   (funcall bind "map?" (lambda (x) (if (and (pmap-p x) (not (pmap-set-p x))) :true :false)))
   (maphash (lambda (name class) (funcall bind name class)) *classes*)
+  (dolist (name '("Object" "Number" "String" "Boolean" "Character" "Byte"
+                  "Short" "Long" "Float" "Double" "Class"))
+    (funcall bind (concatenate 'string "java.lang." name) (builtin-class name)))
   (funcall bind "clojure.lang.LazySeq" (builtin-class "LazySeq"))
   (funcall bind "clojure.lang.Delay" (builtin-class "Delay"))
   (funcall bind "clojure.lang.BigInt" (builtin-class "BigInt"))

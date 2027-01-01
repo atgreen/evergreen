@@ -29,7 +29,8 @@
 
 (defun quoted-value (node)
   (let ((x (form-value node)))
-    (cond ((consp x) (persistent-list (mapcar #'quoted-data x)))
+    (cond ((var-literal-p x) (var-literal-cell x))
+          ((consp x) (persistent-list (mapcar #'quoted-data x)))
           ((vector-form-p x) (apply #'make-vec (mapcar #'quoted-data (vector-form-items x))))
           ((map-form-p x)
            (apply (if (map-form-set-p x) #'set-literal #'map-literal)

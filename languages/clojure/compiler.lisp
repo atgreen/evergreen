@@ -450,6 +450,7 @@
            (apply #'result :invoke
                   (literal (if (map-form-set-p value) #'set-literal #'map-literal))
                   (mapcar #'expression (map-form-items value))))
+          ((var-literal-p value) (literal (var-literal-cell value)))
           ((vector-form-p value) (vector-expression (vector-form-items value)))
           ((atom value) (literal value))
           (t
