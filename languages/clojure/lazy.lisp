@@ -26,13 +26,37 @@
        (when s (seq-pair (seq-head s) (lazy-take (1- (exact-value count)) (seq-tail s))))))))
 
 (defun lazy-drop (count xs)
-  (deferred
-   (lambda ()
-     (loop with s = (as-seq xs) with left = (require-number count)
-           while (and s (plusp left)) do (setf s (seq-next s)) (decf left)
-           finally (return s)))))
+  (if (direct-drop-p xs)
+      (direct-drop count xs)
+      (deferred (lambda () (walk-prefix (as-seq xs) (require-number count))))))
 
-(defun transform-block (s limit fn mode)
+(defun take-while (pred &optional (xs nil supplied))
+  (if supplied
+      (deferred
+       (lambda ()
+         (let ((s (as-seq xs)))
+           (when s
+             (let ((item (seq-head s)))
+               (unless (member (funcall (call-target pred) item) '(nil :false))
+                 (seq-pair item (take-while pred (seq-tail s)))))))))
+      (take-while-xf pred)))
+
+(defun take-nth (n &optional (xs nil supplied))
+  (if supplied
+      (deferred
+       (lambda ()
+         (let ((s (as-seq xs)))
+           (when s (seq-pair (seq-head s) (take-nth n (lazy-drop n s)))))))
+      (take-nth-xf n)))
+
+(defun take-last (n xs)
+  ;; Advance both cursors until the leading one falls off the end.
+  (let ((tail (as-seq xs)))
+    (loop for ahead = (as-seq (lazy-drop n xs)) then (seq-next ahead)
+          while ahead do (setf tail (seq-next tail)))
+    tail))
+
+(defun transform-block (s limit fn mode &optional index)
   ;; Leave the tail of the last item untouched. In particular, a lazy
   ;; source must not be asked for the first element of its next block.
   (let ((items nil))
@@ -40,24 +64,34 @@
           for x = (seq-head s) do
             (ecase mode
               (:copy (push x items))
-              (:map (push (funcall (call-target fn) x) items))
+              ((:map :keep)
+               (let ((value (if index
+                                (prog1 (funcall (call-target fn) index x) (incf index))
+                                (funcall (call-target fn) x))))
+                 (when (or value (eq mode :map)) (push value items))))
               (:filter (unless (member (funcall (call-target fn) x) '(nil :false))
                          (push x items))))
             (setf s (seq-tail s))
             (when (eq s :empty) (setf s nil)))
-    (values items s)))
+    (values items s index)))
 
-(defun lazy-transform (fn xs mode)
+(defun lazy-transform (fn xs mode &optional start)
   (deferred
    (lambda ()
      ;; Skip runs of rejected items without nesting lazy calls.
-     (loop with source = xs for s = (as-seq source) while s
+     (loop with source = xs with index = start for s = (as-seq source) while s
            for width = (chunk-limit s) do
-             (multiple-value-bind (items rest) (transform-block s (or width 1) fn mode)
+             (multiple-value-bind (items rest next) (transform-block s (or width 1) fn mode index)
                (when items
-                 (let ((tail (lazy-transform fn rest mode)))
+                 (let ((tail (lazy-transform fn rest mode next)))
                    (return (if width (prepend-chunk items tail) (seq-pair (car items) tail)))))
-               (setf source rest))))))
+               (setf source rest index next))))))
+
+(defun mapping-function (mode indexed-p)
+  (lambda (fn &optional (xs nil supplied))
+    (if supplied
+        (lazy-transform fn xs mode (and indexed-p 0))
+        (mapping-xf fn (eq mode :keep) indexed-p))))
 
 (defun lazy-map (fn xs &rest more)
   (if (null more)
@@ -68,6 +102,25 @@
            (when (every #'identity inputs)
              (seq-pair (apply (call-target fn) (mapcar #'seq-head inputs))
                        (apply #'lazy-map fn (mapcar #'seq-tail inputs)))))))))
+
+(defun interleave-round (inputs)
+  (deferred
+   (lambda ()
+     (let ((sources (mapcar #'as-seq inputs)))
+       (when (every #'identity sources)
+         (let ((result (interleave-round (mapcar #'seq-tail sources))))
+           (dolist (s (reverse sources) result)
+             (setf result (seq-pair (seq-head s) result)))))))))
+
+(defun interleave (&rest inputs)
+  (cond ((null inputs) :empty)
+        ((null (rest inputs)) (deferred (lambda () (as-seq (first inputs)))))
+        (t (interleave-round inputs))))
+
+(defun interpose (separator &optional (xs nil supplied))
+  (if supplied
+      (lazy-drop 1 (interleave (lazy-repeat separator) xs))
+      (interpose-xf separator)))
 
 (defun drop-last (n &optional (xs nil supplied))
   (unless supplied (setf xs n n 1))
@@ -86,6 +139,28 @@
 
 (defun lazy-filter (pred xs)
   (lazy-transform pred xs :filter))
+
+(defun lazy-distinct (xs seen)
+  ;; Stop on the first unseen item, even for a chunked input. Skip runs
+  ;; of duplicates iteratively so they cannot exhaust the control stack.
+  (deferred
+   (lambda ()
+     (loop for s = (as-seq xs) then (seq-next s) while s
+           for x = (seq-head s)
+           when (eq :false (contains-key seen x))
+             return (seq-pair x (lazy-distinct (seq-tail s) (map-put seen x x)))))))
+
+(defun distinct-values (&optional (xs nil supplied))
+  (if supplied
+      (lazy-distinct xs (set-literal))
+      (lambda (rf)
+        (let ((seen (set-literal)) (next (call-target rf)))
+          (reducing-function next
+            (lambda (acc x)
+              (if (eq :true (contains-key seen x))
+                  acc
+                  (progn (setf seen (map-put seen x x))
+                         (funcall next acc x)))))))))
 
 (defun random-sample (probability &optional (xs nil supplied))
   (flet ((draw (item)
@@ -165,9 +240,7 @@
     (if start (cycle-from start start) :empty)))
 
 (defun repeat-value (value remaining)
-  (if (eql remaining 0) :empty
-      (seq-pair value (deferred (lambda ()
-                                  (repeat-value value (and remaining (1- remaining))))))))
+  (if (eql remaining 0) :empty (repetition value remaining)))
 
 (defun lazy-repeat (x &optional (value nil counted))
   (if counted
@@ -189,7 +262,7 @@
      (let ((s (as-seq xs)))
        (when s
          (let* ((part (lazy-take n s))
-                (full (or (eq mode :all) (= (collection-size part) (unbox-small n)))))
+                (full (or (eq mode :all) (value-equal (collection-size part) n))))
            (when (or full (eq mode :pad))
              (unless full (setf part (lazy-take n (lazy-concat part pad))))
              (seq-pair (if vector-p (seq-reduce #'conj-one (make-vec) part) part)
@@ -206,7 +279,8 @@
   (lambda (n &optional (step-or-xs nil two) (xs nil three))
     (cond (three (partitions n step-or-xs xs :all nil vector-p))
           (two (partitions n n step-or-xs :all nil vector-p))
-          (t (partition-xf n nil)))))
+          (t (partition-xf (checked-integer n -9223372036854775808 9223372036854775807)
+                           nil)))))
 
 (defun lazy-procedures (bind)
   (funcall bind "partition" (partition-function nil))
@@ -215,12 +289,21 @@
   (funcall bind "partitionv-all" (partition-all-function t))
   (funcall bind "take" (lambda (n &optional (xs nil supplied))
                            (if supplied (lazy-take n xs) (count-xf n t))))
+  (funcall bind "take-while" #'take-while)
+  (funcall bind "take-nth" #'take-nth)
+  (funcall bind "take-last" #'take-last)
   (funcall bind "drop" (lambda (n &optional (xs nil supplied))
                            (if supplied (lazy-drop n xs) (count-xf n nil))))
   (funcall bind "drop-last" #'drop-last)
   (funcall bind "drop-while" #'drop-while)
+  (funcall bind "distinct" #'distinct-values)
+  (funcall bind "interleave" #'interleave)
+  (funcall bind "interpose" #'interpose)
   (funcall bind "map" (lambda (fn &rest inputs)
                         (if inputs (apply #'lazy-map fn inputs) (map-xf fn))))
+  (funcall bind "map-indexed" (mapping-function :map t))
+  (funcall bind "keep" (mapping-function :keep nil))
+  (funcall bind "keep-indexed" (mapping-function :keep t))
   (funcall bind "filter" (lambda (pred &optional (xs nil supplied))
                            (if supplied (lazy-filter pred xs) (filter-xf pred t))))
   (let ((concat (register-variadic #'lazy-concat 2 nil #'spread-concat)))

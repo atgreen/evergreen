@@ -75,7 +75,7 @@
   ;; the wait. All markers share a deadline.
   (when (or *transaction* *running-agent*) (error "cannot await in dosync or an agent action"))
   (let ((deadline (and ms (+ (get-internal-real-time)
-                             (* ms (/ internal-time-units-per-second 1000d0)))))
+                             (* (require-number ms) (/ internal-time-units-per-second 1000d0)))))
         (markers (loop for agent in agents collect
                    (let ((gate (egcl-concurrency:make-gate)))
                      (send-action agent (lambda (state) (egcl-concurrency:open-gate gate) state))

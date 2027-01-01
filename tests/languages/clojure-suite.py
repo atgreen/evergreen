@@ -46,6 +46,7 @@ REQUIRED = {
     "clojure.core-test.assoc",
     "clojure.core-test.assoc-bang",
     "clojure.core-test.assoc-in",
+    "clojure.core-test.associative-qmark",
     "clojure.core-test.await",
     "clojure.core-test.bigdec",
     "clojure.core-test.bigint",
@@ -62,6 +63,9 @@ REQUIRED = {
     "clojure.core-test.bit-test",
     "clojure.core-test.bit-xor",
     "clojure.core-test.boolean",
+    "clojure.core-test.bound-fn",
+    "clojure.core-test.bound-fn-star",
+    "clojure.core-test.butlast",
     "clojure.core-test.byte-array",
     "clojure.core-test.bytes",
     "clojure.core-test.case",
@@ -78,30 +82,40 @@ REQUIRED = {
     "clojure.core-test.cond",
     "clojure.core-test.cond-minus-gt",
     "clojure.core-test.cond-minus-gt-gt",
+    "clojure.core-test.condp",
     "clojure.core-test.conj",
     "clojure.core-test.conj-bang",
     "clojure.core-test.cons",
     "clojure.core-test.constantly",
     "clojure.core-test.contains-qmark",
     "clojure.core-test.count",
+    "clojure.core-test.counted-qmark",
     "clojure.core-test.cycle",
     "clojure.core-test.dec",
     "clojure.core-test.decimal-qmark",
     "clojure.core-test.declare",
     "clojure.core-test.defmacro",
+    "clojure.core-test.defmethod",
+    "clojure.core-test.defmulti",
     "clojure.core-test.defn",
     "clojure.core-test.defn-minus",
+    "clojure.core-test.defonce",
     "clojure.core-test.defprotocol",
     "clojure.core-test.defrecord",
     "clojure.core-test.deftype",
     "clojure.core-test.delay",
     "clojure.core-test.delay-qmark",
     "clojure.core-test.deliver",
+    "clojure.core-test.denominator",
     "clojure.core-test.deref",
+    "clojure.core-test.derive",
+    "clojure.core-test.descendants",
+    "clojure.core-test.destructure",
     "clojure.core-test.disj",
     "clojure.core-test.disj-bang",
     "clojure.core-test.dissoc",
     "clojure.core-test.dissoc-bang",
+    "clojure.core-test.distinct",
     "clojure.core-test.doall",
     "clojure.core-test.doseq",
     "clojure.core-test.dotimes",
@@ -118,8 +132,10 @@ REQUIRED = {
     "clojure.core-test.every-pred",
     "clojure.core-test.every-qmark",
     "clojure.core-test.ex-data",
+    "clojure.core-test.ex-message",
     "clojure.core-test.extend-protocol",
     "clojure.core-test.false-qmark",
+    "clojure.core-test.ffirst",
     "clojure.core-test.filter",
     "clojure.core-test.filterv",
     "clojure.core-test.find",
@@ -128,29 +144,41 @@ REQUIRED = {
     "clojure.core-test.float-qmark",
     "clojure.core-test.fn",
     "clojure.core-test.fn-qmark",
+    "clojure.core-test.fnext",
     "clojure.core-test.fnil",
     "clojure.core-test.for",
     "clojure.core-test.force",
+    "clojure.core-test.format",
     "clojure.core-test.frequencies",
     "clojure.core-test.future",
+    "clojure.core-test.gensym",
     "clojure.core-test.get",
     "clojure.core-test.get-in",
+    "clojure.core-test.get-method",
     "clojure.core-test.group-by",
     "clojure.core-test.gt",
     "clojure.core-test.gt-eq",
     "clojure.core-test.hash",
     "clojure.core-test.hash-map",
     "clojure.core-test.hash-set",
+    "clojure.core-test.ident-qmark",
     "clojure.core-test.identical-qmark",
+    "clojure.core-test.identity",
     "clojure.core-test.if-let",
     "clojure.core-test.if-not",
     "clojure.core-test.if-some",
+    "clojure.core-test.ifn-qmark",
     "clojure.core-test.inc",
     "clojure.core-test.int-qmark",
     "clojure.core-test.integer-qmark",
+    "clojure.core-test.interleave",
+    "clojure.core-test.intern",
+    "clojure.core-test.interpose",
     "clojure.core-test.into",
     "clojure.core-test.into-array",
+    "clojure.core-test.isa-qmark",
     "clojure.core-test.iterate",
+    "clojure.core-test.keep",
     "clojure.core-test.key",
     "clojure.core-test.keys",
     "clojure.core-test.keyword",
@@ -162,11 +190,14 @@ REQUIRED = {
     "clojure.core-test.list",
     "clojure.core-test.list-qmark",
     "clojure.core-test.list-star",
+    "clojure.core-test.locking",
     "clojure.core-test.loop",
     "clojure.core-test.lt",
     "clojure.core-test.lt-eq",
     "clojure.core-test.make-array",
+    "clojure.core-test.make-hierarchy",
     "clojure.core-test.map",
+    "clojure.core-test.map-indexed",
     "clojure.core-test.map-qmark",
     "clojure.core-test.mapcat",
     "clojure.core-test.mapv",
@@ -185,22 +216,33 @@ REQUIRED = {
     "clojure.core-test.neg-int-qmark",
     "clojure.core-test.neg-qmark",
     "clojure.core-test.next",
+    "clojure.core-test.nfirst",
     "clojure.core-test.nil-qmark",
+    "clojure.core-test.nnext",
     "clojure.core-test.not",
     "clojure.core-test.not-any-qmark",
+    "clojure.core-test.not-empty",
     "clojure.core-test.not-every-qmark",
+    "clojure.core-test.nth",
+    "clojure.core-test.nthnext",
+    "clojure.core-test.nthrest",
     "clojure.core-test.number-qmark",
+    "clojure.core-test.numerator",
     "clojure.core-test.object-array",
     "clojure.core-test.odd-qmark",
     "clojure.core-test.or",
+    "clojure.core-test.parents",
     "clojure.core-test.parse-boolean",
     "clojure.core-test.parse-double",
     "clojure.core-test.parse-long",
     "clojure.core-test.partial",
+    "clojure.core-test.partition",
+    "clojure.core-test.partition-all",
     "clojure.core-test.peek",
     "clojure.core-test.persistent-bang",
     "clojure.core-test.plus",
     "clojure.core-test.plus-squote",
+    "clojure.core-test.pmap",
     "clojure.core-test.pop",
     "clojure.core-test.pop-bang",
     "clojure.core-test.pos-int-qmark",
@@ -213,24 +255,37 @@ REQUIRED = {
     "clojure.core-test.prn",
     "clojure.core-test.prn-str",
     "clojure.core-test.promise",
+    "clojure.core-test.proxy",
+    "clojure.core-test.qualified-ident-qmark",
+    "clojure.core-test.qualified-keyword-qmark",
+    "clojure.core-test.qualified-symbol-qmark",
     "clojure.core-test.quot",
     "clojure.core-test.rand",
     "clojure.core-test.rand-int",
     "clojure.core-test.rand-nth",
     "clojure.core-test.random-sample",
+    "clojure.core-test.random-uuid",
     "clojure.core-test.range",
     "clojure.core-test.ratio-qmark",
     "clojure.core-test.rational-qmark",
+    "clojure.core-test.rationalize",
+    "clojure.core-test.re-find",
+    "clojure.core-test.re-matches",
+    "clojure.core-test.re-pattern",
+    "clojure.core-test.re-seq",
     "clojure.core-test.realized-qmark",
     "clojure.core-test.reduce",
     "clojure.core-test.reduce-kv",
     "clojure.core-test.reduced",
     "clojure.core-test.reify",
     "clojure.core-test.rem",
+    "clojure.core-test.remove",
     "clojure.core-test.remove-watch",
+    "clojure.core-test.repeatedly",
     "clojure.core-test.reset-bang",
     "clojure.core-test.rest",
     "clojure.core-test.reverse",
+    "clojure.core-test.reversible-qmark",
     "clojure.core-test.rseq",
     "clojure.core-test.run-bang",
     "clojure.core-test.satisfies-qmark",
@@ -239,10 +294,16 @@ REQUIRED = {
     "clojure.core-test.send",
     "clojure.core-test.seq",
     "clojure.core-test.seq-qmark",
+    "clojure.core-test.seqable-qmark",
     "clojure.core-test.sequential-qmark",
     "clojure.core-test.set",
     "clojure.core-test.set-qmark",
+    "clojure.core-test.shuffle",
+    "clojure.core-test.simple-ident-qmark",
+    "clojure.core-test.simple-keyword-qmark",
+    "clojure.core-test.simple-symbol-qmark",
     "clojure.core-test.slash",
+    "clojure.core-test.slurp",
     "clojure.core-test.some",
     "clojure.core-test.some-fn",
     "clojure.core-test.some-minus-gt",
@@ -252,24 +313,37 @@ REQUIRED = {
     "clojure.core-test.sort-by",
     "clojure.core-test.sorted-map",
     "clojure.core-test.sorted-qmark",
+    "clojure.core-test.special-symbol-qmark",
+    "clojure.core-test.spit",
     "clojure.core-test.star",
     "clojure.core-test.star-squote",
     "clojure.core-test.str",
     "clojure.core-test.string-qmark",
+    "clojure.core-test.subs",
+    "clojure.core-test.subvec",
     "clojure.core-test.swap-bang",
     "clojure.core-test.symbol",
     "clojure.core-test.symbol-qmark",
     "clojure.core-test.take",
+    "clojure.core-test.take-last",
+    "clojure.core-test.take-nth",
+    "clojure.core-test.take-while",
+    "clojure.core-test.taps",
+    "clojure.core-test.test",
     "clojure.core-test.to-array",
     "clojure.core-test.transduce",
     "clojure.core-test.transient",
     "clojure.core-test.true-qmark",
     "clojure.core-test.type",
+    "clojure.core-test.underive",
     "clojure.core-test.unsigned-bit-shift-right",
     "clojure.core-test.update",
     "clojure.core-test.update-in",
+    "clojure.core-test.update-vals",
+    "clojure.core-test.uuid-qmark",
     "clojure.core-test.val",
     "clojure.core-test.vals",
+    "clojure.core-test.var-qmark",
     "clojure.core-test.vary-meta",
     "clojure.core-test.vec",
     "clojure.core-test.vector",
@@ -282,7 +356,10 @@ REQUIRED = {
     "clojure.core-test.when-let",
     "clojure.core-test.when-not",
     "clojure.core-test.when-some",
+    "clojure.core-test.with-meta",
     "clojure.core-test.with-out-str",
+    "clojure.core-test.with-precision",
+    "clojure.core-test.with-redefs",
     "clojure.core-test.zero-qmark",
     "clojure.core-test.zipmap",
     "clojure.set-test.difference",
@@ -295,7 +372,9 @@ REQUIRED = {
     "clojure.string-test.includes-qmark",
     "clojure.string-test.join",
     "clojure.string-test.lower-case",
+    "clojure.string-test.replace",
     "clojure.string-test.reverse",
+    "clojure.string-test.split",
     "clojure.string-test.split-lines",
     "clojure.string-test.starts-with-qmark",
     "clojure.string-test.trim",
@@ -387,6 +466,50 @@ def check_adapter(native, hosts, work):
         if result["status"] != "fail" or result["detail"] != ":failed (p/thrown? true) nil\nCTS 1 1 1 0":
             raise SystemExit(f"{tier} exception assertion self-test failed: {result}")
 
+    script.write_text("""(require '[clojure.test :refer [deftest is use-fixtures]])
+(def events (atom []))
+(defn wrap [tag]
+  (fn [body]
+    (swap! events conj tag)
+    (try (body) (finally (swap! events conj :exit)))))
+(use-fixtures :once (wrap :once))
+(use-fixtures :each (wrap :outer) (wrap :inner))
+(deftest a (swap! events conj :body) (is true))
+(deftest b (swap! events conj :body) (is true))
+(defn- tagged {:test #(do (swap! events conj :tagged) (is true))} [])
+(ns adapter.other (:require [clojure.test :refer [use-fixtures]]))
+(defn tagged {:test #(throw (ex-info "wrong namespace" {}))} [])
+(use-fixtures :once (fn [body] (throw (ex-info "wrong namespace" {}))))
+(clojure.test/run-tests 'user)
+(when-not (= [:once :outer :inner :body :exit :exit :outer :inner :body :exit :exit
+              :outer :inner :tagged :exit :exit :exit]
+             @user/events)
+  (throw (ex-info "wrong fixture order" {:events @user/events})))
+(reset! user/events [])
+(let [result (try (clojure.test/run-wrapped [(user/wrap :before)]
+                    (fn [] (throw (ex-info "expected" {}))))
+                  (catch Throwable e :caught))]
+  (when-not (= [result @user/events] [:caught [:before :exit]])
+    (throw (ex-info "failed fixture cleanup" {}))))
+""")
+    for tier in TIERS:
+        result = execute([*hosts[tier], script], work, (3, 3), trace_t2=tier == "t2")
+        if result["status"] != "pass":
+            raise SystemExit(f"{tier} fixture self-test failed: {result}")
+
+    script.write_text("""(require '[clojure.test :refer [deftest is]]
+         '[clojure.core-test.portability :as p])
+(deftest files
+  (is (= :caught (try (p/with-temp-file [path]
+                         (throw (ex-info "expected" {})))
+                       (catch Throwable e :caught)))))
+(clojure.test/run-tests 'user)
+""")
+    for tier in TIERS:
+        result = execute([*hosts[tier], script], work, (1, 1), trace_t2=tier == "t2")
+        if result["status"] != "pass" or any(work.glob("cts-*.tmp")):
+            raise SystemExit(f"{tier} temporary file cleanup failed: {result}")
+
 
 def write_table(path, counts, hosts, statuses):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -397,11 +520,38 @@ def write_table(path, counts, hosts, statuses):
             table.writerow([ns, *reference, *statuses.get(ns, ["untested"] * len(hosts))])
 
 
+def install_clj_readers(work, native):
+    # require prefers .clj over .cljc. Give every pinned source the same
+    # reader, including helpers loaded by other tests. Keep the explicit
+    # portability adapter. Evaluate ns before reading qualified keywords.
+    for source in (work / "test").rglob("*.cljc"):
+        relative = source.relative_to(work / "test")
+        loader = native / relative.with_suffix(".clj")
+        if loader.is_file():
+            continue
+        ns = ".".join(relative.with_suffix("").parts).replace("_", "-")
+        path = source.relative_to(work).as_posix()
+        loader.write_text(f"""(ns {ns})
+(with-in-str (slurp "{path}")
+  (let [end (Object.)
+        opts {{:read-cond :allow :features #{{:clj}} :eof end}}]
+    (loop []
+      (let [form (read opts *in*)]
+        (when-not (identical? form end)
+          (eval form)
+          (recur))))))
+""")
+
+
 def run(args, work):
+    if args.out is None:
+        filename = "clj-branches.jsonl" if args.clj_branches else "suite.jsonl"
+        args.out = Path("build/clojure") / filename
     if args.table and args.table.resolve() == args.out.resolve():
         raise SystemExit("Use separate paths for JSONL results and the TSV table")
     counts = reference(args.suite, work)
-    names = sorted(counts if args.all else args.names or REQUIRED)
+    default = counts.keys() - REQUIRED if args.clj_branches else REQUIRED
+    names = sorted(counts if args.all else args.names or default)
     if set(names) - counts.keys():
         raise SystemExit(f"Unknown namespaces: {set(names) - counts.keys()}")
     print(f"Selected {len(names)}/{len(counts)} namespaces, "
@@ -409,6 +559,9 @@ def run(args, work):
     exe = Path(shutil.copy2(binary, work))
     hosts = {tier: [exe, "--tier", tier] for tier in TIERS}
     meta = {"suite": PIN, "reference": jars[0][1], "egclj": sha256(exe.read_bytes()).hexdigest()}
+    if args.clj_branches:
+        print("Diagnostic only. Enabling :clj in tests and dependencies via read and eval.", flush=True)
+        meta["diagnostic"] = "read/eval with :clj in tests and dependencies"
     if args.cljn:
         cljn = Path(shutil.which(args.cljn) or args.cljn).resolve(strict=True)
         hosts["cljn"] = [cljn, "--module-path", work / "test", "run"]
@@ -418,6 +571,8 @@ def run(args, work):
     shutil.copytree(work / "test", native)
     shutil.copytree(ADAPTER / "clojure", native / "clojure", dirs_exist_ok=True)
     check_adapter(native, hosts, work)
+    if args.clj_branches:
+        install_clj_readers(work, native)
 
     def check(pair):
         ns, host = pair
@@ -453,7 +608,8 @@ def run(args, work):
                           (True, False): "Evergreen only", (False, True): "ClojureNative only"}
                 common[labels[evergreen, cljn_ok]] += 1
     if args.table:
-        write_table(args.table, counts, hosts, statuses)
+        labels = [f"{h} (:clj)" for h in hosts] if args.clj_branches else hosts
+        write_table(args.table, counts, labels, statuses)
     for host, total in totals.items():
         print(host, dict(total))
     if common:
@@ -465,9 +621,12 @@ def run(args, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", type=Path, default=Path("build/clojure-test-suite"))
-    parser.add_argument("--out", type=Path, default=Path("build/clojure/suite.jsonl"))
+    parser.add_argument("--out", type=Path)
     parser.add_argument("--table", type=Path, help="write all reference rows, including untested namespaces")
-    parser.add_argument("--cljn", help="also run the supplied cljn or jank executable")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--cljn", help="also run the supplied cljn or jank executable")
+    mode.add_argument("--clj-branches", action="store_true",
+                      help="diagnose :clj conditionals in test files, defaulting to non-required groups")
     parser.add_argument("--jobs", type=int, default=2)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--all", action="store_true", help="attempt every test namespace")

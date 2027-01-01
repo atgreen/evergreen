@@ -5,6 +5,8 @@
 (defvar *dynamic-bindings* nil)
 (defvar *assert-var* (list :true "clojure.core/*assert*"
                           (map-literal (keyword-name "dynamic") :true)))
+(defvar *math-context-var* (list nil "clojure.core/*math-context*"
+                                (map-literal (keyword-name "dynamic") :true)))
 
 (defun dynamic-binding (cell value)
   ;; Workers inherit the binding for reads. Only its owner may write it.
@@ -67,6 +69,12 @@
   (not (member (var-value *assert-var*) '(nil :false))))
 
 (defun read-var (node)
+  (let* ((name (symbol-name (identifier node)))
+         (field (gethash name *numeric-fields*)))
+    (when (and field (equal name (resolve-name name)) (not (find-var-cell name)))
+      (return-from read-var
+        (if (floatp field) (result :invoke (literal #'box-float) (literal field))
+            (literal field)))))
   (let ((cell (var-cell node)))
     (check-visibility node cell)
     (if (dynamic-var-p cell)
@@ -80,6 +88,40 @@
       (validate-state (get-validator var) value)
       (push (dynamic-binding var value) *dynamic-bindings*))
     (funcall body)))
+
+(defun with-redefs-fn (replacements body)
+  ;; Snapshot every root before the first write. A thread-local binding
+  ;; can hide the root and must never become the restored value.
+  (let ((saved nil))
+    (when replacements
+      (unless (and (pmap-p replacements) (not (pmap-set-p replacements)))
+        (error "with-redefs-fn expects a map of Vars"))
+      (each-entry replacements
+        (lambda (cell value)
+          (declare (ignore value))
+          (unless (consp cell) (error "expected a Var"))
+          (push (cons cell (car cell)) saved))))
+    (unwind-protect
+         (progn
+           (when replacements (each-entry replacements #'update-root))
+           (funcall (call-target body)))
+      (dolist (entry saved) (update-root (car entry) (cdr entry))))))
+
+(defun bound-function (fn)
+  ;; Save the visible value of each Var, not its mutable binding cell.
+  ;; with-bindings installs fresh cells owned by the invoking thread.
+  (let ((saved nil) (seen nil))
+    (dolist (binding *dynamic-bindings*)
+      (let ((var (first binding)))
+        (unless (member var seen)
+          (push var seen)
+          (push (third binding) saved)
+          (push var saved))))
+    (labels ((spread (args)
+               (apply #'with-bindings (lambda () (seq-apply fn args)) saved))
+             (direct (&rest args)
+               (apply #'with-bindings (lambda () (apply (call-target fn) args)) saved)))
+      (register-variadic #'direct 0 nil #'spread))))
 
 (defun compile-binding (node args)
   (let ((pairs (bindings (first args))))
@@ -114,7 +156,16 @@
                 (and (not thread-only) (not (unbound-root-p (car cell)))))
       (return :false))))
 
+(defun run-metadata-test (x)
+  (let ((test (lookup (metadata x) (keyword-name "test"))))
+    (if (member test '(nil :false))
+        (keyword-name "no-test")
+        (progn (funcall (call-target test)) (keyword-name "ok")))))
+
 (defun var-procedures (bind)
+  (funcall bind "test" #'run-metadata-test)
+  (funcall bind "bound-fn*" #'bound-function)
+  (funcall bind "with-redefs-fn" #'with-redefs-fn)
   (funcall bind "bound?" (lambda (&rest cells) (vars-bound cells nil)))
   (funcall bind "thread-bound?" (lambda (&rest cells) (vars-bound cells t)))
   (funcall bind "var-get" (lambda (cell)

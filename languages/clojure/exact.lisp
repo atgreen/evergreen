@@ -15,7 +15,7 @@
 
 ;; The host already has unbounded integers and ratios. Retain the N tag
 ;; even for a small integer and keep a decimal's trailing zeros for print.
-(defstruct (big-int (:constructor big-int (value))) value)
+(defstruct (big-int (:constructor big-int (value &optional (tagged t)))) value tagged)
 (defstruct (decimal (:constructor decimal (coefficient scale))) coefficient scale)
 
 (defun numeric-value-p (x)
@@ -88,11 +88,12 @@
         ((stringp x) (decimal-parts x))
         ((floatp x) (decimal-parts (str x)))
         ((or (small-int-p x) (big-int-p x)) (decimal (exact-value x) 0))
-        ((rationalp x) (ratio-decimal x))
+        ((integerp x) (decimal x 0))
+        ((rationalp x) (decimal-result x 0 t))
         (t (error "cannot convert to decimal"))))
 
 (defun as-big-int (x)
-  (cond ((big-int-p x) x)
+  (cond ((big-int-p x) (if (big-int-tagged x) x (big-int (big-int-value x))))
         ((stringp x)
          (let ((start (if (and (plusp (length x)) (find (char x 0) "+-")) 1 0)))
            (unless (and (< start (length x))
@@ -102,3 +103,28 @@
         ((floatp x) (as-big-int (as-decimal x)))
         ((numeric-value-p x) (big-int (truncate (exact-value x))))
         (t (error "cannot convert to big integer"))))
+
+;; BigInteger and BigInt share exact arithmetic. Only BigInt prints
+;; the N suffix. Ratio accessors return BigInteger even for small parts.
+(defun as-big-integer (x)
+  (if (and (big-int-p x) (not (big-int-tagged x)))
+      x (big-int (big-int-value (as-big-int x)) nil)))
+
+(defun ratio-part (fn x)
+  (unless (and (rationalp x) (not (integerp x))) (error "expected a ratio"))
+  (big-int (funcall fn x) nil))
+
+(defun num-value (x)
+  (unless (or (null x) (numeric-value-p x)) (error "expected a number or nil"))
+  x)
+
+(defun rationalize-number (x)
+  ;; Use the decimal spelling of the widened float, so 1.1 becomes
+  ;; 11/10 rather than the exact fraction stored in its binary bits.
+  (when (floatp x)
+    (when (float-special x) (error "cannot rationalize non-finite number"))
+    (setf x (as-decimal (float x 1d0))))
+  (if (decimal-p x)
+      (let ((value (exact-value x)))
+        (if (integerp value) (big-int value) value))
+      (num-value x)))

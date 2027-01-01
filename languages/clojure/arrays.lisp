@@ -7,6 +7,23 @@
 (defstruct (native-array (:constructor native-array (kind data))) kind data)
 (defstruct opaque-object)
 
+;; Boolean constructors allocate a distinct object. Only the canonical
+;; false value branches like nil, even if another object compares equal.
+(defstruct (boxed-boolean (:constructor boxed-boolean (value))) value)
+
+(defun unbox-boolean (x)
+  (if (boxed-boolean-p x) (boxed-boolean-value x) x))
+
+(defun boolean-value-p (x)
+  (member (unbox-boolean x) '(:true :false)))
+
+(defun construct-boolean (x)
+  (boxed-boolean
+   (cond ((boolean-value-p x) (unbox-boolean x))
+         ((null x) :false)
+         ((stringp x) (if (string-equal x "true") :true :false))
+         (t (error "expected a string or boolean")))))
+
 (defun array-storage (x)
   (unless (native-array-p x) (error "expected an array"))
   (native-array-data x))
@@ -26,8 +43,8 @@
 (defun array-default (kind)
   (case kind
     (:boolean :false) (:char (code-char 0))
-    ((:byte :short) (small-int kind 0))
-    ((:int :long) 0) (:float 0f0) (:double 0d0)))
+    ((:byte :short :int) (small-int kind 0))
+    (:long 0) (:float 0f0) (:double 0d0)))
 
 (defun reference-array-p (x)
   (and (native-array-p x)
@@ -39,7 +56,7 @@
   ;; values written with aset. Floating writes allow float to double.
   (case kind
     (:object (return-from array-value x))
-    (:boolean (when (member x '(:true :false)) (return-from array-value x)))
+    (:boolean (when (boolean-value-p x) (return-from array-value (unbox-boolean x))))
     (:char (when (characterp x) (return-from array-value x)))
     ((:byte :short)
      (when (and (small-int-p x) (eq (small-int-kind x) kind)) (return-from array-value x))
@@ -48,11 +65,14 @@
          (return-from array-value (small-int kind (narrow-integer n (if (eq kind :byte) 8 16)))))))
     ((:int :long)
      (when (or (not (eq mode :write)) (fixed-integer-p x))
-       (return-from array-value (narrow-integer x (if (eq kind :int) 32 64)))))
+       (return-from array-value (if (eq kind :int)
+                                    (small-int :int (narrow-integer x 32))
+                                    (narrow-integer x 64)))))
     ((:float :double)
      (when (or (not (eq mode :write))
                (if (eq kind :float) (typep x 'single-float) (floatp x)))
-       (return-from array-value (float (require-number x) (if (eq kind :float) 1f0 1d0)))))
+       (return-from array-value (if (eq kind :float) (as-single x)
+                                    (as-double (require-number x))))))
     (otherwise
      (when (or (null x) (eq :true (instance-of kind x))) (return-from array-value x))))
   (error "invalid value for ~A array" kind))
@@ -76,8 +96,7 @@
 (defun into-array-value (kind x)
   ;; Unlike byte-array and short-array, into-array checks for overflow.
   (case kind
-    ((:byte :short) (small-integer-cast kind x))
-    (:int (array-index x))
+    ((:byte :short :int) (small-integer-cast kind x))
     (:long (checked-integer x -9223372036854775808 9223372036854775807))
     (:char (code-char (checked-integer x 0 65535)))
     ((:float :double) (array-value kind (if (characterp x) (char-code x) x) :sequence))
@@ -95,7 +114,7 @@
          (items (unless sized (collect-items size-or-items)))
          (n (if sized (array-index size-or-items) (length items))))
     (when (minusp n) (error "negative array size"))
-    (let* ((scalar (or (numeric-value-p init) (characterp init) (member init '(:true :false))))
+    (let* ((scalar (or (numeric-value-p init) (characterp init) (boolean-value-p init)))
            (default (if scalar (array-value kind init :scalar) (array-default kind)))
            (data (make-array n :initial-element default)))
       (cond (items
@@ -132,7 +151,7 @@
   ;; Calling the function through apply uses the boxed write rules.
   (array-set x index
              (if (and (native-array-p x) (eq (native-array-kind x) :float) (floatp value))
-                 (float value 1f0) value)))
+                 (as-single value) value)))
 
 (defun object-array-from (xs)
   (native-array :object (coerce (collect-items xs) 'simple-vector)))

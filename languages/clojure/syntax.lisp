@@ -8,6 +8,17 @@
 (defun prefixed-form (where name arg)
   (form (list (form (clojure-name name) where) arg) where))
 
+(defun special-symbol-p (name)
+  ;; The pinned JVM classifies these symbols even when the underlying
+  ;; host operation is unavailable. Metadata does not change identity.
+  (and (name-p name)
+       (let ((text (symbol-name name)))
+         (and (member text '("&" "." "case*" "catch" "clojure.core/import*" "def"
+                             "deftype*" "do" "finally" "fn*" "if" "let*" "letfn*"
+                             "loop*" "monitor-enter" "monitor-exit" "new" "quote"
+                             "recur" "reify*" "set!" "throw" "try" "var") :test #'equal)
+              (eq (original-name name) (clojure-name text))))))
+
 (defun template-name (name fresh)
   (let* ((text (symbol-name name)) (length (length text)))
     (cond ((and (> length 1) (find #\/ text)) (clojure-name (resolve-name text)))
@@ -15,9 +26,7 @@
            (or (gethash name fresh)
                (setf (gethash name fresh)
                      (gensym (concatenate 'string (subseq text 0 (1- length)) "__")))))
-          ((member text '("if" "do" "def" "quote" "recur" "throw" "try" "var"
-                          "new" "set!" "let*" "letfn*" "fn*" "loop*" ".") :test #'equal)
-           name)
+          ((special-symbol-p name) name)
           ((find-var-cell (resolve-name text)) (clojure-name (resolve-name text)))
           (t
            (let ((core (concatenate 'string "clojure.core/" text)))
@@ -104,7 +113,8 @@
   ;; A macro produces ordinary Clojure data. Rebuild reader nodes with
   ;; the call location so errors in generated code point at the use.
   (labels ((wrap (item) (source-form item where)))
-    (let* ((value (cond ((name-p x) (original-name x))
+    (let* ((value (cond ((consp x) (var-literal x))
+                        ((name-p x) (original-name x))
                         ((seq-p x) (or (mapcar #'wrap (collect-items x)) :empty))
                         ((pvec-p x) (vector-form (mapcar #'wrap (collect-items x))))
                         ((pmap-p x)

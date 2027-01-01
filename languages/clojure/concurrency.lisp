@@ -99,6 +99,19 @@
 (defstruct (completion (:constructor completion (future-p)))
   future-p worker (gate (egcl-concurrency:make-gate)) (answer (list nil)))
 
+(defvar *monitors* (make-hash-table :test 'eq :weakness :key))
+(defvar *monitor-lock* (egcl-thread:make-mutex :name "egclj monitor table"))
+
+(defun call-with-monitor (object body)
+  (unless object (error "locking requires a non-nil object"))
+  ;; Hold the table mutex only for lookup. Nested locking on the same
+  ;; object is recursive, and unrelated objects can proceed independently.
+  (let ((monitor (egcl-thread:with-mutex (*monitor-lock*)
+                   (or (gethash object *monitors*)
+                       (setf (gethash object *monitors*)
+                             (egcl-thread:make-mutex :recursive t))))))
+    (egcl-thread:with-mutex (monitor) (funcall body))))
+
 (defvar *running-future* nil)
 
 (defun promise-p (x)
@@ -142,7 +155,7 @@
 
 (defun wait-result (target &optional timeout default)
   (if (egcl-concurrency:wait-on-gate (completion-gate target)
-                                     :timeout (and timeout (/ timeout 1000d0)))
+                                     :timeout (and timeout (/ (require-number timeout) 1000d0)))
       (let ((answer (car (completion-answer target))))
         (case (car answer)
           (:cancelled (error "future cancelled"))
@@ -176,7 +189,67 @@
         ((deferred-p x) (null (deferred-thunk x)))
         (t (error "expected a delay, future, promise or lazy sequence"))))
 
+(defun parallel-results (jobs)
+  (deferred
+   (lambda ()
+     ;; Each future uses a native worker. Start at most four ahead per
+     ;; traversal. Delayed submissions keep retries from rerunning work.
+     (let* ((first (as-seq jobs)) (ahead first))
+       (loop repeat 4 while ahead do
+         (force-delay (seq-head ahead))
+         (setf ahead (seq-next ahead)))
+       (flet ((result-of (job) (wait-result (force-delay job))))
+         (cond (ahead (seq-pair (result-of (seq-head first))
+                                (parallel-results (seq-tail first))))
+               (first (lazy-map #'result-of first))))))))
+
+(defun parallel-map (fn xs &rest more)
+  (flet ((job (&rest args)
+           (make-delay
+            (lambda () (submit-future (lambda () (apply (call-target fn) args)))))))
+    (parallel-results (apply #'lazy-map #'job xs more))))
+
+(defun parallel-calls (&rest functions)
+  (parallel-map (lambda (fn) (funcall (call-target fn))) (persistent-list functions)))
+
+(defvar *taps* (new-atom (set-literal)))
+(defvar *tap-queue* (egcl-concurrency:make-queue))
+(defvar *tap-lock* (egcl-thread:make-mutex :name "egclj taps"))
+(defvar *tap-worker* nil)
+
+(defun change-tap (operation fn)
+  (swap-atom *taps* operation (list fn) nil)
+  nil)
+
+(defun drain-taps ()
+  ;; One worker per nonempty queue. Snapshot the subscribers for each
+  ;; value, then allow callbacks to register, remove or tap recursively.
+  (loop
+    (let ((value (egcl-thread:with-mutex (*tap-lock*)
+                   (when (egcl-concurrency:queue-empty-p *tap-queue*)
+                     (setf *tap-worker* nil)
+                     (return))
+                   (egcl-concurrency:dequeue *tap-queue*))))
+      (each-entry (dereference *taps*)
+                  (lambda (fn ignored)
+                    (declare (ignore ignored))
+                    (ignore-errors (funcall (call-target fn) value)))))))
+
+(defun tap-value (value)
+  (egcl-thread:with-mutex (*tap-lock*)
+    (when (>= (egcl-concurrency:queue-count *tap-queue*) 1024)
+      (return-from tap-value :false))
+    (unless *tap-worker*
+      (setf *tap-worker* (egcl-thread:make-thread #'drain-taps :name "egclj tap")))
+    (egcl-concurrency:enqueue value *tap-queue*)
+    :true))
+
 (defun concurrency-procedures (bind)
+  (funcall bind "add-tap" (lambda (fn) (change-tap #'conj-one fn)))
+  (funcall bind "remove-tap" (lambda (fn) (change-tap #'disj-items fn)))
+  (funcall bind "tap>" #'tap-value)
+  (funcall bind "pmap" #'parallel-map)
+  (funcall bind "pcalls" #'parallel-calls)
   (funcall bind "delay?" (lambda (x) (if (delayed-p x) :true :false)))
   (funcall bind "force" #'force-delay)
   (funcall bind "identical?" (lambda (x y) (if (eq x y) :true :false)))

@@ -23,6 +23,21 @@ The 11 functions in the deprecated `clojure.parallel` come from top-level
 source declarations because loading that namespace requires jsr166y.
 An inventory change fails the checksum check and needs review.
 
+## Indexed sequence comparison
+
+Run the two groups against the same pinned suite as the full comparison.
+
+```sh
+python3 tests/languages/clojure-suite.py --cljn jank --names clojure.core-test.keep clojure.core-test.map-indexed
+```
+
+On Linux x86-64, Evergreen matched JVM Clojure 1.12.5 in all three
+modes. ClojureNative build `6dee92db4ee9` passed the 14 assertions in
+`map-indexed`. Its `keep` group reported an error at
+`(sequence xf [1 :drop 3])` because that build lacks the two-argument
+`sequence`. Evergreen passed all 52 assertions in that group. This
+comparison exits nonzero on the ClojureNative error.
+
 ## First sample of behavior
 
 [Raw cases](results/689480452-cases.jsonl) at `689480452` compare the same
@@ -372,6 +387,195 @@ respectively. The table uses only unchanged test files.
 Use the paired commands under `6fc160228` with the same ClojureNative
 build and JVM Clojure 1.12.5. The egclj executable SHA-256 was
 `91858a76c6b21ea6aaf56f3d71bde32c0663ef232d38c88115794d6c51952a79`.
+
+## Sequence and partition coverage at `44f6eec9f`
+
+The [paired comparison](results/44f6eec9f-suite.tsv) uses the same
+369 groups and 10,466 JVM assertions. Evergreen retained every pass from
+`cb2768e8f` and added 20, including `keep`, `mapcat`, `partition`,
+`partition-all` and `transduce`. All three modes agreed on every group.
+ClojureNative's results were unchanged.
+
+| Outcome | Both | Evergreen only | ClojureNative only | Neither |
+| --- | ---: | ---: | ---: | ---: |
+| Passed with matching JVM counts | 206 | 71 | 51 | 41 |
+
+| Runtime | Passed | Assertions in passing groups | Execution errors | Failed checks or reported errors | Count differences | Skipped |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Evergreen (each mode) | 277 | 8,092 | 84 | 0 | 8 | 0 |
+| ClojureNative | 257 | 6,056 | 44 | 42 | 15 | 11 |
+
+Neither host timed out. The separate [157 example programs](results/44f6eec9f-cases.jsonl)
+exercise [94 public names and 148 signatures](results/44f6eec9f-evidence.tsv).
+Both hosts matched 141 examples. Evergreen alone matched the other 16.
+Those examples target implemented features and cannot estimate coverage
+of the full library.
+
+To repeat on Linux x86-64, check out `44f6eec9f`, build with
+`make egclj` and use the same ClojureNative binary as above. Its
+`print-binary-version` ends in `6dee92db4ee9fa58d435717db067818dd49d466770748b0994627254ac20c06a`.
+Both result sets record the same egclj SHA-256,
+`b9a10410fae98d0b5596c7ee102fafe0906de8d05d2e479701676aeabfb5f13c`.
+The full suite reports a nonzero status for incomplete groups.
+
+```sh
+python3 tests/languages/clojure-coverage.py --cljn jank --out build/clojure
+python3 tests/languages/clojure-suite.py --all --jobs 4 --cljn jank
+python3 bench/clojure/suite_table.py build/clojure/suite.jsonl --out build/clojure/paired.tsv
+```
+
+## Strings, identifiers, numbers and hierarchies at `c7220e5fe`
+
+The [full comparison](results/c7220e5fe-suite.tsv) retained all 277
+previously passing groups and added 32. All three Evergreen modes agreed
+on every group. ClojureNative's outcomes were unchanged. The denominator
+is still 369 groups with 10,466 JVM assertions. Each group must pass
+with the same test and assertion counts as Clojure 1.12.5.
+
+| Outcome | Both | Evergreen only | ClojureNative only | Neither |
+| --- | ---: | ---: | ---: | ---: |
+| Passed with matching JVM counts | 233 | 76 | 24 | 36 |
+
+| Runtime | Passed | Assertions in passing groups | Execution errors | Failed checks or reported errors | Count differences | Skipped |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Evergreen (each mode) | 309 | 8,751 | 49 | 0 | 11 | 0 |
+| ClojureNative | 257 | 6,056 | 44 | 42 | 15 | 11 |
+
+Neither host timed out. The [221 separate examples](results/c7220e5fe-cases.jsonl)
+exercise [140 public names and 209 signatures](results/c7220e5fe-evidence.tsv).
+Both hosts matched 187 programs. Evergreen alone matched 34. For example,
+`(prn (subs "a😀b" 1 3))` printed the quoted emoji on the JVM and in all
+Evergreen modes. ClojureNative wrote just the first two UTF-8 bytes
+(`f0 9f`) inside the quotes. The harness records the invalid output as an
+error and continues with the remaining examples.
+
+To repeat, use the commands and ClojureNative binary above with Evergreen
+`c7220e5fe`. Both comparisons used egclj SHA-256
+`2ffc0b588b6003322c5bdedc943b49f9200ff861f2dd309848c51ece81af1cc2`
+and suite revision `190712e94e1b5c8d26dc11229817a0e759b97831`.
+
+## Multimethods, slices and namespace tests at `11cf1e7e8`
+
+The [full comparison](results/11cf1e7e8-suite.tsv) retained all 309
+previously passing groups and added 23. All three modes agreed on every
+group. ClojureNative's outcomes were unchanged. The same 369 groups
+contain 373 tests and 10,466 assertions on JVM Clojure 1.12.5.
+
+| Outcome | Both | Evergreen only | ClojureNative only | Neither |
+| --- | ---: | ---: | ---: | ---: |
+| Passed with matching JVM counts | 249 | 83 | 8 | 29 |
+
+| Runtime | Passed | Assertions in passing groups | Execution errors | Failed checks or reported errors | Count differences | Skipped |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Evergreen (each mode) | 332 | 9,216 | 24 | 1 | 12 | 0 |
+| ClojureNative | 257 | 6,056 | 44 | 42 | 15 | 11 |
+
+Neither host timed out. Test discovery now includes Vars with `:test`
+metadata. This brings the `clojure.core-test.test` group to all four
+tests and five assertions. The [256 example programs](results/11cf1e7e8-cases.jsonl)
+exercise [169 public names and 243 signatures](results/11cf1e7e8-evidence.tsv).
+Both hosts matched 215 examples. Evergreen alone matched 41.
+
+The one Evergreen group with failing assertions is `parse-uuid`.
+For example, JVM Clojure and Evergreen accept `"0-0-0-0-0"` as the
+all-zero UUID. The suite's `:default` branch expects `nil`. An isolated
+build selecting `:clj` passed all 18 assertions for this group. That
+diagnostic contributes no passes to the table. Choosing `:clj` across
+the suite also introduces JVM dependencies. At `4d9f83248`, replacing
+the `egclj` reader feature with `clj` for the entire run added five groups
+and lost 32 of 328 required passes, including tests that use Java numeric
+constants through `number_range.cljc`.
+
+To repeat the main comparison, use the commands and ClojureNative binary
+above with Evergreen `11cf1e7e8`. Both comparisons used egclj SHA-256
+`37e5d3d937efbae378bd4b2aca544bc5316781c0a3ab9fbc102106a136f20fbb`
+and suite revision `190712e94e1b5c8d26dc11229817a0e759b97831`.
+
+## File I/O, formatting and parallel calls at `202ee151e`
+
+The [369-group sweep](results/202ee151e-suite.tsv) retained all 332
+previous Evergreen passes and added nine. All three Evergreen modes
+agreed on every group. ClojureNative's outcomes were unchanged.
+
+| Outcome | Both | Evergreen only | ClojureNative only | Neither |
+| --- | ---: | ---: | ---: | ---: |
+| Passed with matching JVM counts | 253 | 88 | 4 | 24 |
+| Matched output on 293 example programs | 225 | 68 | 0 | 0 |
+
+| Runtime | Passed | Assertions in passing groups | Execution errors | Failed checks or reported errors | Count differences | Skipped |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Evergreen (each mode) | 341 | 9,356 | 15 | 1 | 12 | 0 |
+| ClojureNative | 257 | 6,056 | 44 | 42 | 15 | 11 |
+
+The four ClojureNative-only groups are `abs`, `destructure`, `repeat` and
+`taps`. For `slurp` and `spit`, the upstream ClojureNative temporary-file
+helper throws before the file operations run. The Evergreen adapter
+creates real files in the test directory. A separate append example
+produces `[nil "雪!"]` on both hosts. Each example runs in an isolated
+working directory. ClojureNative had 48 errors and 20 output mismatches.
+Neither comparison had timeouts.
+
+The [example results](results/202ee151e-cases.jsonl) exercise
+[193 public names and 269 signatures](results/202ee151e-evidence.tsv).
+Two diagnostics have the local installation path replaced by
+`<jank-prefix>`. Use the paired commands above at `202ee151e` with
+the same ClojureNative build and JVM 1.12.5. Both runs used egclj SHA-256
+`4caea9564554d2edc22a987f53d8e96f5cb6c9b7ab5ac05c06f6aa5b50e35e46`.
+The group sweep began at `9fce9217e`. The next commit only corrected the
+`line-seq` signature in the example manifest.
+
+## Reader, binding and concurrency coverage at `fa6aa6423`
+
+Evergreen passed **345 of 369 groups** (93.5%) on all three tiers in
+the [pinned suite](results/fa6aa6423-suite.tsv). ClojureNative passed
+257 (69.6%). Both retained every previous pass. Evergreen added
+`destructure`, `ex-message`, `taps` and `with-precision`. These percentages
+describe this suite. It covers only part of the standard library.
+
+| Outcome | Both | Evergreen only | ClojureNative only | Neither |
+| --- | ---: | ---: | ---: | ---: |
+| Passed with matching JVM counts | 255 | 90 | 2 | 22 |
+| Matched output on 332 example programs | 239 | 93 | 0 | 0 |
+
+| Runtime | Passed | Assertions in passing groups | Execution errors | Failed checks or reported errors | Count differences | Skipped |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Evergreen (each mode) | 345 | 9,469 | 8 | 2 | 14 | 0 |
+| ClojureNative | 257 | 6,056 | 44 | 42 | 15 | 11 |
+
+The ClojureNative-only groups were `abs` and `repeat`. On Evergreen,
+the default branches attempt checked multiplication of the minimum long
+by −1 and use booleans as repetition counts. JVM Clojure chooses
+different branches in both files. The two Evergreen assertion failures
+at group level were `parse-uuid` and `clojure.edn-test.read-string`.
+
+The [example results](results/fa6aa6423-cases.jsonl) include all 293
+previous programs with unchanged expected output and outcomes. The
+[evidence index](results/fa6aa6423-evidence.tsv) now covers examples for
+215 public names and 301 declared arities. ClojureNative reported 70
+errors and 23 output differences. Five stream examples failed during
+macro expansion before reaching `read`. Neither run had timeouts.
+Three diagnostics replace the local install path with `<jank-prefix>`.
+
+Use the paired commands above at `fa6aa6423`, JVM Clojure 1.12.5 and
+the same ClojureNative build (`6dee92db`). Both comparisons used egclj
+SHA-256 `ce7b4e02a0dfd2bb7a9d5068c2d16d1650aa685f17d79beec980764cb0298ac6`.
+
+### Separate reader diagnostic at `2a3c4c43e`
+
+After the Integer and reader changes, the normal binary passed 17 of
+the remaining 24 groups (685 of 997 reference assertions in passing
+groups) when reading each test file with the additional `:clj` feature.
+Run `python3 tests/languages/clojure-suite.py --clj-branches` to repeat
+this [diagnostic](../../tests/languages/README.md#native-clojure).
+It uses `read` and `eval` on the pinned source. The results above exclude
+this run. The seven remaining groups here were `atom`, `boolean-qmark`,
+`empty`, `eq`, `not-eq`, `num` and `proxy`.
+
+One JVM baseline run failed the agent watch check at
+`add_watch.cljc` line 334, which also failed once during an Evergreen
+trial. In a smaller JVM example a watch installed just after `await`
+observed the unchanged value once in 180 trials. The runner rejected
+the failed baseline. The next run passed the full reference check.
 
 ## First whole-script measurements
 

@@ -3,6 +3,82 @@
 from clojure_reference import binary, compare
 
 compare("""
+(def ^:dynamic *scope* :root)
+(let [ready (promise) resume (promise) done (promise) seen (atom [])
+      listener (fn [v] (cond (= v :pause) (do (deliver ready *scope*) (deref resume 10000 nil))
+                             (= v :stop) (deliver done @seen)
+                             :else (swap! seen conj v)))
+      broken (fn [_] (throw (ex-info "broken" {})))]
+  (prn (add-tap listener) (add-tap listener) (add-tap broken))
+  (prn (binding [*scope* :caller] (tap> :pause)) (deref ready 5000 :timeout))
+  (let [values (vec (concat [nil false] (range 1021)))]
+    (prn (every? true? (mapv tap> values)) (tap> :stop) (tap> :overflow))
+    (deliver resume nil)
+    (prn (= values (deref done 10000 :timeout))))
+  (prn (remove-tap listener) (remove-tap broken)))
+(prn (mapv #(instance? clojure.lang.IPending %)
+           [(lazy-seq [1]) (promise) (delay 1) (future 2) (atom 0) nil]))
+(let [done (promise) seen (atom [])
+      send-next (fn again [v] (swap! seen conj v) (remove-tap again) (tap> :next))
+      observe (fn [v] (when (= :next v) (deliver done @seen)))]
+  (add-tap send-next)
+  (add-tap observe)
+  (tap> :first)
+  (prn (deref done 5000 :timeout))
+  (remove-tap observe))
+(dotimes [i 2]
+  (let [seen (atom []) done (promise)
+        listener #(if (= % :stop) (deliver done @seen) (swap! seen conj %))]
+    (add-tap listener)
+    (let [jobs (mapv (fn [k] (future (dotimes [n 100] (tap> [k n])))) (range 4))]
+      (run! deref jobs))
+    (tap> :stop)
+    (let [values (deref done 5000 [])]
+      (when-not (and (= 400 (count values))
+                     (every? (fn [k] (= (range 100) (map second (filter #(= (first %) k) values)))) (range 4)))
+        (throw (ex-info "tap order" {:iteration i}))))
+    (remove-tap listener)))
+(prn :ok)
+""", """nil nil nil
+true :root
+true true false
+true
+nil nil
+[true true true true false false]
+[:first]
+:ok
+""", "asynchronous taps, capacity, callback errors, reentrancy and per-sender order")
+
+compare("""
+(prn (pcalls) (pvalues))
+(let [gate (promise)]
+  (prn (vec (pvalues (deref gate 5000 :timeout) (do (deliver gate :ready) :second)))))
+(prn (vec (pcalls (constantly nil) (fn [] false) (constantly :x))))
+(prn (vec (take 4 (pmap + (range) (range 1 20)))))
+(prn (try (let [values (pmap #(if (zero? %) :first (throw (ex-info "stop" {}))) [0 1])]
+            [(first values) (try (second values) (catch Throwable e :caught))])
+          (catch Throwable e :early)))
+""", """() ()
+[:ready :second]
+[nil false :x]
+[1 3 5 7]
+:early
+""", "parallel order, overlapping calls, infinite input and a short vector failure")
+
+compare("""
+(let [calls (atom 0) lock (atom :x) a (vector 1) b (vector 1)]
+  (prn (locking (do (swap! calls inc) lock) (locking lock :nested)) @calls)
+  (prn (locking a (deref (future (locking b :different)) 5000 :timeout)))
+  (prn (try (locking nil :oops) (catch Throwable e :bad)))
+  (prn (try (locking lock (throw (ex-info "boom" {}))) (catch Throwable e :caught))
+       (deref (future (locking lock :released)) 5000 :timeout)))
+""", """:nested 1
+:different
+:bad
+:caught :released
+""", "locking by identity, recursive acquisition and exception cleanup")
+
+compare("""
 (def a (atom 0 :validator even?))
 (def seen (atom []))
 (defn log-change [k r old new] (swap! seen conj [k (= a r) old new @r]))

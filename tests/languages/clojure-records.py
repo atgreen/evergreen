@@ -4,6 +4,243 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(definterface IMeasure
+  (kind [^long x])
+  (kind [^double x])
+  (kind [^Object x]))
+(deftype Measure []
+  IMeasure
+  (kind [_ ^long x] :long)
+  (kind [_ ^double x] :double)
+  (kind [_ ^Object x] :object))
+(let [m (Measure.) l (long 1) d (double 2.0) a (num l) b (num d)]
+  (prn [(.kind m l) (.kind m d) (.kind m a) (.kind m b)])
+  (prn [(.kind m 10) (.kind m 2.5) (.kind m (int 3)) (.kind m "abc")
+        (.kind m nil) (.kind m (identity 1)) (.kind m (num 1.5))]))
+(defn invoke-kind [m x] (.kind m x))
+(prn (invoke-kind (Measure.) 1) (invoke-kind (Measure.) 1.0))
+(prn (instance? java.math.BigDecimal (num 1.0M)) (num nil))
+(let [m (Measure.) l (long 1) d (double 2.0)]
+ (prn ((fn [] [(.kind m l) (.kind m l) (.kind m d) (.kind m (num d))
+               ((fn [] (.kind m d))) ((fn [l] (.kind m l)) l)])))
+ (prn (let [long identity] ((fn [] (.kind m (long 1)))))))
+(let [m (Measure.) l (long 1) d (double 2.0) x 42 y 3.0 n (identity 42)]
+ (prn [(.kind m x) (.kind m y) (.kind m (+ l 1)) (.kind m (inc l))
+       (.kind m (+ d 1)) (.kind m (+ n 1)) (.kind m (float 2)) (.kind m 1N) (.kind m (num 1))])
+ (prn (let [long identity double identity] [(.kind m (long 1)) (.kind m (double 2.0))])))
+(prn (let [m (proxy [IMeasure] [] (kind [x] (str x)))] [(.kind m (long 1)) (.kind m (double 1.5)) (.kind m "abc")]))
+(definterface NumIface (run [^long x]) (run [^Object x]))
+(prn (try (eval '(deftype Bad [] NumIface (run [_ v] :x))) :ok (catch Throwable e :bad)))
+(prn (try (eval '(deftype Good [] NumIface (run [_ ^Object v] :x))) :ok (catch Throwable e :bad)))
+(definterface Single (foo [^long x]))
+(deftype SingleImpl [] Single (foo [_ x] x))
+(prn (.foo (SingleImpl.) (int 7)))
+(prn (try (.foo (SingleImpl.) "str") (catch Throwable e :error)))
+(definterface MergeItems (pair [^long x ^Object y]) (pair [^Object x ^double y]) (pair [^Object x ^Object y]))
+(deftype MergeImpl [] MergeItems
+  (pair [_ ^long x ^Object y] [:left x y])
+  (pair [_ ^Object x ^double y] [:right x y])
+  (pair [_ ^Object x ^Object y] [:both x y]))
+(let [m (MergeImpl.)]
+  (prn [(.pair m 1 nil) (.pair m nil 2.5) (.pair m "abc" true) (.pair m (identity 1) (identity 2.5))]))
+""", """[:long :double :object :object]
+[:long :double :long :object :object :object :object]
+:object :object
+true nil
+[:long :long :double :object :double :object]
+:object
+[:long :double :long :long :double :object :double :object :object]
+[:object :object]
+["1" "1.5" "abc"]
+:bad
+:ok
+7
+:error
+[[:left 1 nil] [:right nil 2.5] [:both "abc" true] [:both 1 2.5]]
+""", "interface parameter types, numeric boxing, lexical shadowing and ambiguous methods")
+
+compare("""
+(definterface Messenger (msg []) (append [x]) (id []) (miss []))
+(definterface Options (pick []) (pick [x]))
+(prn (class? Messenger) (nil? (resolve 'msg)))
+(defn make-it [s]
+  (proxy [Messenger Options] []
+    (msg [] s)
+    (append [x] (str s x))
+    (id [] this)
+    (pick ([] :none) ([x] x))))
+(let [a (make-it "abc") b (make-it "xyz")]
+  (prn (instance? Messenger a) (instance? Options a) (instance? Object a)
+       (.msg a) (.append b 42) (identical? (.id a) a)
+       (.pick a) (.pick b :value) (try (.miss a) (catch Throwable t :missing))))
+(let [a (proxy [Exception Messenger] ["oops"] (msg [] :handled))]
+  (prn (instance? Exception a) (instance? Messenger a) (ex-message a)
+       (try (throw a) (catch Exception e [(.msg e) (identical? e a)]))))
+(prn (try (.msg (proxy [Messenger] [] (msg [] (throw (ex-info "stop" {:n 42})))))
+          (catch Exception e [(ex-message e) (:n (ex-data e))])))
+""", """true true
+true true true "abc" "xyz42" true :none :value :missing
+true true "oops" [:handled true]
+["stop" 42]
+""", "proxy receivers, captured arguments, overloads, missing methods and exception identity")
+
+compare("""
+(definterface Greeting (hello [x]))
+(deftype Greeter [prefix] Greeting (hello [_ name] (str prefix name)))
+(defprotocol V (v [x]))
+(defrecord G [a] Greeting (hello [_ b] [a b]) V (v [_] a))
+(prn (.hello (Greeter. "Hi ") "Sam") (. (->G 12) hello 30) (v (->G 42)))
+(let [s "Welcome " r (reify Greeting (hello [this x] (str s x)))]
+  (prn (.hello r "Lin") (instance? Greeting r)))
+(prn (class? (eval '(definterface Square (area [])))))
+(prn (str (proxy [Object] [] (toString [] "native"))))
+(prn (let [ex (ex-info "cause" {}) x (proxy [RuntimeException Greeting] ["reason" ex] (hello [x] x))]
+       [(instance? RuntimeException x) (ex-message x) (identical? ex (ex-cause x))
+        (try (throw x) (catch RuntimeException e (.hello e "caught")))]))
+(definterface Missing (missing []))
+(prn (try (.missing (proxy [Missing] []))
+          (catch UnsupportedOperationException e :unsupported) (catch Throwable e :other)))
+(prn (try (eval '(definterface Broken (bad [v]) (bad [v]))) :ok (catch Throwable e :duplicate)))
+(prn (try (eval '(proxy [Missing] [] (missing [] :one) (missing [] :two))) :ok (catch Throwable e :duplicate)))
+(prn (let [x (proxy [Missing] [] (missing [] 42))] (. x (missing))))
+""", """"Hi Sam" [12 30] 42
+"Welcome Lin" true
+true
+"native"
+[true "reason" true "caught"]
+:unsupported
+:duplicate
+:duplicate
+42
+""", "native interfaces on types, records, reify and proxies, dot syntax and errors")
+
+compare("""
+(defn build [v]
+  (let [k (defrecord Parcel [weight])]
+    (prn (class? k) (identical? k (class (->Parcel v))))
+    (->Parcel v)))
+(prn (boolean (resolve 'Parcel)) (boolean (resolve '->Parcel)) (bound? #'->Parcel) (bound? #'map->Parcel))
+(prn (try (->Parcel 5) (catch Throwable e :unbound)))
+(let [p (build 42) q (build 43)]
+  (prn (identical? (class p) (class q)) (:weight p) (:weight q) (= p (map->Parcel {:weight 42})))
+  (prn (try (empty p) (catch Throwable e :unsupported))))
+(defn another [value]
+  (deftype Unit [n])
+  (let [u (->Unit value)] (prn (.-n u) (empty u) (= (class u) (class (->Unit 1))))))
+(prn (boolean (resolve 'Parcel)) (instance? Parcel (->Parcel 1)))
+(another 13)
+(prn (bound? #'->Unit) (instance? Unit (Unit. 9)))
+(defprotocol Track (read-it [obj]))
+(defn make-obj [x]
+  (defrecord Wrapped [v] Track (read-it [_] v))
+  (->Wrapped x))
+(prn (read-it (make-obj 42)))
+(prn (try (eval '(defn wrap [x] (deftype Captured [] Track (read-it [_] x))))
+          :ok (catch Throwable e :bad)))
+""", """false true false false
+:unbound
+true true
+true true
+true 42 43 true
+:unsupported
+true true
+13 nil true
+true true
+42
+:bad
+""", "nested types, constructor binding time, class identity and method scope")
+
+compare("""
+(def f (new Boolean "false"))
+(def t (Boolean. "TRUE"))
+(prn (mapv #(vector (boolean? %) (true? %) (false? %) (boolean %) (if % :yes :no) (not %)) [t f true false nil]))
+(prn (= f false) (= false f) (= f t) (identical? f false) (identical? f (Boolean. "false")) (= f (Boolean. "false")))
+(prn (get {true 1 false 0} f) (get {t :ok} true) (count (set [false f true t])) (compare t f) (compare false f))
+(prn [(str t) (pr-str f) (format "%b %b" f t) (vec (boolean-array [f t])) (vec (boolean-array 2 f))])
+(prn (instance? clojure.lang.Atom (atom nil)) (instance? Boolean f) (instance? java.lang.Boolean t))
+(prn (new Boolean true) (new Boolean false) (Boolean. "TrUe") (Boolean. " true ") (Boolean. nil) (new java.lang.Boolean "yes"))
+""", """[[true false false true :yes false] [true false false false :yes false] [true true false true :yes false] [true false true false :no true] [false false false false :no true]]
+true true false false false true
+0 :ok 2 1 0
+["true" "false" "false true" [false true] [false false]]
+true true true
+true false true false false false
+""", "Atom identity and constructed Boolean equality, truth, formatting and array storage")
+
+compare("""
+(def tags (atom (-> (make-hierarchy) (derive :leaf :tree) (derive :leaf :green))))
+(defmulti choose "Choose a value" {:custom :ok} :kind :hierarchy tags :default :otherwise)
+(defmethod choose :tree [{:keys [value]}] [:tree value])
+(defmethod choose :green [_] :green)
+(defmethod choose :otherwise [_] :unknown)
+(prn [(fn? choose) (ifn? choose) (instance? clojure.lang.MultiFn choose) (:doc (meta #'choose)) (:custom (meta #'choose))])
+(prn (try (choose {:kind :leaf}) (catch Throwable e :ambiguous)))
+(prn (identical? choose (prefer-method choose :tree :green))
+     (= {:tree #{:green}} (prefers choose))
+     (choose {:kind :leaf :value 9}))
+(prn (try (prefer-method choose :green :tree) (catch Throwable e :conflict)))
+(prn (identical? choose (remove-method choose :tree)) (choose {:kind :leaf}))
+(swap! tags underive :leaf :green)
+(prn (choose {:kind :leaf}) (count (methods choose)))
+(prn (defmulti choose (throw (ex-info "unexpected" {}))) (choose {:kind :green}))
+(prn (identical? choose (remove-all-methods choose)) (methods choose) (prefers choose)
+     (get-method choose :green) (try (choose {:kind :green}) (catch Throwable e :missing)))
+""", """[false true true "Choose a value" :ok]
+:ambiguous
+true true [:tree 9]
+:conflict
+true :green
+:unknown 2
+nil :green
+true {} {} nil :missing
+""", "multimethod preferences, redefinition, removal and hierarchy changes")
+
+compare("""
+(ns demo.example-ns)
+(defprotocol Tag (label [x]))
+(defrecord Sample [v] Tag (label [x] :sample))
+(deftype Extra [])
+(extend-type Extra Tag (label [x] :extra))
+(prn (contains? (parents Sample) demo.example_ns.Tag)
+     (contains? (ancestors Sample) clojure.lang.Associative)
+     (contains? (parents Sample) clojure.lang.Associative)
+     (contains? (parents Sample) clojure.lang.IPersistentMap)
+     (isa? Sample demo.example_ns.Tag)
+     (isa? Extra demo.example_ns.Tag) (satisfies? Tag (->Extra)))
+(prn (instance? demo.example_ns.Tag (->Sample 1))
+     (instance? demo.example_ns.Tag (->Extra))
+     (mapv associative? [(->Sample 1) (->Extra) {} [] #{} nil ""]))
+(prn (mapv #(instance? clojure.lang.Associative %) [{} [] (->Sample nil) #{}]))
+(prn (isa? demo.example_ns.Tag Object) (parents demo.example_ns.Tag)
+     (isa? (derive (make-hierarchy) demo.example_ns.Tag :tagged) Sample :tagged))
+""", """true true false true true false true
+true false [true false true true false false false]
+[true true true false]
+true nil true
+""", "protocol interfaces, external extensions and associative collection ancestry")
+
+compare("""
+(def h (-> (make-hierarchy) (derive :b :a) (derive :c :a) (derive :d :b) (derive :d :c)))
+(prn (isa? h :d :a) (isa? h [:d :b] [:c :a]) (isa? h [:d] [:a :b]))
+(prn (= #{:c :b} (parents h :d)) (= #{:a :b :c} (ancestors h :d)) (= #{:b :c :d} (descendants h :a)))
+(let [h2 (underive h :d :c)]
+ (prn (isa? h2 :d :a) (isa? h2 :d :c) (isa? (underive h2 :d :b) :d :a) (isa? h :d :c)))
+(prn (mapv (fn [[x y]] (try (derive h x y) :ok (catch Throwable e :bad))) [[:d :a] [:d :c] [:a :d] [:b :b] [nil :a] [1 :a] ["x" :a] [:a String] [String :a] [:a "x"]]))
+(prn (mapv (fn [f] (try (f) (catch Throwable e :bad))) [#(parents nil nil) #(descendants String) #(isa? String Object) #(isa? nil Object) #(isa? [String] [Object]) #(parents {} :a)]))
+(prn (derive ::car ::vehicle) (isa? ::car ::vehicle) (underive ::car ::vehicle) (isa? ::car ::vehicle))
+(let [h (derive (make-hierarchy) Number :numeric)]
+  (prn (isa? h Long :numeric) (isa? h Long Number) (contains? (ancestors h Long) :numeric)
+       (contains? (parents h Long) Number) (isa? h [Long :x] [:numeric :x])))
+""", """true true false
+true true true
+true false false true
+[:bad :ok :bad :bad :bad :bad :bad :bad :ok :bad]
+[nil :bad true false true nil]
+nil true nil false
+true true true true true
+""", "hierarchy updates, diamond paths, vectors, cycles and inherited tags")
+
+compare("""
 (ns demo)
 (defrecord Point [x y])
 (defrecord Other [x y])
@@ -194,13 +431,15 @@ bad = """(defprotocol Sized (size [x]))
 (defrecord Wrong [x x])
 (defprotocol Empty (bad []))
 (size (->Bag 21))
+(defn broken [] (defrecord Unfinished [x]) missing)
+[(resolve 'Unfinished) (resolve '->Unfinished) (resolve 'map->Unfinished)]
 """
 for tier in ("t1", "t2", "auto"):
     p = subprocess.run([binary, "--tier", tier], input=bad, capture_output=True,
                        text=True, timeout=30)
     assert (p.returncode, p.stdout.splitlines()) == (0, [
-        "Sized", "user.Bag", "#'user/b", "42", "42", "21"]), p
-    assert p.stderr.count("<stdin>:") == 4, p
+        "Sized", "user.Bag", "#'user/b", "42", "42", "21", "[nil nil nil]"]), p
+    assert p.stderr.count("<stdin>:") == 5, p
     for message in ("no matching signature", "unbound name missing", "duplicate field",
                     "requires a receiver"):
         assert message in p.stderr, p

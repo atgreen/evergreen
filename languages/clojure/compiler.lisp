@@ -6,6 +6,7 @@
 (defvar *vars*)
 (defvar *macros*)
 (defvar *pending-definitions* nil)
+(defvar *boxed-specials* nil)
 
 (defun find-var-cell (name)
   (or (car (find name *pending-definitions* :test #'equal
@@ -17,6 +18,7 @@
   ;; Publish only once the entire form compiles, before its initializer
   ;; runs. An initializer that throws still leaves the new metadata.
   (let* ((*pending-definitions* nil)
+         (*boxed-specials* nil)
          ;; Let a hot loop enter T2 in the middle of a call. A loop that
          ;; is entered once never becomes hot by its entry count.
          (egcl.xc::*helper-osr* (eq *tier* :auto))
@@ -31,8 +33,9 @@
 
 (defun name-p (value)
   (and (symbolp value)
-       (or (null (symbol-package value))
-           (eq (symbol-package value) (find-package :evergreen.clojure.names)))))
+       (if (symbol-package value)
+           (eq (symbol-package value) (find-package :evergreen.clojure.names))
+           (not (keyword-value-p value)))))
 
 (defun identifier (node)
   (unless (and node (name-p (form-value node))) (error "expected an identifier"))
@@ -50,6 +53,7 @@
   (let ((name (symbol-name (identifier node))))
     (or (find-var-cell (resolve-name name))
         (find-var-cell (concatenate 'string "clojure.core/" name))
+        (protocol-interface-cell name)
         (unbound-name node name))))
 
 (defun body-forms (forms target)
@@ -98,10 +102,11 @@
     (literal nil)))
 
 (defvar *double-bindings* nil)
+(defvar *method-argument-types* nil)
 
 (defun primitive-double-p (node)
   ;; A boxed Double and a primitive double have the same representation
-  ;; here. Keep the distinction for array stores. Track the binding
+  ;; here. Keep the distinction for array stores and int casts. Track the binding
   ;; itself so a shadowing parameter never inherits its type.
   (let ((x (form-value node)))
     (or (typep x 'double-float)
@@ -115,6 +120,7 @@
 (defun let-form (node args target loop-p)
   (let ((pairs (bindings (first args)))
         (*double-bindings* *double-bindings*)
+        (*method-argument-types* *method-argument-types*)
         (outer (builder-locals *body*)) (slots nil))
     (unless (evenp (length pairs)) (fail node "incomplete binding pair"))
     (loop for (name value) on pairs by #'cddr do
@@ -122,8 +128,12 @@
         (when loop-p
           (setf dst (result :copy dst))
           (push dst slots))
-        (let ((double (and (not loop-p) (name-p (form-value name)) (primitive-double-p value))))
+        (let* ((simple (and (not loop-p) (name-p (form-value name))))
+               (double (and simple (primitive-double-p value)))
+               (kind (and simple (method-argument-type value))))
           (bind-pattern name dst)
+          (when (member kind '(:long :double))
+            (push (cons (first (builder-locals *body*)) kind) *method-argument-types*))
           (when double (push (first (builder-locals *body*)) *double-bindings*)))))
     (prog1 (if loop-p (loop-body (rest args) (nreverse slots)
                                 (loop for (name) on pairs by #'cddr collect name))
@@ -183,7 +193,8 @@
                      params conditions))))))
 
 (defun fn-form (node args &optional group)
-  (let* ((self (when (and args (name-p (form-value (car args)))) (identifier (pop args))))
+  (let* ((*boxed-specials* nil)
+         (self (when (and args (name-p (form-value (car args)))) (identifier (pop args))))
          (branches (if (and args (vector-form-p (form-value (first args))))
                        (list args)
                        (loop for clause in args for forms = (form-value clause)
@@ -252,6 +263,23 @@
         (values signature (put metadata (keyword-name "arglists")
                                (persistent-list (mapcar #'quoted-data params))))))))
 
+(defun install-var-metadata (cell attributes)
+  (setf (third cell) attributes))
+
+(defun compile-var-metadata (node cell metadata kind)
+  ;; A defn's generated argument lists describe the source parameters.
+  ;; User expressions, including :test functions, capture lexical locals.
+  (when metadata
+    (let ((out nil))
+      (each-entry metadata
+        (lambda (key value)
+          (when (and (not (and kind (eq key (keyword-name "arglists"))))
+                     (or (name-p value) (seq-p value) (pmap-p value) (pvec-p value)))
+            (setf out (result :invoke (literal #'put) (or out (literal metadata))
+                              (literal key) (expression (source-form value (form-location node))))))))
+      (when out
+        (result :invoke (literal #'install-var-metadata) (literal cell) out)))))
+
 (defun def-form (node args kind)
   (let* ((name (qualify (symbol-name (identifier (first args)))))
          (cell (or (find-var-cell name) (list (unbound-root name) name)))
@@ -265,6 +293,7 @@
       (setf metadata (put metadata (keyword-name "macro") :true)
             body (macro-parameters node body)))
     (push (cons cell metadata) *pending-definitions*)
+    (compile-var-metadata node cell metadata kind)
     (when body
       (let ((dst (if kind (fn-form node body) (expression (first body)))))
         (result :invoke (literal #'update-root) (literal cell) dst)))
@@ -400,16 +429,40 @@
                    (lambda () (result :invoke (literal #'equal-values) x y))))
                (lambda () (emit-call homes))))))))
 
+(defun constant-item-p (node)
+  (let ((x (form-value node)))
+    (cond ((vector-form-p x) (every #'constant-item-p (vector-form-items x)))
+          ((map-form-p x) (every #'constant-item-p (map-form-items x)))
+          (t (and (atom x) (not (name-p x)))))))
+
+(defun collection-emitter (items)
+  ;; Constant collections are loaded as data, with independent boxes for
+  ;; their numeric elements. Computed elements use ordinary expressions.
+  (if (and (some (lambda (item) (float-special (form-value item))) items)
+           (every #'constant-item-p items))
+      (lambda (item) (let ((*boxed-specials* nil)) (expression item)))
+      #'expression))
+
+(defun boxed-special (value)
+  ;; Symbolic numbers share a box within one compiled function. Preserve
+  ;; the distinction between a literal and a separately computed NaN.
+  (let ((bits (egcl-prim:double-high value)))
+    (or (cdr (assoc bits *boxed-specials*))
+        (let ((box (box-float value)))
+          (push (cons bits box) *boxed-specials*)
+          box))))
+
 (defun vector-expression (items)
   ;; A literal can have more items than the native call argument limit.
   ;; Fill a vector one leaf at a time, carrying the previous result
   ;; forward and evaluating each source expression once, left to right.
   (if (<= (length items) 32)
-      (apply #'result :invoke (literal #'make-vec) (mapcar #'expression items))
-      (let ((out (literal (make-vec))) (append-items (literal #'extend-vector)))
+      (apply #'result :invoke (literal #'make-vec) (mapcar (collection-emitter items) items))
+      (let ((out (literal (make-vec))) (append-items (literal #'extend-vector))
+            (emit-item (collection-emitter items)))
         (loop while items do
           (setf out (apply #'result :invoke append-items out
-                           (loop repeat 32 while items collect (expression (pop items))))))
+                           (loop repeat 32 while items collect (funcall emit-item (pop items))))))
         out)))
 
 (defun expression (node &optional target)
@@ -424,13 +477,18 @@
                      (expression (source-form (form-metadata node) where)))))
           ((name-p value)
            (let ((field (mutable-field value)))
-             (if field (result :invoke (literal #'volatile-read) field)
-                 (or (lexical-home value) (read-var node)))))
+             (cond (field (result :invoke (literal #'volatile-read) field))
+                   ((primitive-double-p node)
+                    (result :invoke (literal #'box-float) (lexical-home value)))
+                   (t (or (lexical-home value) (read-var node))))))
           ((map-form-p value)
            (apply #'result :invoke
                   (literal (if (map-form-set-p value) #'set-literal #'map-literal))
-                  (mapcar #'expression (map-form-items value))))
+                  (mapcar (collection-emitter (map-form-items value)) (map-form-items value))))
+          ((var-literal-p value) (literal (var-literal-cell value)))
           ((vector-form-p value) (vector-expression (vector-form-items value)))
+          ((and (typep value 'double-float) (float-special value))
+           (literal (boxed-special value)))
           ((atom value) (literal value))
           (t
            (let ((args (cdr value)) (op (operator-name value)))
@@ -443,8 +501,9 @@
                     (result :invoke (literal #'make-delay) (expression (second args))))
                    ((and (equal op "new") args (name-p (form-value (first args))))
                     (let* ((name (symbol-name (identifier (first args))))
-                           (class (find-var-cell (resolve-name name)))
-                           (ctor (find-var-cell (resolve-name (concatenate 'string name ".")))))
+                           (class (or (find-var-cell (resolve-name name))
+                                      (find-var-cell (concatenate 'string "clojure.core/" name))))
+                           (ctor (and class (find-var-cell (concatenate 'string (second class) ".")))))
                       (unless (and (native-class-p (car class)) ctor) (unavailable-host node))
                       (apply #'result :invoke (literal (car ctor)) (mapcar #'expression (cdr args)))))
                    ((and op (eql 0 (search ".-" op)) (> (length op) 2))
@@ -465,11 +524,27 @@
                     (unless (= 1 (length args)) (fail node "expected one assertion message"))
                     (result :invoke (literal #'assertion-failed) (literal (form-location node))
                             (expression (first args))))
+                   ;; Date's zero-argument accessor is the same operation
+                   ;; as inst-ms on a native instant.
+                   ((or (and (equal op ".getTime") (= 1 (length args)))
+                        (and (equal op ".") (= 2 (length args))
+                             (eq (form-value (second args)) (clojure-name "getTime"))))
+                    (result :invoke (literal #'instant-milliseconds) (expression (first args))))
+                   ((and (equal op ".") (second args) (name-p (form-value (second args))))
+                    (compile-dot node (symbol-name (identifier (second args))) (car args) (cddr args)))
+                   ((and (equal op ".") (= (length args) 2) (consp (form-value (second args))))
+                    (let ((call (form-value (second args))))
+                      (compile-dot node (symbol-name (identifier (car call))) (car args) (cdr call))))
+                   ((and op (> (length op) 1) (char= (char op 0) #\.) (char/= (char op 1) #\.))
+                    (compile-dot node (subseq op 1) (car args) (cdr args)))
                    ((member op '("import" "new" "." "..") :test #'equal)
                     (unavailable-host node))
                    ((equal op "var") (compile-var node args))
                    ((equal op "binding") (compile-binding node args))
                    ((equal op "reify") (compile-reify args))
+                   ((equal op "proxy") (compile-proxy node args))
+                   ((equal op "defrecord") (install-type node args t :nested t))
+                   ((equal op "deftype") (install-type node args nil :nested t))
                    ((equal op "extend-type")
                     (extend-groups (class-at (first args)) (rest args) nil :runtime t))
                    ((equal op "extend-protocol")
@@ -495,6 +570,16 @@
                    ((member op '("fn" "fn*") :test #'equal) (fn-form node args))
                    ((equal op "def") (def-form node args nil))
                    ((equal op "defn") (def-form node args :function))
+                   ((and (equal op "=") (= (length args) 2) (some #'primitive-double-p args))
+                    (let ((homes (mapcar #'expression value)))
+                      (guarded-binding (car homes) #'equal-values
+                        (lambda () (apply #'result :invoke (literal #'direct-double-equal) (cdr homes)))
+                        (lambda () (emit-call homes)))))
+                   ((and (equal op "int") (= (length args) 1) (primitive-double-p (first args)))
+                    (let ((homes (mapcar #'expression value)))
+                      (guarded-binding (car homes) #'boxed-int
+                        (lambda () (result :invoke (literal #'direct-int) (second homes)))
+                        (lambda () (emit-call homes)))))
                    ((and (equal op "aset") (= (length args) 3) (primitive-double-p (third args)))
                     (let ((homes (mapcar #'expression value)))
                       (guarded-binding (car homes) #'array-set
@@ -510,8 +595,12 @@
   (let* ((*core-name* 'clojure) (node (expand-use node))
          (value (form-value node)) (op (operator-name value)))
     (cond ((equal op "ns") (enter-namespace node (cdr value)))
-          ((equal op "require") (require-forms (cdr value)))
+          ;; Keep source locations on literal specs. Computed arguments
+          ;; go through ordinary function application, including in a body.
+          ((and (equal op "require") (every #'quoted-require-spec-p (cdr value)))
+           (install-require-specs (mapcar (lambda (x) (second (form-value x))) (cdr value))))
           ((equal op "defprotocol") (install-protocol node (cdr value)))
+          ((equal op "definterface") (install-interface node (cdr value)))
           ((equal op "extend-type") (extend-groups (class-at (second value)) (cddr value) nil))
           ((equal op "extend-protocol") (extend-groups (protocol-at (second value)) (cddr value) t))
           ((equal op "defrecord") (install-type node (cdr value) t))

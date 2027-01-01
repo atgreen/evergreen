@@ -2,6 +2,208 @@
 """Check traversal without confusing an empty sequence and a nil item."""
 from clojure_reference import compare
 
+compare("""
+(let [calls (atom 0)
+      xs (lazy-seq (swap! calls inc) (list 1))
+      items [nil "hi" [] (seq [1]) (subvec [1 2] 1) (seq (subvec [1 2] 1))
+             (list) (cons 1 [2]) (range 3) (range 0 3 0.5) (range) (repeat 3 1) xs
+             (object-array 1) (seq (object-array 1)) (seq "abc") (transient [1])
+             (sorted-map :x 1) (reify clojure.lang.Seqable (seq [_] (seq [1])))]]
+  (prn (mapv counted? items))
+  (prn (mapv reversible? items))
+  (prn (mapv seqable? items))
+  (prn @calls))
+""", """[false false true true true true true false true false false false false false true true true true false]
+[false false true false true false false false false false false false false false false false false true false]
+[true true true true true true true true true true true true true true true true false true true]
+0
+""", "collection predicates without realizing lazy or unbounded inputs")
+
+compare("""
+(prn (list? (interleave)) (interleave nil) (take 5 (interleave (range) (repeat :x))))
+(let [calls (atom 0) xs (repeatedly #(swap! calls inc))
+      ys (interpose false xs)]
+  (prn @calls (first ys) @calls (second ys) @calls (nth ys 2) @calls))
+(let [xf (interpose nil)]
+  (prn (into [] xf [1 2 3]) (into [] xf [4 5])
+       (into [] (comp xf (take 2)) [1 2 3])))
+""", """true () (0 :x 1 :x 2)
+0 1 1 false 2 2 2
+[1 nil 2 nil 3] [4 nil 5] [1 nil]
+""", "lazy interleaving, separator lookahead and early termination")
+
+compare("""
+(def seen (atom []))
+(defn pairs [i] (lazy-seq (swap! seen conj i) (cons (quot i 2) (pairs (inc i)))))
+(let [xs (distinct (pairs 0))]
+  (prn [(realized? xs) @seen (first xs) @seen (vec (take 3 xs)) @seen]))
+(prn (vec (distinct [nil false nil false :x 1 1N 1.0])))
+(prn (vec (distinct (concat (repeat 10000 nil) [false :end]))))
+(let [xf (distinct) items [nil nil false false 1 2 1]]
+  (prn (into [] xf items) (into [] xf items)))
+(prn (mapv meta (distinct [^{:v 1} [1] ^{:v 2} [1]])))
+(reset! seen [])
+(prn (into [] (comp (distinct) (take 2)) (pairs 0)) @seen)
+""", """[false [] 0 [0] [0 1 2] [0 1 2 3 4]]
+[nil false :x 1 1.0]
+[nil false :end]
+[nil false 1 2] [nil false 1 2]
+[{:v 1}]
+[0 1] [0 1 2]
+""", "distinct keeps first occurrences, defers reads and resets between reductions")
+
+compare("""
+(def calls (atom []))
+(defn stream [i] (lazy-seq (swap! calls conj i) (cons i (stream (inc i)))))
+(let [xs (take-while #(< % 3) (stream 0))]
+  (prn [@calls (first xs) @calls (vec xs) @calls]))
+(reset! calls [])
+(let [xs (take-nth 3 (stream 0))]
+  (prn [@calls (first xs) @calls (vec (take 3 xs)) @calls]))
+(prn (mapv #(vec (take 4 (take-nth % (range 8)))) [0 -2 2N 1.5]))
+(prn (mapv (fn [n] (try (into [] (take-nth n) (range 8)) (catch Throwable e :bad))) [0 -2 2N 1.5 3/2 nil]))
+(prn (mapv (fn [n] (try (take-last n (range 5)) (catch Throwable e :bad))) [-2 0 2 3N 1.5 nil 2147483648]))
+(prn (take-last 2 [nil false :a]) (butlast [nil false]) (butlast [1]) (not-empty [nil]))
+(reset! calls [])
+(prn (into [] (comp (take-while #(< % 7)) (take-nth 2) (take 2)) (stream 0)) @calls)
+(reset! calls [])
+(prn (into [] (take-while #(< % 3)) (stream 0)) @calls)
+(let [xf (take-nth 2)]
+  (prn (into [] xf (range 5)) (into [] xf (range 5))))
+(prn (vec (take-while identity [0 :yes false nil]))
+     (into [] (take-while identity) [0 :yes nil false]))
+(let [v (with-meta [false] {:tag 1})]
+  (prn (identical? v (not-empty v)) (not-empty []) (butlast [nil nil false])))
+""", """[[] 0 [0] [0 1 2] [0 1 2 3]]
+[[] 0 [0] [0 3 6] [0 1 2 3 4 5 6]]
+[[0 0 0 0] [0 0 0 0] [0 2 4 6] [0 2 4 6]]
+[:bad [0 2 4 6] [0 2 4 6] [0 3 6] [0 3 6] :bad]
+[nil nil (3 4) (2 3 4) (3 4) :bad :bad]
+(false :a) (nil) nil [nil]
+[0 2] [0 1 2]
+[0 1 2] [0 1 2 3]
+[0 2 4] [0 2 4]
+[0 :yes] [0 :yes]
+true nil (nil nil)
+""", "take variants, lazy boundaries, transducer reuse and empty tails")
+
+compare("""
+(prn (partition 2N (range 5)) (partition 3N 2N [:x] [1 2 3 4]))
+(prn (partitionv 2N 1N [:x] [:a :b :c]) (partitionv-all 2N (range 5)))
+(prn (partition 2.0 [1 2 3 4]) (partitionv 2M [1 2 3 4]))
+(prn (partition-all 1.5M (range 5)) (into [] (partition-all 1.5M) (range 5)))
+(prn (into [] (partition-all 2N) (range 5)) (into [] (partitionv-all 2N) (range 5)))
+(prn (mapv (fn [n] (try (let [xf (partition-all n)]
+                     (try (into [] xf [1 2 3])
+                       (catch IllegalArgumentException e :invalid)
+                       (catch ArithmeticException e :overflow)))
+                     (catch Throwable e :creation))) [nil -1 0 2N 2147483648 999999999999999999999N]))
+""", """((0 1) (2 3)) ((1 2 3) (3 4 :x))
+([:a :b] [:b :c] [:c :x]) ([0 1] [2 3] [4])
+() ()
+((0 1) (2 3) (4)) [[0] [1] [2] [3] [4]]
+[[0 1] [2 3] [4]] [[0 1] [2 3] [4]]
+[:creation :invalid [[1 2 3]] [[1 2] [3]] :overflow :creation]
+""", "partition counts, padding and transducer validation timing")
+
+compare("""
+(prn (ffirst [[nil false]]) (nfirst [[nil false]]) (fnext [nil false]) (nnext [1 2 3]))
+(prn (ffirst (partition-all 2 [:a :b :c])) (nfirst {:a false}))
+(prn (mapv (fn [f] (f nil)) [ffirst fnext nfirst nnext]))
+(prn (fnext (range)) (take 3 (nnext (range))))
+(prn (try (ffirst [42]) (catch Throwable e :error)))
+""", """nil (false) false (3)
+:a (false)
+[nil nil nil nil]
+1 (2 3 4)
+:error
+""", "first and next combinations on nested, empty and infinite inputs")
+
+compare(r"""
+(defn source [seen n] (lazy-seq (swap! seen conj n) (cons n (source seen (inc n)))))
+(def seen (atom []))
+(def xs (source seen 0))
+(def tail (nthrest xs 2))
+(prn @seen (first tail) @seen (first (nthnext xs 3)) @seen)
+(prn (nthrest [1 2] 0) (nthnext [1 2] 0) (nthrest nil 0) (nthrest nil 1) (nthnext nil nil))
+(prn (nthrest "abc" 0) (nthnext "abc" 1) (nthrest '(nil false 1) 1.1M))
+(prn (nthnext (range 10 0 -2) 3/2) (nthrest (repeat 4 :x) 2N))
+(prn (first (nthnext (range 2147483647) 2000000000))
+     (first (nthrest (repeat :ok) 2000000000)))
+(prn (nthnext '(1 2) 999999999999999999999N)
+     (try (nthrest [1 2] 2147483648) (catch ArithmeticException e :overflow)))
+(prn (try (nthrest nil nil) (catch Throwable e :error))
+     (try (nthnext [] nil) (catch Throwable e :error))
+     (try (nthnext '() nil) (catch Throwable e :error)))
+(def cold (source seen 10))
+(prn (identical? cold (nthrest cold 0)) @seen (first (nthnext cold 0)) @seen)
+(prn (try (nthrest (cons 1 (lazy-seq (throw (ex-info "boom" {})))) 1)
+          :ok (catch Throwable e :error)))
+""", r"""[0 1 2] 2 [0 1 2] 3 [0 1 2 3]
+[1 2] (1 2) nil () nil
+"abc" (\b \c) (1)
+(6 4 2) (:x :x)
+2000000000 :ok
+nil :overflow
+:error :error nil
+true [0 1 2 3] 10 [0 1 2 3 10]
+:error
+""", "nthrest and nthnext identity, lazy boundaries, empty tails and direct jumps")
+
+compare("""
+(defn direct? [xs] (try (drop 2147483648 xs) false (catch ArithmeticException e true)))
+(prn (mapv direct? [[1] (seq [1]) [] (range 3) (range 3N) (range 1.0 3)
+                    (range 3000000000) (repeat 1) (repeat 2 1) '(1) (map inc [1])]))
+(prn (mapv #(chunked-seq? (drop 1 %)) [[1 2] (range 3) (range 3N) '(1 2)]))
+(prn (drop 1.1M [1 2 3]) (drop 1/3 (range 8 -1 -2)) (drop 2 (repeat 4 false)))
+(prn (drop 999999999999999999N '(1 2)) (drop -999999999999999999999N [1 2]))
+(prn (let [s (seq [1 2])] (identical? s (drop 0 s)))
+     (let [s (repeat 5)] (identical? s (drop 99 s))))
+(prn (first (drop 2000000000 (range 2147483647))) (first (drop 1000000000 (repeat 9))))
+(prn (try (drop-last nil [1]) :ok (catch Throwable e :error))
+     (try (drop nil '(1)) :ok (catch Throwable e :error)))
+(def xs (with-meta (repeat 3 :x) {:label 1}))
+(prn (meta xs) (meta (drop 0 xs)) (meta (drop 1 xs)) (vec (rest xs)))
+(prn (mapv #(try (drop % [1 2]) :ok (catch IllegalArgumentException e :bad) (catch ArithmeticException e :overflow) (catch Throwable e :other)) [##NaN ##Inf 2147483647 2147483648 1.0e30 9223372036854775809N]))
+(prn (mapv #(try (first (drop 2147483647 %)) (catch Throwable e :overflow)) [(rest [1 2]) (seq [1 2]) (range 2)]))
+""", """[true true true true false false false true true false false]
+[true true false false]
+(3) (6 4 2 0) (false false)
+() (1 2)
+true true
+2000000000 9
+:error :ok
+{:label 1} {:label 1} nil [:x :x]
+[:ok :bad :ok :overflow :bad :overflow]
+[:overflow nil nil]
+""", "direct drop on vectors, fixed integer ranges and repeated values")
+
+compare("""
+(prn (keep identity [nil false 42]) (keep :x [{:x false} {} {:x 0}]))
+(prn (keep-indexed (fn [i x] (when x i)) [nil :a false :b]))
+(prn (map-indexed vector [nil false]) (map-indexed (fn [i x] nil) [:a]))
+(def seen (atom []))
+(def ys (keep-indexed (fn [i x] (swap! seen conj i) (when (>= i 32) [i x]))
+                      (rest (vec (range 70)))))
+(prn [(count @seen) (first ys) (count @seen) (last ys) (count @seen) (first ys)])
+(prn (take 3 (map-indexed vector (filter odd? (range)))))
+(prn (first (keep #(when (= % 10000) %) (range))))
+(def xf (keep-indexed (fn [i x] (when (odd? i) x))))
+(prn (into [] xf [:a false :b]) (sequence xf [:x 7]))
+(def pairs (map-indexed vector))
+(prn (into [] pairs [nil false]) (transduce pairs conj [:a]))
+(prn (into [] (comp (keep identity) pairs (take 2)) [nil false nil :x :y]))
+""", """(false 42) (false 0)
+(1 3)
+([0 nil] [1 false]) (nil)
+[0 [32 33] 63 [68 69] 69 [32 33]]
+([0 1] [1 3] [2 5])
+10000
+[false] (7)
+[[0 nil] [1 false]] [[0 :a]]
+[[0 false] [1 :x]]
+""", "keep and indexed transformations preserve false, input positions and chunk boundaries")
+
 compare(r"""
 (def xs (vec (range 70)))
 (defn audit [coll]

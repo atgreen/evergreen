@@ -5,13 +5,15 @@
 ;; Aliases and referred names are local to one namespace. Keep fully
 ;; qualified Var names as destinations so redefinitions remain visible.
 (defstruct (namespace-ref (:constructor namespace-ref (name))) name)
-(defstruct (imports (:constructor imports (identity))) identity aliases refers)
+(defstruct (imports (:constructor imports (identity core-p))) identity core-p aliases refers)
 (defvar *namespaces*)
+(defvar *ns-var* (list nil "clojure.core/*ns*"
+                       (map-literal (keyword-name "dynamic") :true)))
 (defvar *source-root* "")
 (defvar *loading* nil)
 
-(defun make-imports (name)
-  (imports (namespace-ref (clojure-name name))))
+(defun make-imports (name &optional (core-p t))
+  (imports (namespace-ref (clojure-name name)) core-p))
 
 (defun find-namespace (symbol)
   (unless (name-p symbol) (error "expected a namespace symbol"))
@@ -20,6 +22,49 @@
 
 (defun require-namespace (x)
   (if (namespace-ref-p x) x (or (find-namespace x) (error "unknown namespace"))))
+
+(defvar *intern-lock* (egcl-thread:make-mutex :name "egclj namespace creation"))
+
+(defun create-namespace (symbol)
+  (unless (name-p symbol) (error "create-ns expects a symbol"))
+  (let ((name (symbol-name symbol)))
+    (egcl-thread:with-mutex (*intern-lock*)
+      (imports-identity (or (gethash name *namespaces*)
+                            (setf (gethash name *namespaces*) (make-imports name nil)))))))
+
+(defun intern-var (ns symbol &optional (value nil supplied))
+  (unless (and (name-p symbol) (null (name-namespace symbol)))
+    (error "intern expects an unqualified symbol"))
+  (let* ((owner (namespace-ref-name (require-namespace ns)))
+         (key (concatenate 'string (symbol-name owner) "/" (symbol-name symbol)))
+         (tags (metadata symbol))
+         (cell (egcl-thread:with-mutex (*intern-lock*)
+                 (or (gethash key *vars*)
+                     (setf (gethash key *vars*) (list (unbound-root key) key nil))))))
+    ;; Root validators and watchers may call intern themselves.
+    (when supplied (update-root cell value))
+    (when tags
+      (unless (cddr cell) (setf (cddr cell) (list nil)))
+      (setf (third cell) tags))
+    cell))
+
+(defun protocol-interface-cell (name)
+  ;; Resolve dotted interface names against loaded namespaces only. A
+  ;; failed load cannot leave an interface behind in the class registry.
+  (let ((dot (position #\. name :from-end t)))
+    (when dot
+      (let ((prefix (subseq name 0 dot)) (local (subseq name (1+ dot))))
+        (maphash
+         (lambda (ns imports)
+           (declare (ignore imports))
+           (when (equal prefix (substitute #\_ #\- ns))
+             (let* ((value (car (find-var-cell (concatenate 'string ns "/" local))))
+                    (interface (cond ((protocol-p value) (protocol-interface value))
+                                     ((and (native-class-p value)
+                                           (native-class-declaration value)) value))))
+               (when (and interface (equal name (native-class-name interface)))
+                 (return-from protocol-interface-cell (list interface name))))))
+         *namespaces*)))))
 
 (defun resolve-name (name)
   (let* ((links (gethash *namespace* *namespaces*))
@@ -30,6 +75,13 @@
              (if alias (concatenate 'string (cdr alias) (subseq name slash)) name)))
           (t (or (and links (cdr (assoc name (imports-refers links) :test #'equal)))
                  (qualify name))))))
+
+(defun map-namespace-alias (prefix where)
+  (if prefix
+      (let ((links (gethash *namespace* *namespaces*)))
+        (or (and links (cdr (assoc (symbol-name prefix) (imports-aliases links) :test #'equal)))
+            (error "~A: unknown map namespace alias ~A" where prefix)))
+      *namespace*))
 
 (defun namespace-keyword (text where)
   (let* ((slash (position #\/ text :start 2))
@@ -51,15 +103,56 @@
               (eql 0 (search (concatenate 'string *namespace* "/") (second cell))))
     (fail node "private Var ~A" (second cell))))
 
-(defun public-names (library)
-  (let ((prefix (concatenate 'string library "/")) (names nil))
+(defun namespace-var-p (cell)
+  ;; Native class and constructor bindings share the compiler's table.
+  ;; A def or intern cell has a metadata slot even when its value is a class.
+  (and cell
+       (or (cddr cell)
+           (and (not (native-class-p (car cell)))
+                (char/= (char (second cell) (1- (length (second cell)))) #\.)))))
+
+(defun namespace-vars (library public-only)
+  (let ((prefix (concatenate 'string library "/")) (vars (map-literal)))
     (maphash (lambda (name cell)
-               (when (and (eql 0 (search prefix name)) (public-var-p cell)
-                          (not (native-class-p (car cell)))
-                          (not (char= (char name (1- (length name))) #\.)))
-                 (push (clojure-name (subseq name (length prefix))) names)))
+               (when (and (eql 0 (search prefix name)) (or (not public-only) (public-var-p cell))
+                          (namespace-var-p cell))
+                 (setf vars (map-put vars (clojure-name (subseq name (length prefix))) cell))))
              *vars*)
-    names))
+    vars))
+
+(defun public-names (library)
+  (collect-items (map-keys (namespace-vars library t))))
+
+(defun ns-interns (x &optional public-only)
+  (namespace-vars (symbol-name (namespace-ref-name (require-namespace x))) public-only))
+
+(defun named-var (name)
+  (let ((cell (find-var-cell name)))
+    (when (namespace-var-p cell) cell)))
+
+(defun find-qualified-var (symbol)
+  (unless (and (name-p symbol) (name-namespace symbol))
+    (error "find-var requires a qualified symbol"))
+  (unless (gethash (name-namespace symbol) *namespaces*)
+    (error "unknown namespace ~A" (name-namespace symbol)))
+  (named-var (symbol-name symbol)))
+
+(defun ns-resolve (ns env-or-symbol &optional (symbol nil supplied))
+  (let* ((*namespace* (symbol-name (namespace-ref-name (require-namespace ns))))
+         (item (if supplied symbol env-or-symbol))
+         (links (gethash *namespace* *namespaces*)))
+    (unless (name-p item) (error "resolve expects a symbol"))
+    (when (and supplied (has-entry env-or-symbol item)) (return-from ns-resolve nil))
+    (let* ((text (symbol-name item))
+           (cell (find-var-cell (resolve-name text))))
+      (cond ((namespace-var-p cell) cell)
+            ((name-namespace item) nil)
+            ((native-class-p (car cell)) (car cell))
+            (t
+             (let ((core (find-var-cell (concatenate 'string "clojure.core/" text))))
+               (cond ((native-class-p (car core)) (car core))
+                     ((and (imports-core-p links) (namespace-var-p core)) core)
+                     (t (car (protocol-interface-cell text))))))))))
 
 (defun unavailable-host (node)
   (fail node "Java interop is unavailable in native egclj"))
@@ -101,7 +194,11 @@
 (defun require-library (node name)
   (when (member name *loading* :test #'equal) (fail node "circular require of ~A" name))
   (unless (gethash name *namespaces*)
+    ;; A library's ns form changes its own binding, even when loading
+    ;; fails partway through. The caller keeps its previous namespace.
     (let ((path (namespace-path node name))
+          (*dynamic-bindings* (cons (dynamic-binding *ns-var* (var-value *ns-var*))
+                                    *dynamic-bindings*))
           (*namespace* name) (*loading* (cons name *loading*)))
       (with-open-file (in path :if-does-not-exist nil)
         (unless in (fail node "cannot load ~A from ~A" name path))
@@ -157,15 +254,20 @@
           (fail spec "conflicting definition for ~A" local))
         (setf (imports-refers links) (add-link spec local target (imports-refers links)))))))
 
-(defun require-forms (forms)
+(defun install-require-specs (specs)
+  (unless specs (error "require expects at least one library"))
   (let ((links (copy-imports (gethash *namespace* *namespaces*))))
-    (dolist (node forms)
-      (let ((items (form-value node)))
-        (unless (and (equal (operator-name items) "quote") (= 2 (length items)))
-          (fail node "expected a quoted require specification"))
-        (require-spec (second items) links)))
+    (dolist (spec specs) (require-spec spec links))
     (setf (gethash *namespace* *namespaces*) links))
   nil)
+
+(defun quoted-require-spec-p (node)
+  (let ((items (form-value node)))
+    (and (equal (operator-name items) "quote") (= 2 (length items)))))
+
+(defun require-values (&rest specs)
+  (let ((*namespace* (symbol-name (namespace-ref-name (var-value *ns-var*)))))
+    (install-require-specs (mapcar (lambda (x) (source-form x "<require>")) specs))))
 
 (defun enter-namespace (node args)
   (unless args (fail node "expected a namespace name"))
@@ -181,5 +283,6 @@
           (unless (and (consp parts) (eq (form-value (car parts)) (keyword-name "require")))
             (fail clause "unsupported namespace clause"))
           (dolist (spec (cdr parts)) (require-spec spec links)))))
-    (setf (gethash name *namespaces*) links *namespace* name))
+    (setf (imports-core-p links) t (gethash name *namespaces*) links *namespace* name)
+    (set-var-value *ns-var* (imports-identity links)))
   nil)

@@ -7,7 +7,7 @@
 (defstruct (editable (:constructor editable (value))) value)
 
 (defun make-transient (x)
-  (unless (or (and (pvec-p x) (not (map-entry-p x)))
+  (unless (or (and (vector-tree-p x) (not (map-entry-p x)))
               (and (pmap-p x) (not (pmap-record x)) (not (sorted-collection-p x))))
     (error "transient expects an editable vector, map or set"))
   (editable (with-meta x nil)))

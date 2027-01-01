@@ -104,6 +104,16 @@
         (lambda (acc &rest inputs)
           (funcall next acc (apply (call-target fn) inputs)))))))
 
+(defun mapping-xf (fn keep-p indexed-p)
+  (lambda (rf)
+    (let ((next (call-target rf)) (index -1))
+      (reducing-function next
+        (lambda (acc x)
+          (let ((value (if indexed-p
+                           (funcall (call-target fn) (incf index) x)
+                           (funcall (call-target fn) x))))
+            (if (and keep-p (null value)) acc (funcall next acc value))))))))
+
 (defun cat-xf (rf)
   (let ((next (call-target rf)))
     (flet ((forward (acc item)
@@ -120,6 +130,36 @@
         (lambda (acc x)
           (let ((keep (not (member (funcall (call-target pred) x) '(nil :false)))))
             (if (eq keep keep-p) (funcall next acc x) acc)))))))
+
+(defun interpose-xf (separator)
+  (lambda (rf)
+    (let ((next (call-target rf)) (started nil))
+      (reducing-function next
+        (lambda (acc x)
+          (if started
+              (setf acc (funcall next acc separator))
+              (setf started t))
+          ;; The separator itself may have satisfied a downstream take.
+          (if (reduced-p acc) acc (funcall next acc x)))))))
+
+(defun take-while-xf (pred)
+  (lambda (rf)
+    (let ((next (call-target rf)))
+      (reducing-function next
+        (lambda (acc x)
+          (if (member (funcall (call-target pred) x) '(nil :false))
+              (reduced acc)
+              (funcall next acc x)))))))
+
+(defun take-nth-xf (n)
+  ;; Unlike the lazy form, the transducer tests the index of each input.
+  (lambda (rf)
+    (let ((next (call-target rf)) (index -1))
+      (reducing-function next
+        (lambda (acc x)
+          (if (zerop (exact-value (truncated-division (incf index) n t)))
+              (funcall next acc x)
+              acc))))))
 
 (defun drop-while-xf (pred)
   (lambda (rf)
@@ -144,6 +184,11 @@
 
 (defun partition-xf (n keyfn)
   (lambda (rf)
+    ;; The JVM allocates a signed-int-sized buffer when applying the
+    ;; transducer. A size of zero flushes only at completion.
+    (when n
+      (unless (typep n '(signed-byte 32)) (error 'numeric-error :message "integer overflow"))
+      (when (minusp n) (error 'invalid-argument :format-control "negative partition size")))
     (let ((next (call-target rf)) (buffer (make-vec)) (previous nil))
       (labels ((flush-group (acc)
                  (let ((group buffer))

@@ -3,6 +3,26 @@
 from clojure_reference import compare
 
 compare("""
+(doseq [v [##NaN ##Inf ##-Inf 1e40 1.00000005960464477539062500001M 1.000000059604644775390625M]]
+  (prn (vec (float-array [v])) (vec (float-array 1 v))))
+(doseq [v (float-array [##Inf ##-Inf ##NaN])]
+  (prn (float v) (double v) (+ 1 v) (vec (double-array [v]))))
+(let [xs (float-array 1)] (aset xs 0 ##Inf) (prn (vec xs)))
+(prn (mapv infinite? (float-array [3.4028235677973362e38 3.4028235677973366e38 -3.4028235677973366e38])))
+""", """[##NaN] [##NaN]
+[##Inf] [##Inf]
+[##-Inf] [##-Inf]
+[##Inf] [##Inf]
+[1.0000001] [1.0000001]
+[1.0] [1.0]
+##Inf ##Inf ##Inf [##Inf]
+##-Inf ##-Inf ##-Inf [##-Inf]
+##NaN ##NaN ##NaN [##NaN]
+[##Inf]
+[false true true]
+""", "float array rounding, overflow, special values, widening and direct writes")
+
+compare("""
 (def token (Object.))
 (def a (object-array [nil false token]))
 (def b (object-array a))

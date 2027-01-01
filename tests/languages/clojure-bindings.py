@@ -4,6 +4,61 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(prn (let [{:person/keys [age name] :hobby/syms [title] :or {name :anon age 42}}
+           {:person/age nil 'hobby/title "Code"}] [age name title]))
+(prn (let [{:keys [:project/name :age] :syms [person/id]}
+           {:project/name "Oak" :age 5 'person/id false}] [name age id]))
+(prn (loop [{:data/keys [n]} {:data/n 3}] (if (pos? n) (recur {:data/n (dec n)}) n)))
+(defn options [& {:person/keys [age] :as all}] [age all])
+(def m {:person/age 25})
+(prn (identical? m (second (options m))) (options nil) (options :x)
+     (options :person/age 2 m) (options :person/age 2 nil) (options :person/age 2 [:person/age 3]))
+(prn (mapv #(try (eval %) (catch Throwable e :bad))
+           '[(let [{:p/keys [other/x]} {}] x) (let [{:p/keys [:x]} {}] x)
+             (let [{:strs [p/x]} {}] x) (let [{:syms [:x]} {}] x)]))
+""", """[nil :anon "Code"]
+["Oak" 5 false]
+0
+true [nil nil] [nil :x] [25 #:person{:age 25}] [2 #:person{:age 2}] [3 #:person{:age 3}]
+[:bad :bad :bad :bad]
+""", "namespaced keys and symbols, invalid names and single argument identity")
+
+compare("""
+(def ^:dynamic *v* :root)
+(def n 2)
+(defn read-n [] n)
+(prn (with-redefs [n 5 *v* n] [(read-n) *v* (with-redefs [n 8] (read-n)) (read-n)]) n *v*)
+(prn (binding [*v* :thread]
+       (with-redefs-fn {#'*v* false} (fn [] *v*))) *v*)
+(prn (try (with-redefs [n nil] (throw (ex-info "x" {}))) (catch Throwable e (read-n))))
+(def unassigned)
+(prn (bound? #'unassigned) (with-redefs [unassigned false] unassigned) (bound? #'unassigned))
+""", """[5 2 8 5] 2 :root
+:thread :root
+2
+false false false
+""", "temporary Var roots, parallel initialization, nesting and restoration")
+
+compare("""
+(def ^:dynamic *a* :root)
+(def ^:dynamic *b* :base)
+(def f (binding [*a* :captured]
+         (let [g (bound-fn [v] (let [old *a*] (set! *a* v) [old *a* *b*]))]
+           (set! *a* :changed)
+           g)))
+(binding [*a* :caller *b* :extra]
+  (prn (f 1) (f 2) @(future (f 3)) *a* *b*))
+(def bad (binding [*a* :bound] (bound-fn* (fn [] (throw (ex-info "no" {}))))))
+(prn (try (bad) (catch Throwable e *a*)))
+(prn ((bound-fn ([x] x) ([x & more] (count more))) 1 2 3))
+(prn (apply (bound-fn [& xs] (first xs)) (range)))
+""", """[:captured 1 :extra] [:captured 2 :extra] [:captured 3 :extra] :caller :extra
+:root
+2
+0
+""", "bound functions capture values and restore caller bindings across futures and throws")
+
+compare("""
 (def x)
 (def y)
 (def p x)

@@ -23,6 +23,31 @@
     (macro-call "if" (first clauses) (second clauses)
                 (apply #'macro-call "clojure.core/cond" (cddr clauses)))))
 
+(defun expand-condp (predicate expression &rest clauses)
+  ;; Evaluate both inputs once. A :>> clause passes the actual match
+  ;; to its handler, so the predicate must also run just once per test.
+  (let ((pred (gensym)) (value (gensym)))
+    (labels ((choose (remaining)
+               (cond ((null remaining) (macro-call "evergreen/no-matching-clause" value))
+                     ((null (cdr remaining)) (first remaining))
+                     (t
+                      (let ((test (persistent-list (list pred (first remaining) value))))
+                        (if (eq (second remaining) (keyword-name ">>"))
+                            (let ((match (gensym)))
+                              (macro-call "clojure.core/let" (make-vec match test)
+                                          (macro-call "if" match
+                                                      (persistent-list (list (third remaining) match))
+                                                      (choose (cdddr remaining)))))
+                            (macro-call "if" test (second remaining) (choose (cddr remaining)))))))))
+      (macro-call "clojure.core/let" (make-vec pred predicate value expression)
+                  (choose clauses)))))
+
+(defun expand-defonce (name init)
+  (unless (name-p name) (error "defonce requires a symbol"))
+  ;; A temporary thread binding does not initialize the root of a Var.
+  (macro-call "if" (macro-call "evergreen/has-root" (macro-call "def" name))
+              nil (macro-call "def" name init)))
+
 (defun expand-assert (test &optional (message nil supplied))
   (when (assertions-enabled-p)
     (macro-call "if" test nil
@@ -176,6 +201,39 @@
                               (apply #'macro-call "clojure.core/fn" parts)))))
     (apply #'macro-call "letfn*" pairs body)))
 
+(defun expand-with-redefs (bindings &rest body)
+  (unless (and (pvec-p bindings) (evenp (pvec-size bindings)))
+    (error "with-redefs expects a vector of Var and value pairs"))
+  (let ((args (loop for (name value) on (collect-items bindings) by #'cddr
+                    append (list (macro-call "var" name) value))))
+    (macro-call "clojure.core/with-redefs-fn"
+                (apply #'macro-call "clojure.core/hash-map" args)
+                (apply #'macro-call "fn*" (make-vec) body))))
+
+(defun expand-with-precision (precision &rest body)
+  (let ((mode "HALF_UP"))
+    (when (eq (first body) (keyword-name "rounding"))
+      (unless (name-p (second body)) (error "expected a rounding mode"))
+      (setf mode (symbol-name (second body)) body (cddr body)))
+    (apply #'macro-call "clojure.core/binding"
+           (make-vec (clojure-name "clojure.core/*math-context*")
+                     (macro-call "evergreen/math-context" precision mode))
+           body)))
+
+(defun expand-with-open (bindings &rest body)
+  (unless (and (pvec-p bindings) (evenp (pvec-size bindings)))
+    (error "with-open expects a vector of name and resource pairs"))
+  ;; Nest each subsequent initializer inside the earlier cleanup boundary.
+  (let ((form (apply #'macro-call "do" body)))
+    (loop for i from (- (pvec-size bindings) 2) downto 0 by 2
+          for name = (vec-nth bindings i) do
+      (unless (name-p name) (error "with-open requires a symbol"))
+      (setf form
+            (macro-call "clojure.core/let" (make-vec name (vec-nth bindings (1+ i)))
+                        (macro-call "try" form
+                                    (macro-call "finally" (macro-call "evergreen/close" name))))))
+    form))
+
 (defun install-core-macros ()
   (flet ((register (name expander)
            (let ((key (concatenate 'string "clojure.core/" name))
@@ -185,6 +243,22 @@
              (setf (gethash key *vars*) (list fn key (map-literal (keyword-name "macro") :true))
                    (gethash key *macros*) fn))))
     (register "letfn" #'expand-letfn)
+    (register "defonce" #'expand-defonce)
+    (register "with-redefs" #'expand-with-redefs)
+    (register "with-open" #'expand-with-open)
+    (register "with-precision" #'expand-with-precision)
+    (register "pvalues" (lambda (&rest expressions)
+                          (apply #'macro-call "clojure.core/pcalls"
+                                 (loop for expr in expressions
+                                       collect (macro-call "fn*" (make-vec) expr)))))
+    (register "locking" (lambda (object &rest body)
+                          (macro-call "evergreen/call-with-monitor" object
+                                      (apply #'macro-call "fn*" (make-vec) body))))
+    (register "bound-fn" (lambda (&rest body)
+                           (macro-call "clojure.core/bound-fn*"
+                                       (apply #'macro-call "clojure.core/fn" body))))
+    (register "defmulti" #'expand-defmulti)
+    (register "defmethod" #'expand-defmethod)
     (register "declare"
               (lambda (&rest names)
                 (apply #'macro-call "do"
@@ -192,6 +266,12 @@
                              for tags = (put (metadata name) (keyword-name "declared") :true)
                              collect (macro-call "def" (with-meta name tags))))))
     (register "dotimes" #'expand-dotimes)
+    (register "with-in-str"
+              (lambda (text &rest body)
+                (apply #'macro-call "clojure.core/binding"
+                       (make-vec (clojure-name "clojure.core/*in*")
+                                 (macro-call "evergreen/string-reader" text))
+                       body)))
     (register "with-out-str" (lambda (&rest body)
                                (macro-call "evergreen/capture-output"
                                            (apply #'macro-call "fn*" (make-vec) body))))
@@ -214,6 +294,7 @@
     (register "and" (lambda (&rest args) (expand-logic t args)))
     (register "or" (lambda (&rest args) (expand-logic nil args)))
     (register "cond" #'expand-cond)
+    (register "condp" #'expand-condp)
     (register "comment" (lambda (&rest body) (declare (ignore body)) nil))
     (register "assert" #'expand-assert)
     (register "case" #'expand-case)

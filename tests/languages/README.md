@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 132 example programs, and compares each example's output
+inventory and 379 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -599,18 +599,44 @@ python3 tests/languages/clojure-suite.py --all --cljn jank
 python3 tests/languages/clojure-suite.py --names clojure.string-test.trim
 ```
 
+Some `.cljc` files select different assertions on the JVM. To investigate
+these differences with the normal Evergreen binary, run
+
+```sh
+python3 tests/languages/clojure-suite.py --clj-branches --table build/clojure/clj-branches.tsv
+```
+
+This diagnostic defaults to the namespaces outside `REQUIRED`.
+Use `--names` to narrow the selection or `--all` for the full inventory.
+The runner reads each pinned test file one form at a time with
+`{:read-cond :allow :features #{:clj}}` and calls `eval` on each form.
+Temporary `.clj` loaders apply the same features to test dependencies
+loaded by `require`. For example, `clojure.core-test.not-eq` uses the
+checks defined in `clojure.core-test.eq`. Both files must select the JVM
+cases to reach 71 assertions. The normal `:egclj` feature and the test
+adapter remain available. This checks both feature selection and the
+read/eval path. A failure can come from either. The same JVM
+counts and tier checks apply, and incomplete runs exit nonzero.
+The runner labels the results, writes `build/clojure/clj-branches.jsonl`
+by default and rejects combining this option with `--cljn`. Keep these
+results separate from the default coverage and paired comparisons.
+
 Every native run starts a fresh process for one unchanged test namespace.
 Evergreen uses a [test-only adapter](cts/clojure/test.clj) for `deftest`,
-`testing`, `is`, `are` and reporting. It selects test Vars by their
-defining namespace, so importing another test file does not run its
-tests twice. Like the upstream assertion
+`testing`, `is`, `are`, `use-fixtures` and reporting. It selects tests
+and fixtures by defining namespace, so importing another test file does
+not run its tests twice. It also discovers Vars with `:test` metadata,
+including private Vars, using `ns-interns`. The `:once` fixtures wrap the group and the
+`:each` fixtures wrap individual tests. A self-test verifies nesting,
+namespace isolation and cleanup on exceptions. Like the upstream assertion
 dispatcher, `is` recognizes `p/thrown?` even without a namespace alias.
 A separate self-test verifies both a passing case and a deliberate
 failure in each mode. The portability adapter checks for
 any thrown exception, identifies big integers with the upstream default
 integer predicates, recognizes native lazy sequences with `instance?`,
 implements `sleep` with a timed wait on a fresh promise,
-selects JVM string indexing expectations and always
+provides string readers and temporary files in the runner's private
+directory, selects JVM string indexing expectations and always
 attempts guarded tests so missing functions surface as errors. Other
 portability helpers may still be unavailable. ClojureNative uses its
 own test library and the upstream portability file. See
@@ -657,9 +683,36 @@ An unmatched conditional contributes no forms. Both file types and the
 REPL allow conditionals. Unselected branches still need readable syntax,
 but foreign tags such as `#cpp` consume their data without calling a reader.
 
+`(read-string "(+ 20 22)")` returns the list `(+ 20 22)` as data.
+`read` consumes one form at a time from `*in*` or an explicit input
+stream. For example, `(with-in-str "nil 42" [(read) (read) (read {:eof :done} *in*)])`
+returns `[nil 42 :done]`. Both readers reject conditionals by default.
+Pass `{:read-cond :allow :features #{:phone}}` to enable them and add
+`:phone` to the native features. The native reader rejects read-time
+evaluation (`#=`). Use `clojure.edn/read-string` for EDN input.
+
+To inspect every platform branch, use
+`(read-string {:read-cond :preserve} "#?(:phone 1 :default 2)")`.
+`reader-conditional?` recognizes the result. Its `:form` holds the
+whole list and `:splicing?` indicates whether it used `#?@`. Tags
+inside the conditional remain data with `:tag` and `:form` fields.
+Use `tagged-literal?` to recognize them and `tagged-literal` or
+`reader-conditional` to construct new values.
+
 The reader supports decimal, octal and hexadecimal integers, ratios such as
 `-3/6`, and `##Inf`, `##-Inf` and `##NaN`. The latter three print in reader
 syntax. `str` converts them to `Infinity`, `-Infinity` and `NaN`.
+
+On Clojure 1.12.5 both `(= ##NaN ##NaN)` and `(not= ##NaN ##NaN)`
+return `false`. The direct numeric comparison fails for NaN. The function
+`not=` compares objects, and both arguments refer to the same constant.
+This also explains why `(= (list ##NaN) (list ##NaN))` returns `true`.
+Two literal vectors `[##NaN]` hold separate objects and compare unequal.
+Use `NaN?` to test for NaN. The default branch of the independent
+`not-eq` test expects a different result from its JVM branch.
+
+Both source and EDN read `5.` as `5.0`, `5.e2` as `500.0` and
+`1e400` as `##Inf`. An exponent can have only one sign.
 Use bases 2 through 36 in literals such as `2r101` or `-16Rff`. A suffix
 such as `N` counts as a digit in radix notation. `(char 65)` returns
 `\A`. Numeric conversion accepts values from 0 through 65535 where the
@@ -670,15 +723,32 @@ Explicit BigInt (`N`) and BigDecimal (`M`) literals preserve their types
 and decimal scale. For example, `1.20M` prints with its trailing zero and
 `(str 1.20M)` returns `"1.20"`. Integer keys such as `1N` and `1` compare
 equal. Decimal keys with different scales compare equal when their values
-match. Use `bigint` and `bigdec` to convert values. Converting a fraction
-like `1/3` to a decimal raises an error because it has no terminating
+match. Use `bigint` and `bigdec` to convert values. By default, converting
+a fraction like `1/3` to a decimal raises an error because it has no terminating
 decimal expansion. Materializing a decimal as an exact ratio currently
 requires an absolute scale of at most 100,000.
+
+`num` accepts numbers and `nil`. `rationalize` converts finite floating
+and decimal values to exact numbers using their decimal representations.
+For example, `(rationalize 1.1)` gives `11/10`. `numerator` and
+`denominator` require a ratio and return arbitrary-precision integers.
+Like `biginteger`, they print without the `N` suffix. For example,
+`(numerator -6/8)` prints `-3`, and `(inc (numerator -6/8))` prints `-2N`.
 
 Arithmetic keeps exact values when possible. For example,
 `(+ 0.1M 0.2M)` yields `0.3M` and `(* 1.20M 2.0M)` yields `2.400M`.
 Division of two integers can return a ratio. Decimal division requires
-a terminating result. Floating-point operands select double arithmetic.
+a terminating result by default. Floating-point operands select double arithmetic.
+
+`(with-precision 3 (/ 1M 3M))` returns `0.333M`. Precision counts significant
+digits. Zero restores unlimited precision. The default rounding mode is
+`HALF_UP`. For example, `(with-precision 2 :rounding HALF_EVEN (* 1.25M 1M))`
+returns `1.2M`. Other choices are `HALF_DOWN`, `UP`, `DOWN`, `CEILING`,
+`FLOOR` and `UNNECESSARY`. The last throws if rounding is needed.
+The temporary `*math-context*` binding follows calls and futures and
+is restored on exit. Decimal calculations still have a native limit
+on materializing scales beyond 100,000 places.
+
 `quot` truncates toward zero. A nonzero `rem` takes the dividend's
 sign and `mod` takes the divisor's sign. For example,
 `[(quot -10 3) (rem -10 3) (mod -10 3)]` returns `[-3 -1 2]`.
@@ -710,7 +780,24 @@ instead. For example, `(inc' 9223372036854775807)` yields `9223372036854775808N`
 `float`, `double`, sign and numeric type predicates, and comparisons
 involving infinity or NaN. `int?` checks the signed 64-bit range, while
 `integer?` also accepts larger integers. Fractional overflow checks
-follow direct JVM casts. Boxed JVM conversions can differ at the limits.
+follow direct JVM casts. A direct `(int 2147483647.1)` overflows, while
+`(apply int [2147483647.1])` truncates the boxed argument first and
+returns `2147483647`. Values from `int` and `int-array` have class
+`Integer` and can index vectors. Arithmetic such as `inc` returns a
+`Long` for these inputs.
+
+`(float ##NaN)` keeps NaN. Converting a double outside the finite
+single-precision range with `float` throws `IllegalArgumentException`.
+`float-array` rounds each element to single precision and can store
+infinities. A decimal close to a rounding midpoint can give a different
+result because `float` converts it to double precision first.
+`Byte`, `Short`, `Integer`, `Long`, `Float` and `Double` expose native
+`MIN_VALUE`, `MAX_VALUE`, `SIZE` and `BYTES` constants. The floating
+types also provide `MIN_NORMAL`, `NaN`, `POSITIVE_INFINITY` and
+`NEGATIVE_INFINITY`. For example, `Double/MIN_VALUE` is the smallest
+positive double. Both short and `java.lang.` names work without Java.
+These fields are constants and do not appear in `ns-interns`.
+
 `range` validates explicit bounds and steps when called. Only the
 zero-argument form omits the end bound.
 
@@ -718,6 +805,10 @@ zero-argument form omits the end bound.
 `(rand n)` scales that draw by `n`, and `rand-int` truncates toward zero.
 `rand-nth` chooses an element by index. It returns `nil` for `nil` and
 throws on an empty vector.
+
+`shuffle` returns a vector containing each input item as many times
+as it appeared in the original sequence or set. It accepts lazy
+sequences and reads the entire input, so use a finite collection.
 
 Bit operations accept fixed-width integers. `bit-and`, `bit-or`,
 `bit-xor` and `bit-and-not` combine two or more operands. Shifts and
@@ -729,9 +820,40 @@ bit. Right shifts preserve the sign unless you use
 [EDN tests](clojure-edn.py) exercise `clojure.edn/read-string` and
 `clojure.edn/read`. Lists remain data. Use `:eof` to distinguish the
 end of a stream from a literal `nil`. Supply tag handlers under
-`:readers` or a fallback under `:default`. Built-in `#inst` and `#uuid`
-conversions are unavailable. The reader rejects executable dispatch
+`:readers` or a fallback under `:default`. Explicit `uuid` and `inst`
+readers override the built-in conversions. The reader rejects executable dispatch
 forms and auto-resolved keywords.
+
+With one argument, `(clojure.edn/read-string " ")` returns `nil`. With
+an explicit options map, empty input throws unless `:eof` is present.
+Discarded forms are still read and checked. Both source and EDN expand
+`#:demo{:a 1 :_/b 2}` to `{:demo/a 1 :b 2}`. Only unqualified symbol
+and keyword keys get the prefix. The namespace `_` removes a prefix.
+In source, `#::{:a 1}` uses the current namespace and
+`#::alias{:a 1}` uses a namespace alias.
+Maps whose keys all share a namespace print with a single prefix.
+For example, `(pr-str {:demo/x 1})` returns `"#:demo{:x 1}"`.
+Bind `*print-namespace-maps*` to `false` to print the full keys.
+
+The upstream EDN group selects 296 assertions on Evergreen and 297
+on the JVM. The portable branch expects `foo/bar/baz` and `:foo/bar/baz`
+to throw. Evergreen accepts both like JVM Clojure. The JVM branch
+also checks integer overflow. The group stays outside the required
+set even when a diagnostic build selecting `:clj` passes all 297 checks.
+
+`#inst "2010-11-12T13:14:15.666-05:00"` reads a timestamp and prints
+in UTC as `#inst "2010-11-12T18:14:15.666-00:00"`. `inst?` recognizes
+these values. `inst-ms`, `inst-ms*` and the native date accessor
+`(.getTime x)` return signed milliseconds since
+1970-01-01 UTC. Fractional seconds beyond three digits are truncated.
+As on the JVM, a compiled year-zero literal loses its era when printed
+and read back, while the EDN reader preserves the original timestamp.
+
+Both the source reader and EDN accept `#uuid "01234567-89ab-cdef-0123-456789abcdef"`.
+`uuid?` recognizes UUID values. `parse-uuid` returns `nil` for malformed
+strings and accepts abbreviated fields like `"0-0-0-0-0"`, following JVM
+Clojure. The upstream portable branch instead expects `nil` for that
+example. `random-uuid` builds a version 4 UUID from OS random bytes.
 
 [Function tests](clojure-functions.py) cover multiple arities,
 variadic `&` bindings, captured arguments and local recursion. Each
@@ -757,8 +879,10 @@ returns `[2 4 6]` even though `twice` is declared after `scale`.
 
 Use `defn-` for a function private to the defining namespace. It
 adds `:private true` to the name's metadata and preserves the other
-attributes. A `defn` can include a documentation string and attribute maps. Read
-`:doc` and `:arglists` from the Var's metadata. Each function arity
+attributes. A `defn` can include a documentation string and attribute maps.
+Expressions in an attribute map run when the Var is defined and can
+capture local bindings. Read `:doc` and `:arglists` from the Var's metadata.
+Each function arity
 can check arguments before the body runs with `:pre` and check the result
 bound to `%` with `:post`. A failed check throws an `AssertionError`.
 
@@ -785,6 +909,11 @@ returns `nil` for `peek` and raises an error for `pop`.
 
 Vector literals are built in groups of 32 so they can exceed the native
 call argument limit. Elements are evaluated once in source order.
+
+`(subvec [10 20 30 40] 1 3)` returns `[20 30]`. The end index is
+exclusive and defaults to the vector length. Nested slices share the
+original storage. Updating a slice with `assoc`, `conj` or `pop` leaves
+the source unchanged. A nonempty slice cannot become a transient.
 
 The vector test retains four versions across GC at sizes 32, 33, 1,024,
 1,025, 32,768 and 32,769. On Linux x86-64 the mean bytes allocated per
@@ -875,6 +1004,12 @@ value (or `nil` for a missing key), followed by any extra arguments.
 `get-in` returns its optional default only when a key is missing. An empty
 path reads the whole value and writes at the key `nil`.
 
+`update-keys` and `update-vals` transform each key or value once.
+`(update-keys {:a 1} name)` returns `{"a" 1}` and
+`(update-vals {:a 1} inc)` returns `{:a 2}`. Choose a key function
+that produces distinct keys. Both functions preserve map metadata
+and return an ordinary map for sorted input.
+
 `zipmap` pairs keys and values until either input runs out. Later
 occurrences of a key win. `merge` combines maps from left to right
 and replaces the whole value at a duplicate key. `merge-with` calls
@@ -889,12 +1024,29 @@ Use `union`, `intersection`, `difference`, `select`, `subset?` and
 key mapping. `rename` changes the keys across a relation, `rename-keys`
 works on a single map and `map-invert` swaps the keys and values.
 
+Use `(require '[clojure.data :as d])` to compare nested values.
+`(d/diff [1 2] [1 3])` returns `[[nil 2] [nil 3] [1]]`. The three
+parts show what occurs only on the left, only on the right and in
+both inputs. Sequence differences retain the original indexes. Map
+differences preserve the distinction between a missing key and a key
+whose value is `nil`. The [comparison tests](clojure-data.py) cover
+arrays, sequences, maps, sets and custom implementations of
+`d/EqualityPartition` and `d/Diff`.
+
 The [tree traversal tests](clojure-walk.py) exercise `clojure.walk`.
 `prewalk` changes each value before visiting its children. `postwalk`
 visits the children first. Both preserve record types and collection
 metadata. `keywordize-keys` and `stringify-keys` convert nested maps to
 plain maps. To see the order of visits, call `prewalk-demo` or
 `postwalk-demo` with a nested collection.
+
+Use `(require '[clojure.zip :as z])` for [tree navigation](clojure-zip.py).
+A location keeps the current node and a path back to its parents.
+`(-> [10 [20 30]] z/vector-zip z/down z/right z/down z/node)` returns
+`20`. Use `z/next` for depth-first traversal and stop when `z/end?` is
+true. The last location holds the tree in `z/root`. Use `z/seq-zip` for
+sequences, `z/xml-zip` for XML data or `z/zipper` with your own functions
+for identifying branches, listing children and rebuilding a node.
 
 [Callable value tests](clojure-callables.py) cover lookup by keyword
 or symbol, `(my-map key default)`, vector indexing and set membership.
@@ -915,8 +1067,11 @@ For example, `(update-in {} [:counts :pear] (fnil inc 0))` gives
 and returns a boolean. Both stop once the answer is known. For example,
 `((some-fn :x :y) {:y 1} {:x 2})` returns `2` because it tries `:x`
 on both maps first.
-`true?` and `false?` check the exact booleans. Only `nil` and `false`
-coerce to false with `boolean`. The predicates `boolean?`, `char?` and
+`true?` and `false?` check the exact booleans. Only `nil` and the
+literal `false` take the false branch of `if`. As on the JVM, the
+constructor `(Boolean. "false")` creates a distinct object that compares
+equal to `false`. It takes the true branch of `if` but converts to
+`false` with `boolean`. The predicates `boolean?`, `char?` and
 `any?` accept one argument. `constantly` returns a function that ignores
 its arguments. Equality and `not=` accept one or more values.
 
@@ -932,6 +1087,13 @@ The empty list equals the empty vector and differs from `nil`.
 shares storage and advances by index. Map and set traversal materializes
 the entries. An exhausted `rest` is the empty list. An exhausted `next`
 is `nil`.
+
+`seqable?` checks whether a value supports `seq` without reading it.
+`reversible?` recognizes vectors and sorted collections. `counted?`
+distinguishes values such as vectors and finite integer ranges with
+32-bit counts from lazy sequences. For example, `nil` is seqable but
+neither counted nor reversible. Some map entry and reverse sequences
+still report false for `counted?` where JVM Clojure reports true.
 
 `list*` prepends its leading arguments and treats the last one as
 a sequence. For example, `(list* :a :b [1 2])` gives `(:a :b 1 2)`.
@@ -964,14 +1126,59 @@ can return a shorter chunk or skip a rejected batch entirely.
 `take` and `drop` accept big integer and decimal counts in both their
 sequence and transducer forms. For example, `(drop 1.1M [0 1 2 3])`
 returns `(2 3)`. A positive fraction still counts as one more step.
-Counts beyond the signed long range can produce different overflow
-behavior on JVM vectors and finite integer ranges.
+Vectors, vector sequences, repeated values and fixed-width integer
+ranges with a signed 32-bit count support direct skipping. For example,
+`(first (drop 2000000000 (range 2147483647)))` jumps to `2000000000`.
+On these inputs, `drop` checks the count immediately and reports
+overflow above 2,147,483,647. Lists and lazy inputs advance only as
+needed, so dropping a larger count from a short list just yields `()`.
+
+`(nthnext xs n)` returns the sequence after skipping `n` items, or
+`nil` when it runs out. For positive counts `nthrest` returns `()` on
+exhaustion. With zero or a negative count, `nthrest` preserves the
+original collection. For example, `(nthrest [1 2] 0)` returns `[1 2]`
+and `(nthnext [1 2] 0)` returns `(1 2)`.
+
+`ffirst` and `nfirst` apply `first` and `next` to the first item.
+For example, `(ffirst [[1 2] [3]])` gives `1`, and
+`(nfirst [[1 2] [3]])` gives `(2)`. The corresponding operations on
+the rest of the outer sequence are `fnext` and `nnext`. On that same
+input they return `[3]` and `nil`.
+
+`take-while` stops at the first item that fails its test. `take-nth`
+starts at the first item and skips ahead by the requested stride.
+For example, `(take 3 (take-nth 4 (range)))` yields `(0 4 8)`.
+A zero or negative stride repeats the first item indefinitely in the
+lazy form. The transducer selects indexes divisible by the stride, so
+a zero stride throws on the first input.
+
+`take-last` returns the final items of a finite collection. `butlast`
+returns everything before the final item. Both return `nil` for an
+empty result. `not-empty` returns the original collection if it has
+any elements, even when the only element is `nil`.
 
 `(drop-last xs)` leaves off the last item. `(drop-last n xs)` looks
 `n` items ahead, so `(take 3 (drop-last 2 (range)))` yields `(0 1 2)`.
 `(drop-while pred xs)` skips a prefix and keeps the rest, including the
 first item for which the predicate returns `nil` or `false`. It never
 tests later items. `(drop-while pred)` starts fresh on each reduction.
+
+`distinct` keeps the first occurrence of each value in input order.
+`(distinct [nil false nil false 3])` yields `(nil false 3)`. The lazy
+sequence reads as needed. The zero-argument form is a transducer that
+starts with a fresh set of seen values for each reduction.
+
+`keep` applies a function and discards only `nil` results. For example,
+`(keep identity [nil false 42])` returns `(false 42)`. Both `map-indexed`
+and `keep-indexed` give the function the zero-based input position and
+the item. Skipping a result leaves later positions unchanged, so
+`(keep-indexed #(when %2 %1) [nil :a false :b])` returns `(1 3)`.
+Omit the collection to get a transducer. Each reduction starts at zero.
+
+`interleave` takes one item from each input per round until any input
+runs out. For example, `(interleave (range) [:a :b])` yields `(0 :a 1 :b)`.
+`(interpose :sep [1 2 3])` yields `(1 :sep 2 :sep 3)`. Omit the input
+to get a transducer. A downstream `take` can stop on a separator.
 
 Use `repeat` to reuse one value and `repeatedly` to call a function as
 each element is requested. Both support a count or an unbounded sequence.
@@ -990,7 +1197,12 @@ collections `mapv` stops at the shortest one.
 `not-any?` return booleans. `group-by` keeps input order within each
 group. Use `partition` or `partitionv` to form full groups with an optional
 step and padding. The collection forms of `partition-all` and
-`partitionv-all` also keep short final groups.
+`partitionv-all` also keep short final groups. Big integer sizes and
+steps work in each variant. For example, `(partition 2N 1N [1 2 3])`
+produces `((1 2) (2 3))`. Full groups compare the item count with the
+requested size using Clojure equality. A floating-point size of `2.0`
+therefore gives no full groups. The `partition-all` transducer truncates
+its buffer size to an integer when created.
 
 `for` builds a lazy sequence and `doseq` runs the body for its effects.
 Both accept nested bindings, destructuring, `:let`, `:when` and `:while`.
@@ -1006,8 +1218,9 @@ returns nil. A function created inside the loop retains its own index.
 describes a transformation independently of its input. For example,
 `(into [] (comp (filter odd?) (map inc) (take 3)) (range))` returns
 `[2 4 6]`. The single-argument forms of `map`, `filter`, `remove`, `take`,
-`drop`, `partition-all`, `partitionv-all` and `partition-by` produce
-transducers. Each reduction has its own counters and buffers.
+`take-while`, `take-nth`, `drop`, `partition-all`, `partitionv-all` and
+`partition-by` produce transducers. Each reduction has its own counters
+and buffers.
 `cat` passes the members of each input collection to the next step.
 It stops both the inner and outer reductions when that step returns
 `reduced`. For example, `(into [] (comp cat (take 3)) [(range)])`
@@ -1037,19 +1250,86 @@ characters or booleans
 of the same kind as keys, with `nil` first, or supply a comparator
 returning a boolean or a signed number. Native strings use Unicode
 code points, so ordering above U+FFFF can differ from JVM UTF-16
-ordering. One-argument `slurp` reads a UTF-8 file by name or reads
-the dynamic input stream `*in*` to the end. URL and encoding options
-are unsupported.
+ordering. `slurp` reads a UTF-8 file by name or reads a stream such
+as `*in*` to the end. `(spit "log.txt" "hello")` creates or replaces a
+file and returns `nil`. Add `:append true` to append. Both functions
+accept `:encoding "UTF-8"`. Other encodings and URLs are unsupported.
+After `(require '[clojure.java.io :as io])`, use
+`(io/delete-file "log.txt")` for cleanup. A second argument of `true`
+suppresses file errors.
+
+Use `with-open` to close readers and writers in reverse order, even
+when an initializer or the body throws. For example, after importing
+`io` as above, read all the lines while the file is open.
+
+```clojure
+(with-open [in (io/reader "input.txt")]
+  (vec (line-seq in)))
+```
+
+`line-seq` reads the first line immediately and the rest on demand.
+For output, use `(with-open [w (io/writer "out.txt")] (binding [*out* w] (println 42)))`.
+Native `reify` supports the single `close` method of `java.io.Closeable`
+for custom resources. This does not load Java classes.
+
+`read-line` reads one line from `*in*` and strips LF, CR or CRLF. It
+returns `""` for a blank line and `nil` at end of input. For example,
+`(with-in-str "a\nb" [(read-line) (read-line)])` returns `["a" "b"]`.
+The temporary binding of `*in*` ends when the body returns or throws.
+
+Run `target/release/egclj examples/clojure/echo.clj` for a local
+[TCP echo](../../examples/clojure/echo.clj) using the native `evergreen.net`
+extension. `(net/listen 0)` picks a free loopback port. An explicit host
+can precede the port. Use `with-open` or `net/close!` for listeners and
+duplex UTF-8 streams. Both `net/connect` and `net/accept` take an optional
+map of positive millisecond limits. `:timeout-ms` bounds each connection
+attempt or the accept wait, and `:read-timeout-ms` and `:write-timeout-ms`
+bound stream I/O. Omitted limits default to blocking. Flush before waiting
+for a reply. `(net/error-kind e)` returns `:timeout` on expiry. This is
+plain TCP without TLS or HTTP.
+
+`subs` counts UTF-16 units, with an inclusive start and an optional
+exclusive end. For example, `(subs "a😀x" 1 3)` yields `"😀"`. Native
+strings cannot represent isolated surrogates, so a nonempty slice
+that cuts through a surrogate pair raises an error.
+
+Use `#"\d+"` for a regular expression literal or `(re-pattern "\\d+")`
+for a pattern built from text. `re-find` searches for a substring and
+`re-matches` checks the entire input. For example,
+`(re-matches #"([a-z]+)-(\d+)" "abc-42")` yields
+`["abc-42" "abc" "42"]`. A missing group gives `nil`. Without groups a
+successful match is a string. `re-seq` returns successive non-overlapping
+matches and advances after an empty match. Use `re-matcher` for a mutable
+cursor, `(re-find m)` to advance it and `(re-groups m)` to read its match.
+After a match, `(nth m 0)` gives the entire match and `(nth m 1)` gives
+the first capture. `(nth m 1 :missing)` yields `:missing` if the pattern
+has no captures and `nil` if the first capture was optional and absent.
+
+The native matcher supports alternatives, character classes, numeric
+repeat bounds, greedy and reluctant quantifiers, capturing and
+noncapturing groups, lookahead and the `i`, `m` and `s` flags.
+Case folding and the word and digit classes use ASCII. Lookbehind,
+backreferences, named captures, Unicode property escapes and class
+intersections remain unsupported. Regex literals are not EDN.
 
 The built-in `clojure.string` namespace provides `blank?`, `trim`, `triml`,
 `trimr`, `trim-newline`, `join`, `reverse`, `upper-case`, `lower-case`,
 `capitalize`, `index-of`, `last-index-of`, `includes?`, `starts-with?`,
-`ends-with?`, `split-lines`, `escape` and `re-quote-replacement`.
-`replace` and `replace-first` accept literal strings and characters.
-Case conversion and prefix, suffix and substring tests convert the
+`ends-with?`, `split`, `split-lines`, `escape` and `re-quote-replacement`.
+`split` takes a regular expression. By default it drops trailing empty
+fields. A negative limit keeps them and a positive limit caps the number
+of fields, leaving the remainder in the last one.
+
+`replace` and `replace-first` accept literal strings, characters and
+regular expressions. With a regex, a replacement string can reference
+the whole match as `$0` and captures as `$1`, `$2` and so on. A replacement
+function receives the same string or vector as `re-find` and must return
+a string, which is inserted literally.
+
+Replacement, case conversion and prefix, suffix and substring tests convert the
 first argument to text and reject `nil`. For example,
 `(clojure.string/upper-case :a/b)` returns `":A/B"`. The search term
-must be a string. Regular expression matches are unsupported.
+for `includes?`, `starts-with?` and `ends-with?` must be a string.
 Search offsets count Unicode code points.
 Case conversion uses the native character mappings and can differ for
 locale-sensitive or multi-character conversions. This example prints `2`.
@@ -1089,6 +1369,15 @@ Core conditionals include `and`, `or`, `cond`, `when`, `when-not` and
 first element. All five support destructuring. The predicates `nil?`,
 `some?` and `not` are available as functions.
 
+`condp` calls a predicate with each test value and the shared input,
+in that order. Use `:>>` to pass a successful result to a function.
+For example, `(condp get :n {:n 41} :>> inc :missing)` returns `42`.
+No match without a default raises an illegal argument error.
+
+`defonce` initializes a Var only if it lacks a root value. Existing
+`nil` and `false` roots both skip the initializer. A temporary binding
+does not count as a root.
+
 `case` evaluates its input once and matches literal constants. For
 example, `(case :b (:a :b) :hit :miss)` returns `:hit`. A list groups
 alternatives, so wrap a literal list in a second list to match it.
@@ -1108,7 +1397,11 @@ to each step in order, and returns it. For example,
 
 [Exception tests](clojure-exceptions.py) cover `try`, ordered `catch`
 clauses, `throw`, `finally`, `ex-info`, `ex-data`, `ex-cause` and
-`ex-message`. Native catch categories include `Exception`, `Throwable`,
+`ex-message`. `(ex-info nil nil)` keeps a missing message and supplies
+an empty data map. Native constructors `(Exception. "message")` and
+`(RuntimeException. "message" cause)` also accept no arguments or just
+a cause. A plain `Exception` bypasses a `RuntimeException` handler.
+Native catch categories include `Exception`, `Throwable`,
 `RuntimeException`, `ArithmeticException` and `clojure.lang.ExceptionInfo`.
 Other Java class names are rejected. A `recur` cannot cross a `try`
 boundary.
@@ -1121,11 +1414,23 @@ For several calls, `(with-out-str (print "a") (print "b"))` returns
 even if the body throws. A future inherits that binding. Wait for it
 inside the body to include its output in the resulting string.
 
+`(format "%s=%04d" "id" 42)` returns `"id=0042"`. The same call to
+`printf` writes to `*out*` and returns `nil`. Supported conversions include
+`%s`, `%b`, `%c`, `%d`, `%o`, `%x`, `%f`, `%%` and `%n`. Use `%2$s` to
+select the second argument or `%<s` to repeat the previous one. Width
+and precision are limited to 1,000,000 and 100,000 respectively. Use
+characters for `%c`. Evergreen does not distinguish Java Integer and Long.
+Grouping uses commas and the decimal point is a period. Date, scientific,
+general, hex floating-point and hash conversions remain unsupported.
+
 [Binding tests](clojure-bindings.py) exercise nested vector and map
 destructuring in `let`, `loop` and function arguments. They cover `&`,
 `:as`, `:or`, `:keys`, `:strs`, `:syms`, explicit key expressions and a
 trailing keyword argument map. A loop has one slot per argument pattern.
-Each iteration binds names from the new slot values.
+Each iteration binds names from the new slot values. Both
+`{:person/keys [age]}` and `{:keys [person/age]}` bind `age` to the
+value under `:person/age`. Use `:person/syms` for symbol keys.
+A single options map passed to `[& {:as opts}]` retains its identity.
 
 `(def x)` creates an unbound Var or keeps its existing value. After
 `(def x nil)`, `(bound? #'x)` returns true because `nil` is a value.
@@ -1146,12 +1451,33 @@ only when every supplied Var satisfies the check.
 is the current directory. The first form of the library must declare
 `(ns demo.fruit-box ...)`. Dependencies use the same root. A library
 loads once per process. Use `box/plus` or `plus` to call the same Var.
-Top-level `(require '[demo.fruit-box :as box])` also works. The
+Use `(require '[demo.fruit-box :as box])` at the top level or
+pass a library spec to a function such as `(defn load-lib [spec] (require spec))`.
+An alias added at runtime is available to later forms compiled in
+the current namespace. The
 [namespace tests](clojure-namespaces.py) cover `:rename`, referred
 macros, record factories, failure cleanup, alias scope and cycles.
 `:refer :all` brings in public Vars. `::fruit` belongs to the current
 namespace, while `::box/fruit` resolves through the alias to
 `:demo.fruit-box/fruit`.
+
+An interface declared by `(definterface Describe (describe [value]))`
+in `demo.fruit-box` is available to callers as
+`demo.fruit_box.Describe` after loading the namespace. Hyphens in a
+namespace become underscores in the full interface name. The short
+name remains local to the declaring namespace.
+
+`(ns-name *ns*)` returns the current namespace symbol. Each required
+library gets a separate binding of `*ns*` while it loads. On return,
+even after a load error, the caller sees its own namespace again.
+
+`(resolve 'inc)` returns the Var `#'clojure.core/inc`. Use `ns-resolve`
+to specify a namespace, or `find-var` to look up an interned Var by its
+fully qualified name without following aliases. In a macro,
+`(resolve &env sym)` returns `nil` when a local hides that name.
+A namespace created with `create-ns` has no implicit core referrals.
+Native class tokens such as `String` can resolve directly. Some operators
+handled by the compiler, including `let` and `fn`, still lack macro Vars.
 
 This loader reads local `.clj` sources. It has no dependency resolver or
 JVM classpath. Java imports, method calls and constructors produce a
@@ -1168,7 +1494,14 @@ destructuring, metadata and persistent updates. Removing an extra key
 with `dissoc` preserves the type. Removing a declared field produces a
 plain map. Records satisfy `map?` and `record?` and are not callable.
 
-`class`, `type` and `instance?` use native type descriptors. Short names
+You can put `defrecord` and `deftype` inside a function. For example,
+compiling `(defn build [] (defrecord Parcel [weight]))` reserves the
+Vars `->Parcel` and `map->Parcel`. Calling `(build)` binds them and makes
+the class name `Parcel` available to later forms. Repeated calls return
+the same class. Methods can read fields but cannot capture local variables
+from `build`.
+
+`class`, `class?`, `type` and `instance?` use native type descriptors. Short names
 like `String`, `Long`, `Number` and `Object` refer to native categories.
 The native collection categories are `Map`, `Set`, `Vector`, `List` and
 `Seq`. No Java class loader or reflection is available. The `:type`
@@ -1210,6 +1543,33 @@ For example, given `(defprotocol Label (label [x]))`, the expression
 Native `reify` also recognizes `Object`'s `toString` and
 `clojure.lang.Seqable`'s `seq` method.
 
+Use `definterface` to declare methods called through a receiver. This
+example returns `"Hi Sam"`. The proxy keeps the local value of `prefix`.
+
+```clojure
+(definterface Greeting (hello [name]))
+(let [prefix "Hi "
+      greeter (proxy [Greeting] [] (hello [name] (str prefix name)))]
+  (.hello greeter "Sam"))
+```
+
+Native interfaces work with `deftype`, `defrecord`, `reify` and `proxy`.
+Proxy methods have an implicit `this` parameter and can have several
+arities. Calling an omitted interface method throws
+`UnsupportedOperationException`. The supported base classes are
+`Object`, `Exception` and `RuntimeException`. The latter two preserve
+the message and cause when thrown. Java class loading and arbitrary
+superclasses remain unsupported.
+
+Native interfaces support `^long`, `^double` and `^Object` parameters.
+When methods have the same name and arity, annotate the parameters
+on the implementations too. For example, given overloads for all
+three types, `(.kind m (long 1))` picks the long method while
+`(.kind m (num 1))` picks the object method. The compiler recognizes
+numeric literals, casts, simple arithmetic and local `let` bindings.
+It treats untyped function parameters as objects. This covers a subset
+of JVM overload selection.
+
 With `:extend-via-metadata true`, a protocol method first uses a direct
 implementation on the type. Otherwise it looks for the fully qualified
 method symbol in the value's metadata before trying external extensions.
@@ -1217,7 +1577,68 @@ Use `(:doc (meta #'label))` to read a method's documentation and
 `(ns-name (:ns (meta #'label)))` to find its defining namespace.
 `find-ns` returns nil for a missing namespace and `the-ns` throws.
 
+### Clojure hierarchies
+
+Use `derive` to add a direct relationship and `underive` to remove it.
+With an explicit hierarchy, both return new maps and preserve the input.
+
+```clojure
+(def shapes (-> (make-hierarchy)
+                (derive :square :rectangle)
+                (derive :rectangle :shape)))
+(isa? shapes :square :shape)       ; true
+(parents shapes :square)           ; #{:rectangle}
+(ancestors shapes :square)         ; #{:rectangle :shape}
+(descendants shapes :rectangle)    ; #{:square}
+```
+
+Omitting the hierarchy selects the shared one and requires qualified
+tags for `derive`. The two-argument forms of `derive` and `underive`
+update it and return `nil`. `isa?` compares vectors element by element.
+Native classes follow superclass links and directly implemented protocol
+interfaces. A protocol named `Tag` in `demo.example-ns` has the interface
+name `demo.example_ns.Tag`. Adding methods with `extend-type` changes
+`satisfies?` without adding that interface. `associative?` recognizes
+maps, records and vectors. The full set of JVM interfaces is unavailable.
+
+### Clojure multimethods
+
+`defmulti` defines a function that chooses a method using a dispatch
+value. Each method receives the original arguments.
+
+```clojure
+(defmulti describe :kind)
+(defmethod describe :book [{:keys [title]}] title)
+(defmethod describe :default [_] "unknown")
+(describe {:kind :book :title "Leaves"})  ; "Leaves"
+```
+
+Use `:hierarchy` with an atom or Var holding a hierarchy and `:default`
+to change the fallback key. If two unrelated parent tags match, use
+`prefer-method` to settle the ambiguity. Inspect the choices with
+`methods`, `get-method` and `prefers`. Repeating `defmulti` preserves the
+methods. Use `remove-method` to delete one or `remove-all-methods` to
+clear both methods and preferences.
+
 ### Clojure metadata
+
+`ns-interns` returns a map from unqualified symbols to Vars defined in
+a namespace. `ns-publics` excludes private Vars. Both accept a namespace
+symbol or a namespace object and omit names referred from another namespace.
+
+`(create-ns 'trial.runtime)` creates a namespace or returns the existing
+one. `(intern 'trial.runtime 'answer 42)` sets the root and returns the
+Var. Omit the value to retrieve the same Var without changing its root
+or to create an unbound Var. Passing `nil` explicitly binds it to `nil`.
+
+`(test #'checked)` runs the zero-argument function under `:test` in the
+Var's metadata. It returns `:ok` when that function returns normally,
+or `:no-test` when no test is present. Exceptions propagate to the caller.
+
+`special-symbol?` classifies symbols using Clojure 1.12.5's special
+forms. For example, `'let*` is special and `'let` names a macro.
+Recognizing a JVM symbol such as `'monitor-enter` does not implement
+the associated Java operation.
 
 `(with-meta [1 2] {:label :a})` attaches a map to a new vector sharing
 the same elements. Read it with `meta`, use `vary-meta` to apply a
@@ -1233,6 +1654,20 @@ Var metadata includes the original unqualified symbol under `:name`,
 even through a namespace alias. For example, `(:name (meta #'inc))`
 returns the symbol `inc`. The two-argument `keyword` accepts a string
 or `nil` for the namespace and requires a string for the name.
+
+`ident?` recognizes symbols and keywords. Use `simple-ident?` for
+names without a namespace and `qualified-ident?` for names with one.
+For instance, `(simple-symbol? '/)` and `(qualified-keyword? :person/name)`
+are both true. The corresponding `qualified-symbol?` and `simple-keyword?`
+tests return false on those values.
+
+An explicit namespace takes precedence over a slash in the name.
+For example, `(symbol nil "x/y")` has the name `"x/y"` and no namespace.
+`(symbol "x/y")` has the name `"y"` and namespace `"x"`. Both print as
+`x/y`, but they are distinct map keys.
+
+`(gensym)` generates a symbol with a fresh numeric suffix and the
+prefix `G__`. Use `(gensym "tmp-")` to supply a prefix in a macro.
 
 ### Clojure concurrency
 
@@ -1263,6 +1698,7 @@ two writers to verify the retry path. A separate check reads one lazy
 sequence from eight workers. The reference process shuts down its agent
 pools after each test.
 
+`(instance? clojure.lang.Atom (atom nil))` returns `true`.
 `atom` accepts `:meta` and `:validator`. A validator checks the initial
 value and each proposed change. Returning `nil` or `false` rejects the
 change with `IllegalStateException`. `get-validator` reads the function,
@@ -1281,6 +1717,14 @@ the promise on the first delivery and `nil` on later attempts. Even
 `nil` and `false` count as delivered values. As on JVM Clojure 1.12.5,
 `apply` on a promise fails. Futures are not callable.
 
+Use `(add-tap f)` to receive values sent with `(tap> value)` on a
+background thread. Registering the same function twice has no extra
+effect. `tap>` returns `true` when the value enters the queue, or
+`false` when 1,024 values are already waiting. The worker takes a fresh
+snapshot of the listeners for each value. An exception from one listener
+doesn't prevent delivery to others. Call `(remove-tap f)` to unsubscribe.
+For a short script, wait for a signal from the listener before exiting.
+
 `future-cancel` returns `true` if it wins the race with completion.
 It interrupts the worker and wakes readers. A cancelled future is
 both `future-done?` and `future-cancelled?`. Reading its result throws,
@@ -1295,6 +1739,34 @@ previous value, including during an exception.
 binding owned by the calling thread. They reject changes to a Var's
 root. A future can establish a new binding to change an inherited value
 locally.
+
+`bound-fn` saves the current dynamic bindings when you create a function.
+Use `bound-fn*` to wrap an existing function. Each call installs a fresh
+copy of the captured bindings, even on a worker thread. Bindings for
+other Vars still come from the caller. For example, after defining
+`(def ^:dynamic *id* 0)`, the function returned by
+`(binding [*id* 42] (bound-fn [] *id*))` returns `42` outside the binding.
+
+`pmap` runs a function on inputs in parallel and returns results in
+input order, stopping at the shortest collection. `pcalls` takes
+zero-argument functions and `pvalues` takes expressions. For example,
+`(vec (pvalues (+ 1 2) (* 2 3)))` yields `[3 6]`. Evergreen starts up
+to four futures ahead per traversal. The amount of work started early
+and the timing of errors can differ from the JVM. The example runner
+calls `shutdown-agents` after loading each JVM probe so idle workers
+can exit before the timeout.
+
+`locking` evaluates its lock object once and holds a recursive lock
+while its body runs. Threads using the same object wait for release.
+Distinct objects with equal contents have separate locks. Exiting
+the body releases the lock even when an exception propagates.
+
+`with-redefs` evaluates the replacement expressions first, then changes
+the shared roots for the duration of the body. For example,
+`(with-redefs [fetch (fn [] :offline)] (fetch))` returns `:offline`.
+Other threads see these changes too. Existing thread bindings still take
+precedence. `with-redefs-fn` accepts a map from Vars to replacements and
+a zero-argument function. Both restore the original roots on exit.
 
 `alter-var-root` applies a function to the shared root and any extra
 arguments. Concurrent calls on a Var run one at a time. Var watches

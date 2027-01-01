@@ -5,9 +5,61 @@
 (defun fixed-integer-p (x)
   (or (small-int-p x) (and (integerp x) (<= -9223372036854775808 x 9223372036854775807))))
 
+;; These are literal fields, so they stay out of the namespace's Vars.
+;; For floating types MIN_VALUE is the smallest positive subnormal.
+(defparameter *numeric-fields* (make-hash-table :test 'equal))
+(flet ((field (class name value)
+         (let ((key (concatenate 'string class "/" name)))
+           (setf (gethash key *numeric-fields*) value
+                 (gethash (concatenate 'string "java.lang." key) *numeric-fields*) value))))
+  (loop for (class bits kind) in '(("Byte" 8 :byte) ("Short" 16 :short)
+                                   ("Integer" 32 :int) ("Long" 64)
+                                   ("Float" 32) ("Double" 64)) do
+    (field class "SIZE" (small-int :int bits))
+    (field class "BYTES" (small-int :int (/ bits 8)))
+    (when (or kind (equal class "Long"))
+      (let ((bound (ash 1 (1- bits))))
+        (field class "MIN_VALUE" (if kind (small-int kind (- bound)) (- bound)))
+        (field class "MAX_VALUE" (if kind (small-int kind (1- bound)) (1- bound))))))
+  (field "Float" "MIN_VALUE" least-positive-single-float)
+  (field "Float" "MIN_NORMAL" least-positive-normalized-single-float)
+  (field "Float" "MAX_VALUE" most-positive-single-float)
+  (field "Float" "NaN" (egcl-prim:bits-single #x7fc00000))
+  (field "Float" "POSITIVE_INFINITY" (egcl-prim:bits-single #x7f800000))
+  (field "Float" "NEGATIVE_INFINITY" (egcl-prim:bits-single #xff800000))
+  (field "Double" "MIN_VALUE" least-positive-double-float)
+  (field "Double" "MIN_NORMAL" least-positive-normalized-double-float)
+  (field "Double" "MAX_VALUE" most-positive-double-float)
+  (field "Double" "NaN" (egcl-prim:words-double 0 #x7ff80000))
+  (field "Double" "POSITIVE_INFINITY" (egcl-prim:words-double 0 #x7ff00000))
+  (field "Double" "NEGATIVE_INFINITY" (egcl-prim:words-double 0 #xfff00000)))
+
 (defun require-number (x)
   (unless (numeric-value-p x) (error "expected a number"))
   (exact-value x))
+
+(defun as-double (n)
+  ;; The host's cross-precision FLOAT conversion requires finite values.
+  (case (and (typep n 'single-float) (float-special n))
+    (:nan (egcl-prim:words-double 0 #x7ff80000))
+    (:infinity (egcl-prim:words-double 0 (if (minusp n) #xfff00000 #x7ff00000)))
+    (otherwise (float n 1d0))))
+
+(defun as-single (x &optional checked)
+  (when (typep x 'single-float) (return-from as-single x))
+  ;; The checked cast goes through double. Array constructors can
+  ;; round an exact decimal straight to single precision.
+  (let* ((value (require-number x))
+         (n (if checked (as-double value) value)))
+    (cond ((eq (float-special n) :nan) (egcl-prim:bits-single #x7fc00000))
+          ((and checked (> (abs n) most-positive-single-float))
+           (error 'invalid-argument :format-control "Value out of range for float: ~A"
+                                    :format-arguments (list (str x))))
+          ;; Array stores round to nearest, including the half-step from
+          ;; the largest finite single to the next power of two.
+          ((>= (abs n) (- (ash 1 128) (ash 1 103)))
+           (egcl-prim:bits-single (if (minusp n) #xff800000 #x7f800000)))
+          (t (float n 1f0)))))
 
 (defun narrow-integer (x bits)
   ;; Number.intValue and longValue wrap integers but clamp floating input.
@@ -31,9 +83,17 @@
                  (t (error "integer overflow")))))))
 
 (defun small-integer-cast (kind x)
-  (let ((bound (if (eq kind :byte) 128 32768)))
+  (let ((bound (ecase kind (:byte 128) (:short 32768) (:int 2147483648))))
     (small-int kind (checked-integer (if (characterp x) (char-code x) x)
                                      (- bound) (1- bound)))))
+
+(defun boxed-int (x)
+  ;; The Number overload truncates a boxed float before checking
+  ;; the int bounds. The primitive double overload checks first.
+  (small-integer-cast :int (if (floatp x) (narrow-integer x 64) x)))
+
+(defun direct-int (x)
+  (small-integer-cast :int x))
 
 (defun bit-operand (x)
   (unless (fixed-integer-p x) (error "bit operations require a fixed-width integer"))
@@ -109,10 +169,24 @@
 (defun random-int (limit)
   (checked-integer (random-double limit) -2147483648 2147483647))
 
+(defun shuffle-values (xs)
+  (unless (or (sequential-p xs) (and (pmap-p xs) (pmap-set-p xs)))
+    (error "shuffle expects a sequential collection or set"))
+  ;; Realize the input before taking the random-state lock. A lazy
+  ;; input may itself call rand. Swap only in this private copy.
+  (let ((items (coerce (collect-items xs) 'simple-vector)) (out (make-vec)))
+    (egcl-thread:with-mutex (*draw-lock*)
+      (unless *draw-state* (setf *draw-state* (make-random-state t)))
+      (loop for n from (length items) downto 2
+            do (rotatef (svref items (1- n)) (svref items (random n *draw-state*)))))
+    (loop for item across items do (setf out (conj-one out item)))
+    out))
+
 (defun numeric-procedures (bind)
   (bit-procedures bind)
   (funcall bind "rand" #'random-double)
   (funcall bind "rand-int" #'random-int)
+  (funcall bind "shuffle" #'shuffle-values)
   (funcall bind "rand-nth" (lambda (xs) (item-at xs (random-int (collection-size xs)))))
   (funcall bind "min" (numeric-extremum #'<))
   (funcall bind "max" (numeric-extremum #'>))
@@ -142,6 +216,11 @@
     (sign-test "pos?" #'plusp)
     (sign-test "neg?" #'minusp))
   (funcall bind "bigint" #'as-big-int)
+  (funcall bind "biginteger" #'as-big-integer)
+  (funcall bind "numerator" (lambda (x) (ratio-part #'numerator x)))
+  (funcall bind "denominator" (lambda (x) (ratio-part #'denominator x)))
+  (funcall bind "num" #'num-value)
+  (funcall bind "rationalize" #'rationalize-number)
   (funcall bind "bigdec" #'as-decimal)
   (funcall bind "char" (lambda (x)
                          (if (characterp x) x
@@ -149,7 +228,7 @@
                                  (error "unsupported character code")))))
   (funcall bind "byte" (lambda (x) (small-integer-cast :byte x)))
   (funcall bind "short" (lambda (x) (small-integer-cast :short x)))
-  (funcall bind "int" (lambda (x) (checked-integer x -2147483648 2147483647)))
+  (funcall bind "int" #'boxed-int)
   (funcall bind "long" (lambda (x) (checked-integer x -9223372036854775808 9223372036854775807)))
-  (funcall bind "double" (lambda (x) (float (require-number x) 1d0)))
-  (funcall bind "float" (lambda (x) (float (require-number x) 1f0))))
+  (funcall bind "double" (lambda (x) (as-double (require-number x))))
+  (funcall bind "float" (lambda (x) (as-single x t))))

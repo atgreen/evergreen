@@ -5,6 +5,101 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare(r"""
+(def opts {:read-cond :preserve})
+(def a (read-string opts "#?(:mobile #foo/bar {:n 1} :default [2])"))
+(def t (tagged-literal 'foo/bar {:n 1}))
+(def b (reader-conditional (list :mobile t :default [2]) false))
+(prn a (= a b) (= a (read-string opts (pr-str a))) (get {a :yes} b))
+(prn (get {t :yes} (second (:form a))) (= t (second (:form a))) (:tag t) (:form t))
+(prn (:splicing? a) (:tag a :absent) (:splicing? t :absent) (:form (tagged-literal 'foo nil) :absent))
+(prn (mapv reader-conditional? [a b t nil {}]) (mapv tagged-literal? [a b t nil {}]))
+(prn (instance? clojure.lang.ReaderConditional b) (instance? clojure.lang.TaggedLiteral t)
+     (map? a) (map? t) (= a (reader-conditional (:form a) true)))
+(prn (with-in-str "#?@(:a [1])" (let [x (read opts *in*)] [(:splicing? x) (:form x) x])))
+(doseq [s ["[#?@(:a [1])]" "#?(:x 1 :extra)" "#?(:else 1)" "#?(bad 1)" "#?()"
+           "#?(:a #?(:x 2) :b #?@(:a [3]))" "#foo/bar 1" "#uuid \"bogus\"" "#?(:a #uuid \"bogus\")"]]
+  (prn (try (read-string opts s) (catch Throwable e :bad))))
+(prn (try (tagged-literal :bad 1) (catch Throwable e :bad))
+     (try (reader-conditional '(:x 1) nil) (catch Throwable e :bad)))
+""", """#?(:mobile #foo/bar {:n 1} :default [2]) true true :yes
+:yes true foo/bar {:n 1}
+false :absent :absent nil
+[true true false false false] [false false true false false]
+true true false false false
+[true (:a [1]) #?@(:a [1])]
+[#?@(:a [1])]
+#?(:x 1 :extra)
+#?(:else 1)
+#?(bad 1)
+#?()
+#?(:a #?(:x 2) :b #?@(:a [3]))
+:bad
+:bad
+#?(:a #uuid "bogus")
+:bad :bad
+""", "preserved reader conditionals, splicing, tags, round trips and map keys")
+
+compare(r"""
+(prn (read-string "(+ 20 22)") (eval (read-string "(+ 20 22)")) (read-string "nil true"))
+(prn (with-in-str "1 #_0 2 3 4 5" [(read) (read *in*) (read {} *in*) (read *in* true :no) (read *in* false :no false) (read *in* false :end)]))
+(prn (mapv (fn [opts] (try (read-string opts "") (catch Throwable e :error))) [{} {:eof false} {:eof nil} {:eof :done} {:eof :eofthrow} nil]))
+(prn (with-in-str "" (mapv (fn [opts] (try (read opts *in*) (catch Throwable e :error))) [{} {:eof false} {:eof nil} {:eof :done} {:eof :eofthrow} nil])))
+(prn (mapv (fn [s] (try (read-string s) (catch Throwable e :error))) [nil "" "   " ";ab" "::x" "@foo" "'foo" "#'map" "#?(:default 1)" "#_3 7" "1 bad"]))
+(prn (read-string {:read-cond :allow :features #{:phone}} "[#?(:phone :one :default :two) #?@(:phone [3 4]) #?(:abc 5)]"))
+(prn (with-in-str "88" (read *in* false :end true)))
+(prn (with-in-str "" (read *in* false :end true)))
+(prn (with-in-str "" (try (read *in* false :eofthrow) (catch Throwable e :bad))))
+(prn (with-in-str "nil false 42" [(read) (read) (read) (read {:eof false} *in*)]))
+(prn (with-in-str "1  2\n[3]\n4" [(read) (read-line) (read) (read-line) (read)]))
+(prn (read-string {:features #{:custom} :read-cond :allow} "[#?(:custom nil :default :bad) #?(:custom false :default :bad) #?(:elsewhere #foreign/data [1] :default :ok)]"))
+(prn (:tag (meta (read-string "^String hello"))))
+(prn (mapv #(try (read-string %) (catch Throwable e :bad)) ["{:x}" "[1" "[:ok]" "#{1 1}" "{:x 1 :x 2}"]))
+(prn (apply read-string ["[1 2]"]))
+(prn (mapv #(try (read-string % "[#?(:custom 1 :default 2)]") (catch Throwable e :bad))
+           [{} {:read-cond :allow :features #{:custom}} {:read-cond :allow}
+            {:read-cond :allow :features [:custom]}]))
+(prn (with-in-str "7" [(with-in-str "8" (read)) (read)]))
+(prn (try (read-string "1" "2") (catch Throwable e :bad)))
+(prn (mapv #(try (apply read %) (catch Throwable e :bad)) [[42] [nil 0] [1 2 3 4 5]]))
+""", """(+ 20 22) 42 nil
+[1 2 3 4 5 :end]
+[:error false nil :done :error :error]
+[:error false nil :done :error :error]
+[:error :error :error :error :user/x (clojure.core/deref foo) (quote foo) (var map) :error 7 1]
+[:one 3 4]
+88
+:end
+:eofthrow
+[nil false 42 false]
+[1 "  2" [3] "" 4]
+[nil false :ok]
+String
+[:bad :bad [:ok] :bad :bad]
+[1 2]
+[:bad [1] [2] :bad]
+[8 7]
+:bad
+[:bad :bad :bad]
+""", "core read and read-string, EOF, feature selection, metadata and successive forms")
+
+for tier in ("t1", "t2", "auto"):
+    p = subprocess.run([binary, "--tier", tier, "-"], text=True, capture_output=True, timeout=20,
+                       input="""(prn (read-string {:read-cond :allow} "#?(:egclj 1 :default 2)")
+                                     (try (read-string "#=(+ 20 22)") (catch Throwable e :rejected))
+                                     (try (read-string "\\n[") (catch Throwable e (ex-message e))))""")
+    assert (p.returncode, p.stdout, p.stderr) == (0, '1 :rejected "<read>:2:1: expected ]"\n', ""), p
+
+compare(r"""
+(require '[clojure.edn :as edn])
+(prn [5. -5.e2 1e400 -1e400 1e-400 -0.0 01.0 5.M])
+(prn (mapv #(try (edn/read-string %) (catch Throwable e :bad))
+           ["5." "-5.e2" "1e400" "-1e400" "1e-400" "-0.0" "01.0" "5.M"
+            "1e++2" "1e+-2" "1e-" "2.2.2" "1e2D" "2.0f"]))
+""", """[5.0 -500.0 ##Inf ##-Inf 0.0 -0.0 1.0 5M]
+[5.0 -500.0 ##Inf ##-Inf 0.0 -0.0 1.0 5M :bad :bad :bad :bad :bad :bad]
+""", "float literals, exponent signs, overflow and underflow in source and EDN")
+
+compare(r"""
 #_(println :ignored)
 (prn [1 #_2 3 #_4] (#_1) {:k #_1 2} [#_#_1 2 3])
 (prn '#_ignored :kept)
@@ -19,7 +114,8 @@ compare(r"""
 a λ
 """, "discard at boundaries, named characters, Unicode and octal literals")
 
-for src in ("#_", r"\unknown", r"\u123", r"\ud800", r"\o400", r'"\u0xyz"', r'"\400"'):
+for src in ("#_", r"\unknown", r"\u123", r"\ud800", r"\o400", r'"\u0xyz"', r'"\400"',
+            "1e++2", "1e+-2", "1e-", "2.2.2", "1e2D", "2.0f"):
     p = subprocess.run([binary, "-"], input=src, capture_output=True, text=True, timeout=20)
     assert p.returncode == 1 and "<stdin>:1:1" in p.stderr, (src, p)
 

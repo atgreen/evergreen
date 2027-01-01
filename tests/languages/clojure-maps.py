@@ -6,6 +6,24 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(let [calls (atom 0) m (with-meta (sorted-map :a 1 :b 2) {:tag 7})
+      r (update-keys m #(do (swap! calls inc) (name %)))
+      v (update-vals m inc)]
+  (prn @calls (meta r) (meta v) (sorted? r) (sorted? v)
+       (r "a") (:b v) (:b m)))
+(prn (update-keys nil inc) (update-vals nil inc))
+(prn (update-vals [10 20] inc) (= {0 2 1 3} (update-vals (subvec [0 1 2] 1) inc)))
+(prn (update-keys {nil false} (constantly :k)))
+(prn (try (update-keys {:a 1} (fn [_] (throw (ex-info "stop" {}))))
+          (catch Throwable e :caught)))
+""", """2 {:tag 7} {:tag 7} false false 1 3 2
+{} {}
+[11 21] true
+{:k false}
+:caught
+""", "key and value transforms, metadata, nil and collection shape")
+
+compare("""
 (def v 1)
 (def a (atom 1))
 (def direct {#'v :var a :atom})

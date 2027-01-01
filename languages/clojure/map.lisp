@@ -24,6 +24,13 @@
 (defun value-hash (x)
   (flet ((mix (h n) (logand #x3fffffff (+ (* 31 h) n))))
     (cond ((or (small-int-p x) (big-int-p x) (decimal-p x)) (value-hash (exact-value x)))
+          ((boxed-boolean-p x) (value-hash (boxed-boolean-value x)))
+          ((uuid-p x) (uuid-hash x))
+          ((instant-p x) (instant-hash x))
+          ((reader-conditional-p x) (mix (value-hash (reader-conditional-form x))
+                                         (value-hash (reader-conditional-splicing x))))
+          ((tagged-literal-p x) (mix (value-hash (tagged-literal-tag x))
+                                     (value-hash (tagged-literal-form x))))
           ((sequential-p x)
            (let ((h 1))
              (loop for s = (as-seq x) then (seq-next s) while s
@@ -42,7 +49,7 @@
              h))
           ;; Equal single and double precision keys must take the same path.
           ((floatp x)
-           (let ((v (if (and (not (float-special x)) (zerop x)) 0d0 (float x 1d0))))
+           (let ((v (if (and (not (float-special x)) (zerop x)) 0d0 (as-double x))))
              (logand #x3fffffff (sxhash v))))
           ;; Var cells have mutable roots and metadata but stable qualified names.
           ((consp x) (value-hash (second x)))
@@ -60,6 +67,17 @@
 
 (defun value-equal (x y)
   (cond ((eq x y) t)
+        ((or (boxed-boolean-p x) (boxed-boolean-p y)) (eq (unbox-boolean x) (unbox-boolean y)))
+        ((uuid-p x) (and (uuid-p y) (= (uuid-bits x) (uuid-bits y))))
+        ((instant-p x) (and (instant-p y) (= (instant-milliseconds x) (instant-milliseconds y))))
+        ((reader-conditional-p x)
+         (and (reader-conditional-p y)
+              (eq (reader-conditional-splicing x) (reader-conditional-splicing y))
+              (value-equal (reader-conditional-form x) (reader-conditional-form y))))
+        ((tagged-literal-p x)
+         (and (tagged-literal-p y)
+              (value-equal (tagged-literal-tag x) (tagged-literal-tag y))
+              (value-equal (tagged-literal-form x) (tagged-literal-form y))))
         ((or (consp x) (consp y)) nil)
         ((or (big-int-p x) (big-int-p y) (small-int-p x) (small-int-p y))
          (and (not (decimal-p x)) (not (decimal-p y)) (equal (exact-value x) (exact-value y))))
@@ -124,6 +142,14 @@
   (cond ((pmap-p collection)
          (let ((entry (entry-at collection key (value-hash key))))
            (if entry (cdr entry) default)))
+        ((reader-conditional-p collection)
+         (cond ((eq key (keyword-name "form")) (reader-conditional-form collection))
+               ((eq key (keyword-name "splicing?")) (reader-conditional-splicing collection))
+               (t default)))
+        ((tagged-literal-p collection)
+         (cond ((eq key (keyword-name "form")) (tagged-literal-form collection))
+               ((eq key (keyword-name "tag")) (tagged-literal-tag collection))
+               (t default)))
         ((indexed-source-p collection)
          (let ((i (if (pvec-p collection) (vector-index key)
                       (and (numeric-value-p key) (narrow-integer key 32)))))
@@ -176,6 +202,24 @@
 
 (defun update-key (collection key fn &rest args)
   (put collection key (apply (call-target fn) (lookup collection key) args)))
+
+(defun update-keys (collection fn)
+  (with-meta
+   (reduce-kv (lambda (out k v) (map-put out (funcall (call-target fn) k) v))
+              (map-literal) collection)
+   (metadata collection)))
+
+(defun update-vals (collection fn)
+  ;; Editable vectors keep their indices. A slice, record or sorted map
+  ;; supplies entries for a new plain map instead.
+  (let ((base (if (or (and (vector-tree-p collection) (not (map-entry-p collection)))
+                      (and (pmap-p collection) (not (pmap-set-p collection))
+                           (not (pmap-record collection)) (not (sorted-collection-p collection))))
+                  collection (map-literal))))
+    (with-meta
+     (reduce-kv (lambda (out k v) (put out k (funcall (call-target fn) v)))
+                base collection)
+     (metadata collection))))
 
 (defun change-in (collection keys change)
   ;; An empty path binds the first key to nil, as in Clojure's [k & ks].

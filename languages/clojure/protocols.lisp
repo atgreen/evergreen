@@ -5,10 +5,17 @@
 ;; Signatures are (method-name . argument-count) pairs. Each extension
 ;; maps one native class to its compiled methods. Dispatch reads one
 ;; immutable snapshot so a later extension also reaches existing callers.
-(defstruct protocol name signatures extensions)
+(defstruct protocol name signatures extensions interface overloads)
+
+(defun register-interface (class protocol)
+  ;; Declarations on the type itself and reify add interfaces.
+  ;; extend-type changes method lookup only.
+  (when (protocol-interface protocol)
+    (push (protocol-interface protocol) (native-class-interfaces class))))
 
 (defparameter *object-protocol* (make-protocol :name "Object" :signatures '(("toString" . 1))))
 (defparameter *seqable-protocol* (make-protocol :name "Seqable" :signatures '(("seq" . 1))))
+(defparameter *closeable-protocol* (make-protocol :name "Closeable" :signatures '(("close" . 1))))
 
 (defun direct-implementation (protocol class)
   (and class (assoc protocol (native-class-direct class))))
@@ -35,6 +42,9 @@
         (error "no implementation of ~A/~A for ~A"
                (protocol-name protocol) name (if class (native-class-name class) "nil")))
       (apply fn args))))
+
+(defun reified-seqable-p (object)
+  (direct-implementation *seqable-protocol* (reified-class object)))
 
 (defun reified-seq (object)
   (funcall (method-function *seqable-protocol* "seq") object))
@@ -74,6 +84,8 @@
             (when (member sig (protocol-signatures protocol) :test #'equal)
               (fail header "duplicate method arity"))
             (push sig (protocol-signatures protocol))))))
+    (setf (protocol-interface protocol)
+          (native-class (concatenate 'string (substitute #\_ #\- *namespace*) "." name) nil))
     (publish-name name protocol doc)
     (loop for (method . description) in methods
           for key = (when via-metadata (clojure-name (qualify method)))
@@ -89,7 +101,7 @@
                                   (result :invoke (literal #'instance-slot) 0 (literal key)))))
                (push binding (builder-locals *body*))
                (when (member key (native-class-mutable class)) (push binding *mutable-fields*))))
-           (if (or class (eq runtime :reify))
+           (if (or class (member runtime '(:reify :proxy)))
                (progn
                  (bind-pattern (car params) 0)
                  (loop-body body (loop for i from 1 below (length params) collect i) (cdr params)))
@@ -107,22 +119,32 @@
                           (list (cdr parts)) (mapcar #'form-value (cdr parts)))))
         (dolist (clause clauses)
           (unless (consp clause) (fail node "invalid method body"))
-          (let* ((header (car clause)) (sig (method-signature name header)))
+          (let* ((params (car clause))
+                 (header (if (eq runtime :proxy)
+                             (let ((where (form-location params)))
+                               (form (vector-form (cons (form (clojure-name "this") where)
+                                                        (bindings params))) where))
+                             params))
+                 (sig (method-signature name header)))
             (unless (member sig (protocol-signatures protocol) :test #'equal)
               (fail header "no matching signature for ~A in ~A" name (protocol-name protocol)))
+            (when (protocol-overloads protocol)
+              (setf sig (interface-method-key protocol sig header)))
             (when (assoc sig methods :test #'equal) (fail header "duplicate implementation"))
             (push (cons sig (compile-method-body (bindings header) (cdr clause) owner runtime))
                   methods)))))
     methods))
 
-(defun protocol-at (node)
+(defun protocol-at (node &optional direct)
   (let ((value (var-value (var-cell node))))
-    (unless (protocol-p value) (fail node "expected a protocol"))
-    value))
+    (cond ((protocol-p value) value)
+          ((and direct (native-class-p value) (native-class-declaration value)))
+          (t (fail node "expected a protocol")))))
 
 (defun reified-method (index)
   (lambda (self &rest args)
-    (apply (svref (reified-functions self) index) self args)))
+    (let ((object (if (reified-p self) self (exception-proxy self))))
+      (apply (svref (reified-functions object) index) self args))))
 
 (defun compile-reify (groups)
   ;; Each source site owns one descriptor. Its methods select a closure
@@ -133,10 +155,12 @@
           for name = (symbol-name (identifier header))
           for protocol = (cond ((equal name "Object") *object-protocol*)
                                ((equal name "clojure.lang.Seqable") *seqable-protocol*)
-                               (t (protocol-at header)))
+                               ((equal name "java.io.Closeable") *closeable-protocol*)
+                               (t (protocol-at header t)))
           for nodes = (loop while (and groups (consp (form-value (car groups)))) collect (pop groups))
           for methods = (compile-methods protocol nodes nil :reify)
           do (when (assoc protocol (native-class-direct class)) (fail header "duplicate protocol"))
+             (register-interface class protocol)
              (push (cons protocol
                          (loop for (signature . fn) in methods
                                do (push fn functions)
@@ -167,7 +191,7 @@
   ;; must not replace a working implementation in a running REPL.
   (let ((pending nil) (answer (when runtime (literal nil))))
     (loop while groups for header = (pop groups)
-          for protocol = (if by-protocol fixed (protocol-at header))
+          for protocol = (if by-protocol fixed (protocol-at header owner))
           for class = (if by-protocol (class-at header) fixed)
           for methods = (loop while (and groups (consp (form-value (car groups))))
                               collect (pop groups))
@@ -175,7 +199,8 @@
     (loop for (protocol class methods) in (nreverse pending) do
       ;; An extension inside a function takes effect only when executed.
       ;; Each call supplies fresh closures with that invocation's locals.
-      (cond (owner (push (cons protocol methods) (native-class-direct owner)))
+      (cond (owner (register-interface owner protocol)
+                   (push (cons protocol methods) (native-class-direct owner)))
             (runtime
              (setf answer
                    (apply #'result :invoke

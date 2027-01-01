@@ -9,15 +9,18 @@
   first rest metadata chunk-size)
 (defstruct (bounded-range (:constructor bounded-range (start end step &optional metadata)))
   start end step metadata)
+(defstruct (repetition (:constructor repetition (value remaining &optional metadata)))
+  value remaining metadata)
 
 (defun seq-p (x)
-  (or (persistent-list-p x) (deferred-p x) (view-p x) (seq-pair-p x) (bounded-range-p x)))
+  (or (persistent-list-p x) (deferred-p x) (view-p x) (seq-pair-p x)
+      (bounded-range-p x) (repetition-p x)))
 
 (defun chunk-limit (s)
   ;; A vector keeps its original block boundaries after rest. A numeric
   ;; range starts a new block at the current value, possibly ending early.
   (cond ((bounded-range-p s) 32)
-        ((and (view-p s) (pvec-p (view-source s))) (- 32 (mod (view-index s) 32)))
+        ((and (view-p s) (vector-tree-p (view-source s))) (- 32 (mod (view-index s) 32)))
         ((seq-pair-p s) (seq-pair-chunk-size s))))
 
 (defun prepend-chunk (reversed tail)
@@ -41,6 +44,11 @@
         ((native-array-p x) (svref (native-array-data x) i))
         (t (char x i))))
 
+(defun seqable-p (x)
+  ;; Probing by invoking seq would realize lazy inputs and call user code.
+  (or (null x) (seq-p x) (indexed-source-p x) (pmap-p x)
+      (and (reified-p x) (reified-seqable-p x))))
+
 (defun as-seq (x)
   (loop while (deferred-p x) do (setf x (realize-one x)))
   (cond ((or (null x) (and (persistent-list-p x) (zerop (list-size x)))) nil)
@@ -57,6 +65,7 @@
   (cond ((null s) nil)
         ((view-p s) (indexed-read (view-source s) (view-index s)))
         ((bounded-range-p s) (bounded-range-start s))
+        ((repetition-p s) (repetition-value s))
         ((seq-pair-p s) (seq-pair-first s))
         (t (list-node-first s))))
 
@@ -70,10 +79,74 @@
            (range-from (numeric-operation #'+ (bounded-range-start s) step t)
                        (bounded-range-end s) step)))
         ((seq-pair-p s) (seq-pair-rest s))
+        ((repetition-p s)
+         (if (repetition-remaining s)
+             (repeat-value (repetition-value s) (1- (repetition-remaining s)))
+             s))
         (t (list-node-rest s))))
 
 (defun seq-next (s)
   (as-seq (seq-tail s)))
+
+(defun direct-drop-p (xs)
+  ;; Only a LongRange with a representable count implements IDrop.
+  ;; General numeric ranges still support chunked traversal.
+  (cond ((vector-tree-p xs) (not (map-entry-p xs)))
+        ((view-p xs) (vector-tree-p (view-source xs)))
+        ((repetition-p xs) t)
+        ((bounded-range-p xs)
+         (let ((a (bounded-range-start xs)) (b (bounded-range-end xs))
+               (step (bounded-range-step xs)))
+           (and (fixed-integer-p a) (fixed-integer-p b) (fixed-integer-p step)
+                (let ((distance (- (unbox-small b) (unbox-small a))))
+                  (and (fixed-integer-p distance)
+                       (<= (ceiling distance (unbox-small step)) 2147483647))))))))
+
+(defun counted-p (x)
+  (or (persistent-list-p x) (pvec-p x) (pmap-p x) (view-p x) (editable-p x)
+      ;; A finite range can still exceed the JVM Counted interface's int.
+      (and (bounded-range-p x) (direct-drop-p x))))
+
+(defun drop-count (count)
+  ;; IDrop rounds a positive count up before narrowing it to an int.
+  (let* ((number (require-number count))
+         (value (if (and (not (floatp number)) (plusp number))
+                    (float (min number most-positive-double-float) 1d0)
+                    number)))
+    (cond ((or (eq (float-special value) :nan) (not (plusp value))) 0)
+          ((> value 9223372036854775808d0)
+           (error 'invalid-argument :format-control "drop count out of range for long"))
+          ((> value 2147483647) (error 'numeric-error :message "integer overflow"))
+          (t (ceiling value)))))
+
+(defun direct-drop (count xs)
+  (let ((n (drop-count count)) (s (as-seq xs)))
+    (cond ((null s) :empty)
+          ((zerop n) s)
+          ((view-p s)
+           (let ((i (+ n (view-index s))) (v (view-source s)))
+             (when (> i 2147483647) (error "vector index overflow"))
+             (if (< i (pvec-size v)) (view v i) :empty)))
+          ((repetition-p s)
+           (let ((left (repetition-remaining s)))
+             (if left (repeat-value (repetition-value s) (max 0 (- left n))) s)))
+          (t
+           (let ((step (unbox-small (bounded-range-step s))))
+             (range-from (+ (unbox-small (bounded-range-start s)) (* n step))
+                         (bounded-range-end s) step))))))
+
+(defun walk-prefix (s left)
+  (loop while (and s (plusp left)) do (setf s (seq-next s)) (decf left)
+        finally (return s)))
+
+(defun nth-next (xs n)
+  (if (direct-drop-p xs)
+      (as-seq (direct-drop n xs))
+      (let ((s (as-seq xs)))
+        (when s (walk-prefix s (require-number n))))))
+
+(defun nth-rest (xs n)
+  (if (plusp (require-number n)) (or (nth-next xs n) :empty) xs))
 
 (defun seq-cons (item xs)
   (cond ((null xs) (prepend item :empty))
@@ -111,6 +184,8 @@
     (unless (pvec-p x) (error "nth expects a transient vector")))
   (setf i (checked-integer i -2147483648 2147483647))
   (cond ((null x) (return-from item-at default))
+        ((and (regex-matcher-p x) (<= 0 i (regex-groups (regex-matcher-pattern x))))
+         (return-from item-at (rx-group-text x i)))
         ((and (indexed-source-p x) (<= 0 i) (< i (indexed-size x)))
          (return-from item-at (indexed-read x i)))
         ((and (seq-p x) (<= 0 i))
@@ -182,6 +257,13 @@
                (when bounded (setf x (1- (exact-value x)))))
       (when retain items))))
 
+(defun seq-butlast (xs)
+  (let ((out (make-vec)))
+    (loop for s = (as-seq xs) then next while s
+          for next = (seq-next s) while next do
+            (setf out (conj-one out (seq-head s))))
+    (as-seq out)))
+
 (defun seq-last (xs)
   (loop for s = (as-seq xs) then (seq-next s) while s
         for value = (seq-head s) finally (return value)))
@@ -228,15 +310,25 @@
   (funcall bind "group-by" #'seq-group-by)
   (funcall bind "seq" #'as-seq)
   (funcall bind "seq?" (lambda (x) (if (seq-p x) :true :false)))
+  (funcall bind "seqable?" (lambda (x) (if (seqable-p x) :true :false)))
+  (funcall bind "counted?" (lambda (x) (if (counted-p x) :true :false)))
   (funcall bind "chunked-seq?" (lambda (x) (if (chunk-limit x) :true :false)))
   (funcall bind "empty?" (lambda (x) (if (as-seq x) :false :true)))
   (funcall bind "doall" (realize-sequence t))
   (funcall bind "dorun" (realize-sequence nil))
   (funcall bind "last" #'seq-last)
+  (funcall bind "butlast" #'seq-butlast)
+  (funcall bind "not-empty" (lambda (xs) (when (as-seq xs) xs)))
   (funcall bind "first" (lambda (x) (seq-head (as-seq x))))
   (funcall bind "second" (lambda (x) (seq-head (seq-next (as-seq x)))))
+  (funcall bind "ffirst" (lambda (x) (seq-head (as-seq (seq-head (as-seq x))))))
+  (funcall bind "nfirst" (lambda (x) (seq-next (as-seq (seq-head (as-seq x))))))
+  (funcall bind "fnext" (lambda (x) (seq-head (seq-next (as-seq x)))))
+  (funcall bind "nnext" (lambda (x) (seq-next (seq-next (as-seq x)))))
   (funcall bind "rest" (lambda (x) (seq-tail (as-seq x))))
   (funcall bind "next" (lambda (x) (seq-next (as-seq x))))
+  (funcall bind "nthnext" #'nth-next)
+  (funcall bind "nthrest" #'nth-rest)
   (funcall bind "cons" #'seq-cons)
   (funcall bind "list*" #'spliced-list)
   (funcall bind "count" #'collection-size)
