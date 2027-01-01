@@ -67,10 +67,17 @@
 
 (defun narrow-integer (x bits)
   ;; Number.intValue and longValue wrap integers but clamp floating input.
-  (let* ((bound (ash 1 (1- bits))) (n (require-number x)))
-    (cond ((eq (float-special n) :nan) 0)
-          ((floatp n) (truncate (max (- bound) (min (1- bound) n))))
-          (t (- (mod (+ (truncate n) bound) (* 2 bound)) bound)))))
+  (let ((n (require-number x)))
+    ;; A fixnum already in range is the answer. Wrapping it the general
+    ;; way takes several bignum operations when BITS is 64.
+    (if (and (typep n 'fixnum)
+             (or (> bits 62)
+                 (let ((bound (ash 1 (1- bits)))) (<= (- bound) n (1- bound)))))
+        n
+        (let ((bound (ash 1 (1- bits))))
+          (cond ((eq (float-special n) :nan) 0)
+                ((floatp n) (truncate (max (- bound) (min (1- bound) n))))
+                (t (- (mod (+ (truncate n) bound) (* 2 bound)) bound)))))))
 
 (defun checked-integer (x low high)
   (cond ((characterp x) (char-code x))
@@ -85,6 +92,12 @@
                        (= value 9223372036854775808d0)) high)
                  ((<= low value high) (truncate value))
                  (t (error "integer overflow")))))))
+
+;; A fixnum is a long. Comparing one with the limits of a long, which are
+;; bignums here, costs hundreds of nanoseconds.
+(defun checked-long (x)
+  (if (typep x 'fixnum) x
+      (checked-integer x -9223372036854775808 9223372036854775807)))
 
 (defun small-integer-cast (kind x)
   (let ((bound (ecase kind (:byte 128) (:short 32768) (:int 2147483648))))
@@ -233,6 +246,6 @@
   (funcall bind "byte" (lambda (x) (small-integer-cast :byte x)))
   (funcall bind "short" (lambda (x) (small-integer-cast :short x)))
   (funcall bind "int" #'boxed-int)
-  (funcall bind "long" (lambda (x) (checked-integer x -9223372036854775808 9223372036854775807)))
+  (funcall bind "long" (lambda (x) (checked-long x)))
   (funcall bind "double" (lambda (x) (as-double (require-number x))))
   (funcall bind "float" (lambda (x) (as-single x t))))

@@ -97,7 +97,7 @@
   ;; Unlike byte-array and short-array, into-array checks for overflow.
   (case kind
     ((:byte :short :int) (small-integer-cast kind x))
-    (:long (checked-integer x -9223372036854775808 9223372036854775807))
+    (:long (checked-long x))
     (:char (code-char (checked-integer x 0 65535)))
     ((:float :double) (array-value kind (if (characterp x) (char-code x) x) :sequence))
     (otherwise (array-value kind x :write))))

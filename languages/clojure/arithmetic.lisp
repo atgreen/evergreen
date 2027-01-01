@@ -125,7 +125,8 @@
           (t (funcall test x y)))))
 
 (defun absolute-value (x)
-  (cond ((decimal-p x)
+  (cond ((typep x 'fixnum) (abs x))
+        ((decimal-p x)
          (if (var-value *math-context-var*)
              (decimal-result (abs (exact-value x)) (decimal-scale x))
              (decimal (abs (decimal-coefficient x)) (decimal-scale x))))
