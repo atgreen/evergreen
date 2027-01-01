@@ -1524,9 +1524,17 @@ Proxy methods have an implicit `this` parameter and can have several
 arities. Calling an omitted interface method throws
 `UnsupportedOperationException`. The supported base classes are
 `Object`, `Exception` and `RuntimeException`. The latter two preserve
-the message and cause when thrown. Java class loading, arbitrary
-superclasses and overloads distinguished only by parameter type
-remain unsupported.
+the message and cause when thrown. Java class loading and arbitrary
+superclasses remain unsupported.
+
+Native interfaces support `^long`, `^double` and `^Object` parameters.
+When methods have the same name and arity, annotate the parameters
+on the implementations too. For example, given overloads for all
+three types, `(.kind m (long 1))` picks the long method while
+`(.kind m (num 1))` picks the object method. The compiler recognizes
+numeric literals, casts, simple arithmetic and local `let` bindings.
+It treats untyped function parameters as objects. This covers a subset
+of JVM overload selection.
 
 With `:extend-via-metadata true`, a protocol method first uses a direct
 implementation on the type. Otherwise it looks for the fully qualified

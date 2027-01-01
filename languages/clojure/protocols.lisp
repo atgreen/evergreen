@@ -5,7 +5,7 @@
 ;; Signatures are (method-name . argument-count) pairs. Each extension
 ;; maps one native class to its compiled methods. Dispatch reads one
 ;; immutable snapshot so a later extension also reaches existing callers.
-(defstruct protocol name signatures extensions interface)
+(defstruct protocol name signatures extensions interface overloads)
 
 (defun register-interface (class protocol)
   ;; Declarations on the type itself and reify add interfaces.
@@ -128,6 +128,8 @@
                  (sig (method-signature name header)))
             (unless (member sig (protocol-signatures protocol) :test #'equal)
               (fail header "no matching signature for ~A in ~A" name (protocol-name protocol)))
+            (when (protocol-overloads protocol)
+              (setf sig (interface-method-key protocol sig header)))
             (when (assoc sig methods :test #'equal) (fail header "duplicate implementation"))
             (push (cons sig (compile-method-body (bindings header) (cdr clause) owner runtime))
                   methods)))))

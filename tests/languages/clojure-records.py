@@ -4,6 +4,62 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(definterface IMeasure
+  (kind [^long x])
+  (kind [^double x])
+  (kind [^Object x]))
+(deftype Measure []
+  IMeasure
+  (kind [_ ^long x] :long)
+  (kind [_ ^double x] :double)
+  (kind [_ ^Object x] :object))
+(let [m (Measure.) l (long 1) d (double 2.0) a (num l) b (num d)]
+  (prn [(.kind m l) (.kind m d) (.kind m a) (.kind m b)])
+  (prn [(.kind m 10) (.kind m 2.5) (.kind m (int 3)) (.kind m "abc")
+        (.kind m nil) (.kind m (identity 1)) (.kind m (num 1.5))]))
+(defn invoke-kind [m x] (.kind m x))
+(prn (invoke-kind (Measure.) 1) (invoke-kind (Measure.) 1.0))
+(prn (instance? java.math.BigDecimal (num 1.0M)) (num nil))
+(let [m (Measure.) l (long 1) d (double 2.0)]
+ (prn ((fn [] [(.kind m l) (.kind m l) (.kind m d) (.kind m (num d))
+               ((fn [] (.kind m d))) ((fn [l] (.kind m l)) l)])))
+ (prn (let [long identity] ((fn [] (.kind m (long 1)))))))
+(let [m (Measure.) l (long 1) d (double 2.0) x 42 y 3.0 n (identity 42)]
+ (prn [(.kind m x) (.kind m y) (.kind m (+ l 1)) (.kind m (inc l))
+       (.kind m (+ d 1)) (.kind m (+ n 1)) (.kind m (float 2)) (.kind m 1N) (.kind m (num 1))])
+ (prn (let [long identity double identity] [(.kind m (long 1)) (.kind m (double 2.0))])))
+(prn (let [m (proxy [IMeasure] [] (kind [x] (str x)))] [(.kind m (long 1)) (.kind m (double 1.5)) (.kind m "abc")]))
+(definterface NumIface (run [^long x]) (run [^Object x]))
+(prn (try (eval '(deftype Bad [] NumIface (run [_ v] :x))) :ok (catch Throwable e :bad)))
+(prn (try (eval '(deftype Good [] NumIface (run [_ ^Object v] :x))) :ok (catch Throwable e :bad)))
+(definterface Single (foo [^long x]))
+(deftype SingleImpl [] Single (foo [_ x] x))
+(prn (.foo (SingleImpl.) (int 7)))
+(prn (try (.foo (SingleImpl.) "str") (catch Throwable e :error)))
+(definterface MergeItems (pair [^long x ^Object y]) (pair [^Object x ^double y]) (pair [^Object x ^Object y]))
+(deftype MergeImpl [] MergeItems
+  (pair [_ ^long x ^Object y] [:left x y])
+  (pair [_ ^Object x ^double y] [:right x y])
+  (pair [_ ^Object x ^Object y] [:both x y]))
+(let [m (MergeImpl.)]
+  (prn [(.pair m 1 nil) (.pair m nil 2.5) (.pair m "abc" true) (.pair m (identity 1) (identity 2.5))]))
+""", """[:long :double :object :object]
+[:long :double :long :object :object :object :object]
+:object :object
+true nil
+[:long :long :double :object :double :object]
+:object
+[:long :double :long :long :double :object :double :object :object]
+[:object :object]
+["1" "1.5" "abc"]
+:bad
+:ok
+7
+:error
+[[:left 1 nil] [:right nil 2.5] [:both "abc" true] [:both 1 2.5]]
+""", "interface parameter types, numeric boxing, lexical shadowing and ambiguous methods")
+
+compare("""
 (definterface Messenger (msg []) (append [x]) (id []) (miss []))
 (definterface Options (pick []) (pick [x]))
 (prn (class? Messenger) (nil? (resolve 'msg)))

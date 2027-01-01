@@ -278,6 +278,7 @@
   (funcall bind "clojure.lang.Delay" (builtin-class "Delay"))
   (funcall bind "clojure.lang.BigInt" (builtin-class "BigInt"))
   (funcall bind "java.math.BigInteger" (builtin-class "BigInteger"))
+  (funcall bind "java.math.BigDecimal" (builtin-class "BigDecimal"))
   (funcall bind "type" (lambda (x)
                          (let ((tag (lookup (metadata x) (keyword-name "type"))))
                            (if (member tag '(nil :false)) (value-class x) tag))))

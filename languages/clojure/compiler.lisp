@@ -102,6 +102,7 @@
     (literal nil)))
 
 (defvar *double-bindings* nil)
+(defvar *method-argument-types* nil)
 
 (defun primitive-double-p (node)
   ;; A boxed Double and a primitive double have the same representation
@@ -119,6 +120,7 @@
 (defun let-form (node args target loop-p)
   (let ((pairs (bindings (first args)))
         (*double-bindings* *double-bindings*)
+        (*method-argument-types* *method-argument-types*)
         (outer (builder-locals *body*)) (slots nil))
     (unless (evenp (length pairs)) (fail node "incomplete binding pair"))
     (loop for (name value) on pairs by #'cddr do
@@ -126,8 +128,12 @@
         (when loop-p
           (setf dst (result :copy dst))
           (push dst slots))
-        (let ((double (and (not loop-p) (name-p (form-value name)) (primitive-double-p value))))
+        (let* ((simple (and (not loop-p) (name-p (form-value name))))
+               (double (and simple (primitive-double-p value)))
+               (kind (and simple (method-argument-type value))))
           (bind-pattern name dst)
+          (when (member kind '(:long :double))
+            (push (cons (first (builder-locals *body*)) kind) *method-argument-types*))
           (when double (push (first (builder-locals *body*)) *double-bindings*)))))
     (prog1 (if loop-p (loop-body (rest args) (nreverse slots)
                                 (loop for (name) on pairs by #'cddr collect name))
