@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "f8cfbb7780aea698ee18a90c24f750c797d9cfe97dd98ecc9ebdc15166b68821"
+PROBE_DIGEST = "fd32dbc7774cea1af0aa950ca301bec7258efff72458c9351bc22f14a9f5c995"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -352,6 +352,9 @@ PROBES = [
     ("clojure.core/read", "2", "(with-in-str \"nil\" [(read {} *in*) (read {:eof false} *in*)])"),
     ("clojure.core/read", "3", "(with-in-str \"\" (read *in* false :end))"),
     ("clojure.core/read", "4", "(with-in-str \"42\" (read *in* true :end false))"),
+    ("clojure.core/int", "1", "[(int 3/2) (int -1.9) (get [:a :b] (int 1)) (apply int [2147483647.1])]"),
+    ("clojure.core/int-array", "1", "(vec (int-array [4294967297 -2.9]))"),
+    ("clojure.core/int-array", "2", "(let [a (int-array 3 [1 2])] (aset a 2 42) (vec a))"),
 ]
 
 

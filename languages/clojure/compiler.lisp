@@ -103,7 +103,7 @@
 
 (defun primitive-double-p (node)
   ;; A boxed Double and a primitive double have the same representation
-  ;; here. Keep the distinction for array stores. Track the binding
+  ;; here. Keep the distinction for array stores and int casts. Track the binding
   ;; itself so a shadowing parameter never inherits its type.
   (let ((x (form-value node)))
     (or (typep x 'double-float)
@@ -523,6 +523,11 @@
                    ((member op '("fn" "fn*") :test #'equal) (fn-form node args))
                    ((equal op "def") (def-form node args nil))
                    ((equal op "defn") (def-form node args :function))
+                   ((and (equal op "int") (= (length args) 1) (primitive-double-p (first args)))
+                    (let ((homes (mapcar #'expression value)))
+                      (guarded-binding (car homes) #'boxed-int
+                        (lambda () (result :invoke (literal #'direct-int) (second homes)))
+                        (lambda () (emit-call homes)))))
                    ((and (equal op "aset") (= (length args) 3) (primitive-double-p (third args)))
                     (let ((homes (mapcar #'expression value)))
                       (guarded-binding (car homes) #'array-set

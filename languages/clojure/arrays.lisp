@@ -26,8 +26,8 @@
 (defun array-default (kind)
   (case kind
     (:boolean :false) (:char (code-char 0))
-    ((:byte :short) (small-int kind 0))
-    ((:int :long) 0) (:float 0f0) (:double 0d0)))
+    ((:byte :short :int) (small-int kind 0))
+    (:long 0) (:float 0f0) (:double 0d0)))
 
 (defun reference-array-p (x)
   (and (native-array-p x)
@@ -48,7 +48,9 @@
          (return-from array-value (small-int kind (narrow-integer n (if (eq kind :byte) 8 16)))))))
     ((:int :long)
      (when (or (not (eq mode :write)) (fixed-integer-p x))
-       (return-from array-value (narrow-integer x (if (eq kind :int) 32 64)))))
+       (return-from array-value (if (eq kind :int)
+                                    (small-int :int (narrow-integer x 32))
+                                    (narrow-integer x 64)))))
     ((:float :double)
      (when (or (not (eq mode :write))
                (if (eq kind :float) (typep x 'single-float) (floatp x)))
@@ -77,8 +79,7 @@
 (defun into-array-value (kind x)
   ;; Unlike byte-array and short-array, into-array checks for overflow.
   (case kind
-    ((:byte :short) (small-integer-cast kind x))
-    (:int (array-index x))
+    ((:byte :short :int) (small-integer-cast kind x))
     (:long (checked-integer x -9223372036854775808 9223372036854775807))
     (:char (code-char (checked-integer x 0 65535)))
     ((:float :double) (array-value kind (if (characterp x) (char-code x) x) :sequence))

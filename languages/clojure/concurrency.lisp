@@ -155,7 +155,7 @@
 
 (defun wait-result (target &optional timeout default)
   (if (egcl-concurrency:wait-on-gate (completion-gate target)
-                                     :timeout (and timeout (/ timeout 1000d0)))
+                                     :timeout (and timeout (/ (require-number timeout) 1000d0)))
       (let ((answer (car (completion-answer target))))
         (case (car answer)
           (:cancelled (error "future cancelled"))

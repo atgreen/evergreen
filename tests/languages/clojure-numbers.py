@@ -8,6 +8,43 @@ import subprocess
 
 from clojure_reference import binary, compare
 
+compare(r"""
+(defn kind [x] (cond (instance? java.lang.Integer x) :int (instance? Long x) :long (instance? Short x) :short :else :other))
+(prn (mapv kind [(int 1) (int \a) (int 0N) (int 0M) (int 0.0) (int 1/3) (apply int [42]) 1 (short 1)]))
+(let [i (int 1) xs (int-array (int 3) [0 i 2])]
+  (prn (mapv kind [(+ i i) (inc i) (bit-and i 1) (long i) (abs i) (apply max [i 0])]))
+  (prn (mapv kind xs) (kind (aget xs i)) (kind (get xs i)) (kind (nth xs i)))
+  (prn (kind (aset xs i 5)) (kind (aget xs i)) (vec xs))
+  (prn (mapv kind (int-array 2)) (mapv kind (int-array 2 0)))
+  (prn (get [0 42] i) (get {1 42} i) (get {i 42} 1) (case i 1 :ok :bad)))
+(prn (format "%x %d %c" (int -1) (int 42) (int 65)))
+(prn (mapv #(try (int %) (catch Throwable e :bad)) [2147483647.1 -2147483648.1 ##Inf ##-Inf ##NaN]))
+(prn (int? (int 1)) (nat-int? (int 0)) (even? (int 2)) (bit-shift-left (int 1) (int 3)))
+(prn (try (int 2147483647.1) (catch Throwable e :range))
+     (try (clojure.core/int -2147483648.1) (catch Throwable e :range))
+     (try (let [d 2147483647.1] (int d)) (catch Throwable e :range))
+     (try (apply int [2147483647.1]) (catch Throwable e :range))
+     (let [int (fn [_] :shadow)] (int 2147483647.1)))
+(prn (mapv (fn [i] [(get [10 20] i) (contains? [10 20] i)]) [(int 1) (byte 1) (short 1) 1N]))
+(prn (let [i (int 1)] [([10 20] i) (assoc [0 1] i :x) (nth [0 42] i)]))
+(prn (mapv kind (into-array Integer/TYPE [0 1 2])))
+(prn (deref (promise) (int 2) :timeout) (await-for (int 5000) (agent nil)))
+""", """[:int :int :int :int :int :int :int :long :short]
+[:long :long :long :long :long :int]
+[:int :int :int] :int :int :int
+:int :int [0 5 2]
+[:int :int] [:int :int]
+42 42 42 :ok
+"ffffffff 42 A"
+[2147483647 -2147483648 :bad :bad 0]
+true true true 8
+:range :range :range 2147483647 :shadow
+[[20 true] [nil false] [nil false] [20 true]]
+[20 [0 :x] 42]
+[:int :int :int]
+:timeout true
+""", "integer casts, boxed rounding, arrays, vector indexes, formats and timeouts")
+
 compare("""
 (prn Long/MIN_VALUE Long/MAX_VALUE (abs Long/MIN_VALUE) (= java.lang.Long/MAX_VALUE Long/MAX_VALUE))
 (prn (instance? Byte Byte/MAX_VALUE) (instance? Short Short/MIN_VALUE) Byte/MIN_VALUE Short/MAX_VALUE)

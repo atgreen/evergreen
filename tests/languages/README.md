@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 332 example programs, and compares each example's output
+inventory and 335 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -742,7 +742,12 @@ instead. For example, `(inc' 9223372036854775807)` yields `9223372036854775808N`
 `float`, `double`, sign and numeric type predicates, and comparisons
 involving infinity or NaN. `int?` checks the signed 64-bit range, while
 `integer?` also accepts larger integers. Fractional overflow checks
-follow direct JVM casts. Boxed JVM conversions can differ at the limits.
+follow direct JVM casts. A direct `(int 2147483647.1)` overflows, while
+`(apply int [2147483647.1])` truncates the boxed argument first and
+returns `2147483647`. Values from `int` and `int-array` have class
+`Integer` and can index vectors. Arithmetic such as `inc` returns a
+`Long` for these inputs.
+
 `(float ##NaN)` keeps NaN. Converting a double outside the finite
 single-precision range with `float` throws `IllegalArgumentException`.
 `float-array` rounds each element to single precision and can store

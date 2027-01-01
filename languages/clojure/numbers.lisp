@@ -83,9 +83,17 @@
                  (t (error "integer overflow")))))))
 
 (defun small-integer-cast (kind x)
-  (let ((bound (if (eq kind :byte) 128 32768)))
+  (let ((bound (ecase kind (:byte 128) (:short 32768) (:int 2147483648))))
     (small-int kind (checked-integer (if (characterp x) (char-code x) x)
                                      (- bound) (1- bound)))))
+
+(defun boxed-int (x)
+  ;; The Number overload truncates a boxed float before checking
+  ;; the int bounds. The primitive double overload checks first.
+  (small-integer-cast :int (if (floatp x) (narrow-integer x 64) x)))
+
+(defun direct-int (x)
+  (small-integer-cast :int x))
 
 (defun bit-operand (x)
   (unless (fixed-integer-p x) (error "bit operations require a fixed-width integer"))
@@ -220,7 +228,7 @@
                                  (error "unsupported character code")))))
   (funcall bind "byte" (lambda (x) (small-integer-cast :byte x)))
   (funcall bind "short" (lambda (x) (small-integer-cast :short x)))
-  (funcall bind "int" (lambda (x) (checked-integer x -2147483648 2147483647)))
+  (funcall bind "int" #'boxed-int)
   (funcall bind "long" (lambda (x) (checked-integer x -9223372036854775808 9223372036854775807)))
   (funcall bind "double" (lambda (x) (as-double (require-number x))))
   (funcall bind "float" (lambda (x) (as-single x t))))
