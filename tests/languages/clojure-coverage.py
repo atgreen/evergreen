@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "45396c9cd69f6fbef8dfe6a368feeb7d5ce54e811ce09c1f74f5d08b708c5767"
+PROBE_DIGEST = "e59d7ba2396ca8f99c4e5a8d1ddf99d7c2ff97c548bb870ff8860fea17cbd507"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -373,6 +373,11 @@ PROBES = [
     ("clojure.core/identical?", "2", "(let [a (atom 0)] [(identical? a a) (identical? a (atom 0))])"),
     ("clojure.core/definterface", "1+", "(class? (eval '(definterface Messenger (msg []))))"),
     ("clojure.core/proxy", "2+", "(let [s \"native\"] (str (proxy [Object] [] (toString [] s))))"),
+    ("clojure.data/diff", "2", "(clojure.data/diff {:a [1 2]} {:a [1 3]})"),
+    ("clojure.data/diff-similar", "2", "(clojure.data/diff-similar [1 nil] [2 nil])"),
+    ("clojure.data/equality-partition", "1", "(mapv clojure.data/equality-partition [nil false :x '(1) [] {} #{1}])"),
+    ("clojure.data/Diff", "-", "(mapv #(satisfies? clojure.data/Diff %) [nil 42 [] {} #{}])"),
+    ("clojure.data/EqualityPartition", "-", "(mapv #(satisfies? clojure.data/EqualityPartition %) [nil \"abc\" [] {} #{}])"),
 ]
 
 

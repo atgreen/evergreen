@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 353 example programs, and compares each example's output
+inventory and 358 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1023,6 +1023,15 @@ Use `union`, `intersection`, `difference`, `select`, `subset?` and
 `index` groups rows by them and `join` matches shared keys or a supplied
 key mapping. `rename` changes the keys across a relation, `rename-keys`
 works on a single map and `map-invert` swaps the keys and values.
+
+Use `(require '[clojure.data :as d])` to compare nested values.
+`(d/diff [1 2] [1 3])` returns `[[nil 2] [nil 3] [1]]`. The three
+parts show what occurs only on the left, only on the right and in
+both inputs. Sequence differences retain the original indexes. Map
+differences preserve the distinction between a missing key and a key
+whose value is `nil`. The [comparison tests](clojure-data.py) cover
+arrays, sequences, maps, sets and custom implementations of
+`d/EqualityPartition` and `d/Diff`.
 
 The [tree traversal tests](clojure-walk.py) exercise `clojure.walk`.
 `prewalk` changes each value before visiting its children. `postwalk`

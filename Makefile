@@ -76,6 +76,7 @@ test-egclj: egclj ## Run standalone Clojure checks
 	python3 tests/languages/clojure-transients.py
 	python3 tests/languages/clojure-arrays.py
 	python3 tests/languages/clojure-set.py
+	python3 tests/languages/clojure-data.py
 	python3 tests/languages/clojure-walk.py
 	python3 tests/languages/clojure-lists.py
 	python3 tests/languages/clojure-functions.py

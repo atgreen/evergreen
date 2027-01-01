@@ -407,6 +407,7 @@
     (install-core-macros)
     (install-library "clojure.string" #'string-procedures)
     (install-library "clojure.set" #'set-procedures)
+    (install-library "clojure.data" #'data-procedures)
     (install-library "clojure.walk" #'walk-procedures)
     (install-library "clojure.edn" #'edn-procedures)
     (install-library "clojure.java.io" #'io-procedures)
