@@ -463,37 +463,42 @@ elements into the surrounding list or vector.
 
 ## Scheme control flow
 
-Run `python3 tests/languages/continuations.py` after `make egscm`. Each
-non-tail call saves a compiled, single-argument procedure for the work
-that follows. The procedure captures variable cells and already computed
-operands. A tail call hands a procedure and argument list back to the
-dispatch loop without extending that chain. Zero or several values travel
-in one internal packet until a consumer unpacks them.
+Run `python3 tests/languages/continuations.py` and
+`python3 tests/languages/scheme-reentry.py` after `make egscm`. A Scheme
+call is a native call and a tail call is a jump. Zero or several values
+travel in one internal packet until a consumer unpacks them.
 
-`call/cc` returns control through a procedure holding two list heads.
-One points at the remaining work. The other points at active
-`dynamic-wind` extents, including the exception handler bindings.
-Jumping replaces the current work, leaves the old extents up to their
-common tail and enters the new ones in reverse order. Popping a list
-changes only the active head. A second invocation can use the same
-saved lists and sees the current contents of shared mutable cells.
+`call/cc` copies the native frames between its caller and the base of
+the current top-level form into a heap object, with the tagged value of
+every root slot beside them so the collector can trace and update those.
+A continuation captured inside another shares the outer one's copy.
+While the `call/cc` is still running, entering the continuation unwinds
+to it. After it has returned, entering unwinds to the base, writes the
+frames back at the addresses they came from and returns into the
+innermost one. On WebAssembly the entry loop that resumes suspended
+bodies does that last step. A saved continuation also holds the list of
+active `dynamic-wind` extents, including the exception handler
+bindings. Jumping leaves the old extents up to their common tail and
+enters the new ones in reverse order.
 
-The active heads live in dynamically bound Lisp variables. Escaped heads
-remain reachable through the saved procedure's environment, like other
-heap references traced and updated by Evergreen's collector. No machine
-stack addresses or copies of native frames are stored. Once neither the
-active computation nor a reachable procedure retains a chain, the GC can
-reclaim it. The automatic test saves a computation that will call
-`count-down`, promotes that function to T2, collects garbage and resumes
-twice. The exception tests cover explicit Scheme raises and primitive
-errors. An uncaught error runs pending cleanup before REPL recovery.
+A continuation's frames only go back where they came from, so every
+form of a program starts at the same stack depth. The runtime refuses
+to copy a frame that owns a special binding or a saved packet of
+values. Such a continuation can still escape, and
+`(continuation-refusals)` from `(evergreen diagnostics)` counts them.
+The automatic test saves a computation that will call `count-down`,
+promotes that function to T2, collects garbage and resumes twice. The
+re-entry test enters continuations again through library procedures, a
+generator, a stack of 100,000 frames and coroutines. The exception
+tests cover explicit Scheme raises and primitive errors. An uncaught
+error runs pending cleanup before REPL recovery.
 
 Run `python3 tests/languages/scheme-lazy.py` to exercise `delay`,
 `delay-force`, `make-promise`, `force` and `parameterize`. A promise
 retains the first completed result. In a chain of delayed forces the
 current promise takes over the next step. Aliases point back to the
-current promise, so pending work stays bounded. The test compares peak
-continuation depths at 10 and 100,000 steps.
+current promise, so pending work stays bounded. The test forces chains of 10 and
+100,000 steps.
 
 A parameter is a zero-argument procedure. Its optional converter runs
 at creation and on each new binding. A saved continuation re-enters
@@ -1803,18 +1808,15 @@ mode preserves the last value and pauses the queue. Inspect it with
 The `:continue` mode skips the failed action. The implementation supports
 the `:error-handler` and `:error-mode` constructor options.
 
-### Tail-chain measurements
+### Tail-call measurements
 
-`python3 tests/languages/scheme-tail.py` enables a diagnostic counter
-only around the calls under test. The counter observes every extension
-and restoration of the continuation chain. The negative control grew
-from 2 to 65 pending calls. Alternating one and seven arguments through
-10,000 and 10,000,000 tail calls peaked at one pending call in both
-runs, with eight native frames at the final sample. Linux reported
-132 KiB for the main stack mapping after both runs under a 2 MiB stack
-limit. This page-level measurement detects mapping growth and cannot
-resolve the exact highest byte touched. The live heap after GC grew by
-50,704 bytes. All three modes agreed on this Linux x86-64 run.
+`python3 tests/languages/scheme-tail.py` alternates one and seven
+arguments through 10,000 and 10,000,000 tail calls under a 2 MiB stack
+limit. Both runs ended with the same 16 native frames, and Linux
+reported 136 KiB for the main stack mapping after each. This page-level
+measurement detects mapping growth and cannot resolve the exact highest
+byte touched. The live heap after GC grew by 212,352 bytes. All three
+modes agreed on this Linux x86-64 run.
 
 ## Automatic recovery
 

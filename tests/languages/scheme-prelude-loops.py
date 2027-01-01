@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """A loop in a program with no import still runs its arithmetic in line.
 
-The prelude's procedures can be redefined, so a closed loop checks on
-entry that each one it assumed is still the standard procedure, and
-takes the general path when one is not.
+The prelude's procedures can be redefined. A program file is read whole
+before it runs, and a procedure it never defines or assigns is treated
+as fixed. One it does redefine is called through its variable.
 """
 from pathlib import Path
 import subprocess

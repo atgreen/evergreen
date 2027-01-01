@@ -16,12 +16,13 @@ the expression in its requested environment. A saved application
 stores compiled entry points and runs them at launch.
 
 T1 is a quick compiler. T2 spends more time optimizing. In automatic
-mode the runtime can switch a running loop to T2. Both tiers may call
-a dispatcher to start another compiled procedure or resume a saved
-continuation. That supports proper tail calls and `call/cc`. The
-dispatcher handles calls and returned values without reading Scheme
-syntax. The benchmark named `scheme` is itself an interpreter written
-in Scheme, which Evergreen compiles like any other program.
+mode the runtime can switch a running loop to T2. A Scheme call is a
+native call, and a tail call is a jump, so a loop written as a tail call
+runs in constant stack. `call/cc` copies the stack frames the
+continuation needs. Entering the continuation after those frames have
+returned puts the copy back, as often as the program asks. The
+benchmark named `scheme` is itself an interpreter written in Scheme,
+which Evergreen compiles like any other program.
 
 ## Run Scheme on Linux x86-64
 
@@ -302,21 +303,18 @@ Snow Fort and Akku, including expected failures and skips.
 ## Inspect an optimized loop
 
 On Linux x86-64, [try the loop probe](../../bench/scheme/loops.scm).
-A named let that uses only its parameters, numeric constants, immutable
-binary arithmetic, conditionals and tail calls to itself can run as a
-native loop. In automatic mode a long loop can switch to T2 while it
-runs. If a procedure captures an iteration or calls other Scheme code,
-the usual continuation machinery keeps the variables alive.
+A named let, and a procedure whose tail call is to itself, run as a
+loop in their own frame. In automatic mode a long loop can switch to T2
+while it runs.
 
 Import `(evergreen diagnostics)` to inspect scripts or the REPL.
 
-* Call `(start-loop-measurement)` before the definitions you want to
-  compile. `(loop-tiers)` returns pairs of source location and runtime
-  tier for live native loops. `(stop-loop-measurement)` clears the list.
-  In automatic mode the runtime reports promotion. Forced T2 loops
-  report 2 from installation. The lower-level `procedure-tier` reports
-  only the runtime publication state, which starts at 1 even when
-  forced compilation bypasses promotion.
+* `(procedure-tier f)` reports the tier the runtime has published for a
+  procedure. It starts at 1, even when forced compilation bypasses
+  promotion, and becomes 2 once the runtime promotes it.
+* `(start-loop-measurement)`, `(loop-tiers)` and `(stop-loop-measurement)`
+  reported the loops of an earlier design. They remain so that older
+  scripts run, and `(loop-tiers)` is always empty.
 * `(memory-counts)` returns allocated Lisp bytes, collection count and
   cumulative GC pause microseconds as a three-element list. Subtract two
   snapshots with `(map - after before)`. This includes measurement costs.
@@ -368,15 +366,14 @@ the executable again before copying it to the requested path.
 
 Some procedures call themselves in the middle of an expression. For
 example, Fibonacci needs the answer to its first call while it runs its
-second call. When a procedure uses only its arguments, numeric literals,
-conditionals, immutable binary arithmetic, comparisons, `not` and calls
-to itself, egscm can store pending operands in a reusable vector. The
-vector grows with nesting depth. A tail call needs no extra entry.
+second call. Each such call is a native call, and its pending operands
+stay in the caller's frame.
 
-A saved alias of a global function checks that the name still refers to
-the original procedure. After reassignment the alias takes the ordinary
-call path, so its recursive calls see the replacement. An unknown call
-or an exposed continuation also needs the ordinary path.
+egscm reads a program file whole before it runs it. A top-level
+procedure that the program defines once and never assigns is called
+directly. A procedure that is assigned, or a program that uses `eval`,
+`load` or another library's macros, takes the ordinary call through
+the variable, so a replacement is always seen.
 
 Run `echo 36 | target/release/egscm bench/scheme/branching.scm` to see
 the initial tier, a list of the answer, elapsed ticks, ticks per second
