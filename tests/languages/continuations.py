@@ -142,8 +142,10 @@ promotion = """
 (saved 3)
 (saved 4)
 """
-p = subprocess.run([binary, "--tier", "auto"], input=promotion.replace("WARM", warm), text=True,
-                   capture_output=True, timeout=60)
+# In-line arithmetic makes this loop a few instructions, so it runs five
+# times as long to leave a busy machine time to compile it.
+p = subprocess.run([binary, "--tier", "auto"], input=promotion.replace("WARM", str(5 * int(warm))),
+                   text=True, capture_output=True, timeout=120)
 assert (p.returncode, p.stderr, p.stdout.splitlines()) == (
     0, "", ["1", "42", "40", "2", "43", "44"]), p
 print("auto: resumed after count-down promoted from T1 to T2 and full GC")

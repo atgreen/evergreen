@@ -117,7 +117,7 @@ test-egscm: egscm ## Run Scheme reader and standalone application checks
 	python3 tests/languages/scheme-wide.py
 	python3 tests/languages/scheme-helpers.py
 	python3 tests/languages/scheme-prelude-loops.py
-	EGSCM_WARM=5000000 python3 tests/languages/continuations.py
+	EGSCM_WARM=400000000 python3 tests/languages/continuations.py
 	python3 tests/languages/scheme-reentry.py
 	python3 -B bench/scheme/check.py
 	python3 tests/languages/scheme-derived.py
