@@ -479,3 +479,64 @@ in both comparisons. Exit straddled that threshold. No cold-cache runs.
 
 - Before 388,909,008 bytes, SHA-256 `c5b168b59a5e36b486ebcfe9274462d6ffaf37c865a8f70cab055d61c41f5ad0`
 - After 388,923,200 bytes, SHA-256 `219f67eb4cb92684c1ebd8e18295d202bfd5fc78f53542807009d8e52b54fd78`
+
+### 🟦 Why the SBCL gap persists
+
+The [SBCL internals manual](https://github.com/sbcl/sbcl/blob/master/doc/internals/objects-in-memory.texinfo)
+describes how compiled functions live in heap objects. The Linux
+[space loader](https://github.com/sbcl/sbcl/blob/master/src/runtime/os-common.c)
+can map uncompressed regions directly from the executable. In
+[coreparse.c](https://github.com/sbcl/sbcl/blob/master/src/runtime/coreparse.c),
+`gc_load_corefile_ptes` reads saved collector records. When no regions
+moved, `relocate_heap` can return after linkage work without a general
+heap walk. These source references explain the approach. The installed
+binaries and the upstream source may differ.
+
+For a fresh SBCL control, repeat the isolated snapshot recipe above
+with a new output directory. Replace the EGCL invocation inside the
+temporary OCICL copy with the following commands. Only change the
+compression flag in that private copy. Keep SBCL's regular dependency
+tree. This snapshot used pure-tls 1.15.3 on SBCL and 1.15.1 on EGCL.
+
+```sh
+sed -i 's/:compression t/:compression nil/' ocicl.asd
+sbcl --dynamic-space-size 3072 --no-userinit --no-sysinit --non-interactive \
+  --eval '(load "runtime/asdf.lisp")' \
+  --eval '(asdf:initialize-source-registry
+    (list :source-registry (list :directory (uiop:getcwd))
+          (list :tree (uiop:subpathname (uiop:getcwd) "systems/"))
+          :ignore-inherited-configuration))' \
+  --eval '(asdf:make :ocicl)'
+```
+
+From Evergreen run `python3 bench/startup/apps.py --ocicl SBCL/ocicl EGCL/ocicl version >build/plain.csv`.
+In 21 alternating warm-cache pairs, SBCL 2.6.11-2.fc44 and EGCL
+c7cf0a8cb both reported OCICL 2.21.0 and ASDF 3.3.7.
+
+| Median per launch | Uncompressed SBCL | EGCL |
+|---|---:|---:|
+| First output | 27.27 ms | 412.29 ms |
+| Through exit | 31.62 ms | 490.19 ms |
+| User / system CPU | 12.13 / 18.56 ms | 734.70 / 497.23 ms |
+| Minor / major faults | 2,713 / 0 | 124,739 / 0 |
+| Peak RSS | 49.3 MiB | 717.4 MiB |
+| File size | 101,792,424 bytes | 388,923,200 bytes |
+
+Paired EGCL/SBCL ratios were 15.16 (95% interval 13.62–18.79) and
+15.41 (14.16–18.80). SBCL SHA-256
+`f2afb06e50a1365de31bc8acf19512746acb509dc366ee007686538328bb8991`.
+The EGCL hash is in the preceding section.
+
+A separate Linux diagnostic stopped each child just after the first
+byte on stdout, read `Private_Dirty` in `/proc/PID/smaps_rollup` and
+resumed it. SBCL had 6,992 KiB and EGCL 414,988 KiB. Of the latter,
+102,608 KiB belonged to the writable file mapping. The rest includes
+runtime allocations. Layout alone cannot explain the gap.
+
+EGCL reads a 41.5 MB compiler unit, a 157.4 MB helper section including
+64.6 MB of metadata, a 15.7 MB root and identity table and 164.9 MB of
+heap objects. Even a successful preferred-address experiment that
+reduced dirty image pages to 21,784 KiB still walked 2,814,840 pairs
+and rebuilt 1,247,775 object descriptors. Its first-byte ratio against
+488f8a543 was 0.935 (0.855–1.007), exit 0.955 (0.876–1.021), and
+post-output time 1.054 (1.003–1.164). That experiment stayed local.
