@@ -7,7 +7,7 @@ use super::*;
 use helpers::POOL_BYTES;
 use std::os::fd::RawFd;
 
-pub(super) const PREPARED: usize = usize::from_le_bytes(*b"EGLINK03");
+pub(super) const PREPARED: usize = usize::from_le_bytes(*b"EGLINK04");
 pub(super) const MAGIC: usize = usize::from_le_bytes(*b"EGLINK01");
 
 fn word(output: &mut Vec<u8>, value: usize) {
@@ -20,7 +20,8 @@ pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Ve
     word(&mut metadata, count);
     let mut text = Vec::new();
     let mut profiles = Vec::new();
-    for _ in 0..count {
+    let mut counters = Vec::new();
+    for ordinal in 0..count {
         let len = next(&mut input)?;
         let (bytes, rest) = input.split_at_checked(len).ok_or("short object")?;
         input = rest;
@@ -59,7 +60,16 @@ pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Ve
             let at = begin + pos as usize;
             let target = match dest {
                 Destination::Local(off) => POOL_BYTES + begin + off as usize,
-                Destination::Profile { .. } => {
+                Destination::Profile { kind, operation } => {
+                    if prepared {
+                        let site = profile::Site {
+                            definition: u32::try_from(ordinal + 1).map_err(|_| "profile definition")?,
+                            revision: object.metadata.revision,
+                            operation,
+                            kind,
+                        };
+                        counters.extend_from_slice(&site.initial().bytes());
+                    }
                     profiles.push(at);
                     continue;
                 }
@@ -100,8 +110,12 @@ pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Ve
     word(&mut output, if prepared { PREPARED } else { MAGIC });
     word(&mut output, text.len());
     word(&mut output, metadata.len());
+    if prepared {
+        word(&mut output, counters.len());
+    }
     output.resize((offset + output.len()).next_multiple_of(PAGE) - offset, 0);
     output.extend_from_slice(&text);
+    output.extend_from_slice(&counters);
     output.extend_from_slice(&metadata);
     Ok(output)
 }
@@ -116,18 +130,26 @@ pub(super) fn original(prefix: &[u8], text: &[u8]) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+// Executable text, body records and optional initial counter bytes.
+// These slices borrow disjoint regions of the same image.
+type Sections<'a> = (&'a [u8], &'a [u8], Option<&'a [u8]>);
+
 pub(super) fn prepare<'a>(
     window: &mut Window,
     input: &mut &'a [u8],
     offset: usize,
-) -> Result<(&'a [u8], &'a [u8]), String> {
+    prepared: bool,
+) -> Result<Sections<'a>, String> {
     let len = next(input)?;
     let size = next(input)?;
-    let file_start = (offset + 24).next_multiple_of(PAGE);
+    let data_size = if prepared { next(input)? } else { 0 };
+    let header = if prepared { 32 } else { 24 };
+    let file_start = (offset + header).next_multiple_of(PAGE);
     let rest = input
-        .get(file_start - offset - 24..)
+        .get(file_start - offset - header..)
         .ok_or("short code padding")?;
     let (text, rest) = rest.split_at_checked(len).ok_or("short linked text")?;
+    let (data, rest) = rest.split_at_checked(data_size).ok_or("short counters")?;
     let (records, rest) = rest.split_at_checked(size).ok_or("short linked records")?;
     *input = rest;
     if len == 0 || !len.is_multiple_of(PAGE) || window.next != POOL_BYTES {
@@ -137,7 +159,7 @@ pub(super) fn prepare<'a>(
         .begin_protection_batch(len)
         .map_err(|_| "linked code space")?;
     window.protection_batch.as_mut().unwrap().mapped = true;
-    Ok((text, records))
+    Ok((text, records, prepared.then_some(data)))
 }
 
 // All bodies and displacements have passed verification. Try a separate
@@ -148,6 +170,8 @@ pub(super) fn publish(
     text: &[u8],
     fd: RawFd,
     offset: usize,
+    counters: Option<&[u8]>,
+    ready: bool,
 ) -> Result<(), String> {
     let len = text.len();
     let batch = window
@@ -160,7 +184,29 @@ pub(super) fn publish(
     {
         return Err("helper extent mismatch".into());
     }
-    let file_start = (offset + 24).next_multiple_of(PAGE);
+    let header = if counters.is_some() { 32 } else { 24 };
+    let file_start = (offset + header).next_multiple_of(PAGE);
+    if let Some(bytes) = counters {
+        let start = batch.data_begin;
+        if bytes.len() != batch.data_next - start || !bytes.len().is_multiple_of(64) {
+            return Err("counter extent mismatch".into());
+        }
+        if !bytes.is_empty() {
+            if ready {
+                // MAP_PRIVATE keeps samples local to this launch. The last
+                // page is exclusively ours through the end of the batch.
+                place_region(window, start, bytes, fd, file_start + len, RW)?;
+            } else {
+                // SAFETY: open_batched initialized this entire writable range.
+                let dst = unsafe { window.base.as_ptr().add(start) };
+                // Strict loads independently reconstruct every counter.
+                let expected = unsafe { std::slice::from_raw_parts(dst, bytes.len()) };
+                if bytes != expected {
+                    return Err("incorrect saved counters".into());
+                }
+            }
+        }
+    }
     place(window, POOL_BYTES, text, fd, file_start)
 }
 
@@ -171,23 +217,34 @@ pub(super) fn place(
     fd: RawFd,
     file_start: usize,
 ) -> Result<(), String> {
+    place_region(window, first, text, fd, file_start, RX)
+}
+
+fn place_region(
+    window: &Window,
+    first: usize,
+    text: &[u8],
+    fd: RawFd,
+    file_start: usize,
+    protection: i32,
+) -> Result<(), String> {
     let len = text.len();
-    // SAFETY: the bounded interval belongs to this fresh window and
-    // contains no accessible pages. The caller keeps the file immutable.
+    // SAFETY: these pages belong to this unpublished batch. They
+    // contain no live objects. The backing executable stays immutable.
     unsafe {
         let base = window.base.as_ptr().add(first);
         let view = mmap(
             std::ptr::null_mut(),
             len,
-            RX,
+            protection,
             libc::MAP_PRIVATE,
             fd,
             file_start as i64,
         );
         if view.addr() == usize::MAX {
-            // The caller seals this private copy before publishing it.
+            // Only text needs sealing before publication. Counters stay RW.
             window
-                .protect(first, len, RW)
+                .protect(first, len.next_multiple_of(PAGE), RW)
                 .map_err(|_| "code copy space")?;
             base.copy_from_nonoverlapping(text.as_ptr(), len);
         } else {
@@ -202,6 +259,47 @@ pub(super) fn place(
 }
 
 #[test]
+fn saved_counter_pages_are_private_and_bounded() {
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+    let path = std::env::temp_dir().join(format!("egcl-counters-{}", std::process::id()));
+    let mut file = std::fs::File::options().create_new(true).read(true).write(true)
+        .open(&path).unwrap();
+    std::fs::remove_file(path).unwrap();
+    let text = vec![0xc3; PAGE];
+    let site = profile::Site { definition: 3, revision: 2, operation: 7, kind: PROFILE_CALL };
+    let bytes = site.initial().bytes();
+    file.write_all(&[0; PAGE]).unwrap();
+    file.write_all(&text).unwrap();
+    file.write_all(&bytes).unwrap();
+    for fd in [file.as_raw_fd(), file.as_raw_fd(), -1] {
+        let mut parent = Window::reserve(1).unwrap();
+        parent.enable_compiler().unwrap();
+        let code = &mut parent.helpers.as_mut().unwrap().code;
+        code.begin_protection_batch(PAGE).unwrap();
+        let data = POOL_BYTES + PAGE;
+        let batch = code.protection_batch.as_mut().unwrap();
+        batch.mapped = true;
+        batch.data_next += bytes.len();
+        code.open_batched(POOL_BYTES, PAGE, data, bytes.len()).unwrap();
+        code.next += PAGE;
+        code.seal_body(POOL_BYTES, PAGE).unwrap();
+        assert!(publish(code, &text, fd, 0, Some(&bytes[..63]), true).is_err());
+        // The strict path compares independently initialized counters.
+        unsafe { code.initialize_profiles(&[(site, data)]) };
+        let mut damaged = bytes;
+        damaged[60] ^= 1;
+        assert!(publish(code, &text, fd, 0, Some(&damaged), false).is_err());
+        publish(code, &text, fd, 0, Some(&bytes), true).unwrap();
+        code.end_protection_batch().unwrap();
+        // SAFETY: one initialized, aligned counter in a private RW page.
+        let counts = unsafe { &mut *code.base.as_ptr().add(data).cast::<profile::Counts>() };
+        assert_eq!(*counts, site.initial());
+        counts.heat = 1234;
+    }
+}
+
+#[test]
 fn failed_file_mapping_uses_a_private_copy() {
     let mut parent = Window::reserve(1).unwrap();
     parent.enable_compiler().unwrap();
@@ -211,7 +309,7 @@ fn failed_file_mapping_uses_a_private_copy() {
     code.next += PAGE;
     code.seal_body(POOL_BYTES, PAGE).unwrap();
     let bytes = vec![0xc3; PAGE];
-    publish(code, &bytes, -1, 0).unwrap();
+    publish(code, &bytes, -1, 0, None, false).unwrap();
     code.end_protection_batch().unwrap();
     let start = unsafe { code.base.as_ptr().add(POOL_BYTES) };
     assert_eq!(unsafe { std::slice::from_raw_parts(start, PAGE) }, bytes);

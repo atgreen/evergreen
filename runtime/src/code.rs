@@ -3689,7 +3689,11 @@ impl Window {
         } else if !staged && n + guard_bytes + data_size != 0 {
             self.open_body(page, n + guard_bytes + data_size)?;
         }
-        unsafe { self.initialize_profiles(&new_sites) };
+        // A prepared image installs the entire private counter mapping
+        // before it publishes any code. Strict replay initializes each site.
+        if !(mapped && matches!(mode, LinkMode::PreparedHelper)) {
+            unsafe { self.initialize_profiles(&new_sites) };
+        }
         if !guards.is_empty() {
             // The extra page holds pinned expected identities, never executable.
             unsafe {

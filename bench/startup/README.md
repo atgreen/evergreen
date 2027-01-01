@@ -1152,3 +1152,44 @@ gave 13.67 → 91.64 ms against system SBCL (6.741, 6.610–6.913) and
 
 - Before 408048960 bytes, SHA-256 `4f7de0b9c33c5ec2e93677453c7ba0876bfce9417cc3d8073afd6b9b11fae38a`
 - After 408098704 bytes, SHA-256 `05043b12c5ade2b2097c0539dadd06d15930bce1e7219794a2568ef46532d2ac`
+
+### Map initial helper counters privately
+
+EGLINK04 adds the length and initial bytes of the helper counters for
+Linux x86-64 standalone executables. Compute each initial seed and cursor
+from the verified profile site at save time. The writer checks each
+counter displacement and checksums the saved heap on disk. The loader
+bounds the counter span against the installed sites. Strict replay
+reconstructs each counter independently and compares all its bytes.
+
+The code stays RX. The counters are a separate non-executable, writable
+private mapping, with a copy fallback. A second launch sees the original
+values. A unit test covers a partial last page, failed mapping, a damaged
+seed and an incorrect length. Existing executables carry their matching
+loader. Separate images keep EGLINK01 and full verification.
+
+With the release recipe against 025300681, OCICL grew by 6,475,264 bytes.
+At first output only 44 KiB of the 6,320 KiB counter mapping was private
+dirty. Overall private dirty fell from 94,368 to 88,096 KiB. Host speed
+changed sharply during the first 21 version pairs below, putting the two
+medians in different speed ranges. User CPU was 82 → 119 ms, system CPU
+80 → 107 ms, minor faults 27,987 → 26,540 and major faults zero.
+
+Repeating 71 pairs on those files gave 164.88 → 158.54 ms (0.964,
+0.952–0.978), 137 → 133 ms user CPU, 128 → 120 ms system CPU,
+27,986 → 26,540 minor faults and zero major faults. Across all 92 pairs
+first byte was 163.87 → 157.81 ms (0.965, 0.953–0.978) and total CPU
+260.05 → 249.81 ms (0.964, 0.947–0.972). The fresh-copy control gave
+170.55 → 161.91 ms (0.944, 0.924–0.970) for version and 53.71 → 54.01 ms
+(0.997, 0.979–1.005) for Squares over 51 pairs. System SBCL took 22.93 ms
+against 158.58 ms (6.882, 6.625–7.000) in a separate 21-pair comparison.
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 92.21 → 152.99 | 0.972 (0.919–0.998) | 110.96 → 182.24 | 0.964 (0.922–0.990) | 248.7 → 242.7 |
+| OCICL lint | 104.65 → 102.35 | 0.966 (0.927–1.020) | 125.28 → 119.80 | 0.952 (0.922–0.978) | 254.0 → 248.1 |
+| Squares | 30.88 → 31.45 | 1.010 (0.992–1.034) | 35.27 → 36.30 | 1.019 (0.994–1.032) | 52.5 → 51.3 |
+| Compiler eval | 226.70 → 230.58 | 1.020 (0.945–1.064) | 254.69 → 257.43 | 1.019 (0.950–1.061) | 138.8 → 137.5 |
+
+- Before 408098704 bytes, SHA-256 `05043b12c5ade2b2097c0539dadd06d15930bce1e7219794a2568ef46532d2ac`
+- After 414573968 bytes, SHA-256 `74e5ae065024007a672a0eca881acbd87900d52d1a6828c6a6b3f97fd2cea697`

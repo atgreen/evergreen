@@ -3077,18 +3077,24 @@ mod tests {
         file.rewind().unwrap();
         let mut image = Vec::new();
         file.read_to_end(&mut image).unwrap();
-        // One text page follows the header page. Skip the body count,
-        // prefix length, prefix and facts length to change the arity.
-        let records = 2 * super::super::PAGE;
+        // One text page follows the header page. A single entry
+        // counter precedes the body count and original prefix.
+        let counter = 2 * super::super::PAGE;
+        let records = counter + size_of::<profile::Counts>();
         let size = usize::from_le_bytes(image[records+8..records+16].try_into().unwrap());
-        image[records + 24 + size] ^= 1;
-        let sum = crate::heap::image::checksum(&image[16..]);
-        image[8..16].copy_from_slice(&sum.to_le_bytes());
-        file.rewind().unwrap();
-        file.write_all(&image).unwrap();
-        file.rewind().unwrap();
-        let error = unsafe { fresh().restore_window(&mut file) }.unwrap_err();
-        assert!(error.contains("Format"), "{error}");
+        let facts = records + 24 + size;
+        // Recompute the checksum so only the inner representation fails.
+        for (at, expected) in [(counter, "incorrect saved counters"), (facts, "Format")] {
+            image[at] ^= 1;
+            let sum = crate::heap::image::checksum(&image[16..]);
+            image[8..16].copy_from_slice(&sum.to_le_bytes());
+            file.rewind().unwrap();
+            file.write_all(&image).unwrap();
+            file.rewind().unwrap();
+            let error = unsafe { fresh().restore_window(&mut file) }.unwrap_err();
+            assert!(error.contains(expected), "{error}");
+            image[at] ^= 1;
+        }
     }
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

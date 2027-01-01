@@ -69,6 +69,13 @@ pub(super) struct InvokeSample {
 }
 
 impl Counts {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub(super) fn bytes(&self) -> [u8; 64] {
+        // The repr(C) integer fields occupy exactly 64 bytes, with no padding.
+        const _: () = assert!(offset_of!(Counts, seed) == 60 && size_of::<Counts>() == 64);
+        unsafe { std::ptr::from_ref(self).cast::<[u8; 64]>().read() }
+    }
+
     // Only for unsampled entry and backedge sites.
     pub(super) fn cumulative_heat(&self) -> u32 {
         self.next_or_prior.saturating_add(self.heat)

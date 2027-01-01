@@ -259,13 +259,17 @@ impl Window {
                 |_archive, framed, pins, versions| {
                     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
                     let base = framed.as_ptr() as usize;
+                    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+                    let mut counters = None;
                     let chunks = next(framed)?;
                     let owned;
                     let (table, mut payload, base, mapped): (_, _, _, Option<&[u8]>) = match chunks {
                         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
                         linked::MAGIC | linked::PREPARED => {
                             let helpers = arena.as_mut().ok_or("missing helper arena")?;
-                            let (text, records) = linked::prepare(&mut helpers.code, framed, offset)?;
+                            let (text, records, data) = linked::prepare(
+                                &mut helpers.code, framed, offset, chunks == linked::PREPARED)?;
+                            counters = data;
                             (Vec::new(), records, base, Some(text))
                         }
                         _ => {
@@ -354,7 +358,7 @@ impl Window {
                     }
                     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
                     if let Some(text) = mapped {
-                        linked::publish(&helpers.code, text, fd, offset)?;
+                        linked::publish(&helpers.code, text, fd, offset, counters, ready)?;
                     }
                     if let Some(helpers) = arena.as_mut() {
                         helpers.code.end_protection_batch().map_err(|_| "helper code protection")?;
