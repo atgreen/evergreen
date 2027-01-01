@@ -78,6 +78,8 @@ with TemporaryDirectory() as directory:
 (defn plus [x] (+ n x))
 (defmacro twice [x] `(+ ~x ~x))
 (defrecord Box [count])
+(definterface Describe (describe [value]))
+(defn info [x] (.describe x 21))
 (defn value [box] (:count box))
 """)
     (lib / "report.clj").write_text("""
@@ -108,6 +110,11 @@ with TemporaryDirectory() as directory:
 (println (r/make-report 22))
 (println [(f/plus 22) (add 22) (twice 21) (box/value (f/->Box 42))])
 (println [(= #'add #'f/plus) (demo.fruit-box/plus 22)])
+(prn (class? demo.fruit_box.Describe) (nil? (resolve 'Describe))
+     (= demo.fruit_box.Describe (resolve 'demo.fruit_box.Describe)))
+(prn (f/info (reify demo.fruit_box.Describe (describe [_ x] (* 2 x)))))
+(prn (let [p (proxy [demo.fruit_box.Describe] [] (describe [v] [v]))]
+       [(instance? demo.fruit_box.Describe p) (.describe p 7)]))
 (prn [(identical? #'f/plus (get (ns-publics 'demo.fruit-box) 'plus))
       (contains? (ns-interns (the-ns 'demo.fruit-box)) 'secret)
       (contains? (ns-publics 'demo.fruit-box) 'secret)
@@ -124,7 +131,7 @@ with TemporaryDirectory() as directory:
 """)
     expected = ('user\n:loaded\n[demo.fruit-box demo.report "demo.main" true user demo.main]\n'
                 "[42 1 2 3 4 nil false :portable :first]\n[42 42 42]\n[42 42 42 42]\n"
-                "[true 42]\n[true true false false :missing]\n"
+                "[true 42]\ntrue true true\n42\n[true [7]]\n[true true false false :missing]\n"
                 "[:demo.main/fruit :demo.fruit-box/fruit]\n[42 42 42]\n"
                 ":runtime\nnil\n42 :missing :bad demo.all\n")
     reference = os.environ.get("CLOJURE_REFERENCE")
@@ -142,13 +149,14 @@ with TemporaryDirectory() as directory:
 
     (lib / "a.clj").write_text("(ns demo.a (:require demo.b))")
     (lib / "b.clj").write_text("(ns demo.b (:require demo.a))")
-    (lib / "broken.clj").write_text("(ns demo.broken)\n(def leaked 42)\nmissing")
+    (lib / "broken.clj").write_text("(ns demo.broken)\n(def leaked 42) (definterface Ghost (go []))\nmissing")
     (lib / "other.clj").write_text("(ns wrong)")
     (lib / "private.clj").write_text("(ns demo.private) (def ^:private hidden 42)")
     bad = """
 (require 'demo.a)
 (require 'demo.other)
 (require 'demo.broken)
+(resolve 'demo.broken.Ghost)
 (ns-name *ns*)
 demo.broken/leaked
 (require 'demo.unknown)
@@ -170,7 +178,7 @@ demo.fruit-box/read-secret
     for tier in ("t1", "t2", "auto"):
         p = subprocess.run([exe, "--tier", tier], cwd=app, text=True, input=bad,
                            capture_output=True, env={"HOME": directory, "PATH": ""}, timeout=30)
-        assert (p.returncode, p.stdout.splitlines()) == (0, ["user", ":loaded", "nil", "42", "nil", "nil", "42"]), p
+        assert (p.returncode, p.stdout.splitlines()) == (0, ["nil", "user", ":loaded", "nil", "42", "nil", "nil", "42"]), p
         assert p.stderr.count("unbound name f/plus") == 2, p
         assert "private Var demo.fruit-box/read-secret" in p.stderr, p
         assert "no public Var demo.fruit-box/read-secret" in p.stderr, p

@@ -1433,6 +1433,12 @@ macros, record factories, failure cleanup, alias scope and cycles.
 namespace, while `::box/fruit` resolves through the alias to
 `:demo.fruit-box/fruit`.
 
+An interface declared by `(definterface Describe (describe [value]))`
+in `demo.fruit-box` is available to callers as
+`demo.fruit_box.Describe` after loading the namespace. Hyphens in a
+namespace become underscores in the full interface name. The short
+name remains local to the declaring namespace.
+
 `(ns-name *ns*)` returns the current namespace symbol. Each required
 library gets a separate binding of `*ns*` while it loads. On return,
 even after a load error, the caller sees its own namespace again.
