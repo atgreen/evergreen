@@ -88,4 +88,38 @@
          notes)
        '("A function with a similar name exists: LIST."))
 
+;; #2086. Preserve the standard condition types and accessors while
+;; reporting the offending character, name or byte position.
+(defun check-report (type thunk &rest fragments)
+  (handler-case (progn (funcall thunk) (check fragments :no-error type))
+    (error (c)
+      (check fragments (type-of c) type)
+      (let ((text (princ-to-string c)))
+        (unless (every (lambda (part) (search part text)) fragments)
+          (check "missing report details" text fragments)))
+      c)))
+
+(check-report 'reader-error (lambda () (read-from-string ",x")) "," "backquote")
+(check-report 'reader-error (lambda () (read-from-string ")")) ")" "parenthesis")
+(check-report 'package-error
+              (lambda () (eval '(defpackage :diag-import (:import-from :cl-user #:diag-missing))))
+              "DIAG-MISSING" "COMMON-LISP-USER")
+(check-report 'package-error
+              (lambda () (eval '(defpackage :diag-import (:import-from :diag-absent #:x))))
+              "DIAG-ABSENT")
+(check-report 'program-error
+              (lambda () (eval '(loop for twice in '(1) for twice in '(2) collect twice)))
+              "LOOP" "TWICE")
+(uiop:with-temporary-file (:pathname path :type "bin" :prefix "egcl-decode-"
+                           :directory (uiop:default-temporary-directory))
+  (with-open-file (out path :direction :output :if-exists :supersede
+                            :element-type '(unsigned-byte 8))
+    (write-sequence #(72 105 233 10) out))
+  (with-open-file (in path :external-format :utf-8)
+    (let ((c (check-report 'stream-error (lambda () (read-line in)) "UTF-8" "byte position 2")))
+      (check "decoder stream" (eq in (stream-error-stream c)) t)))
+  (let ((c (check-report 'file-error (lambda () (open path :external-format :no-such-format))
+                         "NO-SUCH-FORMAT")))
+    (check "external format pathname" (file-error-pathname c) path)))
+
 (format t "~:[DIAGNOSTICS-FAIL ~D~;DIAGNOSTICS-PASS~]~%" (zerop *failures*) *failures*)

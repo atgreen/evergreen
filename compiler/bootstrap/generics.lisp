@@ -338,7 +338,7 @@ environment to lose. NIL for any other method."
           (list* ',op ',name ,@(mapcar (lambda (q) `',q) qualifiers)
                  (list ,@items) ',tail))))))
 
-(defun method-specializer (s spec)
+(defun method-specializer (s spec &optional defer)
   (cond ((and (consp spec) (eq (car spec) 'eql) (= (length spec) 2))
          (let ((form (second spec)))
            (unless (known-constant-p s form)
@@ -365,6 +365,12 @@ environment to lose. NIL for any other method."
                                      "GENERIC-FUNCTION" "STANDARD-GENERIC-FUNCTION"
                                      "STREAM" "PATHNAME" "READTABLE" "INTEGER" "FUNCTION" "VECTOR" "SIMPLE-VECTOR"
                                      "RESTART"))))
+         spec)
+        ;; A preceding DEFCLASS can create a forward-referenced class
+        ;; when loaded. Check unresolved names just before LOAD installs
+        ;; the method, keeping the method body compiled as usual.
+        ((and defer (symbolp spec))
+         (record-action s (list :initialize `(,(standard-name s "FIND-CLASS") ',spec)))
          spec)
         (t (error "Unsupported class specializer ~S" spec))))
 
@@ -576,7 +582,7 @@ environment to lose. NIL for any other method."
                       collect (if (consp p)
                                   (destructuring-bind (var type) p
                                     (declare (ignore var))
-                                    (method-specializer s type))
+                                    (method-specializer s type (and (not early) (session-native-file-p s))))
                                   t))))
          (w (session-world s))
          (body nil) (fields nil) (ignores-next nil)

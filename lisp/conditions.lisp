@@ -188,11 +188,13 @@
          (setf (%condition-report condition) "Invalid number of arguments")
          (error condition)))))
 
+(defun %with-report (condition text)
+  (setf (%condition-report condition) text)
+  condition)
+
 ;;; A PROGRAM-ERROR reporting TEXT, for calls with the wrong arguments.
 (defun %program-error (text)
-  (let ((condition (make-condition 'program-error)))
-    (setf (%condition-report condition) text)
-    (error condition)))
+  (error (%with-report (make-condition 'program-error) text)))
 
 (defun %signal (datum &rest args)
   (%dispatch (%coerce-condition datum args 'simple-condition)))

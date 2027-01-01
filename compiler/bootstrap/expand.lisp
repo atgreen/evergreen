@@ -1583,8 +1583,10 @@
                         (multiple-value-bind (symbol status) (find-symbol name source)
                           (unless (and status (or (not (eq source (find-package :keyword)))
                                                   (gethash name (world-keywords w))))
-                            (cerror "Intern the missing symbol in the source package." 'package-error
-                                    :package source)
+                            (cerror "Intern the missing symbol in the source package."
+                                    (%with-report (make-condition 'package-error :package source)
+                                      (format nil "DEFPACKAGE cannot import ~A from ~A: no such symbol"
+                                              name (package-name source))))
                             (setf symbol (target-intern w name source)))
                           symbol))))))
            (let* ((doc (assoc :documentation options))

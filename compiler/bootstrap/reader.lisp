@@ -325,9 +325,15 @@
           (:or (some #'test (cdr expr)))
           (:not (assert (= 2 (length expr))) (not (test (second expr))))))))
 
+(defun reader-failure (stream text)
+  (error (%with-report (make-condition 'reader-error :stream stream) text)))
+
 ;;; A user reader macro returns zero values for skipped text.
-(defun macro-result (function &rest arguments)
-  (let ((values (let ((*read-suppress* *suppress*))
+(defun macro-result (w function &rest arguments)
+  (declare (ignorable w))
+  (let ((values (let ((*read-suppress* *suppress*)
+                      #+egcl (egcl-prim::*recursive-reader* (world-recursive-reader w)))
+                  #+egcl (declare (special egcl-prim::*recursive-reader*))
                   (multiple-value-list (apply function arguments)))))
     (cond ((null values) +skip+) (*suppress* nil) (t (car values)))))
 
@@ -422,7 +428,7 @@
                (setf n (+ (* 10 (or n 0)) (digit-char-p ch))
                      ch (read-char stream)))
              (let ((user (reader-macro w prefix ch)))
-               (when user (return-from dispatch (macro-result user stream ch n))))
+               (when user (return-from dispatch (macro-result w user stream ch n))))
              (unless *suppress*
                ;; Only #R, #A and the two label macros require an argument.
                (when (if n (not (find ch "*(rRaA=#")) (find ch "rRaA=#"))
@@ -509,7 +515,7 @@
              (let ((user (reader-macro w ch)))
                (when user
                  (read-char stream)
-                 (return-from item (macro-result user stream ch))))
+                 (return-from item (macro-result w user stream ch))))
              ;; A user handler may delegate to the original standard
              ;; function. Its one-shot bypass leaves the character itself.
              (case (if (or (eq syntax t) (eq syntax :non-terminating)) ch syntax)
@@ -521,14 +527,14 @@
                           (setf (gethash form *source-offsets*) offset))
                         form)))
                (#\) (if *reading-line* (error "Unmatched close")
-                        (error 'reader-error :stream stream)))
+                        (reader-failure stream "Unmatched close parenthesis ')'")))
                (#\' (read-char stream) (list 'quote (required)))
                (#\" (read-char stream) (read-string-literal w stream ch))
                (#\` (read-char stream)
                     (let ((*depth* (1+ *depth*)))
                       (lower-backquote w (required))))
                (#\, (read-char stream)
-                    (unless (plusp *depth*) (error 'reader-error :stream stream))
+                    (unless (plusp *depth*) (reader-failure stream "Comma ',' outside a backquote"))
                     (let ((*depth* (1- *depth*))
                           (kind (case (peek-char nil stream)
                                   (#\@ (read-char stream) :splice)

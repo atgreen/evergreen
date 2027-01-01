@@ -1240,6 +1240,9 @@
                (call-reading w (lambda ()
                                  (read-target w (if (eq stream t) *terminal-io* (or stream *standard-input*))
                                               errorp value consume *read-suppress* recursive)))))
+        ;; A delegating macro may reach public READ via FDEFINITION,
+        ;; even on a different stream. It needs the same source parser.
+        (setf (world-recursive-reader w) #'source-read)
         (helper "READ"
                 (lambda (&optional stream (errorp t) value recursive)
                   (if (and recursive (boundp '*depth*))
@@ -1631,6 +1634,8 @@
                     (intern "%USER-TERMINATOR-P" (world-package-library w)))
               (world-reader-package w))
       (import (condition-symbol s "%READER-PACKAGE-ERROR") (world-reader-package w))
+      (import (condition-symbol s "%WITH-REPORT") (world-reader-package w))
+      (import (condition-symbol s "%WITH-REPORT") (world-input-package w))
       ;; The MOP signals PROGRAM-ERROR for a call with the wrong arguments.
       (import (list (condition-symbol s "%PROGRAM-ERROR") (condition-symbol s "%RESTART-P"))
               (world-mop-package w))

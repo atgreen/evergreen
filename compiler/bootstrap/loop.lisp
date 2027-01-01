@@ -55,7 +55,8 @@
                  (let ((form (take)))
                    (if (and it (equal (%loop-key form) "IT")) it form)))
                (bind (var value)
-                 (when (assoc var bindings) (error 'program-error))
+                 (when (assoc var bindings)
+                   (definition-error s "Duplicate LOOP variable ~S" var))
                  (push (list var value) bindings)
                  var)
                (emit (form) (push form body))
@@ -445,6 +446,12 @@
                      ((member x '(block return-from tagbody go when unless macrolet
                                   gethash length aref funcall copy-list last min max)) (op x))
                      ((atom x) x)
+                     ;; A binding such as (> NIL) is not a call to >.
+                     ;; Only the initializer and body contain forms.
+                     ((eq (car x) 'let*)
+                      `(let* ,(loop for (var init) in (second x)
+                                    collect (list var (walk init)))
+                         ,@(mapcar #'walk (cddr x))))
                      ((eq (car x) 'setq)
                       `(progn ,@(loop for (var value) on (cdr x) by #'cddr
                                       collect `(,(op 'setf) ,var ,(walk value)))))

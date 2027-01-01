@@ -300,6 +300,8 @@
     (import (list (intern "%USER-READER-MACRO" packages) (intern "%USER-TERMINATOR-P" packages))
             readers)
     (import (intern "%READER-PACKAGE-ERROR" conditions) readers)
+    (import (intern "%WITH-REPORT" conditions) readers)
+    (import (intern "%WITH-REPORT" conditions) inputs)
     (import (intern "%READ-CELL" packages) conditions)
     (import (intern "%PACKAGE-PREFIX" packages) streams)
     (import (list (intern "%RANDOM-STATE-WORDS" numbers) (intern "%RESTORE-RANDOM-STATE" numbers)) mop)

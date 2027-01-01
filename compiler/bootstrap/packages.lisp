@@ -371,7 +371,7 @@
                  (list (standard-name s "FUNCTION") (intern arg (world-vector-package w))))
                 ((member arg '("%FILL-LITERAL-TABLE" "%COPY-COMPILER-TABLE" "%NAMED-HELPER" "%DESIGNATOR-RESOLVER" "%FORWARD-DESIGNATORS") :test #'equal)
                  (list (standard-name s "FUNCTION") (intern arg (world-hash-package w))))
-                ((member arg '("%REPORT" "%READER-PACKAGE-ERROR" "%PROGRAM-ERROR") :test #'equal)
+                ((member arg '("%REPORT" "%WITH-REPORT" "%READER-PACKAGE-ERROR" "%PROGRAM-ERROR") :test #'equal)
                  (list (standard-name s "FUNCTION") (condition-symbol s arg)))
                 ((member arg '("%RESIDENT-VALUE" "%USER-READER-MACRO" "%USER-TERMINATOR-P"
                                "%STANDARD-REDEFINED-P") :test #'equal)
