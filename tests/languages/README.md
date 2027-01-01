@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 341 example programs, and compares each example's output
+inventory and 344 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1448,7 +1448,14 @@ destructuring, metadata and persistent updates. Removing an extra key
 with `dissoc` preserves the type. Removing a declared field produces a
 plain map. Records satisfy `map?` and `record?` and are not callable.
 
-`class`, `type` and `instance?` use native type descriptors. Short names
+You can put `defrecord` and `deftype` inside a function. For example,
+compiling `(defn build [] (defrecord Parcel [weight]))` reserves the
+Vars `->Parcel` and `map->Parcel`. Calling `(build)` binds them and makes
+the class name `Parcel` available to later forms. Repeated calls return
+the same class. Methods can read fields but cannot capture local variables
+from `build`.
+
+`class`, `class?`, `type` and `instance?` use native type descriptors. Short names
 like `String`, `Long`, `Number` and `Object` refer to native categories.
 The native collection categories are `Map`, `Set`, `Vector`, `List` and
 `Seq`. No Java class loader or reflection is available. The `:type`

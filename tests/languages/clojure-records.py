@@ -4,6 +4,42 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(defn build [v]
+  (let [k (defrecord Parcel [weight])]
+    (prn (class? k) (identical? k (class (->Parcel v))))
+    (->Parcel v)))
+(prn (boolean (resolve 'Parcel)) (boolean (resolve '->Parcel)) (bound? #'->Parcel) (bound? #'map->Parcel))
+(prn (try (->Parcel 5) (catch Throwable e :unbound)))
+(let [p (build 42) q (build 43)]
+  (prn (identical? (class p) (class q)) (:weight p) (:weight q) (= p (map->Parcel {:weight 42})))
+  (prn (try (empty p) (catch Throwable e :unsupported))))
+(defn another [value]
+  (deftype Unit [n])
+  (let [u (->Unit value)] (prn (.-n u) (empty u) (= (class u) (class (->Unit 1))))))
+(prn (boolean (resolve 'Parcel)) (instance? Parcel (->Parcel 1)))
+(another 13)
+(prn (bound? #'->Unit) (instance? Unit (Unit. 9)))
+(defprotocol Track (read-it [obj]))
+(defn make-obj [x]
+  (defrecord Wrapped [v] Track (read-it [_] v))
+  (->Wrapped x))
+(prn (read-it (make-obj 42)))
+(prn (try (eval '(defn wrap [x] (deftype Captured [] Track (read-it [_] x))))
+          :ok (catch Throwable e :bad)))
+""", """false true false false
+:unbound
+true true
+true true
+true 42 43 true
+:unsupported
+true true
+13 nil true
+true true
+42
+:bad
+""", "nested types, constructor binding time, class identity and method scope")
+
+compare("""
 (def f (new Boolean "false"))
 (def t (Boolean. "TRUE"))
 (prn (mapv #(vector (boolean? %) (true? %) (false? %) (boolean %) (if % :yes :no) (not %)) [t f true false nil]))
@@ -284,13 +320,15 @@ bad = """(defprotocol Sized (size [x]))
 (defrecord Wrong [x x])
 (defprotocol Empty (bad []))
 (size (->Bag 21))
+(defn broken [] (defrecord Unfinished [x]) missing)
+[(resolve 'Unfinished) (resolve '->Unfinished) (resolve 'map->Unfinished)]
 """
 for tier in ("t1", "t2", "auto"):
     p = subprocess.run([binary, "--tier", tier], input=bad, capture_output=True,
                        text=True, timeout=30)
     assert (p.returncode, p.stdout.splitlines()) == (0, [
-        "Sized", "user.Bag", "#'user/b", "42", "42", "21"]), p
-    assert p.stderr.count("<stdin>:") == 4, p
+        "Sized", "user.Bag", "#'user/b", "42", "42", "21", "[nil nil nil]"]), p
+    assert p.stderr.count("<stdin>:") == 5, p
     for message in ("no matching signature", "unbound name missing", "duplicate field",
                     "requires a receiver"):
         assert message in p.stderr, p

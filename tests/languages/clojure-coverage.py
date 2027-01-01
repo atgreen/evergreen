@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "0761e067febbcba2a016f8fc35a83822506efc8c8d8e81108a0e258d2a7ced5e"
+PROBE_DIGEST = "c87f0d25e4263a847705e92c248ab9f304c8f0b7fade96babe4d08aaa2e20885"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -361,6 +361,9 @@ PROBES = [
     ("clojure.core/tagged-literal?", "1", "(mapv tagged-literal? [nil 'demo/x (tagged-literal 'demo/x false)])"),
     ("clojure.core/boolean", "1", "(mapv boolean [nil false true 0 [] {} \"\"])"),
     ("clojure.core/boolean?", "1", "(mapv boolean? [nil false true 0 :yes])"),
+    ("clojure.core/class?", "1", "(mapv class? [nil :x 1 (class 1) (class []) (class nil)])"),
+    ("clojure.core/defrecord", "2+", "(let [k (defrecord Parcel [n])] [(= k (class (->Parcel 1))) (:n (map->Parcel {:n 2}))])"),
+    ("clojure.core/deftype", "2+", "(let [k (deftype Token [id])] [(= k (class (->Token 1))) (.-id (->Token 2))])"),
 ]
 
 

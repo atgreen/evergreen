@@ -195,7 +195,17 @@
       (error "no public field ~A" key))
     (instance-slot object key)))
 
-(defun install-type (node args record-p)
+(defun publish-type (class imports roots)
+  (dolist (cell imports)
+    (setf (gethash (second cell) *vars*) cell)
+    (remhash (second cell) *macros*))
+  (loop for (cell . fn) in roots do
+    (setf (gethash (second cell) *vars*) cell)
+    (remhash (second cell) *macros*)
+    (update-root cell fn))
+  class)
+
+(defun install-type (node args record-p &key nested)
   (unless (>= (length args) 2) (fail node "expected type name and fields"))
   (let* ((name (symbol-name (identifier (first args))))
          (fields (bindings (second args)))
@@ -220,20 +230,29 @@
       (setf groups (cddr groups)))
     ;; Methods can construct another instance of their own type.
     ;; Keep the constructor cells private until the methods compile.
-    (let* ((bindings (list (list class (qualify name))
-                           (list (if record-p (lambda (&rest values) (construct-record class values))
-                                     constructor)
-                                 (qualify (concatenate 'string name ".")))
-                           (list constructor (qualify (concatenate 'string "->" name))))))
+    (let* ((imports (list (list class (qualify name))
+                          (list (if record-p (lambda (&rest values) (construct-record class values))
+                                    constructor)
+                                (qualify (concatenate 'string name ".")))))
+           (factories (list (list constructor (qualify (concatenate 'string "->" name))))))
       (when record-p
         (push (list (lambda (map) (record-from-map class map))
-                    (qualify (concatenate 'string "map->" name))) bindings))
-      (let ((*pending-definitions* (mapcar #'list bindings)))
-        (extend-groups class groups nil :owner class))
-      (dolist (cell bindings)
-        (setf (gethash (second cell) *vars*) cell)
-        (remhash (second cell) *macros*)))
-    class))
+                    (qualify (concatenate 'string "map->" name))) factories))
+      ;; Nested forms reserve the factory Vars during compilation. The
+      ;; class name and factory roots become visible only on execution.
+      (let* ((roots (loop for (fn key) in factories
+                          for cell = (or (find-var-cell key) (list (unbound-root key) key))
+                          collect (cons cell fn)))
+             (pending (loop for (cell) in roots collect (list cell))))
+        ;; Direct methods can use fields, but cannot capture outer locals.
+        (let ((*body* nil)
+              (*pending-definitions* (append (mapcar #'list imports) pending *pending-definitions*)))
+          (extend-groups class groups nil :owner class))
+        (if nested
+            (progn
+              (setf *pending-definitions* (append pending *pending-definitions*))
+              (result :invoke (literal #'publish-type) (literal class) (literal imports) (literal roots)))
+            (publish-type class imports roots))))))
 
 (defun record-type-of (x)
   (and (pmap-p x) (pmap-record x)))
@@ -257,5 +276,6 @@
                          (let ((tag (lookup (metadata x) (keyword-name "type"))))
                            (if (member tag '(nil :false)) (value-class x) tag))))
   (funcall bind "class" #'value-class)
+  (funcall bind "class?" (lambda (x) (if (native-class-p x) :true :false)))
   (funcall bind "instance?" #'instance-of)
   (funcall bind "dissoc" (lambda (map &rest keys) (reduce #'without-key keys :initial-value map))))

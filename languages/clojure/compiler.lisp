@@ -498,6 +498,8 @@
                    ((equal op "var") (compile-var node args))
                    ((equal op "binding") (compile-binding node args))
                    ((equal op "reify") (compile-reify args))
+                   ((equal op "defrecord") (install-type node args t :nested t))
+                   ((equal op "deftype") (install-type node args nil :nested t))
                    ((equal op "extend-type")
                     (extend-groups (class-at (first args)) (rest args) nil :runtime t))
                    ((equal op "extend-protocol")
