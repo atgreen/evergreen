@@ -773,9 +773,18 @@ heap. Checksums detect accidental damage. **Only load trusted files.**
 On Linux the loader reads the runtime fingerprint and embedded unit
 from read-only private mappings of /proc/self/exe. The running executable
 is protected against writes. The loader keeps a buffered fallback and
-always copies the native unit for external --image files. The checksum,
-object verifier, linker and RX installation still run on every launch.
+always copies the native unit for external --image files.
 The heap has its own private writable mapping for relocation.
+
+On Linux x86-64 EGCL reads back the code and checks the heap checksum
+before publishing a saved executable. A standalone application running
+its own mapped image skips both full-file checksum passes at startup.
+It still checks the header, build identity, ranges and entry point.
+Damage after saving can therefore cause a crash or incorrect results.
+Set `EGCL_VERIFY_IMAGE=1` to repeat the full checks at launch. Any value
+of this variable enables them. External `--image` files, the REPL,
+language images and buffered fallback loads always run the full checks.
+Checksums detect accidental changes and provide no authentication.
 
 Saving a live REPL with its incremental compiler and saving T2 code are
 outside this file-unit path. Run `python3 tests/selfhost/application.py

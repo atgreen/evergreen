@@ -624,3 +624,44 @@ Absolute times varied substantially with host load.
 
 - Before 388,945,696 bytes, SHA-256 `1930635b147f57ee36e31b150ddb4b2bc2fdae34e41e12bf16916b8a9f4e2c27`
 - After 388,945,888 bytes, SHA-256 `fc538e18f30e1e6ddb7770803736b1fdf4700b0219acfbbab5f16f2d2d298039`
+
+### 🟩 Check embedded application bytes before publication
+
+On Linux x86-64 the writer compares the saved native unit with the
+original bytes and validates the heap checksum before publishing the
+executable. The default loader can then skip both checksum passes for
+its own mapped application. It still checks build identity, bounds,
+entry, code and heap references. Run with `EGCL_VERIFY_IMAGE=1` to
+detect accidental changes after saving. Separate images, workers,
+REPLs and language executables still use full validation. See
+[image checks](../../docs/developer/preview.md) for the tradeoff.
+
+To isolate repeated validation, compare **the same executable** with
+full checking and the default, in alternating order.
+
+```sh
+python3 bench/startup/apps.py --verify-before --pairs 31 ./ocicl ./ocicl version
+```
+
+In 31 warm pairs first output took 304.77 → 289.37 ms (paired ratio
+0.908, 95% interval 0.879–0.965), exit 356.52 → 341.59 ms (0.923,
+0.899–0.970). User CPU fell from 591 to 475 ms, system CPU stayed at
+259 ms, minor faults fell from 92,948 to 91,205 and peak RSS from
+668 to 658 MiB. In a separate 21-pair comparison with 6e6774ecd,
+version user CPU fell from 700 to 559 ms, system CPU rose from 313 to
+323 ms, minor faults rose from 90,965 to 91,214. No major faults.
+Builds were running. Measurements precede naming the two source modes.
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 353.50 → 321.97 | 0.946 (0.892–0.965) | 425.42 → 394.64 | 0.913 (0.887–0.988) | 666.4 → 657.8 |
+| OCICL lint | 361.66 → 342.53 | 1.041 (0.938–1.091) | 432.53 → 412.52 | 1.040 (0.948–1.163) | 669.0 → 657.9 |
+| Squares | 108.98 → 90.92 | 0.812 (0.756–0.934) | 116.28 → 97.26 | 0.845 (0.759–0.969) | 140.1 → 141.1 |
+| Compiler eval | 125.33 → 121.77 | 0.954 (0.918–1.111) | 144.20 → 142.59 | 0.998 (0.917–1.117) | 140.2 → 140.2 |
+
+- Before 388,945,888 bytes, SHA-256 `fc538e18f30e1e6ddb7770803736b1fdf4700b0219acfbbab5f16f2d2d298039`
+- After 388,955,984 bytes, SHA-256 `837e7dd8b405d7ebee86013d8f48eacda819628bd689adef1b488f1d8d433a29`
+
+🟥 **Discarded experiment.** Using single-threaded XXH3 for both checks
+in a separate build reduced version user CPU by 98 ms but delayed first
+output from 304 to 335 ms (21 pairs, ratio 1.084, 1.009–1.146).

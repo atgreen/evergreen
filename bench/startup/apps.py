@@ -21,11 +21,15 @@ def deadline(signum, frame):
     raise TimeoutError("no completion within 60 seconds")
 
 
-def launch(program, args, home):
+def launch(program, args, home, verify=None):
     # Keep diagnostics out of the first-byte timing and avoid a second pipe
     # that could fill while we're reading stdout.
     with tempfile.TemporaryFile() as errors:
         env = dict(os.environ, HOME=home, XDG_CACHE_HOME=home + "/cache")
+        if verify is not None:
+            env.pop("EGCL_VERIFY_IMAGE", None)
+            if verify:
+                env["EGCL_VERIFY_IMAGE"] = "1"
         start = time.monotonic_ns()
         with subprocess.Popen([program, *args], env=env, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=errors, bufsize=0) as child:
@@ -68,6 +72,8 @@ def main():
     signal.signal(signal.SIGALRM, deadline)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pairs", type=int, default=21)
+    parser.add_argument("--verify-before", action="store_true",
+                        help="force full EGCL image checks only for the first build")
     parser.add_argument("--ocicl", action="store_true",
                         help="compare OCICL version reports across different runtimes")
     parser.add_argument("before", type=Path)
@@ -91,7 +97,8 @@ def main():
     with tempfile.TemporaryDirectory() as home:
         for pair in range(options.pairs + 1):
             for i in ((0, 1) if pair % 2 else (1, 0)):
-                output, row = launch(programs[i], options.args, home)
+                output, row = launch(programs[i], options.args, home,
+                                     i == 0 if options.verify_before else None)
                 if pair == 0:
                     expected[i] = output
                     if options.ocicl:

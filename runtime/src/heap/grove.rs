@@ -1731,7 +1731,7 @@ mod tests {
         let (image, mut roots, _) = unsafe {
             h.restore(
                 &mut file,
-                "incoming",
+                crate::heap::image::Source::Checked("incoming"),
                 vec![h.nil()],
                 0,
                 Default::default(),

@@ -1550,6 +1550,7 @@ pub(super) fn save(
         return Err("invalid destination".into());
     }
     let mut out = private_output(executable)
+        .read(executable && cfg!(all(target_os = "linux", target_arch = "x86_64")))
         .open(&temp)
         .map_err(|e| e.to_string())?;
     let result = (|| -> io::Result<()> {
@@ -1591,6 +1592,26 @@ pub(super) fn save(
         let aligned = out.stream_position()?.next_multiple_of(16);
         out.seek(SeekFrom::Start(aligned))?;
         w.dump_window(&mut out, &[]).map_err(io::Error::other)?;
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        if executable {
+            // Verify the actual bytes of the private temporary file before
+            // publication. No code from the new application is executed.
+            use std::os::unix::fs::FileExt;
+            let mut buf = vec![0; 65536];
+            let mut pos = offset + 40;
+            for bytes in code.chunks(buf.len()) {
+                let chunk = &mut buf[..bytes.len()];
+                out.read_exact_at(chunk, pos)?;
+                if chunk != bytes {
+                    return Err(io::Error::other("damaged application code"));
+                }
+                pos += bytes.len() as u64;
+            }
+            // SAFETY: the file is still exclusively owned by this writer.
+            let end = out.stream_position()?;
+            unsafe { egcl_runtime::heap::ConsSpace::check_saved_heap(&out, aligned, end) }
+                .map_err(io::Error::other)?;
+        }
         if executable {
             out.write_all(&offset.to_le_bytes())?;
             // The build marks the bundled REPL, which accepts runtime
@@ -1670,6 +1691,7 @@ pub(super) struct Restore {
     file: File,
     pub(super) compiler: u64,
     entry: usize,
+    embedded_app: bool,
     end: u64,
 }
 
@@ -1680,7 +1702,13 @@ impl Restore {
         }
         // SAFETY: The CLI accepts trusted build-local images only. The
         // original unit has just been linked in a fresh window.
-        let extra = unsafe { w.restore_window(&mut self.file) }?;
+        let extra = unsafe {
+            if self.embedded_app {
+                w.restore_embedded_application(&mut self.file)
+            } else {
+                w.restore_window(&mut self.file)
+            }
+        }?;
         if !extra.is_empty() || self.file.stream_position().map_err(|e| e.to_string())? != self.end
         {
             return Err("trailing application data".into());
@@ -1746,7 +1774,12 @@ fn load(mut file: File, offset: u64, repl: bool, worker: Option<Worker>) -> Comp
             file.read_exact(&mut code)?;
             std::borrow::Cow::Owned(code)
         };
-        if checksum(compiler, entry, &code) != word(32) {
+        // Only the running application's own image can rely on save-time
+        // checks. Keep external images, language workers and REPLs strict.
+        let embedded_app = cfg!(all(target_os = "linux", target_arch = "x86_64"))
+            && offset != 0 && !repl && worker.is_none() && executable.is_some()
+            && std::env::var_os("EGCL_VERIFY_IMAGE").is_none();
+        if !embedded_app && checksum(compiler, entry, &code) != word(32) {
             return Err(io::Error::other("damaged application code"));
         }
         let aligned = limit.next_multiple_of(16);
@@ -1759,6 +1792,7 @@ fn load(mut file: File, offset: u64, repl: bool, worker: Option<Worker>) -> Comp
                 file,
                 compiler,
                 entry: entry as usize,
+                embedded_app,
                 end,
             },
         ))

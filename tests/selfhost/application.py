@@ -144,6 +144,20 @@ for executable in (False, True):
             run([app, "--version"], 42, "--version")
         start = int.from_bytes(clean[-16:-8], "little") if executable else 0
         assert clean[start:start + 8] == b"EGUNIT02"
+        # A wrong stored checksum leaves the program itself intact. Only
+        # the native Linux x64 standalone path can rely on save-time checks.
+        if executable and sys.platform == "linux" and platform.machine() == "x86_64":
+            changed = bytearray(clean)
+            changed[start + 32] ^= 1
+            probe = app.with_suffix(".checksum")
+            probe.write_bytes(changed)
+            probe.chmod(app.stat().st_mode)
+            run([probe, "--", "embedded"], 42, "embedded")
+            strict = subprocess.run([probe], cwd=work,
+                                    env={"PATH": "/nonexistent", "EGCL_VERIFY_IMAGE": "1"},
+                                    capture_output=True, text=True, timeout=30)
+            assert strict.returncode == 1 and not strict.stdout
+            assert "damaged application code" in strict.stderr, strict
         for offset, message in [(start + 40, "damaged application code"),
                                 (-17 if executable else -1, "damaged core"),
                                 (start + 31, "invalid application header")]:
@@ -155,7 +169,10 @@ for executable in (False, True):
             replacement.write_bytes(damaged)
             replacement.chmod(app.stat().st_mode)
             replacement.replace(app)
-            result = subprocess.run(command, cwd=work, env={"PATH": "/nonexistent"},
+            env = {"PATH": "/nonexistent"}
+            if executable and message != "invalid application header":
+                env["EGCL_VERIFY_IMAGE"] = "1"
+            result = subprocess.run(command, cwd=work, env=env,
                                     capture_output=True, text=True, timeout=30)
             assert result.returncode == 1 and not result.stdout and message in result.stderr, result
 

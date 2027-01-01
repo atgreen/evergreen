@@ -61,6 +61,13 @@ const DIRECT: usize = usize::from_le_bytes(*b"EGHEAP04");
 const MAGIC: usize = usize::from_le_bytes(*b"EGHEAP03");
 pub(crate) const HEADER: usize = 12;
 
+/// Both paths require a matching runtime. Only the running application
+/// may rely on the integrity checks performed by its writer.
+pub(crate) enum Source<'a> {
+    Checked(&'a str),
+    Embedded(&'a str),
+}
+
 // A decoded image has its own NIL, mapped objects and collector metadata.
 // It needs no allocation space until the window accepts the saved roots.
 pub(crate) struct Restored {
@@ -89,6 +96,19 @@ impl Restored {
 }
 
 impl ConsSpace {
+    /// # Safety
+    /// No other writer may modify the temporary file during this check.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub unsafe fn check_saved_heap(file: &File, start: u64, end: u64) -> Result<(), String> {
+        let len = end.checked_sub(start).ok_or("invalid saved heap")? as usize;
+        let mapping = unsafe { Mapping::open(file)? };
+        let bytes = unsafe { mapping.range::<u8>(start as usize, len)? };
+        if len < HEADER * 8 || bytes[8..16] != checksum(&bytes[16..]).to_le_bytes() {
+            return Err("damaged core".into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn dump(
         &self,
         file: &mut File,
@@ -291,12 +311,16 @@ impl ConsSpace {
     pub(crate) unsafe fn restore(
         &self,
         file: &mut File,
-        build: &str,
+        source: Source<'_>,
         mut pins: Vec<usize>,
         stub: usize,
         mut versions: HashMap<usize, usize>,
         link: impl FnOnce(&mut &[u8], &mut Vec<usize>, &mut HashMap<usize, usize>) -> Result<(), String>,
     ) -> Result<(Restored, Vec<usize>, Vec<u8>), String> {
+        let (build, embedded_app) = match source {
+            Source::Checked(build) => (build, false),
+            Source::Embedded(build) => (build, true),
+        };
         let mapping = unsafe { Mapping::open(file)? };
         let base = file.stream_position().map_err(|e| e.to_string())? as usize;
         if !base.is_multiple_of(16) {
@@ -312,7 +336,7 @@ impl ConsSpace {
         if (!direct && words[0] != MAGIC) || words[2] != checksum(build.as_bytes()) {
             return Err("incompatible core".into());
         }
-        if words[1] != checksum(&bytes[16..]) {
+        if !embedded_app && words[1] != checksum(&bytes[16..]) {
             return Err("damaged core".into());
         }
         let unit_len = words[3];
@@ -618,7 +642,7 @@ mod tests {
         file.write_all(&bytes).unwrap();
         file.rewind().unwrap();
         let result = unsafe {
-            heap.restore(&mut file, "same", vec![heap.nil()], 0, HashMap::new(), |_, _, _| Ok(()))
+            heap.restore(&mut file, Source::Checked("same"), vec![heap.nil()], 0, HashMap::new(), |_, _, _| Ok(()))
         };
         assert_eq!(result.err().as_deref(), Some("invalid saved identity"));
     }
@@ -636,14 +660,14 @@ mod tests {
         h.dump(&mut file, "same", b"body", &[h.nil(), 0x1007], &[root]).unwrap();
         file.rewind().unwrap();
         let failed = unsafe {
-            h.restore(&mut file, "same", vec![h.nil()], 0, HashMap::new(),
+            h.restore(&mut file, Source::Checked("same"), vec![h.nil()], 0, HashMap::new(),
                 |_, _, _| Err("link failed".into()))
         };
         assert_eq!(failed.err().as_deref(), Some("link failed"));
         assert_eq!(h.fields(root).unwrap().0, 0x1007);
         file.rewind().unwrap();
         let (image, roots, unit) = unsafe {
-            h.restore(&mut file, "same", vec![h.nil()], 0, HashMap::new(), |code, pins, _| {
+            h.restore(&mut file, Source::Checked("same"), vec![h.nil()], 0, HashMap::new(), |code, pins, _| {
                 assert_eq!(*code, b"body");
                 pins.push(0x3007);
                 *code = &code[1..];
@@ -655,7 +679,7 @@ mod tests {
         // internal pointer, the final NIL and the external reference.
         file.rewind().unwrap();
         let (second, other, _) = unsafe {
-            h.restore(&mut file, "same", vec![h.nil(), 0x5007], 0, HashMap::new(),
+            h.restore(&mut file, Source::Checked("same"), vec![h.nil(), 0x5007], 0, HashMap::new(),
                 |_, _, _| Ok(()))
         }.unwrap();
         assert_ne!(image.heap().nil(), second.heap().nil());
@@ -699,7 +723,7 @@ mod tests {
         file.write_all(&bytes).unwrap();
         file.rewind().unwrap();
         let result = unsafe {
-            heap.restore(&mut file, "same", vec![heap.nil()], 0, HashMap::new(), |_, _, _| Ok(()))
+            heap.restore(&mut file, Source::Checked("same"), vec![heap.nil()], 0, HashMap::new(), |_, _, _| Ok(()))
         };
         assert_eq!(result.err().as_deref(), Some("bad mapped reference"));
     }
@@ -717,7 +741,7 @@ mod tests {
         h.dump(&mut file, "same", &[], &[h.nil()], &roots).unwrap();
         file.rewind().unwrap();
         let (image, roots, _) = unsafe {
-            h.restore(&mut file, "same", vec![h.nil()], 0, HashMap::new(), |_, _, _| Ok(()))
+            h.restore(&mut file, Source::Checked("same"), vec![h.nil()], 0, HashMap::new(), |_, _, _| Ok(()))
         }.unwrap();
         image.install(&mut h);
         for &key in &roots {
@@ -760,7 +784,7 @@ mod tests {
             file.write_all(&bytes).unwrap();
             file.rewind().unwrap();
             let result = unsafe {
-                h.restore(&mut file, "same", vec![h.nil()], 0, HashMap::new(), |_, _, _| Ok(()))
+                h.restore(&mut file, Source::Checked("same"), vec![h.nil()], 0, HashMap::new(), |_, _, _| Ok(()))
             };
             assert_eq!(result.err().as_deref(), Some("invalid core object count"));
         }
@@ -826,7 +850,7 @@ mod tests {
             unsafe {
                 h.restore(
                     &mut file,
-                    build,
+                    Source::Checked(build),
                     vec![h.nil(), pin, 0x3003],
                     9876,
                     HashMap::from([(0x3003, 55)]),

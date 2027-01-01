@@ -204,6 +204,17 @@ impl Window {
     /// by dump_window. Never overwrite or truncate a mapped file in place.
     /// No heap references from the previous window may survive the call.
     pub unsafe fn restore_window(&mut self, file: &mut File) -> Result<Vec<u8>, String> {
+        unsafe { self.restore_window_inner(file, false) }
+    }
+
+    /// # Safety
+    /// As for restore_window, and the file must be the running application's
+    /// own immutable executable, verified by this runtime when saved.
+    pub unsafe fn restore_embedded_application(&mut self, file: &mut File) -> Result<Vec<u8>, String> {
+        unsafe { self.restore_window_inner(file, true) }
+    }
+
+    unsafe fn restore_window_inner(&mut self, file: &mut File, embedded_app: bool) -> Result<Vec<u8>, String> {
         let pins = self.core_pins();
         let versions: HashMap<_, _> = self
             .bodies
@@ -226,7 +237,11 @@ impl Window {
         let (image, roots, unit) = unsafe {
             self.conses.restore(
                 file,
-                &build,
+                if embedded_app {
+                    crate::heap::image::Source::Embedded(&build)
+                } else {
+                    crate::heap::image::Source::Checked(&build)
+                },
                 pins,
                 egcl_closure_entry as *const () as usize,
                 versions,
