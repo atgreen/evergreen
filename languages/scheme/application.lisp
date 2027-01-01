@@ -245,21 +245,8 @@
           ((eq op (identifier "define-library")) (define-library node))
           (t (execute-form (expand-program-form node))))))
 
-(defun banner ()
-  (format t "Evergreen Scheme ~A (~A, ~A)~%"
-          (lisp-implementation-version) (string-downcase (machine-type)) (software-type))
-  (write-line "Copyright (C) 2026 Anthony Green.")
-  (write-line "Licensed under the GNU GPL version 3 or later, with the Classpath Exception. No warranty.")
-  (terpri)
-  (write-line "Type :quit or press Ctrl-D to exit.")
-  (terpri)
-  (finish-output))
-
 (defun prompt (continuation)
-  (write-string (if continuation (egcl-ext::%repl-paint :dim "... ")
-                    (egcl-ext::%repl-paint :prompt "EGSCM> "))
-                *error-output*)
-  (finish-output *error-output*))
+  (show-prompt continuation "EGSCM> "))
 
 (defun definition-form-p (node)
   (let* ((head (source-operator node))
@@ -274,17 +261,14 @@
                               (identifier "define-record-type")))))))
 
 (defun run-source (stream name repl &optional noinform)
-  (let* ((started nil) (pending nil)
-         (interactive (and repl (interactive-stream-p stream)))
+  (let* ((started nil) (pending nil) (known nil) (unread nil)
          (input (make-source :stream stream :name name :script (not repl)
-                             :prompt (and interactive #'prompt)
+                             :prompt (and (greet "Scheme" stream repl noinform) #'prompt)
                              :paths (unless (or repl (eq stream *standard-input*))
                                       (list (namestring (truename name)))))))
-    (when (and interactive (not noinform)) (banner))
     ;; A program in a file is read to its end first, so calls to its
     ;; top-level procedures can be compiled knowing what they reach. A
     ;; read error still appears only after the forms before it have run.
-    (let ((known nil) (unread nil))
     (when (and *direct* (not repl) (not (eq stream *standard-input*)))
       (setf pending (loop for form = (handler-case (read-form input)
                                        (error (condition) (setf unread condition) nil))
@@ -294,55 +278,48 @@
              (cond (pending (pop pending))
                    (unread (error unread))
                    (t (read-form input)))))
-    (loop
-      (let ((node nil))
-        (handler-case
-            (progn
-              (setf node (next-form))
-              (unless node (return))
-              (when (and repl (eq (syntax-value node) (identifier ":quit"))) (return))
-              (when (and (not repl) (not started))
-                (setf started t)
-                ;; A program with explicit imports starts from an empty
-                ;; environment. The REPL and scripts without imports keep
-                ;; the interactive prelude.
-                (when (member (source-operator node)
-                              (list (identifier "import") (identifier "define-library")))
-                  (setf *interaction* (empty-environment)
-                        *imported-bindings* (scheme-env-imports *interaction*)
-                        *globals* (scheme-env-globals *interaction*)
-                        *syntax-environment* (scheme-env-syntax *interaction*))))
-              (cond
-                ((and (not repl) (definition-form-p node))
-                 ;; Allocate the whole definition group's cells before compiling
-                 ;; any procedure. Keep each initializer a separate top-level
-                 ;; form so it runs once, in order, with its own source location.
-                 (let ((definitions (list node)))
-                   (loop for form = (and (or pending (not unread)) (next-form)) while form do
-                     (unless (definition-form-p form)
-                       (push form pending)
-                       (return))
-                     (push form definitions))
-                   (dolist (form (expand-body (nreverse definitions) *syntax-environment* t))
-                     (setf node form)
-                     (let ((*known-procedures* known)) (execute-form form)))))
-                (t
-                 (let ((value (let ((*known-procedures*
-                                      (and (not (member (source-operator node)
-                                                        (list (identifier "import")
-                                                              (identifier "define-library"))))
-                                           known)))
-                                (top-level node))))
-                   (when repl
-                     (dolist (item (if (packet-p value) (packet-values value) (list value)))
-                       (unless (eq item +unspecified+) (write-value item) (terpri)))
-                     (finish-output))))))
-          (error (condition)
-            (let ((text (princ-to-string condition)))
-              (when (and node (not (eql 0 (search name text))))
-                (format *error-output* "~A: " (syntax-location node)))
-              (format *error-output* "~A~%" text))
-            (unless repl (egcl-ext:exit :code 1))))))))))
+      (interact name repl
+        (lambda ()
+          (let ((node (next-form)))
+            (unless (and node repl (eq (syntax-value node) (identifier ":quit"))) node)))
+        (lambda (node running)
+          (when (and (not repl) (not started))
+            (setf started t)
+            ;; A program with explicit imports starts from an empty
+            ;; environment. The REPL and scripts without imports keep
+            ;; the interactive prelude.
+            (when (member (source-operator node)
+                          (list (identifier "import") (identifier "define-library")))
+              (setf *interaction* (empty-environment)
+                    *imported-bindings* (scheme-env-imports *interaction*)
+                    *globals* (scheme-env-globals *interaction*)
+                    *syntax-environment* (scheme-env-syntax *interaction*))))
+          (cond
+            ((and (not repl) (definition-form-p node))
+             ;; Allocate the whole definition group's cells before compiling
+             ;; any procedure. Keep each initializer a separate top-level
+             ;; form so it runs once, in order, with its own source location.
+             (let ((definitions (list node)))
+               (loop for form = (and (or pending (not unread)) (next-form)) while form do
+                 (unless (definition-form-p form)
+                   (push form pending)
+                   (return))
+                 (push form definitions))
+               (dolist (form (expand-body (nreverse definitions) *syntax-environment* t))
+                 (funcall running form)
+                 (let ((*known-procedures* known)) (execute-form form)))))
+            (t
+             (let ((value (let ((*known-procedures*
+                                  (and (not (member (source-operator node)
+                                                    (list (identifier "import")
+                                                          (identifier "define-library"))))
+                                       known)))
+                            (top-level node))))
+               (when repl
+                 (dolist (item (if (packet-p value) (packet-values value) (list value)))
+                   (unless (eq item +unspecified+) (write-value item) (terpri)))
+                 (finish-output))))))
+        #'syntax-location))))
 
 (defun installed-library-roots ()
   ;; Activated Akku projects set CHIBI_MODULE_PATH for R7RS libraries.
@@ -391,74 +368,57 @@
   (egcl-ext:exit :code 2))
 
 (defun start (&optional step)
-  (egcl.xc::enter-compiler-step)
-  ;; Hand the freshly restored image back to the runtime once so that
-  ;; it can start listening for hot functions before user code runs.
-  (when (eql step 1) (return-from start 1))
-  ;; Scheme inexact arithmetic propagates infinities and NaNs. Change
-  ;; only the Scheme application's thread, after restoring the image.
-  (egcl-ext:set-float-traps nil)
-  (let* ((evergreen.core:*tier* :auto)
-         (egcl.xc::*sample-helper-operands* (eql step 2))
-         (raw (egcl-ext:raw-command-line-arguments))
-         (args (cdr raw))
-         (*command-line* nil)
-         ;; All environments share the same parameter identities.
-         (*current-input* (port-parameter :input *standard-input*))
-         (*current-output* (port-parameter :output *standard-output*))
-         (*current-error* (port-parameter :output *error-output*))
-         (*syntax-environment* (scope *standard-syntax*))
-         (file nil) (noinform nil) (*globals* (initial-globals))
-         (*interaction* (scheme-env *globals* *syntax-environment*))
-         (*imported-bindings* (scheme-env-imports *interaction*))
-         (*libraries* (standard-libraries))
-         (*building-program* nil) (*program-forms* nil)
-         (*library-roots* nil))
-    (loop while args for arg = (pop args) do
-      (cond ((equal arg "--help") (usage *standard-output*) (return-from start nil))
-            ((equal arg "--version")
-             (format t "Evergreen Scheme ~A~%" (lisp-implementation-version))
-             (return-from start nil))
-            ((equal arg "--noinform") (setf noinform t))
-            ((equal arg "--no-color"))
-            ((member arg '("-I" "--akku" "--snow") :test #'equal)
-             (unless (and args (plusp (length (car args)))) (option-error arg))
-             (push (concatenate 'string (directory-prefix (pop args))
-                                (cond ((equal arg "--akku") ".akku/lib/")
-                                      ((equal arg "--snow") "share/snow/chibi/")
-                                      (t "")))
-                   *library-roots*))
-            ((equal arg "--build")
-             (unless (and (not *building-program*) args (plusp (length (car args))))
-               (option-error arg))
-             (setf *building-program* (pop args)))
-            ((equal arg "--tier")
-             (handler-case (setf evergreen.core:*tier* (evergreen.core:parse-tier (pop args)))
-               (error () (option-error arg))))
-            ((equal arg "--") (setf file (pop args)) (return))
-            ((and (> (length arg) 1) (char= (char arg 0) #\-)) (option-error arg))
-            (t (setf file arg) (return))))
-    (when (and *building-program*
-               (or (not file) args (equal file *building-program*)
-                   (and (probe-file *building-program*) (probe-file file)
-                        (equal (namestring (truename *building-program*))
-                               (namestring (truename file))))))
-      (option-error "--build"))
-    (setf *command-line* (cons (or file (car raw)) args))
-    (let ((slash (and file (position #\/ file :from-end t))))
-      (setf *library-roots*
-            (cons (if slash (subseq file 0 (1+ slash)) "")
-                  (append (reverse *library-roots*) (installed-library-roots)))))
-    (if file
-        (handler-case
-            (progn
-              (if (equal file "-")
-                  (run-source *standard-input* "<stdin>" nil)
-                  (with-open-file (stream file) (run-source stream file nil)))
-              (when *building-program*
-                (egcl-ext:save-lisp-and-die *building-program* :application t :executable t
-                                            :toplevel (program-entry))))
-          (error (condition)
-            (format *error-output* "~A: ~A~%" file condition)
-            (egcl-ext:exit :code 1)))
-        (run-source *standard-input* "<stdin>" t noinform))))
+  (launch step
+    (lambda ()
+      (let* ((raw (egcl-ext:raw-command-line-arguments))
+             (*command-line* nil)
+             ;; All environments share the same parameter identities.
+             (*current-input* (port-parameter :input *standard-input*))
+             (*current-output* (port-parameter :output *standard-output*))
+             (*current-error* (port-parameter :output *error-output*))
+             (*syntax-environment* (scope *standard-syntax*))
+             (*globals* (initial-globals))
+             (*interaction* (scheme-env *globals* *syntax-environment*))
+             (*imported-bindings* (scheme-env-imports *interaction*))
+             (*libraries* (standard-libraries))
+             (*building-program* nil) (*program-forms* nil)
+             (*library-roots* nil))
+        (multiple-value-bind (file args noinform)
+            (parse-options
+             (cdr raw) #'option-error
+             (lambda (arg next)
+               (flet ((value (&optional (allowed t))
+                        (let ((text (funcall next)))
+                          (unless (and allowed text (plusp (length text))) (option-error arg))
+                          text)))
+                 (cond ((equal arg "--help") (usage *standard-output*) (return-from start nil))
+                       ((equal arg "--version")
+                        (format t "Evergreen Scheme ~A~%" (lisp-implementation-version))
+                        (return-from start nil))
+                       ((equal arg "--no-color") t)
+                       ((member arg '("-I" "--akku" "--snow") :test #'equal)
+                        (push (concatenate 'string (directory-prefix (value))
+                                           (cond ((equal arg "--akku") ".akku/lib/")
+                                                 ((equal arg "--snow") "share/snow/chibi/")
+                                                 (t "")))
+                              *library-roots*))
+                       ((equal arg "--build")
+                        (setf *building-program* (value (not *building-program*))))))))
+          (when (and *building-program*
+                     (or (not file) args (equal file *building-program*)
+                         (and (probe-file *building-program*) (probe-file file)
+                              (equal (namestring (truename *building-program*))
+                                     (namestring (truename file))))))
+            (option-error "--build"))
+          (setf *command-line* (cons (or file (car raw)) args))
+          (let ((slash (and file (position #\/ file :from-end t))))
+            (setf *library-roots*
+                  (cons (if slash (subseq file 0 (1+ slash)) "")
+                        (append (reverse *library-roots*) (installed-library-roots)))))
+          (run-program file
+                       (lambda (stream name repl) (run-source stream name repl noinform))
+                       (lambda ()
+                         (when *building-program*
+                           (egcl-ext:save-lisp-and-die *building-program* :application t
+                                                       :executable t
+                                                       :toplevel (program-entry))))))))))
