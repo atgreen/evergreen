@@ -2997,6 +2997,48 @@ mod tests {
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[test]
+    fn restored_nil_does_not_count_as_a_displaced_definition() {
+        use std::io::Seek;
+        // DISPLACED is process-wide and never decreases. Isolate this check
+        // from other tests that can install or restore signaling closures.
+        const CHILD: &str = "EGCL_TEST_RESTORED_NIL";
+        if std::env::var_os(CHILD).is_none() {
+            assert!(std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("restored_nil_does_not_count_as_a_displaced_definition")
+                .env(CHILD, "1").status().unwrap().success());
+            return;
+        }
+        let path = std::env::temp_dir().join(format!("egcl-nil-{}", std::process::id()));
+        let mut file = std::fs::File::options()
+            .read(true).write(true).create_new(true).open(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let bytes = object(1, 0);
+        let fresh = || {
+            let obj = crate::object::verify(&bytes).unwrap();
+            Window::link_compiler(vec![obj], 0, &[], 0, &[]).unwrap()
+        };
+        let mut src = fresh();
+        let body = src.callable(0).unwrap();
+        let nil = src.conses.nil();
+        let closure = src.conses.objects.closure(1, nil, 1, body).unwrap();
+        src.slot(0).unwrap().store(closure, Ordering::Relaxed);
+        src.epochs[0].set(2);
+        for original in [nil, body] {
+            src.closure_bindings.insert(0, super::super::ClosureBinding { original, epoch: 2 });
+            file.rewind().unwrap();
+            src.dump_window(&mut file, b"unit").unwrap();
+            file.rewind().unwrap();
+            let mut dst = fresh();
+            // SAFETY: no writer modifies the image until dst is dropped.
+            unsafe { dst.restore_window(&mut file) }.unwrap();
+            let displaced = original != nil;
+            assert_eq!(dst.closure_bindings[&0].original != dst.conses.nil(), displaced);
+            assert_eq!(super::super::DISPLACED.load(Ordering::SeqCst), usize::from(displaced));
+        }
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
     fn saved_helper_facts_match_verification_and_reject_corruption() {
         use std::io::{Read, Seek, Write};
         let path = std::env::temp_dir().join(format!("egcl-facts-{}", std::process::id()));
