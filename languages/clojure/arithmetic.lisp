@@ -101,6 +101,9 @@
   (require-number x)
   (dolist (y more x) (setf x (numeric-operation op x y promote))))
 
+(defun increment (x) (numeric-operation #'+ x 1))
+(defun decrement (x) (numeric-operation #'- x 1))
+
 (defun add-numbers (&optional (x 0) &rest more)
   (arithmetic-fold #'+ nil x more))
 
@@ -177,8 +180,8 @@
   (funcall bind "-" #'subtract-numbers)
   (funcall bind "*" #'multiply-numbers)
   (funcall bind "/" #'divide-numbers)
-  (funcall bind "inc" (lambda (x) (numeric-operation #'+ x 1)))
-  (funcall bind "dec" (lambda (x) (numeric-operation #'- x 1)))
+  (funcall bind "inc" #'increment)
+  (funcall bind "dec" #'decrement)
   (funcall bind "inc'" (lambda (x) (numeric-operation #'+ x 1 t)))
   (funcall bind "dec'" (lambda (x) (numeric-operation #'- x 1 t)))
   (funcall bind "+'" (lambda (&optional (x 0) &rest more) (arithmetic-fold #'+ t x more)))
