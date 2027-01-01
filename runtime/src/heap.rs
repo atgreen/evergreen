@@ -156,9 +156,9 @@ struct HashRows {
 
 impl HashRows {
     fn unpack(row: &[usize]) -> (usize, usize) {
-        match row {
-            &[both] => (both & u32::MAX as usize, both >> 32),
-            &[key, hash] => (key, hash),
+        match *row {
+            [both] => (both & u32::MAX as usize, both >> 32),
+            [key, hash] => (key, hash),
             _ => unreachable!(),
         }
     }
