@@ -2031,7 +2031,12 @@ and TRUTH an operation that loads T into a home."
                             (emit :poll)
                             (new :words-double a b)))))
                    ((typep value '(signed-byte 63)) (new :constant value))
-                   ;; Rebuild a bignum from 31-bit digits. Overflowing
+                   ;; The resident heap and FASL metadata hold a bignum as
+                   ;; they hold a complex. Rebuilding it costs a bignum
+                   ;; product and a sum each time the constant is used.
+                   ((and (integerp value) helper-slot (world-resident (session-world s)))
+                    (new :literal (literal-root s value)))
+                   ;; Cold code rebuilds a bignum from 31-bit digits. Overflowing
                    ;; products and sums resume through the exact helper.
                    ((integerp value)
                     (new :add (new :rational-product (constant (ash value -31))
@@ -2373,6 +2378,10 @@ and TRUTH an operation that loads T into a home."
            (binary-order-p (x)
              (and (consp x) (member (car x) '(< > <= >=))
                   (consp (cdr x)) (consp (cddr x)) (null (cdddr x))
+                  (inlinable-p (car x) env)))
+           (ternary-order-p (x)
+             (and (consp x) (member (car x) '(< > <= >=))
+                  (consp (cdr x)) (consp (cddr x)) (consp (cdddr x)) (null (cddddr x))
                   (inlinable-p (car x) env)))
            (order-branch (x vars else)
              ;; Compare only after both operands have run in source order.
@@ -2993,6 +3002,16 @@ and TRUTH an operation that loads T into a home."
                ((member (car x) '(let let*)) (binding x vars))
                ((eq (car x) 'progn) (forms (cdr x) vars))
                ((eq (car x) 'if) (conditional x vars))
+               ((ternary-order-p x)
+                ;; A range test such as (<= low x high) is two comparisons,
+                ;; not a call that conses its third operand. All three
+                ;; operands run in order. As in the library function, a
+                ;; first pair out of order decides the answer.
+                (let ((a (gensym)) (b (gensym)) (c (gensym)) (op (car x)))
+                  (expanded-expr
+                   (list 'let (list (list a (second x)) (list b (third x)) (list c (fourth x)))
+                         (list 'if (list op a b) (list op b c) nil))
+                   vars)))
                ((binary-order-p x)
                 (let ((no (gensym)) (done (gensym)) (dst (prog1 next (incf next))))
                   (order-branch x vars no)
