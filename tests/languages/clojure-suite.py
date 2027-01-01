@@ -327,6 +327,7 @@ REQUIRED = {
     "clojure.core-test.take-last",
     "clojure.core-test.take-nth",
     "clojure.core-test.take-while",
+    "clojure.core-test.taps",
     "clojure.core-test.test",
     "clojure.core-test.to-array",
     "clojure.core-test.transduce",

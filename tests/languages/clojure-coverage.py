@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "19be1b8d113804afc51e731bc8ebf66fa4bc4980f899a4b423224cfaa1ae15e0"
+PROBE_DIGEST = "540c4347a05dc288cc1e6a7bbcb295b4c0b367f7ff18e7e4104b526156763e04"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -338,6 +338,9 @@ PROBES = [
     ("clojure.core/eval", "1", "(= #'inc (eval (list 'quote #'inc)))"),
     ("clojure.core/let", "1+", "(let [{:person/keys [age] :or {age 0}} {:person/age 25}] age)"),
     ("clojure.core/fn", "0+", "((fn [& {:planet/syms [name]}] name) {'planet/name \"Mars\"})"),
+    ("clojure.core/add-tap", "1", "(let [p (promise) f #(deliver p %)] [(add-tap f) (tap> 42) (deref p 5000 :timeout) (remove-tap f)])"),
+    ("clojure.core/remove-tap", "1", "(let [f identity] [(add-tap f) (remove-tap f) (remove-tap f)])"),
+    ("clojure.core/tap>", "1", "(let [p (promise) f #(deliver p [%])] (add-tap f) [(tap> nil) (deref p 5000 :timeout) (remove-tap f)])"),
 ]
 
 

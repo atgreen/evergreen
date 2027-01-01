@@ -212,7 +212,42 @@
 (defun parallel-calls (&rest functions)
   (parallel-map (lambda (fn) (funcall (call-target fn))) (persistent-list functions)))
 
+(defvar *taps* (new-atom (set-literal)))
+(defvar *tap-queue* (egcl-concurrency:make-queue))
+(defvar *tap-lock* (egcl-thread:make-mutex :name "egclj taps"))
+(defvar *tap-worker* nil)
+
+(defun change-tap (operation fn)
+  (swap-atom *taps* operation (list fn) nil)
+  nil)
+
+(defun drain-taps ()
+  ;; One worker per nonempty queue. Snapshot the subscribers for each
+  ;; value, then allow callbacks to register, remove or tap recursively.
+  (loop
+    (let ((value (egcl-thread:with-mutex (*tap-lock*)
+                   (when (egcl-concurrency:queue-empty-p *tap-queue*)
+                     (setf *tap-worker* nil)
+                     (return))
+                   (egcl-concurrency:dequeue *tap-queue*))))
+      (each-entry (dereference *taps*)
+                  (lambda (fn ignored)
+                    (declare (ignore ignored))
+                    (ignore-errors (funcall (call-target fn) value)))))))
+
+(defun tap-value (value)
+  (egcl-thread:with-mutex (*tap-lock*)
+    (when (>= (egcl-concurrency:queue-count *tap-queue*) 1024)
+      (return-from tap-value :false))
+    (unless *tap-worker*
+      (setf *tap-worker* (egcl-thread:make-thread #'drain-taps :name "egclj tap")))
+    (egcl-concurrency:enqueue value *tap-queue*)
+    :true))
+
 (defun concurrency-procedures (bind)
+  (funcall bind "add-tap" (lambda (fn) (change-tap #'conj-one fn)))
+  (funcall bind "remove-tap" (lambda (fn) (change-tap #'disj-items fn)))
+  (funcall bind "tap>" #'tap-value)
   (funcall bind "pmap" #'parallel-map)
   (funcall bind "pcalls" #'parallel-calls)
   (funcall bind "delay?" (lambda (x) (if (delayed-p x) :true :false)))

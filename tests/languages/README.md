@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 318 example programs, and compares each example's output
+inventory and 321 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1580,6 +1580,14 @@ A promise is callable. Both `(p value)` and `(deliver p value)` return
 the promise on the first delivery and `nil` on later attempts. Even
 `nil` and `false` count as delivered values. As on JVM Clojure 1.12.5,
 `apply` on a promise fails. Futures are not callable.
+
+Use `(add-tap f)` to receive values sent with `(tap> value)` on a
+background thread. Registering the same function twice has no extra
+effect. `tap>` returns `true` when the value enters the queue, or
+`false` when 1,024 values are already waiting. The worker takes a fresh
+snapshot of the listeners for each value. An exception from one listener
+doesn't prevent delivery to others. Call `(remove-tap f)` to unsubscribe.
+For a short script, wait for a signal from the listener before exiting.
 
 `future-cancel` returns `true` if it wins the race with completion.
 It interrupts the worker and wakes readers. A cancelled future is

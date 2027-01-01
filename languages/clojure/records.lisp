@@ -32,9 +32,11 @@
   (unless (find #\. name)
     (setf (gethash (concatenate 'string "java.lang." name) *classes*) parent)))
 
-(dolist (name '("clojure.lang.Associative" "clojure.lang.IPersistentMap"
+(dolist (name '("clojure.lang.IPending" "clojure.lang.Associative" "clojure.lang.IPersistentMap"
                 "clojure.lang.IPersistentVector"))
   (setf (gethash name *classes*) (native-class name nil)))
+(dolist (name '("Promise" "Future" "Delay" "LazySeq"))
+  (push (builtin-class "clojure.lang.IPending") (native-class-interfaces (builtin-class name))))
 (dolist (entry '(("Map" "clojure.lang.IPersistentMap")
                  ("Vector" "clojure.lang.IPersistentVector")
                  ("clojure.lang.IPersistentMap" "clojure.lang.Associative")
