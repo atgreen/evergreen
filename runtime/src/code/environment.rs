@@ -222,9 +222,9 @@ impl Window {
 /// The PROCESS-ENV helper compiled code calls. On x86-64, AArch64, s390x and
 /// ppc64le a shim first records the calling body's frame in the
 /// execution, so a foreign call made through it can nest callbacks at
-/// that body's caller.
+/// that body's caller, and a continuation can copy the frames above it.
 pub(super) fn entry() -> lisp_entry!(fn(*mut Execution, u32, *const usize, usize) -> usize) {
-    #[cfg(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", any(target_arch = "powerpc64", target_arch = "aarch64"))))]
+    #[cfg(any(all(any(target_os = "linux", windows), target_arch = "x86_64"), all(target_os = "linux", target_arch = "powerpc64"), all(any(target_os = "linux", target_os = "android", target_os = "macos"), target_arch = "aarch64")))]
     {
         #[cfg(windows)]
         unsafe extern "sysv64" {
@@ -244,14 +244,15 @@ pub(super) fn entry() -> lisp_entry!(fn(*mut Execution, u32, *const usize, usize
         egcl_access_shim
     }
     #[cfg(not(any(all(any(target_os = "linux", windows), target_arch = "x86_64"),
-                  all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64", target_arch = "aarch64")))))]
+                  all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64")),
+                  all(any(target_os = "linux", target_os = "android", target_os = "macos"), target_arch = "aarch64"))))]
     {
         access
     }
 }
 
 // Record the mapped caller before the C prologue can change X29.
-#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+#[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "aarch64"))]
 std::arch::global_asm!(
     ".text",
     ".globl egcl_access_shim",
@@ -262,6 +263,19 @@ std::arch::global_asm!(
     "str x29, [x0, #{offset}]",
     "b {access}",
     ".size egcl_access_shim, . - egcl_access_shim",
+    offset = const std::mem::offset_of!(Execution, helper_fp),
+    access = sym access,
+);
+
+// Mach-O spells the symbol with an underscore and has no symbol types.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+std::arch::global_asm!(
+    ".text",
+    ".globl _egcl_access_shim",
+    ".p2align 4",
+    "_egcl_access_shim:",
+    "str x29, [x0, #{offset}]",
+    "b {access}",
     offset = const std::mem::offset_of!(Execution, helper_fp),
     access = sym access,
 );

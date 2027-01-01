@@ -333,6 +333,51 @@ egcl_access_shim:
     .cfi_endproc
 .size egcl_access_shim,.-egcl_access_shim
 
+// egcl_resume_frames(exec, copies, count, lo, value): put a continuation's
+// frames back and return VALUE from the wrapper that captured the
+// innermost one (runtime/src/code/continuation.rs). Each copy is a source,
+// a destination and a length. Move below everything that will be written,
+// copy, then leave as PPC-EPILOGUE does: the value in r3, a count of one
+// in r9, a zero status in r11 and the execution in r30.
+.global egcl_resume_frames
+.type egcl_resume_frames,@function
+.p2align 4
+egcl_resume_frames:
+    mr 30,3
+    mr 12,6
+    mr 14,7
+    addi 8,6,-4096
+    cmpld 8,1
+    blt 1f
+    mr 8,1
+1:  rldicr 8,8,0,59
+    mr 1,8
+2:  cmpdi 5,0
+    beq 5f
+    ld 9,0(4)
+    ld 10,8(4)
+    ld 11,16(4)
+3:  cmpdi 11,0
+    beq 4f
+    lbz 0,0(9)
+    stb 0,0(10)
+    addi 9,9,1
+    addi 10,10,1
+    addi 11,11,-1
+    b 3b
+4:  addi 4,4,24
+    addi 5,5,-1
+    b 2b
+5:  ld 0,8(12)
+    mtlr 0
+    addi 1,12,16
+    ld 31,0(12)
+    mr 3,14
+    li 9,1
+    li 11,0
+    blr
+.size egcl_resume_frames,.-egcl_resume_frames
+
 // egcl_touch_stack(addr): make the main thread's stack mapping reach
 // ADDR, a doubleword far below SP. Power kernels before 5.9 refuse to
 // grow a stack for an access more than 2048 bytes below r1 unless it is
