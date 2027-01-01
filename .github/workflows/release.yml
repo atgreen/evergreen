@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Version tag that has a draft release, such as v0.5.1
+        description: Version tag that has a draft release, such as v0.5.2
         required: true
         type: string
 

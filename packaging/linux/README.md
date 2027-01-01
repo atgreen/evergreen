@@ -6,9 +6,9 @@ Choose a trusted revision and unzip the artifact in a fresh directory.
 The unsigned artifacts expire after 30 days. A checksum detects a damaged
 download. It does not authenticate the publisher.
 
-A push of a version tag matching the workspace version, such as `v0.5.1`,
+A push of a version tag matching the workspace version, such as `v0.5.2`,
 builds release packages. The x86-64 artifact contains the three rows
-below, one shared `egcl-0.5.1-1.src.rpm` and `SHA256SUMS`.
+below, one shared `egcl-0.5.2-1.src.rpm` and `SHA256SUMS`.
 
 | Language | Fedora 44 | Ubuntu 24.04 | Linux archive |
 | --- | --- | --- | --- |
@@ -42,8 +42,8 @@ the run. Publishing is a separate step.
 To publish, create a draft release with notes for the tag. When the tag's
 Standalone Lisps, Linux packages, Windows x64 and WebAssembly runs pass, start the Publish release workflow with the tag:
 
-    gh release create v0.5.1 --draft --verify-tag --title "EGCL v0.5.1" --notes-file NOTES
-    gh workflow run release.yml -f tag=v0.5.1
+    gh release create v0.5.2 --draft --verify-tag --title "EGCL v0.5.2" --notes-file NOTES
+    gh workflow run release.yml -f tag=v0.5.2
 
 It runs `packaging/publish-release.sh`, which checks the packages against
 the expected list, attaches them with a combined `SHA256SUMS` and then
@@ -134,9 +134,9 @@ without installing Common Lisp or a JVM on the device.
 
 | Language | Device archive | Linux host launcher under QEMU |
 | --- | --- | --- |
-| Common Lisp | `egcl-aarch64-android-0.5.1.tar.gz` | `egcl-aarch64-android` |
-| Scheme | `egscm-aarch64-android-0.5.1.tar.gz` | `egscm-aarch64-android` |
-| Clojure preview | `egclj-aarch64-android-0.5.1.tar.gz` | `egclj-aarch64-android` |
+| Common Lisp | `egcl-aarch64-android-0.5.2.tar.gz` | `egcl-aarch64-android` |
+| Scheme | `egscm-aarch64-android-0.5.2.tar.gz` | `egscm-aarch64-android` |
+| Clojure preview | `egclj-aarch64-android-0.5.2.tar.gz` | `egclj-aarch64-android` |
 
 For example, connect a device with USB debugging enabled and use
 `adb` from the Android platform tools. The ABI list must include
@@ -145,8 +145,8 @@ run these commands in Bash on the host.
 
 ```bash
 adb shell getprop ro.product.cpu.abilist
-tar -xzf egclj-aarch64-android-0.5.1.tar.gz
-tar -xzf egscm-aarch64-android-0.5.1.tar.gz
+tar -xzf egclj-aarch64-android-0.5.2.tar.gz
+tar -xzf egscm-aarch64-android-0.5.2.tar.gz
 adb shell mkdir -p /data/local/tmp/evergreen
 adb push egclj-aarch64-android/{egclj,vector.clj} /data/local/tmp/evergreen/
 adb push egscm-aarch64-android/{egscm,escape.scm} /data/local/tmp/evergreen/
