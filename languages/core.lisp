@@ -175,16 +175,8 @@
   ;; The entry leaves the extra arguments in a packet. Draining it from
   ;; the end lets CONS restore their order. T1 recognizes this exact
   ;; loop at the start of a body, so keep it first and in this shape.
-  (let ((list (literal nil)) (item (home)) (present (home))
-        (head (gensym)) (done (gensym)))
-    (emit :label head)
-    (emit :pop-value item present)
-    (emit :branch-nil present done)
-    (emit :cons list item list)
-    (emit :poll)
-    (emit :jump head)
-    (emit :label done)
-    (emit :bind-values)
+  (let ((list (literal nil)))
+    (egcl.xc::emit-packet-drain #'emit list (home) (home))
     list))
 
 (defun compile-body (arity generate &key (optional 0) rest)
@@ -215,22 +207,14 @@
       (when captures
         (let ((body (builder-ops *body*)))
           (setf (builder-ops *body*) nil)
-          (let ((env frame))
-            (emit :environment env)
-            (loop for (capture . more) on captures do
-              (emit :car (cdr capture) env)
-              (when more (emit :cdr env env))))
+          (egcl.xc::emit-environment-prologue #'emit frame (mapcar #'cdr captures))
           (setf (builder-ops *body*) (nconc body (builder-ops *body*)))))
       (values (install-body) captures))))
 
 (defun close-body (function captures)
   (let ((fn (literal function)))
     (if (null captures) fn
-        (let ((env (literal nil)))
-          (dolist (capture (reverse captures))
-            (setf env (result :cons (car capture) env)))
-          (emit :poll)
-          (result :closure fn env)))))
+        (egcl.xc::emit-closure #'emit #'result fn (mapcar #'car captures) (literal nil)))))
 
 (defun closure (arity generate &rest keys)
   (multiple-value-bind (function captures) (apply #'compile-body arity generate keys)

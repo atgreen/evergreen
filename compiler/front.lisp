@@ -1482,6 +1482,43 @@ and TRUTH an operation that loads T into a home."
   '(("CHAR" . :char-store) ("SCHAR" . :schar-store) ("AREF" . :store)
     ("ROW-MAJOR-AREF" . :store) ("SVREF" . :svstore)))
 
+;;; Core construction shared by every front end. The sequences below are
+;;; conventions the code generators recognize by shape, so each is written
+;;; once. EMIT appends one operation. NEW also gives the operation a fresh
+;;; destination home and answers it.
+
+(defun emit-environment-prologue (emit environment homes)
+  ;; A closure finds its captured values in a list. These must be the
+  ;; first operations of its body. HOMES receive the values in order and
+  ;; ENVIRONMENT is the home the entry leaves the list in.
+  (funcall emit :environment environment)
+  (loop for (dst . more) on homes do
+    (funcall emit :car dst environment)
+    (when more (funcall emit :cdr environment environment))))
+
+(defun emit-closure (emit new function sources empty)
+  ;; Pair FUNCTION with a fresh list of the values in SOURCES, which its
+  ;; prologue takes apart in the same order. EMPTY is a home holding NIL.
+  (let ((data empty))
+    (dolist (home (reverse sources))
+      (setf data (funcall new :cons home data)))
+    (funcall emit :poll)
+    (funcall new :closure function data)))
+
+(defun emit-packet-drain (emit list item present)
+  ;; Move one packet of values into the list in home LIST. Draining from
+  ;; the end lets CONS restore their order without a reversal. ITEM and
+  ;; PRESENT are scratch homes.
+  (let ((head (gensym)) (done (gensym)))
+    (funcall emit :label head)
+    (funcall emit :pop-value item present)
+    (funcall emit :branch-nil present done)
+    (funcall emit :cons list item list)
+    (funcall emit :poll)
+    (funcall emit :jump head)
+    (funcall emit :label done)
+    (funcall emit :bind-values)))
+
 (defun seed-parameters (s definition)
   (destructuring-bind (kind name args &rest body) definition
     ;; A macro always takes its whole form and environment. Only ordinary
@@ -1734,15 +1771,11 @@ and TRUTH an operation that loads T into a home."
                  (push (cons binding link) local-links))
                (let ((prior ops) (fn (new :function slot)))
                  (if sources
-                     (let ((data (constant nil)))
-                       (dolist (home (reverse sources))
-                         (setf data (new :cons home data)))
-                       (emit :poll)
-                       (let ((home (new :closure fn data)))
-                         (when install
-                           (push (list home slot sources child internal install (ldiff ops prior))
-                                 local-bodies))
-                         home))
+                     (let ((home (emit-closure #'emit #'new fn sources (constant nil))))
+                       (when install
+                         (push (list home slot sources child internal install (ldiff ops prior))
+                               local-bodies))
+                       home)
                      fn))))
            ;; Delay the choice between home and cell until all uses have
            ;; been expanded. A read stays at its original evaluation point,
@@ -1758,10 +1791,7 @@ and TRUTH an operation that loads T into a home."
                (multiple-value-setq (body cells) (finalize-local-calls body cells local-bodies))
                (setf ops nil captures (nreverse captures))
                (when captures
-                 (emit :environment environment-home)
-                 (loop for ((nil . dst) . more) on captures do
-                   (emit :car dst environment-home)
-                   (when more (emit :cdr environment-home environment-home))))
+                 (emit-environment-prologue #'emit environment-home (mapcar #'cdr captures)))
                (loop for op in body for (nil kind arg) = op do
                  (case kind
                    (:bind-cell
@@ -3672,15 +3702,7 @@ and TRUTH an operation that loads T into a home."
                  (let ((item next) (present (1+ next)))
                    (incf next 2)
                    (loop repeat groups do
-                     (let ((head (gensym)) (done (gensym)))
-                       (emit :label head)
-                       (emit :pop-value item present)
-                       (emit :branch-nil present done)
-                       (emit :cons result item result)
-                       (emit :poll)
-                       (emit :jump head)
-                       (emit :label done)
-                       (emit :bind-values)))))
+                     (emit-packet-drain #'emit result item present))))
                result))
            (save-forms (xs vars)
              (dolist (x (butlast xs)) (for-effect x vars))
