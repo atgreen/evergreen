@@ -882,3 +882,27 @@ during these tests. Separate 21-pair comparisons measured the following.
 
 - Before 393,594,176 bytes, SHA-256 `e5574b1d96bcb749e5642a76a2330fe762feeb2440eeee0085dbcaa46180aec8`
 - After 408,042,976 bytes, SHA-256 `e0d3bfc82babe9848ff6a60696a3ec9543f3e5d42cd0f2fb13a02653364f9ef1`
+
+### Size repair chunks for smaller heaps
+
+After symbol placement, OCICL still launched up to 32 workers on this
+16-CPU machine. Use at least 16,384 items per chunk and keep short repairs
+on the calling thread. OCICL now needs six workers across both prefixes.
+The release recipe against e855d6113 produced the following warm 21 pairs.
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 148.89 → 142.21 | 0.991 (0.922–1.050) | 174.63 → 167.96 | 0.959 (0.902–1.006) | 339.7 → 339.6 |
+| OCICL lint | 149.26 → 146.08 | 0.970 (0.906–1.061) | 175.77 → 168.40 | 1.001 (0.900–1.031) | 344.7 → 344.9 |
+| Squares | 53.03 → 54.05 | 1.043 (0.943–1.107) | 56.30 → 58.84 | 1.081 (0.962–1.232) | 55.8 → 55.9 |
+| Compiler eval | 154.36 → 148.17 | 0.931 (0.893–1.005) | 175.01 → 168.23 | 0.952 (0.880–1.025) | 137.6 → 137.4 |
+
+Version used 142 → 135 ms user CPU, 130 → 111 ms system CPU and
+37,380 → 37,452 minor faults with no major faults. A 41-pair repeat
+gave first byte 135.53 → 137.43 ms (1.009, 0.974–1.070). Across both
+runs first byte was inconclusive (1.005, 0.976–1.042). Median total CPU
+per process, summing user and system within each observation, improved
+254.15 → 232.97 ms (0.934, 0.899–0.971). This includes process exit.
+
+- Before 408,042,976 bytes, SHA-256 `e0d3bfc82babe9848ff6a60696a3ec9543f3e5d42cd0f2fb13a02653364f9ef1`
+- After 408,019,936 bytes, SHA-256 `7c8121bdf2d8550a5364492c7fe218e98ff47a8696fe548f03bf85ce785a5d06`

@@ -700,9 +700,14 @@ impl ConsSpace {
             }
             Ok(())
         };
-        // Each word relocates on its own, and touching every page is most
-        // of the cost, so split the work across cores.
-        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        // Preferred mappings may leave only short prefixes to repair.
+        // Avoid starting a pair of threads per CPU for a few pages each.
+        const MIN_CHUNK: usize = 16 * 1024;
+        let threads = if cells.len() + objects.len() <= MIN_CHUNK {
+            1
+        } else {
+            std::thread::available_parallelism().map_or(1, |n| n.get())
+        };
         let fix_object = |object: &mut Object| -> Result<(), String> {
             let bounds = object.bounds();
             if let Object::Slots(b) = object {
@@ -727,8 +732,8 @@ impl ConsSpace {
             objects.iter_mut().try_for_each(fix_object)?;
         } else {
             std::thread::scope(|scope| -> Result<(), String> {
-                let pairs = cells.len().div_ceil(threads).max(1);
-                let per = objects.len().div_ceil(threads).max(1);
+                let pairs = cells.len().div_ceil(threads).max(MIN_CHUNK);
+                let per = objects.len().div_ceil(threads).max(MIN_CHUNK);
                 let mut workers = Vec::new();
                 for chunk in cells.chunks_mut(pairs) {
                     let relocate = &relocate;
