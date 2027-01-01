@@ -6,7 +6,8 @@
            #:*body* #:*core-name* #:builder-locals #:home #:emit #:result #:literal
            #:lexical-home #:lexical-names #:compile-body #:close-body #:closure #:binary-add
            #:guarded-fixnum-operation #:guarded-double-operation #:*pack-homes*
-           #:guarded-binding #:failure-slot #:float-special #:ordered-test))
+           #:guarded-binding #:failure-slot #:float-special #:ordered-test
+           #:launch #:parse-options #:run-program #:greet #:show-prompt #:interact))
 (in-package :evergreen.core)
 
 (defvar *tier* :auto)
@@ -277,3 +278,88 @@
     (emit :copy dst false)
     (emit :label done)
     dst))
+
+
+;;; The application driver. Each language supplies its reader, its
+;;; evaluator and any options of its own.
+
+(defun launch (step body)
+  ;; A freshly restored image hands control back to the runtime once
+  ;; (STEP 1) so it can listen for hot functions before user code runs.
+  (egcl.xc::enter-compiler-step)
+  (if (eql step 1) 1
+      (progn
+        ;; Inexact arithmetic propagates infinities and NaNs. Change
+        ;; only the application's thread, after restoring the image.
+        (egcl-ext:set-float-traps nil)
+        (let ((*tier* :auto) (egcl.xc::*sample-helper-operands* (eql step 2)))
+          (funcall body)))))
+
+(defun parse-options (args invalid &optional extra)
+  ;; Answers the program file, its arguments and whether --noinform was
+  ;; given. Parsing ends at the file: later option-looking strings belong
+  ;; to the program. EXTRA is offered each other argument with a function
+  ;; that takes the next one, and answers true if it consumed the option.
+  (let ((file nil) (noinform nil))
+    (loop while args for arg = (pop args) do
+      (cond ((equal arg "--noinform") (setf noinform t))
+            ((equal arg "--tier")
+             (handler-case (setf *tier* (parse-tier (pop args)))
+               (error () (funcall invalid arg))))
+            ((equal arg "--") (setf file (pop args)) (return))
+            ((and extra (funcall extra arg (lambda () (pop args)))))
+            ((and (> (length arg) 1) (char= (char arg 0) #\-)) (funcall invalid arg))
+            (t (setf file arg) (return))))
+    (values file args noinform)))
+
+(defun run-program (file run &optional after)
+  ;; RUN receives a stream, its name and whether it is a REPL.
+  (if file
+      (handler-case
+          (progn
+            (if (equal file "-")
+                (funcall run *standard-input* "<stdin>" nil)
+                (with-open-file (stream file) (funcall run stream file nil)))
+            (when after (funcall after)))
+        (error (condition)
+          (format *error-output* "~A: ~A~%" file condition)
+          (egcl-ext:exit :code 1)))
+      (funcall run *standard-input* "<stdin>" t)))
+
+(defun greet (language stream repl noinform)
+  ;; True for a REPL at a terminal, after showing its banner.
+  (when (and repl (interactive-stream-p stream))
+    (unless noinform
+      (format t "Evergreen ~A ~A (~A, ~A)~%" language
+              (lisp-implementation-version) (string-downcase (machine-type)) (software-type))
+      (write-line "Copyright (C) 2026 Anthony Green.")
+      (write-line "Licensed under the GNU GPL version 3 or later, with the Classpath Exception. No warranty.")
+      (terpri)
+      (write-line "Type :quit or press Ctrl-D to exit.")
+      (terpri)
+      (finish-output))
+    t))
+
+(defun show-prompt (continuation text)
+  (write-string (if continuation (egcl-ext::%repl-paint :dim "... ")
+                    (egcl-ext::%repl-paint :prompt text))
+                *error-output*)
+  (finish-output *error-output*))
+
+(defun interact (name repl read evaluate location)
+  ;; READ answers the next form, or NIL to stop. EVALUATE receives the
+  ;; form and a function that names the form now running, for a form
+  ;; that stands for several. An error ends a program but not a REPL.
+  (loop
+    (let ((node nil))
+      (handler-case
+          (progn
+            (setf node (funcall read))
+            (unless node (return))
+            (funcall evaluate node (lambda (form) (setf node form))))
+        (error (condition)
+          (let ((text (princ-to-string condition)))
+            (when (and node (not (eql 0 (search name text))))
+              (format *error-output* "~A: " (funcall location node)))
+            (format *error-output* "~A~%" text))
+          (unless repl (egcl-ext:exit :code 1)))))))
