@@ -222,7 +222,7 @@ impl Window {
                 .map_or(self.conses.nil(), |r| r.original);
             roots.extend([i << 1, current, original]);
         }
-        self.conses.dump(file, &build, &payload, &pins, &roots)
+        self.conses.dump_image(file, &build, &payload, &pins, &roots, _embedded)
     }
 
     /// # Safety
