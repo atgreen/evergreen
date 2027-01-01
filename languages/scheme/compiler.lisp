@@ -152,26 +152,27 @@
   (loop while (consp value) do (setf value (cdr value)))
   value)
 
-(defun datum (node)
+(defun datum (node &optional (shared t))
   ;; Register each container before converting its children. A back
   ;; reference then resolves to the same partially populated object.
-  (let ((copies (make-hash-table :test 'eq)))
+  ;; Text read without a label is a tree, and needs no register.
+  (let ((copies (and shared (make-hash-table :test 'eq))))
     (labels ((walk (value)
                (cond ((syntax-p value) (walk (syntax-value value)))
                      ;; Marks distinguish bindings during expansion only.
                      ((and (symbolp value) (null (symbol-package value)))
                       (identifier (symbol-name value)))
                      ((datum-label-p value) (walk (datum-label-target value)))
-                     ((gethash value copies))
+                     ((and copies (gethash value copies)))
                      ((consp value)
                       (let ((pair (cons nil nil)))
-                        (setf (gethash value copies) pair
-                              (car pair) (walk (car value))
+                        (when copies (setf (gethash value copies) pair))
+                        (setf (car pair) (walk (car value))
                               (cdr pair) (walk (cdr value)))
                         pair))
                      ((simple-vector-p value)
                       (let ((v (make-array (length value))))
-                        (setf (gethash value copies) v)
+                        (when copies (setf (gethash value copies) v))
                         (dotimes (i (length value) v)
                           (setf (svref v i) (walk (svref value i))))))
                      (t value))))

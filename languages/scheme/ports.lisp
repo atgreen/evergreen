@@ -7,8 +7,11 @@
 (defvar *current-output*)
 (defvar *current-error*)
 
-(defun text-input (stream name)
-  (make-port :direction :input :stream stream :source (make-source :stream stream :name name)))
+(defun text-input (stream name &optional private)
+  ;; A file or a string has no other reader, so its source may read ahead.
+  (make-port :direction :input :stream stream
+             :source (make-source :stream stream :name name
+                                  :text (and private (make-string 4096)))))
 
 (defun direction-p (port direction)
   (and (port-p port) (eq direction (port-direction port))))
@@ -24,7 +27,10 @@
                       (lambda (port) (require-port port direction))))
 
 (defun input-source (port)
-  (or (port-source (require-port port :input)) (error "expected a textual input port")))
+  ;; Only an open textual input port has a source.
+  (or (and (port-p port) (port-open port) (port-source port))
+      (port-source (require-port port :input))
+      (error "expected a textual input port")))
 
 (defun output-stream (port)
   (when (port-binary (require-port port :output)) (error "expected a textual output port"))
@@ -61,8 +67,8 @@
 
 (defun read-datum (source)
   (handler-case
-      (let ((node (read-form source)))
-        (if node (datum node) :eof))
+      (multiple-value-bind (node shared) (read-form source)
+        (if node (datum node shared) :eof))
     (error (condition)
       (signal-exception (scheme-error (princ-to-string condition) nil :read) nil))))
 
@@ -75,7 +81,7 @@
                               :element-type (if binary '(unsigned-byte 8) 'character)
                               :if-exists :error))))
         (if (and (not binary) (eq direction :input))
-            (text-input stream name)
+            (text-input stream name (not (device-input-p name)))
             (make-port :direction direction :stream stream :binary binary)))
     (error (condition)
       (signal-exception (scheme-error (princ-to-string condition) (list name) :file) nil))))
@@ -140,7 +146,7 @@
     (direction-procedures "output" :output))
   (file-port-procedures bind)
   (funcall bind "open-input-string"
-           (lambda (text) (text-input (make-string-input-stream (require-string text)) "<string>")))
+           (lambda (text) (text-input (make-string-input-stream (require-string text)) "<string>" t)))
   (funcall bind "open-output-string"
            (lambda () (make-port :direction :output :stream (make-string-output-stream) :buffer "")))
   (funcall bind "get-output-string" #'output-contents)
@@ -157,6 +163,7 @@
              (let* ((source (input-source port)) (in (source-stream source)))
                (boolean-value
                 (cond ((source-pending-sharp source))
+                      ((< (source-at source) (source-end source)))
                       ((typep in 'text-device) (device-ready-p in))
                       ((eq in *standard-input*)
                        (let ((ch (read-char-no-hang in nil :eof)))
