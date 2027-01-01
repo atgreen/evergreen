@@ -2,32 +2,11 @@
 
 (in-package :evergreen.scheme)
 
-;; Each callback goes through the same dispatcher as a direct Scheme
-;; application. A continuation can retain the input cursors and partial
-;; answer at any iteration, so neither may be destructively advanced.
+;; A continuation can retain the input cursors and partial answer at any
+;; iteration, so neither may be destructively advanced.
 (defun sequence-operation (kind collect)
   (lambda (fn first &rest rest)
-   (block sequence-operation-entry
-    (when *direct*
-      (return-from sequence-operation-entry
-        (direct-sequence-operation kind collect fn (cons first rest))))
-    (let ((inputs (cons first rest)))
-      (labels ((advance (cursors reversed)
-                 (cond ((some #'null cursors)
-                        (if collect (coerce (reverse reversed) kind) +unspecified+))
-                       (t
-                        (push-next
-                         (lambda (value)
-                           (advance (mapcar #'cdr cursors)
-                                    (when collect (cons value reversed)))))
-                        (transfer fn (mapcar #'car cursors))))))
-        (settled
-        (advance (if (eq kind 'list) inputs
-                     (mapcar (lambda (seq)
-                               (unless (typep seq kind) (error "unexpected sequence type"))
-                               (coerce seq 'list))
-                             inputs))
-                 nil)))))))
+    (direct-sequence-operation kind collect fn (cons first rest))))
 
 ;; MEMQ, MEMV, ASSQ and ASSV as plain loops. MEMBER and ASSOC with a
 ;; :TEST argument parse keywords on every call. Like them, these skip an
@@ -54,17 +33,7 @@
 
 (defun list-search (association-p default)
   (lambda (key items &optional (compare default))
-   (if *direct*
-    (direct-list-search association-p key items compare)
-    (labels ((scan (tail)
-               (if (null tail) +false+
-                   (progn
-                     (push-next (lambda (found)
-                                  (cond ((eq found +false+) (scan (cdr tail)))
-                                        (association-p (car tail))
-                                        (t tail))))
-                     (tail-call compare key (if association-p (caar tail) (car tail)))))))
-      (settled (scan items))))))
+    (direct-list-search association-p key items compare)))
 
 (defparameter *cxr-names*
   (loop for depth in '(3 4) append

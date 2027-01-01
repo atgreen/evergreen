@@ -207,14 +207,14 @@
          (*immutable-environment* (not *interactive-definitions*))
          ;; EVAL and LOAD see the program's cells, not its source.
          (*known-procedures* nil) (*open-procedure* nil)
-         (*local-procedures* (and *direct* (make-hash-table :test 'eq)))
+         (*local-procedures* (make-hash-table :test 'eq))
          (*core-name* 'scheme)
          (node (expand-program-form form))
-         (*assigned* (if *direct* (assigned-locals (list node)) :unknown))
+         (*assigned* (assigned-locals (list node)))
          (*unboxed* nil) (*fixnum-homes* nil)
          ;; Let a hot in-frame loop enter T2 in the middle of a call.
-         (egcl.xc::*helper-osr* (if *direct* (eq *tier* :auto) egcl.xc::*helper-osr*))
-         (*pack-homes* *direct*))
+         (egcl.xc::*helper-osr* (eq *tier* :auto))
+         (*pack-homes* t))
     (tail-call (compile-body 0 (lambda () (expression node nil))))))
 
 (defun scheme-eval (datum env)
@@ -235,16 +235,7 @@
       step)))
 
 (defun load-next (reader env)
-  (if *direct* (direct-load reader env) (settled (load-next-1 reader env))))
-
-(defun load-next-1 (reader env)
-  (let ((step (funcall reader)))
-    (cond ((null step) +unspecified+)
-          ((scheme-error-p step) (signal-exception step nil))
-          (t (push-next (lambda (ignored)
-                          (declare (ignore ignored))
-                          (load-next (cdr step) env)))
-             (compile-in-environment (car step) env)))))
+  (direct-load reader env))
 
 (defun scheme-load (name &optional (env *interaction*))
   (require-string name)

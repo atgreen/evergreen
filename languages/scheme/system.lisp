@@ -10,14 +10,8 @@
                              (t 1))))
 
 (defun normal-exit (&optional (status +true+))
-  (when *direct*
-    (switch-winds nil +unspecified+)
-    (emergency-exit status))
-  (setf *continuation* nil)
-  (push-next (lambda (ignored)
-               (declare (ignore ignored))
-               (emergency-exit status)))
-  (switch-winds nil +unspecified+))
+  (switch-winds nil +unspecified+)
+  (emergency-exit status))
 
 (defun initial-environment ()
   ;; Use the host environment in Node and the browser worker too. Values

@@ -198,20 +198,13 @@
         ;; Counts by refusal code. A continuation that was refused can
         ;; still escape but cannot be entered after it returns.
         (list (identifier "continuation-refusals") (lambda () (coerce *refusals* 'list)))
-        (list (identifier "start-loop-measurement")
-              (lambda ()
-                (setf *loop-observer* (make-hash-table :test 'eq :weakness :key))
-                +unspecified+))
-        (list (identifier "loop-tiers")
-              (lambda ()
-                (when *loop-observer*
-                  (loop for fn being the hash-keys of *loop-observer*
-                        for entry = (gethash fn *loop-observer*)
-                        collect (list (car entry)
-                                      (if (eq :t2 (cdr entry)) 2
-                                          (egcl-ext:function-tier fn)))))))
-        (list (identifier "stop-loop-measurement")
-              (lambda () (setf *loop-observer* nil) +unspecified+))
+        ;; These reported the trampolined build's closed loops and the depth
+        ;; of its continuation chain. Calls and continuations are native
+        ;; now, so there is nothing to report. They stay so that programs
+        ;; written to measure them still run.
+        (list (identifier "start-loop-measurement") (lambda () +unspecified+))
+        (list (identifier "loop-tiers") (lambda () nil))
+        (list (identifier "stop-loop-measurement") (lambda () +unspecified+))
         (list (identifier "start-events")
               (lambda () (egcl-ext:events-reset) (egcl-ext:events-start) +unspecified+))
         (list (identifier "finish-events")
@@ -224,12 +217,10 @@
         (list (identifier "library-export-names")
               (lambda (name) (mapcar #'car (library-exports name *libraries*))))
         (list (identifier "stack-depth") #'stack-depth)
-        (list (identifier "continuation-depth") (lambda () (length *continuation*)))
+        (list (identifier "continuation-depth") (lambda () 0))
         (list (identifier "stack-mapping-kib") #'stack-mapping-kib)
-        (list (identifier "start-depth-measurement")
-              (lambda () (setf *continuation-peak* 0) +unspecified+))
-        (list (identifier "finish-depth-measurement")
-              (lambda () (prog1 *continuation-peak* (setf *continuation-peak* nil))))
+        (list (identifier "start-depth-measurement") (lambda () +unspecified+))
+        (list (identifier "finish-depth-measurement") (lambda () 0))
         (list (identifier "live-bytes")
               (lambda () (getf (egcl-ext:memory-snapshot) :live-at-last-major-bytes)))))
 
@@ -269,7 +260,7 @@
     ;; A program in a file is read to its end first, so calls to its
     ;; top-level procedures can be compiled knowing what they reach. A
     ;; read error still appears only after the forms before it have run.
-    (when (and *direct* (not repl) (not (eq stream *standard-input*)))
+    (when (and (not repl) (not (eq stream *standard-input*)))
       (setf pending (loop for form = (handler-case (read-form input)
                                        (error (condition) (setf unread condition) nil))
                           while form collect form))
