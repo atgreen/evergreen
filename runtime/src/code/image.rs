@@ -80,6 +80,25 @@ impl Window {
                     word(&mut payload, slot as usize);
                 }
                 word(&mut payload, record.used as usize);
+                // The Core the T2 compiler promotes or inlines this body
+                // from. Without it the restored body stays in T1.
+                match helpers.saved_live(record.id) {
+                    None => word(&mut payload, 0),
+                    Some(super::helpers::SavedLive::Leaf(core)) => {
+                        word(&mut payload, 1);
+                        word(&mut payload, core.len());
+                        payload.extend(core);
+                    }
+                    Some(super::helpers::SavedLive::Input { bytes: core, dispatch }) => {
+                        word(&mut payload, if dispatch.is_some() { 3 } else { 2 });
+                        word(&mut payload, core.len());
+                        payload.extend(core);
+                        if let Some((profile, state)) = dispatch {
+                            word(&mut payload, profile as usize);
+                            word(&mut payload, state as usize);
+                        }
+                    }
+                }
             }
             word(&mut payload, helpers.used as usize);
             for pair in helpers.functions.values() {
@@ -232,9 +251,31 @@ impl Window {
                             .map(|_| next(payload).map(|s| s as u32))
                             .collect::<Result<Vec<_>, _>>()?;
                         let used = next(payload)? as u32;
+                        let kind = next(payload)?;
+                        let live = if kind == 0 {
+                            None
+                        } else {
+                            let size = next(payload)?;
+                            let (core, rest) =
+                                payload.split_at_checked(size).ok_or("short helper Core")?;
+                            *payload = rest;
+                            Some(match kind {
+                                1 => super::helpers::SavedLive::Leaf(core.to_vec()),
+                                2 => super::helpers::SavedLive::Input {
+                                    bytes: core.to_vec(),
+                                    dispatch: None,
+                                },
+                                3 => super::helpers::SavedLive::Input {
+                                    bytes: core.to_vec(),
+                                    dispatch: Some((next(payload)? as u32, next(payload)? as u32)),
+                                },
+                                _ => return Err("bad helper Core kind".into()),
+                            })
+                        };
                         // Link with the slots the body had, so that the pool,
                         // named slots included, comes back as it was.
                         helpers.replay = Some(slots.clone());
+                        helpers.replay_live = live;
                         let pin = helpers
                             .link(bytes, None)
                             .map_err(|_| "invalid helper code")?;
