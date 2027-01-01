@@ -73,8 +73,10 @@ for name, (source, call, tier, expected) in cases.items():
     values = range(2**62 - 8, 2**62) if name == "egclj" else inputs
     for i, x in enumerate(values):
         source += call.format(x) + "\n" + tier + "\n"
+        # Scheme's addition is in line, so the string it was given after
+        # promotion already counts as the first of the eight misses.
         expected.extend([f"{left}{shown(name, x + 40)} {shown(name, previous)}{right}",
-                         "2" if i < 7 else "1"])
+                         "2" if i < (6 if name == "egscm" else 7) else "1"])
         previous = x
     source += call.format(2) + "\n"
     expected.append(f"{left}42 {shown(name, previous)}{right}")

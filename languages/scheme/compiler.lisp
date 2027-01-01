@@ -1125,7 +1125,10 @@
          (fn (standard-binary head op))
          (kind (cond ((equal op "+") :add) ((equal op "-") :sub)
                      ((equal op "*") :rational-product)
-                     ((equal op "/") :rational-divide))))
+                     ((equal op "/") :rational-divide)))
+         ;; Input compiled a form at a time reports a bad addition where
+         ;; it is written.
+         (location (and (eq fn #'+) (member head *checked-names*) (syntax-location node))))
     (if kind
         ;; A plain generic operation. The code generators keep fixnums
         ;; and doubles in line, T1 records what it sees and T2
@@ -1134,6 +1137,8 @@
         (flet ((plain ()
                  (result kind x y
                          (failure-slot (lambda (x y)
+                                         (when location
+                                           (evergreen.core::builtin-add-p fn x y location))
                                          (funcall fn x y)
                                          (error "~A: expected numbers" op))))))
           (if (eq kind :rational-divide)
@@ -1344,10 +1349,48 @@
            (original (and binding *prelude-standard* (gethash binding *prelude-standard*))))
       (and original (eq (car binding) original) original))))
 
+(defun prelude-original (name)
+  ;; The procedure a prelude name was created with, while it still holds it.
+  (let* ((binding (gethash name *globals*))
+         (original (and binding *prelude-standard* (gethash binding *prelude-standard*))))
+    (and original (eq (car binding) original) original)))
+
+;; Names the code being compiled has just tested: each still holds its
+;; prelude procedure on the path that reaches this code.
+(defvar *checked-names* nil)
+
+(defun inline-form-p (items op args)
+  ;; True when EXPRESSION compiles this call in line, given that its
+  ;; head is the standard procedure.
+  (let ((head (syntax-value (first items))))
+    (or (and (= 2 (length args))
+             (or (standard-binary head op)
+                 (member op '("eq?" "string-ref") :test #'equal)
+                 (and (eq egcl.abi::*machine-target* :x64)
+                      (member op '("quotient" "remainder" "modulo" "truncate-quotient"
+                                   "truncate-remainder" "floor-remainder")
+                              :test #'equal))))
+        (loop-negation-p items)
+        (loop-pair-op items)
+        (loop-vector-op items))))
+
+(defun checked-form (items op args)
+  ;; Input that arrives a form at a time, from a pipe or a person, can
+  ;; redefine a prelude procedure after code that uses it is compiled.
+  ;; Such a call tests that the name still holds its procedure and then
+  ;; runs in line. Answer that procedure when ITEMS are such a call.
+  (let* ((head (syntax-value (first items)))
+         (original (and op (not (member head *checked-names*)) (prelude-original head))))
+    (and original
+         (let ((*checked-names* (cons head *checked-names*)))
+           (inline-form-p items op args))
+         original)))
+
 (defun standard-procedure (name)
   ;; Match the immutable library cell, not just its spelling. In particular,
   ;; an import can rename subtraction to +, or the REPL can redefine +.
-  (cond ((and *standard-definitions* (symbolp name) (null (symbol-package name)))
+  (cond ((member name *checked-names*) (prelude-original name))
+        ((and *standard-definitions* (symbolp name) (null (symbol-package name)))
          ;; A macro template refers to the library through a private
          ;; symbol that holds the cell. The program cannot rebind it.
          (let ((binding (get name 'library-cell))
@@ -1400,7 +1443,7 @@
 ;; Each group can include several homes per expression and a closure.
 (defparameter *argument-group-size* 64)
 
-(defun application (forms next &key ready add-location earlier known)
+(defun application (forms next &key ready add-location earlier known checked)
   ;; A later operand may capture the current continuation. Bind each
   ;; computed operand to a private name so the ordinary closure machinery
   ;; can carry the value across that call without re-evaluating it.
@@ -1420,11 +1463,37 @@
                (let ((key (gensym)))
                  (push (cons key home) (builder-locals *body*))
                  (application (cdr forms) next :ready (cons key ready)
-                              :add-location add-location :earlier earlier :known known)))))
+                              :add-location add-location :earlier earlier :known known
+                              :checked checked)))))
           (earlier
            (let ((value (group #'grouped-call)))
              (cond (next (resolve-pending value) (funcall next value))
                    (t (note-marker-source) value))))
+          (checked
+           ;; CHECKED is the procedure the head was created with and the
+           ;; call's syntax. While the head still holds that procedure the
+           ;; call runs in line on the operands already computed. Otherwise
+           ;; make the call, as a tail call where this is one.
+           (destructuring-bind (original node) checked
+             (let* ((keys (reverse ready)) (homes (mapcar #'lexical-home keys))
+                    (hit (gensym)) (done (gensym)) (dst (home))
+                    (location (syntax-location node))
+                    (head (first (proper-items node))))
+               (emit :branch-eq (first homes) (literal original) hit)
+               (let ((value (call-homes homes (and next #'identity) known)))
+                 (unless (eq value :done) (emit :copy dst value)))
+               (emit :jump done)
+               (emit :label hit)
+               (let ((*checked-names* (cons (syntax-value head) *checked-names*))
+                     (*unboxed* (append (cdr keys) *unboxed*)))
+                 (expression
+                  (make-syntax :location location
+                               :value (cons head (loop for key in (cdr keys)
+                                                       collect (make-syntax :location location
+                                                                            :value key))))
+                  (lambda (value) (emit :copy dst value) dst)))
+               (emit :label done)
+               (deliver dst next))))
           (add-location
            ;; An addition through a + that may have been redefined. While it
            ;; is still the library's, two numbers add in line and anything
@@ -1585,9 +1654,12 @@
                 (destructuring-bind (name params body) (named-loop items)
                   (direct-loop name params body args next)))
                ((self-call-p head args next) (self-jump args))
-               (t (application items next :known (known-callee head) :add-location
-                               (when (and (equal op "+") (= (length args) 2))
-                                 (syntax-location node))))))))))
+               (t (let ((original (checked-form items op args)))
+                    (application items next :known (known-callee head)
+                                 :checked (and original (list original node))
+                                 :add-location
+                                 (when (and (not original) (equal op "+") (= (length args) 2))
+                                   (syntax-location node)))))))))))
 
 (defvar *building-program* nil)
 (defvar *program-forms* nil)
