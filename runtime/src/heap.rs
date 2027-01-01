@@ -227,7 +227,7 @@ pub struct ConsSpace {
     rassoc_ascii: u128,
     pub(crate) objects: objects::Objects,
     grove: Option<grove::Collector>,
-    nil: Box<Pair>,
+    nil: storage::Storage<Pair>,
     young: Vec<Pair>,
     spare: Vec<Pair>,
     next: usize,
@@ -292,15 +292,15 @@ impl ConsSpace {
     }
 
     pub fn with_old_capacity(capacity: usize, old_size: usize) -> Self {
-        let mut nil = Box::<Pair>::default();
-        let address = word(&nil);
-        *nil = Pair::new(address, address);
+        let mut nil = vec![Pair::default()].into_boxed_slice();
+        let address = word(&nil[0]);
+        nil[0] = Pair::new(address, address);
         Self {
             rassoc_key: Default::default(),
             rassoc_ascii: 0,
             objects: objects::Objects::default(),
             grove: None,
-            nil,
+            nil: nil.into(),
             young: semispace(capacity),
             spare: semispace(capacity),
             next: 0,
@@ -379,7 +379,7 @@ impl ConsSpace {
     }
 
     pub fn nil(&self) -> usize {
-        word(&self.nil)
+        word(&self.nil[0])
     }
     pub fn cons(&mut self, car: usize, cdr: usize) -> Option<usize> {
         let pair = self.young.get(self.next)?;
@@ -414,7 +414,7 @@ impl ConsSpace {
     }
     pub fn fields(&self, v: usize) -> Option<(usize, usize)> {
         if v == self.nil() {
-            Some(self.nil.words())
+            Some(self.nil[0].words())
         } else if let Some(i) = self.nursery(v) {
             Some(self.young[i].words())
         } else {

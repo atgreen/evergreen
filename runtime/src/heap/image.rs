@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 // SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-//! Trusted, build-local heap snapshot. Pointer words carry a tagged ordinal
-//! on disk. The pinned prefix is supplied by the newly linked code window.
-//! Saved identity hashes use tagged byte offsets for mapped objects.
-//! No forwarding headers or process addresses survive a dump.
+//! Trusted, build-local heap snapshot. Tables use tagged ordinals. Large
+//! Linux x64 heaps also encode internal fields at a preferred file address,
+//! including a self-referential NIL before the pairs. The remaining pinned
+//! prefix comes from the newly linked code window. No original process
+//! addresses survive a dump.
 #[cfg(target_family = "wasm")]
 use crate::host as std;
 use super::{
@@ -56,6 +57,7 @@ pub(crate) fn checksum(bytes: &[u8]) -> usize {
     }
     h.finish() as usize
 }
+const DIRECT: usize = usize::from_le_bytes(*b"EGHEAP04");
 const MAGIC: usize = usize::from_le_bytes(*b"EGHEAP03");
 pub(crate) const HEADER: usize = 12;
 
@@ -123,6 +125,22 @@ impl ConsSpace {
             View::String(_) => (1, STRING_LAYOUT),
             View::Double(_) => (1, DOUBLE_LAYOUT),
         });
+        let direct = storage::PREFERRED != 0 && pairs.len() + other.len() >= 65536;
+        // Group the pages that will still need writes. Preserve the order
+        // within each group, including the weak link directory.
+        if direct {
+            let external: HashSet<_> = pins.iter().skip(1).copied().collect();
+            let outside = |v: usize| external.contains(&v);
+            pairs.sort_by_cached_key(|&v| {
+                let (a, d) = self.fields(v).unwrap();
+                !(outside(a) || outside(d))
+            });
+            other.sort_by_cached_key(|&v| {
+                let obj = self.objects.view(v).unwrap();
+                !matches!(obj, View::Slots(b) if b[0].0[0] as u32 == CALLABLE_LAYOUT)
+                    && !obj.fields().any(outside)
+            });
+        }
         let ids: HashMap<_, _> = pins
             .iter()
             .chain(&pairs)
@@ -138,7 +156,7 @@ impl ConsSpace {
             }
         };
         let mut out = vec![
-            MAGIC,
+            if direct { DIRECT } else { MAGIC },
             0,
             checksum(build.as_bytes()),
             unit.len(),
@@ -193,6 +211,41 @@ impl ConsSpace {
         if !out.len().is_multiple_of(2) {
             out.push(0)
         }
+        // Tables above retain their ordinals. Only the pointer fields below
+        // can use the preferred addresses. Compute those once, at save time.
+        let mut addresses = Vec::new();
+        let mut nil = 0;
+        if direct {
+            let base = storage::PREFERRED + file.stream_position().map_err(|e| e.to_string())? as usize;
+            nil = base + 8 * out.len() + LIST_TAG as usize;
+            out.extend([nil, nil]);
+            let mut cursor = base + 8 * out.len();
+            addresses.reserve(pairs.len() + other.len());
+            for _ in &pairs {
+                addresses.push(cursor + LIST_TAG as usize);
+                cursor += STRIDE;
+            }
+            for &v in &other {
+                addresses.push(cursor | (v & 15));
+                let blocks = match self.objects.view(v).unwrap() {
+                    View::String(w) => w.len(),
+                    View::Slots(w) | View::Double(w) | View::PackedVector(w) => w.len(),
+                };
+                cursor += blocks * STRIDE;
+            }
+        }
+        let encode = |v: usize| -> Result<usize, String> {
+            let encoded = encode(v)?;
+            if !direct || !pointer(v) {
+                return Ok(encoded);
+            }
+            let i = encoded >> 4;
+            Ok(match i {
+                0 => nil,
+                _ if i < pins.len() => encoded,
+                _ => addresses[i - pins.len()],
+            })
+        };
         for v in pairs {
             let (a, d) = self.fields(v).unwrap();
             out.extend([encode(a)?, encode(d)?])
@@ -255,7 +308,8 @@ impl ConsSpace {
         }
         let words = unsafe { mapping.range::<usize>(base, len / 8)? };
         let bytes = unsafe { std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), len) };
-        if words[0] != MAGIC || words[2] != checksum(build.as_bytes()) {
+        let direct = words[0] == DIRECT && storage::PREFERRED != 0;
+        if (!direct && words[0] != MAGIC) || words[2] != checksum(build.as_bytes()) {
             return Err("incompatible core".into());
         }
         if words[1] != checksum(&bytes[16..]) {
@@ -293,6 +347,24 @@ impl ConsSpace {
         let external = unsafe { mapping.range::<[usize; 2]>(hash_start, pinned_hashes)? };
         let entries = unsafe { mapping.range::<[usize; 2]>(hash_start + pinned_hashes * 16, nh - pinned_hashes)? };
         let links = unsafe { mapping.range::<[usize; 2]>(hash_start + nh * 16, weak)? };
+        let mut source = 0;
+        if direct {
+            if offset + STRIDE > base + len {
+                return Err("short mapped nil".into());
+            }
+            // SAFETY: one aligned pair between the tables and payload.
+            heap.nil = unsafe { mapping.range(offset, 1)? };
+            let (a, d) = heap.nil[0].words();
+            source = storage::PREFERRED + offset;
+            if a != d || a != (source | LIST_TAG as usize) {
+                return Err("bad mapped nil".into());
+            }
+            let nil = heap.nil();
+            if nil != a {
+                heap.nil[0] = Pair::new(nil, nil);
+            }
+            offset += STRIDE;
+        }
         // Bound both allocations by the payload. Each pair or object
         // needs at least one block, even when it has no slots.
         if np + no > (base + len).saturating_sub(offset) / STRIDE {
@@ -302,12 +374,22 @@ impl ConsSpace {
         // addresses of the external symbols and helper functions.
         let code = unsafe { mapping.range::<u8>(base + HEADER * 8, unit_len)? };
         let mut unit = &code[..];
+        // Validate every internal pointer even when the hint succeeded.
+        // Zero marks interior blocks and cannot match a pointer tag.
+        let mut tags = if direct {
+            vec![0u8; (base + len - offset) / STRIDE + 1]
+        } else {
+            Vec::new()
+        };
         let mut prepare = || -> Result<(), String> {
             heap.mapped = unsafe { mapping.range(offset, np)? };
             offset += np * STRIDE;
             heap.occupied.resize(np, true);
             heap.cards
                 .resize_with(heap.occupied.len().div_ceil(PER_CARD), || AtomicU8::new(0));
+            if direct {
+                tags[..=np].fill(LIST_TAG as u8);
+            }
             let mut starts = Vec::with_capacity(no);
             heap.objects.old.owners.reserve(no);
             for ordinal in 0..no {
@@ -350,6 +432,9 @@ impl ConsSpace {
                 // Fixups only change fields. The tag, address and slot ranges
                 // are already final, so build the GC index directly in file order.
                 let key = object.tagged();
+                if direct {
+                    tags[(storage::PREFERRED + offset - source) / STRIDE] = (key & 15) as u8;
+                }
                 starts.push((key, ordinal));
                 heap.objects.slot_cards.register(ordinal, &object);
                 heap.objects.old.owners.push(object);
@@ -399,6 +484,7 @@ impl ConsSpace {
             }
             heap.identity.saved = Some(Box::new(SavedHashes { base, groups, entries }));
         }
+        let actual = pins[0] & !15;
         let objects = &mut heap.objects.old.owners;
         let decode = |v: usize| {
             if pointer(v) {
@@ -419,8 +505,22 @@ impl ConsSpace {
         };
         // Avoid copy-on-write faults for runs of immediate values.
         let relocate = |word: &mut usize| -> Result<(), String> {
-            if pointer(*word) {
-                *word = decode(*word)?
+            let v = *word;
+            if pointer(v) {
+                if direct && v >= storage::PREFERRED {
+                    let delta = v.checked_sub(source).ok_or("bad mapped address")?;
+                    if tags.get(delta / STRIDE) != Some(&((v & 15) as u8)) {
+                        return Err("bad mapped reference".into());
+                    }
+                    if source != actual {
+                        *word = actual + delta;
+                    }
+                } else {
+                    if direct && v >> 4 >= pinned {
+                        return Err("invalid external reference".into());
+                    }
+                    *word = decode(v)?
+                }
             }
             Ok(())
         };
@@ -551,13 +651,57 @@ mod tests {
             })
         }.unwrap();
         assert_eq!(unit, b"ody");
-        let mut list = roots[0];
-        for _ in 0..65536 {
-            let (car, cdr) = image.heap().fields(list).unwrap();
-            assert_eq!(car, 0x3007);
-            list = cdr;
+        // Keep both images alive. At least one has to move. Check every
+        // internal pointer, the final NIL and the external reference.
+        file.rewind().unwrap();
+        let (second, other, _) = unsafe {
+            h.restore(&mut file, "same", vec![h.nil(), 0x5007], 0, HashMap::new(),
+                |_, _, _| Ok(()))
+        }.unwrap();
+        assert_ne!(image.heap().nil(), second.heap().nil());
+        for (heap, mut list, pin) in [(image.heap(), roots[0], 0x3007), (second.heap(), other[0], 0x5007)] {
+            assert_eq!(heap.fields(heap.nil()), Some((heap.nil(), heap.nil())));
+            for _ in 0..65536 {
+                let (car, cdr) = heap.fields(list).unwrap();
+                assert_eq!(car, pin);
+                list = cdr;
+            }
+            assert_eq!(list, heap.nil());
         }
-        assert_eq!(list, image.heap().nil());
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn reject_prelinked_interior_pointer_even_with_valid_checksum() {
+        use std::io::Read;
+        let path = std::env::temp_dir().join(format!("egcl-direct-{}", std::process::id()));
+        let mut file = File::options().create_new(true).read(true).write(true).open(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let mut heap = ConsSpace::new(65536);
+        let vector = heap.vector(8, 0).unwrap();
+        let mut root = heap.nil();
+        for _ in 0..65536 {
+            root = heap.cons(vector, root).unwrap();
+        }
+        heap.dump(&mut file, "same", &[], &[heap.nil()], &[root]).unwrap();
+        file.rewind().unwrap();
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes[..8], DIRECT.to_le_bytes());
+        // One root, padding, then NIL. Move the first CAR inside the vector.
+        let at = HEADER * 8 + 2 * STRIDE;
+        let car = usize::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+        assert!(car >= storage::PREFERRED);
+        bytes[at..at + 8].copy_from_slice(&(car + STRIDE).to_le_bytes());
+        let sum = checksum(&bytes[16..]);
+        bytes[8..16].copy_from_slice(&sum.to_le_bytes());
+        file.rewind().unwrap();
+        file.write_all(&bytes).unwrap();
+        file.rewind().unwrap();
+        let result = unsafe {
+            heap.restore(&mut file, "same", vec![heap.nil()], 0, HashMap::new(), |_, _, _| Ok(()))
+        };
+        assert_eq!(result.err().as_deref(), Some("bad mapped reference"));
     }
 
     #[test]

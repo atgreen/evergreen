@@ -591,3 +591,36 @@ did not resolve a difference for Squares. No cold-cache measurements.
 
 - Before 388,923,200 bytes, SHA-256 `219f67eb4cb92684c1ebd8e18295d202bfd5fc78f53542807009d8e52b54fd78`
 - After 388,913,024 bytes, SHA-256 `37beaf36e55e7ba6a6d03a38865d5b8099e68346954ea986053cd39533fc6a23`
+
+### 🟩 Keep internal references at their saved addresses
+
+Linux x86-64 uses EGHEAP04 for 65,536 or more reachable non-pinned
+objects including pairs. The writer computes internal addresses for a
+preferred file mapping at 0x300000000000. Ordinary mmap uses a hint and
+leaves existing mappings alone. Each image has a private NIL at the
+start of its data. Objects pointing to other external values are grouped
+together because those values still need patching. Tables retain ordinals.
+A temporary byte per block checks tags and object boundaries even when
+the hint succeeds. On conflict the loader translates the internal
+references as well. Smaller images and other platforms keep EGHEAP03.
+
+Use the release recipe above against 46cd3bf64. In 21 alternating warm
+pairs with other builds active, mapped private dirty memory at first
+output fell from 102,608 to 21,784 KiB in separate samples. Version
+user CPU fell from 719 to 675 ms, system CPU from 465 to 302 ms,
+minor faults from 108,875 to 91,329. No major faults. Peak RSS rose
+4.3 MiB. The earlier prototype showed 389 → 354 ms for first output
+(0.908, 95% interval 0.878–0.964). Its lint gain was inconclusive on
+the repeat below. A separate 21-pair run against /usr/bin/ocicl gave
+15.42 vs 295.87 ms to first output and 18.05 vs 349.18 ms to exit.
+Absolute times varied substantially with host load.
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 380.18 → 351.90 | 0.920 (0.876–0.978) | 449.22 → 411.91 | 0.920 (0.853–0.975) | 663.3 → 667.6 |
+| OCICL lint | 360.55 → 351.01 | 0.949 (0.881–1.027) | 420.44 → 406.14 | 0.981 (0.879–1.047) | 667.0 → 669.7 |
+| Squares | 117.25 → 114.98 | 0.988 (0.904–1.140) | 122.69 → 123.64 | 1.021 (0.908–1.135) | 140.0 → 140.0 |
+| Compiler eval | 126.06 → 131.77 | 1.025 (0.842–1.182) | 143.22 → 147.61 | 1.036 (0.878–1.151) | 140.1 → 140.1 |
+
+- Before 388,945,696 bytes, SHA-256 `1930635b147f57ee36e31b150ddb4b2bc2fdae34e41e12bf16916b8a9f4e2c27`
+- After 388,945,888 bytes, SHA-256 `fc538e18f30e1e6ddb7770803736b1fdf4700b0219acfbbab5f16f2d2d298039`

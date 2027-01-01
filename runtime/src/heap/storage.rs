@@ -15,6 +15,14 @@ use std::ops::{Deref, DerefMut};
 ))]
 use std::sync::Arc;
 
+// The EGHEAP04 file layout uses this address for offset zero. A second
+// image in the same process must be able to relocate independently.
+pub(super) const PREFERRED: usize = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    0x3000_0000_0000
+} else {
+    0
+};
+
 pub(crate) struct Storage<T>(Backing<T>);
 
 enum Backing<T> {
@@ -166,7 +174,9 @@ impl Mapping {
         if len == 0 || len > isize::MAX as usize {
             return Err("invalid core size".into());
         }
-        let p = unsafe { mmap(std::ptr::null_mut(), len, prot, flags, fd, 0) };
+        // An ordinary hint never displaces another mapping.
+        let hint = if fd >= 0 && prot & libc::PROT_WRITE != 0 { PREFERRED } else { 0 };
+        let p = unsafe { mmap(hint as *mut u8, len, prot, flags, fd, 0) };
         if p.addr() == usize::MAX || p.is_null() {
             return Err("core mmap failed".into());
         }
