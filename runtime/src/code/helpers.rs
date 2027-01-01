@@ -3193,15 +3193,7 @@ mod tests {
     }
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    #[test]
-    fn changed_slot_discards_sealed_tail_and_changed_bytes_still_fail() {
-        let mut window = Window::reserve(1).unwrap();
-        window.enable_compiler().unwrap();
-        let arena = window.helpers.as_mut().unwrap();
-        let mut heap = ConsSpace::new(16);
-        let nil = heap.nil();
-        let literals = heap.vector(1, 42).unwrap();
-        let pools = heap.vector(4, literals).unwrap();
+    fn literal_load() -> Vec<u8> {
         // A verified literal load with a RIP-relative address.
         let mut bytes = object(1, 7);
         bytes[12 * 4..13 * 4].copy_from_slice(&1u32.to_le_bytes());
@@ -3211,6 +3203,57 @@ mod tests {
             15 * 4..15 * 4,
             [25u32, 10, 0].into_iter().flat_map(u32::to_le_bytes),
         );
+        bytes
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn linked_literal_must_still_address_its_recorded_slot() {
+        use std::io::{Read, Seek, Write};
+        let path = std::env::temp_dir().join(format!("egcl-slot-{}", std::process::id()));
+        let mut file = std::fs::File::options()
+            .read(true).write(true).create_new(true).open(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let fresh = || {
+            let mut window = Window::reserve(1).unwrap();
+            window.enable_compiler().unwrap();
+            window
+        };
+        let mut window = fresh();
+        let arena = window.helpers.as_mut().unwrap();
+        let bytes = literal_load();
+        arena.replay = Some(vec![0]);
+        arena.link(&bytes, None).unwrap();
+        arena.recording.as_mut().unwrap().push(Recorded {
+            id: 0, bytes: RecordedCode::Owned(bytes), slots: vec![0], used: 1,
+        });
+        window.dump_window(&mut file, b"unit").unwrap();
+        file.rewind().unwrap();
+        assert_eq!(unsafe { fresh().restore_window(&mut file) }.unwrap(), b"unit");
+        file.rewind().unwrap();
+        let mut image = Vec::new();
+        file.read_to_end(&mut image).unwrap();
+        image[super::super::PAGE + 25] ^= 8;
+        let checksum = crate::heap::image::checksum(&image[16..]);
+        image[8..16].copy_from_slice(&checksum.to_le_bytes());
+        file.rewind().unwrap();
+        file.write_all(&image).unwrap();
+        file.rewind().unwrap();
+        let error = unsafe { fresh().restore_window(&mut file) }.unwrap_err();
+        assert!(error.contains("Fixup"), "{error}");
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn changed_slot_discards_sealed_tail_and_changed_bytes_still_fail() {
+        let mut window = Window::reserve(1).unwrap();
+        window.enable_compiler().unwrap();
+        let arena = window.helpers.as_mut().unwrap();
+        let mut heap = ConsSpace::new(16);
+        let nil = heap.nil();
+        let literals = heap.vector(1, 42).unwrap();
+        let pools = heap.vector(4, literals).unwrap();
+        let bytes = literal_load();
         let len = bytes.len();
         let data = heap.octets(3 * len, 0).unwrap();
         let bounds = |i: usize| [2 * i * len, 2 * (i + 1) * len];
