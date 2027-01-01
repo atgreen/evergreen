@@ -462,6 +462,29 @@
                    (lambda () (result :invoke (literal #'equal-values) x y))))
                (lambda () (emit-call homes))))))))
 
+(defun builtin-step (op homes)
+  ;; While inc or dec is still the function clojure.core starts with, a
+  ;; fixnum operand is stepped in line, as (+ x 1) is. Any other operand,
+  ;; and a redefined or shadowed name, takes the ordinary call.
+  (destructuring-bind (fn x) homes
+    (let ((builtin (if (equal op "inc") #'increment #'decrement)))
+      (guarded-binding fn builtin
+        (lambda ()
+          (let ((other (gensym)) (done (gensym)) (dst (home)))
+            (emit :branch-nil (result :fixnum-test x (literal t) most-negative-fixnum
+                                      most-positive-fixnum)
+                  other)
+            (emit :copy dst (result (if (equal op "inc") :add :sub) x (literal 1)
+                                    (failure-slot (lambda (a b)
+                                                    (declare (ignore a b))
+                                                    (error "~A requires a number" op)))))
+            (emit :jump done)
+            (emit :label other)
+            (emit :copy dst (result :invoke (literal builtin) x))
+            (emit :label done)
+            dst))
+        (lambda () (emit-call homes))))))
+
 (defun constant-item-p (node)
   (let ((x (form-value node)))
     (cond ((vector-form-p x) (every #'constant-item-p (vector-form-items x)))
@@ -618,6 +641,9 @@
                       (guarded-binding (car homes) #'array-set
                         (lambda () (apply #'result :invoke (literal #'array-set-double) (cdr homes)))
                         (lambda () (emit-call homes)))))
+                   ((and (member op '("inc" "dec") :test #'equal) (= (length args) 1)
+                         (not (numeric-value-p (form-value (first args)))))
+                    (builtin-step op (mapcar #'expression value)))
                    ((and (member op '("+" "-" "*" "=" "<" ">" "<=" ">=") :test #'equal)
                          (= (length args) 2)
                          (inline-binary-p op args))
