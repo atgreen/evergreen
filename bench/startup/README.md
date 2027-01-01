@@ -253,3 +253,33 @@ took 9.45 ms and replacement heaps took 9.32 ms. Deferring the first
 old-space reservation would require checking fallback on incompatible
 cores and preserving card indexes (eg2-xa3i). Leave that separate from
 this measurement. No further loader changes were made in this run.
+
+## Standalone application startup on Linux
+
+Run these commands from the repository root with Python 3.11 or later.
+Use separate release builds and keep profiles, compilation and other
+heavy jobs off the machine while timing.
+
+```sh
+python3 bench/startup/apps.py --ocicl /usr/bin/ocicl ~/git/ocicl/ocicl version >build/reference.csv
+python3 bench/startup/apps.py BEFORE/ocicl AFTER/ocicl version >build/version.csv
+python3 bench/startup/apps.py BEFORE/egcl AFTER/egcl --no-init --eval '(+ 3 4)' >build/compiler.csv
+```
+
+The driver hashes the binaries, warms up both programs and alternates
+launch order over 21 pairs. Use `--pairs 3` for a quick trial. Each process
+inherits the same working directory and a temporary home. The parent
+reads the first byte from an unbuffered pipe and waits through process
+exit. Each row includes both elapsed times, user and system CPU times
+in nanoseconds, peak resident KiB and minor and major page faults.
+Standard error receives the hashes, sizes, medians and paired ratios
+(after divided by before). The distribution-free interval for the
+median ratio uses binomial order statistics assuming independent pairs.
+A ratio below one favors the second executable.
+
+Both programs must exit successfully, print something on stdout and
+produce no diagnostics. Inspect the warmup answers independently for
+correctness. All measured output must match the warmup byte for byte.
+The two warmups must also agree unless `--ocicl` is used for different
+runtime or revision strings. In that mode the driver checks the four
+version fields and prints both reports for review.
