@@ -389,3 +389,10 @@ nil nil
 [["x" nil] 1]
 "11\r\n22\r33"
 """, "line terminators, EOF and nested or unwound input bindings")
+
+compare(r"""
+(prn (with-in-str "one\ntwo" [@(future (read-line)) (read-line)]))
+(prn (with-in-str "outer" [@(future (with-in-str "42" (read))) (read-line)]))
+""", """["one" "two"]
+[42 "outer"]
+""", "inherited and rebound input streams in futures")

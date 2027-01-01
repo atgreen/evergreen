@@ -32,6 +32,7 @@
 (load "languages/clojure/protocols.lisp")
 (load "languages/clojure/interfaces.lisp")
 (load "languages/clojure/namespaces.lisp")
+(load "languages/clojure/net.lisp")
 (load "languages/clojure/text.lisp")
 (load "languages/clojure/regex.lisp")
 (load "languages/clojure/string.lisp")

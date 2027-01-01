@@ -292,9 +292,6 @@
       (hierarchy-procedures #'bind)
       (multimethod-procedures #'bind table)
       (text-procedures #'bind)
-      (let ((name "clojure.core/*in*"))
-        (setf (gethash name table)
-              (list *standard-input* name (map-literal (keyword-name "dynamic") :true))))
       (bind "str" #'str)
       (bind "format" #'clojure-format)
       (bind "printf" (lambda (template &rest args)
@@ -302,6 +299,8 @@
       (bind "subs" #'substring)
       (transducer-procedures #'bind)
       (setf (car *out-var*) *standard-output*
+            (car *in-var*) *standard-input*
+            (gethash (second *in-var*) table) *in-var*
             (gethash (second *assert-var*) table) *assert-var*
             (gethash (second *math-context-var*) table) *math-context-var*
             (gethash "evergreen/math-context" table)
@@ -412,6 +411,7 @@
     (install-library "clojure.walk" #'walk-procedures)
     (install-library "clojure.edn" #'edn-procedures)
     (install-library "clojure.java.io" #'io-procedures)
+    (install-library "evergreen.net" #'net-procedures)
     (loop while args for arg = (pop args) do
       (cond ((equal arg "--noinform") (setf noinform t))
             ((equal arg "--tier")

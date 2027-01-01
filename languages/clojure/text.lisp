@@ -2,8 +2,11 @@
 
 (in-package :evergreen.clojure)
 
+;; Workers inherit dynamic bindings but have no compiler Var table.
+(defvar *in-var* (list nil "clojure.core/*in*" (map-literal (keyword-name "dynamic") :true)))
+
 (defun current-input ()
-  (var-value (gethash "clojure.core/*in*" *vars*)))
+  (var-value *in-var*))
 
 (defun input-line (stream)
   ;; A blank line is the empty string. Only EOF before any input is nil.
@@ -40,7 +43,8 @@
               :if-exists (if (member append-p '(nil :false)) :supersede :append)))))
 
 (defun close-resource (resource)
-  (cond ((not (streamp resource))
+  (cond ((net-listener-p resource) (close-listener resource))
+        ((not (streamp resource))
          (funcall (method-function *closeable-protocol* "close") resource))
         ((or (eq resource *standard-output*) (eq resource *error-output*))
          (finish-output resource))

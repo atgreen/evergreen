@@ -1277,6 +1277,17 @@ returns `""` for a blank line and `nil` at end of input. For example,
 `(with-in-str "a\nb" [(read-line) (read-line)])` returns `["a" "b"]`.
 The temporary binding of `*in*` ends when the body returns or throws.
 
+Run `target/release/egclj examples/clojure/echo.clj` for a local
+[TCP echo](../../examples/clojure/echo.clj) using the native `evergreen.net`
+extension. `(net/listen 0)` picks a free loopback port. An explicit host
+can precede the port. Use `with-open` or `net/close!` for listeners and
+duplex UTF-8 streams. Both `net/connect` and `net/accept` take an optional
+map of positive millisecond limits. `:timeout-ms` bounds each connection
+attempt or the accept wait, and `:read-timeout-ms` and `:write-timeout-ms`
+bound stream I/O. Omitted limits default to blocking. Flush before waiting
+for a reply. `(net/error-kind e)` returns `:timeout` on expiry. This is
+plain TCP without TLS or HTTP.
+
 `subs` counts UTF-16 units, with an inclusive start and an optional
 exclusive end. For example, `(subs "a😀x" 1 3)` yields `"😀"`. Native
 strings cannot represent isolated surrogates, so a nonempty slice
