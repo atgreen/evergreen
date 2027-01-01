@@ -389,16 +389,16 @@
            (plans (if publish (world-condition-plans w)
                       (append (session-compile-conditions s) (world-condition-plans w))))
            (defaults (cdr (assoc :default-initargs options))))
-      ;; A fresh native compilation may shadow a loaded plan until LOAD
-      ;; publishes its replacement. Never change the live class layout.
+      ;; Re-evaluating a definition refreshes the constructor, defaults
+      ;; and report. Existing instances must keep their class and layout.
       (let ((old (cdr (assoc name plans))))
         (when old
-          (unless (and (world-resident w) (session-native-file-p s)
-                       (not (assoc name (session-compile-conditions s)))
-                       (equal bases (condition-plan-parents old))
-                       (equal (mapcar (lambda (x) (if (consp x) (car x) x)) slots)
-                              (mapcar #'car (condition-plan-slots old))))
-            (error "Duplicate condition ~S" name))))
+          (unless (world-resident w) (error "Duplicate condition ~S" name))
+          (unless (equal bases (condition-plan-parents old))
+            (error "Cannot change the parents of condition ~S" name))
+          (unless (equal (mapcar (lambda (x) (if (consp x) (car x) x)) slots)
+                         (mapcar #'car (condition-plan-slots old)))
+            (error "Cannot change the slots of condition ~S" name))))
       (unless (and (symbolp name) (evenp (length defaults))
                    (= (length slots) (length (remove-duplicates slots :key
                                              (lambda (x) (if (consp x) (car x) x)))))
@@ -419,15 +419,17 @@
         ;; Native compilation needs this plan in the current file. Only
         ;; its ordered LOAD action may publish it to other files.
         (if publish
-            (push (cons name plan) (world-condition-plans w))
-            (push (cons name plan) (session-compile-conditions s)))
+            (setf (world-condition-plans w)
+                  (acons name plan (remove name (world-condition-plans w) :key #'car)))
+            (setf (session-compile-conditions s)
+                  (acons name plan (remove name (session-compile-conditions s) :key #'car))))
         (when (or loadp now)
           ;; Resolve accessor specializers after publishing the class.
           (setf (condition-plan-slots plan)
                 (loop for slot in slots collect (condition-slot s name slot now loadp)))
           ;; Keep compile-only default/report names disjoint from file ordinals.
           (compile-condition-forms s plan (if loadp (length plans) (- -1 (length plans)))
-                                   now loadp (and loadp (session-native-file-p s) name)))
+                                   now loadp (and (world-resident w) (symbol-package name) name)))
         (when (and loadp (session-native-file-p s))
           (let ((ctor (condition-constructor s (acons name plan plans) name (gensym))))
             (record-action s

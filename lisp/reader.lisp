@@ -9,7 +9,9 @@
 (defun binary32-value (bits) (egcl-prim:bits-single bits))
 (defun binary64-value (low high) (egcl-prim:words-double low high))
 
-(defstruct world features feature-reader evaluator literal-validator)
+;;; Public reads have no compiler callback. A nested, non-recursive
+;;; READ starts its own context even inside a source reader macro.
+(defstruct world features feature-reader evaluator literal-validator recursive-reader)
 
 (defun read-physical-path (world text)
   (declare (ignore world))
@@ -48,19 +50,20 @@
     (read-text (%reader-world) text errorp value start end
                preserve-whitespace *read-suppress*)))
 
-(defun %read-preserving-whitespace (&optional stream (errorp t) value recursive)
+(defun %read-stream (stream errorp value recursive consume)
+  (declare (special egcl-prim::*recursive-reader*))
+  (setf stream (if (eq stream t) *terminal-io* (or stream *standard-input*)))
+  (when (and recursive (boundp 'egcl-prim::*recursive-reader*) egcl-prim::*recursive-reader*)
+    (return-from %read-stream (funcall egcl-prim::*recursive-reader* stream errorp value t consume)))
   (let ((*source-offsets* nil) (*reading-line* nil) (*form-start* nil)
         (+skip+ (list nil)) (+dot+ (list nil)) (+end+ (list nil)))
-    (read-target (%reader-world)
-                 (if (eq stream t) *terminal-io* (or stream *standard-input*))
-                 errorp value nil *read-suppress* recursive)))
+    (read-target (%reader-world) stream errorp value consume *read-suppress* recursive)))
+
+(defun %read-preserving-whitespace (&optional stream (errorp t) value recursive)
+  (%read-stream stream errorp value recursive nil))
 
 (defun %read (&optional stream (errorp t) value recursive)
-  (let ((*source-offsets* nil) (*reading-line* nil) (*form-start* nil)
-        (+skip+ (list nil)) (+dot+ (list nil)) (+end+ (list nil)))
-    (read-target (%reader-world)
-                 (if (eq stream t) *terminal-io* (or stream *standard-input*))
-                 errorp value t *read-suppress* recursive)))
+  (%read-stream stream errorp value recursive t))
 
 ;;; Read forms until CHAR, which is consumed. Whitespace before it is skipped.
 ;;; A macro character is called here, not through READ: when it returns no

@@ -25,6 +25,9 @@ cat "$out/abi.lisp" "${templates[@]}" tests/selfhost/helper-roots.lisp >"$out/ro
 # Do not rely on provider files, repo paths, host init files or a Lisp
 # executable on PATH. The expression is supplied after the build.
 tests/selfhost/readtable.sh "$out/image"
+source_dir=$PWD/tests/selfhost
+(cd "$out" && "$bin" --no-init --load "$source_dir/compile-load.lisp" </dev/null) |
+    grep -Fx COMPILE-LOAD-OK
 if [[ $(uname -sm) == "Linux aarch64" ]]; then
     (ulimit -S -s 8192
      "$bin" --no-init --load tests/selfhost/deep-reader.lisp </dev/null | grep -Fx DEEP-READER-OK)

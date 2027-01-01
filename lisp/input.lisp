@@ -198,6 +198,12 @@
   (let ((n (%file-character (%input-source stream) (if peek 1 0))))
     (cond ((null n) (error 'stream-error :stream stream))
           ((eql n -1) (%eof stream errorp value))
+          ((< n -1)
+           ;; The decoder consumed -1 - N octets, including the lead byte.
+           (let ((end (%seek-input (%input-source stream))))
+             (error (%with-report (make-condition 'stream-error :stream stream)
+                                  (format nil "Invalid UTF-8 in ~S~@[ at byte position ~D~]"
+                                          (%input-pathname stream) (and end (+ end n 1)))))))
           (t (code-char n)))))
 
 (defun %buffered-bytes (stream)
@@ -429,12 +435,15 @@
         (return-from %open stream))))
   (let* ((path (pathname file)) (name (%physical-filename path))
          (binary (%binary-width element-type))
+         (encoding (%file-encoding external-format))
          (input (eq direction :input)))
+    (unless encoding
+      (error (%with-report (make-condition 'file-error :pathname path)
+                           (format nil "Unsupported external format ~S for ~S" external-format path))))
     (unless (and (or binary (member element-type '(:default character base-char)))
-                 (%file-encoding external-format)
                  ;; Latin-1 reads through the character buffer, which only
                  ;; :INPUT streams have, or writes octets.
-                 (or binary (eq (%file-encoding external-format) :utf-8)
+                 (or binary (eq encoding :utf-8)
                      (member direction '(:input :output)))
                  (member if-does-not-exist '(nil :error :create))
                  (or input
@@ -477,7 +486,7 @@
         (setf (%input-direction stream) direction (%input-binary stream) binary
               (%input-pathname stream) path
               (%input-chars stream) (and input (not binary) "")
-              (%input-latin-1 stream) (and (not binary) (eq (%file-encoding external-format) :latin-1))
+              (%input-latin-1 stream) (and (not binary) (eq encoding :latin-1))
               (%input-commit stream)
               (cond (input nil)
                     (replace (list (if (eq if-exists :rename) :rename :replace) name temp))

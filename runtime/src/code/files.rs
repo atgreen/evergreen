@@ -105,7 +105,10 @@ impl Inputs {
     }
 
     pub(super) fn read_into(&mut self, id: usize, bytes: &mut [u8]) -> Option<usize> {
-        let input = self.open.get_mut(&id)?;
+        Self::fill(self.open.get_mut(&id)?, bytes)
+    }
+
+    fn fill(input: &mut BufReader<Source>, bytes: &mut [u8]) -> Option<usize> {
         let mut n = 0;
         while n < bytes.len() {
             match input.read(&mut bytes[n..]) {
@@ -121,7 +124,7 @@ impl Inputs {
     pub(super) fn character(&mut self, id: usize, peek: bool) -> Option<usize> {
         let stream = self.open.get_mut(&id)?;
         let mut bytes = [0; 4];
-        if stream.read(&mut bytes[..1]).ok()? == 0 {
+        if Self::fill(stream, &mut bytes[..1])? == 0 {
             return Some((-1isize as usize) << 1);
         }
         let width = match bytes[0] {
@@ -129,14 +132,19 @@ impl Inputs {
             0xc2..=0xdf => 2,
             0xe0..=0xef => 3,
             0xf0..=0xf4 => 4,
-            _ => return None,
+            _ => 1,
         };
-        stream.read_exact(&mut bytes[1..width]).ok()?;
-        let ch = std::str::from_utf8(&bytes[..width]).ok()?.chars().next()?;
+        let consumed = 1 + Self::fill(stream, &mut bytes[1..width])?;
+        let Ok(text) = std::str::from_utf8(&bytes[..consumed]) else {
+            // -1 is EOF. On malformed UTF-8 report -1 minus the byte count
+            // so %FILE-CHAR can locate the bad sequence without seeking on
+            // each successful read. I/O errors still return NIL.
+            return Some(((-1 - consumed as isize) as usize) << 1);
+        };
         if peek {
             stream.seek_relative(-(width as i64)).ok()?;
         }
-        Some((ch as usize) << 1)
+        Some((text.chars().next()? as usize) << 1)
     }
 
     /// Decode directly from one buffer. Err(true) leaves the bytes for the
@@ -224,6 +232,17 @@ mod tests {
     use std::fs::File;
     #[cfg(target_family = "wasm")]
     use crate::host as std;
+
+    #[test]
+    fn malformed_characters_report_the_number_of_bytes_consumed() {
+        let mut inputs = super::Inputs::default();
+        for bytes in [&b"\xff"[..], b"\xc2x", b"\xe9\n", b"\xf0\x80\x80\x80"] {
+            let id = inputs.embedded(bytes).unwrap();
+            let code = inputs.character(id, true).unwrap() as isize >> 1;
+            assert_eq!(code, -1 - bytes.len() as isize);
+            assert_eq!(inputs.character(id, false), Some((-1isize as usize) << 1));
+        }
+    }
 
     #[test]
     fn buffered_lines_consume_only_complete_utf8_through_newline() {

@@ -25,7 +25,7 @@
   (pathname-literals (make-hash-table :test #'eq))
   reader-package package-library (keywords (make-hash-table :test #'equal))
   mop-package class-plans generics (method-count 0) (replacement-count 0)
-  macro-lookup terminator-lookup symbol-error)
+  macro-lookup terminator-lookup symbol-error recursive-reader)
 
 ;;; LOAD, COMPILE-FILE and EVAL read with the caller's current package,
 ;;; #. evaluator and literal validator. Several threads may read source
@@ -113,10 +113,16 @@
                 (setf (gethash alias (world-packages world)) pkg)))
             pkg)))))
 
+(defun %with-report (condition text)
+  (declare (ignorable text))
+  #+egcl (funcall (egcl-prim::library-helper "%WITH-REPORT") condition text)
+  #-egcl condition)
+
 (defun lookup-package (world name)
   (or (registered-package world name)
       (if (world-resident world)
-          (error 'package-error :package name)
+          (error (%with-report (make-condition 'package-error :package name)
+                               (format nil "Package ~A does not exist" name)))
           (error "No target package ~S" name))))
 
 ;;; Compiler and FASL references contain global names. Only a source
