@@ -608,12 +608,50 @@ struct LeafIndex {
     live: usize,
 }
 
+// Compact images store a tagged byte offset from the first variable-size
+// object. Both formats reuse a row after sweep for an ordinal or vacancy.
+pub(super) enum OwnerEntries {
+    Addresses(super::storage::Storage<usize>),
+    Offsets { base: usize, words: super::storage::Storage<u32> },
+}
+
+impl OwnerEntries {
+    pub(super) fn get(&self, pos: usize) -> Option<usize> {
+        match self {
+            Self::Addresses(words) => words.get(pos).copied(),
+            Self::Offsets { base, words } => {
+                let word = *words.get(pos)?;
+                Some(if word & 8 == 0 {
+                    base + word as usize
+                } else if word == u32::MAX {
+                    VACANT
+                } else {
+                    word as usize
+                })
+            }
+        }
+    }
+
+    fn update(&mut self, pos: usize, word: usize) {
+        match self {
+            Self::Addresses(words) => words[pos] = word,
+            Self::Offsets { words, .. } => {
+                // Every object occupied at least one block in a sub-4GiB
+                // heap. Sweeping can only decrease its original ordinal.
+                words[pos] = if word == VACANT { u32::MAX } else {
+                    u32::try_from(word).expect("saved owner fits heap")
+                };
+            }
+        }
+    }
+}
+
 // One mask per 64 blocks. Sweeping leaves the start bits intact, so
 // the rank of a surviving object never changes. Its owner ordinal can.
 struct MappedOwners {
     base: usize,
     groups: super::storage::Storage<[u64; 2]>,
-    entries: super::storage::Storage<usize>,
+    entries: OwnerEntries,
     live: usize,
 }
 
@@ -622,7 +660,7 @@ const _: () = assert!(HEAP_TAG < 8 && CALLABLE_TAG < 8 && INSTANCE_TAG < 8 && TA
 impl MappedOwners {
     fn position(&self, key: usize) -> Option<usize> {
         let pos = super::BlockRanks::lookup(&self.groups, key.wrapping_sub(self.base))?;
-        let &word = self.entries.get(pos)?;
+        let word = self.entries.get(pos)?;
         // Before sweep, each row stores its tagged address and its rank
         // is its owner ordinal. All live heap tags fit below bit three.
         // When the ordinal changes, keep the tag and let the rank bitmap
@@ -636,7 +674,7 @@ impl MappedOwners {
     }
 
     fn owner(&self, pos: usize) -> usize {
-        let word = self.entries[pos];
+        let word = self.entries.get(pos).unwrap();
         if word & 8 == 0 { pos } else { word >> 4 }
     }
 }
@@ -666,7 +704,7 @@ impl OwnerIndex {
             let old = m.owner(pos);
             if old != owner {
                 // The owner vector occupies at least 16 bytes per entry.
-                m.entries[pos] = (owner << 4) | 8 | (key & 7);
+                m.entries.update(pos, (owner << 4) | 8 | (key & 7));
             }
             return Some(old);
         }
@@ -712,7 +750,7 @@ impl OwnerIndex {
         if let Some(m) = &mut self.mapped
             && let Some(pos) = m.position(*key)
         {
-            m.entries[pos] = VACANT;
+            m.entries.update(pos, VACANT);
             m.live -= 1;
             if m.live == 0 {
                 self.mapped = None;
@@ -755,19 +793,22 @@ impl OwnerIndex {
     // Called only for a fresh heap, with its objects in file order.
     pub(super) fn index_mapping(
         &mut self,
-        entries: super::storage::Storage<usize>,
+        entries: OwnerEntries,
         groups: super::storage::Storage<[u64; 2]>,
     ) {
-        let Some(&first) = entries.first() else { return };
+        let Some(first) = entries.get(0) else { return };
         let base = first & !(TAG_MASK as usize);
-        let live = entries.len();
+        let live = match &entries {
+            OwnerEntries::Addresses(words) => words.len(),
+            OwnerEntries::Offsets { words, .. } => words.len(),
+        };
         self.mapped = Some(Box::new(MappedOwners { base, groups, entries, live }));
     }
 
     // In a fresh heap these entries are still in file order. Sweeping
     // may later retire a key and change the owner of any survivor.
-    pub(super) fn initial_entries(&self) -> &[usize] {
-        self.mapped.as_ref().map_or(&[], |m| &m.entries[..])
+    pub(super) fn initial_key(&self, pos: usize) -> Option<usize> {
+        self.mapped.as_ref()?.entries.get(pos)
     }
 }
 

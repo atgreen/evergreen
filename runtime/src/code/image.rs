@@ -11,6 +11,8 @@ use std::{io::Seek, os::fd::AsRawFd};
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod linked;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod relocations;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub(super) mod compiler;
 
 fn next(input: &mut &[u8]) -> Result<usize, String> {
@@ -98,6 +100,11 @@ impl Window {
                 }
                 None => Vec::new(),
             };
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            let fixes = match &helpers.saved_code {
+                Some(code) if code.table.is_empty() => linked::saved_fixes(&code.framed)?,
+                _ => None,
+            };
             word(&mut payload, recorded.len());
             for record in recorded {
                 pins.push(helpers.code.callable(record.id).map_err(|_| "bad recorded helper")?);
@@ -111,6 +118,14 @@ impl Window {
                             Some(archive) if archive.table.is_empty() => {
                                 let prefix = archive.framed.get(range.clone()).ok_or("bad linked range")?;
                                 let text = helpers.code.text(record.id).ok_or("missing linked text")?;
+                                let restored;
+                                let prefix = if let Some(rows) = &fixes {
+                                    restored = rows.restore(prefix, text.len())
+                                        .map_err(|_| "bad saved helper relocations")?;
+                                    &restored[..]
+                                } else {
+                                    prefix
+                                };
                                 original = linked::original(prefix, text)?;
                                 &original
                             }
@@ -207,7 +222,7 @@ impl Window {
                 .map_or(self.conses.nil(), |r| r.original);
             roots.extend([i << 1, current, original]);
         }
-        self.conses.dump(file, &build, &payload, &pins, &roots)
+        self.conses.dump_image(file, &build, &payload, &pins, &roots, _embedded)
     }
 
     /// # Safety

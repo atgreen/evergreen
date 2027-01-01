@@ -9,7 +9,7 @@
 #[cfg(target_family = "wasm")]
 use crate::host as std;
 use super::{
-    objects::{Block, Object, Span, SpanKind, View},
+    objects::{Block, Object, OwnerEntries, Span, SpanKind, View},
     storage::Mapping,
     *,
 };
@@ -60,6 +60,7 @@ pub(crate) fn checksum(bytes: &[u8]) -> usize {
 }
 // Large images include the identity and collector directories. The
 // serial word also carries the preferred symbol prefix in its high half.
+const COMPACT: usize = usize::from_le_bytes(*b"EGHEAP09");
 const DIRECT: usize = usize::from_le_bytes(*b"EGHEAP07");
 const MAGIC: usize = usize::from_le_bytes(*b"EGHEAP03");
 pub(crate) const HEADER: usize = 12;
@@ -112,6 +113,7 @@ impl ConsSpace {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn dump(
         &self,
         file: &mut File,
@@ -119,6 +121,18 @@ impl ConsSpace {
         unit: &[u8],
         pins: &[usize],
         roots: &[usize],
+    ) -> Result<(), String> {
+        self.dump_image(file, build, unit, pins, roots, false)
+    }
+
+    pub(crate) fn dump_image(
+        &self,
+        file: &mut File,
+        build: &str,
+        unit: &[u8],
+        pins: &[usize],
+        roots: &[usize],
+        embedded: bool,
     ) -> Result<(), String> {
         let mut seen: HashSet<_> = pins.iter().copied().collect();
         let mut work = roots.to_vec();
@@ -238,6 +252,16 @@ impl ConsSpace {
                 blocks * STRIDE
             };
         }
+        // All tagged offsets are below the final, block-aligned extent.
+        // Pack in place after the walk so oversized heaps need no retry.
+        if direct && embedded && relative <= u32::MAX as usize {
+            out[0] = COMPACT;
+            let start = out.len() - 2 * out[9];
+            for i in 0..out[9] {
+                out[start + i] = out[start + 2 * i] | (out[start + 2 * i + 1] << 32);
+            }
+            out.truncate(start + out[9]);
+        }
         // Walk the strong graph first. Save weak links only if both
         // endpoints already have ordinals. Pair order is deterministic.
         for &token in &pairs {
@@ -339,8 +363,15 @@ impl ConsSpace {
             let objects = &addresses[out[6]..];
             let first = objects[0] & !15;
             for (ordinal, &address) in objects.iter().enumerate() {
-                out.push(address);
-                groups.append(address - first, ordinal);
+                let delta = address - first;
+                if out[0] != COMPACT {
+                    out.push(address);
+                } else if ordinal.is_multiple_of(2) {
+                    out.push(delta);
+                } else {
+                    *out.last_mut().unwrap() |= delta << 32;
+                }
+                groups.append(delta, ordinal);
             }
             if !out.len().is_multiple_of(2) {
                 out.push(0);
@@ -389,7 +420,8 @@ impl ConsSpace {
         }
         let words = unsafe { mapping.range::<usize>(base, len / 8)? };
         let bytes = unsafe { std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), len) };
-        let direct = words[0] == DIRECT && storage::PREFERRED != 0;
+        let compact = words[0] == COMPACT;
+        let direct = (compact || words[0] == DIRECT) && storage::PREFERRED != 0;
         let symbols = if direct { words[8] >> 32 } else { 0 };
         if symbols != 0 && (symbols >= pins.len() || symbols >= words[4]) {
             return Err("invalid symbol table".into());
@@ -411,7 +443,8 @@ impl ConsSpace {
             return Err("invalid core counts".into());
         }
         let start = HEADER + unit_len.div_ceil(8);
-        let table_end = start + nr + 2 * (nh + weak);
+        let width = if compact { 1 } else { 2 };
+        let table_end = start + nr + width * nh + 2 * weak;
         if table_end > words.len() {
             return Err("invalid core table".into());
         }
@@ -421,11 +454,12 @@ impl ConsSpace {
             heap.objects.configure_compiler();
         }
         heap.identity.set_serial(words[8] as u32);
-        let pinned_hashes = words[start + nr..start + nr + 2 * nh]
-            .chunks_exact(2)
-            .take_while(|h| h[0] >> 4 < pinned)
+        let pinned_hashes = words[start + nr..start + nr + width * nh]
+            .chunks_exact(width)
+            .take_while(|h| HashRows::unpack(h).0 >> 4 < pinned)
             .count();
         let hash_start = base + (start + nr) * 8;
+        let directory_bytes = no.div_ceil(if compact { 4 } else { 2 }) * STRIDE;
         let (end, masks, strings, packed) = if direct && no != 0 {
             let strings = words[words.len() - 4];
             let packed = words[words.len() - 3];
@@ -435,7 +469,7 @@ impl ConsSpace {
             {
                 return Err("bad owner directory".into());
             }
-            let end = (base + len).checked_sub((no.div_ceil(2) + masks + 2) * STRIDE)
+            let end = (base + len).checked_sub(directory_bytes + (masks + 2) * STRIDE)
                 .filter(|&at| at >= offset).ok_or("short owner directory")?;
             (end, masks, strings, packed)
         } else {
@@ -444,13 +478,18 @@ impl ConsSpace {
         drop(words);
         // SAFETY: disjoint pieces of the bounded table preceding the heap.
         let roots = unsafe { mapping.range::<usize>(base + start * 8, nr)? };
-        let external = unsafe { mapping.range::<[usize; 2]>(hash_start, pinned_hashes)? };
-        let entries = unsafe { mapping.range::<[usize; 2]>(hash_start + pinned_hashes * 16, nh - pinned_hashes)? };
-        let links = unsafe { mapping.range::<[usize; 2]>(hash_start + nh * 16, weak)? };
+        let hashes = |first: usize, count: usize| -> Result<HashRows, String> {
+            let at = hash_start + first * width * 8;
+            let words = unsafe { mapping.range::<usize>(at, count * width)? };
+            Ok(HashRows { words, width })
+        };
+        let external = hashes(0, pinned_hashes)?;
+        let entries = hashes(pinned_hashes, nh - pinned_hashes)?;
+        let links = unsafe { mapping.range::<[usize; 2]>(hash_start + nh * width * 8, weak)? };
         // The rank table ends with the group of the last non-pinned hash.
         // Its offsets are independent of the actual mapping address.
-        let saved_ranks = if direct && let Some(last) = entries.last() {
-            let rows = last[0] / STRIDE / 64 + 1;
+        let saved_ranks = if direct && let Some((last, _)) = entries.iter().next_back() {
+            let rows = last / STRIDE / 64 + 1;
             if rows > end.saturating_sub(offset) / STRIDE {
                 return Err("invalid hash table length".into());
             }
@@ -515,8 +554,18 @@ impl ConsSpace {
             let directory = if direct && no != 0 {
                 // SAFETY: the bounded suffix follows the last payload block.
                 Some(unsafe {
-                    (mapping.range::<usize>(end, no)?,
-                     mapping.range::<[u64; 2]>(end + no.div_ceil(2) * STRIDE, masks)?)
+                    let keys = if compact {
+                        if end - offset > u32::MAX as usize {
+                            return Err("oversized compact directory".into());
+                        }
+                        OwnerEntries::Offsets {
+                            base: storage::PREFERRED + offset,
+                            words: mapping.range::<u32>(end, no)?,
+                        }
+                    } else {
+                        OwnerEntries::Addresses(mapping.range::<usize>(end, no)?)
+                    };
+                    (keys, mapping.range::<[u64; 2]>(end + directory_bytes, masks)?)
                 })
             } else {
                 None
@@ -536,11 +585,11 @@ impl ConsSpace {
                 }
                 if stationary && ordinal >= strings {
                     let (entries, _) = directory.as_ref().ok_or("missing leaf directory")?;
-                    if entries[ordinal] != storage::PREFERRED + offset + HEAP_TAG as usize {
+                    if entries.get(ordinal) != Some(storage::PREFERRED + offset + HEAP_TAG as usize) {
                         return Err("bad owner address".into());
                     }
                     let next = match entries.get(ordinal + 1) {
-                        Some(&key) => (key & !15).checked_sub(storage::PREFERRED)
+                        Some(key) => (key & !15).checked_sub(storage::PREFERRED)
                             .filter(|&at| at > offset && at <= end).ok_or("bad leaf extent")?,
                         None => end,
                     };
@@ -605,7 +654,7 @@ impl ConsSpace {
                     tags[(storage::PREFERRED + offset - source) / STRIDE] = (key & 15) as u8;
                 }
                 if let Some((entries, _)) = &directory
-                    && entries[ordinal] != storage::PREFERRED + offset + (key & 15)
+                    && entries.get(ordinal) != Some(storage::PREFERRED + offset + (key & 15))
                 {
                     return Err("bad owner address".into());
                 }
@@ -634,7 +683,7 @@ impl ConsSpace {
                         return Err("invalid object ranks".into());
                     }
                     heap.objects.old.index.index_mapping(
-                        starts.into_boxed_slice().into(), groups.0.into_boxed_slice().into());
+                        OwnerEntries::Addresses(starts.into_boxed_slice().into()), groups.0.into_boxed_slice().into());
                 }
             }
             Ok(())
@@ -668,16 +717,16 @@ impl ConsSpace {
         // another full-size vector just to decode the saved references.
         let first = heap.mapped.as_ptr().expose_provenance();
         let pairs = first + LIST_TAG as usize;
-        let starts = heap.objects.old.index.initial_entries();
-        if !entries.is_empty() {
+        let starts = &heap.objects.old.index;
+        if !entries.words.is_empty() {
             let base = first.checked_sub(pinned * STRIDE).ok_or("bad hash base")?;
             let groups = match (embedded_app, saved_ranks) {
                 (true, Some(ranks)) => ranks,
                 (_, saved_ranks) => {
                     let mut keys = (0..np).map(|i| pairs + i * STRIDE)
-                        .chain(starts.iter().copied());
+                        .chain((0..no).filter_map(|i| starts.initial_key(i)));
                     let mut groups = BlockRanks::default();
-                    for (i, &[offset, hash]) in entries.iter().enumerate() {
+                    for (i, (offset, hash)) in entries.iter().enumerate() {
                         let address = base.checked_add(offset).ok_or("bad hash offset")?;
                         if hash == 0 || hash > u32::MAX as usize || !keys.any(|v| v == address) {
                             return Err("invalid saved identity".into());
@@ -707,7 +756,7 @@ impl ConsSpace {
                 } else if i - pinned < np {
                     Some(pairs + (i - pinned) * STRIDE)
                 } else {
-                    starts.get(i - pinned - np).copied()
+                    starts.initial_key(i - pinned - np)
                 };
                 value
                     .filter(|id| id & 15 == v & 15)
@@ -806,8 +855,8 @@ impl ConsSpace {
                 workers.into_iter().try_for_each(|w| w.join().expect("relocation worker"))
             })?;
         }
-        for h in external.iter() {
-            heap.identity.insert(decode(h[0])?, h[1] as u32);
+        for (key, hash) in external.iter() {
+            heap.identity.insert(decode(key)?, hash as u32);
         }
         for pair in links.iter() {
             heap.weak.insert(decode(pair[0])?, decode(pair[1])?);
@@ -828,6 +877,16 @@ mod tests {
     #[cfg(target_family = "wasm")]
     use crate::host as std;
     use super::*;
+
+    #[test]
+    fn saved_hashes_clear_without_changing_their_keys() {
+        for mut row in [vec![0xffff_ffff_ffff_fff3], vec![0x1_0000_0003, 0xffff_ffff]] {
+            let (key, hash) = HashRows::unpack(&row);
+            assert_eq!(hash, u32::MAX as usize);
+            HashRows::clear(&mut row);
+            assert_eq!(HashRows::unpack(&row), (key, 0));
+        }
+    }
 
     #[test]
     fn reject_identity_at_interior_block_even_with_valid_checksum() {
@@ -1031,6 +1090,9 @@ mod tests {
     #[test]
     fn saved_directories_survive_compaction() {
         check_compaction(65536, Source::Embedded("same"));
+        // An odd row count leaves both the last half-word and the final
+        // block of the owner directory partially filled.
+        check_compaction(65537, Source::Checked("same"));
     }
 
     fn check_compaction(n: usize, source: Source<'_>) {
@@ -1042,7 +1104,14 @@ mod tests {
             .map(|i| h.vector(if i == 80 { 512 } else { 6 }, i * 2).unwrap())
             .collect();
         let hashes: Vec<_> = roots.iter().map(|&v| h.identity_hash(v).unwrap()).collect();
-        h.dump(&mut file, "same", &[], &[h.nil()], &roots).unwrap();
+        h.dump_image(&mut file, "same", &[], &[h.nil()], &roots, true).unwrap();
+        if n >= 65536 {
+            use std::io::Read;
+            file.rewind().unwrap();
+            let mut magic = [0; 8];
+            file.read_exact(&mut magic).unwrap();
+            assert_eq!(magic, COMPACT.to_le_bytes());
+        }
         file.rewind().unwrap();
         let (image, roots, _) = unsafe {
             h.restore(&mut file, source, vec![h.nil()], 0, Vec::new(), |_, _, _, _| Ok(()))

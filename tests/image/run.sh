@@ -59,6 +59,14 @@ if [[ $(uname -sm) == "Linux x86_64" ]]; then
     actual=$("$work/collect") && [[ $actual == SURVIVED ]] || exit 1
     actual=$(EGCL_VERIFY_IMAGE=1 "$work/collect") && [[ $actual == SURVIVED ]] || exit 1
     echo "PASS saved heap and nested stack roots across full collections"
+
+    cp -f tests/image/identities.lisp "$work/" || exit 1
+    (cd "$work" && "$egcl" --no-init --load identities.lisp \
+        --eval '(egcl-ext:save-lisp-and-die "identities" :executable t :application t :toplevel (function check-keys))' \
+        >identities.log 2>&1) || { cat "$work/identities.log"; exit 1; }
+    actual=$("$work/identities") && [[ $actual == HASH-OK ]] || exit 1
+    actual=$(EGCL_VERIFY_IMAGE=1 "$work/identities") && [[ $actual == HASH-OK ]] || exit 1
+    echo "PASS saved EQ table after removing alternate keys and collecting"
 fi
 
 # Save again from a restored image: its toplevel loads more code and

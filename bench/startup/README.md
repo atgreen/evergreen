@@ -1193,3 +1193,201 @@ against 158.58 ms (6.882, 6.625–7.000) in a separate 21-pair comparison.
 
 - Before 408098704 bytes, SHA-256 `05043b12c5ade2b2097c0539dadd06d15930bce1e7219794a2568ef46532d2ac`
 - After 414573968 bytes, SHA-256 `74e5ae065024007a672a0eca881acbd87900d52d1a6828c6a6b3f97fd2cea697`
+
+### Keep relocation records out of the launch path
+
+On Linux x86-64 an ordinary standalone application uses EGUNIT04 for the
+packed compiler and EGLINK05 for prelinked helpers. The machine code,
+profiling counters, stack maps and resume records remain directly
+accessible. Each section ends with a raw DEFLATE stream and its 64-bit
+little-endian byte length. Normal startup reads the length and skips
+the stream. Existing executables keep their own loaders. This change
+does not alter separate images or require a compression library.
+
+The stream stores patch positions as distances within each function.
+For each row, store the distance, kind and operand as three 32-bit
+little-endian words, grouped into twelve byte columns across functions.
+Each shortened prefix starts with its first row index. The saver checks
+every reconstructed prefix against the verified input and checks the
+compressed stream by inflating it before writing. A second save and
+`EGCL_VERIFY_IMAGE=1` reconstruct the original records. The decoder limits
+the row count to one per four code bytes, since displacement fields
+cannot overlap.
+
+🟩 **OCICL shrank by 38.30 MB and reached first output 7.0% sooner.**
+Compare fresh Linux x86-64 release builds of `48e5531af` and `ee2287732`
+with the recipe above. Both used OCICL 2.21.0 at `60a7873f0a2a` with
+the same local edits. Sizes in MB use 1,000,000 bytes.
+
+| File | Before MB | After MB | Reduction |
+| --- | ---: | ---: | ---: |
+| OCICL | 407.58 | 369.28 | 9.4% |
+| OCICL packaged with `zstd -6 -T1 -c` | 78.33 | 67.88 | 13.3% |
+| Squares | 56.11 | 47.27 | 15.8% |
+
+The two archives hold 7,319,876 bytes in place of 45,798,960 bytes
+of relocation rows, with a small additional cost for indexes and framing.
+An independent decoder recovered all 5,549,430 rows. All 12,778 compiler
+and 35,680 helper prefixes matched the originals after reconstruction.
+Both sections had byte-identical machine code.
+
+Run the `apps.py` commands above with the default 21 alternating pairs
+and again with `--pairs 51` before the paths. Version and Squares also
+had 51 pairs on fresh copies of the same binaries. The table pools all
+runs with a warm file cache. Times and peak resident memory are medians.
+The first-output ratio is the median of individual after/before ratios,
+with a 95% interval. For the GC row, replace `bench/startup/squares.lisp`
+and `show-squares` in the save recipe with `tests/image/collection.lisp`
+and `check-collection`. Each launch must print `SURVIVED`.
+
+| Task | Pairs | First output ms | Paired ratio (95% interval) | CPU ms | Peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| OCICL version | 123 | 92.42 → 85.30 | 0.930 (0.913–0.948) | 148.22 → 137.39 | 241.64 → 207.18 |
+| OCICL lint | 72 | 100.98 → 94.22 | 0.932 (0.920–0.957) | 157.49 → 150.84 | 246.24 → 212.21 |
+| Squares | 123 | 29.85 → 28.69 | 0.957 (0.951–0.966) | 34.30 → 32.82 | 52.14 → 41.54 |
+| Compiler eval | 72 | 129.64 → 127.13 | 0.966 (0.945–0.978) | 237.68 → 233.15 | 137.72 → 137.61 |
+| Full GC | 72 | 68.74 → 68.13 | 0.993 (0.978–1.007) | 72.85 → 72.15 | 61.00 → 50.77 |
+
+Host load varied. The initial 21 version pairs were inconclusive
+(0.985, 0.867–1.111). The fresh copies and final 51 pairs gave 0.922
+(0.899–0.932) and 0.937 (0.901–0.952) respectively. Compiler eval
+was inconclusive in the final repeat alone (0.975, 0.965–1.015).
+Cold file caches and other platforms remain unmeasured.
+
+🟧 **Saving costs more.** Over 21 pairs on a busy host, writing Squares
+from the compiler took 800.87 → 1,125.53 ms through exit (1.406,
+1.336–1.480). Launching a saved app to write another executable took
+602.47 → 951.95 ms (1.632, 1.450–1.717).
+
+For the save measurements, use the same fresh directories and the
+`apps.py` driver with a shared absolute output path. Read the exit column
+for the total cost of writing a file. The first byte here is the marker
+printed before the save starts. For the second save run the same driver
+with `BEFORE/stage AFTER/stage` after creating each stage as below.
+
+```bash
+dest=$PWD/build/startup/resaved
+save="(progn (format t \"saving~%\") (finish-output) (egcl-ext:save-lisp-and-die \"$dest\" :executable t :application t :toplevel #'show-squares))"
+python3 bench/startup/apps.py BEFORE/egcl AFTER/egcl --no-init \
+    --load bench/startup/squares.lisp --eval "$save" >build/save.csv
+for out in BEFORE AFTER; do
+    "$out/egcl" --no-init --load bench/startup/squares.lisp \
+        --eval "(defun save-again () $save)" \
+        --eval "(egcl-ext:save-lisp-and-die \"$PWD/$out/stage\" :executable t :application t :toplevel #'save-again)"
+done
+python3 bench/startup/apps.py BEFORE/stage AFTER/stage >build/resave.csv
+EGCL_VERIFY_IMAGE=1 "$dest"
+```
+
+OCICL executables used for the comparison
+
+- Before 407582752 bytes, SHA-256 `095dc363191c08a1dd7eefec8a4c3c8f519513e4411578eee9180fe7a054d538`
+- After 369282944 bytes, SHA-256 `3fcbf48d1b7e902ef5c60ab96c06e516f5a985acbbf88432e84691acbca10251`
+
+### Smaller mapped directories and shared resume tables
+
+Use the same Linux x86-64 release recipe and OCICL snapshot as the
+relocation experiment. Start at `9a64be5b0`, which includes that change.
+Each step below includes the preceding changes.
+
+* Prepared helper slot plans now use the same 32-bit indices as the
+  runtime. The 64 MiB pool can hold at most 8,388,608 eight-byte slots.
+  The loader checks each index against the saved extent.
+* For a direct standalone heap whose tagged offsets all fit in 32 bits,
+  EGHEAP09 stores each identity hash and its key in a single word.
+  The key remains intact when the collector clears a dead object's hash.
+  The object directory stores tagged 32-bit distances from the first
+  variable-size object. Sweeping can replace a distance with a smaller
+  owner ordinal or a vacancy. Larger heaps and separate images retain
+  wide entries.
+* EGUNIT05 and EGLINK07 group identical resume tables within each section.
+  A five-byte reference gives the table offset and the widths of its
+  operation and instruction position fields. Both widths range from one
+  to four bytes and the kind occupies one byte. Each function keeps its
+  own call flags. Rows remain directly readable in mapped memory.
+  The shared tables and their little-endian 64-bit length precede the
+  DEFLATE archive. The saver reconstructs every original prefix and
+  compares it byte for byte. Strict verification and a second save can
+  recover both original record widths.
+
+For paired timings, use `apps.py` as above. To measure repeated identity
+lookups across collections, use `tests/image/identities.lisp` and
+`check-keys` in the Squares recipe. Expect `HASH-OK`. The workload
+saves 65,537 distinct vector keys in an EQ table, deletes alternate
+entries, collects three times and checks the remaining values. Run
+`EGCL=target/release/egcl bash tests/image/run.sh` to check normal and
+strict reloads, nested roots, closures, re-saving and a callback.
+
+🟩 **File sizes in bytes**
+
+| Step | Revision | OCICL | Squares |
+| --- | --- | ---: | ---: |
+| Compressed relocations | `9a64be5b0` | 369,282,944 | 47,270,544 |
+| Narrow helper slots | `c512f6a61` | 367,453,680 | 47,269,920 |
+| Pack identity rows | `d42e08ffd` | 360,874,416 | 47,160,432 |
+| Relative collector directory | `e39e71cb4` | 355,922,384 | 47,146,256 |
+| Shared resume tables | `66384b954` | 338,196,768 | 41,931,888 |
+
+The final OCICL has 2,922,652 bytes of compiler resume tables and
+6,236,760 bytes of helper tables. Independent decoding recovered
+all 12,778 compiler and 35,680 helper prefixes. The corresponding
+machine code sections matched byte for byte. A launcher rebuilt after lint cleanup
+in another directory was 64 bytes smaller.
+The executable code, read-only data and read-only relocation data
+sections matched. File sizes and hashes here refer to the timed builds.
+
+Each step had 21 alternating pairs against its predecessor. The first
+slot trial showed slower Squares (paired first-output ratio 1.038,
+95% interval 1.012–1.061). The directory trial showed slower OCICL lint
+(1.054, 1.004–1.061). Repeating each comparison with fresh copies of
+the same binaries for 61 pairs gave 0.994 (0.980–1.012) for Squares
+and 0.996 (0.988–1.021) for lint. Host load varied during the trials.
+
+🟧 **Packaging tradeoff.** With `zstd -6 -T1 -c` the compressed file grew
+from 67,880,367 to 68,507,029 bytes. Both files unpacked byte for byte.
+The reduction in installed size is independent of transport compression.
+With `zstd -9 -T1 -c` the same comparison gave 65,503,708 → 66,828,916
+bytes. Both round trips matched the executable.
+
+The startup comparisons use the first and last builds above, copied
+with `cp --reflink=never` to fresh paths and checked with `cmp`. Use a warm
+file cache and alternating launches. Each run has 51 pairs for OCICL and
+Squares, 31 for compiler eval, hash lookups and GC. Use `--pairs` before the
+paths in the commands above. CPU is total user plus system time. The
+ratio is the median paired time to first output, after divided by before.
+
+🟩 **Repeat after the other local builds and tests finished**
+
+| Task | Pairs | First output ms | Paired ratio (95% interval) | CPU ms | Peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| OCICL version | 51 | 85.42 → 80.40 | 0.936 (0.924–0.967) | 142.11 → 132.27 | 206.64 → 177.75 |
+| OCICL lint | 51 | 93.17 → 88.39 | 0.928 (0.911–0.957) | 151.48 → 141.03 | 211.63 → 182.56 |
+| Squares | 51 | 29.12 → 26.13 | 0.891 (0.874–0.906) | 33.51 → 29.82 | 42.12 → 35.11 |
+| Compiler eval | 31 | 127.02 → 122.42 | 0.976 (0.930–1.013) | 235.53 → 233.84 | 138.22 → 138.30 |
+| Saved EQ keys | 31 | 113.23 → 109.84 | 0.976 (0.965–0.993) | 118.85 → 114.38 | 54.20 → 45.93 |
+| Full GC | 31 | 66.89 → 63.11 | 0.948 (0.930–0.970) | 71.55 → 67.48 | 49.58 → 41.63 |
+
+**Initial run on the busy host**
+
+Other tests ran during these measurements. Compare within each pair
+as machine load changed substantially across tasks.
+
+| Task | Pairs | First output ms | Paired ratio (95% interval) | CPU ms | Peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| OCICL version | 51 | 147.84 → 140.06 | 0.949 (0.933–0.964) | 241.96 → 225.86 | 207.09 → 178.85 |
+| OCICL lint | 51 | 167.68 → 157.77 | 0.942 (0.921–0.953) | 263.28 → 241.68 | 211.79 → 183.65 |
+| Squares | 51 | 119.58 → 102.91 | 0.962 (0.891–1.073) | 93.95 → 72.97 | 42.22 → 35.25 |
+| Compiler eval | 31 | 241.48 → 238.25 | 0.983 (0.958–1.022) | 399.12 → 408.95 | 138.34 → 138.45 |
+| Saved EQ keys | 31 | 212.45 → 204.18 | 0.968 (0.929–0.997) | 220.03 → 210.93 | 54.59 → 46.58 |
+| Full GC | 31 | 122.74 → 117.13 | 0.956 (0.938–0.971) | 130.76 → 123.27 | 49.84 → 42.30 |
+
+Saving Squares from EGCL took 1,059.16 → 1,101.52 ms through exit
+(21 pairs, ratio 1.028, 0.948–1.082). A second save took 976.81 →
+1,007.01 ms (1.034, 0.975–1.069). Both are inconclusive. These
+compare against the build that already compresses relocations.
+Use the save and re-save commands in the preceding section.
+
+The two OCICL SHA-256 values identify the pair.
+
+- Before `3fcbf48d1b7e902ef5c60ab96c06e516f5a985acbbf88432e84691acbca10251`
+- After `897db6e1630caffde016de913e58adef0fdd7f00b8ba8883121502a0faa68137`

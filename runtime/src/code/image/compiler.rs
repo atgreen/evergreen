@@ -16,6 +16,7 @@ impl Window {
     ) -> Result<Option<Vec<u8>>, String> {
         let mut out = Vec::new();
         let mut text = Vec::new();
+        let mut fixes = relocations::Writer::default();
         let mut prev = 0;
         let first = self.bodies.first().ok_or("empty compiler")?.start;
         for (i, &blob) in blobs.iter().enumerate() {
@@ -34,7 +35,8 @@ impl Window {
             let prefix = &blob[..blob.len() - obj.text.len()];
             let code = self.text(i).ok_or("missing compiler text")?;
             let facts = saved::encode(&obj);
-            let Ok(copy) = saved::decode(prefix, code, &facts, None) else {
+            let short = fixes.extract(prefix, code.len())?;
+            let Ok(copy) = saved::decode(&short, code, &facts, &fixes.tables.bytes, None) else {
                 return Ok(None);
             };
             if obj.metadata != copy.metadata
@@ -54,14 +56,14 @@ impl Window {
                     .ok_or("bad compiler order")?,
             );
             prev = at + blob.len();
-            for n in [8 + prefix.len() + facts.len(), prefix.len(), code.len()] {
+            for n in [8 + short.len() + facts.len(), short.len(), code.len()] {
                 out.extend_from_slice(
                     &u32::try_from(n)
                         .map_err(|_| "large compiler record")?
                         .to_le_bytes(),
                 );
             }
-            out.extend_from_slice(prefix);
+            out.extend_from_slice(&short);
             out.extend_from_slice(&facts);
             text.extend_from_slice(code);
             text.resize(text.len().next_multiple_of(16), 0);
@@ -77,6 +79,7 @@ impl Window {
         out.resize(aligned - offset, 0);
         text.resize(text.len().next_multiple_of(PAGE), 0);
         out.extend_from_slice(&text);
+        fixes.append(&mut out)?;
         Ok(Some(out))
     }
 }
@@ -84,7 +87,7 @@ impl Window {
 /// The record stream retains the ordinary unit header, names and flags.
 /// Each length-prefixed object contains prefix size, text size, verifier
 /// prefix and saved facts. The window offset follows the final record.
-/// Instructions are contiguous on separate file pages, with no second copy.
+/// Instructions are contiguous on separate pages followed by the relocation archive.
 pub struct PackedCompiler<'a> {
     archive: Option<saved::Archive>,
     unit: &'a [u8],
@@ -92,6 +95,7 @@ pub struct PackedCompiler<'a> {
     start: usize,
     first: usize,
     text: &'a [u8],
+    fixes: relocations::Packed<'a>,
     offset: usize,
 }
 
@@ -149,7 +153,8 @@ impl<'a> PackedCompiler<'a> {
             .checked_add(end + 8)
             .and_then(|n| n.checked_next_multiple_of(PAGE))
             .ok_or("compiler offset overflow")?;
-        let text = unit.get(offset - start..).ok_or("short compiler text")?;
+        let mut text = unit.get(offset - start..).ok_or("short compiler text")?;
+        let fixes = relocations::split(&mut text)?;
         Ok(Self {
             archive: executable.cloned().map(saved::Archive::Compiler),
             unit,
@@ -157,6 +162,7 @@ impl<'a> PackedCompiler<'a> {
             start,
             first,
             text,
+            fixes,
             offset,
         })
     }
@@ -168,6 +174,7 @@ impl<'a> PackedCompiler<'a> {
         } = *self;
         let mut out = Vec::new();
         let mut ranges = Vec::new();
+        let fixes = relocations::Rows::read(self.fixes, text.len())?;
         let mut prev = 0;
         let mut code = text;
         for &blob in blobs {
@@ -182,8 +189,9 @@ impl<'a> PackedCompiler<'a> {
             );
             prev = at + blob.len();
             let (prefix, body, _) = record(blob, &mut code).map_err(|_| "bad compiler record")?;
+            let prefix = fixes.restore(prefix, body.len()).map_err(|_| "bad compiler relocations")?;
             let bytes =
-                saved::original_compiler(prefix, body).map_err(|_| "invalid compiler fields")?;
+                saved::original_compiler(&prefix, body).map_err(|_| "invalid compiler fields")?;
             out.extend_from_slice(
                 &u32::try_from(bytes.len())
                     .map_err(|_| "large compiler body")?
@@ -295,7 +303,7 @@ impl<'a> PackedCompiler<'a> {
                 return Err("compiler body offset".into());
             }
             let (prefix, body, facts) = record(blob, &mut code).map_err(err)?;
-            let obj = saved::decode(prefix, body, facts, self.archive.as_ref()).map_err(err)?;
+            let obj = saved::decode(prefix, body, facts, self.fixes.tables, self.archive.as_ref()).map_err(err)?;
             if obj.metadata.definition as usize != slot + 1 || !obj.patches.is_empty() {
                 return Err("invalid compiler layout".into());
             }

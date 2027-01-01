@@ -7,7 +7,7 @@ use super::*;
 use helpers::POOL_BYTES;
 use std::os::fd::RawFd;
 
-pub(super) const PREPARED: usize = usize::from_le_bytes(*b"EGLINK04");
+pub(super) const PREPARED: usize = usize::from_le_bytes(*b"EGLINK07");
 pub(super) const MAGIC: usize = usize::from_le_bytes(*b"EGLINK01");
 
 fn word(output: &mut Vec<u8>, value: usize) {
@@ -21,17 +21,19 @@ pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Ve
     let mut text = Vec::new();
     let mut profiles = Vec::new();
     let mut counters = Vec::new();
+    let mut fixes = relocations::Writer::default();
     for ordinal in 0..count {
         let len = next(&mut input)?;
         let (bytes, rest) = input.split_at_checked(len).ok_or("short object")?;
         input = rest;
         let object = crate::object::verify(bytes).map_err(|_| "bad saved object")?;
         let prefix = &bytes[..len - object.text.len()];
-        word(&mut metadata, prefix.len());
-        metadata.extend_from_slice(prefix);
         if prepared {
+            let short = fixes.extract(prefix, object.text.len())?;
+            word(&mut metadata, short.len());
+            metadata.extend_from_slice(&short);
             let facts = crate::object::saved::encode(&object);
-            let copy = crate::object::saved::decode(prefix, object.text, &facts, None)
+            let copy = crate::object::saved::decode(&short, object.text, &facts, &fixes.tables.bytes, None)
                 .map_err(|e| format!("invalid saved helper facts: {e:?}"))?;
             let profiles = object.patches.iter().filter_map(|(pos, d)| match d {
                 Destination::Profile { kind, operation } => Some((*pos, *kind, *operation)),
@@ -49,6 +51,9 @@ pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Ve
             }
             word(&mut metadata, facts.len());
             metadata.extend_from_slice(&facts);
+        } else {
+            word(&mut metadata, prefix.len());
+            metadata.extend_from_slice(prefix);
         }
         word(&mut metadata, object.text.len());
         let begin = text.len();
@@ -79,7 +84,12 @@ pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Ve
                 | Destination::Literal(_) => {
                     slots = slots.checked_sub(1).ok_or("short slot plan")?;
                     let slot = next(&mut input)?;
-                    word(&mut metadata, slot);
+                    if prepared {
+                        let index = u32::try_from(slot).map_err(|_| "invalid slot")?;
+                        metadata.extend_from_slice(&index.to_le_bytes());
+                    } else {
+                        word(&mut metadata, slot);
+                    }
                     slot.checked_mul(8)
                         .filter(|&n| n < POOL_BYTES)
                         .ok_or("invalid slot")?
@@ -95,6 +105,9 @@ pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Ve
         word(&mut metadata, next(&mut input)?);
     }
     metadata.extend_from_slice(input);
+    if prepared {
+        fixes.append(&mut metadata)?;
+    }
     text.resize(text.len().next_multiple_of(PAGE), 0);
     for (i, at) in profiles.into_iter().enumerate() {
         let target = POOL_BYTES + text.len() + i * size_of::<profile::Counts>();
@@ -118,6 +131,17 @@ pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Ve
     output.extend_from_slice(&counters);
     output.extend_from_slice(&metadata);
     Ok(output)
+}
+
+// Recover the archive only when re-saving an embedded application.
+// Separate images have ordinary prefixes and no archive.
+pub(super) fn saved_fixes(mut framed: &[u8]) -> Result<Option<relocations::Rows<'_>>, String> {
+    if next(&mut framed)? != PREPARED {
+        return Ok(None);
+    }
+    let text_len = next(&mut framed)?;
+    let packed = relocations::split(&mut framed)?;
+    relocations::Rows::read(packed, text_len).map(Some)
 }
 
 pub(super) fn original(prefix: &[u8], text: &[u8]) -> Result<Vec<u8>, String> {
@@ -315,6 +339,37 @@ fn failed_file_mapping_uses_a_private_copy() {
     assert_eq!(unsafe { std::slice::from_raw_parts(start, PAGE) }, bytes);
 }
 
+// Prepared images use the same index width as the in-memory slot plan.
+// Separate images retain their machine-word representation.
+fn slot_plan(bytes: &[u8], prepared: bool, used: u32) -> Result<Vec<u32>, String> {
+    if used as usize > POOL_BYTES / 8 {
+        return Err("bad slot extent".into());
+    }
+    let width = if prepared { 4 } else { 8 };
+    bytes.chunks_exact(width).map(|v| {
+        let slot = if prepared {
+            u32::from_le_bytes(v.try_into().unwrap())
+        } else {
+            u32::try_from(usize::from_le_bytes(v.try_into().unwrap()))
+                .map_err(|_| "invalid slot")?
+        };
+        if slot >= used {
+            return Err("invalid helper slot".into());
+        }
+        Ok(slot)
+    }).collect()
+}
+
+#[test]
+fn slot_indices_must_fit_the_saved_extent() {
+    let slot = 70_000u32;
+    for (bytes, prepared) in [(&slot.to_le_bytes()[..], true), (&(slot as usize).to_le_bytes()[..], false)] {
+        assert_eq!(slot_plan(bytes, prepared, slot + 1).unwrap(), [slot]);
+        assert!(slot_plan(bytes, prepared, slot).is_err());
+        assert!(slot_plan(bytes, prepared, u32::MAX).is_err());
+    }
+}
+
 struct Plan<'a> {
     prefix: &'a [u8],
     code: &'a [u8],
@@ -341,6 +396,18 @@ pub(super) fn visit<'a>(
     if count > meta.len() / 32 {
         return Err("invalid linked count".into());
     }
+    let mut tables = &[][..];
+    let fixes = if prepared {
+        let packed = relocations::split(meta)?;
+        tables = packed.tables;
+        if archive.is_none() {
+            Some(relocations::Rows::read(packed, text.len())?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let mut plans = Vec::with_capacity(if archive.is_some() { 0 } else { count });
     for _ in 0..count {
         let size = next(meta)?;
@@ -356,24 +423,12 @@ pub(super) fn visit<'a>(
             .checked_next_multiple_of(16)
             .ok_or("invalid linked length")?;
         let code = &take(&mut text, span)?[..len];
-        let n = next(meta)?.checked_mul(8).ok_or("invalid slot count")?;
+        let n = next(meta)?.checked_mul(if prepared { 4 } else { 8 }).ok_or("invalid slot count")?;
         let slots = take(meta, n)?;
         let used = u32::try_from(next(meta)?).map_err(|_| "invalid slot extent")?;
         if archive.is_some() && let Some(facts) = facts {
-            if used as usize > POOL_BYTES / 8 {
-                return Err("bad slot extent".into());
-            }
-            let slots = slots
-                .chunks_exact(8)
-                .map(|v| {
-                    let slot = usize::from_le_bytes(v.try_into().unwrap());
-                    if slot >= used as usize {
-                        return Err("invalid helper slot");
-                    }
-                    Ok(slot as u32)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let obj = crate::object::saved::decode(prefix, code, facts, archive)
+            let slots = slot_plan(slots, true, used)?;
+            let obj = crate::object::saved::decode(prefix, code, facts, tables, archive)
                 .map_err(|e| format!("invalid helper metadata: {e:?}"))?;
             publish(prefix, obj, slots, used)?;
             continue;
@@ -393,7 +448,14 @@ pub(super) fn visit<'a>(
         return Ok(());
     }
     let check = |p: &Plan<'a>| {
-        let obj = crate::object::verify_x64(p.prefix, Some(p.code))?;
+        let restored;
+        let prefix = if let Some(rows) = &fixes {
+            restored = rows.restore(p.prefix, p.code.len())?;
+            &restored[..]
+        } else {
+            p.prefix
+        };
+        let obj = crate::object::verify_x64(prefix, Some(p.code))?;
         // A diagnostic launch must check both representations, including
         // facts not used by the ordinary verifier.
         if p.facts
@@ -401,18 +463,13 @@ pub(super) fn visit<'a>(
         {
             return Err(LoadError::Format);
         }
-        Ok(obj)
+        // Verification borrowed a temporary prefix. Only the original
+        // mapped instructions need to outlive this check.
+        Ok(crate::object::Verified { text: p.code, ..obj })
     };
     let mut install = |plan: &Plan<'a>, object: Result<_, LoadError>| {
         let object = object.map_err(|e| format!("bad linked body: {e:?}"))?;
-        let slots = plan
-            .slots
-            .chunks_exact(8)
-            .map(|s| {
-                u32::try_from(usize::from_le_bytes(s.try_into().unwrap()))
-                    .map_err(|_| "invalid slot")
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let slots = slot_plan(plan.slots, prepared, plan.used)?;
         publish(plan.prefix, object, slots, plan.used)
     };
     if workers < 2 || count < 1024 {

@@ -144,15 +144,47 @@ impl BlockRanks {
 struct SavedHashes {
     base: usize,
     groups: storage::Storage<[u64; 2]>,
-    entries: storage::Storage<[usize; 2]>,
+    entries: HashRows,
+}
+
+// Large standalone images with 32-bit offsets keep each identity in a
+// single word. Wide images keep separate words for the offset and hash.
+struct HashRows {
+    words: storage::Storage<usize>,
+    width: usize,
+}
+
+impl HashRows {
+    fn unpack(row: &[usize]) -> (usize, usize) {
+        match *row {
+            [both] => (both & u32::MAX as usize, both >> 32),
+            [key, hash] => (key, hash),
+            _ => unreachable!(),
+        }
+    }
+
+    fn iter(&self) -> impl DoubleEndedIterator<Item = (usize, usize)> + ExactSizeIterator + '_ {
+        self.words.chunks_exact(self.width).map(Self::unpack)
+    }
+
+    fn clear(row: &mut [usize]) {
+        if row.len() == 1 {
+            row[0] &= u32::MAX as usize;
+        } else {
+            row[1] = 0;
+        }
+    }
 }
 
 impl SavedHashes {
-    fn position(&self, key: usize) -> Option<usize> {
+    fn lookup(&self, key: usize) -> Option<(usize, u32)> {
         let offset = key.wrapping_sub(self.base);
         let i = BlockRanks::lookup(&self.groups, offset)?;
-        let &[key, hash] = self.entries.get(i)?;
-        (key == offset && hash != 0).then_some(i)
+        let width = self.entries.width;
+        let at = i.checked_mul(width)?;
+        let row = self.entries.words.get(at..)?.get(..width)?;
+        let (key, hash) = HashRows::unpack(row);
+        (key == offset && hash != 0).then_some((i, hash as u32))
     }
 }
 
@@ -163,9 +195,9 @@ impl Identity {
 
     fn get(&self, v: usize) -> Option<u32> {
         if let Some(saved) = &self.saved
-            && let Some(i) = saved.position(v)
+            && let Some((_, hash)) = saved.lookup(v)
         {
-            return Some(saved.entries[i][1] as u32);
+            return Some(hash);
         }
         self.shards[Self::shard(v)].read().unwrap().map.get(&v).copied()
     }
@@ -195,9 +227,11 @@ impl Identity {
 
     fn remove(&mut self, v: usize) -> Option<u32> {
         if let Some(saved) = &mut self.saved
-            && let Some(i) = saved.position(v)
+            && let Some((i, hash)) = saved.lookup(v)
         {
-            return Some(std::mem::take(&mut saved.entries[i][1]) as u32);
+            let width = saved.entries.width;
+            HashRows::clear(&mut saved.entries.words[i * width..(i + 1) * width]);
+            return Some(hash);
         }
         self.map_mut(v).remove(&v)
     }
@@ -768,9 +802,10 @@ impl ConsSpace {
             }
         };
         if let Some(saved) = &mut self.identity.saved {
-            for [key, hash] in saved.entries.iter_mut() {
-                if *hash != 0 && !live(saved.base + *key) {
-                    *hash = 0;
+            for row in saved.entries.words.chunks_exact_mut(saved.entries.width) {
+                let (key, hash) = HashRows::unpack(row);
+                if hash != 0 && !live(saved.base + key) {
+                    HashRows::clear(row);
                 }
             }
         }
