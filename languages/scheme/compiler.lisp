@@ -653,6 +653,9 @@
                    :done))))
     (collect args nil)))
 
+;; The name a definition gives the procedure it is about to compile.
+(defvar *definition-name* nil)
+
 ;; A procedure with a rest parameter is a fixed body that takes the rest
 ;; list last, behind an entry that accepts any count at or above the
 ;; required one. The entry gathers the extra arguments and leaves by a
@@ -676,9 +679,15 @@
   (let* ((rest (last-tail params))
          (fixed (loop for tail = params then (cdr tail) while (consp tail) collect (car tail)))
          (all (if rest (append fixed (list rest)) fixed))
+         (*core-name* (body-name (let ((name (or self *definition-name*)))
+                                   (if name (symbol-name name) "lambda"))
+                                 (syntax-location node)))
          (fn (closure (length all)
                (lambda ()
                  (let* ((start (gensym))
+                        ;; Procedures nested in this one do not inherit
+                        ;; the definition's name.
+                        (*definition-name* nil)
                         (names (mapcar #'variable-name all))
                         (*self* (and *direct* self (null rest)
                                      (list self *body* start (length all)))))
@@ -1400,17 +1409,18 @@
         (cond
           (plan (store (apply #'loop-procedure plan)))
           (signature
-           (store (or (and (not *direct*) (or global (not (member name *assigned-locals*)))
-                           (closed-definition node name (cdr signature) (cdr args) global))
-                      (let ((*open-procedure*
-                              (if global
-                                  (and (known-callee name) (list name nil nil nil))
-                                  (local-procedure name (cdr signature)))))
-                        (procedure node (cdr signature) (cdr args)
-                                   (if global
-                                       (and *open-procedure* name)
-                                       (and (listp *assigned*)
-                                            (not (member name *assigned*)) name)))))))
+           (store (let ((*definition-name* name))
+                    (or (and (not *direct*) (or global (not (member name *assigned-locals*)))
+                             (closed-definition node name (cdr signature) (cdr args) global))
+                        (let ((*open-procedure*
+                                (if global
+                                    (and (known-callee name) (list name nil nil nil))
+                                    (local-procedure name (cdr signature)))))
+                          (procedure node (cdr signature) (cdr args)
+                                     (if global
+                                         (and *open-procedure* name)
+                                         (and (listp *assigned*)
+                                              (not (member name *assigned*)) name))))))))
           (t (let* ((init (syntax-value (second args)))
                     (head (and (consp init) (syntax-value (first init))))
                     ;; The lambda case consumes the name before it compiles
@@ -1685,7 +1695,7 @@
     (if *direct* (finish-direct entry) (finish-call (funcall entry)))))
 
 (defun execute-form (node)
-  (let* ((*core-name* 'scheme)
+  (let* ((*core-name* (body-name "top-level" (syntax-location node)))
          (*assigned* (if *direct* (assigned-locals (list node)) :unknown))
          (*unboxed* nil) (*fixnum-homes* nil)
          (*local-procedures* (and *direct* (make-hash-table :test 'eq)))

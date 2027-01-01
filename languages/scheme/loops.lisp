@@ -421,6 +421,7 @@
   ;; redefinition. Check once on entry, before any work. Only immutable
   ;; primitives and self calls are possible after the check.
   (let* ((egcl.xc::*helper-osr* (eq *tier* :auto))
+         (*core-name* (body-name (symbol-name name) "closed loop"))
          (identity (and fallback (list nil))))
     (multiple-value-bind (fn captures)
         (compile-body (length params)

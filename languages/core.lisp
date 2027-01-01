@@ -8,7 +8,7 @@
            #:*argument-count* #:*rest-arguments* #:tail-invoke
            #:guarded-fixnum-operation #:guarded-double-operation #:*pack-homes*
            #:guarded-binding #:failure-slot #:float-special #:ordered-test
-           #:launch #:parse-options #:run-program #:greet #:show-prompt #:interact))
+           #:body-name #:launch #:parse-options #:run-program #:greet #:show-prompt #:interact))
 (in-package :evergreen.core)
 
 (defvar *tier* :auto)
@@ -38,7 +38,14 @@
         (t (error "Expected --tier t1, t2 or auto"))))
 
 (defvar *installed-bodies* -1)
+
+;; What a profile, a Core dump or a tiering trace calls the body being
+;; compiled. A frontend binds it around each function it compiles.
 (defvar *core-name*)
+
+(defun body-name (name location)
+  ;; NAME is the function's own name or what kind of function it is.
+  (format nil "~A@~A" name location))
 
 (defun install (core literals &optional (links #()))
   ;; Use the same four link pools as resident EGCL. The frontend has
@@ -71,8 +78,8 @@
                     pools)))
     ;; EGCL_DUMP_CORE=1 prints each body's Core and object for inspection.
     (when (egcl-ext:getenv "EGCL_DUMP_CORE")
-      (format t "CORE arity ~D homes ~D~%" (egcl.xc::core-function-arity core)
-              (egcl.xc::core-function-homes core))
+      (format t "CORE ~A arity ~D homes ~D~%" (egcl.xc::core-function-name core)
+              (egcl.xc::core-function-arity core) (egcl.xc::core-function-homes core))
       (dolist (op (egcl.xc::core-function-operations core)) (format t "  ~S~%" op))
       (format t "OBJECT ")
       (loop for byte across bytes do (format t "~D " byte))

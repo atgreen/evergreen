@@ -225,9 +225,18 @@
           (loop-body body (loop repeat (length params) for i from start collect i)
                      params conditions))))))
 
+(defvar *definition-name* nil)
+
 (defun fn-form (node args &optional group)
   (let* ((*boxed-specials* nil)
          (self (when (and args (name-p (form-value (car args)))) (identifier (pop args))))
+         ;; A defn names its function. Functions nested in it do not
+         ;; inherit the name.
+         (*core-name* (body-name (cond (*definition-name*)
+                                       (self (symbol-name self))
+                                       (t "fn"))
+                                 (form-location node)))
+         (*definition-name* nil)
          (branches (if (and args (vector-form-p (form-value (first args))))
                        (list args)
                        (loop for clause in args for forms = (form-value clause)
@@ -328,7 +337,9 @@
     (push (cons cell metadata) *pending-definitions*)
     (compile-var-metadata node cell metadata kind)
     (when body
-      (let ((dst (if kind (fn-form node body) (expression (first body)))))
+      (let ((dst (if kind
+                     (let ((*definition-name* name)) (fn-form node body))
+                     (expression (first body)))))
         (result :invoke (literal #'update-root) (literal cell) dst)))
     (literal cell)))
 
@@ -651,7 +662,7 @@
                    (t (emit-call (mapcar #'expression value)))))))))
 
 (defun top-level (node)
-  (let* ((*core-name* 'clojure) (node (expand-use node))
+  (let* ((*core-name* (body-name "top-level" (form-location node))) (node (expand-use node))
          (value (form-value node)) (op (operator-name value)))
     (cond ((equal op "ns") (enter-namespace node (cdr value)))
           ;; Keep source locations on literal specs. Computed arguments
