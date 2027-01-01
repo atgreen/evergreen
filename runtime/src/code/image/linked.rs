@@ -7,7 +7,7 @@ use super::*;
 use helpers::POOL_BYTES;
 use std::os::fd::RawFd;
 
-pub(super) const PREPARED: usize = usize::from_le_bytes(*b"EGLINK06");
+pub(super) const PREPARED: usize = usize::from_le_bytes(*b"EGLINK07");
 pub(super) const MAGIC: usize = usize::from_le_bytes(*b"EGLINK01");
 
 fn word(output: &mut Vec<u8>, value: usize) {
@@ -33,7 +33,7 @@ pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Ve
             word(&mut metadata, short.len());
             metadata.extend_from_slice(&short);
             let facts = crate::object::saved::encode(&object);
-            let copy = crate::object::saved::decode(&short, object.text, &facts, None)
+            let copy = crate::object::saved::decode(&short, object.text, &facts, &fixes.tables.bytes, None)
                 .map_err(|e| format!("invalid saved helper facts: {e:?}"))?;
             let profiles = object.patches.iter().filter_map(|(pos, d)| match d {
                 Destination::Profile { kind, operation } => Some((*pos, *kind, *operation)),
@@ -135,7 +135,7 @@ pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Ve
 
 // Recover the archive only when re-saving an embedded application.
 // Separate images have ordinary prefixes and no archive.
-pub(super) fn saved_fixes(mut framed: &[u8]) -> Result<Option<relocations::Rows>, String> {
+pub(super) fn saved_fixes(mut framed: &[u8]) -> Result<Option<relocations::Rows<'_>>, String> {
     if next(&mut framed)? != PREPARED {
         return Ok(None);
     }
@@ -396,8 +396,10 @@ pub(super) fn visit<'a>(
     if count > meta.len() / 32 {
         return Err("invalid linked count".into());
     }
+    let mut tables = &[][..];
     let fixes = if prepared {
         let packed = relocations::split(meta)?;
+        tables = packed.tables;
         if archive.is_none() {
             Some(relocations::Rows::read(packed, text.len())?)
         } else {
@@ -426,7 +428,7 @@ pub(super) fn visit<'a>(
         let used = u32::try_from(next(meta)?).map_err(|_| "invalid slot extent")?;
         if archive.is_some() && let Some(facts) = facts {
             let slots = slot_plan(slots, true, used)?;
-            let obj = crate::object::saved::decode(prefix, code, facts, archive)
+            let obj = crate::object::saved::decode(prefix, code, facts, tables, archive)
                 .map_err(|e| format!("invalid helper metadata: {e:?}"))?;
             publish(prefix, obj, slots, used)?;
             continue;

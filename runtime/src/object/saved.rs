@@ -5,6 +5,8 @@
 //! The prefix already contains the frame, map PCs and operations. Keep
 //! only the information that would otherwise require reading instructions.
 use super::*;
+mod states;
+pub(crate) use states::Tables;
 
 fn put(out: &mut Vec<u8>, n: u32) {
     out.extend_from_slice(&n.to_le_bytes());
@@ -62,53 +64,83 @@ pub(crate) fn encode(obj: &Verified<'_>) -> Vec<u8> {
 
 // The verifier prefix places its fixups between the three counts
 // following the header and the first stack map.
-fn fix_header(r: &mut Reader<'_>) -> Result<(bool, usize), LoadError> {
+fn fix_header(r: &mut Reader<'_>) -> Result<(bool, usize, usize, usize), LoadError> {
     Header::read(r, Target::X64)?;
     let fix = r.word()?;
-    r.word()?;
-    r.word()?;
-    Ok((fix >> 31 != 0, (fix & 0x7fff_ffff) as usize))
+    let calls = r.word()?;
+    let states = r.word()? & 0x7fff_ffff;
+    let masks = (calls >> 31) + ((calls >> 30) & 1);
+    let maps = (calls & 0x3fff_ffff) as usize * (1 + masks as usize) * 4;
+    Ok((
+        fix >> 31 != 0,
+        (fix & 0x7fff_ffff) as usize,
+        maps,
+        states as usize,
+    ))
 }
 
 pub(crate) fn extract_fixes(
     prefix: &[u8],
     out: &mut Vec<u8>,
+    tables: &mut Tables,
     mut emit: impl FnMut(u32, u32, u32),
 ) -> Result<(), LoadError> {
     let mut r = Reader(prefix);
-    let (compact, count) = fix_header(&mut r)?;
+    let (compact, count, maps, n) = fix_header(&mut r)?;
     out.extend_from_slice(&prefix[..prefix.len() - r.0.len()]);
     for _ in 0..count {
         let (pos, kind, value) = r.record(compact)?;
         emit(pos, kind, value);
     }
-    out.extend_from_slice(r.0);
+    let (sites, rest) = r.0.split_at_checked(maps).ok_or(LoadError::Bounds)?;
+    out.extend_from_slice(sites);
+    let (rows, tail) = rest
+        .split_at_checked(n * if compact { 5 } else { 12 })
+        .ok_or(LoadError::Bounds)?;
+    tables.save(out, rows, compact)?;
+    out.extend_from_slice(tail);
+    Ok(())
+}
+
+fn write_record(
+    out: &mut Vec<u8>,
+    compact: bool,
+    (pos, kind, value): (u32, u32, u32),
+) -> Result<(), LoadError> {
+    if compact {
+        let short = |v| u16::try_from(v).map_err(|_| LoadError::Bounds);
+        out.extend_from_slice(&short(pos)?.to_le_bytes());
+        out.push(u8::try_from(kind).map_err(|_| LoadError::Bounds)?);
+        out.extend_from_slice(&short(value)?.to_le_bytes());
+    } else {
+        put(out, pos);
+        put(out, kind);
+        put(out, value);
+    }
     Ok(())
 }
 
 pub(crate) fn restore_fixes(
     prefix: &[u8],
     text_len: usize,
+    tables: &[u8],
     mut row: impl FnMut(usize) -> Result<(u32, u32, u32), LoadError>,
 ) -> Result<Vec<u8>, LoadError> {
     let mut r = Reader(prefix);
-    let (compact, count) = fix_header(&mut r)?;
+    let (compact, count, maps, n) = fix_header(&mut r)?;
     if count > text_len / 4 {
         return Err(LoadError::Bounds);
     }
     let mut out = prefix[..prefix.len() - r.0.len()].to_vec();
     for i in 0..count {
-        let (pos, kind, value) = row(i)?;
-        if compact {
-            let short = |v| u16::try_from(v).map_err(|_| LoadError::Bounds);
-            out.extend_from_slice(&short(pos)?.to_le_bytes());
-            out.push(u8::try_from(kind).map_err(|_| LoadError::Bounds)?);
-            out.extend_from_slice(&short(value)?.to_le_bytes());
-        } else {
-            put(&mut out, pos);
-            put(&mut out, kind);
-            put(&mut out, value);
-        }
+        write_record(&mut out, compact, row(i)?)?;
+    }
+    let (sites, rest) = r.0.split_at_checked(maps).ok_or(LoadError::Bounds)?;
+    r.0 = rest;
+    let (rows, widths) = states::read(&mut r, tables, n)?;
+    out.extend_from_slice(sites);
+    for bytes in rows.chunks_exact(widths.stride()) {
+        write_record(&mut out, compact, widths.row(bytes))?;
     }
     out.extend_from_slice(r.0);
     Ok(out)
@@ -118,6 +150,7 @@ pub(crate) fn decode<'a>(
     prefix: &[u8],
     text: &'a [u8],
     extra: &[u8],
+    tables: &[u8],
     archive: Option<&Archive>,
 ) -> Result<Verified<'a>, LoadError> {
     let mut r = Reader(prefix);
@@ -125,8 +158,6 @@ pub(crate) fn decode<'a>(
     let h = Header::read(&mut r, Target::X64)?;
     let mut facts = Reader(extra);
     let fix = r.word()?;
-    let compact = fix >> 31 != 0;
-    let stride = if compact { 5 } else { 12 };
     let calls = r.word()?;
     let states = r.word()?;
     let count = states & 0x7fff_ffff;
@@ -201,9 +232,6 @@ pub(crate) fn decode<'a>(
             masks.push(mask);
         }
     }
-    if count as usize > r.0.len() / stride {
-        return Err(LoadError::Bounds);
-    }
     let mut osr_sources = Vec::new();
     for _ in 0..facts.word()? {
         let operation = facts.word()?;
@@ -223,10 +251,7 @@ pub(crate) fn decode<'a>(
     let len = facts.word()? as usize;
     let (flags, tail) = facts.0.split_at_checked(len).ok_or(LoadError::Bounds)?;
     facts.0 = tail;
-    let (states, tail) =
-        r.0.split_at_checked(count as usize * stride)
-            .ok_or(LoadError::Bounds)?;
-    r.0 = tail;
+    let (states, widths) = states::read(&mut r, tables, count as usize)?;
     let (resumes, saved_resumes) = if let Some(archive) = archive {
         let span = |slice: &[u8]| {
             let i = slice
@@ -245,13 +270,13 @@ pub(crate) fn decode<'a>(
                 archive: archive.clone(),
                 states: span(states)?,
                 flags: span(flags)?,
-                compact,
+                widths,
                 len: h.len,
             })),
         )
     } else {
         (
-            stream(states, flags, compact, h.len).collect::<Result<Vec<_>, _>>()?,
+            stream(states, flags, widths, h.len).collect::<Result<Vec<_>, _>>()?,
             None,
         )
     };
@@ -330,7 +355,7 @@ pub(crate) struct Records {
     archive: Archive,
     states: std::ops::Range<usize>,
     flags: std::ops::Range<usize>,
-    compact: bool,
+    widths: states::Widths,
     len: u32,
 }
 
@@ -345,7 +370,7 @@ impl Records {
         stream(
             &self.archive[self.states.clone()],
             &self.archive[self.flags.clone()],
-            self.compact,
+            self.widths,
             self.len,
         )
         .map(|record| record.expect("verified saved resume"))
@@ -355,14 +380,14 @@ impl Records {
 fn stream<'a>(
     states: &'a [u8],
     flags: &'a [u8],
-    compact: bool,
+    widths: states::Widths,
     len: u32,
 ) -> impl Iterator<Item = Result<Resume, LoadError>> + 'a {
     let mut data = Reader(flags);
     states
-        .chunks_exact(if compact { 5 } else { 12 })
+        .chunks_exact(widths.stride())
         .filter_map(move |bytes| {
-            let (operation, kind, pc) = Reader(bytes).record(compact).unwrap();
+            let (operation, kind, pc) = widths.row(bytes);
             if kind == state::LOOP_HEADER {
                 return None;
             }

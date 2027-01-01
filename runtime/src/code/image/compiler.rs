@@ -36,7 +36,7 @@ impl Window {
             let code = self.text(i).ok_or("missing compiler text")?;
             let facts = saved::encode(&obj);
             let short = fixes.extract(prefix, code.len())?;
-            let Ok(copy) = saved::decode(&short, code, &facts, None) else {
+            let Ok(copy) = saved::decode(&short, code, &facts, &fixes.tables.bytes, None) else {
                 return Ok(None);
             };
             if obj.metadata != copy.metadata
@@ -95,7 +95,7 @@ pub struct PackedCompiler<'a> {
     start: usize,
     first: usize,
     text: &'a [u8],
-    fixes: &'a [u8],
+    fixes: relocations::Packed<'a>,
     offset: usize,
 }
 
@@ -303,7 +303,7 @@ impl<'a> PackedCompiler<'a> {
                 return Err("compiler body offset".into());
             }
             let (prefix, body, facts) = record(blob, &mut code).map_err(err)?;
-            let obj = saved::decode(prefix, body, facts, self.archive.as_ref()).map_err(err)?;
+            let obj = saved::decode(prefix, body, facts, self.fixes.tables, self.archive.as_ref()).map_err(err)?;
             if obj.metadata.definition as usize != slot + 1 || !obj.patches.is_empty() {
                 return Err("invalid compiler layout".into());
             }
