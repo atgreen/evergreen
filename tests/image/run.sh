@@ -58,13 +58,24 @@ LISP
 cat > "$work/stage.lisp" <<'LISP'
 (in-package :app)
 (defun resave ()
+  ;; The compressed code for the next save belongs to the running image,
+  ;; even if another file has taken its place on disk.
+  #+linux
+  (progn
+    (rename-file "stage" "stage.old")
+    (with-open-file (s "stage" :direction :output)
+      (write-string "replacement" s)))
   (load (compile-file "more.lisp"))
   (egcl-ext:save-lisp-and-die "app2" :executable t :application t :toplevel (intern "MAIN2" "APP")))
 LISP
 (cd "$work" && "$egcl" --no-init --eval '(load (compile-file "app.lisp"))' \
    --eval '(load (compile-file "stage.lisp"))' \
    --eval '(egcl-ext:save-lisp-and-die "stage" :executable t :toplevel (intern "RESAVE" "APP"))' >/dev/null 2>&1)
-(cd "$work" && ./stage >/dev/null 2>&1)
+(cd "$work" && ./stage >/dev/null 2>&1) || exit 1
+if [[ $(uname -s) == Linux ]]; then
+    [[ -x "$work/stage.old" && $(cat "$work/stage") == replacement ]] || exit 1
+    echo "PASS replaced the running image before re-saving"
+fi
 actual=$(cd "$work/elsewhere" && ../app2 2>&1)
 expected="5 16"
 if [[ "$actual" == "$expected" ]]; then
