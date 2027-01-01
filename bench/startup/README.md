@@ -1068,3 +1068,29 @@ memory pressure and some major faults on this shared host.
 
 - Before 408004032 bytes, SHA-256 `b1c7585ec52caa16fc6b0a3f4ea17ea0df0dc7d118c7627abc8c289d1bbdec06`
 - After 408118672 bytes, SHA-256 `5a74666d288b9cf23550348b22f38e69beb398f1e57f6dbeefce85143d8ff7b6`
+
+### Combined counter index and restored binding check
+
+Compare 217b04b4f against da845d0c1 using the release recipe. Both hold
+one image reference. The later build also constructs the prepared profile
+index in bulk and compares saved bindings against the restored NIL. The
+first 21 warm pairs below ran under load. Version used 171 → 142 ms user
+CPU, 140 → 144 ms system CPU, 34,599 → 35,126 minor faults and zero major
+faults. In that session system SBCL took 21.81 ms against 170.45 ms
+(7.701, 7.436–8.009). In a separate 21-pair run against compressed SBCL
+the times were 145.53 → 100.48 ms (0.665, 0.631–0.742).
+
+Repeating version for 51 pairs gave 118.36 → 114.83 ms (0.954,
+0.917–1.012). Across all 72 pairs the median of the within-pair first-byte
+ratios was 0.923 (0.886–0.971) and total CPU was 200.37 → 189.63 ms
+(0.932, 0.891–0.948). Compare within each pair on this shared machine.
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 193.07 → 167.71 | 0.834 (0.814–0.917) | 228.13 → 203.78 | 0.853 (0.831–0.916) | 278.7 → 277.7 |
+| OCICL lint | 216.52 → 185.14 | 0.878 (0.827–0.906) | 256.34 → 223.40 | 0.883 (0.847–0.923) | 283.8 → 282.6 |
+| Squares | 54.38 → 57.66 | 1.069 (0.967–1.209) | 62.06 → 66.33 | 1.031 (0.963–1.206) | 52.1 → 52.6 |
+| Compiler eval | 267.60 → 259.36 | 0.980 (0.933–1.083) | 293.38 → 289.30 | 0.986 (0.932–1.083) | 138.4 → 137.8 |
+
+- Before 407995840 bytes, SHA-256 `b81c7d2f5c0dcd3d39f1aba23380e47283411ac1e958c9e7cdf5cdefc2f6f727`
+- After 408048960 bytes, SHA-256 `4f7de0b9c33c5ec2e93677453c7ba0876bfce9417cc3d8073afd6b9b11fae38a`
