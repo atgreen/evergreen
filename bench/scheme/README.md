@@ -213,6 +213,7 @@ including 284 ms restoring the background compiler. The result stayed
 Keep that window fixed for the original comparison. Run
 `python3 tests/languages/scheme-loop-tier.py` to verify short, long and
 repeated loops and to bound their allocation separately from timing.
+(That test went with the trampolined build.)
 
 ## Internal recursion
 
@@ -326,8 +327,8 @@ allocated bytes fell from 128,002,672 to 32,002,496 with the first
 change and 127,488 with the second. To examine the probe, run
 `echo 1000000.0 | target/release/egscm bench/scheme/floating.scm`.
 A billion steps promoted from T1 to T2 and matched the descending
-scalar reference, including rounding. See
-[the rounding test](../../tests/languages/scheme-floating.py).
+scalar reference, including rounding. The rounding test,
+tests/languages/scheme-floating.py, went with the trampolined build.
 
 | Five sums to 10,000 | T1 | T2 | Auto | Chibi | Chez | Guile |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -452,8 +453,8 @@ Before uses 0281f8d8c. The new samples
 and full report cover all 20 programs. The new compiler
 keeps captures, intermediate values, early exits and checked vector
 operations inside native loops. It preserves cell identity and the order of
-side effects. See the [adversarial tests](../../tests/languages/scheme-vector-loops.py)
-and [nonzero FFT check](check-fft.py).
+side effects. The adversarial tests, tests/languages/scheme-vector-loops.py,
+went with the trampolined build. See the [nonzero FFT check](check-fft.py).
 
 | Median ms | Old auto | New auto | New forced T2 | Chez |
 | --- | ---: | ---: | ---: | ---: |
@@ -605,3 +606,49 @@ changes on queens and reversal, including the forced T2 slowdown.
 A separate experiment on negation in cpstak, not kept in this
 repository, measures
 the cost of saving a continuation to negate one comparison.
+
+## 🌲 Native calls at 5b7d95031
+
+Everything above measured a build that returned each Scheme call to a
+dispatch loop and kept the rest of the computation in heap closures.
+egscm now makes native calls and copies a continuation's frames
+instead, and that earlier build is gone. Closed loops, `save-next`,
+`dispatch` and the loop and depth diagnostics went with it, so the
+commands above that inspect them only work at the revisions they name.
+
+The v1 protocol with ten samples, seed 701, Guile 3.0.9 and Racket CS
+9.2 (`#lang r5rs`). "Before" is d28524c37, the last trampolined
+release build, from a separate session on the same machine.
+
+| Median ms | Before | Native calls | Guile | Racket CS |
+| --- | ---: | ---: | ---: | ---: |
+| sum | 0.0509 | 0.0320 | 0.0338 | 0.0287 |
+| sumfp | 0.0307 | 0.0243 | 4.2822 | 0.1457 |
+| fib | 0.1377 | 0.0243 | 0.0820 | 0.0269 |
+| fibfp | 0.3423 | 0.1141 | 1.7817 | 0.0835 |
+| tak | 0.1558 | 0.0195 | 0.0696 | 0.0139 |
+| ctak | 0.9525 | 0.3362 | 9.4291 | 0.0366 |
+| cpstak | 4.2172 | 0.2754 | 1.0507 | 0.0518 |
+| deriv | 3.2127 | 0.1622 | 0.9143 | 0.0327 |
+| diviter | 0.0881 | 0.0730 | 0.7157 | 0.0606 |
+| divrec | 0.7435 | 0.1204 | 0.9532 | 0.0801 |
+| array1 | 0.1509 | 0.1247 | 0.5905 | 0.0610 |
+| nqueens | 0.3221 | 0.0323 | 0.1260 | 0.0098 |
+| primes | 10.6322 | 0.2243 | 1.4951 | 0.1142 |
+| pnpoly | 0.1502 | 0.0345 | 0.2284 | 0.0206 |
+| fft | 1.3482 | 0.0931 | 0.8183 | 0.0657 |
+| mbrot | 0.5422 | 0.0833 | 0.7514 | 0.0493 |
+| string | 1.8671 | 1.6185 | 2.2751 | 1.2879 |
+| parsing | 74.2800 | 5.4227 | 4.3958 | 1.1913 |
+| read1 | 23.9635 | 24.9340 | 5.3235 | 3.7441 |
+| scheme | 2.6158 | 0.2162 | 0.2532 | 0.0343 |
+
+By geometric mean over the 20 programs the native-call build takes
+0.20 of the time the trampolined one did, 0.21 of Guile's and 2.06
+times Racket's. It is faster than Guile on 18 programs and than Racket
+on fib and sumfp. read1 did not change and parsing is still behind
+Guile, so the reader and ports are next.
+
+The load average was about 6 during this session, from other work on
+the machine, and 1.5 to 2.5 during the earlier one. This is one
+session. Repeat it on an idle machine before quoting a ratio.

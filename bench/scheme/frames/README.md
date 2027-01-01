@@ -88,6 +88,9 @@ Use e88a7d87e as /tmp/eg-clear and this version as /tmp/eg-compact.
 Use report.interval with seeds 714 for reversal, 945 for widths and
 824 for queens.
 
+inspect-queens.py patched the closed-loop compiler and was removed
+with it. Check out one of those revisions to run the first command.
+
 ```sh
 python3 -B bench/scheme/inspect-queens.py --out /tmp/inspect
 python3 -B bench/scheme/reverse.py /tmp/eg-clear /tmp/eg-compact --out reverse.jsonl
