@@ -37,7 +37,11 @@ with tempfile.TemporaryDirectory() as d:
                                capture_output=True, timeout=60)
             assert (p.returncode, p.stdout, p.stderr) == (0, expected, ""), p
         print(tier, "prelude loops, redefinition, assignment and restoration passed")
-    p = subprocess.run([binary, "-"], input=long, text=True, capture_output=True, timeout=20)
+    # A program file is read whole before it runs, which is what shows
+    # that it leaves + and < alone. A program on standard input is not.
+    steps = Path(d) / "long.scm"
+    steps.write_text(long)
+    p = subprocess.run([binary, steps], text=True, capture_output=True, timeout=20)
     assert (p.returncode, p.stdout) == (0, "300000000"), p
     print("a hundred million prelude loop steps finished in line")
     dest = Path(d) / "saved"
