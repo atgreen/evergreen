@@ -118,18 +118,7 @@
         (values shape exits)))))
 
 (defun loop-predicate (op x y)
-  (let ((yes (gensym)) (done (gensym)) (dst (home)))
-    (cond ((equal op "=") (emit :branch-eq x y yes))
-          ((equal op "<") (emit :exit-lt x y yes))
-          ((equal op ">") (emit :exit-lt y x yes))
-          ((equal op "<=") (emit :exit-ge y x yes))
-          ((equal op ">=") (emit :exit-ge x y yes)))
-    (emit :copy dst (literal +false+))
-    (emit :jump done)
-    (emit :label yes)
-    (emit :copy dst (literal +true+))
-    (emit :label done)
-    dst))
+  (fixnum-comparison op x y +true+ +false+))
 
 (defun loop-selector (form path input)
   ;; Common Lisp permits CAR and CDR on NIL. On a failed test invoke

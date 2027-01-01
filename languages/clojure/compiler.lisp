@@ -407,40 +407,44 @@
              (and (equal op "=")
                   (some (lambda (x) (and (numeric-value-p x) (not (typep x 'fixnum)))) values))))))
 
-(defun builtin-binary (op homes location)
+(defun builtin-binary (op homes location &optional constants)
   ;; The operator was read before its operands, as for any call. While
   ;; it is still the function clojure.core starts with, fixnums and
   ;; doubles stay in line. A redefined or shadowed name takes the
   ;; ordinary call.
+  ;; CONSTANTS holds, for each operand, the fixnum it is a literal of.
   (destructuring-bind (fn x y) homes
-    (labels ((numeric (builtin fast)
+    (labels ((numeric (builtin fast &optional (integers fast))
                ;; Direct operations only accept host numbers. Preserve
                ;; the inline paths for word integers and doubles. Route
                ;; tagged values and mixed types to the Clojure function.
+               ;; INTEGERS emits the operation for two fixnums and FAST
+               ;; for two doubles.
                (guarded-binding fn builtin
                  (lambda ()
-                   (let ((truth (literal t)) (other (gensym)) (direct (gensym))
+                   (let ((truth (literal t)) (other (gensym)) (fallback (gensym))
                          (end (gensym)) (dst (home))
                          ;; A product can overflow a signed long even if
                          ;; both operands are fixnums.
                          (low (if (equal op "*") -2147483648 most-negative-fixnum))
                          (high (if (equal op "*") 2147483647 most-positive-fixnum)))
-                     (dolist (v (list x y))
-                       (emit :branch-nil (result :fixnum-test v truth low high) other))
-                     (emit :jump direct)
+                     (loop for v in (list x y) for constant in (or constants '(nil nil)) do
+                       ;; A literal in range needs no test when it runs.
+                       (unless (and constant (<= low constant high))
+                         (emit :branch-nil (result :fixnum-test v truth low high) other)))
+                     (emit :copy dst (funcall integers))
+                     (emit :jump end)
                      (emit :label other)
-                     (let ((fallback (gensym)))
-                       (dolist (v (list x y))
-                         (emit :branch-nil (result :tag-test v truth :double-float) fallback))
-                       (emit :label direct)
-                       (emit :copy dst (funcall fast))
-                       (emit :jump end)
-                       (emit :label fallback)
-                       (let ((checked (lambda (a b)
-                                        (unless (and (numeric-value-p a) (numeric-value-p b))
-                                          (invalid a b))
-                                        (funcall builtin a b))))
-                         (emit :copy dst (result :invoke (literal checked) x y))))
+                     (dolist (v (list x y))
+                       (emit :branch-nil (result :tag-test v truth :double-float) fallback))
+                     (emit :copy dst (funcall fast))
+                     (emit :jump end)
+                     (emit :label fallback)
+                     (let ((checked (lambda (a b)
+                                      (unless (and (numeric-value-p a) (numeric-value-p b))
+                                        (invalid a b))
+                                      (funcall builtin a b))))
+                       (emit :copy dst (result :invoke (literal checked) x y)))
                      (emit :label end)
                      dst))
                  (lambda () (emit-call homes))))
@@ -455,8 +459,11 @@
                                               ("<=" . at-most) (">=" . at-least))
                                          :test #'equal)))))
                (if (eq egcl.abi::*machine-target* :x64)
+                   ;; Two fixnums compare as words. Two doubles take the
+                   ;; comparison that orders any two reals.
                    (numeric builtin
-                            (lambda () (ordered-test op x y #'invalid (literal :true) (literal :false))))
+                            (lambda () (ordered-test op x y #'invalid (literal :true) (literal :false)))
+                            (lambda () (fixnum-comparison op x y :true :false)))
                    (emit-call homes))))
             ((equal op "+") (arithmetic :add #'add-numbers))
             ((equal op "-") (arithmetic :sub #'subtract-numbers))
@@ -664,7 +671,9 @@
                    ((and (member op '("+" "-" "*" "=" "<" ">" "<=" ">=") :test #'equal)
                          (= (length args) 2)
                          (inline-binary-p op args))
-                    (builtin-binary op (mapcar #'expression value) (form-location node)))
+                    (builtin-binary op (mapcar #'expression value) (form-location node)
+                                    (loop for arg in args for literal = (form-value arg)
+                                          collect (and (typep literal 'fixnum) literal))))
                    (t (emit-call (mapcar #'expression value)))))))))
 
 (defun top-level (node)

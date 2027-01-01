@@ -7,7 +7,7 @@
            #:lexical-home #:lexical-names #:compile-body #:close-body #:closure #:binary-add
            #:*argument-count* #:*rest-arguments* #:tail-invoke
            #:guarded-fixnum-operation #:guarded-double-operation #:*pack-homes*
-           #:guarded-binding #:failure-slot #:float-special #:ordered-test
+           #:guarded-binding #:failure-slot #:float-special #:ordered-test #:fixnum-comparison
            #:body-name #:*source-position* #:*debugging* #:launch #:parse-options #:run-program #:greet #:show-prompt #:interact))
 (in-package :evergreen.core)
 
@@ -352,6 +352,24 @@
     (emit :label done)
     dst))
 
+
+(defun fixnum-comparison (op x y true false)
+  ;; OP is "=", "<", ">", "<=" or ">=" on two homes already known to
+  ;; hold fixnums, which compare as machine words. The answer is the
+  ;; value TRUE or FALSE. Try this before ORDERED-TEST, which compares
+  ;; any two reals.
+  (let ((yes (gensym)) (done (gensym)) (dst (home)))
+    (cond ((equal op "=") (emit :branch-eq x y yes))
+          ((equal op "<") (emit :exit-lt x y yes))
+          ((equal op ">") (emit :exit-lt y x yes))
+          ((equal op "<=") (emit :exit-ge y x yes))
+          ((equal op ">=") (emit :exit-ge x y yes)))
+    (emit :copy dst (literal false))
+    (emit :jump done)
+    (emit :label yes)
+    (emit :copy dst (literal true))
+    (emit :label done)
+    dst))
 
 (defun ordered-test (op x y handler true false)
   ;; OP is "<", ">", "<=" or ">=" on two evaluated homes. The answer is
