@@ -106,6 +106,29 @@ impl Original {
     }
 }
 
+// Only the original nursery size and root count matter during restore.
+// Count directly from the unaligned little-endian unit, keeping the shape
+// and bit padding checks without allocating a separate graph.
+fn literal_counts(mut data: &[u8]) -> Result<InitialHeap, LoadError> {
+    let (mut nodes, mut pairs) = (0, 0);
+    while !data.is_empty() {
+        let (head, rest) = data.split_first_chunk().ok_or(LoadError::Format)?;
+        let descriptor = u64::from_le_bytes(*head);
+        let size = literal_size(descriptor)? * 8;
+        let (body, tail) = rest.split_at_checked(size).ok_or(LoadError::Format)?;
+        let bits = descriptor % 64;
+        if descriptor >> 32 == 1 && bits != 0
+            && u64::from_le_bytes(*body.last_chunk().unwrap()) >> bits != 0
+        {
+            return Err(LoadError::Format);
+        }
+        pairs += usize::from(descriptor == 0);
+        nodes += 1;
+        data = tail;
+    }
+    Ok(InitialHeap::RestoringCompiler { nodes, pairs })
+}
+
 impl<'a> PackedCompiler<'a> {
     pub fn read(
         unit: &'a [u8],
@@ -189,6 +212,25 @@ impl<'a> PackedCompiler<'a> {
         roots: usize,
         graph: &[u64],
     ) -> Result<Window, String> {
+        // SAFETY: x86-64 uses little-endian words. All bytes are initialized
+        // and the borrowed view is consumed during this call.
+        unsafe {
+            self.link_bytes(file, strict, symbols, strings, roots,
+                std::slice::from_raw_parts(graph.as_ptr().cast(), size_of_val(graph)))
+        }
+    }
+
+    /// # Safety
+    /// Same requirements as link. The graph contains little-endian words.
+    pub unsafe fn link_bytes(
+        &self,
+        file: &File,
+        strict: bool,
+        symbols: usize,
+        strings: &[&str],
+        roots: usize,
+        graph: &[u8],
+    ) -> Result<Window, String> {
         let Self {
             unit,
             blobs,
@@ -207,7 +249,12 @@ impl<'a> PackedCompiler<'a> {
                 .map(|b| crate::object::verify(b))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(err)?;
-            let w = Window::link_compiler(objects, symbols, strings, roots, graph).map_err(err)?;
+            if !graph.len().is_multiple_of(8) {
+                return Err("unaligned literal graph".into());
+            }
+            let words = graph.chunks_exact(8)
+                .map(|word| u64::from_le_bytes(word.try_into().unwrap())).collect::<Vec<_>>();
+            let w = Window::link_compiler(objects, symbols, strings, roots, &words).map_err(err)?;
             if w.pack_compiler(&original.unit, &raw, start)?.as_deref() != Some(unit) {
                 return Err("inconsistent compiler image".into());
             }
@@ -218,9 +265,9 @@ impl<'a> PackedCompiler<'a> {
             symbols,
             strings,
             roots,
-            graph,
+            &[],
             0,
-            InitialHeap::RestoringCompiler,
+            literal_counts(graph).map_err(err)?,
         )
         .map_err(err)?;
         let len = text.len();
@@ -281,4 +328,17 @@ fn record<'a>(blob: &'a [u8], code: &mut &'a [u8]) -> Result<Record<'a>, LoadErr
         .ok_or(LoadError::Bounds)?;
     *code = tail;
     Ok((prefix, &body[..len], facts))
+}
+
+#[test]
+fn count_saved_literals_without_rebuilding_the_graph() {
+    let bytes = |words: &[u64]| words.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<_>>();
+    let bits = 1u64 << 32;
+    let valid = bytes(&[0, 1, 2, 1, 3, 10, 20, bits, bits + 65, u64::MAX, 1]);
+    assert!(matches!(literal_counts(&valid),
+        Ok(InitialHeap::RestoringCompiler { nodes: 5, pairs: 1 })));
+    assert!(literal_counts(&valid[..valid.len() - 1]).is_err());
+    for invalid in [&[0, 1][..], &[3, 1], &[bits + 1, 2], &[bits * 2], &[u32::MAX as u64]] {
+        assert!(literal_counts(&bytes(invalid)).is_err());
+    }
 }

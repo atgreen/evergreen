@@ -2529,6 +2529,16 @@ enum LiteralNode<'a> {
     Bits(usize, &'a [u64]),
 }
 
+fn literal_size(descriptor: u64) -> Result<usize, LoadError> {
+    let len = descriptor as u32 as usize;
+    match descriptor >> 32 {
+        0 if len == 0 => Ok(2),
+        0 if len < u32::MAX as usize => Ok(len - 1),
+        1 if len <= (u32::MAX - 2) as usize => Ok(len.div_ceil(64)),
+        _ => Err(LoadError::Bounds),
+    }
+}
+
 // Decode the private preview stream before sizing the nursery. A zero
 // descriptor reserves a cons. Ordinary vectors encode length + 1.
 // A high word of one marks packed data with the bit count in the low word.
@@ -2536,12 +2546,7 @@ fn literal_nodes(mut graph: &[u64]) -> Result<Vec<LiteralNode<'_>>, LoadError> {
     let mut nodes = Vec::new();
     while let Some((&descriptor, rest)) = graph.split_first() {
         let len = descriptor as u32 as usize;
-        let size = match descriptor >> 32 {
-            0 if len == 0 => 2,
-            0 if len < u32::MAX as usize => len - 1,
-            1 if len <= (u32::MAX - 2) as usize => len.div_ceil(64),
-            _ => return Err(LoadError::Bounds),
-        };
+        let size = literal_size(descriptor)?;
         let (words, remaining) = rest.split_at_checked(size).ok_or(LoadError::Format)?;
         nodes.push(if descriptor == 0 {
             LiteralNode::Pair(words)
@@ -2573,7 +2578,7 @@ enum LinkMode<'a> {
 enum InitialHeap {
     Program,
     Compiler,
-    RestoringCompiler,
+    RestoringCompiler { nodes: usize, pairs: usize },
 }
 
 impl Window {
@@ -2595,7 +2600,11 @@ impl Window {
         heap: InitialHeap,
     ) -> Result<Self, LoadError> {
         let nodes = literal_nodes(graph)?;
-        if root_count > nodes.len() || (root_count == 0 && !nodes.is_empty()) {
+        let (count, pairs) = match heap {
+            InitialHeap::RestoringCompiler { nodes, pairs } => (nodes, pairs),
+            _ => (nodes.len(), nodes.iter().filter(|n| matches!(n, LiteralNode::Pair(_))).count()),
+        };
+        if root_count > count || (root_count == 0 && count != 0) {
             return Err(LoadError::Bounds);
         }
         let size = slots
@@ -2631,10 +2640,7 @@ impl Window {
         );
         // Choose space before constructing literals. Their tagged addresses
         // cannot be invalidated by resizing the nursery after linking.
-        let cells = 4096 + pool_capacity + nodes
-            .iter()
-            .filter(|node| matches!(node, LiteralNode::Pair(_)))
-            .count();
+        let cells = 4096 + pool_capacity + pairs;
         let conses = if !matches!(heap, InitialHeap::Program) {
             ConsSpace::compiler(cells)
         } else {
@@ -2708,7 +2714,7 @@ impl Window {
         }
         // A restoring compiler gets all its moving roots from the saved
         // heap before its first call. Keep the same nursery and root table.
-        if !matches!(heap, InitialHeap::RestoringCompiler) {
+        if !matches!(heap, InitialHeap::RestoringCompiler { .. }) {
             window.install_literals(&nodes, 0)?;
         }
         Ok(window)

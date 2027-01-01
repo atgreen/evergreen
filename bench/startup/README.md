@@ -978,3 +978,25 @@ faults and zero major faults. In 51 additional pairs first output was
 
 - Before 408034800 bytes, SHA-256 `c2b13dee9379fbd42366fb409147b302b36bcbadd88c890afd6f02784bb39d55`
 - After 407985216 bytes, SHA-256 `b0c0585c274fab4edad249705141d100e3855946b2f7d5927b86a1aa82f8de55`
+
+### Count compiler literals directly from the packed unit
+
+For a standalone packed compiler the saved heap supplies the actual values.
+Read the unaligned little-endian descriptors to count nodes and pairs for
+root and nursery sizing. Check lengths and bit padding during the walk.
+Ordinary units and strict verification still decode the graph as before.
+
+The release recipe measured this change alone against a1dbc967b, in 21
+warm pairs. Version used 112 → 118 ms user CPU, 100 → 100 ms system CPU,
+36,817 → 35,541 minor faults and no major faults. Peak memory fell 8.4 MiB
+for version and 3.3 MiB for Squares. Timing was inconclusive.
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 131.25 → 132.21 | 0.985 (0.932–1.062) | 152.47 → 151.75 | 0.987 (0.923–1.068) | 286.4 → 278.0 |
+| OCICL lint | 125.42 → 124.02 | 0.976 (0.873–1.077) | 144.76 → 140.87 | 0.982 (0.866–1.087) | 291.5 → 283.4 |
+| Squares | 37.99 → 36.66 | 0.959 (0.827–1.318) | 41.86 → 45.89 | 0.984 (0.919–1.360) | 56.0 → 52.7 |
+| Compiler eval | 131.79 → 138.22 | 1.039 (0.920–1.080) | 146.59 → 153.66 | 1.040 (0.904–1.114) | 137.5 → 137.5 |
+
+- Before 408034800 bytes, SHA-256 `c2b13dee9379fbd42366fb409147b302b36bcbadd88c890afd6f02784bb39d55`
+- After 408019952 bytes, SHA-256 `47aacc2538f8c82d9a876b7c91ea6e8e23ebb86104efb3161face55676064387`

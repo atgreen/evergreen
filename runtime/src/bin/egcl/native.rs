@@ -993,11 +993,7 @@ fn execute(
         .collect::<Result<Vec<_>, _>>()?;
     let root_count = input.word()?;
     let graph_words = input.word()?;
-    let graph = input
-        .take(graph_words * 8)?
-        .chunks_exact(8)
-        .map(|word| u64::from_le_bytes(word.try_into().unwrap()))
-        .collect::<Vec<_>>();
+    let graph_bytes = input.take(graph_words * 8)?;
     let precompiled_t2 = match input.word()? {
         0 => false,
         0x8000_0000 if can_save => true,
@@ -1042,14 +1038,18 @@ fn execute(
         }
         // SAFETY: only a unit from our own executable can be packed.
         Some(unsafe {
-            packed.link(&app.file, !app.embedded_app, symbols.len(), &strings, root_count, &graph)?
+            packed.link_bytes(&app.file, !app.embedded_app, symbols.len(), &strings, root_count, graph_bytes)?
         })
     } else {
         None
     };
     #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
     let prepared: Option<Window> = None;
+    let mut graph = Vec::new();
     if prepared.is_none() {
+        graph = graph_bytes.chunks_exact(8)
+            .map(|word| u64::from_le_bytes(word.try_into().unwrap()))
+            .collect();
         let mut checked = verify_all(&blobs).into_iter();
         let mut pending = variant_slots.iter().copied().peekable();
         for slot in 0..count {
