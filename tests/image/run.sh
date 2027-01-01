@@ -51,11 +51,19 @@ if [[ $(uname -sm) == "Linux x86_64" ]]; then
     actual=$(cd "$work/elsewhere" && EGCL_VERIFY_IMAGE=1 ../app 2>&1)
     [[ "$actual" == "$expected" ]] || { echo "FAIL verified application $actual"; exit 1; }
     echo "PASS fully verified application matches normal launch"
+
+    cp -f tests/image/collection.lisp "$work/" || exit 1
+    (cd "$work" && "$egcl" --no-init --load collection.lisp \
+        --eval '(egcl-ext:save-lisp-and-die "collect" :executable t :application t :toplevel (function check-collection))' \
+        >collection.log 2>&1) || { cat "$work/collection.log"; exit 1; }
+    actual=$("$work/collect") && [[ $actual == SURVIVED ]] || exit 1
+    actual=$(EGCL_VERIFY_IMAGE=1 "$work/collect") && [[ $actual == SURVIVED ]] || exit 1
+    echo "PASS saved heap and nested stack roots across full collections"
 fi
 
 # Save again from a restored image: its toplevel loads more code and
 # saves. The restored code is written out from the first image's helper
-# section, which the program keeps compressed, with the code loaded since.
+# section together with the code loaded since.
 cat > "$work/more.lisp" <<'LISP'
 (in-package :app)
 (defun add2 (x) (+ x 2))
