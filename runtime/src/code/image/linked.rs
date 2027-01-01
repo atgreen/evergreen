@@ -7,7 +7,7 @@ use super::*;
 use helpers::POOL_BYTES;
 use std::os::fd::RawFd;
 
-pub(super) const PREPARED: usize = usize::from_le_bytes(*b"EGLINK05");
+pub(super) const PREPARED: usize = usize::from_le_bytes(*b"EGLINK06");
 pub(super) const MAGIC: usize = usize::from_le_bytes(*b"EGLINK01");
 
 fn word(output: &mut Vec<u8>, value: usize) {
@@ -84,7 +84,12 @@ pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Ve
                 | Destination::Literal(_) => {
                     slots = slots.checked_sub(1).ok_or("short slot plan")?;
                     let slot = next(&mut input)?;
-                    word(&mut metadata, slot);
+                    if prepared {
+                        let index = u32::try_from(slot).map_err(|_| "invalid slot")?;
+                        metadata.extend_from_slice(&index.to_le_bytes());
+                    } else {
+                        word(&mut metadata, slot);
+                    }
                     slot.checked_mul(8)
                         .filter(|&n| n < POOL_BYTES)
                         .ok_or("invalid slot")?
@@ -334,6 +339,37 @@ fn failed_file_mapping_uses_a_private_copy() {
     assert_eq!(unsafe { std::slice::from_raw_parts(start, PAGE) }, bytes);
 }
 
+// Prepared images use the same index width as the in-memory slot plan.
+// Separate images retain their machine-word representation.
+fn slot_plan(bytes: &[u8], prepared: bool, used: u32) -> Result<Vec<u32>, String> {
+    if used as usize > POOL_BYTES / 8 {
+        return Err("bad slot extent".into());
+    }
+    let width = if prepared { 4 } else { 8 };
+    bytes.chunks_exact(width).map(|v| {
+        let slot = if prepared {
+            u32::from_le_bytes(v.try_into().unwrap())
+        } else {
+            u32::try_from(usize::from_le_bytes(v.try_into().unwrap()))
+                .map_err(|_| "invalid slot")?
+        };
+        if slot >= used {
+            return Err("invalid helper slot".into());
+        }
+        Ok(slot)
+    }).collect()
+}
+
+#[test]
+fn slot_indices_must_fit_the_saved_extent() {
+    let slot = 70_000u32;
+    for (bytes, prepared) in [(&slot.to_le_bytes()[..], true), (&(slot as usize).to_le_bytes()[..], false)] {
+        assert_eq!(slot_plan(bytes, prepared, slot + 1).unwrap(), [slot]);
+        assert!(slot_plan(bytes, prepared, slot).is_err());
+        assert!(slot_plan(bytes, prepared, u32::MAX).is_err());
+    }
+}
+
 struct Plan<'a> {
     prefix: &'a [u8],
     code: &'a [u8],
@@ -385,23 +421,11 @@ pub(super) fn visit<'a>(
             .checked_next_multiple_of(16)
             .ok_or("invalid linked length")?;
         let code = &take(&mut text, span)?[..len];
-        let n = next(meta)?.checked_mul(8).ok_or("invalid slot count")?;
+        let n = next(meta)?.checked_mul(if prepared { 4 } else { 8 }).ok_or("invalid slot count")?;
         let slots = take(meta, n)?;
         let used = u32::try_from(next(meta)?).map_err(|_| "invalid slot extent")?;
         if archive.is_some() && let Some(facts) = facts {
-            if used as usize > POOL_BYTES / 8 {
-                return Err("bad slot extent".into());
-            }
-            let slots = slots
-                .chunks_exact(8)
-                .map(|v| {
-                    let slot = usize::from_le_bytes(v.try_into().unwrap());
-                    if slot >= used as usize {
-                        return Err("invalid helper slot");
-                    }
-                    Ok(slot as u32)
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+            let slots = slot_plan(slots, true, used)?;
             let obj = crate::object::saved::decode(prefix, code, facts, archive)
                 .map_err(|e| format!("invalid helper metadata: {e:?}"))?;
             publish(prefix, obj, slots, used)?;
@@ -443,14 +467,7 @@ pub(super) fn visit<'a>(
     };
     let mut install = |plan: &Plan<'a>, object: Result<_, LoadError>| {
         let object = object.map_err(|e| format!("bad linked body: {e:?}"))?;
-        let slots = plan
-            .slots
-            .chunks_exact(8)
-            .map(|s| {
-                u32::try_from(usize::from_le_bytes(s.try_into().unwrap()))
-                    .map_err(|_| "invalid slot")
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let slots = slot_plan(plan.slots, prepared, plan.used)?;
         publish(plan.prefix, object, slots, plan.used)
     };
     if workers < 2 || count < 1024 {
