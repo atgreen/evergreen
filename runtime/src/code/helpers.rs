@@ -213,6 +213,17 @@ pub(super) struct Recorded {
     pub(super) used: u32,
 }
 
+/// What the T2 compiler needs to promote a helper body or inline it:
+/// the Core it was built from. A saved image keeps it with the body, or
+/// a restored program could never promote the code it was built with.
+pub(super) enum SavedLive {
+    /// A lifted leaf, kept only to be inlined into its owner.
+    Leaf(Vec<u8>),
+    /// A body promoted at its own entry, with the pool slots of its
+    /// dispatch profile and state when it has a dispatcher.
+    Input { bytes: Vec<u8>, dispatch: Option<(u32, u32)> },
+}
+
 /// A recorded body's object bytes: its own, or, for a body restored from
 /// an image, its place in that image's helper section, which the arena
 /// retains in `saved_code` for later saves.
@@ -338,6 +349,9 @@ pub(super) struct Arena {
     free_slots: Vec<u32>,
     optimized_slots: std::collections::BTreeMap<usize, Vec<u32>>,
     pub(super) replay: Option<Vec<u32>>,
+    // The Core a body restored from an image had for the T2 compiler,
+    // to register again once the next link gives it a counter.
+    pub(super) replay_live: Option<SavedLive>,
     // Keys are pinned symbol identities or stable addresses of the pair
     // for movable symbols. Only immutable native bodies may occupy them.
     // Each cell holds the function, the SETF function and the symbol,
@@ -792,6 +806,7 @@ impl Window {
                 free_slots: Vec::new(),
                 optimized_slots: Default::default(),
                 replay: None,
+                replay_live: None,
                 collections: Default::default(),
                 moves: Default::default(),
             }));
@@ -903,7 +918,7 @@ impl Arena {
         self.retire_input(owner);
     }
 
-    fn retire_input(&mut self, owner: usize) {
+    pub(super) fn retire_input(&mut self, owner: usize) {
         let Some(counter) = self.code.bodies[owner].counter else {
             return;
         };
@@ -1567,6 +1582,19 @@ impl Arena {
         Ok(result)
     }
 
+    /// The Core to save with body ID, if the T2 compiler still has it.
+    pub(super) fn saved_live(&self, id: usize) -> Option<SavedLive> {
+        if let Some(bytes) = self.live_leaves.get(&id) {
+            return Some(SavedLive::Leaf(bytes.clone()));
+        }
+        let counter = self.code.bodies.get(id)?.counter?;
+        let (owner, input) = self.live_inputs.get(&counter.as_ptr().addr())?;
+        (*owner == id && !input.leaf_only).then(|| SavedLive::Input {
+            bytes: input.bytes.clone(),
+            dispatch: input.dispatch.as_ref().map(|d| (d.profile, d.state)),
+        })
+    }
+
     #[cfg(test)]
     pub(super) fn link(
         &mut self,
@@ -1678,6 +1706,8 @@ impl Arena {
                     self.grow_pool()?;
                 }
                 next = next.max(slot + 1);
+                // The first patch for a key chose its slot, as below.
+                indices.entry(key).or_insert(slot);
                 self.last_plan.push(slot);
                 *patch = Destination::Slot(slot);
                 continue;
@@ -1748,7 +1778,34 @@ impl Arena {
         let id =
             self.code
                 .install_body(obj, baseline, children, super::LinkMode::Helper(run), 0)?;
-        if baseline.is_none()
+        if let Some(saved) = self.replay_live.take() {
+            match saved {
+                SavedLive::Leaf(bytes) => {
+                    self.live_leaves.insert(id, bytes);
+                }
+                SavedLive::Input { bytes, dispatch } => {
+                    if let Some(counter) = self.code.bodies[id].counter {
+                        self.live_inputs.insert(
+                            counter.as_ptr().addr(),
+                            (
+                                id,
+                                LiveInput {
+                                    leaf_only: false,
+                                    dispatch: dispatch.map(|(profile, state)| LiveDispatch {
+                                        profile,
+                                        state,
+                                        observed: Default::default(),
+                                    }),
+                                    path: Default::default(),
+                                    bytes,
+                                    slots: indices,
+                                },
+                            ),
+                        );
+                    }
+                }
+            }
+        } else if baseline.is_none()
             && let Some((heap, pools)) = source
             && let Some(data) = heap.element(pools, 5)
             && let Some(bytes) = heap.objects.octet_slice(data)

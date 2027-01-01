@@ -103,6 +103,7 @@ pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Ve
             return Err("long slot plan".into());
         }
         word(&mut metadata, next(&mut input)?);
+        metadata.extend_from_slice(core_span(&mut input)?);
     }
     metadata.extend_from_slice(input);
     if prepared {
@@ -376,6 +377,7 @@ struct Plan<'a> {
     facts: Option<&'a [u8]>,
     slots: &'a [u8],
     used: u32,
+    core: &'a [u8],
 }
 
 fn take<'a>(input: &mut &'a [u8], len: usize) -> Result<&'a [u8], String> {
@@ -391,7 +393,7 @@ pub(super) fn visit<'a>(
     workers: usize,
     prepared: bool,
     archive: Option<&crate::object::saved::Archive>,
-    mut publish: impl FnMut(&[u8], crate::object::Verified<'a>, Vec<u32>, u32) -> Result<(), String>,
+    mut publish: impl FnMut(&[u8], crate::object::Verified<'a>, Vec<u32>, u32, &[u8]) -> Result<(), String>,
 ) -> Result<(), String> {
     if count > meta.len() / 32 {
         return Err("invalid linked count".into());
@@ -426,11 +428,12 @@ pub(super) fn visit<'a>(
         let n = next(meta)?.checked_mul(if prepared { 4 } else { 8 }).ok_or("invalid slot count")?;
         let slots = take(meta, n)?;
         let used = u32::try_from(next(meta)?).map_err(|_| "invalid slot extent")?;
+        let core = core_span(meta)?;
         if archive.is_some() && let Some(facts) = facts {
             let slots = slot_plan(slots, true, used)?;
             let obj = crate::object::saved::decode(prefix, code, facts, tables, archive)
                 .map_err(|e| format!("invalid helper metadata: {e:?}"))?;
-            publish(prefix, obj, slots, used)?;
+            publish(prefix, obj, slots, used, core)?;
             continue;
         }
         plans.push(Plan {
@@ -439,6 +442,7 @@ pub(super) fn visit<'a>(
             code,
             slots,
             used,
+            core,
         });
     }
     if text.len() >= PAGE {
@@ -470,7 +474,7 @@ pub(super) fn visit<'a>(
     let mut install = |plan: &Plan<'a>, object: Result<_, LoadError>| {
         let object = object.map_err(|e| format!("bad linked body: {e:?}"))?;
         let slots = slot_plan(plan.slots, prepared, plan.used)?;
-        publish(plan.prefix, object, slots, plan.used)
+        publish(plan.prefix, object, slots, plan.used, plan.core)
     };
     if workers < 2 || count < 1024 {
         return plans.iter().try_for_each(|p| install(p, check(p)));

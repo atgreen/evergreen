@@ -15,6 +15,45 @@ mod relocations;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub(super) mod compiler;
 
+/// Take the record of a helper body's Core, as `save` wrote it after the
+/// body's slot extent: a kind, then for a kind other than zero the Core
+/// and, for kind three, the two words of its dispatch.
+fn core_span<'a>(input: &mut &'a [u8]) -> Result<&'a [u8], String> {
+    let whole = *input;
+    let kind = next(input)?;
+    if kind > 3 {
+        return Err("bad helper Core kind".into());
+    }
+    if kind != 0 {
+        let size = next(input)?;
+        let extra = if kind == 3 { 16 } else { 0 };
+        let rest = size
+            .checked_add(extra)
+            .and_then(|n| input.get(n..))
+            .ok_or("short helper Core")?;
+        *input = rest;
+    }
+    Ok(&whole[..whole.len() - input.len()])
+}
+
+fn saved_core(mut span: &[u8]) -> Result<Option<super::helpers::SavedLive>, String> {
+    use super::helpers::SavedLive;
+    let kind = next(&mut span)?;
+    if kind == 0 {
+        return Ok(None);
+    }
+    let size = next(&mut span)?;
+    let (core, mut rest) = span.split_at_checked(size).ok_or("short helper Core")?;
+    Ok(Some(match kind {
+        1 => SavedLive::Leaf(core.to_vec()),
+        2 => SavedLive::Input { bytes: core.to_vec(), dispatch: None },
+        _ => SavedLive::Input {
+            bytes: core.to_vec(),
+            dispatch: Some((next(&mut rest)? as u32, next(&mut rest)? as u32)),
+        },
+    }))
+}
+
 fn next(input: &mut &[u8]) -> Result<usize, String> {
     let (head, tail) =
         input.split_at_checked(8).ok_or("short helper header")?;
@@ -140,6 +179,25 @@ impl Window {
                     word(&mut payload, slot as usize);
                 }
                 word(&mut payload, record.used as usize);
+                // The Core the T2 compiler promotes or inlines this body
+                // from. Without it the restored body stays in T1.
+                match helpers.saved_live(record.id) {
+                    None => word(&mut payload, 0),
+                    Some(super::helpers::SavedLive::Leaf(core)) => {
+                        word(&mut payload, 1);
+                        word(&mut payload, core.len());
+                        payload.extend(core);
+                    }
+                    Some(super::helpers::SavedLive::Input { bytes: core, dispatch }) => {
+                        word(&mut payload, if dispatch.is_some() { 3 } else { 2 });
+                        word(&mut payload, core.len());
+                        payload.extend(core);
+                        if let Some((profile, state)) = dispatch {
+                            word(&mut payload, profile as usize);
+                            word(&mut payload, state as usize);
+                        }
+                    }
+                }
             }
             word(&mut payload, helpers.used as usize);
             for pair in helpers.functions.values() {
@@ -322,7 +380,7 @@ impl Window {
                     let ready = embedded_app && chunks == linked::PREPARED;
                     #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
                     let ready = false;
-                    let mut publish = |bytes: &[u8], obj: crate::object::Verified<'_>, slots: Vec<u32>, used| -> Result<(), String> {
+                    let mut publish = |bytes: &[u8], obj: crate::object::Verified<'_>, slots: Vec<u32>, used, core: &[u8]| -> Result<(), String> {
                         // A prelinked helper has no static displacements left
                         // to replay. The shared installer allocates the counters
                         // and publishes the callable in the usual way.
@@ -332,6 +390,7 @@ impl Window {
                             helpers.code.callable(id).map_err(|_| "invalid callable")?
                         } else {
                             helpers.replay = Some(slots.clone());
+                            helpers.replay_live = saved_core(core)?;
                             helpers.link_verified(obj, None)
                                 .map_err(|e| format!("invalid helper code: {e:?}"))?
                         };
@@ -367,8 +426,9 @@ impl Window {
                                 .map(|_| next(payload).map(|s| s as u32))
                                 .collect::<Result<Vec<_>, _>>()?;
                             let used = next(payload)? as u32;
+                            let core = core_span(payload)?;
                             let obj = crate::object::verify(bytes).map_err(|_| "invalid helper code")?;
-                            publish(bytes, obj, slots, used)?;
+                            publish(bytes, obj, slots, used, core)?;
                         }
                     }
                     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
