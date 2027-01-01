@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "af120d4e84cde6e05c5df70602af81814cca7c6049e5b1384eaea7a8d0588ca6"
+PROBE_DIGEST = "45396c9cd69f6fbef8dfe6a368feeb7d5ce54e811ce09c1f74f5d08b708c5767"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -371,6 +371,8 @@ PROBES = [
     ("clojure.core/not=", "2", "(not= ##NaN ##NaN)"),
     ("clojure.core/not=", "2+", "(not= :same :same :different)"),
     ("clojure.core/identical?", "2", "(let [a (atom 0)] [(identical? a a) (identical? a (atom 0))])"),
+    ("clojure.core/definterface", "1+", "(class? (eval '(definterface Messenger (msg []))))"),
+    ("clojure.core/proxy", "2+", "(let [s \"native\"] (str (proxy [Object] [] (toString [] s))))"),
 ]
 
 

@@ -5,7 +5,7 @@
 ;; Each definition has its own identity. Records use the ordinary map
 ;; tree, while deftype instances only expose their declared fields.
 (defstruct (native-class (:constructor native-class (name parent &optional keys primitive)))
-  name parent keys primitive mutable direct interfaces)
+  name parent keys primitive mutable direct interfaces declaration)
 (defstruct (typed-instance (:constructor typed-instance (class slots))) class slots)
 (defstruct (reified (:constructor reified (class functions &optional metadata)))
   class functions metadata)
@@ -32,6 +32,9 @@
         (gethash name *classes*) parent)
   (unless (find #\. name)
     (setf (gethash (concatenate 'string "java.lang." name) *classes*) parent)))
+
+(setf (gethash "UnsupportedOperationException" *classes*)
+      (native-class "UnsupportedOperationException" (builtin-class "RuntimeException")))
 
 (dolist (name '("clojure.lang.IPending" "clojure.lang.Associative" "clojure.lang.IPersistentMap"
                 "clojure.lang.IPersistentVector"))
@@ -77,6 +80,8 @@
   (cond ((null x) nil)
         ((typed-instance-p x) (typed-instance-class x))
         ((reified-p x) (reified-class x))
+        ((and (typep x 'native-exception) (exception-proxy x))
+         (reified-class (exception-proxy x)))
         ((native-array-p x) (array-class (native-array-kind x)))
         ((record-type-of x))
         (t (builtin-class
@@ -102,6 +107,7 @@
                   ((uuid-p x) "java.util.UUID")
                   ((instant-p x) "java.util.Date")
                   ((typep x 'exception-info) "clojure.lang.ExceptionInfo")
+                  ((typep x 'unsupported-operation) "UnsupportedOperationException")
                   ((typep x 'checked-exception) "Exception")
                   ((typep x 'assertion-failure) "Throwable")
                   ((typep x 'error) "RuntimeException")
@@ -263,7 +269,7 @@
   (funcall bind "map?" (lambda (x) (if (and (pmap-p x) (not (pmap-set-p x))) :true :false)))
   (maphash (lambda (name class) (funcall bind name class)) *classes*)
   (dolist (name '("Object" "Number" "String" "Boolean" "Character" "Byte"
-                  "Short" "Integer" "Long" "Float" "Double" "Class"))
+                  "Short" "Integer" "Long" "Float" "Double" "Class" "UnsupportedOperationException"))
     (funcall bind (concatenate 'string "java.lang." name) (builtin-class name)))
   (funcall bind "clojure.lang.LazySeq" (builtin-class "LazySeq"))
   (funcall bind "clojure.lang.Atom" (builtin-class "Atom"))

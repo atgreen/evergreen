@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 351 example programs, and compares each example's output
+inventory and 353 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1508,6 +1508,25 @@ For example, given `(defprotocol Label (label [x]))`, the expression
 `"green"`. Methods retain their local bindings through `with-meta`.
 Native `reify` also recognizes `Object`'s `toString` and
 `clojure.lang.Seqable`'s `seq` method.
+
+Use `definterface` to declare methods called through a receiver. This
+example returns `"Hi Sam"`. The proxy keeps the local value of `prefix`.
+
+```clojure
+(definterface Greeting (hello [name]))
+(let [prefix "Hi "
+      greeter (proxy [Greeting] [] (hello [name] (str prefix name)))]
+  (.hello greeter "Sam"))
+```
+
+Native interfaces work with `deftype`, `defrecord`, `reify` and `proxy`.
+Proxy methods have an implicit `this` parameter and can have several
+arities. Calling an omitted interface method throws
+`UnsupportedOperationException`. The supported base classes are
+`Object`, `Exception` and `RuntimeException`. The latter two preserve
+the message and cause when thrown. Java class loading, arbitrary
+superclasses and overloads distinguished only by parameter type
+remain unsupported.
 
 With `:extend-via-metadata true`, a protocol method first uses a direct
 implementation on the type. Otherwise it looks for the fully qualified

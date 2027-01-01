@@ -4,6 +4,61 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(definterface Messenger (msg []) (append [x]) (id []) (miss []))
+(definterface Options (pick []) (pick [x]))
+(prn (class? Messenger) (nil? (resolve 'msg)))
+(defn make-it [s]
+  (proxy [Messenger Options] []
+    (msg [] s)
+    (append [x] (str s x))
+    (id [] this)
+    (pick ([] :none) ([x] x))))
+(let [a (make-it "abc") b (make-it "xyz")]
+  (prn (instance? Messenger a) (instance? Options a) (instance? Object a)
+       (.msg a) (.append b 42) (identical? (.id a) a)
+       (.pick a) (.pick b :value) (try (.miss a) (catch Throwable t :missing))))
+(let [a (proxy [Exception Messenger] ["oops"] (msg [] :handled))]
+  (prn (instance? Exception a) (instance? Messenger a) (ex-message a)
+       (try (throw a) (catch Exception e [(.msg e) (identical? e a)]))))
+(prn (try (.msg (proxy [Messenger] [] (msg [] (throw (ex-info "stop" {:n 42})))))
+          (catch Exception e [(ex-message e) (:n (ex-data e))])))
+""", """true true
+true true true "abc" "xyz42" true :none :value :missing
+true true "oops" [:handled true]
+["stop" 42]
+""", "proxy receivers, captured arguments, overloads, missing methods and exception identity")
+
+compare("""
+(definterface Greeting (hello [x]))
+(deftype Greeter [prefix] Greeting (hello [_ name] (str prefix name)))
+(defprotocol V (v [x]))
+(defrecord G [a] Greeting (hello [_ b] [a b]) V (v [_] a))
+(prn (.hello (Greeter. "Hi ") "Sam") (. (->G 12) hello 30) (v (->G 42)))
+(let [s "Welcome " r (reify Greeting (hello [this x] (str s x)))]
+  (prn (.hello r "Lin") (instance? Greeting r)))
+(prn (class? (eval '(definterface Square (area [])))))
+(prn (str (proxy [Object] [] (toString [] "native"))))
+(prn (let [ex (ex-info "cause" {}) x (proxy [RuntimeException Greeting] ["reason" ex] (hello [x] x))]
+       [(instance? RuntimeException x) (ex-message x) (identical? ex (ex-cause x))
+        (try (throw x) (catch RuntimeException e (.hello e "caught")))]))
+(definterface Missing (missing []))
+(prn (try (.missing (proxy [Missing] []))
+          (catch UnsupportedOperationException e :unsupported) (catch Throwable e :other)))
+(prn (try (eval '(definterface Broken (bad [v]) (bad [v]))) :ok (catch Throwable e :duplicate)))
+(prn (try (eval '(proxy [Missing] [] (missing [] :one) (missing [] :two))) :ok (catch Throwable e :duplicate)))
+(prn (let [x (proxy [Missing] [] (missing [] 42))] (. x (missing))))
+""", """"Hi Sam" [12 30] 42
+"Welcome Lin" true
+true
+"native"
+[true "reason" true "caught"]
+:unsupported
+:duplicate
+:duplicate
+42
+""", "native interfaces on types, records, reify and proxies, dot syntax and errors")
+
+compare("""
 (defn build [v]
   (let [k (defrecord Parcel [weight])]
     (prn (class? k) (identical? k (class (->Parcel v))))

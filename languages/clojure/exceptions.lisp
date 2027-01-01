@@ -24,12 +24,14 @@
 
 (define-condition native-exception (error)
   ((message :initarg :message :reader info-message)
+   (proxy :initform nil :initarg :proxy :reader exception-proxy)
    (cause :initarg :cause :reader info-cause))
   (:report (lambda (condition out)
              (write-string (or (info-message condition) (exception-text condition)) out))))
 
 (define-condition checked-exception (native-exception) ())
 (define-condition runtime-exception (native-exception) ())
+(define-condition unsupported-operation (runtime-exception) ())
 (define-condition exception-info (runtime-exception)
   ((data :initarg :data :reader info-data)))
 
@@ -46,12 +48,12 @@
   (unless (or (null message) (stringp message)) (error "expected a string or nil message"))
   (unless (or (null cause) (typep cause 'error)) (error "expected an exception or nil cause")))
 
-(defun exception-constructor (type)
+(defun exception-constructor (type &optional proxy)
   (lambda (&optional message (cause nil supplied))
     (when (and (not supplied) (typep message 'error))
       (setf cause message message (exception-text cause)))
     (check-exception-arguments message cause)
-    (make-condition type :message message :cause cause)))
+    (make-condition type :message message :cause cause :proxy proxy)))
 
 (defun exception-info (message data &optional cause)
   (check-exception-arguments message cause)
@@ -86,6 +88,9 @@
           ((member name '("AssertionError" "java.lang.AssertionError") :test #'equal)
            'assertion-failure)
           ((equal name "clojure.lang.ExceptionInfo") 'exception-info)
+          ((member name '("UnsupportedOperationException" "java.lang.UnsupportedOperationException")
+                   :test #'equal)
+           'unsupported-operation)
           ((member name '("IllegalStateException" "java.lang.IllegalStateException") :test #'equal)
            'invalid-reference-state)
           ((member name '("IllegalArgumentException" "java.lang.IllegalArgumentException") :test #'equal)

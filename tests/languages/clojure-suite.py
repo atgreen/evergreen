@@ -255,6 +255,7 @@ REQUIRED = {
     "clojure.core-test.prn",
     "clojure.core-test.prn-str",
     "clojure.core-test.promise",
+    "clojure.core-test.proxy",
     "clojure.core-test.qualified-ident-qmark",
     "clojure.core-test.qualified-keyword-qmark",
     "clojure.core-test.qualified-symbol-qmark",
