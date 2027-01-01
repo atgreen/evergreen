@@ -25,7 +25,7 @@ fn pointer(v: usize) -> bool {
         LIST_TAG | CALLABLE_TAG | INSTANCE_TAG | HEAP_TAG
     )
 }
-fn checksum(bytes: &[u8]) -> usize {
+pub(crate) fn checksum(bytes: &[u8]) -> usize {
     // Hash fixed-size chunks on all cores, then the chunk hashes in order,
     // so the value does not depend on the core count. Checking a whole
     // image at startup was a tenth of it.
@@ -56,19 +56,23 @@ fn checksum(bytes: &[u8]) -> usize {
     h.finish() as usize
 }
 const MAGIC: usize = usize::from_le_bytes(*b"EGHEAP02");
-const HEADER: usize = 12;
+pub(crate) const HEADER: usize = 12;
 
 // A decoded image has its own NIL, mapped objects and collector metadata.
 // It needs no allocation space until the window accepts the saved roots.
-pub(crate) struct Restored(ConsSpace);
+pub(crate) struct Restored {
+    heap: ConsSpace,
+    // The prefix consumed by the linker stays backed by the original file.
+    linked: storage::Storage<u8>,
+}
 
 impl Restored {
     pub(crate) fn heap(&self) -> &ConsSpace {
-        &self.0
+        &self.heap
     }
 
-    pub(crate) fn install(self, current: &mut ConsSpace) {
-        let mut heap = self.0;
+    pub(crate) fn install(self, current: &mut ConsSpace) -> storage::Storage<u8> {
+        let mut heap = self.heap;
         // Both semispaces start empty. Allocation and copying overwrite each
         // pair before it enters the live prefix. No old card indices survive.
         heap.young = std::mem::take(&mut current.young);
@@ -77,6 +81,7 @@ impl Restored {
         heap.old.clear();
         heap.grove = super::grove::Collector::configured();
         *current = heap;
+        self.linked
     }
 }
 
@@ -256,6 +261,7 @@ impl ConsSpace {
         if words[4] != pins.len() {
             return Err("core pinned count mismatch".into());
         }
+        let linked_len = words[3].checked_sub(unit.len()).ok_or("invalid linked unit")?;
         let unit = unit.to_vec();
         let table = words
             .get(start..start + nr + 2 * (nh + weak))
@@ -412,7 +418,10 @@ impl ConsSpace {
             .collect::<Result<_, _>>()?;
         file.seek(SeekFrom::Start(offset as u64))
             .map_err(|e| e.to_string())?;
-        Ok((Restored(heap), roots, unit))
+        // SAFETY: This prefix lies before the root table and all mutable
+        // objects. No reference to the original byte slice survives here.
+        let linked = unsafe { mapping.range(base + HEADER * 8, linked_len)? };
+        Ok((Restored { heap, linked }, roots, unit))
     }
 }
 

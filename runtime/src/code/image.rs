@@ -6,6 +6,23 @@
 use crate::host as std;
 use super::*;
 use std::{collections::HashMap, fs::File};
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use std::{io::Seek, os::fd::AsRawFd};
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod linked;
+
+fn next(input: &mut &[u8]) -> Result<usize, String> {
+    let (head, tail) =
+        input.split_at_checked(8).ok_or("short helper header")?;
+    *input = tail;
+    Ok(usize::from_le_bytes(head.try_into().unwrap()))
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn unit_offset(file: &mut File) -> Result<usize, String> {
+    Ok(file.stream_position().map_err(|e| e.to_string())? as usize
+        + crate::heap::image::HEADER * 8)
+}
 impl Window {
     fn core_pins(&self) -> Vec<usize> {
         let mut values = vec![self.conses.nil()];
@@ -60,17 +77,34 @@ impl Window {
             }
             // Bodies restored from an image are still in its helper section.
             let saved = match &helpers.saved_code {
-                Some(code) => inflate_chunks(&code.packed, &code.table)
-                    .map_err(|e| format!("saved helper section: {e}"))?,
+                Some(code) if code.table.is_empty() => Vec::new(),
+                Some(code) => {
+                    // The mapped section includes its chunk count and two
+                    // lengths per chunk. Both were checked when restoring.
+                    let packed = &code.framed[8 + 16 * code.table.len()..];
+                    inflate_chunks(packed, &code.table)
+                        .map_err(|e| format!("saved helper section: {e}"))?
+                }
                 None => Vec::new(),
             };
             word(&mut payload, recorded.len());
             for record in recorded {
                 pins.push(helpers.code.callable(record.id).map_err(|_| "bad recorded helper")?);
+                #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+                let original;
                 let bytes = match &record.bytes {
                     super::helpers::RecordedCode::Owned(bytes) => bytes.as_slice(),
                     super::helpers::RecordedCode::Saved(range) => {
-                        saved.get(range.clone()).ok_or("bad saved helper range")?
+                        match helpers.saved_code.as_ref() {
+                            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+                            Some(archive) if archive.table.is_empty() => {
+                                let prefix = archive.framed.get(range.clone()).ok_or("bad linked range")?;
+                                let text = helpers.code.text(record.id).ok_or("missing linked text")?;
+                                original = linked::original(prefix, text)?;
+                                &original
+                            }
+                            _ => saved.get(range.clone()).ok_or("bad saved helper range")?,
+                        }
                     }
                 };
                 word(&mut payload, bytes.len());
@@ -102,21 +136,29 @@ impl Window {
         } else {
             word(&mut payload, 0)
         }
-        // Recorded code is most of a saved session and compresses about
-        // 3:1. Restore copies and links it anyway, so only the decoding is
-        // extra, and independent chunks decode in parallel. The heap stays
-        // uncompressed and mapped.
-        let chunks: Vec<&[u8]> = payload.chunks(HELPER_CHUNK).collect();
-        let packed = parallel_map(&chunks, |chunk| super::deflate::deflate(chunk));
-        let mut framed = Vec::new();
-        word(&mut framed, chunks.len());
-        for (packed, plain) in packed.iter().zip(&chunks) {
-            word(&mut framed, packed.len());
-            word(&mut framed, plain.len());
-        }
-        for packed in &packed {
-            framed.extend(packed);
-        }
+        let framed = match self.helpers.as_ref() {
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            Some(h) if h.recording.as_ref().is_some_and(|v| !v.is_empty()) => {
+                linked::save(&payload, unit_offset(file)?)?
+            }
+            // Preserve the compressed format on all other targets and
+            // when there is no executable text to map.
+            _ => {
+                let chunks: Vec<&[u8]> = payload.chunks(HELPER_CHUNK).collect();
+                let packed = parallel_map(&chunks, |chunk| super::deflate::deflate(chunk));
+                let mut framed = Vec::new();
+                word(&mut framed, chunks.len());
+                for (packed, plain) in packed.iter().zip(&chunks) {
+                    word(&mut framed, packed.len());
+                    word(&mut framed, plain.len());
+                }
+                for packed in &packed {
+                    framed.extend(packed);
+                }
+                framed
+            }
+        };
+        drop(payload);
         let mut payload = framed;
         payload.extend(unit);
         let mut roots: Vec<_> = self
@@ -178,7 +220,9 @@ impl Window {
         let mut extent = 0u32;
         let mut cell_count = 0usize;
         let mut named_meta: Vec<(bool, u32)> = Vec::new();
-        let mut saved_code = None;
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        let (fd, offset) = (file.as_raw_fd(), unit_offset(file)?);
+        let mut saved_table = None;
         let (image, roots, unit) = unsafe {
             self.conses.restore(
                 file,
@@ -187,57 +231,54 @@ impl Window {
                 egcl_closure_entry as *const () as usize,
                 versions,
                 |framed, pins, versions| {
-                    fn next(input: &mut &[u8]) -> Result<usize, String> {
-                        let (head, tail) =
-                            input.split_at_checked(8).ok_or("short helper header")?;
-                        *input = tail;
-                        Ok(usize::from_le_bytes(head.try_into().unwrap()))
-                    }
-                    // The helper section is deflated in chunks; the unit
-                    // after it is not.
+                    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+                    let base = framed.as_ptr() as usize;
                     let chunks = next(framed)?;
-                    if chunks > framed.len() / 16 {
-                        return Err("bad helper chunk count".into());
-                    }
-                    let table = (0..chunks)
-                        .map(|_| Ok((next(framed)?, next(framed)?)))
-                        .collect::<Result<Vec<_>, String>>()?;
-                    let packed_len = table.iter().try_fold(0usize, |n, c| n.checked_add(c.0));
-                    let (packed, rest) = packed_len
-                        .and_then(|n| framed.split_at_checked(n))
-                        .ok_or("short helper section")?;
-                    *framed = rest;
-                    let plain = inflate_chunks(packed, &table)
-                        .map_err(|e| format!("helper section: {e}"))?;
-                    let payload = &mut plain.as_slice();
-                    let base = plain.as_ptr() as usize;
+                    let owned;
+                    let (table, mut payload, base, mapped): (_, _, _, Option<&[u8]>) = match chunks {
+                        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+                        linked::MAGIC => {
+                            let helpers = arena.as_mut().ok_or("missing helper arena")?;
+                            let (text, records) = linked::prepare(&mut helpers.code, framed, offset)?;
+                            (Vec::new(), records, base, Some(text))
+                        }
+                        _ => {
+                            if chunks == 0 || chunks > framed.len() / 16 {
+                                return Err("bad helper chunk count".into());
+                            }
+                            let table = (0..chunks)
+                                .map(|_| Ok((next(framed)?, next(framed)?)))
+                                .collect::<Result<Vec<_>, String>>()?;
+                            let packed_len = table.iter().try_fold(0usize, |n, c| n.checked_add(c.0));
+                            let (packed, rest) = packed_len
+                                .and_then(|n| framed.split_at_checked(n))
+                                .ok_or("short helper section")?;
+                            *framed = rest;
+                            owned = inflate_chunks(packed, &table)
+                                .map_err(|e| format!("helper section: {e}"))?;
+                            (table, owned.as_slice(), owned.as_ptr() as usize, None)
+                        }
+                    };
+                    let payload = &mut payload;
+                    let bound = payload.len();
                     let count = next(payload)?;
-                    if let Some(helpers) = arena.as_mut() {
+                    if mapped.is_none() && let Some(helpers) = arena.as_mut() {
                         // Bodies' text is at most the section, plus the
                         // padding that packs each to 16 bytes.
                         helpers.code
-                            .begin_protection_batch(plain.len() + count.saturating_mul(16))
+                            .begin_protection_batch(bound.saturating_add(count.saturating_mul(16)))
                             .map_err(|_| "helper code space")?;
                     }
                     if count == 0 && arena.is_none() {
                         return Ok(());
                     }
-                    for _ in 0..count {
-                        let helpers = arena.as_mut().ok_or("unexpected helper")?;
-                        let size = next(payload)?;
-                        let (bytes, rest) =
-                            payload.split_at_checked(size).ok_or("short helper body")?;
-                        *payload = rest;
-                        let slots = (0..next(payload)?)
-                            .map(|_| next(payload).map(|s| s as u32))
-                            .collect::<Result<Vec<_>, _>>()?;
-                        let used = next(payload)? as u32;
+                    let helpers = arena.as_mut().ok_or("unexpected helper")?;
+                    let mut publish = |bytes: &[u8], obj: crate::object::Verified<'_>, slots: Vec<u32>, used| -> Result<(), String> {
                         // Link with the slots the body had, so that the pool,
                         // named slots included, comes back as it was.
                         helpers.replay = Some(slots.clone());
-                        let pin = helpers
-                            .link(bytes, None)
-                            .map_err(|_| "invalid helper code")?;
+                        let pin = helpers.link_verified(obj, None)
+                            .map_err(|e| format!("invalid helper code: {e:?}"))?;
                         helpers.used = used;
                         let id = helpers.code.bodies.len() - 1;
                         pins.push(pin);
@@ -249,6 +290,30 @@ impl Window {
                             slots,
                             used,
                         });
+                        Ok(())
+                    };
+                    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+                    if let Some(text) = mapped {
+                        let workers = std::thread::available_parallelism()
+                            .map_or(1, |n| n.get().saturating_sub(1).min(2));
+                        linked::visit(count, text, payload, workers, &mut publish)?;
+                    }
+                    if mapped.is_none() {
+                        for _ in 0..count {
+                            let size = next(payload)?;
+                            let (bytes, rest) = payload.split_at_checked(size).ok_or("short helper body")?;
+                            *payload = rest;
+                            let slots = (0..next(payload)?)
+                                .map(|_| next(payload).map(|s| s as u32))
+                                .collect::<Result<Vec<_>, _>>()?;
+                            let used = next(payload)? as u32;
+                            let obj = crate::object::verify(bytes).map_err(|_| "invalid helper code")?;
+                            publish(bytes, obj, slots, used)?;
+                        }
+                    }
+                    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+                    if let Some(text) = mapped {
+                        linked::publish(&helpers.code, text, fd, offset)?;
                     }
                     if let Some(helpers) = arena.as_mut() {
                         helpers.code.end_protection_batch().map_err(|_| "helper code protection")?;
@@ -256,7 +321,7 @@ impl Window {
                         helpers.code.register_code();
                     }
                     if arena.is_some() {
-                        saved_code = Some(super::helpers::SavedCode { packed: packed.to_vec(), table: table.clone() });
+                        saved_table = Some(table);
                         extent = next(payload)? as u32;
                         cell_count = next(payload)?;
                         for _ in 0..next(payload)? {
@@ -275,7 +340,6 @@ impl Window {
                 helpers.grow_pool().map_err(|_| "helper pool")?;
             }
             helpers.recording = Some(records);
-            helpers.saved_code = saved_code;
         }
         let saved_links = 3 * cell_count + named_meta.len();
         let fixed = self.globals.len()
@@ -342,11 +406,12 @@ impl Window {
             }
         }
         self.team = team::Team::default();
-        image.install(&mut self.conses);
+        let framed = image.install(&mut self.conses);
         // Rebuild the function cells of names defined at run time. A pinned
         // symbol links through its table entry, a heap symbol through the
         // word in its header, which the image still holds as an old address.
         if let Some(helpers) = self.helpers.as_mut() {
+            helpers.saved_code = saved_table.map(|table| super::helpers::SavedCode { framed, table });
             let mut keys = HashMap::new();
             for cell in cell_roots.chunks_exact(3) {
                 let (symbol, function, writer) = (cell[0], cell[1], cell[2]);

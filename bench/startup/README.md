@@ -403,3 +403,49 @@ helpers concurrently before linking needed another 161 MiB at peak.
 Starting new workers for each 2,048-body batch reduced the extra memory,
 but took longer in a five-pair exploratory run. Neither approach shipped
 as a standalone change.
+
+### 🟩 Linux x86-64 prelinked helper text
+
+Compare the release build at 1e7aa4440 with this change, using the same
+OCICL snapshot and 21 alternating warm-cache pairs per command as above.
+Each fresh process verified the saved instructions and checked their
+displacements against the actual slot and counter destinations. Linked
+text stayed in the executable file. The two verifier workers on this
+machine fed bounded batches to a single publisher in file order.
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 733.28 → 534.84 | 0.688 (0.669–0.724) | 836.02 → 593.05 | 0.701 (0.674–0.732) | 739.0 → 717.3 |
+| OCICL lint | 741.60 → 522.91 | 0.700 (0.677–0.758) | 823.41 → 588.48 | 0.709 (0.688–0.760) | 739.0 → 716.6 |
+| Squares | 145.02 → 145.71 | 1.011 (0.941–1.069) | 152.30 → 155.72 | 1.003 (0.982–1.089) | 139.8 → 139.9 |
+| Compiler eval | 154.05 → 159.33 | 1.035 (0.952–1.100) | 181.50 → 189.34 | 1.027 (0.992–1.111) | 140.7 → 140.7 |
+
+For version, median user CPU time fell from 1,100 to 802 ms and system
+CPU time from 741 to 583 ms. Minor faults fell from 194,753 to 124,066,
+with zero major faults. Checking the larger file is included. On one
+separate diagnostic run, 1,276 KiB of the 90,640 KiB executable helper
+mapping was resident at first output. The verifier also reads those
+bytes through the data mapping, so this understates total pages touched.
+
+🟥 **Costs.** The OCICL file grew from 272,096,080 to 388,909,008 bytes.
+Squares took 9.55 → 12.81 ms after first output (paired ratio 1.521,
+95% interval 1.167–1.956). Its total time and the compiler control were
+inconclusive. Cold-cache performance was not measured.
+
+In another 21 pairs against the system SBCL package on the same machine,
+EGCL took 521.31 vs 23.17 ms to first byte and 580.10 vs 25.36 ms through
+exit. Paired ratios were 22.53 (21.36–23.92) and 22.98 (22.21–24.23).
+Both reported OCICL 2.21.0, with different TLS library versions.
+
+- Before SHA-256 `6c9f890e34897ec3289e73ca58f20c06d1ae9df30c0a714f93a7b561848acbaf`
+- After SHA-256 `c5b168b59a5e36b486ebcfe9274462d6ffaf37c865a8f70cab055d61c41f5ad0`
+
+**Format.** Snapshots already require a matching runtime fingerprint.
+The new helper section uses an eight-byte EGLINK01 marker in place of
+the compressed chunk count, followed by the text and metadata lengths.
+Text starts at the next file page. Verification records, slot plans and
+function cells follow. The same loader still handles compressed sections.
+Other targets and images with no helpers keep writing compressed sections.
+A later save reconstructs the original unlinked fields from verified
+text before computing the new layout. Standalone executables carry
+their own runtime, so previously saved applications stay self-contained.

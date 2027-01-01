@@ -215,16 +215,16 @@ pub(super) struct Recorded {
 
 /// A recorded body's object bytes: its own, or, for a body restored from
 /// an image, its place in that image's helper section, which the arena
-/// keeps compressed (`saved_code`) until the program saves itself again.
+/// retains in `saved_code` for later saves.
 pub(super) enum RecordedCode {
     Owned(Vec<u8>),
     Saved(std::ops::Range<usize>),
 }
 
-/// The deflated helper section of the image this arena was restored from.
+/// The mapped helper section of the image this arena was restored from.
 pub(super) struct SavedCode {
-    pub(super) packed: Vec<u8>,
-    /// Each chunk's deflated and inflated length.
+    pub(super) framed: crate::heap::storage::Storage<u8>,
+    /// Each chunk’s deflated and inflated length. Empty for prelinked text.
     pub(super) table: Vec<(usize, usize)>,
 }
 
@@ -803,7 +803,7 @@ impl Window {
 // Reserve 64 MiB of the existing near-code window for helper roots.
 // Published instructions address slots directly, so their base must
 // never move. The rest of the window remains available for RX bodies.
-const POOL_BYTES: usize = 64 << 20;
+pub(super) const POOL_BYTES: usize = 64 << 20;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HelperRetry {
@@ -1567,6 +1567,7 @@ impl Arena {
         Ok(result)
     }
 
+    #[cfg(test)]
     pub(super) fn link(
         &mut self,
         bytes: &[u8],
@@ -1575,7 +1576,7 @@ impl Arena {
         self.link_verified(crate::object::verify(bytes)?, source)
     }
 
-    fn link_verified(
+    pub(super) fn link_verified(
         &mut self,
         obj: Verified<'_>,
         source: Option<(&ConsSpace, usize)>,
@@ -2951,6 +2952,55 @@ mod tests {
             ));
         }
         assert_eq!(arena.code.bodies.len(), 1);
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn linked_helper_checks_counter_distance_before_execution() {
+        use std::io::{Read, Seek, Write};
+        let path = std::env::temp_dir().join(format!("egcl-linked-{}", std::process::id()));
+        let mut file = std::fs::File::options()
+            .read(true).write(true).create_new(true).open(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let fresh = || {
+            let mut window = Window::reserve(1).unwrap();
+            window.enable_compiler().unwrap();
+            window
+        };
+        let mut window = fresh();
+        let arena = window.helpers.as_mut().unwrap();
+        let bytes = profiled_object();
+        arena.link(&bytes, None).unwrap();
+        arena.recording.as_mut().unwrap().push(Recorded {
+            id: 0, bytes: RecordedCode::Owned(bytes), slots: Vec::new(), used: 0,
+        });
+        window.dump_window(&mut file, b"unit").unwrap();
+        file.rewind().unwrap();
+        let mut restored = fresh();
+        assert_eq!(unsafe { restored.restore_window(&mut file) }.unwrap(), b"unit");
+        let h = &restored.helpers.as_ref().unwrap().code;
+        let address = h.text(0).unwrap().as_ptr().addr();
+        let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+        let location = maps.lines().find(|line| {
+            let (a, b) = line.split_whitespace().next().unwrap().split_once('-').unwrap();
+            (usize::from_str_radix(a,16).unwrap()..usize::from_str_radix(b,16).unwrap()).contains(&address)
+        }).unwrap();
+        assert!(location.contains("r-xp") && location.contains("egcl-linked-"), "{location}");
+        drop(restored);
+
+        // Change only the relative address of the counter and update the
+        // outer checksum. The loader must still reject the displacement.
+        file.rewind().unwrap();
+        let mut image = Vec::new();
+        file.read_to_end(&mut image).unwrap();
+        image[super::super::PAGE + 24] ^= 1;
+        let checksum = crate::heap::image::checksum(&image[16..]);
+        image[8..16].copy_from_slice(&checksum.to_le_bytes());
+        file.rewind().unwrap();
+        file.write_all(&image).unwrap();
+        file.rewind().unwrap();
+        let error = unsafe { fresh().restore_window(&mut file) }.unwrap_err();
+        assert!(error.contains("Fixup"), "{error}");
     }
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

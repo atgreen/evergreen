@@ -2429,6 +2429,7 @@ fn publish(
 /// largest the text can grow: no `mprotect` and no partly used page for
 /// each body.
 struct ProtectionBatch {
+    mapped: bool,
     /// Text is writable from where the batch began to here.
     text_writable_end: usize,
     /// Where the counter area begins, past the most text the batch holds.
@@ -2902,6 +2903,7 @@ impl Window {
             .filter(|&n| n < WINDOW)
             .ok_or(LoadError::Memory)?;
         self.protection_batch = Some(ProtectionBatch {
+            mapped: false,
             text_writable_end: self.next,
             data_begin,
             data_next: data_begin,
@@ -2957,7 +2959,9 @@ impl Window {
         if text + n > batch.data_begin {
             return Err(LoadError::Memory);
         }
-        Self::extend_writable(self.base, &mut batch.text_writable_end, text, n, batch.data_begin)?;
+        if !batch.mapped {
+            Self::extend_writable(self.base, &mut batch.text_writable_end, text, n, batch.data_begin)?;
+        }
         Self::extend_writable(self.base, &mut batch.data_writable_end, data, size, WINDOW)
     }
 
@@ -3399,7 +3403,12 @@ impl Window {
             (_, Some(batch)) if batched => batch.data_next,
             _ => page + n + guard_bytes,
         };
-        let mut text = obj.text.to_vec();
+        let mapped = batched && self.protection_batch.as_ref().is_some_and(|b| b.mapped);
+        let mut text = if mapped {
+            std::borrow::Cow::Borrowed(obj.text)
+        } else {
+            std::borrow::Cow::Owned(obj.text.to_vec())
+        };
         let mut guard_slots = Vec::new();
         let mut next_arity = None;
         let mut staging = 0;
@@ -3559,7 +3568,15 @@ impl Window {
             };
             let p = pos as usize;
             let end = (p + 8).min(text.len());
-            relative_field(start + p, target, &mut text[p..end])?;
+            if mapped {
+                let mut expected = [0; 8];
+                relative_field(start + p, target, &mut expected)?;
+                if text[p..p + 4] != expected[..4] {
+                    return Err(LoadError::Fixup);
+                }
+            } else {
+                relative_field(start + p, target, &mut text.to_mut()[p..end])?;
+            }
         }
         // Recheck the entire image after ordinary slot resolution, object
         // verification and relocation. A changed input, import or profile
@@ -3569,7 +3586,7 @@ impl Window {
             // The unpublished range is disjoint from all installed bodies.
             let sealed =
                 unsafe { std::slice::from_raw_parts(self.base.as_ptr().add(start), text.len()) };
-            if (!reuse && !new_sites.is_empty()) || guard_bytes != 0 || sealed != text {
+            if (!reuse && !new_sites.is_empty()) || guard_bytes != 0 || sealed != text.as_ref() {
                 return self.install_body(obj, baseline, observed, mode, offset);
             }
         }
@@ -3637,7 +3654,7 @@ impl Window {
             let dest = self.base.as_ptr().add(start);
             if appended {
                 self.append_text(start, &text)?;
-            } else if !staged {
+            } else if !staged && !mapped {
                 dest.copy_from_nonoverlapping(text.as_ptr(), text.len());
             }
             // No entry can be observed until after cache maintenance.
