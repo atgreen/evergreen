@@ -201,11 +201,11 @@
   (let ((binding (assoc name (builder-locals *body*))))
     (when (member binding *mutable-fields*) (cdr binding))))
 
-(defun field-closure (arity build)
+(defun field-closure (arity build &optional arguments)
   ;; A nested function captures the current value, never the private
   ;; mutable cell. Only read fields that the closure actually captures.
   (multiple-value-bind (fn captures)
-      (let ((*mutable-fields* nil)) (compile-body arity build))
+      (let ((*mutable-fields* nil)) (compile-body arity build :arguments arguments))
     (dolist (capture captures)
       (when (find (car capture) *mutable-fields* :key #'cdr)
         (setf (car capture) (result :invoke (literal #'volatile-read) (car capture)))))
@@ -223,7 +223,12 @@
         ;; A lone map is the return value, even if it contains :pre.
         (let ((conditions (when (and (cdr body) (literal-map-p (car body))) (pop body))))
           (loop-body body (loop repeat (length params) for i from start collect i)
-                     params conditions))))))
+                     params conditions)))
+      ;; A destructured parameter has no single name to show.
+      (when *debugging*
+        (append (when self (list (symbol-name self)))
+                (loop for param in params for value = (form-value param)
+                      collect (if (name-p value) (symbol-name value) "argument")))))))
 
 (defvar *definition-name* nil)
 

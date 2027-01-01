@@ -763,7 +763,10 @@
                      (bind-home name i))
                    (prog1 (procedure-body body)
                      (when (and *open-procedure* (eq *body* (second *open-procedure*)))
-                       (close-open-procedure))))))))
+                       (close-open-procedure)))))
+               :arguments (when *debugging*
+                            (loop for param in all for value = (syntax-value param)
+                                  collect (if (name-p value) (symbol-name value) "argument"))))))
     (if rest (rest-entry fn (length fixed)) fn)))
 
 (defun leading-definition-p (body)

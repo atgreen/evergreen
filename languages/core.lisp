@@ -38,8 +38,10 @@
         (t (error "Expected --tier t1, t2 or auto"))))
 
 (defvar *installed-bodies* -1)
-;; Operation numbers and source positions for the body being installed.
+;; Operation numbers and source positions for the body being installed,
+;; and the names of its leading arguments.
 (defvar *body-marks* nil)
+(defvar *body-arguments* nil)
 
 ;; What a profile, a Core dump or a tiering trace calls the body being
 ;; compiled. A frontend binds it around each function it compiles.
@@ -67,7 +69,7 @@
             (at (parse-integer position :start (1+ column) :junk-allowed t)))
         (when (and row at) (values (subseq position 0 line) row at))))))
 
-(defun publish-debug-source (fn name marks)
+(defun publish-debug-source (fn name marks arguments)
   ;; The same record the resident compiler publishes for a Common Lisp
   ;; function: the file, its argument names, a row for each operation
   ;; that starts a new source position, and its locals. MARKS pairs
@@ -83,8 +85,8 @@
         (egcl-prim::library-helper "%NATIVE-BODY" fn
                                    (vector "evergreen" (subseq name 0 end) nil)))
       (egcl-prim::library-helper "%NATIVE-BODY" fn
-                                 (vector file (vector) (coerce (nreverse rows) 'simple-vector)
-                                         (vector))))))
+                                 (vector file (coerce arguments 'simple-vector)
+                                         (coerce (nreverse rows) 'simple-vector) (vector))))))
 
 (defun install (core literals &optional (links #()))
   ;; Use the same four link pools as resident EGCL. The frontend has
@@ -135,12 +137,12 @@
          "%NATIVE-BODY" fn
          (vector (format nil "~A#~D" *core-name* (incf *installed-bodies*)))))
       (when *body-marks*
-        (publish-debug-source fn (princ-to-string *core-name*) *body-marks*))
+        (publish-debug-source fn (princ-to-string *core-name*) *body-marks* *body-arguments*))
       fn)))
 
 ;; Each home is a numbered temporary holding one tagged value. The
 ;; frontend decides whether a binding holds a cell or the value itself.
-(defstruct builder arity minimum rest-p homes ops literals locals parent captures links marks)
+(defstruct builder arity minimum rest-p homes ops literals locals parent captures links marks arguments)
 (defvar *body* nil)
 (defun home ()
   (prog1 (builder-homes *body*) (incf (builder-homes *body*))))
@@ -196,7 +198,8 @@
             (sort (loop for (op . position) in (builder-marks *body*)
                         for numbered = (find op ops :key #'cdr :test #'eq)
                         when numbered collect (cons (car numbered) position))
-                  #'< :key #'car)))
+                  #'< :key #'car))
+          (*body-arguments* (builder-arguments *body*)))
       (evergreen.core:install core pool (coerce (builder-links *body*) 'simple-vector)))))
 
 ;; Inspect scope without capturing the values of every surrounding name.
@@ -231,10 +234,11 @@
     (egcl.xc::emit-packet-drain #'emit list (home) (home))
     list))
 
-(defun compile-body (arity generate &key (optional 0) rest)
+(defun compile-body (arity generate &key (optional 0) rest arguments)
   ;; ARITY arguments are required. OPTIONAL more may follow in the next
   ;; homes, and REST admits any number after those. An omitted optional
   ;; home holds no Lisp value: test *ARGUMENT-COUNT* before reading one.
+  ;; ARGUMENTS names the leading ones for a debugger.
   (let* ((ranged (or rest (plusp optional)))
          (positional (+ arity optional))
          ;; A ranged entry keeps the tagged count after the arguments.
@@ -243,6 +247,7 @@
          ;; the arguments, before we know which cells will be captured.
          (*body* (make-builder :arity frame :parent *body*
                                :minimum (and ranged arity) :rest-p (and rest t)
+                               :arguments arguments
                                :homes (if *body* (1+ frame) frame)))
          (*argument-count* (and ranged positional))
          (*rest-arguments* (and rest (drain-rest))))
