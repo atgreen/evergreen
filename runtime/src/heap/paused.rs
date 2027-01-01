@@ -148,7 +148,7 @@ impl ConsSpace {
             queue: Queue::default(),
             young: flags(self.next),
             old: flags(self.occupied.len()),
-            owners: flags(self.objects.old.owners.len()),
+            owners: flags(self.objects.old.len()),
             other: Default::default(),
         };
         marker
@@ -179,7 +179,7 @@ impl ConsSpace {
         }
         for (i, live) in marker.owners.into_iter().enumerate() {
             if live.into_inner() {
-                objects.insert(self.objects.old.owners[i].tagged());
+                objects.insert(self.objects.old.key(i));
             }
         }
         (

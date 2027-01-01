@@ -1094,3 +1094,61 @@ ratios was 0.923 (0.886–0.971) and total CPU was 200.37 → 189.63 ms
 
 - Before 407995840 bytes, SHA-256 `b81c7d2f5c0dcd3d39f1aba23380e47283411ac1e958c9e7cdf5cdefc2f6f727`
 - After 408048960 bytes, SHA-256 `4f7de0b9c33c5ec2e93677453c7ba0876bfce9417cc3d8073afd6b9b11fae38a`
+
+### Compact owners for saved objects
+
+One private mapping holds disjoint runs of 16-byte blocks. A saved
+object needs only its tagged address, length in blocks and storage kind.
+On x86-64 that is 16 bytes instead of 40. Keep these spans first and
+newly promoted objects second. Both share the same ordinals in the
+address index and the GC card table. Sweeping a gap in the saved prefix
+renumbers both parts. The collector still checks native writes into both
+parts, including when a saved object points to a young value that moves.
+The file format stays the same. The loader still checks aligned extents
+and the table retains the mapping for the lifetime of every span.
+
+OCICL has 1,247,775 such objects, so this saves 28.56 MiB of private
+writes. Squares has only 5,596, a saving of 131 KiB. In a preliminary
+trial, the original Squares files gave a 3.6% slowdown over 193 pairs.
+Byte-identical copies of each build ran about 7% faster than their own
+originals over 41 pairs each and incurred 369–410 fewer minor faults.
+Comparing the fresh copies to one another gave 1.002 (0.979–1.018)
+over 65 pairs. A warm file cache alone does not ensure equivalent page
+fault behavior. Keep both sets of results. To repeat the control on
+Linux, use new files on the same filesystem for each build.
+
+```bash
+for side in before after; do
+    for app in squares ocicl; do
+        cp -f --reflink=never "build/startup/$side/$app" "build/startup/$app-$side"
+        cmp "build/startup/$side/$app" "build/startup/$app-$side"
+    done
+done
+python3 bench/startup/apps.py --pairs 51 build/startup/squares-{before,after}
+python3 bench/startup/apps.py --pairs 51 build/startup/ocicl-{before,after} version
+```
+
+Final version against 217b04b4f with the release recipe above. In the
+21 warm pairs below, version used 81 → 78 ms user CPU, 84 → 74 ms system
+CPU and 35,369 → 27,766 minor faults, with zero major faults. Median
+total CPU per launch fell from 165.48 to 147.25 ms (0.895, 0.857–0.925)
+and lint from 180.40 to 159.69 ms (0.893, 0.874–0.929). Private dirty
+pages at first output fell from 123,628 to 94,368 KiB. The concurrent
+work to install functions can still determine when output appears.
+
+On 51 fresh-copy pairs, Squares took 29.17 → 29.17 ms (1.001,
+0.984–1.016). OCICL version took 97.15 → 95.15 ms (0.982, 0.971–1.018)
+and 171.40 → 150.68 ms CPU (0.892, 0.870–0.907). The consistent wins
+are CPU and memory. First byte was inconclusive. Separate 21-pair runs
+gave 13.67 → 91.64 ms against system SBCL (6.741, 6.610–6.913) and
+163.48 → 96.86 ms against compressed SBCL (0.600, 0.553–0.626).
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 92.51 → 92.65 | 1.012 (0.978–1.040) | 115.67 → 111.70 | 0.960 (0.932–0.999) | 278.3 → 252.2 |
+| OCICL lint | 104.61 → 105.69 | 0.986 (0.954–1.042) | 130.59 → 124.08 | 0.956 (0.923–0.997) | 283.1 → 257.9 |
+| Squares | 30.36 → 31.15 | 1.029 (0.985–1.049) | 35.31 → 36.11 | 1.026 (0.987–1.041) | 52.5 → 51.3 |
+| Compiler eval | 129.18 → 127.02 | 0.976 (0.947–1.073) | 146.22 → 143.13 | 0.993 (0.946–1.063) | 138.6 → 137.7 |
+
+- Before 408048960 bytes, SHA-256 `4f7de0b9c33c5ec2e93677453c7ba0876bfce9417cc3d8073afd6b9b11fae38a`
+- After 408098704 bytes, SHA-256 `05043b12c5ade2b2097c0539dadd06d15930bce1e7219794a2568ef46532d2ac`

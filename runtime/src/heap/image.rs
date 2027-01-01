@@ -9,11 +9,11 @@
 #[cfg(target_family = "wasm")]
 use crate::host as std;
 use super::{
-    objects::{Block, Object, View},
+    objects::{Block, Object, Span, SpanKind, View},
     storage::Mapping,
     *,
 };
-use crate::{abi::*, data::PackedString};
+use crate::abi::*;
 use std::sync::Arc;
 use std::{
     collections::{HashMap, HashSet},
@@ -527,7 +527,9 @@ impl ConsSpace {
             // Mapped objects never escape the old owner table. Evacuation
             // makes independent copies. Retain the backing file just once.
             heap.objects.old.image = Some(mapping.clone());
-            heap.objects.old.owners.reserve(no);
+            // SAFETY: each span below consumes a distinct, checked borrow
+            // of the table's mapping, in strictly increasing file order.
+            heap.objects.old.saved.reserve(no);
             for ordinal in 0..no {
                 if offset >= end {
                     return Err("short image object".into());
@@ -543,16 +545,11 @@ impl ConsSpace {
                         None => end,
                     };
                     let n = (next - offset) / STRIDE;
+                    let kind = if ordinal < packed { SpanKind::String } else { SpanKind::Packed };
+                    let base = mapping.address::<Block>(offset, n)?;
                     // SAFETY: consecutive aligned starts bound a disjoint span.
                     // The writer grouped leaves by their storage type.
-                    let object = unsafe {
-                        if ordinal < packed {
-                            Object::String(PackedString(mapping.object(offset, n)?))
-                        } else {
-                            Object::PackedVector(mapping.object(offset, n)?)
-                        }
-                    };
-                    heap.objects.old.owners.push(object);
+                    heap.objects.old.saved.push(unsafe { Span::from_image(base, n, kind, 0)? });
                     offset = next;
                     continue;
                 }
@@ -567,42 +564,43 @@ impl ConsSpace {
                 if n > (end - offset) / STRIDE {
                     return Err("short image object".into());
                 }
-                let object = unsafe {
-                    match layout {
-                        STRING_LAYOUT | BMP_STRING_LAYOUT | LATIN1_STRING_LAYOUT => {
-                            Object::String(PackedString(mapping.object(offset, n)?))
+                let kind = match layout {
+                    STRING_LAYOUT | BMP_STRING_LAYOUT | LATIN1_STRING_LAYOUT => {
+                        SpanKind::String
+                    }
+                    OCTET_VECTOR_LAYOUT | U16_VECTOR_LAYOUT | I16_VECTOR_LAYOUT | PACKED_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT
+                    | DOUBLE_VECTOR_LAYOUT | BIGNUM_LAYOUT => {
+                        SpanKind::Packed
+                    }
+                    DOUBLE_LAYOUT if count == 2 => {
+                        SpanKind::Double
+                    }
+                    CALLABLE_LAYOUT if count != 5 => return Err("bad closure".into()),
+                    SYMBOL_LAYOUT if count != 6 => return Err("bad symbol".into()),
+                    ADJUSTABLE_VECTOR_LAYOUT if count != 6 => {
+                        return Err("bad vector descriptor".into());
+                    }
+                    _ => {
+                        if (layout >= FIRST_INSTANCE_LAYOUT || layout == ADJUSTABLE_VECTOR_LAYOUT)
+                            && heap.objects.sizes.insert(layout, count as u32)
+                                .is_some_and(|previous| previous != count as u32)
+                        {
+                            return Err("inconsistent instance layout".into());
                         }
-                        OCTET_VECTOR_LAYOUT | U16_VECTOR_LAYOUT | I16_VECTOR_LAYOUT | PACKED_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT
-                        | DOUBLE_VECTOR_LAYOUT | BIGNUM_LAYOUT => {
-                            Object::PackedVector(mapping.object(offset, n)?)
-                        }
-                        DOUBLE_LAYOUT if count == 2 => {
-                            Object::Double(mapping.object::<Block>(offset, 1)?)
-                        }
-                        CALLABLE_LAYOUT if count != 5 => return Err("bad closure".into()),
-                        SYMBOL_LAYOUT if count != 6 => return Err("bad symbol".into()),
-                        ADJUSTABLE_VECTOR_LAYOUT if count != 6 => {
-                            return Err("bad vector descriptor".into());
-                        }
-                        _ => {
-                            if (layout >= FIRST_INSTANCE_LAYOUT || layout == ADJUSTABLE_VECTOR_LAYOUT)
-                                && heap.objects.sizes.insert(layout, count as u32)
-                                    .is_some_and(|previous| previous != count as u32)
-                            {
-                                return Err("inconsistent instance layout".into());
-                            }
-                            Object::Slots(mapping.object(offset, n)?)
-                        }
+                        SpanKind::Slots
                     }
                 };
-                if direct && (matches!(object, Object::String(_)) != (strings..packed).contains(&ordinal)
-                    || matches!(object, Object::PackedVector(_)) != (ordinal >= packed))
+                if direct && ((kind == SpanKind::String) != (strings..packed).contains(&ordinal)
+                    || (kind == SpanKind::Packed) != (ordinal >= packed))
                 {
                     return Err("bad leaf group".into());
                 }
                 // Fixups only change fields. The tag, address and slot ranges
                 // are already final, so build the GC index directly in file order.
-                let key = object.tagged();
+                let base = mapping.address::<Block>(offset, n)?;
+                // SAFETY: the extent is checked and consumed in file order.
+                let span = unsafe { Span::from_image(base, n, kind, layout)? };
+                let key = span.tagged();
                 if !tags.is_empty() {
                     tags[(storage::PREFERRED + offset - source) / STRIDE] = (key & 15) as u8;
                 }
@@ -615,8 +613,10 @@ impl ConsSpace {
                     starts.push(key);
                     groups.append(offset - first, ordinal);
                 }
-                heap.objects.slot_cards.register(ordinal, &object);
-                heap.objects.old.owners.push(object);
+                if kind == SpanKind::Slots {
+                    heap.objects.slot_cards.register_slots(ordinal, base, header);
+                }
+                heap.objects.old.saved.push(span);
                 offset += n * STRIDE;
             }
             if offset != end {
@@ -697,7 +697,7 @@ impl ConsSpace {
             heap.identity.saved = Some(Box::new(SavedHashes { base, groups, entries }));
         }
         let actual = pins[0] & !15;
-        let objects = &mut heap.objects.old.owners[..repair.1];
+        let objects = &mut heap.objects.old.saved[..repair.1];
         let cells = &mut heap.mapped[..repair.0];
         let decode = |v: usize| {
             if pointer(v) {
@@ -757,10 +757,9 @@ impl ConsSpace {
             std::thread::available_parallelism().map_or(1, |n| n.get())
         };
         let first_body = pinned.checked_sub(versions.len()).ok_or("invalid body count")?;
-        let fix_object = |object: &mut Object| -> Result<(), String> {
-            let bounds = object.bounds();
-            if let Object::Slots(b) = object {
-                for i in bounds {
+        let fix_object = |span: &mut Span| -> Result<(), String> {
+            if let Some(b) = span.slots_mut() {
+                for i in Object::slot_bounds(b[0].0[0]) {
                     let x = &mut b[i / 2].0[i % 2];
                     relocate(x)?;
                 }
@@ -1055,8 +1054,17 @@ mod tests {
             assert_eq!(h.identity.get(key + STRIDE), None);
             assert_eq!(h.identity.get(key ^ 2), None);
         }
+        // Promote a new vector after the saved prefix. An earlier deletion
+        // must renumber the suffix as well as the surviving image objects.
+        let mut all = roots.clone();
+        all.push(h.vector(8, 0).unwrap());
+        h.collect(&mut all, false).unwrap();
+        h.collect(&mut all, false).unwrap();
+        let promoted = all.pop().unwrap();
+        assert_eq!(h.objects.old.index.get(&promoted), Some(n));
         let mut keep: Vec<_> = roots.iter().copied().enumerate()
             .filter_map(|(i, key)| (i % 3 != 0).then_some(key)).collect();
+        keep.push(promoted);
         h.collect(&mut keep, true).unwrap();
         for (i, &key) in roots.iter().enumerate() {
             assert_eq!(h.objects.old.index.contains_key(&key), i % 3 != 0);
@@ -1065,9 +1073,28 @@ mod tests {
                 assert!(!h.objects.old.index.contains_key(&(key + STRIDE)));
                 assert!(!h.objects.old.index.contains_key(&(key ^ 8)));
                 assert_eq!(h.element(key, 0), Some(i * 2));
-                assert_eq!(h.objects.old.owners[h.objects.old.index.get(&key).unwrap()].tagged(), key);
+                assert_eq!(h.objects.old.key(h.objects.old.index.get(&key).unwrap()), key);
             }
         }
+        let last = keep.len() - 1;
+        assert_eq!(h.objects.old.index.get(&promoted), Some(last));
+        // Simulate native writes on either side of the boundary. The card
+        // index must repair both references when the young pair moves.
+        let young = h.cons(42, h.nil()).unwrap();
+        for i in [0, last] {
+            let slot = &mut h.objects.old.slots_mut(i).unwrap()[1].0[0];
+            *slot = young;
+            let card = (std::ptr::from_mut(slot).addr() >> SLOT_CARD_SHIFT) & SLOT_CARD_MASK as usize;
+            unsafe { *h.objects.slot_cards.base().add(card) = 1 };
+        }
+        h.collect(&mut keep, false).unwrap();
+        let moved = h.element(promoted, 0).unwrap();
+        assert_ne!(moved, young);
+        assert_eq!(h.fields(moved).unwrap().0, 42);
+        assert_eq!(h.element(h.objects.old.key(0), 0), Some(moved));
+        h.collect(&mut [promoted], true).unwrap();
+        assert_eq!(h.objects.old.index.get(&promoted), Some(0));
+        assert_eq!(h.fields(h.element(promoted, 0).unwrap()).unwrap().0, 42);
         h.collect(&mut [], true).unwrap();
         assert!(roots.iter().all(|key| !h.objects.old.index.contains_key(key)));
         assert!(roots.iter().all(|&key| h.identity.get(key).is_none()));
@@ -1262,27 +1289,27 @@ mod tests {
         assert_eq!(first.fields(a[0]).unwrap().1, a[2]);
         assert_eq!(first.slot(a[2], 0), Some(a[1]));
         assert_eq!(first.element(a[1], 1), Some(a[0]));
-        let Object::Slots(c) = first.objects.get(a[3]).unwrap() else {
+        let View::Slots(c) = first.objects.view(a[3]).unwrap() else {
             panic!()
         };
         assert_eq!((c[0].0[1], c[1].0, c[2].0[0]), (9876, [a[0], 55], 0x3003));
-        let Object::PackedVector(v) = first.objects.get(a[4]).unwrap() else {
+        let View::PackedVector(v) = first.objects.view(a[4]).unwrap() else {
             panic!()
         };
         assert_eq!(v[1].0, [usize::from_ne_bytes([0x17; 8]); 2]);
-        let Object::PackedVector(d) = first.objects.get(a[7]).unwrap() else {
+        let View::PackedVector(d) = first.objects.view(a[7]).unwrap() else {
             panic!()
         };
         // Raw payloads that look exactly like old cons pointers must not relocate.
         assert_eq!(d[1].0, [cell; 2]);
         assert_eq!(d[2].0, [cell, 0]);
-        let Object::PackedVector(words) = first.objects.get(a[9]).unwrap() else {
+        let View::PackedVector(words) = first.objects.view(a[9]).unwrap() else {
             panic!()
         };
         assert_eq!(words[0].0[1], 5 << 1);
         assert_eq!(words[1].0[0], 0xabcd_abcd_abcd_abcd);
         assert_eq!(words[1].0[1].to_ne_bytes()[..2], 0xabcdu16.to_ne_bytes());
-        let Object::PackedVector(samples) = first.objects.get(a[10]).unwrap() else {
+        let View::PackedVector(samples) = first.objects.view(a[10]).unwrap() else {
             panic!()
         };
         assert_eq!(samples.len(), 3); // One header block and two blocks of eight halfwords.
@@ -1290,7 +1317,7 @@ mod tests {
         assert_eq!(samples[0].0[1], 9 << 1);
         assert_eq!(samples[1].0, [0x8000_8000_8000_8000; 2]);
         assert_eq!(samples[2].0[0].to_ne_bytes()[..2], i16::MIN.to_ne_bytes());
-        let Object::Slots(s) = first.objects.get(a[8]).unwrap() else {
+        let View::Slots(s) = first.objects.view(a[8]).unwrap() else {
             panic!()
         };
         assert_eq!(s[0].0[1], a[0]);
@@ -1299,13 +1326,11 @@ mod tests {
         let young = first.cons(84, first.nil()).unwrap();
         assert!(first.store(a[0], false, young));
         // Simulate a generated store into the restored private mapping.
-        let Object::Slots(words) = first.objects.old.get_mut(&a[1]).unwrap() else {
-            unreachable!()
-        };
-        let slot = &mut words[1].0[0];
+        let i = first.objects.old.index.get(&a[1]).unwrap();
+        let slot = &mut first.objects.old.slots_mut(i).unwrap()[1].0[0];
+        *slot = young;
         let card = (std::ptr::from_mut(slot).addr() >> SLOT_CARD_SHIFT) & SLOT_CARD_MASK as usize;
         unsafe { *first.objects.slot_cards.base().add(card) = 1 };
-        *slot = young;
         assert!(first.collect(&mut a, false).unwrap().scanned_cards >= 2);
         let moved = first.fields(a[0]).unwrap().0;
         assert_ne!(moved, young);

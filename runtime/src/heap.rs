@@ -263,7 +263,7 @@ pub struct ConsSpace {
 impl ConsSpace {
     #[cfg(target_os = "linux")]
     pub(crate) fn leave_objects_to_process_exit(&mut self) {
-        // A mapped heap may have millions of references to the same mapping.
+        // The promoted suffix can hold many independent allocations.
         // Keep the collector's own Drop (including its worker join) intact.
         std::mem::forget(std::mem::take(&mut self.objects.old.owners));
     }
@@ -808,7 +808,7 @@ impl ConsSpace {
     }
 
     fn sweep(&mut self, roots: &[usize]) -> usize {
-        let count = paused::workers(self.occupied.len() + self.objects.old.owners.len() + self.next);
+        let count = paused::workers(self.occupied.len() + self.objects.old.len() + self.next);
         if count == 1 {
             let mut marks = grove::Marks::new(self.occupied.len());
             let needed = self.trace(roots, &mut marks);
@@ -932,7 +932,9 @@ impl ConsSpace {
         }
         for (index, card) in cards {
             evacuation.stats.scanned_cards += 1;
-            evacuation.trace_slots(self, &mut old.owners[index], true, Some(card));
+            let value = old.key(index);
+            let words = old.slots_mut(index).expect("only slot objects have dirty cards");
+            evacuation.trace_slots(self, value, words, true, Some(card));
         }
         // Leaf promotions during this pass landed in the temporary table.
         for obj in std::mem::take(&mut self.objects.old).owners {

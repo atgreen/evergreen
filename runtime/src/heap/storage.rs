@@ -272,11 +272,9 @@ impl Mapping {
         Ok(())
     }
 
-    // Safety: as for range, and the owner table must hold this mapping
-    // for the entire lifetime of every borrowed descriptor.
-    pub(super) unsafe fn object<T>(&self, offset: usize, count: usize) -> Result<Storage<T>, String> {
+    pub(super) fn address<T>(&self, offset: usize, count: usize) -> Result<usize, String> {
         self.check_range::<T>(offset, count)?;
-        Ok(unsafe { Storage::borrowed(self.base + offset, count) })
+        Ok(self.base + offset)
     }
 
     // Safety: every bit pattern is valid for T, ranges are disjoint, and

@@ -5,7 +5,7 @@
 //! dereferences heap addresses. The marker receives an owned graph of words.
 use super::{
     Collection, ConsSpace, PER_CARD, Pair,
-    objects::{AddressMap, AddressSet, Object, WORDS_PER_CARD},
+    objects::{AddressMap, AddressSet, Block, Object, View, WORDS_PER_CARD},
     word,
 };
 #[cfg(target_family = "wasm")]
@@ -242,29 +242,27 @@ struct Snapshot {
     edges: Vec<usize>,
 }
 
-fn fields(obj: &Object, card: Option<usize>) -> impl Iterator<Item = usize> + '_ {
+fn fields(obj: View<'_>, card: Option<usize>) -> impl Iterator<Item = usize> + '_ {
     let mut bounds = obj.bounds();
     if let Some(c) = card {
         bounds.start = bounds.start.max(c * WORDS_PER_CARD);
         bounds.end = bounds.end.min((c + 1) * WORDS_PER_CARD);
     }
     let words: &[_] = match obj {
-        Object::Slots(w) => w,
+        View::Slots(w) => w,
         _ => &[],
     };
     bounds.map(move |i| words[i / 2].0[i % 2])
 }
 
-fn fix_slots(obj: &mut Object, card: Option<usize>, fix: impl Fn(&mut usize)) {
-    let mut bounds = obj.bounds();
+fn fix_slots(words: &mut [Block], card: Option<usize>, fix: impl Fn(&mut usize)) {
+    let mut bounds = Object::slot_bounds(words[0].0[0]);
     if let Some(c) = card {
         bounds.start = bounds.start.max(c * WORDS_PER_CARD);
         bounds.end = bounds.end.min((c + 1) * WORDS_PER_CARD);
     }
-    if let Object::Slots(words) = obj {
-        for i in bounds {
-            fix(&mut words[i / 2].0[i % 2]);
-        }
+    for i in bounds {
+        fix(&mut words[i / 2].0[i % 2]);
     }
 }
 
@@ -282,7 +280,7 @@ fn visit_seeds(
         append(d)?;
     }
     for obj in &h.objects.survivors.owners {
-        for v in references(fields(obj, None)) {
+        for v in references(fields(obj.view(), None)) {
             append(v)?;
         }
     }
@@ -299,7 +297,7 @@ impl Capture {
     fn begin(h: &ConsSpace, roots: &[usize]) -> Attempt<Self> {
         let conses = h.occupied.len();
         let occupied = conses - h.free.len();
-        let count = occupied.saturating_add(h.objects.old.owners.len());
+        let count = occupied.saturating_add(h.objects.old.len());
         let masks = if h.free.is_empty() {
             0
         } else {
@@ -410,12 +408,13 @@ impl Capture {
         }
         // The first count owners remain append-only until final remark.
         while nodes.len() < self.count && budget > 0 {
-            let obj = &h.objects.old.owners[nodes.len() - ordinals.len()];
+            let i = nodes.len() - ordinals.len();
+            let obj = h.objects.old.at(i);
             budget -= 1;
-            let key = obj.tagged();
+            let key = h.objects.old.key(i);
             let mut recent = Recent::default();
             let mut previous_card = usize::MAX;
-            let Object::Slots(words) = obj else {
+            let View::Slots(words) = obj else {
                 nodes.push(Node {
                     key,
                     end: edges.len(),
@@ -557,6 +556,7 @@ pub(super) struct Collector {
     pub(super) object_cards: std::collections::HashSet<(usize, usize)>,
     pub(super) cons_cards: AddressSet,
     pub(super) promotions: Vec<usize>,
+    // Position in the promotion vector. Saved objects predate every epoch.
     first_new: usize,
     intervals: usize,
     policy: Policy,
@@ -716,8 +716,8 @@ impl ConsSpace {
                 .map(Object::tagged),
         );
         for (i, c) in gc.object_cards.drain() {
-            let obj = &self.objects.old.owners[i];
-            if marks.objects.contains(&obj.tagged()) {
+            if marks.objects.contains(&self.objects.old.key(i)) {
+                let obj = self.objects.old.at(i);
                 work.extend(references(fields(obj, Some(c))));
             }
         }
@@ -727,11 +727,11 @@ impl ConsSpace {
         for (i, c) in physical {
             self.objects
                 .dirty
-                .insert((self.objects.old.owners[i].tagged(), c));
+                .insert((self.objects.old.key(i), c));
         }
         for &(v, c) in &self.objects.dirty {
             if marks.objects.contains(&v) {
-                let obj = &self.objects.old.owners[self.objects.old.index.get(&v).unwrap()];
+                let obj = self.objects.old.at(self.objects.old.index.get(&v).unwrap());
                 work.extend(references(fields(obj, Some(c))));
             }
         }
@@ -1098,7 +1098,7 @@ impl ConsSpace {
             .iter()
             .find_map(|key| self.objects.old.index.get(key))
         {
-            candidate.suffix = self.objects.old.owners.len() - first;
+            candidate.suffix = self.objects.old.len() - first;
         }
         let headroom = headroom(&self.objects);
         let elapsed = pause_start.elapsed().as_micros();
@@ -1125,6 +1125,7 @@ impl ConsSpace {
             let Some(i) = self.objects.old.index.get(&key) else {
                 continue;
             };
+            let Some(i) = i.checked_sub(self.objects.old.saved.len()) else { continue };
             let obj = &owners[i];
             // Dead members may already be absent after sweeping.
             if region(obj) != Some(base) {
@@ -1160,7 +1161,7 @@ impl ConsSpace {
             fix(d.get_mut());
         }
         for obj in &mut self.objects.survivors.owners {
-            fix_slots(obj, None, fix);
+            if let Object::Slots(words) = obj { fix_slots(words, None, fix); }
         }
 
         // Address -> ordinal still describes the old addresses until
@@ -1175,7 +1176,9 @@ impl ConsSpace {
                 fix(a.get_mut());
                 fix(d.get_mut());
             } else if let Some(i) = self.objects.old.index.get(&key) {
-                fix_slots(&mut self.objects.old.owners[i], Some(card), fix);
+                if let Some(words) = self.objects.old.slots_mut(i) {
+                    fix_slots(words, Some(card), fix);
+                }
             } else {
                 continue;
             }
@@ -1209,6 +1212,9 @@ impl ConsSpace {
                     check(d);
                 }
             }
+            for i in 0..self.objects.old.saved.len() {
+                fields(self.objects.old.at(i), None).for_each(check);
+            }
             for obj in self
                 .objects
                 .old
@@ -1216,7 +1222,7 @@ impl ConsSpace {
                 .iter()
                 .chain(self.objects.survivors.owners.iter())
             {
-                fields(obj, None).for_each(check);
+                fields(obj.view(), None).for_each(check);
             }
         }
         let bookkeeping = Instant::now();
@@ -1249,7 +1255,7 @@ impl ConsSpace {
             for old in forwarding.keys() {
                 self.objects.old.index.remove(old);
             }
-            self.objects.reindex_from(first);
+            self.objects.reindex_from(first + self.objects.old.saved.len());
         }
         self.grove.as_mut().unwrap().policy.observe_move(
             candidate,
@@ -1697,9 +1703,8 @@ mod tests {
     }
 
     fn native_store(h: &mut ConsSpace, target: usize, i: usize, value: usize) {
-        let Object::Slots(words) = &mut h.objects.old.owners[h.objects.old.index.get(&target).unwrap()] else {
-            unreachable!()
-        };
+        let ordinal = h.objects.old.index.get(&target).unwrap();
+        let words = h.objects.old.slots_mut(ordinal).unwrap();
         let slot = &mut words[(i + 2) / 2].0[(i + 2) % 2];
         *slot = value;
         let card = (std::ptr::from_mut(slot).addr() >> crate::abi::SLOT_CARD_SHIFT)
@@ -1762,6 +1767,7 @@ mod tests {
             marker.join().unwrap()
         }));
         native_store(&mut h, keep[1], 170, old);
+        assert_eq!(h.element(keep[1], 170), Some(old));
         assert!(h.store(keep[0], false, old));
         h.collect(&mut keep, false).unwrap();
         assert!(h.objects.marking);
