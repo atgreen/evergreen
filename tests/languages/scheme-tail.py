@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Compare peak pending work, stack mapping growth and post-GC live data."""
+import os
 from pathlib import Path
 import resource
 import subprocess
 
-binary = Path(__file__).resolve().parents[2] / "target/release/egscm"
+binary = Path(__file__).resolve().parents[2] / os.environ.get("EGSCM", "target/release/egscm")
 source = """
 (import (scheme base) (scheme write) (evergreen diagnostics))
 (define ping #f)

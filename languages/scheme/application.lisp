@@ -261,7 +261,7 @@
                               (identifier "define-record-type")))))))
 
 (defun run-source (stream name repl &optional noinform)
-  (let* ((started nil) (pending nil) (known nil) (unread nil)
+  (let* ((started nil) (pending nil) (known nil) (untouched nil) (unread nil)
          (input (make-source :stream stream :name name :script (not repl)
                              :prompt (and (greet "Scheme" stream repl noinform) #'prompt)
                              :paths (unless (or repl (eq stream *standard-input*))
@@ -272,8 +272,9 @@
     (when (and *direct* (not repl) (not (eq stream *standard-input*)))
       (setf pending (loop for form = (handler-case (read-form input)
                                        (error (condition) (setf unread condition) nil))
-                          while form collect form)
-            known (and (not unread) (known-procedures pending))))
+                          while form collect form))
+      (unless unread
+        (multiple-value-setq (known untouched) (known-procedures pending))))
     (flet ((next-form ()
              (cond (pending (pop pending))
                    (unread (error unread))
@@ -307,7 +308,8 @@
                  (push form definitions))
                (dolist (form (expand-body (nreverse definitions) *syntax-environment* t))
                  (funcall running form)
-                 (let ((*known-procedures* known)) (execute-form form)))))
+                 (let ((*known-procedures* known) (*untouched-names* untouched))
+                   (execute-form form)))))
             (t
              ;; A continuation's frames only go back where they came from,
              ;; so every form of a program must start at the same depth.
@@ -316,7 +318,7 @@
              (let ((value (if (member (source-operator node)
                                       (list (identifier "import") (identifier "define-library")))
                               (let ((*known-procedures* nil)) (top-level node))
-                              (let ((*known-procedures* known))
+                              (let ((*known-procedures* known) (*untouched-names* untouched))
                                 (execute-form (expand-program-form node))))))
                (when repl
                  (dolist (item (if (packet-p value) (packet-values value) (list value)))

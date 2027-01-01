@@ -31,10 +31,14 @@
           (when (= (ldb (byte 8 23) bits) 255)
             (if (zerop (ldb (byte 23 0) bits)) :infinity :nan))))))
 
+(defun default-tier ()
+  ;; A port with no optimizing tier has nothing to promote a hot body to.
+  (if (eq egcl.abi::*machine-target* :ppc64le) :t1 :auto))
+
 (defun parse-tier (argument)
   (cond ((string-equal argument "T1") :t1)
         ((string-equal argument "T2") :t2)
-        ((string-equal argument "auto") :auto)
+        ((string-equal argument "auto") (default-tier))
         (t (error "Expected --tier t1, t2 or auto"))))
 
 (defvar *installed-bodies* -1)
@@ -402,7 +406,7 @@
         ;; Inexact arithmetic propagates infinities and NaNs. Change
         ;; only the application's thread, after restoring the image.
         (egcl-ext:set-float-traps nil)
-        (let ((*tier* :auto) (egcl.xc::*sample-helper-operands* (eql step 2))
+        (let ((*tier* (default-tier)) (egcl.xc::*sample-helper-operands* (eql step 2))
               (*debugging* (and (egcl-prim::library-helper "%NATIVE-BODY" nil 10) t)))
           (funcall body)))))
 

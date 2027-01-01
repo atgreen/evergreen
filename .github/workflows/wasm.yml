@@ -85,15 +85,8 @@ jobs:
           chmod +x egscm-wasm
           python3 tests/languages/r7rs.py --tier auto --egscm "$PWD/egscm-wasm"
 
-      - name: Enter continuations again in the native-call Scheme build
-        run: |
-          EGSCM_DIRECT=1 EGCL_SAVE_LANGUAGE=1 EGSCM_OUTPUT=target/wasm64-unknown-unknown/release/egscm-direct \
-              node runtime/wasm/egcl.mjs target/wasm64-unknown-unknown/release/egcl \
-              --no-init --load languages/scheme/build.lisp </dev/null
-          printf '#!/bin/sh\nexec node "%s/runtime/wasm/egcl.mjs" "%s/target/wasm64-unknown-unknown/release/egscm-direct" "$@"\n' \
-              "$PWD" "$PWD" >egscm-wasm-direct
-          chmod +x egscm-wasm-direct
-          EGSCM="$PWD/egscm-wasm-direct" python3 tests/languages/scheme-reentry.py
+      - name: Enter continuations again
+        run: EGSCM="$PWD/egscm-wasm" python3 tests/languages/scheme-reentry.py
 
       - name: Call JavaScript and be called back
         run: |

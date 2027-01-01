@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Check direct local procedures and cases that must keep the trampoline."""
+import os
 import re
 import subprocess
 
-binary = "target/release/egscm"
+binary = os.environ.get("EGSCM", "target/release/egscm")
 source = """(import (scheme base) (scheme write) (evergreen diagnostics))
 (define (forward bias)
   (define (go xs) (if (null? xs) 0 (+ (offset (car xs)) (go (cdr xs)))))

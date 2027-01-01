@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 
-# EGSCM selects another build, such as target/release/egscm-direct.
+# EGSCM selects another build, such as target/release/egscm-trampoline.
 root = Path(__file__).resolve().parents[2]
 binary = root / os.environ.get("EGSCM", "target/release/egscm")
 # The native-call build runs the loop too quickly for the background
