@@ -268,8 +268,14 @@ impl ConsSpace {
         }
         heap.identity.set_serial(words[8] as u32);
         drop(words);
+        // Bound both allocations by the payload. Each pair or object
+        // needs at least one block, even when it has no slots.
+        if np + no > (base + len).saturating_sub(offset) / STRIDE {
+            return Err("invalid core object count".into());
+        }
         // The first external is NIL, which belongs to the replacement heap.
         let mut ids = pins;
+        ids.reserve(np + no);
         ids[0] = heap.nil();
         heap.mapped = unsafe { mapping.range(offset, np)? };
         offset += np * STRIDE;
@@ -277,9 +283,11 @@ impl ConsSpace {
         heap.occupied.resize(np, true);
         heap.cards
             .resize_with(heap.occupied.len().div_ceil(PER_CARD), || AtomicU8::new(0));
-        let mut objects = Vec::new();
-        for _ in 0..no {
-            let header = unsafe { mapping.range::<usize>(offset, 1)? }[0];
+        let first_object = ids.len();
+        heap.objects.old.owners.reserve(no);
+        for ordinal in 0..no {
+            // SAFETY: the next header is past all previously claimed blocks.
+            let header = unsafe { mapping.word(offset)? };
             let layout = header as u32;
             let count = header >> SIZE_SHIFT;
             let n = super::objects::object_words(header)
@@ -314,13 +322,19 @@ impl ConsSpace {
                     }
                 }
             };
-            ids.push(object.tagged());
-            objects.push(object);
+            // Fixups only change fields. The tag, address and slot ranges
+            // are already final, so build the GC index directly in file order.
+            let key = object.tagged();
+            ids.push(key);
+            heap.objects.slot_cards.register(ordinal, &object);
+            heap.objects.old.owners.push(object);
             offset += n * STRIDE;
         }
         if offset != base + len {
             return Err("trailing core data".into());
         }
+        heap.objects.old.index.index_mapping(&ids[first_object..]);
+        let objects = &mut heap.objects.old.owners;
         let decode = |v: usize| {
             if pointer(v) {
                 ids.get(v >> 4)
@@ -384,14 +398,6 @@ impl ConsSpace {
                 workers.into_iter().try_for_each(|w| w.join().expect("relocation worker"))
             })?;
         }
-        heap.objects.old.index.reserve(no);
-        heap.objects.old.owners.reserve(no);
-        for object in objects {
-            heap.objects
-                .slot_cards
-                .register(heap.objects.old.owners.len(), &object);
-            heap.objects.old.insert(object.tagged(), object);
-        }
         let (hashes, links) = table[nr..].split_at(2 * nh);
         for h in hashes.chunks_exact(2) {
             heap.identity.insert(decode(h[0])?, h[1] as u32);
@@ -415,6 +421,63 @@ mod tests {
     #[cfg(target_family = "wasm")]
     use crate::host as std;
     use super::*;
+
+    #[test]
+    fn mapped_starts_survive_compaction_and_reject_interior_addresses() {
+        let path = std::env::temp_dir().join(format!("egcl-index-{}", std::process::id()));
+        let mut file = File::options().create_new(true).read(true).write(true).open(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let mut h = ConsSpace::new(16);
+        let roots: Vec<_> = (0..150)
+            .map(|i| h.vector(if i == 80 { 512 } else { 6 }, i * 2).unwrap())
+            .collect();
+        h.dump(&mut file, "same", &[], &[h.nil()], &roots).unwrap();
+        file.rewind().unwrap();
+        let (image, roots, _) = unsafe {
+            h.restore(&mut file, "same", vec![h.nil()], 0, HashMap::new(), |_, _, _| Ok(()))
+        }.unwrap();
+        image.install(&mut h);
+        for &key in &roots {
+            assert!(!h.objects.old.index.contains_key(&(key + STRIDE)));
+            assert!(!h.objects.old.index.contains_key(&(key ^ 2)));
+        }
+        let mut keep: Vec<_> = roots.iter().copied().enumerate()
+            .filter_map(|(i, key)| (i % 3 != 0).then_some(key)).collect();
+        h.collect(&mut keep, true).unwrap();
+        for (i, &key) in roots.iter().enumerate() {
+            assert_eq!(h.objects.old.index.contains_key(&key), i % 3 != 0);
+            if i % 3 != 0 {
+                assert_eq!(h.element(key, 0), Some(i * 2));
+                assert_eq!(h.objects.old.owners[h.objects.old.index[&key]].tagged(), key);
+            }
+        }
+        h.collect(&mut [], true).unwrap();
+        assert!(roots.iter().all(|key| !h.objects.old.index.contains_key(key)));
+    }
+
+    #[test]
+    fn reject_objects_without_room_for_their_headers() {
+        let path = std::env::temp_dir().join(format!("egcl-count-{}", std::process::id()));
+        let mut file = File::options().create_new(true).read(true).write(true).open(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let h = ConsSpace::new(16);
+        // A valid checksum and one pinned NIL, but zero payload blocks.
+        for (pairs, objects) in [(1, 0), (0, 1)] {
+            let header = [
+                MAGIC, 0, checksum(b"same"), 0, 1, 0, pairs, objects, 0, 0, HEADER * 8, 0,
+            ];
+            let mut bytes: Vec<u8> = header.into_iter().flat_map(usize::to_ne_bytes).collect();
+            let sum = checksum(&bytes[16..]);
+            bytes[8..16].copy_from_slice(&sum.to_ne_bytes());
+            file.rewind().unwrap();
+            file.write_all(&bytes).unwrap();
+            file.rewind().unwrap();
+            let result = unsafe {
+                h.restore(&mut file, "same", vec![h.nil()], 0, HashMap::new(), |_, _, _| Ok(()))
+            };
+            assert_eq!(result.err().as_deref(), Some("invalid core object count"));
+        }
+    }
 
     #[test]
     fn private_mappings_preserve_cycles_hashes_and_remember_young_edges() {

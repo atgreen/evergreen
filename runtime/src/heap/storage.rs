@@ -230,6 +230,15 @@ impl Mapping {
         }))
     }
 
+    // Safety: these bytes must still be initialized and unclaimed. Read
+    // the header before handing the object's range to its sole owner.
+    pub(super) unsafe fn word(&self, offset: usize) -> Result<usize, String> {
+        if offset > self.len || self.len - offset < size_of::<usize>() {
+            return Err("core range outside file".into());
+        }
+        Ok(unsafe { ((self.base + offset) as *const usize).read_unaligned() })
+    }
+
     // Safety: every bit pattern is valid for T, ranges are disjoint, and
     // no references into the requested range survive construction.
     pub(super) unsafe fn range<T>(

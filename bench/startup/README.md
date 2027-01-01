@@ -363,3 +363,43 @@ OCICL SHA-256 values for these local builds follow.
 
 - Before `d307f1969f05562ac11249511236523658e1bcc3c62ed05b032b763295b1265f`
 - After `681e06e27047365c5ceea959c19a9879ec532b15f5dde3af9b1dd7a36731f9e8`
+
+### 🟩 Linux x86-64 mapped object lookup
+
+Using the same OCICL source snapshot and commands above, compare the
+release runtime from 229c05101 with this change. Both builds use the
+original compressed helper format. The file format is unchanged.
+There were 21 alternating pairs per command with a warm file cache.
+Intervals estimate the median within-pair ratio, after divided by before.
+First byte and total time through exit are measured separately.
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 742.50 → 652.84 | 0.874 (0.825–0.899) | 824.56 → 725.82 | 0.877 (0.826–0.899) | 774.2 → 738.9 |
+| OCICL lint | 804.59 → 685.88 | 0.859 (0.838–0.883) | 873.55 → 770.02 | 0.866 (0.840–0.891) | 774.6 → 739.1 |
+| Squares | 134.89 → 134.04 | 0.993 (0.939–1.044) | 146.85 → 141.71 | 0.962 (0.896–1.019) | 140.7 → 139.8 |
+| Compiler eval | 148.68 → 151.41 | 1.003 (0.931–1.125) | 173.08 → 175.55 | 1.024 (0.927–1.102) | 141.1 → 140.5 |
+
+The loader reads each object header once and fills the collector's final
+descriptor array in file order. A bit marks each start in groups of 64
+blocks. Counting earlier bits gives the position in the group's list.
+That entry also checks the tag and whether the collector has freed the
+object. When the collector compacts the array it updates the descriptor
+number while the start bits stay in place. A full index rebuild falls
+back to the normal table for the remaining objects.
+
+For OCICL version, median user time fell from 997 to 935 ms and system
+time from 638 to 594 ms. These times sum work across threads. Minor
+faults fell from 210,537 to 194,746 with zero major faults in either
+build. Executable size grew from 272,028,896 to 272,096,080 bytes.
+
+- Before SHA-256 `681e06e27047365c5ceea959c19a9879ec532b15f5dde3af9b1dd7a36731f9e8`
+- After SHA-256 `6c9f890e34897ec3289e73ca58f20c06d1ae9df30c0a714f93a7b561848acbaf`
+
+🟥 **Discarded trials.** Building the descriptor array directly while
+keeping the original address hash table saved 27 MiB, but its paired
+total ratio on version was 1.031 (1.003–1.077). Verifying all compressed
+helpers concurrently before linking needed another 161 MiB at peak.
+Starting new workers for each 2,048-body batch reduced the extra memory,
+but took longer in a five-pair exploratory run. Neither approach shipped
+as a standalone change.

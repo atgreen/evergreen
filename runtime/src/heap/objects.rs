@@ -600,8 +600,32 @@ struct LeafIndex {
     live: usize,
 }
 
+// One mask per 64 blocks. Sweeping leaves the start bits intact, so
+// the rank of a surviving object never changes. Its owner ordinal can.
+struct MappedOwners {
+    base: usize,
+    groups: Vec<(u64, usize)>,
+    entries: Vec<(usize, usize)>,
+    live: usize,
+}
+
+impl MappedOwners {
+    fn position(&self, key: usize) -> Option<usize> {
+        let block = key.wrapping_sub(self.base) / size_of::<Block>();
+        let &(bits, start) = self.groups.get(block / 64)?;
+        let mark = 1u64 << (block % 64);
+        if bits & mark == 0 {
+            return None;
+        }
+        let pos = start + (bits & (mark - 1)).count_ones() as usize;
+        let (tagged, owner) = self.entries[pos];
+        (key == tagged && owner != VACANT).then_some(pos)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct OwnerIndex {
+    mapped: Option<Box<MappedOwners>>,
     single: AddressMap<usize>,
     pages: AddressMap<Box<LeafIndex>>,
     grouped: usize,
@@ -609,6 +633,11 @@ pub(super) struct OwnerIndex {
 
 impl OwnerIndex {
     fn insert(&mut self, key: usize, owner: usize, object: &Object) -> Option<usize> {
+        if let Some(m) = &mut self.mapped
+            && let Some(pos) = m.position(key)
+        {
+            return Some(std::mem::replace(&mut m.entries[pos].1, owner));
+        }
         let region = match object {
             Object::String(s) => s.0.region_base(),
             Object::Double(d) => d.region_base(),
@@ -633,6 +662,11 @@ impl OwnerIndex {
     }
 
     pub(super) fn get(&self, key: &usize) -> Option<&usize> {
+        if let Some(m) = &self.mapped
+            && let Some(pos) = m.position(*key)
+        {
+            return Some(&m.entries[pos].1);
+        }
         self.single.get(key).or_else(|| {
             if self.grouped == 0 || key & TAG_MASK as usize != HEAP_TAG as usize {
                 return None;
@@ -648,6 +682,16 @@ impl OwnerIndex {
     }
 
     pub(super) fn remove(&mut self, key: &usize) {
+        if let Some(m) = &mut self.mapped
+            && let Some(pos) = m.position(*key)
+        {
+            m.entries[pos].1 = VACANT;
+            m.live -= 1;
+            if m.live == 0 {
+                self.mapped = None;
+            }
+            return;
+        }
         if self.single.remove(key).is_some() || key & TAG_MASK as usize != HEAP_TAG as usize {
             return;
         }
@@ -666,13 +710,14 @@ impl OwnerIndex {
     }
 
     fn clear(&mut self) {
+        self.mapped = None;
         self.single.clear();
         self.pages.clear();
         self.grouped = 0;
     }
 
     fn len(&self) -> usize {
-        self.single.len() + self.grouped
+        self.single.len() + self.grouped + self.mapped.as_ref().map_or(0, |m| m.live)
     }
 
     #[cfg(test)]
@@ -680,8 +725,22 @@ impl OwnerIndex {
         self.len() == 0
     }
 
-    pub(super) fn reserve(&mut self, n: usize) {
-        self.single.reserve(n);
+    // Called only for a fresh heap, with its objects in file order.
+    pub(super) fn index_mapping(&mut self, keys: &[usize]) {
+        let Some(&first) = keys.first() else { return };
+        let base = first & !(TAG_MASK as usize);
+        let mut groups = Vec::new();
+        let mut entries = Vec::with_capacity(keys.len());
+        for (owner, &key) in keys.iter().enumerate() {
+            let block = (key - base) / size_of::<Block>();
+            let group = block / 64;
+            if group >= groups.len() {
+                groups.resize(group + 1, (0u64, owner));
+            }
+            groups[group].0 |= 1 << (block % 64);
+            entries.push((key, owner));
+        }
+        self.mapped = Some(Box::new(MappedOwners { base, groups, entries, live: keys.len() }));
     }
 }
 
