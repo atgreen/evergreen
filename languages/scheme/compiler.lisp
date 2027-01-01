@@ -1618,7 +1618,10 @@
                    (if add-location (binary-add homes add-location #'call) (call)))))))))
 
 (defun expression (node next)
-  (let ((value (syntax-value node)))
+  ;; The rest of the program is compiled inside NEXT, so a position
+  ;; lasts until the next expression names its own.
+  (let ((value (syntax-value node))
+        (*source-position* (or (and *debugging* (syntax-location node)) *source-position*)))
     (cond ((name-p value) (deliver (variable-value node) next))
           ((null value) (fail node "empty application"))
           ((datum-label-p value) (fail node "label reference outside a datum"))
