@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "c87f0d25e4263a847705e92c248ab9f304c8f0b7fade96babe4d08aaa2e20885"
+PROBE_DIGEST = "af120d4e84cde6e05c5df70602af81814cca7c6049e5b1384eaea7a8d0588ca6"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -364,6 +364,13 @@ PROBES = [
     ("clojure.core/class?", "1", "(mapv class? [nil :x 1 (class 1) (class []) (class nil)])"),
     ("clojure.core/defrecord", "2+", "(let [k (defrecord Parcel [n])] [(= k (class (->Parcel 1))) (:n (map->Parcel {:n 2}))])"),
     ("clojure.core/deftype", "2+", "(let [k (deftype Token [id])] [(= k (class (->Token 1))) (.-id (->Token 2))])"),
+    ("clojure.core/=", "1", "(= ##NaN)"),
+    ("clojure.core/=", "2", "(= ##NaN ##NaN)"),
+    ("clojure.core/=", "2+", "(= [1 2] '(1 2) (range 1 3))"),
+    ("clojure.core/not=", "1", "(not= nil)"),
+    ("clojure.core/not=", "2", "(not= ##NaN ##NaN)"),
+    ("clojure.core/not=", "2+", "(not= :same :same :different)"),
+    ("clojure.core/identical?", "2", "(let [a (atom 0)] [(identical? a a) (identical? a (atom 0))])"),
 ]
 
 

@@ -5,7 +5,7 @@
 (defpackage :evergreen.clojure (:use :cl :evergreen.core))
 (in-package :evergreen.clojure)
 
-(defstruct source stream name (line 1) (column 1) edn-p options (conditionals :allow) features
+(defstruct source stream name (line 1) (column 1) edn-p data-p options (conditionals :allow) features
   ;; An interactive session is prompted once for each line it reads.
   ;; STARTED says the form being read already has text on earlier lines.
   prompt (prompted 0) started)
@@ -197,13 +197,23 @@
                (if (minusp sign) (- value) value)))
             (t (* sign (digits start (length text) (if (char= #\0 (char text start)) 8 10))))))))
 
+(defun box-float (value)
+  (cond ((typep value 'double-float)
+         (egcl-prim:words-double (egcl-prim:double-low value) (egcl-prim:double-high value)))
+        ((typep value 'single-float) (egcl-prim:bits-single (egcl-prim:single-bits value)))
+        (t value)))
+
+(defparameter *symbolic-numbers*
+  (list (cons "Inf" (egcl-prim:words-double 0 #x7ff00000))
+        (cons "-Inf" (egcl-prim:words-double 0 #xfff00000))
+        (cons "NaN" (egcl-prim:words-double 0 #x7ff80000))))
+
 (defun symbolic-number (in where)
   (let* ((first (or (take in) (error "~A: missing symbolic number" where)))
-         (name (token-text in first)))
-    (cond ((equal name "Inf") (egcl-prim:words-double 0 #x7ff00000))
-          ((equal name "-Inf") (egcl-prim:words-double 0 #xfff00000))
-          ((equal name "NaN") (egcl-prim:words-double 0 #x7ff80000))
-          (t (error "~A: invalid symbolic number ~A" where name)))))
+         (name (token-text in first))
+         (value (cdr (assoc name *symbolic-numbers* :test #'equal))))
+    (unless value (error "~A: invalid symbolic number ~A" where name))
+    (if (or (source-data-p in) (source-edn-p in)) value (box-float value))))
 
 (defun validate-edn-name (in text where)
   (let* ((name (if (char= (char text 0) #\:) (subseq text 1) text))
@@ -400,7 +410,7 @@
     (when (and features (not (and (pmap-p features) (pmap-set-p features))))
       (error "expected a set of reader features"))
     (let* ((mode (lookup options (keyword-name "read-cond")))
-           (in (make-source :name "<read>" :stream stream :features features
+           (in (make-source :name "<read>" :stream stream :features features :data-p t
                             :conditionals (cond ((eq mode (keyword-name "allow")) :allow)
                                                 ((eq mode (keyword-name "preserve")) :preserve))))
            (node (read-form in)))

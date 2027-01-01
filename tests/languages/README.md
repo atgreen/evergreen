@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 344 example programs, and compares each example's output
+inventory and 351 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -702,6 +702,15 @@ Use `tagged-literal?` to recognize them and `tagged-literal` or
 The reader supports decimal, octal and hexadecimal integers, ratios such as
 `-3/6`, and `##Inf`, `##-Inf` and `##NaN`. The latter three print in reader
 syntax. `str` converts them to `Infinity`, `-Infinity` and `NaN`.
+
+On Clojure 1.12.5 both `(= ##NaN ##NaN)` and `(not= ##NaN ##NaN)`
+return `false`. The direct numeric comparison fails for NaN. The function
+`not=` compares objects, and both arguments refer to the same constant.
+This also explains why `(= (list ##NaN) (list ##NaN))` returns `true`.
+Two literal vectors `[##NaN]` hold separate objects and compare unequal.
+Use `NaN?` to test for NaN. The default branch of the independent
+`not-eq` test expects a different result from its JVM branch.
+
 Both source and EDN read `5.` as `5.0`, `5.e2` as `500.0` and
 `1e400` as `##Inf`. An exponent can have only one sign.
 Use bases 2 through 36 in literals such as `2r101` or `-16Rff`. A suffix

@@ -164,11 +164,13 @@
                    (write-value x))))))))
 
 (defun equal-values (x &rest others)
-  ;; Unary equality is always true. NaN fails any actual comparison.
-  (if (or (null others)
-          (and (not (eq (float-special x) :nan))
-               (every (lambda (y) (value-equal x y)) others)))
-      :true :false))
+  ;; Object comparisons, including the ones made by not= and apply,
+  ;; check reference identity before numeric equivalence.
+  (if (every (lambda (y) (value-equal x y)) others) :true :false))
+
+(defun direct-double-equal (x y)
+  (if (or (eq (float-special x) :nan) (eq (float-special y) :nan))
+      :false (equal-values x y)))
 
 (defun compare-values (name test x more)
   ;; A single argument needs no comparison. Stop checking pairs

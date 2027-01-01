@@ -9,6 +9,31 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare(r"""
+(prn [(= ##NaN ##NaN) (not= ##NaN ##NaN) (== ##NaN ##NaN)
+      (apply = (list ##NaN ##NaN)) (apply = [##NaN ##NaN])
+      ((identity =) ##NaN ##NaN) (not= ##NaN ##NaN ##NaN)])
+(prn [(= [##NaN] [##NaN]) (= (vector ##NaN) (vector ##NaN))
+      (= (list ##NaN) (list ##NaN)) (= {:x ##NaN} {:x ##NaN})
+      (= #{##NaN} #{##NaN}) (= '(##NaN) '(##NaN))])
+(defn boxed [x] [(= x x) (not= x x) (identical? x x) (= [x] [x]) (= x ##NaN)])
+(prn (boxed ##NaN))
+(def inf (* 1e308 10.0))
+(def nan (- inf inf))
+(prn (boxed nan))
+(prn (let [x ##NaN] [(= x x) (not= x x) (identical? x x) (= [x] [x])]))
+(prn [(identical? ##Inf ##Inf) (identical? ##-Inf ##-Inf) (identical? ##NaN ##NaN)
+      (identical? Double/NaN Double/NaN) (identical? (read-string "##NaN") (read-string "##NaN"))
+      (= (parse-double "NaN") (parse-double "NaN"))
+      (let [= (fn [_ _] :local)] (= ##NaN ##NaN))])
+""", """[false false false true false true false]
+[false true true false false false]
+[true false true true false]
+[true false true true false]
+[false true false false]
+[true true true false true false :local]
+""", "NaN identity in primitive comparisons, calls, collections, locals and the reader")
+
+compare(r"""
 (defn kind [x] (cond (instance? java.lang.Integer x) :int (instance? Long x) :long (instance? Short x) :short :else :other))
 (prn (mapv kind [(int 1) (int \a) (int 0N) (int 0M) (int 0.0) (int 1/3) (apply int [42]) 1 (short 1)]))
 (let [i (int 1) xs (int-array (int 3) [0 i 2])]
@@ -326,7 +351,7 @@ program = """
 want = """[true false true false false] [false false true true true] [false true false true false] [true false true false false] [false false true true false]
 [true false true false false] [false false true true false]
 ##NaN ##Inf ##-Inf 1.5 3.5 5.0 0.5 1000.0 0.0025
-[false false false false false] [false false false false false] [false false false false false] [false false false false false] [false true false true false] [true false true false false]
+[false false false false false] [false false false false false] [false false false false true] [false false false false false] [false true false true false] [true false true false false]
 true false true true false true
 false :mine
 45

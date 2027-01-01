@@ -6,6 +6,7 @@
 (defvar *vars*)
 (defvar *macros*)
 (defvar *pending-definitions* nil)
+(defvar *boxed-specials* nil)
 
 (defun find-var-cell (name)
   (or (car (find name *pending-definitions* :test #'equal
@@ -17,6 +18,7 @@
   ;; Publish only once the entire form compiles, before its initializer
   ;; runs. An initializer that throws still leaves the new metadata.
   (let* ((*pending-definitions* nil)
+         (*boxed-specials* nil)
          ;; Let a hot loop enter T2 in the middle of a call. A loop that
          ;; is entered once never becomes hot by its entry count.
          (egcl.xc::*helper-osr* (eq *tier* :auto))
@@ -185,7 +187,8 @@
                      params conditions))))))
 
 (defun fn-form (node args &optional group)
-  (let* ((self (when (and args (name-p (form-value (car args)))) (identifier (pop args))))
+  (let* ((*boxed-specials* nil)
+         (self (when (and args (name-p (form-value (car args)))) (identifier (pop args))))
          (branches (if (and args (vector-form-p (form-value (first args))))
                        (list args)
                        (loop for clause in args for forms = (form-value clause)
@@ -420,16 +423,40 @@
                    (lambda () (result :invoke (literal #'equal-values) x y))))
                (lambda () (emit-call homes))))))))
 
+(defun constant-item-p (node)
+  (let ((x (form-value node)))
+    (cond ((vector-form-p x) (every #'constant-item-p (vector-form-items x)))
+          ((map-form-p x) (every #'constant-item-p (map-form-items x)))
+          (t (and (atom x) (not (name-p x)))))))
+
+(defun collection-emitter (items)
+  ;; Constant collections are loaded as data, with independent boxes for
+  ;; their numeric elements. Computed elements use ordinary expressions.
+  (if (and (some (lambda (item) (float-special (form-value item))) items)
+           (every #'constant-item-p items))
+      (lambda (item) (let ((*boxed-specials* nil)) (expression item)))
+      #'expression))
+
+(defun boxed-special (value)
+  ;; Symbolic numbers share a box within one compiled function. Preserve
+  ;; the distinction between a literal and a separately computed NaN.
+  (let ((bits (egcl-prim:double-high value)))
+    (or (cdr (assoc bits *boxed-specials*))
+        (let ((box (box-float value)))
+          (push (cons bits box) *boxed-specials*)
+          box))))
+
 (defun vector-expression (items)
   ;; A literal can have more items than the native call argument limit.
   ;; Fill a vector one leaf at a time, carrying the previous result
   ;; forward and evaluating each source expression once, left to right.
   (if (<= (length items) 32)
-      (apply #'result :invoke (literal #'make-vec) (mapcar #'expression items))
-      (let ((out (literal (make-vec))) (append-items (literal #'extend-vector)))
+      (apply #'result :invoke (literal #'make-vec) (mapcar (collection-emitter items) items))
+      (let ((out (literal (make-vec))) (append-items (literal #'extend-vector))
+            (emit-item (collection-emitter items)))
         (loop while items do
           (setf out (apply #'result :invoke append-items out
-                           (loop repeat 32 while items collect (expression (pop items))))))
+                           (loop repeat 32 while items collect (funcall emit-item (pop items))))))
         out)))
 
 (defun expression (node &optional target)
@@ -444,14 +471,18 @@
                      (expression (source-form (form-metadata node) where)))))
           ((name-p value)
            (let ((field (mutable-field value)))
-             (if field (result :invoke (literal #'volatile-read) field)
-                 (or (lexical-home value) (read-var node)))))
+             (cond (field (result :invoke (literal #'volatile-read) field))
+                   ((primitive-double-p node)
+                    (result :invoke (literal #'box-float) (lexical-home value)))
+                   (t (or (lexical-home value) (read-var node))))))
           ((map-form-p value)
            (apply #'result :invoke
                   (literal (if (map-form-set-p value) #'set-literal #'map-literal))
-                  (mapcar #'expression (map-form-items value))))
+                  (mapcar (collection-emitter (map-form-items value)) (map-form-items value))))
           ((var-literal-p value) (literal (var-literal-cell value)))
           ((vector-form-p value) (vector-expression (vector-form-items value)))
+          ((and (typep value 'double-float) (float-special value))
+           (literal (boxed-special value)))
           ((atom value) (literal value))
           (t
            (let ((args (cdr value)) (op (operator-name value)))
@@ -525,6 +556,11 @@
                    ((member op '("fn" "fn*") :test #'equal) (fn-form node args))
                    ((equal op "def") (def-form node args nil))
                    ((equal op "defn") (def-form node args :function))
+                   ((and (equal op "=") (= (length args) 2) (some #'primitive-double-p args))
+                    (let ((homes (mapcar #'expression value)))
+                      (guarded-binding (car homes) #'equal-values
+                        (lambda () (apply #'result :invoke (literal #'direct-double-equal) (cdr homes)))
+                        (lambda () (emit-call homes)))))
                    ((and (equal op "int") (= (length args) 1) (primitive-double-p (first args)))
                     (let ((homes (mapcar #'expression value)))
                       (guarded-binding (car homes) #'boxed-int
