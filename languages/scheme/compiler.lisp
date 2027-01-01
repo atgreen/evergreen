@@ -1686,7 +1686,10 @@
                                  (dolist (home homes) (setf tail (result :cons home tail)))
                                  (deliver tail next)))))
                   (collect args nil)))
+               ;; The WebAssembly emitter has no inline fixnum division, so
+               ;; there these stay calls to the library procedure.
                ((and *direct* (= 2 (length args)) (standard-procedure head)
+                     (not (eq egcl.abi::*machine-target* :wasm64))
                      (assoc op '(("quotient" . :truncate) ("remainder" . :rem) ("modulo" . :mod)
                                  ("truncate-quotient" . :truncate) ("truncate-remainder" . :rem)
                                  ("floor-remainder" . :mod))

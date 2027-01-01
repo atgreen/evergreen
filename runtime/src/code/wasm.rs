@@ -241,7 +241,7 @@ const STACK_RESERVE: usize = 256 << 10;
 /// What the Rust frames of a nested entry may use, as octets of Lisp stack.
 const ENTRY_COST: usize = 1 << 10;
 const FAILED: usize = 1;
-const SUSPENDED: usize = 2;
+pub(super) const SUSPENDED: usize = 2;
 const RESUMING: usize = usize::MAX;
 /// What an entry returns when its thread gave way to another. Compiled code
 /// sees SUSPENDED in lisp_status; lisp_call has no callable.
@@ -461,7 +461,16 @@ unsafe fn run(
                 // SAFETY: ENTRY is a callable's entry or an installed body.
                 primary = std::mem::transmute::<usize, Entry>(entry)(exec, callable, count, a, b, c, d, e, f);
             }
-            if (*exec).lisp_status == SUSPENDED {
+            if (*exec).lisp_status == SUSPENDED
+                && let Some((sp, value)) = super::continuation::restore()
+            {
+                // A continuation put its frames back. Return its value to
+                // the innermost of them, as one value.
+                (*exec).lisp_status = 0;
+                (*exec).lisp_sp = sp;
+                (*exec).lisp_count = 1;
+                primary = value;
+            } else if (*exec).lisp_status == SUSPENDED {
                 let sp = (*exec).lisp_suspended;
                 (*exec).lisp_sp = sp;
                 if (*exec).lisp_call[0] == 0 {

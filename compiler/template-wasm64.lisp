@@ -134,7 +134,8 @@
           do (wasm c (:store $t3 offset (:home h))))
     (when enters (wasm c (:store $exec +wasm-exec-sp+ (:add $t3 16))))
     ;; A foreign call can call back. It then suspends this frame's caller.
-    (when (and (= helper +exec-process-env+) (eql plan 35))
+    ;; A thread operation can copy the frames above this one.
+    (when (and (= helper +exec-process-env+) (member plan (list 35 +env-thread+)))
       (wasm c (:store $exec +wasm-exec-helper-fp+ (:frame-pointer))))
     (if (= helper +exec-format+)
         (wasm c (:set $val (:helper helper +wasm-4+ (:const plan) (:add $t3 16) (:const n))))

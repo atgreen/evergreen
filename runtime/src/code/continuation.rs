@@ -10,6 +10,14 @@
 //! the copied bytes. Capture stores the tagged values of every root slot
 //! in an ordinary vector, and reinstatement writes them back.
 //!
+//! Linux x86-64 puts the frames back with a stub that returns into them.
+//! WebAssembly keeps Lisp frames in linear memory in the same shape, but
+//! its engine hides the frames that say where each body was. There the
+//! helper only prepares the copy and marks the execution as suspended.
+//! Every body then returns to the entry loop in wasm.rs, as for any
+//! suspension, and the loop writes the frames back and resumes the
+//! innermost one at its call site with the value.
+//!
 //! A segment is a simple-vector:
 //!
 //! ```text
@@ -48,6 +56,10 @@ const STORAGE: usize = 8 << 1;
 // continuation worth keeping.
 const LIMIT: usize = 64 << 20;
 
+/// Whether this target can put a run of frames back.
+const SUPPORTED: bool =
+    cfg!(any(all(target_os = "linux", target_arch = "x86_64"), target_family = "wasm"));
+
 /// The wrapper frame that called this helper, and its caller's frame and
 /// return PC.
 unsafe fn caller(exec: &mut Execution) -> Option<(usize, usize, usize)> {
@@ -84,7 +96,7 @@ pub(super) unsafe fn mark(exec: &mut Execution) -> usize {
 /// Copy the frames from the wrapper's caller up to the address LIMIT.
 /// BELOW is the saved-packet depth those frames started from.
 pub(super) unsafe fn capture(exec: &mut Execution, limit: usize, below: usize) -> usize {
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    if !SUPPORTED {
         return UNSUPPORTED;
     }
     let Some((lo, fp, pc)) = (unsafe { caller(exec) }) else {
@@ -297,10 +309,16 @@ unsafe fn plan(exec: &mut Execution, segments: usize, limit: usize) -> Result<Pl
 /// innermost one. LIMIT is the caller's current mark. Returns only to
 /// refuse.
 pub(super) unsafe fn reinstate(exec: &mut Execution, segments: usize, limit: usize, value: usize) -> usize {
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    if !SUPPORTED {
         return UNSUPPORTED;
     }
     if unsafe { caller(exec) }.is_none() || exec.pending != 0 {
+        return NO_CALLER;
+    }
+    // The entry loop that resumes the frames is the innermost one. It can
+    // only resume frames of its own entry, which lie below its host FP.
+    #[cfg(target_family = "wasm")]
+    if limit >= exec.host_fp {
         return NO_CALLER;
     }
     // Nothing between this call and the frames being replaced may own a
@@ -321,20 +339,55 @@ pub(super) unsafe fn reinstate(exec: &mut Execution, segments: usize, limit: usi
             return STORAGE;
         }
     }
-    // The copies overwrite this frame. Leak the short list: nothing on
-    // the stack can own it once the stub starts.
     let Plan { copies, catches, lo, .. } = plan;
     drop(catches);
-    let copies = copies.leak();
+    // The copies overwrite this frame. Leak the short list: nothing on
+    // the stack can own it once the stub starts.
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     unsafe {
+        let copies = copies.leak();
         resume(exec, copies.as_ptr(), copies.len(), lo, value)
     }
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    // Nothing allocates between here and the entry loop: each body sees
+    // the status and returns. So the sources in the heap stay where they
+    // are, and VALUE needs no root.
+    #[cfg(target_family = "wasm")]
+    {
+        RESTORE.set(Some((copies, lo, value)));
+        exec.lisp_status = super::wasm::SUSPENDED;
+        0
+    }
+    #[cfg(not(any(all(target_os = "linux", target_arch = "x86_64"), target_family = "wasm")))]
     {
         let _ = (copies, lo, value);
         UNSUPPORTED
     }
+}
+
+#[cfg(target_family = "wasm")]
+thread_local! {
+    /// The copies REINSTATE prepared, the innermost LO and the value to
+    /// return there, until the entry loop takes them.
+    static RESTORE: std::cell::Cell<Option<(Vec<[usize; 3]>, usize, usize)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Write back the frames REINSTATE prepared, once no body is running in
+/// them. Answers the SP of the call to resume at and the value it returns,
+/// or nothing if this suspension is not a reinstatement.
+#[cfg(target_family = "wasm")]
+pub(super) unsafe fn restore() -> Option<(usize, usize)> {
+    let (copies, lo, value) = RESTORE.take()?;
+    for &[source, destination, length] in copies.iter() {
+        // SAFETY: PLAN checked each image against the stack it came from,
+        // and nothing has run since that could move either.
+        unsafe {
+            std::ptr::copy_nonoverlapping(source as *const u8, destination as *mut u8, length);
+        }
+    }
+    // LO holds the resumed frame's FP and return PC, as the link just
+    // below a caller's SP does.
+    Some((lo + 16, value))
 }
 
 // RDI exec, RSI copies, RDX count, RCX the innermost LO, R8 the value.

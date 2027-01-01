@@ -105,13 +105,16 @@ egscm: target/release/egscm ## Build the standalone Scheme executable
 target/release/egscm: $(EGCL) $(SCM_SOURCES)
 	EGCL_SAVE_LANGUAGE=1 $(EGCL) --no-init --load languages/scheme/build.lisp
 
-# Native calls for Scheme (eg2-qt2r). Not shipped while continuations can only escape.
+# Native calls for Scheme (eg2-qt2r). A continuation is entered again by
+# copying its frames back, which only Linux x86-64 and WebAssembly can do.
+# Elsewhere it can only escape, so this is not the shipped build.
 target/release/egscm-direct: $(EGCL) $(SCM_SOURCES)
 	EGSCM_DIRECT=1 EGSCM_OUTPUT=$@ EGCL_SAVE_LANGUAGE=1 $(EGCL) --no-init --load languages/scheme/build.lisp
 
 test-egscm-direct: egscm target/release/egscm-direct ## Compare the native-call Scheme build with the shipped one
 	python3 tests/languages/scheme-direct.py
 	EGSCM=target/release/egscm-direct EGSCM_WARM=5000000 python3 tests/languages/continuations.py
+	python3 tests/languages/scheme-reentry.py
 	python3 tests/languages/r7rs.py --egscm target/release/egscm-direct
 
 test-egscm: egscm ## Run Scheme reader and standalone application checks
