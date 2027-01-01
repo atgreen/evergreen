@@ -8,7 +8,7 @@
            #:*argument-count* #:*rest-arguments* #:tail-invoke
            #:guarded-fixnum-operation #:guarded-double-operation #:*pack-homes*
            #:guarded-binding #:failure-slot #:float-special #:ordered-test
-           #:body-name #:launch #:parse-options #:run-program #:greet #:show-prompt #:interact))
+           #:body-name #:*source-position* #:*debugging* #:launch #:parse-options #:run-program #:greet #:show-prompt #:interact))
 (in-package :evergreen.core)
 
 (defvar *tier* :auto)
@@ -38,6 +38,8 @@
         (t (error "Expected --tier t1, t2 or auto"))))
 
 (defvar *installed-bodies* -1)
+;; Operation numbers and source positions for the body being installed.
+(defvar *body-marks* nil)
 
 ;; What a profile, a Core dump or a tiering trace calls the body being
 ;; compiled. A frontend binds it around each function it compiles.
@@ -46,6 +48,43 @@
 (defun body-name (name location)
   ;; NAME is the function's own name or what kind of function it is.
   (format nil "~A@~A" name location))
+
+;; True while a debugger wants structured names and source tables, as
+;; the resident compiler asks before it records them.
+(defvar *debugging* nil)
+
+;; Where the source of the code being emitted is, as FILE:LINE:COLUMN. A
+;; frontend binds it around each expression while *DEBUGGING*.
+(defvar *source-position* nil)
+
+(defun split-position (position)
+  ;; The file, line and column of FILE:LINE:COLUMN. The file can hold
+  ;; colons of its own.
+  (let* ((column (position #\: position :from-end t))
+         (line (and column (position #\: position :from-end t :end column))))
+    (when line
+      (let ((row (parse-integer position :start (1+ line) :end column :junk-allowed t))
+            (at (parse-integer position :start (1+ column) :junk-allowed t)))
+        (when (and row at) (values (subseq position 0 line) row at))))))
+
+(defun publish-debug-source (fn name marks)
+  ;; The same record the resident compiler publishes for a Common Lisp
+  ;; function: the file, its argument names, a row for each operation
+  ;; that starts a new source position, and its locals. MARKS pairs
+  ;; operation numbers with positions, in ascending order.
+  (let ((file nil) (rows nil))
+    (loop for (id . position) in marks do
+      (multiple-value-bind (path line column) (split-position position)
+        (when path
+          (unless file (setf file path))
+          (when (equal file path) (push (vector id line column) rows)))))
+    (when rows
+      (let ((end (position #\@ name)))
+        (egcl-prim::library-helper "%NATIVE-BODY" fn
+                                   (vector "evergreen" (subseq name 0 end) nil)))
+      (egcl-prim::library-helper "%NATIVE-BODY" fn
+                                 (vector file (vector) (coerce (nreverse rows) 'simple-vector)
+                                         (vector))))))
 
 (defun install (core literals &optional (links #()))
   ;; Use the same four link pools as resident EGCL. The frontend has
@@ -95,17 +134,23 @@
         (egcl-prim::library-helper
          "%NATIVE-BODY" fn
          (vector (format nil "~A#~D" *core-name* (incf *installed-bodies*)))))
+      (when *body-marks*
+        (publish-debug-source fn (princ-to-string *core-name*) *body-marks*))
       fn)))
 
 ;; Each home is a numbered temporary holding one tagged value. The
 ;; frontend decides whether a binding holds a cell or the value itself.
-(defstruct builder arity minimum rest-p homes ops literals locals parent captures links)
+(defstruct builder arity minimum rest-p homes ops literals locals parent captures links marks)
 (defvar *body* nil)
 (defun home ()
   (prog1 (builder-homes *body*) (incf (builder-homes *body*))))
 
 (defun emit (&rest op)
-  (push op (builder-ops *body*)))
+  (push op (builder-ops *body*))
+  ;; Note where the source position changes, for a debugger's line table.
+  (when (and *source-position*
+             (not (eq *source-position* (cdar (builder-marks *body*)))))
+    (push (cons op *source-position*) (builder-marks *body*))))
 
 (defun result (op &rest operands)
   (let ((dst (home)))
@@ -145,7 +190,14 @@
     ;; Pack before installation so T1 and T2 agree on slots during OSR.
     (when (or *pack-homes* (> (builder-homes *body*) 64))
       (egcl.xc::pack-local-homes core))
-    (evergreen.core:install core pool (coerce (builder-links *body*) 'simple-vector))))
+    (let ((*body-marks*
+            ;; Number each mark by the operation it was noted at. The
+            ;; prologue was spliced in afterwards, so search by identity.
+            (sort (loop for (op . position) in (builder-marks *body*)
+                        for numbered = (find op ops :key #'cdr :test #'eq)
+                        when numbered collect (cons (car numbered) position))
+                  #'< :key #'car)))
+      (evergreen.core:install core pool (coerce (builder-links *body*) 'simple-vector)))))
 
 ;; Inspect scope without capturing the values of every surrounding name.
 (defun lexical-names ()
@@ -327,7 +379,8 @@
         ;; Inexact arithmetic propagates infinities and NaNs. Change
         ;; only the application's thread, after restoring the image.
         (egcl-ext:set-float-traps nil)
-        (let ((*tier* :auto) (egcl.xc::*sample-helper-operands* (eql step 2)))
+        (let ((*tier* :auto) (egcl.xc::*sample-helper-operands* (eql step 2))
+              (*debugging* (and (egcl-prim::library-helper "%NATIVE-BODY" nil 10) t)))
           (funcall body)))))
 
 (defun parse-options (args invalid &optional extra)

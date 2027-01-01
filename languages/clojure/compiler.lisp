@@ -533,7 +533,8 @@
         out)))
 
 (defun expression (node &optional target)
-  (let* ((node (expand-use node)) (value (form-value node)))
+  (let* ((node (expand-use node)) (value (form-value node))
+         (*source-position* (or (and *debugging* (form-location node)) *source-position*)))
     (cond ((and (form-metadata node)
                 (or (map-form-p value) (vector-form-p value) (eq value :empty)
                     (member (operator-name value) '("fn" "fn*" "reify") :test #'equal)))

@@ -43,7 +43,10 @@ test-lisps-standalone: lisps ## Check each Lisp with no other executables or too
 	python3 tests/languages/compiler.py
 	python3 tests/languages/standalone.py
 
-.PHONY: test-language-recovery test-language-words
+.PHONY: test-language-recovery test-language-words test-language-debugger
+test-language-debugger: egscm egclj ## Stop in Scheme and Clojure functions with GDB (needs GDB and ptrace)
+	python3 tests/languages/debugger.py
+
 test-language-words: $(EGCL) egscm egclj ## Compare three standalone UTF-8 word counters with Python
 	python3 tests/languages/words.py
 
