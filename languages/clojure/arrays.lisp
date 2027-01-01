@@ -52,7 +52,8 @@
     ((:float :double)
      (when (or (not (eq mode :write))
                (if (eq kind :float) (typep x 'single-float) (floatp x)))
-       (return-from array-value (float (require-number x) (if (eq kind :float) 1f0 1d0)))))
+       (return-from array-value (if (eq kind :float) (as-single x)
+                                    (as-double (require-number x))))))
     (otherwise
      (when (or (null x) (eq :true (instance-of kind x))) (return-from array-value x))))
   (error "invalid value for ~A array" kind))
@@ -132,7 +133,7 @@
   ;; Calling the function through apply uses the boxed write rules.
   (array-set x index
              (if (and (native-array-p x) (eq (native-array-kind x) :float) (floatp value))
-                 (float value 1f0) value)))
+                 (as-single value) value)))
 
 (defun object-array-from (xs)
   (native-array :object (coerce (collect-items xs) 'simple-vector)))

@@ -9,6 +9,29 @@
   (unless (numeric-value-p x) (error "expected a number"))
   (exact-value x))
 
+(defun as-double (n)
+  ;; The host's cross-precision FLOAT conversion requires finite values.
+  (case (and (typep n 'single-float) (float-special n))
+    (:nan (egcl-prim:words-double 0 #x7ff80000))
+    (:infinity (egcl-prim:words-double 0 (if (minusp n) #xfff00000 #x7ff00000)))
+    (otherwise (float n 1d0))))
+
+(defun as-single (x &optional checked)
+  (when (typep x 'single-float) (return-from as-single x))
+  ;; The checked cast goes through double. Array constructors can
+  ;; round an exact decimal straight to single precision.
+  (let* ((value (require-number x))
+         (n (if checked (as-double value) value)))
+    (cond ((eq (float-special n) :nan) (egcl-prim:bits-single #x7fc00000))
+          ((and checked (> (abs n) most-positive-single-float))
+           (error 'invalid-argument :format-control "Value out of range for float: ~A"
+                                    :format-arguments (list (str x))))
+          ;; Array stores round to nearest, including the half-step from
+          ;; the largest finite single to the next power of two.
+          ((>= (abs n) (- (ash 1 128) (ash 1 103)))
+           (egcl-prim:bits-single (if (minusp n) #xff800000 #x7f800000)))
+          (t (float n 1f0)))))
+
 (defun narrow-integer (x bits)
   ;; Number.intValue and longValue wrap integers but clamp floating input.
   (let* ((bound (ash 1 (1- bits))) (n (require-number x)))
@@ -170,5 +193,5 @@
   (funcall bind "short" (lambda (x) (small-integer-cast :short x)))
   (funcall bind "int" (lambda (x) (checked-integer x -2147483648 2147483647)))
   (funcall bind "long" (lambda (x) (checked-integer x -9223372036854775808 9223372036854775807)))
-  (funcall bind "double" (lambda (x) (float (require-number x) 1d0)))
-  (funcall bind "float" (lambda (x) (float (require-number x) 1f0))))
+  (funcall bind "double" (lambda (x) (as-double (require-number x))))
+  (funcall bind "float" (lambda (x) (as-single x t))))

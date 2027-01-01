@@ -8,6 +8,24 @@ import subprocess
 
 from clojure_reference import binary, compare
 
+compare("""
+(let [n (float ##NaN)]
+  (prn (NaN? n) (instance? Float n) (NaN? (float n)) (NaN? (double n)) (str n) (NaN? (+ 1 n)) (NaN? (abs n)) (count #{n})))
+(prn (mapv (fn [n] (try (instance? Float (float n)) (catch IllegalArgumentException e :range)))
+           [3.4028234663852886e38 -3.4028234663852886e38 3.402823466385289e38 -3.402823466385289e38
+            1e39M 99999999999999999999999999999999999999999N ##Inf ##-Inf]))
+(prn (mapv float [1/3 1N 0.5M -0.0 -1e-60 1e-60]))
+(prn (mapv #(= 1.0 (float %)) [1.00000005960464477539062500001M 1.000000059604644775390625M]))
+(prn (try (float ##Inf) (catch IllegalArgumentException e :range)))
+(prn (mapv #(= (float %) (if (< % 16777218) 16777216.0 16777220.0)) [16777217 16777219]))
+""", """true true true true "NaN" true true 1
+[true true :range :range :range :range :range :range]
+[0.33333334 1.0 0.5 -0.0 -0.0 0.0]
+[true true]
+:range
+[true true]
+""", "single precision NaN, signed underflow, midpoint rounding and range checks")
+
 
 def check_decimal_rounding():
     rng = random.Random(4805)

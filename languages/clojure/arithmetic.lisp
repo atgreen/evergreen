@@ -87,7 +87,7 @@
 (defun numeric-operation (op a b &optional promote)
   (let ((x (require-number a)) (y (require-number b)))
     (cond ((or (floatp x) (floatp y))
-           (funcall op (float x 1d0) (float y 1d0)))
+           (funcall op (as-double x) (as-double y)))
           ((or (decimal-p a) (decimal-p b)) (decimal-operation op a b))
           (t
            (let ((value (funcall op x y)))
@@ -116,7 +116,7 @@
 (defun numeric-compare (test a b)
   (let ((x (require-number a)) (y (require-number b)))
     (cond ((or (eq (float-special x) :nan) (eq (float-special y) :nan)) nil)
-          ((or (floatp x) (floatp y)) (funcall test (float x 1d0) (float y 1d0)))
+          ((or (floatp x) (floatp y)) (funcall test (as-double x) (as-double y)))
           ((or (decimal-p a) (decimal-p b))
            (funcall test (exact-value (as-decimal a)) (exact-value (as-decimal b))))
           (t (funcall test x y)))))
@@ -127,14 +127,14 @@
              (decimal-result (abs (exact-value x)) (decimal-scale x))
              (decimal (abs (decimal-coefficient x)) (decimal-scale x))))
         ((big-int-p x) (big-int (abs (big-int-value x))))
-        ((floatp x) (float-sign 1d0 (float x 1d0)))
+        ((floatp x) (float-sign 1d0 (as-double x)))
         ((eql x -9223372036854775808) x)
         (t (abs (require-number x)))))
 
 (defun float-quotient (x y)
   ;; Truncate the rounded double division. A remainder is computed from
   ;; this quotient, so (rem 1.0 0.1) gives zero.
-  (let ((q (/ (float x 1d0) (float y 1d0))))
+  (let ((q (/ (as-double x) (as-double y))))
     (when (float-special q) (error "non-finite quotient"))
     (float (truncate q) 1d0)))
 
@@ -144,7 +144,7 @@
       (error 'numeric-error :message "Divide by zero"))
     (cond ((or (floatp x) (floatp y))
            (let ((q (float-quotient x y)))
-             (if remainder-p (- (float x 1d0) (* q (float y 1d0))) q)))
+             (if remainder-p (- (as-double x) (* q (as-double y))) q)))
           ((or (decimal-p a) (decimal-p b))
            (let* ((left (as-decimal a)) (right (as-decimal b))
                   (q (truncate (exact-value left) (exact-value right)))

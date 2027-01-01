@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "540c4347a05dc288cc1e6a7bbcb295b4c0b367f7ff18e7e4104b526156763e04"
+PROBE_DIGEST = "0c3778b382df5eff750a14c7a1e097b4e97d80a3ded6217248c299b387e0bbdf"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -341,6 +341,10 @@ PROBES = [
     ("clojure.core/add-tap", "1", "(let [p (promise) f #(deliver p %)] [(add-tap f) (tap> 42) (deref p 5000 :timeout) (remove-tap f)])"),
     ("clojure.core/remove-tap", "1", "(let [f identity] [(add-tap f) (remove-tap f) (remove-tap f)])"),
     ("clojure.core/tap>", "1", "(let [p (promise) f #(deliver p [%])] (add-tap f) [(tap> nil) (deref p 5000 :timeout) (remove-tap f)])"),
+    ("clojure.core/float", "1", "[(NaN? (float ##NaN)) (try (float ##Inf) (catch Throwable e :range)) (float -1e-60)]"),
+    ("clojure.core/double", "1", "[(NaN? (double (float ##NaN))) (double 1/2)]"),
+    ("clojure.core/float-array", "1", "(vec (float-array [##Inf ##-Inf ##NaN 1e40]))"),
+    ("clojure.core/float-array", "2", "(vec (float-array 2 1.00000005960464477539062500001M))"),
 ]
 
 

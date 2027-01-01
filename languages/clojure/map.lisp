@@ -44,7 +44,7 @@
              h))
           ;; Equal single and double precision keys must take the same path.
           ((floatp x)
-           (let ((v (if (and (not (float-special x)) (zerop x)) 0d0 (float x 1d0))))
+           (let ((v (if (and (not (float-special x)) (zerop x)) 0d0 (as-double x))))
              (logand #x3fffffff (sxhash v))))
           ;; Var cells have mutable roots and metadata but stable qualified names.
           ((consp x) (value-hash (second x)))
