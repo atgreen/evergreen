@@ -283,3 +283,49 @@ correctness. All measured output must match the warmup byte for byte.
 The two warmups must also agree unless `--ocicl` is used for different
 runtime or revision strings. In that mode the driver checks the four
 version fields and prints both reports for review.
+
+### Rebuild OCICL and a second saved app
+
+From the Evergreen root, set `src` to an OCICL checkout with its vendored
+`systems` and pinned `egcl-systems` forks already present. Use the same
+snapshot for every variant, including local edits. For each revision run
+`make release` in Evergreen, then use a fresh output directory. The
+following uses the build forms from OCICL's setup script without
+installing anything into the user's home.
+
+```bash
+set -euo pipefail
+src=$HOME/git/ocicl
+out=$PWD/build/startup/before
+mkdir -p "$out/home" "$out/tmp"
+mkdir "$out/ocicl-src"
+cp -f target/release/egcl "$out/egcl"
+tar -C "$src" --exclude=.git --exclude='*.fasl' -cf - \
+    runtime src lint systems systems.csv egcl-systems egcl-forks.txt \
+    ocicl.asd setup.lisp templates LICENSE README.md |
+    tar -C "$out/ocicl-src" -xf -
+(
+    export HOME=$out/home XDG_CACHE_HOME=$out/home/.cache TMPDIR=$out/tmp
+    export GIT_CEILING_DIRECTORIES=$out
+    cd "$out/ocicl-src"
+    "$out/egcl" --no-init --eval '(asdf:initialize-source-registry
+      (list :source-registry (list :directory (uiop:getcwd))
+            (list :tree (uiop:subpathname (uiop:getcwd) "egcl-systems/"))
+            (list :tree (uiop:subpathname (uiop:getcwd) "systems/"))
+            :ignore-inherited-configuration))' \
+      --eval '(progn (asdf:make :ocicl) (uiop:quit))'
+    cp -f ocicl "$out/ocicl"
+)
+"$out/egcl" --no-init --load bench/startup/squares.lisp \
+    --eval "(egcl-ext:save-lisp-and-die \"$out/squares\" :executable t :application t :toplevel #'show-squares)"
+"$out/squares"
+"$out/ocicl" lint bench/startup/squares.lisp
+```
+
+Expect `338350` from the saved app and one file with zero issues from
+the linter. Compare both tasks with the same driver, from the same cwd.
+
+```sh
+python3 bench/startup/apps.py BEFORE/squares AFTER/squares >build/squares.csv
+python3 bench/startup/apps.py BEFORE/ocicl AFTER/ocicl lint bench/startup/squares.lisp >build/ocicl-lint.csv
+```
