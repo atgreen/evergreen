@@ -261,13 +261,7 @@ impl Mapping {
         Ok(unsafe { ((self.base + offset) as *const usize).read_unaligned() })
     }
 
-    // Safety: every bit pattern is valid for T, ranges are disjoint, and
-    // no references into the requested range survive construction.
-    pub(super) unsafe fn range<T>(
-        self: &Arc<Self>,
-        offset: usize,
-        count: usize,
-    ) -> Result<Storage<T>, String> {
+    fn check_range<T>(&self, offset: usize, count: usize) -> Result<(), String> {
         if size_of::<T>() == 0
             || !(self.base.wrapping_add(offset)).is_multiple_of(align_of::<T>())
             || offset > self.len
@@ -275,6 +269,24 @@ impl Mapping {
         {
             return Err("core range outside file".into());
         }
+        Ok(())
+    }
+
+    // Safety: as for range, and the owner table must hold this mapping
+    // for the entire lifetime of every borrowed descriptor.
+    pub(super) unsafe fn object<T>(&self, offset: usize, count: usize) -> Result<Storage<T>, String> {
+        self.check_range::<T>(offset, count)?;
+        Ok(unsafe { Storage::borrowed(self.base + offset, count) })
+    }
+
+    // Safety: every bit pattern is valid for T, ranges are disjoint, and
+    // no references into the requested range survive construction.
+    pub(super) unsafe fn range<T>(
+        self: &Arc<Self>,
+        offset: usize,
+        count: usize,
+    ) -> Result<Storage<T>, String> {
+        self.check_range::<T>(offset, count)?;
         Ok(Storage(Backing::Mapped {
             owner: self.clone(),
             offset,

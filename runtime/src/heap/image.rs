@@ -524,6 +524,9 @@ impl ConsSpace {
             let mut starts = Vec::with_capacity(if stationary { 0 } else { no });
             let mut groups = BlockRanks::default();
             let first = offset;
+            // Mapped objects never escape the old owner table. Evacuation
+            // makes independent copies. Retain the backing file just once.
+            heap.objects.old.image = Some(mapping.clone());
             heap.objects.old.owners.reserve(no);
             for ordinal in 0..no {
                 if offset >= end {
@@ -544,9 +547,9 @@ impl ConsSpace {
                     // The writer grouped leaves by their storage type.
                     let object = unsafe {
                         if ordinal < packed {
-                            Object::String(PackedString(mapping.range(offset, n)?))
+                            Object::String(PackedString(mapping.object(offset, n)?))
                         } else {
-                            Object::PackedVector(mapping.range(offset, n)?)
+                            Object::PackedVector(mapping.object(offset, n)?)
                         }
                     };
                     heap.objects.old.owners.push(object);
@@ -567,14 +570,14 @@ impl ConsSpace {
                 let object = unsafe {
                     match layout {
                         STRING_LAYOUT | BMP_STRING_LAYOUT | LATIN1_STRING_LAYOUT => {
-                            Object::String(PackedString(mapping.range(offset, n)?))
+                            Object::String(PackedString(mapping.object(offset, n)?))
                         }
                         OCTET_VECTOR_LAYOUT | U16_VECTOR_LAYOUT | I16_VECTOR_LAYOUT | PACKED_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT
                         | DOUBLE_VECTOR_LAYOUT | BIGNUM_LAYOUT => {
-                            Object::PackedVector(mapping.range(offset, n)?)
+                            Object::PackedVector(mapping.object(offset, n)?)
                         }
                         DOUBLE_LAYOUT if count == 2 => {
-                            Object::Double(mapping.range::<Block>(offset, 1)?)
+                            Object::Double(mapping.object::<Block>(offset, 1)?)
                         }
                         CALLABLE_LAYOUT if count != 5 => return Err("bad closure".into()),
                         SYMBOL_LAYOUT if count != 6 => return Err("bad symbol".into()),
@@ -588,7 +591,7 @@ impl ConsSpace {
                             {
                                 return Err("inconsistent instance layout".into());
                             }
-                            Object::Slots(mapping.range(offset, n)?)
+                            Object::Slots(mapping.object(offset, n)?)
                         }
                     }
                 };

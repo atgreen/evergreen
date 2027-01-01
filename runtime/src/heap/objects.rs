@@ -767,6 +767,9 @@ impl OwnerIndex {
 pub(super) struct Owners {
     pub(super) index: Box<OwnerIndex>,
     pub(super) owners: Vec<Object>,
+    // Dropped after the borrowed descriptors, even on a failed restore.
+    #[cfg(any(target_family = "wasm", target_os = "linux", target_os = "android", all(target_os = "macos", target_arch = "aarch64"), all(windows, target_arch = "x86_64")))]
+    pub(super) image: Option<std::sync::Arc<super::storage::Mapping>>,
 }
 
 impl Owners {

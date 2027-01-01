@@ -1000,3 +1000,27 @@ for version and 3.3 MiB for Squares. Timing was inconclusive.
 
 - Before 408034800 bytes, SHA-256 `c2b13dee9379fbd42366fb409147b302b36bcbadd88c890afd6f02784bb39d55`
 - After 408019952 bytes, SHA-256 `47aacc2538f8c82d9a876b7c91ea6e8e23ebb86104efb3161face55676064387`
+
+### Keep the file mapping alive once per restored object table
+
+A restored object borrows its exclusive checked span from the old object
+table, like nursery objects borrowing their space. The table moves as a
+unit during minor collection and cloned storage is independent. Restore
+still checks alignment, bounds and overlap. The disk layout is unchanged.
+
+This isolated run against a1dbc967b used the same release recipe and 21
+warm pairs. Version used 111 → 104 ms user CPU, 96 → 91 ms system CPU,
+36,839 → 36,287 minor faults and no major faults. Total process CPU fell
+207.09 → 193.48 ms (0.932, 0.908–0.971). First output for both application
+benchmarks remained inconclusive. In four of five debugger runs the helper
+installer finished after the object table.
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 131.98 → 128.26 | 0.968 (0.927–1.035) | 153.63 → 144.88 | 0.981 (0.907–1.026) | 286.0 → 286.5 |
+| OCICL lint | 138.04 → 137.09 | 0.991 (0.941–1.055) | 158.72 → 154.72 | 0.968 (0.927–1.064) | 291.0 → 291.7 |
+| Squares | 41.79 → 44.54 | 0.977 (0.844–1.104) | 47.12 → 49.27 | 0.939 (0.839–1.064) | 56.0 → 56.1 |
+| Compiler eval | 148.48 → 139.92 | 0.927 (0.873–0.976) | 167.19 → 155.69 | 0.938 (0.880–0.978) | 138.4 → 137.5 |
+
+- Before 408034800 bytes, SHA-256 `c2b13dee9379fbd42366fb409147b302b36bcbadd88c890afd6f02784bb39d55`
+- After 408032576 bytes, SHA-256 `ad8e57739c0ebfd1d64e3984c9bfa79d5320e51355ddb5841b0824fec93c896f`
