@@ -47,6 +47,12 @@ else
     exit 1
 fi
 
+if [[ $(uname -sm) == "Linux x86_64" ]]; then
+    actual=$(cd "$work/elsewhere" && EGCL_VERIFY_IMAGE=1 ../app 2>&1)
+    [[ "$actual" == "$expected" ]] || { echo "FAIL verified application $actual"; exit 1; }
+    echo "PASS fully verified application matches normal launch"
+fi
+
 # Save again from a restored image: its toplevel loads more code and
 # saves. The restored code is written out from the first image's helper
 # section, which the program keeps compressed, with the code loaded since.

@@ -155,10 +155,21 @@ pub(super) fn publish(
         return Err("helper extent mismatch".into());
     }
     let file_start = (offset + 24).next_multiple_of(PAGE);
+    place(window, POOL_BYTES, text, fd, file_start)
+}
+
+pub(super) fn place(
+    window: &Window,
+    first: usize,
+    text: &[u8],
+    fd: RawFd,
+    file_start: usize,
+) -> Result<(), String> {
+    let len = text.len();
     // SAFETY: the bounded interval belongs to this fresh window and
     // contains no accessible pages. The caller keeps the file immutable.
     unsafe {
-        let base = window.base.as_ptr().add(POOL_BYTES);
+        let base = window.base.as_ptr().add(first);
         let view = mmap(
             std::ptr::null_mut(),
             len,
@@ -168,10 +179,10 @@ pub(super) fn publish(
             file_start as i64,
         );
         if view.addr() == usize::MAX {
-            // The ordinary batch transition will seal this private copy.
+            // The caller seals this private copy before publishing it.
             window
-                .protect(POOL_BYTES, len, RW)
-                .map_err(|_| "helper copy space")?;
+                .protect(first, len, RW)
+                .map_err(|_| "code copy space")?;
             base.copy_from_nonoverlapping(text.as_ptr(), len);
         } else {
             let flags = libc::MREMAP_MAYMOVE | libc::MREMAP_FIXED;

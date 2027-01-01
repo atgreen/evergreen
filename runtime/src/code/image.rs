@@ -10,6 +10,8 @@ use std::{collections::HashMap, fs::File};
 use std::{io::Seek, os::fd::AsRawFd};
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 mod linked;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub(super) mod compiler;
 
 fn next(input: &mut &[u8]) -> Result<usize, String> {
     let (head, tail) =

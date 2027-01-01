@@ -762,3 +762,31 @@ output (8.906, 95% interval 8.190–9.438).
 
 - Before 392,561,648 bytes, SHA-256 `a3b07a117cd3bc2010b0bbfa1906881ea15ea59f9bcfc2fc324563f94788ee5f`
 - After 392,740,304 bytes, SHA-256 `6ffa2445dd9826486f1a69ed81c0b5e399033860614b2be69b0bedbddfc48d9c`
+
+### Pack the resident compiler with Linux x86-64 applications
+
+EGUNIT03 keeps the compiler unit's names and literal graph. Instead of
+separate unlinked instruction buffers, it stores verified metadata and a
+single page-aligned run of code. The writer checks every object, compares
+decoded metadata and recovers the original bytes from the linked text.
+The loader bounds each body and section, installs the original callable
+identities for guarded calls and maps the code read/execute. A second save
+can recover ordinary objects. EGCL_VERIFY_IMAGE=1 reconstructs, verifies,
+relinks and compares the whole unit. Separate files, interactive builds,
+language workers and incompatible layouts keep EGUNIT02.
+
+Use the release recipe above against 59310da81. Across 21 warm pairs,
+version used 262 → 164 ms user CPU, 237 → 171 ms system CPU and
+68,438 → 54,258 minor faults. No major faults. The executable grew
+0.82 MiB. Other builds were running and individual timings varied widely.
+The ratio column uses the paired samples, particularly important for lint.
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 214.43 → 176.98 | 0.827 (0.772–0.881) | 244.97 → 203.59 | 0.808 (0.762–0.894) | 535.5 → 479.7 |
+| OCICL lint | 371.39 → 183.62 | 0.789 (0.695–0.906) | 420.55 → 214.20 | 0.806 (0.645–0.878) | 538.4 → 483.1 |
+| Squares | 168.96 → 100.14 | 0.585 (0.547–0.669) | 178.56 → 106.17 | 0.555 (0.509–0.665) | 140.3 → 80.8 |
+| Compiler eval | 150.49 → 150.14 | 0.998 (0.932–1.137) | 170.04 → 170.67 | 1.004 (0.932–1.203) | 140.3 → 137.6 |
+
+- Before 392,740,304 bytes, SHA-256 `6ffa2445dd9826486f1a69ed81c0b5e399033860614b2be69b0bedbddfc48d9c`
+- After 393,600,464 bytes, SHA-256 `04f5961264b2ff0099b63f03dbb39d6fc0946b35ead08142702e1cfb5a11da0d`

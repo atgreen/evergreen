@@ -336,3 +336,24 @@ fn stream<'a>(
             })())
         })
 }
+
+// Recreate a regular compiler object before running the ordinary verifier.
+// The on-disk relocation positions are untrusted here.
+pub(crate) fn original_compiler(prefix: &[u8], text: &[u8]) -> Result<Vec<u8>, LoadError> {
+    let mut r = Reader(prefix);
+    let h = Header::read(&mut r, Target::X64)?;
+    if h.len as usize != text.len() {
+        return Err(LoadError::Format);
+    }
+    let fixes = r.word()?;
+    r.word()?;
+    r.word()?;
+    let mut bytes = [prefix, text].concat();
+    let out = &mut bytes[prefix.len()..];
+    for _ in 0..(fixes & 0x7fff_ffff) {
+        let (pos, _, _) = r.record(fixes >> 31 != 0)?;
+        let at = pos as usize;
+        out.get_mut(at..at + 4).ok_or(LoadError::Bounds)?.fill(0);
+    }
+    Ok(bytes)
+}

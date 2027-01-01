@@ -1028,35 +1028,56 @@ fn execute(
             blobs.push(input.blob()?);
         }
     }
-    let mut checked = verify_all(&blobs).into_iter();
-    let mut pending = variant_slots.iter().copied().peekable();
-    for slot in 0..count {
-        let body = checked.next().unwrap().map_err(load_error)?;
-        let counts = body.argument_counts();
-        let argc = if cold {
-            if repl || (file && !rebuild) {
-                3
+    let resident = can_save && names.iter().any(|name| name == "EGCL.XC::LOAD-SOURCE");
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    let packed = application.as_ref().and_then(|app| app.packed)
+        .map(|offset| egcl_runtime::code::PackedCompiler::read(bytes, &blobs, offset, input.0.len()))
+        .transpose()?;
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    let prepared = if let (Some(packed), Some(app)) = (&packed, &application) {
+        if !resident || blobs.len() != count {
+            return Err("invalid compiler unit".into());
+        }
+        // SAFETY: only a unit from our own executable can be packed.
+        Some(unsafe {
+            packed.link(&app.file, !app.embedded_app, symbols.len(), &strings, root_count, &graph)?
+        })
+    } else {
+        None
+    };
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    let prepared: Option<Window> = None;
+    if prepared.is_none() {
+        let mut checked = verify_all(&blobs).into_iter();
+        let mut pending = variant_slots.iter().copied().peekable();
+        for slot in 0..count {
+            let body = checked.next().unwrap().map_err(load_error)?;
+            let counts = body.argument_counts();
+            let argc = if cold {
+                if repl || (file && !rebuild) {
+                    3
+                } else {
+                    1 + usize::from(file)
+                }
             } else {
-                1 + usize::from(file)
-            }
-        } else {
-            args.len()
-        };
-        if application.is_none() && !listing && slot == entry && !counts.contains(&(argc as u32)) {
-            let expected = if counts.start() == counts.end() {
-                counts.start().to_string()
-            } else {
-                format!("{} to {}", counts.start(), counts.end())
+                args.len()
             };
-            return Err(format!("{} expects {expected} arguments, got {}", names[slot], argc));
+            if application.is_none() && !listing && slot == entry && !counts.contains(&(argc as u32)) {
+                let expected = if counts.start() == counts.end() {
+                    counts.start().to_string()
+                } else {
+                    format!("{} to {}", counts.start(), counts.end())
+                };
+                return Err(format!("{} expects {expected} arguments, got {}", names[slot], argc));
+            }
+            baseline.push(body);
+            if pending.next_if_eq(&slot).is_some() {
+                variants.push((slot, checked.next().unwrap().map_err(load_error)?));
+            }
         }
-        baseline.push(body);
-        if pending.next_if_eq(&slot).is_some() {
-            variants.push((slot, checked.next().unwrap().map_err(load_error)?));
+        if !input.0.is_empty() {
+            return Err("trailing compiler output".into());
         }
-    }
-    if !input.0.is_empty() {
-        return Err("trailing compiler output".into());
     }
     let mut local = None;
     let interactive = image.is_some();
@@ -1065,7 +1086,6 @@ fn execute(
     let mut feedback = None;
     // A saved application can host the same compiler as a cold window.
     // Select the nursery before linking, since restore inherits its budgets.
-    let resident = can_save && names.iter().any(|name| name == "EGCL.XC::LOAD-SOURCE");
     let (w, mut bodies) = if let Some(current) = image {
         let w = current.window;
         restore = current.restore;
@@ -1083,7 +1103,11 @@ fn execute(
         } else {
             Window::link_with_graph
         };
-        let window = link(baseline, symbols.len(), &strings, root_count, &graph).map_err(load_error)?;
+        let window = if let Some(w) = prepared {
+            w
+        } else {
+            link(baseline, symbols.len(), &strings, root_count, &graph).map_err(load_error)?
+        };
         (local.insert(window), (0..count).collect())
     };
     for (&id, name) in bodies.iter().zip(&names) {
@@ -1481,11 +1505,20 @@ fn execute(
             }
             let name = w.string_value(*path).ok_or("invalid image path")?;
             let start = w.image_entry(*resume).ok_or("invalid image entry")?;
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            let original = packed.as_ref().map(|p| p.original()).transpose()?;
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            let (bytes, blobs) = match &original {
+                Some(unit) => (unit.unit.as_slice(), unit.blobs()),
+                None => (bytes, blobs),
+            };
             application::save(
                 w,
                 &name,
                 *executable != w.conses.nil(),
                 bytes,
+                #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+                (resident && application.is_some()).then_some(&blobs),
                 *COMPILER_ID.get().unwrap(),
                 start,
             )?;

@@ -78,6 +78,8 @@ pub use helpers::HelperRetry;
 mod deflate;
 mod inflate;
 mod image;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub use image::compiler::PackedCompiler;
 mod live;
 pub use live::{LiveCallee, LiveRequest, LiveWorker};
 mod packets;
@@ -2539,8 +2541,8 @@ enum LinkMode<'a> {
     Live,
     Helper(Option<helpers::Run<'a>>),
     Unit,
-    // The unpublished compiler window owns the writable span up to end.
-    Packed { end: usize, originals: Option<usize> },
+    // The unpublished compiler window owns the span up to end.
+    Packed { end: usize, originals: Option<usize>, mapped: bool },
 }
 
 impl Window {
@@ -3152,6 +3154,17 @@ impl Window {
         Self::link_graph(objects, symbols, strings, root_count, graph, true)
     }
 
+    // Packed guards compare a slot with the original callable identity.
+    // These addresses are process-local even when the text is shareable.
+    fn seal_originals(&self, start: usize, count: usize) -> Result<(), LoadError> {
+        for id in 0..count {
+            let identity = self.callable(id)?;
+            // SAFETY: this private table has one aligned word per body.
+            unsafe { self.base.as_ptr().add(start).cast::<usize>().add(id).write(identity) };
+        }
+        self.protect(start, (count * size_of::<usize>()).next_multiple_of(protection_granule()), RO)
+    }
+
     fn link_graph(
         objects: Vec<Verified<'_>>,
         symbols: usize,
@@ -3226,7 +3239,7 @@ impl Window {
             } else {
                 end = end.next_multiple_of(granule);
                 w.protect(first, end - first, RW)?;
-                LinkMode::Packed { end, originals }
+                LinkMode::Packed { end, originals, mapped: false }
             };
             for obj in pending.by_ref().take(count) {
                 if obj.metadata.definition as usize != slot + 1 {
@@ -3242,12 +3255,7 @@ impl Window {
             }
         }
         if let Some(start) = originals {
-            for id in 0..slot {
-                let identity = w.callable(id)?;
-                // SAFETY: this private table has one aligned word per body.
-                unsafe { w.base.as_ptr().add(start).cast::<usize>().add(id).write(identity) };
-            }
-            w.protect(start, (slot * size_of::<usize>()).next_multiple_of(granule), RO)?;
+            w.seal_originals(start, slot)?;
         }
         #[cfg(target_family = "wasm")]
         w.install_module()?;
@@ -3403,7 +3411,8 @@ impl Window {
             (_, Some(batch)) if batched => batch.data_next,
             _ => page + n + guard_bytes,
         };
-        let mapped = batched && self.protection_batch.as_ref().is_some_and(|b| b.mapped);
+        let mapped = matches!(mode, LinkMode::Packed { mapped: true, .. })
+            || batched && self.protection_batch.as_ref().is_some_and(|b| b.mapped);
         let mut text = if mapped {
             std::borrow::Cow::Borrowed(obj.text)
         } else {

@@ -2956,6 +2956,47 @@ mod tests {
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[test]
+    fn packed_compiler_checks_extents_and_round_trips() {
+        use crate::code::PackedCompiler;
+        use std::io::Write;
+        let bytes = object(1, 0);
+        let mut unit = (bytes.len() as u32).to_le_bytes().to_vec();
+        unit.extend(&bytes);
+        let obj = crate::object::verify(&unit[4..]).unwrap();
+        let w = Window::link_compiler(vec![obj], 0, &[], 0, &[]).unwrap();
+        let mut data = w.pack_compiler(&unit, &[&unit[4..]], 0).unwrap().unwrap();
+        let end = 4 + u32::from_le_bytes(data[..4].try_into().unwrap()) as usize;
+        let path = std::env::temp_dir().join(format!("egcl-compiler-{}", std::process::id()));
+        let mut file = std::fs::File::options()
+            .read(true).write(true).create_new(true).open(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        file.write_all(&data).unwrap();
+        let blobs = [&data[4..end]];
+        let packed = PackedCompiler::read(&data, &blobs, 0, data.len() - end).unwrap();
+        assert_eq!(packed.original().unwrap().unit, unit);
+        for strict in [true, false] {
+            // SAFETY: this file contains the verified unit above and stays
+            // immutable until the window has been dropped.
+            let linked = unsafe { packed.link(&file, strict, 0, &[], 0, &[]) }.unwrap();
+            assert_eq!(linked.text(0), w.text(0));
+            assert!(linked.metadata(0) == w.metadata(0));
+        }
+        assert!(PackedCompiler::read(&data, &blobs, usize::MAX, data.len() - end).is_err());
+        assert!(PackedCompiler::read(&data, &blobs, 0, 7).is_err());
+        // A forged body length must fail before any instruction is used.
+        data[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+        let blobs = [&data[4..end]];
+        let bad = PackedCompiler::read(&data, &blobs, 0, data.len() - end).unwrap();
+        assert!(bad.original().is_err());
+        // A counter interrupts the contiguous run. Fall back to the normal unit.
+        let bytes = profiled_object();
+        let obj = crate::object::verify(&bytes).unwrap();
+        let w = Window::link_compiler(vec![obj], 0, &[], 0, &[]).unwrap();
+        assert!(w.pack_compiler(&bytes, &[&bytes], 0).unwrap().is_none());
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
     fn saved_helper_facts_match_verification_and_reject_corruption() {
         use std::io::{Read, Seek, Write};
         let path = std::env::temp_dir().join(format!("egcl-facts-{}", std::process::id()));
