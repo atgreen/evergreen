@@ -60,6 +60,60 @@ pub(crate) fn encode(obj: &Verified<'_>) -> Vec<u8> {
     out
 }
 
+// The verifier prefix places its fixups between the three counts
+// following the header and the first stack map.
+fn fix_header(r: &mut Reader<'_>) -> Result<(bool, usize), LoadError> {
+    Header::read(r, Target::X64)?;
+    let fix = r.word()?;
+    r.word()?;
+    r.word()?;
+    Ok((fix >> 31 != 0, (fix & 0x7fff_ffff) as usize))
+}
+
+pub(crate) fn extract_fixes(
+    prefix: &[u8],
+    out: &mut Vec<u8>,
+    mut emit: impl FnMut(u32, u32, u32),
+) -> Result<(), LoadError> {
+    let mut r = Reader(prefix);
+    let (compact, count) = fix_header(&mut r)?;
+    out.extend_from_slice(&prefix[..prefix.len() - r.0.len()]);
+    for _ in 0..count {
+        let (pos, kind, value) = r.record(compact)?;
+        emit(pos, kind, value);
+    }
+    out.extend_from_slice(r.0);
+    Ok(())
+}
+
+pub(crate) fn restore_fixes(
+    prefix: &[u8],
+    text_len: usize,
+    mut row: impl FnMut(usize) -> Result<(u32, u32, u32), LoadError>,
+) -> Result<Vec<u8>, LoadError> {
+    let mut r = Reader(prefix);
+    let (compact, count) = fix_header(&mut r)?;
+    if count > text_len / 4 {
+        return Err(LoadError::Bounds);
+    }
+    let mut out = prefix[..prefix.len() - r.0.len()].to_vec();
+    for i in 0..count {
+        let (pos, kind, value) = row(i)?;
+        if compact {
+            let short = |v| u16::try_from(v).map_err(|_| LoadError::Bounds);
+            out.extend_from_slice(&short(pos)?.to_le_bytes());
+            out.push(u8::try_from(kind).map_err(|_| LoadError::Bounds)?);
+            out.extend_from_slice(&short(value)?.to_le_bytes());
+        } else {
+            put(&mut out, pos);
+            put(&mut out, kind);
+            put(&mut out, value);
+        }
+    }
+    out.extend_from_slice(r.0);
+    Ok(out)
+}
+
 pub(crate) fn decode<'a>(
     prefix: &[u8],
     text: &'a [u8],
@@ -67,6 +121,7 @@ pub(crate) fn decode<'a>(
     archive: Option<&Archive>,
 ) -> Result<Verified<'a>, LoadError> {
     let mut r = Reader(prefix);
+    r.word()?; // First archive row, needed only for replay or another save.
     let h = Header::read(&mut r, Target::X64)?;
     let mut facts = Reader(extra);
     let fix = r.word()?;
@@ -108,9 +163,9 @@ pub(crate) fn decode<'a>(
             landing,
         });
     }
-    // The fixed displacements were resolved when the text was saved.
-    let skip = (fix & 0x7fff_ffff) as usize * stride;
-    r.0 = r.0.get(skip..).ok_or(LoadError::Bounds)?;
+    if (fix & 0x7fff_ffff) as usize > text.len() / 4 {
+        return Err(LoadError::Bounds);
+    }
     let mut returns = Vec::new();
     let mut polls = Vec::new();
     let mut return_masks = Vec::new();

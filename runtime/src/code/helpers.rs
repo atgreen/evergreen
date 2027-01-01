@@ -2983,6 +2983,17 @@ mod tests {
         }
         assert!(PackedCompiler::read(&data, &blobs, usize::MAX, data.len() - end, None).is_err());
         assert!(PackedCompiler::read(&data, &blobs, 0, 7, None).is_err());
+        // A malformed copy of the archive cannot be used for a second save.
+        let mut damaged = data.clone();
+        let footer = damaged.len() - 8;
+        let size = usize::from_le_bytes(damaged[footer..].try_into().unwrap());
+        damaged[footer - size] |= 6; // Reserved DEFLATE block type.
+        let blobs = [&damaged[4..end]];
+        let bad = PackedCompiler::read(&damaged, &blobs, 0, damaged.len() - end, None).unwrap();
+        assert!(bad.original().is_err());
+        damaged[footer..].fill(0xff);
+        let blobs = [&damaged[4..end]];
+        assert!(PackedCompiler::read(&damaged, &blobs, 0, damaged.len() - end, None).is_err());
         // A forged body length must fail before any instruction is used.
         data[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
         let blobs = [&data[4..end]];
@@ -3083,9 +3094,17 @@ mod tests {
         let records = counter + size_of::<profile::Counts>();
         let size = usize::from_le_bytes(image[records+8..records+16].try_into().unwrap());
         let facts = records + 24 + size;
-        // Recompute the checksum so only the inner representation fails.
-        for (at, expected) in [(counter, "incorrect saved counters"), (facts, "Format")] {
-            image[at] ^= 1;
+        // Recompute the outer checksum so each inner failure is exercised.
+        let footer = crate::heap::image::HEADER * 8
+            + usize::from_le_bytes(image[24..32].try_into().unwrap()) - 8;
+        let packed = footer - usize::from_le_bytes(image[footer..footer + 8].try_into().unwrap());
+        for (at, mask, expected) in [
+            (counter, 1, "incorrect saved counters"),
+            (facts, 1, "Format"),
+            (records + 16, 1, "Bounds"), // Row 1 is past the only patch.
+            (packed, 4, "invalid deflate block type"),
+        ] {
+            image[at] ^= mask;
             let sum = crate::heap::image::checksum(&image[16..]);
             image[8..16].copy_from_slice(&sum.to_le_bytes());
             file.rewind().unwrap();
@@ -3093,7 +3112,20 @@ mod tests {
             file.rewind().unwrap();
             let error = unsafe { fresh().restore_window(&mut file) }.unwrap_err();
             assert!(error.contains(expected), "{error}");
-            image[at] ^= 1;
+            if at == packed {
+                // The running app needs only the linked code and hot records.
+                // Re-saving must recover the original fixups and fail here.
+                file.rewind().unwrap();
+                let mut app = fresh();
+                unsafe { app.restore_embedded_application(&mut file) }.unwrap();
+                let path = std::env::temp_dir().join(format!("egcl-copy-{}", std::process::id()));
+                let mut copy = std::fs::File::options()
+                    .write(true).create_new(true).open(&path).unwrap();
+                std::fs::remove_file(path).unwrap();
+                let error = app.dump_window(&mut copy, b"unit").unwrap_err();
+                assert!(error.contains(expected), "{error}");
+            }
+            image[at] ^= mask;
         }
     }
 

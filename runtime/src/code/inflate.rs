@@ -285,7 +285,7 @@ impl Sink for Fixed<'_> {
     }
 }
 
-fn inflate_prefix(input: &[u8], limit: usize) -> Result<(Vec<u8>, usize), String> {
+pub(super) fn inflate_prefix(input: &[u8], limit: usize) -> Result<(Vec<u8>, usize), String> {
     let mut out = Vec::with_capacity(limit.min(input.len().saturating_mul(4)));
     let used = inflate_stream(input, limit, &mut out)?;
     Ok((out, used))

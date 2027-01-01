@@ -7,7 +7,7 @@ use super::*;
 use helpers::POOL_BYTES;
 use std::os::fd::RawFd;
 
-pub(super) const PREPARED: usize = usize::from_le_bytes(*b"EGLINK04");
+pub(super) const PREPARED: usize = usize::from_le_bytes(*b"EGLINK05");
 pub(super) const MAGIC: usize = usize::from_le_bytes(*b"EGLINK01");
 
 fn word(output: &mut Vec<u8>, value: usize) {
@@ -21,17 +21,19 @@ pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Ve
     let mut text = Vec::new();
     let mut profiles = Vec::new();
     let mut counters = Vec::new();
+    let mut fixes = relocations::Writer::default();
     for ordinal in 0..count {
         let len = next(&mut input)?;
         let (bytes, rest) = input.split_at_checked(len).ok_or("short object")?;
         input = rest;
         let object = crate::object::verify(bytes).map_err(|_| "bad saved object")?;
         let prefix = &bytes[..len - object.text.len()];
-        word(&mut metadata, prefix.len());
-        metadata.extend_from_slice(prefix);
         if prepared {
+            let short = fixes.extract(prefix, object.text.len())?;
+            word(&mut metadata, short.len());
+            metadata.extend_from_slice(&short);
             let facts = crate::object::saved::encode(&object);
-            let copy = crate::object::saved::decode(prefix, object.text, &facts, None)
+            let copy = crate::object::saved::decode(&short, object.text, &facts, None)
                 .map_err(|e| format!("invalid saved helper facts: {e:?}"))?;
             let profiles = object.patches.iter().filter_map(|(pos, d)| match d {
                 Destination::Profile { kind, operation } => Some((*pos, *kind, *operation)),
@@ -49,6 +51,9 @@ pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Ve
             }
             word(&mut metadata, facts.len());
             metadata.extend_from_slice(&facts);
+        } else {
+            word(&mut metadata, prefix.len());
+            metadata.extend_from_slice(prefix);
         }
         word(&mut metadata, object.text.len());
         let begin = text.len();
@@ -95,6 +100,9 @@ pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Ve
         word(&mut metadata, next(&mut input)?);
     }
     metadata.extend_from_slice(input);
+    if prepared {
+        fixes.append(&mut metadata)?;
+    }
     text.resize(text.len().next_multiple_of(PAGE), 0);
     for (i, at) in profiles.into_iter().enumerate() {
         let target = POOL_BYTES + text.len() + i * size_of::<profile::Counts>();
@@ -118,6 +126,17 @@ pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Ve
     output.extend_from_slice(&counters);
     output.extend_from_slice(&metadata);
     Ok(output)
+}
+
+// Recover the archive only when re-saving an embedded application.
+// Separate images have ordinary prefixes and no archive.
+pub(super) fn saved_fixes(mut framed: &[u8]) -> Result<Option<relocations::Rows>, String> {
+    if next(&mut framed)? != PREPARED {
+        return Ok(None);
+    }
+    let text_len = next(&mut framed)?;
+    let packed = relocations::split(&mut framed)?;
+    relocations::Rows::read(packed, text_len).map(Some)
 }
 
 pub(super) fn original(prefix: &[u8], text: &[u8]) -> Result<Vec<u8>, String> {
@@ -341,6 +360,16 @@ pub(super) fn visit<'a>(
     if count > meta.len() / 32 {
         return Err("invalid linked count".into());
     }
+    let fixes = if prepared {
+        let packed = relocations::split(meta)?;
+        if archive.is_none() {
+            Some(relocations::Rows::read(packed, text.len())?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     let mut plans = Vec::with_capacity(if archive.is_some() { 0 } else { count });
     for _ in 0..count {
         let size = next(meta)?;
@@ -393,7 +422,14 @@ pub(super) fn visit<'a>(
         return Ok(());
     }
     let check = |p: &Plan<'a>| {
-        let obj = crate::object::verify_x64(p.prefix, Some(p.code))?;
+        let restored;
+        let prefix = if let Some(rows) = &fixes {
+            restored = rows.restore(p.prefix, p.code.len())?;
+            &restored[..]
+        } else {
+            p.prefix
+        };
+        let obj = crate::object::verify_x64(prefix, Some(p.code))?;
         // A diagnostic launch must check both representations, including
         // facts not used by the ordinary verifier.
         if p.facts
@@ -401,7 +437,9 @@ pub(super) fn visit<'a>(
         {
             return Err(LoadError::Format);
         }
-        Ok(obj)
+        // Verification borrowed a temporary prefix. Only the original
+        // mapped instructions need to outlive this check.
+        Ok(crate::object::Verified { text: p.code, ..obj })
     };
     let mut install = |plan: &Plan<'a>, object: Result<_, LoadError>| {
         let object = object.map_err(|e| format!("bad linked body: {e:?}"))?;

@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 
 const LOOP_DELAY: Duration = Duration::from_millis(20);
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-const PACKED: &[u8; 8] = b"EGUNIT03";
+const PACKED: &[u8; 8] = b"EGUNIT04";
 const MAGIC: &[u8; 8] = b"EGUNIT02";
 
 // Diagnostic only. Compile from the restored unit while the window owner
