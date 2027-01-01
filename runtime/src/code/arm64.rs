@@ -680,6 +680,8 @@ impl Unit {
             rest_start: self.has_rest.then(|| self.arity - 1),
             checkpoints: vec![],
             resumes: resume_points(code, records)?,
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            saved_resumes: None,
         })
     }
 }

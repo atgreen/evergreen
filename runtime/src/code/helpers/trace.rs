@@ -195,6 +195,8 @@ impl Arena {
             m.poll_masks = Vec::new();
             m.polls = Vec::new();
             m.resumes = Vec::new();
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            { m.saved_resumes = None; }
         }
         if dead.is_empty() {
             return false;

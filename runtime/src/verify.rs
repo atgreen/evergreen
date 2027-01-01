@@ -106,7 +106,7 @@ pub struct Map<'a> {
 
 /// Depths below FP in bytes, measured to the end of each region.
 /// The outgoing area occupies the bottom of the frame.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
     pub tagged_end: u32,
     pub scalar_end: u32,

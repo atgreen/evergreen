@@ -100,6 +100,7 @@ pub struct PromotionFailure;
 /// runs with every other thread stopped, uses `get_mut` and no locks.
 #[derive(Default)]
 struct Identity {
+    saved: Option<Box<SavedHashes>>,
     shards: [std::sync::RwLock<Shard>; 16],
     serial: std::sync::atomic::AtomicU32,
 }
@@ -111,12 +112,61 @@ struct Shard {
     pending: Vec<usize>,
 }
 
+// Map a block start to its rank in a file-ordered table. Callers
+// validate the low tag and liveness against the selected entry.
+#[derive(Default)]
+struct BlockRanks(Vec<[u64; 2]>);
+
+impl BlockRanks {
+    fn append(&mut self, offset: usize, rank: usize) {
+        let block = offset / STRIDE;
+        let group = block / 64;
+        if group >= self.0.len() {
+            self.0.resize(group + 1, [0, rank as u64]);
+        }
+        self.0[group][0] |= 1 << (block % 64);
+    }
+
+    fn lookup(rows: &[[u64; 2]], offset: usize) -> Option<usize> {
+        let block = offset / STRIDE;
+        let &[bits, start] = rows.get(block / 64)?;
+        let mark = 1u64 << (block % 64);
+        if bits & mark == 0 {
+            return None;
+        }
+        (start as usize).checked_add((bits & (mark - 1)).count_ones() as usize)
+    }
+}
+
+// A saved hash is keyed by byte offset, independent of where the heap
+// landed. Each mask ranks the hashed blocks in one KiB. The record
+// itself checks the tag. Cleared entries retain their rank after sweep.
+struct SavedHashes {
+    base: usize,
+    groups: storage::Storage<[u64; 2]>,
+    entries: storage::Storage<[usize; 2]>,
+}
+
+impl SavedHashes {
+    fn position(&self, key: usize) -> Option<usize> {
+        let offset = key.wrapping_sub(self.base);
+        let i = BlockRanks::lookup(&self.groups, offset)?;
+        let &[key, hash] = self.entries.get(i)?;
+        (key == offset && hash != 0).then_some(i)
+    }
+}
+
 impl Identity {
     fn shard(v: usize) -> usize {
         (v >> 4) % 16
     }
 
     fn get(&self, v: usize) -> Option<u32> {
+        if let Some(saved) = &self.saved
+            && let Some(i) = saved.position(v)
+        {
+            return Some(saved.entries[i][1] as u32);
+        }
         self.shards[Self::shard(v)].read().unwrap().map.get(&v).copied()
     }
 
@@ -144,6 +194,11 @@ impl Identity {
     }
 
     fn remove(&mut self, v: usize) -> Option<u32> {
+        if let Some(saved) = &mut self.saved
+            && let Some(i) = saved.position(v)
+        {
+            return Some(std::mem::take(&mut saved.entries[i][1]) as u32);
+        }
         self.map_mut(v).remove(&v)
     }
 
@@ -172,7 +227,7 @@ pub struct ConsSpace {
     rassoc_ascii: u128,
     pub(crate) objects: objects::Objects,
     grove: Option<grove::Collector>,
-    nil: Box<Pair>,
+    nil: storage::Storage<Pair>,
     young: Vec<Pair>,
     spare: Vec<Pair>,
     next: usize,
@@ -206,6 +261,13 @@ pub struct ConsSpace {
 }
 
 impl ConsSpace {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn leave_objects_to_process_exit(&mut self) {
+        // The promoted suffix can hold many independent allocations.
+        // Keep the collector's own Drop (including its worker join) intact.
+        std::mem::forget(std::mem::take(&mut self.objects.old.owners));
+    }
+
     pub(crate) fn program(cells: usize) -> Self {
         #[cfg(not(target_family = "wasm"))]
         let old = 1usize << 30;
@@ -230,15 +292,15 @@ impl ConsSpace {
     }
 
     pub fn with_old_capacity(capacity: usize, old_size: usize) -> Self {
-        let mut nil = Box::<Pair>::default();
-        let address = word(&nil);
-        *nil = Pair::new(address, address);
+        let mut nil = vec![Pair::default()].into_boxed_slice();
+        let address = word(&nil[0]);
+        nil[0] = Pair::new(address, address);
         Self {
             rassoc_key: Default::default(),
             rassoc_ascii: 0,
             objects: objects::Objects::default(),
             grove: None,
-            nil,
+            nil: nil.into(),
             young: semispace(capacity),
             spare: semispace(capacity),
             next: 0,
@@ -317,7 +379,7 @@ impl ConsSpace {
     }
 
     pub fn nil(&self) -> usize {
-        word(&self.nil)
+        word(&self.nil[0])
     }
     pub fn cons(&mut self, car: usize, cdr: usize) -> Option<usize> {
         let pair = self.young.get(self.next)?;
@@ -352,7 +414,7 @@ impl ConsSpace {
     }
     pub fn fields(&self, v: usize) -> Option<(usize, usize)> {
         if v == self.nil() {
-            Some(self.nil.words())
+            Some(self.nil[0].words())
         } else if let Some(i) = self.nursery(v) {
             Some(self.young[i].words())
         } else {
@@ -696,16 +758,24 @@ impl ConsSpace {
         }
         // Only assigned hashes can become stale. Keep young entries until
         // forwarding, including unmarked keys that young_hashes will remove.
-        for shard in &mut self.identity.shards {
-            shard.get_mut().unwrap().map.retain(|&v, _| {
-                if let Some(i) = index(&self.mapped, v) {
-                    marked[i]
-                } else if let Some(i) = index(&self.old, v) {
-                    marked[self.mapped.len() + i]
-                } else {
-                    objects.contains(&v) || !self.objects.old.index.contains_key(&v)
+        let live = |v: usize| {
+            if let Some(i) = index(&self.mapped, v) {
+                marked[i]
+            } else if let Some(i) = index(&self.old, v) {
+                marked[self.mapped.len() + i]
+            } else {
+                objects.contains(&v) || !self.objects.old.index.contains_key(&v)
+            }
+        };
+        if let Some(saved) = &mut self.identity.saved {
+            for [key, hash] in saved.entries.iter_mut() {
+                if *hash != 0 && !live(saved.base + *key) {
+                    *hash = 0;
                 }
-            });
+            }
+        }
+        for shard in &mut self.identity.shards {
+            shard.get_mut().unwrap().map.retain(|&v, _| live(v));
         }
         let count = paused::workers(marked.len());
         if count > 1 {
@@ -731,14 +801,14 @@ impl ConsSpace {
             gc.swept();
         }
         // The weak identity index drops swept addresses before any reuse.
-        let identity = &mut self.identity;
+        let identity = &self.identity;
         self.weak
-            .retain(|k, v| identity.map_mut(*k).contains_key(k) && identity.map_mut(*v).contains_key(v));
+            .retain(|k, v| identity.get(*k).is_some() && identity.get(*v).is_some());
         elapsed
     }
 
     fn sweep(&mut self, roots: &[usize]) -> usize {
-        let count = paused::workers(self.occupied.len() + self.objects.old.owners.len() + self.next);
+        let count = paused::workers(self.occupied.len() + self.objects.old.len() + self.next);
         if count == 1 {
             let mut marks = grove::Marks::new(self.occupied.len());
             let needed = self.trace(roots, &mut marks);
@@ -848,7 +918,7 @@ impl ConsSpace {
             .objects
             .dirty
             .drain()
-            .map(|(value, card)| (old.index[&value], card))
+            .map(|(value, card)| (old.index.get(&value).unwrap(), card))
             .collect();
         self.objects.slot_cards.drain(&mut cards);
         cards.sort_unstable();
@@ -862,7 +932,9 @@ impl ConsSpace {
         }
         for (index, card) in cards {
             evacuation.stats.scanned_cards += 1;
-            evacuation.trace_slots(self, &mut old.owners[index], true, Some(card));
+            let value = old.key(index);
+            let words = old.slots_mut(index).expect("only slot objects have dirty cards");
+            evacuation.trace_slots(self, value, words, true, Some(card));
         }
         // Leaf promotions during this pass landed in the temporary table.
         for obj in std::mem::take(&mut self.objects.old).owners {

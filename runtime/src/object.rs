@@ -8,6 +8,8 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub(crate) mod saved;
 mod arm64;
 pub(crate) use arm64::relative_branch as arm64_branch;
 mod ppc64le;
@@ -74,7 +76,7 @@ impl ResumeKeys {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Resume {
     pub operation: u32,
     pub phase: Phase,
@@ -89,7 +91,7 @@ pub struct Resume {
     pub(crate) direct_call: Option<(u32, u32)>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub(crate) struct Checkpoint {
     pub operation: u32,
     pub phase: Phase,
@@ -100,12 +102,25 @@ pub(crate) struct Checkpoint {
 /// A logical activation at an exact poll return address. Equal PCs
 /// form a chain from the physical caller to the innermost callee.
 /// Diagnostic only: never used for root enumeration or control transfer.
+#[derive(PartialEq)]
 pub(crate) struct InlineSite {
     pub pc: u32,
     pub definition: u32,
     pub operation: u32,
 }
 
+impl Metadata {
+    /// Standalone compiler and helper code can read records from a saved
+    /// image. Normal verified objects keep the original vector interface.
+    pub fn resume_points(&self) -> impl Iterator<Item = Resume> + '_ {
+        let iter = self.resumes.iter().copied();
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        let iter = iter.chain(self.saved_resumes.iter().flat_map(|r| r.iter()));
+        iter
+    }
+}
+
+#[derive(PartialEq)]
 pub struct Metadata {
     pub(crate) inline_polls: Vec<InlineSite>,
     pub osr_sources: Vec<crate::osr::Entry>,
@@ -123,6 +138,8 @@ pub struct Metadata {
     pub poll_masks: Vec<u64>,
     pub polls: Vec<u32>,
     pub resumes: Vec<Resume>,
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub(crate) saved_resumes: Option<Box<saved::Records>>,
 }
 
 fn read_inline_polls(
@@ -897,6 +914,12 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     if bytes.get(4..8) == Some(WASM64.to_le_bytes().as_slice()) {
         return wasm64::verify(bytes);
     }
+    verify_x64(bytes, None)
+}
+
+// Linked helper text lives in a separate region. Its displacement fields
+// must be checked against the final targets before publication.
+pub(crate) fn verify_x64<'a>(bytes: &'a [u8], linked: Option<&'a [u8]>) -> Result<Verified<'a>, LoadError> {
     let mut r = Reader(bytes);
     let header = Header::read(&mut r, Target::X64)?;
     let Header {
@@ -936,14 +959,18 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
     };
     let required = stride * (u64::from(fixes) + u64::from(states))
         + map_bytes * u64::from(calls)
-        + u64::from(len);
+        + if linked.is_some() { 0 } else { u64::from(len) };
     let extra = (r.0.len() as u64)
         .checked_sub(required)
         .ok_or(LoadError::Bounds)?;
     if has_inline_polls != (extra != 0) || extra % 12 != 0 || extra / 12 > 16 * u64::from(calls) {
         return Err(LoadError::Bounds);
     }
-    let text = &bytes[bytes.len() - len as usize..];
+    let text = match linked {
+        Some(text) if text.len() == len as usize => text,
+        Some(_) => return Err(LoadError::Bounds),
+        None => &bytes[bytes.len() - len as usize..],
+    };
     // Both emitters check the full count before copying incoming words
     // into canonical homes. The walker depends on this exact stack extent.
     let (body, prefix) = x64_prefix(text)?;
@@ -1031,7 +1058,7 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
         }
         end = pos + 4;
         let before = &text[..pos as usize];
-        if text[pos as usize..end as usize] != [0; 4] {
+        if linked.is_none() && text[pos as usize..end as usize] != [0; 4] {
             return Err(LoadError::Fixup);
         }
         // A sampled dispatch still calls the exact callable loaded from
@@ -1887,6 +1914,8 @@ pub fn verify(bytes: &[u8]) -> Result<Verified<'_>, LoadError> {
             poll_masks,
             polls,
             resumes,
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            saved_resumes: None,
         },
         text,
         patches,

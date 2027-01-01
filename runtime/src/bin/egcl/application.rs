@@ -28,6 +28,8 @@ use policy::{Origin, Policy};
 use std::time::{Duration, Instant};
 
 const LOOP_DELAY: Duration = Duration::from_millis(20);
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const PACKED: &[u8; 8] = b"EGUNIT03";
 const MAGIC: &[u8; 8] = b"EGUNIT02";
 
 // Diagnostic only. Compile from the restored unit while the window owner
@@ -1541,6 +1543,8 @@ pub(super) fn save(
     name: &str,
     executable: bool,
     code: &[u8],
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    blobs: Option<&[&[u8]]>,
     compiler: u64,
     entry: usize,
 ) -> Result<(), String> {
@@ -1550,6 +1554,7 @@ pub(super) fn save(
         return Err("invalid destination".into());
     }
     let mut out = private_output(executable)
+        .read(executable && cfg!(all(target_os = "linux", target_arch = "x86_64")))
         .open(&temp)
         .map_err(|e| e.to_string())?;
     let result = (|| -> io::Result<()> {
@@ -1578,7 +1583,17 @@ pub(super) fn save(
         } else {
             0
         };
-        out.write_all(MAGIC)?;
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        let prepared = executable && std::env::var_os("EGCL_SAVE_REPL").is_none()
+            && std::env::var_os("EGCL_SAVE_LANGUAGE").is_none();
+        let magic = MAGIC;
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        let packed = if prepared && let Some(blobs) = blobs {
+            w.pack_compiler(code, blobs, offset as usize + 40).map_err(io::Error::other)?
+        } else { None };
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        let (code, magic) = packed.as_deref().map_or((code, magic), |bytes| (bytes, PACKED));
+        out.write_all(magic)?;
         for word in [
             compiler,
             entry as u64,
@@ -1590,7 +1605,35 @@ pub(super) fn save(
         out.write_all(code)?;
         let aligned = out.stream_position()?.next_multiple_of(16);
         out.seek(SeekFrom::Start(aligned))?;
-        w.dump_window(&mut out, &[]).map_err(io::Error::other)?;
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        let dump = if prepared {
+            w.dump_embedded_application(&mut out)
+        } else {
+            w.dump_window(&mut out, &[])
+        };
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+        let dump = w.dump_window(&mut out, &[]);
+        dump.map_err(io::Error::other)?;
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        if executable {
+            // Verify the actual bytes of the private temporary file before
+            // publication. No code from the new application is executed.
+            use std::os::unix::fs::FileExt;
+            let mut buf = vec![0; 65536];
+            let mut pos = offset + 40;
+            for bytes in code.chunks(buf.len()) {
+                let chunk = &mut buf[..bytes.len()];
+                out.read_exact_at(chunk, pos)?;
+                if chunk != bytes {
+                    return Err(io::Error::other("damaged application code"));
+                }
+                pos += bytes.len() as u64;
+            }
+            // SAFETY: the file is still exclusively owned by this writer.
+            let end = out.stream_position()?;
+            unsafe { egcl_runtime::heap::ConsSpace::check_saved_heap(&out, aligned, end) }
+                .map_err(io::Error::other)?;
+        }
         if executable {
             out.write_all(&offset.to_le_bytes())?;
             // The build marks the bundled REPL, which accepts runtime
@@ -1667,9 +1710,12 @@ fn sign(path: &Path) -> io::Result<()> {
 pub(super) struct Restore {
     pub(super) repl: bool,
     pub(super) worker: Option<Worker>,
-    file: File,
+    pub(super) file: File,
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub(super) packed: Option<(usize, egcl_runtime::code::Executable)>,
     pub(super) compiler: u64,
     entry: usize,
+    pub(super) embedded_app: bool,
     end: u64,
 }
 
@@ -1680,7 +1726,13 @@ impl Restore {
         }
         // SAFETY: The CLI accepts trusted build-local images only. The
         // original unit has just been linked in a fresh window.
-        let extra = unsafe { w.restore_window(&mut self.file) }?;
+        let extra = unsafe {
+            if self.embedded_app {
+                w.restore_embedded_application(&mut self.file)
+            } else {
+                w.restore_window(&mut self.file)
+            }
+        }?;
         if !extra.is_empty() || self.file.stream_position().map_err(|e| e.to_string())? != self.end
         {
             return Err("trailing application data".into());
@@ -1733,9 +1785,15 @@ fn load(mut file: File, offset: u64, repl: bool, worker: Option<Worker>) -> Comp
         let word = |i: usize| u64::from_le_bytes(header[i..i + 8].try_into().unwrap());
         let (compiler, entry, len) = (word(8), word(16), word(24));
         let start = file.stream_position()?;
+        let valid = &header[..8] == MAGIC;
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        let packed = (&header[..8] == PACKED && offset != 0 && !repl
+            && worker.is_none() && executable.is_some()).then_some(start as usize);
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        let valid = valid || packed.is_some();
         let limit = start
             .checked_add(len)
-            .filter(|&limit| &header[..8] == MAGIC && limit <= end)
+            .filter(|&limit| valid && limit <= end)
             .ok_or_else(|| io::Error::other("invalid application header"))?;
         let code = if let Some(bytes) = &executable {
             std::borrow::Cow::Borrowed(
@@ -1749,7 +1807,12 @@ fn load(mut file: File, offset: u64, repl: bool, worker: Option<Worker>) -> Comp
             file.read_exact(&mut code)?;
             std::borrow::Cow::Owned(code)
         };
-        if checksum(compiler, entry, &code) != word(32) {
+        // Only the running application's own image can rely on save-time
+        // checks. Keep external images, language workers and REPLs strict.
+        let embedded_app = cfg!(all(target_os = "linux", target_arch = "x86_64"))
+            && offset != 0 && !repl && worker.is_none() && executable.is_some()
+            && std::env::var_os("EGCL_VERIFY_IMAGE").is_none();
+        if !embedded_app && checksum(compiler, entry, &code) != word(32) {
             return Err(io::Error::other("damaged application code"));
         }
         let aligned = limit.next_multiple_of(16);
@@ -1762,6 +1825,9 @@ fn load(mut file: File, offset: u64, repl: bool, worker: Option<Worker>) -> Comp
                 file,
                 compiler,
                 entry: entry as usize,
+                embedded_app,
+                #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+                packed: packed.zip(executable.clone()),
                 end,
             },
         ))

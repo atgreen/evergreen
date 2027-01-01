@@ -43,12 +43,12 @@ struct Output {
     index: u64,
 }
 
-fn open(variable: &str, default: String, dump: bool) -> Option<File> {
+fn open(variable: &str, default: impl FnOnce() -> String, dump: bool) -> Option<File> {
     let path = std::env::var(variable).ok()?;
     if path.is_empty() || path == "0" {
         return None;
     }
-    let path = if path == "1" { default } else { path };
+    let path = if path == "1" { default() } else { path };
     let create = || -> io::Result<File> {
         let mut f = OpenOptions::new()
             .create_new(true)
@@ -91,10 +91,9 @@ pub(super) fn enabled() -> bool {
 }
 
 pub(super) fn publish(tier: &str, name: &str, bytes: &[u8]) {
-    let pid = std::process::id();
     let Some(output) = OUTPUT.get_or_init(|| {
-        let map = open("EGCL_PERF_MAP", format!("/tmp/perf-{pid}.map"), false);
-        let dump = open("EGCL_PERF_JITDUMP", format!("jit-{pid}.dump"), true);
+        let map = open("EGCL_PERF_MAP", || format!("/tmp/perf-{}.map", std::process::id()), false);
+        let dump = open("EGCL_PERF_JITDUMP", || format!("jit-{}.dump", std::process::id()), true);
         (map.is_some() || dump.is_some()).then(|| {
             Mutex::new(Output {
                 map,
@@ -128,7 +127,7 @@ pub(super) fn publish(tier: &str, name: &str, bytes: &[u8]) {
         record.extend(0u32.to_ne_bytes());
         record.extend(len.to_ne_bytes());
         record.extend(now().to_ne_bytes());
-        record.extend(pid.to_ne_bytes());
+        record.extend(std::process::id().to_ne_bytes());
         record.extend(unsafe { gettid() }.to_ne_bytes());
         for word in [address, address, size, index] {
             record.extend(word.to_ne_bytes())

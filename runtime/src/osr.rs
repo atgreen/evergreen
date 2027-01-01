@@ -7,7 +7,7 @@ use crate::{
     object::{Destination, LoadError, Phase, Resume},
 };
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct Entry {
     pub operation: u32,
     pub pc: u32,

@@ -111,7 +111,7 @@ impl Marker<'_> {
                     if !Objects::object_tag(v) {
                         continue;
                     }
-                    if let Some(&i) = h.objects.old.index.get(&v) {
+                    if let Some(i) = h.objects.old.index.get(&v) {
                         if self.owners[i].swap(true, Relaxed) {
                             continue;
                         }
@@ -148,7 +148,7 @@ impl ConsSpace {
             queue: Queue::default(),
             young: flags(self.next),
             old: flags(self.occupied.len()),
-            owners: flags(self.objects.old.owners.len()),
+            owners: flags(self.objects.old.len()),
             other: Default::default(),
         };
         marker
@@ -179,7 +179,7 @@ impl ConsSpace {
         }
         for (i, live) in marker.owners.into_iter().enumerate() {
             if live.into_inner() {
-                objects.insert(self.objects.old.owners[i].tagged());
+                objects.insert(self.objects.old.key(i));
             }
         }
         (
@@ -313,7 +313,7 @@ mod tests {
             .map(|obj| obj.tagged())
             .collect::<Vec<_>>();
         for (i, key) in seq.iter().enumerate() {
-            assert_eq!(h.objects.old.index.get(key), Some(&i));
+            assert_eq!(h.objects.old.index.get(key), Some(i));
         }
         let expected = if keep.first() == seq.first() {
             keep

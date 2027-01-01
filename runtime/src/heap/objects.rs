@@ -369,6 +369,15 @@ pub(super) enum Field {
 }
 
 impl Object {
+    pub(super) fn view(&self) -> View<'_> {
+        match self {
+            Object::Double(words) => View::Double(words),
+            Object::String(text) => View::String(&text.0),
+            Object::PackedVector(words) => View::PackedVector(words),
+            Object::Slots(words) => View::Slots(words),
+        }
+    }
+
     /// Only mixed instances encode a raw suffix. All other layouts
     /// retain the ordinary 32-bit word count.
     pub(super) fn instance_words(size: u32) -> Option<(usize, usize)> {
@@ -396,14 +405,17 @@ impl Object {
             Self::String(s) => s.tagged(),
             Self::PackedVector(words) => words.as_ptr().expose_provenance() + HEAP_TAG as usize,
             Self::Slots(words) => {
-                words.as_ptr().expose_provenance()
-                    + match words[0].0[0] as u32 {
-                        SIMPLE_VECTOR_LAYOUT | SYMBOL_LAYOUT | COMPLEX_LAYOUT | RATIO_LAYOUT => HEAP_TAG,
-                        CALLABLE_LAYOUT => CALLABLE_TAG,
-                        _ => INSTANCE_TAG,
-                    } as usize
+                words.as_ptr().expose_provenance() + Self::slot_tag(words[0].0[0] as u32)
             }
         }
+    }
+
+    fn slot_tag(layout: u32) -> usize {
+        (match layout {
+            SIMPLE_VECTOR_LAYOUT | SYMBOL_LAYOUT | COMPLEX_LAYOUT | RATIO_LAYOUT => HEAP_TAG,
+            CALLABLE_LAYOUT => CALLABLE_TAG,
+            _ => INSTANCE_TAG,
+        }) as usize
     }
 
     /// The object's storage as 16-byte blocks.
@@ -431,10 +443,6 @@ impl Object {
 
     // Only the environment is movable in a closure. Its dispatch stub,
     // version and pinned body descriptor are outside the traced interval.
-    pub(super) fn bounds(&self) -> std::ops::Range<usize> {
-        Self::slot_bounds(self.header().unwrap_or(0))
-    }
-
     pub(super) fn slot_bounds(header: usize) -> std::ops::Range<usize> {
         match header as u32 {
             CALLABLE_LAYOUT => 2..3,
@@ -600,8 +608,42 @@ struct LeafIndex {
     live: usize,
 }
 
+// One mask per 64 blocks. Sweeping leaves the start bits intact, so
+// the rank of a surviving object never changes. Its owner ordinal can.
+struct MappedOwners {
+    base: usize,
+    groups: super::storage::Storage<[u64; 2]>,
+    entries: super::storage::Storage<usize>,
+    live: usize,
+}
+
+const _: () = assert!(HEAP_TAG < 8 && CALLABLE_TAG < 8 && INSTANCE_TAG < 8 && TAG_MASK == 15);
+
+impl MappedOwners {
+    fn position(&self, key: usize) -> Option<usize> {
+        let pos = super::BlockRanks::lookup(&self.groups, key.wrapping_sub(self.base))?;
+        let &word = self.entries.get(pos)?;
+        // Before sweep, each row stores its tagged address and its rank
+        // is its owner ordinal. All live heap tags fit below bit three.
+        // When the ordinal changes, keep the tag and let the rank bitmap
+        // identify the block. VACANT is distinct from any real ordinal.
+        let matches = if word & 8 == 0 {
+            word == key
+        } else {
+            word != VACANT && word & 7 == key & 15
+        };
+        matches.then_some(pos)
+    }
+
+    fn owner(&self, pos: usize) -> usize {
+        let word = self.entries[pos];
+        if word & 8 == 0 { pos } else { word >> 4 }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct OwnerIndex {
+    mapped: Option<Box<MappedOwners>>,
     single: AddressMap<usize>,
     pages: AddressMap<Box<LeafIndex>>,
     grouped: usize,
@@ -614,7 +656,21 @@ impl OwnerIndex {
             Object::Double(d) => d.region_base(),
             _ => None,
         };
-        if region.is_none() {
+        self.insert_key(key, owner, region.is_some())
+    }
+
+    fn insert_key(&mut self, key: usize, owner: usize, grouped: bool) -> Option<usize> {
+        if let Some(m) = &mut self.mapped
+            && let Some(pos) = m.position(key)
+        {
+            let old = m.owner(pos);
+            if old != owner {
+                // The owner vector occupies at least 16 bytes per entry.
+                m.entries[pos] = (owner << 4) | 8 | (key & 7);
+            }
+            return Some(old);
+        }
+        if !grouped {
             return self.single.insert(key, owner);
         }
         debug_assert_eq!(key & TAG_MASK as usize, HEAP_TAG as usize);
@@ -632,14 +688,19 @@ impl OwnerIndex {
         }
     }
 
-    pub(super) fn get(&self, key: &usize) -> Option<&usize> {
-        self.single.get(key).or_else(|| {
+    pub(super) fn get(&self, key: &usize) -> Option<usize> {
+        if let Some(m) = &self.mapped
+            && let Some(pos) = m.position(*key)
+        {
+            return Some(m.owner(pos));
+        }
+        self.single.get(key).copied().or_else(|| {
             if self.grouped == 0 || key & TAG_MASK as usize != HEAP_TAG as usize {
                 return None;
             }
             let page = self.pages.get(&(key / LEAF_PAGE))?;
             let owner = &page.slots[key % LEAF_PAGE / size_of::<Block>()];
-            (*owner != VACANT).then_some(owner)
+            (*owner != VACANT).then_some(*owner)
         })
     }
 
@@ -648,6 +709,16 @@ impl OwnerIndex {
     }
 
     pub(super) fn remove(&mut self, key: &usize) {
+        if let Some(m) = &mut self.mapped
+            && let Some(pos) = m.position(*key)
+        {
+            m.entries[pos] = VACANT;
+            m.live -= 1;
+            if m.live == 0 {
+                self.mapped = None;
+            }
+            return;
+        }
         if self.single.remove(key).is_some() || key & TAG_MASK as usize != HEAP_TAG as usize {
             return;
         }
@@ -666,13 +737,14 @@ impl OwnerIndex {
     }
 
     fn clear(&mut self) {
+        self.mapped = None;
         self.single.clear();
         self.pages.clear();
         self.grouped = 0;
     }
 
     fn len(&self) -> usize {
-        self.single.len() + self.grouped
+        self.single.len() + self.grouped + self.mapped.as_ref().map_or(0, |m| m.live)
     }
 
     #[cfg(test)]
@@ -680,16 +752,105 @@ impl OwnerIndex {
         self.len() == 0
     }
 
-    pub(super) fn reserve(&mut self, n: usize) {
-        self.single.reserve(n);
+    // Called only for a fresh heap, with its objects in file order.
+    pub(super) fn index_mapping(
+        &mut self,
+        entries: super::storage::Storage<usize>,
+        groups: super::storage::Storage<[u64; 2]>,
+    ) {
+        let Some(&first) = entries.first() else { return };
+        let base = first & !(TAG_MASK as usize);
+        let live = entries.len();
+        self.mapped = Some(Box::new(MappedOwners { base, groups, entries, live }));
+    }
+
+    // In a fresh heap these entries are still in file order. Sweeping
+    // may later retire a key and change the owner of any survivor.
+    pub(super) fn initial_entries(&self) -> &[usize] {
+        self.mapped.as_ref().map_or(&[], |m| &m.entries[..])
     }
 }
 
-impl std::ops::Index<&usize> for OwnerIndex {
-    type Output = usize;
+// All image objects have the same owner and disjoint, immutable extents.
+// The header stores a 32-bit word count, so a u32 also holds the block count.
+// Neither old-space sweeping nor a mutable header can change the extent.
+pub(super) struct Span {
+    key: usize,
+    blocks: u32,
+    kind: SpanKind,
+}
 
-    fn index(&self, key: &usize) -> &usize {
-        self.get(key).unwrap()
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum SpanKind {
+    Double,
+    String,
+    Packed,
+    Slots,
+}
+
+impl Span {
+    /// # Safety
+    /// The aligned, nonempty range of n blocks at base must belong
+    /// exclusively to this span. Its table must retain the mapping.
+    pub(super) unsafe fn from_image(
+        base: usize, n: usize, kind: SpanKind, layout: u32,
+    ) -> Result<Self, String> {
+        let tag = match kind {
+            SpanKind::Slots => Object::slot_tag(layout),
+            _ => HEAP_TAG as usize,
+        };
+        let blocks = u32::try_from(n).map_err(|_| "oversized image object")?;
+        Ok(Self { key: base + tag, blocks, kind })
+    }
+
+    pub(super) fn tagged(&self) -> usize { self.key }
+
+    fn bytes(&self) -> usize { self.blocks as usize * size_of::<Block>() }
+
+    fn view(&self) -> View<'_> {
+        let base = self.key & !15;
+        let n = self.blocks as usize;
+        // SAFETY: loader checked the entire exclusive span. The old table
+        // retains the mapping. Shared views borrow the span itself.
+        unsafe {
+            let blocks = || std::slice::from_raw_parts(std::ptr::with_exposed_provenance(base), n);
+            match self.kind {
+                SpanKind::Double => View::Double(blocks()),
+                SpanKind::String => View::String(std::slice::from_raw_parts(std::ptr::with_exposed_provenance(base), n)),
+                SpanKind::Packed => View::PackedVector(blocks()),
+                SpanKind::Slots => View::Slots(blocks()),
+            }
+        }
+    }
+
+    // Safety: the result must not outlive this exclusive borrow.
+    unsafe fn descriptor(&mut self) -> Object {
+        let base = self.key & !15;
+        let n = self.blocks as usize;
+        unsafe {
+            use super::storage::Storage;
+            match self.kind {
+                SpanKind::Double => Object::Double(Storage::borrowed(base, n)),
+                SpanKind::String => Object::String(PackedString(Storage::borrowed(base, n))),
+                SpanKind::Packed => Object::PackedVector(Storage::borrowed(base, n)),
+                SpanKind::Slots => Object::Slots(Storage::borrowed(base, n)),
+            }
+        }
+    }
+
+    fn blocks_mut(&mut self, kind: SpanKind) -> Option<&mut [Block]> {
+        if self.kind != kind { return None; }
+        // SAFETY: the span stores the checked extent, independent of the
+        // header. The table owns all the disjoint spans exclusively.
+        Some(unsafe {
+            std::slice::from_raw_parts_mut(
+                std::ptr::with_exposed_provenance_mut(self.key & !15), self.blocks as usize,
+            )
+        })
+    }
+
+    pub(super) fn slots_mut(&mut self) -> Option<&mut [Block]> {
+        self.blocks_mut(SpanKind::Slots)
     }
 }
 
@@ -701,31 +862,70 @@ impl std::ops::Index<&usize> for OwnerIndex {
 pub(super) struct Owners {
     pub(super) index: Box<OwnerIndex>,
     pub(super) owners: Vec<Object>,
+    // Only the old generation has a saved prefix. Index and card ordinals
+    // cover saved first, then owners, which holds all later promotions.
+    pub(super) saved: Vec<Span>,
+    // Dropped after the borrowed spans, even on a failed restore.
+    #[cfg(any(target_family = "wasm", target_os = "linux", target_os = "android", all(target_os = "macos", target_arch = "aarch64"), all(windows, target_arch = "x86_64")))]
+    pub(super) image: Option<std::sync::Arc<super::storage::Mapping>>,
 }
 
 impl Owners {
+    pub(super) fn len(&self) -> usize { self.saved.len() + self.owners.len() }
+
+    pub(super) fn at(&self, i: usize) -> View<'_> {
+        if let Some(span) = self.saved.get(i) {
+            span.view()
+        } else {
+            self.owners[i - self.saved.len()].view()
+        }
+    }
+
+    pub(super) fn key(&self, i: usize) -> usize {
+        if let Some(span) = self.saved.get(i) {
+            span.key
+        } else {
+            self.owners[i - self.saved.len()].tagged()
+        }
+    }
+
+    pub(super) fn slots_mut(&mut self, i: usize) -> Option<&mut [Block]> {
+        if i < self.saved.len() {
+            self.saved[i].slots_mut()
+        } else {
+            let Object::Slots(words) = &mut self.owners[i - self.saved.len()] else { return None };
+            Some(words)
+        }
+    }
+
+    fn mapped(&self, key: usize) -> Option<usize> {
+        if self.saved.is_empty() { return None; }
+        self.index.get(&key).filter(|&i| i < self.saved.len())
+    }
+
     fn reserve_one(&mut self) -> Option<()> {
         self.index.single.try_reserve(1).ok()?;
         self.owners.try_reserve(1).ok()
     }
 
     pub(super) fn insert(&mut self, value: usize, object: Object) {
-        let previous = self.index.insert(value, self.owners.len(), &object);
+        let previous = self.index.insert(value, self.len(), &object);
         debug_assert!(previous.is_none());
         self.owners.push(object);
     }
 
     fn get(&self, value: &usize) -> Option<&Object> {
-        self.owners.get(*self.index.get(value)?)
+        self.owners.get(self.index.get(value)?.checked_sub(self.saved.len())?)
     }
 
     pub(super) fn get_mut(&mut self, value: &usize) -> Option<&mut Object> {
-        self.owners.get_mut(*self.index.get(value)?)
+        self.owners.get_mut(self.index.get(value)?.checked_sub(self.saved.len())?)
     }
 
     fn clear(&mut self) {
         self.index.clear();
         self.owners.clear();
+        self.saved.clear();
     }
 }
 
@@ -838,8 +1038,13 @@ impl SlotCards {
     }
 
     pub(super) fn register(&mut self, ordinal: usize, obj: &Object) {
+        if let Some(header) = obj.header() {
+            self.register_slots(ordinal, obj.tagged() & !(TAG_MASK as usize), header);
+        }
+    }
+
+    pub(super) fn register_slots(&mut self, ordinal: usize, base: usize, header: usize) {
         use crate::abi::{SLOT_CARD_MASK, SLOT_CARD_SHIFT};
-        let Some(header) = obj.header() else { return };
         let layout = header as u32;
         if layout != SIMPLE_VECTOR_LAYOUT
             && layout != ADJUSTABLE_VECTOR_LAYOUT
@@ -847,8 +1052,7 @@ impl SlotCards {
         {
             return;
         }
-        let base = obj.tagged() & !(TAG_MASK as usize);
-        let mut range = obj.bounds();
+        let mut range = Object::slot_bounds(header);
         while range.start < range.end {
             let addr = base + range.start * size_of::<usize>();
             let page = (addr >> SLOT_CARD_SHIFT) & SLOT_CARD_MASK as usize;
@@ -1814,14 +2018,15 @@ impl Objects {
                 std::slice::from_raw_parts_mut(std::ptr::with_exposed_provenance_mut::<u8>(payload), len)
             });
         }
-        let Object::PackedVector(words) = self
-            .old
-            .get_mut(&value)
-            .or_else(|| self.pinned.get_mut(&value))
-            .or_else(|| self.fresh.get_mut(&value))
-            .or_else(|| self.survivors.get_mut(&value))?
-        else {
-            return None;
+        let words: &mut [Block] = if let Some(i) = self.old.mapped(value) {
+            self.old.saved[i].blocks_mut(SpanKind::Packed)?
+        } else {
+            let Object::PackedVector(words) = self.old.get_mut(&value)
+                .or_else(|| self.pinned.get_mut(&value))
+                .or_else(|| self.fresh.get_mut(&value))
+                .or_else(|| self.survivors.get_mut(&value))?
+            else { return None };
+            words
         };
         let len = Self::octet_len(words)?;
         // Same bounds as octet_slice, with exclusive access to a leaf object.
@@ -1898,6 +2103,10 @@ impl Objects {
     /// Old packed leaves never move, including under Grove. Only the
     /// owner descriptor moves when old space grows or is swept.
     pub(crate) fn stable_packed_layout(&self, key: usize) -> Option<u32> {
+        if let Some(i) = self.old.mapped(key) {
+            let View::PackedVector(words) = self.old.saved[i].view() else { return None };
+            return Some(words[0].0[0] as u32);
+        }
         let Object::PackedVector(words) = self.pinned.get(&key).or_else(|| self.old.get(&key))? else {
             return None;
         };
@@ -2131,25 +2340,30 @@ impl Objects {
     // partially initialized thread-local allocations in eden.
     pub(super) fn old_histogram(&self) -> [usize; 7] {
         let mut bytes = [0; 7];
-        for object in &self.old.owners {
+        for i in 0..self.old.len() {
+            let object = self.old.at(i);
             let bucket = match object {
-                Object::String(_) => 0,
-                Object::Double(_) => 1,
-                Object::PackedVector(_) => 2,
-                Object::Slots(slots) => match slots[0].0[0] as u32 {
+                View::String(_) => 0,
+                View::Double(_) => 1,
+                View::PackedVector(_) => 2,
+                View::Slots(slots) => match slots[0].0[0] as u32 {
                     SIMPLE_VECTOR_LAYOUT => 3,
                     CALLABLE_LAYOUT => 4,
                     layout if layout >= FIRST_INSTANCE_LAYOUT => 5,
                     _ => 6,
                 },
             };
-            bytes[bucket] += object.bytes();
+            bytes[bucket] += match object {
+                View::String(w) => size_of_val(w),
+                View::Double(w) | View::PackedVector(w) | View::Slots(w) => size_of_val(w),
+            };
         }
         bytes
     }
 
     pub(super) fn string_bytes(&self) -> usize {
-        self.eden.string_bytes() + self.leaves.string_bytes() + self.fresh
+        self.old.saved.iter().filter(|s| s.kind == SpanKind::String).map(Span::bytes).sum::<usize>()
+            + self.eden.string_bytes() + self.leaves.string_bytes() + self.fresh
             .owners
             .iter()
             .chain(self.survivors.owners.iter())
@@ -2211,22 +2425,21 @@ impl Objects {
         Self::object_tag(value)
             && (address.wrapping_sub(self.eden.base()) < self.eden.next * size_of::<Block>()
                 || address.wrapping_sub(self.leaves.base()) < self.leaves.next * size_of::<Block>()
-                || self.get(value).is_some())
+                || self.old.index.contains_key(&value)
+                || self.young(value).is_some()
+                || self.pinned.contains_key(&value))
     }
 
     pub(super) fn view(&self, value: usize) -> Option<View<'_>> {
         if Self::object_tag(value) && self.in_young_space(value) {
             return unsafe { View::raw(value) };
         }
-        let Some(object) = self.get(value) else {
+        let object = self.young(value).map(Object::view)
+            .or_else(|| self.old.index.get(&value).map(|i| self.old.at(i)))
+            .or_else(|| self.pinned.get(&value).map(Object::view));
+        let Some(view) = object else {
             // A closure another thread boxed privately, not yet adopted.
             return raw_closure(value).map(|words| View::Slots(words));
-        };
-        let view = match object {
-            Object::Double(words) => View::Double(words),
-            Object::String(text) => View::String(&text.0),
-            Object::PackedVector(words) => View::PackedVector(words),
-            Object::Slots(words) => View::Slots(words),
         };
         // Every indexed object must describe itself: the contiguous object
         // space reads objects this way.
@@ -2235,6 +2448,7 @@ impl Objects {
     }
 
     // Independently owned objects only. Use view for all live objects.
+    #[cfg(test)]
     pub(super) fn get(&self, value: usize) -> Option<&Object> {
         self.young(value).or_else(|| self.old.get(&value)).or_else(|| self.pinned.get(&value))
     }
@@ -2321,13 +2535,13 @@ impl Objects {
             let block = self.eden.first_block(value)?;
             return (block[0] as u32 == SYMBOL_LAYOUT).then(|| &mut block[1]);
         }
-        let Object::Slots(words) = self
-            .old
-            .get_mut(&value)
-            .or_else(|| self.fresh.get_mut(&value))
-            .or_else(|| self.survivors.get_mut(&value))?
-        else {
-            return None;
+        let words: &mut [Block] = if let Some(i) = self.old.index.get(&value) {
+            self.old.slots_mut(i)?
+        } else {
+            let Object::Slots(words) = self.fresh.get_mut(&value)
+                .or_else(|| self.survivors.get_mut(&value))?
+            else { return None };
+            words
         };
         (words[0].0[0] as u32 == SYMBOL_LAYOUT).then(|| &mut words[0].0[1])
     }
@@ -2409,9 +2623,17 @@ impl Objects {
         } else {
             self.fresh.get_mut(&value)
         };
+        let mut mapped;
         let (obj, remember) = if let Some(obj) = fresh {
             (obj, false)
-        } else if let Some(obj) = self.old.get_mut(&value) {
+        } else if let Some(i) = self.old.index.get(&value) {
+            let obj = if let Some(span) = self.old.saved.get_mut(i) {
+                // SAFETY: exclusive heap borrow throughout this store.
+                mapped = unsafe { span.descriptor() };
+                &mut mapped
+            } else {
+                &mut self.old.owners[i - self.old.saved.len()]
+            };
             self.prefer_old_writes = true;
             let young = self.marking
                 || nursery_cons
@@ -2480,78 +2702,30 @@ impl Objects {
         trace: bool,
     ) -> u128 {
         let mut live = live_cons_bytes;
-        let mut prefix = 0;
         // Marks also include young objects, so this bounds the number
         // of surviving owners from above. Reuse the buckets when most
         // owners die instead of looking up every dead address.
-        let rebuild = marked.len() < self.old.owners.len() / 2;
-        let mut compacting = false;
-        let workers = super::paused::workers(self.old.owners.len());
-        if workers > 1 {
-            // Stable local compaction puts the dead descriptors at the end
-            // of each chunk. Join before retiring storage or changing any
-            // address index. The final retain preserves allocation order.
-            let length = self.old.owners.len();
-            let size = length.div_ceil(workers);
-            let groups = super::paused::chunks(&mut self.old.owners, size, |base, owners| {
-                let mut bytes = 0;
-                let mut kept = 0;
-                let mut first_dead = length;
-                for i in 0..owners.len() {
-                    if marked.contains(&owners[i].tagged()) {
-                        bytes += owners[i].bytes();
-                        owners.swap(kept, i);
-                        kept += 1;
-                    } else if first_dead == length {
-                        first_dead = base + i;
-                    }
-                }
-                (kept, bytes, first_dead)
-            });
-            // Local swaps already changed ordinals in the first chunk
-            // with a deletion. Repair from its original gap.
-            prefix = groups.iter().map(|g| g.2).min().unwrap();
-            live += groups.iter().map(|g| g.1).sum::<usize>();
-            let mut position = 0;
-            self.old.owners.retain(|object| {
-                let i = position;
-                position += 1;
-                if i % size < groups[i / size].0 {
-                    true
-                } else {
-                    compacting = true;
-                    if !rebuild {
-                        self.old.index.remove(&object.tagged());
-                    }
-                    false
-                }
-            });
-        } else {
-            self.old.owners.retain(|object| {
-                let key = object.tagged();
-                if marked.contains(&key) {
-                    if !compacting {
-                        prefix += 1;
-                    }
-                    live += object.bytes();
-                    return true;
-                }
-                compacting = true;
-                if !rebuild {
-                    self.old.index.remove(&key);
-                }
-                false
-            });
+        let before = self.old.len();
+        let rebuild = marked.len() < before / 2;
+        let saved = self.old.saved.len();
+        let (kept, bytes) = compact_owners(&mut self.old.saved, &mut self.old.index,
+            marked, rebuild, Span::tagged, Span::bytes);
+        live += bytes;
+        let mut prefix = kept;
+        let (kept, bytes) = compact_owners(&mut self.old.owners, &mut self.old.index,
+            marked, rebuild, Object::tagged, Object::bytes);
+        live += bytes;
+        if prefix == saved {
+            prefix += kept;
         }
+        let compacting = before != self.old.len();
         self.dirty.retain(|(word, _)| marked.contains(word));
         // Only owners after the first deletion have changed ordinals.
         let started = trace.then(crate::time::Instant::now);
         if compacting {
             if rebuild {
                 self.old.index.clear();
-                for (i, obj) in self.old.owners[..prefix].iter().enumerate() {
-                    self.old.index.insert(obj.tagged(), i, obj);
-                }
+                prefix = 0;
             }
             self.reindex_from(prefix);
         }
@@ -2577,11 +2751,93 @@ impl Objects {
 
     pub(super) fn reindex_from(&mut self, first: usize) {
         self.slot_cards.truncate_index(first);
-        for (i, obj) in self.old.owners.iter().enumerate().skip(first) {
+        for (i, span) in self.old.saved.iter().enumerate().skip(first) {
+            // Image objects never belong to the leaf promotion arena.
+            let key = span.tagged();
+            self.old.index.insert_key(key, i, false);
+            if let View::Slots(words) = span.view() {
+                self.slot_cards.register_slots(i, key & !15, words[0].0[0]);
+            }
+        }
+        let base = self.old.saved.len();
+        for (i, obj) in self.old.owners.iter().enumerate().skip(first.saturating_sub(base)) {
+            let i = base + i;
             self.old.index.insert(obj.tagged(), i, obj);
             self.slot_cards.register(i, obj);
         }
     }
+}
+
+// Apply the same stable sweep to saved spans and later promotions. Return
+// the unchanged prefix and total live bytes for this part of the table.
+fn compact_owners<T: Send>(
+    table: &mut Vec<T>,
+    index: &mut OwnerIndex,
+    marked: &AddressSet,
+    rebuild: bool,
+    tagged: fn(&T) -> usize,
+    bytes_of: fn(&T) -> usize,
+) -> (usize, usize) {
+    let mut prefix = 0;
+    let mut live = 0;
+    let workers = super::paused::workers(table.len());
+    if workers > 1 {
+        // Stable local compaction puts the dead descriptors at the end
+        // of each chunk. Join before retiring storage or changing any
+        // address index. The final retain preserves allocation order.
+        let length = table.len();
+        let size = length.div_ceil(workers);
+        let groups = super::paused::chunks(table, size, |base, owners| {
+            let mut bytes = 0;
+            let mut kept = 0;
+            let mut first_dead = length;
+            for i in 0..owners.len() {
+                if marked.contains(&tagged(&owners[i])) {
+                    bytes += bytes_of(&owners[i]);
+                    owners.swap(kept, i);
+                    kept += 1;
+                } else if first_dead == length {
+                    first_dead = base + i;
+                }
+            }
+            (kept, bytes, first_dead)
+        });
+        // Local swaps already changed ordinals in the first chunk
+        // with a deletion. Repair from its original gap.
+        prefix = groups.iter().map(|g| g.2).min().unwrap();
+        live += groups.iter().map(|g| g.1).sum::<usize>();
+        let mut position = 0;
+        table.retain(|object| {
+            let i = position;
+            position += 1;
+            if i % size < groups[i / size].0 {
+                true
+            } else {
+                if !rebuild {
+                    index.remove(&tagged(object));
+                }
+                false
+            }
+        });
+    } else {
+        let mut compacting = false;
+        table.retain(|object| {
+            let key = tagged(object);
+            if marked.contains(&key) {
+                if !compacting {
+                    prefix += 1;
+                }
+                live += bytes_of(object);
+                return true;
+            }
+            compacting = true;
+            if !rebuild {
+                index.remove(&key);
+            }
+            false
+        });
+    }
+    (prefix, live)
 }
 
 #[derive(Default)]
@@ -2698,11 +2954,13 @@ impl super::Evacuation {
             CALLABLE_LAYOUT => self.stats.closure_moves += 1,
             _ => self.stats.instance_moves += 1,
         }
-        self.trace_slots(heap, &mut obj, old, None);
+        let key = obj.tagged();
+        let Object::Slots(words) = &mut obj else { unreachable!() };
+        self.trace_slots(heap, key, words, old, None);
         if old {
             heap.objects
                 .slot_cards
-                .register(heap.objects.old.owners.len(), &obj);
+                .register(heap.objects.old.len(), &obj);
             heap.objects.old.insert(obj.tagged(), obj);
         } else {
             self.objects.survivors.insert(obj.tagged(), obj);
@@ -2712,20 +2970,16 @@ impl super::Evacuation {
     pub(super) fn trace_slots(
         &mut self,
         heap: &mut super::ConsSpace,
-        obj: &mut Object,
+        value: usize,
+        words: &mut [Block],
         old: bool,
         card: Option<usize>,
     ) {
-        let value = obj.tagged();
-        let mut range = obj.bounds();
+        let mut range = Object::slot_bounds(words[0].0[0]);
         if let Some(c) = card {
             range.start = range.start.max(c * WORDS_PER_CARD);
             range.end = range.end.min((c + 1) * WORDS_PER_CARD);
         }
-        let Object::Slots(storage) = obj else {
-            unreachable!("only traced objects enter the slot worklist")
-        };
-        let words: &mut [Block] = storage;
         // Cards start at the header, not at the first traced field.
         // Scan every edge even after the first survivor on a card.
         while range.start < range.end {
@@ -2930,7 +3184,7 @@ mod tests {
                 } else {
                     assert_eq!(heap.string_value(slot).unwrap(), format!("text-{i}"));
                     assert_eq!(
-                        heap.objects.old.owners[heap.objects.old.index[&slot]].tagged(),
+                        heap.objects.old.owners[heap.objects.old.index.get(&slot).unwrap()].tagged(),
                         slot
                     );
                 }
@@ -2954,7 +3208,7 @@ mod tests {
             heap.collect(&mut keep, true).unwrap();
             assert_eq!(heap.objects.old.index.len(), keep.len());
             for (i, key) in keep.iter().enumerate() {
-                assert_eq!(heap.objects.old.index[key], i);
+                assert_eq!(heap.objects.old.index.get(key).unwrap(), i);
                 assert_eq!(heap.objects.old.owners[i].tagged(), *key);
             }
             assert!(!heap.objects.old.index.contains_key(&before[2]));
@@ -2975,7 +3229,7 @@ mod tests {
         assert_eq!(heap.objects.old.index.len(), keep.len());
         for (i, obj) in heap.objects.old.owners.iter().enumerate() {
             assert!(keep.contains(&obj.tagged()));
-            assert_eq!(heap.objects.old.index[&obj.tagged()], i);
+            assert_eq!(heap.objects.old.index.get(&obj.tagged()).unwrap(), i);
         }
         heap.collect(&mut [], true).unwrap();
         assert!(heap.objects.old.index.is_empty());
@@ -3027,7 +3281,7 @@ mod tests {
         let boundary = (3..400).find(|&w| card(w) != card(w - 1)).unwrap();
         // Force a second old owner into the same masked address bucket.
         let cards = &mut heap.objects.slot_cards;
-        cards.add(card(boundary), heap.objects.old.index[&alias], 0, 0);
+        cards.add(card(boundary), heap.objects.old.index.get(&alias).unwrap(), 0, 0);
         cards.marks[card(boundary)] = 1;
         cards.marks[card(boundary - 1)] = 1;
         let Object::Slots(words) = heap.objects.old.get_mut(&owner).unwrap() else {
@@ -3090,7 +3344,7 @@ mod tests {
         heap.objects.slot_cards.marks[card] = 1;
         *slot = child;
         heap.collect(&mut [owner], true).unwrap();
-        assert_eq!(heap.objects.old.index[&owner], 0);
+        assert_eq!(heap.objects.old.index.get(&owner).unwrap(), 0);
         let moved = heap.element(owner, 0).unwrap();
         assert_ne!(moved, child);
         assert_eq!(heap.element(moved, 0), Some(84));

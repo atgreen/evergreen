@@ -215,16 +215,16 @@ pub(super) struct Recorded {
 
 /// A recorded body's object bytes: its own, or, for a body restored from
 /// an image, its place in that image's helper section, which the arena
-/// keeps compressed (`saved_code`) until the program saves itself again.
+/// retains in `saved_code` for later saves.
 pub(super) enum RecordedCode {
     Owned(Vec<u8>),
     Saved(std::ops::Range<usize>),
 }
 
-/// The deflated helper section of the image this arena was restored from.
+/// The mapped helper section of the image this arena was restored from.
 pub(super) struct SavedCode {
-    pub(super) packed: Vec<u8>,
-    /// Each chunk's deflated and inflated length.
+    pub(super) framed: std::sync::Arc<crate::heap::storage::Storage<u8>>,
+    /// Each chunk’s deflated and inflated length. Empty for prelinked text.
     pub(super) table: Vec<(usize, usize)>,
 }
 
@@ -803,7 +803,7 @@ impl Window {
 // Reserve 64 MiB of the existing near-code window for helper roots.
 // Published instructions address slots directly, so their base must
 // never move. The rest of the window remains available for RX bodies.
-const POOL_BYTES: usize = 64 << 20;
+pub(super) const POOL_BYTES: usize = 64 << 20;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HelperRetry {
@@ -1567,6 +1567,7 @@ impl Arena {
         Ok(result)
     }
 
+    #[cfg(test)]
     pub(super) fn link(
         &mut self,
         bytes: &[u8],
@@ -1575,7 +1576,7 @@ impl Arena {
         self.link_verified(crate::object::verify(bytes)?, source)
     }
 
-    fn link_verified(
+    pub(super) fn link_verified(
         &mut self,
         obj: Verified<'_>,
         source: Option<(&ConsSpace, usize)>,
@@ -2954,6 +2955,198 @@ mod tests {
     }
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn packed_compiler_checks_extents_and_round_trips() {
+        use crate::code::PackedCompiler;
+        use std::io::Write;
+        let bytes = object(1, 0);
+        let mut unit = (bytes.len() as u32).to_le_bytes().to_vec();
+        unit.extend(&bytes);
+        let obj = crate::object::verify(&unit[4..]).unwrap();
+        let w = Window::link_compiler(vec![obj], 0, &[], 0, &[]).unwrap();
+        let mut data = w.pack_compiler(&unit, &[&unit[4..]], 0).unwrap().unwrap();
+        let end = 4 + u32::from_le_bytes(data[..4].try_into().unwrap()) as usize;
+        let path = std::env::temp_dir().join(format!("egcl-compiler-{}", std::process::id()));
+        let mut file = std::fs::File::options()
+            .read(true).write(true).create_new(true).open(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        file.write_all(&data).unwrap();
+        let blobs = [&data[4..end]];
+        let packed = PackedCompiler::read(&data, &blobs, 0, data.len() - end, None).unwrap();
+        assert_eq!(packed.original().unwrap().unit, unit);
+        for strict in [true, false] {
+            // SAFETY: this file contains the verified unit above and stays
+            // immutable until the window has been dropped.
+            let linked = unsafe { packed.link(&file, strict, 0, &[], 0, &[]) }.unwrap();
+            assert_eq!(linked.text(0), w.text(0));
+            assert!(linked.metadata(0) == w.metadata(0));
+        }
+        assert!(PackedCompiler::read(&data, &blobs, usize::MAX, data.len() - end, None).is_err());
+        assert!(PackedCompiler::read(&data, &blobs, 0, 7, None).is_err());
+        // A forged body length must fail before any instruction is used.
+        data[8..12].copy_from_slice(&u32::MAX.to_le_bytes());
+        let blobs = [&data[4..end]];
+        let bad = PackedCompiler::read(&data, &blobs, 0, data.len() - end, None).unwrap();
+        assert!(bad.original().is_err());
+        // A counter interrupts the contiguous run. Fall back to the normal unit.
+        let bytes = profiled_object();
+        let obj = crate::object::verify(&bytes).unwrap();
+        let w = Window::link_compiler(vec![obj], 0, &[], 0, &[]).unwrap();
+        assert!(w.pack_compiler(&bytes, &[&bytes], 0).unwrap().is_none());
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn restored_nil_does_not_count_as_a_displaced_definition() {
+        use std::io::Seek;
+        // DISPLACED is process-wide and never decreases. Isolate this check
+        // from other tests that can install or restore signaling closures.
+        const CHILD: &str = "EGCL_TEST_RESTORED_NIL";
+        if std::env::var_os(CHILD).is_none() {
+            assert!(std::process::Command::new(std::env::current_exe().unwrap())
+                .arg("restored_nil_does_not_count_as_a_displaced_definition")
+                .env(CHILD, "1").status().unwrap().success());
+            return;
+        }
+        let path = std::env::temp_dir().join(format!("egcl-nil-{}", std::process::id()));
+        let mut file = std::fs::File::options()
+            .read(true).write(true).create_new(true).open(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let bytes = object(1, 0);
+        let fresh = || {
+            let obj = crate::object::verify(&bytes).unwrap();
+            Window::link_compiler(vec![obj], 0, &[], 0, &[]).unwrap()
+        };
+        let mut src = fresh();
+        let body = src.callable(0).unwrap();
+        let nil = src.conses.nil();
+        let closure = src.conses.objects.closure(1, nil, 1, body).unwrap();
+        src.slot(0).unwrap().store(closure, Ordering::Relaxed);
+        src.epochs[0].set(2);
+        for original in [nil, body] {
+            src.closure_bindings.insert(0, super::super::ClosureBinding { original, epoch: 2 });
+            file.rewind().unwrap();
+            src.dump_window(&mut file, b"unit").unwrap();
+            file.rewind().unwrap();
+            let mut dst = fresh();
+            // SAFETY: no writer modifies the image until dst is dropped.
+            unsafe { dst.restore_window(&mut file) }.unwrap();
+            let displaced = original != nil;
+            assert_eq!(dst.closure_bindings[&0].original != dst.conses.nil(), displaced);
+            assert_eq!(super::super::DISPLACED.load(Ordering::SeqCst), usize::from(displaced));
+        }
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn saved_helper_facts_match_verification_and_reject_corruption() {
+        use std::io::{Read, Seek, Write};
+        let path = std::env::temp_dir().join(format!("egcl-facts-{}", std::process::id()));
+        let mut file = std::fs::File::options()
+            .read(true).write(true).create_new(true).open(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let fresh = || {
+            let mut window = Window::reserve(1).unwrap();
+            window.enable_compiler().unwrap();
+            window
+        };
+        let mut window = fresh();
+        let arena = window.helpers.as_mut().unwrap();
+        let bytes = profiled_object();
+        arena.link(&bytes, None).unwrap();
+        arena.recording.as_mut().unwrap().push(Recorded {
+            id: 0, bytes: RecordedCode::Owned(bytes), slots: Vec::new(), used: 0,
+        });
+        window.dump_embedded_application(&mut file).unwrap();
+        for strict in [false, true] {
+            file.rewind().unwrap();
+            let mut restored = fresh();
+            // SAFETY: this unlinked test file is immutable until restored drops.
+            unsafe {
+                if strict { restored.restore_window(&mut file) }
+                else { restored.restore_embedded_application(&mut file) }
+            }.unwrap();
+            let code = &restored.helpers.as_ref().unwrap().code;
+            let expected = &window.helpers.as_ref().unwrap().code.bodies[0].metadata;
+            let actual = &code.bodies[0].metadata;
+            assert_eq!(actual.saved_resumes.is_some(), !strict);
+            assert!(actual.resume_points().eq(expected.resume_points()));
+            if strict { assert!(actual == expected); }
+            assert!(code.bodies[0].counter.is_some());
+        }
+        file.rewind().unwrap();
+        let mut image = Vec::new();
+        file.read_to_end(&mut image).unwrap();
+        // One text page follows the header page. A single entry
+        // counter precedes the body count and original prefix.
+        let counter = 2 * super::super::PAGE;
+        let records = counter + size_of::<profile::Counts>();
+        let size = usize::from_le_bytes(image[records+8..records+16].try_into().unwrap());
+        let facts = records + 24 + size;
+        // Recompute the checksum so only the inner representation fails.
+        for (at, expected) in [(counter, "incorrect saved counters"), (facts, "Format")] {
+            image[at] ^= 1;
+            let sum = crate::heap::image::checksum(&image[16..]);
+            image[8..16].copy_from_slice(&sum.to_le_bytes());
+            file.rewind().unwrap();
+            file.write_all(&image).unwrap();
+            file.rewind().unwrap();
+            let error = unsafe { fresh().restore_window(&mut file) }.unwrap_err();
+            assert!(error.contains(expected), "{error}");
+            image[at] ^= 1;
+        }
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn linked_helper_checks_counter_distance_before_execution() {
+        use std::io::{Read, Seek, Write};
+        let path = std::env::temp_dir().join(format!("egcl-linked-{}", std::process::id()));
+        let mut file = std::fs::File::options()
+            .read(true).write(true).create_new(true).open(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let fresh = || {
+            let mut window = Window::reserve(1).unwrap();
+            window.enable_compiler().unwrap();
+            window
+        };
+        let mut window = fresh();
+        let arena = window.helpers.as_mut().unwrap();
+        let bytes = profiled_object();
+        arena.link(&bytes, None).unwrap();
+        arena.recording.as_mut().unwrap().push(Recorded {
+            id: 0, bytes: RecordedCode::Owned(bytes), slots: Vec::new(), used: 0,
+        });
+        window.dump_window(&mut file, b"unit").unwrap();
+        file.rewind().unwrap();
+        let mut restored = fresh();
+        assert_eq!(unsafe { restored.restore_window(&mut file) }.unwrap(), b"unit");
+        let h = &restored.helpers.as_ref().unwrap().code;
+        let address = h.text(0).unwrap().as_ptr().addr();
+        let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+        let location = maps.lines().find(|line| {
+            let (a, b) = line.split_whitespace().next().unwrap().split_once('-').unwrap();
+            (usize::from_str_radix(a,16).unwrap()..usize::from_str_radix(b,16).unwrap()).contains(&address)
+        }).unwrap();
+        assert!(location.contains("r-xp") && location.contains("egcl-linked-"), "{location}");
+        drop(restored);
+
+        // Change only the relative address of the counter and update the
+        // outer checksum. The loader must still reject the displacement.
+        file.rewind().unwrap();
+        let mut image = Vec::new();
+        file.read_to_end(&mut image).unwrap();
+        image[super::super::PAGE + 24] ^= 1;
+        let checksum = crate::heap::image::checksum(&image[16..]);
+        image[8..16].copy_from_slice(&checksum.to_le_bytes());
+        file.rewind().unwrap();
+        file.write_all(&image).unwrap();
+        file.rewind().unwrap();
+        let error = unsafe { fresh().restore_window(&mut file) }.unwrap_err();
+        assert!(error.contains("Fixup"), "{error}");
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     fn profiled_object() -> Vec<u8> {
         // One entry counter before the first resume. Keep the ordinary
         // verifier and linker in the test, including RIP displacement.
@@ -2973,6 +3166,37 @@ mod tests {
                 .flat_map(u32::to_le_bytes),
         );
         bytes
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn prepared_helpers_have_distinct_entry_counters() {
+        let bytes = profiled_object();
+        for duplicate in [false, true] {
+            let mut window = Window::reserve(1).unwrap();
+            window.enable_compiler().unwrap();
+            let code = &mut window.helpers.as_mut().unwrap().code;
+            code.begin_protection_batch(4096).unwrap();
+            code.protection_batch.as_mut().unwrap().mapped = true;
+            for _ in 0..2 {
+                let obj = crate::object::verify(&bytes).unwrap();
+                code.install_body(obj, None, &[], LinkMode::PreparedHelper, 0).unwrap();
+            }
+            assert!(code.profiles.is_empty());
+            if duplicate {
+                let sites = &mut code.protection_batch.as_mut().unwrap().sites;
+                sites[1].0 = sites[0].0;
+                assert!(matches!(code.end_protection_batch(), Err(LoadError::Fixup)));
+                continue;
+            }
+            code.end_protection_batch().unwrap();
+            assert_eq!(code.profiles.len(), 2);
+            for (i, (site, offset)) in code.profiles.iter().enumerate() {
+                assert_eq!(site.definition as usize, i + 1);
+                let counter = code.bodies[i].counter.unwrap();
+                assert_eq!(counter.as_ptr().addr(), code.base.as_ptr().addr() + offset);
+            }
+        }
     }
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -3143,15 +3367,7 @@ mod tests {
     }
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-    #[test]
-    fn changed_slot_discards_sealed_tail_and_changed_bytes_still_fail() {
-        let mut window = Window::reserve(1).unwrap();
-        window.enable_compiler().unwrap();
-        let arena = window.helpers.as_mut().unwrap();
-        let mut heap = ConsSpace::new(16);
-        let nil = heap.nil();
-        let literals = heap.vector(1, 42).unwrap();
-        let pools = heap.vector(4, literals).unwrap();
+    fn literal_load() -> Vec<u8> {
         // A verified literal load with a RIP-relative address.
         let mut bytes = object(1, 7);
         bytes[12 * 4..13 * 4].copy_from_slice(&1u32.to_le_bytes());
@@ -3161,6 +3377,57 @@ mod tests {
             15 * 4..15 * 4,
             [25u32, 10, 0].into_iter().flat_map(u32::to_le_bytes),
         );
+        bytes
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn linked_literal_must_still_address_its_recorded_slot() {
+        use std::io::{Read, Seek, Write};
+        let path = std::env::temp_dir().join(format!("egcl-slot-{}", std::process::id()));
+        let mut file = std::fs::File::options()
+            .read(true).write(true).create_new(true).open(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let fresh = || {
+            let mut window = Window::reserve(1).unwrap();
+            window.enable_compiler().unwrap();
+            window
+        };
+        let mut window = fresh();
+        let arena = window.helpers.as_mut().unwrap();
+        let bytes = literal_load();
+        arena.replay = Some(vec![0]);
+        arena.link(&bytes, None).unwrap();
+        arena.recording.as_mut().unwrap().push(Recorded {
+            id: 0, bytes: RecordedCode::Owned(bytes), slots: vec![0], used: 1,
+        });
+        window.dump_window(&mut file, b"unit").unwrap();
+        file.rewind().unwrap();
+        assert_eq!(unsafe { fresh().restore_window(&mut file) }.unwrap(), b"unit");
+        file.rewind().unwrap();
+        let mut image = Vec::new();
+        file.read_to_end(&mut image).unwrap();
+        image[super::super::PAGE + 25] ^= 8;
+        let checksum = crate::heap::image::checksum(&image[16..]);
+        image[8..16].copy_from_slice(&checksum.to_le_bytes());
+        file.rewind().unwrap();
+        file.write_all(&image).unwrap();
+        file.rewind().unwrap();
+        let error = unsafe { fresh().restore_window(&mut file) }.unwrap_err();
+        assert!(error.contains("Fixup"), "{error}");
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn changed_slot_discards_sealed_tail_and_changed_bytes_still_fail() {
+        let mut window = Window::reserve(1).unwrap();
+        window.enable_compiler().unwrap();
+        let arena = window.helpers.as_mut().unwrap();
+        let mut heap = ConsSpace::new(16);
+        let nil = heap.nil();
+        let literals = heap.vector(1, 42).unwrap();
+        let pools = heap.vector(4, literals).unwrap();
+        let bytes = literal_load();
         let len = bytes.len();
         let data = heap.octets(3 * len, 0).unwrap();
         let bounds = |i: usize| [2 * i * len, 2 * (i + 1) * len];

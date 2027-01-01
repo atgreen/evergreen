@@ -761,7 +761,7 @@ fn disassemble(
     for &pc in &meta.returns {
         notes.entry(pc).or_default().push("return".into());
     }
-    for point in &meta.resumes {
+    for point in meta.resume_points() {
         notes
             .entry(point.pc)
             .or_default()
@@ -822,7 +822,7 @@ fn disassemble(
     for &pc in &meta.returns {
         notes.entry(pc).or_default().push("return".into());
     }
-    for point in &meta.resumes {
+    for point in meta.resume_points() {
         notes
             .entry(point.pc)
             .or_default()
@@ -993,11 +993,7 @@ fn execute(
         .collect::<Result<Vec<_>, _>>()?;
     let root_count = input.word()?;
     let graph_words = input.word()?;
-    let graph = input
-        .take(graph_words * 8)?
-        .chunks_exact(8)
-        .map(|word| u64::from_le_bytes(word.try_into().unwrap()))
-        .collect::<Vec<_>>();
+    let graph_bytes = input.take(graph_words * 8)?;
     let precompiled_t2 = match input.word()? {
         0 => false,
         0x8000_0000 if can_save => true,
@@ -1028,44 +1024,70 @@ fn execute(
             blobs.push(input.blob()?);
         }
     }
-    let mut checked = verify_all(&blobs).into_iter();
-    let mut pending = variant_slots.iter().copied().peekable();
-    for slot in 0..count {
-        let body = checked.next().unwrap().map_err(load_error)?;
-        let counts = body.argument_counts();
-        let argc = if cold {
-            if repl || (file && !rebuild) {
-                3
+    let resident = can_save && names.iter().any(|name| name == "EGCL.XC::LOAD-SOURCE");
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    let packed = application.as_ref().and_then(|app| app.packed.as_ref())
+        .map(|(offset, image)| {
+            egcl_runtime::code::PackedCompiler::read(bytes, &blobs, *offset, input.0.len(), Some(image))
+        })
+        .transpose()?;
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    let prepared = if let (Some(packed), Some(app)) = (&packed, &application) {
+        if !resident || blobs.len() != count {
+            return Err("invalid compiler unit".into());
+        }
+        // SAFETY: only a unit from our own executable can be packed.
+        Some(unsafe {
+            packed.link_bytes(&app.file, !app.embedded_app, symbols.len(), &strings, root_count, graph_bytes)?
+        })
+    } else {
+        None
+    };
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    let prepared: Option<Window> = None;
+    let mut graph = Vec::new();
+    if prepared.is_none() {
+        graph = graph_bytes.chunks_exact(8)
+            .map(|word| u64::from_le_bytes(word.try_into().unwrap()))
+            .collect();
+        let mut checked = verify_all(&blobs).into_iter();
+        let mut pending = variant_slots.iter().copied().peekable();
+        for slot in 0..count {
+            let body = checked.next().unwrap().map_err(load_error)?;
+            let counts = body.argument_counts();
+            let argc = if cold {
+                if repl || (file && !rebuild) {
+                    3
+                } else {
+                    1 + usize::from(file)
+                }
             } else {
-                1 + usize::from(file)
-            }
-        } else {
-            args.len()
-        };
-        if application.is_none() && !listing && slot == entry && !counts.contains(&(argc as u32)) {
-            let expected = if counts.start() == counts.end() {
-                counts.start().to_string()
-            } else {
-                format!("{} to {}", counts.start(), counts.end())
+                args.len()
             };
-            return Err(format!("{} expects {expected} arguments, got {}", names[slot], argc));
+            if application.is_none() && !listing && slot == entry && !counts.contains(&(argc as u32)) {
+                let expected = if counts.start() == counts.end() {
+                    counts.start().to_string()
+                } else {
+                    format!("{} to {}", counts.start(), counts.end())
+                };
+                return Err(format!("{} expects {expected} arguments, got {}", names[slot], argc));
+            }
+            baseline.push(body);
+            if pending.next_if_eq(&slot).is_some() {
+                variants.push((slot, checked.next().unwrap().map_err(load_error)?));
+            }
         }
-        baseline.push(body);
-        if pending.next_if_eq(&slot).is_some() {
-            variants.push((slot, checked.next().unwrap().map_err(load_error)?));
+        if !input.0.is_empty() {
+            return Err("trailing compiler output".into());
         }
     }
-    if !input.0.is_empty() {
-        return Err("trailing compiler output".into());
-    }
-    let mut local;
+    let mut local = None;
     let interactive = image.is_some();
     let first = image.as_ref().is_none_or(|current| !current.initialized);
     let mut restore = None;
     let mut feedback = None;
     // A saved application can host the same compiler as a cold window.
     // Select the nursery before linking, since restore inherits its budgets.
-    let resident = can_save && names.iter().any(|name| name == "EGCL.XC::LOAD-SOURCE");
     let (w, mut bodies) = if let Some(current) = image {
         let w = current.window;
         restore = current.restore;
@@ -1083,8 +1105,12 @@ fn execute(
         } else {
             Window::link_with_graph
         };
-        local = link(baseline, symbols.len(), &strings, root_count, &graph).map_err(load_error)?;
-        (&mut local, (0..count).collect())
+        let window = if let Some(w) = prepared {
+            w
+        } else {
+            link(baseline, symbols.len(), &strings, root_count, &graph).map_err(load_error)?
+        };
+        (local.insert(window), (0..count).collect())
     };
     for (&id, name) in bodies.iter().zip(&names) {
         w.name_body(id, name, precompiled_t2);
@@ -1252,6 +1278,19 @@ fn execute(
         resident_tiering.is_some() || training_input.is_some() || automatic_helpers.is_some();
     let mut repl_step = 1;
     let mut input_number = 0usize;
+    let finish = |status, owned: Option<Window>| {
+        // Only a standalone application owns the process through exit.
+        // A REPL, language or compiler worker can return to a live caller.
+        if !worker && application.as_ref().is_some_and(|app| !app.repl) {
+            #[cfg(target_os = "linux")]
+            if let Some(window) = owned {
+                window.release_at_process_exit();
+            }
+            #[cfg(not(target_os = "linux"))]
+            drop(owned);
+        }
+        Ok(status)
+    };
     let values = loop {
         let args = current;
         let argv = if cold {
@@ -1458,7 +1497,7 @@ fn execute(
             .to_string()
         })?;
         if let Some(status) = exit_status(w, unhandled, &values) {
-            return Ok(Some(status));
+            return finish(Some(status), local);
         }
         if let (Some(index), [tag, path, executable, resume]) = (unhandled, values.as_slice())
             && w.symbol(index) == Some(*tag)
@@ -1468,11 +1507,20 @@ fn execute(
             }
             let name = w.string_value(*path).ok_or("invalid image path")?;
             let start = w.image_entry(*resume).ok_or("invalid image entry")?;
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            let original = packed.as_ref().map(|p| p.original()).transpose()?;
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            let (bytes, blobs) = match &original {
+                Some(unit) => (unit.unit.as_slice(), unit.blobs()),
+                None => (bytes, blobs),
+            };
             application::save(
                 w,
                 &name,
                 *executable != w.conses.nil(),
                 bytes,
+                #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+                (resident && application.is_some()).then_some(&blobs),
                 *COMPILER_ID.get().unwrap(),
                 start,
             )?;
@@ -1538,7 +1586,7 @@ fn execute(
     for v in values {
         println!("{}", display(w, v, 0)?);
     }
-    Ok(None)
+    finish(None, local)
 }
 
 fn save_cold(path: &str, bytes: &[u8]) -> Result<(), String> {

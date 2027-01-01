@@ -78,6 +78,10 @@ pub use helpers::HelperRetry;
 mod deflate;
 mod inflate;
 mod image;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub use image::compiler::PackedCompiler;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub use crate::heap::storage::Executable;
 mod live;
 pub use live::{LiveCallee, LiveRequest, LiveWorker};
 mod packets;
@@ -2391,6 +2395,26 @@ struct Symbol {
     linkage: AtomicUsize,
 }
 
+impl Symbol {
+    fn table(n: usize, _compiler: bool) -> crate::heap::storage::Storage<Self> {
+        let new = || Self {
+            header: header(SYMBOL_LAYOUT, 2).unwrap(),
+            linkage: AtomicUsize::new(0),
+        };
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        if _compiler && n != 0 {
+            const _: () = assert!(size_of::<Symbol>() == 16);
+            // SAFETY: both symbol fields are zeroable words. The table
+            // is uniquely owned until all headers have been initialized.
+            if let Some(mut table) = unsafe { crate::heap::storage::Storage::symbol_table(n) } {
+                table.fill_with(new);
+                return table;
+            }
+        }
+        (0..n).map(|_| new()).collect::<Box<[_]>>().into()
+    }
+}
+
 // All publication occurs on the single mutator, including cooperative
 // redefinition during a poll. A revoked version never becomes valid again.
 fn publish(
@@ -2434,6 +2458,10 @@ fn publish(
 /// largest the text can grow: no `mprotect` and no partly used page for
 /// each body.
 struct ProtectionBatch {
+    mapped: bool,
+    // Prepared helpers are installed in a fresh arena in definition order.
+    // No profile lookup can observe them until the batch is sealed.
+    sites: Vec<(profile::Site, usize)>,
     /// Text is writable from where the batch began to here.
     text_writable_end: usize,
     /// Where the counter area begins, past the most text the batch holds.
@@ -2472,7 +2500,7 @@ pub struct Window {
     // Keep diagnostic labels out of reflection and named T2 eligibility.
     perf_labels: std::collections::BTreeMap<usize, String>,
     profiles: std::collections::BTreeMap<profile::Site, usize>,
-    symbols: Box<[Symbol]>,
+    symbols: crate::heap::storage::Storage<Symbol>,
     writers: Vec<usize>,
     strings: Vec<PackedString>,
     pool_capacity: usize,
@@ -2509,6 +2537,16 @@ enum LiteralNode<'a> {
     Bits(usize, &'a [u64]),
 }
 
+fn literal_size(descriptor: u64) -> Result<usize, LoadError> {
+    let len = descriptor as u32 as usize;
+    match descriptor >> 32 {
+        0 if len == 0 => Ok(2),
+        0 if len < u32::MAX as usize => Ok(len - 1),
+        1 if len <= (u32::MAX - 2) as usize => Ok(len.div_ceil(64)),
+        _ => Err(LoadError::Bounds),
+    }
+}
+
 // Decode the private preview stream before sizing the nursery. A zero
 // descriptor reserves a cons. Ordinary vectors encode length + 1.
 // A high word of one marks packed data with the bit count in the low word.
@@ -2516,12 +2554,7 @@ fn literal_nodes(mut graph: &[u64]) -> Result<Vec<LiteralNode<'_>>, LoadError> {
     let mut nodes = Vec::new();
     while let Some((&descriptor, rest)) = graph.split_first() {
         let len = descriptor as u32 as usize;
-        let size = match descriptor >> 32 {
-            0 if len == 0 => 2,
-            0 if len < u32::MAX as usize => len - 1,
-            1 if len <= (u32::MAX - 2) as usize => len.div_ceil(64),
-            _ => return Err(LoadError::Bounds),
-        };
+        let size = literal_size(descriptor)?;
         let (words, remaining) = rest.split_at_checked(size).ok_or(LoadError::Format)?;
         nodes.push(if descriptor == 0 {
             LiteralNode::Pair(words)
@@ -2542,9 +2575,18 @@ fn literal_nodes(mut graph: &[u64]) -> Result<Vec<LiteralNode<'_>>, LoadError> {
 enum LinkMode<'a> {
     Live,
     Helper(Option<helpers::Run<'a>>),
+    // The writer has verified and checked all fixed displacements,
+    // including the relative addresses of the writable counter records.
+    PreparedHelper,
     Unit,
-    // The unpublished compiler window owns the writable span up to end.
-    Packed { end: usize, originals: Option<usize> },
+    // The unpublished compiler window owns the span up to end.
+    Packed { end: usize, originals: Option<usize>, mapped: bool },
+}
+
+enum InitialHeap {
+    Program,
+    Compiler,
+    RestoringCompiler { nodes: usize, pairs: usize },
 }
 
 impl Window {
@@ -2553,7 +2595,7 @@ impl Window {
     }
 
     pub fn with_symbols(slots: usize, symbols: usize) -> Result<Self, LoadError> {
-        Self::with_literals(slots, symbols, &[], 0, &[], 0, false)
+        Self::with_literals(slots, symbols, &[], 0, &[], 0, InitialHeap::Program)
     }
 
     fn with_literals(
@@ -2563,10 +2605,14 @@ impl Window {
         root_count: usize,
         graph: &[u64],
         pool_capacity: usize,
-        compiler: bool,
+        heap: InitialHeap,
     ) -> Result<Self, LoadError> {
         let nodes = literal_nodes(graph)?;
-        if root_count > nodes.len() || (root_count == 0 && !nodes.is_empty()) {
+        let (count, pairs) = match heap {
+            InitialHeap::RestoringCompiler { nodes, pairs } => (nodes, pairs),
+            _ => (nodes.len(), nodes.iter().filter(|n| matches!(n, LiteralNode::Pair(_))).count()),
+        };
+        if root_count > count || (root_count == 0 && count != 0) {
             return Err(LoadError::Bounds);
         }
         let size = slots
@@ -2602,11 +2648,8 @@ impl Window {
         );
         // Choose space before constructing literals. Their tagged addresses
         // cannot be invalidated by resizing the nursery after linking.
-        let cells = 4096 + pool_capacity + nodes
-            .iter()
-            .filter(|node| matches!(node, LiteralNode::Pair(_)))
-            .count();
-        let conses = if compiler {
+        let cells = 4096 + pool_capacity + pairs;
+        let conses = if !matches!(heap, InitialHeap::Program) {
             ConsSpace::compiler(cells)
         } else {
             ConsSpace::program(cells)
@@ -2635,12 +2678,7 @@ impl Window {
                 .map(|_| AtomicUsize::new(MARKER_TAG as usize))
                 .collect(),
             writers: Vec::new(),
-            symbols: (0..symbols)
-                .map(|_| Symbol {
-                    header: header(SYMBOL_LAYOUT, 2).unwrap(),
-                    linkage: AtomicUsize::new(0),
-                })
-                .collect(),
+            symbols: Symbol::table(symbols, !matches!(heap, InitialHeap::Program)),
             plists: (0..=symbols).map(|_| AtomicUsize::new(conses.nil())).collect(),
             conses,
             numbers: Numbers::default(),
@@ -2682,7 +2720,11 @@ impl Window {
                     .write(value)
             };
         }
-        window.install_literals(&nodes, 0)?;
+        // A restoring compiler gets all its moving roots from the saved
+        // heap before its first call. Keep the same nursery and root table.
+        if !matches!(heap, InitialHeap::RestoringCompiler { .. }) {
+            window.install_literals(&nodes, 0)?;
+        }
         Ok(window)
     }
 
@@ -2743,7 +2785,7 @@ impl Window {
 
     /// Reserve stable PC-relative slots for a single-mutator interactive image.
     pub fn interactive() -> Result<Self, LoadError> {
-        Self::with_literals(16384, 16384, &[], 0, &[], 16384, false)
+        Self::with_literals(16384, 16384, &[], 0, &[], 16384, InitialHeap::Program)
     }
 
     /// Install a trusted T1 batch between invocations. Existing closures retain
@@ -2907,6 +2949,8 @@ impl Window {
             .filter(|&n| n < WINDOW)
             .ok_or(LoadError::Memory)?;
         self.protection_batch = Some(ProtectionBatch {
+            mapped: false,
+            sites: Vec::new(),
             text_writable_end: self.next,
             data_begin,
             data_next: data_begin,
@@ -2922,6 +2966,16 @@ impl Window {
     pub(super) fn end_protection_batch(&mut self) -> Result<(), LoadError> {
         let Some(batch) = self.protection_batch.take() else { return Ok(()) };
         let granule = protection_granule();
+        if !batch.sites.is_empty() {
+            let count = batch.sites.len();
+            if !self.profiles.is_empty() {
+                return Err(LoadError::Format);
+            }
+            self.profiles = batch.sites.into_iter().collect();
+            if self.profiles.len() != count {
+                return Err(LoadError::Fixup);
+            }
+        }
         let mut runs: Vec<(usize, usize)> = Vec::new();
         for (start, size) in batch.executable {
             match runs.last_mut() {
@@ -2962,7 +3016,9 @@ impl Window {
         if text + n > batch.data_begin {
             return Err(LoadError::Memory);
         }
-        Self::extend_writable(self.base, &mut batch.text_writable_end, text, n, batch.data_begin)?;
+        if !batch.mapped {
+            Self::extend_writable(self.base, &mut batch.text_writable_end, text, n, batch.data_begin)?;
+        }
         Self::extend_writable(self.base, &mut batch.data_writable_end, data, size, WINDOW)
     }
 
@@ -3153,6 +3209,17 @@ impl Window {
         Self::link_graph(objects, symbols, strings, root_count, graph, true)
     }
 
+    // Packed guards compare a slot with the original callable identity.
+    // These addresses are process-local even when the text is shareable.
+    fn seal_originals(&self, start: usize, count: usize) -> Result<(), LoadError> {
+        for id in 0..count {
+            let identity = self.callable(id)?;
+            // SAFETY: this private table has one aligned word per body.
+            unsafe { self.base.as_ptr().add(start).cast::<usize>().add(id).write(identity) };
+        }
+        self.protect(start, (count * size_of::<usize>()).next_multiple_of(protection_granule()), RO)
+    }
+
     fn link_graph(
         objects: Vec<Verified<'_>>,
         symbols: usize,
@@ -3171,7 +3238,7 @@ impl Window {
             root_count,
             graph,
             0,
-            compiler,
+            if compiler { InitialHeap::Compiler } else { InitialHeap::Program },
         )?;
         let granule = protection_granule();
         // Pack each uninterrupted run in this unpublished unit. Instrumented
@@ -3227,7 +3294,7 @@ impl Window {
             } else {
                 end = end.next_multiple_of(granule);
                 w.protect(first, end - first, RW)?;
-                LinkMode::Packed { end, originals }
+                LinkMode::Packed { end, originals, mapped: false }
             };
             for obj in pending.by_ref().take(count) {
                 if obj.metadata.definition as usize != slot + 1 {
@@ -3243,12 +3310,7 @@ impl Window {
             }
         }
         if let Some(start) = originals {
-            for id in 0..slot {
-                let identity = w.callable(id)?;
-                // SAFETY: this private table has one aligned word per body.
-                unsafe { w.base.as_ptr().add(start).cast::<usize>().add(id).write(identity) };
-            }
-            w.protect(start, (slot * size_of::<usize>()).next_multiple_of(granule), RO)?;
+            w.seal_originals(start, slot)?;
         }
         #[cfg(target_family = "wasm")]
         w.install_module()?;
@@ -3273,7 +3335,7 @@ impl Window {
         let granule = protection_granule();
         // A batched helper packs its text and keeps its counters apart.
         // Any other body during a batch starts on a page of its own.
-        let helper = matches!(mode, LinkMode::Helper(_));
+        let helper = matches!(mode, LinkMode::Helper(_) | LinkMode::PreparedHelper);
         let batched = self.protection_batch.is_some() && helper && offset == 0;
         if self.protection_batch.is_some() && !batched {
             self.next = self.next.next_multiple_of(granule);
@@ -3404,7 +3466,13 @@ impl Window {
             (_, Some(batch)) if batched => batch.data_next,
             _ => page + n + guard_bytes,
         };
-        let mut text = obj.text.to_vec();
+        let mapped = matches!(mode, LinkMode::Packed { mapped: true, .. })
+            || batched && self.protection_batch.as_ref().is_some_and(|b| b.mapped);
+        let mut text = if mapped {
+            std::borrow::Cow::Borrowed(obj.text)
+        } else {
+            std::borrow::Cow::Owned(obj.text.to_vec())
+        };
         let mut guard_slots = Vec::new();
         let mut next_arity = None;
         let mut staging = 0;
@@ -3417,7 +3485,11 @@ impl Window {
                         operation,
                         kind,
                     };
-                    self.profile_offset(site, data_start, &mut new_sites)?
+                    if matches!(mode, LinkMode::PreparedHelper) {
+                        Self::fresh_profile_offset(site, data_start, &mut new_sites)?
+                    } else {
+                        self.profile_offset(site, data_start, &mut new_sites)?
+                    }
                 }
                 Destination::Local(off) => start + off as usize,
                 Destination::Inline(ref t) => {
@@ -3459,8 +3531,7 @@ impl Window {
                         Phase::Before
                     };
                     let label = m
-                        .resumes
-                        .iter()
+                        .resume_points()
                         .find(|r| r.operation == t.operation && r.phase == phase)
                         .ok_or(LoadError::Resume)?;
                     if label.primary_register.is_some()
@@ -3485,16 +3556,14 @@ impl Window {
                     let body = &self.bodies[baseline.ok_or(LoadError::Resume)?];
                     let label = body
                         .metadata
-                        .resumes
-                        .iter()
+                        .resume_points()
                         .find(|r| r.operation == op && r.phase == phase)
                         .ok_or(LoadError::Resume)?;
                     let mut pc = label.pc;
                     if phase == Phase::AfterCall {
                         let source = obj
                             .metadata
-                            .resumes
-                            .iter()
+                            .resume_points()
                             .find(|r| r.operation == op && r.phase == phase)
                             .ok_or(LoadError::Resume)?;
                         if source.primary_register.is_some()
@@ -3564,7 +3633,21 @@ impl Window {
             };
             let p = pos as usize;
             let end = (p + 8).min(text.len());
-            relative_field(start + p, target, &mut text[p..end])?;
+            if mapped {
+                // The writer checked every counter displacement before saving
+                // these private helper records. Avoid touching the entire RX
+                // section again just to read four bytes from each function.
+                if matches!(mode, LinkMode::PreparedHelper) && matches!(to, Destination::Profile { .. }) {
+                    continue;
+                }
+                let mut expected = [0; 8];
+                relative_field(start + p, target, &mut expected)?;
+                if text[p..p + 4] != expected[..4] {
+                    return Err(LoadError::Fixup);
+                }
+            } else {
+                relative_field(start + p, target, &mut text.to_mut()[p..end])?;
+            }
         }
         // Recheck the entire image after ordinary slot resolution, object
         // verification and relocation. A changed input, import or profile
@@ -3574,7 +3657,7 @@ impl Window {
             // The unpublished range is disjoint from all installed bodies.
             let sealed =
                 unsafe { std::slice::from_raw_parts(self.base.as_ptr().add(start), text.len()) };
-            if (!reuse && !new_sites.is_empty()) || guard_bytes != 0 || sealed != text {
+            if (!reuse && !new_sites.is_empty()) || guard_bytes != 0 || sealed != text.as_ref() {
                 return self.install_body(obj, baseline, observed, mode, offset);
             }
         }
@@ -3611,7 +3694,11 @@ impl Window {
         } else if !staged && n + guard_bytes + data_size != 0 {
             self.open_body(page, n + guard_bytes + data_size)?;
         }
-        unsafe { self.initialize_profiles(&new_sites) };
+        // A prepared image installs the entire private counter mapping
+        // before it publishes any code. Strict replay initializes each site.
+        if !(mapped && matches!(mode, LinkMode::PreparedHelper)) {
+            unsafe { self.initialize_profiles(&new_sites) };
+        }
         if !guards.is_empty() {
             // The extra page holds pinned expected identities, never executable.
             unsafe {
@@ -3642,7 +3729,7 @@ impl Window {
             let dest = self.base.as_ptr().add(start);
             if appended {
                 self.append_text(start, &text)?;
-            } else if !staged {
+            } else if !staged && !mapped {
                 dest.copy_from_nonoverlapping(text.as_ptr(), text.len());
             }
             // No entry can be observed until after cache maintenance.
@@ -3721,7 +3808,20 @@ impl Window {
                 self.helper_counters = data_start + counter_bytes..self.next;
             }
         }
-        self.profiles.extend(new_sites);
+        let entry_site = profile::Site {
+            definition: profile_definition,
+            revision: obj.metadata.revision,
+            operation: 0,
+            kind: PROFILE_ENTRY,
+        };
+        let entry_offset = if matches!(mode, LinkMode::PreparedHelper) {
+            let offset = new_sites.iter().find(|(k, _)| *k == entry_site).map(|&(_, v)| v);
+            self.protection_batch.as_mut().ok_or(LoadError::Format)?.sites.extend(new_sites);
+            offset
+        } else {
+            self.profiles.extend(new_sites);
+            self.profiles.get(&entry_site).copied()
+        };
         if independent {
             self.pages.allocations.insert(id, helpers::trace::Allocation {
                 shape, page, data: data_start, children: observed.to_vec(),
@@ -3732,17 +3832,9 @@ impl Window {
             self.dependents.entry(slot).or_default().push(id);
         }
         let name = baseline.and_then(|id| self.bodies[id].name.clone());
-        let counter = self
-            .profiles
-            .get(&profile::Site {
-                definition: profile_definition,
-                revision: obj.metadata.revision,
-                operation: 0,
-                kind: PROFILE_ENTRY,
-            })
-            .map(|offset| unsafe {
-                NonNull::new_unchecked(self.base.as_ptr().add(*offset).cast())
-            });
+        let counter = entry_offset.map(|offset| unsafe {
+            NonNull::new_unchecked(self.base.as_ptr().add(offset).cast())
+        });
         let body = Body {
             #[cfg(windows)]
             _unwind: unwind,
@@ -4258,6 +4350,25 @@ impl Window {
         } else {
             Err(exec.pending)
         }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Window {
+    /// Consume the CLI's final application window immediately before process
+    /// exit. Leave memory-only tables to Linux, but still run the regular
+    /// shutdown for files, collectors, debugger registrations and code pages.
+    /// Embedders and reusable sessions must drop their windows normally.
+    pub fn release_at_process_exit(mut self) {
+        fn leave_tables(window: &mut Window) {
+            std::mem::forget(std::mem::take(&mut window.bodies));
+            std::mem::forget(std::mem::take(&mut window.profiles));
+            window.conses.leave_objects_to_process_exit();
+            if let Some(helpers) = &mut window.helpers {
+                leave_tables(&mut helpers.code);
+            }
+        }
+        leave_tables(&mut self);
     }
 }
 

@@ -1102,6 +1102,8 @@ mod tests {
             poll_masks: Vec::new(),
             polls: vec![1, 2, 4, 5],
             resumes: Vec::new(),
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            saved_resumes: None,
         };
         let id = unsafe { window.install_entry(metadata, entry, 5) }.unwrap();
         window.bind(0, id).unwrap();

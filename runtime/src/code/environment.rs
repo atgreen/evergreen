@@ -114,7 +114,7 @@ impl Window {
 
     /// Read-only view of the running executable, including any saved image.
     #[cfg(not(target_family = "wasm"))]
-    pub fn executable_bytes() -> Option<impl AsRef<[u8]>> {
+    pub fn executable_bytes() -> Option<crate::heap::storage::Executable> {
         crate::heap::storage::Executable::open()
     }
     /// The host loads the module, which cannot read itself.

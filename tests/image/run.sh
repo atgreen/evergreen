@@ -47,9 +47,23 @@ else
     exit 1
 fi
 
+if [[ $(uname -sm) == "Linux x86_64" ]]; then
+    actual=$(cd "$work/elsewhere" && EGCL_VERIFY_IMAGE=1 ../app 2>&1)
+    [[ "$actual" == "$expected" ]] || { echo "FAIL verified application $actual"; exit 1; }
+    echo "PASS fully verified application matches normal launch"
+
+    cp -f tests/image/collection.lisp "$work/" || exit 1
+    (cd "$work" && "$egcl" --no-init --load collection.lisp \
+        --eval '(egcl-ext:save-lisp-and-die "collect" :executable t :application t :toplevel (function check-collection))' \
+        >collection.log 2>&1) || { cat "$work/collection.log"; exit 1; }
+    actual=$("$work/collect") && [[ $actual == SURVIVED ]] || exit 1
+    actual=$(EGCL_VERIFY_IMAGE=1 "$work/collect") && [[ $actual == SURVIVED ]] || exit 1
+    echo "PASS saved heap and nested stack roots across full collections"
+fi
+
 # Save again from a restored image: its toplevel loads more code and
 # saves. The restored code is written out from the first image's helper
-# section, which the program keeps compressed, with the code loaded since.
+# section together with the code loaded since.
 cat > "$work/more.lisp" <<'LISP'
 (in-package :app)
 (defun add2 (x) (+ x 2))
@@ -58,13 +72,24 @@ LISP
 cat > "$work/stage.lisp" <<'LISP'
 (in-package :app)
 (defun resave ()
+  ;; The compressed code for the next save belongs to the running image,
+  ;; even if another file has taken its place on disk.
+  #+linux
+  (progn
+    (rename-file "stage" "stage.old")
+    (with-open-file (s "stage" :direction :output)
+      (write-string "replacement" s)))
   (load (compile-file "more.lisp"))
   (egcl-ext:save-lisp-and-die "app2" :executable t :application t :toplevel (intern "MAIN2" "APP")))
 LISP
 (cd "$work" && "$egcl" --no-init --eval '(load (compile-file "app.lisp"))' \
    --eval '(load (compile-file "stage.lisp"))' \
    --eval '(egcl-ext:save-lisp-and-die "stage" :executable t :toplevel (intern "RESAVE" "APP"))' >/dev/null 2>&1)
-(cd "$work" && ./stage >/dev/null 2>&1)
+(cd "$work" && ./stage >/dev/null 2>&1) || exit 1
+if [[ $(uname -s) == Linux ]]; then
+    [[ -x "$work/stage.old" && $(cat "$work/stage") == replacement ]] || exit 1
+    echo "PASS replaced the running image before re-saving"
+fi
 actual=$(cd "$work/elsewhere" && ../app2 2>&1)
 expected="5 16"
 if [[ "$actual" == "$expected" ]]; then

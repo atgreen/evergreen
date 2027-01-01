@@ -15,6 +15,16 @@ use std::ops::{Deref, DerefMut};
 ))]
 use std::sync::Arc;
 
+// The EGHEAP07 file layout uses this address for offset zero. A second
+// image in the same process must be able to relocate independently.
+pub(super) const PREFERRED: usize = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    0x3000_0000_0000
+} else {
+    0
+};
+
+pub(crate) const SYMBOL_BASE: usize = 0x2800_0000_0000;
+
 pub(crate) struct Storage<T>(Backing<T>);
 
 enum Backing<T> {
@@ -45,6 +55,16 @@ impl<T> From<Box<[T]>> for Storage<T> {
     }
 }
 impl<T> Storage<T> {
+    /// # Safety
+    /// T must admit the all-zero bit pattern and require no drop.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub(crate) unsafe fn symbol_table(n: usize) -> Option<Self> {
+        let bytes = n.checked_mul(size_of::<T>())?;
+        let mapping = Mapping::map_fd(-1, bytes, libc::PROT_READ | libc::PROT_WRITE,
+            libc::MAP_PRIVATE | libc::MAP_ANON, SYMBOL_BASE).ok()?;
+        unsafe { mapping.range(0, n).ok() }
+    }
+
     /// # Safety
     /// `base` must address `count` initialized values that stay valid,
     /// and are accessed only through this storage, while it is alive.
@@ -148,17 +168,18 @@ impl Mapping {
     fn map(file: &std::fs::File, prot: i32) -> Result<Arc<Self>, String> {
         use std::os::fd::AsRawFd;
         let len = file.metadata().map_err(|e| e.to_string())?.len() as usize;
-        Self::map_fd(file.as_raw_fd(), len, prot, 2)
+        let hint = if prot & libc::PROT_WRITE != 0 { PREFERRED } else { 0 };
+        Self::map_fd(file.as_raw_fd(), len, prot, 2, hint)
     }
 
     #[cfg(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64")))]
     pub(super) fn region(len: usize) -> Option<Arc<Self>> {
         // MAP_PRIVATE | MAP_ANONYMOUS, read/write, never executable.
-        Self::map_fd(-1, len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON).ok()
+        Self::map_fd(-1, len, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_ANON, 0).ok()
     }
 
     #[cfg(unix)]
-    fn map_fd(fd: i32, len: usize, prot: i32, flags: i32) -> Result<Arc<Self>, String> {
+    fn map_fd(fd: i32, len: usize, prot: i32, flags: i32, hint: usize) -> Result<Arc<Self>, String> {
         unsafe extern "C" {
             fn mmap(p: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, offset: i64)
             -> *mut u8;
@@ -166,7 +187,8 @@ impl Mapping {
         if len == 0 || len > isize::MAX as usize {
             return Err("invalid core size".into());
         }
-        let p = unsafe { mmap(std::ptr::null_mut(), len, prot, flags, fd, 0) };
+        // An ordinary hint never displaces another mapping.
+        let p = unsafe { mmap(hint as *mut u8, len, prot, flags, fd, 0) };
         if p.addr() == usize::MAX || p.is_null() {
             return Err("core mmap failed".into());
         }
@@ -230,13 +252,16 @@ impl Mapping {
         }))
     }
 
-    // Safety: every bit pattern is valid for T, ranges are disjoint, and
-    // no references into the requested range survive construction.
-    pub(super) unsafe fn range<T>(
-        self: &Arc<Self>,
-        offset: usize,
-        count: usize,
-    ) -> Result<Storage<T>, String> {
+    // Safety: these bytes must still be initialized and unclaimed. Read
+    // the header before handing the object's range to its sole owner.
+    pub(super) unsafe fn word(&self, offset: usize) -> Result<usize, String> {
+        if offset > self.len || self.len - offset < size_of::<usize>() {
+            return Err("core range outside file".into());
+        }
+        Ok(unsafe { ((self.base + offset) as *const usize).read_unaligned() })
+    }
+
+    fn check_range<T>(&self, offset: usize, count: usize) -> Result<(), String> {
         if size_of::<T>() == 0
             || !(self.base.wrapping_add(offset)).is_multiple_of(align_of::<T>())
             || offset > self.len
@@ -244,6 +269,22 @@ impl Mapping {
         {
             return Err("core range outside file".into());
         }
+        Ok(())
+    }
+
+    pub(super) fn address<T>(&self, offset: usize, count: usize) -> Result<usize, String> {
+        self.check_range::<T>(offset, count)?;
+        Ok(self.base + offset)
+    }
+
+    // Safety: every bit pattern is valid for T, ranges are disjoint, and
+    // no references into the requested range survive construction.
+    pub(super) unsafe fn range<T>(
+        self: &Arc<Self>,
+        offset: usize,
+        count: usize,
+    ) -> Result<Storage<T>, String> {
+        self.check_range::<T>(offset, count)?;
         Ok(Storage(Backing::Mapped {
             owner: self.clone(),
             offset,
@@ -258,7 +299,8 @@ impl Mapping {
     all(target_os = "macos", target_arch = "aarch64"),
     all(windows, target_arch = "x86_64")
 ))]
-pub(crate) struct Executable(Arc<Mapping>);
+#[derive(Clone)]
+pub struct Executable(Arc<Mapping>);
 
 #[cfg(any(
     target_os = "linux",

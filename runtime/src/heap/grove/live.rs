@@ -5,7 +5,7 @@
 //! either pending, partially scanned, or complete when control returns to
 //! Lisp. Deletions since the last poll become additional seeds.
 
-use super::{Attempt, ConsSpace, Marks, Object, visit_seeds};
+use super::{Attempt, ConsSpace, Marks, View, visit_seeds};
 
 pub(super) struct Live {
     pub(super) marks: Marks,
@@ -33,7 +33,7 @@ impl Live {
             slices: 0,
             deletions: 0,
             peak: 0,
-            owners: h.objects.old.owners.len(),
+            owners: h.objects.old.len(),
             work: Vec::new(),
             partial: None,
         };
@@ -52,7 +52,7 @@ impl Live {
             }
             i
         } else {
-            let Some(&i) = h.objects.old.index.get(&v) else {
+            let Some(i) = h.objects.old.index.get(&v) else {
                 return Ok(());
             };
             if i >= self.owners {
@@ -102,10 +102,10 @@ impl Live {
                 }
                 budget -= 1;
                 let owner = i - conses;
-                (owner, h.objects.old.owners[owner].bounds().start)
+                (owner, h.objects.old.at(owner).bounds().start)
             };
-            let obj = &h.objects.old.owners[owner];
-            let Object::Slots(words) = obj else { continue };
+            let obj = h.objects.old.at(owner);
+            let View::Slots(words) = obj else { continue };
             let limit = obj.bounds().end;
             let end = limit.min(start.saturating_add(budget));
             let mut recent = super::Recent::default();
