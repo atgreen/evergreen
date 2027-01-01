@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """A continuation is entered again after it has returned.
 
-The native-call build copies the frames a continuation needs and puts
-them back. EGSCM names the executable to test, which can be a script
-that runs a WebAssembly image under Node. The default is the native-call
-build.
+The build copies the frames a continuation needs and puts them back.
+EGSCM names the executable to test, which can be a script that runs a
+WebAssembly image under Node or another port under QEMU.
 """
 import os
 from pathlib import Path
@@ -12,7 +11,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[2]
-binary = os.environ.get("EGSCM", str(root / "target/release/egscm-direct"))
+binary = os.environ.get("EGSCM", str(root / "target/release/egscm"))
 tiers = os.environ.get("EGSCM_TIERS", "t1 t2 auto").split()
 
 # Each case enters a continuation twice more after the expression that

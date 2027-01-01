@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Test hot loop promotion and bounded allocation without timing a CI worker."""
+import os
 import json
 import re
 import subprocess
 
 for trips, calls, hot in [(10000, 1, False), (1000000000, 1, True), (10000, 30000, True)]:
-    p = subprocess.run(["target/release/egscm", "--tier", "auto", "bench/scheme/loops.scm"],
+    p = subprocess.run([os.environ.get("EGSCM", "target/release/egscm"), "--tier", "auto", "bench/scheme/loops.scm"],
                        input=f"{trips} {calls}\n", capture_output=True, text=True, timeout=90)
     assert p.returncode == 0 and not p.stderr, p
     first, value, memory, last, events = p.stdout.splitlines()

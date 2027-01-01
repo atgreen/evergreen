@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Exercise list loops, nested continuations, errors and rebinding."""
+import os
 import re
 import subprocess
 
-binary = "target/release/egscm"
+binary = os.environ.get("EGSCM", "target/release/egscm")
 source = """(import (scheme base) (scheme write) (evergreen diagnostics))
 (define (alternate xs)
   (cond ((null? xs) '())

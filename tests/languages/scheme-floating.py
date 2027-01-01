@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 """Compare guarded Core instructions with first-class Scheme procedures."""
+import os
 import platform
 import re
 import subprocess
 
-binary = "target/release/egscm"
+binary = os.environ.get("EGSCM", "target/release/egscm")
 ops = "+ - * / = < <= > >=".split()
 # The reference calls pass the arithmetic procedure as a value, so a
 # dispatch optimization at a syntactic reference cannot affect both sides.

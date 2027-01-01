@@ -6,8 +6,8 @@ import subprocess
 import tempfile
 import sys
 
-direct = "target/release/egscm-direct"
-reference = "target/release/egscm"
+direct = "target/release/egscm"
+reference = "target/release/egscm-trampoline"
 # Each line prints one result. Both builds must print the same text.
 source = """(import (scheme base) (scheme write))
 (define (show . xs) (for-each display xs) (newline))

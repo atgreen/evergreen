@@ -16,7 +16,8 @@
 ;; A direct build (eg2-qt2r) compiles Scheme calls as native calls
 ;; and tail jumps. Continuations then live on the native stack and
 ;; call/cc can only escape outward.
-(defvar *direct* (and (egcl-ext:getenv "EGSCM_DIRECT") t))
+;; EGSCM_DIRECT=0 builds the trampolined variant instead, for comparison.
+(defvar *direct* (not (equal (egcl-ext:getenv "EGSCM_DIRECT") "0")))
 (defvar *pending* nil)
 
 (defun transfer (procedure arguments)
@@ -431,7 +432,16 @@
           (dolist (name candidates)
             (when (and (eql 1 (gethash name defined)) (not (gethash name assigned)))
               (setf (gethash name known) nil))))
-        (and (plusp (hash-table-count known)) known)))))
+        ;; The second value says whether the program leaves a name alone:
+        ;; it neither defines nor assigns it, and nothing it uses could.
+        (values (and (plusp (hash-table-count known)) known)
+                (unless unknown
+                  (lambda (name)
+                    (not (or (gethash name defined) (gethash name assigned))))))))))
+
+;; For the program being run, a predicate for the names it never defines
+;; or assigns, from KNOWN-PROCEDURES.
+(defvar *untouched-names* nil)
 
 ;; The same for the internal definitions of the top-level form being
 ;; compiled that are never assigned. Expansion gave each a unique name.
@@ -1517,6 +1527,15 @@
       (pushnew (cons binding original) *speculations* :key #'car)
       original)))
 
+(defun untouched-procedure (name)
+  ;; A program read whole before it runs cannot change a prelude
+  ;; procedure it never defines or assigns, so the cell still holds the
+  ;; procedure it was created with for as long as the program runs.
+  (when (and *direct* *untouched-names* (funcall *untouched-names* name))
+    (let* ((binding (gethash name *globals*))
+           (original (and binding *prelude-standard* (gethash binding *prelude-standard*))))
+      (and original (eq (car binding) original) original))))
+
 (defun standard-procedure (name)
   ;; Match the immutable library cell, not just its spelling. In particular,
   ;; an import can rename subtraction to +, or the REPL can redefine +.
@@ -1533,8 +1552,10 @@
            (cond ((and binding private (eq binding (gethash name *globals*))
                        (eq binding (get private 'library-cell)))
                   (car binding))
-                 ((and *speculating* (not binding)) (speculated-procedure name)))))
-        (*speculating* (speculated-procedure name))))
+                 ((and *speculating* (not binding)) (speculated-procedure name))
+                 (t (untouched-procedure name)))))
+        (*speculating* (speculated-procedure name))
+        (t (untouched-procedure name))))
 
 (defun standard-binary (name op)
   (and (member op '("+" "-" "*" "/" "=" "<" ">" "<=" ">=") :test #'equal)
@@ -1611,6 +1632,23 @@
            (let ((value (group #'grouped-call)))
              (cond (next (resolve-pending value) (funcall next value))
                    (t (note-marker-source) value))))
+          ((and *direct* add-location)
+           ;; An addition through a + that may have been redefined. While it
+           ;; is still the library's, two numbers add in line and anything
+           ;; else is reported at this expression. Otherwise make the call,
+           ;; as a tail call where this is one.
+           (destructuring-bind (fn x y) (mapcar #'lexical-home (reverse ready))
+             (let ((other (gensym)) (done (gensym)) (dst (home)))
+               (emit :branch-nil (result :invoke (literal #'evergreen.core::builtin-add-p)
+                                         fn x y (literal add-location))
+                     other)
+               (emit :add dst x y)
+               (emit :jump done)
+               (emit :label other)
+               (let ((value (call-homes (list fn x y) (and next #'identity) known)))
+                 (unless (eq value :done) (emit :copy dst value)))
+               (emit :label done)
+               (deliver dst next))))
           (*direct* (call-homes (mapcar #'lexical-home (reverse ready)) next known))
           (t
            (save-next next)
