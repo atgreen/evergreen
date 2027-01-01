@@ -1697,14 +1697,17 @@ pub(super) fn start(file: File, offset: u64, repl: bool) -> Completion {
     // restore of processor time and memory on every launch.
     // EGCL_WORKER_START=lazy waits for the first hot body instead, and
     // =eager asks for the early start in the Lisp REPL too.
-    let early = match std::env::var("EGCL_WORKER_START").as_deref() {
-        Ok("eager") => true,
-        Err(std::env::VarError::NotPresent) => egcl_runtime::executable_file()
-            .ok()
-            .and_then(|mut file| Window::image_footer(&mut file).ok().flatten())
-            .is_some_and(|(_, kind)| kind == ImageKind::Language),
-        _ => false,
-    };
+    // ppc64le has T1 only. Its image holds no T2 compiler for a worker to
+    // restore, and the worker would only report that.
+    let early = !cfg!(target_arch = "powerpc64")
+        && match std::env::var("EGCL_WORKER_START").as_deref() {
+            Ok("eager") => true,
+            Err(std::env::VarError::NotPresent) => egcl_runtime::executable_file()
+                .ok()
+                .and_then(|mut file| Window::image_footer(&mut file).ok().flatten())
+                .is_some_and(|(_, kind)| kind == ImageKind::Language),
+            _ => false,
+        };
     if repl && early
         && let Ok(mut slot) = PRESTARTED.lock()
     {
