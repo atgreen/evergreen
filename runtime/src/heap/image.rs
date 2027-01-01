@@ -248,21 +248,17 @@ impl ConsSpace {
         if words[1] != checksum(&bytes[16..]) {
             return Err("damaged core".into());
         }
-        let mut unit = bytes[HEADER * 8..]
-            .get(..words[3])
-            .ok_or("invalid core unit")?;
+        let unit_len = words[3];
+        let pinned = words[4];
+        if unit_len > len - HEADER * 8 {
+            return Err("invalid core unit".into());
+        }
         let (nr, np, no, nh) = (words[5], words[6], words[7], words[9]);
         let weak = words[11];
         if [nr, np, no, nh, weak].iter().any(|&n| n > words.len()) {
             return Err("invalid core counts".into());
         }
-        let start = HEADER + unit.len().div_ceil(8);
-        link(&mut unit, &mut pins, &mut versions)?;
-        if words[4] != pins.len() {
-            return Err("core pinned count mismatch".into());
-        }
-        let linked_len = words[3].checked_sub(unit.len()).ok_or("invalid linked unit")?;
-        let unit = unit.to_vec();
+        let start = HEADER + unit_len.div_ceil(8);
         let table = words
             .get(start..start + nr + 2 * (nh + weak))
             .ok_or("invalid core table")?
@@ -279,72 +275,95 @@ impl ConsSpace {
         if np + no > (base + len).saturating_sub(offset) / STRIDE {
             return Err("invalid core object count".into());
         }
-        // The first external is NIL, which belongs to the replacement heap.
-        let mut ids = pins;
-        ids.reserve(np + no);
-        ids[0] = heap.nil();
-        heap.mapped = unsafe { mapping.range(offset, np)? };
-        offset += np * STRIDE;
-        ids.extend(heap.mapped.iter().map(word));
-        heap.occupied.resize(np, true);
-        heap.cards
-            .resize_with(heap.occupied.len().div_ceil(PER_CARD), || AtomicU8::new(0));
-        let first_object = ids.len();
-        heap.objects.old.owners.reserve(no);
-        for ordinal in 0..no {
-            // SAFETY: the next header is past all previously claimed blocks.
-            let header = unsafe { mapping.word(offset)? };
-            let layout = header as u32;
-            let count = header >> SIZE_SHIFT;
-            let n = super::objects::object_words(header)
-                .ok_or("bad core object size")?
-                .div_ceil(2);
-            // Each object gets exactly one exclusive range, consumed in file order.
-            let object = unsafe {
-                match layout {
-                    STRING_LAYOUT | BMP_STRING_LAYOUT | LATIN1_STRING_LAYOUT => {
-                        Object::String(PackedString(mapping.range(offset, n)?))
-                    }
-                    OCTET_VECTOR_LAYOUT | U16_VECTOR_LAYOUT | I16_VECTOR_LAYOUT | PACKED_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT
-                    | DOUBLE_VECTOR_LAYOUT | BIGNUM_LAYOUT => {
-                        Object::PackedVector(mapping.range(offset, n)?)
-                    }
-                    DOUBLE_LAYOUT if count == 2 => {
-                        Object::Double(mapping.range::<Block>(offset, 1)?)
-                    }
-                    CALLABLE_LAYOUT if count != 5 => return Err("bad closure".into()),
-                    SYMBOL_LAYOUT if count != 6 => return Err("bad symbol".into()),
-                    ADJUSTABLE_VECTOR_LAYOUT if count != 6 => {
-                        return Err("bad vector descriptor".into());
-                    }
-                    _ => {
-                        if (layout >= FIRST_INSTANCE_LAYOUT || layout == ADJUSTABLE_VECTOR_LAYOUT)
-                            && heap.objects.sizes.insert(layout, count as u32)
-                                .is_some_and(|previous| previous != count as u32)
-                        {
-                            return Err("inconsistent instance layout".into());
+        // Each task reads a disjoint range. Only relocation needs the final
+        // addresses of the external symbols and helper functions.
+        let code = unsafe { mapping.range::<u8>(base + HEADER * 8, unit_len)? };
+        let mut unit = &code[..];
+        let mut ids = Vec::with_capacity(np + no);
+        let mut prepare = || -> Result<(), String> {
+            heap.mapped = unsafe { mapping.range(offset, np)? };
+            offset += np * STRIDE;
+            ids.extend(heap.mapped.iter().map(word));
+            heap.occupied.resize(np, true);
+            heap.cards
+                .resize_with(heap.occupied.len().div_ceil(PER_CARD), || AtomicU8::new(0));
+            let first_object = ids.len();
+            heap.objects.old.owners.reserve(no);
+            for ordinal in 0..no {
+                // SAFETY: the next header is past all previously claimed blocks.
+                let header = unsafe { mapping.word(offset)? };
+                let layout = header as u32;
+                let count = header >> SIZE_SHIFT;
+                let n = super::objects::object_words(header)
+                    .ok_or("bad core object size")?
+                    .div_ceil(2);
+                // Each object gets exactly one exclusive range, consumed in file order.
+                let object = unsafe {
+                    match layout {
+                        STRING_LAYOUT | BMP_STRING_LAYOUT | LATIN1_STRING_LAYOUT => {
+                            Object::String(PackedString(mapping.range(offset, n)?))
                         }
-                        Object::Slots(mapping.range(offset, n)?)
+                        OCTET_VECTOR_LAYOUT | U16_VECTOR_LAYOUT | I16_VECTOR_LAYOUT | PACKED_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT
+                        | DOUBLE_VECTOR_LAYOUT | BIGNUM_LAYOUT => {
+                            Object::PackedVector(mapping.range(offset, n)?)
+                        }
+                        DOUBLE_LAYOUT if count == 2 => {
+                            Object::Double(mapping.range::<Block>(offset, 1)?)
+                        }
+                        CALLABLE_LAYOUT if count != 5 => return Err("bad closure".into()),
+                        SYMBOL_LAYOUT if count != 6 => return Err("bad symbol".into()),
+                        ADJUSTABLE_VECTOR_LAYOUT if count != 6 => {
+                            return Err("bad vector descriptor".into());
+                        }
+                        _ => {
+                            if (layout >= FIRST_INSTANCE_LAYOUT || layout == ADJUSTABLE_VECTOR_LAYOUT)
+                                && heap.objects.sizes.insert(layout, count as u32)
+                                    .is_some_and(|previous| previous != count as u32)
+                            {
+                                return Err("inconsistent instance layout".into());
+                            }
+                            Object::Slots(mapping.range(offset, n)?)
+                        }
                     }
-                }
-            };
-            // Fixups only change fields. The tag, address and slot ranges
-            // are already final, so build the GC index directly in file order.
-            let key = object.tagged();
-            ids.push(key);
-            heap.objects.slot_cards.register(ordinal, &object);
-            heap.objects.old.owners.push(object);
-            offset += n * STRIDE;
+                };
+                // Fixups only change fields. The tag, address and slot ranges
+                // are already final, so build the GC index directly in file order.
+                let key = object.tagged();
+                ids.push(key);
+                heap.objects.slot_cards.register(ordinal, &object);
+                heap.objects.old.owners.push(object);
+                offset += n * STRIDE;
+            }
+            if offset != base + len {
+                return Err("trailing core data".into());
+            }
+            heap.objects.old.index.index_mapping(&ids[first_object..]);
+            Ok(())
+        };
+        if np + no >= 65536 && std::thread::available_parallelism().is_ok_and(|n| n.get() > 1) {
+            std::thread::scope(|scope| -> Result<(), String> {
+                let worker = scope.spawn(prepare);
+                let result = link(&mut unit, &mut pins, &mut versions);
+                worker.join().expect("heap index worker")?;
+                result
+            })?;
+        } else {
+            link(&mut unit, &mut pins, &mut versions)?;
+            prepare()?;
         }
-        if offset != base + len {
-            return Err("trailing core data".into());
+        if pinned == 0 || pinned != pins.len() {
+            return Err("core pinned count mismatch".into());
         }
-        heap.objects.old.index.index_mapping(&ids[first_object..]);
+        pins[0] = heap.nil();
+        let linked_len = unit_len.checked_sub(unit.len()).ok_or("invalid linked unit")?;
+        let unit = unit.to_vec();
+        drop(code);
         let objects = &mut heap.objects.old.owners;
         let decode = |v: usize| {
             if pointer(v) {
-                ids.get(v >> 4)
-                    .copied()
+                let i = v >> 4;
+                let value = if i < pinned { pins.get(i) } else { ids.get(i - pinned) };
+                value.copied()
                     .filter(|id| id & 15 == v & 15)
                     .ok_or("bad core reference")
             } else {
@@ -430,6 +449,43 @@ mod tests {
     #[cfg(target_family = "wasm")]
     use crate::host as std;
     use super::*;
+
+    #[test]
+    fn large_heap_waits_for_final_pins_and_propagates_link_errors() {
+        let path = std::env::temp_dir().join(format!("egcl-overlap-{}", std::process::id()));
+        let mut file = File::options().create_new(true).read(true).write(true).open(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let mut h = ConsSpace::new(65536);
+        let mut root = h.nil();
+        for _ in 0..65536 {
+            root = h.cons(0x1007, root).unwrap();
+        }
+        h.dump(&mut file, "same", b"body", &[h.nil(), 0x1007], &[root]).unwrap();
+        file.rewind().unwrap();
+        let failed = unsafe {
+            h.restore(&mut file, "same", vec![h.nil()], 0, HashMap::new(),
+                |_, _, _| Err("link failed".into()))
+        };
+        assert_eq!(failed.err().as_deref(), Some("link failed"));
+        assert_eq!(h.fields(root).unwrap().0, 0x1007);
+        file.rewind().unwrap();
+        let (image, roots, unit) = unsafe {
+            h.restore(&mut file, "same", vec![h.nil()], 0, HashMap::new(), |code, pins, _| {
+                assert_eq!(*code, b"body");
+                pins.push(0x3007);
+                *code = &code[1..];
+                Ok(())
+            })
+        }.unwrap();
+        assert_eq!(unit, b"ody");
+        let mut list = roots[0];
+        for _ in 0..65536 {
+            let (car, cdr) = image.heap().fields(list).unwrap();
+            assert_eq!(car, 0x3007);
+            list = cdr;
+        }
+        assert_eq!(list, image.heap().nil());
+    }
 
     #[test]
     fn mapped_starts_survive_compaction_and_reject_interior_addresses() {

@@ -449,3 +449,33 @@ Other targets and images with no helpers keep writing compressed sections.
 A later save reconstructs the original unlinked fields from verified
 text before computing the new layout. Standalone executables carry
 their own runtime, so previously saved applications stay self-contained.
+
+### 🟩 Prepare heap indexes alongside helper code
+
+Compare the previous release build at 488f8a543 with this change, using
+the same OCICL snapshot and 21 alternating warm-cache pairs per command.
+While the loader verifies helpers, one worker reads the separate object
+area and constructs its index. Both must finish before pointer repair.
+The format is unchanged. A single CPU or fewer than 65,536 objects and
+pairs keeps the sequential path. Other builds were running on the host.
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 509.40 → 436.21 | 0.837 (0.799–0.897) | 577.11 → 509.85 | 0.898 (0.821–0.924) | 720.2 → 721.3 |
+| OCICL lint | 532.53 → 445.50 | 0.875 (0.788–0.924) | 594.38 → 530.71 | 0.902 (0.829–0.954) | 720.6 → 718.9 |
+| Squares | 133.61 → 137.95 | 1.029 (0.945–1.084) | 155.30 → 148.70 | 0.974 (0.920–1.093) | 140.0 → 139.8 |
+| Compiler eval | 155.30 → 159.14 | 1.016 (0.931–1.041) | 174.83 → 181.52 | 1.013 (0.953–1.081) | 140.5 → 140.2 |
+
+For version, user CPU was 786 → 751 ms and system CPU 537 → 518 ms.
+Minor faults were 125,147 → 125,381 with zero major faults. Peak memory
+was almost unchanged. Lint's time after first output rose from 62.84 to
+71.96 ms (paired ratio 1.200, interval 1.047–1.298). Its total time
+improved. Neither control had a clear change.
+
+In 21 separate pairs against system SBCL, first byte took 408.48 vs
+23.27 ms and exit took 481.82 vs 25.82 ms. Paired ratios were 17.43
+(15.83–20.55) and 18.68 (17.02–22.36). First output was below 500 ms
+in both comparisons. Exit straddled that threshold. No cold-cache runs.
+
+- Before 388,909,008 bytes, SHA-256 `c5b168b59a5e36b486ebcfe9274462d6ffaf37c865a8f70cab055d61c41f5ad0`
+- After 388,923,200 bytes, SHA-256 `219f67eb4cb92684c1ebd8e18295d202bfd5fc78f53542807009d8e52b54fd78`
