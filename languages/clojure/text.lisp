@@ -2,6 +2,9 @@
 
 (in-package :evergreen.clojure)
 
+(defun current-input ()
+  (var-value (gethash "clojure.core/*in*" *vars*)))
+
 (defun input-line (stream)
   ;; A blank line is the empty string. Only EOF before any input is nil.
   (with-output-to-string (out)
@@ -83,7 +86,7 @@
 
 (defun text-procedures (bind)
   (funcall bind "line-seq" #'line-sequence)
-  (funcall bind "read-line" (lambda () (input-line (var-value (gethash "clojure.core/*in*" *vars*)))))
+  (funcall bind "read-line" (lambda () (input-line (current-input))))
   (funcall bind "slurp" #'slurp-text)
   (funcall bind "spit" #'spit-text)
   (funcall bind "set" (lambda (xs) (seq-reduce #'conj-one (set-literal) xs)))

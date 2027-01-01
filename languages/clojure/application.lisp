@@ -209,6 +209,8 @@
       ;; Compile data as a fresh top-level form in the active namespace.
       ;; The caller's lexical slots are not part of the evaluated form.
       (bind "eval" (lambda (data) (top-level (source-form data "<eval>:1:1"))))
+      (bind "read" #'core-read)
+      (bind "read-string" #'core-read-string)
       (bind "find-ns" #'find-namespace)
       (bind "find-var" #'find-qualified-var)
       (bind "ns-resolve" #'ns-resolve)

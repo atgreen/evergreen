@@ -5,6 +5,56 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare(r"""
+(prn (read-string "(+ 20 22)") (eval (read-string "(+ 20 22)")) (read-string "nil true"))
+(prn (with-in-str "1 #_0 2 3 4 5" [(read) (read *in*) (read {} *in*) (read *in* true :no) (read *in* false :no false) (read *in* false :end)]))
+(prn (mapv (fn [opts] (try (read-string opts "") (catch Throwable e :error))) [{} {:eof false} {:eof nil} {:eof :done} {:eof :eofthrow} nil]))
+(prn (with-in-str "" (mapv (fn [opts] (try (read opts *in*) (catch Throwable e :error))) [{} {:eof false} {:eof nil} {:eof :done} {:eof :eofthrow} nil])))
+(prn (mapv (fn [s] (try (read-string s) (catch Throwable e :error))) [nil "" "   " ";ab" "::x" "@foo" "'foo" "#'map" "#?(:default 1)" "#_3 7" "1 bad"]))
+(prn (read-string {:read-cond :allow :features #{:phone}} "[#?(:phone :one :default :two) #?@(:phone [3 4]) #?(:abc 5)]"))
+(prn (with-in-str "88" (read *in* false :end true)))
+(prn (with-in-str "" (read *in* false :end true)))
+(prn (with-in-str "" (try (read *in* false :eofthrow) (catch Throwable e :bad))))
+(prn (with-in-str "nil false 42" [(read) (read) (read) (read {:eof false} *in*)]))
+(prn (with-in-str "1  2\n[3]\n4" [(read) (read-line) (read) (read-line) (read)]))
+(prn (read-string {:features #{:custom} :read-cond :allow} "[#?(:custom nil :default :bad) #?(:custom false :default :bad) #?(:elsewhere #foreign/data [1] :default :ok)]"))
+(prn (:tag (meta (read-string "^String hello"))))
+(prn (mapv #(try (read-string %) (catch Throwable e :bad)) ["{:x}" "[1" "[:ok]" "#{1 1}" "{:x 1 :x 2}"]))
+(prn (apply read-string ["[1 2]"]))
+(prn (mapv #(try (read-string % "[#?(:custom 1 :default 2)]") (catch Throwable e :bad))
+           [{} {:read-cond :allow :features #{:custom}} {:read-cond :allow}
+            {:read-cond :allow :features [:custom]}]))
+(prn (with-in-str "7" [(with-in-str "8" (read)) (read)]))
+(prn (try (read-string "1" "2") (catch Throwable e :bad)))
+(prn (mapv #(try (apply read %) (catch Throwable e :bad)) [[42] [nil 0] [1 2 3 4 5]]))
+""", """(+ 20 22) 42 nil
+[1 2 3 4 5 :end]
+[:error false nil :done :error :error]
+[:error false nil :done :error :error]
+[:error :error :error :error :user/x (clojure.core/deref foo) (quote foo) (var map) :error 7 1]
+[:one 3 4]
+88
+:end
+:eofthrow
+[nil false 42 false]
+[1 "  2" [3] "" 4]
+[nil false :ok]
+String
+[:bad :bad [:ok] :bad :bad]
+[1 2]
+[:bad [1] [2] :bad]
+[8 7]
+:bad
+[:bad :bad :bad]
+""", "core read and read-string, EOF, feature selection, metadata and successive forms")
+
+for tier in ("t1", "t2", "auto"):
+    p = subprocess.run([binary, "--tier", tier, "-"], text=True, capture_output=True, timeout=20,
+                       input="""(prn (read-string {:read-cond :allow} "#?(:egclj 1 :default 2)")
+                                     (try (read-string "#=(+ 20 22)") (catch Throwable e :rejected))
+                                     (try (read-string "\\n[") (catch Throwable e (ex-message e))))""")
+    assert (p.returncode, p.stdout, p.stderr) == (0, '1 :rejected "<read>:2:1: expected ]"\n', ""), p
+
+compare(r"""
 (require '[clojure.edn :as edn])
 (prn [5. -5.e2 1e400 -1e400 1e-400 -0.0 01.0 5.M])
 (prn (mapv #(try (edn/read-string %) (catch Throwable e :bad))

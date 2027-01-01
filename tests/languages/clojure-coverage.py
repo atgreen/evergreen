@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "0c3778b382df5eff750a14c7a1e097b4e97d80a3ded6217248c299b387e0bbdf"
+PROBE_DIGEST = "f8cfbb7780aea698ee18a90c24f750c797d9cfe97dd98ecc9ebdc15166b68821"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -345,6 +345,13 @@ PROBES = [
     ("clojure.core/double", "1", "[(NaN? (double (float ##NaN))) (double 1/2)]"),
     ("clojure.core/float-array", "1", "(vec (float-array [##Inf ##-Inf ##NaN 1e40]))"),
     ("clojure.core/float-array", "2", "(vec (float-array 2 1.00000005960464477539062500001M))"),
+    ("clojure.core/read-string", "1", "(read-string \"(+ 20 22)\")"),
+    ("clojure.core/read-string", "2", "(read-string {:read-cond :allow :features #{:phone}} \"[#?(:phone 1 :default 2)]\")"),
+    ("clojure.core/read", "0", "(with-in-str \"1 [2]\" [(read) (read)])"),
+    ("clojure.core/read", "1", "(with-in-str \"#_1 2\" (read *in*))"),
+    ("clojure.core/read", "2", "(with-in-str \"nil\" [(read {} *in*) (read {:eof false} *in*)])"),
+    ("clojure.core/read", "3", "(with-in-str \"\" (read *in* false :end))"),
+    ("clojure.core/read", "4", "(with-in-str \"42\" (read *in* true :end false))"),
 ]
 
 

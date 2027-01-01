@@ -35,7 +35,7 @@
       (with-input-from-string (in value)
         (edn-value in (when supplied options-or-text) supplied)))))
 
-(defun edn-read (&optional (options-or-stream (var-value (gethash "clojure.core/*in*" *vars*)))
+(defun edn-read (&optional (options-or-stream (current-input))
                            (stream nil supplied))
   (edn-value (if supplied stream options-or-stream) (when supplied options-or-stream) t))
 

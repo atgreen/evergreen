@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 325 example programs, and compares each example's output
+inventory and 332 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -660,6 +660,15 @@ without interpreting them as further feature and value pairs.
 An unmatched conditional contributes no forms. Both file types and the
 REPL allow conditionals. Unselected branches still need readable syntax,
 but foreign tags such as `#cpp` consume their data without calling a reader.
+
+`(read-string "(+ 20 22)")` returns the list `(+ 20 22)` as data.
+`read` consumes one form at a time from `*in*` or an explicit input
+stream. For example, `(with-in-str "nil 42" [(read) (read) (read {:eof :done} *in*)])`
+returns `[nil 42 :done]`. Both readers reject conditionals by default.
+Pass `{:read-cond :allow :features #{:phone}}` to enable them and add
+`:phone` to the native features. The native reader rejects read-time
+evaluation (`#=`). Preserving conditionals with `:read-cond :preserve`
+is unsupported. Use `clojure.edn/read-string` for EDN input.
 
 The reader supports decimal, octal and hexadecimal integers, ratios such as
 `-3/6`, and `##Inf`, `##-Inf` and `##NaN`. The latter three print in reader

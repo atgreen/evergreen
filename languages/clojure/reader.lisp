@@ -5,7 +5,7 @@
 (defpackage :evergreen.clojure (:use :cl :evergreen.core))
 (in-package :evergreen.clojure)
 
-(defstruct source stream name (line 1) (column 1) edn-p options
+(defstruct source stream name (line 1) (column 1) edn-p options (conditionals-p t) features
   ;; An interactive session is prompted once for each line it reads.
   ;; STARTED says the form being read already has text on earlier lines.
   prompt (prompted 0) started)
@@ -260,6 +260,8 @@
 (defvar *suppress-tags* nil)
 
 (defun read-conditional (in splicing where)
+  (unless (source-conditionals-p in)
+    (error "~A: reader conditional not allowed" where))
   ;; Read pairs in order. Tagged literals in foreign branches have no
   ;; reader on this host, but still need to consume exactly one payload.
   (let ((selected nil))
@@ -272,7 +274,8 @@
              (feature (read-one in)))
         (unless (or selected (eq feature :discard))
           (let* ((key (form-value feature))
-                 (match (member key (list (keyword-name "egclj") (keyword-name "default"))))
+                 (match (or (member key (list (keyword-name "egclj") (keyword-name "default")))
+                            (has-entry (source-features in) key)))
                  (*suppress-tags* (or *suppress-tags* (not match))))
             (unless (keyword-value-p key) (error "~A: expected a feature keyword" where))
             (when (member key (list (keyword-name "else") (keyword-name "none")))
@@ -365,3 +368,44 @@
                 ((#\) #\] #\}) (error "~A: unexpected ~C" where ch))
                 (otherwise (read-token in ch where)))
               where)))))
+
+;; The public reader returns data. It never sends the form to the compiler.
+(defun read-data (stream options required eof)
+  (unless (and (streamp stream) (input-stream-p stream))
+    (error "read expects an input stream"))
+  (when (and options (not (and (pmap-p options) (not (pmap-set-p options)))))
+    (error "expected a reader options map"))
+  (let ((features (lookup options (keyword-name "features"))))
+    (when (and features (not (and (pmap-p features) (pmap-set-p features))))
+      (error "expected a set of reader features"))
+    (let* ((in (make-source :name "<read>" :stream stream :features features
+                            :conditionals-p (eq (lookup options (keyword-name "read-cond"))
+                                                (keyword-name "allow"))))
+           (node (read-form in)))
+      (cond (node (quoted-data node))
+            (required (error "EOF while reading"))
+            (t eof)))))
+
+(defun read-with-options (options stream)
+  (let ((eof (lookup options (keyword-name "eof") (keyword-name "eofthrow"))))
+    (read-data stream options (eq eof (keyword-name "eofthrow")) eof)))
+
+(defun core-read-string (options-or-text &optional (text nil supplied))
+  (let ((value (if supplied text options-or-text)))
+    (unless (stringp value) (error "read-string expects a string"))
+    (with-input-from-string (stream value)
+      (read-with-options (when supplied options-or-text) stream))))
+
+(defun core-read (&rest args)
+  (case (length args)
+    (0 (read-with-options nil (current-input)))
+    (1 (read-with-options nil (first args)))
+    (2 (read-with-options (first args) (second args)))
+    ((3 4)
+     ;; The recursive flag relates to the JVM reader macro stack.
+     ;; A native call always reads one form from the supplied stream.
+     (unless (and (member (second args) '(nil :false :true))
+                  (member (fourth args) '(nil :false :true)))
+       (error "expected boolean reader flags"))
+     (read-data (first args) nil (eq (second args) :true) (third args)))
+    (otherwise (error "invalid number of arguments to read"))))
