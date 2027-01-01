@@ -2454,6 +2454,9 @@ fn publish(
 /// each body.
 struct ProtectionBatch {
     mapped: bool,
+    // Prepared helpers are installed in a fresh arena in definition order.
+    // No profile lookup can observe them until the batch is sealed.
+    sites: Vec<(profile::Site, usize)>,
     /// Text is writable from where the batch began to here.
     text_writable_end: usize,
     /// Where the counter area begins, past the most text the batch holds.
@@ -2942,6 +2945,7 @@ impl Window {
             .ok_or(LoadError::Memory)?;
         self.protection_batch = Some(ProtectionBatch {
             mapped: false,
+            sites: Vec::new(),
             text_writable_end: self.next,
             data_begin,
             data_next: data_begin,
@@ -2957,6 +2961,16 @@ impl Window {
     pub(super) fn end_protection_batch(&mut self) -> Result<(), LoadError> {
         let Some(batch) = self.protection_batch.take() else { return Ok(()) };
         let granule = protection_granule();
+        if !batch.sites.is_empty() {
+            let count = batch.sites.len();
+            if !self.profiles.is_empty() {
+                return Err(LoadError::Format);
+            }
+            self.profiles = batch.sites.into_iter().collect();
+            if self.profiles.len() != count {
+                return Err(LoadError::Fixup);
+            }
+        }
         let mut runs: Vec<(usize, usize)> = Vec::new();
         for (start, size) in batch.executable {
             match runs.last_mut() {
@@ -3466,7 +3480,11 @@ impl Window {
                         operation,
                         kind,
                     };
-                    self.profile_offset(site, data_start, &mut new_sites)?
+                    if matches!(mode, LinkMode::PreparedHelper) {
+                        Self::fresh_profile_offset(site, data_start, &mut new_sites)?
+                    } else {
+                        self.profile_offset(site, data_start, &mut new_sites)?
+                    }
                 }
                 Destination::Local(off) => start + off as usize,
                 Destination::Inline(ref t) => {
@@ -3781,7 +3799,20 @@ impl Window {
                 self.helper_counters = data_start + counter_bytes..self.next;
             }
         }
-        self.profiles.extend(new_sites);
+        let entry_site = profile::Site {
+            definition: profile_definition,
+            revision: obj.metadata.revision,
+            operation: 0,
+            kind: PROFILE_ENTRY,
+        };
+        let entry_offset = if matches!(mode, LinkMode::PreparedHelper) {
+            let offset = new_sites.iter().find(|(k, _)| *k == entry_site).map(|&(_, v)| v);
+            self.protection_batch.as_mut().ok_or(LoadError::Format)?.sites.extend(new_sites);
+            offset
+        } else {
+            self.profiles.extend(new_sites);
+            self.profiles.get(&entry_site).copied()
+        };
         if independent {
             self.pages.allocations.insert(id, helpers::trace::Allocation {
                 shape, page, data: data_start, children: observed.to_vec(),
@@ -3792,17 +3823,9 @@ impl Window {
             self.dependents.entry(slot).or_default().push(id);
         }
         let name = baseline.and_then(|id| self.bodies[id].name.clone());
-        let counter = self
-            .profiles
-            .get(&profile::Site {
-                definition: profile_definition,
-                revision: obj.metadata.revision,
-                operation: 0,
-                kind: PROFILE_ENTRY,
-            })
-            .map(|offset| unsafe {
-                NonNull::new_unchecked(self.base.as_ptr().add(*offset).cast())
-            });
+        let counter = entry_offset.map(|offset| unsafe {
+            NonNull::new_unchecked(self.base.as_ptr().add(offset).cast())
+        });
         let body = Body {
             #[cfg(windows)]
             _unwind: unwind,

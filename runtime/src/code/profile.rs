@@ -175,6 +175,14 @@ impl Window {
         if let Some(&offset) = self.profiles.get(&site) {
             return Ok(offset);
         }
+        Self::fresh_profile_offset(site, start, fresh)
+    }
+
+    pub(super) fn fresh_profile_offset(
+        site: Site,
+        start: usize,
+        fresh: &mut Vec<(Site, usize)>,
+    ) -> Result<usize, super::LoadError> {
         let offset = start + fresh.len() * size_of::<Counts>();
         if offset > super::WINDOW - size_of::<Counts>() {
             return Err(super::LoadError::Memory);

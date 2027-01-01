@@ -1024,3 +1024,47 @@ installer finished after the object table.
 
 - Before 408034800 bytes, SHA-256 `c2b13dee9379fbd42366fb409147b302b36bcbadd88c890afd6f02784bb39d55`
 - After 408032576 bytes, SHA-256 `ad8e57739c0ebfd1d64e3984c9bfa79d5320e51355ddb5841b0824fec93c896f`
+
+### Combined compiler and closure changes
+
+The release recipe for fda1da41c against a1dbc967b gave these 21 warm
+pairs. Version used 109 → 105 ms user CPU, 88 → 80 ms system CPU, 36,629
+→ 34,378 minor faults and zero major faults. Separately, system SBCL
+took 17.21 ms against 110.50 ms (6.206, 4.723–7.399).
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 120.70 → 108.58 | 0.934 (0.880–0.973) | 140.97 → 127.30 | 0.943 (0.863–0.974) | 287.1 → 282.1 |
+| OCICL lint | 213.09 → 199.35 | 0.971 (0.915–1.103) | 235.27 → 237.13 | 0.968 (0.936–1.047) | 292.9 → 287.6 |
+| Squares | 37.89 → 32.09 | 0.841 (0.749–0.954) | 43.97 → 37.96 | 0.872 (0.773–0.962) | 56.0 → 52.4 |
+| Compiler eval | 119.06 → 125.95 | 1.010 (0.911–1.119) | 134.90 → 143.44 | 1.012 (0.926–1.141) | 138.5 → 137.6 |
+
+- Before 408034800 bytes, SHA-256 `c2b13dee9379fbd42366fb409147b302b36bcbadd88c890afd6f02784bb39d55`
+- After 408004032 bytes, SHA-256 `b1c7585ec52caa16fc6b0a3f4ea17ea0df0dc7d118c7627abc8c289d1bbdec06`
+
+### Bulk profile index for prepared helpers
+
+A prepared batch owns an empty helper arena. Each helper gets a fresh
+definition number, so its counters can be placed in saved order. Find
+each entry counter in its own short list. Build the ordered index once
+and reject duplicate keys before publishing the batch. Live code and
+strict replay keep the incremental lookup path.
+
+Isolated trial against fda1da41c using the release recipe. The first 21
+warm pairs appear below. Version used 99 → 86 ms user CPU, 87 → 89 ms
+system CPU, 34,610 → 35,229 minor faults and zero major faults. Repeating
+with 51 more version pairs gave 124.89 → 117.14 ms (0.953, 0.897–1.001).
+Across all 72 pairs, first byte was 122.13 → 109.19 ms (0.941, 0.897–0.972)
+and CPU was 201.10 → 183.11 ms (0.936, 0.895–0.977). Lint first byte was
+inconclusive across 62 pairs (0.952, 0.895–1.045). The lint repeat saw
+memory pressure and some major faults on this shared host.
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 113.88 → 106.59 | 0.921 (0.828–1.012) | 131.46 → 127.59 | 0.924 (0.866–1.026) | 282.8 → 278.7 |
+| OCICL lint | 123.84 → 135.31 | 1.039 (0.935–1.157) | 143.75 → 155.82 | 1.050 (0.964–1.165) | 288.1 → 283.7 |
+| Squares | 48.31 → 46.72 | 0.974 (0.693–1.238) | 52.20 → 51.92 | 0.972 (0.729–1.324) | 51.8 → 52.5 |
+| Compiler eval | 149.00 → 165.97 | 1.026 (0.837–1.298) | 174.47 → 184.97 | 1.044 (0.865–1.239) | 138.4 → 137.4 |
+
+- Before 408004032 bytes, SHA-256 `b1c7585ec52caa16fc6b0a3f4ea17ea0df0dc7d118c7627abc8c289d1bbdec06`
+- After 408118672 bytes, SHA-256 `5a74666d288b9cf23550348b22f38e69beb398f1e57f6dbeefce85143d8ff7b6`

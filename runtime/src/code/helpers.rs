@@ -3122,6 +3122,37 @@ mod tests {
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[test]
+    fn prepared_helpers_have_distinct_entry_counters() {
+        let bytes = profiled_object();
+        for duplicate in [false, true] {
+            let mut window = Window::reserve(1).unwrap();
+            window.enable_compiler().unwrap();
+            let code = &mut window.helpers.as_mut().unwrap().code;
+            code.begin_protection_batch(4096).unwrap();
+            code.protection_batch.as_mut().unwrap().mapped = true;
+            for _ in 0..2 {
+                let obj = crate::object::verify(&bytes).unwrap();
+                code.install_body(obj, None, &[], LinkMode::PreparedHelper, 0).unwrap();
+            }
+            assert!(code.profiles.is_empty());
+            if duplicate {
+                let sites = &mut code.protection_batch.as_mut().unwrap().sites;
+                sites[1].0 = sites[0].0;
+                assert!(matches!(code.end_protection_batch(), Err(LoadError::Fixup)));
+                continue;
+            }
+            code.end_protection_batch().unwrap();
+            assert_eq!(code.profiles.len(), 2);
+            for (i, (site, offset)) in code.profiles.iter().enumerate() {
+                assert_eq!(site.definition as usize, i + 1);
+                let counter = code.bodies[i].counter.unwrap();
+                assert_eq!(counter.as_ptr().addr(), code.base.as_ptr().addr() + offset);
+            }
+        }
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
     fn helper_pages_require_unreachable_code_and_reset_counters() {
         let bytes = profiled_object();
         let mut window = Window::reserve(1).unwrap();
