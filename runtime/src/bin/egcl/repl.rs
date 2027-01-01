@@ -124,7 +124,7 @@ pub(super) fn run(
                 use std::io::{Seek, Read};
                 let mut magic = [0; 8];
                 if file.rewind().and_then(|_| file.read_exact(&mut magic)).is_ok()
-                    && matches!(&magic, b"EGHEAP02" | b"EGHEAP03" | b"EGHEAP04" | b"EGHEAP05" | b"EGHEAP0S" | b"EGHEAP06")
+                    && matches!(&magic, b"EGHEAP02" | b"EGHEAP03" | b"EGHEAP04" | b"EGHEAP05" | b"EGHEAP0S" | b"EGHEAP06" | b"EGHEAP07")
                     && fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
                 {
                     let data = bootstrap(compiler, entry, &mut image)?;

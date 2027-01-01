@@ -906,3 +906,32 @@ per process, summing user and system within each observation, improved
 
 - Before 408,042,976 bytes, SHA-256 `e0d3bfc82babe9848ff6a60696a3ec9543f3e5d42cd0f2fb13a02653364f9ef1`
 - After 408,019,936 bytes, SHA-256 `7c8121bdf2d8550a5364492c7fe218e98ff47a8696fe548f03bf85ce785a5d06`
+
+### Leave strings and packed vectors on disk until used
+
+EGHEAP07 groups strings and packed vectors at the end of the payload.
+Two additional footer words identify the first object of each kind.
+The writer knows the exact kind and size of every object. When the heap
+and symbols land at the preferred addresses in a standalone app, the
+loader checks each consecutive span and uses those lengths directly.
+Checked and displaced loads still inspect each header and confirm the
+groups. The corruption test exercises both boundary words.
+
+Against 8f39e988f with the release recipe above, the clear benefit was
+peak memory. In 21 warm pairs version used 116 → 111 ms user CPU,
+100 → 93 ms system CPU, 37,495 → 36,526 minor faults and no major faults.
+The first-byte intervals include a tie. For lint, median process CPU
+fell from 222 to 192 ms (0.880, 0.831–0.943). Separate paired comparisons
+gave compressed SBCL 149.88 ms versus EGCL 116.12 ms (0.775, 0.721–0.826)
+and system SBCL 17.47 ms versus EGCL 114.60 ms (6.653, 5.255–9.435).
+The machine was shared with other builds.
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 126.33 → 125.42 | 1.034 (0.907–1.099) | 153.03 → 149.77 | 1.023 (0.882–1.066) | 341.1 → 286.3 |
+| OCICL lint | 132.48 → 122.83 | 0.935 (0.849–1.007) | 155.94 → 142.67 | 0.912 (0.860–0.967) | 346.0 → 291.5 |
+| Squares | 48.19 → 39.62 | 0.780 (0.716–1.017) | 54.98 → 44.58 | 0.797 (0.735–1.009) | 55.9 → 55.5 |
+| Compiler eval | 126.75 → 127.15 | 0.967 (0.912–1.094) | 144.94 → 143.71 | 0.978 (0.879–1.075) | 137.6 → 137.4 |
+
+- Before 408,019,936 bytes, SHA-256 `7c8121bdf2d8550a5364492c7fe218e98ff47a8696fe548f03bf85ce785a5d06`
+- After 408,034,800 bytes, SHA-256 `c2b13dee9379fbd42366fb409147b302b36bcbadd88c890afd6f02784bb39d55`

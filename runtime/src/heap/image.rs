@@ -60,7 +60,7 @@ pub(crate) fn checksum(bytes: &[u8]) -> usize {
 }
 // Large images include the identity and collector directories. The
 // serial word also carries the preferred symbol prefix in its high half.
-const DIRECT: usize = usize::from_le_bytes(*b"EGHEAP06");
+const DIRECT: usize = usize::from_le_bytes(*b"EGHEAP07");
 const MAGIC: usize = usize::from_le_bytes(*b"EGHEAP03");
 pub(crate) const HEADER: usize = 12;
 
@@ -144,8 +144,8 @@ impl ConsSpace {
         // Put pointer-bearing objects before packed leaves, grouped by layout.
         other.sort_by_key(|&v| match self.objects.view(v).unwrap() {
             View::Slots(b) => (0, b[0].0[0] as u32),
-            View::PackedVector(b) => (1, b[0].0[0] as u32),
-            View::String(_) => (1, STRING_LAYOUT),
+            View::PackedVector(b) => (3, b[0].0[0] as u32),
+            View::String(_) => (2, STRING_LAYOUT),
             View::Double(_) => (1, DOUBLE_LAYOUT),
         });
         let direct = storage::PREFERRED != 0 && pairs.len() + other.len() >= 65536;
@@ -258,6 +258,8 @@ impl ConsSpace {
         // can use the preferred addresses. Compute those once, at save time.
         let mut addresses = Vec::new();
         let mut nil = 0;
+        let mut strings = 0;
+        let mut packed = 0;
         if direct {
             let base = storage::PREFERRED + file.stream_position().map_err(|e| e.to_string())? as usize;
             nil = base + 8 * out.len() + LIST_TAG as usize;
@@ -273,8 +275,15 @@ impl ConsSpace {
             for &v in &other {
                 addresses.push(cursor | (v & 15));
                 let blocks = match self.objects.view(v).unwrap() {
-                    View::String(w) => w.len(),
-                    View::Slots(w) | View::Double(w) | View::PackedVector(w) => w.len(),
+                    View::String(w) => {
+                        strings += 1;
+                        w.len()
+                    }
+                    View::PackedVector(w) => {
+                        packed += 1;
+                        w.len()
+                    }
+                    View::Slots(w) | View::Double(w) => w.len(),
                 };
                 cursor += blocks * STRIDE;
             }
@@ -340,7 +349,10 @@ impl ConsSpace {
             for [bits, start] in groups.0 {
                 out.extend([bits as usize, start as usize]);
             }
-            out.extend([count, objects.len()]);
+            // Strings and packed vectors have no pointer fields. Record
+            // the boundaries so their pages can stay untouched at launch.
+            let first_packed = objects.len() - packed;
+            out.extend([first_packed - strings, first_packed, count, objects.len()]);
         }
         out[10] = out.len() * 8;
         fn bytes(words: &[usize]) -> &[u8] {
@@ -414,16 +426,20 @@ impl ConsSpace {
             .take_while(|h| h[0] >> 4 < pinned)
             .count();
         let hash_start = base + (start + nr) * 8;
-        let (end, masks) = if direct && no != 0 {
+        let (end, masks, strings, packed) = if direct && no != 0 {
+            let strings = words[words.len() - 4];
+            let packed = words[words.len() - 3];
             let masks = words[words.len() - 2];
-            if masks > words.len() || words[words.len() - 1] != no {
+            if !len.is_multiple_of(STRIDE) || strings > packed || packed > no
+                || masks > words.len() || words[words.len() - 1] != no
+            {
                 return Err("bad owner directory".into());
             }
-            let end = (base + len).checked_sub((no.div_ceil(2) + masks + 1) * STRIDE)
+            let end = (base + len).checked_sub((no.div_ceil(2) + masks + 2) * STRIDE)
                 .filter(|&at| at >= offset).ok_or("short owner directory")?;
-            (end, masks)
+            (end, masks, strings, packed)
         } else {
-            (base + len, 0)
+            (base + len, 0, no, no)
         };
         drop(words);
         // SAFETY: disjoint pieces of the bounded table preceding the heap.
@@ -454,7 +470,7 @@ impl ConsSpace {
             // SAFETY: one aligned pair between the tables and payload.
             heap.nil = unsafe { mapping.range(offset, 1)? };
             let (pairs, objects) = heap.nil[0].words();
-            if pairs > np || objects > no {
+            if pairs > np || objects > strings {
                 return Err("invalid repair prefix".into());
             }
             source = storage::PREFERRED + offset;
@@ -513,6 +529,30 @@ impl ConsSpace {
                 if offset >= end {
                     return Err("short image object".into());
                 }
+                if stationary && ordinal >= strings {
+                    let (entries, _) = directory.as_ref().ok_or("missing leaf directory")?;
+                    if entries[ordinal] != storage::PREFERRED + offset + HEAP_TAG as usize {
+                        return Err("bad owner address".into());
+                    }
+                    let next = match entries.get(ordinal + 1) {
+                        Some(&key) => (key & !15).checked_sub(storage::PREFERRED)
+                            .filter(|&at| at > offset && at <= end).ok_or("bad leaf extent")?,
+                        None => end,
+                    };
+                    let n = (next - offset) / STRIDE;
+                    // SAFETY: consecutive aligned starts bound a disjoint span.
+                    // The writer grouped leaves by their storage type.
+                    let object = unsafe {
+                        if ordinal < packed {
+                            Object::String(PackedString(mapping.range(offset, n)?))
+                        } else {
+                            Object::PackedVector(mapping.range(offset, n)?)
+                        }
+                    };
+                    heap.objects.old.owners.push(object);
+                    offset = next;
+                    continue;
+                }
                 // SAFETY: the next header is past all previously claimed blocks.
                 let header = unsafe { mapping.word(offset)? };
                 let layout = header as u32;
@@ -552,6 +592,11 @@ impl ConsSpace {
                         }
                     }
                 };
+                if direct && (matches!(object, Object::String(_)) != (strings..packed).contains(&ordinal)
+                    || matches!(object, Object::PackedVector(_)) != (ordinal >= packed))
+                {
+                    return Err("bad leaf group".into());
+                }
                 // Fixups only change fields. The tag, address and slot ranges
                 // are already final, so build the GC index directly in file order.
                 let key = object.tagged();
@@ -1036,11 +1081,13 @@ mod tests {
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).unwrap();
         // One root, one hash, padding, then hash ranks. One object,
-        // one row of object ranks and the footer end the image.
+        // one row of object ranks and a two-block footer end the image.
         for (at, expected) in [
             (HEADER * 8 + 2 * STRIDE, "invalid hash ranks"),
-            (bytes.len() - 3 * STRIDE, "bad owner address"),
-            (bytes.len() - 2 * STRIDE, "invalid object ranks"),
+            (bytes.len() - 4 * STRIDE, "bad owner address"),
+            (bytes.len() - 3 * STRIDE, "invalid object ranks"),
+            (bytes.len() - 2 * STRIDE, "bad leaf group"),
+            (bytes.len() - 2 * STRIDE + 8, "bad owner directory"),
             (bytes.len() - 8, "bad owner directory"),
         ] {
             bytes[at] ^= 1;
