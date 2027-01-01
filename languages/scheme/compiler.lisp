@@ -1495,6 +1495,25 @@
 (defvar *standard-definitions* nil)
 (defvar *imported-bindings* nil)
 
+;; A program with no import runs in the interactive prelude, where the
+;; standard procedures are ordinary globals that can be redefined. A
+;; closed loop runs nothing that could redefine one, so it may assume
+;; each still holds its standard procedure if it checks that once on
+;; entry. While *SPECULATING*, STANDARD-PROCEDURE answers for such a
+;; global and records the cell and the procedure it must still hold.
+(defvar *speculating* nil)
+(defvar *speculations* nil)
+
+;; Each prelude cell and the procedure it was created with.
+(defvar *prelude-standard* nil)
+
+(defun speculated-procedure (name)
+  (let* ((binding (gethash name *globals*))
+         (original (and binding *prelude-standard* (gethash binding *prelude-standard*))))
+    (when (and original (eq (car binding) original))
+      (pushnew (cons binding original) *speculations* :key #'car)
+      original)))
+
 (defun standard-procedure (name)
   ;; Match the immutable library cell, not just its spelling. In particular,
   ;; an import can rename subtraction to +, or the REPL can redefine +.
@@ -1508,9 +1527,11 @@
         ((and *imported-bindings* *standard-definitions*)
          (let ((binding (gethash name *imported-bindings*))
                (private (gethash name *standard-definitions*)))
-           (when (and binding private (eq binding (gethash name *globals*))
-                      (eq binding (get private 'library-cell)))
-             (car binding))))))
+           (cond ((and binding private (eq binding (gethash name *globals*))
+                       (eq binding (get private 'library-cell)))
+                  (car binding))
+                 ((and *speculating* (not binding)) (speculated-procedure name)))))
+        (*speculating* (speculated-procedure name))))
 
 (defun standard-binary (name op)
   (and (member op '("+" "-" "*" "/" "=" "<" ">" "<=" ">=") :test #'equal)
@@ -1732,7 +1753,7 @@
                 (destructuring-bind (name params body) (named-loop items)
                   (direct-loop name params body args next)))
                ((self-call-p head args next) (self-jump args))
-               ((and (consp head) (not *direct*) (closed-loop head args next)))
+               ((and (consp head) (not *direct*) (closed-loop head args next (first items))))
                (t (application items next :known (known-callee head) :add-location
                                (when (and (equal op "+") (= (length args) 2))
                                  (syntax-location node))))))))))

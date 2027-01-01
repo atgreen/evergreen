@@ -378,6 +378,13 @@
              (*current-error* (port-parameter :output *error-output*))
              (*syntax-environment* (scope *standard-syntax*))
              (*globals* (initial-globals))
+             (*prelude-standard*
+               (let ((table (make-hash-table :test 'eq)))
+                 (maphash (lambda (name cell)
+                            (declare (ignore name))
+                            (when (functionp (car cell)) (setf (gethash cell table) (car cell))))
+                          *globals*)
+                 table))
              (*interaction* (scheme-env *globals* *syntax-environment*))
              (*imported-bindings* (scheme-env-imports *interaction*))
              (*libraries* (standard-libraries))

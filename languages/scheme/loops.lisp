@@ -416,24 +416,41 @@
         (emit :label done))
       answer)))
 
-(defun loop-procedure (name params body shape &optional fallback exits)
+(defun loop-procedure (name params body shape &optional fallback exits (global t))
   ;; An alias can still invoke this procedure after a global SET! or
-  ;; redefinition. Check once on entry, before any work. Only immutable
+  ;; redefinition, and a prelude procedure the loop assumed may have been
+  ;; redefined. Check once on entry, before any work. Only immutable
   ;; primitives and self calls are possible after the check.
   (let* ((egcl.xc::*helper-osr* (eq *tier* :auto))
          (*core-name* (body-name (symbol-name name) "closed loop"))
-         (identity (and fallback (list nil))))
+         (identity (and fallback global (list nil)))
+         (guards *speculations*))
     (multiple-value-bind (fn captures)
         (compile-body (length params)
           (lambda ()
             (when fallback
-              (let ((fast (gensym)))
-                (emit :branch-eq (result :car (literal (gethash name *globals*)))
-                      (result :car (literal identity)) fast)
-                (emit :return (apply #'result :invoke (funcall fallback)
+              (let ((fast (gensym)) (slow (gensym)))
+                (flet ((check (value expected)
+                         (let ((ok (gensym)))
+                           (emit :branch-eq value expected ok)
+                           (emit :jump slow)
+                           (emit :label ok))))
+                  (when identity
+                    (check (result :car (literal (gethash name *globals*)))
+                           (result :car (literal identity))))
+                  (loop for (cell . standard) in guards do
+                    (check (result :car (literal cell)) (literal standard))))
+                (emit :jump fast)
+                (emit :label slow)
+                (emit :return (apply #'result :invoke
+                                     (let ((*speculating* nil)) (funcall fallback))
                                      (loop for i below (length params) collect i)))
                 (emit :label fast)))
-            (emit-loop name params body (eq shape :nested) exits)))
+            (prog1 (emit-loop name params body (eq shape :nested) exits)
+              ;; Every assumption the body made was already known when
+              ;; the entry checks were emitted.
+              (unless (subsetp *speculations* guards)
+                (error "closed loop ~A assumed a procedure it did not check" name)))))
       (when identity (setf (car identity) fn))
       (unless (eq shape :leaf) (record-loop body fn))
       (close-body fn captures))))
@@ -466,14 +483,31 @@
 
 (defun closed-definition (node name formals forms global)
   (when (and (null (last-tail formals)) (= 1 (length forms)))
-    (let* ((body (car forms)) (params (mapcar #'variable-name formals))
+    ;; Only a global definition has a fallback to take when an assumed
+    ;; prelude procedure was redefined.
+    (let* ((*speculating* global) (*speculations* nil)
+           (body (car forms)) (params (mapcar #'variable-name formals))
            (shape (closed-loop-shape body name params)))
       (when (or (eq shape :nested) (and (not global) (eq shape :tail)))
         (loop-procedure name params body shape
                         (and global (lambda () (procedure node formals forms))))))))
 
-(defun closed-loop (head args next)
-  (when (and (eq (syntax-value (first head)) (identifier "letrec"))
+;; The LETREC form being compiled as a general procedure, which must not
+;; be recognized as a closed loop again.
+(defvar *general-loop* nil)
+
+(defun general-loop (node count)
+  ;; A procedure of COUNT arguments that applies the LETREC form NODE to
+  ;; them through the ordinary call path. A closed loop falls back to it
+  ;; when a prelude procedure it assumed has been redefined.
+  (let ((formals (loop repeat count collect (at node (gensym "ARGUMENT"))))
+        (*general-loop* node) (*speculating* nil))
+    (procedure node formals (list (at node (cons node formals))))))
+
+(defun closed-loop (head args next node)
+  ;; NODE is the whole LETREC form.
+  (when (and (not (eq node *general-loop*))
+             (eq (syntax-value (first head)) (identifier "letrec"))
              (= (length head) 3))
     (let* ((bindings (syntax-value (second head)))
            (binding (and (= 1 (length bindings)) (syntax-value (car bindings))))
@@ -483,11 +517,22 @@
                  (eq (syntax-value (first fn)) (identifier "lambda")) (= 3 (length fn)))
         (let ((formals (syntax-value (second fn))) (body (third fn)))
           (when (and (null (last-tail formals)) (= (length formals) (length args)))
-            (let ((params (mapcar #'variable-name formals)) (key (gensym)))
+            (let ((params (mapcar #'variable-name formals)) (key (gensym))
+                  (*speculating* t) (*speculations* nil))
               (multiple-value-bind (shape exits)
                   (closed-loop-shape body name params (lexical-names))
                 (when shape
-                  (push (cons key (loop-procedure name params body shape nil exits))
-                        (builder-locals *body*))
-                  ;; Initializers are ordinary expressions and can still suspend.
-                  (application args next :ready (list key) :direct (null exits)))))))))))
+                  (let ((guarded *speculations*))
+                    (push (cons key
+                                (loop-procedure name params body shape
+                                                (and guarded
+                                                     (lambda ()
+                                                       (general-loop node (length params))))
+                                                exits nil))
+                          (builder-locals *body*))
+                    ;; Initializers are ordinary expressions and can still
+                    ;; suspend. A loop that may fall back can return a
+                    ;; transfer, so it is called like any procedure.
+                    (let ((*speculating* nil))
+                      (application args next :ready (list key)
+                                   :direct (and (null exits) (null guarded))))))))))))))
