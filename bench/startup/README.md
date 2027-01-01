@@ -955,3 +955,26 @@ CPU on the repeat fell 222.54 → 216.31 ms (0.972, 0.942–0.990).
 
 - Before 408034800 bytes, SHA-256 `c2b13dee9379fbd42366fb409147b302b36bcbadd88c890afd6f02784bb39d55`
 - After 408049552 bytes, SHA-256 `dca6fc4fe70fb50283f196b6a81ec2eb41d1649a8649dd6bfc42c5797dca53c7`
+
+### Skip process ID queries when profiling is disabled
+
+This independent trial used a1dbc967b and the same release recipe. With
+both perf variables unset, `strace -qq -e trace=getpid -o calls ./ocicl version`
+recorded 12,777 → 0 calls. With EGCL_PERF_MAP set to a fresh path and
+EGCL_PERF_JITDUMP=1, the dump contained the child PID and matched every
+map entry by address, length and label. No format changes.
+
+The 21 warm pairs below ran during heavy build activity. Version used
+142 → 187 ms user CPU, 126 → 138 ms system CPU, 36,816 → 36,311 minor
+faults and zero major faults. In 51 additional pairs first output was
+133.03 → 130.30 ms (0.986, 0.946–1.034). Timing remains inconclusive.
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 158.88 → 201.17 | 1.025 (0.920–1.186) | 179.99 → 240.88 | 1.035 (0.904–1.223) | 286.5 → 289.4 |
+| OCICL lint | 141.59 → 143.06 | 0.916 (0.872–0.993) | 163.00 → 163.45 | 0.924 (0.883–0.988) | 291.5 → 295.3 |
+| Squares | 51.94 → 50.28 | 0.954 (0.814–1.015) | 58.12 → 54.92 | 0.964 (0.830–1.021) | 55.4 → 55.5 |
+| Compiler eval | 143.63 → 134.95 | 0.920 (0.852–1.101) | 159.91 → 152.82 | 0.944 (0.855–1.104) | 137.6 → 137.7 |
+
+- Before 408034800 bytes, SHA-256 `c2b13dee9379fbd42366fb409147b302b36bcbadd88c890afd6f02784bb39d55`
+- After 407985216 bytes, SHA-256 `b0c0585c274fab4edad249705141d100e3855946b2f7d5927b86a1aa82f8de55`
