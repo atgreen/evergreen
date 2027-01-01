@@ -10,6 +10,15 @@
 //! the copied bytes. Capture stores the tagged values of every root slot
 //! in an ordinary vector, and reinstatement writes them back.
 //!
+//! The native ports put the frames back with a stub that returns into
+//! them, as the capturing wrapper's own epilogue would.
+//! WebAssembly keeps Lisp frames in linear memory in the same shape, but
+//! its engine hides the frames that say where each body was. There the
+//! helper only prepares the copy and marks the execution as suspended.
+//! Every body then returns to the entry loop in wasm.rs, as for any
+//! suspension, and the loop writes the frames back and resumes the
+//! innermost one at its call site with the value.
+//!
 //! A segment is a simple-vector:
 //!
 //! ```text
@@ -48,6 +57,14 @@ const STORAGE: usize = 8 << 1;
 // continuation worth keeping.
 const LIMIT: usize = 64 << 20;
 
+/// Whether this target can put a run of frames back.
+const SUPPORTED: bool = cfg!(any(
+    all(any(target_os = "linux", windows), target_arch = "x86_64"),
+    all(any(target_os = "linux", target_os = "android", target_os = "macos"), target_arch = "aarch64"),
+    all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64")),
+    target_family = "wasm"
+));
+
 /// The wrapper frame that called this helper, and its caller's frame and
 /// return PC.
 unsafe fn caller(exec: &mut Execution) -> Option<(usize, usize, usize)> {
@@ -84,7 +101,7 @@ pub(super) unsafe fn mark(exec: &mut Execution) -> usize {
 /// Copy the frames from the wrapper's caller up to the address LIMIT.
 /// BELOW is the saved-packet depth those frames started from.
 pub(super) unsafe fn capture(exec: &mut Execution, limit: usize, below: usize) -> usize {
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    if !SUPPORTED {
         return UNSUPPORTED;
     }
     let Some((lo, fp, pc)) = (unsafe { caller(exec) }) else {
@@ -297,10 +314,16 @@ unsafe fn plan(exec: &mut Execution, segments: usize, limit: usize) -> Result<Pl
 /// innermost one. LIMIT is the caller's current mark. Returns only to
 /// refuse.
 pub(super) unsafe fn reinstate(exec: &mut Execution, segments: usize, limit: usize, value: usize) -> usize {
-    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    if !SUPPORTED {
         return UNSUPPORTED;
     }
     if unsafe { caller(exec) }.is_none() || exec.pending != 0 {
+        return NO_CALLER;
+    }
+    // The entry loop that resumes the frames is the innermost one. It can
+    // only resume frames of its own entry, which lie below its host FP.
+    #[cfg(target_family = "wasm")]
+    if limit >= exec.host_fp {
         return NO_CALLER;
     }
     // Nothing between this call and the frames being replaced may own a
@@ -321,20 +344,173 @@ pub(super) unsafe fn reinstate(exec: &mut Execution, segments: usize, limit: usi
             return STORAGE;
         }
     }
-    // The copies overwrite this frame. Leak the short list: nothing on
-    // the stack can own it once the stub starts.
     let Plan { copies, catches, lo, .. } = plan;
     drop(catches);
-    let copies = copies.leak();
-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    // The copies overwrite this frame. Leak the short list: nothing on
+    // the stack can own it once the stub starts.
+    #[cfg(any(
+        all(any(target_os = "linux", windows), target_arch = "x86_64"),
+        all(any(target_os = "linux", target_os = "android", target_os = "macos"), target_arch = "aarch64"),
+        all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64"))
+    ))]
     unsafe {
+        let copies = copies.leak();
         resume(exec, copies.as_ptr(), copies.len(), lo, value)
     }
-    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    // Nothing allocates between here and the entry loop: each body sees
+    // the status and returns. So the sources in the heap stay where they
+    // are, and VALUE needs no root.
+    #[cfg(target_family = "wasm")]
+    {
+        RESTORE.set(Some((copies, lo, value)));
+        exec.lisp_status = super::wasm::SUSPENDED;
+        0
+    }
+    #[cfg(not(any(
+        all(any(target_os = "linux", windows), target_arch = "x86_64"),
+        all(any(target_os = "linux", target_os = "android", target_os = "macos"), target_arch = "aarch64"),
+        all(target_os = "linux", any(target_arch = "s390x", target_arch = "powerpc64")),
+        target_family = "wasm"
+    )))]
     {
         let _ = (copies, lo, value);
         UNSUPPORTED
     }
+}
+
+// X0 exec, X1 copies, X2 count, X3 the innermost LO, X4 the value. As
+// the x86-64 stub: move below everything that will be written, copy, then
+// return from the capturing wrapper as its epilogue would. A normal
+// one-value return has the value in X0, the count in X6 and a zero
+// status in X8. X28 holds the execution.
+#[cfg(all(any(target_os = "linux", target_os = "android", target_os = "macos"), target_arch = "aarch64"))]
+#[unsafe(naked)]
+unsafe extern "C" fn resume(
+    _exec: *mut Execution,
+    _copies: *const [usize; 3],
+    _count: usize,
+    _lo: usize,
+    _value: usize,
+) -> ! {
+    core::arch::naked_asm!(
+        "mov x28,x0",
+        "mov x9,x3",
+        "mov x10,x4",
+        "sub x11,x3,#4096",
+        "mov x12,sp",
+        "cmp x11,x12",
+        "csel x11,x11,x12,lo",
+        "and x11,x11,#-16",
+        "mov sp,x11",
+        "2:",
+        "cbz x2,5f",
+        "ldp x13,x14,[x1]",
+        "ldr x15,[x1,#16]",
+        "3:",
+        "cbz x15,4f",
+        "ldrb w16,[x13],#1",
+        "strb w16,[x14],#1",
+        "sub x15,x15,#1",
+        "b 3b",
+        "4:",
+        "add x1,x1,#24",
+        "sub x2,x2,#1",
+        "b 2b",
+        "5:",
+        "mov sp,x9",
+        "ldp x29,x30,[sp],#16",
+        "mov x0,x10",
+        "mov x6,#1",
+        "mov x8,#0",
+        "ret"
+    )
+}
+
+// R2 exec, R3 copies, R4 count, R5 the innermost LO, R6 the value. A
+// normal one-value return has the value in R2, the count in R0 and a zero
+// status in R9. R13 holds the execution.
+#[cfg(all(target_os = "linux", target_arch = "s390x"))]
+#[unsafe(naked)]
+unsafe extern "C" fn resume(
+    _exec: *mut Execution,
+    _copies: *const [usize; 3],
+    _count: usize,
+    _lo: usize,
+    _value: usize,
+) -> ! {
+    core::arch::naked_asm!(
+        "lgr %r13,%r2",
+        "lgr %r1,%r5",
+        "lgr %r12,%r6",
+        "lay %r7,-4096(%r5)",
+        "clgr %r7,%r15",
+        "jl 1f",
+        "lgr %r7,%r15",
+        "1:",
+        "nill %r7,0xfff0",
+        "lgr %r15,%r7",
+        "2:",
+        "ltgr %r4,%r4",
+        "jz 5f",
+        "lg %r8,0(%r3)",
+        "lg %r9,8(%r3)",
+        "lg %r10,16(%r3)",
+        "3:",
+        "ltgr %r10,%r10",
+        "jz 4f",
+        "llgc %r0,0(%r8)",
+        "stc %r0,0(%r9)",
+        "la %r8,1(%r8)",
+        "la %r9,1(%r9)",
+        "aghi %r10,-1",
+        "j 3b",
+        "4:",
+        "la %r3,24(%r3)",
+        "aghi %r4,-1",
+        "j 2b",
+        "5:",
+        "lgr %r15,%r1",
+        "lg %r14,8(%r15)",
+        "lg %r11,0(%r15)",
+        "aghi %r15,16",
+        "lgr %r2,%r12",
+        "lghi %r0,1",
+        "lghi %r9,0",
+        "br %r14"
+    )
+}
+
+// entry-ppc64le.S has this port's stub.
+#[cfg(all(target_os = "linux", target_arch = "powerpc64"))]
+unsafe extern "C" {
+    #[link_name = "egcl_resume_frames"]
+    fn resume(exec: *mut Execution, copies: *const [usize; 3], count: usize, lo: usize, value: usize) -> !;
+}
+
+#[cfg(target_family = "wasm")]
+thread_local! {
+    /// The copies REINSTATE prepared, the innermost LO and the value to
+    /// return there, until the entry loop takes them.
+    static RESTORE: std::cell::Cell<Option<(Vec<[usize; 3]>, usize, usize)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Write back the frames REINSTATE prepared, once no body is running in
+/// them. Answers the SP of the call to resume at and the value it returns,
+/// or nothing if this suspension is not a reinstatement.
+#[cfg(target_family = "wasm")]
+pub(super) unsafe fn restore() -> Option<(usize, usize)> {
+    let (copies, lo, value) = RESTORE.take()?;
+    for &[source, destination, length] in copies.iter() {
+        // SAFETY: PLAN checked each image against the stack it came from,
+        // and nothing has run since that could move either.
+        unsafe {
+            std::ptr::copy_nonoverlapping(source as *const u8, destination as *mut u8, length);
+        }
+    }
+    // LO holds the resumed frame's FP and return PC, as the link just
+    // below a caller's SP does.
+    Some((lo + 16, value))
 }
 
 // RDI exec, RSI copies, RDX count, RCX the innermost LO, R8 the value.
@@ -342,9 +518,10 @@ pub(super) unsafe fn reinstate(exec: &mut Execution, segments: usize, limit: usi
 // capturing wrapper: LO holds its saved frame pointer and return address.
 // A normal one-value return has RAX, RCX = 1 and carry clear. Generated
 // code treats every other register as dead after a call.
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+// Windows passes these as Linux does: the helper that calls it is SysV.
+#[cfg(all(any(target_os = "linux", windows), target_arch = "x86_64"))]
 #[unsafe(naked)]
-unsafe extern "C" fn resume(
+unsafe extern "sysv64" fn resume(
     _exec: *mut Execution,
     _copies: *const [usize; 3],
     _count: usize,

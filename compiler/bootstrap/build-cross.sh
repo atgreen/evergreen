@@ -4,9 +4,11 @@
 
 # Cross-build a complete egcl for another Linux architecture on x86-64.
 #   compiler/bootstrap/build-cross.sh s390x|aarch64|ppc64le|android
-# The target runtime is cross-compiled. Its cold image, core and bundled
-# ASDF REPL are built by running that runtime under QEMU user emulation,
-# with this host's SBCL as the compiler host. The result is
+# The target runtime is cross-compiled. This host's runtime compiles the
+# cold image for the target (EGCL_COLD_TARGET), with SBCL as the compiler
+# host, which takes seconds where the target runtime under QEMU takes
+# minutes. Only the core dump and the bundled ASDF REPL, which run the
+# target's own code, use QEMU user emulation. The result is
 #   target/TRIPLE/release/egcl and build/TARGET/compiler.cold[.core].
 #
 # Requirements: SBCL, the rustup target TARGET-unknown-linux-gnu
@@ -114,6 +116,9 @@ env "CARGO_TARGET_${upper}_LINKER=$linker" RUSTFLAGS="$rustflags" \
     cargo build --release --locked --offline --target "$triple" "${bins[@]}"
 bin=$root/target/$triple/release/egcl-bootstrap
 "${run[@]}" "$bin" --version >/dev/null
+# The host's compiler, from the same sources.
+cargo build --release --locked --offline --bin egcl-bootstrap
+host=$root/target/release/egcl-bootstrap
 
 # The same unit as build-cold.sh, with the target's T1 templates and
 # resident tiers, and the target named before the compiler loads.
@@ -137,7 +142,7 @@ sbcl --noinform --no-sysinit --no-userinit --script compiler/bootstrap/embed.lis
     "$out/resident.lisp" >"$out/libraries.lisp"
 cat "$out/base.lisp" "$out/libraries.lisp" compiler/repl.lisp \
     compiler/bootstrap/{helpers,diagnostics,cold,resident,fasl}.lisp >"$out/unit.lisp"
-"${run[@]}" "$bin" --build-cold "$out/unit.lisp" "$out/image"
+EGCL_COLD_TARGET=$arch "$host" --build-cold "$out/unit.lisp" "$out/image"
 env -i PATH=/nonexistent QEMU_LD_PREFIX="$qroot" "${run[@]}" "$bin" --dump-core "$out/image" "$out/core"
 mv -f -- "$out/image" "$image"
 mv -f -- "$out/core" "$image.core"

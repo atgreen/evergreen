@@ -1686,7 +1686,10 @@
                                  (dolist (home homes) (setf tail (result :cons home tail)))
                                  (deliver tail next)))))
                   (collect args nil)))
+               ;; Only the x86-64 emitter has inline fixnum division. Elsewhere
+               ;; these stay calls to the library procedure.
                ((and *direct* (= 2 (length args)) (standard-procedure head)
+                     (eq egcl.abi::*machine-target* :x64)
                      (assoc op '(("quotient" . :truncate) ("remainder" . :rem) ("modulo" . :mod)
                                  ("truncate-quotient" . :truncate) ("truncate-remainder" . :rem)
                                  ("floor-remainder" . :mod))

@@ -309,12 +309,15 @@
                  (funcall running form)
                  (let ((*known-procedures* known)) (execute-form form)))))
             (t
-             (let ((value (let ((*known-procedures*
-                                  (and (not (member (source-operator node)
-                                                    (list (identifier "import")
-                                                          (identifier "define-library"))))
-                                       known)))
-                            (top-level node))))
+             ;; A continuation's frames only go back where they came from,
+             ;; so every form of a program must start at the same depth.
+             ;; Call EXECUTE-FORM from this frame, as the definitions above
+             ;; do, not through TOP-LEVEL.
+             (let ((value (if (member (source-operator node)
+                                      (list (identifier "import") (identifier "define-library")))
+                              (let ((*known-procedures* nil)) (top-level node))
+                              (let ((*known-procedures* known))
+                                (execute-form (expand-program-form node))))))
                (when repl
                  (dolist (item (if (packet-p value) (packet-values value) (list value)))
                    (unless (eq item +unspecified+) (write-value item) (terpri)))
