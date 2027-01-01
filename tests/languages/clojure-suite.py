@@ -26,6 +26,9 @@ ADAPTER = Path(__file__).resolve().with_name("cts")
 TIERS = ("auto", "t1", "t2")
 BACKGROUND_TRACE = re.compile(
     r"^(?:T2-(?:admitted|declined|refused)\t[^\n]*"
+    r"|live: promoted body [0-9]+ to T2 at heat [0-9]+"
+    r"|live: entered T2 in the middle of a loop in body [0-9]+"
+    r"|live: T2 body uses pool [0-9]+ entry [0-9]+, which the T1 body never linked"
     r"|live: a hot body was not registered for promotion \(counter 0x[0-9a-f]+\)"
     r"|live: body [0-9]+ is hot but cannot be promoted at an entry: "
     r"(?:kept only for inlining|rest parameter without a dispatcher)"

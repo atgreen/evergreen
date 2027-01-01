@@ -443,6 +443,14 @@
                 *error-output*)
   (finish-output *error-output*))
 
+;; A function promoted to T2 gets a frame of another size. Code that
+;; needs the stack below it to stay the same shape from one call to the
+;; next, as the base of a Scheme continuation does, names the functions
+;; on that path here and they stay in the tier they have.
+(defun keep-frames (&rest functions)
+  (dolist (function functions)
+    (egcl-prim::library-helper "%NATIVE-BODY" function 11)))
+
 (defun interact (name repl read evaluate location)
   ;; READ answers the next form, or NIL to stop. EVALUATE receives the
   ;; form and a function that names the form now running, for a form

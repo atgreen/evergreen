@@ -1664,6 +1664,17 @@
 (defvar *building-program* nil)
 (defvar *program-forms* nil)
 
+;; A continuation's frames only go back to the addresses they came from,
+;; so the frames between the driver's loop and the base must be the same
+;; size for every form of a program.
+(defun keep-driver-frames (&rest more)
+  (apply #'evergreen.core::keep-frames #'execute-form #'run-compiled-form #'finish-direct
+         #'scheme-base #'evergreen.core::interact more))
+
+(defun pinned (function)
+  (evergreen.core::keep-frames function)
+  function)
+
 (defun run-compiled-form (entry)
   (let ((*winds* nil) (*handlers* nil)
         (*base-limit* nil) (*base-depth* 0) (*live-konts* nil))

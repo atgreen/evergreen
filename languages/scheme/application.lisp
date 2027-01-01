@@ -266,6 +266,7 @@
                           while form collect form))
       (unless unread
         (multiple-value-setq (known untouched) (known-procedures pending))))
+    (keep-driver-frames #'run-source)
     (flet ((next-form ()
              (cond (pending (pop pending))
                    (unread (error unread))
@@ -274,7 +275,7 @@
         (lambda ()
           (let ((node (next-form)))
             (unless (and node repl (eq (syntax-value node) (identifier ":quit"))) node)))
-        (lambda (node running)
+        (pinned (lambda (node running)
           (when (and (not repl) (not started))
             (setf started t)
             ;; A program with explicit imports starts from an empty
@@ -314,7 +315,7 @@
                (when repl
                  (dolist (item (if (packet-p value) (packet-values value) (list value)))
                    (unless (eq item +unspecified+) (write-value item) (terpri)))
-                 (finish-output))))))
+                 (finish-output)))))))
         #'syntax-location))))
 
 (defun installed-library-roots ()
@@ -340,6 +341,7 @@
              (*imported-bindings* (scheme-env-imports interaction))
              (*syntax-environment* (scheme-env-syntax interaction))
              (*current-input* input) (*current-output* output) (*current-error* errors))
+        (keep-driver-frames)
         (dolist (form forms)
           (handler-case (run-compiled-form (cdr form))
             (error (condition)

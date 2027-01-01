@@ -631,7 +631,7 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
         };
         // Only diagnostic reads follow the environment wrapper. A string
         // query names the exact descriptor supplied during installation.
-        let function = if matches!(query, 0 | 2 | 4 | 6 | 8 | 10 | 14 | 16 | 18) {
+        let function = if matches!(query, 0 | 2 | 4 | 6 | 8 | 10 | 14 | 16 | 18 | 22) {
             heap.objects.closure_body(function).unwrap_or(function)
         } else {
             function
@@ -654,6 +654,13 @@ unsafe fn general_access(exec: &mut Execution, mode: u32, args: &[usize]) -> usi
         let bodies = if let Some(arena) = ctx.helpers.as_deref_mut()
             && let Some(id) = arena.code.bodies.iter().rposition(matches)
         {
+            // Keep this body in the tier it has. A caller that relies on
+            // the size of its frame, such as the frames below the base
+            // of a continuation, asks for this.
+            if query == 22 {
+                arena.retire_input(id);
+                return function;
+            }
             if let Some(name) = text(query) {
                 arena.code.name_body(id, &name, false);
                 #[cfg(target_os = "linux")]
