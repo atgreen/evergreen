@@ -610,9 +610,12 @@ This diagnostic defaults to the namespaces outside `REQUIRED`.
 Use `--names` to narrow the selection or `--all` for the full inventory.
 The runner reads each pinned test file one form at a time with
 `{:read-cond :allow :features #{:clj}}` and calls `eval` on each form.
-The normal `:egclj` feature remains available and imported dependencies
-still load through ordinary `require`. This checks both feature selection
-and the read/eval path. A failure can come from either. The same JVM
+Temporary `.clj` loaders apply the same features to test dependencies
+loaded by `require`. For example, `clojure.core-test.not-eq` uses the
+checks defined in `clojure.core-test.eq`. Both files must select the JVM
+cases to reach 71 assertions. The normal `:egclj` feature and the test
+adapter remain available. This checks both feature selection and the
+read/eval path. A failure can come from either. The same JVM
 counts and tier checks apply, and incomplete runs exit nonzero.
 The runner labels the results, writes `build/clojure/clj-branches.jsonl`
 by default and rejects combining this option with `--cljn`. Keep these

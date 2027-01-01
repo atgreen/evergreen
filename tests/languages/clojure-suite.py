@@ -519,11 +519,18 @@ def write_table(path, counts, hosts, statuses):
             table.writerow([ns, *reference, *statuses.get(ns, ["untested"] * len(hosts))])
 
 
-def clj_branch_script(ns):
-    # Read one top-level form at a time so the ns declaration affects
-    # subsequent auto-resolved keywords. Dependencies use normal require.
-    path = "test/" + ns.replace(".", "/").replace("-", "_") + ".cljc"
-    return f"""(require 'clojure.test)
+def install_clj_readers(work, native):
+    # require prefers .clj over .cljc. Give every pinned source the same
+    # reader, including helpers loaded by other tests. Keep the explicit
+    # portability adapter. Evaluate ns before reading qualified keywords.
+    for source in (work / "test").rglob("*.cljc"):
+        relative = source.relative_to(work / "test")
+        loader = native / relative.with_suffix(".clj")
+        if loader.is_file():
+            continue
+        ns = ".".join(relative.with_suffix("").parts).replace("_", "-")
+        path = source.relative_to(work).as_posix()
+        loader.write_text(f"""(ns {ns})
 (with-in-str (slurp "{path}")
   (let [end (Object.)
         opts {{:read-cond :allow :features #{{:clj}} :eof end}}]
@@ -532,8 +539,7 @@ def clj_branch_script(ns):
         (when-not (identical? form end)
           (eval form)
           (recur))))))
-(clojure.test/run-tests '{ns})
-"""
+""")
 
 
 def run(args, work):
@@ -553,8 +559,8 @@ def run(args, work):
     hosts = {tier: [exe, "--tier", tier] for tier in TIERS}
     meta = {"suite": PIN, "reference": jars[0][1], "egclj": sha256(exe.read_bytes()).hexdigest()}
     if args.clj_branches:
-        print("Diagnostic only. Enabling :clj in the selected test files via read and eval.", flush=True)
-        meta["diagnostic"] = "read/eval with :clj in test files"
+        print("Diagnostic only. Enabling :clj in tests and dependencies via read and eval.", flush=True)
+        meta["diagnostic"] = "read/eval with :clj in tests and dependencies"
     if args.cljn:
         cljn = Path(shutil.which(args.cljn) or args.cljn).resolve(strict=True)
         hosts["cljn"] = [cljn, "--module-path", work / "test", "run"]
@@ -564,6 +570,8 @@ def run(args, work):
     shutil.copytree(work / "test", native)
     shutil.copytree(ADAPTER / "clojure", native / "clojure", dirs_exist_ok=True)
     check_adapter(native, hosts, work)
+    if args.clj_branches:
+        install_clj_readers(work, native)
 
     def check(pair):
         ns, host = pair
@@ -575,8 +583,7 @@ def run(args, work):
 """
         else:
             script = native / f"{ns}-{host}.clj"
-            code = (clj_branch_script(ns) if args.clj_branches else
-                    f"(require '{ns})\n(clojure.test/run-tests '{ns})\n")
+            code = f"(require '{ns})\n(clojure.test/run-tests '{ns})\n"
         script.write_text(code)
         return execute([*hosts[host], script], work, counts[ns], trace_t2=host == "t2")
 
