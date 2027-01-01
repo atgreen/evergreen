@@ -18,6 +18,7 @@
 (setf (gethash "Object" *classes*) (native-class "Object" nil))
 (dolist (name '("Number" "String" "Boolean" "Character" "Keyword" "Symbol"
                 "Vector" "Map" "Set" "List" "Seq" "Function" "Class" "Var" "clojure.lang.MultiFn"
+                "clojure.lang.ReaderConditional" "clojure.lang.TaggedLiteral"
                 "Atom" "Ref" "Agent" "Future" "Promise" "Delay" "java.util.UUID" "java.util.Date"))
   (setf (gethash name *classes*) (native-class name (builtin-class "Object"))))
 (dolist (name '("Byte" "Short" "Integer" "Long" "BigInt" "BigInteger" "BigDecimal" "Ratio" "Float" "Double"))
@@ -96,6 +97,8 @@
                   ((persistent-list-p x) "List") ((deferred-p x) "LazySeq") ((seq-p x) "Seq")
                   ((consp x) "Var") ((functionp x) "Function")
                   ((multi-fn-p x) "clojure.lang.MultiFn")
+                  ((reader-conditional-p x) "clojure.lang.ReaderConditional")
+                  ((tagged-literal-p x) "clojure.lang.TaggedLiteral")
                   ((uuid-p x) "java.util.UUID")
                   ((instant-p x) "java.util.Date")
                   ((typep x 'exception-info) "clojure.lang.ExceptionInfo")

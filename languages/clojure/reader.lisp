@@ -5,7 +5,7 @@
 (defpackage :evergreen.clojure (:use :cl :evergreen.core))
 (in-package :evergreen.clojure)
 
-(defstruct source stream name (line 1) (column 1) edn-p options (conditionals-p t) features
+(defstruct source stream name (line 1) (column 1) edn-p options (conditionals :allow) features
   ;; An interactive session is prompted once for each line it reads.
   ;; STARTED says the form being read already has text on earlier lines.
   prompt (prompted 0) started)
@@ -16,6 +16,16 @@
 (defstruct (map-form (:constructor map-form (items set-p))) items set-p)
 (defstruct (vector-form (:constructor vector-form (items))) items)
 (defstruct (splice (:constructor splice (items))) items)
+(defstruct (reader-conditional (:constructor reader-conditional (form splicing))) form splicing)
+(defstruct (tagged-literal (:constructor tagged-literal (tag form))) tag form)
+
+(defun new-reader-conditional (form splicing)
+  (unless (member splicing '(:true :false)) (error "expected a boolean splicing flag"))
+  (reader-conditional form splicing))
+
+(defun new-tagged-literal (tag form)
+  (unless (or (null tag) (name-p tag)) (error "expected a tag symbol"))
+  (tagged-literal tag form))
 
 (defun location (in)
   (format nil "~A:~D:~D" (source-name in) (source-line in) (source-column in)))
@@ -260,7 +270,7 @@
 (defvar *suppress-tags* nil)
 
 (defun read-conditional (in splicing where)
-  (unless (source-conditionals-p in)
+  (unless (source-conditionals in)
     (error "~A: reader conditional not allowed" where))
   ;; Read pairs in order. Tagged literals in foreign branches have no
   ;; reader on this host, but still need to consume exactly one payload.
@@ -336,8 +346,11 @@
                 (#\@ (return-from read-one
                        (prefixed-form where "clojure.core/deref" (required where))))
                 (#\# (when (and *suppress-tags* (ahead in) (alpha-char-p (ahead in)))
-                       (token-text in (take in))
-                       (return-from read-one (required where)))
+                       (let* ((tag (token-text in (take in))) (payload (required where)))
+                         (return-from read-one
+                           (if (eq *suppress-tags* :preserve)
+                               (form (tagged-literal (clojure-name tag) (quoted-data payload)) where)
+                               payload))))
                      (case (take in)
                        (#\i (unless (equal (token-text in #\i) "inst")
                               (error "~A: unknown reader tag" where))
@@ -352,13 +365,21 @@
                        (#\_ (let ((discarded (required where)))
                               (when (source-edn-p in) (quoted-data discarded))
                               (return-from read-one :discard)))
-                       (#\? (let ((splicing (eql (ahead in) #\@)))
+                       (#\? (let ((splicing (eql (ahead in) #\@))
+                                  (preserve (eq (source-conditionals in) :preserve)))
                               (when splicing
-                                (unless in-collection (error "~A: top-level splice" where))
+                                (unless (or preserve in-collection) (error "~A: top-level splice" where))
                                 (take in))
                               (unless (eql (skip-space in) #\()
                                 (error "~A: expected a reader conditional list" where))
                               (take in)
+                              ;; Preserve the whole list as data, including tags that
+                              ;; belong to another platform. Do not select or splice.
+                              (when preserve
+                                (let* ((*suppress-tags* :preserve)
+                                       (body (persistent-list (mapcar #'quoted-data (items #\) where)))))
+                                  (return-from read-one
+                                    (form (reader-conditional body (if splicing :true :false)) where))))
                               (return-from read-one
                                 (read-conditional in splicing where))))
                        (#\( (read-function-literal where #'items))
@@ -378,9 +399,10 @@
   (let ((features (lookup options (keyword-name "features"))))
     (when (and features (not (and (pmap-p features) (pmap-set-p features))))
       (error "expected a set of reader features"))
-    (let* ((in (make-source :name "<read>" :stream stream :features features
-                            :conditionals-p (eq (lookup options (keyword-name "read-cond"))
-                                                (keyword-name "allow"))))
+    (let* ((mode (lookup options (keyword-name "read-cond")))
+           (in (make-source :name "<read>" :stream stream :features features
+                            :conditionals (cond ((eq mode (keyword-name "allow")) :allow)
+                                                ((eq mode (keyword-name "preserve")) :preserve))))
            (node (read-form in)))
       (cond (node (quoted-data node))
             (required (error "EOF while reading"))

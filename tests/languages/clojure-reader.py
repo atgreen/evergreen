@@ -5,6 +5,41 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare(r"""
+(def opts {:read-cond :preserve})
+(def a (read-string opts "#?(:mobile #foo/bar {:n 1} :default [2])"))
+(def t (tagged-literal 'foo/bar {:n 1}))
+(def b (reader-conditional (list :mobile t :default [2]) false))
+(prn a (= a b) (= a (read-string opts (pr-str a))) (get {a :yes} b))
+(prn (get {t :yes} (second (:form a))) (= t (second (:form a))) (:tag t) (:form t))
+(prn (:splicing? a) (:tag a :absent) (:splicing? t :absent) (:form (tagged-literal 'foo nil) :absent))
+(prn (mapv reader-conditional? [a b t nil {}]) (mapv tagged-literal? [a b t nil {}]))
+(prn (instance? clojure.lang.ReaderConditional b) (instance? clojure.lang.TaggedLiteral t)
+     (map? a) (map? t) (= a (reader-conditional (:form a) true)))
+(prn (with-in-str "#?@(:a [1])" (let [x (read opts *in*)] [(:splicing? x) (:form x) x])))
+(doseq [s ["[#?@(:a [1])]" "#?(:x 1 :extra)" "#?(:else 1)" "#?(bad 1)" "#?()"
+           "#?(:a #?(:x 2) :b #?@(:a [3]))" "#foo/bar 1" "#uuid \"bogus\"" "#?(:a #uuid \"bogus\")"]]
+  (prn (try (read-string opts s) (catch Throwable e :bad))))
+(prn (try (tagged-literal :bad 1) (catch Throwable e :bad))
+     (try (reader-conditional '(:x 1) nil) (catch Throwable e :bad)))
+""", """#?(:mobile #foo/bar {:n 1} :default [2]) true true :yes
+:yes true foo/bar {:n 1}
+false :absent :absent nil
+[true true false false false] [false false true false false]
+true true false false false
+[true (:a [1]) #?@(:a [1])]
+[#?@(:a [1])]
+#?(:x 1 :extra)
+#?(:else 1)
+#?(bad 1)
+#?()
+#?(:a #?(:x 2) :b #?@(:a [3]))
+:bad
+:bad
+#?(:a #uuid "bogus")
+:bad :bad
+""", "preserved reader conditionals, splicing, tags, round trips and map keys")
+
+compare(r"""
 (prn (read-string "(+ 20 22)") (eval (read-string "(+ 20 22)")) (read-string "nil true"))
 (prn (with-in-str "1 #_0 2 3 4 5" [(read) (read *in*) (read {} *in*) (read *in* true :no) (read *in* false :no false) (read *in* false :end)]))
 (prn (mapv (fn [opts] (try (read-string opts "") (catch Throwable e :error))) [{} {:eof false} {:eof nil} {:eof :done} {:eof :eofthrow} nil]))

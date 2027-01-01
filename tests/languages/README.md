@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 335 example programs, and compares each example's output
+inventory and 339 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -667,8 +667,15 @@ stream. For example, `(with-in-str "nil 42" [(read) (read) (read {:eof :done} *i
 returns `[nil 42 :done]`. Both readers reject conditionals by default.
 Pass `{:read-cond :allow :features #{:phone}}` to enable them and add
 `:phone` to the native features. The native reader rejects read-time
-evaluation (`#=`). Preserving conditionals with `:read-cond :preserve`
-is unsupported. Use `clojure.edn/read-string` for EDN input.
+evaluation (`#=`). Use `clojure.edn/read-string` for EDN input.
+
+To inspect every platform branch, use
+`(read-string {:read-cond :preserve} "#?(:phone 1 :default 2)")`.
+`reader-conditional?` recognizes the result. Its `:form` holds the
+whole list and `:splicing?` indicates whether it used `#?@`. Tags
+inside the conditional remain data with `:tag` and `:form` fields.
+Use `tagged-literal?` to recognize them and `tagged-literal` or
+`reader-conditional` to construct new values.
 
 The reader supports decimal, octal and hexadecimal integers, ratios such as
 `-3/6`, and `##Inf`, `##-Inf` and `##NaN`. The latter three print in reader
