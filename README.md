@@ -44,7 +44,7 @@ Exception. It is built with AI assistance, and comes with no warranty.
 
 ## Try it in your browser
 
-Each REPL runs on your own machine, in the experimental
+Each REPL runs on your own machine, in the
 [WebAssembly port](docs/user/browser.md). Nothing is installed and nothing
 is sent to a server.
 
@@ -238,7 +238,7 @@ built in:
 - `EGCL-SOCKETS`: [TCP, UDP and name lookup](docs/user/sockets.md).
 - `EGCL-TERMINAL`: [raw mode, keys and window size](docs/user/terminal.md).
 - `EGCL-JS`: [calls to and from JavaScript](docs/user/browser.md#call-javascript),
-  in the experimental WebAssembly port only.
+  in the WebAssembly port only.
 - `EGCL-POSIX`, `EGCL-CLTL2`, `EGCL-MACROEXPAND-ALL`: system calls,
   CLtL2 environments and code walking for library ports.
 - ASDF 3.3.7 and UIOP. Many libraries install with
