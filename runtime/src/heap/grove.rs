@@ -731,7 +731,7 @@ impl ConsSpace {
         }
         for &(v, c) in &self.objects.dirty {
             if marks.objects.contains(&v) {
-                let obj = &self.objects.old.owners[self.objects.old.index[&v]];
+                let obj = &self.objects.old.owners[self.objects.old.index.get(&v).unwrap()];
                 work.extend(references(fields(obj, Some(c))));
             }
         }
@@ -1093,7 +1093,7 @@ impl ConsSpace {
         // A closing minor can add cards and owners after ranking.
         let sources = index.regions.get(&base).ok_or("region_missing")?;
         candidate.cards = sources.cards.len();
-        if let Some(&first) = sources
+        if let Some(first) = sources
             .members
             .iter()
             .find_map(|key| self.objects.old.index.get(key))
@@ -1122,7 +1122,7 @@ impl ConsSpace {
         let mut forwarding = AddressMap::default();
         let Sources { members, mut cards } = index.regions.remove(&base).unwrap();
         for key in members {
-            let Some(&i) = self.objects.old.index.get(&key) else {
+            let Some(i) = self.objects.old.index.get(&key) else {
                 continue;
             };
             let obj = &owners[i];
@@ -1174,7 +1174,7 @@ impl ConsSpace {
                 let Pair(a, d) = self.old_pair_mut(i);
                 fix(a.get_mut());
                 fix(d.get_mut());
-            } else if let Some(&i) = self.objects.old.index.get(&key) {
+            } else if let Some(i) = self.objects.old.index.get(&key) {
                 fix_slots(&mut self.objects.old.owners[i], Some(card), fix);
             } else {
                 continue;
@@ -1697,7 +1697,7 @@ mod tests {
     }
 
     fn native_store(h: &mut ConsSpace, target: usize, i: usize, value: usize) {
-        let Object::Slots(words) = &mut h.objects.old.owners[h.objects.old.index[&target]] else {
+        let Object::Slots(words) = &mut h.objects.old.owners[h.objects.old.index.get(&target).unwrap()] else {
             unreachable!()
         };
         let slot = &mut words[(i + 2) / 2].0[(i + 2) % 2];
@@ -1828,7 +1828,7 @@ mod tests {
         }
         assert!(h.objects.marking);
         let old = roots[0];
-        let base = region(&h.objects.old.owners[h.objects.old.index[&old]]).unwrap();
+        let base = region(&h.objects.old.owners[h.objects.old.index.get(&old).unwrap()]).unwrap();
         assert_ne!(Some(base), h.grove.as_ref().unwrap().arena.active);
         let hash = h.identity_hash(old).unwrap();
         let parent = roots[9];

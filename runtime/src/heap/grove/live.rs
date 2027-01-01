@@ -52,7 +52,7 @@ impl Live {
             }
             i
         } else {
-            let Some(&i) = h.objects.old.index.get(&v) else {
+            let Some(i) = h.objects.old.index.get(&v) else {
                 return Ok(());
             };
             if i >= self.owners {

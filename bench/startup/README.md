@@ -844,3 +844,41 @@ and 157.17 → 149.92 ms versus compressed SBCL. The latter was inconclusive
 
 - Before 393,616,672 bytes, SHA-256 `2a2c108c3d49a93e05fb00591e78d94d15af8bf819856628536bd3449a7371db`
 - After 393,594,176 bytes, SHA-256 `e5574b1d96bcb749e5642a76a2330fe762feeb2440eeee0085dbcaa46180aec8`
+
+### Map the collector and identity directories
+
+EGHEAP06 replaces EGHEAP05 and EGHEAP0S for large Linux x86-64 heaps.
+Small heaps still use EGHEAP03. This build-local format adds masks for
+identity hashes after the root tables and an object directory at the end.
+Each 64-block group has a bitmap of valid starts and a count of earlier
+starts. The resulting position identifies the object. Its directory word
+initially stores the tagged address. After collection it can hold a changed
+owner number or a vacant marker. The saved program file stays unmodified.
+
+The writer constructs the directories from live objects. Strict restoration
+reconstructs both directories and checks every entry. Embedded apps bound
+the directory sizes and check each object address. A displaced heap builds
+its own object directory. Address-conflict tests covered heap, symbol and
+combined conflicts on version and lint. The large-heap collection test
+retains two thirds of 65,536 objects, checks their values and identity
+hashes, then collects the rest.
+
+Against 347982db2 with the release recipe above, 21 warm version pairs
+used 147 → 134 ms user CPU, 141 → 119 ms system CPU, 43,406 → 37,124
+minor faults and zero major faults. Private dirty memory at output fell
+from 156,396 to 133,176 KiB. The file grew 13.78 MiB. Other builds ran
+during these tests. Separate 21-pair comparisons measured the following.
+
+- 🟩 Compressed SBCL 142.28 ms, EGCL 124.29 ms (ratio 0.843, 95% interval 0.824–0.910).
+- System SBCL 23.45 ms, EGCL 127.66 ms (ratio 5.438, 95% interval 4.802–7.726).
+- This EGCL executable maps uncompressed compiler, helper and heap sections.
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 163.93 → 142.79 | 0.853 (0.813–0.916) | 199.81 → 169.11 | 0.821 (0.794–0.921) | 364.9 → 339.6 |
+| OCICL lint | 148.72 → 133.59 | 0.904 (0.811–0.945) | 173.38 → 157.73 | 0.880 (0.791–0.914) | 369.9 → 344.7 |
+| Squares | 48.32 → 49.55 | 1.064 (0.953–1.140) | 50.81 → 51.72 | 1.026 (0.913–1.187) | 54.8 → 54.7 |
+| Compiler eval | 148.49 → 151.70 | 0.993 (0.891–1.102) | 167.75 → 170.39 | 0.997 (0.893–1.115) | 137.6 → 137.6 |
+
+- Before 393,594,176 bytes, SHA-256 `e5574b1d96bcb749e5642a76a2330fe762feeb2440eeee0085dbcaa46180aec8`
+- After 408,042,976 bytes, SHA-256 `e0d3bfc82babe9848ff6a60696a3ec9543f3e5d42cd0f2fb13a02653364f9ef1`

@@ -604,16 +604,32 @@ struct LeafIndex {
 // the rank of a surviving object never changes. Its owner ordinal can.
 struct MappedOwners {
     base: usize,
-    groups: super::BlockRanks,
-    entries: Vec<(usize, usize)>,
+    groups: super::storage::Storage<[u64; 2]>,
+    entries: super::storage::Storage<usize>,
     live: usize,
 }
 
+const _: () = assert!(HEAP_TAG < 8 && CALLABLE_TAG < 8 && INSTANCE_TAG < 8 && TAG_MASK == 15);
+
 impl MappedOwners {
     fn position(&self, key: usize) -> Option<usize> {
-        let pos = self.groups.position(key.wrapping_sub(self.base))?;
-        let (tagged, owner) = self.entries[pos];
-        (key == tagged && owner != VACANT).then_some(pos)
+        let pos = super::BlockRanks::lookup(&self.groups, key.wrapping_sub(self.base))?;
+        let &word = self.entries.get(pos)?;
+        // Before sweep, each row stores its tagged address and its rank
+        // is its owner ordinal. All live heap tags fit below bit three.
+        // When the ordinal changes, keep the tag and let the rank bitmap
+        // identify the block. VACANT is distinct from any real ordinal.
+        let matches = if word & 8 == 0 {
+            word == key
+        } else {
+            word != VACANT && word & 7 == key & 15
+        };
+        matches.then_some(pos)
+    }
+
+    fn owner(&self, pos: usize) -> usize {
+        let word = self.entries[pos];
+        if word & 8 == 0 { pos } else { word >> 4 }
     }
 }
 
@@ -630,7 +646,12 @@ impl OwnerIndex {
         if let Some(m) = &mut self.mapped
             && let Some(pos) = m.position(key)
         {
-            return Some(std::mem::replace(&mut m.entries[pos].1, owner));
+            let old = m.owner(pos);
+            if old != owner {
+                // The owner vector occupies at least 16 bytes per entry.
+                m.entries[pos] = (owner << 4) | 8 | (key & 7);
+            }
+            return Some(old);
         }
         let region = match object {
             Object::String(s) => s.0.region_base(),
@@ -655,19 +676,19 @@ impl OwnerIndex {
         }
     }
 
-    pub(super) fn get(&self, key: &usize) -> Option<&usize> {
+    pub(super) fn get(&self, key: &usize) -> Option<usize> {
         if let Some(m) = &self.mapped
             && let Some(pos) = m.position(*key)
         {
-            return Some(&m.entries[pos].1);
+            return Some(m.owner(pos));
         }
-        self.single.get(key).or_else(|| {
+        self.single.get(key).copied().or_else(|| {
             if self.grouped == 0 || key & TAG_MASK as usize != HEAP_TAG as usize {
                 return None;
             }
             let page = self.pages.get(&(key / LEAF_PAGE))?;
             let owner = &page.slots[key % LEAF_PAGE / size_of::<Block>()];
-            (*owner != VACANT).then_some(owner)
+            (*owner != VACANT).then_some(*owner)
         })
     }
 
@@ -679,7 +700,7 @@ impl OwnerIndex {
         if let Some(m) = &mut self.mapped
             && let Some(pos) = m.position(*key)
         {
-            m.entries[pos].1 = VACANT;
+            m.entries[pos] = VACANT;
             m.live -= 1;
             if m.live == 0 {
                 self.mapped = None;
@@ -720,29 +741,21 @@ impl OwnerIndex {
     }
 
     // Called only for a fresh heap, with its objects in file order.
-    pub(super) fn index_mapping(&mut self, entries: Vec<(usize, usize)>) {
-        let Some(&(first, _)) = entries.first() else { return };
+    pub(super) fn index_mapping(
+        &mut self,
+        entries: super::storage::Storage<usize>,
+        groups: super::storage::Storage<[u64; 2]>,
+    ) {
+        let Some(&first) = entries.first() else { return };
         let base = first & !(TAG_MASK as usize);
-        let mut groups = super::BlockRanks::default();
-        for &(key, owner) in &entries {
-            groups.append(key - base, owner);
-        }
         let live = entries.len();
         self.mapped = Some(Box::new(MappedOwners { base, groups, entries, live }));
     }
 
     // In a fresh heap these entries are still in file order. Sweeping
     // may later retire a key and change the owner of any survivor.
-    pub(super) fn initial_entries(&self) -> &[(usize, usize)] {
-        self.mapped.as_ref().map_or(&[], |m| m.entries.as_slice())
-    }
-}
-
-impl std::ops::Index<&usize> for OwnerIndex {
-    type Output = usize;
-
-    fn index(&self, key: &usize) -> &usize {
-        self.get(key).unwrap()
+    pub(super) fn initial_entries(&self) -> &[usize] {
+        self.mapped.as_ref().map_or(&[], |m| &m.entries[..])
     }
 }
 
@@ -769,11 +782,11 @@ impl Owners {
     }
 
     fn get(&self, value: &usize) -> Option<&Object> {
-        self.owners.get(*self.index.get(value)?)
+        self.owners.get(self.index.get(value)?)
     }
 
     pub(super) fn get_mut(&mut self, value: &usize) -> Option<&mut Object> {
-        self.owners.get_mut(*self.index.get(value)?)
+        self.owners.get_mut(self.index.get(value)?)
     }
 
     fn clear(&mut self) {
@@ -2983,7 +2996,7 @@ mod tests {
                 } else {
                     assert_eq!(heap.string_value(slot).unwrap(), format!("text-{i}"));
                     assert_eq!(
-                        heap.objects.old.owners[heap.objects.old.index[&slot]].tagged(),
+                        heap.objects.old.owners[heap.objects.old.index.get(&slot).unwrap()].tagged(),
                         slot
                     );
                 }
@@ -3007,7 +3020,7 @@ mod tests {
             heap.collect(&mut keep, true).unwrap();
             assert_eq!(heap.objects.old.index.len(), keep.len());
             for (i, key) in keep.iter().enumerate() {
-                assert_eq!(heap.objects.old.index[key], i);
+                assert_eq!(heap.objects.old.index.get(key).unwrap(), i);
                 assert_eq!(heap.objects.old.owners[i].tagged(), *key);
             }
             assert!(!heap.objects.old.index.contains_key(&before[2]));
@@ -3028,7 +3041,7 @@ mod tests {
         assert_eq!(heap.objects.old.index.len(), keep.len());
         for (i, obj) in heap.objects.old.owners.iter().enumerate() {
             assert!(keep.contains(&obj.tagged()));
-            assert_eq!(heap.objects.old.index[&obj.tagged()], i);
+            assert_eq!(heap.objects.old.index.get(&obj.tagged()).unwrap(), i);
         }
         heap.collect(&mut [], true).unwrap();
         assert!(heap.objects.old.index.is_empty());
@@ -3080,7 +3093,7 @@ mod tests {
         let boundary = (3..400).find(|&w| card(w) != card(w - 1)).unwrap();
         // Force a second old owner into the same masked address bucket.
         let cards = &mut heap.objects.slot_cards;
-        cards.add(card(boundary), heap.objects.old.index[&alias], 0, 0);
+        cards.add(card(boundary), heap.objects.old.index.get(&alias).unwrap(), 0, 0);
         cards.marks[card(boundary)] = 1;
         cards.marks[card(boundary - 1)] = 1;
         let Object::Slots(words) = heap.objects.old.get_mut(&owner).unwrap() else {
@@ -3143,7 +3156,7 @@ mod tests {
         heap.objects.slot_cards.marks[card] = 1;
         *slot = child;
         heap.collect(&mut [owner], true).unwrap();
-        assert_eq!(heap.objects.old.index[&owner], 0);
+        assert_eq!(heap.objects.old.index.get(&owner).unwrap(), 0);
         let moved = heap.element(owner, 0).unwrap();
         assert_ne!(moved, child);
         assert_eq!(heap.element(moved, 0), Some(84));

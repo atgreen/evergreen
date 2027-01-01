@@ -115,26 +115,26 @@ struct Shard {
 // Map a block start to its rank in a file-ordered table. Callers
 // validate the low tag and liveness against the selected entry.
 #[derive(Default)]
-struct BlockRanks(Vec<(u64, usize)>);
+struct BlockRanks(Vec<[u64; 2]>);
 
 impl BlockRanks {
     fn append(&mut self, offset: usize, rank: usize) {
         let block = offset / STRIDE;
         let group = block / 64;
         if group >= self.0.len() {
-            self.0.resize(group + 1, (0, rank));
+            self.0.resize(group + 1, [0, rank as u64]);
         }
-        self.0[group].0 |= 1 << (block % 64);
+        self.0[group][0] |= 1 << (block % 64);
     }
 
-    fn position(&self, offset: usize) -> Option<usize> {
+    fn lookup(rows: &[[u64; 2]], offset: usize) -> Option<usize> {
         let block = offset / STRIDE;
-        let &(bits, start) = self.0.get(block / 64)?;
+        let &[bits, start] = rows.get(block / 64)?;
         let mark = 1u64 << (block % 64);
         if bits & mark == 0 {
             return None;
         }
-        Some(start + (bits & (mark - 1)).count_ones() as usize)
+        (start as usize).checked_add((bits & (mark - 1)).count_ones() as usize)
     }
 }
 
@@ -143,15 +143,15 @@ impl BlockRanks {
 // itself checks the tag. Cleared entries retain their rank after sweep.
 struct SavedHashes {
     base: usize,
-    groups: BlockRanks,
+    groups: storage::Storage<[u64; 2]>,
     entries: storage::Storage<[usize; 2]>,
 }
 
 impl SavedHashes {
     fn position(&self, key: usize) -> Option<usize> {
         let offset = key.wrapping_sub(self.base);
-        let i = self.groups.position(offset)?;
-        let [key, hash] = self.entries[i];
+        let i = BlockRanks::lookup(&self.groups, offset)?;
+        let &[key, hash] = self.entries.get(i)?;
         (key == offset && hash != 0).then_some(i)
     }
 }
@@ -918,7 +918,7 @@ impl ConsSpace {
             .objects
             .dirty
             .drain()
-            .map(|(value, card)| (old.index[&value], card))
+            .map(|(value, card)| (old.index.get(&value).unwrap(), card))
             .collect();
         self.objects.slot_cards.drain(&mut cards);
         cards.sort_unstable();

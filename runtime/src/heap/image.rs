@@ -58,8 +58,9 @@ pub(crate) fn checksum(bytes: &[u8]) -> usize {
     }
     h.finish() as usize
 }
-const SYMBOLS: usize = usize::from_le_bytes(*b"EGHEAP0S");
-const DIRECT: usize = usize::from_le_bytes(*b"EGHEAP05");
+// Large images include the identity and collector directories. The
+// serial word also carries the preferred symbol prefix in its high half.
+const DIRECT: usize = usize::from_le_bytes(*b"EGHEAP06");
 const MAGIC: usize = usize::from_le_bytes(*b"EGHEAP03");
 pub(crate) const HEADER: usize = 12;
 
@@ -189,7 +190,7 @@ impl ConsSpace {
             }
         };
         let mut out = vec![
-            if symbols != 0 { SYMBOLS } else if direct { DIRECT } else { MAGIC },
+            if direct { DIRECT } else { MAGIC },
             0,
             checksum(build.as_bytes()),
             unit.len(),
@@ -215,10 +216,16 @@ impl ConsSpace {
         }
         // Pinned keys are ordinals. The following keys use one block
         // per pin followed by the actual byte layout of the mapped heap.
+        let mut ranks = BlockRanks::default();
+        let mut rank = 0;
         let mut relative = 0;
         for &v in pins.iter().chain(&pairs).chain(&other) {
             if let Some(hash) = self.identity.get(v) {
                 out.extend([relative | (v & 15), hash as usize]);
+                if direct && relative >= pins.len() * STRIDE {
+                    ranks.append(relative, rank);
+                    rank += 1;
+                }
                 out[9] += 1
             }
             relative += if relative < (pins.len() + pairs.len()) * STRIDE {
@@ -243,6 +250,9 @@ impl ConsSpace {
         }
         if !out.len().is_multiple_of(2) {
             out.push(0)
+        }
+        for [bits, start] in ranks.0 {
+            out.extend([bits as usize, start as usize]);
         }
         // Tables above retain their ordinals. Only the pointer fields below
         // can use the preferred addresses. Compute those once, at save time.
@@ -313,6 +323,25 @@ impl ConsSpace {
                 }
             }
         }
+        // Store the collector's directory separately from mutable objects.
+        // The footer sizes the masks without trusting a saved address.
+        if direct && out[7] != 0 {
+            let mut groups = BlockRanks::default();
+            let objects = &addresses[out[6]..];
+            let first = objects[0] & !15;
+            for (ordinal, &address) in objects.iter().enumerate() {
+                out.push(address);
+                groups.append(address - first, ordinal);
+            }
+            if !out.len().is_multiple_of(2) {
+                out.push(0);
+            }
+            let count = groups.0.len();
+            for [bits, start] in groups.0 {
+                out.extend([bits as usize, start as usize]);
+            }
+            out.extend([count, objects.len()]);
+        }
         out[10] = out.len() * 8;
         fn bytes(words: &[usize]) -> &[u8] {
             // Every word, including alignment padding, has been initialized.
@@ -348,8 +377,8 @@ impl ConsSpace {
         }
         let words = unsafe { mapping.range::<usize>(base, len / 8)? };
         let bytes = unsafe { std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), len) };
-        let direct = matches!(words[0], DIRECT | SYMBOLS) && storage::PREFERRED != 0;
-        let symbols = if words[0] == SYMBOLS { words[8] >> 32 } else { 0 };
+        let direct = words[0] == DIRECT && storage::PREFERRED != 0;
+        let symbols = if direct { words[8] >> 32 } else { 0 };
         if symbols != 0 && (symbols >= pins.len() || symbols >= words[4]) {
             return Err("invalid symbol table".into());
         }
@@ -385,17 +414,41 @@ impl ConsSpace {
             .take_while(|h| h[0] >> 4 < pinned)
             .count();
         let hash_start = base + (start + nr) * 8;
+        let (end, masks) = if direct && no != 0 {
+            let masks = words[words.len() - 2];
+            if masks > words.len() || words[words.len() - 1] != no {
+                return Err("bad owner directory".into());
+            }
+            let end = (base + len).checked_sub((no.div_ceil(2) + masks + 1) * STRIDE)
+                .filter(|&at| at >= offset).ok_or("short owner directory")?;
+            (end, masks)
+        } else {
+            (base + len, 0)
+        };
         drop(words);
         // SAFETY: disjoint pieces of the bounded table preceding the heap.
         let roots = unsafe { mapping.range::<usize>(base + start * 8, nr)? };
         let external = unsafe { mapping.range::<[usize; 2]>(hash_start, pinned_hashes)? };
         let entries = unsafe { mapping.range::<[usize; 2]>(hash_start + pinned_hashes * 16, nh - pinned_hashes)? };
         let links = unsafe { mapping.range::<[usize; 2]>(hash_start + nh * 16, weak)? };
+        // The rank table ends with the group of the last non-pinned hash.
+        // Its offsets are independent of the actual mapping address.
+        let saved_ranks = if direct && let Some(last) = entries.last() {
+            let rows = last[0] / STRIDE / 64 + 1;
+            if rows > end.saturating_sub(offset) / STRIDE {
+                return Err("invalid hash table length".into());
+            }
+            let table = unsafe { mapping.range::<[u64; 2]>(offset, rows)? };
+            offset += rows * STRIDE;
+            Some(table)
+        } else {
+            None
+        };
         let mut source = 0;
         let mut repair = (np, no);
         let mut stationary = false;
         if direct {
-            if offset + STRIDE > base + len {
+            if offset + STRIDE > end {
                 return Err("short mapped nil".into());
             }
             // SAFETY: one aligned pair between the tables and payload.
@@ -418,7 +471,7 @@ impl ConsSpace {
         }
         // Bound both allocations by the payload. Each pair or object
         // needs at least one block, even when it has no slots.
-        if np + no > (base + len).saturating_sub(offset) / STRIDE {
+        if np + no > end.saturating_sub(offset) / STRIDE {
             return Err("invalid core object count".into());
         }
         // Each task reads a disjoint range. Only relocation needs the final
@@ -443,9 +496,23 @@ impl ConsSpace {
             if !tags.is_empty() {
                 tags[..=np].fill(LIST_TAG as u8);
             }
-            let mut starts = Vec::with_capacity(no);
+            let directory = if direct && no != 0 {
+                // SAFETY: the bounded suffix follows the last payload block.
+                Some(unsafe {
+                    (mapping.range::<usize>(end, no)?,
+                     mapping.range::<[u64; 2]>(end + no.div_ceil(2) * STRIDE, masks)?)
+                })
+            } else {
+                None
+            };
+            let mut starts = Vec::with_capacity(if stationary { 0 } else { no });
+            let mut groups = BlockRanks::default();
+            let first = offset;
             heap.objects.old.owners.reserve(no);
             for ordinal in 0..no {
+                if offset >= end {
+                    return Err("short image object".into());
+                }
                 // SAFETY: the next header is past all previously claimed blocks.
                 let header = unsafe { mapping.word(offset)? };
                 let layout = header as u32;
@@ -454,6 +521,9 @@ impl ConsSpace {
                     .ok_or("bad core object size")?
                     .div_ceil(2);
                 // Each object gets exactly one exclusive range, consumed in file order.
+                if n > (end - offset) / STRIDE {
+                    return Err("short image object".into());
+                }
                 let object = unsafe {
                     match layout {
                         STRING_LAYOUT | BMP_STRING_LAYOUT | LATIN1_STRING_LAYOUT => {
@@ -488,15 +558,37 @@ impl ConsSpace {
                 if !tags.is_empty() {
                     tags[(storage::PREFERRED + offset - source) / STRIDE] = (key & 15) as u8;
                 }
-                starts.push((key, ordinal));
+                if let Some((entries, _)) = &directory
+                    && entries[ordinal] != storage::PREFERRED + offset + (key & 15)
+                {
+                    return Err("bad owner address".into());
+                }
+                if !stationary {
+                    starts.push(key);
+                    groups.append(offset - first, ordinal);
+                }
                 heap.objects.slot_cards.register(ordinal, &object);
                 heap.objects.old.owners.push(object);
                 offset += n * STRIDE;
             }
-            if offset != base + len {
+            if offset != end {
                 return Err("trailing core data".into());
             }
-            heap.objects.old.index.index_mapping(starts);
+            match directory {
+                Some((entries, ranks)) if stationary => {
+                    if ranks.is_empty() || ranks.len() > (end - first).div_ceil(64 * STRIDE) {
+                        return Err("invalid object ranks".into());
+                    }
+                    heap.objects.old.index.index_mapping(entries, ranks);
+                }
+                other => {
+                    if let Some((_, ranks)) = other && *ranks != groups.0[..] {
+                        return Err("invalid object ranks".into());
+                    }
+                    heap.objects.old.index.index_mapping(
+                        starts.into_boxed_slice().into(), groups.0.into_boxed_slice().into());
+                }
+            }
             Ok(())
         };
         if np + no >= 65536 && std::thread::available_parallelism().is_ok_and(|n| n.get() > 1) {
@@ -531,16 +623,29 @@ impl ConsSpace {
         let starts = heap.objects.old.index.initial_entries();
         if !entries.is_empty() {
             let base = first.checked_sub(pinned * STRIDE).ok_or("bad hash base")?;
-            let mut keys = (0..np).map(|i| pairs + i * STRIDE)
-                .chain(starts.iter().map(|e| e.0));
-            let mut groups = BlockRanks::default();
-            for (i, &[offset, hash]) in entries.iter().enumerate() {
-                let address = base.checked_add(offset).ok_or("bad hash offset")?;
-                if hash == 0 || hash > u32::MAX as usize || !keys.any(|v| v == address) {
-                    return Err("invalid saved identity".into());
+            let groups = match (embedded_app, saved_ranks) {
+                (true, Some(ranks)) => ranks,
+                (_, saved_ranks) => {
+                    let mut keys = (0..np).map(|i| pairs + i * STRIDE)
+                        .chain(starts.iter().copied());
+                    let mut groups = BlockRanks::default();
+                    for (i, &[offset, hash]) in entries.iter().enumerate() {
+                        let address = base.checked_add(offset).ok_or("bad hash offset")?;
+                        if hash == 0 || hash > u32::MAX as usize || !keys.any(|v| v == address) {
+                            return Err("invalid saved identity".into());
+                        }
+                        groups.append(offset, i);
+                    }
+                    if let Some(table) = saved_ranks {
+                        if *table != groups.0[..] {
+                            return Err("invalid hash ranks".into());
+                        }
+                        table
+                    } else {
+                        groups.0.into_boxed_slice().into()
+                    }
                 }
-                groups.append(offset, i);
-            }
+            };
             heap.identity.saved = Some(Box::new(SavedHashes { base, groups, entries }));
         }
         let actual = pins[0] & !15;
@@ -554,7 +659,7 @@ impl ConsSpace {
                 } else if i - pinned < np {
                     Some(pairs + (i - pinned) * STRIDE)
                 } else {
-                    starts.get(i - pinned - np).map(|e| e.0)
+                    starts.get(i - pinned - np).copied()
                 };
                 value
                     .filter(|id| id & 15 == v & 15)
@@ -652,7 +757,7 @@ impl ConsSpace {
             .copied()
             .map(decode)
             .collect::<Result<_, _>>()?;
-        file.seek(SeekFrom::Start(offset as u64))
+        file.seek(SeekFrom::Start((base + len) as u64))
             .map_err(|e| e.to_string())?;
         Ok((Restored { heap, linked }, roots, unit))
     }
@@ -756,7 +861,7 @@ mod tests {
         file.rewind().unwrap();
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).unwrap();
-        assert_eq!(bytes[..8], SYMBOLS.to_le_bytes());
+        assert_eq!(bytes[..8], DIRECT.to_le_bytes());
         let counts = HEADER * 8 + STRIDE;
         assert_eq!(bytes[counts..counts + STRIDE], [0; STRIDE]);
         for (source, pin) in [(Source::Embedded("same"), 0x4007), (Source::Checked("same"), symbol)] {
@@ -859,18 +964,28 @@ mod tests {
 
     #[test]
     fn mapped_starts_survive_compaction_and_reject_interior_addresses() {
-        let path = std::env::temp_dir().join(format!("egcl-index-{}", std::process::id()));
+        check_compaction(150, Source::Checked("same"));
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn saved_directories_survive_compaction() {
+        check_compaction(65536, Source::Embedded("same"));
+    }
+
+    fn check_compaction(n: usize, source: Source<'_>) {
+        let path = std::env::temp_dir().join(format!("egcl-index-{n}-{}", std::process::id()));
         let mut file = File::options().create_new(true).read(true).write(true).open(&path).unwrap();
         std::fs::remove_file(path).unwrap();
         let mut h = ConsSpace::new(16);
-        let roots: Vec<_> = (0..150)
+        let roots: Vec<_> = (0..n)
             .map(|i| h.vector(if i == 80 { 512 } else { 6 }, i * 2).unwrap())
             .collect();
         let hashes: Vec<_> = roots.iter().map(|&v| h.identity_hash(v).unwrap()).collect();
         h.dump(&mut file, "same", &[], &[h.nil()], &roots).unwrap();
         file.rewind().unwrap();
         let (image, roots, _) = unsafe {
-            h.restore(&mut file, Source::Checked("same"), vec![h.nil()], 0, HashMap::new(), |_, _, _, _| Ok(()))
+            h.restore(&mut file, source, vec![h.nil()], 0, HashMap::new(), |_, _, _, _| Ok(()))
         }.unwrap();
         image.install(&mut h);
         for &key in &roots {
@@ -886,13 +1001,56 @@ mod tests {
             assert_eq!(h.objects.old.index.contains_key(&key), i % 3 != 0);
             assert_eq!(h.identity.get(key), (i % 3 != 0).then_some(hashes[i]));
             if i % 3 != 0 {
+                assert!(!h.objects.old.index.contains_key(&(key + STRIDE)));
+                assert!(!h.objects.old.index.contains_key(&(key ^ 8)));
                 assert_eq!(h.element(key, 0), Some(i * 2));
-                assert_eq!(h.objects.old.owners[h.objects.old.index[&key]].tagged(), key);
+                assert_eq!(h.objects.old.owners[h.objects.old.index.get(&key).unwrap()].tagged(), key);
             }
         }
         h.collect(&mut [], true).unwrap();
         assert!(roots.iter().all(|key| !h.objects.old.index.contains_key(key)));
         assert!(roots.iter().all(|&key| h.identity.get(key).is_none()));
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    fn reject_corrupt_directories_even_with_valid_checksums() {
+        use std::io::Read;
+        let path = std::env::temp_dir().join(format!("egcl-directory-{}", std::process::id()));
+        let mut file = File::options().create_new(true).read(true).write(true).open(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let mut h = ConsSpace::new(65536);
+        let vector = h.vector(8, 0).unwrap();
+        h.identity_hash(vector).unwrap();
+        let mut root = h.nil();
+        for _ in 0..65536 {
+            root = h.cons(vector, root).unwrap();
+        }
+        h.dump(&mut file, "same", &[], &[h.nil()], &[root]).unwrap();
+        file.rewind().unwrap();
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).unwrap();
+        // One root, one hash, padding, then hash ranks. One object,
+        // one row of object ranks and the footer end the image.
+        for (at, expected) in [
+            (HEADER * 8 + 2 * STRIDE, "invalid hash ranks"),
+            (bytes.len() - 3 * STRIDE, "bad owner address"),
+            (bytes.len() - 2 * STRIDE, "invalid object ranks"),
+            (bytes.len() - 8, "bad owner directory"),
+        ] {
+            bytes[at] ^= 1;
+            let sum = checksum(&bytes[16..]);
+            bytes[8..16].copy_from_slice(&sum.to_le_bytes());
+            file.rewind().unwrap();
+            file.write_all(&bytes).unwrap();
+            file.rewind().unwrap();
+            let result = unsafe {
+                h.restore(&mut file, Source::Checked("same"), vec![h.nil()], 0,
+                    HashMap::new(), |_, _, _, _| Ok(()))
+            };
+            assert_eq!(result.err().as_deref(), Some(expected));
+            bytes[at] ^= 1;
+        }
     }
 
     #[test]
