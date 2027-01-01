@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "85ee560410da6b8ea64db93f8e49a545763e89223ee349e8b6bfddf5b7be1535"
+PROBE_DIGEST = "19be1b8d113804afc51e731bc8ebf66fa4bc4980f899a4b423224cfaa1ae15e0"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -336,6 +336,8 @@ PROBES = [
     ("clojure.core/ns-resolve", "3", "(ns-resolve *ns* '{inc false} 'inc)"),
     ("clojure.core/find-var", "1", "[(= #'inc (find-var 'clojure.core/inc)) (find-var 'clojure.core/missing)]"),
     ("clojure.core/eval", "1", "(= #'inc (eval (list 'quote #'inc)))"),
+    ("clojure.core/let", "1+", "(let [{:person/keys [age] :or {age 0}} {:person/age 25}] age)"),
+    ("clojure.core/fn", "0+", "((fn [& {:planet/syms [name]}] name) {'planet/name \"Mars\"})"),
 ]
 
 

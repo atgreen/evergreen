@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 316 example programs, and compares each example's output
+inventory and 318 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1332,7 +1332,10 @@ general, hex floating-point and hash conversions remain unsupported.
 destructuring in `let`, `loop` and function arguments. They cover `&`,
 `:as`, `:or`, `:keys`, `:strs`, `:syms`, explicit key expressions and a
 trailing keyword argument map. A loop has one slot per argument pattern.
-Each iteration binds names from the new slot values.
+Each iteration binds names from the new slot values. Both
+`{:person/keys [age]}` and `{:keys [person/age]}` bind `age` to the
+value under `:person/age`. Use `:person/syms` for symbol keys.
+A single options map passed to `[& {:as opts}]` retains its identity.
 
 `(def x)` creates an unbound Var or keeps its existing value. After
 `(def x nil)`, `(bound? #'x)` returns true because `nil` is a value.

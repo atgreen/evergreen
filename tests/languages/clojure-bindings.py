@@ -4,6 +4,26 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(prn (let [{:person/keys [age name] :hobby/syms [title] :or {name :anon age 42}}
+           {:person/age nil 'hobby/title "Code"}] [age name title]))
+(prn (let [{:keys [:project/name :age] :syms [person/id]}
+           {:project/name "Oak" :age 5 'person/id false}] [name age id]))
+(prn (loop [{:data/keys [n]} {:data/n 3}] (if (pos? n) (recur {:data/n (dec n)}) n)))
+(defn options [& {:person/keys [age] :as all}] [age all])
+(def m {:person/age 25})
+(prn (identical? m (second (options m))) (options nil) (options :x)
+     (options :person/age 2 m) (options :person/age 2 nil) (options :person/age 2 [:person/age 3]))
+(prn (mapv #(try (eval %) (catch Throwable e :bad))
+           '[(let [{:p/keys [other/x]} {}] x) (let [{:p/keys [:x]} {}] x)
+             (let [{:strs [p/x]} {}] x) (let [{:syms [:x]} {}] x)]))
+""", """[nil :anon "Code"]
+["Oak" 5 false]
+0
+true [nil nil] [nil :x] [25 #:person{:age 25}] [2 #:person{:age 2}] [3 #:person{:age 3}]
+[:bad :bad :bad :bad]
+""", "namespaced keys and symbols, invalid names and single argument identity")
+
+compare("""
 (def ^:dynamic *v* :root)
 (def n 2)
 (defn read-n [] n)

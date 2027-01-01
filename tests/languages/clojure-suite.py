@@ -110,6 +110,7 @@ REQUIRED = {
     "clojure.core-test.deref",
     "clojure.core-test.derive",
     "clojure.core-test.descendants",
+    "clojure.core-test.destructure",
     "clojure.core-test.disj",
     "clojure.core-test.disj-bang",
     "clojure.core-test.dissoc",
