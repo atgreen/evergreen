@@ -6,6 +6,21 @@
 (defvar *out-var* (list nil "clojure.core/*out*" (map-literal (keyword-name "dynamic") :true)))
 (defvar *readably-var* (list :true "clojure.core/*print-readably*"
                             (map-literal (keyword-name "dynamic") :true)))
+(defvar *namespace-maps-var* (list :true "clojure.core/*print-namespace-maps*"
+                                  (map-literal (keyword-name "dynamic") :true)))
+
+(defun shared-map-namespace (map)
+  (unless (or (pmap-set-p map) (pmap-record map)
+              (member (var-value *namespace-maps-var*) '(nil :false)))
+    (let ((prefix nil))
+      (each-entry map
+        (lambda (key value)
+          (declare (ignore value))
+          (let ((ns (and (ident-p key) (name-namespace key))))
+            (unless (and ns (or (null prefix) (equal prefix ns)))
+              (return-from shared-map-namespace nil))
+            (setf prefix ns))))
+      prefix)))
 
 (defun write-readable-string (s)
   (write-char #\")
@@ -81,12 +96,17 @@
         ((native-class-p x) (write-string (native-class-name x)))
         ((pmap-p x)
          (when (pmap-record x) (format t "#~A" (native-class-name (pmap-record x))))
-         (write-string (if (pmap-set-p x) "#{" "{"))
-         (let ((first t))
+         (let ((first t) (prefix (shared-map-namespace x)))
+           (when prefix (write-string "#:") (write-string prefix))
+           (write-string (if (pmap-set-p x) "#{" "{"))
            (each-entry x (lambda (key value)
                            (unless first (write-string (if (pmap-set-p x) " " ", ")))
                            (setf first nil)
-                           (write-value key)
+                           (if prefix
+                               (progn
+                                 (when (keyword-value-p key) (write-char #\:))
+                                 (write-string (unqualified-name key)))
+                               (write-value key))
                            (unless (pmap-set-p x) (write-char #\Space) (write-value value)))))
          (write-char #\}))
         ((pvec-p x)
@@ -270,6 +290,7 @@
             (list #'new-math-context "evergreen/math-context")
             (gethash (second *out-var*) table) *out-var*
             (gethash (second *readably-var*) table) *readably-var*
+            (gethash (second *namespace-maps-var*) table) *namespace-maps-var*
             (gethash "evergreen/has-root" table)
             (list (lambda (cell) (if (unbound-root-p (car cell)) :false :true))
                   "evergreen/has-root")

@@ -135,3 +135,22 @@ with TemporaryDirectory() as directory:
                               capture_output=True, timeout=30)
         assert (proc.returncode, proc.stdout, proc.stderr) == (0, "[nil [1 2] :done]\n", ""), proc
         print(f"{command[-1]}: successive EDN reads and explicit EOF passed")
+
+compare(r"""
+(require '[clojure.edn :as edn])
+(prn *print-namespace-maps* (pr-str {:demo/x 1}) (str {:demo/x 1})
+     (binding [*print-namespace-maps* false] (pr-str {:demo/x 1})))
+(prn (print-str {'foo/a "text"}) (pr-str {:a/b {:c/d 2}}) (pr-str {:foo// 1}) (pr-str {}))
+(doseq [m [{:foo/a 1 :foo/b 2} {'foo/a 1 :foo/b 2} {:foo/a 1 :b 2}
+           {:foo/a 1 :bar/b 2} {:foo/a 1 2 3} #{:foo/a}]]
+  (let [s (pr-str m)]
+    (prn (= "#:" (subs s 0 2)) (= m (edn/read-string s)))))
+""", r"""true "#:demo{:x 1}" "#:demo{:x 1}" "{:demo/x 1}"
+"#:foo{a text}" "#:a{:b #:c{:d 2}}" "#:foo{:/ 1}" "{}"
+true true
+true true
+false true
+false true
+false true
+false true
+""", "shared map prefixes, dynamic printing and readable EDN round trips")

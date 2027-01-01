@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "68544aadccf1e160fe5d2c8d455536cc4a3831a1bccde01e85b50a37cf372b82"
+PROBE_DIGEST = "0009d30e507036f368de2720d74e86f9d086bbcb4c9f5edca1968f67f18917d1"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -329,6 +329,7 @@ PROBES = [
     ("clojure.edn/read", "0", "(with-in-str \"42\" (clojure.edn/read))"),
     ("clojure.edn/read", "1", "(with-in-str \"false\" (clojure.edn/read *in*))"),
     ("clojure.edn/read", "2", "(with-in-str \"\" (clojure.edn/read {:eof :end} *in*))"),
+    ("clojure.core/*print-namespace-maps*", "-", "[(pr-str {:demo/x 1}) (binding [*print-namespace-maps* false] (pr-str {:demo/x 1}))]"),
 ]
 
 

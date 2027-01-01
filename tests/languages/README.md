@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 309 example programs, and compares each example's output
+inventory and 310 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -767,6 +767,9 @@ Discarded forms are still read and checked. Both source and EDN expand
 and keyword keys get the prefix. The namespace `_` removes a prefix.
 In source, `#::{:a 1}` uses the current namespace and
 `#::alias{:a 1}` uses a namespace alias.
+Maps whose keys all share a namespace print with a single prefix.
+For example, `(pr-str {:demo/x 1})` returns `"#:demo{:x 1}"`.
+Bind `*print-namespace-maps*` to `false` to print the full keys.
 
 The upstream EDN group selects 296 assertions on Evergreen and 297
 on the JVM. The portable branch expects `foo/bar/baz` and `:foo/bar/baz`
