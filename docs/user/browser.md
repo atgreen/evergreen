@@ -142,4 +142,14 @@ waits, sleeps or yields, and also after a few milliseconds of running.
 ## What is missing
 
 Sockets, child processes, the profiler and calls to C signal errors.
-`DISASSEMBLE` prints no listing.
+
+`DISASSEMBLE` lists the WebAssembly instructions of the body that calls
+enter now, T1 or T2, one to a line and indented by block. A branch shows
+the offset it goes to. `(disassemble 'add)` starts like this:
+
+```
+; COMMON-LISP-USER::ADD T1 wasm64 (562 bytes)
+  +0008:  (local 12 i64)
+  +000b:    local.get 0
+  +000d:    i64.load offset=744 align=8
+```
