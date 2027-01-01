@@ -1,5 +1,70 @@
 # Changelog
 
+## 0.5.2 (2027-01-01)
+
+As in 0.5.0, macOS is not supported: some tests fail there.
+
+### Scheme
+
+- A Scheme call is now a native call on every port. The earlier build
+  returned to a dispatch loop for each call, and is gone. On the 20
+  programs of [the benchmark log](bench/scheme/README.md) the geometric
+  mean run time on Linux x86-64 fell to 0.20 of what it was. Tail calls
+  still run in constant stack.
+- `call/cc` copies the frames it needs, and a continuation can be
+  entered again after its procedure has returned, also from a later
+  top-level form.
+- `case-lambda` chooses its clause in compiled code.
+- Arithmetic and comparisons on fixnums run in line in a program with
+  no `import`, and in a program piped to `egscm` or typed at the REPL.
+  A three-loop test program read from a pipe went from 26.65 s to
+  0.49 s.
+- `read` no longer formats a source position for every token, and file
+  and string ports read through a buffer. `read1` in the benchmark log
+  went from 24.93 ms to 6.72 ms.
+- The reader and port procedures the executable was built with can now
+  be promoted to T2 on Linux x86-64. A `peek-char` loop ran in 0.69 of
+  its earlier time.
+- A ppc64le `egscm` no longer prints "T2 worker failed" as it starts.
+
+### Clojure preview
+
+- Added `clojure.data`, `clojure.zip` navigation, UTF-8 file I/O and an
+  Evergreen TCP extension with an echo example. The reader, records,
+  collections and numeric operations cover more of Clojure.
+- The [compatibility checks](tests/languages/README.md#native-clojure)
+  now require 346 of 369 cross-dialect test namespaces, up from 267 in
+  0.5.1. These cover 9,488 assertions per execution mode on Linux
+  x86-64.
+- `inc`, `dec`, integer arithmetic and comparisons test for a fixnum
+  first and run in line when both operands are fixnums.
+
+### Scheme and Clojure debugging
+
+- With `EGCL_GDB_JIT=1`, GDB can stop in a Scheme or Clojure function
+  by name or by source line, and shows the function's argument names.
+- A perf map, a Core dump and a tiering trace name each compiled body
+  after its function and source position, such as `user/run@a.clj:1:1`.
+
+### Common Lisp
+
+- A standalone application on Linux x86-64 maps its saved code and heap
+  instead of rebuilding them. `ocicl version` reached its first output
+  in 162 ms where it took 1,949 ms, and later changes brought the median
+  to about 80 ms. The executable is larger: OCICL is 338 MB. See
+  [the startup measurements](bench/startup/README.md). Set
+  `EGCL_VERIFY_IMAGE=1` to verify the whole image at launch.
+- Comparing a fixnum with a bignum, or two bignums, no longer allocates.
+  In T1 on x86-64 such a comparison takes about 13 ns where it took 70.
+  `(<= low x high)` with three operands compiles to two comparisons.
+- A method may specialize on a class defined later in the same file.
+  A reader macro that reads from another stream keeps its place in the
+  source. `LOOP` no longer treats a variable name in an initializer as
+  an operator.
+- Redefining a condition type with a compatible layout keeps the class.
+  Reader, package, `LOOP` and file errors name the offending characters,
+  names and UTF-8 offsets.
+
 ## 0.5.1 (2026-12-31)
 
 ### Android
