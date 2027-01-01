@@ -54,6 +54,15 @@ impl Window {
     }
 
     pub fn dump_window(&self, file: &mut File, unit: &[u8]) -> Result<(), String> {
+        self.dump_window_inner(file, unit, false)
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    pub fn dump_embedded_application(&self, file: &mut File) -> Result<(), String> {
+        self.dump_window_inner(file, &[], true)
+    }
+
+    fn dump_window_inner(&self, file: &mut File, unit: &[u8], _embedded: bool) -> Result<(), String> {
         if !self.inputs.empty() {
             return Err("cannot dump a window with open files".into());
         }
@@ -139,7 +148,7 @@ impl Window {
         let framed = match self.helpers.as_ref() {
             #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
             Some(h) if h.recording.as_ref().is_some_and(|v| !v.is_empty()) => {
-                linked::save(&payload, unit_offset(file)?)?
+                linked::save(&payload, unit_offset(file)?, _embedded)?
             }
             // Preserve the compressed format on all other targets and
             // when there is no executable text to map.
@@ -252,7 +261,7 @@ impl Window {
                     let owned;
                     let (table, mut payload, base, mapped): (_, _, _, Option<&[u8]>) = match chunks {
                         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-                        linked::MAGIC => {
+                        linked::MAGIC | linked::PREPARED => {
                             let helpers = arena.as_mut().ok_or("missing helper arena")?;
                             let (text, records) = linked::prepare(&mut helpers.code, framed, offset)?;
                             (Vec::new(), records, base, Some(text))
@@ -288,12 +297,23 @@ impl Window {
                         return Ok(());
                     }
                     let helpers = arena.as_mut().ok_or("unexpected helper")?;
+                    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+                    let ready = embedded_app && chunks == linked::PREPARED;
+                    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+                    let ready = false;
                     let mut publish = |bytes: &[u8], obj: crate::object::Verified<'_>, slots: Vec<u32>, used| -> Result<(), String> {
-                        // Link with the slots the body had, so that the pool,
-                        // named slots included, comes back as it was.
-                        helpers.replay = Some(slots.clone());
-                        let pin = helpers.link_verified(obj, None)
-                            .map_err(|e| format!("invalid helper code: {e:?}"))?;
+                        // A prelinked helper has no static displacements left
+                        // to replay. The shared installer checks the counters
+                        // and publishes the callable in the usual way.
+                        let pin = if ready {
+                            let id = helpers.code.install_body(obj, None, &[], LinkMode::Helper(None), 0)
+                                .map_err(|e| format!("invalid helper code: {e:?}"))?;
+                            helpers.code.callable(id).map_err(|_| "invalid callable")?
+                        } else {
+                            helpers.replay = Some(slots.clone());
+                            helpers.link_verified(obj, None)
+                                .map_err(|e| format!("invalid helper code: {e:?}"))?
+                        };
                         helpers.used = used;
                         let id = helpers.code.bodies.len() - 1;
                         pins.push(pin);
@@ -309,9 +329,12 @@ impl Window {
                     };
                     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
                     if let Some(text) = mapped {
-                        let workers = std::thread::available_parallelism()
-                            .map_or(1, |n| n.get().saturating_sub(1).min(2));
-                        linked::visit(count, text, payload, workers, &mut publish)?;
+                        let workers = if ready { 1 } else {
+                            std::thread::available_parallelism()
+                                .map_or(1, |n| n.get().saturating_sub(1).min(2))
+                        };
+                        linked::visit(count, text, payload, workers,
+                            chunks == linked::PREPARED, embedded_app, &mut publish)?;
                     }
                     if mapped.is_none() {
                         for _ in 0..count {

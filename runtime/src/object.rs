@@ -8,6 +8,8 @@ use crate::{
 };
 use std::collections::{HashMap, HashSet};
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+pub(crate) mod saved;
 mod arm64;
 pub(crate) use arm64::relative_branch as arm64_branch;
 mod ppc64le;
@@ -74,7 +76,7 @@ impl ResumeKeys {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Resume {
     pub operation: u32,
     pub phase: Phase,
@@ -89,7 +91,7 @@ pub struct Resume {
     pub(crate) direct_call: Option<(u32, u32)>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub(crate) struct Checkpoint {
     pub operation: u32,
     pub phase: Phase,
@@ -100,12 +102,14 @@ pub(crate) struct Checkpoint {
 /// A logical activation at an exact poll return address. Equal PCs
 /// form a chain from the physical caller to the innermost callee.
 /// Diagnostic only: never used for root enumeration or control transfer.
+#[derive(PartialEq)]
 pub(crate) struct InlineSite {
     pub pc: u32,
     pub definition: u32,
     pub operation: u32,
 }
 
+#[derive(PartialEq)]
 pub struct Metadata {
     pub(crate) inline_polls: Vec<InlineSite>,
     pub osr_sources: Vec<crate::osr::Entry>,

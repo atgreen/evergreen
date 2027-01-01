@@ -2956,6 +2956,56 @@ mod tests {
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     #[test]
+    fn saved_helper_facts_match_verification_and_reject_corruption() {
+        use std::io::{Read, Seek, Write};
+        let path = std::env::temp_dir().join(format!("egcl-facts-{}", std::process::id()));
+        let mut file = std::fs::File::options()
+            .read(true).write(true).create_new(true).open(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let fresh = || {
+            let mut window = Window::reserve(1).unwrap();
+            window.enable_compiler().unwrap();
+            window
+        };
+        let mut window = fresh();
+        let arena = window.helpers.as_mut().unwrap();
+        let bytes = profiled_object();
+        arena.link(&bytes, None).unwrap();
+        arena.recording.as_mut().unwrap().push(Recorded {
+            id: 0, bytes: RecordedCode::Owned(bytes), slots: Vec::new(), used: 0,
+        });
+        window.dump_embedded_application(&mut file).unwrap();
+        for strict in [false, true] {
+            file.rewind().unwrap();
+            let mut restored = fresh();
+            // SAFETY: this unlinked test file is immutable until restored drops.
+            unsafe {
+                if strict { restored.restore_window(&mut file) }
+                else { restored.restore_embedded_application(&mut file) }
+            }.unwrap();
+            let code = &restored.helpers.as_ref().unwrap().code;
+            assert!(code.bodies[0].metadata == window.helpers.as_ref().unwrap().code.bodies[0].metadata);
+            assert!(code.bodies[0].counter.is_some());
+        }
+        file.rewind().unwrap();
+        let mut image = Vec::new();
+        file.read_to_end(&mut image).unwrap();
+        // One text page follows the header page. Skip the body count,
+        // prefix length, prefix and facts length to change the arity.
+        let records = 2 * super::super::PAGE;
+        let size = usize::from_le_bytes(image[records+8..records+16].try_into().unwrap());
+        image[records + 24 + size] ^= 1;
+        let sum = crate::heap::image::checksum(&image[16..]);
+        image[8..16].copy_from_slice(&sum.to_le_bytes());
+        file.rewind().unwrap();
+        file.write_all(&image).unwrap();
+        file.rewind().unwrap();
+        let error = unsafe { fresh().restore_window(&mut file) }.unwrap_err();
+        assert!(error.contains("Format"), "{error}");
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
     fn linked_helper_checks_counter_distance_before_execution() {
         use std::io::{Read, Seek, Write};
         let path = std::env::temp_dir().join(format!("egcl-linked-{}", std::process::id()));

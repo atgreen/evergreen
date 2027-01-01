@@ -697,3 +697,41 @@ used the prototype before the source argument was given a named type.
 
 - Before 388,955,984 bytes, SHA-256 `837e7dd8b405d7ebee86013d8f48eacda819628bd689adef1b488f1d8d433a29`
 - After 388,945,888 bytes, SHA-256 `871451af231d51d566bff7a9769c5f946afea207ed40aa7f8c1c9a0f2c92f991`
+
+### 🟩 Carry verified helper metadata into the application
+
+The EGLINK02 payload adds only the facts missing from the original
+object prefix. These include argument bounds, checkpoint and loop
+information, call result flags, direct call locations and counter sites.
+The writer verifies each T1 object and compares its metadata and
+counter sites with the decoded result. On startup the running application
+skips instruction verification and static relocation replay for those
+helpers. It still checks ranges and counter displacements, installs RX
+text and restores the pools before invoking Lisp. Full diagnostic mode
+repeats verification and compares the derived records. External images,
+the REPL and language executables keep the earlier path.
+
+Use the release recipe against ddbbe7614. The comparison build used
+the equivalent prototype from the previous table. Across 21 warm pairs
+with other builds active, version user CPU fell from 499 to 354 ms,
+system CPU from 359 to 350 ms and minor faults rose from 87,357 to
+87,543. No major faults. The added facts cost 3.45 MiB in the file.
+The earlier prototype also improved version first output (317.22 →
+280.16 ms, 0.889, 95% interval 0.810–0.953). Lint timing improved in
+the prototype but was inconclusive on repeat.
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 310.16 → 289.18 | 0.931 (0.821–0.992) | 375.31 → 340.82 | 0.924 (0.865–0.980) | 618.1 → 605.9 |
+| OCICL lint | 321.59 → 303.00 | 0.905 (0.813–1.065) | 397.67 → 364.22 | 0.905 (0.791–1.001) | 620.9 → 608.7 |
+| Squares | 119.13 → 114.52 | 0.976 (0.881–1.117) | 126.09 → 124.40 | 1.014 (0.943–1.146) | 140.8 → 140.1 |
+| Compiler eval | 151.10 → 150.37 | 0.975 (0.906–1.051) | 176.27 → 170.86 | 0.972 (0.874–1.064) | 140.0 → 140.1 |
+
+- Before 388,945,888 bytes, SHA-256 `871451af231d51d566bff7a9769c5f946afea207ed40aa7f8c1c9a0f2c92f991`
+- After 392,561,648 bytes, SHA-256 `a3b07a117cd3bc2010b0bbfa1906881ea15ea59f9bcfc2fc324563f94788ee5f`
+
+Against the installed system SBCL build in separate 21-pair trials,
+first output took 26.39 vs 277.56 ms (10.409, 9.266–14.710).
+Against compressed SBCL the result was 153.73 vs 261.36 ms (1.706,
+1.583–1.840). Linux x86-64, warm cache. The three executable builds
+have different dependencies. See the baseline notes above.

@@ -1591,7 +1591,18 @@ pub(super) fn save(
         out.write_all(code)?;
         let aligned = out.stream_position()?.next_multiple_of(16);
         out.seek(SeekFrom::Start(aligned))?;
-        w.dump_window(&mut out, &[]).map_err(io::Error::other)?;
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        let prepared = executable && std::env::var_os("EGCL_SAVE_REPL").is_none()
+            && std::env::var_os("EGCL_SAVE_LANGUAGE").is_none();
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        let dump = if prepared {
+            w.dump_embedded_application(&mut out)
+        } else {
+            w.dump_window(&mut out, &[])
+        };
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+        let dump = w.dump_window(&mut out, &[]);
+        dump.map_err(io::Error::other)?;
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         if executable {
             // Verify the actual bytes of the private temporary file before

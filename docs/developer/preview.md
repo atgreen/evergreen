@@ -783,6 +783,11 @@ It still checks the header, build identity, ranges and entry point.
 When a large heap gets its preferred address, the loader visits just
 the objects with external references during relocation. If the address
 is occupied, the loader checks and relocates all heap references.
+For prelinked x64 helpers the writer verifies each native body, encodes
+the information derived from the instructions, then checks that decoding
+it reproduces the complete metadata and profile sites. The default
+loader reads these records directly and checks ranges, profile counter
+addresses and code protections. It still verifies the primary unit.
 Damage after saving can therefore cause a crash or incorrect results.
 Set `EGCL_VERIFY_IMAGE=1` to repeat the full checks at launch. Any value
 of this variable enables them. External `--image` files, the REPL,

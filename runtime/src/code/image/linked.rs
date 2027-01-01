@@ -7,13 +7,14 @@ use super::*;
 use helpers::POOL_BYTES;
 use std::os::fd::RawFd;
 
+pub(super) const PREPARED: usize = usize::from_le_bytes(*b"EGLINK02");
 pub(super) const MAGIC: usize = usize::from_le_bytes(*b"EGLINK01");
 
 fn word(output: &mut Vec<u8>, value: usize) {
     output.extend_from_slice(&value.to_le_bytes());
 }
 
-pub(super) fn save(mut input: &[u8], offset: usize) -> Result<Vec<u8>, String> {
+pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Vec<u8>, String> {
     let count = next(&mut input)?;
     let mut metadata = Vec::new();
     word(&mut metadata, count);
@@ -27,6 +28,27 @@ pub(super) fn save(mut input: &[u8], offset: usize) -> Result<Vec<u8>, String> {
         let prefix = &bytes[..len - object.text.len()];
         word(&mut metadata, prefix.len());
         metadata.extend_from_slice(prefix);
+        if prepared {
+            let facts = crate::object::saved::encode(&object);
+            let copy = crate::object::saved::decode(prefix, object.text, &facts)
+                .map_err(|e| format!("invalid saved helper facts: {e:?}"))?;
+            let profiles = object.patches.iter().filter_map(|(pos, d)| match d {
+                Destination::Profile { kind, operation } => Some((*pos, *kind, *operation)),
+                _ => None,
+            });
+            if copy.metadata != object.metadata
+                || !profiles.eq(copy.patches.iter().map(|(pos, d)| {
+                    let Destination::Profile { kind, operation } = d else {
+                        unreachable!()
+                    };
+                    (*pos, *kind, *operation)
+                }))
+            {
+                return Err("inconsistent saved helper metadata".into());
+            }
+            word(&mut metadata, facts.len());
+            metadata.extend_from_slice(&facts);
+        }
         word(&mut metadata, object.text.len());
         let begin = text.len();
         text.extend_from_slice(object.text);
@@ -69,7 +91,7 @@ pub(super) fn save(mut input: &[u8], offset: usize) -> Result<Vec<u8>, String> {
         relative_field(POOL_BYTES + at, target, &mut text[at..]).map_err(|_| "bad profile")?;
     }
     let mut output = Vec::new();
-    word(&mut output, MAGIC);
+    word(&mut output, if prepared { PREPARED } else { MAGIC });
     word(&mut output, text.len());
     word(&mut output, metadata.len());
     output.resize((offset + output.len()).next_multiple_of(PAGE) - offset, 0);
@@ -181,6 +203,7 @@ fn failed_file_mapping_uses_a_private_copy() {
 struct Plan<'a> {
     prefix: &'a [u8],
     code: &'a [u8],
+    facts: Option<&'a [u8]>,
     slots: &'a [u8],
     used: u32,
 }
@@ -196,15 +219,23 @@ pub(super) fn visit<'a>(
     mut text: &'a [u8],
     meta: &mut &'a [u8],
     workers: usize,
+    prepared: bool,
+    embedded: bool,
     mut publish: impl FnMut(&[u8], crate::object::Verified<'a>, Vec<u32>, u32) -> Result<(), String>,
 ) -> Result<(), String> {
     if count > meta.len() / 32 {
         return Err("invalid linked count".into());
     }
-    let mut plans = Vec::with_capacity(count);
+    let mut plans = Vec::with_capacity(if prepared && embedded { 0 } else { count });
     for _ in 0..count {
         let size = next(meta)?;
         let prefix = take(meta, size)?;
+        let facts = if prepared {
+            let n = next(meta)?;
+            Some(take(meta, n)?)
+        } else {
+            None
+        };
         let len = next(meta)?;
         let span = len
             .checked_next_multiple_of(16)
@@ -213,8 +244,28 @@ pub(super) fn visit<'a>(
         let n = next(meta)?.checked_mul(8).ok_or("invalid slot count")?;
         let slots = take(meta, n)?;
         let used = u32::try_from(next(meta)?).map_err(|_| "invalid slot extent")?;
+        if embedded && let Some(facts) = facts {
+            if used as usize > POOL_BYTES / 8 {
+                return Err("bad slot extent".into());
+            }
+            let slots = slots
+                .chunks_exact(8)
+                .map(|v| {
+                    let slot = usize::from_le_bytes(v.try_into().unwrap());
+                    if slot >= used as usize {
+                        return Err("invalid helper slot");
+                    }
+                    Ok(slot as u32)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let obj = crate::object::saved::decode(prefix, code, facts)
+                .map_err(|e| format!("invalid helper metadata: {e:?}"))?;
+            publish(prefix, obj, slots, used)?;
+            continue;
+        }
         plans.push(Plan {
             prefix,
+            facts,
             code,
             slots,
             used,
@@ -223,7 +274,20 @@ pub(super) fn visit<'a>(
     if text.len() >= PAGE {
         return Err("trailing linked code".into());
     }
-    let check = |p: &Plan<'a>| crate::object::verify_x64(p.prefix, Some(p.code));
+    if plans.is_empty() {
+        return Ok(());
+    }
+    let check = |p: &Plan<'a>| {
+        let obj = crate::object::verify_x64(p.prefix, Some(p.code))?;
+        // A diagnostic launch must check both representations, including
+        // facts not used by the ordinary verifier.
+        if p.facts
+            .is_some_and(|saved| saved != crate::object::saved::encode(&obj))
+        {
+            return Err(LoadError::Format);
+        }
+        Ok(obj)
+    };
     let mut install = |plan: &Plan<'a>, object: Result<_, LoadError>| {
         let object = object.map_err(|e| format!("bad linked body: {e:?}"))?;
         let slots = plan
