@@ -4256,6 +4256,25 @@ impl Window {
     }
 }
 
+#[cfg(target_os = "linux")]
+impl Window {
+    /// Consume the CLI's final application window immediately before process
+    /// exit. Leave memory-only tables to Linux, but still run the regular
+    /// shutdown for files, collectors, debugger registrations and code pages.
+    /// Embedders and reusable sessions must drop their windows normally.
+    pub fn release_at_process_exit(mut self) {
+        fn leave_tables(window: &mut Window) {
+            std::mem::forget(std::mem::take(&mut window.bodies));
+            std::mem::forget(std::mem::take(&mut window.profiles));
+            window.conses.leave_objects_to_process_exit();
+            if let Some(helpers) = &mut window.helpers {
+                leave_tables(&mut helpers.code);
+            }
+        }
+        leave_tables(&mut self);
+    }
+}
+
 impl Drop for Window {
     fn drop(&mut self) {
         // Exclusive ownership and synchronous invocation exclude active PCs.

@@ -206,6 +206,13 @@ pub struct ConsSpace {
 }
 
 impl ConsSpace {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn leave_objects_to_process_exit(&mut self) {
+        // A mapped heap may have millions of references to the same mapping.
+        // Keep the collector's own Drop (including its worker join) intact.
+        std::mem::forget(std::mem::take(&mut self.objects.old.owners));
+    }
+
     pub(crate) fn program(cells: usize) -> Self {
         #[cfg(not(target_family = "wasm"))]
         let old = 1usize << 30;

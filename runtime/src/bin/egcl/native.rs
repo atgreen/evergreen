@@ -1058,7 +1058,7 @@ fn execute(
     if !input.0.is_empty() {
         return Err("trailing compiler output".into());
     }
-    let mut local;
+    let mut local = None;
     let interactive = image.is_some();
     let first = image.as_ref().is_none_or(|current| !current.initialized);
     let mut restore = None;
@@ -1083,8 +1083,8 @@ fn execute(
         } else {
             Window::link_with_graph
         };
-        local = link(baseline, symbols.len(), &strings, root_count, &graph).map_err(load_error)?;
-        (&mut local, (0..count).collect())
+        let window = link(baseline, symbols.len(), &strings, root_count, &graph).map_err(load_error)?;
+        (local.insert(window), (0..count).collect())
     };
     for (&id, name) in bodies.iter().zip(&names) {
         w.name_body(id, name, precompiled_t2);
@@ -1252,6 +1252,19 @@ fn execute(
         resident_tiering.is_some() || training_input.is_some() || automatic_helpers.is_some();
     let mut repl_step = 1;
     let mut input_number = 0usize;
+    let finish = |status, owned: Option<Window>| {
+        // Only a standalone application owns the process through exit.
+        // A REPL, language or compiler worker can return to a live caller.
+        if !worker && application.as_ref().is_some_and(|app| !app.repl) {
+            #[cfg(target_os = "linux")]
+            if let Some(window) = owned {
+                window.release_at_process_exit();
+            }
+            #[cfg(not(target_os = "linux"))]
+            drop(owned);
+        }
+        Ok(status)
+    };
     let values = loop {
         let args = current;
         let argv = if cold {
@@ -1458,7 +1471,7 @@ fn execute(
             .to_string()
         })?;
         if let Some(status) = exit_status(w, unhandled, &values) {
-            return Ok(Some(status));
+            return finish(Some(status), local);
         }
         if let (Some(index), [tag, path, executable, resume]) = (unhandled, values.as_slice())
             && w.symbol(index) == Some(*tag)
@@ -1538,7 +1551,7 @@ fn execute(
     for v in values {
         println!("{}", display(w, v, 0)?);
     }
-    Ok(None)
+    finish(None, local)
 }
 
 fn save_cold(path: &str, bytes: &[u8]) -> Result<(), String> {

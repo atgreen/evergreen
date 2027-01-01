@@ -270,7 +270,8 @@ The driver hashes the binaries, warms up both programs and alternates
 launch order over 21 pairs. Use `--pairs 3` for a quick trial. Each process
 inherits the same working directory and a temporary home. The parent
 reads the first byte from an unbuffered pipe and waits through process
-exit. Each row includes both elapsed times, user and system CPU times
+exit. Each row includes both elapsed times, the interval from first byte
+through exit (`tail_ns`), user and system CPU times
 in nanoseconds, peak resident KiB and minor and major page faults.
 Standard error receives the hashes, sizes, medians and paired ratios
 (after divided by before). The distribution-free interval for the
@@ -329,3 +330,36 @@ the linter. Compare both tasks with the same driver, from the same cwd.
 python3 bench/startup/apps.py BEFORE/squares AFTER/squares >build/squares.csv
 python3 bench/startup/apps.py BEFORE/ocicl AFTER/ocicl lint bench/startup/squares.lisp >build/ocicl-lint.csv
 ```
+
+### Linux x86-64 application shutdown
+
+Release compiler 351e90369003 built OCICL 2.21.0 from a snapshot of
+60a7873f0a2a plus local changes, including its EGCL dependency forks.
+In 21 alternating pairs with the uncompressed system SBCL build, the
+baseline took 797.26 versus 26.37 ms to first byte and 905.21 versus
+30.48 ms through exit. The system package uses different dependencies.
+The following separate experiment used the same snapshot and dependencies
+for both EGCL builds. Compare within each row because machine load varies.
+
+Each row gives medians in ms across 21 pairs. Tail measures the interval
+from stdout's first byte through exit, including any remaining output.
+Intervals are for the paired ratio of total elapsed times.
+
+| Task | First byte before → after | Tail before → after | Total before → after | Total ratio (95% interval) |
+|---|---:|---:|---:|---:|
+| OCICL version | 951.29 → 943.64 | 113.00 → 85.46 | 1047.33 → 1027.85 | 0.954 (0.901–1.004) |
+| OCICL lint | 803.44 → 801.93 | 110.18 → 81.80 | 904.29 → 881.67 | 0.969 (0.936–0.986) |
+| Squares | 138.40 → 140.34 | 25.67 → 11.90 | 166.09 → 152.44 | 0.907 (0.871–0.976) |
+| Compiler eval | 150.47 → 151.29 | 21.34 → 21.65 | 168.50 → 171.66 | 1.027 (0.923–1.141) |
+
+The CLI now lets Linux reclaim the final application's object descriptor,
+body and profile tables. Normal window shutdown still handles resources
+such as files and collector threads. The version tail improved in 20 of
+21 pairs (ratio 0.754, 95% interval 0.686–0.856). The total version time
+remains inconclusive. Peak RSS stayed near 774 MiB. The application
+executable grew by 64 bytes. The compiler control uses normal shutdown.
+
+OCICL SHA-256 values for these local builds follow.
+
+- Before `d307f1969f05562ac11249511236523658e1bcc3c62ed05b032b763295b1265f`
+- After `681e06e27047365c5ceea959c19a9879ec532b15f5dde3af9b1dd7a36731f9e8`

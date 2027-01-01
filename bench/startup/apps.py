@@ -46,7 +46,7 @@ def launch(program, args, home):
         diagnostic = errors.read()
         if child.returncode or diagnostic or not output:
             raise RuntimeError((program, child.returncode, output, diagnostic))
-        return output, (first_ns, elapsed_ns, round(usage.ru_utime * 1e9),
+        return output, (first_ns, elapsed_ns, elapsed_ns - first_ns, round(usage.ru_utime * 1e9),
                         round(usage.ru_stime * 1e9), usage.ru_maxrss,
                         usage.ru_minflt, usage.ru_majflt)
 
@@ -83,7 +83,7 @@ def main():
         with path.open("rb") as src:
             digest = hashlib.file_digest(src, "sha256").hexdigest()
         print(path, path.stat().st_size, digest, file=sys.stderr)
-    fields = ("first_ns", "exit_ns", "user_ns", "system_ns", "rss_kib", "minor", "major")
+    fields = ("first_ns", "exit_ns", "tail_ns", "user_ns", "system_ns", "rss_kib", "minor", "major")
     writer = csv.writer(sys.stdout, lineterminator="\n")
     writer.writerow(("pair", "build", *fields))
     rows = [[], []]
@@ -112,7 +112,7 @@ def main():
             print(f"{field[:-3]} ms: {median(a)/1e6:.3f} -> {median(b)/1e6:.3f}", file=sys.stderr)
         else:
             print(f"{field}: {median(a)} -> {median(b)}", file=sys.stderr)
-        if field in ("first_ns", "exit_ns"):
+        if field in ("first_ns", "exit_ns", "tail_ns"):
             ratios = [new / old for old, new in zip(a, b)]
             print(f"  paired after/before {median(ratios):.3f}, 95% CI {interval(ratios)}",
                   file=sys.stderr)
