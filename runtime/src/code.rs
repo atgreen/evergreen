@@ -1613,6 +1613,11 @@ unsafe fn general_arithmetic(
         return Some(((if operation == 3 { n } else { d }) as usize) << 1);
     }
     if operation == 6
+        && let Some(order) = unsafe { crate::data::integer_order(l, r) }
+    {
+        return Some((order as isize * 2) as usize);
+    }
+    if operation == 6
         && let Some((a, b)) = unsafe { crate::data::small_parts(l) }
         && let Some((c, d)) = unsafe { crate::data::small_parts(r) }
     {

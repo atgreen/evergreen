@@ -138,6 +138,55 @@ pub unsafe fn integer(v: usize) -> Option<Int> {
     Some(Int::new(signed < 0, mag))
 }
 
+/// The order of two integers, read in place. Decoding a bignum copies
+/// its limbs, which costs far more than comparing them. None unless
+/// both are fixnums or well-formed bignums.
+///
+/// # Safety
+/// Heap-tagged inputs must reference live managed or pinned objects.
+pub(crate) unsafe fn integer_order(l: usize, r: usize) -> Option<std::cmp::Ordering> {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    // Sign, least significant limb and limb count.
+    let big = |v: usize| {
+        let p = unsafe { heap_words(v, BIGNUM_LAYOUT) }?;
+        let count = unsafe { p.read() } >> SIZE_SHIFT;
+        let signed = unsafe { p.add(1).read() } as isize >> 1;
+        let n = signed.unsigned_abs();
+        // A zero top limb would make the count say nothing of the size.
+        (count == n + 2 && n != 0 && unsafe { p.add(1 + n).read() } != 0)
+            .then(|| (signed < 0, unsafe { p.add(2) }, n))
+    };
+    let mixed = |fixnum: usize, (negative, limbs, n): (bool, *const usize, usize)| {
+        if n > 1 {
+            // Two limbs are beyond every fixnum, so the sign decides.
+            return if negative { Greater } else { Less };
+        }
+        let magnitude = unsafe { limbs.read() } as u64 as i128;
+        ((fixnum as i64 >> 1) as i128).cmp(&if negative { -magnitude } else { magnitude })
+    };
+    Some(match (l & 1 == 0, r & 1 == 0) {
+        (true, true) => (l as i64).cmp(&(r as i64)),
+        (true, false) => mixed(l, big(r)?),
+        (false, true) => mixed(r, big(l)?).reverse(),
+        (false, false) => {
+            let (a, b) = (big(l)?, big(r)?);
+            if a.0 != b.0 {
+                return Some(if a.0 { Less } else { Greater });
+            }
+            let mut order = a.2.cmp(&b.2);
+            if order == Equal {
+                for i in (0..a.2).rev() {
+                    order = unsafe { a.1.add(i).read().cmp(&b.1.add(i).read()) };
+                    if order != Equal {
+                        break;
+                    }
+                }
+            }
+            if a.0 { order.reverse() } else { order }
+        }
+    })
+}
+
 /// Decode any exact rational: fixnum, bignum or ratio.
 ///
 /// # Safety
