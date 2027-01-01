@@ -15,7 +15,7 @@ from accept import jars, reference_jar
 from clojure_reference import binary
 
 INVENTORY = "25fcdb02ea9af7ffe4825a73f3da8c15ade1346e0e82457697957a5921469ab2"
-PROBE_DIGEST = "e59d7ba2396ca8f99c4e5a8d1ddf99d7c2ff97c548bb870ff8860fea17cbd507"
+PROBE_DIGEST = "ff4fb875879944231e4287e998c3753d818c86f22a96e87a3ea6d0c7dd8d55f1"
 
 # (namespace/name, declared arity, expression). Each probe runs in a fresh
 # process. Keep the reference's output simple, ordered and deterministic.
@@ -378,6 +378,27 @@ PROBES = [
     ("clojure.data/equality-partition", "1", "(mapv clojure.data/equality-partition [nil false :x '(1) [] {} #{1}])"),
     ("clojure.data/Diff", "-", "(mapv #(satisfies? clojure.data/Diff %) [nil 42 [] {} #{}])"),
     ("clojure.data/EqualityPartition", "-", "(mapv #(satisfies? clojure.data/EqualityPartition %) [nil \"abc\" [] {} #{}])"),
+    ("clojure.zip/vector-zip", "1", "(clojure.zip/node (clojure.zip/vector-zip [10 20 30]))"),
+    ("clojure.zip/seq-zip", "1", "(clojure.zip/node (clojure.zip/seq-zip '(a b)))"),
+    ("clojure.zip/xml-zip", "1", "(clojure.zip/children (clojure.zip/xml-zip {:content [\"text\"]}))"),
+    ("clojure.zip/zipper", "4", "(clojure.zip/node (clojure.zip/zipper vector? seq (fn [_ xs] (vec xs)) [1]))"),
+    ("clojure.zip/make-node", "3", "(clojure.zip/make-node (clojure.zip/vector-zip [10 20 30]) [] '(3 4))"),
+    ("clojure.zip/children", "1", "(clojure.zip/children (clojure.zip/vector-zip [10 20 30]))"),
+    ("clojure.zip/node", "1", "(clojure.zip/node (-> (clojure.zip/vector-zip [10 20 30]) clojure.zip/down clojure.zip/right))"),
+    ("clojure.zip/up", "1", "(clojure.zip/node (clojure.zip/up (-> (clojure.zip/vector-zip [10 20 30]) clojure.zip/down clojure.zip/right)))"),
+    ("clojure.zip/down", "1", "(clojure.zip/node (clojure.zip/down (clojure.zip/vector-zip [10 20 30])))"),
+    ("clojure.zip/left", "1", "(clojure.zip/node (clojure.zip/left (-> (clojure.zip/vector-zip [10 20 30]) clojure.zip/down clojure.zip/right)))"),
+    ("clojure.zip/right", "1", "(clojure.zip/node (clojure.zip/right (-> (clojure.zip/vector-zip [10 20 30]) clojure.zip/down clojure.zip/right)))"),
+    ("clojure.zip/leftmost", "1", "(clojure.zip/node (clojure.zip/leftmost (-> (clojure.zip/vector-zip [10 20 30]) clojure.zip/down clojure.zip/right)))"),
+    ("clojure.zip/rightmost", "1", "(clojure.zip/node (clojure.zip/rightmost (-> (clojure.zip/vector-zip [10 20 30]) clojure.zip/down clojure.zip/right)))"),
+    ("clojure.zip/next", "1", "(clojure.zip/node (clojure.zip/next (-> (clojure.zip/vector-zip [10 20 30]) clojure.zip/down clojure.zip/right)))"),
+    ("clojure.zip/prev", "1", "(clojure.zip/node (clojure.zip/prev (-> (clojure.zip/vector-zip [10 20 30]) clojure.zip/down clojure.zip/right)))"),
+    ("clojure.zip/root", "1", "(clojure.zip/root (-> (clojure.zip/vector-zip [10 20 30]) clojure.zip/down clojure.zip/right))"),
+    ("clojure.zip/lefts", "1", "(clojure.zip/lefts (-> (clojure.zip/vector-zip [10 20 30]) clojure.zip/down clojure.zip/right))"),
+    ("clojure.zip/rights", "1", "(clojure.zip/rights (-> (clojure.zip/vector-zip [10 20 30]) clojure.zip/down clojure.zip/right))"),
+    ("clojure.zip/path", "1", "(clojure.zip/path (-> (clojure.zip/vector-zip [10 20 30]) clojure.zip/down clojure.zip/right))"),
+    ("clojure.zip/branch?", "1", "(clojure.zip/branch? (-> (clojure.zip/vector-zip [10 20 30]) clojure.zip/down clojure.zip/right))"),
+    ("clojure.zip/end?", "1", "(clojure.zip/end? (-> (-> (clojure.zip/vector-zip [10 20 30]) clojure.zip/down clojure.zip/right) clojure.zip/right clojure.zip/next))"),
 ]
 
 

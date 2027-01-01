@@ -38,6 +38,7 @@
 (load "languages/clojure/format.lisp")
 (load "languages/clojure/set.lisp")
 (load "languages/clojure/data.lisp")
+(load "languages/clojure/zip.lisp")
 (load "languages/clojure/walk.lisp")
 (load "languages/clojure/hierarchy.lisp")
 (load "languages/clojure/multimethods.lisp")

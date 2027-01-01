@@ -521,7 +521,7 @@ make test-egclj-compatibility
 ```
 
 This builds `egclj`, verifies the reference jars and checksums for the
-inventory and 358 example programs, and compares each example's output
+inventory and 379 example programs, and compares each example's output
 with JVM Clojure on all three native modes. A mismatch, error or timeout
 fails the command. The independent suite runs after those checks.
 
@@ -1039,6 +1039,14 @@ visits the children first. Both preserve record types and collection
 metadata. `keywordize-keys` and `stringify-keys` convert nested maps to
 plain maps. To see the order of visits, call `prewalk-demo` or
 `postwalk-demo` with a nested collection.
+
+Use `(require '[clojure.zip :as z])` for [tree navigation](clojure-zip.py).
+A location keeps the current node and a path back to its parents.
+`(-> [10 [20 30]] z/vector-zip z/down z/right z/down z/node)` returns
+`20`. Use `z/next` for depth-first traversal and stop when `z/end?` is
+true. The last location holds the tree in `z/root`. Use `z/seq-zip` for
+sequences, `z/xml-zip` for XML data or `z/zipper` with your own functions
+for identifying branches, listing children and rebuilding a node.
 
 [Callable value tests](clojure-callables.py) cover lookup by keyword
 or symbol, `(my-map key default)`, vector indexing and set membership.
