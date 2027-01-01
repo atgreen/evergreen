@@ -935,3 +935,23 @@ The machine was shared with other builds.
 
 - Before 408,019,936 bytes, SHA-256 `7c8121bdf2d8550a5364492c7fe218e98ff47a8696fe548f03bf85ce785a5d06`
 - After 408,034,800 bytes, SHA-256 `c2b13dee9379fbd42366fb409147b302b36bcbadd88c890afd6f02784bb39d55`
+
+### Index closure versions by saved body number
+
+The callable addresses form the last part of the pinned table. A checked
+index in the same order replaces a temporary hash table. No image change.
+The release recipe against a1dbc967b gave the following 21 warm pairs.
+Version used 125 → 118 ms user CPU, 98 → 98 ms system CPU, 36,817 → 36,406
+minor faults and zero major faults. A 51-pair repeat measured first output
+134.18 → 132.07 ms (0.978, 0.960–1.016), still inconclusive. Total process
+CPU on the repeat fell 222.54 → 216.31 ms (0.972, 0.942–0.990).
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 137.24 → 131.07 | 0.959 (0.910–1.057) | 156.80 → 150.30 | 0.988 (0.897–1.043) | 286.5 → 288.2 |
+| OCICL lint | 142.97 → 137.47 | 0.975 (0.902–1.013) | 166.70 → 159.82 | 0.953 (0.903–0.999) | 291.5 → 292.9 |
+| Squares | 49.74 → 39.56 | 0.947 (0.861–1.044) | 53.80 → 46.88 | 0.955 (0.883–1.031) | 55.5 → 54.8 |
+| Compiler eval | 143.43 → 146.75 | 0.998 (0.906–1.035) | 161.99 → 167.25 | 0.988 (0.904–1.046) | 138.3 → 137.3 |
+
+- Before 408034800 bytes, SHA-256 `c2b13dee9379fbd42366fb409147b302b36bcbadd88c890afd6f02784bb39d55`
+- After 408049552 bytes, SHA-256 `dca6fc4fe70fb50283f196b6a81ec2eb41d1649a8649dd6bfc42c5797dca53c7`

@@ -227,11 +227,11 @@ impl Window {
 
     unsafe fn restore_window_inner(&mut self, file: &mut File, embedded_app: bool) -> Result<Vec<u8>, String> {
         let pins = self.core_pins();
-        let versions: HashMap<_, _> = self
-            .bodies
-            .iter()
-            .enumerate()
-            .map(|(i, b)| (self.callable(i).unwrap(), b.callable.version as usize))
+        // Body pins are the contiguous suffix of core_pins. Appending
+        // helpers keeps both tables in the same order.
+        let versions: Vec<_> = self.bodies.iter()
+            .filter(|body| body.version.baseline.is_none())
+            .map(|body| body.callable.version as usize)
             .collect();
         let build = Self::build_fingerprint(self.compiler_id).ok_or("missing build id")?;
         let mut arena = self.helpers.as_mut();
@@ -319,7 +319,7 @@ impl Window {
                         helpers.used = used;
                         let id = helpers.code.bodies.len() - 1;
                         pins.push(pin);
-                        versions.insert(pin, helpers.code.bodies[id].callable.version as usize);
+                        versions.push(helpers.code.bodies[id].callable.version as usize);
                         let at = bytes.as_ptr() as usize - base;
                         records.push(super::helpers::Recorded {
                             id,

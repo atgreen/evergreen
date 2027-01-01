@@ -371,8 +371,8 @@ impl ConsSpace {
         source: Source<'_>,
         mut pins: Vec<usize>,
         stub: usize,
-        mut versions: HashMap<usize, usize>,
-        link: impl FnOnce(&Arc<storage::Storage<u8>>, &mut &[u8], &mut Vec<usize>, &mut HashMap<usize, usize>) -> Result<(), String>,
+        mut versions: Vec<usize>,
+        link: impl FnOnce(&Arc<storage::Storage<u8>>, &mut &[u8], &mut Vec<usize>, &mut Vec<usize>) -> Result<(), String>,
     ) -> Result<(Restored, Vec<usize>, Vec<u8>), String> {
         let (build, embedded_app) = match source {
             Source::Checked(build) => (build, false),
@@ -753,6 +753,7 @@ impl ConsSpace {
         } else {
             std::thread::available_parallelism().map_or(1, |n| n.get())
         };
+        let first_body = pinned.checked_sub(versions.len()).ok_or("invalid body count")?;
         let fix_object = |object: &mut Object| -> Result<(), String> {
             let bounds = object.bounds();
             if let Object::Slots(b) = object {
@@ -761,9 +762,16 @@ impl ConsSpace {
                     relocate(x)?;
                 }
                 if b[0].0[0] as u32 == CALLABLE_LAYOUT {
-                    let body = decode(b[2].0[0])?;
+                    // Saved closure bodies are pinned ordinals even in
+                    // direct images. Check the tag and the callable suffix.
+                    let encoded = b[2].0[0];
+                    let body = decode(encoded)?;
+                    if encoded & 15 != CALLABLE_TAG as usize {
+                        return Err("unknown closure body".into());
+                    }
+                    let index = (encoded >> 4).checked_sub(first_body).ok_or("unknown closure body")?;
                     b[0].0[1] = stub;
-                    b[1].0[1] = *versions.get(&body).ok_or("unknown closure body")?;
+                    b[1].0[1] = *versions.get(index).ok_or("unknown closure body")?;
                     b[2].0[0] = body;
                 }
             }
@@ -841,7 +849,7 @@ mod tests {
         file.write_all(&bytes).unwrap();
         file.rewind().unwrap();
         let result = unsafe {
-            heap.restore(&mut file, Source::Checked("same"), vec![heap.nil()], 0, HashMap::new(), |_, _, _, _| Ok(()))
+            heap.restore(&mut file, Source::Checked("same"), vec![heap.nil()], 0, Vec::new(), |_, _, _, _| Ok(()))
         };
         assert_eq!(result.err().as_deref(), Some("invalid saved identity"));
     }
@@ -859,14 +867,14 @@ mod tests {
         h.dump(&mut file, "same", b"body", &[h.nil(), 0x1007], &[root]).unwrap();
         file.rewind().unwrap();
         let failed = unsafe {
-            h.restore(&mut file, Source::Checked("same"), vec![h.nil()], 0, HashMap::new(),
+            h.restore(&mut file, Source::Checked("same"), vec![h.nil()], 0, Vec::new(),
                 |_, _, _, _| Err("link failed".into()))
         };
         assert_eq!(failed.err().as_deref(), Some("link failed"));
         assert_eq!(h.fields(root).unwrap().0, 0x1007);
         file.rewind().unwrap();
         let (image, roots, unit) = unsafe {
-            h.restore(&mut file, Source::Checked("same"), vec![h.nil()], 0, HashMap::new(), |_, code, pins, _| {
+            h.restore(&mut file, Source::Checked("same"), vec![h.nil()], 0, Vec::new(), |_, code, pins, _| {
                 assert_eq!(*code, b"body");
                 pins.push(0x3007);
                 *code = &code[1..];
@@ -878,7 +886,7 @@ mod tests {
         // internal pointer, the final NIL and the external reference.
         file.rewind().unwrap();
         let (second, other, _) = unsafe {
-            h.restore(&mut file, Source::Embedded("same"), vec![h.nil(), 0x5007], 0, HashMap::new(),
+            h.restore(&mut file, Source::Embedded("same"), vec![h.nil(), 0x5007], 0, Vec::new(),
                 |_, _, _, _| Ok(()))
         }.unwrap();
         assert_ne!(image.heap().nil(), second.heap().nil());
@@ -918,7 +926,7 @@ mod tests {
             file.rewind().unwrap();
             let (image, roots, _) = unsafe {
                 heap.restore(&mut file, source, vec![heap.nil(), pin], 0,
-                    HashMap::new(), |_, _, _, _| Ok(()))
+                    Vec::new(), |_, _, _, _| Ok(()))
             }.unwrap();
             let mut list = roots[0];
             for _ in 0..65536 {
@@ -938,7 +946,7 @@ mod tests {
         file.rewind().unwrap();
         let result = unsafe {
             heap.restore(&mut file, Source::Checked("same"), vec![heap.nil(), symbol], 0,
-                HashMap::new(), |_, _, _, _| Ok(()))
+                Vec::new(), |_, _, _, _| Ok(()))
         };
         assert_eq!(result.err().as_deref(), Some("invalid pinned symbol"));
     }
@@ -967,7 +975,7 @@ mod tests {
         for _ in 0..2 {
             file.rewind().unwrap();
             let (image, roots, _) = unsafe {
-                heap.restore(&mut file, Source::Embedded("same"), vec![heap.nil()], 0, HashMap::new(), |_, _, _, _| Ok(()))
+                heap.restore(&mut file, Source::Embedded("same"), vec![heap.nil()], 0, Vec::new(), |_, _, _, _| Ok(()))
             }.unwrap();
             let h = image.heap();
             let mut list = roots[0];
@@ -990,7 +998,7 @@ mod tests {
             file.rewind().unwrap();
             let result = unsafe {
                 heap.restore(&mut file, Source::Embedded("same"), vec![heap.nil()], 0,
-                    HashMap::new(), |_, _, _, _| Ok(()))
+                    Vec::new(), |_, _, _, _| Ok(()))
             };
             assert_eq!(result.err().as_deref(), Some("invalid repair prefix"));
             file.seek(SeekFrom::Start(offset as u64)).unwrap();
@@ -1007,7 +1015,7 @@ mod tests {
         file.write_all(&bytes).unwrap();
         file.rewind().unwrap();
         let result = unsafe {
-            heap.restore(&mut file, Source::Checked("same"), vec![heap.nil()], 0, HashMap::new(), |_, _, _, _| Ok(()))
+            heap.restore(&mut file, Source::Checked("same"), vec![heap.nil()], 0, Vec::new(), |_, _, _, _| Ok(()))
         };
         assert_eq!(result.err().as_deref(), Some("bad mapped reference"));
     }
@@ -1035,7 +1043,7 @@ mod tests {
         h.dump(&mut file, "same", &[], &[h.nil()], &roots).unwrap();
         file.rewind().unwrap();
         let (image, roots, _) = unsafe {
-            h.restore(&mut file, source, vec![h.nil()], 0, HashMap::new(), |_, _, _, _| Ok(()))
+            h.restore(&mut file, source, vec![h.nil()], 0, Vec::new(), |_, _, _, _| Ok(()))
         }.unwrap();
         image.install(&mut h);
         for &key in &roots {
@@ -1098,7 +1106,7 @@ mod tests {
             file.rewind().unwrap();
             let result = unsafe {
                 h.restore(&mut file, Source::Checked("same"), vec![h.nil()], 0,
-                    HashMap::new(), |_, _, _, _| Ok(()))
+                    Vec::new(), |_, _, _, _| Ok(()))
             };
             assert_eq!(result.err().as_deref(), Some(expected));
             bytes[at] ^= 1;
@@ -1123,7 +1131,7 @@ mod tests {
             file.write_all(&bytes).unwrap();
             file.rewind().unwrap();
             let result = unsafe {
-                h.restore(&mut file, Source::Checked("same"), vec![h.nil()], 0, HashMap::new(), |_, _, _, _| Ok(()))
+                h.restore(&mut file, Source::Checked("same"), vec![h.nil()], 0, Vec::new(), |_, _, _, _| Ok(()))
             };
             assert_eq!(result.err().as_deref(), Some("invalid core object count"));
         }
@@ -1184,6 +1192,13 @@ mod tests {
             &roots,
         )
         .unwrap();
+        file.rewind().unwrap();
+        // The last pin is tagged as a callable but has no version entry.
+        let missing = unsafe {
+            h.restore(&mut file, Source::Checked("same"), vec![h.nil(), 0x4007, 0x3003],
+                9876, Vec::new(), |_, _, _, _| Ok(()))
+        };
+        assert_eq!(missing.err().as_deref(), Some("unknown closure body"));
         let mut load = |pin, build| {
             file.rewind().unwrap();
             unsafe {
@@ -1192,7 +1207,7 @@ mod tests {
                     Source::Checked(build),
                     vec![h.nil(), pin, 0x3003],
                     9876,
-                    HashMap::from([(0x3003, 55)]),
+                    vec![55],
                     |_, _, _, _| Ok(()),
                 )
             }
