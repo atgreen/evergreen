@@ -20,7 +20,7 @@
                 "Vector" "Map" "Set" "List" "Seq" "Function" "Class" "Var" "clojure.lang.MultiFn"
                 "Atom" "Ref" "Agent" "Future" "Promise" "Delay" "java.util.UUID" "java.util.Date"))
   (setf (gethash name *classes*) (native-class name (builtin-class "Object"))))
-(dolist (name '("Byte" "Short" "Long" "BigInt" "BigInteger" "BigDecimal" "Ratio" "Float" "Double"))
+(dolist (name '("Byte" "Short" "Integer" "Long" "BigInt" "BigInteger" "BigDecimal" "Ratio" "Float" "Double"))
   (setf (gethash name *classes*) (native-class name (builtin-class "Number"))))
 
 (setf (gethash "LazySeq" *classes*) (native-class "LazySeq" (builtin-class "Seq")))
@@ -81,7 +81,8 @@
         (t (builtin-class
             (cond ((stringp x) "String") ((characterp x) "Character")
                   ((member x '(:true :false)) "Boolean")
-                  ((small-int-p x) (if (eq (small-int-kind x) :byte) "Byte" "Short"))
+                  ((small-int-p x) (ecase (small-int-kind x)
+                                     (:byte "Byte") (:short "Short") (:int "Integer")))
                   ((typep x '(signed-byte 64)) "Long")
                   ((and (big-int-p x) (not (big-int-tagged x))) "BigInteger")
                   ((or (integerp x) (big-int-p x)) "BigInt")
@@ -240,7 +241,7 @@
   (funcall bind "map?" (lambda (x) (if (and (pmap-p x) (not (pmap-set-p x))) :true :false)))
   (maphash (lambda (name class) (funcall bind name class)) *classes*)
   (dolist (name '("Object" "Number" "String" "Boolean" "Character" "Byte"
-                  "Short" "Long" "Float" "Double" "Class"))
+                  "Short" "Integer" "Long" "Float" "Double" "Class"))
     (funcall bind (concatenate 'string "java.lang." name) (builtin-class name)))
   (funcall bind "clojure.lang.LazySeq" (builtin-class "LazySeq"))
   (funcall bind "clojure.lang.Delay" (builtin-class "Delay"))

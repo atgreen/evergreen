@@ -43,7 +43,9 @@
            (prefix (cond ((or (= base 10) (not (find #\# flags))) "")
                          ((= base 8) "0") (t "0x")))
            (suffix (if brackets ")" ""))
-           (bits (if (small-int-p x) (if (eq (small-int-kind x) :byte) 8 16) 64))
+           (bits (if (small-int-p x)
+                     (ecase (small-int-kind x) (:byte 8) (:short 16) (:int 32))
+                     64))
            (raw (cond (special "Infinity")
                       (fixed (fixed-digits x (or precision 6) (find #\# flags)))
                       (t (string-downcase

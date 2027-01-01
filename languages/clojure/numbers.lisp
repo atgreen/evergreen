@@ -5,6 +5,35 @@
 (defun fixed-integer-p (x)
   (or (small-int-p x) (and (integerp x) (<= -9223372036854775808 x 9223372036854775807))))
 
+;; These are literal fields, so they stay out of the namespace's Vars.
+;; For floating types MIN_VALUE is the smallest positive subnormal.
+(defparameter *numeric-fields* (make-hash-table :test 'equal))
+(flet ((field (class name value)
+         (let ((key (concatenate 'string class "/" name)))
+           (setf (gethash key *numeric-fields*) value
+                 (gethash (concatenate 'string "java.lang." key) *numeric-fields*) value))))
+  (loop for (class bits kind) in '(("Byte" 8 :byte) ("Short" 16 :short)
+                                   ("Integer" 32 :int) ("Long" 64)
+                                   ("Float" 32) ("Double" 64)) do
+    (field class "SIZE" (small-int :int bits))
+    (field class "BYTES" (small-int :int (/ bits 8)))
+    (when (or kind (equal class "Long"))
+      (let ((bound (ash 1 (1- bits))))
+        (field class "MIN_VALUE" (if kind (small-int kind (- bound)) (- bound)))
+        (field class "MAX_VALUE" (if kind (small-int kind (1- bound)) (1- bound))))))
+  (field "Float" "MIN_VALUE" least-positive-single-float)
+  (field "Float" "MIN_NORMAL" least-positive-normalized-single-float)
+  (field "Float" "MAX_VALUE" most-positive-single-float)
+  (field "Float" "NaN" (egcl-prim:bits-single #x7fc00000))
+  (field "Float" "POSITIVE_INFINITY" (egcl-prim:bits-single #x7f800000))
+  (field "Float" "NEGATIVE_INFINITY" (egcl-prim:bits-single #xff800000))
+  (field "Double" "MIN_VALUE" least-positive-double-float)
+  (field "Double" "MIN_NORMAL" least-positive-normalized-double-float)
+  (field "Double" "MAX_VALUE" most-positive-double-float)
+  (field "Double" "NaN" (egcl-prim:words-double 0 #x7ff80000))
+  (field "Double" "POSITIVE_INFINITY" (egcl-prim:words-double 0 #x7ff00000))
+  (field "Double" "NEGATIVE_INFINITY" (egcl-prim:words-double 0 #xfff00000)))
+
 (defun require-number (x)
   (unless (numeric-value-p x) (error "expected a number"))
   (exact-value x))

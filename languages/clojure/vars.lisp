@@ -69,6 +69,10 @@
   (not (member (var-value *assert-var*) '(nil :false))))
 
 (defun read-var (node)
+  (let* ((name (symbol-name (identifier node)))
+         (field (gethash name *numeric-fields*)))
+    (when (and field (equal name (resolve-name name)) (not (find-var-cell name)))
+      (return-from read-var (literal field))))
   (let ((cell (var-cell node)))
     (check-visibility node cell)
     (if (dynamic-var-p cell)

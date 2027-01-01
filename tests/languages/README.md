@@ -739,6 +739,13 @@ single-precision range with `float` throws `IllegalArgumentException`.
 `float-array` rounds each element to single precision and can store
 infinities. A decimal close to a rounding midpoint can give a different
 result because `float` converts it to double precision first.
+`Byte`, `Short`, `Integer`, `Long`, `Float` and `Double` expose native
+`MIN_VALUE`, `MAX_VALUE`, `SIZE` and `BYTES` constants. The floating
+types also provide `MIN_NORMAL`, `NaN`, `POSITIVE_INFINITY` and
+`NEGATIVE_INFINITY`. For example, `Double/MIN_VALUE` is the smallest
+positive double. Both short and `java.lang.` names work without Java.
+These fields are constants and do not appear in `ns-interns`.
+
 `range` validates explicit bounds and steps when called. Only the
 zero-argument form omits the end bound.
 

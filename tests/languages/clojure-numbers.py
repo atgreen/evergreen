@@ -9,6 +9,35 @@ import subprocess
 from clojure_reference import binary, compare
 
 compare("""
+(prn Long/MIN_VALUE Long/MAX_VALUE (abs Long/MIN_VALUE) (= java.lang.Long/MAX_VALUE Long/MAX_VALUE))
+(prn (instance? Byte Byte/MAX_VALUE) (instance? Short Short/MIN_VALUE) Byte/MIN_VALUE Short/MAX_VALUE)
+(prn (= 4.9e-324 Double/MIN_VALUE) (= 1.7976931348623157e308 Double/MAX_VALUE)
+     (zero? (float Double/MIN_VALUE)) (try (float Double/MAX_VALUE) (catch IllegalArgumentException e :range)))
+(prn (pos? Float/MIN_VALUE) (< Float/MIN_VALUE Float/MIN_NORMAL Float/MAX_VALUE)
+     (instance? Float Float/MAX_VALUE) (instance? Double Double/MIN_VALUE))
+(prn (NaN? Float/NaN) (NaN? Double/NaN) Float/NEGATIVE_INFINITY Double/POSITIVE_INFINITY)
+(prn [Byte/SIZE Short/SIZE Long/SIZE Float/SIZE Double/SIZE])
+(prn (resolve 'Long/MAX_VALUE) (try (eval '(var Long/MAX_VALUE)) (catch Throwable e :bad)))
+(prn (instance? Integer Integer/MAX_VALUE) (instance? java.lang.Integer Long/SIZE)
+     (format "%x" Integer/MIN_VALUE) (= Integer/MAX_VALUE 2147483647)
+     (get {Integer/MIN_VALUE :min} -2147483648))
+(prn (mapv #(* 8 %) [Byte/BYTES Short/BYTES Integer/BYTES Long/BYTES Float/BYTES Double/BYTES]))
+(prn (< 0.0 Double/MIN_VALUE Double/MIN_NORMAL Double/MAX_VALUE) Double/NEGATIVE_INFINITY Float/POSITIVE_INFINITY)
+(prn (try (eval 'Long/UNKNOWN) (catch Throwable e :bad)))
+""", """-9223372036854775808 9223372036854775807 -9223372036854775808 true
+true true -128 32767
+true true true :range
+true true true true
+true true ##-Inf ##Inf
+[8 16 64 32 64]
+nil :bad
+true true "80000000" true :min
+[8 16 32 64 32 64]
+true ##-Inf ##Inf
+:bad
+""", "numeric limit fields, small integer types, special values and invalid fields")
+
+compare("""
 (let [n (float ##NaN)]
   (prn (NaN? n) (instance? Float n) (NaN? (float n)) (NaN? (double n)) (str n) (NaN? (+ 1 n)) (NaN? (abs n)) (count #{n})))
 (prn (mapv (fn [n] (try (instance? Float (float n)) (catch IllegalArgumentException e :range)))
