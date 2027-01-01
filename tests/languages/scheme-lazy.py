@@ -37,7 +37,8 @@ for tier in ("t1", "t2", "auto"):
                        capture_output=True, timeout=60)
     rows = p.stdout.splitlines()
     assert p.returncode == 0 and len(rows) == 11, p
-    assert rows[1] == rows[3] and 0 < int(rows[1]) <= 4, p
+    # Calls are native, so forcing a chain keeps no continuation chain.
+    assert rows[1] == rows[3] == "0", p
     assert rows[:4:2] == ["42", "42"], p
     assert rows[4:] == ["42", "42", "42", "42", "(0 1 1 1 1)", "#<promise>", "42"], p
     assert p.stderr.count("<stdin>:") == 2, p

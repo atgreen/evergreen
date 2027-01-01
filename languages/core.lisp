@@ -4,7 +4,7 @@
   (:use :cl)
   (:export #:install #:*tier* #:parse-tier
            #:*body* #:*core-name* #:builder-locals #:home #:emit #:result #:literal
-           #:lexical-home #:lexical-names #:compile-body #:close-body #:closure #:binary-add
+           #:lexical-home #:lexical-names #:compile-body #:close-body #:closure
            #:*argument-count* #:*rest-arguments* #:tail-invoke
            #:guarded-fixnum-operation #:guarded-double-operation #:*pack-homes*
            #:guarded-binding #:failure-slot #:float-special #:ordered-test #:fixnum-comparison
@@ -223,7 +223,6 @@
               (push (cons name dst) (builder-locals *body*))
               dst))))))
 
-
 ;; A body that accepts a range of argument counts reads the count it
 ;; was given from the first home and any arguments past its positional
 ;; ones, as a list, from the second. Both are NIL in a fixed body.
@@ -296,21 +295,6 @@
       (error "~A: + requires numeric operands" location))
     t))
 
-(defun binary-add (homes location fallback)
-  ;; Operands and the binding were evaluated once in source order. The
-  ;; binding can be replaced even after the caller was compiled. Keep
-  ;; user-defined functions on the frontend's call path. The location
-  ;; stays rooted in the literal pool through GC and tier changes.
-  (destructuring-bind (fn x y) homes
-    (let ((other (gensym)) (done (gensym)) (dst (home)))
-      (emit :branch-nil (result :invoke (literal #'builtin-add-p) fn x y (literal location)) other)
-      (emit :add dst x y)
-      (emit :jump done)
-      (emit :label other)
-      (emit :copy dst (funcall fallback))
-      (emit :label done)
-      dst)))
-
 (defun guarded-pair (x y check fast slow)
   ;; Both paths consume the same evaluated operands.
   (let ((other (gensym)) (done (gensym)) (dst (home)) (truth (literal t)))
@@ -356,7 +340,6 @@
     (emit :label done)
     dst))
 
-
 (defun fixnum-comparison (op x y true false)
   ;; OP is "=", "<", ">", "<=" or ">=" on two homes already known to
   ;; hold fixnums, which compare as machine words. The answer is the
@@ -392,7 +375,6 @@
     (emit :copy dst false)
     (emit :label done)
     dst))
-
 
 ;;; The application driver. Each language supplies its reader, its
 ;;; evaluator and any options of its own.

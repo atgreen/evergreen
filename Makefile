@@ -99,30 +99,11 @@ test-egclj: egclj ## Run standalone Clojure checks
 	python3 tests/languages/clojure-concurrency.py
 	python3 tests/languages/clojure-agents.py
 
-.PHONY: egscm test-egscm test-egscm-trampoline test-r7rs test-scheme-packages
+.PHONY: egscm test-egscm test-r7rs test-scheme-packages
 egscm: target/release/egscm ## Build the standalone Scheme executable
 
 target/release/egscm: $(EGCL) $(SCM_SOURCES)
 	EGCL_SAVE_LANGUAGE=1 $(EGCL) --no-init --load languages/scheme/build.lisp
-
-# The shipped build compiles Scheme calls as native calls and copies a
-# continuation's frames to enter it again. The trampolined variant it
-# replaced returns every call to a dispatch loop. It is kept for
-# comparison, and for the checks of its own loop and depth diagnostics.
-target/release/egscm-trampoline: $(EGCL) $(SCM_SOURCES)
-	EGSCM_DIRECT=0 EGSCM_OUTPUT=$@ EGCL_SAVE_LANGUAGE=1 $(EGCL) --no-init --load languages/scheme/build.lisp
-
-test-egscm-trampoline: egscm target/release/egscm-trampoline ## Compare the shipped Scheme build with the trampolined one
-	python3 tests/languages/scheme-direct.py
-	EGSCM=target/release/egscm-trampoline python3 tests/languages/continuations.py
-	EGSCM=target/release/egscm-trampoline EGSCM_TIERS=auto python3 tests/languages/scheme-reentry.py
-	EGSCM=target/release/egscm-trampoline python3 tests/languages/scheme-pairs.py
-	EGSCM=target/release/egscm-trampoline python3 tests/languages/scheme-helpers.py
-	EGSCM=target/release/egscm-trampoline python3 tests/languages/scheme-vector-loops.py
-	EGSCM=target/release/egscm-trampoline python3 tests/languages/scheme-floating.py
-	EGSCM=target/release/egscm-trampoline python3 tests/languages/scheme-loop-tier.py
-	EGSCM=target/release/egscm-trampoline python3 tests/languages/scheme-lazy.py
-	EGSCM=target/release/egscm-trampoline python3 tests/languages/scheme-tail.py
 
 test-egscm: egscm ## Run Scheme reader and standalone application checks
 	$(EGCL) --no-init --load tests/languages/scheme-reader.lisp
@@ -134,11 +115,14 @@ test-egscm: egscm ## Run Scheme reader and standalone application checks
 	python3 tests/languages/scheme-forward.py
 	python3 tests/languages/scheme-arithmetic.py
 	python3 tests/languages/scheme-wide.py
+	python3 tests/languages/scheme-helpers.py
 	python3 tests/languages/scheme-prelude-loops.py
 	EGSCM_WARM=5000000 python3 tests/languages/continuations.py
 	python3 tests/languages/scheme-reentry.py
 	python3 -B bench/scheme/check.py
 	python3 tests/languages/scheme-derived.py
+	python3 tests/languages/scheme-lazy.py
+	python3 tests/languages/scheme-tail.py
 	python3 tests/languages/scheme-text.py
 	python3 tests/languages/scheme-numbers.py
 	python3 tests/languages/scheme-system.py

@@ -96,7 +96,7 @@ renamed = """(import (except (scheme base) not)
 (write (if (not 7) 'number 'other))
 """
 for tier in ("t1", "t2", "auto"):
-    for code, answer in [(negation, "42\n1\n#f1\n1211\n(42 7 7 7)2caughtarity\n"),
+    for code, answer in [(negation, "42\n0\n#f0\n1211\n(42 7 7 7)2caughtarity\n"),
                          (renamed, "number")]:
         p = subprocess.run([binary, "--tier", tier, "-"], input=code, text=True,
                            capture_output=True, timeout=40)

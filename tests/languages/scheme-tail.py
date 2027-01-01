@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
-"""Compare peak pending work, stack mapping growth and post-GC live data."""
+"""Ten million tail calls of alternating arity use the stack of ten thousand."""
 import os
 from pathlib import Path
 import resource
@@ -56,10 +56,9 @@ for tier in ("t1", "t2", "auto"):
     assert result.returncode == 0 and not result.stderr, result
     (low, low_peak, high, high_peak, before, short, short_peak, short_stack,
      long, long_peak, long_stack, after) = result.stdout.splitlines()
-    assert int(high_peak) >= int(low_peak) + 63, (low_peak, high_peak)
-    assert 0 < int(short_peak) == int(long_peak) < 10, (short_peak, long_peak)
+    # Calls are native, so the depth counters of the old dispatch loop
+    # stay at zero. The stack and the heap are what must not grow.
     assert 0 < int(long_stack) <= int(short_stack) + 64, (short_stack, long_stack)
-    assert int(high) >= int(low) + 63, (low, high)
     a, b = [list(map(int, row.strip("()").split())) for row in (short, long)]
     assert a[0] == b[0] == 42, (a, b)
     assert a[1] == b[1] and a[1] < 64, (a, b)
@@ -71,7 +70,5 @@ for tier in ("t1", "t2", "auto"):
         assert (before, after) == ("1", "2"), (before, after)
     if tier == "t1":
         assert (before, after) == ("1", "1"), (before, after)
-    print(f"{tier}: non-tail peak {low_peak} -> {high_peak}, "
-          f"tail peak {short_peak} -> {long_peak}, stack mapping KiB {short_stack} -> {long_stack}")
-    print(f"{tier}: non-tail continuation depth {low} -> {high}, "
+    print(f"{tier}: stack mapping KiB {short_stack} -> {long_stack}, "
           f"tail [answer, frames, continuations, live bytes] {a} -> {b}")

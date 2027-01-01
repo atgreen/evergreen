@@ -10,28 +10,7 @@
   p)
 
 (defun force-promise (promise)
-  (if *direct* (direct-force promise) (settled (force-promise-1 promise))))
-
-(defun force-promise-1 (promise)
-  (let* ((p (promise-root promise)) (kind (promise-kind p)) (data (promise-data p)))
-    (when (eq kind :ready) (return-from force-promise-1 data))
-    (push-next
-     (lambda (answer)
-       ;; Recursive force or re-entry through a saved continuation may
-       ;; already have delivered a result. Never replace that answer.
-       (when (and (eq (promise-kind p) kind) (eq (promise-data p) data))
-         (if (eq kind :delay)
-             (setf (promise-kind p) :ready (promise-data p) answer)
-             ;; Move the next step to the root and redirect any retained
-             ;; aliases back to it. The root keeps no history of the chain.
-             (let ((target (promise-root answer)))
-               (unless (eq p target)
-                 (setf (promise-kind p) (promise-kind target)
-                       (promise-data p) (promise-data target)
-                       (promise-kind target) :link
-                       (promise-data target) p)))))
-       (tail-call #'force-promise p)))
-    (tail-call data)))
+  (direct-force promise))
 
 (defun expand-delay (node args env kind)
   (unless (= (length args) 1) (fail node "expected one delayed expression"))
