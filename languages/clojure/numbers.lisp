@@ -2,8 +2,12 @@
 
 (in-package :evergreen.clojure)
 
+;; A fixnum is always in range. Test for it first: the 64-bit limits
+;; are bignums here, and comparing with one costs hundreds of
+;; nanoseconds.
 (defun fixed-integer-p (x)
-  (or (small-int-p x) (and (integerp x) (<= -9223372036854775808 x 9223372036854775807))))
+  (or (typep x 'fixnum) (small-int-p x)
+      (and (integerp x) (<= -9223372036854775808 x 9223372036854775807))))
 
 ;; These are literal fields, so they stay out of the namespace's Vars.
 ;; For floating types MIN_VALUE is the smallest positive subnormal.
