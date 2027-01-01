@@ -1,4 +1,4 @@
-# EGCL for WebAssembly (experimental)
+# EGCL for WebAssembly
 
 Evergreen Common Lisp for web browsers and Node.
 

@@ -22,7 +22,7 @@ or the [Windows preview guide](../../packaging/windows/README.md).
 - [Foreign function interface](ffi.md): call C and manage foreign memory.
 - [TCP sockets](sockets.md): use TCP, UDP, and name lookup.
 - [Child processes](processes.md): start and manage external processes.
-- [EGCL in a browser](browser.md): build the experimental page, and call
+- [EGCL in a browser](browser.md): build the page, and call
   JavaScript.
 - [Terminal control](terminal.md): read keys and control terminal mode.
 - [Runtime tools](runtime-tools.md): profile, inspect processes, record events,

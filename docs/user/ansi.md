@@ -61,7 +61,7 @@ differences from the expected results.
 
 ## Results on WebAssembly
 
-The experimental [WebAssembly port](browser.md) passes 21,954 of 21,954 tests in
+The [WebAssembly port](browser.md) passes 21,954 of 21,954 tests in
 Node with `:last` and `:underflow` enabled, both with isolated chapters and in
 the combined compiled run, on 2026-12-28.
 

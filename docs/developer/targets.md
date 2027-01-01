@@ -234,7 +234,7 @@ x86-64 SBCL 2.6.11 on all five files. This comparison cannot distinguish
 SBCL version differences from host differences. Keep the native failures
 visible until the local comparison passes.
 
-## WebAssembly (experimental)
+## WebAssembly
 
 EGCL runs on `wasm64-unknown-unknown`, in a browser worker or in Node. It
 needs 64-bit memory: Chrome 133, Firefox 134, Safari 27.3 or Node 24, or

@@ -1,6 +1,6 @@
 # Running EGCL in a browser
 
-EGCL has an experimental WebAssembly port. It runs the same compiler, REPL
+EGCL has a WebAssembly port. It runs the same compiler, REPL
 and libraries as the native builds, in a web page or in Node. Compiled Lisp
 is WebAssembly code. Nothing is interpreted.
 
@@ -57,7 +57,7 @@ README says how to run them. To build them yourself, read on.
 
 ## Build and serve the page
 
-The [target guide](../developer/targets.md#webassembly-experimental) lists what
+The [target guide](../developer/targets.md#webassembly) lists what
 the build needs. This makes the page in `build/wasm64/web`:
 
 ```bash
