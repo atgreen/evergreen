@@ -780,6 +780,9 @@ On Linux x86-64 EGCL reads back the code and checks the heap checksum
 before publishing a saved executable. A standalone application running
 its own mapped image skips both full-file checksum passes at startup.
 It still checks the header, build identity, ranges and entry point.
+When a large heap gets its preferred address, the loader visits just
+the objects with external references during relocation. If the address
+is occupied, the loader checks and relocates all heap references.
 Damage after saving can therefore cause a crash or incorrect results.
 Set `EGCL_VERIFY_IMAGE=1` to repeat the full checks at launch. Any value
 of this variable enables them. External `--image` files, the REPL,

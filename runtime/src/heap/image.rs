@@ -57,7 +57,7 @@ pub(crate) fn checksum(bytes: &[u8]) -> usize {
     }
     h.finish() as usize
 }
-const DIRECT: usize = usize::from_le_bytes(*b"EGHEAP04");
+const DIRECT: usize = usize::from_le_bytes(*b"EGHEAP05");
 const MAGIC: usize = usize::from_le_bytes(*b"EGHEAP03");
 pub(crate) const HEADER: usize = 12;
 
@@ -146,20 +146,24 @@ impl ConsSpace {
             View::Double(_) => (1, DOUBLE_LAYOUT),
         });
         let direct = storage::PREFERRED != 0 && pairs.len() + other.len() >= 65536;
+        let mut fixups = [0; 2];
         // Group the pages that will still need writes. Preserve the order
         // within each group, including the weak link directory.
         if direct {
             let external: HashSet<_> = pins.iter().skip(1).copied().collect();
             let outside = |v: usize| external.contains(&v);
-            pairs.sort_by_cached_key(|&v| {
+            let repair_pair = |&v: &usize| {
                 let (a, d) = self.fields(v).unwrap();
-                !(outside(a) || outside(d))
-            });
-            other.sort_by_cached_key(|&v| {
+                outside(a) || outside(d)
+            };
+            let repair_object = |&v: &usize| {
                 let obj = self.objects.view(v).unwrap();
-                !matches!(obj, View::Slots(b) if b[0].0[0] as u32 == CALLABLE_LAYOUT)
-                    && !obj.fields().any(outside)
-            });
+                matches!(obj, View::Slots(b) if b[0].0[0] as u32 == CALLABLE_LAYOUT)
+                    || obj.fields().any(outside)
+            };
+            pairs.sort_by_cached_key(|v| !repair_pair(v));
+            other.sort_by_cached_key(|v| !repair_object(v));
+            fixups = [pairs.partition_point(repair_pair), other.partition_point(repair_object)];
         }
         let ids: HashMap<_, _> = pins
             .iter()
@@ -238,7 +242,9 @@ impl ConsSpace {
         if direct {
             let base = storage::PREFERRED + file.stream_position().map_err(|e| e.to_string())? as usize;
             nil = base + 8 * out.len() + LIST_TAG as usize;
-            out.extend([nil, nil]);
+            // NIL is reconstructed in place. Its two words can carry the
+            // lengths of the two prefixes with external references on disk.
+            out.extend(fixups);
             let mut cursor = base + 8 * out.len();
             addresses.reserve(pairs.len() + other.len());
             for _ in &pairs {
@@ -372,20 +378,24 @@ impl ConsSpace {
         let entries = unsafe { mapping.range::<[usize; 2]>(hash_start + pinned_hashes * 16, nh - pinned_hashes)? };
         let links = unsafe { mapping.range::<[usize; 2]>(hash_start + nh * 16, weak)? };
         let mut source = 0;
+        let mut repair = (np, no);
+        let mut stationary = false;
         if direct {
             if offset + STRIDE > base + len {
                 return Err("short mapped nil".into());
             }
             // SAFETY: one aligned pair between the tables and payload.
             heap.nil = unsafe { mapping.range(offset, 1)? };
-            let (a, d) = heap.nil[0].words();
-            source = storage::PREFERRED + offset;
-            if a != d || a != (source | LIST_TAG as usize) {
-                return Err("bad mapped nil".into());
+            let (pairs, objects) = heap.nil[0].words();
+            if pairs > np || objects > no {
+                return Err("invalid repair prefix".into());
             }
+            source = storage::PREFERRED + offset;
             let nil = heap.nil();
-            if nil != a {
-                heap.nil[0] = Pair::new(nil, nil);
+            heap.nil[0] = Pair::new(nil, nil);
+            stationary = embedded_app && nil == (source | LIST_TAG as usize);
+            if stationary {
+                repair = (pairs, objects);
             }
             offset += STRIDE;
         }
@@ -398,9 +408,11 @@ impl ConsSpace {
         // addresses of the external symbols and helper functions.
         let code = unsafe { mapping.range::<u8>(base + HEADER * 8, unit_len)? };
         let mut unit = &code[..];
-        // Validate every internal pointer even when the hint succeeded.
+        // Full validation for separate files, diagnostic launches and
+        // address conflicts. A stationary executable needs only its external
+        // references fixed, skipping the other fields during relocation.
         // Zero marks interior blocks and cannot match a pointer tag.
-        let mut tags = if direct {
+        let mut tags = if direct && !stationary {
             vec![0u8; (base + len - offset) / STRIDE + 1]
         } else {
             Vec::new()
@@ -411,7 +423,7 @@ impl ConsSpace {
             heap.occupied.resize(np, true);
             heap.cards
                 .resize_with(heap.occupied.len().div_ceil(PER_CARD), || AtomicU8::new(0));
-            if direct {
+            if !tags.is_empty() {
                 tags[..=np].fill(LIST_TAG as u8);
             }
             let mut starts = Vec::with_capacity(no);
@@ -456,7 +468,7 @@ impl ConsSpace {
                 // Fixups only change fields. The tag, address and slot ranges
                 // are already final, so build the GC index directly in file order.
                 let key = object.tagged();
-                if direct {
+                if !tags.is_empty() {
                     tags[(storage::PREFERRED + offset - source) / STRIDE] = (key & 15) as u8;
                 }
                 starts.push((key, ordinal));
@@ -509,7 +521,8 @@ impl ConsSpace {
             heap.identity.saved = Some(Box::new(SavedHashes { base, groups, entries }));
         }
         let actual = pins[0] & !15;
-        let objects = &mut heap.objects.old.owners;
+        let objects = &mut heap.objects.old.owners[..repair.1];
+        let cells = &mut heap.mapped[..repair.0];
         let decode = |v: usize| {
             if pointer(v) {
                 let i = v >> 4;
@@ -532,6 +545,9 @@ impl ConsSpace {
             let v = *word;
             if pointer(v) {
                 if direct && v >= storage::PREFERRED {
+                    if stationary {
+                        return Ok(());
+                    }
                     let delta = v.checked_sub(source).ok_or("bad mapped address")?;
                     if tags.get(delta / STRIDE) != Some(&((v & 15) as u8)) {
                         return Err("bad mapped reference".into());
@@ -568,17 +584,17 @@ impl ConsSpace {
             Ok(())
         };
         if threads == 1 {
-            for pair in heap.mapped.iter_mut() {
+            for pair in cells.iter_mut() {
                 relocate(pair.0.get_mut())?;
                 relocate(pair.1.get_mut())?;
             }
             objects.iter_mut().try_for_each(fix_object)?;
         } else {
             std::thread::scope(|scope| -> Result<(), String> {
-                let pairs = heap.mapped.len().div_ceil(threads).max(1);
+                let pairs = cells.len().div_ceil(threads).max(1);
                 let per = objects.len().div_ceil(threads).max(1);
                 let mut workers = Vec::new();
-                for chunk in heap.mapped.chunks_mut(pairs) {
+                for chunk in cells.chunks_mut(pairs) {
                     let relocate = &relocate;
                     workers.push(scope.spawn(move || {
                         chunk.iter_mut().try_for_each(|p| {
@@ -679,7 +695,7 @@ mod tests {
         // internal pointer, the final NIL and the external reference.
         file.rewind().unwrap();
         let (second, other, _) = unsafe {
-            h.restore(&mut file, Source::Checked("same"), vec![h.nil(), 0x5007], 0, HashMap::new(),
+            h.restore(&mut file, Source::Embedded("same"), vec![h.nil(), 0x5007], 0, HashMap::new(),
                 |_, _, _| Ok(()))
         }.unwrap();
         assert_ne!(image.heap().nil(), second.heap().nil());
@@ -712,6 +728,41 @@ mod tests {
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).unwrap();
         assert_eq!(bytes[..8], DIRECT.to_le_bytes());
+        // Only internal pointers. The loader can leave every field alone
+        // on exact placement. A second live mapping forces full relocation.
+        let mut images = Vec::new();
+        for _ in 0..2 {
+            file.rewind().unwrap();
+            let (image, roots, _) = unsafe {
+                heap.restore(&mut file, Source::Embedded("same"), vec![heap.nil()], 0, HashMap::new(), |_, _, _| Ok(()))
+            }.unwrap();
+            let h = image.heap();
+            let mut list = roots[0];
+            for _ in 0..65536 {
+                let (car, cdr) = h.fields(list).unwrap();
+                assert_eq!(h.element(car, 7), Some(0));
+                list = cdr;
+            }
+            assert_eq!(list, h.nil());
+            images.push(image);
+        }
+        drop(images);
+        // Even the embedded path must bound the fixup ranges before
+        // slicing. The list and vector have no external references.
+        let counts = HEADER * 8 + STRIDE;
+        assert_eq!(bytes[counts..counts + STRIDE], [0; STRIDE]);
+        for offset in [counts, counts + 8] {
+            file.seek(SeekFrom::Start(offset as u64)).unwrap();
+            file.write_all(&usize::MAX.to_le_bytes()).unwrap();
+            file.rewind().unwrap();
+            let result = unsafe {
+                heap.restore(&mut file, Source::Embedded("same"), vec![heap.nil()], 0,
+                    HashMap::new(), |_, _, _| Ok(()))
+            };
+            assert_eq!(result.err().as_deref(), Some("invalid repair prefix"));
+            file.seek(SeekFrom::Start(offset as u64)).unwrap();
+            file.write_all(&0usize.to_le_bytes()).unwrap();
+        }
         // One root, padding, then NIL. Move the first CAR inside the vector.
         let at = HEADER * 8 + 2 * STRIDE;
         let car = usize::from_le_bytes(bytes[at..at + 8].try_into().unwrap());

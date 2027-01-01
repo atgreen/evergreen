@@ -665,3 +665,35 @@ Builds were running. Measurements precede naming the two source modes.
 🟥 **Discarded experiment.** Using single-threaded XXH3 for both checks
 in a separate build reduced version user CPU by 98 ms but delayed first
 output from 304 to 335 ms (21 pairs, ratio 1.084, 1.009–1.146).
+
+### 🟩 Skip 86.7% of the objects in the relocation pass
+
+EGHEAP05 stores the two repair counts in the space reserved for NIL.
+A trusted embedded application mapped at the preferred address needs to
+fix fields in only 418,699 of 2,814,840 pairs and 122,059 of 1,247,775
+other objects in this OCICL snapshot. The loader bounds the counts and
+installs NIL before using either range. External images, diagnostic
+loads and moved mappings walk all references. A separate collector
+index pass still reads variable-sized object headers. A test occupying
+the preferred address before startup reproduced normal version and
+lint output byte for byte, as did full diagnostic checking.
+
+Use the release recipe against b93aeab48. In 21 warm pairs with other
+builds active, version minor faults fell from 91,142 to 87,744. User
+CPU fell from 510 to 478 ms, system CPU rose from 301 to 315 ms.
+No major faults. The writable file mapping's resident size at first
+output fell by about 39 MiB. A 31-pair repeat yielded 314.87 → 313.10
+ms to first output (0.969, 95% interval 0.918–1.009) and 382.43 →
+370.37 ms to exit (0.954, 0.899–1.028). Treat the timing as inconclusive.
+The repeat saved 41 MiB peak RSS and 44 ms user CPU. These measurements
+used the prototype before the source argument was given a named type.
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 305.45 → 294.96 | 0.963 (0.867–0.997) | 369.46 → 343.86 | 0.915 (0.867–1.021) | 658.1 → 616.6 |
+| OCICL lint | 338.72 → 310.91 | 0.914 (0.862–0.983) | 394.76 → 364.30 | 0.922 (0.865–0.999) | 658.1 → 619.4 |
+| Squares | 121.64 → 111.12 | 0.900 (0.862–0.981) | 131.36 → 121.35 | 0.906 (0.856–1.018) | 140.9 → 139.8 |
+| Compiler eval | 147.38 → 151.87 | 1.016 (0.959–1.063) | 165.69 → 174.33 | 1.012 (0.945–1.071) | 140.2 → 140.3 |
+
+- Before 388,955,984 bytes, SHA-256 `837e7dd8b405d7ebee86013d8f48eacda819628bd689adef1b488f1d8d433a29`
+- After 388,945,888 bytes, SHA-256 `871451af231d51d566bff7a9769c5f946afea207ed40aa7f8c1c9a0f2c92f991`

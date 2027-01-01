@@ -15,7 +15,7 @@ use std::ops::{Deref, DerefMut};
 ))]
 use std::sync::Arc;
 
-// The EGHEAP04 file layout uses this address for offset zero. A second
+// The EGHEAP05 file layout uses this address for offset zero. A second
 // image in the same process must be able to relocate independently.
 pub(super) const PREFERRED: usize = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
     0x3000_0000_0000
