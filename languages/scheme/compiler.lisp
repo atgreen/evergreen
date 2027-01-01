@@ -625,11 +625,6 @@
                                     *direct-locals*)))
       (compile-sequence body nil))))
 
-(defun variadic (function required)
-  (lambda (&rest args)
-    (when (< (length args) required) (error "too few arguments"))
-    (transfer function (append (subseq args 0 required) (list (nthcdr required args))))))
-
 ;; A direct build turns a tail call from a procedure to itself into a
 ;; jump to the top of its own frame. SELF names the unassigned local
 ;; that holds the procedure being compiled.
@@ -657,6 +652,24 @@
                    (emit :jump (third *self*))
                    :done))))
     (collect args nil)))
+
+;; A procedure with a rest parameter is a fixed body that takes the rest
+;; list last, behind an entry that accepts any count at or above the
+;; required one. The entry gathers the extra arguments and leaves by a
+;; tail call, so the body can still be promoted to T2 at its own entry.
+(defun rest-entry (function required)
+  (let ((outer (builder-locals *body*)) (key (list nil)))
+    (push (cons key function) (builder-locals *body*))
+    (prog1 (closure required
+             (lambda ()
+               (let ((homes (cons (lexical-home key)
+                                  (append (loop for i below required collect i)
+                                          (list *rest-arguments*)))))
+                 (if *direct*
+                     (call-homes homes nil)
+                     (apply #'result :invoke (literal #'tail-call) homes))))
+             :rest t)
+      (setf (builder-locals *body*) outer))))
 
 (defun procedure (node params body &optional self)
   (unless body (fail node "missing procedure body"))
@@ -692,7 +705,7 @@
                    (prog1 (procedure-body body)
                      (when (and *open-procedure* (eq *body* (second *open-procedure*)))
                        (close-open-procedure))))))))
-    (if rest (result :invoke (literal #'variadic) fn (literal (length fixed))) fn)))
+    (if rest (rest-entry fn (length fixed)) fn)))
 
 (defun leading-definition-p (body)
   (let ((items (and body (syntax-value (car body)))))

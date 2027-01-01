@@ -140,26 +140,59 @@
                (body-forms (rest args) target))
       (setf (builder-locals *body*) outer))))
 
-(defun function-dispatch (fixed variadic named)
-  ;; Each branch is an ordinary Core closure. Pass an optional self
-  ;; reference separately so recur still has exactly the source slots.
-  (lambda (&rest functions)
-    (let ((branches (mapcar (lambda (entry) (cons (car entry) (nth (cdr entry) functions)))
-                            fixed))
-          (rest-fn (when variadic (nth (cdr variadic) functions))))
-      (labels ((invoke (&rest args)
-                 (let* ((count (length args)) (branch (cdr (assoc count branches))))
-                   (unless branch
-                     (unless (and variadic (>= count (car variadic)))
-                       (error "no function body accepts ~D arguments" count))
-                     (let* ((n (car variadic)) (tail (nthcdr n args)))
-                       (setf args (append (subseq args 0 n)
-                                          (list (when tail (persistent-list tail))))
-                             branch rest-fn)))
-                   (apply branch (if named (cons #'invoke args) args)))))
-        (if variadic
-            (register-variadic #'invoke (car variadic) named rest-fn)
-            #'invoke)))))
+(defun no-function-body (count)
+  (error "no function body accepts ~D arguments" count))
+
+(defun rest-sequence (tail)
+  (when tail (persistent-list tail)))
+
+(defun function-dispatch (fixed variadic named bodies)
+  ;; Each branch is an ordinary Core closure, and so is the function
+  ;; that chooses one by the number of arguments it was given. A named
+  ;; function passes itself first so recur still has exactly the source
+  ;; slots. It finds itself in a cell filled once the closure exists.
+  (let* ((outer (builder-locals *body*))
+         (keys (loop for body in bodies for key = (list nil)
+                     do (push (cons key body) (builder-locals *body*))
+                     collect key))
+         (cell (when named (list nil)))
+         (positional (if variadic (car variadic) (reduce #'max fixed :key #'car))))
+    (when cell
+      (push (cons cell (result :cons (literal nil) (literal nil))) (builder-locals *body*)))
+    (let ((fn (closure 0
+                (lambda ()
+                  (let ((count *argument-count*) (rest *rest-arguments*)
+                        (arms (loop for entry in fixed collect (cons (gensym) entry)))
+                        (missing (gensym)))
+                    (flet ((call (index arguments)
+                             (apply #'tail-invoke (lexical-home (nth index keys))
+                                    (append (when cell (list (result :car (lexical-home cell))))
+                                            arguments))))
+                      ;; An exact fixed arity wins. Below the variadic
+                      ;; minimum every other count is an error.
+                      (loop for (label arity) in arms do
+                        (emit :branch-eq count (literal arity) label))
+                      (if variadic
+                          (dotimes (arity positional)
+                            (unless (assoc arity fixed)
+                              (emit :branch-eq count (literal arity) missing)))
+                          (emit :jump missing))
+                      (when variadic
+                        (call (cdr variadic)
+                              (append (loop for i below positional collect i)
+                                      (list (result :invoke (literal #'rest-sequence) rest)))))
+                      (loop for (label arity . index) in arms do
+                        (emit :label label)
+                        (call index (loop for i below arity collect i)))
+                      (emit :label missing)
+                      (result :invoke (literal #'no-function-body) count))))
+                :optional positional :rest t)))
+      (when cell (emit :cell-store (cdr (assoc cell (builder-locals *body*))) fn))
+      (setf (builder-locals *body*) outer)
+      (if variadic
+          (result :invoke (literal #'register-variadic) fn (literal (car variadic))
+                  (literal (and named t)) (nth (cdr variadic) bodies))
+          fn))))
 
 (defvar *mutable-fields* nil)
 
@@ -221,7 +254,7 @@
     (when (and variadic (some (lambda (entry) (> (car entry) (car variadic))) fixed))
       (fail node "fixed arity exceeds variadic minimum"))
     (if (or self variadic (cdr bodies))
-        (apply #'result :invoke (literal (function-dispatch fixed variadic self)) (nreverse bodies))
+        (function-dispatch fixed variadic self (nreverse bodies))
         (car bodies))))
 
 (defun letfn-form (node args target)

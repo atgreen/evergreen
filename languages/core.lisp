@@ -5,6 +5,7 @@
   (:export #:install #:*tier* #:parse-tier
            #:*body* #:*core-name* #:builder-locals #:home #:emit #:result #:literal
            #:lexical-home #:lexical-names #:compile-body #:close-body #:closure #:binary-add
+           #:*argument-count* #:*rest-arguments* #:tail-invoke
            #:guarded-fixnum-operation #:guarded-double-operation #:*pack-homes*
            #:guarded-binding #:failure-slot #:float-special #:ordered-test
            #:launch #:parse-options #:run-program #:greet #:show-prompt #:interact))
@@ -91,7 +92,7 @@
 
 ;; Each home is a numbered temporary holding one tagged value. The
 ;; frontend decides whether a binding holds a cell or the value itself.
-(defstruct builder arity homes ops literals locals parent captures links)
+(defstruct builder arity minimum rest-p homes ops literals locals parent captures links)
 (defvar *body* nil)
 (defun home ()
   (prog1 (builder-homes *body*) (incf (builder-homes *body*))))
@@ -124,6 +125,7 @@
          (ops (loop for op in (nreverse (builder-ops *body*)) for id from 1
                     collect (cons id op)))
          (core (egcl.xc::make-core-function :name *core-name* :arity arity
+                  :minimum (builder-minimum *body*) :rest-p (builder-rest-p *body*)
                   :homes (builder-homes *body*) :operations ops
                   ;; Let T1 jump where the frontend asked for a tail call.
                   :tail-calls (loop for (op next) on ops
@@ -155,11 +157,44 @@
               (push (cons name dst) (builder-locals *body*))
               dst))))))
 
-(defun compile-body (arity generate)
-  (let* (;; The ABI places the incoming closure environment right after
+
+;; A body that accepts a range of argument counts reads the count it
+;; was given from the first home and any arguments past its positional
+;; ones, as a list, from the second. Both are NIL in a fixed body.
+(defvar *argument-count* nil)
+(defvar *rest-arguments* nil)
+
+(defun drain-rest ()
+  ;; The entry leaves the extra arguments in a packet. Draining it from
+  ;; the end lets CONS restore their order. T1 recognizes this exact
+  ;; loop at the start of a body, so keep it first and in this shape.
+  (let ((list (literal nil)) (item (home)) (present (home))
+        (head (gensym)) (done (gensym)))
+    (emit :label head)
+    (emit :pop-value item present)
+    (emit :branch-nil present done)
+    (emit :cons list item list)
+    (emit :poll)
+    (emit :jump head)
+    (emit :label done)
+    (emit :bind-values)
+    list))
+
+(defun compile-body (arity generate &key (optional 0) rest)
+  ;; ARITY arguments are required. OPTIONAL more may follow in the next
+  ;; homes, and REST admits any number after those. An omitted optional
+  ;; home holds no Lisp value: test *ARGUMENT-COUNT* before reading one.
+  (let* ((ranged (or rest (plusp optional)))
+         (positional (+ arity optional))
+         ;; A ranged entry keeps the tagged count after the arguments.
+         (frame (if ranged (1+ positional) positional))
+         ;; The ABI places the incoming closure environment right after
          ;; the arguments, before we know which cells will be captured.
-         (*body* (make-builder :arity arity :parent *body*
-                               :homes (if *body* (1+ arity) arity))))
+         (*body* (make-builder :arity frame :parent *body*
+                               :minimum (and ranged arity) :rest-p (and rest t)
+                               :homes (if *body* (1+ frame) frame)))
+         (*argument-count* (and ranged positional))
+         (*rest-arguments* (and rest (drain-rest))))
     ;; A direct-style body may already have returned on every path.
     (let ((value (funcall generate)))
       (cond ((not (eq value :done)) (emit :return value))
@@ -173,7 +208,7 @@
       (when captures
         (let ((body (builder-ops *body*)))
           (setf (builder-ops *body*) nil)
-          (let ((env arity))
+          (let ((env frame))
             (emit :environment env)
             (loop for (capture . more) on captures do
               (emit :car (cdr capture) env)
@@ -190,9 +225,18 @@
           (emit :poll)
           (result :closure fn env)))))
 
-(defun closure (arity generate)
-  (multiple-value-bind (function captures) (compile-body arity generate)
+(defun closure (arity generate &rest keys)
+  (multiple-value-bind (function captures) (apply #'compile-body arity generate keys)
     (close-body function captures)))
+
+(defun tail-invoke (function &rest arguments)
+  ;; Replace this frame with the call when its arguments fit in the
+  ;; registers a jump can carry. Answers :DONE either way.
+  (if (<= (length arguments) 6)
+      (progn (apply #'emit :save-invoke nil function arguments)
+             (emit :return-saved))
+      (emit :return (apply #'result :invoke function arguments)))
+  :done)
 
 (defun builtin-add-p (function x y location)
   (when (eq function #'+)
