@@ -519,11 +519,32 @@ def write_table(path, counts, hosts, statuses):
             table.writerow([ns, *reference, *statuses.get(ns, ["untested"] * len(hosts))])
 
 
+def clj_branch_script(ns):
+    # Read one top-level form at a time so the ns declaration affects
+    # subsequent auto-resolved keywords. Dependencies use normal require.
+    path = "test/" + ns.replace(".", "/").replace("-", "_") + ".cljc"
+    return f"""(require 'clojure.test)
+(with-in-str (slurp "{path}")
+  (let [end (Object.)
+        opts {{:read-cond :allow :features #{{:clj}} :eof end}}]
+    (loop []
+      (let [form (read opts *in*)]
+        (when-not (identical? form end)
+          (eval form)
+          (recur))))))
+(clojure.test/run-tests '{ns})
+"""
+
+
 def run(args, work):
+    if args.out is None:
+        filename = "clj-branches.jsonl" if args.clj_branches else "suite.jsonl"
+        args.out = Path("build/clojure") / filename
     if args.table and args.table.resolve() == args.out.resolve():
         raise SystemExit("Use separate paths for JSONL results and the TSV table")
     counts = reference(args.suite, work)
-    names = sorted(counts if args.all else args.names or REQUIRED)
+    default = counts.keys() - REQUIRED if args.clj_branches else REQUIRED
+    names = sorted(counts if args.all else args.names or default)
     if set(names) - counts.keys():
         raise SystemExit(f"Unknown namespaces: {set(names) - counts.keys()}")
     print(f"Selected {len(names)}/{len(counts)} namespaces, "
@@ -531,6 +552,9 @@ def run(args, work):
     exe = Path(shutil.copy2(binary, work))
     hosts = {tier: [exe, "--tier", tier] for tier in TIERS}
     meta = {"suite": PIN, "reference": jars[0][1], "egclj": sha256(exe.read_bytes()).hexdigest()}
+    if args.clj_branches:
+        print("Diagnostic only. Enabling :clj in the selected test files via read and eval.", flush=True)
+        meta["diagnostic"] = "read/eval with :clj in test files"
     if args.cljn:
         cljn = Path(shutil.which(args.cljn) or args.cljn).resolve(strict=True)
         hosts["cljn"] = [cljn, "--module-path", work / "test", "run"]
@@ -551,7 +575,8 @@ def run(args, work):
 """
         else:
             script = native / f"{ns}-{host}.clj"
-            code = f"(require '{ns})\n(clojure.test/run-tests '{ns})\n"
+            code = (clj_branch_script(ns) if args.clj_branches else
+                    f"(require '{ns})\n(clojure.test/run-tests '{ns})\n")
         script.write_text(code)
         return execute([*hosts[host], script], work, counts[ns], trace_t2=host == "t2")
 
@@ -575,7 +600,8 @@ def run(args, work):
                           (True, False): "Evergreen only", (False, True): "ClojureNative only"}
                 common[labels[evergreen, cljn_ok]] += 1
     if args.table:
-        write_table(args.table, counts, hosts, statuses)
+        labels = [f"{h} (:clj)" for h in hosts] if args.clj_branches else hosts
+        write_table(args.table, counts, labels, statuses)
     for host, total in totals.items():
         print(host, dict(total))
     if common:
@@ -587,9 +613,12 @@ def run(args, work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", type=Path, default=Path("build/clojure-test-suite"))
-    parser.add_argument("--out", type=Path, default=Path("build/clojure/suite.jsonl"))
+    parser.add_argument("--out", type=Path)
     parser.add_argument("--table", type=Path, help="write all reference rows, including untested namespaces")
-    parser.add_argument("--cljn", help="also run the supplied cljn or jank executable")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--cljn", help="also run the supplied cljn or jank executable")
+    mode.add_argument("--clj-branches", action="store_true",
+                      help="diagnose :clj conditionals in test files, defaulting to non-required groups")
     parser.add_argument("--jobs", type=int, default=2)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--all", action="store_true", help="attempt every test namespace")

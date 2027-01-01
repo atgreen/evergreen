@@ -599,6 +599,25 @@ python3 tests/languages/clojure-suite.py --all --cljn jank
 python3 tests/languages/clojure-suite.py --names clojure.string-test.trim
 ```
 
+Some `.cljc` files select different assertions on the JVM. To investigate
+these differences with the normal Evergreen binary, run
+
+```sh
+python3 tests/languages/clojure-suite.py --clj-branches --table build/clojure/clj-branches.tsv
+```
+
+This diagnostic defaults to the namespaces outside `REQUIRED`.
+Use `--names` to narrow the selection or `--all` for the full inventory.
+The runner reads each pinned test file one form at a time with
+`{:read-cond :allow :features #{:clj}}` and calls `eval` on each form.
+The normal `:egclj` feature remains available and imported dependencies
+still load through ordinary `require`. This checks both feature selection
+and the read/eval path. A failure can come from either. The same JVM
+counts and tier checks apply, and incomplete runs exit nonzero.
+The runner labels the results, writes `build/clojure/clj-branches.jsonl`
+by default and rejects combining this option with `--cljn`. Keep these
+results separate from the default coverage and paired comparisons.
+
 Every native run starts a fresh process for one unchanged test namespace.
 Evergreen uses a [test-only adapter](cts/clojure/test.clj) for `deftest`,
 `testing`, `is`, `are`, `use-fixtures` and reporting. It selects tests
