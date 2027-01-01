@@ -94,7 +94,7 @@
 (defun interface-argument (type x)
   (ecase type
     (:object x)
-    (:long (checked-integer x -9223372036854775808 9223372036854775807))
+    (:long (checked-long x))
     (:double (as-double (require-number x)))))
 
 (defun dot-method (node name actual)

@@ -244,7 +244,7 @@
 
 (defun lazy-repeat (x &optional (value nil counted))
   (if counted
-      (repeat-value value (max 0 (checked-integer x -9223372036854775808 9223372036854775807)))
+      (repeat-value value (max 0 (checked-long x)))
       (repeat-value x nil)))
 
 (defun repeat-call (fn)
@@ -279,7 +279,7 @@
   (lambda (n &optional (step-or-xs nil two) (xs nil three))
     (cond (three (partitions n step-or-xs xs :all nil vector-p))
           (two (partitions n n step-or-xs :all nil vector-p))
-          (t (partition-xf (checked-integer n -9223372036854775808 9223372036854775807)
+          (t (partition-xf (checked-long n)
                            nil)))))
 
 (defun lazy-procedures (bind)
