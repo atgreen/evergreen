@@ -604,20 +604,14 @@ struct LeafIndex {
 // the rank of a surviving object never changes. Its owner ordinal can.
 struct MappedOwners {
     base: usize,
-    groups: Vec<(u64, usize)>,
+    groups: super::BlockRanks,
     entries: Vec<(usize, usize)>,
     live: usize,
 }
 
 impl MappedOwners {
     fn position(&self, key: usize) -> Option<usize> {
-        let block = key.wrapping_sub(self.base) / size_of::<Block>();
-        let &(bits, start) = self.groups.get(block / 64)?;
-        let mark = 1u64 << (block % 64);
-        if bits & mark == 0 {
-            return None;
-        }
-        let pos = start + (bits & (mark - 1)).count_ones() as usize;
+        let pos = self.groups.position(key.wrapping_sub(self.base))?;
         let (tagged, owner) = self.entries[pos];
         (key == tagged && owner != VACANT).then_some(pos)
     }
@@ -726,21 +720,21 @@ impl OwnerIndex {
     }
 
     // Called only for a fresh heap, with its objects in file order.
-    pub(super) fn index_mapping(&mut self, keys: &[usize]) {
-        let Some(&first) = keys.first() else { return };
+    pub(super) fn index_mapping(&mut self, entries: Vec<(usize, usize)>) {
+        let Some(&(first, _)) = entries.first() else { return };
         let base = first & !(TAG_MASK as usize);
-        let mut groups = Vec::new();
-        let mut entries = Vec::with_capacity(keys.len());
-        for (owner, &key) in keys.iter().enumerate() {
-            let block = (key - base) / size_of::<Block>();
-            let group = block / 64;
-            if group >= groups.len() {
-                groups.resize(group + 1, (0u64, owner));
-            }
-            groups[group].0 |= 1 << (block % 64);
-            entries.push((key, owner));
+        let mut groups = super::BlockRanks::default();
+        for &(key, owner) in &entries {
+            groups.append(key - base, owner);
         }
-        self.mapped = Some(Box::new(MappedOwners { base, groups, entries, live: keys.len() }));
+        let live = entries.len();
+        self.mapped = Some(Box::new(MappedOwners { base, groups, entries, live }));
+    }
+
+    // In a fresh heap these entries are still in file order. Sweeping
+    // may later retire a key and change the owner of any survivor.
+    pub(super) fn initial_entries(&self) -> &[(usize, usize)] {
+        self.mapped.as_ref().map_or(&[], |m| m.entries.as_slice())
     }
 }
 

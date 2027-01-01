@@ -3,7 +3,8 @@
 
 //! Trusted, build-local heap snapshot. Pointer words carry a tagged ordinal
 //! on disk. The pinned prefix is supplied by the newly linked code window.
-//! No forwarding headers or address-dependent keys survive a dump.
+//! Saved identity hashes use tagged byte offsets for mapped objects.
+//! No forwarding headers or process addresses survive a dump.
 #[cfg(target_family = "wasm")]
 use crate::host as std;
 use super::{
@@ -55,7 +56,7 @@ pub(crate) fn checksum(bytes: &[u8]) -> usize {
     }
     h.finish() as usize
 }
-const MAGIC: usize = usize::from_le_bytes(*b"EGHEAP02");
+const MAGIC: usize = usize::from_le_bytes(*b"EGHEAP03");
 pub(crate) const HEADER: usize = 12;
 
 // A decoded image has its own NIL, mapped objects and collector metadata.
@@ -161,11 +162,23 @@ impl ConsSpace {
         for &root in roots {
             out.push(encode(root)?)
         }
+        // Pinned keys are ordinals. The following keys use one block
+        // per pin followed by the actual byte layout of the mapped heap.
+        let mut relative = 0;
         for &v in pins.iter().chain(&pairs).chain(&other) {
             if let Some(hash) = self.identity.get(v) {
-                out.extend([encode(v)?, hash as usize]);
+                out.extend([relative | (v & 15), hash as usize]);
                 out[9] += 1
             }
+            relative += if relative < (pins.len() + pairs.len()) * STRIDE {
+                STRIDE
+            } else {
+                let blocks = match self.objects.view(v).unwrap() {
+                    View::Double(b) | View::PackedVector(b) | View::Slots(b) => b.len(),
+                    View::String(s) => s.len(),
+                };
+                blocks * STRIDE
+            };
         }
         // Walk the strong graph first. Save weak links only if both
         // endpoints already have ordinals. Pair order is deterministic.
@@ -259,17 +272,27 @@ impl ConsSpace {
             return Err("invalid core counts".into());
         }
         let start = HEADER + unit_len.div_ceil(8);
-        let table = words
-            .get(start..start + nr + 2 * (nh + weak))
-            .ok_or("invalid core table")?
-            .to_vec();
-        let mut offset = base + (start + table.len()).next_multiple_of(2) * 8;
+        let table_end = start + nr + 2 * (nh + weak);
+        if table_end > words.len() {
+            return Err("invalid core table".into());
+        }
+        let mut offset = base + table_end.next_multiple_of(2) * 8;
         let mut heap = Self::new(0);
         if self.objects.compiler_heap() {
             heap.objects.configure_compiler();
         }
         heap.identity.set_serial(words[8] as u32);
+        let pinned_hashes = words[start + nr..start + nr + 2 * nh]
+            .chunks_exact(2)
+            .take_while(|h| h[0] >> 4 < pinned)
+            .count();
+        let hash_start = base + (start + nr) * 8;
         drop(words);
+        // SAFETY: disjoint pieces of the bounded table preceding the heap.
+        let roots = unsafe { mapping.range::<usize>(base + start * 8, nr)? };
+        let external = unsafe { mapping.range::<[usize; 2]>(hash_start, pinned_hashes)? };
+        let entries = unsafe { mapping.range::<[usize; 2]>(hash_start + pinned_hashes * 16, nh - pinned_hashes)? };
+        let links = unsafe { mapping.range::<[usize; 2]>(hash_start + nh * 16, weak)? };
         // Bound both allocations by the payload. Each pair or object
         // needs at least one block, even when it has no slots.
         if np + no > (base + len).saturating_sub(offset) / STRIDE {
@@ -279,15 +302,13 @@ impl ConsSpace {
         // addresses of the external symbols and helper functions.
         let code = unsafe { mapping.range::<u8>(base + HEADER * 8, unit_len)? };
         let mut unit = &code[..];
-        let mut ids = Vec::with_capacity(np + no);
         let mut prepare = || -> Result<(), String> {
             heap.mapped = unsafe { mapping.range(offset, np)? };
             offset += np * STRIDE;
-            ids.extend(heap.mapped.iter().map(word));
             heap.occupied.resize(np, true);
             heap.cards
                 .resize_with(heap.occupied.len().div_ceil(PER_CARD), || AtomicU8::new(0));
-            let first_object = ids.len();
+            let mut starts = Vec::with_capacity(no);
             heap.objects.old.owners.reserve(no);
             for ordinal in 0..no {
                 // SAFETY: the next header is past all previously claimed blocks.
@@ -329,7 +350,7 @@ impl ConsSpace {
                 // Fixups only change fields. The tag, address and slot ranges
                 // are already final, so build the GC index directly in file order.
                 let key = object.tagged();
-                ids.push(key);
+                starts.push((key, ordinal));
                 heap.objects.slot_cards.register(ordinal, &object);
                 heap.objects.old.owners.push(object);
                 offset += n * STRIDE;
@@ -337,7 +358,7 @@ impl ConsSpace {
             if offset != base + len {
                 return Err("trailing core data".into());
             }
-            heap.objects.old.index.index_mapping(&ids[first_object..]);
+            heap.objects.old.index.index_mapping(starts);
             Ok(())
         };
         if np + no >= 65536 && std::thread::available_parallelism().is_ok_and(|n| n.get() > 1) {
@@ -358,12 +379,38 @@ impl ConsSpace {
         let linked_len = unit_len.checked_sub(unit.len()).ok_or("invalid linked unit")?;
         let unit = unit.to_vec();
         drop(code);
+        // Pairs have a fixed stride. Variable-size objects already have
+        // file-ordered addresses in the collector's index. Neither needs
+        // another full-size vector just to decode the saved references.
+        let first = heap.mapped.as_ptr().expose_provenance();
+        let pairs = first + LIST_TAG as usize;
+        let starts = heap.objects.old.index.initial_entries();
+        if !entries.is_empty() {
+            let base = first.checked_sub(pinned * STRIDE).ok_or("bad hash base")?;
+            let mut keys = (0..np).map(|i| pairs + i * STRIDE)
+                .chain(starts.iter().map(|e| e.0));
+            let mut groups = BlockRanks::default();
+            for (i, &[offset, hash]) in entries.iter().enumerate() {
+                let address = base.checked_add(offset).ok_or("bad hash offset")?;
+                if hash == 0 || hash > u32::MAX as usize || !keys.any(|v| v == address) {
+                    return Err("invalid saved identity".into());
+                }
+                groups.append(offset, i);
+            }
+            heap.identity.saved = Some(Box::new(SavedHashes { base, groups, entries }));
+        }
         let objects = &mut heap.objects.old.owners;
         let decode = |v: usize| {
             if pointer(v) {
                 let i = v >> 4;
-                let value = if i < pinned { pins.get(i) } else { ids.get(i - pinned) };
-                value.copied()
+                let value = if i < pinned {
+                    pins.get(i).copied()
+                } else if i - pinned < np {
+                    Some(pairs + (i - pinned) * STRIDE)
+                } else {
+                    starts.get(i - pinned - np).map(|e| e.0)
+                };
+                value
                     .filter(|id| id & 15 == v & 15)
                     .ok_or("bad core reference")
             } else {
@@ -423,14 +470,13 @@ impl ConsSpace {
                 workers.into_iter().try_for_each(|w| w.join().expect("relocation worker"))
             })?;
         }
-        let (hashes, links) = table[nr..].split_at(2 * nh);
-        for h in hashes.chunks_exact(2) {
+        for h in external.iter() {
             heap.identity.insert(decode(h[0])?, h[1] as u32);
         }
-        for pair in links.chunks_exact(2) {
+        for pair in links.iter() {
             heap.weak.insert(decode(pair[0])?, decode(pair[1])?);
         }
-        let roots = table[..nr]
+        let roots = roots
             .iter()
             .copied()
             .map(decode)
@@ -449,6 +495,33 @@ mod tests {
     #[cfg(target_family = "wasm")]
     use crate::host as std;
     use super::*;
+
+    #[test]
+    fn reject_identity_at_interior_block_even_with_valid_checksum() {
+        use std::io::Read;
+        let path = std::env::temp_dir().join(format!("egcl-hash-{}", std::process::id()));
+        let mut file = File::options().create_new(true).read(true).write(true).open(&path).unwrap();
+        std::fs::remove_file(path).unwrap();
+        let mut heap = ConsSpace::new(32);
+        let vector = heap.vector(8, 0).unwrap();
+        heap.identity_hash(vector).unwrap();
+        heap.dump(&mut file, "same", &[], &[heap.nil()], &[vector]).unwrap();
+        file.rewind().unwrap();
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes).unwrap();
+        let at = (HEADER + 1) * 8;
+        let key = usize::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+        bytes[at..at + 8].copy_from_slice(&(key + STRIDE).to_le_bytes());
+        let sum = checksum(&bytes[16..]);
+        bytes[8..16].copy_from_slice(&sum.to_le_bytes());
+        file.rewind().unwrap();
+        file.write_all(&bytes).unwrap();
+        file.rewind().unwrap();
+        let result = unsafe {
+            heap.restore(&mut file, "same", vec![heap.nil()], 0, HashMap::new(), |_, _, _| Ok(()))
+        };
+        assert_eq!(result.err().as_deref(), Some("invalid saved identity"));
+    }
 
     #[test]
     fn large_heap_waits_for_final_pins_and_propagates_link_errors() {
@@ -496,6 +569,7 @@ mod tests {
         let roots: Vec<_> = (0..150)
             .map(|i| h.vector(if i == 80 { 512 } else { 6 }, i * 2).unwrap())
             .collect();
+        let hashes: Vec<_> = roots.iter().map(|&v| h.identity_hash(v).unwrap()).collect();
         h.dump(&mut file, "same", &[], &[h.nil()], &roots).unwrap();
         file.rewind().unwrap();
         let (image, roots, _) = unsafe {
@@ -505,12 +579,15 @@ mod tests {
         for &key in &roots {
             assert!(!h.objects.old.index.contains_key(&(key + STRIDE)));
             assert!(!h.objects.old.index.contains_key(&(key ^ 2)));
+            assert_eq!(h.identity.get(key + STRIDE), None);
+            assert_eq!(h.identity.get(key ^ 2), None);
         }
         let mut keep: Vec<_> = roots.iter().copied().enumerate()
             .filter_map(|(i, key)| (i % 3 != 0).then_some(key)).collect();
         h.collect(&mut keep, true).unwrap();
         for (i, &key) in roots.iter().enumerate() {
             assert_eq!(h.objects.old.index.contains_key(&key), i % 3 != 0);
+            assert_eq!(h.identity.get(key), (i % 3 != 0).then_some(hashes[i]));
             if i % 3 != 0 {
                 assert_eq!(h.element(key, 0), Some(i * 2));
                 assert_eq!(h.objects.old.owners[h.objects.old.index[&key]].tagged(), key);
@@ -518,6 +595,7 @@ mod tests {
         }
         h.collect(&mut [], true).unwrap();
         assert!(roots.iter().all(|key| !h.objects.old.index.contains_key(key)));
+        assert!(roots.iter().all(|&key| h.identity.get(key).is_none()));
     }
 
     #[test]
@@ -714,6 +792,10 @@ mod tests {
         assert_eq!(first.fields(promoted), Some((84, first.nil())));
         first.collect(&mut [], true).unwrap();
         assert_eq!(first.fields(a[0]), None);
+        assert_eq!(first.identity.get(a[0]), None);
+        assert_eq!(first.identity.get(a[1]), None);
+        assert_eq!(other.identity.get(b[0]), Some(id));
+        assert_eq!(other.identity.get(b[1]), Some(vector_id));
         assert_eq!(first.identity_hash(a[1]), None);
         drop(first);
         assert_eq!(other.element(b[1], 0), Some(b[0]));

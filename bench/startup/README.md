@@ -540,3 +540,54 @@ reduced dirty image pages to 21,784 KiB still walked 2,814,840 pairs
 and rebuilt 1,247,775 object descriptors. Its first-byte ratio against
 488f8a543 was 0.935 (0.855–1.007), exit 0.955 (0.876–1.021), and
 post-output time 1.054 (1.003–1.164). That experiment stayed local.
+
+### 🟩 Mapped identity hashes and shared object index
+
+A saved identity hash now stays in the private mapping. A bit per
+16-byte block tells the collector where a saved hash exists. Counting
+the set bits before a block gives its record number within the group.
+New hashes still go to the ordinary address tables. The collector
+clears a dead object's saved hash before reusing its address.
+
+The EGHEAP03 format keeps pinned hash keys as ordinals. Other hash keys
+are tagged offsets from a conceptual base one block per pin before the
+first pair. The loader validates the keys against object starts in file
+order. A previous EGHEAP02 optional REPL cache can be regenerated.
+Explicit images require the matching build. Older standalone programs
+continue to use the runtime they carry.
+
+Fixed-size pairs need just a base address and a stride. Other addresses
+are already in order in the collector's index. Reusing it avoids a
+temporary table of 4,062,615 addresses for this OCICL build. The loader
+still checks tags and bounds before installing the heap.
+
+**Measurements.** Compare c7cf0a8cb with the two changes together,
+using the release recipe above. These trials precede factoring the
+shared bitmap operations into one type and extending the tests. In 31
+alternating warm-cache pairs, first output took 444.17 → 389.25 ms
+(0.868, 95% interval 0.836–0.908) and exit 521.90 → 478.58 ms
+(0.908, 0.886–0.952). Median peak RSS fell from 717.0 to 660.4 MiB.
+User CPU fell from 795 to 744 ms, system CPU from 556 to 544 ms,
+minor faults from 124,811 to 109,784. There were zero major faults.
+The mapped identity change alone improved first output but had an
+inconclusive exit ratio of 0.979 (0.943–1.038) in 31 pairs.
+
+A separate 21-pair repeat with other builds running gave these results.
+
+| Task | First byte (ms) | First ratio (95% interval) | Exit (ms) | Exit ratio (95% interval) | Peak MiB |
+|---|---:|---:|---:|---:|---:|
+| OCICL version | 426.89 → 377.04 | 0.888 (0.851–0.950) | 507.75 → 480.81 | 0.943 (0.868–1.000) | 718.3 → 661.4 |
+| OCICL lint | 426.28 → 377.76 | 0.905 (0.838–0.962) | 505.03 → 457.84 | 0.948 (0.896–1.023) | 717.7 → 663.5 |
+| Squares | 139.79 → 137.13 | 0.979 (0.924–1.093) | 150.40 → 152.45 | 0.976 (0.930–1.069) | 139.9 → 139.9 |
+| Compiler eval | 149.95 → 150.49 | 0.949 (0.830–1.095) | 171.91 → 167.93 | 0.977 (0.818–1.066) | 140.4 → 140.2 |
+
+🟥 **Post-output cost.** The 21-pair repeat showed a longer tail for
+version (79.38 → 96.78 ms, ratio 1.309, 1.058–1.333) and lint
+(67.68 → 86.33 ms, 1.285, 1.007–1.414). Exit timing was less conclusive
+than in the 31-pair run. The isolated address-list change had slowed
+Squares exit against the identity-only build (144.86 → 158.11 ms,
+1.082, 1.015–1.189). The combined comparison with the previous release
+did not resolve a difference for Squares. No cold-cache measurements.
+
+- Before 388,923,200 bytes, SHA-256 `219f67eb4cb92684c1ebd8e18295d202bfd5fc78f53542807009d8e52b54fd78`
+- After 388,913,024 bytes, SHA-256 `37beaf36e55e7ba6a6d03a38865d5b8099e68346954ea986053cd39533fc6a23`

@@ -100,6 +100,7 @@ pub struct PromotionFailure;
 /// runs with every other thread stopped, uses `get_mut` and no locks.
 #[derive(Default)]
 struct Identity {
+    saved: Option<Box<SavedHashes>>,
     shards: [std::sync::RwLock<Shard>; 16],
     serial: std::sync::atomic::AtomicU32,
 }
@@ -111,12 +112,61 @@ struct Shard {
     pending: Vec<usize>,
 }
 
+// Map a block start to its rank in a file-ordered table. Callers
+// validate the low tag and liveness against the selected entry.
+#[derive(Default)]
+struct BlockRanks(Vec<(u64, usize)>);
+
+impl BlockRanks {
+    fn append(&mut self, offset: usize, rank: usize) {
+        let block = offset / STRIDE;
+        let group = block / 64;
+        if group >= self.0.len() {
+            self.0.resize(group + 1, (0, rank));
+        }
+        self.0[group].0 |= 1 << (block % 64);
+    }
+
+    fn position(&self, offset: usize) -> Option<usize> {
+        let block = offset / STRIDE;
+        let &(bits, start) = self.0.get(block / 64)?;
+        let mark = 1u64 << (block % 64);
+        if bits & mark == 0 {
+            return None;
+        }
+        Some(start + (bits & (mark - 1)).count_ones() as usize)
+    }
+}
+
+// A saved hash is keyed by byte offset, independent of where the heap
+// landed. Each mask ranks the hashed blocks in one KiB. The record
+// itself checks the tag. Cleared entries retain their rank after sweep.
+struct SavedHashes {
+    base: usize,
+    groups: BlockRanks,
+    entries: storage::Storage<[usize; 2]>,
+}
+
+impl SavedHashes {
+    fn position(&self, key: usize) -> Option<usize> {
+        let offset = key.wrapping_sub(self.base);
+        let i = self.groups.position(offset)?;
+        let [key, hash] = self.entries[i];
+        (key == offset && hash != 0).then_some(i)
+    }
+}
+
 impl Identity {
     fn shard(v: usize) -> usize {
         (v >> 4) % 16
     }
 
     fn get(&self, v: usize) -> Option<u32> {
+        if let Some(saved) = &self.saved
+            && let Some(i) = saved.position(v)
+        {
+            return Some(saved.entries[i][1] as u32);
+        }
         self.shards[Self::shard(v)].read().unwrap().map.get(&v).copied()
     }
 
@@ -144,6 +194,11 @@ impl Identity {
     }
 
     fn remove(&mut self, v: usize) -> Option<u32> {
+        if let Some(saved) = &mut self.saved
+            && let Some(i) = saved.position(v)
+        {
+            return Some(std::mem::take(&mut saved.entries[i][1]) as u32);
+        }
         self.map_mut(v).remove(&v)
     }
 
@@ -703,16 +758,24 @@ impl ConsSpace {
         }
         // Only assigned hashes can become stale. Keep young entries until
         // forwarding, including unmarked keys that young_hashes will remove.
-        for shard in &mut self.identity.shards {
-            shard.get_mut().unwrap().map.retain(|&v, _| {
-                if let Some(i) = index(&self.mapped, v) {
-                    marked[i]
-                } else if let Some(i) = index(&self.old, v) {
-                    marked[self.mapped.len() + i]
-                } else {
-                    objects.contains(&v) || !self.objects.old.index.contains_key(&v)
+        let live = |v: usize| {
+            if let Some(i) = index(&self.mapped, v) {
+                marked[i]
+            } else if let Some(i) = index(&self.old, v) {
+                marked[self.mapped.len() + i]
+            } else {
+                objects.contains(&v) || !self.objects.old.index.contains_key(&v)
+            }
+        };
+        if let Some(saved) = &mut self.identity.saved {
+            for [key, hash] in saved.entries.iter_mut() {
+                if *hash != 0 && !live(saved.base + *key) {
+                    *hash = 0;
                 }
-            });
+            }
+        }
+        for shard in &mut self.identity.shards {
+            shard.get_mut().unwrap().map.retain(|&v, _| live(v));
         }
         let count = paused::workers(marked.len());
         if count > 1 {
@@ -738,9 +801,9 @@ impl ConsSpace {
             gc.swept();
         }
         // The weak identity index drops swept addresses before any reuse.
-        let identity = &mut self.identity;
+        let identity = &self.identity;
         self.weak
-            .retain(|k, v| identity.map_mut(*k).contains_key(k) && identity.map_mut(*v).contains_key(v));
+            .retain(|k, v| identity.get(*k).is_some() && identity.get(*v).is_some());
         elapsed
     }
 
