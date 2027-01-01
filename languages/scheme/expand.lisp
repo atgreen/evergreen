@@ -224,7 +224,7 @@
         (push (cons (pair-count params) (not (null (last-tail params)))) arities)
         (push (expand-form (at clause (cons (keyword-at clause "lambda") parts)) env)
               functions)))
-    (apply #'call-at node (arity-dispatcher (nreverse arities)) (nreverse functions))))
+    (apply #'call-at node (case-dispatch (nreverse arities)) (nreverse functions))))
 
 (defvar *standard-syntax* nil)
 

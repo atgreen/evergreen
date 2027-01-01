@@ -660,19 +660,69 @@
 ;; list last, behind an entry that accepts any count at or above the
 ;; required one. The entry gathers the extra arguments and leaves by a
 ;; tail call, so the body can still be promoted to T2 at its own entry.
+(defun leave (homes)
+  ;; End this body with a call, the way the build makes a tail call.
+  (finish (if *direct*
+              (call-homes homes nil)
+              (apply #'result :invoke (literal #'tail-call) homes))))
+
 (defun rest-entry (function required)
   (let ((outer (builder-locals *body*)) (key (list nil)))
     (push (cons key function) (builder-locals *body*))
     (prog1 (closure required
              (lambda ()
-               (let ((homes (cons (lexical-home key)
-                                  (append (loop for i below required collect i)
-                                          (list *rest-arguments*)))))
-                 (if *direct*
-                     (call-homes homes nil)
-                     (apply #'result :invoke (literal #'tail-call) homes))))
+               (leave (cons (lexical-home key)
+                            (append (loop for i below required collect i)
+                                    (list *rest-arguments*)))))
              :rest t)
       (setf (builder-locals *body*) outer))))
+
+;; CASE-LAMBDA expands to a call whose operator is one of these, with a
+;; procedure for each clause as the operands.
+(defstruct (case-dispatch (:constructor case-dispatch (arities))) arities)
+
+(defun no-case-clause (count)
+  (error "no case-lambda clause accepts ~D arguments" count))
+
+(defun case-entry (arities keys)
+  ;; ARITIES holds (FIXED . REST-P) for each clause and KEYS names the
+  ;; home of its procedure. The first clause that accepts the count
+  ;; wins. Each count up to the widest fixed prefix has its own arm,
+  ;; which passes on exactly the arguments it was given. A longer call
+  ;; can only suit a clause with a rest parameter, and is applied.
+  (let ((positional (reduce #'max arities :key #'car :initial-value 0)))
+    (flet ((clause (count)
+             (loop for (fixed . rest-p) in arities for key in keys
+                   when (if rest-p (>= count fixed) (= count fixed)) return key)))
+      (closure 0
+        (lambda ()
+          (let ((count *argument-count*) (rest *rest-arguments*)
+                (arms (loop for n to positional collect (gensym))))
+            (loop for arm in arms for n from 0 do
+              (emit :branch-eq count (literal n) arm))
+            (let ((key (clause (1+ positional))))
+              (if key
+                  (leave (list* (literal #'scheme-apply) (lexical-home key)
+                                (append (loop for i below positional collect i) (list rest))))
+                  (finish (result :invoke (literal #'no-case-clause) count))))
+            (loop for arm in arms for n from 0 for key = (clause n) do
+              (emit :label arm)
+              (if key
+                  (leave (cons (lexical-home key) (loop for i below n collect i)))
+                  (finish (result :invoke (literal #'no-case-clause) count))))
+            :done))
+        :optional positional :rest t))))
+
+(defun case-lambda-form (dispatch forms next)
+  (labels ((collect (forms keys)
+             (if forms
+                 (expression (car forms)
+                   (lambda (home)
+                     (let ((key (list nil)))
+                       (push (cons key home) (builder-locals *body*))
+                       (collect (cdr forms) (cons key keys)))))
+                 (deliver (case-entry (case-dispatch-arities dispatch) (reverse keys)) next))))
+    (collect forms nil)))
 
 (defun procedure (node params body &optional self)
   (unless body (fail node "missing procedure body"))
@@ -1564,6 +1614,7 @@
                   (binary (and op (= 2 (length args)) (standard-binary head op)))
                   (path (and op (loop-pair-op items))))
              (cond
+               ((case-dispatch-p head) (case-lambda-form head args next))
                ((equal op "quote")
                 (unless (= (length args) 1) (fail node "quote takes one operand"))
                 (deliver (literal (datum (first args))) next))
@@ -1709,12 +1760,3 @@
     (if *building-program*
         (progn (push (cons (syntax-location node) entry) *program-forms*) +unspecified+)
         (run-compiled-form entry))))
-
-(defun arity-dispatcher (arities)
-  (lambda (&rest procedures)
-    (lambda (&rest args)
-      (loop with count = (length args)
-            for (fixed . rest) in arities for fn in procedures
-            when (if rest (>= count fixed) (= count fixed))
-              return (transfer fn args)
-            finally (error "no case-lambda clause accepts ~D arguments" count)))))
