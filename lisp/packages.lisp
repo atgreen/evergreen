@@ -422,7 +422,7 @@
         (unless result (error 'file-error :pathname (pathname (car args))))
         (values (svref result 0) (svref result 1) (svref result 2))))))
 
-(defun %save-lisp-and-die (filename &key executable application toplevel strip-docstrings)
+(defun %save-lisp-and-die (filename &key executable application toplevel strip-docstrings report)
   (when (and application (not toplevel))
     (error "An application needs a toplevel"))
   (when strip-docstrings
@@ -430,7 +430,8 @@
     (unless (member :egcl-no-docstrings *features*)
       (push :egcl-no-docstrings *features*)))
   (egcl::%save-image (if (stringp filename) filename (namestring filename))
-                     executable toplevel))
+                     executable toplevel
+                     (and report (if (stringp report) report (namestring report)))))
 
 (defun %getcwd () (%current-directory))
 

@@ -1499,7 +1499,10 @@ fn execute(
         if let Some(status) = exit_status(w, unhandled, &values) {
             return finish(Some(status), local);
         }
-        if let (Some(index), [tag, path, executable, resume]) = (unhandled, values.as_slice())
+        // A fifth value names the file for a size report.
+        if let (Some(index), [tag, path, executable, resume, report @ ..]) =
+            (unhandled, values.as_slice())
+            && report.len() <= 1
             && w.symbol(index) == Some(*tag)
         {
             if !can_save {
@@ -1523,6 +1526,7 @@ fn execute(
                 (resident && application.is_some()).then_some(&blobs),
                 *COMPILER_ID.get().unwrap(),
                 start,
+                report.first().and_then(|path| w.string_value(*path)),
             )?;
             return Ok(Some(0));
         }

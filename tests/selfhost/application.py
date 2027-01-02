@@ -198,4 +198,31 @@ for strip in (False, True):
         run([binary, "--cold-file", image, source], 0, "")
         expected = '(NIL NIL NIL T)' if strip else '("Show doc" "Counter doc" "Package doc" NIL)'
         run([Path(work) / "docs"], 0, expected)
+# :REPORT, or EGCL_IMAGE_REPORT for a save the caller does not write,
+# lists the image's bytes by category. The sections are every byte of the
+# file, each counted once.
+for option in (True, False):
+    with tempfile.TemporaryDirectory() as work:
+        source = Path(work) / "sized.lisp"
+        source.write_text("""
+(defun twice (x) (list x x))
+(defun show () (write (twice 21)))
+(defun main ()
+  (egcl-ext:save-lisp-and-die "sized" :executable t :application t :toplevel #'show REPORT))
+""".replace("REPORT", ':report "sized.report"' if option else ""))
+        env = {"PATH": "/nonexistent"}
+        if not option:
+            env["EGCL_IMAGE_REPORT"] = "sized.report"
+        saved = subprocess.run([binary, "--cold-file", image, source], cwd=work, env=env,
+                               capture_output=True, text=True, timeout=120)
+        assert (saved.returncode, saved.stdout, saved.stderr) == (0, "", ""), saved
+        run([Path(work) / "sized"], 0, "(21 21)")
+        size = (Path(work) / "sized").stat().st_size
+        report = (Path(work) / "sized.report").read_text()
+        sections = report.split("## Sections")[1].split("\n## ")[0]
+        rows = [line.split(None, 3) for line in sections.splitlines() if line[:13].strip().isdigit()]
+        total = [int(row[0]) for row in rows if row[3] == "total of sections"]
+        parts = [int(row[0]) for row in rows if row[3] != "total of sections"]
+        assert f"bytes: {size}\n" in report and total == [size] and sum(parts) == size, report
+        assert "unaccounted" not in report and "heap objects: cons cells" in report, report
 print("Native application image and executable passed.")

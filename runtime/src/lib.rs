@@ -39,6 +39,7 @@ pub mod heap;
 pub mod macho;
 pub mod object;
 pub mod osr;
+pub mod size;
 pub mod verify;
 #[cfg(all(test, target_family = "wasm"))]
 #[path = "../tests/wasm/harness.rs"]
