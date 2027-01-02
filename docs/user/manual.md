@@ -122,6 +122,7 @@ init file in a script, load it first: `egcl --load ~/.egclrc --load app.lisp`.
 | `EGCL_GC_WORKERS` | Maximum participants in large paused collections, 1 by default and up to 16. |
 | `EGCL_HEAP_MAX` | Heap limit, such as `256M`. Past it, allocation signals `STORAGE-CONDITION`. |
 | `EGCL_AUTO_T2` | `0` turns off [automatic promotion](#tiers) |
+| `EGCL_IMAGE_REPORT` | File for the [size report](#size-report) of a saved image |
 | `EGCL_WORKER_START` | `eager` starts the compiler thread at startup |
 | `EGCL_PERF_MAP`, `EGCL_PERF_JITDUMP` | Write symbol files for [Linux perf](#linux-perf) |
 
@@ -736,10 +737,39 @@ release build removes native debug information before attaching the image.
 | `:application t` | Save an application. It needs `:toplevel`. |
 | `:executable t` | Write a runnable executable. With `nil`, run the image with `egcl --image FILE`. |
 | `:strip-docstrings t` | Drop all docstrings and push `:EGCL-NO-DOCSTRINGS` onto `*FEATURES*` |
+| `:report FILE` | Write a [size report](#size-report) of the saved image to FILE |
 
 Functions in `egcl-ext:*init-hooks*` run at startup, before the
 toplevel. Use them to reopen files and libraries. Close open files
 before you save. Threads do not survive the save.
+
+### Size report
+
+`:report FILE` lists the bytes of the saved image by category. When
+something else calls `save-lisp-and-die`, as `asdf:make` does, set the
+environment variable `EGCL_IMAGE_REPORT` to the file name instead:
+
+```sh
+EGCL_IMAGE_REPORT=app.sizes egcl --no-init --eval '(asdf:make :app)'
+```
+
+The report has these tables. Each row gives bytes, the share of the
+file, a count where one applies, and the category.
+
+| Table | Contents |
+|---|---|
+| Sections | Every byte of the file, once: the runtime, compiled code and its records, heap tables and heap objects by kind. The rows add up to the file size. |
+| Details | Bytes already counted in a section, such as strings and octet vectors whose contents repeat another. |
+| Native code | The text of all compiled functions, and how much of it repeats the text of another function. A repeat under a name that already has that text means the function was defined twice. A repeat under another name is a different function with the same code. |
+| Native code by package | Text by the package in each function's name. Functions with no name, such as top-level forms, are one row. |
+| Largest functions | The 25 largest, counting all copies of the same text together. |
+
+The native code tables appear on Linux x86-64, where the image keeps
+compiled text as written. On other systems the image compresses code
+and its records together, and the report has one row for both.
+
+A report that cannot be written is an error, after the image itself
+has been saved.
 
 ### Carrying files
 

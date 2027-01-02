@@ -108,15 +108,33 @@ impl Window {
     }
 
     pub fn dump_window(&self, file: &mut File, unit: &[u8]) -> Result<(), String> {
-        self.dump_window_inner(file, unit, false)
+        self.dump_window_inner(file, unit, false, None)
     }
 
     #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
     pub fn dump_embedded_application(&self, file: &mut File) -> Result<(), String> {
-        self.dump_window_inner(file, &[], true)
+        self.dump_window_inner(file, &[], true, None)
     }
 
-    fn dump_window_inner(&self, file: &mut File, unit: &[u8], _embedded: bool) -> Result<(), String> {
+    /// Dump with no unit, as an embedded application where the target
+    /// has that format and `embedded` asks for it, and add every part
+    /// written to `report`.
+    pub fn dump_reporting(
+        &self,
+        file: &mut File,
+        embedded: bool,
+        report: &mut crate::size::Report,
+    ) -> Result<(), String> {
+        self.dump_window_inner(file, &[], embedded, Some(report))
+    }
+
+    fn dump_window_inner(
+        &self,
+        file: &mut File,
+        unit: &[u8],
+        _embedded: bool,
+        mut report: Option<&mut crate::size::Report>,
+    ) -> Result<(), String> {
         if !self.inputs.empty() {
             return Err("cannot dump a window with open files".into());
         }
@@ -155,6 +173,10 @@ impl Window {
                 Some(code) if code.table.is_empty() => linked::saved_fixes(&code.framed)?,
                 _ => None,
             };
+            if let Some(report) = report.as_deref_mut() {
+                let names = recorded.iter().map(|r| helpers.code.bodies[r.id].name.clone());
+                report.name_functions(names.collect());
+            }
             word(&mut payload, recorded.len());
             for record in recorded {
                 pins.push(helpers.code.callable(record.id).map_err(|_| "bad recorded helper")?);
@@ -240,7 +262,7 @@ impl Window {
         let framed = match self.helpers.as_ref() {
             #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
             Some(h) if h.recording.as_ref().is_some_and(|v| !v.is_empty()) => {
-                linked::save(&payload, unit_offset(file)?, _embedded)?
+                linked::save(&payload, unit_offset(file)?, _embedded, report.as_deref_mut())?
             }
             // Preserve the compressed format on all other targets and
             // when there is no executable text to map.
@@ -256,12 +278,18 @@ impl Window {
                 for packed in &packed {
                     framed.extend(packed);
                 }
+                if let Some(report) = report.as_deref_mut() {
+                    report.section("code", "compiled code and records, compressed", framed.len(), None);
+                }
                 framed
             }
         };
         drop(payload);
         let mut payload = framed;
         payload.extend(unit);
+        if let Some(report) = report.as_deref_mut() {
+            report.section("code", "appended unit", unit.len(), None);
+        }
         let mut roots: Vec<_> = self
             .globals
             .iter()
@@ -297,7 +325,7 @@ impl Window {
                 .map_or(self.conses.nil(), |r| r.original);
             roots.extend([i << 1, current, original]);
         }
-        self.conses.dump_image(file, &build, &payload, &pins, &roots, _embedded)
+        self.conses.dump_image(file, &build, &payload, &pins, &roots, _embedded, report)
     }
 
     /// # Safety

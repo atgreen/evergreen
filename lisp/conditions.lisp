@@ -399,15 +399,18 @@
             (when *saved-toplevel* (funcall *saved-toplevel*))
             (values))))))
 
-(defun %save-image (filename executable toplevel)
+(defun %save-image (filename executable toplevel &optional report)
   (setf *saved-toplevel* toplevel)
   ;; Save only what is live: without a full collection first, an image
   ;; kept whatever garbage the young and old spaces held (a sixth of a
   ;; saved ocicl session).
   (egcl-prim:request-gc t)
-  (throw '%unhandled (values '%unhandled filename executable #'%resume-image)))
+  (if report
+      (throw '%unhandled (values '%unhandled filename executable #'%resume-image report))
+      (throw '%unhandled (values '%unhandled filename executable #'%resume-image))))
 
-;; Two values distinguish exit from a condition (three) or save (four).
+;; Two values distinguish exit from a condition (three) or save (four, or
+;; five with the file for a size report).
 (defun %exit (&optional (code 0))
   (throw '%unhandled (values '%unhandled (if (typep code 'fixnum) code 0))))
 

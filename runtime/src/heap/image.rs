@@ -65,6 +65,57 @@ const DIRECT: usize = usize::from_le_bytes(*b"EGHEAP07");
 const MAGIC: usize = usize::from_le_bytes(*b"EGHEAP03");
 pub(crate) const HEADER: usize = 12;
 
+/// Saved objects by kind, for the size report.
+#[derive(Default)]
+struct Census {
+    kinds: HashMap<&'static str, [usize; 2]>,
+    copies: HashMap<&'static str, [usize; 2]>,
+    seen: HashSet<(u32, u64)>,
+}
+
+impl Census {
+    /// One object as saved: its header word, then its fields or contents.
+    fn object(&mut self, words: &[usize]) {
+        let layout = words[0] as u32;
+        let (kind, copies) = match layout {
+            CALLABLE_LAYOUT => ("closures", None),
+            SYMBOL_LAYOUT => ("symbols", None),
+            SIMPLE_VECTOR_LAYOUT => ("general vectors", None),
+            ADJUSTABLE_VECTOR_LAYOUT => ("adjustable vectors", None),
+            RATIO_LAYOUT | COMPLEX_LAYOUT | DOUBLE_LAYOUT | BIGNUM_LAYOUT => ("numbers", None),
+            STRING_LAYOUT => ("strings, 4 bytes per character", Some("strings with the text of another")),
+            BMP_STRING_LAYOUT => ("strings, 2 bytes per character", Some("strings with the text of another")),
+            LATIN1_STRING_LAYOUT => ("strings, 1 byte per character", Some("strings with the text of another")),
+            OCTET_VECTOR_LAYOUT => ("octet vectors", Some("octet vectors with the contents of another")),
+            U16_VECTOR_LAYOUT | I16_VECTOR_LAYOUT | PACKED_VECTOR_LAYOUT | BIT_VECTOR_LAYOUT
+            | DOUBLE_VECTOR_LAYOUT => ("other packed vectors", None),
+            _ => ("instances", None),
+        };
+        let bytes = size_of_val(words);
+        let entry = self.kinds.entry(kind).or_default();
+        entry[0] += bytes;
+        entry[1] += 1;
+        if let Some(copies) = copies {
+            // SAFETY: initialized words, read as the bytes they occupy.
+            let content = unsafe { std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), bytes) };
+            if !self.seen.insert((layout, crate::size::key(content))) {
+                let entry = self.copies.entry(copies).or_default();
+                entry[0] += bytes;
+                entry[1] += 1;
+            }
+        }
+    }
+
+    fn report(self, report: &mut crate::size::Report) {
+        for (kind, [bytes, count]) in self.kinds {
+            report.section("heap objects", kind, bytes, Some(count));
+        }
+        for (kind, [bytes, count]) in self.copies {
+            report.detail("heap objects", kind, bytes, Some(count));
+        }
+    }
+}
+
 /// Both paths require a matching runtime. Only the running application
 /// may rely on the integrity checks performed by its writer.
 pub(crate) enum Source<'a> {
@@ -122,9 +173,11 @@ impl ConsSpace {
         pins: &[usize],
         roots: &[usize],
     ) -> Result<(), String> {
-        self.dump_image(file, build, unit, pins, roots, false)
+        self.dump_image(file, build, unit, pins, roots, false, None)
     }
 
+    /// The caller reports the bytes of `unit`. This adds the rest.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn dump_image(
         &self,
         file: &mut File,
@@ -133,6 +186,7 @@ impl ConsSpace {
         pins: &[usize],
         roots: &[usize],
         embedded: bool,
+        report: Option<&mut crate::size::Report>,
     ) -> Result<(), String> {
         let mut seen: HashSet<_> = pins.iter().copied().collect();
         let mut work = roots.to_vec();
@@ -225,9 +279,11 @@ impl ConsSpace {
                 unit.len(),
             )
         };
+        let unit_end = out.len();
         for &root in roots {
             out.push(encode(root)?)
         }
+        let roots_end = out.len();
         // Pinned keys are ordinals. The following keys use one block
         // per pin followed by the actual byte layout of the mapped heap.
         let mut ranks = BlockRanks::default();
@@ -262,6 +318,7 @@ impl ConsSpace {
             }
             out.truncate(start + out[9]);
         }
+        let identity_end = out.len();
         // Walk the strong graph first. Save weak links only if both
         // endpoints already have ordinals. Pair order is deterministic.
         for &token in &pairs {
@@ -275,6 +332,7 @@ impl ConsSpace {
         if !out.len().is_multiple_of(2) {
             out.push(0)
         }
+        let weak_end = out.len();
         for [bits, start] in ranks.0 {
             out.extend([bits as usize, start as usize]);
         }
@@ -325,10 +383,13 @@ impl ConsSpace {
                 _ => addresses[i - pins.len()],
             })
         };
+        let (pairs_start, pair_count) = (out.len(), pairs.len());
         for v in pairs {
             let (a, d) = self.fields(v).unwrap();
             out.extend([encode(a)?, encode(d)?])
         }
+        let objects_start = out.len();
+        let mut census = report.is_some().then(Census::default);
         for v in other {
             let object = self.objects.view(v).unwrap();
             let start = out.len();
@@ -355,7 +416,11 @@ impl ConsSpace {
                     }
                 }
             }
+            if let Some(census) = census.as_mut() {
+                census.object(&out[start..]);
+            }
         }
+        let objects_end = out.len();
         // Store the collector's directory separately from mutable objects.
         // The footer sizes the masks without trusting a saved address.
         if direct && out[7] != 0 {
@@ -391,6 +456,17 @@ impl ConsSpace {
             unsafe { std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), size_of_val(words)) }
         }
         out[1] = checksum(&bytes(&out)[16..]);
+        if let (Some(report), Some(census)) = (report, census) {
+            report.section("heap tables", "header", 8 * HEADER, None);
+            report.section("heap tables", "alignment", 8 * (unit_end - HEADER) - unit.len(), None);
+            report.section("heap tables", "roots", 8 * (roots_end - unit_end), Some(roots.len()));
+            report.section("heap tables", "identity hashes", 8 * (identity_end - roots_end), Some(out[9]));
+            report.section("heap tables", "weak links", 8 * (weak_end - identity_end), Some(out[11]));
+            report.section("heap tables", "identity ranks", 8 * (pairs_start - weak_end), None);
+            report.section("heap tables", "collector directory", 8 * (out.len() - objects_end), None);
+            report.section("heap objects", "cons cells", 8 * (objects_start - pairs_start), Some(pair_count));
+            census.report(report);
+        }
         file.write_all(bytes(&out)).map_err(|e| e.to_string())
     }
 
@@ -1104,7 +1180,7 @@ mod tests {
             .map(|i| h.vector(if i == 80 { 512 } else { 6 }, i * 2).unwrap())
             .collect();
         let hashes: Vec<_> = roots.iter().map(|&v| h.identity_hash(v).unwrap()).collect();
-        h.dump_image(&mut file, "same", &[], &[h.nil()], &roots, true).unwrap();
+        h.dump_image(&mut file, "same", &[], &[h.nil()], &roots, true, None).unwrap();
         if n >= 65536 {
             use std::io::Read;
             file.rewind().unwrap();

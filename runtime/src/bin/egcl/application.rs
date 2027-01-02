@@ -1538,6 +1538,7 @@ fn checksum(compiler: u64, entry: u64, code: &[u8]) -> u64 {
     hash.finish()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn save(
     w: &Window,
     name: &str,
@@ -1547,7 +1548,14 @@ pub(super) fn save(
     blobs: Option<&[&[u8]]>,
     compiler: u64,
     entry: usize,
+    report: Option<String>,
 ) -> Result<(), String> {
+    // SAVE-LISP-AND-DIE's :REPORT, or the variable for a save the caller
+    // does not write, as ASDF's is.
+    let report = report
+        .map(std::ffi::OsString::from)
+        .or_else(|| std::env::var_os("EGCL_IMAGE_REPORT").filter(|path| !path.is_empty()));
+    let mut sizes = report.is_some().then(egcl_runtime::size::Report::default);
     let destination = Path::new(name);
     let temp = destination.with_file_name(format!(".egcl-{}.tmp", std::process::id()));
     if destination.file_name().is_none() || destination == temp {
@@ -1603,17 +1611,28 @@ pub(super) fn save(
             out.write_all(&word.to_le_bytes())?;
         }
         out.write_all(code)?;
-        let aligned = out.stream_position()?.next_multiple_of(16);
+        let unit_end = out.stream_position()?;
+        let aligned = unit_end.next_multiple_of(16);
         out.seek(SeekFrom::Start(aligned))?;
-        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-        let dump = if prepared {
-            w.dump_embedded_application(&mut out)
-        } else {
-            w.dump_window(&mut out, &[])
-        };
         #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-        let dump = w.dump_window(&mut out, &[]);
+        let prepared = false;
+        let dump = match sizes.as_mut() {
+            Some(sizes) => {
+                sizes.section("runtime", "executable", offset as usize, None);
+                sizes.section("runtime", "base system unit", (unit_end - offset) as usize, None);
+                sizes.section("runtime", "alignment", (aligned - unit_end) as usize, None);
+                w.dump_reporting(&mut out, prepared, sizes)
+            }
+            #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+            None if prepared => w.dump_embedded_application(&mut out),
+            None => w.dump_window(&mut out, &[]),
+        };
         dump.map_err(io::Error::other)?;
+        if let Some(sizes) = sizes.as_mut() {
+            // Whatever a writer did not report still belongs to the file.
+            let missing = out.stream_position()?.saturating_sub(sizes.accounted());
+            sizes.section("unaccounted", "bytes no writer reported", missing as usize, None);
+        }
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         if executable {
             // Verify the actual bytes of the private temporary file before
@@ -1646,6 +1665,9 @@ pub(super) fn save(
                 b"EGCLAPP1"
             };
             out.write_all(footer)?;
+            if let Some(sizes) = sizes.as_mut() {
+                sizes.section("runtime", "application footer", 16, None);
+            }
         }
         #[cfg(target_os = "macos")]
         if executable {
@@ -1666,7 +1688,15 @@ pub(super) fn save(
         fs::rename(&temp, destination)
     })();
     let _ = fs::remove_file(temp);
-    result.map_err(|e| format!("{name}: {e}"))
+    result.map_err(|e| format!("{name}: {e}"))?;
+    if let (Some(path), Some(sizes)) = (report, sizes) {
+        // The image is complete. A report that cannot be written is
+        // still an error, so a build that asked for one does not pass.
+        let total = fs::metadata(destination).map_err(|e| format!("{name}: {e}"))?.len();
+        fs::write(&path, sizes.render(name, total))
+            .map_err(|e| format!("{}: {e}", Path::new(&path).display()))?;
+    }
+    Ok(())
 }
 
 /// The hardened runtime with JIT memory, and libraries that other teams

@@ -14,10 +14,17 @@ fn word(output: &mut Vec<u8>, value: usize) {
     output.extend_from_slice(&value.to_le_bytes());
 }
 
-pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Vec<u8>, String> {
+pub(super) fn save(
+    mut input: &[u8],
+    offset: usize,
+    prepared: bool,
+    mut report: Option<&mut crate::size::Report>,
+) -> Result<Vec<u8>, String> {
     let count = next(&mut input)?;
     let mut metadata = Vec::new();
     word(&mut metadata, count);
+    // Bytes of the records by part, and the bodies that keep their Core.
+    let (mut maps, mut indices, mut cores, mut promotable) = (0, 0, 0, 0);
     let mut text = Vec::new();
     let mut profiles = Vec::new();
     let mut counters = Vec::new();
@@ -28,6 +35,10 @@ pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Ve
         input = rest;
         let object = crate::object::verify(bytes).map_err(|_| "bad saved object")?;
         let prefix = &bytes[..len - object.text.len()];
+        if let Some(report) = report.as_deref_mut() {
+            report.function(object.text);
+        }
+        let record = metadata.len();
         if prepared {
             let short = fixes.extract(prefix, object.text.len())?;
             word(&mut metadata, short.len());
@@ -55,8 +66,10 @@ pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Ve
             word(&mut metadata, prefix.len());
             metadata.extend_from_slice(prefix);
         }
+        maps += metadata.len() - record;
         word(&mut metadata, object.text.len());
         let begin = text.len();
+        let plan = metadata.len();
         text.extend_from_slice(object.text);
         text.resize(text.len().next_multiple_of(16), 0);
         let mut slots = next(&mut input)?;
@@ -102,10 +115,15 @@ pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Ve
         if slots != 0 {
             return Err("long slot plan".into());
         }
+        indices += metadata.len() - plan;
         word(&mut metadata, next(&mut input)?);
-        metadata.extend_from_slice(core_span(&mut input)?);
+        let core = core_span(&mut input)?;
+        cores += core.len();
+        promotable += usize::from(core[..8] != [0; 8]);
+        metadata.extend_from_slice(core);
     }
     metadata.extend_from_slice(input);
+    let records = metadata.len();
     if prepared {
         fixes.append(&mut metadata)?;
     }
@@ -131,6 +149,17 @@ pub(super) fn save(mut input: &[u8], offset: usize, prepared: bool) -> Result<Ve
     output.extend_from_slice(&text);
     output.extend_from_slice(&counters);
     output.extend_from_slice(&metadata);
+    if let Some(report) = report {
+        report.section("code", "native text", text.len(), Some(count));
+        report.section("code", "profile counters", counters.len(), None);
+        report.section("code", "maps and resume tables", maps, None);
+        report.section("code", "slot indices", indices, None);
+        report.section("code", "Core kept for T2 promotion", cores, Some(promotable));
+        report.section("code", "relocation tables", metadata.len() - records, None);
+        report.section("code", "record headers", records - maps - indices - cores, None);
+        let parts = text.len() + counters.len() + metadata.len();
+        report.section("code", "section header and page padding", output.len() - parts, None);
+    }
     Ok(output)
 }
 
