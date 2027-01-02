@@ -2034,6 +2034,12 @@ impl Objects {
         Some(unsafe { std::slice::from_raw_parts(payload.as_ptr().cast(), length >> 1) })
     }
 
+    /// True for a packed leaf of any layout. `layout` answers only for
+    /// objects with traced slots.
+    pub(crate) fn is_packed(&self, value: usize) -> bool {
+        matches!(self.view(value), Some(View::PackedVector(_)))
+    }
+
     pub(crate) fn octet_slice(&self, value: usize) -> Option<&[u8]> {
         let View::PackedVector(words) = self.view(value)? else {
             return None;
