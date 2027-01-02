@@ -60,8 +60,25 @@
 
 (dolist (name *names*) (check name (tier name) 2))
 (check 'results (results) *cold*)
+;; DISASSEMBLE lists the WebAssembly instructions of the installed body.
+(defun listed (name)
+  (let ((text (with-output-to-string (*standard-output*) (disassemble name))))
+    (list (and (search " wasm64 (" text) t)
+          (and (search "i64.add" text) t)
+          (and (search "; (+ X Y)" text) t)
+          (search ".byte" text)
+          (subseq text (- (length text) 5)))))
+(check 'listing-t2 (cons (and (search " T2 wasm64 (" (with-output-to-string (*standard-output*)
+                                                       (disassemble 'add)))
+                              t)
+                         (listed 'add))
+       (list t t t t nil (format nil " end~%")))
 ;; A new definition starts again in T1.
 (defun add (x y) (- x y))
 (check 'redefined (list (tier 'add) (add 5 3)) '(1 2))
+(check 'listing-t1 (and (search " T1 wasm64 (" (with-output-to-string (*standard-output*)
+                                                 (disassemble 'add)))
+                        t)
+       t)
 
 (format t "~:[Tiers: ~D failed~;Tiers: all passed~]~%" (zerop *failures*) *failures*)

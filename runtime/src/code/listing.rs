@@ -166,3 +166,16 @@ pub fn aarch64(bytes: &[u8], meta: &Metadata, name: &str, tier: &str) -> String 
     }
     output
 }
+
+/// One function body as the code section stores it, after the prefix
+/// of the envelope. PCs in the maps count from the start of the text.
+#[cfg(target_family = "wasm")]
+pub fn wasm64(bytes: &[u8], meta: &Metadata, name: &str, tier: &str) -> String {
+    super::listing_wasm::listing(
+        bytes,
+        crate::object::wasm64::PREFIX,
+        annotations(meta, "local "),
+        name,
+        tier,
+    )
+}
