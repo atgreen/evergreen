@@ -2525,9 +2525,11 @@ def check(work, disabled, dump=None, *, during_input=False):
             return ids
 
         def promoted(name):
-            deadline = time.monotonic() + 20
-            while call(f"(egcl-ext:function-tier '{name})") != "2":
-                assert time.monotonic() < deadline, name
+            # The worker compiles on another thread. A loaded CI runner
+            # has taken more than 20 seconds to schedule it (eg2-0rvw).
+            deadline = time.monotonic() + 90
+            while (tier := call(f"(egcl-ext:function-tier '{name})")) != "2":
+                assert time.monotonic() < deadline, f"{name} is still in tier {tier}"
                 time.sleep(.02)
 
         try:
