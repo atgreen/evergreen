@@ -20,6 +20,14 @@ fn words<T: TryFrom<u64> + Default + Copy, const N: usize>(
     v: usize,
     start: usize,
 ) -> Option<[T; N]> {
+    if heap.objects.is_packed(v) {
+        let packed = unsafe { super::packed::unsigned_words::<N>(v, start) }?;
+        let mut result = [T::default(); N];
+        for (slot, word) in result.iter_mut().zip(packed) {
+            *slot = T::try_from(word).ok()?;
+        }
+        return Some(result);
+    }
     if heap.objects.layout(v)? != SIMPLE_VECTOR_LAYOUT {
         return None;
     }
@@ -73,6 +81,9 @@ fn store<T: Into<u64> + Copy, const N: usize>(
     v: usize,
     values: [T; N],
 ) -> Option<()> {
+    if heap.objects.is_packed(v) {
+        return unsafe { super::packed::store_unsigned_words(v, values.map(Into::into)) };
+    }
     // Allocate before publishing any lane. Keep the normal vector store
     // barrier for bignums written into an old register vector.
     let mut staged = [0; N];

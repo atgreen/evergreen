@@ -109,6 +109,62 @@ unsafe fn encode(kind: usize, v: usize) -> Option<usize> {
     })
 }
 
+/// N unsigned elements of V from START, for a block kernel whose caller
+/// declared its words, as Ironclad declares a digest state. None unless V
+/// packs unsigned integers and holds that range.
+pub(super) unsafe fn unsigned_words<const N: usize>(v: usize, start: usize) -> Option<[u64; N]> {
+    let p = unsafe { storage(v) }?;
+    let (len, kind, base) = unsafe { (p.add(1).read() >> 1, p.add(2).read(), p.add(3)) };
+    if start.checked_add(N)? > len {
+        return None;
+    }
+    let mut words = [0; N];
+    for (i, word) in words.iter_mut().enumerate() {
+        let i = start + i;
+        *word = unsafe {
+            match kind {
+                U7 => base.cast::<u8>().add(i).read() as u64,
+                U15 => base.cast::<u16>().add(i).read() as u64,
+                U31 | U32 => base.cast::<u32>().add(i).read() as u64,
+                U62 | U63 | U64 => base.add(i).read() as u64,
+                _ => return None,
+            }
+        };
+    }
+    Some(words)
+}
+
+/// Replace the first N elements of V, which packs unsigned integers. None,
+/// with V unchanged, if V is shorter or an element cannot hold its word.
+pub(super) unsafe fn store_unsigned_words<const N: usize>(v: usize, words: [u64; N]) -> Option<()> {
+    let p = unsafe { storage(v) }?;
+    let (len, kind, base) = unsafe { (p.add(1).read() >> 1, p.add(2).read(), p.add(3)) };
+    let bits = match kind {
+        U7 => 7,
+        U15 => 15,
+        U31 => 31,
+        U32 => 32,
+        U62 => 62,
+        U63 => 63,
+        U64 => 64,
+        _ => return None,
+    };
+    if N > len || words.iter().any(|&word| bits < 64 && word >> bits != 0) {
+        return None;
+    }
+    for (i, word) in words.into_iter().enumerate() {
+        unsafe {
+            match kind {
+                U7 => base.cast::<u8>().add(i).write(word as u8),
+                U15 => base.cast::<u16>().add(i).write(word as u16),
+                U31 | U32 => base.cast::<u32>().add(i).write(word as u32),
+                _ => base.add(i).write(word as usize),
+            }
+        }
+    }
+    Some(())
+}
+
 pub(super) unsafe fn make(
     objects: &mut Objects,
     size: usize,
