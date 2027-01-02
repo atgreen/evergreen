@@ -37,17 +37,25 @@ shared source RPM builds all three.
 The workflow rejects mismatched
 tags. Branch and pull request builds include `~test`, a timestamp and
 the commit in the package version. The workflow uploads artifacts to
-the run. Publishing is a separate step.
+the run.
 
-To publish, create a draft release with notes for the tag. When the tag's
-Standalone Lisps, Linux packages, Windows x64 and WebAssembly runs pass, start the Publish release workflow with the tag:
+Publishing is automatic. When the tag's Linux packages, Windows x64,
+WebAssembly and Standalone Lisps runs have all passed, the Publish
+release workflow creates a draft release from the tag's section of
+`CHANGELOG.md` and publishes it. To write the notes yourself, create the
+draft before those runs finish, and the workflow keeps it:
 
     gh release create v0.5.2 --draft --verify-tag --title "EGCL v0.5.2" --notes-file NOTES
+
+The workflow can also be started by hand, for example after a rerun:
+
     gh workflow run release.yml -f tag=v0.5.2
 
-It runs `packaging/publish-release.sh`, which checks the packages against
-the expected list, attaches them with a combined `SHA256SUMS` and then
-publishes. Add `--check` to run the script without changing the release.
+It runs `packaging/draft-release.sh`, which reports whether the builds
+have passed and makes the draft, and then `packaging/publish-release.sh`,
+which checks the packages against the expected list, attaches them with a
+combined `SHA256SUMS` and then publishes. Add `--check` to the second
+script to run it without changing the release.
 
 Run `sha256sum -c SHA256SUMS`, then install one package for your distribution.
 

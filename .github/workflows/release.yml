@@ -1,15 +1,20 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 Anthony Green <green@moxielogic.com>
 # SPDX-License-Identifier: GPL-3.0-or-later WITH Classpath-exception-2.0
 
-# Publish a draft release with the packages its tag built. Start it by
-# hand when the tag's Linux packages, Windows x64 and WebAssembly runs have
-# passed.
+# Publish a release with the packages its tag built. A push of a version
+# tag starts the Linux packages, Windows x64, WebAssembly and Standalone
+# Lisps builds. When the last of them passes, this creates a draft from
+# the tag's section of CHANGELOG.md, unless the tag has a release
+# already, and publishes it. It can also be started by hand for a tag.
 name: Publish release
 on:
+  workflow_run:
+    workflows: [Linux packages, Windows x64, WebAssembly, Standalone Lisps]
+    types: [completed]
   workflow_dispatch:
     inputs:
       tag:
-        description: Version tag that has a draft release, such as v0.5.2
+        description: Version tag whose builds have passed, such as v0.5.2
         required: true
         type: string
 
@@ -28,19 +33,41 @@ jobs:
       actions: write # to start pages.yml
       contents: write
     environment: release
+    # A pull request cannot push a tag, so only a push run of a tag counts.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Verify the packages and publish the release
+      - name: See whether every build of the tag has passed
+        id: state
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+        run: |
+          # A branch can start with v too. Leave it alone.
+          if [[ ! $RELEASE_TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "state=waiting" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "state=$(packaging/draft-release.sh "$RELEASE_TAG")" >>"$GITHUB_OUTPUT"
+
+      - name: Verify the packages and publish the release
+        if: steps.state.outputs.state == 'ready'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
         run: packaging/publish-release.sh "$RELEASE_TAG"
 
       - name: Publish the new REPL page
+        if: steps.state.outputs.state == 'ready'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
