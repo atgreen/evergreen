@@ -720,6 +720,11 @@
               (or (typep value 'standard-object) (functionp value)
                   (streamp value) (readtablep value))))
 
+;;; While COMPILE-FILE runs, a cell that holds the constants whose live
+;;; symbols it bound. They are unbound again when the file is compiled:
+;;; only LOAD puts a file's constants in the image.
+(defvar *file-constants* nil)
+
 (defun install-target-constant (s name value)
   (when (globally-special-p s name) (error "Special variable cannot be a constant: ~S" name))
   (multiple-value-bind (old present) (gethash name (session-constants s))
@@ -731,8 +736,15 @@
             (t (error "Incompatible redefinition of ~S" name)))))
   ;; COMPILE-FILE has its own table and no resident publisher. Only a
   ;; top-level evaluation or LOAD may publish into the live symbol cell.
+  ;; A macro expander later in the file may still read the constant with
+  ;; SYMBOL-VALUE, so COMPILE-FILE lends an unbound symbol the value
+  ;; until the file is compiled (*FILE-CONSTANTS*).
   #+egcl
-  (when (session-function-publisher s) (set name value))
+  (cond ((session-function-publisher s) (set name value))
+        ((and *file-constants* (world-resident (session-world s))
+              (symbolp name) (not (boundp name)))
+         (set name value)
+         (push name (car *file-constants*))))
   (setf (gethash name (session-constants s)) value))
 
 (defun document-definition (s name kind doc now loadp)

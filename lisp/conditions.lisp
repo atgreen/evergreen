@@ -318,6 +318,17 @@
     (let ((path (%raw-slot condition :pathname)))
       (when (and path (not (eq path '%unbound)))
         (return-from %report (format nil "FILE-ERROR: ~S" path)))))
+  (when (and (not (%condition-report condition)) (%match condition 'package-error)
+             (not (%match condition 'simple-condition)))
+    ;; The slot holds a package, or a designator that names none.
+    (let ((package (%raw-slot condition :package)))
+      (unless (eq package '%unbound)
+        (return-from %report
+          (cond ((packagep package)
+                 (format nil "Package error in ~A" (package-name package)))
+                ((or (stringp package) (symbolp package) (characterp package))
+                 (format nil "The name ~S does not designate any package." (string package)))
+                (t (format nil "~S does not designate any package." package)))))))
   (when (and (not (%condition-report condition)) (%match condition 'type-error)
              (not (%match condition 'simple-condition)))
     (return-from %report (format nil "The value ~S is not of type ~S"

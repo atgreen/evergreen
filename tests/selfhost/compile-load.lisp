@@ -62,4 +62,31 @@
          ((a :initform (+ 40 2) :reader eval-error-a))
          (:report (lambda (c out) (format out "updated ~D" (eval-error-a c))))))
 (assert (equal "updated 42" (princ-to-string (make-condition 'eval-error))))
+;;; #2103. A macro call that is one object in two places is expanded in
+;;; each environment, under EVAL, LOAD of source and COMPILE-FILE.
+(defvar *place-text*
+  "(define-symbol-macro %place-flag% nil)
+   (defmacro place (&environment env)
+     (if (macroexpand-1 '%place-flag% env) :inside :outside))
+   (defmacro both-places (&body body)
+     `(list (symbol-macrolet ((%place-flag% t)) ,@body) (progn ,@body)))
+   (defun places () (both-places (place)))")
+(load (compile-source *place-text*))
+(assert (equal (places) '(:inside :outside)))
+(fmakunbound 'places)
+(load "sample.lisp")
+(assert (equal (places) '(:inside :outside)))
+(assert (equal (eval '(both-places (place))) '(:inside :outside)))
+
+;;; #2104. A later expander in the file reads the constant's value cell.
+(load (compile-source "(defmacro cell-value (name) (symbol-value name))
+                       (eval-when (:compile-toplevel :load-toplevel :execute)
+                         (defconstant +compiled-constant+ 7))
+                       (defun constant-cell () (cell-value +compiled-constant+))"))
+(assert (= 7 (constant-cell)))
+
+;;; #2105. The report names the package that does not exist.
+(assert (search "\"NO-SUCH-PACKAGE\" does not designate any package"
+                (handler-case (find-symbol "X" "NO-SUCH-PACKAGE")
+                  (package-error (c) (princ-to-string c)))))
 (write-line "COMPILE-LOAD-OK")

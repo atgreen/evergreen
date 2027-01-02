@@ -200,6 +200,29 @@
     (if fn (values (invoke-expander fn form env) t name)
         (expansion-step form env nil))))
 
+;;; What an expander can learn from ENV: the local macros, the lexical
+;;; variables and symbol macros, the local functions and the declarations.
+(defun expansion-view (env)
+  (list (environment-macros env) (environment-variables env)
+        (environment-local-functions env) (environment-shadowed env)
+        (environment-notinline env) (environment-user-declarations env)
+        (environment-policy env)))
+
+(defun same-view-p (a b)
+  (flet ((same-list-p (xs ys test)
+           (loop (cond ((eq xs ys) (return t))
+                       ((or (atom xs) (atom ys)) (return nil))
+                       ((funcall test (car xs) (car ys)) (pop xs) (pop ys))
+                       (t (return nil))))))
+    (destructuring-bind (macros variables functions &rest rest) a
+      (destructuring-bind (other-macros other-variables other-functions &rest other-rest) b
+        (and (same-list-p macros other-macros
+                          (lambda (x y) (and (eq (car x) (car y)) (eq (cdr x) (cdr y)))))
+             (same-list-p variables other-variables #'equal)
+             (same-list-p functions other-functions
+                          (lambda (x y) (if (and (consp x) (consp y)) (eq (car x) (car y)) (eq x y))))
+             (equal rest other-rest))))))
+
 (defun expansion-step (form env compiler-macros)
   (let* ((s (environment-session env))
          (name (call-name s form))
@@ -222,10 +245,16 @@
           ;; A global macro's expansion of FORM is shared with an earlier
           ;; expansion of it for the same form as read (*EXPANSION-MEMO*).
           ((and macro *expansion-memo* (not (assoc name (environment-macros env))))
-           (multiple-value-bind (known found) (gethash form *expansion-memo*)
-             (if found
-                 (values known t name)
-                 (values (setf (gethash form *expansion-memo*) (invoke-expander macro form env)) t name))))
+           ;; One form can appear in two places, and an expander can
+           ;; look at its environment, so an expansion is shared only
+           ;; where the expander would see the same things.
+           (let* ((view (expansion-view env))
+                  (known (assoc view (gethash form *expansion-memo*) :test #'same-view-p)))
+             (if known
+                 (values (cdr known) t name)
+                 (let ((next (invoke-expander macro form env)))
+                   (push (cons view next) (gethash form *expansion-memo*))
+                   (values next t name)))))
           (macro (values (invoke-expander macro form env) t name))
           (compiler
            (let ((next (invoke-expander compiler form env)))

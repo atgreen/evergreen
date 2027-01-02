@@ -1106,7 +1106,12 @@
 (defun fasl-table (table)
   (funcall (egcl-prim::library-helper "%COPY-COMPILER-TABLE") table))
 
-(defun compile-source (input &key (output-file nil supplied) (verbose *compile-verbose*)
+(defun compile-source (input &rest options)
+  (let ((*file-constants* (list nil)))
+    (unwind-protect (apply #'compile-source-file input options)
+      (dolist (name (car *file-constants*)) (makunbound name)))))
+
+(defun compile-source-file (input &key (output-file nil supplied) (verbose *compile-verbose*)
                              (print *compile-print*) (external-format :default) inline-files)
   (unless (source-encoding external-format) (error "Unsupported source encoding ~S" external-format))
   (let* ((start (when verbose (get-internal-real-time)))
