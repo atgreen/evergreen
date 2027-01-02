@@ -33,6 +33,13 @@ fn core_span<'a>(input: &mut &'a [u8]) -> Result<&'a [u8], String> {
             .ok_or("short helper Core")?;
         *input = rest;
     }
+    if kind >= 2 {
+        let rest = next(input)?
+            .checked_mul(24)
+            .and_then(|n| input.get(n..))
+            .ok_or("short helper slots")?;
+        *input = rest;
+    }
     Ok(&whole[..whole.len() - input.len()])
 }
 
@@ -44,14 +51,18 @@ fn saved_core(mut span: &[u8]) -> Result<Option<super::helpers::SavedLive>, Stri
     }
     let size = next(&mut span)?;
     let (core, mut rest) = span.split_at_checked(size).ok_or("short helper Core")?;
-    Ok(Some(match kind {
-        1 => SavedLive::Leaf(core.to_vec()),
-        2 => SavedLive::Input { bytes: core.to_vec(), dispatch: None },
-        _ => SavedLive::Input {
-            bytes: core.to_vec(),
-            dispatch: Some((next(&mut rest)? as u32, next(&mut rest)? as u32)),
-        },
-    }))
+    if kind == 1 {
+        return Ok(Some(SavedLive::Leaf(core.to_vec())));
+    }
+    let dispatch = if kind == 3 {
+        Some((next(&mut rest)? as u32, next(&mut rest)? as u32))
+    } else {
+        None
+    };
+    let slots = (0..next(&mut rest)?)
+        .map(|_| Ok((next(&mut rest)? as u32, next(&mut rest)? as u32, next(&mut rest)? as u32)))
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(Some(SavedLive::Input { bytes: core.to_vec(), dispatch, slots }))
 }
 
 fn next(input: &mut &[u8]) -> Result<usize, String> {
@@ -188,13 +199,19 @@ impl Window {
                         word(&mut payload, core.len());
                         payload.extend(core);
                     }
-                    Some(super::helpers::SavedLive::Input { bytes: core, dispatch }) => {
+                    Some(super::helpers::SavedLive::Input { bytes: core, dispatch, slots }) => {
                         word(&mut payload, if dispatch.is_some() { 3 } else { 2 });
                         word(&mut payload, core.len());
                         payload.extend(core);
                         if let Some((profile, state)) = dispatch {
                             word(&mut payload, profile as usize);
                             word(&mut payload, state as usize);
+                        }
+                        word(&mut payload, slots.len());
+                        for (pool, index, slot) in slots {
+                            word(&mut payload, pool as usize);
+                            word(&mut payload, index as usize);
+                            word(&mut payload, slot as usize);
                         }
                     }
                 }

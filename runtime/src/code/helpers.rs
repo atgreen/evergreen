@@ -220,8 +220,9 @@ pub(super) enum SavedLive {
     /// A lifted leaf, kept only to be inlined into its owner.
     Leaf(Vec<u8>),
     /// A body promoted at its own entry, with the pool slots of its
-    /// dispatch profile and state when it has a dispatcher.
-    Input { bytes: Vec<u8>, dispatch: Option<(u32, u32)> },
+    /// dispatch profile and state when it has a dispatcher, and the slot
+    /// of every entry of its pools: (pool, index, slot).
+    Input { bytes: Vec<u8>, dispatch: Option<(u32, u32)>, slots: Vec<(u32, u32, u32)> },
 }
 
 /// A recorded body's object bytes: its own, or, for a body restored from
@@ -1592,6 +1593,7 @@ impl Arena {
         (*owner == id && !input.leaf_only).then(|| SavedLive::Input {
             bytes: input.bytes.clone(),
             dispatch: input.dispatch.as_ref().map(|d| (d.profile, d.state)),
+            slots: input.slots.iter().map(|(&(pool, index), &slot)| (pool as u32, index, slot)).collect(),
         })
     }
 
@@ -1678,8 +1680,34 @@ impl Arena {
         let replay = self.replay.take();
         let mut replayed = 0;
         self.last_plan.clear();
-        for (_, patch) in &mut obj.patches {
-            let key = match *patch {
+        // The T2 compiler starts from the body's Core, and can use an
+        // entry of its pools that the T1 body does not. A body that can
+        // be promoted links every entry, after the ones T1 names.
+        let mut unnamed = Vec::new();
+        if replay.is_none()
+            && baseline.is_none()
+            && let Some((heap, pools)) = source
+            && let Some(bytes) = heap.element(pools, 4).and_then(|v| heap.objects.octet_slice(v))
+            && bytes.len() <= 64 * 1024
+            && heap
+                .element(pools, 5)
+                .and_then(|v| heap.objects.octet_slice(v))
+                .is_none_or(|leaf| leaf.len() > MAX_LIVE_CALLEE_BYTES)
+        {
+            for pool in 0..4 {
+                let Some(table) = heap.element(pools, pool) else { continue };
+                let mut index = 0u32;
+                while index < 4096 && heap.element(table, index as usize).is_some() {
+                    unnamed.push((pool, index));
+                    index += 1;
+                }
+            }
+        }
+        let named = obj.patches.iter_mut().map(|(_, patch)| Ok(patch));
+        for item in named.chain(unnamed.into_iter().map(Err)) {
+            let (mut patch, key) = match item {
+                Ok(patch) => {
+                    let key = match *patch {
                 Destination::Local(_) | Destination::Profile { .. } => continue,
                 Destination::Inline(_) if baseline.is_some() && !children.is_empty() => continue,
                 // A checked increment resumes the original helper before
@@ -1696,6 +1724,11 @@ impl Arena {
                 Destination::String(i) => (2, i),
                 Destination::Literal(i) => (3, i),
                 _ => return Err(LoadError::Fixup),
+                    };
+                    (Some(patch), key)
+                }
+                Err(key) if indices.contains_key(&key) => continue,
+                Err(key) => (None, key),
             };
             // A saved image links each body again with the slots it had.
             // The pool's values come back from the saved roots.
@@ -1709,7 +1742,9 @@ impl Arena {
                 // The first patch for a key chose its slot, as below.
                 indices.entry(key).or_insert(slot);
                 self.last_plan.push(slot);
-                *patch = Destination::Slot(slot);
+                if let Some(patch) = patch.as_deref_mut() {
+                    *patch = Destination::Slot(slot);
+                }
                 continue;
             }
             let slot = if let Some(&slot) = indices.get(&key) {
@@ -1733,8 +1768,10 @@ impl Arena {
                             self.named_slot(heap, value, resolver, &mut pending, &mut next)?
                         {
                             indices.insert(key, slot);
-                            self.last_plan.push(slot);
-                            *patch = Destination::Slot(slot);
+                            if let Some(patch) = patch.as_deref_mut() {
+                                self.last_plan.push(slot);
+                                *patch = Destination::Slot(slot);
+                            }
                             continue;
                         }
                         resolver
@@ -1761,8 +1798,10 @@ impl Arena {
                 indices.insert(key, slot);
                 slot
             };
-            self.last_plan.push(slot);
-            *patch = Destination::Slot(slot);
+            if let Some(patch) = patch.as_deref_mut() {
+                self.last_plan.push(slot);
+                *patch = Destination::Slot(slot);
+            }
         }
         if replay.as_ref().is_some_and(|plan| plan.len() != replayed) {
             return Err(LoadError::Format);
@@ -1783,7 +1822,11 @@ impl Arena {
                 SavedLive::Leaf(bytes) => {
                     self.live_leaves.insert(id, bytes);
                 }
-                SavedLive::Input { bytes, dispatch } => {
+                SavedLive::Input { bytes, dispatch, slots } => {
+                    // The T1 body names only the entries it uses.
+                    for (pool, index, slot) in slots {
+                        indices.entry((pool as usize, index)).or_insert(slot);
+                    }
                     if let Some(counter) = self.code.bodies[id].counter {
                         self.live_inputs.insert(
                             counter.as_ptr().addr(),
